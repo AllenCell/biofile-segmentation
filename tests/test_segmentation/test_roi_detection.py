@@ -221,6 +221,78 @@ def test_select_br_subtracted_z_bounds_caps_extra_channel_haze():
     assert 120 <= z1 <= 140
 
 
+def _hazy_z_profile() -> np.ndarray:
+    """Per-slice signal profile matching the logged stats for 3500008558 scene 3.
+
+    Object over Z 0-70 shaped like that scene's real object-count profile, on a haze floor
+    present on every plane. The flat adaptive cutoff lands under the floor, so all 153
+    slices pass and the "extent" is the whole stack.
+    """
+    obj = np.array(_REAL_Z_COUNTS[:71], float)
+    floor = 0.055
+    profile = np.full(153, floor)
+    profile[:71] = floor + (obj / obj.max()) * (0.321 - floor)
+    profile[71:] += np.linspace(0.004, -0.004, 82)  # mild haze drift, never reaches zero
+    return profile
+
+
+@pytest.mark.unit
+def test_flat_threshold_z_bounds_falls_back_when_cutoff_passes_everything():
+    """Regression: a flat Z cutoff below the background floor must not mean "no crop".
+
+    The cutoff is 10% of the p75 TISSUE signal and never measures the background, so on a
+    hazy stack every plane clears it and the extent is the full stack by construction --
+    logged as `Adaptive Z threshold=2.65%, passing=153/153 slices` -> `Z[0:153]`.
+    """
+    from bfs2.segmentation.roi_detection import (
+        _compute_adaptive_z_threshold,
+        _dominant_signal_run,
+        _flat_threshold_z_bounds,
+    )
+
+    profile = _hazy_z_profile()
+    passing = profile > _compute_adaptive_z_threshold(profile)
+    assert passing.all()  # the cutoff discriminates nothing — the precondition for the bug
+    assert _dominant_signal_run(passing, profile, max_gap=3) == (0, 153)  # what it used to return
+
+    z0, z1 = _flat_threshold_z_bounds(profile)
+    assert z0 == 0
+    assert 60 <= z1 <= 80  # terminates at the object (Z 0-70), not the stack
+
+
+@pytest.mark.unit
+def test_flat_threshold_z_bounds_keeps_a_stack_the_object_really_fills():
+    """The fallback must not trim a tight acquisition where tissue reaches both ends."""
+    from bfs2.segmentation.roi_detection import _flat_threshold_z_bounds
+
+    profile = 0.30 - 0.05 * np.cos(np.linspace(0, np.pi, 153))
+    assert _flat_threshold_z_bounds(profile) == (0, 153)
+
+
+@pytest.mark.unit
+def test_flat_threshold_z_bounds_unchanged_when_cutoff_already_discriminates():
+    """A profile that reaches zero is resolved by the flat cutoff, and must be untouched."""
+    from bfs2.segmentation.roi_detection import (
+        _compute_adaptive_z_threshold,
+        _dominant_signal_run,
+        _flat_threshold_z_bounds,
+    )
+
+    profile = np.concatenate([np.zeros(30), np.linspace(0.02, 0.30, 40), np.linspace(0.30, 0.02, 40), np.zeros(43)])
+    passing = profile > _compute_adaptive_z_threshold(profile)
+    assert not passing.all()
+    expected = _dominant_signal_run(passing, profile, max_gap=max(2, len(profile) // 40))
+    assert _flat_threshold_z_bounds(profile) == expected
+
+
+@pytest.mark.unit
+def test_flat_threshold_z_bounds_returns_none_when_nothing_passes():
+    """No signal anywhere -> None, so the caller keeps its existing fallback."""
+    from bfs2.segmentation.roi_detection import _flat_threshold_z_bounds
+
+    assert _flat_threshold_z_bounds(np.zeros(40)) is None
+
+
 @pytest.mark.unit
 def test_dominant_signal_run_drops_detached_debris():
     """A narrow high-amplitude debris run must lose to the wider real-object run."""
@@ -1027,6 +1099,563 @@ def test_object_count_z_bounds_combines_channels_for_z_extent():
     # channel a alone stops at ~4; both channels reach ~9
     assert _object_count_z_bounds([a], 30, 4000, 1, use_gpu=False, pad=0)[1] <= 6
     assert _object_count_z_bounds([a, b], 30, 4000, 1, use_gpu=False, pad=0)[1] >= 10
+
+
+def _low_contrast_hazy_volume() -> np.ndarray:
+    """A low-contrast stack: smooth haze on every slice, real objects only on Z 6..13.
+
+    Mirrors the failure seen on 3500008558 — modal-stretched signal range well under 100
+    (so ``calculate_robust_threshold`` takes its adaptive low-contrast branch), and haze
+    that is spatially smooth enough to form 30-4000 px connected components once the
+    threshold drops into it. Deterministic seed so the assertions below are stable.
+    """
+    from scipy import ndimage as ndi
+
+    rng = np.random.default_rng(0)
+    haze = ndi.gaussian_filter(rng.random((24, 128, 128)).astype(np.float32), sigma=4)
+    vol = 100.0 + 10.0 * (haze - haze.min()) / (haze.max() - haze.min())
+    for z in range(6, 14):
+        for oy in range(24, 104, 20):
+            for ox in range(24, 104, 20):
+                vol[z, oy : oy + 12, ox : ox + 12] += 40.0 + rng.normal(0.0, 10.0)
+    return vol.astype(np.float32)
+
+
+def _tapering_colony_volume() -> np.ndarray:
+    """A NOT-low-contrast stack whose real foreground is ~13%: compact objects on Z 4..20,
+    brightness tapering toward the Z edges. The ordinary colony case that any tightening of
+    ``max_foreground_fraction`` breaks — the 8%-cap attempt rejected the true bg/fg valley
+    here and picked a threshold inside the objects' bright core."""
+    rng = np.random.default_rng(7)
+    vol = rng.normal(1200, 25, (24, 128, 128)).astype(np.float32)
+    for z in range(4, 21):
+        taper = max(1.0 - abs(z - 12) / 12.0, 0.15)
+        for oy in range(20, 110, 18):
+            for ox in range(20, 110, 18):
+                vol[z, oy : oy + 11, ox : ox + 11] += 8000.0 * taper
+    return vol
+
+
+@pytest.mark.unit
+def test_object_count_threshold_excludes_adaptive_low_contrast_percentiles():
+    """The object-count threshold must not use the adaptive low-contrast percentiles.
+
+    On a low-contrast stack ``calculate_robust_threshold``'s adaptive branch wins with the
+    85th percentile — 15% of every voxel foreground — which makes the per-slice count
+    nonzero everywhere. ``_object_count_threshold`` suppresses that one branch.
+    """
+    from bfs2.segmentation.roi_detection import _object_count_threshold, calculate_robust_threshold
+
+    vol = _low_contrast_hazy_volume()
+
+    # The volume must actually trip the low-contrast branch, or this proves nothing.
+    _, xy_method, xy_debug = calculate_robust_threshold(vol, verbose=False)
+    assert xy_debug["low_contrast_detected"] is True
+    assert xy_method == "low_contrast_percentile"
+
+    _, obj_method, obj_debug = calculate_robust_threshold(vol, verbose=False, low_contrast_percentiles=False)
+    assert obj_debug["low_contrast_detected"] is True  # still detected...
+    assert "low_contrast_percentile" not in [name for name, _thr, _frac in obj_debug["candidates"]]
+    assert obj_method != "low_contrast_percentile"  # ...but never offered
+
+    thr, method = _object_count_threshold(vol)
+    assert thr > 105.0  # above the haze (mode ~100), not the 85th percentile of it
+    assert method == obj_method
+
+
+@pytest.mark.unit
+def test_object_count_threshold_unchanged_when_contrast_is_normal():
+    """``low_contrast_percentiles=False`` is inert unless the low-contrast branch fires.
+
+    This is the whole safety argument for the fix: it suppresses one conditional branch
+    rather than moving a foreground-fraction bound, so no normal-contrast volume can see
+    a different threshold. The earlier 8%-cap attempt failed exactly here.
+    """
+    from bfs2.segmentation.roi_detection import _object_count_threshold, calculate_robust_threshold
+
+    vol = _tapering_colony_volume()
+
+    baseline_thr, baseline_method, debug = calculate_robust_threshold(vol, verbose=False)
+    assert debug.get("low_contrast_detected", False) is False
+    assert float((vol > 2000).mean()) > 0.08  # foreground above the cap the 8% attempt used
+
+    thr, method = _object_count_threshold(vol)
+    assert (thr, method) == (baseline_thr, baseline_method)
+
+
+@pytest.mark.unit
+def test_object_count_z_bounds_keeps_full_extent_of_a_tapering_colony():
+    """Regression for the 8%-cap attempt: a high-foreground object must not collapse.
+
+    With the cap, ``gap_detection``/``otsu`` were excluded and the fixed p97 safety
+    percentile won, landing inside the bright core — the extent shrank to a plane or two
+    and ``crop_min_roi_z`` silently re-expanded it to a centred 10-plane crop, discarding
+    real object slices at both ends with no warning.
+    """
+    from bfs2.segmentation.roi_detection import _object_count_z_bounds, calculate_robust_threshold
+
+    vol = _tapering_colony_volume()
+
+    assert _object_count_z_bounds([vol], 30, 4000, 1, use_gpu=False, pad=0) == (4, 21)
+
+    # Pin why it would have failed, so this test keeps meaning if the approach changes.
+    capped, _method, _debug = calculate_robust_threshold(
+        vol, max_foreground_fraction=0.08, target_foreground_fraction=0.02, verbose=False
+    )
+    assert capped > 5000.0  # inside the objects, not at the background/foreground valley
+
+
+@pytest.mark.unit
+def test_object_count_z_bounds_terminates_on_low_contrast_volume():
+    """Regression: the Z extent must stop at the objects, not run the whole stack.
+
+    With the XY-tuned threshold the per-slice count never fell to zero — haze specks
+    were counted on every slice — so the object-count override handed back the full
+    range and ``crop_z_stop`` was always the last plane.
+    """
+    from bfs2.segmentation.roi_detection import (
+        _object_count_per_slice,
+        _object_count_z_bounds,
+        calculate_optimal_threshold,
+    )
+
+    vol = _low_contrast_hazy_volume()
+
+    # The old threshold source still counts objects on every slice — the bug is real.
+    stale_counts = _object_count_per_slice(
+        vol, float(calculate_optimal_threshold(vol, method="robust")), 30, 4000, use_gpu=False
+    )
+    assert (stale_counts > 0).all()
+
+    assert _object_count_z_bounds([vol], 30, 4000, 1, use_gpu=False, pad=0) == (6, 14)
+
+
+# Real per-slice object counts from 3500008558_20260424_40X_3_5 scene 3 (153 planes, two
+# Z-detect channels, thresholds 114/113), captured via BFS_CROP_DIAG_DIR. The object occupies
+# Z 0-70 at 8-78 objects/slice; the 82 planes past it are empty apart from a stray 1-4 objects
+# on 23 of them — including plane 152, which alone extended the extent to the whole stack.
+_REAL_Z_COUNTS = [
+    59,
+    35,
+    47,
+    67,
+    62,
+    69,
+    78,
+    76,
+    71,
+    55,
+    44,
+    45,
+    59,
+    53,
+    63,
+    63,
+    56,
+    48,
+    40,
+    38,
+    34,
+    25,
+    27,
+    24,
+    27,
+    19,
+    19,
+    28,
+    29,
+    29,
+    33,
+    31,
+    36,
+    26,
+    29,
+    21,
+    26,
+    26,
+    18,
+    41,
+    38,
+    46,
+    70,
+    55,
+    70,
+    56,
+    57,
+    52,
+    63,
+    49,
+    45,
+    40,
+    41,
+    48,
+    62,
+    45,
+    42,
+    48,
+    39,
+    43,
+    33,
+    36,
+    39,
+    25,
+    30,
+    21,
+    14,
+    20,
+    10,
+    8,
+    3,
+    0,
+    1,
+    0,
+    0,
+    1,
+    0,
+    2,
+    2,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    1,
+    0,
+    1,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    1,
+    4,
+    3,
+    0,
+    0,
+    1,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+]
+
+
+def _bounds_from_counts(counts, monkeypatch, **kwargs):
+    """Drive the real ``_object_count_z_bounds`` from a known per-slice count profile."""
+    import bfs2.segmentation.roi_detection as roi
+
+    counts = np.asarray(counts, np.int32)
+    monkeypatch.setattr(roi, "_object_count_threshold", lambda vol: (114.0, "otsu"))
+    monkeypatch.setattr(roi, "_object_count_per_slice", lambda *a, **k: counts)
+    volume = np.zeros((len(counts), 4, 4), np.float32)
+    return roi._object_count_z_bounds([volume], 30, 4000, 1, use_gpu=False, **kwargs)
+
+
+@pytest.mark.unit
+def test_object_count_z_bounds_stops_at_the_object_on_real_counts(monkeypatch):
+    """Regression on real data: a stray object on the last plane must not defeat the crop.
+
+    ``min_count=1`` alone made the extent the entire 153-plane stack because 23 of the 82
+    empty planes still yielded 1-4 objects. The relative floor keeps the object's own
+    Z 0-70 block (plus pad=4) and discards the tail.
+    """
+    assert len(_REAL_Z_COUNTS) == 153
+
+    without_frac = _bounds_from_counts(_REAL_Z_COUNTS, monkeypatch, pad=4, min_count_frac=0.0)
+    assert without_frac == (0, 153)  # the shipped behaviour: no Z crop at all
+
+    assert _bounds_from_counts(_REAL_Z_COUNTS, monkeypatch, pad=4, min_count_frac=0.10) == (0, 74)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("frac,expected", [(0.08, (0, 74)), (0.10, (0, 74)), (0.12, (0, 73)), (0.15, (0, 72))])
+def test_object_count_min_count_frac_is_not_finely_tuned(frac, expected, monkeypatch):
+    """The bound is flat across the neighbourhood of the default, so 0.10 is not overfit
+    to one dataset — anything from 0.08 to 0.15 lands within two planes of the same answer."""
+    assert _bounds_from_counts(_REAL_Z_COUNTS, monkeypatch, pad=4, min_count_frac=frac) == expected
+
+
+@pytest.mark.unit
+def test_object_count_min_count_frac_degrades_to_min_count_when_sparse(monkeypatch):
+    """A sparse field must not be erased by the relative floor.
+
+    With few objects per slice, ``ceil(frac * peak)`` falls to 1 and the behaviour is exactly
+    the absolute ``min_count`` — the reason the floor is relative rather than a bigger constant.
+    """
+    sparse = [0, 0, 2, 3, 2, 1, 0, 0]  # peak 3 -> ceil(0.10 * 3) == 1
+    assert _bounds_from_counts(sparse, monkeypatch, pad=0, min_count_frac=0.10) == (2, 6)
+    assert _bounds_from_counts(sparse, monkeypatch, pad=0, min_count_frac=0.0) == (2, 6)
+
+
+@pytest.mark.unit
+def test_object_count_diag_dumps_stats_only_by_default(tmp_path, monkeypatch):
+    """The dump must be small enough to actually move around.
+
+    Embedding the input volumes is ~1.2 GB per channel on a real 153 x 1952 x 1952 stack,
+    so the volumes are opt-in and the default payload is the counts/thresholds only.
+    """
+    from bfs2.segmentation.roi_detection import _object_count_z_bounds
+
+    monkeypatch.setenv("BFS_CROP_DIAG_DIR", str(tmp_path))
+    monkeypatch.delenv("BFS_CROP_DIAG_VOLUMES", raising=False)
+
+    vol = np.full((12, 64, 64), 100.0, np.float32)
+    for z in range(3, 7):
+        vol[z, 20:32, 20:32] = 3000.0
+    assert _object_count_z_bounds([vol], 30, 4000, 1, use_gpu=False, pad=0, diag_tag="f_S0") == (3, 7)
+
+    dump = np.load(tmp_path / "f_S0.npz")
+    assert "vol0" not in dump.files
+    assert list(dump["counts"]) == [0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0]
+    assert (int(dump["z0"]), int(dump["z1"])) == (3, 7)
+    assert dump["thr0"].shape == (12,)
+
+    monkeypatch.setenv("BFS_CROP_DIAG_VOLUMES", "1")
+    _object_count_z_bounds([vol], 30, 4000, 1, use_gpu=False, pad=0, diag_tag="f_S1")
+    full = np.load(tmp_path / "f_S1.npz")
+    assert full["vol0"].shape == vol.shape
+    assert full["vol0"].dtype == np.uint16
+
+
+@pytest.mark.unit
+def test_crop_diag_dir_resolves_relative_paths_against_the_project(tmp_path, monkeypatch):
+    """A relative BFS_CROP_DIAG_DIR lands under the project root, not the launch directory.
+
+    The Streamlit GUI's working directory is wherever the app happened to be started
+    from, so a bare relative path would scatter dumps outside the project.
+    """
+    from bfs2.preprocessing.crop import crop_diag_dir
+
+    monkeypatch.delenv("BFS_CROP_DIAG_DIR", raising=False)
+    assert crop_diag_dir({"project_root": str(tmp_path)}) is None  # unset -> disabled
+
+    monkeypatch.setenv("BFS_CROP_DIAG_DIR", "crop_diag")
+    assert crop_diag_dir({"project_root": str(tmp_path)}) == str(tmp_path / "crop_diag")
+    assert crop_diag_dir({"_project_root": str(tmp_path)}) == str(tmp_path / "crop_diag")
+    assert crop_diag_dir({}) == "crop_diag"  # no project configured -> relative to cwd
+    assert crop_diag_dir(None) == "crop_diag"
+
+    absolute = str(tmp_path / "elsewhere")
+    monkeypatch.setenv("BFS_CROP_DIAG_DIR", absolute)
+    assert crop_diag_dir({"project_root": "/some/other/project"}) == absolute
+
+
+@pytest.mark.unit
+def test_object_count_diag_pairs_each_volume_with_its_own_threshold(tmp_path, monkeypatch):
+    """A volume whose threshold could not be computed must not shift the dump's indices.
+
+    The dump zips volumes against per-volume thresholds positionally. Skipping a volume
+    without dropping it from that list paired ``vol{i}`` with another channel's threshold
+    and silently discarded the last channel — and the dump exists to replay the Z extent
+    offline, so a mismatched threshold there is worse than no dump at all.
+    """
+    import bfs2.segmentation.roi_detection as roi
+
+    monkeypatch.setenv("BFS_CROP_DIAG_DIR", str(tmp_path))
+    monkeypatch.setenv("BFS_CROP_DIAG_VOLUMES", "1")
+
+    skipped = np.zeros((6, 8, 8), np.float32)  # first channel yields no threshold
+    kept = np.full((6, 8, 8), 100.0, np.float32)
+    kept[2:5, 2:6, 2:6] = 3000.0
+
+    monkeypatch.setattr(roi, "_object_count_threshold", lambda v: (None, "failed") if v is skipped else (500.0, "otsu"))
+    assert roi._object_count_z_bounds([skipped, kept], 4, 4000, 1, use_gpu=False, pad=0, diag_tag="pair") == (2, 5)
+
+    dump = np.load(tmp_path / "pair.npz")
+    assert "vol1" not in dump.files  # only the one kept volume was dumped
+    assert np.array_equal(dump["vol0"], kept.astype(np.uint16))  # ...and it is the RIGHT one
+    assert float(dump["thr0"][0]) == 500.0
+
+
+@pytest.mark.unit
+def test_object_count_diag_is_noop_without_the_env_var(tmp_path, monkeypatch):
+    """No env var, no files — the diagnostic must cost nothing when unused."""
+    from bfs2.segmentation.roi_detection import _object_count_z_bounds
+
+    # Point at tmp_path first and prove a dump WOULD land there, then unset. Asserting an
+    # empty tmp_path after merely deleting the variable proves nothing: the dump never had
+    # a reason to touch that directory, so the assertion would hold even with the guard
+    # removed.
+    monkeypatch.setenv("BFS_CROP_DIAG_DIR", str(tmp_path))
+    vol = np.full((12, 64, 64), 100.0, np.float32)
+    vol[3:7, 20:32, 20:32] = 3000.0
+    assert _object_count_z_bounds([vol], 30, 4000, 1, use_gpu=False, pad=0, diag_tag="armed") == (3, 7)
+    assert [p.name for p in tmp_path.iterdir()] == ["armed.npz"]
+
+    monkeypatch.delenv("BFS_CROP_DIAG_DIR")
+    assert _object_count_z_bounds([vol], 30, 4000, 1, use_gpu=False, pad=0, diag_tag="f_S0") == (3, 7)
+    assert [p.name for p in tmp_path.iterdir()] == ["armed.npz"]  # nothing new written
+
+
+@pytest.mark.unit
+def test_object_count_z_bounds_warns_when_extent_covers_the_full_stack(caplog):
+    """A Z extent covering the whole stack is a non-detection and must say so loudly.
+
+    Silence here is what made ``crop_z_stop`` land on the last plane look like a
+    configuration choice instead of a failed threshold.
+    """
+    import logging
+
+    from bfs2.segmentation.roi_detection import _object_count_z_bounds
+
+    vol = np.full((8, 64, 64), 100.0, np.float32)
+    vol[:, 20:32, 20:32] = 3000.0  # a countable object on every slice
+
+    with caplog.at_level(logging.WARNING, logger="bfs2.segmentation.roi_detection"):
+        assert _object_count_z_bounds([vol], 30, 4000, 1, use_gpu=False, pad=0) == (0, 8)
+    assert "covers the FULL stack" in caplog.text
+
+
+@pytest.mark.unit
+def test_object_count_z_bounds_warns_when_pad_fills_the_stack(caplog):
+    """The warning keys on the RETURNED bounds, so ``pad`` cannot hide a non-detection.
+
+    ``crop.py`` ships ``crop_z_obj_pad=4``. Keying on the raw first/last detected slice
+    stayed silent whenever the count only zeroed out on the outermost few slices — the
+    padded extent was still the whole stack, i.e. exactly the "no Z crop" outcome the
+    warning exists for.
+    """
+    import logging
+
+    from bfs2.segmentation.roi_detection import _object_count_z_bounds
+
+    vol = np.full((20, 64, 64), 100.0, np.float32)
+    for z in range(2, 18):  # clear on Z 0-1 and 18-19 only, i.e. within pad=4 of both ends
+        vol[z, 20:32, 20:32] = 3000.0
+
+    with caplog.at_level(logging.WARNING, logger="bfs2.segmentation.roi_detection"):
+        assert _object_count_z_bounds([vol], 30, 4000, 1, use_gpu=False, pad=4) == (0, 20)
+    assert "covers the FULL stack" in caplog.text
+
+
+@pytest.mark.unit
+def test_object_count_z_bounds_logs_info_not_warning_when_extent_terminates(caplog):
+    """A real sub-range is an INFO line, not a warning.
+
+    Captures at INFO so the else-branch is actually asserted — capturing only WARNING
+    would pass even if that branch were deleted.
+    """
+    import logging
+
+    from bfs2.segmentation.roi_detection import _object_count_z_bounds
+
+    vol = np.full((12, 64, 64), 100.0, np.float32)
+    for z in range(3, 7):
+        vol[z, 20:32, 20:32] = 3000.0
+
+    with caplog.at_level(logging.INFO, logger="bfs2.segmentation.roi_detection"):
+        assert _object_count_z_bounds([vol], 30, 4000, 1, use_gpu=False, pad=0) == (3, 7)
+    assert "Object-count Z-extent: Z[3:7] of 12" in caplog.text
+    assert "first=3 last=6" in caplog.text
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+@pytest.mark.unit
+def test_detect_xy_bbox_mip_otsu_passes_brute_force_to_morphology(monkeypatch):
+    """Morphology must be called with ``brute_force=True``.
+
+    cupyx's ``_binary_erosion`` raises ``NotImplementedError("only brute_force iteration
+    has been implemented")`` for a center-true structure with ``iterations > 1``, so
+    without the flag every GPU call fell back to scipy morphology over a full-frame MIP,
+    once per scene. Cannot be exercised on CI (no GPU), so pin the argument instead.
+    """
+    import scipy.ndimage as sp_nd
+
+    from bfs2.segmentation.roi_detection import detect_xy_bbox_mip_otsu
+
+    seen = []
+    for name in ("binary_closing", "binary_opening"):
+        original = getattr(sp_nd, name)
+
+        def spy(mask, *args, _original=original, _name=name, **kwargs):
+            seen.append((_name, kwargs.get("brute_force")))
+            return _original(mask, *args, **kwargs)
+
+        monkeypatch.setattr(sp_nd, name, spy)
+
+    vol = np.full((8, 200, 200), 30.0, np.float32)
+    vol[:, 60:140, 70:150] = 400.0
+    assert detect_xy_bbox_mip_otsu(vol, close_iter=10, open_iter=3, use_gpu=False) is not None
+    assert seen == [("binary_closing", True), ("binary_opening", True)]
+
+
+@pytest.mark.unit
+def test_detect_xy_bbox_mip_otsu_brute_force_does_not_change_the_box():
+    """``brute_force`` is a performance/implementation switch, not a semantic one — the
+    detected box must match what the pre-fix (default) morphology produced."""
+    import scipy.ndimage as sp_nd
+
+    from bfs2.segmentation.roi_detection import detect_xy_bbox_mip_otsu
+
+    vol = np.full((8, 200, 200), 30.0, np.float32)
+    vol[:, 60:140, 70:150] = 400.0
+    vol[:, 10:14, 10:14] = 900.0  # scatter speck the opening should drop
+
+    box = detect_xy_bbox_mip_otsu(vol, close_iter=10, open_iter=3, use_gpu=False)
+
+    mip = vol.max(axis=0)
+    lo, hi = float(np.percentile(mip, 1.0)), float(np.percentile(mip, 98.5))
+    s = np.clip((mip - lo) / (hi - lo) * 255.0, 0.0, 255.0)
+    from bfs2.segmentation.roi_detection import _otsu_threshold_stretched
+
+    mask = s > _otsu_threshold_stretched(s, np)
+    mask = sp_nd.binary_opening(sp_nd.binary_closing(mask, iterations=10), iterations=3)
+    lbl, _n = sp_nd.label(mask)
+    counts = np.bincount(lbl.ravel())
+    counts[0] = 0
+    ys, xs = np.where(lbl == int(np.argmax(counts)))
+    assert box == (int(ys.min()), int(ys.max()) + 1, int(xs.min()), int(xs.max()) + 1)
 
 
 @pytest.mark.unit

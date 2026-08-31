@@ -74,7 +74,7 @@ LOCK_EXTRAS = [
 ]
 
 # (output filename, python version, uv --python-platform tag).
-# manylinux_2_34 is the floor for current cupy/pyqt6 wheels; win_amd64 is the
+# manylinux_2_34 is the floor for current cupy/pyside6 wheels; win_amd64 is the
 # only Windows tag we ship for.
 #
 # No py314t target, and there cannot be one: `uv pip compile --python-version`
@@ -208,17 +208,29 @@ def generate_env_bfs2_cpu(core: dict[str, str], opt: dict) -> str:
           - torch{torch_ver}
           - torchvision{torchvision_ver}
 
-          # Napari + PyQt6 — installed via pip because conda-forge's napari
+          # Napari + PySide6 — installed via pip because conda-forge's napari
           # feedstock pins pyqt<6.0 (napari-base 0.7.0 pyhc364b38_1 metadata),
-          # making conda-side pyqt>=6.10 unsatisfiable.
-          - napari{core.get("napari", "")}
-          - PyQt6{core.get("pyqt6", "")}
+          # making the conda-side Qt binding unsatisfiable. PySide6 (LGPL)
+          # replaces PyQt6 (GPL-3.0) for BSD-3-Clause licence compatibility.
+          - napari[pyside6]{core.get("napari[pyside6]", "")}
+          - PySide6{core.get("pyside6", "")}
 
           # Cellpose 4 (for segmentation)
           - cellpose{core.get("cellpose", "")}
 
-          # Organelle segmentation
-          - nellie{core.get("nellie", "")}
+          # Organelle segmentation — NOT installed here ON PURPOSE (licensing).
+          # nellie declares `napari[all]`, which expands to `napari[pyqt]` and
+          # pulls GPL-3.0 PyQt6 into the environment. BFS2 only uses nellie's
+          # headless modules (im_info.verifier, segmentation.filtering/
+          # labelling/networking) — none of which touch napari — so the plugin
+          # extra is pure over-declaration upstream.
+          #
+          # Every nellie runtime dependency (numpy, scipy, scikit-image, nd2,
+          # ome-types, pandas, matplotlib, imagecodecs, packaging, napari) is
+          # already installed by this environment, so add it without deps:
+          #     pip install --no-deps "nellie{core.get("nellie", "")}"
+          # Remove this note and restore the plain entry once nellie moves
+          # napari behind an extra upstream.
 
           # Image processing
           - opencv-python-headless{core.get("opencv-python-headless", "")}
@@ -226,7 +238,9 @@ def generate_env_bfs2_cpu(core: dict[str, str], opt: dict) -> str:
           # Image I/O (bioio ecosystem)
           - bioio{core.get("bioio", "")}
           - bioio-nd2{core.get("bioio-nd2", "")}
-          - bioio-czi{core.get("bioio-czi", "")}
+          # CZI via pylibczirw (LGPL). The bioio-czi plugin is GPL-3.0 and is
+          # opt-in only: `pip install bfs2[czi]`.
+          - pylibczirw{core.get("pylibczirw", "")}
           - bioio-tifffile{core.get("bioio-tifffile", "")}
           - bioio-ome-zarr{core.get("bioio-ome-zarr", "")}
           - bioio-ome-tiff{core.get("bioio-ome-tiff", "")}
@@ -366,11 +380,12 @@ def generate_env_bfs2_gpu(core: dict[str, str], opt: dict, variant: str = "cu132
           - torch{torch_ver}
           - torchvision{torchvision_ver}
 
-          # Napari + PyQt6 — installed via pip because conda-forge's napari
+          # Napari + PySide6 — installed via pip because conda-forge's napari
           # feedstock pins pyqt<6.0 (napari-base 0.7.0 pyhc364b38_1 metadata),
-          # making conda-side pyqt>=6.10 unsatisfiable.
-          - napari{core.get("napari", "")}
-          - PyQt6{core.get("pyqt6", "")}
+          # making the conda-side Qt binding unsatisfiable. PySide6 (LGPL)
+          # replaces PyQt6 (GPL-3.0) for BSD-3-Clause licence compatibility.
+          - napari[pyside6]{core.get("napari[pyside6]", "")}
+          - PySide6{core.get("pyside6", "")}
 
           # GPU acceleration
           - cupy-cuda13x{cupy_ver}
@@ -383,8 +398,19 @@ def generate_env_bfs2_gpu(core: dict[str, str], opt: dict, variant: str = "cu132
           # Cellpose 4 (for segmentation, will use GPU automatically)
           - cellpose{core.get("cellpose", "")}
 
-          # Organelle segmentation
-          - nellie{core.get("nellie", "")}
+          # Organelle segmentation — NOT installed here ON PURPOSE (licensing).
+          # nellie declares `napari[all]`, which expands to `napari[pyqt]` and
+          # pulls GPL-3.0 PyQt6 into the environment. BFS2 only uses nellie's
+          # headless modules (im_info.verifier, segmentation.filtering/
+          # labelling/networking) — none of which touch napari — so the plugin
+          # extra is pure over-declaration upstream.
+          #
+          # Every nellie runtime dependency (numpy, scipy, scikit-image, nd2,
+          # ome-types, pandas, matplotlib, imagecodecs, packaging, napari) is
+          # already installed by this environment, so add it without deps:
+          #     pip install --no-deps "nellie{core.get("nellie", "")}"
+          # Remove this note and restore the plain entry once nellie moves
+          # napari behind an extra upstream.
 
           # Image processing
           - opencv-python-headless{core.get("opencv-python-headless", "")}
@@ -392,7 +418,9 @@ def generate_env_bfs2_gpu(core: dict[str, str], opt: dict, variant: str = "cu132
           # Image I/O (bioio ecosystem)
           - bioio{core.get("bioio", "")}
           - bioio-nd2{core.get("bioio-nd2", "")}
-          - bioio-czi{core.get("bioio-czi", "")}
+          # CZI via pylibczirw (LGPL). The bioio-czi plugin is GPL-3.0 and is
+          # opt-in only: `pip install bfs2[czi]`.
+          - pylibczirw{core.get("pylibczirw", "")}
           - bioio-tifffile{core.get("bioio-tifffile", "")}
           - bioio-ome-zarr{core.get("bioio-ome-zarr", "")}
           - bioio-ome-tiff{core.get("bioio-ome-tiff", "")}
@@ -489,7 +517,9 @@ def generate_env_cp3(core: dict[str, str], opt: dict) -> str:
           # BioIO readers (for ND2/CZI input)
           - bioio{core.get("bioio", "")}
           - bioio-nd2{core.get("bioio-nd2", "")}
-          - bioio-czi{core.get("bioio-czi", "")}
+          # CZI via pylibczirw (LGPL). The bioio-czi plugin is GPL-3.0 and is
+          # opt-in only: `pip install bfs2[czi]`.
+          - pylibczirw{core.get("pylibczirw", "")}
           - bioio-ome-tiff{core.get("bioio-ome-tiff", "")}
 
     # This environment is ONLY for denoising operations.
@@ -765,8 +795,9 @@ def write_if_changed(path: Path, content: str) -> bool:
 FORK_SCALAR_CONSTANTS = [
     "PYLIBCZIRW_CP314_RELEASE",
     "PYLIBCZIRW_CP314_VERSION",
-    "AICSPYLIBCZI_CP314_RELEASE",
-    "AICSPYLIBCZI_CP314_VERSION",
+    # No AICSPYLIBCZI_* entries: BFS2 reads CZI through pylibczirw (LGPLv3) and
+    # no longer imports aicspylibczi (GPL-3.0), so the installer stopped
+    # pre-installing it and its fork-wheel pins were removed with it.
     "OPENCV_CP314_RELEASE",
     "OPENCV_CP314T_VERSION",
     "TENSORRT_CP314_RELEASE",
@@ -779,8 +810,6 @@ FORK_SCALAR_CONSTANTS = [
 FORK_SHA_CONSTANTS = [
     "PYLIBCZIRW_CP314_SHA256",
     "PYLIBCZIRW_CP314T_SHA256",
-    "AICSPYLIBCZI_CP314_SHA256",
-    "AICSPYLIBCZI_CP314T_SHA256",
     "OPENCV_CP314T_SHA256",
     "TENSORRT_CP314_SHA256",
     "TENSORRT_CP314T_SHA256",

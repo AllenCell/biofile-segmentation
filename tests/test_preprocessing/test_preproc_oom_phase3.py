@@ -298,27 +298,31 @@ def test_p15_czi_median_projects_in_bands(tmp_path, monkeypatch):
     stack = (rng.random((9, 20, 12)) * 4000).astype(np.uint16)
     region_calls: list[tuple[int, int, int, int]] = []
 
-    class _BBox:
-        def __init__(self, x, y, w, h):
-            self.x, self.y, self.w, self.h = x, y, w, h
+    class _FakeCZIReader:
+        num_z = stack.shape[0]
 
-    class _FakeCziFile:
         def __init__(self, _path):
             pass
 
-        def get_mosaic_bounding_box(self):
-            return _BBox(0, 0, stack.shape[2], stack.shape[1])
+        def __enter__(self):
+            return self
 
-        def read_mosaic(self, region=None, C=0, S=0):
-            if region is None:
+        def __exit__(self, *_args):
+            return False
+
+        def scene_shape(self, _s=0):
+            return stack.shape[1], stack.shape[2]
+
+        def read_zstack(self, t=0, c=0, s=0, max_workers=8, crop=None):
+            if crop is None:
                 return stack  # full read (fallback path)
-            x, y, w, h = region
-            region_calls.append((x, y, w, h))
-            return stack[:, y : y + h, x : x + w]
+            z0, z1, y0, y1, x0, x1 = crop
+            region_calls.append((x0, y0, x1 - x0, y1 - y0))
+            return stack[z0:z1, y0:y1, x0:x1]
 
-    fake_mod = types.ModuleType("aicspylibczi")
-    fake_mod.CziFile = _FakeCziFile
-    monkeypatch.setitem(sys.modules, "aicspylibczi", fake_mod)
+    fake_mod = types.ModuleType("bfs2.io.czi_reader")
+    fake_mod.CZIReader = _FakeCZIReader
+    monkeypatch.setitem(sys.modules, "bfs2.io.czi_reader", fake_mod)
     # Force multiple Y-bands so banding (not a single full read) is exercised.
     monkeypatch.setattr(br_mod, "_BR_MEDIAN_Y_BAND", 6)
 

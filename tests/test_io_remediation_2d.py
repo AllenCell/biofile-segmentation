@@ -29,17 +29,29 @@ class TestI1FsspecByteRange:
 
         captured = {}
 
+        class _Raw:
+            def read(self, decode_content=False):
+                captured["decode_content"] = decode_content
+                return b"abcdef"
+
         class _Resp:
-            content = b"abcdef"
             status_code = 206
+            raw = _Raw()
 
             def raise_for_status(self):
                 pass
 
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
         class _Session:
-            def get(self, url, headers=None, timeout=None):
+            def get(self, url, headers=None, timeout=None, stream=False):
                 captured["url"] = url
                 captured["headers"] = headers
+                captured["stream"] = stream
                 return _Resp()
 
         monkeypatch.setattr(rfu, "_get_http_session", lambda url: _Session())
@@ -48,6 +60,11 @@ class TestI1FsspecByteRange:
         assert out == b"abcdef"
         # Exact, inclusive HTTP Range header for [100, 106).
         assert captured["headers"]["Range"] == "bytes=100-105"
+        # The body is read in ONE pass (stream=True + raw.read) rather than via
+        # resp.content, which materialises it in 10 KB chunks and joins them —
+        # measured 2.3x slower at the 8-30 MB ranges this reader issues.
+        assert captured["stream"] is True
+        assert captured["decode_content"] is True
 
     def test_s3_routes_through_fsspec_not_requests(self, monkeypatch):
         import bfs2.io.remote_file_utils as rfu
@@ -106,12 +123,17 @@ class TestI2ExactChunkRead:
         assert ranges == [(500, len(full))]
         assert out == full
 
-    def test_known_total_short_tops_up_to_authoritative_length(self, monkeypatch):
-        """Regression: chunkmap size under-reports name+data -> re-fetch full chunk.
+    def test_known_total_short_tops_up_with_tail_only(self, monkeypatch):
+        """Regression: chunkmap size under-reports name+data -> top up the shortfall.
 
         Mirrors the real-world ND2 where the cached chunkmap ``size`` was 4072
         bytes short of the header's ``name_len + data_len``, truncating the frame
         ("Frame data too small"). The helper must top up to the header length.
+
+        The top-up fetches only the MISSING TAIL, not the whole range again. Every
+        Z-slice hits this path on such a file, so re-fetching the full range meant
+        two complete transfers per slice — measured 8.0x the returned bytes on the
+        wire, halved to 4.0x (the interleaved-format floor) by the tail-only read.
         """
         import bfs2.io.remote_file_utils as rfu
 
@@ -123,14 +145,17 @@ class TestI2ExactChunkRead:
 
         def _fake_range(url, offset, size):
             ranges.append((offset, size))
-            return full[:size]
+            # Honour the offset: a tail top-up that returned the range's head would
+            # assemble corrupt bytes, and this test has to be able to see that.
+            return full[offset : offset + size]
 
         monkeypatch.setattr(rfu, "_fetch_byte_range", _fake_range)
 
         out = rfu._fetch_chunk_remote("s3://b/k.nd2", offset=0, known_total=short_total)
-        # First the short read, then a re-fetch of the authoritative full length.
-        assert ranges == [(0, short_total), (0, len(full))]
-        assert out == full
+        # The short read, then ONLY the 64-byte shortfall — same request count as a
+        # full re-fetch, but the second request is a few bytes instead of the range.
+        assert ranges == [(0, short_total), (short_total, 64)]
+        assert out == full  # and the assembled chunk is still byte-exact
 
     def test_known_total_oversized_is_harmless(self, monkeypatch):
         """chunkmap size larger than the real chunk -> single read, no top-up."""

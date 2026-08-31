@@ -61,10 +61,14 @@ dependencies = [
     # Image I/O
     "bioio>=3.2",
     "bioio-nd2>=1.6",
-    "bioio-czi>=2.6",
     "bioio-ome-zarr>=3.2",
     "bioio-ome-tiff>=1.4",
     "bioio-tifffile>=1.3",
+    # Zeiss CZI reading. Imported directly by bfs2/io/czi_reader.py and
+    # czi_channel_metadata.py (as `_pylibCZIrw`); previously arrived only
+    # transitively via bioio-czi, which is now an opt-in extra. LGPLv3 —
+    # imported, never vendored.
+    "pylibczirw>=6.1",
     "tifffile>=2026.2",
     "imageio>=2.37",
     "imageio-ffmpeg>=0.6",
@@ -88,8 +92,14 @@ dependencies = [
     "opencv-python-headless>=4.13",
     "imagecodecs>=2026.1",
 
-    # Visualization
-    "napari>=0.8",
+    # Visualization. The `pyside6` extra selects napari's LGPL Qt binding (and
+    # applies napari's own known-bad-version exclusions); plain `napari` ships
+    # no binding, and `napari[all]`/`napari[pyqt]` would pull GPL PyQt6.
+    "napari[pyside6]>=0.8",
+    # Declared explicitly because it used to arrive through nellie's
+    # `napari[all]`; the `pyside6` extra does not include it. Its own PyQt6
+    # dependency is confined to its `dev` extra, so this adds no GPL code.
+    "napari-plugin-manager>=0.1.11",
     "napari-ome-zarr>=0.6",
     "napari-arboretum>=0.2.0",
     "magicgui>=0.10",
@@ -116,8 +126,15 @@ dependencies = [
     "geff>=1.0",
     "natsort>=8.4",
 
-    # PyQt for napari (Windows/Linux GUI)
-    "pyqt6>=6.10",
+    # Qt bindings for napari (Windows/Linux GUI). PySide6 (the Qt Company's
+    # official bindings) is used instead of PyQt6 because PyQt6 is GPL-3.0-only
+    # absent a commercial licence, which is incompatible with this project's
+    # BSD-3-Clause licence. PySide6 is LGPL-3.0-only OR GPL-2.0-only OR
+    # GPL-3.0-only — we take the LGPL option, which permits use by import.
+    # All Qt access in bfs2/ goes through the binding-agnostic `qtpy`, so no
+    # source changes are needed. The exclusions mirror napari's own: 6.11.0 and
+    # 6.11.1 are known-broken with napari.
+    "pyside6>=6.10,!=6.11.0,!=6.11.1",
 ]
 
 [project.optional-dependencies]
@@ -171,6 +188,30 @@ logging = [
 features = [
     "centrosome>=1.3",
     "mahotas>=1.4",
+]
+
+# Zeiss CZI support through the BioIO plugin layer (`BioImage(...)` on a .czi).
+#
+# OPT-IN ON PURPOSE — LICENSING. bioio-czi is GPL-3.0 and pulls in aicspylibczi
+# (GPL-3.0, no linking exception). Shipping either by default would make the
+# distributed combination GPL, contradicting this project's BSD-3-Clause
+# licence. Keeping them opt-in means the default install carries no GPL code and
+# the user, not this project, assembles any GPL combination.
+#
+# BFS2's own CZI paths (bfs2/io/czi_reader.py, czi_channel_metadata.py) use
+# pylibczirw (LGPLv3) directly and work WITHOUT this extra — that covers
+# preprocessing/extraction, metadata, crop preview, black reference, and
+# filelist generation. Only two things still need the BioIO plugin path:
+#   1. OME-Zarr conversion of a .czi (postprocessing/omezarr_converter.py)
+#   2. `s3://`-scheme CZI URLs — libCZI streams local paths and http(s) only,
+#      so a presigned HTTPS URL works without this extra but `s3://` does not
+# See docs/installation.md ("Optional: Zeiss CZI plugin support") for how to add
+# it to an existing install.
+#
+# Deliberately excluded from `all` (same rationale as `cpdino`) so no aggregate
+# install pulls GPL code in silently.
+czi = [
+    "bioio-czi>=2.6",
 ]
 
 # Pydantic validation (optional boundary validation)
@@ -349,6 +390,24 @@ Repository = "https://github.com/AllenCell/biofile-segmentation"
 Changelog = "https://github.com/AllenCell/biofile-segmentation/blob/main/docs/CHANGELOG.md"
 "Bug Tracker" = "https://github.com/AllenCell/biofile-segmentation/issues"
 Discussions = "https://github.com/AllenCell/biofile-segmentation/discussions"
+
+[tool.uv]
+# LICENSING OVERRIDE — keeps GPL PyQt6 out of the resolve.
+#
+# nellie declares `napari[all]`, which expands to `napari[pyqt]` -> PyQt6
+# (GPL-3.0-only), incompatible with this project's BSD-3-Clause licence. Nothing
+# in BFS2 needs the PyQt6 binding specifically: all Qt access goes through
+# `qtpy`, and we supply the LGPL PySide6 binding via `napari[pyside6]`.
+#
+# This rewrites every transitive requirement on napari to the pyside6 extra, so
+# uv-resolved artifacts (the locked requirements files, the standalone
+# installer, and the conda envs) contain no GPL code.
+#
+# CAVEAT: uv overrides do NOT apply to a plain `pip install bfs2` from PyPI —
+# pip has no override mechanism, so that path still resolves nellie's
+# `napari[all]` and pulls PyQt6. The durable fix is upstream: nellie should
+# depend on `napari` rather than `napari[all]`.
+override-dependencies = ["napari[pyside6]>=0.8"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

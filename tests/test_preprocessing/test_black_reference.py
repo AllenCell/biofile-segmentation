@@ -8,6 +8,8 @@ Tests the black reference subtraction functionality including:
 - Batch processing
 """
 
+import sys
+import types
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
@@ -948,6 +950,87 @@ def test_plan_inner_workers_does_not_explode():
             assert max(1, batch_workers) * inner <= max(cpu_workers, max(1, batch_workers))
 
 
+def _install_fake_czi_reader(monkeypatch, reader_cls):
+    """Put a fake ``bfs2.io.czi_reader`` in ``sys.modules`` (pylibczirw is absent in CI)."""
+    fake = types.ModuleType("bfs2.io.czi_reader")
+    if reader_cls is not None:
+        fake.CZIReader = reader_cls
+    monkeypatch.setitem(sys.modules, "bfs2.io.czi_reader", fake)
+
+
+@pytest.mark.unit
+def test_read_channel_from_metadata_czi_returns_c0(tmp_path, monkeypatch):
+    """A CZI BR file with no channel in its name opens via CZIReader and defaults to C0."""
+    from bfs2.preprocessing.black_reference import read_channel_from_metadata
+
+    opened: list[str] = []
+
+    class _FakeCZIReader:
+        def __init__(self, path):
+            opened.append(path)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    _install_fake_czi_reader(monkeypatch, _FakeCZIReader)
+    br_file = tmp_path / "sample_BR.czi"
+    br_file.write_bytes(b"")
+
+    assert read_channel_from_metadata(br_file) == "C0"
+    assert opened == [str(br_file)]
+
+
+@pytest.mark.unit
+def test_read_channel_from_metadata_czi_without_pylibczirw_defaults_to_c0(tmp_path, monkeypatch):
+    """A missing pylibczirw surfaces as the documented C0 fallback, not a crash."""
+    from bfs2.preprocessing.black_reference import read_channel_from_metadata
+
+    _install_fake_czi_reader(monkeypatch, None)  # no CZIReader attribute -> ImportError
+    br_file = tmp_path / "sample_BR.czi"
+    br_file.write_bytes(b"")
+
+    assert read_channel_from_metadata(br_file) == "C0"
+
+
+@pytest.mark.unit
+def test_median_project_stack_czi_falls_back_to_full_read(tmp_path, monkeypatch):
+    """When the banded (cropped) read fails, the full-stack median is used instead."""
+    from bfs2.preprocessing.black_reference import median_project_stack
+
+    rng = np.random.default_rng(586)
+    stack = (rng.random((7, 12, 9)) * 4000).astype(np.uint16)
+
+    class _FakeCZIReader:
+        num_z = stack.shape[0]
+
+        def __init__(self, _path):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def scene_shape(self, _s=0):
+            return stack.shape[1], stack.shape[2]
+
+        def read_zstack(self, t=0, c=0, s=0, max_workers=8, crop=None):
+            if crop is not None:
+                raise RuntimeError("region reads unsupported")
+            return stack
+
+    _install_fake_czi_reader(monkeypatch, _FakeCZIReader)
+    czi_path = tmp_path / "sample.czi"
+    czi_path.write_bytes(b"")
+
+    out = median_project_stack(czi_path, scene_index=0)
+    np.testing.assert_array_equal(out, np.median(stack, axis=0).astype(stack.dtype))
+
+
 class TestCenterCropBr:
     """center_crop_br: full-FOV BR matched to a scene's raw crop dims when no crop_region exists."""
 
@@ -973,3 +1056,47 @@ class TestCenterCropBr:
         br = np.zeros((100, 100), dtype=np.uint16)
         with pytest.raises(ValueError, match="smaller than raw crop"):
             center_crop_br(br, 200, 200)
+
+
+@pytest.mark.unit
+def test_median_project_stack_czi_propagates_memory_error(tmp_path, monkeypatch):
+    """An allocation failure must not fall back to reading the whole stack.
+
+    The banded read exists precisely to avoid materializing the full
+    (Z, Y, X) volume (P15); responding to a MemoryError by asking for more
+    memory would turn a recoverable failure into a worse one.
+    """
+    from bfs2.preprocessing.black_reference import median_project_stack
+
+    full_reads: list[int] = []
+
+    class _FakeCZIReader:
+        num_z = 4
+
+        def __init__(self, _path):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def scene_shape(self, _s=0):
+            return 8, 6
+
+        def read_zstack(self, t=0, c=0, s=0, max_workers=8, crop=None):
+            if crop is None:
+                full_reads.append(1)
+                return np.zeros((4, 8, 6), dtype=np.uint16)
+            raise MemoryError("cannot allocate band")
+
+    _install_fake_czi_reader(monkeypatch, _FakeCZIReader)
+    czi_path = tmp_path / "sample.czi"
+    czi_path.write_bytes(b"")
+
+    # median_project_stack wraps failures in ValueError, so assert on the cause.
+    with pytest.raises(ValueError) as excinfo:
+        median_project_stack(czi_path, scene_index=0)
+    assert isinstance(excinfo.value.__cause__, MemoryError)
+    assert not full_reads, "the full-stack fallback must not run after a MemoryError"

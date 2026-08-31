@@ -237,6 +237,107 @@ class TestMetadataExtractor:
         assert isinstance(err, AttributeError)
 
 
+_CZI_SCENE_XML = """<ImageDocument><Metadata><Information><Image><Dimensions>
+  <Channels>
+    <Channel Name="EGFP"/>
+    <Channel Name="mScarlet3"/>
+  </Channels>
+  <S><Scenes>
+    <Scene Index="65" Name="P1"><Shape Name="D9"/></Scene>
+    <Scene Index="66" Name="P2"/>
+  </Scenes></S>
+</Dimensions></Image></Information></Metadata></ImageDocument>"""
+
+
+def _install_fake_czi_reader(monkeypatch, **overrides):
+    """Install a fake ``bfs2.io.czi_reader`` (pylibczirw is absent in CI)."""
+    import sys
+    import types
+
+    attrs = {
+        "num_channels": 2,
+        "num_timepoints": 3,
+        "num_z": 4,
+        "num_scenes": 2,
+        "scene_indices": [65, 66],
+        "pixel_size_xy": 0.325,
+        "pixel_size_y": 0.325,
+        "pixel_size_z": 1.0,
+    }
+    attrs.update(overrides)
+
+    class _FakeCZIReader:
+        def __init__(self, _path):
+            for key, value in attrs.items():
+                setattr(self, key, value)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def scene_shape(self, _s=0):
+            return 128, 256
+
+        def get_xml_metadata(self):
+            return _CZI_SCENE_XML
+
+    fake = types.ModuleType("bfs2.io.czi_reader")
+    fake.CZIReader = _FakeCZIReader
+    monkeypatch.setitem(sys.modules, "bfs2.io.czi_reader", fake)
+
+
+@pytest.mark.unit
+class TestExtractMetadataCzi:
+    """The CZI fast path reads via pylibczirw, never the GPL bioio-czi plugin."""
+
+    def test_czi_metadata_read_without_bioio(self, monkeypatch):
+        from bfs2.io.metadata_extractor import _extract_metadata_czi
+
+        _install_fake_czi_reader(monkeypatch)
+        meta = _extract_metadata_czi("sample.czi")
+
+        assert meta.file_type == "czi"
+        assert meta.dims == "TCZYX"
+        assert meta.shape == (3, 2, 4, 128, 256)
+        assert (meta.n_timepoints, meta.n_channels, meta.n_scenes) == (3, 2, 2)
+        assert meta.voxel_size_z_um == 1.0
+        assert meta.channel_names == ["EGFP", "mScarlet3"]
+        # Scene 65 carries a well-plate Shape name; 66 does not.
+        assert meta.scene_names == ["P1-D9", "P2"]
+
+    def test_czi_metadata_scene_selection_narrows_scene_names(self, monkeypatch):
+        from bfs2.io.metadata_extractor import _extract_metadata_czi
+
+        _install_fake_czi_reader(monkeypatch)
+        meta = _extract_metadata_czi("sample.czi", scene=1)
+        assert meta.scene_names == ["P2"]
+
+    def test_czi_metadata_rejects_out_of_range_scene(self, monkeypatch):
+        from bfs2.io.metadata_extractor import _extract_metadata_czi
+
+        _install_fake_czi_reader(monkeypatch)
+        with pytest.raises(ValueError, match="out of range"):
+            _extract_metadata_czi("sample.czi", scene=7)
+
+    def test_czi_metadata_missing_voxel_size_raises(self, monkeypatch):
+        """Silent 1.0 um defaults corrupt anisotropy — fail loudly like ND2 does."""
+        from bfs2.io.metadata_extractor import _extract_metadata_czi
+
+        _install_fake_czi_reader(monkeypatch, pixel_size_z=None)
+        with pytest.raises(ValueError, match="missing physical voxel size"):
+            _extract_metadata_czi("sample.czi")
+
+    def test_czi_metadata_falls_back_to_indexed_channel_names(self, monkeypatch):
+        """Fewer names in the XML than channels means the XML can't be trusted."""
+        from bfs2.io.metadata_extractor import _extract_metadata_czi
+
+        _install_fake_czi_reader(monkeypatch, num_channels=3)
+        meta = _extract_metadata_czi("sample.czi")
+        assert meta.channel_names == ["Channel_0", "Channel_1", "Channel_2"]
+
+
 @pytest.mark.unit
 class TestRemoteND2DimensionInference:
     """Tests for RemoteND2Reader dimension inference from sequence_count."""
@@ -1723,3 +1824,83 @@ class TestIOIntegration:
         assert len(result) == 100
         assert "area" in result.columns
         assert "intensity" in result.columns
+
+
+@pytest.mark.unit
+class TestCZIReaderStreamClass:
+    """Remote CZI must select libCZI's curl stream, not the local-file reader.
+
+    ``czi_reader(path, cache)`` is the local-file overload: handed an http(s)
+    URL it fails with ``Error opening the file "<url>"`` without ever
+    attempting a fetch. Since bioio-czi became opt-in, that failure is
+    terminal for remote CZI rather than falling back to the plugin, so the
+    stream class has to be named explicitly.
+    """
+
+    @staticmethod
+    def _reader_with_recording_backend(monkeypatch, path):
+        """Build a CZIReader bypassing __init__ and record the open call."""
+        import sys
+        import threading
+        import types
+
+        calls = []
+
+        class _RecordingReader:
+            def __init__(self, *args):
+                calls.append(args)
+
+        fake = types.ModuleType("_pylibCZIrw")
+        fake.czi_reader = _RecordingReader
+        fake.SubBlockCacheOptions = type(
+            "SubBlockCacheOptions",
+            (),
+            {"__init__": lambda self: setattr(self, "pruneOptions", types.SimpleNamespace())},
+        )
+        fake.CacheType = type("CacheType", (), {"Standard": "Standard"})
+        fake.PixelType = type("PixelType", (), {"Gray8": 0, "Gray16": 1, "Gray32": 2, "Gray32Float": 3})
+        fake.RgbFloatColor = type("RgbFloatColor", (), {"r": 0.0, "g": 0.0, "b": 0.0})
+        fake.IntRect = type("IntRect", (), {})
+        fake.DimensionIndex = type("DimensionIndex", (), {})
+        monkeypatch.setitem(sys.modules, "_pylibCZIrw", fake)
+        monkeypatch.delitem(sys.modules, "bfs2.io.czi_reader", raising=False)
+
+        from bfs2.io.czi_reader import CZIReader, _is_remote_path
+
+        reader = object.__new__(CZIReader)
+        reader.path = path
+        reader._cache_size_mb = 64
+        # The production predicate, not a copy: this test exists to prove a
+        # remote path picks the curl stream, so it must not decide "remote" itself.
+        reader._is_remote = _is_remote_path(path)
+        # __del__ -> close() touches these, so a bypassed __init__ must set them.
+        reader._pool_readers = []
+        reader._pool_lock = threading.Lock()
+        reader._reader = None
+        reader._open_reader()
+        return calls
+
+    @pytest.mark.parametrize("url", ["http://host/x.czi", "https://s3.us-west-2.amazonaws.com/b/x.czi"])
+    def test_http_url_opens_with_the_curl_stream(self, monkeypatch, url):
+        calls = self._reader_with_recording_backend(monkeypatch, url)
+        assert calls[0][0] == "curl", f"remote CZI must use the curl stream, got {calls[0][0]!r}"
+        assert calls[0][1] == url
+
+    def test_local_path_opens_with_the_standard_stream(self, monkeypatch):
+        calls = self._reader_with_recording_backend(monkeypatch, "/data/sample.czi")
+        assert calls[0][0] == "standard"
+        assert calls[0][1] == "/data/sample.czi"
+
+    def test_only_compressed_subblocks_are_cached_on_every_transport(self, monkeypatch):
+        """Caching uncompressed blocks is slower for a first read, remote included.
+
+        0f9f28f set this False for remote, following pylibCZIrw's own reader on
+        the theory that the connection dominates. Measured on a warm page cache,
+        best-of-3: w=4 took 0.063s with False against 0.037s with True, and it
+        scaled worst of the cache configurations tried. It only pays when the
+        same subblocks are re-read, which single-pass extraction never does.
+        """
+        remote = self._reader_with_recording_backend(monkeypatch, "https://host/x.czi")
+        local = self._reader_with_recording_backend(monkeypatch, "/data/x.czi")
+        assert remote[0][2].cacheOnlyCompressed is True
+        assert local[0][2].cacheOnlyCompressed is True

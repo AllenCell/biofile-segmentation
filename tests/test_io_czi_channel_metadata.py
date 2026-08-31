@@ -13,6 +13,7 @@ from bfs2.io.czi_channel_metadata import (
     CZIAcquisitionMetadata,
     CZIChannelMetadata,
     merge_channel_metadata,
+    parse_czi_scene_names,
     parse_czi_xml_metadata,
 )
 
@@ -179,3 +180,112 @@ def test_merge_channel_metadata_handles_empty_czi():
     base = ["a", "b"]
     merged = merge_channel_metadata(base, [])
     assert merged == [{"label": "a"}, {"label": "b"}]
+
+
+_SCENES_XML = """<ImageDocument><Metadata><Information><Image><Dimensions>
+  <S><Scenes>
+    <Scene Index="65" Name="P1"><Shape Name="D9"/></Scene>
+    <Scene Index="66" Name="P2"/>
+    <Scene Index="67"/>
+  </Scenes></S>
+</Dimensions></Image></Information></Metadata></ImageDocument>"""
+
+
+@pytest.mark.unit
+def test_parse_czi_scene_names_maps_non_zero_based_indices():
+    """Names resolve by the file's real scene Index, not list position."""
+    names = parse_czi_scene_names(_SCENES_XML, [65, 66])
+    assert names == ["P1-D9", "P2"]
+
+
+@pytest.mark.unit
+def test_parse_czi_scene_names_keeps_placeholder_for_unnamed_scenes():
+    """A Scene with no Name keeps its positional placeholder."""
+    names = parse_czi_scene_names(_SCENES_XML, [65, 67])
+    assert names == ["P1-D9", "Scene 1"]
+
+
+@pytest.mark.unit
+def test_parse_czi_scene_names_handles_wrapped_and_bare_roots():
+    """Some CZI documents omit the ImageDocument wrapper; the tag fallback finds Scenes."""
+    bare = _SCENES_XML.replace("<ImageDocument><Metadata>", "<Metadata>").replace(
+        "</Metadata></ImageDocument>", "</Metadata>"
+    )
+    assert parse_czi_scene_names(bare, [65, 66]) == ["P1-D9", "P2"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("namespace", ["", ' xmlns="http://www.zeiss.com/2019/01/01"'])
+def test_parse_czi_scene_names_skips_scenes_outside_the_image_dimensions(namespace):
+    """A decoy Scenes block (experiment template / display settings) must not win.
+
+    Parametrized over the namespaced form because Zen 3.x declares a default
+    namespace: a bare ``root.find`` never matches there, so the lookup would
+    silently degrade to the unscoped tag search and pick the decoy.
+    """
+    decoyed = _SCENES_XML.replace(
+        "<Metadata>",
+        "<Metadata><Experiment><Scenes>"
+        '<Scene Index="65" Name="TEMPLATE"/><Scene Index="66" Name="TEMPLATE"/>'
+        "</Scenes></Experiment>",
+        1,
+    ).replace("<ImageDocument>", f"<ImageDocument{namespace}>", 1)
+
+    assert parse_czi_scene_names(decoyed, [65, 66]) == ["P1-D9", "P2"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("namespace", ["", ' xmlns="http://www.zeiss.com/2019/01/01"'])
+def test_parse_czi_scene_names_skips_the_decoy_on_a_bare_metadata_root(namespace):
+    """The decoy must lose on a bare ``Metadata`` root too.
+
+    ``get_xml_metadata`` can return the ``Metadata`` element itself rather than
+    the ``ImageDocument`` wrapper. Only the wrapped path was scoped, so a bare
+    root fell through to the unscoped tag search and picked the preceding
+    experiment-template block.
+    """
+    decoyed = _SCENES_XML.replace(
+        "<ImageDocument><Metadata>",
+        f"<Metadata{namespace}><Experiment><Scenes>"
+        '<Scene Index="65" Name="TEMPLATE"/><Scene Index="66" Name="TEMPLATE"/>'
+        "</Scenes></Experiment>",
+        1,
+    ).replace("</Metadata></ImageDocument>", "</Metadata>", 1)
+
+    assert parse_czi_scene_names(decoyed, [65, 66]) == ["P1-D9", "P2"]
+
+
+@pytest.mark.unit
+def test_parse_czi_scene_names_falls_back_to_an_unscoped_search():
+    """A Scenes block under neither scoped path is still found.
+
+    Both scoped paths now cover the document shapes Zen emits, so this last
+    resort is only reached by a layout we have not seen. Keep it — it is
+    strictly better than returning placeholders — and pin it, since with no
+    decoy present there is nothing for the unscoped search to get wrong.
+    """
+    odd_layout = (
+        "<ImageDocument><Metadata><Information><SomeOtherContainer>"
+        '<Scenes><Scene Index="65" Name="P1"/></Scenes>'
+        "</SomeOtherContainer></Information></Metadata></ImageDocument>"
+    )
+    assert parse_czi_scene_names(odd_layout, [65]) == ["P1"]
+
+
+@pytest.mark.unit
+def test_parse_czi_scene_names_keeps_placeholder_for_scenes_absent_from_the_xml():
+    """A declared scene with no Scene element at all still gets a placeholder.
+
+    CZIReader can report more scenes than the XML describes (sparse or
+    unacquired scenes), so the result must stay aligned with scene_indices
+    rather than skipping the missing entry and shifting later names up.
+    """
+    names = parse_czi_scene_names(_SCENES_XML, [65, 99, 66])
+    assert names == ["P1-D9", "Scene 1", "P2"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("xml", ["", "<not-xml", "<ImageDocument/>"])
+def test_parse_czi_scene_names_returns_placeholders_on_unusable_xml(xml):
+    """Empty, malformed, or scene-less XML degrades to placeholders, never raises."""
+    assert parse_czi_scene_names(xml, [0, 1, 2]) == ["Scene 0", "Scene 1", "Scene 2"]

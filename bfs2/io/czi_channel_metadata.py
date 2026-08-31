@@ -19,6 +19,7 @@ index-based defaults.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from xml.etree import ElementTree
@@ -142,6 +143,14 @@ def _findall(element: ElementTree.Element, path: str) -> list[ElementTree.Elemen
     return element.findall(path)
 
 
+def _find_first_by_tag(root: ElementTree.Element, tag: str) -> ElementTree.Element | None:
+    """Find the first descendant whose local name matches, ignoring namespace."""
+    for element in root.iter():
+        if element.tag.rpartition("}")[2] == tag:
+            return element
+    return None
+
+
 def _get_text_float(element: ElementTree.Element | None, path: str) -> float | None:
     """Find the first matching child and return its text as a float, or None."""
     if element is None:
@@ -210,6 +219,79 @@ def parse_czi_xml_metadata(xml_str: str) -> CZIAcquisitionMetadata:
     meta.channels = _parse_channels(root)
 
     return meta
+
+
+def parse_czi_scene_names(xml_str: str, scene_indices: Sequence[int]) -> list[str]:
+    """Parse per-scene display names from a CZI XML metadata string.
+
+    Zeiss stores scene names under
+    ``Metadata/Information/Image/Dimensions/S/Scenes``, keyed by the file's real
+    scene ``Index`` — which is not always 0-based, since split acquisitions can
+    start at 65. ``scene_indices`` supplies those real indices in logical order
+    (:attr:`bfs2.io.czi_reader.CZIReader.scene_indices`), so the returned list
+    lines up positionally with the logical scene numbering callers use.
+
+    A well-plate ``Shape`` name is appended when present (e.g. ``"P3-D9"``),
+    matching what bioio-czi reports. Scenes with no name in the XML keep a
+    ``"Scene {i}"`` placeholder, so the result is always the same length as
+    ``scene_indices``.
+
+    Parameters
+    ----------
+    xml_str : str
+        The XML metadata block from a CZI file.
+    scene_indices : Sequence[int]
+        The file's real CZI scene indices, in logical order.
+
+    Returns
+    -------
+    list of str
+        One name per entry in ``scene_indices``.
+    """
+    names = [f"Scene {i}" for i in range(len(scene_indices))]
+    if not xml_str:
+        return names
+
+    try:
+        root = ElementTree.fromstring(xml_str)
+    except ElementTree.ParseError as exc:
+        logger.debug("CZI XML scene-name parse failed: %s", exc)
+        return names
+
+    # Use the specific path first so Scene elements belonging to experiment
+    # templates or display settings elsewhere in the document aren't matched.
+    # _find tries the namespaced form before the bare one — a plain
+    # root.find() would never match a Zen 3.x document and would always fall
+    # through to the unscoped tag search below.
+    # Both root shapes get a scoped path: `ImageDocument` wraps the `Metadata`
+    # element, while `get_xml_metadata` can hand back `Metadata` itself. Without
+    # the second path a bare root fell straight through to the unscoped search
+    # and picked up an experiment-template `Scenes` block appearing earlier in
+    # the document, yielding template names instead of image scene names.
+    container = _find(root, "./Metadata/Information/Image/Dimensions/S/Scenes")
+    if container is None:
+        container = _find(root, "./Information/Image/Dimensions/S/Scenes")
+    if container is None:
+        container = _find_first_by_tag(root, "Scenes")
+    if container is None:
+        return names
+
+    by_index = {el.get("Index"): el for el in container if el.get("Index") is not None}
+    for list_idx, czi_idx in enumerate(scene_indices):
+        scene_el = by_index.get(str(czi_idx))
+        if scene_el is None:
+            continue
+        name = scene_el.get("Name")
+        if not name:
+            continue
+        shape_el = _find(scene_el, "Shape")
+        if shape_el is not None:
+            shape_name = shape_el.get("Name")
+            if shape_name:
+                name = f"{name}-{shape_name}"
+        names[list_idx] = name
+
+    return names
 
 
 def extract_czi_metadata(czi_path: str) -> CZIAcquisitionMetadata:

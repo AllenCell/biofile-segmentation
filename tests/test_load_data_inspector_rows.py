@@ -71,7 +71,7 @@ def test_read_metadata_concurrent_reads_all_paths(monkeypatch):
         return {"scene_names": [f"S_{path}"]}
 
     monkeypatch.setattr(m, "get_cached_metadata", fake)
-    out = m._read_metadata_concurrent(["a", "b", "c"], "nd2_direct", "")
+    out = m._read_metadata_concurrent(["a", "b", "c"], "nd2_direct")
     assert set(out) == {"a", "b", "c"}
     assert out["b"] == {"scene_names": ["S_b"]}
     assert set(seen) == {"a", "b", "c"}  # every path read (concurrently)
@@ -80,7 +80,7 @@ def test_read_metadata_concurrent_reads_all_paths(monkeypatch):
 def test_read_metadata_concurrent_empty_is_noop():
     import bfs2.ui.streamlit_app.pages.load_data as m
 
-    assert m._read_metadata_concurrent([], "nd2_direct", "") == {}
+    assert m._read_metadata_concurrent([], "nd2_direct") == {}
 
 
 def test_read_metadata_concurrent_one_failure_yields_none(monkeypatch):
@@ -92,6 +92,75 @@ def test_read_metadata_concurrent_one_failure_yields_none(monkeypatch):
         return {"ok": True}
 
     monkeypatch.setattr(m, "get_cached_metadata", fake)
-    out = m._read_metadata_concurrent(["good", "bad"], "nd2_direct", "")
+    out = m._read_metadata_concurrent(["good", "bad"], "nd2_direct")
     assert out["good"] == {"ok": True}
     assert out["bad"] is None  # failure isolated, not raised
+
+
+# --- metadata cache key must not invalidate itself ---------------------------
+#
+# get_cached_metadata keyed on a signature that folded in voxel_xy_um/voxel_z_um.
+# Loading metadata writes those very params back (sync_metadata_to_params), so
+# the key changed after every load and the next rerun missed — a full
+# re-extraction per interaction, ~4.6s of subblock-directory re-parse on a
+# remote CZI. Only TIFF folders, which have no embedded voxel sizes, may key on
+# those params.
+
+
+def test_layout_sig_is_constant_for_non_tiff_paths(monkeypatch):
+    """A CZI/ND2 path must key on a constant so voxel write-backs cannot churn it."""
+    import bfs2.ui.streamlit_app.pages.load_data as m
+
+    monkeypatch.setattr(m, "_directory_is_tiff_folder", lambda _p: False)
+
+    # Same path, different voxel params: the key must not move.
+    monkeypatch.setattr(m, "get_params", lambda: {"voxel_xy_um": "", "voxel_z_um": ""})
+    before = m._current_tiff_layout_sig("s3://bucket/a.czi")
+    monkeypatch.setattr(m, "get_params", lambda: {"voxel_xy_um": "0.16", "voxel_z_um": "0.5"})
+    after = m._current_tiff_layout_sig("s3://bucket/a.czi")
+
+    assert before == after == ""
+
+
+def test_layout_sig_still_varies_for_tiff_folders(monkeypatch):
+    """TIFF folders have no embedded voxel sizes, so those params are real inputs."""
+    import bfs2.ui.streamlit_app.pages.load_data as m
+
+    monkeypatch.setattr(m, "_directory_is_tiff_folder", lambda _p: True)
+
+    monkeypatch.setattr(m, "get_params", lambda: {"voxel_xy_um": "0.10", "voxel_z_um": "0.5"})
+    first = m._current_tiff_layout_sig("/data/tiffs")
+    monkeypatch.setattr(m, "get_params", lambda: {"voxel_xy_um": "0.16", "voxel_z_um": "0.5"})
+    second = m._current_tiff_layout_sig("/data/tiffs")
+
+    assert first and second and first != second
+
+
+def test_layout_sig_without_a_path_keeps_the_old_behaviour(monkeypatch):
+    """Callers that cannot name a path still get a signature, not a crash."""
+    import bfs2.ui.streamlit_app.pages.load_data as m
+
+    monkeypatch.setattr(m, "get_params", lambda: {"voxel_xy_um": "0.16", "voxel_z_um": "0.5"})
+    assert m._current_tiff_layout_sig() != ""
+
+
+def test_concurrent_prefetch_keys_match_the_per_row_reads(monkeypatch):
+    """The prefetch and the reads that follow it must compute the same key.
+
+    One signature for a whole mixed filelist warmed entries the per-row reads
+    then missed, wasting the prefetch entirely.
+    """
+    import bfs2.ui.streamlit_app.pages.load_data as m
+
+    keys: list[tuple[str, str]] = []
+
+    monkeypatch.setattr(m, "_directory_is_tiff_folder", lambda p: str(p).endswith("_tiffs"))
+    monkeypatch.setattr(m, "get_params", lambda: {"voxel_xy_um": "0.16", "voxel_z_um": "0.5"})
+    monkeypatch.setattr(m, "get_cached_metadata", lambda p, mode, sig: keys.append((p, sig)) or {"ok": True})
+
+    m._read_metadata_concurrent(["a.czi", "b_tiffs"], "nd2_direct")
+
+    by_path = dict(keys)
+    assert by_path["a.czi"] == m._current_tiff_layout_sig("a.czi")
+    assert by_path["b_tiffs"] == m._current_tiff_layout_sig("b_tiffs")
+    assert by_path["a.czi"] != by_path["b_tiffs"]  # per-path, not one shared signature

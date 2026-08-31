@@ -92,23 +92,44 @@ def _fetch_byte_range(url: str, offset: int, size: int) -> bytes:
     credential chain. A plain ``requests.get`` cannot fetch an ``s3://`` URL,
     so those reads previously failed at read time even though metadata parsing
     (which already used fsspec) succeeded — see code-review finding I1.
+
+    The http(s) body is read in ONE pass via ``stream=True`` + ``raw.read()``
+    rather than ``resp.content``. ``resp.content`` materialises the body through
+    ``iter_content`` in 10 KB chunks and joins them, which for the 8-30 MB ranges
+    this reader issues is thousands of chunked reads plus a concatenation per
+    request, on every thread. Measured on an S3 ND2 with
+    ``scripts/bench_nd2_reader.py --phases fetch`` (identical ranges, same pooled
+    session, best of 3):
+
+        streams      8     16     32     64     96    128
+        resp.content 352   363    391    418    356   329  MB/s
+        raw.read()   576   590    788    845    916   838  MB/s
+
+    2.3x at the wide end, at lower CPU, and it tracks the raw-``urlopen``
+    baseline (795-862 MB/s) that ``resp.content`` fell half short of. A fresh
+    session per call was *slower* (269-277), so connection pooling was never the
+    problem.
     """
     if url.startswith(("http://", "https://")):
         session = _get_http_session(url)
         headers = {"Range": f"bytes={offset}-{offset + size - 1}"}
-        resp = session.get(url, headers=headers, timeout=60)
-        resp.raise_for_status()
-        # A server/proxy that ignores Range answers 200 OK with the *entire*
-        # object instead of the requested window. For the multi-GB/TB files this
-        # reader targets that silently buffers the whole file into memory, so
-        # reject any non-partial response rather than returning the wrong bytes.
-        if resp.status_code != 206:
-            raise OSError(
-                f"Remote server did not honor Range request for {url} "
-                f"(status {resp.status_code}, expected 206 Partial Content); "
-                "refusing to buffer the full object."
-            )
-        return resp.content
+        with session.get(url, headers=headers, timeout=60, stream=True) as resp:
+            resp.raise_for_status()
+            # A server/proxy that ignores Range answers 200 OK with the *entire*
+            # object instead of the requested window. For the multi-GB/TB files this
+            # reader targets that silently buffers the whole file into memory, so
+            # reject any non-partial response rather than returning the wrong bytes.
+            # Checked BEFORE reading the body, so a 200 costs nothing: with
+            # stream=True nothing has been transferred yet.
+            if resp.status_code != 206:
+                raise OSError(
+                    f"Remote server did not honor Range request for {url} "
+                    f"(status {resp.status_code}, expected 206 Partial Content); "
+                    "refusing to buffer the full object."
+                )
+            # decode_content=True so a Content-Encoding'd body is still returned
+            # decoded, matching what resp.content did.
+            return resp.raw.read(decode_content=True)
 
     import fsspec
 
@@ -149,14 +170,34 @@ def _fetch_chunk_remote(url: str, offset: int, known_total: int | None) -> bytes
     The cached chunkmap ``size`` is only a hint: some ND2 writers under-report
     it (e.g. it excludes trailing padding), so a single ``known_total`` read can
     come up short and truncate the frame. The chunk header's ``data_length`` is
-    authoritative (it is what ``nd2.read_nd2_chunk`` trusts), so when the first
-    read does not cover ``16 + name_len + data_len`` we re-fetch the exact range.
+    authoritative (it is what ``nd2.read_nd2_chunk`` trusts), so a short first
+    read is topped up with the MISSING TAIL ONLY.
+
+    That top-up used to re-fetch the whole range, and on a file whose chunkmap
+    under-reports every chunk that doubled the bytes for every frame. Measured
+    with ``scripts/bench_nd2_reader.py --phases scaling`` on an S3 ND2: a read
+    Z-bounded to 48 of the file's 153 slices issued 96 requests and moved 8.0x
+    the bytes it returned — exactly 2 requests per slice, times the 4x from
+    keeping one of four interleaved components. A full 153-slice stack pays the
+    same ratio at 306 requests. Fetching only the shortfall makes the second
+    request a few KB instead of a second full frame.
     """
     if known_total is not None and known_total >= 16:
         chunk_bytes = _fetch_byte_range(url, offset, known_total)
         needed = _chunk_needed_bytes(chunk_bytes, offset)
-        if len(chunk_bytes) < needed:
-            chunk_bytes = _fetch_byte_range(url, offset, needed)
+        # Loop rather than top up once: a server may answer a range request with FEWER
+        # bytes than asked for without erroring, and a single top-up would then return a
+        # still-short chunk silently — the same "Frame data too small" failure this path
+        # exists to prevent. Each pass asks only for what is still missing, so the common
+        # case (one complete tail) costs exactly one extra request as before.
+        while len(chunk_bytes) < needed:
+            tail = _fetch_byte_range(url, offset + len(chunk_bytes), needed - len(chunk_bytes))
+            if not tail:
+                # Nothing more to be had (truncated object): fall back to the
+                # whole-range refetch so the caller still sees a coherent read
+                # rather than a silently short chunk.
+                return _fetch_byte_range(url, offset, needed)
+            chunk_bytes += tail
         return chunk_bytes
 
     header = _fetch_byte_range(url, offset, 16)
@@ -541,12 +582,25 @@ def _s3_storage_options() -> dict[str, Any]:
     return {} if has_creds else {"anon": True}
 
 
+def czi_url_needs_bioio_plugin(path: str) -> bool:
+    """True when a remote CZI can only be read through the GPL bioio-czi plugin.
+
+    libCZI's curl stream handles ``http(s)`` (and local paths), which is what
+    :class:`bfs2.io.czi_reader.CZIReader` uses — no plugin, no GPL dependency.
+    Every other remote scheme (``s3://``, ``gs://``) it cannot stream at all,
+    so those need the opt-in extra. See #591.
+    """
+    return is_url_path(path) and not str(path).startswith(("http://", "https://"))
+
+
 def get_remote_path_and_kwargs(path: str) -> tuple[str, dict[str, Any]]:
     """
     Get modified path and BioImage kwargs for remote file access.
 
     Different file formats require different approaches for remote access:
-    - CZI: Uses pylibczirw backend which supports HTTP/HTTPS streaming via curl
+    - CZI: BioImage needs the opt-in bioio-czi plugin. Prefer
+      :class:`bfs2.io.czi_reader.CZIReader`, which streams local paths and
+      http(s) via libCZI's curl stream with no plugin and no GPL dependency.
     - ND2: Uses simplecache:: URL prefix (nd2 library requires seekable file access)
     - OME-Zarr and others: Standard fs_kwargs for S3
 
@@ -565,7 +619,38 @@ def get_remote_path_and_kwargs(path: str) -> tuple[str, dict[str, Any]]:
         # CRITICAL: Must pass reader explicitly to bypass plugin discovery
         # Plugin discovery calls _is_supported_image() which checks BOTH backends
         # and fails when aicspylibczi tries to access remote files
-        import bioio_czi
+        try:
+            import bioio_czi
+        except ModuleNotFoundError as exc:
+            # Only a missing bioio_czi itself means the extra isn't installed; a
+            # failure importing one of its own dependencies must propagate as-is.
+            # The URL is deliberately omitted — it may be presigned and carry
+            # credentials in the query string.
+            if exc.name != "bioio_czi":
+                raise
+            # Split the guidance by scheme. libCZI streams local paths and
+            # http(s) only, so for http(s) there IS a supported plugin-free
+            # route — CZIReader — and telling the user to install GPL code
+            # would be wrong. Reaching here on an http(s) URL means a caller
+            # routed a CZI to BioImage instead, which is the bug to report.
+            # For s3://, gs:// and friends libCZI cannot stream at all, so the
+            # extra genuinely is the only option (see #591).
+            if czi_url_needs_bioio_plugin(path):
+                raise ImportError(
+                    "Reading a CZI from this URL scheme requires the optional 'czi' extra, "
+                    "which is not installed. Install it with: pip install 'bioio-czi>=2.6'\n"
+                    "(bioio-czi is opt-in because it is GPL-3.0 licensed. libCZI streams only "
+                    "local paths and http(s) URLs, so this scheme has no plugin-free route; a "
+                    "presigned https:// URL for the same object does. See docs/installation.md, "
+                    "'Optional: Zeiss CZI plugin support'.)"
+                ) from exc
+            raise ImportError(
+                "This http(s) CZI was routed to BioImage, which needs the GPL-3.0 'czi' extra. "
+                "It should be read with bfs2.io.czi_reader.CZIReader instead, which streams "
+                "http(s) through pylibczirw and needs no extra — every CZI path in bfs2/ uses "
+                "it. Installing bioio-czi would mask the real problem, which is the caller "
+                "choosing BioImage for a CZI."
+            ) from exc
 
         kwargs: dict[str, Any] = {
             "reader": bioio_czi.Reader,  # Bypass plugin discovery
