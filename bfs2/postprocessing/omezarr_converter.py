@@ -702,6 +702,7 @@ def _direct_store_compressed(
     total_read_bytes = 0
     total_comp_bytes = 0
     read_errors: list[str] = []
+    write_errors: list[str] = []
     _stats_lock = threading.Lock()
 
     # --- Stage 1: Reader threads ---
@@ -799,20 +800,28 @@ def _direct_store_compressed(
 
     def _writer_stage() -> None:
         write_pool = ThreadPoolExecutor(max_workers=n_writers, thread_name_prefix="zarr-writer")
-        write_futures: list = []
+        write_futures: list[tuple[Any, str]] = []
         try:
             while True:
                 item = write_q.get()
                 if item is _SENTINEL:
                     break
-                write_futures.append(write_pool.submit(_write_one, item))
+                # Keep the source path beside the future: a failure has to name
+                # the file it came from to be actionable.
+                write_futures.append((write_pool.submit(_write_one, item), items[item[0]][1]))
         finally:
-            # Wait for all writes to finish
-            for f in write_futures:
+            # Wait for all writes to finish. Both the direct chunk write and its
+            # reload-and-assign fallback can fail; logging that and returning
+            # left the chunk unwritten, and an unwritten chunk reads back as the
+            # fill value — zeros — so the conversion reported success over data
+            # that was never stored. Collect the failures and raise below.
+            for f, src in write_futures:
                 try:
                     f.result()
                 except Exception as exc:
-                    logger.error("Write failed: %s", exc)
+                    logger.error("Write failed for %s: %s", src, exc)
+                    with _stats_lock:
+                        write_errors.append(f"{src}: {exc}")
             write_pool.shutdown(wait=True)
 
     # --- Launch all three stages concurrently ---
@@ -867,7 +876,29 @@ def _direct_store_compressed(
     )
 
     if read_errors:
-        logger.warning("Read errors during conversion: %s", read_errors)
+        # A dropped source leaves its chunk unwritten, and an unwritten chunk
+        # reads back as the fill value — zeros — indistinguishable from real
+        # black data. Warning and returning normally reported success over a
+        # silently incomplete array. _mmap_store_direct already raises here;
+        # match it so a failed read cannot become a published result.
+        raise RuntimeError(
+            f"OME-Zarr conversion failed: {len(read_errors)} source file(s) could not be read, "
+            f"so their chunks would read back as zeros. Errors: {'; '.join(read_errors[:10])}"
+            " Repair or replace the unreadable source file(s), then rerun the conversion."
+            + (f" (+{len(read_errors) - 10} more)" if len(read_errors) > 10 else "")
+        )
+
+    if write_errors:
+        # The mirror image of read_errors, from the far end of the pipeline: the
+        # source read fine, but neither the direct chunk write nor its
+        # reload-and-assign fallback stored it, so that chunk also reads back as
+        # zeros. _writer_stage used to only log this and let the run "succeed".
+        raise RuntimeError(
+            f"OME-Zarr conversion failed: {len(write_errors)} chunk(s) could not be written, "
+            f"so they would read back as zeros. Errors: {'; '.join(write_errors[:10])}"
+            " Free space on the output volume and confirm it is writable, then rerun the conversion."
+            + (f" (+{len(write_errors) - 10} more)" if len(write_errors) > 10 else "")
+        )
 
 
 def _align_down(value: int, step: int, minimum: int = 1) -> int:
@@ -1018,25 +1049,37 @@ def downsample_volume(
 
     # Local-mean downsampling via reshape + mean (no extra dependencies).
     # Trim spatial axes so they divide evenly by *factor*.
+    #
+    # An axis shorter than *factor* trims to zero, which yields a zero-length
+    # output axis and a reshape error — while compute_pyramid_levels() clamps
+    # the same axis to 1, so a thin-Z volume crashed here. Keep an axis whole
+    # when it cannot be halved, matching the "nearest" branch's max(1, ...).
+    def _get_blocks(size: int) -> tuple[int, int]:
+        """Return (trimmed_size, block) for one axis, never trimming to zero.
+
+        An axis shorter than *factor* reduces into a SINGLE block rather than
+        being retained at full length: compute_pyramid_levels() clamps such an
+        axis to 1, so keeping it whole would return e.g. Z=2 where the level
+        array declares Z=1, and the assignment to lvl_arr[t] would fail.
+        """
+        axis_factor = min(size, factor)
+        return size // axis_factor * axis_factor, axis_factor
+
     if volume.ndim == 3:
         z, y, x = volume.shape
-        zt = (z // factor) * factor
-        yt = (y // factor) * factor
-        xt = (x // factor) * factor
+        zt, zf = _get_blocks(z)
+        yt, yf = _get_blocks(y)
+        xt, xf = _get_blocks(x)
         trimmed = volume[:zt, :yt, :xt]
-        return (
-            trimmed.reshape(zt // factor, factor, yt // factor, factor, xt // factor, factor)
-            .mean(axis=(1, 3, 5))
-            .astype(volume.dtype)
-        )
+        return trimmed.reshape(zt // zf, zf, yt // yf, yf, xt // xf, xf).mean(axis=(1, 3, 5)).astype(volume.dtype)
     # 4-D: (C, Z, Y, X)
     z, y, x = volume.shape[-3], volume.shape[-2], volume.shape[-1]
-    zt = (z // factor) * factor
-    yt = (y // factor) * factor
-    xt = (x // factor) * factor
+    zt, zf = _get_blocks(z)
+    yt, yf = _get_blocks(y)
+    xt, xf = _get_blocks(x)
     trimmed = volume[..., :zt, :yt, :xt]
     return (
-        trimmed.reshape(*volume.shape[:-3], zt // factor, factor, yt // factor, factor, xt // factor, factor)
+        trimmed.reshape(*volume.shape[:-3], zt // zf, zf, yt // yf, yf, xt // xf, xf)
         .mean(axis=(-5, -3, -1))
         .astype(volume.dtype)
     )
@@ -1117,17 +1160,22 @@ def _generate_pyramid_levels(
     n_c = level_shapes[0][1]
     level_arrays: list[zarr.Array] = []
 
+    # Create every level array first, then read each source volume ONCE and fan
+    # it out to all levels. The read used to sit inside the level loop, so a
+    # 3-level pyramid read the entire dataset three times over.
+    #
+    # Each level still downsamples from the ORIGINAL volume (factor = 2**lvl).
+    # Deriving level k+1 from level k would halve the work again but changes the
+    # numbers for "mean" (a mean of means is not the mean of the source block),
+    # and these are published scientific outputs.
+    level_specs: list[tuple[int, zarr.Array]] = []
     for lvl_idx in range(1, len(level_shapes)):
         lvl_shape = level_shapes[lvl_idx]
         factor = 2**lvl_idx
 
-        # Resolve chunks for this level
         lvl_chunks = resolve_chunk_shape(lvl_shape, dtype, chunk_mode=chunk_mode, xy_chunk=xy_chunk, z_chunk=z_chunk)
-
-        # Compute shard shape when sharding is enabled (zarr v3 only)
         lvl_shards = compute_shard_shape(lvl_shape, lvl_chunks, shard_z_blocks) if enable_sharding else None
 
-        # Create zarr array for this level
         lvl_arr = create_zarr_array(
             root,
             str(lvl_idx),
@@ -1140,33 +1188,42 @@ def _generate_pyramid_levels(
             dimension_names=["t", "c", "z", "y", "x"],
             shards=lvl_shards,
         )
-
         if output_callback:
             shard_info = f" shards={lvl_shards}" if lvl_shards else ""
             output_callback(
                 f"  Pyramid level {lvl_idx}: shape={lvl_shape} chunks={lvl_chunks}{shard_info} method={method}"
             )
-
-        # Write per-timepoint: read source TIFFs and assemble (C,Z,Y,X)
-        for t in range(n_t):
-            channels = []
-            for c in range(n_c):
-                tiff_path = organized.get((c, t))
-                if tiff_path:
-                    vol_3d = tifffile.imread(tiff_path)
-                    vol_3d = _normalize_tiff_volume(vol_3d)
-                    channels.append(vol_3d.astype(dtype))
-                else:
-                    # Missing channel — fill with zeros using shape from level 0
-                    z_size = level_shapes[0][2]
-                    y_size = level_shapes[0][3]
-                    x_size = level_shapes[0][4]
-                    channels.append(np.zeros((z_size, y_size, x_size), dtype=dtype))
-            vol_4d = np.stack(channels, axis=0)  # (C, Z, Y, X)
-            downsampled = downsample_volume(vol_4d, factor, method=method)
-            lvl_arr[t] = downsampled
-
+        level_specs.append((factor, lvl_arr))
         level_arrays.append(lvl_arr)
+
+    # One channel volume is live at a time. The previous version collected every
+    # channel of a timepoint into a list and then np.stack'd them into a second
+    # full (C, Z, Y, X) copy, so peak memory was ~2x the timepoint — on a
+    # multi-channel lattice volume that is the difference between fitting in RAM
+    # and not. Every level downsamples the same source, so the read still
+    # happens once per (c, t) regardless of pyramid depth, and the C chunk
+    # dimension is always 1 (resolve_chunk_shape), so a per-channel write lands
+    # on exact chunk boundaries.
+    for t_idx in range(n_t):
+        for c in range(n_c):
+            tiff_path = organized.get((c, t_idx))
+            if tiff_path:
+                vol_3d = _normalize_tiff_volume(tifffile.imread(tiff_path))
+                # astype() copies unconditionally; skip the copy when the read
+                # already produced the target dtype.
+                if vol_3d.dtype != dtype:
+                    vol_3d = vol_3d.astype(dtype)
+            else:
+                # Missing channel — fill with zeros using shape from level 0
+                z_size = level_shapes[0][2]
+                y_size = level_shapes[0][3]
+                x_size = level_shapes[0][4]
+                vol_3d = np.zeros((z_size, y_size, x_size), dtype=dtype)
+
+            for factor, lvl_arr in level_specs:
+                lvl_arr[t_idx, c] = downsample_volume(vol_3d, factor, method=method)
+
+            del vol_3d
 
     return level_arrays
 
@@ -2372,23 +2429,32 @@ def create_zarr_array(
                 compressors = None
 
             if shards is not None:
-                # Zarr v3 sharding: chunks = inner chunk size, shards = outer shard size
+                # Zarr v3 sharding: chunks = inner chunk shape, shards = outer
+                # shard shape, expressed with create_array's own ``shards=``.
+                #
+                # This used to hand-build a ShardingCodec and pass it as
+                # ``codecs=[...]``, which Group.create_array does not accept —
+                # every sharded create raised TypeError, logged "ShardingCodec
+                # unavailable" and silently fell through to the unsharded path
+                # below, so the whole feature was inert. It was also an invalid
+                # pipeline: ZstdCodec is bytes-to-bytes and the inner codec list
+                # needs an array-to-bytes serializer (BytesCodec) ahead of it.
+                # The native argument builds both correctly — zarr emits
+                # ``sharding_indexed`` with inner codecs ``[bytes, zstd]``.
                 try:
-                    from zarr.codecs import ShardingCodec
-
-                    inner_codecs = [ZstdCodec(level=int(clevel))] if clevel > 0 else []
                     kwargs = {
                         "shape": shape,
-                        "chunks": shards,  # outer shard shape
+                        "chunks": chunks,  # inner chunk shape
+                        "shards": shards,  # outer shard shape
                         "dtype": dtype,
-                        "codecs": [ShardingCodec(chunk_shape=chunks, codecs=inner_codecs)],
+                        "compressors": compressors,
                         "overwrite": True,
                     }
                     if dimension_names:
                         kwargs["dimension_names"] = dimension_names
                     return root.create_array(name, **kwargs)
                 except Exception as e:
-                    logger.warning("ShardingCodec unavailable (%s), falling back to plain chunking", e)
+                    logger.warning("Sharded array creation failed (%s), falling back to plain chunking", e)
 
             kwargs = {"shape": shape, "chunks": chunks, "dtype": dtype, "compressors": compressors, "overwrite": True}
             if dimension_names:
@@ -3543,7 +3609,30 @@ def _convert_position_to_zarr(
         all_readable = True
         for path in organized.values():
             try:
-                data = _tf.imread(path)
+                # Reduce page by page instead of materialising the whole volume:
+                # this scan exists only to pick a dtype, but imread() pulled every
+                # mask fully into RAM, doubling the read volume for the conversion.
+                with _tf.TiffFile(path) as tf:
+                    file_max = -1
+                    file_min = 0
+                    saw_data = False
+                    for page in tf.pages:
+                        arr = page.asarray()
+                        if not arr.size:
+                            continue
+                        saw_data = True
+                        page_max = int(arr.max())
+                        page_min = int(arr.min())
+                        if page_max > file_max:
+                            file_max = page_max
+                        if page_min < file_min:
+                            file_min = page_min
+                        # Once the range cannot fit 16-bit the answer is settled;
+                        # reading the rest of this file changes nothing.
+                        if file_max >= 2**16 or file_min < 0:
+                            break
+                    if not saw_data:
+                        file_max, file_min = 0, 0
             except Exception as e:
                 logger.warning(
                     "Could not read mask file %s to check label range: %s; skipping downcast",
@@ -3552,12 +3641,13 @@ def _convert_position_to_zarr(
                 )
                 all_readable = False
                 break
-            file_max = int(data.max()) if data.size else 0
-            file_min = int(data.min()) if data.size else 0
             if file_max > global_max:
                 global_max = file_max
             if file_min < global_min:
                 global_min = file_min
+            # Early exit across files for the same reason.
+            if global_max >= 2**16 or global_min < 0:
+                break
 
         if all_readable and global_min >= 0 and 0 <= global_max < 2**16:
             logger.info(
@@ -3589,16 +3679,32 @@ def _convert_position_to_zarr(
         z_chunk=z_chunk,
     )
 
+    # Sharding was validated and threaded through five call layers but never
+    # reached level 0 — only the pyramid levels — so the documented feature was
+    # inert for the array that holds the full-resolution data. It needs zarr v3.
+    lvl0_shape = (n_timepoints, n_channels, z_size, y_size, x_size)
+    sharding_ok = enable_sharding and (zarr_format or 2) >= 3
+    if enable_sharding and not sharding_ok:
+        logger.warning(
+            "Sharding requested but zarr_format=%s; sharding requires zarr v3 and is not applied. "
+            "Pass zarr_format=3 to enable sharding.",
+            zarr_format or 2,
+        )
+    lvl0_shards: tuple[int, ...] | None = (
+        compute_shard_shape(lvl0_shape, chunks_eff, shard_z_blocks) if sharding_ok else None
+    )
+
     zds = create_zarr_array(
         root,
         "0",
-        shape=(n_timepoints, n_channels, z_size, y_size, x_size),
+        shape=lvl0_shape,
         chunks=chunks_eff,
         dtype=arr_dtype,
         clevel=clevel,
         compression_backend=compression_backend,
         nvcomp_device_ids=nvcomp_device_ids,
         dimension_names=["t", "c", "z", "y", "x"],
+        shards=lvl0_shards,
     )
 
     # ---- Fast path: mmap direct read+write when no compression ----
@@ -3611,17 +3717,26 @@ def _convert_position_to_zarr(
         # get multiple spatial chunks and mmap can't write a single file.
         # No compression means no benefit from smaller chunks anyway.
         full_spatial_chunks = (1, 1, z_size, y_size, x_size)
-        if full_spatial_chunks != chunks_eff:
-            logger.info(
-                "mmap fast path: overriding chunks %s -> %s (full spatial extent)",
-                chunks_eff,
-                full_spatial_chunks,
-            )
-            # Re-create the zarr array with full spatial chunks
+        # Sharding has to be dropped even when the chunks already match: a
+        # ShardingCodec array expects a shard payload carrying its inner-chunk
+        # index, while the writer below drops one raw chunk at the shard key.
+        # Gating the re-create on the chunk override alone left level 0 sharded
+        # whenever resolve_chunk_shape happened to return the full extent.
+        if full_spatial_chunks != chunks_eff or lvl0_shards is not None:
+            if full_spatial_chunks != chunks_eff:
+                logger.info(
+                    "mmap fast path: overriding chunks %s -> %s (full spatial extent)",
+                    chunks_eff,
+                    full_spatial_chunks,
+                )
+            if lvl0_shards is not None:
+                logger.warning("Sharding is not supported on the raw-chunk fast path; level 0 is written unsharded.")
+                lvl0_shards = None
+            # Re-create the zarr array with full spatial chunks and no shards
             zds = create_zarr_array(
                 root,
                 "0",
-                shape=(n_timepoints, n_channels, z_size, y_size, x_size),
+                shape=lvl0_shape,
                 chunks=full_spatial_chunks,
                 dtype=arr_dtype,
                 clevel=0,
@@ -3647,16 +3762,24 @@ def _convert_position_to_zarr(
         # get multiple spatial chunks but _direct_store_compressed writes
         # the whole volume into a single chunk file → shape mismatch on read.
         full_spatial_chunks = (1, 1, z_size, y_size, x_size)
-        if full_spatial_chunks != chunks_eff:
-            logger.info(
-                "compressed fast path: overriding chunks %s -> %s (full spatial extent)",
-                chunks_eff,
-                full_spatial_chunks,
-            )
+        # Same reasoning as the mmap path: this writer also writes one
+        # compressed chunk straight to the chunk key, which is not a valid
+        # shard payload, so a sharded level 0 must be recreated unsharded even
+        # when the chunk shape needs no override.
+        if full_spatial_chunks != chunks_eff or lvl0_shards is not None:
+            if full_spatial_chunks != chunks_eff:
+                logger.info(
+                    "compressed fast path: overriding chunks %s -> %s (full spatial extent)",
+                    chunks_eff,
+                    full_spatial_chunks,
+                )
+            if lvl0_shards is not None:
+                logger.warning("Sharding is not supported on the raw-chunk fast path; level 0 is written unsharded.")
+                lvl0_shards = None
             zds = create_zarr_array(
                 root,
                 "0",
-                shape=(n_timepoints, n_channels, z_size, y_size, x_size),
+                shape=lvl0_shape,
                 chunks=full_spatial_chunks,
                 dtype=arr_dtype,
                 clevel=clevel,
@@ -3721,6 +3844,12 @@ def _convert_position_to_zarr(
                 compression_backend=compression_backend,
                 is_mask=is_mask,
                 nvcomp_device_ids=nvcomp_device_ids,
+                # Pyramid levels go through zarr's own writer, so they can still
+                # be sharded even though the level-0 fast paths cannot. Without
+                # these two the levels always used the defaults and came out
+                # unsharded while the request asked for sharding.
+                enable_sharding=sharding_ok,
+                shard_z_blocks=shard_z_blocks,
                 zarr_format=zarr_format,
                 output_callback=output_callback,
             )
