@@ -2,7 +2,12 @@
 
 import time
 
+# Module-level alias for the tests below that reference it; the older tests in
+# this file import it locally as `mod`. Both refer to the same module.
+import numpy as np
 import pytest
+
+import bfs2.segmentation.orchestrator as orch  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -184,3 +189,124 @@ def test_maybe_compile_model_passes_derived_channels_to_trt(monkeypatch):
     assert seen["model_name"] == "cpdino"
     # dino cyto evals the 2-channel (nuclei, cyto) composite
     assert seen["in_channels"] == 2
+
+
+@pytest.mark.unit
+def test_critical_task_failure_raises_at_the_drain():
+    """A failed task that produces required output must fail the run.
+
+    The drain used to only log, so a full disk or permission error in a task
+    on this executor would be reported as a successful segmentation.
+    """
+
+    def _boom():
+        raise OSError("disk full")
+
+    orch.submit_async_postprocess(_boom, critical=True, label="required output")
+    with pytest.raises(RuntimeError, match="Required segmentation output failed to write"):
+        orch.wait_for_pending_postprocess()
+
+
+@pytest.mark.unit
+def test_non_critical_task_failure_only_logs():
+    """Best-effort work (debug crops) must not fail the run."""
+
+    def _boom():
+        raise RuntimeError("debug crop failed")
+
+    orch.submit_async_postprocess(_boom, label="debug crop")
+    orch.wait_for_pending_postprocess()  # must not raise
+
+
+@pytest.mark.unit
+def test_successful_tasks_drain_cleanly():
+    """The happy path leaves nothing pending."""
+    seen = []
+    orch.submit_async_postprocess(seen.append, 1, label="ok")
+    orch.wait_for_pending_postprocess()
+    assert seen == [1]
+    with orch._postprocess_lock:
+        assert orch._pending_postprocess_futures == []
+
+
+@pytest.mark.unit
+def test_mask_writes_are_synchronous(tmp_path):
+    """save_segmentation_results must leave the file on disk when it returns.
+
+    This is the invariant the async experiment would have broken: callers
+    (skip-if-exists checks, the features stage) read these files immediately.
+    """
+    nuc = np.zeros((2, 4, 4), dtype=np.uint16)
+    nuc[0, 1, 1] = 5
+    orch.save_segmentation_results(nuc, None, tmp_path, "sync_stem")
+    assert (tmp_path / "sync_stem_cp_masks.tif").exists()
+
+
+# ---------------------------------------------------------------------------
+# GPU parallelism layers: timepoint workers vs the nuclei/cyto split
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_compartment_split_defaults_on_when_flag_absent():
+    """Direct callers (run_segmentation_pipeline, tests) keep single-worker behaviour."""
+    assert orch.compartment_split_allowed({}) is True
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("value", ["true", "True", "TRUE", "1", "yes", " true "])
+def test_compartment_split_enabled_spellings(value):
+    assert orch.compartment_split_allowed({orch.SPLIT_FLAG: value}) is True
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("value", ["false", "False", "0", "no", ""])
+def test_compartment_split_disabled_spellings(value):
+    """run_segmentation_batch writes "false" when batch_workers > 1.
+
+    Both layers claiming the same GPUs put 4 concurrent inferences on 2 devices
+    and degraded per-compartment inference from 17.2 s to 64.1 s
+    (docs/performance-benchmark.md), so this must not be permissive.
+    """
+    assert orch.compartment_split_allowed({orch.SPLIT_FLAG: value}) is False
+
+
+@pytest.mark.unit
+def test_batch_sets_the_flag_from_worker_count():
+    """The value run_segmentation_batch writes must round-trip through the helper."""
+    for batch_workers, expected in ((1, True), (2, False), (4, False)):
+        params = {orch.SPLIT_FLAG: "true" if batch_workers == 1 else "false"}
+        assert orch.compartment_split_allowed(params) is expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("n_workers", "expected"), [(1, "true"), (2, "false"), (4, "false")])
+def test_compartment_split_policy(n_workers, expected):
+    """One worker may split compartments across GPUs; more may not."""
+    assert orch.compartment_split_policy(n_workers=n_workers) == expected
+
+
+@pytest.mark.unit
+def test_policy_round_trips_through_the_allowed_check():
+    """The value a dispatcher stamps must read back the same way."""
+    for n in (1, 2, 8):
+        params = {orch.SPLIT_FLAG: orch.compartment_split_policy(n_workers=n)}
+        assert orch.compartment_split_allowed(params) is (n == 1)
+
+
+@pytest.mark.unit
+def test_every_batch_dispatcher_stamps_the_split_flag():
+    """All three worker pools must set the flag — fixing one is not enough.
+
+    run_segmentation_batch, the headless CLI loop and the Streamlit loop each
+    own a ThreadPoolExecutor over timepoints. The orchestrator was fixed first
+    and the CLI path kept oversubscribing both GPUs, which is exactly the
+    near-twin trap CLAUDE.md warns about. Assert structurally that every
+    dispatcher references the flag.
+    """
+    from pathlib import Path
+
+    root = Path(orch.__file__).resolve().parents[2]
+    for rel in ("bfs2/segmentation/orchestrator.py", "bfs2/cli.py", "bfs2/ui/streamlit_app/pages/segment.py"):
+        src = (root / rel).read_text(encoding="utf-8")
+        assert "SPLIT_FLAG" in src, f"{rel} does not stamp the compartment-split flag"

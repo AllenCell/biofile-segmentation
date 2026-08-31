@@ -146,7 +146,7 @@ class DenoiseParameters:
     # ONNX→TensorRT engine for the denoise net (cached .plan, built once). Takes
     # priority over denoise_compile_model and, unlike torch.compile, needs no
     # Triton — so it is the accelerator that actually works on Windows.
-    denoise_use_tensorrt: bool = False
+    denoise_use_tensorrt: bool = True
     # Optional override for the .plan cache location. Default (empty): the
     # Cellpose model dir (<cellpose_models>/<model>_trt), shared across datasets.
     # That model dir honors the CELLPOSE_LOCAL_MODELS_PATH env var (it is not
@@ -493,7 +493,7 @@ class SegmentationParameters:
     seg_use_bfloat16: bool = True  # bf16 model weights; matches Cellpose 4 default (~5x TFLOPS vs fp32 on Blackwell)
 
     # ===== Model Compilation (Performance) =====
-    seg_use_tensorrt: bool = False  # TensorRT optimization (~1.5-2x speedup, requires torch-tensorrt)
+    seg_use_tensorrt: bool = True  # TensorRT optimization (~1.5-2x speedup, requires torch-tensorrt)
     seg_generate_performance_report: bool = False  # Generate timing report CSV after segmentation
 
     # ===== Cytoplasm Segmentation (Optional) =====
