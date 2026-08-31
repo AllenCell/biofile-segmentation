@@ -354,16 +354,37 @@ MAHOTAS_SHA256: dict[str, dict[str, str]] = {
 # source-build where a compiler exists, so we log and fall through. Remove this
 # block once PyPI ships cp314 centrosome wheels.
 CENTROSOME_VERSION = "1.3.3"
+# The -pillow12 tag, NOT centrosome-wheels-v1.3.3. Upstream centrosome declares
+# pillow>=7.1.0,<12, which pins every install to a Pillow carrying ~25 open
+# advisories (#658/#659); these wheels have that bound rewritten out of their
+# METADATA by scripts/relax_centrosome_pillow_cap.py. Compiled extensions are
+# copied byte-for-byte -- exactly two members differ from upstream, METADATA and
+# RECORD -- so nothing about the code changes, only the declared bound.
+#
+# Published under a NEW tag rather than replacing the old assets: those are
+# SHA-pinned by already-released installers, which REFUSE to install on a
+# mismatch. Overwriting them would break every installer already in the wild.
 CENTROSOME_WHEEL_RELEASE = (
-    f"https://github.com/{PUBLIC_WHEEL_REPO}/releases/download/centrosome-wheels-v{CENTROSOME_VERSION}"
+    f"https://github.com/{PUBLIC_WHEEL_REPO}/releases/download/centrosome-wheels-v{CENTROSOME_VERSION}-pillow12"
 )
 CENTROSOME_LINUX_PLATFORM_TAG = "manylinux_2_34_x86_64.manylinux_2_39_x86_64"
-CENTROSOME_SHA256: dict[str, str] = {
-    # Built by build-centrosome-wheels.yml (CI run 31427288988) and published to
-    # centrosome-wheels-v1.3.3. The win_amd64 value is mirrored into
-    # install/install.ps1, which hardcodes its own copy; a test pins them equal.
-    "win_amd64": "cb9664e64f2f496ca44bb2e54d8b2aa1c839049e239210528893b75e1aed5e19",
-    CENTROSOME_LINUX_PLATFORM_TAG: "7fe5b0f26d17c390fb6f75973ebd4fc09bb66b10b4647e23aa54fe9cfd71ba3b",
+# cp313's upstream wheels carry the same cap, and 3.13 otherwise resolves
+# centrosome straight from PyPI, so it needs a pinned wheel here too -- it is the
+# only Python where a prebuilt upstream wheel exists yet is still unusable beside
+# a patched Pillow. Its manylinux tag is upstream's, which differs from the
+# auditwheel-produced tag on the cp314 wheels.
+CENTROSOME_CP313_LINUX_PLATFORM_TAG = "manylinux2014_x86_64.manylinux_2_17_x86_64"
+CENTROSOME_SHA256: dict[str, dict[str, str]] = {
+    "cp313": {
+        "win_amd64": "3f5eb5a260c828a5a5f71175048d2ddff608ce4ad0de3b5bc8b84b3942fb6417",
+        CENTROSOME_CP313_LINUX_PLATFORM_TAG: ("7bd5502a7443b3c314bae0e440dcf41f999be324f217e670d42609fd353c86be"),
+    },
+    "cp314": {
+        # The win_amd64 value is mirrored into install/install.ps1, which
+        # hardcodes its own copy; a test pins them equal.
+        "win_amd64": "ca1851309fa0b30cef2d05297b8e8c4bb489aeee75a0b9ce413b20f3e9945379",
+        CENTROSOME_LINUX_PLATFORM_TAG: ("9845e6bce7f4c87d1c2e1c47f29ccda65eca300d419bfb85cc3a0e5a531a0658"),
+    },
 }
 
 # Free-threaded (cp314t) prebuilt wheels for compiled deps that PyPI does NOT
@@ -416,9 +437,17 @@ FREETHREADED_WHEELS: dict[str, dict[str, object]] = {
     "centrosome": {
         "version": "1.3.3",
         "linux_tag": "manylinux_2_34_x86_64.manylinux_2_39_x86_64",
+        # Overrides FREETHREADED_WHEELS_RELEASE for this package only. centrosome's
+        # cp314t wheels live under the -pillow12 tag because upstream declares
+        # pillow<12, which would otherwise pin the environment to a Pillow carrying
+        # ~25 open advisories (#659). The other packages here are unmodified and stay
+        # on freethreaded-wheels-v1.
+        "release": CENTROSOME_WHEEL_RELEASE,
         "sha256": {
-            "manylinux_2_34_x86_64.manylinux_2_39_x86_64": "f486dce53a384bf5d5ad73e7bef2f07ab3d3b5ac971d0f9f6cbc2858e8b25e61",
-            "win_amd64": "c5cc470d00e7ba06cc350b43a51a5910c32a40d778e66446d7cbcb708eac8171",
+            "manylinux_2_34_x86_64.manylinux_2_39_x86_64": (
+                "f91e40e7655cab1b1623c5020a9adeb0b5fc44ac0e97fad0dc1e3f688d87a579"
+            ),
+            "win_amd64": "0415feb52c57b7f88f8acc7d3b0f2e7abf699f51578fa177282566f747c85569",
         },
     },
 }
@@ -2597,14 +2626,23 @@ class BFS2Installer:
         if not IS_X86_64 or not (IS_WINDOWS or IS_LINUX):
             return  # macOS/arm get upstream wheels or ship a compiler
 
-        if self._detect_venv_python_minor(venv_dir) != "3.14":
-            # 3.13 has an upstream wheel; 3.14t is covered by
-            # _preinstall_freethreaded via FREETHREADED_WHEELS.
+        # 3.13 AND 3.14 are both pinned here. 3.13 does have an upstream wheel, but
+        # it declares pillow<12 like every other centrosome artifact, so resolving it
+        # from PyPI drags the environment onto a Pillow with ~25 open advisories
+        # (#659). 3.14t stays with _preinstall_freethreaded via FREETHREADED_WHEELS --
+        # pre-installing here too would install the same wheel twice.
+        minor = self._detect_venv_python_minor(venv_dir)
+        if minor == "3.13":
+            abi_tag = "cp313"
+            linux_tag = CENTROSOME_CP313_LINUX_PLATFORM_TAG
+        elif minor == "3.14":
+            abi_tag = "cp314"
+            linux_tag = CENTROSOME_LINUX_PLATFORM_TAG
+        else:
             return
 
-        abi_tag = "cp314"
-        platform_tag = "win_amd64" if IS_WINDOWS else CENTROSOME_LINUX_PLATFORM_TAG
-        expected_sha = CENTROSOME_SHA256.get(platform_tag)
+        platform_tag = "win_amd64" if IS_WINDOWS else linux_tag
+        expected_sha = CENTROSOME_SHA256.get(abi_tag, {}).get(platform_tag)
         if not expected_sha:
             self.log(
                 f"  No prebuilt centrosome {abi_tag} wheel pinned for '{platform_tag}'; "
@@ -2795,7 +2833,8 @@ class BFS2Installer:
             # the free-threaded ABI (cp314t), e.g. duckdb-1.5.3-cp314-cp314t-<plat>.whl
             dist = pkg.replace("-", "_")
             wheel_filename = f"{dist}-{version}-cp314-cp314t-{platform_tag}.whl"
-            wheel_url = f"{FREETHREADED_WHEELS_RELEASE}/{wheel_filename}"
+            release_url = str(cfg.get("release") or FREETHREADED_WHEELS_RELEASE)
+            wheel_url = f"{release_url}/{wheel_filename}"
             self.log(f"  Pre-installing {pkg} {version} prebuilt cp314t wheel ({platform_tag})...")
             try:
                 self._install_fork_wheel(

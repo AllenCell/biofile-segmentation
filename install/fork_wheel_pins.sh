@@ -23,6 +23,7 @@ BFS_TORCH_TENSORRT_VERSION="2.12.0"
 BFS_TORCH_TENSORRT_LINUX_PLATFORM_TAG="manylinux_2_38_x86_64.manylinux_2_39_x86_64"
 BFS_CENTROSOME_VERSION="1.3.3"
 BFS_CENTROSOME_LINUX_PLATFORM_TAG="manylinux_2_34_x86_64.manylinux_2_39_x86_64"
+BFS_CENTROSOME_CP313_LINUX_PLATFORM_TAG="manylinux2014_x86_64.manylinux_2_17_x86_64"
 BFS_PUBLIC_WHEEL_REPO="derekthirstrup/bfs2-wheels"
 
 # bfs_fork_sha <constant-name> <platform-tag> -> sha256, or empty when the
@@ -41,32 +42,37 @@ bfs_fork_sha() {
         "TENSORRT_CP314_SHA256|win_amd64") echo "c08ffcd380af1dbe4938f8f9fd7bd8ea912838bbb8b1542aa7ecac7c7ef9962d" ;;
         "TENSORRT_CP314T_SHA256|linux_x86_64") echo "92e8bc45c178cf158866d94fc48a9b19d0f0eb3387c28a3526de11019615f8c8" ;;
         "TENSORRT_CP314T_SHA256|win_amd64") echo "aafd033abafb79db991b61a6a0b4978291abb2b88d109242c042a4779041e9bb" ;;
-        "CENTROSOME_SHA256|win_amd64") echo "cb9664e64f2f496ca44bb2e54d8b2aa1c839049e239210528893b75e1aed5e19" ;;
-        "CENTROSOME_SHA256|manylinux_2_34_x86_64.manylinux_2_39_x86_64") echo "7fe5b0f26d17c390fb6f75973ebd4fc09bb66b10b4647e23aa54fe9cfd71ba3b" ;;
         "TORCH_TENSORRT_SHA256_cp314|manylinux_2_38_x86_64.manylinux_2_39_x86_64") echo "dfd24d0514e0d9cda4235bddc5c8f4656ecf8cd3e16343147c74910b9f345732" ;;
         "TORCH_TENSORRT_SHA256_cp314|win_amd64") echo "32692f14ed24ceb62968c52604f81db3065a713b0d9874841e44a1b282a00198" ;;
         "TORCH_TENSORRT_SHA256_cp314t|manylinux_2_38_x86_64.manylinux_2_39_x86_64") echo "77e4ee4004fb1e6c51363684aa253d9a77c3bf9473ce992acb244db7c4935f0f" ;;
         "TORCH_TENSORRT_SHA256_cp314t|win_amd64") echo "91ded23518f9e0e0135995fe7b65671a120f007702d1d8ba9b373f3a2935cb4a" ;;
+        "CENTROSOME_SHA256_cp313|win_amd64") echo "3f5eb5a260c828a5a5f71175048d2ddff608ce4ad0de3b5bc8b84b3942fb6417" ;;
+        "CENTROSOME_SHA256_cp313|manylinux2014_x86_64.manylinux_2_17_x86_64") echo "7bd5502a7443b3c314bae0e440dcf41f999be324f217e670d42609fd353c86be" ;;
+        "CENTROSOME_SHA256_cp314|win_amd64") echo "ca1851309fa0b30cef2d05297b8e8c4bb489aeee75a0b9ce413b20f3e9945379" ;;
+        "CENTROSOME_SHA256_cp314|manylinux_2_34_x86_64.manylinux_2_39_x86_64") echo "9845e6bce7f4c87d1c2e1c47f29ccda65eca300d419bfb85cc3a0e5a531a0658" ;;
         "FREETHREADED_zstandard|manylinux_2_34_x86_64.manylinux_2_39_x86_64") echo "4885a605498ad5494d0b34680c7d60d8f6bc4cd9c7f5754298f070b31ea55caa" ;;
         "FREETHREADED_zstandard|win_amd64") echo "cb5073df627ad07b041c72829381fa4e24298da7217ac1e11beeae09c2efd16a" ;;
         "FREETHREADED_duckdb|manylinux_2_39_x86_64") echo "fd343fb728089f47b66bcc10d5ac7f6b3e2b8c5665bb4e0c9ac9d88fc692c23c" ;;
         "FREETHREADED_duckdb|win_amd64") echo "2a3de392f5cc429f547a7d7ccfdbe20f0a08a986e065544d5147fa57d1b81972" ;;
         "FREETHREADED_numcodecs|manylinux_2_34_x86_64.manylinux_2_39_x86_64") echo "72e03a5b81deb9c3cd2834cf04fc8dd7efcf1d6e85a1514685f317e142df4d3f" ;;
         "FREETHREADED_numcodecs|win_amd64") echo "9a852761e410035bd01d6f65c5f570263a7436725439b8fdc57dd3dfbb546e22" ;;
-        "FREETHREADED_centrosome|manylinux_2_34_x86_64.manylinux_2_39_x86_64") echo "f486dce53a384bf5d5ad73e7bef2f07ab3d3b5ac971d0f9f6cbc2858e8b25e61" ;;
-        "FREETHREADED_centrosome|win_amd64") echo "c5cc470d00e7ba06cc350b43a51a5910c32a40d778e66446d7cbcb708eac8171" ;;
+        "FREETHREADED_centrosome|manylinux_2_34_x86_64.manylinux_2_39_x86_64") echo "f91e40e7655cab1b1623c5020a9adeb0b5fc44ac0e97fad0dc1e3f688d87a579" ;;
+        "FREETHREADED_centrosome|win_amd64") echo "0415feb52c57b7f88f8acc7d3b0f2e7abf699f51578fa177282566f747c85569" ;;
         *) echo "" ;;
     esac
 }
 
-# bfs_freethreaded_wheels: one "name|version|linux_tag" record per package,
-# matching FREETHREADED_WHEELS in bfs2_installer.py. The linux_tag is the
-# COMPOUND auditwheel tag that appears verbatim in the asset filename.
+# bfs_freethreaded_wheels: one "name|version|linux_tag|release" record per
+# package, matching FREETHREADED_WHEELS in bfs2_installer.py. The linux_tag is
+# the COMPOUND auditwheel tag that appears verbatim in the asset filename.
+# `release` is empty for the usual case (the shared freethreaded-wheels tag) and
+# set only where a package is hosted elsewhere -- centrosome, whose wheels carry
+# a rewritten pillow bound and live under their own tag.
 bfs_freethreaded_wheels() {
     cat <<'EOF'
-zstandard|0.25.0|manylinux_2_34_x86_64.manylinux_2_39_x86_64
-duckdb|1.5.3|manylinux_2_39_x86_64
-numcodecs|0.16.5|manylinux_2_34_x86_64.manylinux_2_39_x86_64
-centrosome|1.3.3|manylinux_2_34_x86_64.manylinux_2_39_x86_64
+zstandard|0.25.0|manylinux_2_34_x86_64.manylinux_2_39_x86_64|
+duckdb|1.5.3|manylinux_2_39_x86_64|
+numcodecs|0.16.5|manylinux_2_34_x86_64.manylinux_2_39_x86_64|
+centrosome|1.3.3|manylinux_2_34_x86_64.manylinux_2_39_x86_64|https://github.com/derekthirstrup/bfs2-wheels/releases/download/centrosome-wheels-v1.3.3-pillow12
 EOF
 }

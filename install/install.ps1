@@ -1184,26 +1184,36 @@ if ($archAMD64) {
 
 # centrosome (cp_measure requirement): PyPI ships centrosome wheels only through
 # cp313 on every platform, so cp314 (GIL) source-builds (needs MSVC). Pre-install
-# a prebuilt wheel. cp314-only: 3.13 uses the upstream PyPI wheel and cp314t is
+# a prebuilt wheel. 3.13 and 3.14 are both covered here; cp314t is
 # handled by the free-threaded set below. BFS-repo release (sync rewrites
 # derekthirstrup/BFS -> AllenCell). An empty SHA => skip-with-warning (uv
 # source-builds where MSVC exists); non-fatal throughout. SHA (win_amd64) from
 # CENTROSOME_SHA256 in bfs2_installer.py.
-if ($archAMD64 -and ($actualPyMinor -eq "3.14")) {
+if ($archAMD64 -and (($actualPyMinor -eq "3.13") -or ($actualPyMinor -eq "3.14"))) {
     $centrosomeVersion = "1.3.3"
-    $centrosomeSha = "cb9664e64f2f496ca44bb2e54d8b2aa1c839049e239210528893b75e1aed5e19"
-    if ([string]::IsNullOrWhiteSpace($centrosomeSha)) {
-        Write-Host "  No prebuilt centrosome cp314 wheel pinned for win_amd64; uv will source-build centrosome (needs Microsoft C++ Build Tools)." -ForegroundColor Yellow
+    # 3.13 is pinned here TOO. Its upstream PyPI wheel exists but declares
+    # pillow<12, which pins the environment to a Pillow carrying ~25 open
+    # advisories, so it is served from the -pillow12 release with that bound
+    # rewritten out of the METADATA (compiled extensions byte-identical).
+    if ($actualPyMinor -eq "3.13") {
+        $centrosomeAbi = "cp313"
+        $centrosomeSha = "3f5eb5a260c828a5a5f71175048d2ddff608ce4ad0de3b5bc8b84b3942fb6417"
     } else {
-        $centrosomeWheelName = "centrosome-${centrosomeVersion}-cp314-cp314-win_amd64.whl"
-        $centrosomeWheel = "https://github.com/derekthirstrup/bfs2-wheels/releases/download/centrosome-wheels-v${centrosomeVersion}/$centrosomeWheelName"
-        Write-Host "  Pre-installing centrosome $centrosomeVersion prebuilt wheel (cp314 for win_amd64)..." -ForegroundColor Cyan
+        $centrosomeAbi = "cp314"
+        $centrosomeSha = "ca1851309fa0b30cef2d05297b8e8c4bb489aeee75a0b9ce413b20f3e9945379"
+    }
+    if ([string]::IsNullOrWhiteSpace($centrosomeSha)) {
+        Write-Host "  No prebuilt centrosome $centrosomeAbi wheel pinned for win_amd64; uv will source-build centrosome (needs Microsoft C++ Build Tools)." -ForegroundColor Yellow
+    } else {
+        $centrosomeWheelName = "centrosome-${centrosomeVersion}-${centrosomeAbi}-${centrosomeAbi}-win_amd64.whl"
+        $centrosomeWheel = "https://github.com/derekthirstrup/bfs2-wheels/releases/download/centrosome-wheels-v${centrosomeVersion}-pillow12/$centrosomeWheelName"
+        Write-Host "  Pre-installing centrosome $centrosomeVersion prebuilt wheel ($centrosomeAbi for win_amd64)..." -ForegroundColor Cyan
         $tmpWheel = Join-Path $env:TEMP $centrosomeWheelName
         $centrosomeDownloaded = $true
         try {
             Invoke-WebRequest -Uri $centrosomeWheel -OutFile $tmpWheel -UseBasicParsing
         } catch {
-            Write-Host "  Warning: centrosome cp314 download failed (non-fatal; uv will source-build if MSVC Build Tools exist): $_" -ForegroundColor Yellow
+            Write-Host "  Warning: centrosome $centrosomeAbi download failed (non-fatal; uv will source-build if MSVC Build Tools exist): $_" -ForegroundColor Yellow
             $centrosomeDownloaded = $false
         }
         if ($centrosomeDownloaded) {
@@ -1233,12 +1243,17 @@ if (($actualPyMinor -eq "3.14t") -and $archAMD64) {
         @{ Name = "zstandard"; Version = "0.25.0"; Sha = "cb5073df627ad07b041c72829381fa4e24298da7217ac1e11beeae09c2efd16a" },
         @{ Name = "duckdb"; Version = "1.5.3"; Sha = "2a3de392f5cc429f547a7d7ccfdbe20f0a08a986e065544d5147fa57d1b81972" },
         @{ Name = "numcodecs"; Version = "0.16.5"; Sha = "9a852761e410035bd01d6f65c5f570263a7436725439b8fdc57dd3dfbb546e22" },
-        @{ Name = "centrosome"; Version = "1.3.3"; Sha = "c5cc470d00e7ba06cc350b43a51a5910c32a40d778e66446d7cbcb708eac8171" }
+        # Release override: centrosome's cp314t wheels live under the -pillow12 tag
+        # because upstream declares pillow<12, which would pin the environment to a
+        # Pillow carrying ~25 open advisories. The other three are unmodified and stay
+        # on freethreaded-wheels-v1. Mirrors FREETHREADED_WHEELS["centrosome"]["release"].
+        @{ Name = "centrosome"; Version = "1.3.3"; Sha = "0415feb52c57b7f88f8acc7d3b0f2e7abf699f51578fa177282566f747c85569"; Release = "centrosome-wheels-v1.3.3-pillow12" }
     )
     foreach ($ft in $freethreadedWheels) {
         $ftName = $ft.Name
         $ftVer = $ft.Version
         $ftSha = $ft.Sha
+        $ftRelease = if ($ft.Release) { $ft.Release } else { "freethreaded-wheels-v1" }
         if ([string]::IsNullOrWhiteSpace($ftSha)) {
             Write-Host "  No prebuilt $ftName cp314t wheel pinned for win_amd64; uv will source-build $ftName (needs a C/C++ compiler)." -ForegroundColor Yellow
             continue
@@ -1246,7 +1261,7 @@ if (($actualPyMinor -eq "3.14t") -and $archAMD64) {
         # PEP 427: dist name normalizes '-' to '_'. Interpreter tag is cp314 for cp314t.
         $ftDist = $ftName.Replace("-", "_")
         $ftWheelName = "$ftDist-$ftVer-cp314-cp314t-win_amd64.whl"
-        $ftWheel = "https://github.com/derekthirstrup/bfs2-wheels/releases/download/freethreaded-wheels-v1/$ftWheelName"
+        $ftWheel = "https://github.com/derekthirstrup/bfs2-wheels/releases/download/$ftRelease/$ftWheelName"
         Write-Host "  Pre-installing $ftName $ftVer prebuilt cp314t wheel (win_amd64)..." -ForegroundColor Cyan
         $tmpWheel = Join-Path $env:TEMP $ftWheelName
         $ftDownloaded = $true
