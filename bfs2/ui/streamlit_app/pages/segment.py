@@ -2197,16 +2197,30 @@ def run_segmentation_action(params: dict):
     from bfs2.api import run_segmentation
     from bfs2.types import SegmentationRequest, as_literal
 
-    from ..params import batch_update_params
-    from ..widget_collectors import collect_segment_widgets
+    from ..params import batch_update_params, reload_params_from_csv
+    from ..stage_context import apply_force_rerun
+    from ..widget_collectors import collect_segment_widgets, get_widget_param
 
     # Step 1: Collect all widget values from session_state and save to CSV atomically
-    # This ensures all current widget values are persisted before building the Request
+    # This ensures all current widget values are persisted before building the Request.
+    # Called from the Pipeline page the collectors run under widgets_offscreen(), so
+    # they read the saved params instead of this page's stale widget mirrors.
     widget_values = collect_segment_widgets()
     batch_update_params(widget_values, save=True, backup=True)
 
-    # Step 2: Reload params from CSV to get the freshly saved values
-    params = get_params()
+    # Step 2: Re-read the CSV, don't trust the session cache. get_params() returns
+    # st.session_state["params"], which can be stale for keys this page never
+    # writes: collect_segment_widgets() covers no crop_* key, so a crop_enabled
+    # changed elsewhere (Load Data in another session, a headless run, an imported
+    # params CSV) is still the old value in the cache — and the input path below
+    # picks Raw_Crop vs Raw from it, so a stale read segments the wrong folder.
+    # The CSV itself is safe (batch_update_params writes only the keys it was
+    # given), so a fresh read is the whole fix. track.py and features.py already
+    # do this; this action was the outlier.
+    params = reload_params_from_csv()
+    # Force Rerun All (Pipeline page) overrides seg_skip_if_exists for this run
+    # only — the saved checkbox keeps whatever the user set it to.
+    params = apply_force_rerun(params)
 
     get_param(params, "raw", "")
     project_root = Path(get_state("project_root", "project"))
@@ -2216,20 +2230,15 @@ def run_segmentation_action(params: dict):
     # Get separate input sources for nuclei and cell segmentation
     run_nuclei = get_param(params, "seg_run_nuclei", True)
     run_cyto = get_param(params, "seg_run_cyto", False)
-    nuclei_input_source = st.session_state.get(
-        "seg_nuclei_input_source",
-        get_param(params, "seg_nuclei_input_source", "Raw Denoised"),
-    )
-    cell_input_source = st.session_state.get(
-        "seg_cell_input_source", get_param(params, "seg_cell_input_source", "Fixed Offset Corrected")
-    )
+    nuclei_input_source = get_widget_param(params, "seg_nuclei_input_source", "Raw Denoised")
+    cell_input_source = get_widget_param(params, "seg_cell_input_source", "Fixed Offset Corrected")
 
     # Auto-detect crop based on crop_enabled from Load Data
     crop_enabled_val = get_param(params, "crop_enabled", "false")
     crop_enabled = str(crop_enabled_val).lower() == "true"
 
     # Check seg_use_cropped - handle both boolean and string values
-    seg_use_cropped_val = st.session_state.get("seg_use_cropped", get_param(params, "seg_use_cropped", False))
+    seg_use_cropped_val = get_widget_param(params, "seg_use_cropped", False)
     if isinstance(seg_use_cropped_val, str):
         seg_use_cropped = seg_use_cropped_val.lower() == "true"
     else:

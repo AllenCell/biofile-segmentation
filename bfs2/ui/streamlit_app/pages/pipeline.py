@@ -16,6 +16,8 @@ import pandas as pd
 import streamlit as st
 
 from ..params import get_param, get_params, set_param
+from ..stage_context import apply_force_rerun, widgets_offscreen
+from ..stage_context import force_rerun as force_rerun_scope
 from ..state import STAGES, add_completed_stage, get_state, is_stage_completed, reset_all_stages, set_state
 from ..state_manager import sm
 
@@ -528,7 +530,10 @@ def render_run_tab(params: dict, project_root: Path):
             "Force Rerun All",
             "pipeline_force_rerun",
             default=False,
-            help="Ignore existing outputs",
+            help=(
+                "Ignore existing outputs: overrides every stage's skip-if-exists for "
+                "this run only. The per-page checkboxes keep their saved values."
+            ),
         )
         force_rerun = sm.get("pipeline_force_rerun", False)
 
@@ -929,7 +934,11 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
     if continue_from != "beginning":
         add_log_message(f"Continuing from: {continue_from}")
     if force_rerun:
-        add_log_message("Force rerun requested: clearing completed-stage markers")
+        add_log_message(
+            "Force rerun requested: clearing completed-stage markers and overriding "
+            "every stage's skip-if-exists for this run (saved settings untouched)"
+        )
+        logger.info("[pipeline] force rerun: skip-if-exists overridden off for every stage this run")
         reset_all_stages()
 
     project_root.mkdir(parents=True, exist_ok=True)
@@ -996,11 +1005,20 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
             if stage in action_runners:
                 logger.info("[pipeline] stage %s starting (%d/%d)", stage, step + 1, total_steps)
                 status_text.text(f"Running {stage} ({step + 1}/{total_steps})")
+                # The action re-reads the session params instead of using this
+                # dict, so both of the things that make a pipeline run differ from
+                # a per-step button travel as run-scoped context instead:
+                #  * widgets_offscreen -- the stage's page is not rendering, so its
+                #    st.session_state widget mirrors are stale snapshots the
+                #    collectors must not read back and re-save (that is how a model
+                #    path picked on the Segment tab came back as the previous
+                #    workstation's on the next pipeline run).
+                #  * force_rerun_scope -- "Force Rerun All" has to override
+                #    skip-if-exists flags that live on those other pages.
                 stage_params = dict(params)
-                if force_rerun:
-                    stage_params["pipeline_force_rerun"] = True
                 try:
-                    action_runners[stage](stage_params)
+                    with widgets_offscreen(), force_rerun_scope(force_rerun):
+                        action_runners[stage](stage_params)
                 except Exception as e:  # noqa: BLE001
                     logger.exception("[pipeline] stage %s raised", stage)
                     save_run_history(project_root, stages, f"failed: {stage}: {e}")
@@ -1053,9 +1071,9 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
                     stopped = True
                     break
                 status_text.text(f"Running {stage}: {info['stem']} ({step + 1}/{total_steps})")
-                file_params = dict(info["params"])
-                if force_rerun:
-                    file_params["pipeline_force_rerun"] = True
+                # Unlike the stage actions, the CLI fallback runs on exactly the
+                # dict it is handed, so the override is applied to it directly.
+                file_params = apply_force_rerun(dict(info["params"]), active=force_rerun)
                 try:
                     result = cli._run_batch_pipeline(
                         input_path=info["input_path"],

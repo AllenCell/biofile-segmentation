@@ -2470,6 +2470,7 @@ def run_tracking_action(params: dict):
     from bfs2.types import TrackingRequest
 
     from ..params import batch_update_params, reload_params_from_csv
+    from ..stage_context import apply_force_rerun
     from ..widget_collectors import collect_track_widgets
 
     # Step 1: Collect all widget values from session_state and save to CSV atomically
@@ -2478,6 +2479,9 @@ def run_tracking_action(params: dict):
 
     # Step 2: Reload params from CSV to get the freshly saved values
     params = reload_params_from_csv()
+    # Force Rerun All (Pipeline page) overrides track_skip_existing for this run
+    # only — the saved checkbox keeps whatever the user set it to.
+    params = apply_force_rerun(params)
 
     project_root = Path(get_state("project_root", "project"))
 

@@ -1349,6 +1349,22 @@ DEFAULT_PARAMS = [
         "Stage": "segment",
         "Description": "Explicit anisotropy ratio value when override enabled",
     },
+    # Segmentation - Cellpose model discovery (the Segment page reads both via
+    # get_param to build its model selectors; unregistered, save_params_csv_simple
+    # deleted the rows on every GUI save and discovery silently fell back to the
+    # bundled default folder).
+    {
+        "Parameter": "cellpose_model_dir",
+        "Value": "models/segmentation_models",
+        "Stage": "segment",
+        "Description": "Root folder for bundled Cellpose models (relative to repo root)",
+    },
+    {
+        "Parameter": "cellpose_variant",
+        "Value": "",
+        "Stage": "segment",
+        "Description": "Selected Cellpose model variant folder under cellpose_model_dir (empty = flat layout)",
+    },
     # Segmentation - Nuclei specific
     {
         "Parameter": "seg_model_nuc",
