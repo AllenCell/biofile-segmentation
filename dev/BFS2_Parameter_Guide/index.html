@@ -2868,7 +2868,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 <p>Parameters are grouped by pipeline stage in the tables below.</p>
 <!-- BEGIN GENERATED PARAMS -->
 
-<p><em>Total parameters: <strong>678</strong> — io: 21, preprocessing: 83, denoise: 45, segment: 188, track: 69, features: 76, analytics: 3, visualization: 66, classification: 22, debug: 3, general: 1, load_data: 31, metadata: 4, pipeline: 14, plugins: 1, postprocess: 50, state: 1</em></p>
+<p><em>Total parameters: <strong>686</strong> — io: 21, preprocessing: 84, denoise: 45, segment: 192, track: 69, features: 76, analytics: 3, visualization: 66, classification: 24, debug: 3, general: 1, load_data: 32, metadata: 4, pipeline: 14, plugins: 1, postprocess: 50, state: 1</em></p>
 <h2 id="io-input-selection">I/O &amp; Input Selection<a class="headerlink" href="#io-input-selection" title="Permanent link">&para;</a></h2>
 <p><em>21 parameter(s) in stage <code>io</code>.</em></p>
 <table>
@@ -2988,7 +2988,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="preprocessing">Preprocessing<a class="headerlink" href="#preprocessing" title="Permanent link">&para;</a></h2>
-<p><em>83 parameter(s) in stage <code>preprocessing</code>.</em></p>
+<p><em>84 parameter(s) in stage <code>preprocessing</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -3044,9 +3044,14 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>BR file glob pattern</td>
 </tr>
 <tr>
+<td><code>blackref_qc_per_position</code></td>
+<td><code>False</code></td>
+<td>BR QC scope: False = one set per BR file (default), True = one set per position (shows each position's own crop / fixed-pattern noise). Only applies when blackref_save_projections is on.</td>
+</tr>
+<tr>
 <td><code>blackref_save_projections</code></td>
-<td><code>True</code></td>
-<td>Save median-projected BR images</td>
+<td><code>False</code></td>
+<td>Save BR QC outputs (median projection, column-profile TIFF/MP4, sensor metrics). Written once per BR file, not per image.</td>
 </tr>
 <tr>
 <td><code>blackref_skip_if_exists</code></td>
@@ -3145,7 +3150,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tr>
 <tr>
 <td><code>zatt_target_percentile</code></td>
-<td><code>60.0</code></td>
+<td><code>99.0</code></td>
 <td>Target percentile for normalization</td>
 </tr>
 <tr>
@@ -3654,7 +3659,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="segmentation-cellpose-4">Segmentation (Cellpose 4)<a class="headerlink" href="#segmentation-cellpose-4" title="Permanent link">&para;</a></h2>
-<p><em>188 parameter(s) in stage <code>segment</code>.</em></p>
+<p><em>192 parameter(s) in stage <code>segment</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -3971,12 +3976,12 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tr>
 <tr>
 <td><code>seg_nuclei_method</code></td>
-<td><code>2d_stitched</code></td>
+<td><code>3d_flows</code></td>
 <td>Nuclei segmentation method: 2d_stitched, 3d_flows</td>
 </tr>
 <tr>
 <td><code>seg_nuclei_flow_threshold</code></td>
-<td><code>0.4</code></td>
+<td><code>0.0</code></td>
 <td>Nuclei flow threshold</td>
 </tr>
 <tr>
@@ -3986,7 +3991,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tr>
 <tr>
 <td><code>seg_nuclei_flow3d_smooth_z</code></td>
-<td><code>3.0</code></td>
+<td><code>0.0</code></td>
 <td>Nuclei 3D flow smoothing Z-axis</td>
 </tr>
 <tr>
@@ -3996,7 +4001,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tr>
 <tr>
 <td><code>seg_nuclei_min_size</code></td>
-<td><code>1000</code></td>
+<td><code>100</code></td>
 <td>Nuclei minimum size (voxels)</td>
 </tr>
 <tr>
@@ -4011,12 +4016,12 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tr>
 <tr>
 <td><code>seg_cell_method</code></td>
-<td><code>2d_stitched</code></td>
+<td><code>3d_flows</code></td>
 <td>Cell segmentation method: 2d_stitched, 3d_flows</td>
 </tr>
 <tr>
 <td><code>seg_cell_flow_threshold</code></td>
-<td><code>0.4</code></td>
+<td><code>0.0</code></td>
 <td>Cell flow threshold</td>
 </tr>
 <tr>
@@ -4026,7 +4031,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tr>
 <tr>
 <td><code>seg_cell_flow3d_smooth_z</code></td>
-<td><code>3.0</code></td>
+<td><code>0.0</code></td>
 <td>Cell 3D flow smoothing Z-axis</td>
 </tr>
 <tr>
@@ -4036,7 +4041,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tr>
 <tr>
 <td><code>seg_cell_min_size</code></td>
-<td><code>2000</code></td>
+<td><code>200</code></td>
 <td>Cell minimum size (voxels)</td>
 </tr>
 <tr>
@@ -4061,7 +4066,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tr>
 <tr>
 <td><code>seg_nuclei_2d_percentile_high</code></td>
-<td><code>90.0</code></td>
+<td><code>99.0</code></td>
 <td>Nuclei 2D percentile high</td>
 </tr>
 <tr>
@@ -4091,7 +4096,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tr>
 <tr>
 <td><code>seg_nuclei_3d_percentile_high</code></td>
-<td><code>90.0</code></td>
+<td><code>99.0</code></td>
 <td>Nuclei 3D percentile high</td>
 </tr>
 <tr>
@@ -4121,7 +4126,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tr>
 <tr>
 <td><code>seg_cell_2d_percentile_high</code></td>
-<td><code>90.0</code></td>
+<td><code>99.0</code></td>
 <td>Cell 2D percentile high</td>
 </tr>
 <tr>
@@ -4151,7 +4156,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tr>
 <tr>
 <td><code>seg_cell_3d_percentile_high</code></td>
-<td><code>90.0</code></td>
+<td><code>99.0</code></td>
 <td>Cell 3D percentile high</td>
 </tr>
 <tr>
@@ -4246,7 +4251,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tr>
 <tr>
 <td><code>seg_stitch_percentile_high</code></td>
-<td><code>90.0</code></td>
+<td><code>99.0</code></td>
 <td>Stitched method percentile high</td>
 </tr>
 <tr>
@@ -4286,7 +4291,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tr>
 <tr>
 <td><code>seg_flow_percentile_high</code></td>
-<td><code>90.0</code></td>
+<td><code>99.0</code></td>
 <td>3D flows percentile high</td>
 </tr>
 <tr>
@@ -4326,7 +4331,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tr>
 <tr>
 <td><code>seg_cell_stitch_percentile_high</code></td>
-<td><code>90.0</code></td>
+<td><code>99.0</code></td>
 <td>Cell stitched method percentile high</td>
 </tr>
 <tr>
@@ -4366,7 +4371,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tr>
 <tr>
 <td><code>seg_cell_flow_percentile_high</code></td>
-<td><code>90.0</code></td>
+<td><code>99.0</code></td>
 <td>Cell 3D flows percentile high</td>
 </tr>
 <tr>
@@ -4458,6 +4463,26 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td><code>seg_reseg_batch_size</code></td>
 <td><code>16</code></td>
 <td>Batch size for re-segmentation</td>
+</tr>
+<tr>
+<td><code>seg_reseg_flow_threshold</code></td>
+<td><code>0.0</code></td>
+<td>Flow error threshold for merged-nucleus re-segmentation (0 = accept all flows)</td>
+</tr>
+<tr>
+<td><code>seg_reseg_cellprob_threshold</code></td>
+<td><code>0.0</code></td>
+<td>Cell probability threshold for re-segmentation; lower splits more readily</td>
+</tr>
+<tr>
+<td><code>seg_reseg_min_size</code></td>
+<td><code>1000</code></td>
+<td>Minimum voxel count for a re-segmented fragment to be kept</td>
+</tr>
+<tr>
+<td><code>seg_reseg_flow3d_smooth</code></td>
+<td><code>1.5</code></td>
+<td>3D flow smoothing sigma for re-segmentation (lower preserves finer separations)</td>
 </tr>
 <tr>
 <td><code>seg_nuclei_normalize</code></td>
@@ -5729,7 +5754,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="classification">Classification<a class="headerlink" href="#classification" title="Permanent link">&para;</a></h2>
-<p><em>22 parameter(s) in stage <code>classification</code>.</em></p>
+<p><em>24 parameter(s) in stage <code>classification</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -5783,6 +5808,16 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td><code>cls_n_top_features</code></td>
 <td><code>50</code></td>
 <td>Number of top features to use</td>
+</tr>
+<tr>
+<td><code>cls_pool_project_roots</code></td>
+<td><code>_(empty)_</code></td>
+<td>Project roots pooled for multi-project classifier training (semicolon-separated)</td>
+</tr>
+<tr>
+<td><code>cls_pool_search_dir</code></td>
+<td><code>_(empty)_</code></td>
+<td>Folder scanned for poolable BFS projects (defaults to the parent of the project root)</td>
 </tr>
 <tr>
 <td><code>cls_min_confidence</code></td>
@@ -5898,7 +5933,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="load_data">Load_Data<a class="headerlink" href="#load_data" title="Permanent link">&para;</a></h2>
-<p><em>31 parameter(s) in stage <code>load_data</code>.</em></p>
+<p><em>32 parameter(s) in stage <code>load_data</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -5977,6 +6012,11 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td><code>crop_z_obj_min_count</code></td>
 <td><code>1</code></td>
 <td>Only used when crop_z_obj_count=True: minimum number of compact objects a slice must have to be inside the Z-extent. 1 = most inclusive (stop at the last slice with any object).</td>
+</tr>
+<tr>
+<td><code>crop_z_obj_min_count_frac</code></td>
+<td><code>0.10</code></td>
+<td>Only used when crop_z_obj_count=True: a slice must also reach this fraction of the PEAK per-slice object count to be inside the Z-extent. Scales the floor to how dense the sample is, so a stack whose empty planes still yield a stray object or two does not extend the Z range to the full stack. 0 disables (crop_z_obj_min_count alone).</td>
 </tr>
 <tr>
 <td><code>crop_z_obj_pad</code></td>
