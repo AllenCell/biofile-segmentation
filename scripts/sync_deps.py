@@ -841,6 +841,7 @@ FORK_SCALAR_CONSTANTS = [
     # pre-installing it and its fork-wheel pins were removed with it.
     "OPENCV_CP314_RELEASE",
     "OPENCV_CP314T_VERSION",
+    "OPENCV_CP314T_LINUX_PLATFORM_TAG",
     "TENSORRT_CP314_RELEASE",
     "TENSORRT_CP314_VERSION",
     "TORCH_TENSORRT_VERSION",
@@ -850,6 +851,11 @@ FORK_SCALAR_CONSTANTS = [
     # gap), so the Linux pins have to be shared.
     "CENTROSOME_VERSION",
     "CENTROSOME_LINUX_PLATFORM_TAG",
+    # Unlike WHEEL_RELEASE_REPO, this host is NOT rewritten between the personal
+    # repo and the AllenCell mirror (the rewriters match github.com/
+    # derekthirstrup/BFS, which this is not), so it is safe to generate — and
+    # generating it is what stops install.sh drifting from the .exe.
+    "PUBLIC_WHEEL_REPO",
 ]
 
 # Emitted into the bfs_fork_sha lookup as "<key> <platform_tag>" pairs.

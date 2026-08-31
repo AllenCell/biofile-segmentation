@@ -591,7 +591,7 @@ dependencies:
   - pip
   - pip:
       - cellpose>=4.1.1   # Latest CP4
-      - streamlit>=1.54
+      - streamlit>=1.62
       - napari>=0.7.0
 ```
 
@@ -616,7 +616,7 @@ dependencies:
   - pip:
       - cupy-cuda13x==14.0.1  # GPU acceleration (CUDA 13.x)
       - cellpose>=4.0.7
-      - streamlit>=1.28.0
+      - streamlit>=1.62
 ```
 
 ---

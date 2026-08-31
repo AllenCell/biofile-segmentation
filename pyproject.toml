@@ -53,7 +53,7 @@ classifiers = [
 dependencies = [
     # Core scientific computing
     "numpy>=2.4,<3",
-    "pandas>=2.2,<3",
+    "pandas>=2.2,<4",
     "scipy>=1.17,<2",
     "scikit-image>=0.26,<0.27",
     "scikit-learn>=1.8,<2",
@@ -89,7 +89,7 @@ dependencies = [
     "cp_measure>=0.1.13",
 
     # Image processing
-    "opencv-python-headless>=4.13,<5",
+    "opencv-python-headless>=5,<6",
     "imagecodecs>=2026.1,<2027",
 
     # Visualization. The `pyside6` extra selects napari's LGPL Qt binding (and

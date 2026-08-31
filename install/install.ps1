@@ -1019,10 +1019,10 @@ if ($InstallGpu -and ($actualPyMinor -eq "3.14t") -and $archAMD64) {
 # opencv-python-headless: ships only an abi3 wheel which uv rejects on cp314t.
 # cp314t-only. SHA from OPENCV_CP314T_SHA256["win_amd64"] in bfs2_installer.py.
 if (($actualPyMinor -eq "3.14t") -and $archAMD64) {
-    $opencvSha = "610ae02e696ce0aa614c64b97a04e2624f2d9bac495a3ca21a84b059333747c3"
-    $opencvWheelName = "opencv_python_headless-4.13.0.92-cp314-cp314t-win_amd64.whl"
-    $opencvWheel = "https://github.com/derekthirstrup/opencv-python/releases/download/v4.13.0.92%2Bpy314/$opencvWheelName"
-    Write-Host "  Pre-installing opencv-python-headless 4.13.0.92 from fork release (cp314t wheel for win_amd64)..." -ForegroundColor Cyan
+    $opencvSha = "995bd4dd1757dcbdc115a8846802e8069022dc9ec19767b92d066c2cf4dc7af7"
+    $opencvWheelName = "opencv_python_headless-5.0.0.93-cp314-cp314t-win_amd64.whl"
+    $opencvWheel = "https://github.com/derekthirstrup/opencv-python/releases/download/v5.0.0.93%2Bpy314/$opencvWheelName"
+    Write-Host "  Pre-installing opencv-python-headless 5.0.0.93 from fork release (cp314t wheel for win_amd64)..." -ForegroundColor Cyan
     $tmpWheel = Join-Path $env:TEMP $opencvWheelName
     try {
         Invoke-WebRequest -Uri $opencvWheel -OutFile $tmpWheel -UseBasicParsing
@@ -1154,7 +1154,7 @@ if ($archAMD64) {
             # interpreter tag is cp314 for the cp314t free-threaded ABI.
             $mahotasPyTag = if ($mahotasAbi -eq "cp314t") { "cp314" } else { $mahotasAbi }
             $mahotasWheelName = "mahotas-1.4.18-${mahotasPyTag}-${mahotasAbi}-win_amd64.whl"
-            $mahotasWheel = "https://github.com/AllenCell/biofile-segmentation/releases/download/mahotas-wheels-v1.4.18/$mahotasWheelName"
+            $mahotasWheel = "https://github.com/derekthirstrup/bfs2-wheels/releases/download/mahotas-wheels-v1.4.18/$mahotasWheelName"
             Write-Host "  Pre-installing mahotas 1.4.18 prebuilt wheel ($mahotasAbi for win_amd64)..." -ForegroundColor Cyan
             $tmpWheel = Join-Path $env:TEMP $mahotasWheelName
             $mahotasDownloaded = $true
@@ -1196,7 +1196,7 @@ if ($archAMD64 -and ($actualPyMinor -eq "3.14")) {
         Write-Host "  No prebuilt centrosome cp314 wheel pinned for win_amd64; uv will source-build centrosome (needs Microsoft C++ Build Tools)." -ForegroundColor Yellow
     } else {
         $centrosomeWheelName = "centrosome-${centrosomeVersion}-cp314-cp314-win_amd64.whl"
-        $centrosomeWheel = "https://github.com/AllenCell/biofile-segmentation/releases/download/centrosome-wheels-v${centrosomeVersion}/$centrosomeWheelName"
+        $centrosomeWheel = "https://github.com/derekthirstrup/bfs2-wheels/releases/download/centrosome-wheels-v${centrosomeVersion}/$centrosomeWheelName"
         Write-Host "  Pre-installing centrosome $centrosomeVersion prebuilt wheel (cp314 for win_amd64)..." -ForegroundColor Cyan
         $tmpWheel = Join-Path $env:TEMP $centrosomeWheelName
         $centrosomeDownloaded = $true
@@ -1246,7 +1246,7 @@ if (($actualPyMinor -eq "3.14t") -and $archAMD64) {
         # PEP 427: dist name normalizes '-' to '_'. Interpreter tag is cp314 for cp314t.
         $ftDist = $ftName.Replace("-", "_")
         $ftWheelName = "$ftDist-$ftVer-cp314-cp314t-win_amd64.whl"
-        $ftWheel = "https://github.com/AllenCell/biofile-segmentation/releases/download/freethreaded-wheels-v1/$ftWheelName"
+        $ftWheel = "https://github.com/derekthirstrup/bfs2-wheels/releases/download/freethreaded-wheels-v1/$ftWheelName"
         Write-Host "  Pre-installing $ftName $ftVer prebuilt cp314t wheel (win_amd64)..." -ForegroundColor Cyan
         $tmpWheel = Join-Path $env:TEMP $ftWheelName
         $ftDownloaded = $true
@@ -1300,7 +1300,7 @@ if ($InstallGpu) {
         # TRITON_CP314T_SHA256 in bfs2_installer.py.
         $tritonSha = "c779eddf19081e80d1b3a1e15416506ec9afb50a1080e4ab9082fd519defaaac"
         $tritonWheelName = "triton_windows-3.7.0.post26-cp314-cp314t-win_amd64.whl"
-        $tritonWheel = "https://github.com/AllenCell/biofile-segmentation/releases/download/freethreaded-wheels-v1/$tritonWheelName"
+        $tritonWheel = "https://github.com/derekthirstrup/bfs2-wheels/releases/download/freethreaded-wheels-v1/$tritonWheelName"
         Write-Host "  Pre-installing triton-windows 3.7.0.post26 cp314t (source-built free-threaded wheel)..." -ForegroundColor Cyan
         $tmpWheel = Join-Path $env:TEMP $tritonWheelName
         $tritonDownloaded = $true
@@ -1362,7 +1362,7 @@ if ($InstallGpu -and $archAMD64) {
         if ($actualPyMinor -eq "3.14t") {
             $trtAbi = "cp314t"
             $trtSha = "aafd033abafb79db991b61a6a0b4978291abb2b88d109242c042a4779041e9bb"
-            $trtRelease = "https://github.com/AllenCell/biofile-segmentation/releases/download/tensorrt-wheels-v10.16.1.11"
+            $trtRelease = "https://github.com/derekthirstrup/bfs2-wheels/releases/download/tensorrt-wheels-v10.16.1.11"
         } else {
             $trtAbi = "cp314"
             $trtSha = "c08ffcd380af1dbe4938f8f9fd7bd8ea912838bbb8b1542aa7ecac7c7ef9962d"
@@ -1411,7 +1411,7 @@ if ($InstallGpu -and $archAMD64) {
             Write-Host "  NOTE: no torch-tensorrt wheel for $ttAbi/win_amd64. The label-free TensorRT backend is unavailable on Python $actualPyMinor." -ForegroundColor Yellow
         } else {
             $ttWheelName = "torch_tensorrt-2.12.0-cp314-${ttAbi}-win_amd64.whl"
-            $ttWheel = "https://github.com/AllenCell/biofile-segmentation/releases/download/torch-tensorrt-wheels-v2.12.0/$ttWheelName"
+            $ttWheel = "https://github.com/derekthirstrup/bfs2-wheels/releases/download/torch-tensorrt-wheels-v2.12.0/$ttWheelName"
             Write-Host "  Pre-installing torch-tensorrt 2.12.0 ($ttAbi/win_amd64)..." -ForegroundColor Cyan
             $tmpWheel = Join-Path $env:TEMP $ttWheelName
             $ttDownloaded = $true

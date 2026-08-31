@@ -93,6 +93,15 @@ jobs:
         # staged for the same reason. Its centrosome glob is pinned to -cp314t-
         # so it cannot collide with the cp314-GIL centrosome staged above from a
         # different release.
+        #
+        # opencv-python-headless cp314t is bundled for a different reason than
+        # the rest: its host (the derekthirstrup/opencv-python fork) IS public,
+        # so the runtime download already works on end-user machines. Bundling
+        # removes the .exe's dependency on that personal repo staying public --
+        # opencv is a core dep and uv cannot fall back to the PyPI abi3 wheel on
+        # cp314t, so losing that host would abort every Windows 3.14t install.
+        # Windows only: the Linux installer has no bundling path in install.sh
+        # and keeps downloading from the same public URL.
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -116,24 +125,25 @@ jobs:
           # "<repo, or 'self'>|<release tag>|<asset glob>|<runner OS, or 'any'>"
           # {CONST} in the tag or the glob is read from bfs2_installer.py.
           for entry in \
-              "self|mahotas-wheels-v{MAHOTAS_VERSION}|mahotas-*.whl|Windows" \
-              "self|centrosome-wheels-v{CENTROSOME_VERSION}|centrosome-*win_amd64.whl|Windows" \
-              "self|centrosome-wheels-v{CENTROSOME_VERSION}|centrosome-*manylinux*.whl|Linux" \
+              "derekthirstrup/bfs2-wheels|mahotas-wheels-v{MAHOTAS_VERSION}|mahotas-*.whl|Windows" \
+              "derekthirstrup/bfs2-wheels|centrosome-wheels-v{CENTROSOME_VERSION}|centrosome-*win_amd64.whl|Windows" \
+              "derekthirstrup/bfs2-wheels|centrosome-wheels-v{CENTROSOME_VERSION}|centrosome-*manylinux*.whl|Linux" \
+              "derekthirstrup/opencv-python|v{OPENCV_CP314T_VERSION}+py314|opencv_python_headless-*-cp314-cp314t-win_amd64.whl|Windows" \
               "NevermindNilas/tensorrt-py3.14|v{TENSORRT_CP314_VERSION}-cp314|tensorrt-*-cp314-cp314-win_amd64.whl|Windows" \
               "NevermindNilas/tensorrt-py3.14|v{TENSORRT_CP314_VERSION}-cp314|tensorrt-*-cp314-cp314-linux_x86_64.whl|Linux" \
-              "self|tensorrt-wheels-v{TENSORRT_CP314_VERSION}|tensorrt-*-cp314-cp314t-win_amd64.whl|Windows" \
-              "self|tensorrt-wheels-v{TENSORRT_CP314_VERSION}|tensorrt-*-cp314-cp314t-linux_x86_64.whl|Linux" \
-              "self|torch-tensorrt-wheels-v{TORCH_TENSORRT_VERSION}|torch_tensorrt-*win_amd64.whl|Windows" \
-              "self|torch-tensorrt-wheels-v{TORCH_TENSORRT_VERSION}|torch_tensorrt-*manylinux*.whl|Linux" \
-              "self|freethreaded-wheels-v1|zstandard-*-cp314-cp314t-win_amd64.whl|Windows" \
-              "self|freethreaded-wheels-v1|zstandard-*-cp314-cp314t-manylinux*.whl|Linux" \
-              "self|freethreaded-wheels-v1|duckdb-*-cp314-cp314t-win_amd64.whl|Windows" \
-              "self|freethreaded-wheels-v1|duckdb-*-cp314-cp314t-manylinux*.whl|Linux" \
-              "self|freethreaded-wheels-v1|numcodecs-*-cp314-cp314t-win_amd64.whl|Windows" \
-              "self|freethreaded-wheels-v1|numcodecs-*-cp314-cp314t-manylinux*.whl|Linux" \
-              "self|freethreaded-wheels-v1|centrosome-*-cp314-cp314t-win_amd64.whl|Windows" \
-              "self|freethreaded-wheels-v1|centrosome-*-cp314-cp314t-manylinux*.whl|Linux" \
-              "self|freethreaded-wheels-v1|triton_windows-{TRITON_WINDOWS_VERSION}-cp314-cp314t-win_amd64.whl|Windows"; do
+              "derekthirstrup/bfs2-wheels|tensorrt-wheels-v{TENSORRT_CP314_VERSION}|tensorrt-*-cp314-cp314t-win_amd64.whl|Windows" \
+              "derekthirstrup/bfs2-wheels|tensorrt-wheels-v{TENSORRT_CP314_VERSION}|tensorrt-*-cp314-cp314t-linux_x86_64.whl|Linux" \
+              "derekthirstrup/bfs2-wheels|torch-tensorrt-wheels-v{TORCH_TENSORRT_VERSION}|torch_tensorrt-*win_amd64.whl|Windows" \
+              "derekthirstrup/bfs2-wheels|torch-tensorrt-wheels-v{TORCH_TENSORRT_VERSION}|torch_tensorrt-*manylinux*.whl|Linux" \
+              "derekthirstrup/bfs2-wheels|freethreaded-wheels-v1|zstandard-*-cp314-cp314t-win_amd64.whl|Windows" \
+              "derekthirstrup/bfs2-wheels|freethreaded-wheels-v1|zstandard-*-cp314-cp314t-manylinux*.whl|Linux" \
+              "derekthirstrup/bfs2-wheels|freethreaded-wheels-v1|duckdb-*-cp314-cp314t-win_amd64.whl|Windows" \
+              "derekthirstrup/bfs2-wheels|freethreaded-wheels-v1|duckdb-*-cp314-cp314t-manylinux*.whl|Linux" \
+              "derekthirstrup/bfs2-wheels|freethreaded-wheels-v1|numcodecs-*-cp314-cp314t-win_amd64.whl|Windows" \
+              "derekthirstrup/bfs2-wheels|freethreaded-wheels-v1|numcodecs-*-cp314-cp314t-manylinux*.whl|Linux" \
+              "derekthirstrup/bfs2-wheels|freethreaded-wheels-v1|centrosome-*-cp314-cp314t-win_amd64.whl|Windows" \
+              "derekthirstrup/bfs2-wheels|freethreaded-wheels-v1|centrosome-*-cp314-cp314t-manylinux*.whl|Linux" \
+              "derekthirstrup/bfs2-wheels|freethreaded-wheels-v1|triton_windows-{TRITON_WINDOWS_VERSION}-cp314-cp314t-win_amd64.whl|Windows"; do
             IFS='|' read -r REPO TAG GLOB WANT_OS <<< "$entry"
             if [ "$WANT_OS" != "any" ] && [ "$WANT_OS" != "$RUNNER_OS_NAME" ]; then
               continue

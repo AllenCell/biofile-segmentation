@@ -196,7 +196,7 @@ FASTRLOCK_CP314T_SHA256: dict[str, str] = {
     # No manylinux entry — Linux's cupy 14.1.0 doesn't require fastrlock.
 }
 
-# opencv-python-headless 4.13.x ships only an abi3 wheel
+# opencv-python-headless ships only abi3 wheels, 5.0.x included
 # (cp37-abi3-win_amd64). On Windows free-threaded CPython 3.14t there is
 # no python3.dll forwarder, so abi3 .pyd files fail to load with
 # "DLL load failed: The specified module could not be found." Retagging
@@ -214,15 +214,38 @@ FASTRLOCK_CP314T_SHA256: dict[str, str] = {
 #
 # Remove this block once opencv-python upstream merges PR #1051 and
 # publishes cp314t wheels to PyPI.
-OPENCV_CP314_RELEASE = "https://github.com/derekthirstrup/opencv-python/releases/download/v4.13.0.92%2Bpy314"
-OPENCV_CP314T_VERSION = "4.13.0.92"
+#
+# This wheel carries the same version the pyproject pin
+# (``opencv-python-headless>=5,<6``) resolves to everywhere else. 3.13 and
+# 3.14 take the PyPI abi3 wheel and resolve 5.0.0.93 normally; on 3.14t uv
+# rejects abi3 per PEP 703 ("has no usable wheels"), so this fork wheel is
+# the only artifact that installs and _drop_preinstalled_requirements()
+# drops opencv from the resolve entirely. Keeping the two in step is what
+# stops free-threaded 3.14 running a different opencv from every other
+# target -- so when the pyproject pin moves, rebuild this wheel too.
+#
+# Rebuild via the fork workflow (install/opencv_python_fork/), whose inputs
+# default to version=93, package_version=5.0.0.93 (upstream tag 93 is PyPI
+# 5.0.0.93; build numbers are not chronological, so tag 94 is 4.14.0.94,
+# NOT a newer 5.x). Wire both wheel SHA256s in below and bump
+# OPENCV_CP314_RELEASE/OPENCV_CP314T_VERSION together -- bumping the version
+# before the release exists makes the download 404 and hard-fails every
+# 3.14t install.
+OPENCV_CP314_RELEASE = "https://github.com/derekthirstrup/opencv-python/releases/download/v5.0.0.93%2Bpy314"
+OPENCV_CP314T_VERSION = "5.0.0.93"
+# Must match the PUBLISHED asset filename verbatim. auditwheel repair was asked
+# for manylinux_2_39_x86_64 and emitted the COMPOUND tag below, so building the
+# URL from the plain 2_39 tag 404s. Same shape as CENTROSOME_LINUX_PLATFORM_TAG.
+OPENCV_CP314T_LINUX_PLATFORM_TAG = "manylinux_2_38_x86_64.manylinux_2_39_x86_64"
 OPENCV_CP314T_SHA256: dict[str, str] = {
-    # Built from opencv/opencv-python@tag-92 with PR #1051's patch
-    # (-DPYTHON3_LIMITED_API=OFF on Py_GIL_DISABLED) producing a real
-    # cp314t-tagged binary. CI run:
-    # https://github.com/derekthirstrup/opencv-python/actions/runs/26312117019
-    "win_amd64": "610ae02e696ce0aa614c64b97a04e2624f2d9bac495a3ca21a84b059333747c3",
-    "manylinux_2_39_x86_64": "",
+    # Built from opencv/opencv-python@tag-93 with PR #1051's patch
+    # (-DPYTHON3_LIMITED_API=OFF on Py_GIL_DISABLED) plus, on Windows,
+    # /DPy_GIL_DISABLED=1 -- without which the wheel links against
+    # python314t.dll but compiles the GIL-enabled PyObject layout and dies on
+    # `import cv2`. CI run:
+    # https://github.com/derekthirstrup/opencv-python/actions/runs/32522123947
+    "win_amd64": "995bd4dd1757dcbdc115a8846802e8069022dc9ec19767b92d066c2cf4dc7af7",
+    OPENCV_CP314T_LINUX_PLATFORM_TAG: ("aa1fd5be64ce66c049e7d7dc77f6e61c87677ecb058a212c2ebb3d64bfba2171"),
 }
 
 # napari (a bfs2[label-free] runtime dep) pulls pywin32 on Windows.
@@ -273,31 +296,33 @@ PYSIDE6_CP314T_SHA256: dict[str, str] = {}
 # can still be source-built where Build Tools exist, so the installer logs and
 # falls through to uv's normal resolve. Pin the SHA to make installs
 # compiler-free. Remove this block once PyPI ships cp313/cp314 win_amd64 wheels.
-# Host for the prebuilt "*-wheels-v*" releases (mahotas, the cp314t
-# free-threaded set, tensorrt cp314t, torch-tensorrt). The wheels are cut on the
-# personal repo and mirrored here by
-# .github/workflows/mirror-release-assets-to-allencell.yml.
+# Public host for every prebuilt wheel BFS2 installs that PyPI does not ship at
+# the ABI we need (mahotas, centrosome, the cp314t free-threaded set, and the
+# TensorRT stack). It has to be public: the installer downloads these on
+# end-user machines, which send no credentials, and install.sh has no
+# bundled-wheel fallback at all.
 #
-# THIS HOST IS NOT PUBLIC. Both it and the personal repo are private, so an
-# end-user machine — which has no GitHub credentials — gets 404 for every URL
-# built from it. That is not a misconfiguration to fix here; it is why the
-# wheels are BUNDLED into the installer by build-installer.yml and why
-# _install_fork_wheel / _preinstall_prebuilt_wheel try the bundled copy first.
-# These URLs survive only as a fallback for a credentialed machine; a wheel that
-# is not staged into the .exe is, in practice, not delivered at all. (The
-# comment that used to sit here claimed AllenCell was the public host chosen so
-# distributed installers would not 404 — that premise was wrong, and the whole
-# TensorRT stack silently failed to install on 3.14 for as long as it stood.)
+# This used to be an internal repo, so every URL built from it 404'd for users.
+# The frozen installers hid that by bundling; install.sh did not, and quietly
+# source-built duckdb and friends or went without TensorRT entirely.
 #
-# Assembled from "AllenCell" + repo so neither the forward nor reverse rewriter
-# (.github/scripts/rewrite_urls_for_*.py) matches the literal and flips it
-# during bidirectional sync (same idiom rewrite_urls_for_personal.py uses for
-# its own source strings) — the compiled .exe is mirrored as-is and never
-# rewritten.
-WHEEL_RELEASE_REPO = "AllenCell" + "/biofile-segmentation"
+# A dedicated repo rather than publishing BFS or the AllenCell mirror: it
+# exposes only the wheels, needs no org-admin action, and -- because the URL is
+# not github.com/AllenCell/biofile-segmentation -- the sync's URL rewriters leave it alone,
+# so personal and AllenCell installs resolve the SAME working URL instead of two
+# differently-broken ones. Same pattern as the opencv-python/cupy/pylibczirw
+# fork hosts, which are already public.
+#
+# On the TensorRT wheels specifically: what is hosted is the Apache-2.0 pybind11
+# bindings compiled from NVIDIA's open-source TensorRT repo (the wheel's own
+# METADATA reads "License: Apache-2.0 bindings; NVIDIA EULA for
+# separately-provided libs"). The proprietary runtime is NOT in the wheel -- it
+# is a Requires-Dist on tensorrt-cu13-libs, resolved from NVIDIA's own public
+# index at install time. torch-tensorrt is BSD-3 (pytorch/TensorRT).
+PUBLIC_WHEEL_REPO = "derekthirstrup/bfs2-wheels"
 
 MAHOTAS_VERSION = "1.4.18"
-MAHOTAS_WHEEL_RELEASE = f"https://github.com/{WHEEL_RELEASE_REPO}/releases/download/mahotas-wheels-v{MAHOTAS_VERSION}"
+MAHOTAS_WHEEL_RELEASE = f"https://github.com/{PUBLIC_WHEEL_REPO}/releases/download/mahotas-wheels-v{MAHOTAS_VERSION}"
 MAHOTAS_SHA256: dict[str, dict[str, str]] = {
     "cp313": {"win_amd64": "dabc71f56b618f2c5e7e8cbfa4c3a170d321a87e54cc3eb464ec1d9029576066"},
     "cp314": {"win_amd64": "b20b0e634dd39b8f1125546e1044f64694dac5241c5a443fa30724a3f27355be"},
@@ -330,7 +355,7 @@ MAHOTAS_SHA256: dict[str, dict[str, str]] = {
 # block once PyPI ships cp314 centrosome wheels.
 CENTROSOME_VERSION = "1.3.3"
 CENTROSOME_WHEEL_RELEASE = (
-    f"https://github.com/{WHEEL_RELEASE_REPO}/releases/download/centrosome-wheels-v{CENTROSOME_VERSION}"
+    f"https://github.com/{PUBLIC_WHEEL_REPO}/releases/download/centrosome-wheels-v{CENTROSOME_VERSION}"
 )
 CENTROSOME_LINUX_PLATFORM_TAG = "manylinux_2_34_x86_64.manylinux_2_39_x86_64"
 CENTROSOME_SHA256: dict[str, str] = {
@@ -362,7 +387,7 @@ CENTROSOME_SHA256: dict[str, str] = {
 # host below 404'd first, so the download never got far enough to check them.
 # The wheels are staged into the installer by build-installer.yml and the
 # bundled copy is SHA-verified, so a stale pin now fails loudly instead.
-FREETHREADED_WHEELS_RELEASE = f"https://github.com/{WHEEL_RELEASE_REPO}/releases/download/freethreaded-wheels-v1"
+FREETHREADED_WHEELS_RELEASE = f"https://github.com/{PUBLIC_WHEEL_REPO}/releases/download/freethreaded-wheels-v1"
 FREETHREADED_WHEELS: dict[str, dict[str, object]] = {
     "zstandard": {
         "version": "0.25.0",
@@ -486,7 +511,7 @@ TENSORRT_CP314_SHA256: dict[str, str] = {
 # assets from the tensorrt-wheels-v10.16.1.11 release (bindings-only;
 # linux_x86_64 / win_amd64 platform tags).
 TENSORRT_CP314T_RELEASE = (
-    f"https://github.com/{WHEEL_RELEASE_REPO}/releases/download/tensorrt-wheels-v{TENSORRT_CP314_VERSION}"
+    f"https://github.com/{PUBLIC_WHEEL_REPO}/releases/download/tensorrt-wheels-v{TENSORRT_CP314_VERSION}"
 )
 TENSORRT_CP314T_SHA256: dict[str, str] = {
     "linux_x86_64": "92e8bc45c178cf158866d94fc48a9b19d0f0eb3387c28a3526de11019615f8c8",
@@ -502,7 +527,7 @@ TENSORRT_CP314T_SHA256: dict[str, str] = {
 # — see the workflow header.
 TORCH_TENSORRT_VERSION = "2.12.0"
 TORCH_TENSORRT_WHEEL_RELEASE = (
-    f"https://github.com/{WHEEL_RELEASE_REPO}/releases/download/torch-tensorrt-wheels-v{TORCH_TENSORRT_VERSION}"
+    f"https://github.com/{PUBLIC_WHEEL_REPO}/releases/download/torch-tensorrt-wheels-v{TORCH_TENSORRT_VERSION}"
 )
 # auditwheel on ubuntu24.04 tags the repaired wheel with a COMPOUND platform tag
 # (manylinux_2_38 + manylinux_2_39); the published asset filename carries it
@@ -2242,7 +2267,7 @@ class BFS2Installer:
     def _preinstall_opencv_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
         """Install opencv-python-headless cp314t wheel from the cupy fork release.
 
-        opencv-python-headless 4.13.x ships only an abi3 wheel
+        opencv-python-headless ships only abi3 wheels, 5.0.x included
         (cp37-abi3-win_amd64). uv rejects abi3 wheels on cp314t per PEP 703
         — the stable ABI isn't formally guaranteed to be thread-safe under
         free-threaded Python. We host a repackaged copy whose wheel Tag
@@ -2266,7 +2291,7 @@ class BFS2Installer:
         if IS_WINDOWS and IS_X86_64:
             platform_tag = "win_amd64"
         elif IS_LINUX and IS_X86_64:
-            platform_tag = "manylinux_2_39_x86_64"
+            platform_tag = OPENCV_CP314T_LINUX_PLATFORM_TAG
         else:
             self.log(
                 f"  Skipping opencv-python-headless {abi_tag} pre-install: no wheel for "
@@ -2298,44 +2323,27 @@ class BFS2Installer:
         wheel_url = f"{OPENCV_CP314_RELEASE}/{wheel_filename}"
 
         self.log(
-            f"  Pre-installing opencv-python-headless {OPENCV_CP314T_VERSION} from fork "
-            f"release ({abi_tag} wheel for {platform_tag})..."
+            f"  Pre-installing opencv-python-headless {OPENCV_CP314T_VERSION} ({abi_tag} wheel for {platform_tag})..."
         )
-
-        with tempfile.TemporaryDirectory(prefix=f"opencv_{abi_tag}_") as tmpdir:
-            local_path = Path(tmpdir) / wheel_filename
-            self.log(f"  Downloading {wheel_url}")
-            try:
-                self._download_file(wheel_url, local_path)
-            except (OSError, urllib.error.URLError) as e:
-                raise RuntimeError(
-                    f"opencv-python-headless {abi_tag} wheel download failed: {e}\n  URL: {wheel_url}"
-                ) from e
-
-            hasher = hashlib.sha256()
-            with local_path.open("rb") as fh:
-                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-                    hasher.update(chunk)
-            actual_sha = hasher.hexdigest()
-            if actual_sha != expected_sha:
-                raise RuntimeError(
-                    f"opencv-python-headless {abi_tag} wheel SHA256 mismatch — refusing to install.\n"
-                    f"  URL:      {wheel_url}\n"
-                    f"  Expected: {expected_sha}\n"
-                    f"  Actual:   {actual_sha}\n"
-                    "If you trust a new fork release, update "
-                    "OPENCV_CP314T_SHA256 in bfs2_installer.py."
-                )
-            self.log(f"  SHA256 verified ({actual_sha[:16]}...)")
-
-            result = _run(
-                [self._uv, "pip", "install", "--python", self._venv_python(venv_dir), str(local_path)],
-                cwd=bfs_dir,
-                log_fn=self.log,
-            )
-            if result.returncode != 0:
-                raise RuntimeError(f"opencv-python-headless {abi_tag} pip install failed: {result.stderr}")
-            self._mark_preinstalled("opencv-python-headless")
+        # Bundled copy first, download second — _install_fork_wheel SHA-verifies
+        # either way. The Windows wheel is staged into the .exe by
+        # build-installer.yml, so a Windows 3.14t install needs no network and no
+        # dependency on the fork repo staying public. The Linux wheel is not
+        # staged (install.sh has no bundled path at all), so Linux still
+        # downloads it — which works because the fork repo IS public, unlike the
+        # wheel-release host every other prebuilt wheel uses.
+        #
+        # Fatal on failure, unlike the TensorRT callers that wrap this in a
+        # try/except: opencv is a core dependency and uv cannot fall back to the
+        # PyPI abi3 wheel on cp314t, so continuing would build a venv whose
+        # `import cv2` fails at first use.
+        self._install_fork_wheel(
+            venv_dir,
+            bfs_dir,
+            label="opencv-python-headless",
+            wheel_url=wheel_url,
+            expected_sha=expected_sha,
+        )
 
     def _preinstall_fastrlock_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
         """Install fastrlock cp314t wheel from the cupy fork release (Windows-only).
@@ -3099,8 +3107,10 @@ class BFS2Installer:
 
         The wheel declares Requires-Dist: tensorrt-cu13-libs==10.16.1.11, so the
         install adds the NVIDIA index to resolve the runtime libs. SKIPS-with-
-        warning when no SHA is pinned: TensorRT is a non-fatal perf optimization,
-        so a missing wheel must never abort the base install.
+        warning when no SHA is pinned. "Non-fatal" describes the INSTALL, not the
+        consequence: a missing wheel does not abort the base install, but it does
+        cost this GPU environment the TRT acceleration it was installed for, so
+        the warning has to say so rather than read as an optional extra.
         """
         # The prebuilt wheels use bare linux_x86_64 / win_amd64 platform tags.
         if IS_WINDOWS and IS_X86_64:
@@ -3140,7 +3150,12 @@ class BFS2Installer:
                 pip_extra_args=["--extra-index-url", NVIDIA_PYPI_INDEX],
             )
         except RuntimeError as e:
-            self.log(f"  WARNING: tensorrt cp314 wheel install failed (non-fatal): {e}")
+            self.log(
+                "  WARNING: tensorrt wheel install FAILED. The install continues, but this\n"
+                "    GPU environment will run Cellpose inference on plain PyTorch (~1.5-2x\n"
+                "    slower) and the label-free TRT backend will fall back at runtime.\n"
+                f"    Cause: {e}"
+            )
 
     def _preinstall_torchtensorrt_py314(self, venv_dir: Path, bfs_dir: Path, venv_py_minor: str) -> None:
         """Install torch-tensorrt cp314/cp314t from the BFS-hosted wheel release.
@@ -3193,7 +3208,11 @@ class BFS2Installer:
                 pip_extra_args=["--no-deps", "--extra-index-url", NVIDIA_PYPI_INDEX],
             )
         except RuntimeError as e:
-            self.log(f"  WARNING: torch-tensorrt wheel install failed (non-fatal): {e}")
+            self.log(
+                "  WARNING: torch-tensorrt wheel install FAILED. The install continues, but\n"
+                "    the label-free TRT compile path is unavailable and will fall back to\n"
+                f"    eager PyTorch at runtime.\n    Cause: {e}"
+            )
 
     def _uv_overrides_text(self) -> str:
         """Return the uv ``--overrides`` body for the dependency resolve.

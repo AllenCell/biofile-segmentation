@@ -882,6 +882,115 @@ class TestPreinstallCupyPy314:
 
 
 @pytest.mark.unit
+@pytest.mark.unit
+class TestPublicWheelHost:
+    """The base install's wheels must come from a host with no credentials.
+
+    WHEEL_RELEASE_REPO is internal: every URL built from it 404s on an end-user
+    machine. The frozen installers survive that by bundling, but install.sh has
+    no bundled-wheel path, so anything it downloads has to be publicly readable.
+    """
+
+    def test_every_prebuilt_wheel_uses_the_public_host(self):
+        """No installed wheel may come from a host that needs credentials.
+
+        Every *_RELEASE constant BFS2 downloads a wheel from must be publicly
+        readable: install.sh has no bundled-wheel fallback and end-user machines
+        send no credentials. The TensorRT stack is included deliberately —
+        "non-fatal install" is not the same as "optional", since a missing TRT
+        wheel silently costs the GPU acceleration the environment was built for.
+
+        TENSORRT_CP314_RELEASE (cp314 GIL) points at the public NevermindNilas
+        fork, whose build the installer pins in preference to our own for that
+        ABI, so it legitimately sits off PUBLIC_WHEEL_REPO.
+        """
+        for name in (
+            "MAHOTAS_WHEEL_RELEASE",
+            "CENTROSOME_WHEEL_RELEASE",
+            "FREETHREADED_WHEELS_RELEASE",
+            "TENSORRT_CP314T_RELEASE",
+            "TORCH_TENSORRT_WHEEL_RELEASE",
+        ):
+            assert hasattr(inst_mod, name), f"{name} no longer exists — re-point this test"
+            assert inst_mod.PUBLIC_WHEEL_REPO in getattr(inst_mod, name), f"{name} must use the public wheel host"
+
+        # Nothing may resolve back to the private source repo or the internal
+        # mirror; both 404 without credentials.
+        for name in dir(inst_mod):
+            if not name.endswith("_RELEASE"):
+                continue
+            url = getattr(inst_mod, name)
+            if not isinstance(url, str) or "github.com" not in url:
+                continue
+            assert "derekthirstrup/BFS/" not in url, f"{name} points at the private repo"
+            assert "biofile-segmentation" not in url, f"{name} points at the internal mirror"
+
+    def test_public_host_survives_the_allencell_url_rewriters(self, tmp_path):
+        """Both sides must resolve the SAME url, or one of them breaks.
+
+        Runs the real rewriters over a scratch tree rather than re-parsing their
+        REWRITES tables: rewrite_urls_for_personal.py builds its entries with
+        f-strings, so a regex-based version of this test silently found zero
+        rules and passed no matter what.
+        """
+        repo_root = Path(__file__).resolve().parents[1]
+        url = f"https://github.com/{inst_mod.PUBLIC_WHEEL_REPO}/releases/download/x/y.whl"
+        canary = "https://github.com/AllenCell/biofile-segmentation/releases/download/x/y.whl"
+        for script in ("rewrite_urls_for_allencell.py", "rewrite_urls_for_personal.py"):
+            work = tmp_path / script
+            work.mkdir()
+            target = work / "urls.txt"
+            target.write_text(f"{url}\n{canary}\n", encoding="utf-8")
+            subprocess.run(
+                [sys.executable, str(repo_root / ".github" / "scripts" / script)],
+                cwd=work,
+                check=True,
+                capture_output=True,
+            )
+            after = target.read_text(encoding="utf-8").splitlines()
+            assert after[0] == url, f"{script} rewrote the public wheel host to {after[0]}"
+            if script == "rewrite_urls_for_allencell.py":
+                # Proves the rewriter actually ran and would have caught a
+                # colliding host, so the assertion above is not vacuous.
+                assert after[1] != canary, "rewriter did not run — the check above proves nothing"
+
+
+@pytest.mark.unit
+class TestInstallShWheelDownload:
+    """install.sh is the one installer with no bundled-wheel fallback."""
+
+    def _install_sh(self) -> str:
+        # encoding= is required: install.sh carries non-ASCII (em dashes in
+        # comments), and Windows read_text() defaults to the locale codepage.
+        return (Path(__file__).resolve().parents[1] / "install" / "install.sh").read_text(encoding="utf-8")
+
+    def test_public_host_comes_from_the_generated_pins(self):
+        """Hardcoding it here is how install.sh and the .exe drift apart."""
+        sh = self._install_sh()
+        assert "$BFS_PUBLIC_WHEEL_REPO" in sh or "${BFS_PUBLIC_WHEEL_REPO}" in sh
+        pins = (Path(__file__).resolve().parents[1] / "install" / "fork_wheel_pins.sh").read_text(encoding="utf-8")
+        assert f'BFS_PUBLIC_WHEEL_REPO="{inst_mod.PUBLIC_WHEEL_REPO}"' in pins
+
+    def test_no_base_wheel_downloads_from_the_private_repo(self):
+        """Those 404 unauthenticated, and uv then source-builds duckdb et al."""
+        sh = self._install_sh()
+        for tag in ("centrosome-wheels-v", "freethreaded-wheels-v"):
+            for line in sh.splitlines():
+                if tag in line and "derekthirstrup/BFS/releases" in line:
+                    raise AssertionError(f"install.sh still downloads {tag} from the private repo: {line.strip()}")
+
+    def test_download_falls_back_to_gh_for_private_assets(self):
+        """The TensorRT stack stays private, so the only credential left is gh.
+
+        Anyone who can run install.sh cloned a private/internal repo, so they
+        very likely have gh authenticated — but curl sends none of that.
+        """
+        sh = self._install_sh()
+        assert "gh release download" in sh, "install_verified_wheel needs an authenticated retry"
+        assert "command -v gh" in sh, "the gh fallback must degrade when gh is absent"
+        assert "%2B" in sh, "the tag is percent-encoded in the URL; gh needs the literal tag"
+
+
 class TestPreinstallOpencvPy314:
     """Test the opencv-python-headless cp314t fork-wheel pre-install path."""
 
@@ -935,21 +1044,48 @@ class TestPreinstallOpencvPy314:
         assert "OPENCV_CP314T_SHA256" in log_messages, "must stay actionable for maintainers"
         mock_run.assert_not_called()
 
-    def test_preinstall_opencv_linux_missing_pin_does_not_abort_the_install(self, tmp_path):
-        """The real constant has an empty manylinux pin — Linux 3.14t must survive it."""
-        installer = _make_installer()
-        installer.log = MagicMock()
-        assert inst_mod.OPENCV_CP314T_SHA256.get("manylinux_2_39_x86_64") == "", (
-            "test premise: the Linux cp314t opencv wheel is still unpublished"
+    def test_both_shipped_platforms_are_pinned(self):
+        """Every platform _preinstall_opencv_py314 can select must have a wheel.
+
+        An unpinned platform falls through to the skip branch, and on cp314t
+        that leaves the venv with no opencv at all (uv rejects the PyPI abi3
+        wheel), so cv2 imports fail at runtime. Linux sat unpinned until the
+        fork workflow grew a manylinux leg.
+        """
+        assert set(inst_mod.OPENCV_CP314T_SHA256) == {
+            "win_amd64",
+            inst_mod.OPENCV_CP314T_LINUX_PLATFORM_TAG,
+        }
+        assert all(inst_mod.OPENCV_CP314T_SHA256.values()), "no platform may be left empty"
+
+    def test_linux_platform_tag_is_the_compound_auditwheel_tag(self):
+        """The tag must be the one in the asset filename, or the URL 404s.
+
+        `auditwheel repair --plat manylinux_2_39_x86_64` emits the compound
+        `manylinux_2_38_x86_64.manylinux_2_39_x86_64`, not the plain tag it was
+        asked for, and the download URL is built from this constant.
+        """
+        assert "." in inst_mod.OPENCV_CP314T_LINUX_PLATFORM_TAG
+        assert inst_mod.OPENCV_CP314T_LINUX_PLATFORM_TAG.endswith("manylinux_2_39_x86_64")
+
+    def test_release_url_carries_the_pinned_version(self):
+        """The download URL is built from OPENCV_CP314T_VERSION; a bump must move both.
+
+        Bumping the version without publishing the matching release 404s every
+        3.14t install, and moving the release without the version silently
+        downloads the old wheel.
+        """
+        assert f"v{inst_mod.OPENCV_CP314T_VERSION}%2Bpy314" in inst_mod.OPENCV_CP314_RELEASE
+
+    def test_ps1_pins_the_same_opencv_wheel_as_the_installer(self):
+        """install.ps1 hardcodes its own copy; nothing else stops it drifting."""
+        ps1 = (Path(__file__).resolve().parent.parent / "install" / "install.ps1").read_text(encoding="utf-8-sig")
+        assert f'$opencvSha = "{inst_mod.OPENCV_CP314T_SHA256["win_amd64"]}"' in ps1
+        assert (
+            f'$opencvWheelName = "opencv_python_headless-{inst_mod.OPENCV_CP314T_VERSION}'
+            f'-cp314-cp314t-win_amd64.whl"' in ps1
         )
-        with (
-            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
-            patch.object(inst_mod, "IS_WINDOWS", False),
-            patch.object(inst_mod, "IS_LINUX", True),
-            patch.object(inst_mod, "IS_MACOS", False),
-            patch.object(inst_mod, "IS_X86_64", True),
-        ):
-            installer._preinstall_opencv_py314(tmp_path, tmp_path)  # must not raise
+        assert inst_mod.OPENCV_CP314_RELEASE in ps1
 
     def test_preinstall_opencv_installs_when_sha_matches(self, tmp_path):
         """Supported cp314t platform installs the wheel when pinned SHA matches."""
@@ -963,7 +1099,7 @@ class TestPreinstallOpencvPy314:
         wheel_bytes = b"fake-opencv-cp314t-bytes"
         expected_sha = hashlib.sha256(wheel_bytes).hexdigest()
 
-        def fake_download(_url, dest):
+        def fake_download(_url, dest, **_kwargs):
             Path(dest).write_bytes(wheel_bytes)
 
         ok = MagicMock()
@@ -993,6 +1129,76 @@ class TestPreinstallOpencvPy314:
         assert any("Pre-installing opencv-python-headless" in m for m in log_messages)
         assert any("SHA256 verified" in m for m in log_messages)
 
+    def test_preinstall_opencv_prefers_the_bundled_wheel_over_downloading(self, tmp_path):
+        """A bundled wheel installs without touching the network.
+
+        The .exe stages this wheel so a Windows 3.14t install does not depend on
+        the fork repo staying reachable. opencv is a core dep and uv cannot fall
+        back to the PyPI abi3 wheel on cp314t, so a download-only path makes the
+        whole install hostage to that host.
+        """
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+
+        payload = b"bundled-opencv-cp314t-bytes"
+        wheel_name = f"opencv_python_headless-{inst_mod.OPENCV_CP314T_VERSION}-cp314-cp314t-win_amd64.whl"
+        wheel = tmp_path / wheel_name
+        wheel.write_bytes(payload)
+        ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(
+                inst_mod,
+                "OPENCV_CP314T_SHA256",
+                {"win_amd64": hashlib.sha256(payload).hexdigest()},
+            ),
+            patch.object(installer, "_find_bundled_prebuilt_wheel", return_value=wheel),
+            patch.object(installer, "_download_file") as mock_download,
+            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
+        ):
+            installer._preinstall_opencv_py314(tmp_path, tmp_path)
+
+        mock_download.assert_not_called()
+        assert str(wheel) in mock_run.call_args.args[0]
+        assert "opencv-python-headless" in installer._preinstalled_dist_names
+
+    def test_preinstall_opencv_rejects_a_bundled_wheel_with_the_wrong_sha(self, tmp_path):
+        """Being inside the .exe is not provenance — the bundled bytes are verified.
+
+        The staging step pulls from a release whose assets can be replaced in
+        place, so an unverified bundle is how an unreviewed wheel would ship to
+        every user under the expected filename.
+        """
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+
+        wheel = tmp_path / "opencv_python_headless-bundled.whl"
+        wheel.write_bytes(b"a-different-build-than-the-pinned-one")
+
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "OPENCV_CP314T_SHA256", {"win_amd64": "deadbeef" * 8}),
+            patch.object(installer, "_find_bundled_prebuilt_wheel", return_value=wheel),
+            patch.object(inst_mod, "_run") as mock_run,
+            pytest.raises(RuntimeError, match="bundled wheel SHA256 mismatch"),
+        ):
+            installer._preinstall_opencv_py314(tmp_path, tmp_path)
+
+        mock_run.assert_not_called()
+
     def test_preinstall_opencv_raises_on_sha_mismatch(self, tmp_path):
         """Wheel whose SHA256 doesn't match the pinned value is rejected."""
         installer = _make_installer()
@@ -1002,7 +1208,7 @@ class TestPreinstallOpencvPy314:
 
         wheel_bytes = b"not-a-real-opencv-wheel"
 
-        def fake_download(_url, dest):
+        def fake_download(_url, dest, **_kwargs):
             Path(dest).write_bytes(wheel_bytes)
 
         with (
@@ -1015,7 +1221,7 @@ class TestPreinstallOpencvPy314:
             patch.object(installer, "_download_file", side_effect=fake_download),
             pytest.raises(
                 RuntimeError,
-                match="opencv-python-headless cp314t wheel SHA256 mismatch",
+                match="opencv-python-headless wheel SHA256 mismatch",
             ),
         ):
             installer._preinstall_opencv_py314(tmp_path, tmp_path)
@@ -1850,7 +2056,12 @@ class TestPreinstallTensorrtForkPy314:
         assert any("SHA256 verified" in str(c) for c in installer.log.call_args_list)
 
     def test_preinstall_tensorrt_py314_cp314_sha_mismatch_non_fatal(self, tmp_path):
-        """A SHA mismatch warns but does not raise (optional perf dep)."""
+        """A SHA mismatch warns but does not raise.
+
+        Non-fatal to the INSTALL, not inconsequential: the warning has to name
+        what the environment loses, or a GPU user silently ends up on plain
+        PyTorch after asking for a GPU build.
+        """
         installer = self._make()
 
         with (
@@ -1861,7 +2072,10 @@ class TestPreinstallTensorrtForkPy314:
             patch.object(inst_mod.urllib.request, "urlopen", return_value=io.BytesIO(b"tampered")),
         ):
             installer._preinstall_tensorrt_py314(tmp_path, tmp_path, "3.14")  # must not raise
-        assert any("non-fatal" in str(c) for c in installer.log.call_args_list)
+        logged = " ".join(str(c) for c in installer.log.call_args_list)
+        assert "FAILED" in logged, "the warning must be unmissable"
+        assert "install continues" in logged, "must say the install is not aborted"
+        assert "PyTorch" in logged, "must name the consequence, not just 'non-fatal'"
 
     def test_preinstall_torchtensorrt_py314_unpinned_skips_with_warning(self, tmp_path):
         """No pinned SHA => skip with a NOTE pointing at the build workflow, never raise."""
@@ -1990,7 +2204,10 @@ class TestForkWheelBundledCopy:
             installer._preinstall_tensorrt_py314(tmp_path, tmp_path, "3.14")  # must not raise
 
         mock_run.assert_not_called()
-        assert any("non-fatal" in str(c) for c in installer.log.call_args_list)
+        logged = " ".join(str(c) for c in installer.log.call_args_list)
+        assert "FAILED" in logged, "the warning must be unmissable"
+        assert "install continues" in logged, "must say the install is not aborted"
+        assert "PyTorch" in logged, "must name the consequence, not just 'non-fatal'"
 
     def test_prebuilt_bundled_wheel_sha_is_verified(self, tmp_path):
         """mahotas/centrosome go through _preinstall_prebuilt_wheel, which also
@@ -2136,6 +2353,34 @@ class TestTensorrtWheelBundlingCoverage:
             for platform_tag in cfg["sha256"]:
                 filename = f"{dist}-{cfg['version']}-cp314-cp314t-{platform_tag}.whl"
                 assert any(fnmatch.fnmatch(filename, g) for g in globs), f"no staging glob matches {filename}"
+
+    def test_opencv_cp314t_windows_wheel_is_staged_from_the_fork_release(self):
+        """The .exe must not depend on the fork repo being reachable at install time.
+
+        opencv is a core dep and uv cannot fall back to the PyPI abi3 wheel on
+        cp314t, so if the download host ever goes away an unbundled wheel takes
+        every Windows 3.14t install down with it. The glob has to match the exact
+        filename _find_bundled_prebuilt_wheel asks for, and the tag has to be the
+        fork release's, `+py314` included.
+        """
+        step = self._staging_step()
+        assert "derekthirstrup/opencv-python|v{OPENCV_CP314T_VERSION}+py314" in step, (
+            "opencv must be staged from the fork release, at the pinned version"
+        )
+
+        filename = f"opencv_python_headless-{inst_mod.OPENCV_CP314T_VERSION}-cp314-cp314t-win_amd64.whl"
+        globs = re.findall(r"\|(opencv_python_headless-\*[^|]*\.whl)\|", step)
+        assert any(fnmatch.fnmatch(filename, g) for g in globs), f"no staging glob matches {filename}"
+
+    def test_opencv_cp314t_linux_wheel_is_not_staged(self):
+        """Linux keeps downloading: install.sh has no bundled-wheel path at all.
+
+        Staging it would bloat the Linux installer with a wheel only the frozen
+        .exe can find, while the shell installer -- the one Linux users actually
+        run -- still downloads. The fork host is public, so that download works.
+        """
+        step = self._staging_step()
+        assert "opencv_python_headless-*-cp314-cp314t-manylinux" not in step
 
     def test_triton_cp314t_is_staged_at_the_pinned_version(self):
         """The release also holds a stale 3.6.0 triton; the glob must exclude it."""
@@ -2647,8 +2892,13 @@ class TestCentrosomePinConsistency:
         assert set(inst_mod.CENTROSOME_SHA256) == {"win_amd64", inst_mod.CENTROSOME_LINUX_PLATFORM_TAG}
 
     def test_release_url_uses_the_public_wheel_host(self):
-        """The compiled .exe is mirrored as-is, so the host must already be public."""
-        assert inst_mod.WHEEL_RELEASE_REPO in inst_mod.CENTROSOME_WHEEL_RELEASE
+        """The .exe is mirrored as-is, so the host must be reachable anonymously.
+
+        This used to assert WHEEL_RELEASE_REPO, which is internal — the name was
+        aspirational, not true, and install.sh (which has no bundled fallback)
+        source-built centrosome as a result.
+        """
+        assert inst_mod.PUBLIC_WHEEL_REPO in inst_mod.CENTROSOME_WHEEL_RELEASE
         assert f"centrosome-wheels-v{inst_mod.CENTROSOME_VERSION}" in inst_mod.CENTROSOME_WHEEL_RELEASE
 
     def test_ps1_pins_the_same_centrosome_sha_as_the_installer(self):

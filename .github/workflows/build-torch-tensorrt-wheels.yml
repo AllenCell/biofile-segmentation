@@ -298,7 +298,7 @@ jobs:
           echo "PY=$RUNNER_TEMP/bvenv/Scripts/python.exe" >> "$GITHUB_ENV"
 
       - name: Install CUDA Toolkit 13.2
-        uses: Jimver/cuda-toolkit@v0.2.35
+        uses: Jimver/cuda-toolkit@v0.2.36
         with:
           cuda: "13.2.0"
           # network install — `method: local` pulls the full ~3GB Windows
@@ -362,8 +362,11 @@ jobs:
     # fail_on_unmatched_files below still fails the job if NOTHING built.
     if: ${{ always() }}
     runs-on: ubuntu-latest
+    # contents: write is no longer needed — this job publishes to the PUBLIC
+    # wheel repo with WHEELS_REPO_PAT, not to this one. GITHUB_TOKEN only has
+    # to read the build artifacts.
     permissions:
-      contents: write
+      contents: read
     steps:
       - name: Download built wheels
         uses: actions/download-artifact@v8
@@ -375,9 +378,17 @@ jobs:
       - name: Print SHA256 for pinning
         run: sha256sum dist/*.whl
 
+      # Publishes to the PUBLIC wheel host, not this repo. The installer
+      # downloads these anonymously on end-user machines (and install.sh has no
+      # bundled-wheel fallback at all), so a release on this private repo is
+      # undeliverable — see PUBLIC_WHEEL_REPO in install/bfs2_installer.py.
+      # Cross-repo publishing needs a PAT with contents:write on
+      # derekthirstrup/bfs2-wheels; GITHUB_TOKEN cannot write to another repo.
       - name: Publish wheels to release
         uses: softprops/action-gh-release@v3
         with:
+          repository: derekthirstrup/bfs2-wheels
+          token: ${{ secrets.WHEELS_REPO_PAT }}
           tag_name: torch-tensorrt-wheels-v${{ inputs.version }}
           name: torch-tensorrt prebuilt wheels v${{ inputs.version }}
           body: |
