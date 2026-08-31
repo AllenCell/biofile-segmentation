@@ -52,7 +52,7 @@ __all__ = [
     # Data classes
     "VolumeData",
     "ROIResult",
-    "PreprocessResult",
+    "VolumePreprocessResult",
     "CellposeResult",
     "SegmentationStepResult",
     # Step functions
@@ -102,7 +102,7 @@ class ROIResult:
 
 
 @dataclass
-class PreprocessResult:
+class VolumePreprocessResult:
     """Result from preprocessing."""
 
     data: np.ndarray  # Preprocessed volume
@@ -350,7 +350,7 @@ def preprocess_for_cellpose(
     invert: bool = False,
     smooth_radius: float = 0.0,
     sharpen_radius: float = 0.0,
-) -> PreprocessResult:
+) -> VolumePreprocessResult:
     """
     Preprocess volume for Cellpose segmentation.
 
@@ -366,7 +366,7 @@ def preprocess_for_cellpose(
         sharpen_radius: Sharpening radius
 
     Returns:
-        PreprocessResult with normalized volume
+        VolumePreprocessResult with normalized volume
     """
     from .percentile_stretch import preprocess_flow_volume, preprocess_stitched_volume
 
@@ -403,7 +403,7 @@ def preprocess_for_cellpose(
             sharpen_radius=sharpen_radius,
         )
 
-    return PreprocessResult(
+    return VolumePreprocessResult(
         data=processed,
         original_dtype=original_dtype,
         normalization=f"{method}_percentile",
@@ -428,7 +428,7 @@ def _build_cellpose_model(model_type: str, use_gpu: bool) -> Any:
 
 
 def run_cellpose_step(
-    volume: PreprocessResult | np.ndarray,
+    volume: VolumePreprocessResult | np.ndarray,
     model_type: str = "cpsam",
     method: str = "2d_stitched",
     diameter: float | None = None,
@@ -474,7 +474,7 @@ def run_cellpose_step(
         )
     from .cellpose_wrapper import eval_2d_stitched, eval_3d_flows
 
-    if isinstance(volume, PreprocessResult):
+    if isinstance(volume, VolumePreprocessResult):
         data = volume.data
     else:
         data = volume
@@ -701,7 +701,7 @@ class SegmentationPipeline:
             data = volume.data
             if roi and roi.bbox:
                 data = data[roi.bbox]
-            preprocessed = PreprocessResult(
+            preprocessed = VolumePreprocessResult(
                 data=data,
                 original_dtype=volume.dtype,
                 normalization="none",

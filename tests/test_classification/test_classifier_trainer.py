@@ -11,17 +11,17 @@ from bfs2.classification.classifier_trainer import (
     AVAILABLE_CLASSIFIERS,
     SUPPORTS_CLASS_WEIGHT,
     ClassifierTrainer,
-    TrainingResult,
+    ClassifierTrainingResult,
     inject_balanced_class_weight,
 )
 
 
 class TestTrainingResult:
-    """Tests for TrainingResult dataclass."""
+    """Tests for ClassifierTrainingResult dataclass."""
 
     def test_training_result_to_dict(self):
         """Test converting training result to dict."""
-        result = TrainingResult(
+        result = ClassifierTrainingResult(
             accuracy=0.95,
             balanced_accuracy=0.94,
             precision=np.array([0.9, 0.95]),

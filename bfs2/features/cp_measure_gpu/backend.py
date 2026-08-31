@@ -222,7 +222,7 @@ def release_buffer(buffer: Union[np.ndarray, "cp.ndarray"]):
 # =============================================================================
 
 
-def get_array_module(arr: Union[np.ndarray, "cp.ndarray"]) -> ArrayModule:
+def get_array_module_from_array(arr: Union[np.ndarray, "cp.ndarray"]) -> ArrayModule:
     """
     Return the appropriate array module (numpy or cupy) for the given array.
     """
@@ -1002,7 +1002,7 @@ def batch_labeled_sum(
     """
     Compute sum of values for each label in a batch-optimized way.
     """
-    xp = get_array_module(values)
+    xp = get_array_module_from_array(values)
 
     if xp == cp and GPU_AVAILABLE:
         result = cp.zeros(num_labels + 1, dtype=values.dtype)
@@ -1022,7 +1022,7 @@ def batch_labeled_mean(
     """
     Compute mean of values for each label.
     """
-    xp = get_array_module(values)
+    xp = get_array_module_from_array(values)
     sums = batch_labeled_sum(values, labels, num_labels)
     counts = batch_labeled_sum(xp.ones_like(values), labels, num_labels)
     return sums / xp.maximum(counts, 1)
@@ -1034,7 +1034,7 @@ def batch_labeled_std(
     """
     Compute standard deviation of values for each label.
     """
-    xp = get_array_module(values)
+    xp = get_array_module_from_array(values)
     means = batch_labeled_mean(values, labels, num_labels)
 
     means_expanded = means[labels - 1]
@@ -1052,7 +1052,7 @@ def batch_labeled_minmax(
     """
     Compute min and max of values for each label.
     """
-    xp = get_array_module(values)
+    xp = get_array_module_from_array(values)
 
     if xp == np or not GPU_AVAILABLE:
         label_range = np.arange(1, num_labels + 1)
@@ -1081,7 +1081,7 @@ def batch_labeled_all_stats(
     dict
         Dictionary with keys: 'sum', 'count', 'mean', 'min', 'max', 'std'
     """
-    xp = get_array_module(values)
+    xp = get_array_module_from_array(values)
 
     if xp == cp and GPU_AVAILABLE:
         # Use fused kernel for GPU

@@ -224,7 +224,7 @@ _LAZY_IMPORTS = {
     # Step functions (new API)
     "VolumeData": (".steps", "VolumeData"),
     "ROIResult": (".steps", "ROIResult"),
-    "PreprocessResult": (".steps", "PreprocessResult"),
+    "VolumePreprocessResult": (".steps", "VolumePreprocessResult"),
     "CellposeResult": (".steps", "CellposeResult"),
     "SegmentationStepResult": (".steps", "SegmentationStepResult"),
     "SegmentationConfig": (".steps", "SegmentationConfig"),
@@ -289,7 +289,7 @@ __all__ = [
     # Step functions (new API)
     "VolumeData",
     "ROIResult",
-    "PreprocessResult",
+    "VolumePreprocessResult",
     "CellposeResult",
     "SegmentationStepResult",
     "SegmentationConfig",

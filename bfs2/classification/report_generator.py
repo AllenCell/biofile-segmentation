@@ -26,7 +26,7 @@ import numpy as np
 
 # Import for type hints
 from ..utils.path_utils import win_safe_path
-from .classifier_trainer import TrainingResult
+from .classifier_trainer import ClassifierTrainingResult
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ class ClassificationReport:
 
     Attributes
     ----------
-    training_result : TrainingResult
+    training_result : ClassifierTrainingResult
         Training results from classifier
     test_metrics : dict, optional
         Metrics from test set evaluation
@@ -54,7 +54,7 @@ class ClassificationReport:
         Generated HTML report
     """
 
-    training_result: TrainingResult
+    training_result: ClassifierTrainingResult
     test_metrics: dict[str, Any] | None = None
     confusion_matrix_fig: Any = None
     feature_importance_fig: Any = None
@@ -188,7 +188,7 @@ class ReportGenerator:
 
     def generate(
         self,
-        training_result: TrainingResult,
+        training_result: ClassifierTrainingResult,
         test_X: np.ndarray | None = None,
         test_y: np.ndarray | None = None,
         model: Any = None,
@@ -200,7 +200,7 @@ class ReportGenerator:
 
         Parameters
         ----------
-        training_result : TrainingResult
+        training_result : ClassifierTrainingResult
             Training results from classifier
         test_X : np.ndarray, optional
             Test feature matrix
@@ -267,7 +267,7 @@ class ReportGenerator:
             html_report=html_report,
         )
 
-    def _plot_confusion_matrix(self, result: TrainingResult) -> Any:
+    def _plot_confusion_matrix(self, result: ClassifierTrainingResult) -> Any:
         """Plot confusion matrix heatmap."""
         import matplotlib.pyplot as plt
 
@@ -318,7 +318,7 @@ class ReportGenerator:
 
     def _plot_feature_importance(
         self,
-        result: TrainingResult,
+        result: ClassifierTrainingResult,
         top_n: int = 20,
     ) -> Any:
         """Plot feature importance bar chart."""
@@ -383,7 +383,7 @@ class ReportGenerator:
 
     def _generate_html_report(
         self,
-        result: TrainingResult,
+        result: ClassifierTrainingResult,
         test_metrics: dict | None,
         cm_fig: Any,
         fi_fig: Any,
@@ -612,7 +612,7 @@ class ReportGenerator:
 
         return html
 
-    def _generate_text_report(self, result: TrainingResult) -> str:
+    def _generate_text_report(self, result: ClassifierTrainingResult) -> str:
         """Generate simple text report when matplotlib unavailable."""
         lines = [
             "=" * 60,
@@ -654,7 +654,7 @@ class ReportGenerator:
 
     def generate_comparison_report(
         self,
-        results: list[TrainingResult],
+        results: list[ClassifierTrainingResult],
         names: list[str] | None = None,
     ) -> str:
         """
@@ -662,7 +662,7 @@ class ReportGenerator:
 
         Parameters
         ----------
-        results : list[TrainingResult]
+        results : list[ClassifierTrainingResult]
             Training results from different classifiers
         names : list[str], optional
             Names for each classifier

@@ -2805,11 +2805,11 @@ def setup_figure(params: dict) -> tuple:
     """
     import matplotlib.pyplot as plt
 
-    width = float(params.get("fig_width", 8.0))
-    height = float(params.get("fig_height", 6.0))
-    dpi = int(params.get("fig_dpi", 300))
-    style = params.get("fig_style", "default")
-    fontsize = int(params.get("fig_fontsize", 12))
+    width = get_param(params, "fig_width", 8.0)
+    height = get_param(params, "fig_height", 6.0)
+    dpi = get_param(params, "fig_dpi", 300)
+    style = get_param(params, "fig_style", "default")
+    fontsize = get_param(params, "fig_fontsize", 12)
 
     # Apply style
     if style != "default" and style in plt.style.available:
@@ -3056,10 +3056,10 @@ def export_zstack_movie(output_file: Path, params: dict, project_root: Path):
         return
 
     # Get parameters
-    fps = int(params.get("zstack_fps", 10))
-    bounce = str(params.get("zstack_bounce", "false")).lower() == "true"
-    loops = int(params.get("zstack_loops", 0))
-    scale_factor = get_scale_factor(params.get("export_scale", "1x"))
+    fps = get_param(params, "zstack_fps", 10)
+    bounce = get_param(params, "zstack_bounce", False)
+    loops = get_param(params, "zstack_loops", 0)
+    scale_factor = get_scale_factor(get_param(params, "export_scale", "1x"))
 
     # Find 3D data
     tiff_files = find_image_files(project_root, "preprocessed")
@@ -3133,8 +3133,8 @@ def export_track_overlay(output_file: Path, params: dict, project_root: Path):
         return
 
     # Get parameters
-    fps = int(params.get("track_fps", 10))
-    tail_length = int(params.get("track_tail", 10))
+    fps = get_param(params, "track_fps", 10)
+    tail_length = get_param(params, "track_tail", 10)
 
     # Load tracking data
     tracking_data = load_tracking_data(project_root)
@@ -3260,9 +3260,9 @@ def export_feature_heatmap(output_file: Path, params: dict, project_root: Path):
     import tifffile
 
     # Get parameters
-    feature_name = params.get("heatmap_feature", "")
-    cmap_name = params.get("heatmap_cmap", "viridis")
-    normalize = str(params.get("heatmap_normalize", "true")).lower() == "true"
+    feature_name = get_param(params, "heatmap_feature", "")
+    cmap_name = get_param(params, "heatmap_cmap", "viridis")
+    normalize = get_param(params, "heatmap_normalize", True)
 
     # Load feature data
     features_df = load_feature_data(project_root)
@@ -3351,9 +3351,26 @@ def export_montage(output_file: Path, params: dict, project_root: Path):
     import tifffile
 
     # Get parameters
-    n_cols = int(params.get("montage_cols", 4))
-    spacing = int(params.get("montage_spacing", 5))
-    montage_type = params.get("montage_type", "timepoints")
+    n_cols = get_param(params, "montage_cols", 4)
+    spacing = get_param(params, "montage_spacing", 5)
+    montage_type = get_param(params, "montage_type", "timepoints")
+
+    # get_param truncates ("0.5" -> 0), so a mistyped CSV value reaches the grid
+    # math as 0 or negative and raises ZeroDivisionError / builds a bad canvas.
+    if n_cols < 1:
+        st.error(
+            f"montage_cols is {n_cols}, but it must be 1 or greater. "
+            "Set montage_cols to a positive whole number of columns in "
+            "configs/processing_parameters.csv."
+        )
+        return
+    if spacing < 0:
+        st.error(
+            f"montage_spacing is {spacing}, but it must be 0 or greater. "
+            "Set montage_spacing to the gap in pixels between panels (0 for "
+            "no gap) in configs/processing_parameters.csv."
+        )
+        return
 
     # Collect panels based on montage_type
     panels = []
@@ -3487,8 +3504,25 @@ def export_timepoint_series(output_file: Path, params: dict, project_root: Path)
     import tifffile
 
     # Get parameters
-    step = int(params.get("series_step", 1))
-    num_frames = int(params.get("series_num", 0))  # 0 = all
+    step = get_param(params, "series_step", 1)
+    num_frames = get_param(params, "series_num", 0)  # 0 = all
+
+    # get_param truncates ("0.5" -> 0), so guard before these reach range().
+    if step < 1:
+        st.error(
+            f"series_step is {step}, but it must be 1 or greater. "
+            "Set series_step to the number of timepoints to advance between "
+            "exported frames (1 for every frame) in "
+            "configs/processing_parameters.csv."
+        )
+        return
+    if num_frames < 0:
+        st.error(
+            f"series_num is {num_frames}, but it must be 0 or greater. "
+            "Set series_num to how many frames to export, or 0 to export all, "
+            "in configs/processing_parameters.csv."
+        )
+        return
 
     # Find images
     image_files = find_image_files(project_root, "preprocessed")
@@ -3537,7 +3571,7 @@ def generate_figure(figure_type: str, params: dict, project_root: Path):
 
             # Use setup_figure to apply user settings
             fig, ax = setup_figure(params)
-            dpi = int(params.get("fig_dpi", 300))
+            dpi = get_param(params, "fig_dpi", 300)
 
             # Dispatch to specific figure generators
             if figure_type == "Cell Count Over Time":
@@ -3581,8 +3615,8 @@ def _generate_cell_count_figure(fig, ax, params: dict, project_root: Path):
     Parameters used: count_group, count_error
     """
 
-    group_by = params.get("count_group", "none")
-    show_error = str(params.get("count_error", "true")).lower() == "true"
+    group_by = get_param(params, "count_group", "none")
+    show_error = get_param(params, "count_error", True)
 
     # Try to load data from features or tracking
     features_df = load_feature_data(project_root)
@@ -3656,7 +3690,7 @@ def _generate_track_stats_figure(fig, ax, params: dict, project_root: Path):
     """
     import numpy as np
 
-    metrics_str = params.get("track_metrics", "track_length,velocity")
+    metrics_str = get_param(params, "track_metrics", "track_length,velocity")
     metrics = [m.strip() for m in metrics_str.split(",") if m.strip()]
 
     if not metrics:
@@ -3790,9 +3824,9 @@ def _generate_feature_dist_figure(fig, ax, params: dict, project_root: Path):
     """
     import numpy as np
 
-    features_str = params.get("dist_features", "")
+    features_str = get_param(params, "dist_features", "")
     feature_names = [f.strip() for f in features_str.split(",") if f.strip()]
-    plot_type = params.get("dist_plot_type", "histogram")
+    plot_type = get_param(params, "dist_plot_type", "histogram")
 
     features_df = load_feature_data(project_root)
     if features_df is None:
@@ -3890,7 +3924,7 @@ def _generate_classification_figure(fig, ax, params: dict, project_root: Path):
     Parameters used: class_plot_type
     """
 
-    plot_type = params.get("class_plot_type", "pie")
+    plot_type = get_param(params, "class_plot_type", "pie")
 
     # Load classification data
     features_df = load_feature_data(project_root)
@@ -3991,8 +4025,8 @@ def _generate_spatial_figure(fig, ax, params: dict, project_root: Path):
     """
     import numpy as np
 
-    projection = params.get("spatial_projection", "xy")
-    color_by = params.get("spatial_color", "density")
+    projection = get_param(params, "spatial_projection", "xy")
+    color_by = get_param(params, "spatial_color", "density")
 
     # Load coordinate data
     features_df = load_feature_data(project_root)

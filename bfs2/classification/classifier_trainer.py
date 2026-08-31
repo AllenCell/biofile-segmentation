@@ -606,7 +606,7 @@ def validate_class_distribution(
 
 
 @dataclass
-class TrainingResult:
+class ClassifierTrainingResult:
     """Results from classifier training.
 
     Attributes
@@ -719,7 +719,7 @@ class ClassifierTrainer:
         Class names in order
     feature_names : list[str]
         Feature names
-    training_result : TrainingResult
+    training_result : ClassifierTrainingResult
         Results from last training
 
     Examples
@@ -768,7 +768,7 @@ class ClassifierTrainer:
         self.model: BaseEstimator | None = None
         self.class_names: list[str] = []
         self.feature_names: list[str] = []
-        self.training_result: TrainingResult | None = None
+        self.training_result: ClassifierTrainingResult | None = None
         self.scaler: Any = None
         self.normalize_method: str = "none"
 
@@ -787,7 +787,7 @@ class ClassifierTrainer:
         feature_names: list[str] | None = None,
         cv_folds: int = 5,
         compute_cv: bool = True,
-    ) -> TrainingResult:
+    ) -> ClassifierTrainingResult:
         """
         Train the classifier.
 
@@ -808,7 +808,7 @@ class ClassifierTrainer:
 
         Returns
         -------
-        TrainingResult
+        ClassifierTrainingResult
             Training results with metrics
         """
         import time
@@ -967,7 +967,7 @@ class ClassifierTrainer:
         training_time = time.time() - start_time
 
         # Create result with all evaluation data
-        self.training_result = TrainingResult(
+        self.training_result = ClassifierTrainingResult(
             accuracy=accuracy,
             balanced_accuracy=balanced_acc,
             precision=precision,
