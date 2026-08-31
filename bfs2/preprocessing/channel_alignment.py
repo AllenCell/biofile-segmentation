@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from bfs2.utils.channel_naming import parse_channel_index
+from bfs2.utils.path_utils import atomic_replace
 
 logger = logging.getLogger(__name__)
 
@@ -952,8 +953,8 @@ ALIGNED_MANIFEST = "alignment.json"
 #: cropped to the bead-aligned FOV, so the crop is applied exactly once (independent of the
 #: denoise dir's ``.aligned`` sentinel). See :func:`_atomic_crop_scene`.
 CROP_ALIGNED_SENTINEL = ".crop_aligned"
-#: Written immediately BEFORE a scene's staged ``os.replace`` loop and removed once its sentinel
-#: lands. ``os.replace`` is atomic per FILE, never across a scene, so an interrupt part-way through
+#: Written immediately BEFORE a scene's staged rename loop and removed once its sentinel
+#: lands. A rename is atomic per FILE, never across a scene, so an interrupt part-way through
 #: the loop leaves some TIFFs warped, some not, and no sentinel -- and a re-run (the documented
 #: recovery for a failed align) would warp the already-warped ones a second time. Silent, and
 #: invisible in the output. A leftover journal marks that scene indeterminate so the re-run refuses
@@ -1174,8 +1175,6 @@ def _atomic_crop_scene(scene_dir: Path, sl: tuple[slice, ...], ref_shape: tuple[
     entirely mismatched) scene as done would permanently exclude TIFFs written into it afterwards,
     leaving them at full size while the rest of the outputs are cropped.
     """
-    import os
-
     import numpy as np
     import tifffile
 
@@ -1205,14 +1204,14 @@ def _atomic_crop_scene(scene_dir: Path, sl: tuple[slice, ...], ref_shape: tuple[
     if staged:
         with _commit_journal(scene_dir, staged):
             for final_path, tmp in staged:
-                os.replace(str(tmp), str(final_path))
+                atomic_replace(tmp, final_path)
             sentinel.write_text("")
     return len(staged), skipped
 
 
 @contextlib.contextmanager
 def _commit_journal(scene_dir: Path, staged: list[tuple[Path, Path]]) -> Iterator[None]:
-    """Guard a staged ``os.replace`` loop so an interrupted commit cannot be silently retried.
+    """Guard a staged rename loop so an interrupted commit cannot be silently retried.
 
     Writes :data:`COMMIT_JOURNAL` listing the files about to be replaced, yields, then removes it.
     If the process dies inside the loop the journal survives, and :func:`_assert_scene_committable`
@@ -1337,8 +1336,6 @@ def apply_channel_alignment_to_denoise_dir(
     "sibling_scenes_cropped": int, "tifs_skipped_shape": int}`` — the last counting TIFFs left
     uncropped because their shape didn't match the aligned reference (they keep different dims).
     """
-    import os
-
     import numpy as np
     import tifffile
 
@@ -1451,9 +1448,14 @@ def apply_channel_alignment_to_denoise_dir(
                     sl = sl0
 
             # Stage every changed TIF (warped and/or edge-cropped) to a sibling temp, then
-            # atomically os.replace it over the original and drop the sentinel LAST. An interrupted
+            # atomically replace it over the original and drop the sentinel LAST. An interrupted
             # run leaves the originals intact (a re-run redoes the scene cleanly), so the in-place
             # warp can never be applied twice — the destructive window shrinks to the rename loop.
+            # The rename goes through ``atomic_replace``, not bare ``os.replace``: on Windows the
+            # rename fails outright with PermissionError [WinError 5] while any other handle holds
+            # the temp or the destination open — a virus scanner reading the just-written temp is
+            # enough — and here that lands INSIDE the journal, so a transient lock would leave the
+            # scene needing manual recovery instead of just retrying a few milliseconds later.
             tifs = sorted(scene.glob("*.tif")) if sl is not None else list(tj_by_path)
             staged: list[tuple[Path, Path]] = []
             for tif in tifs:
@@ -1490,7 +1492,7 @@ def apply_channel_alignment_to_denoise_dir(
             # a retry warp it a second time. Sentinel write is the commit point.
             with _commit_journal(scene, staged):
                 for final_path, tmp in staged:
-                    os.replace(str(tmp), str(final_path))
+                    atomic_replace(tmp, final_path)
                 if sl is not None:
                     crop_applied = True
                     # Propagate the exact same crop to the matching scene folder in every
