@@ -24,6 +24,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from bfs2.training.sweep import DeviceLease
 from bfs2.utils.logging_setup import get_logger
 
 logger = get_logger(__name__)
@@ -107,13 +108,6 @@ def cross_loss_candidates(candidates: list[dict], loss_specs: list[dict]) -> lis
             new["loss_spec"] = overrides
             crossed.append(new)
     return crossed
-
-
-def assign_devices(n_runs: int, devices: list[int]) -> list[int]:
-    """Round-robin assignment of ``n_runs`` runs to GPU devices."""
-    if not devices:
-        return [0] * n_runs
-    return [devices[i % len(devices)] for i in range(n_runs)]
 
 
 def default_candidates(
@@ -239,7 +233,7 @@ def run_labelfree_selection(
     is derived (``base_ckpt``/``from_scratch``/``gpu_device``/``model_name`` and a
     per-candidate ``output_dir``), then :func:`prepare_lf_staging` +
     :func:`finetune_labelfree` are run and the volume-level eval metrics collected.
-    Independent candidate runs are distributed round-robin across ``gpu_devices``.
+    Independent candidate runs lease a free device from ``gpu_devices``.
     """
     from concurrent.futures import ThreadPoolExecutor
     from contextlib import nullcontext
@@ -257,14 +251,21 @@ def run_labelfree_selection(
 
     output_root.mkdir(parents=True, exist_ok=True)
     devices = gpu_devices or [request.gpu_device]
-    device_for = assign_devices(len(candidates), devices)
+    leases = DeviceLease(devices)
 
     def _one(i: int, candidate: dict) -> dict:
+        # Lease a device that is actually free rather than precomputing an
+        # index->device map: candidates finish at different rates, so a static
+        # map starts a run on a card another run is still holding. See
+        # DeviceLease — this cost two models of a four-model comparison.
+        with leases.lease() as device:
+            return _run_one_candidate(i, candidate, device)
+
+    def _run_one_candidate(i: int, candidate: dict, device: int) -> dict:
         name = str(candidate["name"])
         base_ckpt = candidate.get("base_ckpt")
         base_ckpt = Path(base_ckpt) if base_ckpt is not None else None
         from_scratch = bool(candidate.get("from_scratch", base_ckpt is None))
-        device = device_for[i]
         cand_dir = output_root / _candidate_dirname(name)
 
         # Per-candidate loss-spec (loss/dice_weight/tversky_*) overrides the shared recipe

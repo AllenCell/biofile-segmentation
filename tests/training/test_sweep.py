@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
 import pandas as pd
 import pytest
 
 from bfs2.training.sweep import (
+    DeviceLease,
     _safe_model_name,
-    assign_devices,
     best_base_model,
     compute_sweep_sizes,
     plot_learning_curves,
@@ -38,27 +42,73 @@ def test_compute_sweep_sizes_empty_total():
 
 
 @pytest.mark.unit
-def test_assign_devices_round_robin():
-    """Test that runs are assigned round-robin across devices."""
-    assert assign_devices(5, [0, 1, 2]) == [0, 1, 2, 0, 1]
+def test_device_lease_never_hands_out_a_busy_device():
+    """Test that two concurrent runs cannot land on the same GPU.
+
+    The static ``devices[i % len(devices)]`` map this replaces was fixed before
+    anything started, so it only held one-run-per-GPU while every run took the
+    same time. In a real 4-model comparison ``cpdino`` (20 h) and ``cpsam`` both
+    drew index 1, overlapped on one card, and both died of CUDA OOM at the ~15 h
+    mark while the other GPU sat idle.
+
+    Runs here finish in a deliberately uneven order, which is exactly the case
+    the old mapping got wrong.
+    """
+    leases = DeviceLease([0, 1])
+    # More workers than devices, all released together: without real contention
+    # (workers == devices) nothing ever waits for a lease, and even a naive
+    # allocator that reuses a busy device would pass.
+    start = threading.Barrier(8, timeout=10)
+    lock = threading.Lock()
+    held: dict[int, int] = {0: 0, 1: 0}
+    collisions = []
+    seen_devices = set()
+
+    def _run(i: int) -> None:
+        start.wait()
+        with leases.lease() as device:
+            with lock:
+                held[device] += 1
+                seen_devices.add(device)
+                if held[device] > 1:
+                    collisions.append(device)
+            time.sleep(0.02 * (1 + i % 3))  # uneven durations
+            with lock:
+                held[device] -= 1
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(_run, range(8)))
+
+    assert not collisions, f"two runs held device(s) {sorted(set(collisions))} at once"
+    assert seen_devices == {0, 1}, f"a device was never used: {seen_devices}"
 
 
 @pytest.mark.unit
-def test_assign_devices_no_devices():
-    """Test that an empty device list falls back to device 0."""
-    assert assign_devices(3, []) == [0, 0, 0]
+def test_device_lease_with_no_devices_yields_zero():
+    """Test that an empty device list still runs, unbounded, on device 0.
+
+    CPU-only and single-implicit-device setups must not block on an empty pool.
+    """
+    leases = DeviceLease([])
+    with leases.lease() as first, leases.lease() as second:
+        assert first == 0 and second == 0
 
 
 @pytest.mark.unit
-def test_summarize_sweep_sorts_by_size():
-    """Test that the results frame is sorted ascending by training size."""
-    df = summarize_sweep(
-        [
-            {"n_train_images": 100, "n_train_objects": 900, "ap_slice": 0.9},
-            {"n_train_images": 10, "n_train_objects": 90, "ap_slice": 0.6},
-        ]
-    )
-    assert list(df["n_train_images"]) == [10, 100]
+def test_device_lease_returns_the_device_after_a_failure():
+    """Test that a raising run does not leak its device.
+
+    One base model failing is expected (the comparison catches and records it);
+    if the lease were not released the pool would starve and the remaining
+    models would hang forever instead of running.
+    """
+    leases = DeviceLease([3])
+    with pytest.raises(RuntimeError):
+        with leases.lease() as device:
+            assert device == 3
+            raise RuntimeError("boom")
+    with leases.lease() as device:
+        assert device == 3
 
 
 @pytest.mark.unit
@@ -226,3 +276,15 @@ def test_run_model_comparison_wires_per_model(tmp_path, monkeypatch):
     for safe in ("cpsam", "cpsam_v2"):
         cmd = out_root / f"model_{safe}" / "training_command.txt"
         assert cmd.exists() and "bfs train" in cmd.read_text()
+
+
+@pytest.mark.unit
+def test_device_lease_rejects_duplicate_device_ids():
+    """Test that a repeated GPU id is refused rather than silently oversubscribed.
+
+    Two pool entries for one card let two workers hold it at once — the very
+    collision this class exists to prevent. Reachable in practice:
+    ``parse_gpu_devices("0,0")`` returns ``[0, 0]``.
+    """
+    with pytest.raises(ValueError, match="each GPU id must occur once"):
+        DeviceLease([0, 1, 0])

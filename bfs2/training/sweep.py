@@ -16,7 +16,10 @@ The size/device/summary helpers are pure and unit-tested; the per-size training
 
 from __future__ import annotations
 
+import contextlib
+import queue
 import re
+from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
@@ -52,11 +55,53 @@ def compute_sweep_sizes(total: int, sizes: list[float]) -> list[int]:
     return sorted(counts)
 
 
-def assign_devices(n_runs: int, devices: list[int]) -> list[int]:
-    """Round-robin assignment of ``n_runs`` runs to GPU devices."""
-    if not devices:
-        return [0] * n_runs
-    return [devices[i % len(devices)] for i in range(n_runs)]
+class DeviceLease:
+    """Hand each concurrent run a device that is *actually* free.
+
+    Replaces a static ``devices[i % len(devices)]`` assignment. That mapping is
+    fixed before anything starts, so it is only one-run-per-GPU while every run
+    takes the same time. When they do not, the pool frees a worker slot and the
+    next run begins on its precomputed device — which may still be busy — while
+    another card sits idle.
+
+    Measured cost of getting this wrong: a 4-model comparison put ``cpdino``
+    (a 20 h run) and ``cpsam`` on the same card because both drew index 1, and
+    they exhausted its 47.8 GB. Two of the four models were lost to CUDA OOM at
+    the ~15 h mark, and the other GPU was idle for the two hours it took to
+    fail.
+
+    Leasing instead makes the device follow availability: a run takes a free
+    device when it *starts* and returns it when it finishes.
+    """
+
+    def __init__(self, devices: list[int]) -> None:
+        # A repeated id would put two entries for one card in the pool, so two
+        # workers could hold it at once -- the exact collision this class exists
+        # to prevent, reintroduced silently. It is reachable: parse_gpu_devices
+        # ("0,0") returns [0, 0], so `--gpu-devices 0,0` lands here.
+        if len(devices) != len(set(devices)):
+            raise ValueError(
+                f"Invalid GPU device list {devices!r}: each GPU id must occur once, "
+                f"since one run at a time leases each device. Remove the duplicates."
+            )
+        # No devices configured means CPU or a single implicit device 0; hand
+        # out 0 without bounding concurrency, which is the old behaviour.
+        self._unbounded = not devices
+        self._free: queue.SimpleQueue = queue.SimpleQueue()
+        for device in devices:
+            self._free.put(device)
+
+    @contextlib.contextmanager
+    def lease(self) -> Iterator[int]:
+        """Block until a device is free, yield it, then return it to the pool."""
+        if self._unbounded:
+            yield 0
+            return
+        device = self._free.get()
+        try:
+            yield device
+        finally:
+            self._free.put(device)
 
 
 def summarize_sweep(records: list[dict]) -> pd.DataFrame:
@@ -153,7 +198,7 @@ def run_sweep(
         return pd.DataFrame()
 
     devices = gpu_devices or [request.gpu_device]
-    device_for = assign_devices(len(target_counts), devices)
+    leases = DeviceLease(devices)
 
     def _one(i: int, n_images: int) -> dict:
         # Per-run RNG so threaded runs are reproducible regardless of scheduling.
@@ -186,10 +231,10 @@ def run_sweep(
             mask_filter=staging.mask_filter,
             test_pairs=staging.test_pairs,
         )
-        device = device_for[i]
-        size_request = replace(request, gpu_device=device, model_name=f"{request.model_name}_n{n_images}")
-        with bind_gpu_device(device):
-            outcome = finetune(size_request, size_staging, size_dir)
+        with leases.lease() as device:
+            size_request = replace(request, gpu_device=device, model_name=f"{request.model_name}_n{n_images}")
+            with bind_gpu_device(device):
+                outcome = finetune(size_request, size_staging, size_dir)
 
         row: dict[str, object] = {"n_train_images": n_images, "n_train_objects": n_objects, "gpu_device": device}
         for mode, by_threshold in outcome.eval_metrics.items():
@@ -330,14 +375,21 @@ def run_model_comparison(
         n_train_objects += int(np.asarray(tifffile.imread(str(mask_path))).max())
 
     devices = gpu_devices or [request.gpu_device]
-    device_for = assign_devices(len(models_list), devices)
+    leases = DeviceLease(devices)
 
     def _one(i: int, model: str) -> tuple[dict, tuple[str, list[float], list[float]]]:
-        device = device_for[i]
         safe = _safe_model_name(model)
         model_dir = output_root / f"model_{safe}"
-        # Runs are already spread one-per-GPU, so each run evaluates on its OWN device
-        # (eval_gpu_devices=[device]); otherwise concurrent runs would fight over both GPUs.
+        # Leased, not precomputed: models finish at very different rates (cpdino
+        # took 3x cpdino-vitb), so a static index->device map put a starting run
+        # on a card another run was still holding. Each run evaluates on its OWN
+        # leased device (eval_gpu_devices=[device]) for the same reason.
+        with leases.lease() as device:
+            return _run_one_model(i, model, safe, model_dir, device)
+
+    def _run_one_model(
+        i: int, model: str, safe: str, model_dir: Path, device: int
+    ) -> tuple[dict, tuple[str, list[float], list[float]]]:
         model_request = replace(
             request,
             base_model=model,
