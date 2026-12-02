@@ -34,7 +34,7 @@ from bfs2.utils.gpu_scheduler import (
     set_gpu_device,
     warmup_torch_device,
 )
-from bfs2.utils.tiff_writer import narrow_label_dtype
+from bfs2.utils.tiff_writer import narrow_label_dtype, needs_bigtiff
 
 from ..utils.debug_utils import PerformanceTimer, log_array_operation, log_step
 
@@ -6099,12 +6099,15 @@ def save_segmentation_results(
         masks = narrow_label_dtype(masks)
 
         safe_path = win_safe_path(out_file)
+        bigtiff = needs_bigtiff(masks.nbytes)  # tifffile only switches on its own for uncompressed data
         try:
             with open(safe_path, "wb") as fh:
-                tifffile.imwrite(fh, masks, compression="zstd", compressionargs={"level": 3}, predictor=True)
+                tifffile.imwrite(
+                    fh, masks, compression="zstd", compressionargs={"level": 3}, predictor=True, bigtiff=bigtiff
+                )
         except Exception:
             with open(safe_path, "wb") as fh:
-                tifffile.imwrite(fh, masks, compression="zlib", predictor=True)
+                tifffile.imwrite(fh, masks, compression="zlib", predictor=True, bigtiff=bigtiff)
         file_size_mb = os.path.getsize(safe_path) / (1024**2)
         logger.info(f"Saved {label} masks ({masks.dtype}): {out_file} ({file_size_mb:.2f} MB)")
 

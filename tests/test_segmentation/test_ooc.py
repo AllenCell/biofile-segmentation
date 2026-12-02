@@ -555,6 +555,26 @@ def test_ooc_write_tiff_takes_zlib_only_when_zstd_cannot_encode(tmp_path, monkey
         assert tf.pages[0].compression == tifffile.COMPRESSION.ADOBE_DEFLATE
 
 
+@pytest.mark.parametrize("past_the_limit", [False, True])
+def test_mask_writers_pick_bigtiff_from_the_uncompressed_size(tmp_path, monkeypatch, past_the_limit):
+    """tifffile picks BigTIFF itself only for uncompressed data, so a zstd mask whose file passed 4 GiB raised
+    struct.error part-way through the write (a 1.06 Tvox run lost its masks that way). Both writers choose it
+    from the uncompressed size; a limit of 0 stands in for a volume past 4 GiB."""
+    from bfs2.utils import tiff_writer
+
+    if past_the_limit:
+        monkeypatch.setattr(tiff_writer, "BIGTIFF_ABOVE_BYTES", 0)
+    m = _small_ooc_masks(4, lut=True)
+    ref = np.asarray(m)
+    orch.save_segmentation_results(ref, None, tmp_path / "ram", nuclei_filename="n")
+    orch.save_segmentation_results(m, None, tmp_path / "ooc", nuclei_filename="n")
+    for name in ("ram", "ooc"):
+        with tifffile.TiffFile(tmp_path / name / "n_cp_masks.tif") as tf:
+            assert tf.is_bigtiff is past_the_limit
+            assert np.array_equal(tf.asarray(), ref)
+    assert (tmp_path / "ooc" / "n_cp_masks.tif").read_bytes() == (tmp_path / "ram" / "n_cp_masks.tif").read_bytes()
+
+
 def test_ooc_write_tiff_raises_a_scratch_read_error_instead_of_rewriting_with_zlib(tmp_path):
     """A read error while streaming the pages (here a transient one) fails the save; it is not taken for a missing
     zstd codec and the file silently rewritten with zlib."""
