@@ -58,6 +58,10 @@ nav:
           - Cell sorting plugin: workflows/training/seg-cell-sorting-plugin.md
           - 3D spheroid thickness pipeline: workflows/training/3d-spheroid-thickness-pipeline.md
           - Pipeline tuning (grid search): workflows/training/tune-grid-search.md
+          - Label-free design notes:
+              - Fine-tuning vs cyto-dl: workflows/training/labelfree-finetune-vs-cytodl.md
+              - "Spec: oversampling, run report, early stop": workflows/training/labelfree-oversample-report-spec.md
+              - "Spec: high-performance tiled fine-tuning": workflows/training/labelfree-performant-training-spec.md
   - User Guide:
       - Parameter Guide: BFS2_Parameter_Guide.md
       - Pipeline Tuning (bfs tune): pipeline-tuning.md

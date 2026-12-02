@@ -120,3 +120,113 @@ def test_new_endpoints_registered():
     paths = {r.path for r in app.routes if hasattr(r, "path")}
     assert "/api/v1/preprocess" in paths
     assert "/api/v1/classify" in paths
+
+
+@pytest.fixture
+def rest_client(tmp_path, monkeypatch):
+    """A loopback TestClient over a service rooted at tmp_path, with no API key."""
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("BFS_SERVICE_ROOT", str(tmp_path))
+    monkeypatch.delenv("BFS_API_KEY", raising=False)
+    monkeypatch.delenv("BFS_CORS_ORIGINS", raising=False)
+    return TestClient(service_app.create_app(), client=("127.0.0.1", 50000))
+
+
+@pytest.fixture
+def captured_segmentation(monkeypatch):
+    """Stub run_segmentation (no Cellpose) and capture the SegmentationRequest it is handed."""
+    import bfs2.api
+
+    captured: dict = {}
+
+    def _fake_run(req, progress_callback=None):
+        captured["req"] = req
+        return _FakeResult()
+
+    # _run_segmentation_job imports run_segmentation from bfs2.api inside its body.
+    monkeypatch.setattr(bfs2.api, "run_segmentation", _fake_run)
+    return captured
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "fields,expected",
+    [
+        ({"nuclei_method": "3d_flows"}, "3d_flows"),
+        ({"nuclei_method": "2d_stitched"}, "2d_stitched"),
+        ({}, "3d_flows"),
+        ({"use_3d": False}, "2d_stitched"),
+        ({"use_3d": True}, "3d_flows"),
+        ({"use_3d": True, "nuclei_method": "3d_flows"}, "3d_flows"),
+    ],
+)
+def test_segment_endpoint_runs_the_requested_nuclei_method(
+    rest_client, captured_segmentation, tmp_path, fields, expected
+):
+    """Test that POST /api/v1/segment hands the runner the method the client asked for.
+
+    The job used to pass only use_3d, which SegmentationRequest overwrote from its
+    nuclei_method default, so every REST job ran 2d_stitched.
+    """
+    payload = {"input_path": str(tmp_path / "in"), "output_dir": str(tmp_path / "out"), "channel": "0", **fields}
+
+    r = rest_client.post("/api/v1/segment", json=payload)
+
+    assert r.status_code == 200, r.text
+    job = rest_client.get(f"/api/v1/jobs/{r.json()['job_id']}").json()
+    assert not (job.get("error") or ""), f"segmentation job failed: {job.get('error')}"
+    req = captured_segmentation["req"]
+    assert req.nuclei_method == expected
+    assert req.use_3d is (expected == "3d_flows")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "fields",
+    [{"use_3d": True, "nuclei_method": "2d_stitched"}, {"use_3d": False, "nuclei_method": "3d_flows"}],
+)
+def test_segment_endpoint_rejects_a_conflicting_use_3d_and_nuclei_method(
+    rest_client, captured_segmentation, tmp_path, fields
+):
+    """Test that a client sending both method fields with values that disagree gets 422, not a guess."""
+    payload = {"input_path": str(tmp_path / "in"), "output_dir": str(tmp_path / "out"), "channel": "0", **fields}
+
+    r = rest_client.post("/api/v1/segment", json=payload)
+
+    assert r.status_code == 422, r.text
+    assert "use_3d" in r.text and "nuclei_method" in r.text
+    assert "req" not in captured_segmentation
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("fields,expected", [({}, "3d_flows"), ({"nuclei_method": "2d_stitched"}, "2d_stitched")])
+def test_pipeline_endpoint_runs_the_requested_nuclei_method(rest_client, monkeypatch, tmp_path, fields, expected):
+    """Test that /api/v1/pipeline segments with the requested method, defaulting to 3d_flows like the CLI/GUI."""
+    import types
+
+    import bfs2.api
+
+    captured: dict = {}
+
+    def _fake_run_pipeline(request, progress_callback=None, output_callback=None):
+        captured["request"] = request
+        return types.SimpleNamespace(to_dict=dict)
+
+    monkeypatch.setattr(bfs2.api, "run_pipeline", _fake_run_pipeline)
+    payload = {"input_path": str(tmp_path / "in"), "output_dir": str(tmp_path / "out"), **fields}
+
+    r = rest_client.post("/api/v1/pipeline", json=payload)
+
+    assert r.status_code == 200, r.text
+    assert captured["request"].segmentation.nuclei_method == expected
+
+
+@pytest.mark.unit
+def test_health_and_openapi_report_the_installed_version(rest_client):
+    """Test that /health and the OpenAPI document report bfs2.__version__, not a hardcoded "2.0.0"."""
+    import bfs2
+
+    assert rest_client.get("/health").json()["version"] == bfs2.__version__
+    assert rest_client.app.version == bfs2.__version__
+    assert rest_client.get("/openapi.json").json()["info"]["version"] == bfs2.__version__

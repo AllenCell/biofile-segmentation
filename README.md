@@ -199,6 +199,8 @@ if result.success:
 Choose 2-D or 3-D segmentation with `nuclei_method`: `"2d_stitched"` (the default) or
 `"3d_flows"`. Settings are per compartment: `model_nuc`, `nuclei_method` and the other
 `nuclei_*` fields for nuclei, and their `cell_*` twins for whole cells (with `run_cyto=True`).
+`use_3d=True` is an alternative to `nuclei_method="3d_flows"`; passing `use_3d=False` with
+`nuclei_method="3d_flows"` is an error.
 More examples, including tracking and the REST service:
 [Python API and FastAPI Service](docs/workflows/python-api-and-service.md).
 

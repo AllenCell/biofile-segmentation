@@ -220,10 +220,30 @@ features = [
 #
 # BFS2's own CZI paths (bfs2/io/czi_reader.py, czi_channel_metadata.py) use
 # pylibczirw (LGPLv3) directly and work WITHOUT this extra — that covers
-# preprocessing/extraction, metadata, crop preview, black reference, and
-# filelist generation, on local paths, http(s) URLs and s3:// URLs (presigned
-# to https for libCZI, #591). What still needs the BioIO plugin path:
-#   1. OME-Zarr conversion of a .czi (postprocessing/omezarr_converter.py)
+# preprocessing/extraction, metadata, crop preview, black-reference projection,
+# filelist generation and OME-Zarr conversion (czi_to_dask in
+# postprocessing/omezarr_converter.py, #590), on local paths, http(s) URLs and
+# s3:// URLs (presigned to https for libCZI, #591). Pipeline stages after
+# extraction read the extracted TIFFs, not the .czi. What still opens a .czi
+# through BioImage, and so needs this extra (bioio-czi is the only installed
+# plugin that claims .czi):
+#   1. CZI URLs on schemes libCZI cannot stream (gs://, az://); see
+#      czi_url_needs_bioio_plugin in bfs2/io/remote_file_utils.py
+#   2. A .czi given directly as the raw input to feature extraction
+#      (scripts/measure_features.py --raw, or bfs2.features.RawReader):
+#      features/image_readers.py -> image_utils.bio_load_zyx_from_single_file.
+#      The pipeline's features stage reads the extracted TIFFs and needs nothing.
+#   3. A .czi bead image for channel alignment (`bfs align`, the Preprocessing
+#      page): preprocessing/channel_alignment.py load_channels.
+#   4. black_reference.run_pixel_offset_subtraction over raw .czi files
+#      (process_single_file_offset). The pipeline's fixed offset runs on the
+#      extracted TIFFs (apply_fixed_offset_to_tiffs) instead.
+#   5. The column-profile QC for a .czi black-reference file
+#      (save_br_column_analysis), which degrades rather than fails without it:
+#      it is skipped with a warning. (The acquisition date is unaffected by the
+#      extra: for a local .czi, extract_acquisition_date gets no date from BioIO
+#      either way and falls back to the file mtime; a remote black-reference URL
+#      skips extract_acquisition_date and records no date.)
 # See docs/installation.md ("Optional: Zeiss CZI plugin support") for how to add
 # it to an existing install.
 #

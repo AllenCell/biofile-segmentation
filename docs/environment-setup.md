@@ -227,7 +227,9 @@ step if you don't use organelle/structure segmentation.
 - Image I/O libraries (bioio + nd2/zarr/tiff plugins, plus pylibczirw for CZI).
   The GPL-3.0 `bioio-czi` plugin is **not** installed — see
   [Optional: Zeiss CZI plugin support](installation.md#optional-zeiss-czi-plugin-support)
-  for the one case that needs it (a CZI on `gs://`/`az://`).
+  for the few cases that need it (a CZI on `gs://`/`az://`, or a `.czi` read
+  directly by feature extraction, channel alignment or
+  `run_pixel_offset_subtraction`).
 - Streamlit (GUI)
 - Napari (visualization)
 - Tracking and feature extraction tools

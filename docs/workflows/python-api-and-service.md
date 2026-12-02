@@ -66,7 +66,7 @@ print(f"Segmented {result.num_objects} objects in {result.duration_seconds:.1f}s
 print(f"Manifest: {result.manifest_path}")
 ```
 
-`input_path` is a folder holding the TIFFs directly (one scene); masks are written straight into `output_dir`. Choose 2-D or 3-D segmentation with `nuclei_method`: `"2d_stitched"` (the default) or `"3d_flows"`. Settings are per compartment: `model_nuc`, `nuclei_method`, `nuclei_flow_threshold` and the other `nuclei_*` fields for nuclei, and their `cell_*` twins for whole cells (with `run_cyto=True`). The single-compartment fields (`model_type`, `flow_threshold`, `min_size`, `use_3d`) are still accepted, but use the per-compartment fields: in particular `use_3d=True` on its own does not select 3-D segmentation, so an older script that sets only `use_3d` must also set `nuclei_method="3d_flows"`.
+`input_path` is a folder holding the TIFFs directly (one scene); masks are written straight into `output_dir`. Choose 2-D or 3-D segmentation with `nuclei_method`: `"2d_stitched"` (the default) or `"3d_flows"`. Settings are per compartment: `model_nuc`, `nuclei_method`, `nuclei_flow_threshold` and the other `nuclei_*` fields for nuclei, and their `cell_*` twins for whole cells (with `run_cyto=True`). The single-compartment fields (`model_type`, `flow_threshold`, `min_size`, `use_3d`) are still accepted, but prefer the per-compartment fields. `use_3d=True` is an alternative to `nuclei_method="3d_flows"`, and passing `use_3d=False` with `nuclei_method="3d_flows"` raises `ValueError`.
 
 ### Full-pipeline example
 
@@ -222,10 +222,10 @@ For production, run behind nginx or a similar reverse proxy and replace the in-m
 
 ```bash
 curl -s http://localhost:8000/health
-# {"status": "healthy", "version": "2.0.0"}
+# {"status": "healthy", "version": "2.x.y"}
 ```
 
-The `version` field is a fixed string in `bfs2/service/app.py`, not the installed release; run `bfs version` on the server for that.
+The `version` field is the installed BFS2 release (`bfs2.__version__`), the same version the OpenAPI document at `/docs` reports.
 
 ### Submit a segmentation job
 
@@ -237,11 +237,12 @@ curl -s -X POST http://localhost:8000/api/v1/segment \
     "channel": "H2B",
     "output_dir": "/path/to/project",
     "model_type": "cpsam",
+    "nuclei_method": "3d_flows",
     "use_gpu": true
   }'
 ```
 
-`SegmentationRequestModel` exposes a curated subset (`model_type`, `diameter`, `flow_threshold`, `cellprob_threshold`, `min_size`, GPU settings, `tile_grid`, `tile_grid_halo`). It has no `nuclei_method`, and the `use_3d` field it accepts is overwritten from `nuclei_method` when the job builds its `SegmentationRequest`, so REST segmentation jobs currently run `2d_stitched`. Use the Python API with `nuclei_method="3d_flows"` (or `bfs batch` with a saved CSV) for 3-D flows.
+`SegmentationRequestModel` exposes a curated subset (`model_type`, `nuclei_method`, `diameter`, `flow_threshold`, `cellprob_threshold`, `min_size`, GPU settings, `tile_grid`, `tile_grid_halo`). `nuclei_method` is `"3d_flows"` (the default, as in the CLI and GUI) or `"2d_stitched"`. The older `use_3d` boolean is deprecated but still accepted: `true` selects `3d_flows` and `false` selects `2d_stitched`. A body that sends both fields with values that disagree is rejected with `422`. `PipelineRequestModel` takes the same `nuclei_method` field, with the same default.
 
 Response (truncated):
 
@@ -273,6 +274,7 @@ curl -s -X POST http://localhost:8000/api/v1/pipeline \
     "output_dir": "/path/to/project",
     "channels": ["H2B", "Membrane", "BF"],
     "segmentation_channel": "H2B",
+    "nuclei_method": "3d_flows",
     "run_preprocessing": true,
     "run_segmentation": true,
     "run_features": true,
@@ -280,6 +282,8 @@ curl -s -X POST http://localhost:8000/api/v1/pipeline \
     "use_gpu": true
   }'
 ```
+
+`PipelineRequestModel` takes `nuclei_method`: `"2d_stitched"` or `"3d_flows"`, default `"3d_flows"` (the same default as `/api/v1/segment`, the CLI and the GUI). Unlike `SegmentationRequestModel`, it has no `use_3d` alias: a `use_3d` key in a pipeline body is ignored. Before this change, `PipelineRequestModel` had no way to choose the method, and every REST pipeline job segmented `2d_stitched`. A client that relied on that, and now sends no `nuclei_method`, gets `3d_flows`; send `"nuclei_method": "2d_stitched"` to keep the old behaviour.
 
 ### Query features for a run
 

@@ -155,9 +155,27 @@ An `s3://` CZI is handed to libCZI as a presigned `https://` URL (see
 Converting a `.czi` to OME-Zarr (Postprocessing page, or `bfs postprocess`) needs
 nothing extra either: it reads through `pylibczirw` as well.
 
-You only need the `czi` extra to read a CZI from a cloud scheme libCZI cannot
-stream, such as `gs://` or `az://`. Local paths, `http(s)://` and `s3://` do not
-need it.
+The stages after extraction (denoise, segmentation, tracking, features) read the
+extracted TIFFs, not the `.czi`, so they need nothing extra either.
+
+You need the `czi` extra only where BFS2 still opens a `.czi` through BioIO,
+which has no other plugin for it:
+
+- **A CZI on a cloud scheme libCZI cannot stream**, such as `gs://` or `az://`.
+  Local paths, `http(s)://` and `s3://` do not need it.
+- **A `.czi` passed straight to feature extraction as the raw input**:
+  `scripts/measure_features.py --raw experiment.czi`, or `RawReader` from
+  `bfs2.features`. The pipeline's Features stage reads the extracted TIFFs and
+  does not need it.
+- **A `.czi` bead image for channel alignment** (`bfs align`, or bead alignment
+  on the Preprocessing page).
+- **`run_pixel_offset_subtraction` (Python API) pointed at raw `.czi` files.**
+  The pipeline's fixed-offset black reference runs on the extracted TIFFs and
+  does not need it.
+
+One more case degrades rather than fails: with a `.czi` **black-reference file**,
+the projection, sensor metrics and subtraction still work, but the column-profile
+QC is skipped with a `Column profile analysis failed` warning.
 
 ### Reading CZI from s3://
 
@@ -253,8 +271,10 @@ pip install ".[czi]"
 ~/BFS2/BFS/.venv/bin/python -m pip uninstall -y bioio-czi aicspylibczi
 ```
 
-Every CZI path on local files, `http(s)://` and `s3://` keeps working afterwards,
-including OME-Zarr conversion; only `gs://`/`az://` CZI reads need the extra.
+Extraction, metadata, crop preview, black-reference projection, filelist
+generation and OME-Zarr conversion of a CZI on local files, `http(s)://` and
+`s3://` keep working afterwards. Only the cases listed at the top of this
+section stop working (or, for black-reference QC, degrade).
 
 ---
 
@@ -276,8 +296,11 @@ Two caveats on that list:
 - **CZI** is read by BFS2's own reader (`bfs2/io/czi_reader.py`, built on LGPL
   pylibczirw), which covers local paths, `http(s)` URLs and `s3://` URLs — that
   is why no extra is needed. OME-Zarr conversion of a `.czi` reads through
-  pylibczirw too. The opt-in `bfs2[czi]` extra is needed only for a CZI on a
-  cloud scheme libCZI cannot stream (`gs://`, `az://`).
+  pylibczirw too. The opt-in `bfs2[czi]` extra is needed only for the few paths
+  that still open a `.czi` through BioIO: `gs://`/`az://` URLs, a `.czi` given
+  directly as feature-extraction raw input, a `.czi` bead image for channel
+  alignment, and `run_pixel_offset_subtraction` on raw `.czi` files (see
+  [Optional: Zeiss CZI plugin support](#optional-zeiss-czi-plugin-support)).
 - **Leica LIF** needs `bfs2[lif]` (see below). It is not in the default install.
 
 ## Optional: Leica LIF plugin support

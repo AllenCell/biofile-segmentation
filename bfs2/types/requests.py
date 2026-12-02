@@ -446,7 +446,15 @@ class SegmentationRequest(BaseRequest):
     min_size: int = 1000
     flow3d_smooth: float = 2.0
     seg_method: Literal["2d_stitched", "3d_flows", "both"] = "2d_stitched"
-    use_3d: bool = False
+    # Alias for nuclei_method; always a bool after __post_init__. None derives it from
+    # nuclei_method. True selects "3d_flows" even over nuclei_method="2d_stitched",
+    # because a dataclass cannot tell an explicit "2d_stitched" from the default.
+    # False with nuclei_method="3d_flows" is a conflict and raises.
+    use_3d: bool | None = None
+    # The use_3d that __post_init__ resolved. dataclasses.replace() copies use_3d with every
+    # other field, so a copy that still equals this was not passed by the caller and is
+    # re-derived from nuclei_method. An init field because replace() copies only those.
+    _use_3d_resolved: bool | None = field(default=None, kw_only=True, repr=False, compare=False)
 
     # Processing options
     use_gpu: bool = True
@@ -584,8 +592,18 @@ class SegmentationRequest(BaseRequest):
             self.cyto_input_override = Path(self.cyto_input_override)
         if isinstance(self.structure_input_override, str):
             self.structure_input_override = Path(self.structure_input_override)
-        # Sync legacy use_3d with nuclei_method for backwards compatibility
-        self.use_3d = self.nuclei_method == "3d_flows"
+        if self.use_3d is not None and self.use_3d == self._use_3d_resolved:
+            self.use_3d = None
+        if self.use_3d is None:
+            self.use_3d = self.nuclei_method == "3d_flows"
+        elif self.use_3d and self.nuclei_method == "2d_stitched":
+            self.nuclei_method = "3d_flows"
+        elif not self.use_3d and self.nuclei_method == "3d_flows":
+            raise ValueError(
+                "SegmentationRequest got use_3d=False and nuclei_method='3d_flows', which disagree. "
+                "Pass only nuclei_method ('2d_stitched' or '3d_flows'); use_3d is a legacy alias for it."
+            )
+        self._use_3d_resolved = self.use_3d
         # Sync legacy seg_method with nuclei_method
         self.seg_method = self.nuclei_method
         from bfs2.segmentation import memfix

@@ -38,15 +38,16 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, Self
 
+import bfs2
 from bfs2.types.requests import TileGrid
 
 # Check for FastAPI
 try:
     from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request
     from fastapi.middleware.cors import CORSMiddleware
-    from pydantic import BaseModel, Field
+    from pydantic import BaseModel, Field, model_validator
 
     HAS_FASTAPI = True
 except ImportError:
@@ -107,9 +108,30 @@ class SegmentationRequestModel(BaseModel):
     gpu_devices: list[int] | None = None
     gpu_slots_per_device: int = 1
     gpu_auto_tune: bool = True
-    use_3d: bool = True
+    # Same default as the CLI and GUI (seg_nuclei_method=3d_flows).
+    nuclei_method: Literal["2d_stitched", "3d_flows"] = "3d_flows"
+    use_3d: bool | None = Field(
+        default=None,
+        description=(
+            "Deprecated: use nuclei_method. true selects 3d_flows, false selects 2d_stitched; "
+            "sending both fields with values that disagree is rejected with 422."
+        ),
+    )
     tile_grid: TileGrid = "anchored"  # seg_tile_grid: Cellpose tile placement for 3-D flows
     tile_grid_halo: bool = False  # seg_tile_grid_halo: anchored over the ROI + halo with real context
+
+    @model_validator(mode="after")
+    def _resolve_method(self) -> Self:
+        if self.use_3d is None:
+            return self
+        from_use_3d: Literal["2d_stitched", "3d_flows"] = "3d_flows" if self.use_3d else "2d_stitched"
+        if "nuclei_method" in self.model_fields_set and self.nuclei_method != from_use_3d:
+            raise ValueError(
+                f"use_3d={str(self.use_3d).lower()} selects {from_use_3d!r} but nuclei_method={self.nuclei_method!r}. "
+                "Send only nuclei_method; use_3d is deprecated."
+            )
+        self.nuclei_method = from_use_3d
+        return self
 
 
 class TrackingRequestModel(BaseModel):
@@ -166,6 +188,7 @@ class PipelineRequestModel(BaseModel):
     output_dir: str | None = None
     channels: list[str] = Field(default_factory=list)
     segmentation_channel: str = ""
+    nuclei_method: Literal["2d_stitched", "3d_flows"] = "3d_flows"  # as SegmentationRequestModel
     run_preprocessing: bool = True
     run_segmentation: bool = True
     run_tracking: bool = True
@@ -570,7 +593,7 @@ async def _run_segmentation_job(job_id: str, request: SegmentationRequestModel):
             gpu_devices=request.gpu_devices,
             gpu_slots_per_device=request.gpu_slots_per_device,
             gpu_auto_tune=request.gpu_auto_tune,
-            use_3d=request.use_3d,
+            nuclei_method=request.nuclei_method,
             tile_grid=request.tile_grid,
             tile_grid_halo=request.tile_grid_halo,
         )
@@ -809,6 +832,7 @@ async def _run_pipeline_job(job_id: str, request: PipelineRequestModel):
                 input_path=Path(seg_input),  # local by the guard above
                 output_dir=output_dir,
                 channel=request.segmentation_channel,
+                nuclei_method=request.nuclei_method,
                 use_gpu=request.use_gpu,
             )
             if request.run_segmentation
@@ -1035,7 +1059,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="BFS2 API",
         description="REST API for BFS2 3D Nuclei Analysis Pipeline",
-        version="2.0.0",
+        version=bfs2.__version__,
         lifespan=lifespan,
         # Applied to every route, so a route added later is authenticated without
         # anyone remembering to annotate it. /health and the docs are exempt
@@ -1061,7 +1085,7 @@ def create_app() -> FastAPI:
     @app.get("/health")
     async def health():
         """Health check endpoint."""
-        return {"status": "healthy", "version": "2.0.0"}
+        return {"status": "healthy", "version": bfs2.__version__}
 
     # Job endpoints
     @app.get("/api/v1/jobs", response_model=list[JobInfo])

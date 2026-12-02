@@ -787,6 +787,7 @@ def run_segmentation(
                     )
 
                     validate_segmentation_config(seg_params, request.input_path)
+                    assert request.use_3d is not None  # resolved from nuclei_method in __post_init__
 
                     # The existing run_segmentation_pipeline function
                     seg_result = _run_segmentation(
