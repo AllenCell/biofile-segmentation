@@ -5190,7 +5190,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 <tr>
 <td><code>track_max_z_step</code></td>
 <td><code>5.0</code></td>
-<td>Max Z movement per frame (µm). Converted to voxels using voxel_z_um.</td>
+<td>Max Z movement per frame (µm). Converted to voxels using voxel_z_um; the gate adds one z-slice for centroid quantisation.</td>
 </tr>
 <tr>
 <td><code>track_dist_weight_in_cost</code></td>
@@ -5353,9 +5353,19 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>Worker threads for tracking</td>
 </tr>
 <tr>
-<td><code>track_use_features</code></td>
-<td><code>False</code></td>
-<td>Use extracted features to refine tracking costs</td>
+<td><code>track_appearance_weight</code></td>
+<td><code>0.03</code></td>
+<td>Weight of the intensity appearance term: the change in a nucleus's mean and std intensity between frames, in units of the frame's spread of those values across nuclei, capped at 1. Breaks near-ties the masks cannot (at 0.03 it can only change a link whose geometric cost margin is under 0.03); larger weights broke more links than they fixed on the CTC training data. Acts only when intensity images are found; 0 disables it.</td>
+</tr>
+<tr>
+<td><code>track_link_model</code></td>
+<td><code>default</code></td>
+<td>Learned scorer that may veto a division the tracking gates admitted: a small gradient-boosted tree model over the candidate's geometry, sizes, signal, border contact, track history, appearance, link costs and local density, trained on the Cell Tracking Challenge ground truth (scripts/train_tracking_scorer.py). It only refuses candidates the gates already admit, so it never creates a division. 'default' uses the model shipped with BFS2, a path uses that model JSON, 'none' switches it off.</td>
+</tr>
+<tr>
+<td><code>track_intensity_image_folder</code></td>
+<td><code>_(empty)_</code></td>
+<td>Folder of the intensity volumes the masks were segmented from, matched to the masks by name (<stem><em>cp_masks.tif &lt;- <stem>.tif), for the appearance term. Empty uses the project's preprocessed folder for these masks (segmented/<P></em><method> -&gt; preprocessed/<P>).</td>
 </tr>
 <tr>
 <td><code>track_min_division_separation</code></td>
