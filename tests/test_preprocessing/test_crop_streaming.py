@@ -219,8 +219,27 @@ def test_extraction_auto_crop_pairs_extra_channels_with_the_volumes_that_loaded(
         "raw_skip_if_exists": "False",
         "max_workers": "1",
     }
-    rx.extract_scenes_to_tiff(raw, tmp_path / "out", params)
+    with pytest.raises(ValueError, match="stop after the crop inputs are known"):
+        rx.extract_scenes_to_tiff(raw, tmp_path / "out", params)
     assert seen == {"channels": [1], "n_volumes": 1}  # channel 2 is unreadable and was skipped
+
+
+@pytest.mark.unit
+def test_extraction_auto_crop_failure_raises_instead_of_writing_full_frame(tmp_path, monkeypatch):
+    """Test that a failed crop detection stops extraction rather than writing uncropped stacks into Raw_Crop."""
+    monkeypatch.setattr(rx, "RemoteND2Reader", _Reader)
+    monkeypatch.setattr(rx, "get_cached_metadata", lambda path: None)
+
+    def gpu_unavailable(*args, **kwargs):
+        raise RuntimeError("cudaErrorNoDevice: no CUDA-capable device is detected")
+
+    monkeypatch.setattr(crop, "br_subtract_and_crop", gpu_unavailable)
+    raw = tmp_path / "acq.nd2"
+    raw.write_bytes(b"")
+    params = {"crop_enabled": "True", "raw_skip_if_exists": "False", "max_workers": "1"}
+    with pytest.raises(ValueError, match="cudaErrorNoDevice.*crop_use_gpu=False"):
+        rx.extract_scenes_to_tiff(raw, tmp_path / "out", params)
+    assert not list((tmp_path / "out").rglob("*.tif"))
 
 
 @pytest.mark.unit
@@ -258,7 +277,8 @@ def test_extraction_auto_crop_takes_the_file_lists_br_path_before_the_runs(
         "raw_skip_if_exists": "False",
         "max_workers": "1",
     }
-    rx.extract_scenes_to_tiff(raw, tmp_path / "out", params)
+    with pytest.raises(ValueError, match="stop after the crop inputs are known"):
+        rx.extract_scenes_to_tiff(raw, tmp_path / "out", params)
     assert seen == {"br_path": str(tmp_path / expected)}
 
 
@@ -316,5 +336,6 @@ def test_extraction_auto_crop_takes_the_br_path_of_the_scene_it_crops(tmp_path, 
         "raw_skip_if_exists": "False",
         "max_workers": "1",
     }
-    rx.extract_scenes_to_tiff(raw, tmp_path / "out", params, scenes=scene)
+    with pytest.raises(ValueError, match="stop after the crop inputs are known"):
+        rx.extract_scenes_to_tiff(raw, tmp_path / "out", params, scenes=scene)
     assert seen == {"br_path": str(tmp_path / expected)}
