@@ -951,6 +951,12 @@ DEFAULT_PARAMS = [
         "Stage": "denoise",
         "Description": "Comma-separated black point k values: writes one extra uint16 stack per k for inspection",
     },
+    {
+        "Parameter": "selfcal_reference_tp",
+        "Value": "",
+        "Stage": "denoise",
+        "Description": "Self-calibrated recast reference timepoint (the T number in the file names): each position's recast is measured on it and held for every other timepoint. Blank = each position's first timepoint in the run. A run that leaves this timepoint out needs the recast recorded in selfcal_recast.json, or it fails",
+    },
     # Cross-project denoise normalisation (bfs2.preprocessing.denoise_profile) and dynamic baseline.
     {
         "Parameter": "denoise_profile_scope",

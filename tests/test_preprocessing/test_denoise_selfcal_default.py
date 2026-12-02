@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -86,6 +87,56 @@ def test_no_timepoint_range_denoises_every_timepoint_of_a_tiff_folder(tmp_path, 
     assert code == 0
     assert (captured["tp_start"], captured["tp_end"]) == (1, 3)
     assert captured["channel_tasks"] == {0: [1, 2, 3]}
+
+
+@pytest.mark.parametrize(
+    ("method", "value", "expected"),
+    [("selfcal", "102.0", 102), ("selfcal", "", None), ("dynamic", "102", None), ("dynamic", "abc", None)],
+)
+def test_selfcal_reference_tp_reaches_the_runner_task(tmp_path, monkeypatch, caplog, method, value, expected):
+    """A spreadsheet writes the timepoint as 102.0, and a blank cell means each position's first timepoint.
+    Another method only says it ignores the value, even one that is not a timepoint."""
+    folder = tmp_path / "scene_S0"
+    folder.mkdir()
+    _finished_tiff(folder / "scene_S0_C0_T0001.tif")
+    captured = _capture_parallel_task(monkeypatch)
+    code, _ = denoise_parallel.denoise_cp3_parallel(
+        raw_path=str(folder),
+        output_dir=str(tmp_path / "out"),
+        params={
+            "denoise_method": method,
+            "denoise_channels": "0",
+            "tp_range": "",
+            "cp3_env_type": "conda",
+            "selfcal_reference_tp": value,
+        },
+        scene_idx=0,
+    )
+    assert code == 0
+    assert captured["selfcal_reference_tp"] == expected
+    assert (f"selfcal_reference_tp={value} is ignored" in caplog.text) is (method != "selfcal")
+
+
+@pytest.mark.parametrize("value", ["102.7", "abc", "nan", "inf", "-3"])
+def test_a_selfcal_reference_tp_that_is_not_a_timepoint_is_refused(tmp_path, monkeypatch, value):
+    """102.7 and -3 were taken as T102 and T-3, and abc/nan/inf failed with an error that named no parameter."""
+    folder = tmp_path / "scene_S0"
+    folder.mkdir()
+    _finished_tiff(folder / "scene_S0_C0_T0001.tif")
+    _capture_parallel_task(monkeypatch)
+    with pytest.raises(ValueError, match=re.escape(f"selfcal_reference_tp={value!r}")):
+        denoise_parallel.denoise_cp3_parallel(
+            raw_path=str(folder),
+            output_dir=str(tmp_path / "out"),
+            params={
+                "denoise_method": "selfcal",
+                "denoise_channels": "0",
+                "tp_range": "",
+                "cp3_env_type": "conda",
+                "selfcal_reference_tp": value,
+            },
+            scene_idx=0,
+        )
 
 
 def test_no_timepoint_range_plans_each_channel_on_its_own_files(tmp_path, monkeypatch):
@@ -355,6 +406,7 @@ def _freezer(tmp_path, *, headroom=0.2):
     denoiser.selfcal_area_max = 757
     denoiser.selfcal_black_point_frac = 0.10
     denoiser.selfcal_black_k = 3.0
+    denoiser.selfcal_reference_tp = None
     denoiser.use_bfloat16 = False
     denoiser.selfcal_inference = {"denoise_model": "denoise_nuclei", "eval_mode": "3d"}
     return denoiser, tmp_path / "scene_S0" / runner.SELFCAL_SIDECAR

@@ -409,6 +409,20 @@ def _integer_raw_max(ch: int, value: Any) -> int:
     return int(number)
 
 
+def _parse_selfcal_reference_tp(raw: str) -> int:
+    """``selfcal_reference_tp`` as a timepoint number (``"102.0"`` from a spreadsheet -> 102)."""
+    try:
+        number = float(raw)
+    except ValueError:
+        number = float("nan")
+    if not number.is_integer() or number < 0:
+        raise ValueError(
+            f"selfcal_reference_tp={raw!r} is not a timepoint: set a whole timepoint number such as 102 "
+            "(the T number in the file names), or leave it blank for each position's first timepoint."
+        )
+    return int(number)
+
+
 def _role_raw_max_mult(ch: int, params: dict) -> float:
     """Per-role raw_max multiplier for dynamic/selfcal denoise, derived from the channel roles
     (``nuclei_channel_index`` / ``cyto_channel_index`` — set by the filelist/param builder), matching
@@ -478,6 +492,7 @@ def denoise_all_channels_task(
     selfcal_area_max: int = 757,  # px (mag-adaptive; caller converts from um^2 via voxel_xy_um)
     selfcal_black_k: float = 3.0,
     selfcal_black_k_sweep: str = "",
+    selfcal_reference_tp: int | None = None,
     host_ram_budget_gb: float = 0.0,
     dynamic_baseline: str = "none",
     dynamic_max_adjust: float = 0.10,
@@ -698,6 +713,8 @@ def denoise_all_channels_task(
                     str(selfcal_black_k_sweep),
                 ]
             )
+        if mode == "selfcal" and selfcal_reference_tp is not None:
+            base_args.extend(["--selfcal_reference_tp", str(int(selfcal_reference_tp))])
         if mode == "dynamic" and dynamic_baseline != "none":
             # Dynamic on a baseline: the selfcal or constant recast, moved by bounded smoothed drift.
             base_args.extend(
@@ -1396,6 +1413,8 @@ def denoise_cp3_parallel(
     selfcal_bright_k = float(params.get("selfcal_bright_k", 3.0))
     selfcal_black_k = float(params.get("selfcal_black_k", 3.0))
     selfcal_black_k_sweep = str(params.get("selfcal_black_k_sweep", "") or "")
+    reference_tp_raw = str(params.get("selfcal_reference_tp", "") or "").strip()
+    selfcal_reference_tp = _parse_selfcal_reference_tp(reference_tp_raw) if is_selfcal and reference_tp_raw else None
     selfcal_area_max_um2 = float(params.get("selfcal_area_max_um2", 20.0))
     voxel_xy_um = float(params.get("voxel_xy_um", 0.0) or params.get("pixel_size_xy", 0.0) or 0.1625)
     selfcal_area_max_px = int(round(selfcal_area_max_um2 / (voxel_xy_um * voxel_xy_um)))
@@ -1404,6 +1423,12 @@ def denoise_cp3_parallel(
             f"[Parallel Denoise] selfcal: bright_k={selfcal_bright_k} area_max={selfcal_area_max_um2}um^2 "
             f"-> {selfcal_area_max_px}px @ {voxel_xy_um}um/px, headroom={selfcal_headroom}, "
             f"black_point_frac={selfcal_black_point_frac}"
+            + (f", reference T{selfcal_reference_tp}" if selfcal_reference_tp is not None else "")
+        )
+    elif reference_tp_raw:
+        logger.warning(
+            f"[Parallel Denoise] selfcal_reference_tp={reference_tp_raw} is ignored: it applies to "
+            f"denoise_method=selfcal, and this run is {mode_str}."
         )
 
     # Allow max_workers override from params (gpu_workers)
@@ -1740,6 +1765,7 @@ def denoise_cp3_parallel(
         "selfcal_area_max": selfcal_area_max_px,
         "selfcal_black_k": selfcal_black_k,
         "selfcal_black_k_sweep": selfcal_black_k_sweep,
+        "selfcal_reference_tp": selfcal_reference_tp,
         **_dynamic_baseline_kwargs(params, mode_str, channel_params),
         "denoise_model": denoise_model,
         "eval_mode": eval_mode,
