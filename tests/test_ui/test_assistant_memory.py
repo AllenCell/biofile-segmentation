@@ -465,8 +465,12 @@ def test_a_run_whose_log_cannot_be_written_still_reports(tools, fake_batch, monk
 
 
 # ---------------------------------------------------------------------- Claude window
-def test_the_user_validates_a_candidate_in_the_claude_window(tmp_path):
+def test_the_user_validates_a_candidate_in_the_claude_window(tmp_path, monkeypatch):
+    import getpass
+
     from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setattr(getpass, "getuser", lambda: "reviewer")
 
     from bfs2.ui import assistant
     from tests.test_ui.test_assistant_panel import PANEL_APP, StubRouter
@@ -494,7 +498,7 @@ def test_the_user_validates_a_candidate_in_the_claude_window(tmp_path):
         at.selectbox(key="assistant_recipe_choice").set_value(good).run()
         at.button(key="assistant_recipe_validate").click().run()
         assert store.get_recipe(good)["status"] == "validated"
-        assert "@" in store.get_recipe(good)["approved_by"]
+        assert store.get_recipe(good)["approved_by"] == "reviewer", "the user's name, never user@host"
         at.button(key="assistant_recipe_retire").click().run()
         assert store.get_recipe(good)["status"] == "retired"
         assert any(e.label == "Recipes (1, 1 to review)" for e in expanders(at))

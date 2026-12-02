@@ -5,9 +5,9 @@
  "revision": 1,
  "exported_at": "2026-10-29T07:04:57",
  "exported_from": "40x_spinning-disk_segmentation_and_tracking",
- "approved_by": "derekt@DT100426",
+ "approved_by": "derekt",
  "approved_at": "2026-10-29T07:04:43",
- "source_run": "20261029-022503-DT100426-f0d3",
+ "source_run": "20261029-022503-189f421c-f0d3",
  "fingerprint": {
   "file_type": "nd2",
   "n_channels": 4,
@@ -63,7 +63,7 @@
   }
  },
  "evidence_runs": [
-  "20261029-022503-DT100426-f0d3"
+  "20261029-022503-189f421c-f0d3"
  ],
  "expected": {
   "qc": {

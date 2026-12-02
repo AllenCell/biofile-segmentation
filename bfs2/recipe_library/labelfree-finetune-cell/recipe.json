@@ -5,9 +5,9 @@
  "revision": 1,
  "exported_at": "2026-10-29T07:04:57",
  "exported_from": "label-free_fine-tune_cell_membrane_acm_v2",
- "approved_by": "derekt@DT100426",
+ "approved_by": "derekt",
  "approved_at": "2026-10-29T07:04:43",
- "source_run": "20261029-014309-DT100426-0086",
+ "source_run": "20261029-014309-189f421c-0086",
  "fingerprint": {
   "file_type": "nd2",
   "n_channels": 4,
@@ -60,7 +60,7 @@
   }
  },
  "evidence_runs": [
-  "20261029-014309-DT100426-0086"
+  "20261029-014309-189f421c-0086"
  ],
  "expected": {
   "qc": {}

@@ -5,9 +5,9 @@
  "revision": 1,
  "exported_at": "2026-10-29T07:04:56",
  "exported_from": "segmentation_parameter_grid_search",
- "approved_by": "derekt@DT100426",
+ "approved_by": "derekt",
  "approved_at": "2026-10-29T07:04:41",
- "source_run": "20261029-012139-DT100426-242e",
+ "source_run": "20261029-012139-189f421c-242e",
  "fingerprint": {
   "file_type": "nd2",
   "n_channels": 4,
@@ -61,7 +61,7 @@
   }
  },
  "evidence_runs": [
-  "20261029-012139-DT100426-242e"
+  "20261029-012139-189f421c-242e"
  ],
  "expected": {
   "qc": {

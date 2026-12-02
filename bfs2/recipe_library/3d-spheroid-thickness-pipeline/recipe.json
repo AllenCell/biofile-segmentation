@@ -5,9 +5,9 @@
  "revision": 1,
  "exported_at": "2026-10-29T07:04:57",
  "exported_from": "3d_spheroid_thickness_pipeline",
- "approved_by": "derekt@DT100426",
+ "approved_by": "derekt",
  "approved_at": "2026-10-29T07:04:42",
- "source_run": "20261029-012808-DT100426-69b4",
+ "source_run": "20261029-012808-189f421c-69b4",
  "fingerprint": {
   "file_type": "nd2",
   "n_channels": 4,
@@ -64,7 +64,7 @@
   }
  },
  "evidence_runs": [
-  "20261029-012808-DT100426-69b4"
+  "20261029-012808-189f421c-69b4"
  ],
  "expected": {
   "qc": {

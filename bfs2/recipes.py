@@ -245,6 +245,36 @@ def _read_json(path: Path) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def host_tag(host: str | None = None) -> str:
+    """This machine's tag in run ids: 8 hex digits of a hash of its name, never the name itself.
+
+    Run ids travel: an exported recipe ships its source and evidence run ids, so a raw host name ended up in
+    every published recipe. The tag still tells two machines' runs apart.
+    """
+    name = re.sub(r"[^A-Za-z0-9-]+", "", socket.gethostname() if host is None else host)[:16] or "host"
+    return hashlib.sha256(name.encode("utf-8")).hexdigest()[:8]
+
+
+_RUN_ID = re.compile(r"(\d{8}-\d{6})-(.+)-([0-9a-f]{4})")
+
+
+def public_run_id(run_id: str) -> str:
+    """The id an export ships for local run ``run_id``: its machine part replaced by a hash of it.
+
+    Always hashed, whatever the machine part holds: ids made before :func:`host_tag` carry the host name, and
+    one cannot be told from a tag by looking at it (a host may be named like a tag). So a shipped id is
+    compared with the public form of a local id, never with the local id itself. Anything not shaped like a
+    run id is returned unchanged.
+    """
+    m = _RUN_ID.fullmatch(run_id or "")
+    return run_id if m is None else f"{m.group(1)}-{host_tag(m.group(2))}-{m.group(3)}"
+
+
+def public_approver(approved_by: str | None) -> str | None:
+    """The approver without the ``@host`` an older promote recorded."""
+    return approved_by.split("@", 1)[0] if approved_by else approved_by
+
+
 def _run_folder(root: Path, run_id: str) -> Path:
     """``runs/<YYYY-MM-DD>``, from the date a run id starts with."""
     if not re.fullmatch(r"\d{8}-\d{6}-[A-Za-z0-9-]+", run_id or ""):
@@ -541,8 +571,7 @@ class MemoryStore:
     # -------------------------------------------------------------- runs
     @staticmethod
     def new_run_id() -> str:
-        host = re.sub(r"[^A-Za-z0-9-]+", "", socket.gethostname())[:16] or "host"
-        return f"{datetime.now():%Y%m%d-%H%M%S}-{host}-{uuid.uuid4().hex[:4]}"
+        return f"{datetime.now():%Y%m%d-%H%M%S}-{host_tag()}-{uuid.uuid4().hex[:4]}"
 
     def record_run(self, run: dict[str, Any], params_text: str, files_text: str | None = None) -> Path:
         """Write a run log, the parameters it ran with and, when given, the file list it ran on."""
@@ -706,11 +735,14 @@ class MemoryStore:
         """The recipe's own run and every run that used it unmodified; for a shipped recipe, less the runs its
         export already counted (on the author's machine they are in the local log too)."""
         shipped = recipe.get("source") == "shipped"
+        # Exports write public ids (public_run_id); a library exported before that lists the raw ids. Either form
+        # of a local run's id means its export already counted it.
         counted = set(recipe.get("evidence_runs") or []) if shipped else set()
         return [
             r
             for r in runs
             if r["run_id"] not in counted
+            and public_run_id(r["run_id"]) not in counted
             and (
                 (not shipped and r["run_id"] == recipe.get("source_run"))
                 or (
@@ -896,9 +928,9 @@ class MemoryStore:
             "revision": int(previous.get("revision") or 0) + 1,
             "exported_at": datetime.now().isoformat(timespec="seconds"),
             "exported_from": recipe_id,
-            "approved_by": recipe.get("approved_by"),
+            "approved_by": public_approver(recipe.get("approved_by")),
             "approved_at": recipe.get("approved_at"),
-            "source_run": run["run_id"],
+            "source_run": public_run_id(run["run_id"]),
             "fingerprint": recipe.get("fingerprint"),
             "env": recipe.get("env") or {},
             "stages": recipe.get("stages") or [],
@@ -908,7 +940,7 @@ class MemoryStore:
                 k: stats[k] for k in ("n_runs_ok", "n_runs_failed", "n_runs_qc_fail", "last_ok", "last_ok_env")
             },
             # The runs those counts came from, so the author's machine does not count them again.
-            "evidence_runs": sorted(r["run_id"] for r in self._used_runs(recipe, self.runs())),
+            "evidence_runs": sorted(public_run_id(r["run_id"]) for r in self._used_runs(recipe, self.runs())),
             "expected": {"qc": (run.get("qc") or {}).get("metrics") or {}},
             "dataset": {
                 **(previous.get("dataset") or {}),
