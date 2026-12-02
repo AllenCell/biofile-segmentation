@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import struct
+
 import numpy as np
 import pytest
 
 tifffile = pytest.importorskip("tifffile")
 
+from bfs2.utils import tiff_writer
 from bfs2.utils.tiff_writer import AsyncTiffWriter, imwrite
 
 
@@ -24,6 +27,31 @@ def test_imwrite_falls_back_when_codec_unavailable(tmp_path):
     p = tmp_path / "b.tif"
     imwrite(p, arr, compression="definitely-not-a-codec")  # triggers LZW fallback
     assert np.array_equal(tifffile.imread(p), arr)
+
+
+@pytest.mark.unit
+def test_imwrite_raises_a_failed_write_instead_of_retrying_it_uncompressed(tmp_path, monkeypatch):
+    # A compressed file past 4 GiB raised struct.error; retrying uncompressed once tried to write ~4 TB.
+    tried = []
+
+    def fail(path, data, **kwargs):
+        tried.append(kwargs.get("compression"))
+        raise struct.error("'I' format requires 0 <= number <= 4294967295")
+
+    monkeypatch.setattr(tiff_writer, "_write_whole", fail)
+    with pytest.raises(struct.error):
+        imwrite(tmp_path / "x.tif", np.zeros((2, 4, 4), dtype=np.uint16))
+    assert tried == ["zstd"]
+
+
+@pytest.mark.unit
+def test_imwrite_writes_a_volume_past_the_classic_limit_as_bigtiff(tmp_path, monkeypatch):
+    monkeypatch.setattr(tiff_writer, "BIGTIFF_ABOVE_BYTES", 100)
+    arr = np.arange(4 * 8 * 8, dtype=np.uint16).reshape(4, 8, 8)
+    imwrite(tmp_path / "big.tif", arr)
+    with tifffile.TiffFile(tmp_path / "big.tif") as tf:
+        assert tf.is_bigtiff
+        assert np.array_equal(tf.asarray(), arr)
 
 
 @pytest.mark.unit

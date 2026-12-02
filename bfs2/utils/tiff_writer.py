@@ -22,6 +22,7 @@ Errors from background writes are never dropped: they surface on the next
 
 from __future__ import annotations
 
+import functools
 import io
 import logging
 import threading
@@ -171,6 +172,8 @@ def _write_whole(path: str | Path, data, **kwargs: Any) -> None:
 
         write_tiff(buf, data, **kwargs)
     else:
+        if needs_bigtiff(getattr(data, "nbytes", 0)):
+            kwargs.setdefault("bigtiff", True)
         tifffile.imwrite(buf, data, **kwargs)
     # Release the buffer view explicitly: a view outliving the BytesIO makes its
     # finaliser raise BufferError, which pytest then reports against unrelated tests.
@@ -216,22 +219,32 @@ def imwrite(
 ) -> None:
     """Tuned synchronous TIFF write (zstd by default).
 
-    Degrades the codec rather than failing on availability: the requested codec
-    falls back to LZW, and — since LZW encoding *also* needs ``imagecodecs`` —
-    then to uncompressed, so a write never fails purely on codec availability.
+    Degrades the codec rather than failing on availability: a codec tifffile cannot
+    encode here falls back to LZW, and -- since LZW encoding *also* needs
+    ``imagecodecs`` -- then to uncompressed. Availability is checked before writing,
+    so any other failure (a full disk, a file past a TIFF limit) raises: retrying it
+    uncompressed once tried to write a 1 Tvox mask as ~4 TB.
     """
     if tifffile is None:
         raise RuntimeError("tifffile is required to write TIFFs but is not installed")
     args = DEFAULT_COMPRESSIONARGS if compressionargs is None else compressionargs
+    if compression is not None and not _can_encode(compression):
+        logger.warning("TIFF compression=%s is not available here; falling back to LZW", compression)
+        compression, args = "lzw", None
+        if not _can_encode("lzw"):
+            logger.warning("LZW is not available either (it needs imagecodecs); writing uncompressed")
+            compression = None
+    _write_whole(path, data, compression=compression, compressionargs=args, **kwargs)
+
+
+@functools.cache
+def _can_encode(compression) -> bool:
+    """Whether tifffile can write ``compression`` here (a known codec whose encoder is installed)."""
     try:
-        _write_whole(path, data, compression=compression, compressionargs=args, **kwargs)
-    except Exception as exc:  # noqa: BLE001 - degrade the codec, never fail the write on availability
-        logger.warning("TIFF write with compression=%s failed (%s); falling back to LZW", compression, exc)
-        try:
-            _write_whole(path, data, compression="lzw", **kwargs)
-        except Exception as exc2:  # noqa: BLE001 - LZW needs imagecodecs too; degrade to uncompressed
-            logger.warning("LZW fallback also failed (%s); writing uncompressed", exc2)
-            _write_whole(path, data, **kwargs)
+        tifffile.imwrite(io.BytesIO(), np.zeros((2, 2), np.uint8), compression=compression)
+    except Exception:  # noqa: BLE001 - an unknown name and a missing imagecodecs encoder raise different types
+        return False
+    return True
 
 
 class AsyncTiffWriter:

@@ -75,6 +75,21 @@ def test_write_ctc_results_relabels_masks_and_writes_lineage(tmp_path):
 
 
 @pytest.mark.unit
+def test_write_ctc_results_writes_a_mask_past_the_classic_limit_as_bigtiff(tmp_path, monkeypatch):
+    # zlib past 4 GiB raises part-way in a classic TIFF; the limit is lowered so a small mask crosses it.
+    from bfs2.utils import tiff_writer
+
+    monkeypatch.setattr(tiff_writer, "BIGTIFF_ABOVE_BYTES", 10)
+    masks = [np.zeros((1, 4, 4), dtype=np.uint16) for _ in range(2)]
+    masks[0][0, 0, 0] = masks[1][0, 1, 1] = 7
+    write_ctc_results({1: [_nucleus(0, 7, 1), _nucleus(1, 7, 1)]}, lambda t: masks[t], 2, tmp_path)
+
+    with tifffile.TiffFile(tmp_path / "mask001.tif") as tf:
+        assert tf.is_bigtiff
+        assert tf.asarray()[0, 1, 1] == 1
+
+
+@pytest.mark.unit
 def test_write_ctc_results_track_without_pixels_raises_and_writes_no_lineage(tmp_path):
     """BF-C2DL-MuSC 01: a lineage node whose label is missing from its mask is refused."""
     masks = [np.zeros((4, 4), dtype=np.uint16) for _ in range(3)]

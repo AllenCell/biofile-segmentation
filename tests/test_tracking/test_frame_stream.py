@@ -18,6 +18,7 @@ from bfs2.tracking.frame_stream import (
 )
 from bfs2.tracking.nucleus_tracker import _border_labels
 from bfs2.tracking.sparse_labels import SparseLabels
+from bfs2.utils import tiff_writer
 
 
 def _frame(shape=(9, 37, 41), seed=0, mask_dtype=np.uint16, big=False):
@@ -224,6 +225,22 @@ def test_write_tiff_relabels_a_stack_as_the_dense_lookup(tmp_path, monkeypatch):
     lut = np.arange(int(mask.max()) + 1, dtype=np.uint32) * 1000
     source = frame_stream.RelabelledStack(file_utils.strip_stack(path), lambda b: lut[b], np.uint32)
     assert _written(source, compression="zstd") == _tiff_bytes(lut[mask], compression="zstd")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("compression", ["zstd", "zlib", None])
+def test_write_tiff_writes_a_volume_past_the_classic_limit_as_bigtiff(monkeypatch, compression):
+    # tifffile picks BigTIFF by itself only for uncompressed data, so a compressed 1 Tvox frame failed past 4 GiB.
+    monkeypatch.setattr(tiff_writer, "BIGTIFF_ABOVE_BYTES", 1000)
+    mask, _ = _frame()
+    data = _written(
+        SparsePlanes(SparseLabels.from_dense(mask), np.arange(int(mask.max()) + 1, dtype=np.uint16)),
+        compression=compression,
+    )
+    with tifffile.TiffFile(io.BytesIO(data)) as tf:
+        assert tf.is_bigtiff
+        np.testing.assert_array_equal(tf.asarray(), mask)
+    assert data == _tiff_bytes(mask, compression=compression, bigtiff=True)
 
 
 @pytest.mark.unit

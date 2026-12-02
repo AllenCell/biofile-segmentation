@@ -26,6 +26,7 @@ import numpy as np
 
 from bfs2.tracking import file_utils
 from bfs2.tracking.sparse_labels import SparseLabels, as_mask_labels, index_dtype
+from bfs2.utils.tiff_writer import needs_bigtiff
 
 logger = logging.getLogger(__name__)
 
@@ -571,6 +572,11 @@ def write_tiff(target, source, compression=None, compressionargs=None, workers: 
     planes, or whole when it is not 3-D.
     """
     shape, dtype = tuple(source.shape), np.dtype(source.dtype)
+    # tifffile switches to BigTIFF by itself only for uncompressed data, so a compressed file past 4 GiB
+    # would fail part-way. Popped, not left in kwargs: the strip and row paths below are taken only without them.
+    bigtiff = kwargs.pop("bigtiff", None)
+    if bigtiff is None and needs_bigtiff(int(np.prod(shape, dtype=np.int64)) * dtype.itemsize):
+        bigtiff = True
     args = {} if compressionargs is None else dict(compressionargs)
     workers = file_utils.STREAM_WORKERS if workers is None else workers
     if len(shape) == 3:
@@ -580,7 +586,9 @@ def write_tiff(target, source, compression=None, compressionargs=None, workers: 
         # Not a stack of plain planes to tifffile (a trailing axis of 3 or 4 reads as colour samples):
         # small enough to write whole, which is exactly the file the dense array gives.
         whole = source.dense() if len(shape) != 3 else np.concatenate([source.block(*r) for r in ranges])
-        tifffile.imwrite(target, whole, compression=compression, compressionargs=args or None, **kwargs)
+        tifffile.imwrite(
+            target, whole, compression=compression, compressionargs=args or None, bigtiff=bigtiff, **kwargs
+        )
         return
     row_bytes = shape[2] * dtype.itemsize
     if compression and not kwargs and dtype.kind in "ui":
@@ -601,7 +609,14 @@ def write_tiff(target, source, compression=None, compressionargs=None, workers: 
             plane for block in file_utils.ordered_map(lambda r: source.block(*r), ranges, workers) for plane in block
         )
     tifffile.imwrite(
-        target, data, shape=shape, dtype=dtype, compression=compression, compressionargs=args or None, **kwargs
+        target,
+        data,
+        shape=shape,
+        dtype=dtype,
+        compression=compression,
+        compressionargs=args or None,
+        bigtiff=bigtiff,
+        **kwargs,
     )
 
 

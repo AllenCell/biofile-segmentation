@@ -29,7 +29,7 @@ from bfs2.utils.gpu_scheduler import (
     resolve_gpu_devices,
 )
 from bfs2.utils.path_utils import win_safe_path
-from bfs2.utils.tiff_writer import STREAM_FILE_BUFFER_BYTES
+from bfs2.utils.tiff_writer import STREAM_FILE_BUFFER_BYTES, needs_bigtiff
 
 from .file_utils import (
     STREAM_GROUP_BYTES,
@@ -273,7 +273,12 @@ def _save_debug_masks(
                     merged_mask = np.where(np.isin(mask, list(track_ids)), mask, 0)
                     merged_mask = merged_mask.astype(_tracked_mask_dtype(int(merged_mask.max())))
                     out_path = merged_dir / f"T{tp:03d}_merged.tif"
-                    tifffile.imwrite(win_safe_path(out_path), merged_mask, compression="lzw")
+                    tifffile.imwrite(
+                        win_safe_path(out_path),
+                        merged_mask,
+                        compression="lzw",
+                        bigtiff=needs_bigtiff(merged_mask.nbytes),
+                    )
                     merged_count += 1
                 except Exception as e:
                     logger.warning(f"Failed to write merged mask for T{tp}: {e}")
@@ -326,7 +331,9 @@ def _save_debug_masks(
                 mitosis_mask = np.where(np.isin(mask, list(track_ids)), mask, 0)
                 mitosis_mask = mitosis_mask.astype(_tracked_mask_dtype(int(mitosis_mask.max())))
                 out_path = mitosis_dir / f"T{tp:03d}_mitosis.tif"
-                tifffile.imwrite(win_safe_path(out_path), mitosis_mask, compression="lzw")
+                tifffile.imwrite(
+                    win_safe_path(out_path), mitosis_mask, compression="lzw", bigtiff=needs_bigtiff(mitosis_mask.nbytes)
+                )
                 mitosis_count += 1
             except Exception as e:
                 logger.warning(f"Failed to write mitosis mask for T{tp}: {e}")
@@ -675,11 +682,9 @@ def _relabel_one_dense(tracked_path, tmp_path, source_compression, remap, keep_o
     lut = _relabel_lut(m, present, remap, keep_old_ids, orphan_floor)
     if lut is None:
         return present
-    relabeled = lut[mask]
+    relabeled = lut[mask].astype(_tracked_mask_dtype(int(lut.max())), copy=False)
     buf = io.BytesIO()
-    tifffile.imwrite(
-        buf, relabeled.astype(_tracked_mask_dtype(int(lut.max())), copy=False), compression=source_compression
-    )
+    tifffile.imwrite(buf, relabeled, compression=source_compression, bigtiff=needs_bigtiff(relabeled.nbytes))
     with buf.getbuffer() as view:
         Path(win_safe_path(tmp_path)).write_bytes(view)
     tmp_path.replace(tracked_path)
