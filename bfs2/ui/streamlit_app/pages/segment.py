@@ -342,7 +342,9 @@ def render_segment_page():
         )
 
         # Provide button to restore state from disk
-        if st.button("Scan Project for Existing Data", key="scan_project_seg"):
+        if st.button("Scan Project for Existing Data", key="scan_project_seg") or pressed_by_assistant(
+            "scan_project_seg"
+        ):
             restore_completed_stages_from_disk(project_root)
             st.rerun()
 

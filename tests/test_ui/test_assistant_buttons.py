@@ -74,8 +74,11 @@ def bound_button_keys(tree: ast.Module) -> set[str]:
 
     A real binding: a ``*.button`` / ``*.form_submit_button`` call with ``key=K`` as one operand of
     an ``or`` whose other operand is ``pressed_by_assistant(K)``. A key merely mentioned in a string,
-    a comment or an unrelated call does not count.
+    a comment or an unrelated call does not count. A key built from an f-string is returned as the
+    ``re:`` pattern BUTTONS registers it under (``f"apply_input_p99_ch{ch}"`` -> ``re:^apply_input_p99_ch.*$``).
     """
+    from bfs2.ui.streamlit_app.setting_tabs import _key_pattern
+
     found: set[str] = set()
     for node in ast.walk(tree):
         if not (isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or)):
@@ -85,8 +88,8 @@ def bound_button_keys(tree: ast.Module) -> set[str]:
                 continue
             key = _keyword(value, "key")
             if key is not None and any(_is_press_of(other, key) for other in node.values if other is not value):
-                if isinstance(key, ast.Constant) and isinstance(key.value, str):
-                    found.add(key.value)
+                if (pattern := _key_pattern(key)) is not None:
+                    found.add(pattern)
     return found
 
 
@@ -142,8 +145,10 @@ def test_the_binding_check_rejects_a_mention_that_is_not_a_binding():
         'x = st.button("Go", key="a") or pressed_by_assistant("b")\n'
         'y = st.button("Go", key="c") or other("c")\n'
         'z = st.button("Go", key="d") or pressed_by_assistant("d")\n'
+        'w = st.button("Go", key=f"e_{ch}") or pressed_by_assistant(f"e_{ch}")\n'
+        'v = st.button("Go", key=f"g_{ch}") or pressed_by_assistant(f"g_{other}")\n'
     )
-    assert bound_button_keys(tree) == {"d"}
+    assert bound_button_keys(tree) == {"d", "re:^e_.*$"}
 
 
 @pytest.mark.unit

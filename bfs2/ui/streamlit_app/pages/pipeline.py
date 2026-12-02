@@ -294,7 +294,7 @@ def render_csv_path_selection(params: dict, project_root: Path):
             st.caption(f"Showing {len(display_df)} of {len(dataset_paths)} entries")
 
         # Save selected subset
-        if st.button("Save Selection", key="save_selection"):
+        if st.button("Save Selection", key="save_selection") or pressed_by_assistant("save_selection"):
             selection_path = project_root / "selected_paths.csv"
             selection_path.parent.mkdir(parents=True, exist_ok=True)
             if select_all:
@@ -346,7 +346,7 @@ def render_directory_scan(params: dict, project_root: Path):
         recursive = sm.get("scan_recursive")
 
     if scan_dir and Path(scan_dir).exists():
-        if st.button("Scan Directory", key="scan_dir_btn"):
+        if st.button("Scan Directory", key="scan_dir_btn") or pressed_by_assistant("scan_dir_btn"):
             scan_path = Path(scan_dir)
             if recursive:
                 pattern = f"**/{file_pattern}"
@@ -431,7 +431,9 @@ def render_presets() -> None:
             )
         else:
             st.caption("The current settings already match this preset.")
-        if st.button("Apply preset", key="pipeline_preset_apply", type="primary"):
+        if st.button("Apply preset", key="pipeline_preset_apply", type="primary") or pressed_by_assistant(
+            "pipeline_preset_apply"
+        ):
             try:
                 updates = {name: value for name, (value, _now) in differences.items()}
                 updates[RECIPE_PARAM] = choice
@@ -503,13 +505,17 @@ def render_steps_tab(params: dict):
     col1, col2, col3 = st.columns(3)
 
     with col1:
-        if st.button("Full Pipeline", width="stretch"):
+        if st.button("Full Pipeline", width="stretch", key="pipeline_steps_full") or pressed_by_assistant(
+            "pipeline_steps_full"
+        ):
             for param_name, _, _ in steps:
                 set_param(param_name, "true", save=True)
             st.rerun()
 
     with col2:
-        if st.button("Seg + Track Only", width="stretch"):
+        if st.button("Seg + Track Only", width="stretch", key="pipeline_steps_seg_track") or pressed_by_assistant(
+            "pipeline_steps_seg_track"
+        ):
             set_param("pipeline_run_preprocess", "true", save=True)
             set_param("pipeline_run_segment", "true", save=True)
             set_param("pipeline_run_features", "false", save=True)
@@ -519,7 +525,9 @@ def render_steps_tab(params: dict):
             st.rerun()
 
     with col3:
-        if st.button("Features Only", width="stretch"):
+        if st.button("Features Only", width="stretch", key="pipeline_steps_features") or pressed_by_assistant(
+            "pipeline_steps_features"
+        ):
             set_param("pipeline_run_preprocess", "true", save=True)
             set_param("pipeline_run_segment", "true", save=True)
             set_param("pipeline_run_features", "true", save=True)
@@ -622,7 +630,9 @@ def render_run_tab(params: dict, project_root: Path):
     col1, col2, col3, col4 = st.columns(4)
 
     with col1:
-        if st.button("Save Parameters", key="save_params_pipeline", width="stretch"):
+        if st.button("Save Parameters", key="save_params_pipeline", width="stretch") or pressed_by_assistant(
+            "save_params_pipeline"
+        ):
             from ..params import save_params_csv_simple
 
             save_params_csv_simple()
@@ -740,7 +750,9 @@ def render_progress_tab(params: dict, project_root: Path):
         st.caption("No log messages yet")
 
     # Refresh button
-    if st.button("Refresh Status", width="stretch"):
+    if st.button("Refresh Status", width="stretch", key="pipeline_refresh_status") or pressed_by_assistant(
+        "pipeline_refresh_status"
+    ):
         st.rerun()
 
 

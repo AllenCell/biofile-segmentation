@@ -1394,13 +1394,17 @@ def _render_autotune_results(params: dict):
     col_apply1, col_apply2, col_apply3 = st.columns([1, 1, 2])
 
     with col_apply1:
-        if st.button("Apply All Parameters", type="primary", width="stretch"):
+        if st.button(
+            "Apply All Parameters", type="primary", width="stretch", key="autotune_apply_all"
+        ) or pressed_by_assistant("autotune_apply_all"):
             count = _apply_autotune_params(result, params, high_confidence_only=False)
             st.success(f"Applied {count} parameters!")
             st.rerun()
 
     with col_apply2:
-        if st.button("Apply High-Confidence Only", width="stretch"):
+        if st.button("Apply High-Confidence Only", width="stretch", key="autotune_apply_high") or pressed_by_assistant(
+            "autotune_apply_high"
+        ):
             count = _apply_autotune_params(result, params, high_confidence_only=True)
             st.success(f"Applied {count} high-confidence parameters!")
             st.rerun()
@@ -1607,7 +1611,9 @@ def _render_refinement_results(result, params: dict):
         # Apply refinements button
         col1, col2 = st.columns([1, 1])
         with col1:
-            if st.button("Apply All Refinements", type="primary", width="stretch"):
+            if st.button(
+                "Apply All Refinements", type="primary", width="stretch", key="refine_apply_all"
+            ) or pressed_by_assistant("refine_apply_all"):
                 _apply_refinement_suggestions(result.suggestions, params, voxel_xy_um)
                 st.success(f"Applied {len(result.suggestions)} refinements!")
                 st.rerun()

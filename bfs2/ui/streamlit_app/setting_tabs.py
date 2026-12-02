@@ -110,12 +110,13 @@ def _module(path: Path) -> _Module | None:
 
 
 def _key_pattern(node: ast.expr) -> str | None:
-    """A widget key: a plain string, or an f-string as an anchored regex (``const_ch{c}_x`` -> ``const_ch.+_x``)."""
+    """A widget key: a plain string, or an f-string as an anchored regex (``const_ch{c}_x`` -> ``const_ch.*_x``;
+    a placeholder may be empty, as ``f"{key_prefix}scene_sel_all"`` with no prefix is)."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
     if isinstance(node, ast.JoinedStr):
         parts = [
-            re.escape(v.value) if isinstance(v, ast.Constant) and isinstance(v.value, str) else ".+"
+            re.escape(v.value) if isinstance(v, ast.Constant) and isinstance(v.value, str) else ".*"
             for v in node.values
         ]
         return "re:^" + "".join(parts) + "$"
@@ -318,7 +319,7 @@ def setting_tab(name: str) -> SettingTab | None:
     mapping = setting_tab_map()
     if name in mapping:
         return mapping[name]
-    patterns = sorted((p for p in mapping if p.startswith("re:")), key=lambda p: len(p.replace(".+", "")), reverse=True)
+    patterns = sorted((p for p in mapping if p.startswith("re:")), key=lambda p: len(p.replace(".*", "")), reverse=True)
     for pattern in patterns:
         if re.match(pattern[3:], name):
             return mapping[pattern]

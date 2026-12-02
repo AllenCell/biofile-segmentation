@@ -90,6 +90,8 @@ _FOLLOW_KEY = "assistant_follow"
 _SUGGESTED_PAGE_KEY = "_assistant_suggested_page"
 _FEEDBACK_KEY = "_assistant_feedback"
 _PRESS_KEY = "_assistant_press"
+#: The saved settings when a press started, to list what its page saved itself (``_settle_press_settings``).
+_PRESS_SETTINGS_KEY = "_assistant_press_settings"
 _REPORT_KEY = "_assistant_problem_report"
 _RUN_MODE_KEY = "assistant_run_mode"
 #: How the run-mode picker and the meta line name each mode (``session.RUN_MODES``).
@@ -137,6 +139,12 @@ def consume_assistant_updates() -> None:
         return
     session = router.session
     session.mark_tab_polled()
+    if (kept := st.session_state.get(_PRESS_KEY)) and kept.get("values"):
+        if session.press_result(kept["id"]) is not None:
+            # Claude already got an outcome (timed out or replaced): never set widgets late.
+            st.session_state.pop(_PRESS_KEY, None)
+        else:
+            _advance_widget_press(kept)
     press = session.take_press()
     page, page_tab = session.take_navigation_with_tab()
     if press is not None:
@@ -145,13 +153,24 @@ def consume_assistant_updates() -> None:
         if leftover := st.session_state.get(_PRESS_KEY):
             _report_press(leftover, "replaced", "A newer press replaced it.")
         page = None
+        opening = get_state("current_page", "home") != press["page"]
         set_state("current_page", press["page"])
         st.session_state.pop(_SUGGESTED_PAGE_KEY, None)
         st.session_state[_PRESS_KEY] = press
+        if press.get("values") or press.get("track_settings"):
+            # A Run button saves its page's widgets as it does for the user; only the settings a
+            # widget Claude set, or a button that saves settings (an Apply, a preset), made the
+            # page save are Claude's doing.
+            _start_press_settings(session, press)
         if press.get("tab"):
             # Open the button's tab, so the user sees the click and the progress drawn under it.
             tabs_key, label = press["tab"]
             st.session_state[tabs_key] = label
+        if press.get("values"):
+            # A widget's on_change is only known once the page has drawn it: open the page first.
+            press["step"] = "open" if opening else "set"
+            if not opening:
+                _advance_widget_press(press)
     if page:
         if st.session_state.get(_FOLLOW_KEY, True):
             set_state("current_page", page)
@@ -204,14 +223,19 @@ def assistant_press_waiting() -> bool:
     return router is not None and router.session.press_waiting()
 
 
-def _report_press(press: dict[str, Any], status: str, detail: str = "") -> bool:
-    """Record a press's outcome; False when Claude already settled it (timed out or replaced)."""
+def _report_press(
+    press: dict[str, Any], status: str, detail: str = "", *, settings: dict[str, list[str]] | None = None
+) -> bool:
+    """Record a press's outcome, with its widgets' when it set any; False when Claude already
+    settled it (timed out or replaced)."""
     try:
         router = current_router()
     except Exception:  # noqa: BLE001 - the assistant must never take the app down
         logger.exception("Could not report a button press to the Claude assistant")
         return False
-    return router is not None and router.session.finish_press(press["id"], status, detail)
+    return router is not None and router.session.finish_press(
+        press["id"], status, detail, widgets=press.get("results"), settings=settings
+    )
 
 
 def pressed_by_assistant(key: str, *, disabled: bool = False) -> bool:
@@ -219,10 +243,11 @@ def pressed_by_assistant(key: str, *, disabled: bool = False) -> bool:
 
     Use as ``st.button(..., key=key, disabled=d) or pressed_by_assistant(key, disabled=d)``:
     Streamlit cannot set a button's value, so the button's own code reads the click instead. A
-    disabled button is reported failed, never clicked: the user could not click it either.
+    disabled button is reported failed, never clicked: the user could not click it either. A
+    press that sets widgets first clicks only once they are set (``_advance_widget_press``).
     """
     press = st.session_state.get(_PRESS_KEY)
-    if not press or press["key"] != key:
+    if not press or press["key"] != key or press.get("step", "click") != "click":
         return False
     del st.session_state[_PRESS_KEY]
     if disabled:
@@ -231,6 +256,140 @@ def pressed_by_assistant(key: str, *, disabled: bool = False) -> bool:
         return False
     # False when Claude already gave up on it (timed out or replaced): never click late.
     return _report_press(press, "pressed")
+
+
+# ------------------------------------------------------------------ widgets Claude sets
+#: A widget key that had no value before Claude set it (session state holds plain values only).
+_ABSENT = "\0bfs-absent"
+
+
+def _advance_widget_press(press: dict[str, Any]) -> None:
+    """The next step of a press that sets widgets, before the page draws (``consume_assistant_updates``).
+
+    ``set``: put each value in place (``widget_driver.set_value``); the page then draws with them
+    and ``finish_assistant_press`` checks which held. ``callbacks``: put back the values that did
+    not hold, run the ``on_change`` of those that did, as the browser would, then click (``click``)
+    or finish (``done``). ``open`` waits for the page to have drawn once.
+    """
+    from .widget_driver import run_callback, set_value
+
+    step = press.get("step")
+    if step == "set":
+        press["previous"] = {k: st.session_state.get(k, _ABSENT) for k in press["values"]}
+        press["set"], press["errors"] = {}, {}
+        for key, value in press["values"].items():
+            try:
+                press["set"][key] = set_value(key, value)
+            except Exception as exc:  # noqa: BLE001 - one widget must never stick the press or take the page down
+                logger.exception("Could not set widget %s for Claude", key)
+                press["set"][key] = "failed"
+                press["errors"][key] = f"Streamlit refused the value: {exc}"
+        press["step"] = "check"
+    elif step == "callbacks":
+        for key, result in press["results"].items():
+            held = result["status"] in ("set", "unverified")
+            if held and press["previous"][key] != press["values"][key]:
+                try:
+                    run_callback(key)
+                except Exception as exc:  # noqa: BLE001 - one widget must never stick the press or take the page down
+                    logger.exception("A widget Claude set failed in its on_change: %s", key)
+                    detail = f"Its on_change failed ({exc}), so nothing was saved; its previous value is back."
+                    press["results"][key] = {"status": "failed", "detail": detail}
+                    held = False  # the page must not show a value it never saved
+            if held or press["set"][key] in ("disabled", "failed"):
+                continue  # kept, or Claude's value never went in
+            previous = press["previous"][key]
+            try:
+                if previous == _ABSENT:
+                    st.session_state.pop(key, None)
+                else:
+                    set_value(key, previous)
+            except Exception:  # noqa: BLE001 - one widget must never stick the press or take the page down
+                logger.exception("Could not put back widget %s after Claude's value did not hold", key)
+        press["step"] = "click" if press["key"] else "done"
+
+
+def _check_widget_press(press: dict[str, Any]) -> None:
+    """After the page drew with Claude's values: which widgets drew, and which kept their value."""
+    from .widget_driver import drawn_this_run, shown_as, value_held
+
+    results: dict[str, dict[str, Any]] = {}
+    for key, value in press["values"].items():
+        outcome = press["set"][key]
+        drawn = drawn_this_run(key)
+        if outcome == "failed":
+            results[key] = {"status": "failed", "detail": press["errors"][key]}
+        elif outcome == "disabled":
+            results[key] = {"status": "disabled", "detail": "The widget is disabled on the page."}
+        elif drawn is False:
+            results[key] = {"status": "not_shown", "detail": "The page did not draw this widget."}
+        elif value_held(key, value):
+            results[key] = {"status": "set" if outcome == "set" else "unverified"}
+            if (shown := shown_as(key, value)) is not None:
+                results[key]["shows"] = shown  # a row index Inspect shows as its file name
+            if outcome != "set":
+                results[key]["detail"] = "Set, but its on_change could not run on this Streamlit version."
+        else:
+            results[key] = {
+                "status": "rejected",
+                "value": st.session_state.get(key),
+                "detail": "Not one of the widget's options (or outside its range): the page reset it, "
+                "and its previous value is back.",
+            }
+    press["results"] = results
+    press["step"] = "callbacks"
+
+
+def _start_press_settings(session: Any, press: dict[str, Any]) -> None:
+    """Remember the saved settings as a press starts, to list what its page saves (see below)."""
+    import time
+
+    st.session_state[_PRESS_SETTINGS_KEY] = {
+        "id": press["id"],
+        "page": press["page"],
+        "before": session.current_params(),
+        "since": time.time(),
+    }
+
+
+def _settle_press_settings(session: Any) -> dict[str, list[str]] | None:
+    """List the settings the page saved while Claude drove it (a widget's on_change, a button),
+    with Undo, once its press is finished; None while it is still going."""
+    record = st.session_state.get(_PRESS_SETTINGS_KEY)
+    if record is None or (st.session_state.get(_PRESS_KEY) or {}).get("id") == record["id"]:
+        return None
+    del st.session_state[_PRESS_SETTINGS_KEY]
+    from .params import DEFAULT_PARAMS
+    from .stage_jobs import PAGE_NAMES
+
+    outcome = session.record_page_changes(
+        record["before"],
+        stages={e["Parameter"]: e["Stage"] for e in DEFAULT_PARAMS},
+        reason=f"Saved by the {PAGE_NAMES.get(record['page'], record['page'])} page while Claude used it.",
+        since=record["since"],
+    )
+    if outcome["needs_approval"]:
+        # Put back in the CSV: the page must not act on them from its params mirror meanwhile.
+        reload_params_from_csv()
+    session.add_press_settings(record["id"], outcome)
+    return outcome
+
+
+def _publish_page_widgets(session: Any) -> None:
+    """Tell Claude which keyed widgets this run drew on the current page, and their values."""
+    from .widget_catalog import page_widgets
+    from .widget_driver import drawn_this_run
+
+    page = get_state("current_page", "home")
+    catalog = [w for w in page_widgets() if w.page == page]
+    if not catalog:
+        return
+    values = {
+        key: st.session_state[key]
+        for key in list(st.session_state.keys())
+        if isinstance(key, str) and any(w.matches(key) for w in catalog) and drawn_this_run(key) is not False
+    }
+    session.set_page_widgets(page, values)
 
 
 def apply_assistant_preview_scene(scene_opts: list[str]) -> None:
@@ -259,8 +418,22 @@ def finish_assistant_press() -> None:
         router = None
     if router is not None:
         router.session.mark_tab_drawn(int(st.session_state.get("_assistant_params_revision", 0)))
+        _publish_page_widgets(router.session)
+    press = st.session_state.get(_PRESS_KEY)
+    if press and press.get("step") in ("open", "check"):
+        # Claude's widget values take one more run: set them on the open page, or check what held.
+        if press["step"] == "open":
+            press["step"] = "set"
+        else:
+            _check_widget_press(press)
+        st.rerun()
     press = st.session_state.pop(_PRESS_KEY, None)
-    if press:
+    if press and press.get("step") == "done":
+        failed = {k: r for k, r in press["results"].items() if r["status"] not in ("set", "unverified")}
+        settings = _settle_press_settings(router.session) if router is not None else None
+        detail = "; ".join(f"{k}: {r['status']}" for k, r in failed.items())
+        _report_press(press, "failed" if failed else "set", detail, settings=settings)
+    elif press:
         when = (
             f"it is drawn when {press['hint']}."
             if press.get("hint")
@@ -268,6 +441,8 @@ def finish_assistant_press() -> None:
             "input mode, or crop enabled)."
         )
         _report_press(press, "not_shown", f"The {press['page']} page did not draw this button: {when}")
+    if router is not None:
+        _settle_press_settings(router.session)
 
 
 def _reset_for_new_input(before: dict[str, str], params: dict[str, str]) -> None:
@@ -667,6 +842,7 @@ def _render_controls(router: Any, info: dict[str, Any], *, prompt_box: bool) -> 
             key="assistant_send",
             width="stretch",
             disabled=not can_run,
+            shortcut="Ctrl+Enter",
             on_click=_send,
             args=(router,),
         )
