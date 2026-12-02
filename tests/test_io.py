@@ -1918,3 +1918,18 @@ class TestCZIReaderStreamClass:
         local = self._reader_with_recording_backend(monkeypatch, "/data/x.czi")
         assert remote[0][2].cacheOnlyCompressed is True
         assert local[0][2].cacheOnlyCompressed is True
+
+
+@pytest.mark.unit
+def test_parquet_dataset_writer_partitions_only_when_asked(tmp_path):
+    """Test that chunks stay at the dataset root by default, where its readers glob, and nest only on request."""
+    pytest.importorskip("pyarrow")
+    import pandas as pd
+
+    from bfs2.io.feature_writer import ParquetDatasetWriter
+
+    df = pd.DataFrame({"object_id": [1, 2], "gpu_voxels": [3, 4]})
+    flat = ParquetDatasetWriter(tmp_path / "flat").write_chunk(df, {"position": "P0", "timepoint": 1})
+    assert flat.parent == tmp_path / "flat" and list((tmp_path / "flat").glob("*.parquet")) == [flat]
+    nested = ParquetDatasetWriter(tmp_path / "hive", partition_cols=["position"]).write_chunk(df, {"position": "P0"})
+    assert nested.parent == tmp_path / "hive" / "position=P0"

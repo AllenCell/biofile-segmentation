@@ -14,6 +14,9 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from bfs2.utils.gpu_scheduler import resolve_gpu_devices
+from bfs2.utils.memory import host_ram_budget_bytes
+
 from .denoise import (
     enumerate_existing_denoise_outputs,
     parse_timepoint_range,
@@ -410,6 +413,7 @@ def denoise_all_channels_task(
     selfcal_area_max: int = 757,  # px (mag-adaptive; caller converts from um^2 via voxel_xy_um)
     selfcal_black_k: float = 3.0,
     selfcal_black_k_sweep: str = "",
+    host_ram_budget_gb: float = 0.0,
 ) -> tuple[int, str, int]:
     """
     Denoise ALL channels and ALL timepoints in a SINGLE subprocess.
@@ -551,6 +555,10 @@ def denoise_all_channels_task(
 
     if save_raw:
         base_args.append("--save_raw")
+    if host_ram_budget_gb and host_ram_budget_gb > 0:
+        # The runner streams a timepoint in z-slabs when its in-RAM working set does not fit its
+        # share of this budget (it cannot import bfs2, so the budget is handed over).
+        base_args.extend(["--host_ram_budget_gb", f"{float(host_ram_budget_gb):.3f}"])
     if max_inflight and int(max_inflight) > 0:
         base_args.extend(["--max_inflight", str(int(max_inflight))])
     if save_queue_depth and int(save_queue_depth) > 0:
@@ -1113,6 +1121,20 @@ def discard_stale_selfcal_recasts(
     return dropped
 
 
+def _concurrent_denoise_runners(params: dict[str, Any], gpu_devices: list[int] | None) -> int:
+    """How many CP3 runners can hold host RAM at once: one per denoise GPU.
+
+    The orchestrator runs one denoise group per configured GPU at a time (its
+    per-GPU batches and ``_denoise_gpu_gate``), and a multi-GPU call shards over
+    its own devices, so either way up to that many runners share the host.
+    """
+    n_call = len(gpu_devices) if gpu_devices else 1
+    if str(params.get("denoise_use_gpu", True)).strip().lower() not in ("true", "1", "yes"):
+        return n_call
+    configured = resolve_gpu_devices(params.get("gpu_devices", params.get("gpu_device", "0")), fallback=0, use_gpu=True)
+    return max(1, n_call, len(configured))
+
+
 def denoise_cp3_parallel(
     raw_path: str,
     output_dir: str,
@@ -1400,7 +1422,9 @@ def denoise_cp3_parallel(
     # With skip-if-exists off, a rerun must recompute every output: new settings would
     # otherwise leave the old outputs in place and report success.
     skip_existing = str(params.get("denoise_skip_if_exists", "True")).strip().lower() in ("true", "1", "yes")
-    existing_outputs = enumerate_existing_denoise_outputs(output_dir_path, list(channels)) if skip_existing else set()
+    existing_outputs = (
+        enumerate_existing_denoise_outputs(output_dir_path, list(channels), verify=True) if skip_existing else set()
+    )
     logger.info(
         f"[Parallel Denoise] Pre-flight scan: {len(existing_outputs)} TIFF(s) already present "
         f"under {output_dir_path.resolve()}"
@@ -1605,6 +1629,9 @@ def denoise_cp3_parallel(
         "trt_batch_size": trt_batch_size,
         "stall_timeout_s": stall_timeout_s,
         "max_runtime_s": max_runtime_s,
+        # Per runner: this call's GPU shards and the orchestrator's other per-GPU denoise
+        # groups run at once, so the host-RAM budget is shared by all of them.
+        "host_ram_budget_gb": host_ram_budget_bytes() / 1e9 / _concurrent_denoise_runners(params, gpu_devices),
     }
 
     n_gpus = len(gpu_devices) if gpu_devices else 1

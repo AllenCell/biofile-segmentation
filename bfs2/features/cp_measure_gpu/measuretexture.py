@@ -39,10 +39,26 @@ DIRECTIONS_3D = [
     (1, -1, -1),
 ]
 
-# Max objects per batched-GLCM kernel launch. Bounds the GLCM batch tensor to
-# chunk × gray_levels² × 4 B (512 × 256² ≈ 134 MB) instead of materializing
-# all objects at once (10k × 256² ≈ 2.6 GB → OOM on large scenes).
+# Objects per Haralick batch. The features are computed on consecutive 512-object
+# slices exactly as before, so their float reductions see the same batches and give the
+# same values whatever the GLCM pass size below.
 _GLCM_CHUNK_SIZE = 512
+# Device bytes for one GLCM pass's batch (int32 counts, gray_levels**2 per object). Every
+# pass reads the whole volume 13 times (3D), so a pass of 512 objects meant
+# 13 * N / 512 full-volume kernels: ~25,000 at 10**6 objects. At the 3D default of 64
+# gray levels this budget holds 65,536 objects per pass.
+_GLCM_BATCH_BYTES = 1 << 30
+
+
+def _glcm_objects_per_pass(nobjects: int, gray_levels: int) -> int:
+    """Objects whose GLCMs one pass over the volume accumulates: a multiple of 512 in budget."""
+    per_object = gray_levels * gray_levels * 4
+    fit = max(1, _GLCM_BATCH_BYTES // per_object)
+    # Multiple of the Haralick batch, so the slices below start where they always did.
+    size = max(_GLCM_CHUNK_SIZE, (fit // _GLCM_CHUNK_SIZE) * _GLCM_CHUNK_SIZE)
+    # The kernels index the batch with 32-bit ints.
+    size = min(size, (2**31 - 1) // (gray_levels * gray_levels))
+    return max(1, min(nobjects, size))
 
 
 if GPU_AVAILABLE:
@@ -810,10 +826,10 @@ def get_texture_gpu(
 
     # ====================================================================
     # BATCHED GLCM COMPUTATION, CHUNKED OVER OBJECTS
-    # One kernel launch per (object chunk × direction); the GLCM batch
-    # tensor is bounded at _GLCM_CHUNK_SIZE slices instead of nobjects
-    # (10k × 256² int32 ≈ 2.6 GB → OOM). Each object's GLCM depends only
-    # on its own pixels, so chunking is numerically identical.
+    # One kernel launch per (object pass × direction); the GLCM batch tensor
+    # is bounded by _GLCM_BATCH_BYTES instead of nobjects (10k × 256² int32
+    # ≈ 2.6 GB → OOM). Each object's GLCM depends only on its own pixels
+    # (integer counts), so the pass size is numerically irrelevant.
     # ====================================================================
 
     max_label = int(masks_gpu.max())
@@ -834,8 +850,8 @@ def get_texture_gpu(
     # Full per-object feature accumulator stays small: (n_directions, 13, nobjects)
     features = cp.zeros((n_directions, 13, nobjects), dtype=cp.float64)
 
-    # Pre-allocate chunk-sized GLCM batch tensor ONCE (reused across chunks/directions)
-    chunk_size = min(nobjects, _GLCM_CHUNK_SIZE)
+    # Pre-allocate the pass-sized GLCM batch tensor ONCE (reused across passes/directions)
+    chunk_size = _glcm_objects_per_pass(nobjects, gray_levels)
     glcm_batch = cp.zeros((chunk_size, gray_levels, gray_levels), dtype=cp.int32)
 
     for c0 in range(0, nobjects, chunk_size):
@@ -875,8 +891,12 @@ def get_texture_gpu(
                 chunk_n,
             )
 
-            # Compute Haralick features for this chunk of objects (vectorized)
-            features[dir_idx, :, c0:c1] = _compute_haralick_batched(glcm_batch[:chunk_n], chunk_n, gray_levels)
+            # Haralick features in the same 512-object slices as always (vectorized)
+            for h0 in range(0, chunk_n, _GLCM_CHUNK_SIZE):
+                h1 = min(h0 + _GLCM_CHUNK_SIZE, chunk_n)
+                features[dir_idx, :, c0 + h0 : c0 + h1] = _compute_haralick_batched(
+                    glcm_batch[h0:h1], h1 - h0, gray_levels
+                )
 
     # Build result dictionary - single batch transfer at end
     results = {}

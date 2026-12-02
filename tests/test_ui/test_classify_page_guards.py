@@ -190,3 +190,23 @@ class TestCumlCapabilityComesFromTheEngine:
                 top_level.add(node.module.split(".")[0])
         assert "cupy" not in top_level
         assert "cuml" not in top_level
+
+
+@pytest.mark.unit
+def test_label_classifier_prediction_on_an_empty_table_writes_nothing(tmp_path):
+    """Test that an empty features table raises a clear error and leaves no predictions.csv."""
+    from types import SimpleNamespace
+
+    from bfs2.ui.streamlit_app.pages import classification as page
+
+    table = SimpleNamespace(num_rows=0, columns=["object_id", "timepoint", "a"], path=tmp_path / "features.csv")
+    loader = SimpleNamespace(
+        table=table,
+        feature_columns=["a"],
+        get_primary_id_column=lambda: "object_id",
+        frames=lambda cols: iter(()),
+    )
+    out = tmp_path / "predictions.csv"
+    with pytest.raises(ValueError, match="has no rows"):
+        page._predict_with_label_classifier(SimpleNamespace(feature_columns=["a"]), loader, 0.0, out)
+    assert not out.exists()

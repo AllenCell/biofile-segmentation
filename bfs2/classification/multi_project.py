@@ -40,7 +40,7 @@ from bfs2.classification.training_manifest import (
     check_prerequisites,
     describe_assembly,
     load_manifest_frames,
-    load_population_frames,
+    population_batch_stats,
 )
 
 logger = logging.getLogger(__name__)
@@ -241,9 +241,9 @@ def run_multi_project_training(
         # annotator happened to label puts training and prediction in
         # different coordinates for the same cell — silently, since both
         # halves succeed.
-        population = load_population_frames(manifest, features)
+        population_stats = population_batch_stats(manifest, features)
         labelled, _, normalization_report = normalize_per_batch(
-            labelled, features, batch_column=DATASET_COLUMN, population=population
+            labelled, features, batch_column=DATASET_COLUMN, population_stats=population_stats
         )
         left_raw = normalization_report["batches_left_alone"]
         if left_raw:

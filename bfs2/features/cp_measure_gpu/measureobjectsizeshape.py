@@ -1419,21 +1419,20 @@ def get_sizeshape_gpu(
             return ensure_numpy(results_3d)
         except Exception as e:
             _log_timing("gpu_3d_error", t_stage, f"error={type(e).__name__}")
-            # GPU-first policy with CPU fallback on errors.
-            t_cpu = time.perf_counter()
-            from cp_measure.core.measureobjectsizeshape import get_sizeshape
+            # A destroyed CUDA context must still abort the process: the wrapper's own
+            # check only sees the RuntimeError raised below.
+            from bfs2.features.cp_measure_wrapper import _abort_if_fatal_cuda
 
-            results_cpu = get_sizeshape(
-                to_cpu(masks_gpu),
-                to_cpu(pixels_gpu),
-                calculate_advanced,
-                new_features,
-                spacing,
-            )
-            results_cpu = _normalize_cpu_fallback(results_cpu, spacing, is_3d=True, include_moments=include_moments)
-            _log_timing("cpu_fallback", t_cpu, "reason=gpu_3d_error")
-            _log_timing("total", t_total, f"objects={nobjects} ndim={masks_gpu.ndim}")
-            return results_cpu
+            _abort_if_fatal_cuda(e, context="sizeshape_3d_gpu")
+            # No silent per-timepoint CPU fallback: it was visible only in an opt-in
+            # timing line, and it filled this timepoint's columns from cp_measure's CPU
+            # implementation while every other timepoint came from the GPU one, so one
+            # column silently mixed two implementations.
+            raise RuntimeError(
+                f"GPU 3D size/shape measurement failed ({type(e).__name__}: {e}). Free GPU memory "
+                f"(lower feat_gpu_slots) and re-run, or set cp_use_gpu=False to measure every "
+                f"timepoint with cp_measure's CPU implementation."
+            ) from e
 
     results = {}
 
@@ -1733,9 +1732,19 @@ def _compute_feret_for_projection(
     min_feret = np.zeros(nobjects, dtype=np.float64)
     max_feret = np.zeros(nobjects, dtype=np.float64)
 
-    for i, label in enumerate(unique_labels):
-        obj_mask = projection == label
-        coords = np.argwhere(obj_mask)
+    # Every label's pixel coordinates from one stable sort of the foreground, in the
+    # C order np.argwhere(projection == label) returned: that full-projection compare
+    # per object was O(objects x pixels).
+    flat = np.flatnonzero(projection)
+    flat_labels = projection.ravel()[flat]
+    order = np.argsort(flat_labels, kind="stable")
+    flat, flat_labels = flat[order], flat_labels[order]
+    all_coords = np.stack(np.unravel_index(flat, projection.shape), axis=1)
+    first = np.searchsorted(flat_labels, unique_labels, side="left")
+    last = np.searchsorted(flat_labels, unique_labels, side="right")
+
+    for i, _label in enumerate(unique_labels):
+        coords = all_coords[first[i] : last[i]]
 
         if len(coords) < 3:
             if len(coords) == 2:

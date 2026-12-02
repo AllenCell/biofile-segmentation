@@ -183,9 +183,10 @@ def test_p7_no_per_worker_free_all_blocks_in_oblique_fit():
     the same worker; an explicit pool free here is the exact cross-slot race the
     repo guardrail forbids (only the single post-loop cleanup may free).
     """
-    from bfs2.preprocessing.z_attenuation import compute_oblique_z_gain
+    from bfs2.preprocessing.z_attenuation import _oblique_bin_stats, compute_oblique_z_gain
 
-    src = inspect.getsource(compute_oblique_z_gain)
+    # The full-volume working set lives in _oblique_bin_stats (compute_oblique_z_gain calls it).
+    src = inspect.getsource(compute_oblique_z_gain) + inspect.getsource(_oblique_bin_stats)
     # No pool-free call of any flavor inside the oblique fit.
     assert "cp.get_default_memory_pool().free_all_blocks()" not in src
     assert "cp.get_default_pinned_memory_pool().free_all_blocks()" not in src

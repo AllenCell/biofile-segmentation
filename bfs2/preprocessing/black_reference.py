@@ -60,7 +60,14 @@ import tifffile
 
 from bfs2.io.remote_file_utils import get_file_extension
 from bfs2.utils.channel_naming import parse_channel_index
+from bfs2.utils.memory import HOST_RAM
 from bfs2.utils.path_utils import win_safe_path
+from bfs2.utils.tiff_writer import (
+    as_zyx_shape,
+    first_incomplete_tiff,
+    tiff_series_shape,
+    verified_existing_output,
+)
 
 from ..utils.debug_utils import log_array_operation, log_file_io, log_step
 
@@ -862,53 +869,120 @@ _BR_STREAM_WRITE_Z_CHUNK = 64
 
 def subtract_black_reference_streaming_write(
     raw_stack: np.ndarray,
-    br_image: np.ndarray,
+    br_image: np.ndarray | int | None,
     out_path: Path | str,
     *,
     bigtiff: bool = True,
     compression: str | None = "zstd",
     compressionargs: dict | None = None,
     metadata: dict | None = None,
-    z_chunk: int = _BR_STREAM_WRITE_Z_CHUNK,
+    z_chunk: int | None = None,
+    photometric: str | None = "minisblack",
 ) -> None:
-    """Subtract a 2D BR image per Z-slice and write each chunk straight to disk.
+    """Subtract a 2D BR image (or a fixed offset) per Z-slice and write each slice straight to disk.
 
-    Mirrors :func:`subtract_black_reference_inplace` voxel-for-voxel (same
-    ``cv2.subtract`` saturating arithmetic, same dtype) but never materializes
-    a full ``(Z, Y, X)`` output buffer: only one ``z_chunk``-deep slab is
-    resident at a time. The written volume reads back identical to
-    ``imwrite(subtract_black_reference_inplace(raw_stack, br_image))``.
+    Mirrors :func:`subtract_black_reference_inplace` (or :func:`subtract_pixel_offset_inplace`
+    for an integer ``br_image``; ``None`` copies the planes) voxel-for-voxel -- same
+    ``cv2.subtract`` saturating arithmetic, same dtype -- but never materializes a full
+    ``(Z, Y, X)`` output buffer. ``raw_stack`` may be read lazily (a TiffZStack or a
+    cropped view of one): it is read ``z_chunk`` planes at a time. The written volume reads
+    back identical to ``imwrite(subtract_black_reference_inplace(raw_stack, br_image))``.
     """
     raw_y, raw_x = raw_stack.shape[1], raw_stack.shape[2]
-    br_y, br_x = br_image.shape[0], br_image.shape[1]
-    if br_y != raw_y or br_x != raw_x:
-        raise ValueError(
-            f"BR image ({br_y}, {br_x}) does not match raw stack ({raw_y}, {raw_x}). "
-            f"BR images should be pre-cropped before calling this function."
-        )
+    if isinstance(br_image, np.ndarray):
+        br_y, br_x = br_image.shape[0], br_image.shape[1]
+        if br_y != raw_y or br_x != raw_x:
+            raise ValueError(
+                f"BR image ({br_y}, {br_x}) does not match raw stack ({raw_y}, {raw_x}). "
+                f"BR images should be pre-cropped before calling this function."
+            )
+        subtrahend: np.ndarray | None = br_image
+    elif br_image is None:
+        subtrahend = None
+    else:
+        # The same validation and scalar array as subtract_pixel_offset_inplace.
+        if np.issubdtype(raw_stack.dtype, np.integer):
+            info = np.iinfo(raw_stack.dtype)
+            if not (info.min <= int(br_image) <= info.max):
+                raise ValueError(
+                    f"offset_value {br_image} is out of range for dtype "
+                    f"{raw_stack.dtype} (valid range: {info.min}-{info.max})."
+                )
+        subtrahend = np.array([br_image], dtype=raw_stack.dtype)
 
     Z = int(raw_stack.shape[0])
+    step = max(1, int(_BR_STREAM_WRITE_Z_CHUNK if z_chunk is None else z_chunk))
 
     def _subtracted_planes():
-        # Yield Z-planes one at a time so only a single (Y, X) plane is resident;
-        # tifffile consumes the generator and writes each plane as a page of ONE
-        # uniform series (shape/dtype/metadata are supplied to the single
-        # ``write`` call below, so no per-write shaped metadata is emitted and
-        # ``imread`` returns the full (Z, Y, X) volume). ``cv2.subtract`` is the
-        # same saturating arithmetic as ``subtract_black_reference_inplace``.
-        for z in range(Z):
-            yield cv2.subtract(raw_stack[z], br_image)
+        # Yield Z-planes one at a time; tifffile consumes the generator and writes each
+        # plane as a page of ONE uniform series (shape/dtype/metadata are supplied to the
+        # single ``write`` call below, so no per-write shaped metadata is emitted and
+        # ``imread`` returns the full (Z, Y, X) volume). ``cv2.subtract`` is the same
+        # saturating arithmetic as ``subtract_black_reference_inplace``.
+        for z0 in range(0, Z, step):
+            chunk = raw_stack[z0 : z0 + step]
+            for plane in chunk:
+                yield plane if subtrahend is None else cv2.subtract(plane, subtrahend)
 
     with tifffile.TiffWriter(win_safe_path(out_path), bigtiff=bigtiff) as tw:
         tw.write(
             _subtracted_planes(),
             shape=(Z, raw_y, raw_x),
             dtype=raw_stack.dtype,
-            photometric="minisblack",
+            photometric=photometric,
             compression=compression,
             compressionargs=compressionargs,
             metadata=metadata,
         )
+
+
+def _streams_raw_stack(stack, cropped) -> bool:
+    """Whether :func:`_open_raw_stack` reads ``stack`` lazily: a paged stack whose cropped output is over budget."""
+    return bool(stack.paged and stack.shape[0] > 1 and int(cropped.nbytes) > _BR_STREAM_WRITE_BYTE_BUDGET)
+
+
+def _raw_stack_reservation(path: Path, crop_region: dict[str, int] | None = None) -> int:
+    """Host RAM one file holds while it is subtracted (and cropped to ``crop_region``), decided as
+    :func:`_open_raw_stack` decides: input + output + encode buffers for a stack read whole, a few
+    uncropped plane chunks for one it streams."""
+    from bfs2.io.tiff_zstack import TiffZStack
+
+    try:
+        with TiffZStack(path) as stack:
+            if _streams_raw_stack(stack, _crop_stack_to_region(stack, crop_region)):
+                return 2 * _BR_STREAM_WRITE_Z_CHUNK * int(stack.plane_nbytes)
+            return 3 * int(stack.nbytes)
+    except Exception:
+        return 0
+
+
+def _with_ram_reserved(fn, path: Path, *args, crop_region: dict[str, int] | None = None):
+    """Run ``fn(path, *args)`` holding the file's working set in the shared host-RAM budget,
+    so the stage's workers never hold more than the budget at once. ``crop_region`` is the crop
+    ``fn`` applies; it sizes the reservation and is not passed on."""
+    with HOST_RAM.reserve(_raw_stack_reservation(Path(path), crop_region)):
+        return fn(path, *args)
+
+
+def _open_raw_stack(path: Path, crop_region: dict[str, int] | None, crop):
+    """A raw stack to subtract from, read lazily when its cropped output would exceed
+    ``_BR_STREAM_WRITE_BYTE_BUDGET`` (the streaming writer takes it either way).
+
+    Returns ``(cropped lazy view, lazy stack)`` -- the caller closes the stack -- or
+    ``(tifffile.imread(path), None)``, uncropped, exactly as before.
+    """
+    from bfs2.io.tiff_zstack import TiffZStack
+
+    try:
+        lazy = TiffZStack(path)
+    except Exception:
+        lazy = None
+    if lazy is not None:
+        cropped = crop(lazy, crop_region) if crop_region is not None else lazy
+        if _streams_raw_stack(lazy, cropped):
+            return cropped, lazy
+        lazy.close()
+    return tifffile.imread(str(path)), None
 
 
 def subtract_pixel_offset_inplace(
@@ -1560,6 +1634,38 @@ def get_br_for_channel(
     return br_image
 
 
+def _subtract_br_streamed(
+    raw_file: Path,
+    raw_stack,
+    br_image: np.ndarray,
+    output_file: Path,
+    bigtiff: bool,
+    compression: str | None,
+    compress_level: int | None,
+    debug_mode: bool,
+    t_start: float,
+) -> tuple[str, str]:
+    """The streaming branch of :func:`process_single_file` for a lazily read (cropped) stack."""
+    if compression is None:
+        compression, compress_level = get_best_compression()
+    if compression in ("zstd", "zlib") and compress_level is not None:
+        compressionargs: dict | None = {"level": compress_level}
+    else:
+        compressionargs = None
+    log_step(f"Streaming BR subtract+write (lazy read): {output_file.name}", debug_mode)
+    subtract_black_reference_streaming_write(
+        raw_stack,
+        br_image,
+        output_file,
+        bigtiff=bigtiff,
+        compression=compression if compression != "none" else None,
+        compressionargs=compressionargs,
+        metadata={"axes": "ZYX"},
+    )
+    log_step(f"Total processing time: {time.time() - t_start:.2f}s", debug_mode)
+    return ("success", f"Processed {raw_file.name}")
+
+
 def process_single_file(
     raw_file: Path,
     output_dir: Path,
@@ -1653,7 +1759,7 @@ def process_single_file(
         # Create output subdirectories if needed
         output_file.parent.mkdir(parents=True, exist_ok=True)
 
-        if output_file.exists() and skip_if_exists:
+        if skip_if_exists and verified_existing_output(output_file, _expected_output_shape(raw_file, crop_region)):
             return ("skipped", f"Output exists: {output_file.name}")
 
         # Get best compression if not specified
@@ -1663,7 +1769,22 @@ def process_single_file(
         t_start = time.time()
 
         log_step(f"Loading raw TIFF: {raw_file.name}", debug_mode)
-        raw_stack = tifffile.imread(str(raw_file))
+        # A stack whose output takes the streaming writer is read lazily, plane chunk by
+        # plane chunk, instead of whole; the crop below is then a lazy view.
+        raw_stack, lazy = _open_raw_stack(raw_file, crop_region, _crop_stack_to_region)
+        if lazy is not None:
+            with lazy:
+                return _subtract_br_streamed(
+                    raw_file,
+                    raw_stack,
+                    br_image,
+                    output_file,
+                    bigtiff,
+                    compression,
+                    compress_level,
+                    debug_mode,
+                    t_start,
+                )
         file_size_mb = raw_file.stat().st_size / (1024**2)
         log_file_io("Read", raw_file, file_size_mb, time.time() - t_start, debug_mode)
         log_array_operation("Loaded raw stack", raw_stack.shape, str(raw_stack.dtype), None, debug_mode)
@@ -1872,13 +1993,8 @@ def run_black_reference_subtraction(
     if skip_if_exists:
         raw_files = list(in_path.glob(glob))
         if raw_files:
-            all_exist = True
-            for raw_file in raw_files:
-                relative_path = raw_file.relative_to(in_path)
-                output_file = out_path / relative_path
-                if not output_file.exists():
-                    all_exist = False
-                    break
+            outputs = [out_path / raw_file.relative_to(in_path) for raw_file in raw_files]
+            all_exist = all(o.exists() for o in outputs) and first_incomplete_tiff(outputs) is None
             if all_exist:
                 logger.info(
                     f"[SKIP] All {len(raw_files)} output files already exist - skipping BR subtraction for {in_path.name}"
@@ -2053,7 +2169,7 @@ def run_black_reference_subtraction(
         for f in excluded_files:
             output_file = out_path / f.relative_to(in_path)
             output_file.parent.mkdir(parents=True, exist_ok=True)
-            if skip_if_exists and output_file.exists():
+            if skip_if_exists and verified_existing_output(output_file, _expected_output_shape(f, None)):
                 continue
             shutil.copy2(f, output_file)
             copied_excluded += 1
@@ -2275,6 +2391,7 @@ def run_black_reference_subtraction(
     with ThreadPoolExecutor(max_workers=workers) as executor:
         futures = {
             executor.submit(
+                _with_ram_reserved,
                 process_single_file,
                 raw_file,
                 out_path,
@@ -2287,6 +2404,7 @@ def run_black_reference_subtraction(
                 debug_mode,
                 channel_name_map,
                 crop_region,
+                crop_region=crop_region,
             ): raw_file
             for raw_file in raw_files
         }
@@ -2532,7 +2650,7 @@ def process_single_file_offset(
                     logger.info(f"  output_file: {output_file}")
                 output_file.parent.mkdir(parents=True, exist_ok=True)
 
-        if output_file.exists() and skip_if_exists:
+        if skip_if_exists and verified_existing_output(output_file, _expected_output_shape(raw_file, None)):
             return ("skipped", f"Output exists: {output_file.name}")
 
         # Get best compression if not specified
@@ -2616,7 +2734,26 @@ def process_single_file_offset(
             )
         else:
             log_step(f"Loading TIFF file: {raw_file.name}", debug_mode)
-            raw_stack = tifffile.imread(str(raw_file))
+            raw_stack, lazy = _open_raw_stack(raw_file, None, _crop_stack_to_region)
+            if lazy is not None:
+                if compression == "zstd" and compress_level is not None:
+                    lazy_args: dict | None = {"level": compress_level}
+                elif compression == "zlib" and compress_level is not None:
+                    lazy_args = {"level": compress_level}
+                else:
+                    lazy_args = None
+                with lazy:
+                    subtract_black_reference_streaming_write(
+                        raw_stack,
+                        int(offset_value),
+                        output_file,
+                        bigtiff=bigtiff,
+                        compression=compression if compression != "none" else None,
+                        compressionargs=lazy_args,
+                        metadata={"axes": "ZYX"},
+                        photometric=None,
+                    )
+                return ("success", f"Processed: {output_file.name}")
             file_size_mb = raw_file.stat().st_size / (1024**2)
             log_file_io("Read", raw_file, file_size_mb, time.time() - t_start, debug_mode)
             log_array_operation("Loaded TIFF", raw_stack.shape, str(raw_stack.dtype), None, debug_mode)
@@ -2669,8 +2806,23 @@ def process_single_file_offset(
         return ("failed", f"Error processing {raw_file.name}: {str(e)}")
 
 
-def _crop_stack_to_region(stack: np.ndarray, crop_region: dict[str, int] | None) -> np.ndarray:
-    """Crop a ``(Z, Y, X)`` stack to ``crop_region``, or return it unchanged.
+def _expected_output_shape(source: Path, crop_region: dict[str, int] | None) -> tuple[int, ...] | None:
+    """The stack shape written for a TIFF ``source`` (cropped as :func:`_crop_stack_to_region` crops),
+    from its header; None for a non-TIFF source, whose existing output is then checked for integrity only."""
+    if Path(source).suffix.lower() not in (".tif", ".tiff"):
+        return None
+    shape = tiff_series_shape(source)
+    if shape is None:
+        return None
+    shape = as_zyx_shape(shape)
+    if len(shape) != 3 or crop_region is None:
+        return shape
+    probe = np.broadcast_to(np.zeros((), dtype=np.uint8), shape)
+    return tuple(int(d) for d in _crop_stack_to_region(probe, crop_region).shape)
+
+
+def _crop_stack_to_region(stack: Any, crop_region: dict[str, int] | None) -> Any:
+    """Crop a ``(Z, Y, X)`` stack -- an array or a lazily read TiffZStack -- to ``crop_region``, or return it unchanged.
 
     A stack already at the cropped size is passed through, so a re-run over
     previously cropped output does not crop twice. Bounds are clamped to the
@@ -2691,6 +2843,8 @@ def _crop_stack_to_region(stack: np.ndarray, crop_region: dict[str, int] | None)
 
     y_min, x_min = max(0, y_min), max(0, x_min)
     y_max, x_max = min(y_max, stack.shape[1]), min(x_max, stack.shape[2])
+    if hasattr(stack, "crop_yx"):  # a lazily read stack: crop without decoding it
+        return stack.crop_yx(slice(y_min, y_max), slice(x_min, x_max))
     return stack[:, y_min:y_max, x_min:x_max]
 
 
@@ -2776,7 +2930,7 @@ def apply_fixed_offset_to_tiffs(
     def _one_file(tiff_file: Path) -> str:
         """Process one TIFF; returns 'corrected', 'copied' or 'skipped'."""
         output_file = out_dir / tiff_file.name
-        if skip_if_exists and output_file.exists():
+        if skip_if_exists and verified_existing_output(output_file, _expected_output_shape(tiff_file, crop_region)):
             return "skipped"
 
         # Filter by channel index if specified
@@ -2788,7 +2942,19 @@ def apply_fixed_offset_to_tiffs(
                 else:
                     # Copying uncropped would leave this channel on a different
                     # grid from the corrected ones.
-                    stack = tifffile.imread(str(tiff_file))
+                    stack, lazy = _open_raw_stack(tiff_file, crop_region, _crop_stack_to_region)
+                    if lazy is not None:
+                        with lazy:
+                            subtract_black_reference_streaming_write(
+                                stack,
+                                None,
+                                output_file,
+                                compression=compression if compression != "none" else None,
+                                compressionargs=compressionargs,
+                                metadata={"axes": "ZYX"},
+                                photometric=None,
+                            )
+                        return "copied"
                     if stack.ndim == 2:
                         stack = stack[np.newaxis, :, :]
                     tifffile.imwrite(
@@ -2801,8 +2967,21 @@ def apply_fixed_offset_to_tiffs(
                     )
                 return "copied"
 
-        # Read full Z-stack, subtract offset, write with ZYX metadata
-        raw_stack = tifffile.imread(str(tiff_file))
+        # Read full Z-stack, subtract offset, write with ZYX metadata. A stack too large
+        # to hold whole is read and written plane chunk by plane chunk (same bytes).
+        raw_stack, lazy = _open_raw_stack(tiff_file, crop_region, _crop_stack_to_region)
+        if lazy is not None:
+            with lazy:
+                subtract_black_reference_streaming_write(
+                    raw_stack,
+                    int(offset_value),
+                    output_file,
+                    compression=compression if compression != "none" else None,
+                    compressionargs=compressionargs,
+                    metadata={"axes": "ZYX"},
+                    photometric=None,
+                )
+            return "corrected"
         if raw_stack.ndim == 2:
             raw_stack = raw_stack[np.newaxis, :, :]
         raw_stack = _crop_stack_to_region(raw_stack, crop_region)
@@ -2822,7 +3001,7 @@ def apply_fixed_offset_to_tiffs(
         outcomes = [_one_file(f) for f in tiff_files]
     else:
         with ThreadPoolExecutor(max_workers=pool) as ex:
-            outcomes = list(ex.map(_one_file, tiff_files))
+            outcomes = list(ex.map(lambda f: _with_ram_reserved(_one_file, f, crop_region=crop_region), tiff_files))
     corrected = outcomes.count("corrected")
     copied = outcomes.count("copied")
     skipped = outcomes.count("skipped")
@@ -2886,13 +3065,8 @@ def run_pixel_offset_subtraction(
     if skip_if_exists:
         raw_files_check = list(in_path.glob(glob))
         if raw_files_check:
-            all_exist = True
-            for raw_file in raw_files_check:
-                relative_path = raw_file.relative_to(in_path)
-                output_file = out_path / relative_path.with_suffix(".tif")
-                if not output_file.exists():
-                    all_exist = False
-                    break
+            outputs = [out_path / raw_file.relative_to(in_path).with_suffix(".tif") for raw_file in raw_files_check]
+            all_exist = all(o.exists() for o in outputs) and first_incomplete_tiff(outputs) is None
             if all_exist:
                 logger.info(
                     f"[SKIP] All {len(raw_files_check)} output files already exist - skipping offset subtraction for {in_path.name}"
@@ -2930,6 +3104,7 @@ def run_pixel_offset_subtraction(
     with ThreadPoolExecutor(max_workers=workers) as executor:
         futures = {
             executor.submit(
+                _with_ram_reserved,
                 process_single_file_offset,
                 raw_file,
                 out_path,

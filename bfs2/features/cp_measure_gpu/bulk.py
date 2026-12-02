@@ -79,6 +79,7 @@ def get_correlation_measurements_gpu(use_gpu: bool | None = None) -> dict[str, C
         GPU_AVAILABLE,
         get_correlation_costes_gpu,
         get_correlation_manders_fold_gpu,
+        get_correlation_overlap_gpu,
         get_correlation_pearson_gpu,
         get_correlation_rwc_gpu,
     )
@@ -101,6 +102,8 @@ def get_correlation_measurements_gpu(use_gpu: bool | None = None) -> dict[str, C
         "pearson": get_correlation_pearson_gpu,
         "manders_fold": get_correlation_manders_fold_gpu,
         "rwc": get_correlation_rwc_gpu,
+        # Not "overlap": that key is the two-mask object overlap in the multimask registry.
+        "coloc_overlap": get_correlation_overlap_gpu,
     }
 
 

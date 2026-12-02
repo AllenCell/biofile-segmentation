@@ -184,19 +184,24 @@ class TestF25GpuSerialization:
     """F25: CuPy work serialized across channel threads within a process."""
 
     def test_gpu_compute_is_serialized_across_channel_threads(self):
+        import sys
+
+        from bfs2.features.image_readers import ArrayZSlabSource
+        from bfs2.features.slab_reductions import GpuStyleReducer
+
         mask = np.zeros((4, 8, 8), dtype=np.int32)
         mask[2, 4, 4] = 1
         img = np.ones((4, 8, 8), dtype=np.float32)
 
         mask_reader = MagicMock()
-        mask_reader.get.return_value = mask
+        mask_reader.slab_source.side_effect = lambda t: ArrayZSlabSource(mask)
         raw_reader = MagicMock()
-        raw_reader.get_channel.return_value = img
+        raw_reader.slab_source.side_effect = lambda t, ch: ArrayZSlabSource(img)
 
         state = {"current": 0, "max": 0}
         state_lock = threading.Lock()
 
-        def fake_reductions(msk_seq, image, labels_sorted, metrics):
+        def fake_add_slab(self, *args, **kwargs):
             with state_lock:
                 state["current"] += 1
                 state["max"] = max(state["max"], state["current"])
@@ -205,17 +210,8 @@ class TestF25GpuSerialization:
             finally:
                 with state_lock:
                     state["current"] -= 1
-            return {}
 
-        with (
-            patch("bfs2.features.measurement_pipeline.RawReader", return_value=raw_reader),
-            patch("bfs2.features.measurement_pipeline.MaskReader", return_value=mask_reader),
-            patch("bfs2.features.measurement_pipeline._init_cupy"),
-            # This test is about GPU serialization, so state its precondition:
-            # the GPU branch now also requires a usable CuPy.
-            patch("bfs2.features.measurement_pipeline._CUPY_AVAILABLE", True),
-            patch("bfs2.features.measurement_pipeline.gpu_label_reductions", side_effect=fake_reductions),
-        ):
+        def one_timepoint():
             process_timepoint(
                 t=0,
                 raw_args=("/fake/raw", "T{t:03d}.tif", "none", 0.0, 100.0),
@@ -229,7 +225,35 @@ class TestF25GpuSerialization:
                 gpu_device=None,
             )
 
-        # Even with 4 channel threads, never more than one concurrent GPU call.
+        with (
+            patch("bfs2.features.measurement_pipeline.RawReader", return_value=raw_reader),
+            patch("bfs2.features.measurement_pipeline.MaskReader", return_value=mask_reader),
+            patch("bfs2.features.measurement_pipeline._init_cupy"),
+            # This test is about GPU serialization, so state its precondition:
+            # the GPU branch also requires a usable CuPy (NumPy stands in for it here).
+            patch("bfs2.features.measurement_pipeline._CUPY_AVAILABLE", True),
+            patch.dict(sys.modules, {"cupy": np}),
+            patch.object(GpuStyleReducer, "add_slab", fake_add_slab),
+        ):
+            # Two timepoints in threads of one process, each with 4 channel reader threads.
+            # A thread's exception would otherwise only be printed, and the test would pass.
+            errors: list[BaseException] = []
+
+            def run() -> None:
+                try:
+                    one_timepoint()
+                except BaseException as exc:  # noqa: BLE001 - pytest.fail raises an outcome, not an Exception
+                    errors.append(exc)
+
+            workers = [threading.Thread(target=run) for _ in range(2)]
+            for w in workers:
+                w.start()
+            for w in workers:
+                w.join()
+            if errors:
+                raise errors[0]
+
+        # Never more than one concurrent GPU call in the process.
         assert state["max"] == 1
 
 

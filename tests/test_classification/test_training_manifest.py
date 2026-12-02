@@ -164,7 +164,7 @@ def test_a_source_whose_annotations_are_all_unlabeled_raises(tmp_path):
 
 @pytest.mark.unit
 def test_the_statistics_population_is_every_feature_row_not_the_labelled_ones(tmp_path):
-    from bfs2.classification.training_manifest import load_population_frames
+    from bfs2.classification.training_manifest import population_batch_stats
 
     for name, offset in (("plateA", 0.0), ("plateB", 10.0)):
         (tmp_path / name).mkdir()
@@ -179,15 +179,16 @@ def test_the_statistics_population_is_every_feature_row_not_the_labelled_ones(tm
         ]
     )
 
-    population = load_population_frames(manifest, ["volume", "int_mean"])
+    stats = population_batch_stats(manifest, ["volume", "int_mean"])
 
-    assert population["dataset_id"].value_counts().to_dict() == {"plateA": 50, "plateB": 50}
-    assert sorted(population.columns) == ["dataset_id", "int_mean", "volume"], "only the feature columns are read"
+    assert {name: s.n_rows for name, s in stats.items()} == {"plateA": 50, "plateB": 50}
+    assert sorted(stats["plateA"].median) == ["int_mean", "volume"], "only the feature columns are read"
+    assert stats["plateB"].median["volume"] == 20.0
 
 
 @pytest.mark.unit
 def test_a_features_csv_missing_a_pooled_feature_says_what_to_do(tmp_path):
-    from bfs2.classification.training_manifest import load_population_frames
+    from bfs2.classification.training_manifest import population_batch_stats
 
     pd.DataFrame({"object_id": [1, 2], "volume": [10.0, 11.0]}).to_csv(tmp_path / "features.csv", index=False)
     manifest = TrainingManifest(
@@ -195,4 +196,89 @@ def test_a_features_csv_missing_a_pooled_feature_says_what_to_do(tmp_path):
     )
 
     with pytest.raises(ValueError, match="batch_normalize=False"):
-        load_population_frames(manifest, ["volume", "int_mean"])
+        population_batch_stats(manifest, ["volume", "int_mean"])
+
+
+def _pooled_project(tmp_path, name: str, seed: int, parquet: bool):
+    """A features table and an annotations JSON for one plate, with duplicate and missing keys."""
+    import numpy as np
+
+    from bfs2.classification.annotation_manager import CellAnnotationManager
+
+    rng = np.random.default_rng(seed)
+    n = 400
+    features = pd.DataFrame(
+        {
+            "scene_id": rng.choice(["S0", "S1"], n),
+            "timepoint": rng.integers(1, 5, n),
+            "object_id": rng.integers(1, 60, n),
+            "volume": rng.normal(100, 20, n),
+            "int_mean": rng.integers(0, 50, n),
+            "neighbors": [f"{a},{b}" for a, b in rng.integers(0, 9, (n, 2))],
+        }
+    )
+    features.loc[rng.random(n) < 0.05, "volume"] = np.nan
+    folder = tmp_path / name
+    folder.mkdir()
+    path = folder / ("features.parquet" if parquet else "features.csv")
+    if parquet:
+        features.to_parquet(path, index=False, row_group_size=37)
+    else:
+        features.to_csv(path, index=False)
+    manager = CellAnnotationManager(class_names=["unlabeled", "A", "B"])
+    for row in features.sample(n=40, random_state=seed).itertuples():
+        manager.annotate(
+            object_id=int(row.object_id),
+            timepoint=int(row.timepoint),
+            class_label=str(rng.choice(["A", "B", "unlabeled"])),
+            scene_id=row.scene_id,
+        )
+    annotations = folder / "annotations.json"
+    manager.save(annotations)
+    return TrainingSource(dataset_id=name, features_csv=str(path), annotations_file=str(annotations))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("parquet", [False, True])
+def test_streamed_load_source_equals_the_whole_table_merge(tmp_path, monkeypatch, parquet):
+    """Only labelled rows are kept, block by block; the result is the old whole-table merge."""
+    from bfs2.classification.feature_table import FeatureTable
+
+    from ._legacy_classification import legacy_load_source
+
+    source = _pooled_project(tmp_path, "plateA", seed=3, parquet=parquet)
+    expected = legacy_load_source(source) if not parquet else None
+    original = FeatureTable.block_rows
+    monkeypatch.setattr(
+        FeatureTable, "block_rows", lambda self, n=None: 29 if self.format == "parquet" else original(self, n)
+    )
+    got = load_source(source)
+    if parquet:
+        # The old code could only read CSV; the same table as CSV is the reference.
+        csv_path = tmp_path / "plateA" / "features.csv"
+        pd.read_parquet(source.features_csv).to_csv(csv_path, index=False)
+        expected = legacy_load_source(
+            TrainingSource(dataset_id="plateA", features_csv=str(csv_path), annotations_file=source.annotations_file)
+        )
+        expected = expected.astype({"neighbors": got["neighbors"].dtype})
+    pd.testing.assert_frame_equal(got, expected)
+
+
+@pytest.mark.unit
+def test_population_batch_stats_equal_the_old_population_frame_statistics(tmp_path):
+    from bfs2.classification.batch_normalization import compute_batch_stats
+    from bfs2.classification.training_manifest import population_batch_stats
+
+    from ._legacy_classification import legacy_load_population_frames
+
+    manifest = TrainingManifest(
+        sources=[_pooled_project(tmp_path, name, seed, parquet=False) for seed, name in enumerate(("pA", "pB"))]
+    )
+    features = ["volume", "int_mean"]
+    population = legacy_load_population_frames(manifest, features)
+    expected = {
+        str(name): compute_batch_stats(rows, features, dataset_id=str(name))
+        for name, rows in population.groupby("dataset_id", sort=False)
+    }
+    got = population_batch_stats(manifest, features)
+    assert {k: v.to_dict() for k, v in got.items()} == {k: v.to_dict() for k, v in expected.items()}

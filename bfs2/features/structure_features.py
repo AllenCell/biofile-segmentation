@@ -335,7 +335,7 @@ def _owners(inst: np.ndarray, ids: np.ndarray, comp: np.ndarray, labels: np.ndar
     if not (both.any() and n_comp):
         return owner, overlap_vox
     inst_pos = np.searchsorted(ids, flat_inst[both])
-    comp_pos = np.searchsorted(labels, flat_comp[both])
+    comp_pos = flat_comp[both] - 1  # ``comp`` holds positions 1..n into ``labels``
     # Sparse (instance, compartment) contingency: a dense n_inst x n_comp matrix is
     # 128 MB at 4000 x 4000 while only co-occurring pairs carry information.
     key = inst_pos.astype(np.int64) * n_comp + comp_pos
@@ -456,12 +456,17 @@ def _load_compartment(
                 except Exception as e:
                     logger.warning("Could not read compartment mask %s: %s", path, e)
                 else:
-                    # Labels from the per-label voxel counts: one linear pass, where
-                    # np.unique would sort (hash) the whole volume again.
-                    comp_vox = np.bincount(comp.ravel())
-                    labels = np.flatnonzero(comp_vox[1:]) + 1
+                    # Relabelled to 1..n in ascending label order (0 background, i + 1 for
+                    # labels[i]), so every bincount is sized by the object count, not by the
+                    # largest track id (ids near 2**40 would otherwise allocate terabytes).
+                    fg = comp > 0
+                    labels = np.unique(comp[fg])
                     if labels.size:
-                        cache[tp] = (comp, labels, comp_vox, comp_vox.size - 1)
+                        comp_seq = np.zeros(comp.shape, dtype=np.int64)
+                        comp_seq[fg] = np.searchsorted(labels, comp[fg]) + 1
+                        del comp, fg
+                        comp_vox = np.bincount(comp_seq.ravel(), minlength=labels.size + 1)
+                        cache[tp] = (comp_seq, labels, comp_vox, int(labels.size))
         return cache[tp]
 
     return load
@@ -555,7 +560,8 @@ def measure_structure_for_scene(
             cached = load(tp)
             if cached is None:
                 continue
-            comp, labels, comp_vox, lmax = cached
+            comp, labels, comp_vox, n_comp = cached  # comp: positions 1..n into labels
+            positions = np.arange(1, n_comp + 1)
             if comp.shape != struct_bin.shape:
                 logger.warning(
                     "Structure/%s shape mismatch (%s vs %s) for %s; skipping",
@@ -567,12 +573,12 @@ def measure_structure_for_scene(
                 continue
 
             # --- semantic: all structure voxels inside each compartment object ---
-            struct_per_label = np.bincount(comp[struct_bin].ravel(), minlength=lmax + 1)
+            struct_per_label = np.bincount(comp[struct_bin].ravel(), minlength=n_comp + 1)
             if measure_volume:
-                for lab in labels:
+                for pos, lab in zip(positions, labels, strict=True):
                     r = _row(tp, lab)
-                    sv = int(struct_per_label[lab])
-                    cv = int(comp_vox[lab])
+                    sv = int(struct_per_label[pos])
+                    cv = int(comp_vox[pos])
                     r[f"{prefix}_vol_voxels_{comp_label}"] = sv
                     r[f"{prefix}_frac_{comp_label}"] = (sv / cv) if cv else 0.0
                     if voxel_um3:
@@ -584,22 +590,22 @@ def measure_structure_for_scene(
                 in_struct = struct_bin & (comp > 0)
                 vals = raw[in_struct].astype(np.float64)
                 labs = comp[in_struct]
-                n_vox = np.bincount(labs, minlength=lmax + 1)[labels]
-                total = np.bincount(labs, weights=vals, minlength=lmax + 1)[labels]
-                sq = np.bincount(labs, weights=vals * vals, minlength=lmax + 1)[labels]
+                n_vox = np.bincount(labs, minlength=n_comp + 1)[positions]
+                total = np.bincount(labs, weights=vals, minlength=n_comp + 1)[positions]
+                sq = np.bincount(labs, weights=vals * vals, minlength=n_comp + 1)[positions]
                 # Objects with no structure divide by zero here; they are set to 0 below.
                 with np.errstate(divide="ignore", invalid="ignore"):
                     mean = total / n_vox
                     stats = {
                         "mean": mean,
                         "std": np.sqrt(np.clip(sq / n_vox - mean * mean, 0.0, None)),
-                        "min": ndi.minimum(vals, labs, index=labels) if vals.size else np.zeros(labels.size),
-                        "max": ndi.maximum(vals, labs, index=labels) if vals.size else np.zeros(labels.size),
+                        "min": ndi.minimum(vals, labs, index=positions) if vals.size else np.zeros(n_comp),
+                        "max": ndi.maximum(vals, labs, index=positions) if vals.size else np.zeros(n_comp),
                         "sum": total,
                     }
                 for i, lab in enumerate(labels):
                     r = _row(tp, lab)
-                    has = struct_per_label[lab] > 0
+                    has = struct_per_label[i + 1] > 0
                     for stat, values in stats.items():
                         r[f"{prefix}_int_{stat}_{comp_label}"] = float(values[i]) if has else 0.0
 

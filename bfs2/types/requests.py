@@ -1490,6 +1490,7 @@ class FeatureRequest(BaseRequest):
     cp_enable_manders: bool = False
     cp_enable_costes: bool = False
     cp_enable_rwc: bool = False
+    cp_enable_coloc_overlap: bool = False
     # Feature list strings (legacy/alternative way to specify). Empty opt-in
     # like the cp_enable_* flags: a non-empty default forces the intensity and
     # sizeshape suites into every CP config regardless of the checkboxes.

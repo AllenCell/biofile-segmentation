@@ -193,6 +193,7 @@ def test_fatal_cuda_in_core_measurement_aborts_run(failing_key):
         ("manders_fold", "coloc"),
         ("costes", "coloc"),
         ("rwc", "coloc"),
+        ("coloc_overlap", "coloc"),
         ("overlap", "multi"),
         ("neighbors", "multi"),
     ],
@@ -200,6 +201,7 @@ def test_fatal_cuda_in_core_measurement_aborts_run(failing_key):
 def test_fatal_cuda_in_coloc_or_multimask_aborts_run(failing_key, multi_kind):
     """Same invariant for the colocalization and multi-mask measurement sites."""
     import bfs2.features.cp_measure_wrapper as mod
+    from bfs2.features.cp_measure_gpu import measurecolocalization
 
     def _failing(*_args, **_kwargs):
         raise _FakeCUDARuntimeError(f"cudaErrorIllegalAddress: {failing_key} went OOB")
@@ -208,12 +210,16 @@ def test_fatal_cuda_in_coloc_or_multimask_aborts_run(failing_key, multi_kind):
         return {}
 
     core_funcs = dict.fromkeys(_ALL_CORE_KEYS, _benign)
-    coloc_funcs = dict.fromkeys(["pearson", "manders_fold", "costes", "rwc"], _benign)
+    coloc_funcs = dict.fromkeys(["pearson", "manders_fold", "rwc", "coloc_overlap"], _benign)
     multi_funcs = dict.fromkeys(["overlap", "neighbors"], _benign)
-    if multi_kind == "coloc":
-        coloc_funcs[failing_key] = _failing
-    else:
-        multi_funcs[failing_key] = _failing
+    # Costes is not taken from the registry: both paths call the scale-aware
+    # function directly.
+    costes = _failing if failing_key == "costes" else _benign
+    if failing_key != "costes":
+        if multi_kind == "coloc":
+            coloc_funcs[failing_key] = _failing
+        else:
+            multi_funcs[failing_key] = _failing
 
     config = _build_config()
     mask, image = _tiny_mask_and_image()
@@ -227,6 +233,7 @@ def test_fatal_cuda_in_coloc_or_multimask_aborts_run(failing_key, multi_kind):
         patch.object(mod, "get_core_measurements", return_value=core_funcs),
         patch.object(mod, "get_correlation_measurements", return_value=coloc_funcs),
         patch.object(mod, "get_multimask_measurements", return_value=multi_funcs),
+        patch.object(measurecolocalization, "get_correlation_costes_gpu", costes),
         patch.dict(sys.modules, sys_modules_patch),
     ):
         with pytest.raises(SystemExit) as excinfo:
@@ -241,10 +248,13 @@ def test_fatal_cuda_in_coloc_or_multimask_aborts_run(failing_key, multi_kind):
 
 
 @pytest.mark.unit
-def test_non_fatal_measurement_failure_logs_warning_and_continues(caplog):
-    """Recoverable (non-CUDA) exceptions must NOT abort — the wrapper should
-    log a warning and let subsequent measurements run. Preserves the prior
-    behavior for genuine recoverable errors."""
+def test_non_fatal_measurement_failure_raises_instead_of_dropping_columns():
+    """A recoverable (non-CUDA) failure must raise CPMeasurementError, not log and continue.
+
+    It used to log a warning and return the other measurements, so the failed one's
+    columns were NaN for that timepoint while the run reported success -- an
+    out-of-memory error looked exactly like an object with no measurement.
+    """
     import bfs2.features.cp_measure_wrapper as mod
 
     def _failing(*_args, **_kwargs):
@@ -265,13 +275,13 @@ def test_non_fatal_measurement_failure_logs_warning_and_continues(caplog):
         patch.object(mod, "get_correlation_measurements", return_value={}),
         patch.object(mod, "get_multimask_measurements", return_value={}),
         patch.dict(sys.modules, sys_modules_patch),
-        caplog.at_level("WARNING", logger="bfs2.features.cp_measure_wrapper"),
+        pytest.raises(mod.CPMeasurementError, match="'intensity' failed.*ValueError: not a CUDA error") as err,
     ):
-        mod.run_cp_measurements(mask=mask, image=image, config=config)
+        mod.run_cp_measurements(mask=mask, image=image, config=config, timing_context="S0|T0003")
 
-    assert any("Intensity measurement failed" in rec.message for rec in caplog.records), (
-        f"Expected intensity failure warning; got: {[r.message for r in caplog.records]}"
-    )
+    assert err.value.measurement == "intensity"
+    assert err.value.context == "S0|T0003"
+    assert isinstance(err.value.__cause__, ValueError)
 
 
 @pytest.mark.unit

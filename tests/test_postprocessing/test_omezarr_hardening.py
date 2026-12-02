@@ -90,10 +90,11 @@ def test_downsample_preserves_values_for_nearest():
 # ------------------------------------------------------------------ N17
 @pytest.mark.unit
 def test_each_source_tiff_is_read_once_regardless_of_level_count(tmp_path, monkeypatch):
-    """Test that pyramid generation reads each source exactly once.
+    """Test that pyramid generation decodes each source plane exactly once.
 
     The read used to sit inside the level loop, so an N-level pyramid read the
-    entire dataset N times over.
+    entire dataset N times over. Streaming keeps the guarantee per plane: every
+    level is fed from the same slab, so each plane is decoded once in total.
     """
     zarr = pytest.importorskip("zarr")
 
@@ -112,16 +113,16 @@ def test_each_source_tiff_is_read_once_regardless_of_level_count(tmp_path, monke
         (n_t, n_c, 2, 8, 8),
     ]
 
-    reads: list[str] = []
-    real_imread = tifffile.imread
+    decoded: dict[str, list[int]] = {}
+    real_read = M._TiffPlaneReader.read
 
-    def counting_imread(path, *a, **kw):
-        reads.append(str(path))
-        return real_imread(path, *a, **kw)
+    def recording_read(self, z0, z1):
+        decoded.setdefault(self.path, []).extend(range(z0, z1))
+        return real_read(self, z0, z1)
 
-    # _generate_pyramid_levels imports tifffile inside the function, so patching
-    # the module attribute is what it will resolve at call time.
-    monkeypatch.setattr(tifffile, "imread", counting_imread)
+    monkeypatch.setattr(M._TiffPlaneReader, "read", recording_read)
+    # One-plane slabs: several reads per source, each plane still exactly once.
+    monkeypatch.setattr(M, "_STREAM_SLAB_TARGET_BYTES", 1)
 
     root = zarr.open_group(str(tmp_path / "out.zarr"), mode="w")
     M._generate_pyramid_levels(
@@ -137,23 +138,51 @@ def test_each_source_tiff_is_read_once_regardless_of_level_count(tmp_path, monke
         is_mask=False,
     )
 
-    assert len(reads) == n_t * n_c, (
-        f"expected {n_t * n_c} reads (one per source), got {len(reads)} — the read is back inside the level loop"
-    )
+    assert set(decoded) == set(organized.values()), "every source must be read"
+    for path, planes in decoded.items():
+        assert sorted(planes) == list(range(8)), f"{path}: planes decoded {sorted(planes)}, expected each of 0..7 once"
 
 
 @pytest.mark.unit
-def test_levels_still_downsample_from_the_original_volume():
-    """Test that a level is derived from the source, not from the level above.
+@pytest.mark.parametrize("dtype", [np.uint16, np.int16, np.float32])
+def test_levels_still_downsample_from_the_original_volume(tmp_path, monkeypatch, dtype):
+    """Test that every level equals downsample_volume of the ORIGINAL volume, bit for bit.
 
     Deriving level k+1 from level k would halve the work again, but a mean of
     means is not the mean of the source block, and these are published outputs.
+    The streamed integer means come from exact block sums and the float means
+    from whole z-blocks; levels 2 and 3 must still match the source-derived
+    reference exactly, across many one-plane slabs and an odd shape.
     """
-    import inspect
+    zarr = pytest.importorskip("zarr")
 
-    src = inspect.getsource(M._generate_pyramid_levels)
-    assert "downsample_volume(vol_3d, factor" in src, "levels must downsample the source volume"
-    assert "2**lvl_idx" in src, "the cumulative factor must be preserved"
+    rng = np.random.default_rng(11)
+    vol = (rng.random((19, 37, 45)) * 30000 - (10000 if dtype == np.int16 else 0)).astype(dtype)
+    path = tmp_path / "src.tif"
+    tifffile.imwrite(path, vol, photometric="minisblack", compression="zstd")
+    level_shapes = M.compute_pyramid_levels((1, 1, *vol.shape), max_levels=3, min_yx=1)
+    monkeypatch.setattr(M, "_STREAM_SLAB_TARGET_BYTES", 1, raising=False)
+
+    root = zarr.open_group(str(tmp_path / "out.zarr"), mode="w")
+    M._generate_pyramid_levels(
+        root=root,
+        organized={(0, 0): str(path)},
+        level_shapes=level_shapes,
+        dtype=np.dtype(dtype),
+        chunk_mode="fixed",
+        xy_chunk=16,
+        z_chunk=2,
+        clevel=1,
+        compression_backend="blosc",
+        is_mask=False,
+    )
+
+    out = zarr.open_group(str(tmp_path / "out.zarr"), mode="r")
+    for lvl in range(1, len(level_shapes)):
+        expected = M.downsample_volume(vol, 2**lvl, method="mean")
+        got = out[str(lvl)][0, 0]
+        assert got.dtype == expected.dtype
+        assert got.tobytes() == expected.tobytes(), f"level {lvl} differs from the source-derived mean"
 
 
 # ------------------------------------------------------------------ N19
@@ -466,15 +495,15 @@ def test_pyramid_generation_receives_the_sharding_configuration(tmp_path, monkey
 
 @pytest.mark.unit
 def test_pyramid_generation_never_stacks_a_whole_timepoint(tmp_path, monkeypatch):
-    """Test that pyramid levels downsample one channel at a time.
+    """Test that pyramid levels are fed one channel at a time.
 
     The loop collected every channel of a timepoint into a list and then
     ``np.stack``-ed them into a second full ``(C, Z, Y, X)`` array, so peak
     memory was roughly twice a whole timepoint before a single level had been
-    written. Downsampling per channel keeps exactly one source volume live.
+    written. Streaming decodes one channel's z-slab at a time.
 
-    The discriminator is the rank of what reaches ``downsample_volume``: 4-D
-    means a whole-timepoint stack was materialized, 3-D means it was not.
+    The discriminator is the rank of what is decoded at once: 4-D means a
+    whole-timepoint stack was materialized, 3-D means it was not.
     """
     zarr = pytest.importorskip("zarr")
 
@@ -482,13 +511,14 @@ def test_pyramid_generation_never_stacks_a_whole_timepoint(tmp_path, monkeypatch
     organized, volumes = _write_sources(tmp_path, n_t=n_t, n_c=n_c, shape=(4, 16, 16))
 
     seen_ndim: list[int] = []
-    real_downsample = M.downsample_volume
+    real_read = M._TiffPlaneReader.read
 
-    def recording_downsample(volume, factor, method="nearest"):
-        seen_ndim.append(volume.ndim)
-        return real_downsample(volume, factor, method=method)
+    def recording_read(self, z0, z1):
+        out = real_read(self, z0, z1)
+        seen_ndim.append(out.ndim)
+        return out
 
-    monkeypatch.setattr(M, "downsample_volume", recording_downsample)
+    monkeypatch.setattr(M._TiffPlaneReader, "read", recording_read)
 
     root = zarr.open_group(str(tmp_path / "out.zarr"), mode="w")
     level_shapes = [(n_t, n_c, 4, 16, 16), (n_t, n_c, 2, 8, 8)]
@@ -505,15 +535,15 @@ def test_pyramid_generation_never_stacks_a_whole_timepoint(tmp_path, monkeypatch
         is_mask=False,
     )
 
-    assert seen_ndim, "downsample_volume must be exercised"
+    assert seen_ndim, "the sources must be decoded"
     assert set(seen_ndim) == {3}, (
-        f"a whole-timepoint (C, Z, Y, X) stack was built and downsampled: ranks seen {sorted(set(seen_ndim))}"
+        f"a whole-timepoint (C, Z, Y, X) stack was decoded at once: ranks seen {sorted(set(seen_ndim))}"
     )
 
     # Per-channel writing must land the same numbers in the same places.
     lvl1 = zarr.open_group(str(tmp_path / "out.zarr"), mode="r")["1"]
     for (c, t), vol in volumes.items():
-        expected = real_downsample(vol.astype(np.uint16), 2, method="mean")
+        expected = M.downsample_volume(vol.astype(np.uint16), 2, method="mean")
         assert np.array_equal(lvl1[t, c], expected), f"pyramid level 1 is wrong at t={t} c={c}"
 
 

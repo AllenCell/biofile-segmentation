@@ -505,6 +505,21 @@ def inject_balanced_class_weight(
     )
 
 
+def _predict_is_argmax_of_proba(model) -> bool:
+    """True when ``model.predict(X)`` is literally ``classes_.take(argmax(predict_proba(X)))``.
+
+    Only scikit-learn's single-output forests: ForestClassifier.predict computes
+    exactly that. Every other supported model derives its label differently --
+    from a decision function (gradient boosting, AdaBoost, logistic regression,
+    ridge: a probability can round to a tie the decision does not have), from
+    one-vs-one votes (SVC, whose Platt probabilities can disagree outright), or
+    from neighbour votes -- so for them the label still comes from predict().
+    """
+    if not HAS_SKLEARN:
+        return False
+    return type(model) in (RandomForestClassifier, ExtraTreesClassifier) and getattr(model, "n_outputs_", 1) == 1
+
+
 def check_sklearn_available() -> bool:
     """Check if sklearn is available for CPU classification."""
     return HAS_SKLEARN
@@ -1066,6 +1081,14 @@ class ClassifierTrainer:
         probabilities : np.ndarray
             Full probability matrix
         """
+        if _predict_is_argmax_of_proba(self.model):
+            # One pass: these models' predict() *is* classes_.take(argmax(
+            # predict_proba)), so computing the probabilities once gives the
+            # identical labels (ties resolve to the first class either way).
+            probabilities = self.predict_proba(X)
+            predictions = self.model.classes_.take(np.argmax(probabilities, axis=1), axis=0)
+            return predictions, probabilities.max(axis=1), probabilities
+
         predictions = self.predict(X)
 
         if hasattr(self.model, "predict_proba"):

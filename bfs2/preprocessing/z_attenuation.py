@@ -101,7 +101,9 @@ from bfs2.utils.gpu_scheduler import (
     bind_gpu_device,
     resolve_gpu_devices,
 )
+from bfs2.utils.memory import HOST_RAM, host_ram_budget_bytes, planes_per_slab
 from bfs2.utils.path_utils import safe_path_exists, win_safe_path
+from bfs2.utils.tiff_writer import first_incomplete_tiff, verified_existing_output
 from bfs2.utils.xp import HAS_CUPY as _HAVE_CUPY
 from bfs2.utils.xp import xp_median, xp_percentile
 
@@ -372,8 +374,57 @@ def _get_channel_names_from_files(files: list[Path], params: dict[str, Any] | No
         raise ValueError(f"CRITICAL ERROR: Failed to parse channel names from params: {e}") from e
 
 
-def _open_stack(path: Path, use_memmap: bool):
-    """Open a TIFF stack with optional memory mapping."""
+#: "auto" reads a stack lazily (a TiffZStack, decoding only the planes used) when its
+#: in-RAM working set exceeds the whole host-RAM budget; "always"/"never" force it.
+_ZATT_STREAM = "auto"
+
+
+def _probe_zstack(path: Path):
+    """A TiffZStack of ``path`` if it is a one-page-per-plane stack of more than one plane, else None."""
+    from bfs2.io.tiff_zstack import TiffZStack
+
+    try:
+        stack = TiffZStack(path)
+    except Exception:
+        return None
+    if stack.paged and stack.shape[0] > 1:
+        return stack
+    stack.close()
+    return None
+
+
+def _zatt_file_plan(path: Path) -> tuple[int, bool]:
+    """``(bytes to reserve, read lazily)`` for one file of the apply pass.
+
+    A file whose in-RAM working set fits the host-RAM budget is read whole, as before,
+    and reserves that working set; a larger one streams and reserves its slabs.
+    """
+    stack = _probe_zstack(path) if _ZATT_STREAM != "never" else None
+    if stack is None:
+        try:
+            size = int(Path(path).stat().st_size)
+        except OSError:
+            size = 0
+        return size * _ZATT_INRAM_BYTES_PER_VOXEL // 2, False
+    voxels = stack.nbytes // stack.dtype.itemsize
+    stack.close()
+    need = voxels * _ZATT_INRAM_BYTES_PER_VOXEL
+    if _ZATT_STREAM == "always" or need > HOST_RAM.total:
+        return max(1, HOST_RAM.total // _ZATT_SLAB_SHARE), True
+    return need, False
+
+
+def _open_stack(path: Path, use_memmap: bool, *, lazy: bool = False):
+    """Open a TIFF stack with optional memory mapping, or lazily.
+
+    ``lazy`` returns a :class:`~bfs2.io.tiff_zstack.TiffZStack` for a one-page-per-plane
+    stack (the time prepass reads a few planes of each file; a file too large for the
+    host-RAM budget streams). Other layouts read as before: memmap or imread.
+    """
+    if lazy and _ZATT_STREAM != "never":
+        stack = _probe_zstack(path)
+        if stack is not None:
+            return stack
     if use_memmap:
         try:
             return tiff_memmap(str(path))
@@ -908,7 +959,8 @@ def saturation_threshold(arr) -> float:
     counts as saturated if it actually reaches 16-bit full scale; data nowhere
     near it gets ``inf``, i.e. saturation-based rejection switched off.
     """
-    dt = np.asarray(arr).dtype
+    # The dtype only: np.asarray of a lazily read stack would decode the whole volume.
+    dt = np.dtype(arr.dtype) if hasattr(arr, "dtype") else np.asarray(arr).dtype
     if np.issubdtype(dt, np.integer):
         return float(SATURATION_FRACTION * float(np.iinfo(dt).max))
     # No scan of the data. An earlier version took np.nanmax here to decide
@@ -1127,43 +1179,47 @@ def _oblique_t_coords(Z: int, H: int, W: int, m_x: float, m_y: float) -> tuple[n
     return np.asarray([t_min, t_max]), float(t_min), float(t_max)
 
 
-def compute_oblique_z_gain(
-    arr3d,
-    q_bg: float,
-    q_hi: float,
-    max_gain: float,
-    use_gpu: bool,
-    m_x: float,
-    m_y: float,
-    boost_only_z: bool = True,
-    target_percentile: float = 60.0,
-    n_t_bins: int = 64,
-    xy_stride: int = 1,
-    nuclei_hi_frac: float = 0.5,
-    snr_lo_q: float = 16.0,
-    snr_hi_q: float = 84.0,
-) -> tuple[dict[str, np.ndarray], float]:
-    """Lattice-aware z-attenuation fit and gain field along the oblique beam axis.
+#: In-RAM host bytes per input voxel of one z-attenuation file: the volume itself
+#: plus the oblique fit's strided float32 copy, its t grid and bin indices.
+_ZATT_INRAM_BYTES_PER_VOXEL = 6
+#: Share of the host-RAM budget one streamed file's slabs may use (the default cpu_workers).
+_ZATT_SLAB_SHARE = 8
+#: > 0 forces the planes per streamed slab (tests); 0 sizes slabs from the budget.
+_ZATT_STREAM_SLAB_PLANES = 0
 
-    Builds a 1D intensity profile vs the oblique coordinate
-    ``t(x, y, z) = m_x*x + m_y*y + z`` by binning voxels into ``n_t_bins``
-    along ``t`` and computing percentiles per bin, then fits an exponential
-    on the bright (nuclei) portion of the profile.
 
-    Returns ``info`` dict with the same keys the z-axis path uses
-    (``bg``, ``hi``, ``stat``, ``stat_model``, ``noise_sigma``, ``snr_pre``)
-    re-indexed over ``t`` bins, plus oblique-specific fields
-    (``oblique_alpha``, ``oblique_beta``, ``oblique_m_x``, ``oblique_m_y``,
-    ``t_centers``, ``t_lo``, ``t_hi``).
+def _zatt_slab_planes(plane_bytes: int, bytes_per_plane_byte: float = 4.0) -> int:
+    """Planes per z-slab of a streamed file: its share of the host-RAM budget, in bytes."""
+    if _ZATT_STREAM_SLAB_PLANES > 0:
+        return int(_ZATT_STREAM_SLAB_PLANES)
+    return planes_per_slab(
+        plane_bytes, host_ram_budget_bytes() // _ZATT_SLAB_SHARE, bytes_per_plane_byte=bytes_per_plane_byte
+    )
 
-    Gain at apply time: ``gain(x, y, z) = clip(exp(α·t + β), 1.0|1/max, max)``
-    which is **separable** into three 1D exponentials over x, y, z — apply
-    is a fast outer-product broadcast.
+
+def _apply_chunk_planes(z_apply_chunk: int, plane_bytes: int, bytes_per_plane_byte: float) -> int:
+    """Planes per apply chunk: the configured ``z_apply_chunk``, unless that many planes do not
+    fit the whole host-RAM budget (such a volume never fit in RAM either); then sized in bytes.
+
+    The chunk is also the TIFF write unit, and tifffile lays out a file differently for a
+    different unit, so keeping the configured chunk wherever it fits keeps the written bytes.
     """
-    Z = int(arr3d.shape[0])
-    H = int(arr3d.shape[1])
-    W = int(arr3d.shape[2])
-    stride = max(1, int(xy_stride))
+    chunk = max(1, int(z_apply_chunk))
+    if chunk * plane_bytes * bytes_per_plane_byte <= host_ram_budget_bytes():
+        return chunk
+    return _zatt_slab_planes(plane_bytes, bytes_per_plane_byte)
+
+
+def _is_lazy(arr3d) -> bool:
+    """Whether ``arr3d`` is read on demand (a TiffZStack) rather than held in memory."""
+    return not isinstance(arr3d, np.ndarray) and hasattr(arr3d, "read_planes")
+
+
+def _oblique_bin_stats(arr3d, m_x: float, m_y: float, stride: int, n_t_bins: int, qs: list[float], use_gpu: bool):
+    """Per-t-bin (bg, hi, q_lo, q_hi) percentiles of the xy-strided volume along ``t = m_x*x + m_y*y + z``.
+
+    Returns ``(bg, hi, qlo, qhi, centers, counts, t_min, t_max)``; bins with fewer than 32 voxels are NaN.
+    """
     # t at every voxel of the (sub-sampled) grid
     if use_gpu and _HAVE_CUPY:
         xp_mod = cp
@@ -1205,11 +1261,11 @@ def compute_oblique_z_gain(
             qlo_b[b] = xp_mod.nan if hasattr(xp_mod, "nan") else 0.0
             qhi_b[b] = xp_mod.nan if hasattr(xp_mod, "nan") else 0.0
             continue
-        qs = xp_mod.asarray([float(q_bg), float(q_hi), float(snr_lo_q), float(snr_hi_q)], dtype=xp_mod.float32)
+        qs_arr = xp_mod.asarray(qs, dtype=xp_mod.float32)
         try:
-            pp = xp_mod.percentile(sel, qs)
+            pp = xp_mod.percentile(sel, qs_arr)
         except TypeError:
-            pp = xp_mod.percentile(sel, [float(q_bg), float(q_hi), float(snr_lo_q), float(snr_hi_q)])
+            pp = xp_mod.percentile(sel, list(qs))
         bg_b[b] = pp[0]
         hi_b[b] = pp[1]
         qlo_b[b] = pp[2]
@@ -1242,6 +1298,108 @@ def compute_oblique_z_gain(
         qhi = np.asarray(qhi_b, dtype=np.float32)
         centers_np = np.asarray(centers, dtype=np.float32)
         counts_np = np.asarray(counts, dtype=np.int64)
+
+    return bg, hi, qlo, qhi, centers_np, counts_np, t_min, t_max
+
+
+def _oblique_t_grid(n_z: int, height: int, width: int, m_x: float, m_y: float, stride: int):
+    """The float32 ``t`` terms of the strided grid: ``(m_x*x + m_y*y)`` per (y, x) and ``z`` per plane, so
+    ``base + zz[z0:z1, None, None]`` is exactly the slab of ``_oblique_bin_stats``'s ``t``."""
+    zz = np.arange(n_z, dtype=np.float32)
+    yy = np.arange(len(range(0, height, stride)), dtype=np.float32) * stride
+    xx = np.arange(len(range(0, width, stride)), dtype=np.float32) * stride
+    base = m_x * xx[None, None, :] + m_y * yy[None, :, None]
+    return base, zz
+
+
+def _oblique_bin_stats_streamed(arr3d, m_x: float, m_y: float, stride: int, n_t_bins: int, qs: list[float]):
+    """:func:`_oblique_bin_stats` (CPU) of a lazily read uint8/uint16 stack, in z-slabs.
+
+    The t range is one arithmetic pass (no reads); then each slab's (bin, value) pairs
+    are counted exactly, and every bin's percentiles come from those counts with
+    NumPy's own interpolation (float32 ``q``, as the in-RAM call passes). With
+    ``use_gpu`` the in-RAM path interpolates with ``cupy.percentile`` instead; this
+    reproduces the CPU path.
+    """
+    from bfs2.utils.exact_quantiles import CountSelect, percentile_of_order_statistics
+
+    n_z, height, width = (int(d) for d in arr3d.shape)
+    base, zz = _oblique_t_grid(n_z, height, width, m_x, m_y, stride)
+    planes = _zatt_slab_planes(base.size * 4, bytes_per_plane_byte=6.0)
+    t_min = t_max = None
+    for z0 in range(0, n_z, planes):
+        t = base + zz[z0 : z0 + planes, None, None]
+        lo, hi_t = float(t.min()), float(t.max())
+        t_min = lo if t_min is None else min(t_min, lo)
+        t_max = hi_t if t_max is None else max(t_max, hi_t)
+    if t_max - t_min < 1e-6:
+        t_max = t_min + 1.0
+    edges = np.linspace(t_min, t_max, int(n_t_bins) + 1, dtype=np.float32)
+    centers = (0.5 * (edges[:-1] + edges[1:])).astype(np.float32)
+    levels = 1 << (8 * arr3d.dtype.itemsize)
+    table = np.zeros(int(n_t_bins) * levels, dtype=np.int64)
+    for z0 in range(0, n_z, planes):
+        t = base + zz[z0 : z0 + planes, None, None]
+        bin_idx = np.clip(((t - t_min) / (t_max - t_min) * int(n_t_bins)).astype(np.int32), 0, int(n_t_bins) - 1)
+        raw = np.asarray(arr3d[z0 : z0 + planes, ::stride, ::stride])
+        table += np.bincount((bin_idx.astype(np.int64) * levels + raw).ravel(), minlength=table.size)
+        del t, bin_idx, raw
+    table = table.reshape(int(n_t_bins), levels)
+    counts = table.sum(axis=1).astype(np.int64)
+    out = np.full((4, int(n_t_bins)), np.nan, dtype=np.float32)
+    qs_arr = np.asarray(qs, dtype=np.float32)
+    for b in range(int(n_t_bins)):
+        if counts[b] < 32:
+            continue
+        sel = CountSelect(arr3d.dtype)
+        sel.add_counts(table[b])
+        out[:, b] = percentile_of_order_statistics(int(counts[b]), qs_arr, sel.kth, np.float32)
+    return out[0], out[1], out[2], out[3], centers, counts, float(t_min), float(t_max)
+
+
+def compute_oblique_z_gain(
+    arr3d,
+    q_bg: float,
+    q_hi: float,
+    max_gain: float,
+    use_gpu: bool,
+    m_x: float,
+    m_y: float,
+    boost_only_z: bool = True,
+    target_percentile: float = 60.0,
+    n_t_bins: int = 64,
+    xy_stride: int = 1,
+    nuclei_hi_frac: float = 0.5,
+    snr_lo_q: float = 16.0,
+    snr_hi_q: float = 84.0,
+) -> tuple[dict[str, np.ndarray], float]:
+    """Lattice-aware z-attenuation fit and gain field along the oblique beam axis.
+
+    Builds a 1D intensity profile vs the oblique coordinate
+    ``t(x, y, z) = m_x*x + m_y*y + z`` by binning voxels into ``n_t_bins``
+    along ``t`` and computing percentiles per bin, then fits an exponential
+    on the bright (nuclei) portion of the profile.
+
+    Returns ``info`` dict with the same keys the z-axis path uses
+    (``bg``, ``hi``, ``stat``, ``stat_model``, ``noise_sigma``, ``snr_pre``)
+    re-indexed over ``t`` bins, plus oblique-specific fields
+    (``oblique_alpha``, ``oblique_beta``, ``oblique_m_x``, ``oblique_m_y``,
+    ``t_centers``, ``t_lo``, ``t_hi``).
+
+    Gain at apply time: ``gain(x, y, z) = clip(exp(α·t + β), 1.0|1/max, max)``
+    which is **separable** into three 1D exponentials over x, y, z — apply
+    is a fast outer-product broadcast.
+    """
+    Z = int(arr3d.shape[0])
+    H = int(arr3d.shape[1])
+    W = int(arr3d.shape[2])
+    stride = max(1, int(xy_stride))
+    qs_bins = [float(q_bg), float(q_hi), float(snr_lo_q), float(snr_hi_q)]
+    if _is_lazy(arr3d) and np.issubdtype(arr3d.dtype, np.unsignedinteger) and arr3d.dtype.itemsize <= 2:
+        bins = _oblique_bin_stats_streamed(arr3d, m_x, m_y, stride, int(n_t_bins), qs_bins)
+    else:
+        bins = _oblique_bin_stats(arr3d, m_x, m_y, stride, int(n_t_bins), qs_bins, use_gpu)
+    bg, hi, qlo, qhi, centers_np, counts_np, t_min, t_max = bins
 
     # Replace NaN with neighbour values so we keep arrays uniform shape
     valid = np.isfinite(hi) & (counts_np >= 32)
@@ -1919,8 +2077,9 @@ _STREAM_FALLBACK_Z_CHUNK = 64
 
 
 def _should_stream_apply(vol3d) -> bool:
-    """True when the float32 working set (~4x input bytes) exceeds the budget."""
-    return int(vol3d.nbytes) * 4 > _FULL_APPLY_BYTE_BUDGET
+    """True when the float32 working set (~4x input bytes) exceeds the budget, or the input is
+    read lazily (a TiffZStack: the whole-volume apply would decode it all at once)."""
+    return not isinstance(vol3d, np.ndarray) or int(vol3d.nbytes) * 4 > _FULL_APPLY_BYTE_BUDGET
 
 
 # ---------------- apply (STREAMING), original dtype, uniform scale_factor ----------------
@@ -2012,6 +2171,9 @@ def apply_and_write_streaming(
     dtype = vol3d.dtype
     Z = int(vol3d.shape[0])
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    # float32 chunk + float32 result + uint16 output beside the input chunk.
+    plane_bytes = int(vol3d.shape[1]) * int(vol3d.shape[2]) * np.dtype(dtype).itemsize
+    z_apply_chunk = _apply_chunk_planes(z_apply_chunk, plane_bytes, 6.0)
 
     with TiffWriter(str(out_path), bigtiff=True) as tw:
         _height, _width = int(vol3d.shape[1]), int(vol3d.shape[2])
@@ -2224,6 +2386,7 @@ def apply_and_write_oblique_streaming(
     Z, H, W = vol3d.shape
     slice_gain_at, lower, max_gain, bg_scalar = _oblique_gain_fields(info, Z, H, W)
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    z_apply_chunk = _apply_chunk_planes(z_apply_chunk, int(H) * int(W) * np.dtype(dtype).itemsize, 2.0)
 
     with TiffWriter(str(out_path), bigtiff=True) as tw:
         for s in range(0, Z, z_apply_chunk):
@@ -2334,6 +2497,65 @@ def apply_and_write_oblique_full(
 
 
 # ---------------- time stat & model chooser ----------------
+def _bead_halos_sparse(vol3d, sat_thr: float, step: int, r_z: int, r_xy: int, voxel_xy_um: float, voxel_z_um: float):
+    """The ``(z, y, x, halo)`` exclusions ``_debris_suppressed_mips`` builds, from the saturated voxels alone.
+
+    Same components (``ndi.label``'s face connectivity), same per-bead padded boxes and
+    seeds (every saturated voxel inside the box), same distance transform -- but read
+    one z-chunk at a time and labelled from the voxel list, so no mask of the bounding
+    box of all beads is ever built.
+    """
+    from scipy import ndimage as ndi
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    n_z, n_y, n_x = (int(d) for d in vol3d.shape)
+    coords = []
+    for z0 in range(0, n_z, step):
+        zz, yy, xx = np.nonzero(np.asarray(vol3d[z0 : z0 + step]) >= sat_thr)
+        if zz.size:
+            coords.append(np.stack([zz + z0, yy, xx], axis=1))
+    if not coords:
+        return []
+    pts = np.concatenate(coords).astype(np.int64)
+    flat = np.ravel_multi_index((pts[:, 0], pts[:, 1], pts[:, 2]), (n_z, n_y, n_x))
+    order = np.argsort(flat)
+    pts, flat = pts[order], flat[order]
+    rows, cols = [], []
+    for axis, stride_ in enumerate((n_y * n_x, n_x, 1)):
+        nb = flat + stride_
+        ok = pts[:, axis] + 1 < (n_z, n_y, n_x)[axis]
+        hit = np.searchsorted(flat, nb[ok])
+        hit = np.minimum(hit, flat.size - 1)
+        same = flat[hit] == nb[ok]
+        rows.append(np.flatnonzero(ok)[same])
+        cols.append(hit[same])
+    r = np.concatenate(rows)
+    c = np.concatenate(cols)
+    graph = coo_matrix((np.ones(r.size, dtype=np.int8), (r, c)), shape=(flat.size, flat.size))
+    n_comp, label = connected_components(graph, directed=False)
+    exclusions = []
+    # One grouping pass, and each box's candidates from a z range of pts (sorted by flat
+    # index, so by z): a scan of every point per component cost beads x saturated voxels.
+    by_label = np.argsort(label, kind="stable")
+    members = np.split(pts[by_label], np.cumsum(np.bincount(label, minlength=n_comp))[:-1])
+    zcol = pts[:, 0]
+    for member in members:
+        z_lo_b, z_hi_b = max(0, int(member[:, 0].min()) - r_z), min(n_z, int(member[:, 0].max()) + 1 + r_z)
+        y_lo_b, y_hi_b = max(0, int(member[:, 1].min()) - r_xy), min(n_y, int(member[:, 1].max()) + 1 + r_xy)
+        x_lo_b, x_hi_b = max(0, int(member[:, 2].min()) - r_xy), min(n_x, int(member[:, 2].max()) + 1 + r_xy)
+        cand = pts[np.searchsorted(zcol, z_lo_b) : np.searchsorted(zcol, z_hi_b)]
+        inside = (cand[:, 1] >= y_lo_b) & (cand[:, 1] < y_hi_b) & (cand[:, 2] >= x_lo_b) & (cand[:, 2] < x_hi_b)
+        seed = np.zeros((z_hi_b - z_lo_b, y_hi_b - y_lo_b, x_hi_b - x_lo_b), dtype=bool)
+        sp = cand[inside]
+        seed[sp[:, 0] - z_lo_b, sp[:, 1] - y_lo_b, sp[:, 2] - x_lo_b] = True
+        dist = ndi.distance_transform_edt(
+            ~seed, sampling=(float(voxel_z_um or voxel_xy_um), float(voxel_xy_um), float(voxel_xy_um))
+        )
+        exclusions.append((z_lo_b, y_lo_b, x_lo_b, dist <= float(BEAD_HALO_DILATE_UM)))
+    return exclusions
+
+
 def _debris_suppressed_mips(
     vol3d,
     q_bg: float,
@@ -2412,6 +2634,12 @@ def _debris_suppressed_mips(
         # Pad by the halo radius so every bead's dilated box below lies inside it.
         oz, oy, ox = max(0, sat_box[0] - r_z), max(0, sat_box[2] - r_xy), max(0, sat_box[4] - r_xy)
         ez, ey, ex = min(n_z, sat_box[1] + r_z), min(n_y, sat_box[3] + r_xy), min(n_x, sat_box[5] + r_xy)
+        if _is_lazy(vol3d):
+            # Beads spread over a large stack make that box most of the volume: build the
+            # same per-bead halos from the sparse saturated voxels instead.
+            exclusions = _bead_halos_sparse(vol3d, sat_thr, step, r_z, r_xy, voxel_xy_um, voxel_z_um)
+            sat_box = None
+    if sat_box is not None:
         sat = np.asarray(vol3d[oz:ez, oy:ey, ox:ex]) >= sat_thr
         # Only a handful of beads exist (16 on a real 702-plane volume, ~6000
         # saturated voxels), so work in a padded box per bead rather than running a
@@ -3233,12 +3461,8 @@ def _run_z_normalization(
     # Early exit: Check if ALL output files already exist
     # Skip if: (a) all outputs exist AND (b) either plots not requested or plots already exist
     if skip_if_exists:
-        all_outputs_exist = True
-        for p in files:
-            out_path = out_dir / (p.stem + suffix + p.suffix)
-            if not out_path.exists():
-                all_outputs_exist = False
-                break
+        outputs = [out_dir / (p.stem + suffix + p.suffix) for p in files]
+        all_outputs_exist = all(o.exists() for o in outputs) and first_incomplete_tiff(outputs) is None
         if all_outputs_exist:
             # Check if plots exist when save_plots is True
             plots_exist = not save_plots or Path(plots_pdf_name).exists()
@@ -3488,7 +3712,8 @@ def _run_z_normalization(
             noise_t: list[float] = []
             z_indices_cache: np.ndarray | None = None  # Cache z-plane indices for consistency
             for p in tqdm(lst, desc=f"[Prepass] {ch}"):
-                arr = _open_stack(p, read_memmap)
+                # Lazily: the fast prepass reads only its sampled planes of each file.
+                arr = _open_stack(p, read_memmap, lazy=bool(prepass_fast) or _zatt_file_plan(p)[1])
                 # (d) Cycle-robust signal quantile for the TIME curve. q_hi is p99.5,
                 # which rides the brightest voxels in the volume — and in a
                 # proliferating spheroid those are the cell-cycle-driven ones: H2B
@@ -3525,6 +3750,8 @@ def _run_z_normalization(
                 stats_t.append(s)
                 snr_t.append(snr)
                 noise_t.append(noise_med)
+                if _is_lazy(arr):
+                    arr.close()
                 del arr
             stats_t = np.asarray(stats_t, dtype=np.float32)
             # No phase covariate is passed here. The only proxy computable at
@@ -3733,14 +3960,26 @@ def _run_z_normalization(
         logging.info("Lattice modality detected — using synchronous writes for oblique-axis apply")
 
     def _process_file(p: Path):
+        # Reserve this file's working set from the one host-RAM budget before reading it, so
+        # the workers never hold more than the budget at once; a file too large to hold whole
+        # is read lazily in z-slabs and reserves only its slabs.
+        need, lazy = _zatt_file_plan(p)
+        with HOST_RAM.reserve(need):
+            arr = _open_stack(p, read_memmap, lazy=lazy)
+            try:
+                return _process_opened(p, arr)
+            finally:
+                if _is_lazy(arr):
+                    arr.close()
+
+    def _process_opened(p: Path, arr):
         ch, t = parse_channel_time(p.name)
         # Map channel code (e.g., 'C1') to name (e.g., 'mEGFP') for diag lookup
         ch_name = ch_code_to_name.get(ch, ch)
         t_gain = time_gain_by_file.get(p, 1.0)
         t_gain_raw = time_gain_raw_by_file.get(p, float(t_gain))
-        arr = _open_stack(p, read_memmap)
         out_path = out_dir / (p.stem + suffix + p.suffix)
-        skip_write = out_path.exists() and skip_if_exists
+        skip_write = skip_if_exists and write_images and verified_existing_output(out_path, tuple(arr.shape))
 
         def _handle(vol3d, c_label: str):
             # Z fits are keyed by the same per-plane label the rows and
@@ -4754,12 +4993,8 @@ def run_z_attenuation_correction(
         effective_plots_pdf = Path(str(kwargs.get("plots_pdf_name", str(qc_dir / "Normalization_QC.pdf"))))
         input_files = sorted(input_dir.glob(pattern))
         if input_files:
-            all_outputs_exist = True
-            for p in input_files:
-                out_path = output_dir / f"{p.stem}{effective_suffix}{p.suffix}"
-                if not out_path.exists():
-                    all_outputs_exist = False
-                    break
+            outputs = [output_dir / f"{p.stem}{effective_suffix}{p.suffix}" for p in input_files]
+            all_outputs_exist = all(o.exists() for o in outputs) and first_incomplete_tiff(outputs) is None
             if all_outputs_exist:
                 # Also check if plots exist when save_plots is requested
                 plots_exist = not save_plots or effective_plots_pdf.exists()

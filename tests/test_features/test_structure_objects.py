@@ -369,6 +369,16 @@ def test_measure_instances_off_gives_no_objects_table(tmp_path):
 # --------------------------------------------------------------------------
 
 
+def _gpu_stage_feeding(scene, frame):
+    """A GPU feature stage that hands ``frame`` to its sink (the per-timepoint part store), as the real one does."""
+
+    def run(**kw):
+        kw["sink"](0, scene, "nuclei", 1, frame)
+        return {}, []
+
+    return run
+
+
 def test_feature_pipeline_reads_input_named_structure_folder_and_writes_objects_table(tmp_path, monkeypatch):
     from bfs2.features import batch_processor as bp
 
@@ -386,7 +396,7 @@ def test_feature_pipeline_reads_input_named_structure_folder_and_writes_objects_
     _write(struct_dir / f"{scene}_C1_T0001_megaseg_masks.tif", struct)
 
     base = pd.DataFrame({"scene_id": [scene, scene], "timepoint": [1, 1], "object_id": [1, 2]})
-    monkeypatch.setattr(bp, "_run_gpu_features_flat", lambda **_kw: ({(0, "nuclei"): [base]}, []))
+    monkeypatch.setattr(bp, "_run_gpu_features_flat", _gpu_stage_feeding(scene, base))
 
     result = bp.run_feature_extraction_pipeline(
         masks_dir=seg.parent,
@@ -614,7 +624,7 @@ def test_feature_pipeline_fails_when_the_objects_table_cannot_be_written(tmp_pat
         struct,
     )
     base = pd.DataFrame({"scene_id": [scene], "timepoint": [1], "object_id": [1]})
-    monkeypatch.setattr(bp, "_run_gpu_features_flat", lambda **_kw: ({(0, "nuclei"): [base]}, []))
+    monkeypatch.setattr(bp, "_run_gpu_features_flat", _gpu_stage_feeding(scene, base))
 
     def broken(*_a, **_k):
         raise OSError("disk full")

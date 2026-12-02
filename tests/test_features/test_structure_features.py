@@ -221,3 +221,64 @@ def test_no_structure_masks_returns_empty_frame(tmp_path):
     out = measure_structure_for_scene("S0", tmp_path / "nope", {}, {}, tmp_path).compartments
     assert isinstance(out, pd.DataFrame)
     assert out.empty
+
+
+def _structure_scene(tmp_path, n_tps, id_offset=0):
+    rng = np.random.default_rng(1)
+    for d in ("nuc", "raw"):
+        (tmp_path / d).mkdir(exist_ok=True)
+    for t in range(n_tps):
+        comp = np.zeros((8, 96, 96), dtype=np.int64)
+        for k in range(12):
+            y, x = rng.integers(0, 88, 2)
+            comp[1:7, y : y + 8, x : x + 8] = id_offset + 1 + k
+        _write(tmp_path / "nuc" / f"S0_T{t:04d}_cp_masks.tif", comp.astype(np.uint64))
+        struct = (rng.random(comp.shape) < 0.2).astype(np.uint8)
+        _write(tmp_path / "nuc" / f"S0_C1_T{t:04d}_megaseg_masks.tif", struct)
+        _write(tmp_path / "raw" / f"S0_C1_T{t:04d}.tif", rng.integers(0, 4000, comp.shape).astype(np.uint16))
+
+
+def _measure(tmp_path, **kwargs):
+    return measure_structure_for_scene(
+        "S0",
+        tmp_path / "nuc",
+        {"nuclei": tmp_path / "nuc"},
+        {"nuclei": "*_cp_masks*.tif"},
+        tmp_path / "raw",
+        voxel_xy_um=0.2,
+        voxel_z_um=0.5,
+        **kwargs,
+    ).compartments
+
+
+@pytest.mark.unit
+def test_compartment_cache_holds_one_timepoint_not_the_whole_scene(tmp_path):
+    """Test that peak memory does not grow with the number of timepoints in the scene."""
+    import tracemalloc
+
+    peaks = {}
+    for n_tps in (2, 8):
+        scene = tmp_path / f"tps{n_tps}"
+        scene.mkdir()
+        _structure_scene(scene, n_tps)
+        # Instances off: their per-object tables are output and grow with the timepoints by design.
+        _measure(scene, measure_instances=False)  # warm up: first-call imports and caches are not under test
+        tracemalloc.start()
+        df = _measure(scene, measure_instances=False)
+        peaks[n_tps] = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        assert sorted(df["timepoint"].unique().tolist()) == list(range(n_tps))
+    assert peaks[8] < 1.3 * peaks[2], f"peak grew {peaks[8] / peaks[2]:.1f}x from 2 to 8 timepoints"
+
+
+@pytest.mark.unit
+def test_track_ids_near_2_40_do_not_size_the_bincounts(tmp_path):
+    """Test that bincounts are sized by the object count: ids near 2**40 measure like small ids."""
+    small = tmp_path / "small"
+    big = tmp_path / "big"
+    for scene, offset in ((small, 0), (big, 2**40)):
+        scene.mkdir()
+        _structure_scene(scene, 2, id_offset=offset)
+    a, b = _measure(small), _measure(big)
+    assert (b["object_id"] - 2**40).tolist() == a["object_id"].tolist()
+    pd.testing.assert_frame_equal(a.drop(columns="object_id"), b.drop(columns="object_id"))

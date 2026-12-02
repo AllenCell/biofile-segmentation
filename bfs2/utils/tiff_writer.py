@@ -31,6 +31,8 @@ from typing import Any
 
 import numpy as np
 
+from bfs2.utils.path_utils import safe_path_exists, win_safe_path
+
 logger = logging.getLogger(__name__)
 
 try:
@@ -41,6 +43,103 @@ except ImportError:  # pragma: no cover - tifffile is a core dep
 # zstd level 3 = the benchmark sweet spot (fast + ~3× smaller than LZW on masks).
 DEFAULT_COMPRESSION = "zstd"
 DEFAULT_COMPRESSIONARGS: dict[str, Any] = {"level": 3}
+
+#: tifffile writes a classic TIFF (32-bit offsets) unless ``bigtiff=True``, and
+#: ``imwrite`` only switches on its own for UNCOMPRESSED data above this size.
+#: A compressed write whose file passes 4 GiB raises ``struct.error`` part-way
+#: and leaves the truncated file behind. A volume below this size cannot reach
+#: 4 GiB compressed (zstd's worst case adds a few bytes per 128 KiB block), so a
+#: file that fits as classic TIFF keeps that layout byte for byte.
+BIGTIFF_ABOVE_BYTES = 2**32 - 2**25
+
+
+def needs_bigtiff(nbytes: int) -> bool:
+    """Whether a volume of *nbytes* uncompressed bytes must be written as BigTIFF."""
+    return int(nbytes) > BIGTIFF_ABOVE_BYTES
+
+
+def as_zyx_shape(shape: tuple[int, ...]) -> tuple[int, ...]:
+    """A TIFF series shape as the (Z, Y, X) of a stack: unit axes of a >3-D shape dropped, a 2-D image one plane."""
+    shape = tuple(int(d) for d in shape)
+    if len(shape) > 3:
+        shape = tuple(d for d in shape if d != 1)
+    return (1, *shape) if len(shape) == 2 else shape
+
+
+def tiff_series_shape(path: str | Path) -> tuple[int, ...] | None:
+    """The shape of a TIFF's first series, read from its header; None when it cannot be read."""
+    try:
+        with tifffile.TiffFile(win_safe_path(path)) as tif:
+            return tuple(int(d) for d in tif.series[0].shape)
+    except Exception:  # noqa: BLE001 -- unknown shape: callers then check integrity only
+        return None
+
+
+def first_incomplete_tiff(paths) -> tuple[Path, str] | None:
+    """The first of *paths* that :func:`incomplete_tiff_reason` rejects, with why; None when all are complete.
+
+    For stage-level skip gates, which must not skip a stage over a partial output
+    (the stage then runs, and its per-file check rewrites the bad file).
+    """
+    for path in paths:
+        problem = incomplete_tiff_reason(path)
+        if problem is not None:
+            logger.warning("Existing output %s %s; not skipping", path, problem)
+            return Path(path), problem
+    return None
+
+
+def verified_existing_output(path: str | Path, expected_shape: tuple[int, ...] | None = None) -> bool:
+    """Skip-if-exists for a TIFF stage output: True only when *path* exists AND is a finished stack.
+
+    An existing file that fails :func:`incomplete_tiff_reason` is logged with the
+    reason and deleted, so the caller writes it again (deleting first also keeps a
+    rewrite from going through a hardlink into the file it was linked from).
+    """
+    if not safe_path_exists(path):
+        return False
+    problem = incomplete_tiff_reason(path, expected_shape)
+    if problem is None:
+        return True
+    logger.warning("Existing output %s %s; writing it again", path, problem)
+    Path(win_safe_path(path)).unlink()
+    return False
+
+
+def incomplete_tiff_reason(path: str | Path, expected_shape: tuple[int, ...] | None = None) -> str | None:
+    """Why the TIFF stack at *path* cannot be trusted as a finished output, or ``None`` when it can.
+
+    A write that died part way -- an exception mid-stack, a killed process, a
+    classic TIFF passing 4 GiB -- leaves a file that exists and usually OPENS: its
+    IFD chain stops at the last complete page, so tifffile reports fewer pages and
+    falls back to reading the first page as a single 2-D series. Skip-if-exists
+    must not take that for a finished stack. The file is trusted only when it
+    opens, its first series has *expected_shape* (when given; compared as (Z, Y, X))
+    and is made of every page in the file, all page data lies inside the file, and
+    the last page decodes.
+    """
+    try:
+        size = Path(win_safe_path(path)).stat().st_size
+        with tifffile.TiffFile(win_safe_path(path)) as tif:
+            series = tif.series[0]
+            shape = as_zyx_shape(series.shape)
+            if expected_shape is not None and shape != as_zyx_shape(expected_shape):
+                return f"holds a {shape} stack where {as_zyx_shape(expected_shape)} was expected"
+            n_pages = len(tif.pages)
+            if len(series.pages) != n_pages:
+                return f"has {n_pages} pages but its stack is built from {len(series.pages)}"
+            # An uncompressed stack is read as one contiguous block from its first page.
+            contiguous_end = None if series.dataoffset is None else int(series.dataoffset) + int(series.nbytes)
+            if contiguous_end is not None and contiguous_end > size:
+                return f"is truncated (its data runs to byte {contiguous_end} of {size})"
+            for page in series.pages:
+                ends = [int(o) + int(c) for o, c in zip(page.dataoffsets, page.databytecounts, strict=False)]
+                if ends and max(ends) > size:
+                    return f"is truncated (page data runs to byte {max(ends)} of {size})"
+            series.pages[-1].asarray()
+    except Exception as exc:  # noqa: BLE001 -- any failure to read it back means it cannot be trusted
+        return f"does not open cleanly ({type(exc).__name__}: {exc})"
+    return None
 
 
 def _write_whole(path: str | Path, data, **kwargs: Any) -> None:

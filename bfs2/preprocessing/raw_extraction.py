@@ -5,10 +5,15 @@ Extracts scenes from ND2/CZI/TIF/OME-ZARR files to single-channel TIFF Z-stacks.
 Used by both "Save Raw" and "Black Reference" operations.
 """
 
+import contextlib
+import functools
 import gc
 import logging
+import os
 import queue
+import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
@@ -27,7 +32,7 @@ from bfs2.io.remote_file_utils import (
     nd2_readable_by_bioio,
 )
 from bfs2.utils.channel_naming import parse_channel_index
-from bfs2.utils.memory import get_available_memory
+from bfs2.utils.memory import HOST_RAM_SAFE_FRACTION, get_available_memory
 
 # Import cross-platform path utilities
 from bfs2.utils.path_utils import (
@@ -35,6 +40,13 @@ from bfs2.utils.path_utils import (
     safe_path_exists,
     scene_stem,
     win_safe_path,
+)
+from bfs2.utils.tiff_writer import (
+    as_zyx_shape,
+    first_incomplete_tiff,
+    needs_bigtiff,
+    tiff_series_shape,
+    verified_existing_output,
 )
 
 from ..utils.debug_utils import PerformanceTimer, log_array_operation, log_file_io, log_step
@@ -183,7 +195,7 @@ def _auto_tune_extraction_concurrency(
     itemsize: int,
     available_bytes: int,
     concurrent_extractions: int = 1,
-    safe_fraction: float = 0.6,
+    safe_fraction: float = HOST_RAM_SAFE_FRACTION,
     is_remote: bool = False,
 ) -> tuple[int, int, int]:
     """Reduce extraction concurrency so projected peak RAM fits available memory.
@@ -380,6 +392,36 @@ def _resolve_channel_br(
     return br_image
 
 
+#: Planes per int32 temporary when correcting a stack. The offset/BR arithmetic is per
+#: voxel, so correcting slab by slab gives the same result at ~2 bytes per voxel instead
+#: of the 6-8 a whole-stack int32 copy took.
+_CORRECTION_SLAB_PLANES = 16
+
+
+def _correct_zstack(z_stack: np.ndarray, correction) -> np.ndarray:
+    """``clip(int32(z_stack) - correction, 0, 65535)`` as uint16, one int32 slab at a time.
+
+    ``correction`` is a fixed offset or a black-reference array broadcast against each
+    plane (a per-plane (Z, Y, X) reference is sliced with the stack). A writable uint16
+    stack is corrected in place.
+    """
+    n_z = int(z_stack.shape[0]) if z_stack.ndim >= 3 else 1
+    per_plane = isinstance(correction, np.ndarray) and correction.ndim == z_stack.ndim and correction.shape[0] == n_z
+    if z_stack.ndim < 3:
+        z_stack_32 = z_stack.astype(np.int32)
+        z_stack_32 -= correction
+        np.clip(z_stack_32, 0, 65535, out=z_stack_32)
+        return z_stack_32.astype(np.uint16)
+    out = z_stack if (z_stack.dtype == np.uint16 and z_stack.flags.writeable) else np.empty(z_stack.shape, np.uint16)
+    for z0 in range(0, n_z, _CORRECTION_SLAB_PLANES):
+        z1 = min(n_z, z0 + _CORRECTION_SLAB_PLANES)
+        slab = z_stack[z0:z1].astype(np.int32)
+        slab -= correction[z0:z1] if per_plane else correction
+        np.clip(slab, 0, 65535, out=slab)
+        out[z0:z1] = slab
+    return out
+
+
 def _read_and_correct_zstack(
     raw_path_str: str,
     raw_path_stem: str,
@@ -413,8 +455,8 @@ def _read_and_correct_zstack(
     # Output file path
     output_file = scene_folder / f"{raw_path_stem}_S{scene_idx}_C{ch}_T{tp + 1:04d}.tif"
 
-    # Skip if exists and skip_if_exists is enabled
-    if skip_if_exists and safe_path_exists(output_file):
+    # Skip if exists and skip_if_exists is enabled (and the file is a finished stack)
+    if skip_if_exists and verified_existing_output(output_file):
         logger.debug(f"Skipping (exists): {output_file.name}")
         return (output_file, None, True)
 
@@ -523,12 +565,7 @@ def _read_and_correct_zstack(
     t_start = time.time()
     if apply_offset is not None:
         log_step(f"Applying fixed offset ({apply_offset}) to S{scene_idx}_C{ch}_T{tp + 1:04d}", debug_mode)
-        z_stack_32 = z_stack.astype(np.int32)
-        del z_stack
-        z_stack_32 -= apply_offset
-        np.clip(z_stack_32, 0, 65535, out=z_stack_32)
-        z_stack = z_stack_32.astype(np.uint16)
-        del z_stack_32
+        z_stack = _correct_zstack(z_stack, apply_offset)
         log_array_operation(
             f"Offset-corrected S{scene_idx}_C{ch}_T{tp + 1:04d}",
             z_stack.shape,
@@ -539,12 +576,7 @@ def _read_and_correct_zstack(
     elif _resolve_channel_br(br_image, ch) is not None:
         ch_br = _resolve_channel_br(br_image, ch)
         log_step(f"Applying BR subtraction to S{scene_idx}_C{ch}_T{tp + 1:04d}", debug_mode)
-        z_stack_32 = z_stack.astype(np.int32)
-        del z_stack
-        z_stack_32 -= ch_br
-        np.clip(z_stack_32, 0, 65535, out=z_stack_32)
-        z_stack = z_stack_32.astype(np.uint16)
-        del z_stack_32
+        z_stack = _correct_zstack(z_stack, ch_br)
         log_array_operation(
             f"BR-corrected S{scene_idx}_C{ch}_T{tp + 1:04d}",
             z_stack.shape,
@@ -608,6 +640,272 @@ def _tiff_write_consumer(
     return files_written
 
 
+class _PlaneSink:
+    """Writes one (Z, Y, X) uint16 stack from slabs pushed in z order, on its own thread.
+
+    The file is byte-identical to ``_write_tiff`` of the stacked array: one ``TiffWriter.write``
+    over the planes with the same arguments. It is written beside the output and renamed into
+    place when complete, so an interrupted stream never leaves a truncated stack under the
+    final name (which skip-if-exists would then keep).
+    """
+
+    def __init__(self, path: Path, shape: tuple[int, int, int], depth: int = 2) -> None:
+        self.path = Path(path)
+        self.tmp = self.path.with_name(f".{self.path.name}.partial")
+        self.shape = shape
+        self._queue: queue.Queue = queue.Queue(maxsize=max(1, depth))
+        self._error: BaseException | None = None
+        self._thread = threading.Thread(target=self._run, name=f"plane_sink_{self.path.stem}", daemon=True)
+        self._thread.start()
+
+    def _planes(self):
+        while True:
+            slab = self._queue.get()
+            if slab is None:
+                return
+            yield from slab
+
+    def _run(self) -> None:
+        try:
+            with tifffile.TiffWriter(win_safe_path(self.tmp), bigtiff=True) as tw:
+                tw.write(
+                    self._planes(),
+                    shape=self.shape,
+                    dtype=np.uint16,
+                    compression="zstd",
+                    compressionargs={"level": 3},
+                    metadata={"axes": "ZYX"},
+                )
+        except BaseException as exc:  # noqa: BLE001 - re-raised by close()
+            self._error = exc
+            while True:  # unblock the producer
+                try:
+                    if self._queue.get(timeout=0.1) is None:
+                        break
+                except queue.Empty:
+                    if not self._thread.is_alive():
+                        break
+
+    def push(self, slab: np.ndarray) -> None:
+        if self._error is not None:
+            raise RuntimeError(f"writing {self.path.name} failed: {self._error}") from self._error
+        self._queue.put(np.ascontiguousarray(slab, dtype=np.uint16))
+
+    def close(self, *, keep: bool = True) -> None:
+        self._queue.put(None)
+        self._thread.join()
+        if self._error is not None or not keep:
+            self.tmp.unlink(missing_ok=True)
+            if self._error is not None:
+                raise RuntimeError(f"writing {self.path.name} failed: {self._error}") from self._error
+            return
+        os.replace(win_safe_path(self.tmp), win_safe_path(self.path))
+
+
+def _extraction_stream_planes(
+    *,
+    height: int,
+    width: int,
+    num_z: int,
+    num_channels: int,
+    read_workers: int,
+    available_bytes: int,
+    concurrent_extractions: int = 1,
+) -> int | None:
+    """Planes per slab when one task's stacks cannot be held whole, else None (read them whole).
+
+    A whole-stack task holds its stacks while reading plus one queued for writing, so it
+    streams when even ``2 x stacks`` exceed the budget ``_auto_tune_extraction_concurrency``
+    sizes against. A slab holds the read planes, their int32 correction and the sink's queue.
+    """
+    plane = int(height) * int(width) * 2
+    if plane <= 0 or available_bytes <= 0 or num_z < _STREAM_MIN_PLANES:
+        return None
+    budget = int(available_bytes * HOST_RAM_SAFE_FRACTION / max(concurrent_extractions, 1))
+    if 2 * plane * int(num_z) * max(1, num_channels) <= budget:
+        return None
+    per_worker = budget // max(1, read_workers)
+    return max(1, per_worker // (plane * max(1, num_channels) * 6))
+
+
+#: A stack of 3 or 4 planes is written as one RGB-style page, which a plane-by-plane
+#: writer cannot reproduce; such stacks never need streaming.
+_STREAM_MIN_PLANES = 5
+
+
+def _read_crop_volumes(
+    readers: contextlib.ExitStack,
+    *,
+    open_reader: Callable[[], Any] | None,
+    open_bioimage: Callable[[contextlib.ExitStack], Any] | None,
+    t: int,
+    roi_channel: int,
+    extra_channels: list[int],
+    scene: int,
+    read_kwargs: dict[str, Any] | None = None,
+) -> tuple[Any, list[Any], list[int]]:
+    """The crop-detection stacks of one (t, scene): the ROI channel, the Z-detect extras and the extras that loaded.
+
+    Read whole, as before, when detecting on them fits the host-RAM budget;
+    otherwise returned as :class:`~bfs2.io.zslab_source.ZSlabSource` s over the
+    reader, which ``readers`` keeps open until detection is done. Either way an
+    extra channel that cannot be read is skipped with a warning (a source reads
+    its first plane up front, so a bad channel still fails here).
+    """
+    from bfs2.io.zslab_source import dask_zslab_source, reader_zslab_source
+
+    from .crop import crop_stack_streamable_dtype, crop_stack_streams
+
+    n_volumes = 1 + len(extra_channels)
+    kwargs = read_kwargs or {}
+    if open_reader is not None:
+        reader = readers.enter_context(open_reader())
+        plane = reader.scene_shape(scene) if hasattr(reader, "scene_shape") else (reader.height, reader.width)
+        streams = crop_stack_streams((int(reader.num_z), int(plane[0]), int(plane[1])), n_volumes)
+
+        def read(c: int) -> Any:
+            if not streams:
+                return reader.read_zstack(t=t, c=c, s=scene, **kwargs)
+            source = reader_zslab_source(reader, t=t, c=c, s=scene, **kwargs)
+            if not crop_stack_streamable_dtype(source.dtype):
+                return reader.read_zstack(t=t, c=c, s=scene, **kwargs)
+            source.read(0, 1)
+            return source
+
+    else:
+        if open_bioimage is None:
+            raise ValueError("_read_crop_volumes needs a reader or a BioImage")
+        bio = open_bioimage(readers)
+
+        def read(c: int) -> Any:
+            data = bio.get_image_dask_data("ZYX", C=c, T=t)
+            if not (crop_stack_streams(tuple(data.shape), n_volumes) and crop_stack_streamable_dtype(data.dtype)):
+                return data.compute()
+            source = dask_zslab_source(data)
+            source.read(0, 1)
+            return source
+
+    ref_volume = read(roi_channel)
+    if not isinstance(ref_volume, np.ndarray):
+        logger.info(f"Crop detection reads its {ref_volume.shape} reference stack(s) in z-slabs (larger than RAM)")
+    extras: list[Any] = []
+    loaded: list[int] = []
+    for c in extra_channels:
+        try:
+            extras.append(read(c))
+            loaded.append(c)
+        except Exception as exc:  # noqa: BLE001 — a bad extra channel never drops the primary crop
+            logger.warning(f"crop Z-channel {c} read failed: {exc}")
+    return ref_volume, extras, loaded
+
+
+def _extract_streamed(
+    raw_path_str: str,
+    output_files: dict[int, Path],
+    scene_idx: int,
+    tp: int,
+    num_scenes: int,
+    crop_enabled: bool,
+    crop_params: dict[str, int],
+    apply_offset: int | None,
+    br_image: "np.ndarray | dict[int, np.ndarray] | None",
+    use_nd2_reader_local: bool,
+    nd2_reader_threads: int,
+    planes: int,
+) -> bool:
+    """Extract one timepoint's channels in z-slabs straight into their TIFFs.
+
+    Returns False (nothing written) when the stack cannot be streamed exactly: an
+    incomplete crop box, or a stack too shallow; the caller then reads it whole.
+    """
+    channels = list(output_files)
+    file_ext = get_file_extension(raw_path_str)
+    use_nd2_reader = file_ext == "nd2" and (is_url_path(raw_path_str) or use_nd2_reader_local)
+    use_czi_reader = file_ext == "czi" and not czi_url_needs_bioio_plugin(raw_path_str)
+
+    box = None
+    if crop_enabled and crop_params:
+        keys = ("z_start", "z_end", "y_start", "y_end", "x_start", "x_end")
+        if crop_params.get("z_end") is None or crop_params.get("y_end") is None or crop_params.get("x_end") is None:
+            return False
+        box = tuple(int(crop_params.get(k, 0)) for k in keys)
+
+    if apply_offset is None:
+        for ch in channels:
+            ch_br = _resolve_channel_br(br_image, ch)
+            if ch_br is not None and ch_br.ndim == 3 and ch_br.shape[0] != 1:
+                return False  # a per-plane reference is sliced with the whole stack
+
+    def corrected(slab: np.ndarray, ch: int) -> np.ndarray:
+        if apply_offset is not None:
+            return _correct_zstack(slab, apply_offset)
+        ch_br = _resolve_channel_br(br_image, ch)
+        if ch_br is not None:
+            return _correct_zstack(slab, ch_br)
+        return slab.astype(np.uint16, copy=True)
+
+    def run(read_slab, n_z: int, height: int, width: int) -> bool:
+        z0, z1, y0, y1, x0, x1 = box if box is not None else (0, n_z, 0, height, 0, width)
+        shape = (len(range(n_z)[z0:z1]), len(range(height)[y0:y1]), len(range(width)[x0:x1]))
+        if shape[0] < _STREAM_MIN_PLANES:
+            return False
+        sinks = {ch: _PlaneSink(output_files[ch], shape) for ch in channels}
+        ok = False
+        try:
+            start = range(n_z)[z0:z1].start
+            for s0 in range(0, shape[0], planes):
+                s1 = min(shape[0], s0 + planes)
+                slabs = read_slab((start + s0, start + s1, y0, y1, x0, x1))
+                for ch in channels:
+                    sinks[ch].push(corrected(slabs[ch], ch))
+            ok = True
+        finally:
+            errors = []
+            for sink in sinks.values():
+                try:
+                    sink.close(keep=ok)
+                except Exception as exc:  # noqa: BLE001 - report the first after closing all
+                    errors.append(exc)
+            if ok and errors:
+                raise errors[0]
+        return True
+
+    if use_nd2_reader or use_czi_reader:
+        reader_cm = (
+            RemoteND2Reader(raw_path_str)
+            if use_nd2_reader
+            else CZIReader(raw_path_str, cache_size_mb=_CZI_EXTRACTION_CACHE_MB)
+        )
+        with reader_cm as reader:
+
+            def read_slab(crop):
+                if len(channels) == 1:
+                    ch = channels[0]
+                    return {ch: reader.read_zstack(t=tp, c=ch, s=scene_idx, max_workers=nd2_reader_threads, crop=crop)}
+                return reader.read_zstack_multichannel(
+                    t=tp, channels=channels, s=scene_idx, max_workers=nd2_reader_threads, crop=crop
+                )
+
+            # A multi-scene CZI's scenes differ in YX: the box is the scene's, not the reader's frame.
+            plane = reader.scene_shape(scene_idx) if hasattr(reader, "scene_shape") else (reader.height, reader.width)
+            return run(read_slab, int(reader.num_z), int(plane[0]), int(plane[1]))
+
+    img = BioImage(raw_path_str, **get_bioimage_kwargs(raw_path_str))
+    try:
+        if num_scenes > 1:
+            img.set_scene(scene_idx)
+        lazy = {ch: img.get_image_dask_data("ZYX", C=ch, T=tp) for ch in channels}
+        n_z, height, width = (int(d) for d in lazy[channels[0]].shape)
+
+        def read_bioio(crop):
+            z0, z1, y0, y1, x0, x1 = crop
+            return {ch: np.asarray(lazy[ch][z0:z1, y0:y1, x0:x1].compute()) for ch in channels}
+
+        return run(read_bioio, n_z, height, width)
+    finally:
+        del img
+
+
 def _extract_single_channel_timepoint(
     raw_path_str: str,
     raw_path_stem: str,
@@ -625,12 +923,36 @@ def _extract_single_channel_timepoint(
     use_nd2_reader_local: bool = True,
     nd2_reader_threads: int = 8,
     write_queue: queue.Queue | None = None,
+    stream_planes: int | None = None,
 ) -> tuple[str, bool]:
     """Worker function to extract a single (scene, channel, timepoint) combination.
 
     When write_queue is provided, the z_stack is put on the queue for async writing
     instead of writing synchronously. This decouples network reads from disk writes.
+    With ``stream_planes`` (a stack too large to hold whole) the stack is read, corrected
+    and written in slabs of that many planes instead.
     """
+    if stream_planes:
+        scene_folder = output_dir / f"{raw_path_stem}_S{scene_idx}"
+        output_file = scene_folder / f"{raw_path_stem}_S{scene_idx}_C{ch}_T{tp + 1:04d}.tif"
+        if skip_if_exists and verified_existing_output(output_file):
+            return (output_file.name, True)
+        scene_folder.mkdir(parents=True, exist_ok=True)
+        if _extract_streamed(
+            raw_path_str,
+            {ch: output_file},
+            scene_idx,
+            tp,
+            num_scenes,
+            crop_enabled,
+            crop_params,
+            apply_offset,
+            br_image,
+            use_nd2_reader_local,
+            nd2_reader_threads,
+            stream_planes,
+        ):
+            return (output_file.name, False)
     output_file, z_stack, was_skipped = _read_and_correct_zstack(
         raw_path_str=raw_path_str,
         raw_path_stem=raw_path_stem,
@@ -680,6 +1002,7 @@ def _extract_multi_channel_timepoint(
     use_nd2_reader_local: bool = True,
     nd2_reader_threads: int = 8,
     write_queue: queue.Queue | None = None,
+    stream_planes: int | None = None,
 ) -> list[tuple[str, bool]]:
     """Extract multiple channels for a single timepoint in one read pass.
 
@@ -701,7 +1024,7 @@ def _extract_multi_channel_timepoint(
     for ch in channels:
         output_file = scene_folder / f"{raw_path_stem}_S{scene_idx}_C{ch}_T{tp + 1:04d}.tif"
         output_files[ch] = output_file
-        if skip_if_exists and safe_path_exists(output_file):
+        if skip_if_exists and verified_existing_output(output_file):
             logger.debug(f"Skipping (exists): {output_file.name}")
             results.append((output_file.name, True))
         else:
@@ -709,6 +1032,22 @@ def _extract_multi_channel_timepoint(
 
     if not channels_to_read:
         return results
+
+    if stream_planes and _extract_streamed(
+        raw_path_str,
+        {ch: output_files[ch] for ch in channels_to_read},
+        scene_idx,
+        tp,
+        num_scenes,
+        crop_enabled,
+        crop_params,
+        apply_offset,
+        br_image,
+        use_nd2_reader_local,
+        nd2_reader_threads,
+        stream_planes,
+    ):
+        return results + [(output_files[ch].name, False) for ch in channels_to_read]
 
     # Read all needed channels in a single pass
     file_ext = get_file_extension(raw_path_str)
@@ -738,6 +1077,7 @@ def _extract_multi_channel_timepoint(
                 use_nd2_reader_local=use_nd2_reader_local,
                 nd2_reader_threads=nd2_reader_threads,
                 write_queue=write_queue,
+                stream_planes=stream_planes,
             )
             results.append(result)
         return results
@@ -806,23 +1146,12 @@ def _extract_multi_channel_timepoint(
 
         # Apply corrections
         if apply_offset is not None:
-            z_stack_32 = z_stack.astype(np.int32)
-            del z_stack
-            z_stack_32 -= apply_offset
-            np.clip(z_stack_32, 0, 65535, out=z_stack_32)
-            z_stack = z_stack_32.astype(np.uint16)
-            del z_stack_32
+            z_stack = _correct_zstack(z_stack, apply_offset)
         elif _resolve_channel_br(br_image, ch) is not None:
             # Per-channel black reference: each channel has its own dark-frame,
             # so resolve the BR for THIS channel rather than reusing a single
             # image across the whole multi-channel batch.
-            ch_br = _resolve_channel_br(br_image, ch)
-            z_stack_32 = z_stack.astype(np.int32)
-            del z_stack
-            z_stack_32 -= ch_br
-            np.clip(z_stack_32, 0, 65535, out=z_stack_32)
-            z_stack = z_stack_32.astype(np.uint16)
-            del z_stack_32
+            z_stack = _correct_zstack(z_stack, _resolve_channel_br(br_image, ch))
         else:
             z_stack = z_stack.astype(np.uint16, copy=True)
 
@@ -912,6 +1241,62 @@ def _apply_staging_crop(
     z0, y0, x0 = max(0, z0), max(0, y0), max(0, x0)
     z1, y1, x1 = min(z1, vol.shape[0]), min(y1, vol.shape[1]), min(x1, vol.shape[2])
     return vol[z0:z1, y0:y1, x0:x1]
+
+
+def _staging_crop_shape(
+    shape: tuple[int, ...], box: tuple[int, int, int, int, int, int] | None, *, skip_z: bool = False
+) -> tuple[int, ...]:
+    """The shape :func:`_apply_staging_crop` gives a stack of ``shape`` (worked out on a zero-size probe)."""
+    probe = np.broadcast_to(np.zeros((), dtype=np.uint8), shape)
+    return tuple(int(d) for d in _apply_staging_crop(probe, box, skip_z=skip_z).shape)
+
+
+def _expected_staged_shape(
+    group: Any,
+    *,
+    z_present: bool,
+    in_file_channels: int,
+    embed_ome: bool,
+    staging_crop: tuple[int, int, int, int, int, int] | None,
+) -> tuple[int, ...] | None:
+    """The (Z, Y, X) the staging loop writes for one (t, c) ``group``, from source headers only.
+
+    Follows the loop's write branches in the same order (keep the two in step); None
+    when a source header cannot be read, in which case skip-if-exists still checks
+    the existing file opens cleanly and is complete.
+    """
+    if z_present and len(group) > 1:
+        z_paths = list(group.sort_values("z")["file_path"])
+        y_slice = x_slice = slice(None)
+        if staging_crop is not None:
+            z0, z1, y0, y1, x0, x1 = staging_crop
+            z_paths = z_paths[max(0, z0) : z1]
+            y_slice, x_slice = slice(max(0, y0), y1), slice(max(0, x0), x1)
+        plane = tiff_series_shape(z_paths[0]) if z_paths else None
+        if plane is None:
+            return None
+        plane = plane[1:] if len(plane) == 3 and plane[0] == 1 else plane
+        if len(plane) != 2:
+            return None
+        return (len(z_paths), len(range(plane[0])[y_slice]), len(range(plane[1])[x_slice]))
+    source = Path(group.iloc[0]["file_path"])
+    if in_file_channels > 1:
+        from bfs2.io.tiff_folder import read_tiff_axis_sizes
+
+        sizes = read_tiff_axis_sizes(source)
+        if "Y" not in sizes or "X" not in sizes:
+            return None
+        planes = range(int(sizes.get("Z", 1)))
+        if staging_crop is not None:
+            planes = planes[max(0, staging_crop[0]) : staging_crop[1]]
+        return _staging_crop_shape((len(planes), sizes["Y"], sizes["X"]), staging_crop, skip_z=True)
+    shape = tiff_series_shape(source)
+    if shape is None:
+        return None
+    if embed_ome or staging_crop is not None:
+        shape = (1, *shape) if len(shape) == 2 else shape
+        return _staging_crop_shape(shape, staging_crop) if len(shape) == 3 else as_zyx_shape(shape)
+    return as_zyx_shape(shape)  # hardlink / copy of the source itself
 
 
 #: Log every staged file for the first N, then every Nth. Staging a 200-timepoint
@@ -1178,7 +1563,9 @@ def stage_tiff_folder_to_canonical(
                     continue
 
                 out_path = scene_dir / f"{raw_path_stem}_S{scene_idx}_C{c_int}_T{t_int:04d}.tif"
-                if safe_path_exists(out_path):
+                planes_in_file = (int(axis_sizes.get("Z", 1)), axis_sizes.get("Y"), axis_sizes.get("X"))
+                expected = _staging_crop_shape(planes_in_file, staging_crop) if None not in planes_in_file else None
+                if verified_existing_output(out_path, expected):
                     logger.debug("Staged file already exists, skipping: %s", out_path)
                     continue
 
@@ -1198,6 +1585,7 @@ def stage_tiff_folder_to_canonical(
                 tifffile.imwrite(
                     win_safe_path(out_path),
                     np.ascontiguousarray(vol),
+                    bigtiff=needs_bigtiff(vol.nbytes),
                     ome=embed_ome,
                     metadata=ome_meta if embed_ome else None,
                     compression="zstd",
@@ -1246,7 +1634,14 @@ def stage_tiff_folder_to_canonical(
             out_name = f"{raw_path_stem}_S{scene_idx}_C{c_int}_T{t_int:04d}.tif"
             out_path = scene_dir / out_name
 
-            if safe_path_exists(out_path):
+            expected = _expected_staged_shape(
+                group,
+                z_present=z_present,
+                in_file_channels=in_file_channels,
+                embed_ome=embed_ome,
+                staging_crop=staging_crop,
+            )
+            if verified_existing_output(out_path, expected):
                 logger.debug("Staged file already exists, skipping: %s", out_path)
                 continue
 
@@ -1294,7 +1689,9 @@ def stage_tiff_folder_to_canonical(
                     for f in paths[1:]:
                         yield read(f)
 
-                with tifffile.TiffWriter(win_safe_path(out_path), ome=embed_ome) as tw:
+                with tifffile.TiffWriter(
+                    win_safe_path(out_path), bigtiff=needs_bigtiff(n_z * first_plane.nbytes), ome=embed_ome
+                ) as tw:
                     tw.write(
                         _plane_iter(),
                         shape=(n_z, int(first_plane.shape[0]), int(first_plane.shape[1])),
@@ -1335,6 +1732,7 @@ def stage_tiff_folder_to_canonical(
                 tifffile.imwrite(
                     win_safe_path(out_path),
                     np.ascontiguousarray(vol),
+                    bigtiff=needs_bigtiff(vol.nbytes),
                     ome=embed_ome,
                     metadata=ome_meta if embed_ome else None,
                     compression="zstd",
@@ -1351,6 +1749,7 @@ def stage_tiff_folder_to_canonical(
                 tifffile.imwrite(
                     win_safe_path(out_path),
                     np.ascontiguousarray(arr),
+                    bigtiff=needs_bigtiff(arr.nbytes),
                     ome=True,
                     metadata=ome_meta,
                     compression="zstd",
@@ -1363,9 +1762,11 @@ def stage_tiff_folder_to_canonical(
                 arr = tifffile.imread(win_safe_path(src_path))
                 if arr.ndim == 2:
                     arr = arr[np.newaxis, :, :]
+                arr = _apply_staging_crop(arr, staging_crop)
                 tifffile.imwrite(
                     win_safe_path(out_path),
-                    np.ascontiguousarray(_apply_staging_crop(arr, staging_crop)),
+                    np.ascontiguousarray(arr),
+                    bigtiff=needs_bigtiff(arr.nbytes),
                     compression="zstd",
                     compressionargs={"level": 3},
                 )
@@ -1514,11 +1915,17 @@ def extract_scenes_to_tiff(
             if tif_count == 0:
                 return False, f"scene dir has no *.tif files: {sd}"
             if expected_channels is None:
+                bad = first_incomplete_tiff(sorted(sd.glob("*.tif")))
+                if bad is not None:
+                    return False, f"{bad[0].name} {bad[1]}"
                 return True, f"scene dir has {tif_count} *.tif file(s)"
             missing: list[str] = []
+            present: list[Path] = []
             for ch in sorted(expected_channels):
                 for tp in range(tp_start, tp_end + 1):
-                    if not any(sd.glob(f"*_S*_C{ch}_T{tp:04d}.tif")):
+                    matches = list(sd.glob(f"*_S*_C{ch}_T{tp:04d}.tif"))
+                    present.extend(matches)
+                    if not matches:
                         missing.append(f"C{ch}_T{tp:04d}")
                         if len(missing) >= 3:
                             break
@@ -1526,6 +1933,9 @@ def extract_scenes_to_tiff(
                     break
             if missing:
                 return False, f"missing expected channel TIFFs ({', '.join(missing)}): {sd}"
+            bad = first_incomplete_tiff(present)
+            if bad is not None:
+                return False, f"{bad[0].name} {bad[1]}"
             return True, f"all expected channels present ({len(expected_channels)} ch x {expected_tp_count} tp)"
 
         if scenes_to_check.lower() == "all":
@@ -1916,82 +2326,70 @@ def extract_scenes_to_tiff(
                         f"z_detect={z_detect_channels}, tp={crop_timepoint})..."
                     )
 
-                    z_extra_vols: list = []
-                    if is_remote_nd2 or (is_nd2 and use_nd2_reader_local):
-                        with RemoteND2Reader(raw_path_str) as reader:
-                            ref_volume = reader.read_zstack(t=crop_timepoint, c=crop_roi_channel, s=ref_scene)
-                            for _zc in z_extra_channels:
-                                try:
-                                    z_extra_vols.append(reader.read_zstack(t=crop_timepoint, c=_zc, s=ref_scene))
-                                except Exception as _ze:  # noqa: BLE001
-                                    logger.warning(f"crop Z-channel {_zc} read failed: {_ze}")
-                    elif use_czi_reader:
-                        with CZIReader(raw_path_str, cache_size_mb=_CZI_EXTRACTION_CACHE_MB) as reader:
-                            ref_volume = reader.read_zstack(
-                                t=crop_timepoint, c=crop_roi_channel, s=ref_scene, max_workers=nd2_reader_threads
+                    with contextlib.ExitStack() as crop_readers:
+                        open_reader: Callable[[], Any] | None = None
+                        crop_read_kwargs: dict[str, Any] = {}
+                        if is_remote_nd2 or (is_nd2 and use_nd2_reader_local):
+                            open_reader = functools.partial(RemoteND2Reader, raw_path_str)
+                        elif use_czi_reader:
+                            open_reader = functools.partial(
+                                CZIReader, raw_path_str, cache_size_mb=_CZI_EXTRACTION_CACHE_MB
                             )
-                            for _zc in z_extra_channels:
-                                try:
-                                    z_extra_vols.append(
-                                        reader.read_zstack(
-                                            t=crop_timepoint, c=_zc, s=ref_scene, max_workers=nd2_reader_threads
-                                        )
-                                    )
-                                except Exception as _ze:  # noqa: BLE001
-                                    logger.warning(f"crop Z-channel {_zc} read failed: {_ze}")
-                    else:
-                        if img is not None and num_scenes > 1:
-                            img.set_scene(ref_scene)
-                        _bio = img
-                        _bio_ctx = None
-                        if _bio is None:
-                            _bio_ctx = BioImage(raw_path_str, **get_bioimage_kwargs(raw_path_str))
-                            _bio = _bio_ctx.__enter__()
-                            if num_scenes > 1:
-                                _bio.set_scene(ref_scene)
-                        try:
-                            ref_volume = _bio.get_image_dask_data("ZYX", C=crop_roi_channel, T=crop_timepoint).compute()
-                            for _zc in z_extra_channels:
-                                try:
-                                    z_extra_vols.append(
-                                        _bio.get_image_dask_data("ZYX", C=_zc, T=crop_timepoint).compute()
-                                    )
-                                except Exception as _ze:  # noqa: BLE001
-                                    logger.warning(f"crop Z-channel {_zc} read failed: {_ze}")
-                        finally:
-                            if _bio_ctx is not None:
-                                _bio_ctx.__exit__(None, None, None)
+                            crop_read_kwargs = {"max_workers": nd2_reader_threads}
 
-                    _max_ch = max([crop_roi_channel, *z_detect_channels])
-                    _meta_channels = [str(params.get(f"ch{i}_name", f"C{i}")) for i in range(_max_ch + 1)]
-                    # BR path: params override, else the per-file br_path from the file list.
-                    _br_path = params.get("black_reference_path") or params.get("br_path")
-                    if not _br_path:
-                        _flc = params.get("file_list_csv", "")
-                        if _flc and Path(_flc).exists():
-                            try:
-                                _fldf = pd.read_csv(_flc)
-                                _fr = _fldf[_fldf["path"] == raw_path_str]
-                                if len(_fr) and "br_path" in _fr.columns:
-                                    _bv = _fr.iloc[0]["br_path"]
-                                    if pd.notna(_bv) and str(_bv).strip():
-                                        _br_path = str(_bv).strip()
-                            except Exception:  # noqa: BLE001
-                                pass
-                    _br_path = str(_br_path).strip() if _br_path else None
-                    crop_coords, orig_dims, cropped_dims = br_subtract_and_crop(
-                        ref_volume,
-                        z_extra_vols,
-                        crop_roi_channel,
-                        z_extra_channels,
-                        _br_path,
-                        _meta_channels,
-                        params,
-                        crop_percentage,
-                        crop_xy_only,
-                        cache_dir=(output_dir.parent / "cache") if output_dir else None,
-                        obj_diag_tag=f"{raw_path_stem}_S{ref_scene}",
-                    )
+                        def open_crop_bioimage(stack: contextlib.ExitStack) -> Any:
+                            if img is not None:
+                                if num_scenes > 1:
+                                    img.set_scene(ref_scene)
+                                return img
+                            bio: Any = stack.enter_context(BioImage(raw_path_str, **get_bioimage_kwargs(raw_path_str)))
+                            if num_scenes > 1:
+                                bio.set_scene(ref_scene)
+                            return bio
+
+                        ref_volume, z_extra_vols, loaded_z_extra_channels = _read_crop_volumes(
+                            crop_readers,
+                            open_reader=open_reader,
+                            open_bioimage=open_crop_bioimage,
+                            t=crop_timepoint,
+                            roi_channel=crop_roi_channel,
+                            extra_channels=z_extra_channels,
+                            scene=ref_scene,
+                            read_kwargs=crop_read_kwargs,
+                        )
+
+                        _max_ch = max([crop_roi_channel, *z_detect_channels])
+                        _meta_channels = [str(params.get(f"ch{i}_name", f"C{i}")) for i in range(_max_ch + 1)]
+                        # BR path: params override, else the per-file br_path from the file list.
+                        _br_path = params.get("black_reference_path") or params.get("br_path")
+                        if not _br_path:
+                            _flc = params.get("file_list_csv", "")
+                            if _flc and Path(_flc).exists():
+                                try:
+                                    _fldf = pd.read_csv(_flc)
+                                    _fr = _fldf[_fldf["path"] == raw_path_str]
+                                    if len(_fr) and "br_path" in _fr.columns:
+                                        _bv = _fr.iloc[0]["br_path"]
+                                        if pd.notna(_bv) and str(_bv).strip():
+                                            _br_path = str(_bv).strip()
+                                except Exception:  # noqa: BLE001
+                                    pass
+                        _br_path = str(_br_path).strip() if _br_path else None
+                        crop_coords, orig_dims, cropped_dims = br_subtract_and_crop(
+                            ref_volume,
+                            z_extra_vols,
+                            crop_roi_channel,
+                            # Only the channels that loaded, paired with their volumes: a skipped
+                            # channel must not hand its BR image to the next one.
+                            loaded_z_extra_channels,
+                            _br_path,
+                            _meta_channels,
+                            params,
+                            crop_percentage,
+                            crop_xy_only,
+                            cache_dir=(output_dir.parent / "cache") if output_dir else None,
+                            obj_diag_tag=f"{raw_path_stem}_S{ref_scene}",
+                        )
 
                     z_min, z_max, y_min, y_max, x_min, x_max = crop_coords
                     crop_params = {
@@ -2087,9 +2485,9 @@ def extract_scenes_to_tiff(
                 if skip_if_exists:
                     scene_folder = output_dir / f"{raw_path_stem}_S{scene_idx}"
                     output_file = scene_folder / f"{raw_path_stem}_S{scene_idx}_C{ch}_T{tp + 1:04d}.tif"
-                    if safe_path_exists(output_file):
+                    if verified_existing_output(output_file):
                         skipped_existing += 1
-                        continue  # Skip this task - output already exists
+                        continue  # Skip this task - output already exists and is a finished stack
 
                 tasks.append((scene_idx, ch, tp))
 
@@ -2173,6 +2571,19 @@ def extract_scenes_to_tiff(
     )
     if use_tuned_workers:
         max_workers = extraction_read_workers
+    # A stack too large to hold whole even with one read worker and one queued write is
+    # read, corrected and written in z-slabs instead.
+    stream_planes = _extraction_stream_planes(
+        height=int(getattr(dims, "Y", 0)) or int(getattr(dims, "height", 0)),
+        width=int(getattr(dims, "X", 0)) or int(getattr(dims, "width", 0)),
+        num_z=int(num_z),
+        num_channels=channels_per_read,
+        read_workers=max_workers,
+        available_bytes=get_available_memory(gpu=False),
+        concurrent_extractions=int(params.get("concurrent_extractions", 1)),
+    )
+    if stream_planes:
+        logger.info(f"Stacks do not fit in RAM whole: extracting in z-slabs of {stream_planes} planes")
 
     # Process tasks in parallel using producer-consumer pattern:
     # - Read pool: reads Z-stacks from ND2 (network I/O bound)
@@ -2240,6 +2651,7 @@ def extract_scenes_to_tiff(
                             debug_mode=debug_mode,
                             use_nd2_reader_local=use_nd2_reader_local,
                             nd2_reader_threads=nd2_reader_threads,
+                            stream_planes=stream_planes,
                             write_queue=write_queue,
                         ): (scene_idx, batch_channels, tp)
                         for scene_idx, batch_channels, tp in tasks_to_process_multi
@@ -2310,6 +2722,7 @@ def extract_scenes_to_tiff(
                             skip_if_exists=skip_if_exists,
                             debug_mode=debug_mode,
                             use_nd2_reader_local=use_nd2_reader_local,
+                            stream_planes=stream_planes,
                             nd2_reader_threads=nd2_reader_threads,
                             write_queue=write_queue,
                         ): (scene_idx, ch, tp)

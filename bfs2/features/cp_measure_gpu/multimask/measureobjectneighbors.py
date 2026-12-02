@@ -98,6 +98,36 @@ def _compute_slices(
     return tuple(slices1), tuple(slices2)
 
 
+def _neighbor_sets_from_pairs(
+    pair_codes: list[np.ndarray], max_label: int, label_to_idx: np.ndarray, nobjects: int
+) -> tuple[np.ndarray, list[str]]:
+    """Neighbour count and sorted, comma-joined neighbour labels per object, from pair codes.
+
+    ``pair_codes`` hold ``label1 * max_label + label2`` for every touching pair (any
+    number of times, from any number of offsets). One ``np.unique`` over all of them sorts
+    the pairs by object and then by neighbour, so each object's distinct neighbours are a
+    contiguous, ascending run -- the same sets the per-offset Python loop built, without
+    one set insertion per pair per offset.
+    """
+    neighbor_count = np.zeros(nobjects, dtype=np.int32)
+    neighbor_labels = [""] * nobjects
+    if not pair_codes:
+        return neighbor_count, neighbor_labels
+    codes = np.unique(np.concatenate(pair_codes))
+    pair_l1 = codes // max_label
+    pair_l2 = codes % max_label
+    obj = label_to_idx[pair_l1]
+    valid = (obj >= 0) & (pair_l2 > 0)
+    obj = obj[valid]
+    pair_l2 = pair_l2[valid]
+    neighbor_count[:] = np.bincount(obj, minlength=nobjects)[:nobjects]
+    text = pair_l2.astype(str)
+    bounds = np.concatenate(([0], np.cumsum(neighbor_count)))
+    for i in np.flatnonzero(neighbor_count):
+        neighbor_labels[i] = ",".join(text[bounds[i] : bounds[i + 1]])
+    return neighbor_count, neighbor_labels
+
+
 def _compute_neighbors_shift(
     labels1: "cp.ndarray",
     labels2: "cp.ndarray",
@@ -118,9 +148,7 @@ def _compute_neighbors_shift(
     unique_labels1_cpu = to_cpu(unique_labels1.astype(cp.int64))
     label_to_idx_cpu = np.full(max_label, -1, dtype=np.int64)
     label_to_idx_cpu[unique_labels1_cpu] = np.arange(nobjects, dtype=np.int64)
-    # Lazy dict keyed by object index; avoids allocating N empty sets for
-    # sparse scenes where most objects have no neighbors.
-    neighbor_sets: dict[int, set[int]] = {}
+    pair_codes: list[np.ndarray] = []  # unique (label1 * max_label + label2) per offset
 
     for offset in offsets:
         slices1, slices2 = _compute_slices(offset)
@@ -136,24 +164,11 @@ def _compute_neighbors_shift(
             pairs = l1[boundary].astype(cp.int64) * max_label + l2[boundary].astype(cp.int64)
             unique_pairs_cpu = to_cpu(cp.unique(pairs))
             if unique_pairs_cpu.size > 0:
-                pair_l1_cpu = (unique_pairs_cpu // max_label).astype(np.int64, copy=False)
-                pair_l2_cpu = (unique_pairs_cpu % max_label).astype(np.int64, copy=False)
-                pair_idx_cpu = label_to_idx_cpu[pair_l1_cpu]
-                valid = (pair_idx_cpu >= 0) & (pair_l2_cpu > 0)
-                for obj_idx, neighbor_label in zip(pair_idx_cpu[valid], pair_l2_cpu[valid], strict=False):
-                    neighbor_sets.setdefault(int(obj_idx), set()).add(int(neighbor_label))
+                pair_codes.append(unique_pairs_cpu)
             del pairs
             _trim_memory_pool()
 
-    neighbor_count = np.fromiter(
-        (len(neighbor_sets.get(i, ())) for i in range(nobjects)),
-        dtype=np.int32,
-        count=nobjects,
-    )
-    neighbor_labels = [
-        ",".join(str(label) for label in sorted(neighbor_sets[i])) if i in neighbor_sets else ""
-        for i in range(nobjects)
-    ]
+    neighbor_count, neighbor_labels = _neighbor_sets_from_pairs(pair_codes, max_label, label_to_idx_cpu, nobjects)
 
     # Percent touching: fraction of each object's pixels that border a different label
     percent_touching = cp.zeros(nobjects, dtype=cp.float64)
@@ -306,90 +321,158 @@ def _compute_neighbors_expand_dt(
     }
 
 
-def _nearest_neighbor_chunk_size(nobjects1: int, ndim: int, dtype) -> int:
-    """Choose a centroid chunk size that keeps temporary GPU buffers bounded."""
-    itemsize = np.dtype(dtype).itemsize
-    target_bytes = 64 * 1024 * 1024
-    bytes_per_pair = max((ndim + 3) * itemsize, itemsize)
-    chunk = target_bytes // max(nobjects1 * bytes_per_pair, 1)
-    return max(1, min(int(chunk), 4096))
+# Nearest-neighbour candidates per object from the KD-tree before ties are expanded:
+# the object itself plus five others covers the first and second closest in practice.
+_KD_CANDIDATES = 6
+# Relative and absolute slack between the KD-tree's distances and the reference formula's
+# (a few ulps): every point the formula could rank first or second lies inside it.
+_KD_RELATIVE_SLACK = 1e-9
+_KD_ABSOLUTE_SLACK = 1e-9
+_KD_WORKERS = 4
 
 
-def _compute_closest_measurements_chunked(
-    centroids1: "cp.ndarray",
-    centroids2: "cp.ndarray",
-    unique_labels1: "cp.ndarray",
-    unique_labels2: "cp.ndarray",
+def _formula_distances(centroids1, centroids2, rows, candidates, xp):
+    """``sqrt(sum((c1 - c2)**2))`` exactly as the all-pairs code wrote it, for candidate pairs.
+
+    ``candidates`` is a padded ``(len(rows), K)`` index matrix (-1 = none); padding gets
+    inf. The subtraction, square and last-axis sum have the all-pairs code's shape
+    (``(rows, K, ndim)``), so each distance is the same float64 the all-pairs matrix held.
+    """
+    cand = xp.asarray(candidates)
+    valid = cand >= 0
+    safe = xp.where(valid, cand, 0)
+    diff = centroids1[xp.asarray(rows)][:, xp.newaxis, :] - centroids2[safe]
+    dists = xp.sqrt(xp.sum(diff * diff, axis=2))
+    return xp.where(valid, dists, xp.inf)
+
+
+def _pad_rows(lists: list[np.ndarray]) -> np.ndarray:
+    """Stack variable-length index lists into a (len, width) matrix padded with -1."""
+    width = max(1, max((len(x) for x in lists), default=1))
+    out = np.full((len(lists), width), -1, dtype=np.int64)
+    for i, x in enumerate(lists):
+        out[i, : len(x)] = x
+    return out
+
+
+def _closest_of_candidates(dists, cand, xp):
+    """First and second smallest distance per row, and the lowest index at the first."""
+    first = xp.min(dists, axis=1)
+    big = np.iinfo(np.int64).max
+    closest = xp.min(xp.where((dists == first[:, None]) & (cand >= 0), cand, big), axis=1)
+    closest_idx = xp.where(xp.isfinite(first), closest, -1).astype(xp.int64)
+    if dists.shape[1] >= 2:
+        second = xp.sort(dists, axis=1)[:, 1]
+    else:
+        second = xp.full(dists.shape[0], xp.inf, dtype=dists.dtype)
+    return first, second, closest_idx
+
+
+def _compute_closest_measurements_kdtree(
+    centroids1,
+    centroids2,
+    unique_labels1,
+    unique_labels2,
     exclude_self: bool,
     distance_method: str,
     distance: int,
-) -> tuple["cp.ndarray", "cp.ndarray", "cp.ndarray", "cp.ndarray | None"]:
-    """Compute nearest-neighbor distances without materializing an n1 x n2 matrix."""
-    nobjects1 = int(centroids1.shape[0])
-    nobjects2 = int(centroids2.shape[0])
-    dtype = centroids1.dtype
-    ndim = int(centroids1.shape[1]) if centroids1.ndim == 2 else 1
+    xp=None,
+):
+    """First/second closest centroid distances and the closest index, via a KD-tree.
 
-    first_closest = cp.full(nobjects1, cp.inf, dtype=dtype)
-    second_closest = cp.full(nobjects1, cp.inf, dtype=dtype)
-    closest_idx = cp.full(nobjects1, -1, dtype=cp.int64)
-    within_counts = cp.zeros(nobjects1, dtype=cp.int32) if distance_method == "within" else None
+    Same results as comparing every centroid with every other (the all-pairs matrix this
+    replaces, O(n1 * n2) -- 10**12 distances at a million objects):
 
-    # Self-exclusion via label matching is only meaningful when labels1 and
-    # labels2 share the same object set. For distinct masks that happen to
-    # reuse IDs, matching label IDs would drop real neighbors.
+    * candidates come from ``scipy.spatial.cKDTree``; every point whose reference distance
+      could be first or second (ties included) lies within the second-closest KD distance
+      plus a few ulps, and rows whose candidate list might not reach that far are
+      re-queried with ``query_ball_point``;
+    * the candidates' distances are recomputed with the all-pairs formula
+      (:func:`_formula_distances`), so the reported values are the same float64s;
+    * ties for the closest go to the lowest index (``argmin`` over increasing chunks did
+      that), and the second closest is the second smallest value of the multiset;
+    * ``within_counts`` counts formula distances ``<= distance``: points certainly inside
+      (KD distance below ``distance`` minus slack) are counted from the tree, the few in
+      the slack band are checked with the formula.
+
+    The object itself is excluded by index (``exclude_self``), as before.
+    """
+    from scipy.spatial import cKDTree
+
+    if xp is None:
+        xp = cp
+    c1 = np.asarray(to_cpu(centroids1), dtype=np.float64)
+    c2 = np.asarray(to_cpu(centroids2), dtype=np.float64)
+    n1, n2 = int(c1.shape[0]), int(c2.shape[0])
+
+    self_col = np.full(n1, -1, dtype=np.int64)
     if exclude_self:
-        max_label_both = max(int(unique_labels1.max()), int(unique_labels2.max())) + 1
-        label2_idx = cp.full(max_label_both, -1, dtype=cp.int64)
-        label2_idx[unique_labels2.astype(cp.int64)] = cp.arange(nobjects2, dtype=cp.int64)
-        self_col = label2_idx[unique_labels1.astype(cp.int64)]
-        has_self = self_col >= 0
-    else:
-        self_col = cp.full(nobjects1, -1, dtype=cp.int64)
-        has_self = cp.zeros(nobjects1, dtype=cp.bool_)
-    row_idx = cp.arange(nobjects1, dtype=cp.int64)
+        u1 = np.asarray(to_cpu(unique_labels1)).astype(np.int64)
+        u2 = np.asarray(to_cpu(unique_labels2)).astype(np.int64)
+        pos = np.searchsorted(u2, u1)
+        inside = pos < n2
+        match = np.zeros(n1, dtype=bool)
+        match[inside] = u2[pos[inside]] == u1[inside]
+        self_col[match] = pos[match]
+    has_self = self_col >= 0
 
-    chunk_size = _nearest_neighbor_chunk_size(nobjects1, ndim, dtype)
-    for start in range(0, nobjects2, chunk_size):
-        stop = min(start + chunk_size, nobjects2)
-        chunk = centroids2[start:stop]
-        diff = centroids1[:, cp.newaxis, :] - chunk[cp.newaxis, :, :]
-        dists = cp.sqrt(cp.sum(diff * diff, axis=2))
-        del diff
+    tree = cKDTree(c2)
+    k = min(n2, _KD_CANDIDATES)
+    kd_dist, kd_idx = tree.query(c1, k=k, workers=_KD_WORKERS)
+    kd_dist = np.asarray(kd_dist, dtype=np.float64).reshape(n1, k)
+    kd_idx = np.asarray(kd_idx, dtype=np.int64).reshape(n1, k)
+    not_self = kd_idx != self_col[:, None]
+    second_kd = np.sort(np.where(not_self, kd_dist, np.inf), axis=1)[:, 1] if k >= 2 else np.full(n1, np.inf)
+    reach = np.where(np.isfinite(second_kd), second_kd * (1 + _KD_RELATIVE_SLACK) + _KD_ABSOLUTE_SLACK, np.inf)
 
-        if cp.any(has_self):
-            self_in_chunk = has_self & (self_col >= start) & (self_col < stop)
-            if cp.any(self_in_chunk):
-                rows = row_idx[self_in_chunk]
-                cols = self_col[self_in_chunk] - start
-                dists[rows, cols] = cp.inf
+    rows = np.arange(n1, dtype=np.int64)
+    cand = np.where(not_self, kd_idx, -1)
+    first, second, closest_idx = _closest_of_candidates(
+        _formula_distances(centroids1, centroids2, rows, cand, xp), xp.asarray(cand), xp
+    )
+    # Rows whose k candidates might miss a point inside the reach (ties, clusters) are
+    # re-queried for everything inside it.
+    incomplete = np.flatnonzero((k < n2) & (kd_dist[:, -1] <= reach))
+    if incomplete.size:
+        found = tree.query_ball_point(c1[incomplete], reach[incomplete], workers=_KD_WORKERS)
+        lists = [np.asarray(idx, dtype=np.int64) for idx in found]
+        lists = [idx[idx != self_col[row]] for row, idx in zip(incomplete, lists, strict=True)]
+        wide = _pad_rows(lists)
+        f2, s2, c2_idx = _closest_of_candidates(
+            _formula_distances(centroids1, centroids2, incomplete, wide, xp), xp.asarray(wide), xp
+        )
+        at = xp.asarray(incomplete)
+        first[at], second[at], closest_idx[at] = f2, s2, c2_idx
 
-        if within_counts is not None:
-            within_counts += cp.sum(dists <= distance, axis=1).astype(cp.int32)
+    within_counts = None
+    if distance_method == "within":
+        r_lo = float(distance) * (1 - _KD_RELATIVE_SLACK) - _KD_ABSOLUTE_SLACK
+        r_hi = float(distance) * (1 + _KD_RELATIVE_SLACK) + _KD_ABSOLUTE_SLACK
+        sure = (
+            np.asarray(tree.query_ball_point(c1, r_lo, workers=_KD_WORKERS, return_length=True))
+            if r_lo >= 0
+            else np.zeros(n1, np.int64)
+        )
+        maybe = np.asarray(tree.query_ball_point(c1, r_hi, workers=_KD_WORKERS, return_length=True))
+        # The object itself sits at distance 0 and was counted in `sure` when r_lo >= 0.
+        counts = sure - (has_self & (r_lo >= 0)).astype(np.int64)
+        band_rows = np.flatnonzero(maybe > sure)
+        if band_rows.size:
+            # The points the tree put between the two radii: only these need the formula.
+            outer = tree.query_ball_point(c1[band_rows], r_hi, workers=_KD_WORKERS)
+            if r_lo >= 0:
+                inner = tree.query_ball_point(c1[band_rows], r_lo, workers=_KD_WORKERS)
+            else:
+                inner = [[] for _ in band_rows]
+            lists = []
+            for row, out_idx, in_idx in zip(band_rows, outer, inner, strict=True):
+                band = np.setdiff1d(np.asarray(out_idx, dtype=np.int64), np.asarray(in_idx, dtype=np.int64))
+                lists.append(band[band != self_col[row]])
+            band_dists = _formula_distances(centroids1, centroids2, band_rows, _pad_rows(lists), xp)
+            counts[band_rows] += np.asarray(to_cpu(xp.sum(band_dists <= distance, axis=1))).astype(np.int64)
+        within_counts = xp.asarray(counts.astype(np.int32))
 
-        local_first_idx = cp.argmin(dists, axis=1)
-        local_first = dists[row_idx, local_first_idx]
-        local_first_global = local_first_idx + start
-
-        dists_second = dists.copy()
-        dists_second[row_idx, local_first_idx] = cp.inf
-        local_second = dists_second[row_idx, cp.argmin(dists_second, axis=1)]
-        del dists, dists_second
-
-        better_first = local_first < first_closest
-        updated_first = cp.where(better_first, local_first, first_closest)
-        updated_first_idx = cp.where(better_first, local_first_global, closest_idx)
-
-        candidate_second_a = cp.where(better_first, first_closest, second_closest)
-        candidate_second_b = cp.where(better_first, local_second, local_first)
-        updated_second = cp.minimum(candidate_second_a, candidate_second_b)
-
-        first_closest = updated_first
-        second_closest = updated_second
-        closest_idx = updated_first_idx
-        _trim_memory_pool()
-
-    return first_closest, second_closest, closest_idx, within_counts
+    return first, second, closest_idx, within_counts
 
 
 def _compute_centroids_vectorized(
@@ -552,7 +635,7 @@ def measureobjectneighbors_gpu(
     exclude_self = labels1 is labels2 or (
         labels1.shape == labels2.shape and (np.shares_memory(labels1, labels2) or np.array_equal(labels1, labels2))
     )
-    first_closest, second_closest, closest_idx, within_counts = _compute_closest_measurements_chunked(
+    first_closest, second_closest, closest_idx, within_counts = _compute_closest_measurements_kdtree(
         centroids1,
         centroids2,
         unique_labels1,

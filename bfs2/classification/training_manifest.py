@@ -24,6 +24,7 @@ measurement, not an opinion — see :mod:`bfs2.classification.cross_validation`.
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 from collections.abc import Sequence
@@ -32,6 +33,8 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
+
+from bfs2.classification.batch_normalization import BatchStats
 
 logger = logging.getLogger(__name__)
 
@@ -212,18 +215,24 @@ def load_source(source: TrainingSource) -> pd.DataFrame:
     """Read one project's features and attach its labels.
 
     Returns only the labelled rows — an unlabelled cell is not training data —
-    tagged with the manifest's ``dataset_id``.
+    tagged with the manifest's ``dataset_id``. The features table is streamed
+    and inner-joined to the labels one row block at a time, so only the
+    labelled rows are ever held in memory; the result is the one the
+    whole-table merge gives (same rows, order, columns and dtypes).
 
     Raises with the path in the message when a file is missing, because the
     alternative (an empty frame) surfaces much later as "no shared features"
     or "the rarest class has fewer than 2 members", which points nowhere near
     the actual mistake.
     """
+    from bfs2.classification.feature_table import FeatureTable
+
     features_path = Path(source.features_csv)
     if not features_path.exists():
         raise FileNotFoundError(f"Features CSV not found for dataset {source.dataset_id!r}: {features_path}")
 
-    features = pd.read_csv(features_path)
+    table = FeatureTable.open(features_path)
+    columns = table.columns
     if not source.annotations_file:
         raise ValueError(
             f"Dataset {source.dataset_id!r} has no annotations_file; there is nothing to train on. "
@@ -244,23 +253,23 @@ def load_source(source: TrainingSource) -> pd.DataFrame:
     if labels.empty:
         raise ValueError(f"Dataset {source.dataset_id!r}: {annotations_path.name} contains no annotations.")
 
-    id_col = "object_id" if "object_id" in features.columns else "track_id"
+    id_col = "object_id" if "object_id" in columns else "track_id"
     # Checked before the merge, which would otherwise raise a bare KeyError
     # naming neither the dataset nor the file it came from — and this is the
     # first place a wrong features CSV shows up.
-    missing_join = [c for c in (id_col, "timepoint") if c not in features.columns]
+    missing_join = [c for c in (id_col, "timepoint") if c not in columns]
     if missing_join:
         raise ValueError(
             f"Dataset {source.dataset_id!r}: {Path(source.features_csv).name} has no "
             f"{', '.join(repr(c) for c in missing_join)} column, so it cannot be joined to "
-            f"{annotations_path.name}. Its columns are {sorted(features.columns)[:12]}"
-            f"{' ...' if len(features.columns) > 12 else ''}. Is this a features table?"
+            f"{annotations_path.name}. Its columns are {sorted(columns)[:12]}"
+            f"{' ...' if len(columns) > 12 else ''}. Is this a features table?"
         )
     join_keys = [id_col, "timepoint"]
     label_keys = ["object_id", "timepoint"]
     # Scene is part of the join whenever both sides have it — without it,
     # object 5 at t=1 in one scene takes another scene's label.
-    if "scene_id" in features.columns and "scene_id" in labels.columns:
+    if "scene_id" in columns and "scene_id" in labels.columns:
         join_keys.append("scene_id")
         label_keys.append("scene_id")
 
@@ -284,20 +293,20 @@ def load_source(source: TrainingSource) -> pd.DataFrame:
             labels = labels.loc[matching]
 
     labels = labels.loc[:, [*label_keys, LABEL_COLUMN]].copy()
-    for frame, keys in ((features, join_keys), (labels, label_keys)):
-        for key in keys:
-            if key in ("scene_id",):
-                frame[key] = frame[key].fillna("").astype(str)
-            else:
-                frame[key] = pd.to_numeric(frame[key], errors="coerce")
-
-    merged = features.merge(labels, left_on=join_keys, right_on=label_keys, how="inner", suffixes=("", "_ann"))
-    if merged.empty:
+    _normalize_join_keys(labels, label_keys)
+    parts = []
+    for block in table.iter_frames():
+        _normalize_join_keys(block, join_keys)
+        matched = block.merge(labels, left_on=join_keys, right_on=label_keys, how="inner", suffixes=("", "_ann"))
+        if len(matched):
+            parts.append(matched)
+    if not parts:
         raise ValueError(
             f"Dataset {source.dataset_id!r}: none of the {len(labels)} annotations matched a feature row. "
             f"Joined on {join_keys}. The usual cause is a features table built from a different "
             "segmentation run than the one that was annotated."
         )
+    merged = pd.concat(parts, ignore_index=True)
 
     # "unlabeled" is the reserved sentinel for "this cell has no label", not a
     # biological class, and single-project training drops it
@@ -318,8 +327,17 @@ def load_source(source: TrainingSource) -> pd.DataFrame:
         )
 
     merged[DATASET_COLUMN] = source.dataset_id
-    logger.info(f"{source.dataset_id}: {len(merged)} labelled rows from {len(features)} feature rows")
+    logger.info(f"{source.dataset_id}: {len(merged)} labelled rows from {table.num_rows} feature rows")
     return merged
+
+
+def _normalize_join_keys(frame: pd.DataFrame, keys: list[str]) -> None:
+    """Scene ids as strings, numeric keys as numbers, so both sides of the join compare alike."""
+    for key in keys:
+        if key in ("scene_id",):
+            frame[key] = frame[key].fillna("").astype(str)
+        else:
+            frame[key] = pd.to_numeric(frame[key], errors="coerce")
 
 
 def load_manifest_frames(manifest: TrainingManifest) -> dict[str, pd.DataFrame]:
@@ -327,8 +345,8 @@ def load_manifest_frames(manifest: TrainingManifest) -> dict[str, pd.DataFrame]:
     return {source.dataset_id: load_source(source) for source in manifest.sources}
 
 
-def load_population_frames(manifest: TrainingManifest, feature_columns: Sequence[str]) -> pd.DataFrame:
-    """Every feature row of every source, tagged by ``dataset_id``.
+def population_batch_stats(manifest: TrainingManifest, feature_columns: Sequence[str]) -> dict[str, BatchStats]:
+    """Per-batch statistics of every feature row of every source, keyed by ``dataset_id``.
 
     This is the population per-batch statistics are estimated from.
     :func:`load_source` returns only the rows an annotator happened to label,
@@ -337,16 +355,22 @@ def load_population_frames(manifest: TrainingManifest, feature_columns: Sequence
     statistics came from the labelled subset is asked to predict in
     coordinates it was never trained in.
 
-    Only ``feature_columns`` are read, so this costs a column subset of each
-    features CSV rather than a second copy of it.
+    Each source's ``feature_columns`` are streamed from its features table and
+    reduced to median and MAD exactly (``stream_batch_stats``), so no plate is
+    ever held in memory; pass the result to ``normalize_per_batch`` as
+    ``population_stats``.
     """
+    from bfs2.classification.batch_normalization import stream_batch_stats
+    from bfs2.classification.feature_table import FeatureTable
+
     columns = list(feature_columns)
-    parts: list[pd.DataFrame] = []
+    stats: dict[str, BatchStats] = {}
     for source in manifest.sources:
         path = Path(source.features_csv)
         if not path.exists():
             raise FileNotFoundError(f"Features CSV not found for dataset {source.dataset_id!r}: {path}")
-        available = set(pd.read_csv(path, nrows=0).columns)
+        table = FeatureTable.open(path)
+        available = set(table.columns)
         missing = [c for c in columns if c not in available]
         if missing:
             raise ValueError(
@@ -355,15 +379,15 @@ def load_population_frames(manifest: TrainingManifest, feature_columns: Sequence
                 "uses. Pool projects built from one feature configuration, or train with "
                 "batch_normalize=False."
             )
-        part = pd.read_csv(path, usecols=columns)
-        part[DATASET_COLUMN] = source.dataset_id
-        parts.append(part)
-    population = pd.concat(parts, ignore_index=True)
+        [(_, source_stats)] = stream_batch_stats(
+            functools.partial(table.iter_frames, columns), columns, dataset_id=source.dataset_id
+        )
+        stats[source.dataset_id] = source_stats
     logger.info(
-        f"Read {len(population)} feature row(s) from {len(manifest.sources)} project(s) "
+        f"Read {sum(s.n_rows for s in stats.values())} feature row(s) from {len(manifest.sources)} project(s) "
         "as the per-batch statistics population"
     )
-    return population
+    return stats
 
 
 def check_prerequisites(frames: dict[str, pd.DataFrame]) -> dict[str, Any]:

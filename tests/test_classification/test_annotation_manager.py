@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 
 from bfs2.classification.annotation_manager import CellAnnotation as Annotation
+from bfs2.classification.annotation_manager import CellAnnotationManager
 from bfs2.classification.annotation_manager import CellAnnotationManager as AnnotationManager
 
 
@@ -280,3 +281,48 @@ class TestAnnotationManager:
         assert len(manager) == 0
         # Class names should be preserved
         assert "healthy" in manager.class_names
+
+
+def _legacy_rows_imported(df, **kwargs):
+    """from_dataframe as it was (iterrows), for the comparison below."""
+    from ._legacy_classification import legacy_from_dataframe
+
+    manager = CellAnnotationManager(class_names=["unlabeled"])
+    count = legacy_from_dataframe(manager, df.copy(), **kwargs)
+    return count, manager
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("case", range(5))
+def test_from_dataframe_imports_what_the_iterrows_version_imported(monkeypatch, case):
+    rng = np.random.default_rng(case)
+    n = 200
+    frame = pd.DataFrame(
+        {
+            "object_id": rng.integers(1, 50, n).astype(float),
+            "timepoint": rng.integers(0, 5, n),
+            "class_label": rng.choice(["A", " B ", "uncertain", "", None, "Uncertain"], n),
+        }
+    )
+    frame.loc[rng.random(n) < 0.05, "object_id"] = np.nan
+    if case >= 1:
+        frame["scene_id"] = rng.choice(["S0", "S1", None], n)
+        frame["label_id"] = np.where(rng.random(n) < 0.5, rng.integers(1, 9, n), np.nan)
+    if case >= 2:
+        frame["dataset_id"] = rng.choice(["p1", "p2", None], n)
+    if case == 3:
+        # All numeric: iterrows hands out floats, so class 2 is the label "2.0".
+        frame = frame.drop(columns=["scene_id", "dataset_id"])
+        frame["class_label"] = rng.integers(1, 4, n)
+    if case == 4:
+        frame = frame.rename(columns={"class_label": "predicted_class"})
+    expected_count, expected = _legacy_rows_imported(frame)
+
+    monkeypatch.setattr(pd.DataFrame, "iterrows", lambda self: pytest.fail("from_dataframe used iterrows"))
+    manager = CellAnnotationManager(class_names=["unlabeled"])
+    count = manager.from_dataframe(frame.copy())
+
+    assert count == expected_count
+    assert manager.class_names == expected.class_names
+    columns = ["object_id", "timepoint", "class_label", "class_id", "label_id", "scene_id", "dataset_id", "source"]
+    pd.testing.assert_frame_equal(manager.to_dataframe()[columns], expected.to_dataframe()[columns])

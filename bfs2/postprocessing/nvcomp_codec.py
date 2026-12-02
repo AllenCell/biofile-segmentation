@@ -17,7 +17,6 @@ import itertools
 import logging
 import os
 import threading
-from collections.abc import Sequence
 from typing import Any
 
 import numcodecs
@@ -93,49 +92,6 @@ def _as_uint8_view(buf: Any) -> Any:
         arr = np.ascontiguousarray(buf)
         return arr.view(np.uint8).reshape(-1)
     return np.frombuffer(bytes(buf), dtype=np.uint8)
-
-
-def decode_zstd_strips_on_gpu(
-    frames: Sequence[Any],
-    shape: tuple[int, ...],
-    source_dtype: np.dtype,
-    target_dtype: np.dtype,
-    device_id: int,
-) -> Any:
-    """Decode a TIFF's zstd strips on *device_id* into a device volume of *target_dtype*.
-
-    *frames* are the individual compressed strips. They are uploaded in one
-    copy, batch-decoded -- 6,972 strips at 12.85 GB/s measured -- and converted
-    on the device, so the uncompressed volume never crosses PCIe upward and
-    never touches the CPU. Returns a C-contiguous device array of *shape* that
-    encode_batch_on_gpu takes as-is.
-    """
-    cupy = _get_cupy()
-    if cupy is None:
-        raise RuntimeError("GPU decode needs cupy")
-    _set_cuda_device(device_id)
-    codec = get_nvcomp_codec(device_id, 1 << 22)
-    with cupy.cuda.Device(device_id) as device:
-        sizes = [len(frame) for frame in frames]
-        packed_host = _staging_buffer(None, sum(sizes))
-        offset = 0
-        for frame, size in zip(frames, sizes, strict=True):
-            packed_host[offset : offset + size] = np.frombuffer(memoryview(frame), dtype=np.uint8)
-            offset += size
-        packed = cupy.asarray(packed_host)
-        views = []
-        offset = 0
-        for size in sizes:
-            views.append(packed[offset : offset + size])
-            offset += size
-        decoded = codec.decode(nvcomp.as_arrays(views))
-        device.synchronize()
-        frames = [cupy.asarray(item).view(np.uint8) for item in decoded]
-        volume = cupy.concatenate(frames).view(source_dtype).reshape(shape)
-        del packed, views, decoded, frames
-        if volume.dtype != target_dtype:
-            volume = volume.astype(target_dtype)
-        return cupy.ascontiguousarray(volume)
 
 
 # nvCOMP refuses any single input of 2 GiB or more: ``configure_compression``

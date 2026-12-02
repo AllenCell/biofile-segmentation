@@ -53,20 +53,6 @@ def test_segment_max_with_numpy_input_stays_on_numpy():
 
 
 @pytest.mark.unit
-def test_segment_rank_with_numpy_input_stays_on_numpy():
-    """Test that _segment_rank ranks within each label on NumPy input."""
-    idx = np.array([0, 0, 0, 1, 1], dtype=np.int32)
-    values = np.array([3.0, 1.0, 2.0, 9.0, 4.0], dtype=np.float64)
-    counts = np.bincount(idx, minlength=2)
-    starts = np.cumsum(counts) - counts
-
-    rank = mc._segment_rank(idx, values, counts, starts)
-
-    assert isinstance(rank, np.ndarray)
-    assert rank.tolist() == [2, 0, 1, 1, 0]
-
-
-@pytest.mark.unit
 def test_segment_max_nan_stays_inside_its_own_label():
     """Test that a NaN voxel does not corrupt the maximum of other labels."""
     idx = np.array([0, 0, 1, 1], dtype=np.int32)

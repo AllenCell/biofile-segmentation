@@ -45,6 +45,7 @@ import re
 import sys
 import threading
 import time
+from collections.abc import Callable, Sequence
 from concurrent.futures import (
     FIRST_COMPLETED,
     Future,
@@ -64,9 +65,11 @@ from ..config.params_io import get_param
 from ..utils.channel_naming import parse_channel_index
 from ..utils.path_utils import safe_path_exists, win_safe_path
 from ..utils.stop_flag import StopProcessing, is_stop_requested
+from .feature_tables import FeaturePartStore, stream_final_tables
 from .image_readers import MaskReader, RawReader
 from .image_utils import _extract_timepoint_from_filename
 from .measurement_pipeline import process_timepoint
+from .slab_reductions import DEFAULT_SLAB_VOXELS, plan_zslabs
 
 # Default CP GPU slot count when caller does not provide cp_gpu_slots.
 _DEFAULT_CP_GPU_SLOTS = 1
@@ -149,9 +152,13 @@ def _cleanup_cp_gpu_resources() -> None:
 # CellProfiler measurement integration
 try:
     from .cp_measure_wrapper import (
+        CPMaskPrep,
         CPMeasureConfig,
         check_cp_measure_available,
         convert_cp_results_to_dataframe,
+        cp_intensity_scale,
+        normalize_cp_image,
+        prepare_cp_mask,
         run_cp_measurements,
     )
 
@@ -504,55 +511,170 @@ def _normalize_gpu_devices(devices: list[int] | tuple[int, ...] | None, fallback
     return normalized
 
 
-def estimate_tp_bytes(raw_args: tuple, mask_args: tuple, t_probe: int, probe_channel: int) -> int:
-    """
-    Estimate memory footprint (bytes) for a single timepoint.
+# Peak host memory of one process_timepoint, which reduces a timepoint one z-slab at a time
+# (slab_reductions): it scales with the slab, the run structure of the mask and the number
+# of labels, not with the volume. Fitted to tracemalloc peaks of the real function on
+# synthetic stacks (scale_c a2s_measure.py: 48 configurations of path, foreground, mask
+# dtype, channels and slab size, plus a 169k-label mask) and never below them.
+_STREAM_IMAGE_BYTES_PER_VOXEL = 8  # float32 channel slab + its on-disk read while converting
+_STREAM_GPU_BYTES_PER_VOXEL = 4  # GPU path: the int32 local-label slab staged for upload
+_STREAM_CPU_BYTES_PER_VOXEL = 1  # CPU path: foreground mask
+_STREAM_CPU_BYTES_PER_FG_VOXEL = 29  # CPU path: global ids (int64), values (f32+f64), one coordinate
+_STREAM_BYTES_PER_RUN = 40  # SlabLabels: run starts/lengths (int64), values, local ids, foreground copies
+_STREAM_SLACK_BYTES_PER_VOXEL = 4
+_STREAM_FIXED_BYTES = 2 * 2**20
+_STREAM_BYTES_PER_LABEL = (64.0, 160.0)  # label registry + per-channel accumulators and results: a + b*C
+_PROBE_SLABS = 8  # slabs sampled for the foreground/run/label statistics
 
-    Loads one timepoint's mask and raw image to determine typical memory usage.
-    Used for calculating memory-aware in-flight task limits.
+
+def _streamed_host_peak_bytes(
+    *,
+    gpu: bool,
+    mask_itemsize: int,
+    fg_fraction: float,
+    run_fraction: float,
+    n_channels: int,
+    slab_voxels: int,
+    n_labels: int,
+) -> float:
+    """Peak host bytes of one streamed ``process_timepoint`` call.
+
+    Per slab voxel: the mask slab, a change mask, one float32 slab per channel (all
+    channels of a slab are read together), the GPU path's staged local labels or the CPU
+    path's per-foreground-voxel temporaries, and ~40 B per run of equal labels. Per label:
+    the registry plus each channel's accumulators and result columns.
+    """
+    fg = min(1.0, max(0.0, float(fg_fraction)))
+    runs = min(1.0, max(0.0, float(run_fraction)))
+    per_voxel = (
+        mask_itemsize
+        + 1
+        + _STREAM_IMAGE_BYTES_PER_VOXEL * max(1, int(n_channels))
+        + (_STREAM_GPU_BYTES_PER_VOXEL if gpu else _STREAM_CPU_BYTES_PER_VOXEL + _STREAM_CPU_BYTES_PER_FG_VOXEL * fg)
+        + _STREAM_BYTES_PER_RUN * runs
+        + _STREAM_SLACK_BYTES_PER_VOXEL
+    )
+    a, b = _STREAM_BYTES_PER_LABEL
+    return per_voxel * slab_voxels + _STREAM_FIXED_BYTES + (a + b * max(1, int(n_channels))) * max(0, int(n_labels))
+
+
+def _row_runs(mask_slab: np.ndarray) -> int:
+    """Runs of equal labels in a slab, broken at row starts (what SlabLabels builds)."""
+    flat = np.ascontiguousarray(mask_slab).reshape(-1)
+    if flat.size == 0:
+        return 0
+    change = np.empty(flat.size, dtype=bool)
+    change[0] = True
+    np.not_equal(flat[1:], flat[:-1], out=change[1:])
+    change[:: mask_slab.shape[-1]] = True
+    return int(np.count_nonzero(change))
+
+
+#: Host bytes per voxel at the peak of ``RawReader.get_channel`` (tracemalloc, float32
+#: result held): the normalisation's temporaries come on top of the 4 B/voxel kept.
+_WHOLE_CHANNEL_LOAD_BYTES_PER_VOXEL = {"none": 6, "minmax": 14, "percentile": 26}
+
+
+def estimate_tp_bytes(
+    raw_args: tuple,
+    mask_args: tuple,
+    t_probe: int,
+    probe_channel: int,
+    *,
+    gpu: bool = True,
+    n_channels: int = 1,
+    slab_voxels: int = DEFAULT_SLAB_VOXELS,
+    channels: Sequence[int] | None = None,
+) -> int:
+    """
+    Estimate the peak host memory (bytes) one timepoint's worker holds.
+
+    Reads up to eight evenly spaced z-slabs of the probe mask -- never the whole volume,
+    which at 100 Gvox would not fit -- for its dtype, foreground fraction, runs and labels,
+    and sizes the worker with :func:`_streamed_host_peak_bytes`. Used for the memory-aware
+    in-flight task limit, so it must not undercount: every in-flight task holds its slab
+    while it waits for a GPU slot (the GPU semaphore covers only the compute).
 
     Parameters
     ----------
     raw_args : tuple
-        Arguments for RawReader constructor: (raw, raw_pattern, norm, p_low, p_high)
+        Arguments for RawReader constructor. Only headers are read: a channel that
+        cannot be streamed by page range (BioImage formats, min/max or percentile
+        normalisation, irregular TIFF layouts) is held whole as float32, and counted so.
     mask_args : tuple
         Arguments for MaskReader constructor: (masks, mask_pattern)
     t_probe : int
         Timepoint index to probe (typically t_start)
     probe_channel : int
-        Channel index to probe (typically channels[0])
+        First measured channel; with ``n_channels``, the channels when ``channels`` is not given.
+    gpu : bool
+        Whether the worker reduces on the GPU (no per-voxel CPU temporaries on the host).
+    n_channels : int
+        Channels measured per timepoint.
+    slab_voxels : int
+        The worker's slab size.
+    channels : sequence of int, optional
+        The channels measured per timepoint.
 
     Returns
     -------
     int
-        Estimated bytes per timepoint (minimum 1)
-        Sum of raw image and mask array sizes
-
-    Notes
-    -----
-    Original: lines 527-534
-
-    Uses ThreadPoolExecutor to load mask and image in parallel.
-    Returns sum of nbytes for both arrays.
-
-    Examples
-    --------
-    >>> raw_args = ("/data/raw", "T{t:03d}.tif", "none", 1.0, 99.0)
-    >>> mask_args = ("/data/masks", "mask_T{t:03d}.tif")
-    >>> bytes_tp = estimate_tp_bytes(raw_args, mask_args, 0, 0)
-    >>> print(f"Estimated: {bytes_tp / 1e6:.1f} MB")
+        Estimated peak bytes per timepoint (minimum 1).
     """
     raw_reader = RawReader(*raw_args)
+    measured = list(channels) if channels is not None else [probe_channel + i for i in range(max(1, int(n_channels)))]
+
+    def _streams(ch: int) -> bool:
+        try:
+            return raw_reader.streams_channel(t_probe, ch)
+        except FileNotFoundError:
+            return False  # counted whole: never undercount
+
+    whole_channels = sum(1 for ch in measured if not _streams(ch))
     mask_reader = MaskReader(*mask_args)
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        fi = pool.submit(raw_reader.get_channel, t_probe, probe_channel)
-        fm = pool.submit(mask_reader.get, t_probe)
-        img = fi.result()
-        msk = fm.result()
-
-    bytes_tp = int(img.nbytes + msk.nbytes)
-    return max(bytes_tp, 1)
+    mask_whole = not mask_reader.streams(t_probe)
+    with mask_reader.slab_source(t_probe) as src:
+        z_size, y_size, x_size = src.shape
+        plane = y_size * x_size
+        slabs = plan_zslabs(z_size, plane, slab_voxels)
+        if not slabs:
+            return 1
+        picks = sorted({round(i * (len(slabs) - 1) / max(1, _PROBE_SLABS - 1)) for i in range(_PROBE_SLABS)})
+        sampled = fg = runs = labels = 0
+        itemsize = 1
+        for i in picks:
+            z0, z1 = slabs[i]
+            slab = src.read(z0, z1)
+            itemsize = int(slab.dtype.itemsize)
+            sampled += int(slab.size)
+            fg += int(np.count_nonzero(slab))
+            runs += _row_runs(slab)
+            labels += int(np.unique(slab).size)
+    if sampled == 0:
+        return 1
+    slab_vox = (slabs[0][1] - slabs[0][0]) * plane
+    # Another timepoint can hold more objects than the probe: leave headroom. The label
+    # count over-counts objects spanning sampled slabs, which only errs high.
+    peak = _streamed_host_peak_bytes(
+        gpu=gpu,
+        mask_itemsize=itemsize,
+        fg_fraction=min(1.0, 1.25 * fg / sampled + 0.05),
+        run_fraction=min(1.0, 1.25 * runs / sampled + 0.01),
+        n_channels=n_channels,
+        slab_voxels=slab_vox,
+        n_labels=int(1.25 * labels * len(slabs) / len(picks)),
+    )
+    # Sources that are not streamed hold the whole float32 volume for the timepoint
+    # (ArrayZSlabSource), and loading one of them peaks above that while it normalises.
+    volume_voxels = z_size * plane
+    if whole_channels:
+        load_peak = _WHOLE_CHANNEL_LOAD_BYTES_PER_VOXEL.get(
+            str(raw_reader.norm), max(_WHOLE_CHANNEL_LOAD_BYTES_PER_VOXEL.values())
+        )
+        peak += (whole_channels * 4 + max(0, load_peak - 4)) * volume_voxels
+    if mask_whole:
+        peak += volume_voxels * itemsize
+    return max(int(math.ceil(peak)), 1)
 
 
 def parse_channels(arg: str) -> list[int]:
@@ -824,7 +946,15 @@ def run_feature_extraction(args) -> None:
 
     # Probe memory footprint using detected probe timepoint
     try:
-        bytes_per_tp = estimate_tp_bytes(raw_args, mask_args, t_probe, channels[0])
+        bytes_per_tp = estimate_tp_bytes(
+            raw_args,
+            mask_args,
+            t_probe,
+            channels[0],
+            gpu=bool(gpu and gpu_metrics),
+            n_channels=len(channels),
+            channels=channels,
+        )
     except Exception as e:
         sys.stderr.write(f"[warn] probe failed: {e}; inflight == workers\n")
         bytes_per_tp = None
@@ -1104,6 +1234,29 @@ def _abort_on_gpu_task_failures(failures: list[FeatureTaskFailure]) -> None:
     )
 
 
+def _abort_on_cp_task_failures(failures: list[FeatureTaskFailure]) -> None:
+    """Refuse to write the combined table when any CellProfiler timepoint failed.
+
+    The CP stage used to log a warning per failure and continue, so the failed
+    timepoints' CP columns were NaN in a table the run reported as complete (an
+    out-of-memory error included). Called after the CP queue drains, before the
+    per-scene tables are combined into the output file.
+    """
+    if not failures:
+        return
+    shown = "\n  ".join(
+        f"scene {f.scene_id} (idx {f.scene_idx}), t={f.timepoint if f.timepoint >= 0 else 'all'}: {f.error}"
+        for f in failures[:10]
+    )
+    more = "" if len(failures) <= 10 else f"\n  ... and {len(failures) - 10} more"
+    raise RuntimeError(
+        f"{len(failures)} CellProfiler measurement task(s) failed, so their CP columns would be NaN "
+        f"while the run reported success. Refusing to write a partial feature table.\n"
+        f"  {shown}{more}\n"
+        f"Fix the cause above (or disable the failing CP measurement) and re-run feature extraction."
+    )
+
+
 def _run_gpu_features_flat(
     tasks: list[tuple],
     gpu_devices: list[int],
@@ -1112,8 +1265,13 @@ def _run_gpu_features_flat(
     prefetch: int | None,
     mem_budget_gb: float | None,
     project_root: Path | None = None,
+    sink: Callable[[int, str, str, int, pd.DataFrame], None] | None = None,
 ) -> tuple[dict[tuple[int, str], list[pd.DataFrame]], list[FeatureTaskFailure]]:
     """Run GPU feature extraction for ALL tasks in a single flat queue.
+
+    With ``sink``, each finished frame goes to ``sink(scene_idx, scene_id, comp_label,
+    timepoint, df)`` as it arrives (the pipeline writes it to Parquet) instead of being
+    kept in the returned dict, so the main process does not hold every frame.
 
     Each task is a tuple:
         (scene_id, scene_idx, comp_label, comp_idx, timepoint,
@@ -1133,7 +1291,15 @@ def _run_gpu_features_flat(
     first = tasks[0]
     _scene_id, _si, _cl, _ci, tp0, raw_args0, mask_args0, channels0 = first[:8]
     try:
-        bytes_per_tp = estimate_tp_bytes(raw_args0, mask_args0, tp0, channels0[0])
+        bytes_per_tp = estimate_tp_bytes(
+            raw_args0,
+            mask_args0,
+            tp0,
+            channels0[0],
+            gpu=bool(first[9]),
+            n_channels=len(channels0),
+            channels=channels0,
+        )
     except Exception:
         bytes_per_tp = None
 
@@ -1155,10 +1321,11 @@ def _run_gpu_features_flat(
         inflight_cap = max(1, min(max_by_ram, user_prefetch))
     inflight_cap = max(1, min(inflight_cap, max(1, effective_workers) * 4))
 
+    est = "unknown" if bytes_per_tp is None else f"{bytes_per_tp / 1024**3:.2f} GiB"
     sys.stderr.write(
         f"[info] Flat queue: {total_tasks} tasks, {effective_workers} workers, "
         f"inflight_cap={inflight_cap}, devices={gpu_devices}, "
-        f"slots_per_device={gpu_slots_per_device}\n"
+        f"slots_per_device={gpu_slots_per_device}, host_peak_per_task={est}\n"
     )
 
     results: dict[tuple[int, str], list[pd.DataFrame]] = {}
@@ -1285,8 +1452,10 @@ def _run_gpu_features_flat(
                 pbar.update(1)
                 if df is not None:
                     df = _postprocess_gpu_df(df, scene_id, voxel_um3, voxel_xy_um, voxel_z_um, source_suffix)
-                    key = (scene_idx, comp_label)
-                    results.setdefault(key, []).append(df)
+                    if sink is not None:
+                        sink(scene_idx, str(scene_id), str(comp_label), int(timepoint), df)
+                    else:
+                        results.setdefault((scene_idx, comp_label), []).append(df)
 
             # Refill
             while len(pending) < inflight_cap:
@@ -1527,6 +1696,19 @@ def _load_direct(path: str) -> np.ndarray:
     return data
 
 
+def _report_colocalization_pair(cp_config: CPMeasureConfig, channel_list: list[int]) -> None:
+    """Say which channel pair colocalization measures, or that it cannot run."""
+    if not cp_config.colocalization_enabled():
+        return
+    if len(channel_list) < 2:
+        sys.stderr.write(
+            f"[warn] Colocalization needs two channels but only {channel_list} is selected; "
+            "no Correlation columns will be written. Select a second channel to measure it.\n"
+        )
+    else:
+        sys.stderr.write(f"[info] Colocalization pair per compartment: C{channel_list[0]} x C{channel_list[1]}\n")
+
+
 def _process_timepoint_cp_unified(
     timepoint: int,
     compartment_specs: list[dict],
@@ -1655,6 +1837,45 @@ def _process_timepoint_cp_unified(
                 # Fallback to current/default device if explicit binding fails.
                 pass
 
+        def _measure(
+            run_config: CPMeasureConfig,
+            run_mask: np.ndarray,
+            run_image: np.ndarray,
+            run_second_mask: np.ndarray | None,
+            run_timing_context: str,
+            preps: dict[str, CPMaskPrep],
+            run_second_image: np.ndarray | None = None,
+            run_image_scale: int | None = None,
+        ) -> dict[str, object]:
+            # Relabel each mask once per compartment (not once per channel x run):
+            # the first call creates the prep, later calls reuse it.
+            if "mask" not in preps:
+                preps["mask"] = prepare_cp_mask(run_mask, use_gpu=run_config.use_gpu)
+            second_prep = None
+            if run_second_mask is not None:
+                if run_second_mask is run_mask:
+                    second_prep = preps["mask"]
+                else:
+                    if "second" not in preps:
+                        preps["second"] = prepare_cp_mask(
+                            run_second_mask, use_gpu=preps["mask"].relabeled_gpu is not None
+                        )
+                    second_prep = preps["second"]
+            return run_cp_measurements(
+                mask=run_mask,
+                image=run_image,
+                config=run_config,
+                second_image=run_second_image,
+                second_mask=run_second_mask,
+                timing_context=run_timing_context,
+                gpu_device=gpu_device,
+                mask_prep=preps["mask"],
+                second_mask_prep=second_prep,
+                image_norm=run_image,
+                second_image_norm=run_second_image,
+                image_scale=run_image_scale,
+            )
+
         def _run_cp_with_optional_gpu_slot(
             *,
             run_config: CPMeasureConfig,
@@ -1662,7 +1883,10 @@ def _process_timepoint_cp_unified(
             run_image: np.ndarray,
             run_second_mask: np.ndarray | None,
             run_timing_context: str,
+            preps: dict[str, CPMaskPrep],
             lock_gpu: bool = True,
+            run_second_image: np.ndarray | None = None,
+            run_image_scale: int | None = None,
         ) -> dict[str, object]:
             if not run_config.any_enabled():
                 return {}
@@ -1676,25 +1900,48 @@ def _process_timepoint_cp_unified(
                     wait_s = time.perf_counter() - t_wait
                     if run_config.timing_logs and wait_s > 1e-3:
                         sys.stderr.write(f"[timing] CP [{run_timing_context}] wait_gpu_slot: {wait_s:.4f}s\n")
-                    return run_cp_measurements(
-                        mask=run_mask,
-                        image=run_image,
-                        config=run_config,
-                        second_image=None,
-                        second_mask=run_second_mask,
-                        timing_context=run_timing_context,
-                        gpu_device=gpu_device,
+                    return _measure(
+                        run_config,
+                        run_mask,
+                        run_image,
+                        run_second_mask,
+                        run_timing_context,
+                        preps,
+                        run_second_image,
+                        run_image_scale,
                     )
 
-            return run_cp_measurements(
-                mask=run_mask,
-                image=run_image,
-                config=run_config,
-                second_image=None,
-                second_mask=run_second_mask,
-                timing_context=run_timing_context,
-                gpu_device=gpu_device,
+            return _measure(
+                run_config,
+                run_mask,
+                run_image,
+                run_second_mask,
+                run_timing_context,
+                preps,
+                run_second_image,
+                run_image_scale,
             )
+
+        # Normalise each channel once per timepoint (it used to be redone for every
+        # compartment and every run); the normalised copy replaces the raw one. The
+        # source's intensity scale is kept for Costes, which searches in its steps.
+        image_scales: dict[int, int] = {}
+        for idx, (raw_image, is_ch_specific) in list(raw_images.items()):
+            image_scales[idx] = cp_intensity_scale(raw_image)
+            raw_images[idx] = (normalize_cp_image(raw_image), is_ch_specific)
+        del raw_image
+
+        # Colocalization: one channel pair per compartment -- the first two
+        # selected channels -- measured in the first channel's main run.
+        coloc_channel = (
+            channel_specs[1]["idx"] if cp_config.colocalization_enabled() and len(channel_specs) > 1 else None
+        )
+        if coloc_channel is not None and coloc_channel not in raw_images:
+            sys.stderr.write(
+                f"[warn] colocalization: no image for C{coloc_channel} at t={timepoint}; "
+                f"no Correlation columns for this timepoint\n"
+            )
+            coloc_channel = None
 
         for comp in compartment_specs:
             label = comp["label"]
@@ -1702,6 +1949,8 @@ def _process_timepoint_cp_unified(
                 continue
             mask = masks[label]
             neighbor_mask = neighbor_masks.get(label)
+            # One relabel per compartment, shared by every channel and run below.
+            preps: dict[str, CPMaskPrep] = {}
 
             # Track the first successfully processed channel DataFrame for this
             # compartment so mask-only columns can be copied to subsequent channels.
@@ -1737,6 +1986,7 @@ def _process_timepoint_cp_unified(
                         enable_manders=False,
                         enable_costes=False,
                         enable_rwc=False,
+                        enable_coloc_overlap=False,
                         enable_overlap=False,
                         enable_neighbors=False,
                         enable_sizeshape=True,
@@ -1746,6 +1996,7 @@ def _process_timepoint_cp_unified(
                     sizeshape_only_config = None
 
                 cp_results: dict[str, object] = {}
+                pair_channel = coloc_channel if ch_i == 0 else None
 
                 if main_config.any_enabled():
                     needs_second_mask = main_config.enable_neighbors or main_config.enable_overlap
@@ -1757,6 +2008,9 @@ def _process_timepoint_cp_unified(
                         run_image=image,
                         run_second_mask=second_mask,
                         run_timing_context=main_context,
+                        preps=preps,
+                        run_second_image=raw_images[pair_channel][0] if pair_channel is not None else None,
+                        run_image_scale=image_scales[ch["idx"]],
                     )
                     cp_results.update(main_results)
 
@@ -1768,6 +2022,7 @@ def _process_timepoint_cp_unified(
                         run_image=image,
                         run_second_mask=None,
                         run_timing_context=sizeshape_context,
+                        preps=preps,
                         lock_gpu=False,
                     )
                     for k, v in sizeshape_results.items():
@@ -1796,6 +2051,7 @@ def _process_timepoint_cp_unified(
                     mask_type=label,
                     scene_id=scene_id,
                     spacing=cp_config.spacing,
+                    coloc_channel=pair_channel,
                 )
 
                 if cp_df.empty:
@@ -1900,9 +2156,14 @@ def _process_timepoint_cp_unified(
         sys.stderr.write(f"[timing] CP unified {_timing_scene}|T{timepoint}: {time.perf_counter() - t0:.2f}s\n")
 
     except Exception as e:
+        # Re-raised, not swallowed: returning [] here made a failed timepoint (an
+        # out-of-memory error included) indistinguishable from one with no objects,
+        # so its CP columns went NaN while the run reported success. The caller
+        # records the failure and refuses to write the combined table.
         import logging
 
-        logging.getLogger(__name__).warning(f"CellProfiler measurement failed for {scene_id} T{timepoint}: {e}")
+        logging.getLogger(__name__).error(f"CellProfiler measurement failed for {scene_id} T{timepoint}: {e}")
+        raise
 
     return results
 
@@ -2487,18 +2748,23 @@ def _read_scene_csvs(scene_csvs: list[tuple[int, Path]]) -> list[pd.DataFrame]:
         except Exception as exc:
             unreadable.append(f"{csv_path}: {type(exc).__name__}: {exc}")
     if missing or unreadable:
-        lost = len(missing) + len(unreadable)
-        detail = "\n  ".join([f"missing: {m}" for m in missing[:10]] + [f"unreadable: {u}" for u in unreadable[:10]])
-        more = "" if lost <= 20 else f"\n  ... and {lost - 20} more"
-        raise RuntimeError(
-            f"Feature combination would drop {lost} of {len(scene_csvs)} scene(s), keeping only "
-            f"{len(dfs)}. Per-scene CSVs are written immediately before being recorded, so a "
-            f"missing or unreadable one means those features were lost -- writing the combined "
-            f"table anyway would silently ship a partial result.\n  {detail}{more}\n"
-            f"Check the log above for the failing scene(s), free disk space, then re-run "
-            f"feature extraction for this project."
-        )
+        _raise_lost_scene_csvs(missing, unreadable, len(scene_csvs), len(dfs))
     return dfs
+
+
+def _raise_lost_scene_csvs(missing: list[str], unreadable: list[str], n_scenes: int, n_kept: int) -> None:
+    """Refuse to combine when per-scene CSVs are missing or unreadable (see _read_scene_csvs)."""
+    lost = len(missing) + len(unreadable)
+    detail = "\n  ".join([f"missing: {m}" for m in missing[:10]] + [f"unreadable: {u}" for u in unreadable[:10]])
+    more = "" if lost <= 20 else f"\n  ... and {lost - 20} more"
+    raise RuntimeError(
+        f"Feature combination would drop {lost} of {n_scenes} scene(s), keeping only "
+        f"{n_kept}. Per-scene CSVs are written immediately before being recorded, so a "
+        f"missing or unreadable one means those features were lost -- writing the combined "
+        f"table anyway would silently ship a partial result.\n  {detail}{more}\n"
+        f"Check the log above for the failing scene(s), free disk space, then re-run "
+        f"feature extraction for this project."
+    )
 
 
 def _resolve_timepoint_range(params: dict) -> tuple[int, int | None]:
@@ -2534,6 +2800,135 @@ def _resolve_timepoint_range(params: dict) -> tuple[int, int | None]:
         return t_start, int(t_stop_raw)
     except (TypeError, ValueError):
         return t_start, None
+
+
+def _dual_nuclei_channels(params: dict) -> tuple[int, int] | None:
+    """(primary, secondary) nuclei channels for the dual-nuclei ratio columns, or None."""
+
+    def _parse_channel_idx(raw: object) -> int | None:
+        text = str(raw).strip().lower()
+        if text in {"", "none", "null"}:
+            return None
+        return int(text)
+
+    try:
+        _primary_nuc_raw = params.get("nuclei_channel_index", "")
+        _secondary_nuc_raw = params.get("nuclei_channel_index_secondary", "")
+        _primary_nuc = _parse_channel_idx(_primary_nuc_raw)
+        _secondary_nuc = _parse_channel_idx(_secondary_nuc_raw)
+    except (TypeError, ValueError):
+        sys.stderr.write(
+            f"[warn] Invalid nuclei channel indices "
+            f"(primary={_primary_nuc_raw!r}, secondary={_secondary_nuc_raw!r}); "
+            "skipping dual-nuclei derived features. "
+            "Use integer channel indices or -1/None for disabled.\n"
+        )
+        return None
+    if (
+        _primary_nuc is not None
+        and _secondary_nuc is not None
+        and _secondary_nuc >= 0
+        and _secondary_nuc != _primary_nuc
+    ):
+        return _primary_nuc, _secondary_nuc
+    return None
+
+
+def _delete_scene_csvs(scene_csvs: list[tuple[int, Path]]) -> None:
+    for _, _csv_path in scene_csvs:
+        try:
+            if safe_path_exists(_csv_path):
+                Path(win_safe_path(_csv_path)).unlink()
+        except Exception:
+            pass
+
+
+def _combine_in_memory(
+    scene_csvs: list[tuple[int, Path]],
+    output_file: Path,
+    *,
+    existing_scene_timepoints: set[tuple[str, int]],
+    dual_nuclei: tuple[int, int] | None,
+    split_by_scene: bool,
+    compartments: list[dict],
+    params: dict,
+) -> tuple[int, int, list[str], list[Path], list[Path]]:
+    """Combine every scene in one DataFrame (feat_skip_if_exists merges, shared scene ids).
+
+    Returns ``(total_objects, num_features, feature_names, per_scene_files,
+    per_compartment_files)``.
+    """
+    scene_csvs.sort(key=lambda x: x[0])
+    if scene_csvs:
+        _dfs = _read_scene_csvs(scene_csvs)
+        if _dfs:
+            _final_df = pd.concat(_dfs, ignore_index=True)
+            # Skip-if-exists removed the already-measured (scene, timepoint) pairs
+            # from the task list, so _final_df holds ONLY the newly measured ones.
+            # Writing it straight out deleted every row the previous run produced.
+            if existing_scene_timepoints:
+                _final_df = merge_retained_feature_rows(output_file, _final_df)
+            # Sort by scene, timepoint, object_id (numeric, not lexicographic)
+            _sort_cols = [c for c in ["scene_id", "timepoint", "object_id"] if c in _final_df.columns]
+            if _sort_cols:
+                for _sc in ["object_id", "timepoint"]:
+                    if _sc in _final_df.columns:
+                        _final_df[_sc] = pd.to_numeric(_final_df[_sc], errors="coerce")
+                _final_df = _final_df.sort_values(_sort_cols, ignore_index=True)
+
+            if dual_nuclei is not None:
+                try:
+                    from bfs2.features.dual_nuclei import append_dual_nuclei_ratio_features
+
+                    append_dual_nuclei_ratio_features(_final_df, dual_nuclei[0], dual_nuclei[1])
+                except Exception as _dn_err:
+                    sys.stderr.write(f"[warn] Dual nuclei derived features failed: {_dn_err}\n")
+
+            _write_feature_csv(_final_df, win_safe_path(output_file), index=False)
+            sys.stderr.write(f"[info] Combined {len(_dfs)} scene(s) -> {len(_final_df)} rows in {output_file.name}\n")
+        _delete_scene_csvs(scene_csvs)
+
+    # Split output by scene if requested
+    per_scene_files: list[Path] = []
+    if split_by_scene and safe_path_exists(output_file):
+        try:
+            full_df = pd.read_csv(win_safe_path(output_file))
+            if "scene_id" in full_df.columns:
+                import re as _re
+
+                scene_groups = full_df.groupby("scene_id", sort=True)
+                for scene_name, scene_df in scene_groups:
+                    safe_scene = _re.sub(r'[<>:"/\\|?*]+', "_", str(scene_name)).strip(" .")
+                    safe_scene = safe_scene or "scene"
+                    scene_csv = output_file.with_name(f"{output_file.stem}_{safe_scene}.csv")
+                    _write_feature_csv(scene_df, win_safe_path(scene_csv), index=False)
+                    per_scene_files.append(scene_csv)
+                    sys.stderr.write(f"[info] Split scene '{scene_name}': {len(scene_df)} rows -> {scene_csv.name}\n")
+        except Exception as e:
+            sys.stderr.write(f"[warn] Failed to split output by scene: {e}\n")
+
+    # Emit per-compartment sidecar tables if requested (no-op at default encoding)
+    per_compartment_files: list[Path] = []
+    try:
+        per_compartment_files = _emit_separate_compartment_tables(output_file, compartments, params)
+    except Exception as e:
+        sys.stderr.write(f"[warn] Failed to emit separate compartment tables: {e}\n")
+
+    # Read final output to get statistics
+    if safe_path_exists(output_file):
+        df = pd.read_csv(win_safe_path(output_file), nrows=100)  # Sample for stats
+        feature_names = [c for c in df.columns if c.startswith("gpu_")]
+        num_features = len(feature_names)
+
+        # Get full count
+        with open(win_safe_path(output_file)) as f:
+            total_objects = sum(1 for _ in f) - 1  # Subtract header
+    else:
+        total_objects = 0
+        num_features = 0
+        feature_names = []
+
+    return total_objects, num_features, feature_names, per_scene_files, per_compartment_files
 
 
 def run_feature_extraction_pipeline(
@@ -2690,6 +3085,7 @@ def run_feature_extraction_pipeline(
             has_manders = is_enabled(params.get("cp_enable_manders", False))
             has_costes = is_enabled(params.get("cp_enable_costes", False))
             has_rwc = is_enabled(params.get("cp_enable_rwc", False))
+            has_coloc_overlap = is_enabled(params.get("cp_enable_coloc_overlap", False))
 
             cp_config = CPMeasureConfig(
                 enable_intensity=has_intensity or needs_cp_intensity,
@@ -2706,6 +3102,7 @@ def run_feature_extraction_pipeline(
                 enable_manders=has_manders,
                 enable_costes=has_costes,
                 enable_rwc=has_rwc,
+                enable_coloc_overlap=has_coloc_overlap,
                 use_gpu=is_enabled(params.get("cp_use_gpu", True)),
                 texture_scales=params.get("cp_texture_scales", "3"),
                 texture_gray_levels=params.get("cp_texture_gray_levels", 256),
@@ -3052,7 +3449,10 @@ def run_feature_extraction_pipeline(
 
     # --- GPU feature extraction: single flat queue ---
     t0_gpu_all = time.perf_counter()
-    gpu_results, gpu_task_failures = _run_gpu_features_flat(
+    # Each timepoint's frame goes to Parquet as it arrives instead of being held for
+    # every scene until the end (feature_tables.FeaturePartStore).
+    part_store = FeaturePartStore(output_dir / "_feature_parts")
+    _gpu_results, gpu_task_failures = _run_gpu_features_flat(
         tasks=all_tasks,
         gpu_devices=all_gpu_devices,
         gpu_slots_per_device=_gpu_slots,
@@ -3060,11 +3460,16 @@ def run_feature_extraction_pipeline(
         prefetch=_prefetch,
         mem_budget_gb=_mem_budget_gb,
         project_root=None,
+        sink=part_store.add,
     )
     # Before ANY per-scene assembly: a failed task means the table would be short,
     # and continuing would write partial _scene_tmp_*.csv files and run the whole CP
     # stage on input already known to be incomplete.
-    _abort_on_gpu_task_failures(gpu_task_failures)
+    try:
+        _abort_on_gpu_task_failures(gpu_task_failures)
+    except RuntimeError:
+        part_store.close()
+        raise
     sys.stderr.write(f"[timing] GPU features total: {time.perf_counter() - t0_gpu_all:.2f}s\n")
 
     # Structure-mask (megaseg/nellie) per-compartment feature toggles.
@@ -3108,7 +3513,7 @@ def run_feature_extraction_pipeline(
     for scene_idx, (scene, _smd, _srd) in enumerate(scene_info):
         # Primary compartment
         primary_label = compartments[0]["label"]
-        primary_dfs = gpu_results.get((scene_idx, primary_label), [])
+        primary_dfs = part_store.frames(scene_idx, primary_label)
         if not primary_dfs:
             # No rows for the primary compartment. gpu_task_failures now says WHICH of
             # the two this is: a scene with a recorded task failure lost data, one
@@ -3122,7 +3527,7 @@ def run_feature_extraction_pipeline(
 
         # Merge additional compartments
         for _comp_idx_m, compartment in enumerate(compartments[1:], 1):
-            comp_dfs = gpu_results.get((scene_idx, compartment["label"]), [])
+            comp_dfs = part_store.frames(scene_idx, compartment["label"])
             if not comp_dfs:
                 continue
             comp_df = pd.concat(comp_dfs, ignore_index=True)
@@ -3139,7 +3544,7 @@ def run_feature_extraction_pipeline(
                 scene_df = scene_df.set_index(merge_keys).combine_first(comp_df.set_index(merge_keys)).reset_index()
                 for k in ["object_id", "timepoint"]:
                     if k in scene_df.columns:
-                        scene_df[k] = pd.to_numeric(scene_df[k], errors="coerce").astype("int32")
+                        scene_df[k] = pd.to_numeric(scene_df[k], errors="coerce").astype("int64")
                 sys.stderr.write(
                     f"[info] Merged {len(comp_data_cols)} '{compartment['label']}' columns for scene {scene}\n"
                 )
@@ -3205,7 +3610,7 @@ def run_feature_extraction_pipeline(
                     scene_df[_fill] = scene_df[_fill].fillna(0.0)
                     for k in ["object_id", "timepoint"]:
                         if k in scene_df.columns:
-                            scene_df[k] = pd.to_numeric(scene_df[k], errors="coerce").astype("int32")
+                            scene_df[k] = pd.to_numeric(scene_df[k], errors="coerce").astype("int64")
                     sys.stderr.write(f"[info] Merged {len(_scols)} structure columns for scene {scene}\n")
             except Exception as _se:
                 sys.stderr.write(f"[warn] Structure metrics failed for scene {scene}: {_se}\n")
@@ -3213,6 +3618,8 @@ def run_feature_extraction_pipeline(
         scene_csv = output_dir / f"_scene_tmp_{scene_idx:04d}.csv"
         _write_feature_csv(scene_df, win_safe_path(scene_csv), index=False)
         scene_csvs.append((scene_idx, scene_csv))
+
+    part_store.close()
 
     # --- CP measurements: single batched call across ALL scenes ---
     if cp_enabled and cp_config is not None and cp_config.any_enabled():
@@ -3225,6 +3632,7 @@ def run_feature_extraction_pipeline(
                 {"idx": ch_idx, "name": channels[ch_idx] if channels and ch_idx < len(channels) else None}
                 for ch_idx in channel_list
             ]
+            _report_colocalization_pair(cp_config, channel_list)
 
             # Build flat list of CP jobs: (scene_id, timepoint, compartment_specs, raw_dir, neighbor_mask_by_tp)
             cp_jobs: list[tuple] = []
@@ -3338,6 +3746,10 @@ def run_feature_extraction_pipeline(
                 t0_cp_all = time.perf_counter()
                 # Collect results tagged by scene_idx for per-scene CSV merging
                 cp_results_by_scene: dict[int, list[pd.DataFrame]] = {}
+                # Recorded, then fatal once the queue drains: a failed timepoint used to
+                # be one [warn] line while its CP columns went NaN in a "successful" run.
+                cp_task_failures: list[FeatureTaskFailure] = []
+                failed_cp_scenes: set[int] = set()
 
                 with ThreadPoolExecutor(max_workers=n_cp_workers) as cp_executor:
                     cp_futures = {}
@@ -3414,7 +3826,7 @@ def run_feature_extraction_pipeline(
                             merged_df = _coalesce_duplicate_rows_by_keys(merged_df, merge_keys)
                             for k in ["object_id", "timepoint"]:
                                 if k in merged_df.columns:
-                                    merged_df[k] = pd.to_numeric(merged_df[k], errors="coerce").astype("int32")
+                                    merged_df[k] = pd.to_numeric(merged_df[k], errors="coerce").astype("int64")
                             _write_feature_csv(merged_df, win_safe_path(csv_path), index=False)
                             # Only free after successful write
                             cp_results_by_scene.pop(scene_idx, None)
@@ -3422,8 +3834,18 @@ def run_feature_extraction_pipeline(
                         except Exception as e:
                             import traceback as _tb
 
-                            sys.stderr.write(f"[warn] CP merge failed for scene {sc_name}: {e}\n")
-                            sys.stderr.write(f"[warn] CP merge traceback:\n{_tb.format_exc()}\n")
+                            sys.stderr.write(f"[error] CP merge failed for scene {sc_name}: {e}\n")
+                            sys.stderr.write(f"[error] CP merge traceback:\n{_tb.format_exc()}\n")
+                            failed_cp_scenes.add(scene_idx)
+                            cp_task_failures.append(
+                                FeatureTaskFailure(
+                                    scene_idx=scene_idx,
+                                    scene_id=str(sc_name),
+                                    comp_label="cellprofiler",
+                                    timepoint=-1,
+                                    error=f"merging CP columns into {csv_path.name} failed: {type(e).__name__}: {e}",
+                                )
+                            )
 
                     for future in tqdm(
                         as_completed(cp_futures),
@@ -3436,11 +3858,22 @@ def run_feature_extraction_pipeline(
                             tp_dfs = future.result()
                             cp_results_by_scene.setdefault(si, []).extend(tp_dfs)
                         except Exception as e:
-                            sys.stderr.write(f"[warn] CP failed for scene {sc} T{tp}: {e}\n")
+                            sys.stderr.write(f"[error] CP failed for scene {sc} T{tp}: {e}\n")
+                            failed_cp_scenes.add(si)
+                            cp_task_failures.append(
+                                FeatureTaskFailure(
+                                    scene_idx=si,
+                                    scene_id=str(sc),
+                                    comp_label="cellprofiler",
+                                    timepoint=tp,
+                                    error=f"{type(e).__name__}: {e}",
+                                )
+                            )
                         # Incremental merge: when all timepoints for a scene are done,
-                        # merge CP into its temp CSV immediately and free memory
+                        # merge CP into its temp CSV immediately and free memory. A scene
+                        # with a failed timepoint is not merged: the run is refused below.
                         _scene_tp_done[si] = _scene_tp_done.get(si, 0) + 1
-                        if _scene_tp_done[si] >= _scene_tp_counts.get(si, 1):
+                        if _scene_tp_done[si] >= _scene_tp_counts.get(si, 1) and si not in failed_cp_scenes:
                             _merge_scene_cp(si)
 
                 # GPU cleanup
@@ -3458,11 +3891,14 @@ def run_feature_extraction_pipeline(
 
                 # Merge any remaining scenes that weren't caught by incremental merge
                 for si, _csv_path in scene_csvs:
-                    if si in cp_results_by_scene:
+                    if si in cp_results_by_scene and si not in failed_cp_scenes:
                         _merge_scene_cp(si)
+                _abort_on_cp_task_failures(cp_task_failures)
         except Exception as _cp_err:
+            # Re-raised: this used to print "Proceeding with GPU-only features" and
+            # write a table without the CP columns the run was asked for.
             sys.stderr.write(f"[error] CP measurement section failed: {_cp_err}\n")
-            sys.stderr.write("[warn] Proceeding with GPU-only features (no CP columns)\n")
+            raise
 
     if scenes_without_primary:
         # Not a failure: no task raised for these, so they really do contain no objects
@@ -3474,69 +3910,51 @@ def run_feature_extraction_pipeline(
             f"{' ...' if len(scenes_without_primary) > 10 else ''}\n"
         )
 
-    # --- Concatenate per-scene CSVs into final output ---
+    # --- Final tables: the combined table and its split / sidecar / Parquet outputs ---
     scene_csvs.sort(key=lambda x: x[0])
-    if scene_csvs:
-        _dfs = _read_scene_csvs(scene_csvs)
-        if _dfs:
-            _final_df = pd.concat(_dfs, ignore_index=True)
-            # Skip-if-exists removed the already-measured (scene, timepoint) pairs
-            # from the task list, so _final_df holds ONLY the newly measured ones.
-            # Writing it straight out deleted every row the previous run produced.
-            if existing_scene_timepoints:
-                _final_df = merge_retained_feature_rows(output_file, _final_df)
-            # Sort by scene, timepoint, object_id (numeric, not lexicographic)
-            _sort_cols = [c for c in ["scene_id", "timepoint", "object_id"] if c in _final_df.columns]
-            if _sort_cols:
-                for _sc in ["object_id", "timepoint"]:
-                    if _sc in _final_df.columns:
-                        _final_df[_sc] = pd.to_numeric(_final_df[_sc], errors="coerce")
-                _final_df = _final_df.sort_values(_sort_cols, ignore_index=True)
-
-            # Dual nuclei derived features (ratio / normdiff / log2ratio).
-            # Only runs when both primary and secondary nuclei channels are
-            # configured and their intensity columns exist in the features.
-            def _parse_channel_idx(raw: object) -> int | None:
-                text = str(raw).strip().lower()
-                if text in {"", "none", "null"}:
-                    return None
-                return int(text)
-
-            try:
-                _primary_nuc_raw = params.get("nuclei_channel_index", "")
-                _secondary_nuc_raw = params.get("nuclei_channel_index_secondary", "")
-                _primary_nuc = _parse_channel_idx(_primary_nuc_raw)
-                _secondary_nuc = _parse_channel_idx(_secondary_nuc_raw)
-            except (TypeError, ValueError):
-                sys.stderr.write(
-                    f"[warn] Invalid nuclei channel indices "
-                    f"(primary={_primary_nuc_raw!r}, secondary={_secondary_nuc_raw!r}); "
-                    "skipping dual-nuclei derived features. "
-                    "Use integer channel indices or -1/None for disabled.\n"
-                )
-                _primary_nuc = None
-                _secondary_nuc = None
-            if (
-                _primary_nuc is not None
-                and _secondary_nuc is not None
-                and _secondary_nuc >= 0
-                and _secondary_nuc != _primary_nuc
-            ):
-                try:
-                    from bfs2.features.dual_nuclei import append_dual_nuclei_ratio_features
-
-                    append_dual_nuclei_ratio_features(_final_df, _primary_nuc, _secondary_nuc)
-                except Exception as _dn_err:
-                    sys.stderr.write(f"[warn] Dual nuclei derived features failed: {_dn_err}\n")
-
-            _write_feature_csv(_final_df, win_safe_path(output_file), index=False)
-            sys.stderr.write(f"[info] Combined {len(_dfs)} scene(s) -> {len(_final_df)} rows in {output_file.name}\n")
-        for _, _csv_path in scene_csvs:
-            try:
-                if safe_path_exists(_csv_path):
-                    Path(win_safe_path(_csv_path)).unlink()
-            except Exception:
-                pass
+    split_by_scene = str(params.get("split_by_scene", "false")).lower() in ("true", "1", "yes")
+    _encoding = str(get_param(params, "feat_compartment_encoding", "Column prefix (nuclei_Area, cyto_Area)"))
+    _sidecar_labels = sorted({c["label"] for c in compartments}) if "separate" in _encoding.lower() else None
+    _dual = _dual_nuclei_channels(params) if scene_csvs else None
+    _output_format = str(params.get("output_format", "csv")).strip().lower()
+    per_scene_files: list[Path] = []
+    per_compartment_files: list[Path] = []
+    streamed = None
+    if scene_csvs and not existing_scene_timepoints:
+        # One scene at a time: no all-scene DataFrame, no re-reads of the final CSV.
+        streamed = stream_final_tables(
+            scene_csvs,
+            output_file,
+            on_lost_scenes=_raise_lost_scene_csvs,
+            cache_dir=output_dir / "_feature_scenes",
+            split_by_scene=split_by_scene,
+            compartment_labels=_sidecar_labels,
+            dual_nuclei=_dual,
+            output_format=_output_format,
+        )
+    if streamed is not None:
+        sys.stderr.write(
+            f"[info] Combined {len(scene_csvs)} scene(s) -> {streamed.total_rows} rows in {streamed.output_path.name}\n"
+        )
+        _delete_scene_csvs(scene_csvs)
+        _copy_latest_params_csv(output_dir, masks_dir)
+        output_file = streamed.output_path
+        per_scene_files = streamed.per_scene_files
+        per_compartment_files = streamed.per_compartment_files
+        feature_names = [c for c in streamed.columns if c.startswith("gpu_")]
+        num_features = len(feature_names)
+        total_objects = streamed.total_rows
+    else:
+        total_objects, num_features, feature_names, per_scene_files, per_compartment_files = _combine_in_memory(
+            scene_csvs,
+            output_file,
+            existing_scene_timepoints=existing_scene_timepoints,
+            dual_nuclei=_dual,
+            split_by_scene=split_by_scene,
+            compartments=compartments,
+            params=params,
+        )
+        _copy_latest_params_csv(output_dir, masks_dir)
 
     # One row per structure object (one-to-many with nuclei/cells): a table per engine and channel.
     if scene_csvs:
@@ -3573,50 +3991,6 @@ def run_feature_extraction_pipeline(
         )
     except Exception as e:  # noqa: BLE001 - the main feature table is already written
         sys.stderr.write(f"[warn] Failed to collect Nellie feature tables: {e}\n")
-
-    # Split output by scene if requested
-    split_by_scene = str(params.get("split_by_scene", "false")).lower() in ("true", "1", "yes")
-    per_scene_files: list[Path] = []
-    if split_by_scene and safe_path_exists(output_file):
-        try:
-            full_df = pd.read_csv(win_safe_path(output_file))
-            if "scene_id" in full_df.columns:
-                import re as _re
-
-                scene_groups = full_df.groupby("scene_id", sort=True)
-                for scene_name, scene_df in scene_groups:
-                    safe_scene = _re.sub(r'[<>:"/\\|?*]+', "_", str(scene_name)).strip(" .")
-                    safe_scene = safe_scene or "scene"
-                    scene_csv = output_file.with_name(f"{output_file.stem}_{safe_scene}.csv")
-                    _write_feature_csv(scene_df, win_safe_path(scene_csv), index=False)
-                    per_scene_files.append(scene_csv)
-                    sys.stderr.write(f"[info] Split scene '{scene_name}': {len(scene_df)} rows -> {scene_csv.name}\n")
-        except Exception as e:
-            sys.stderr.write(f"[warn] Failed to split output by scene: {e}\n")
-
-    # Emit per-compartment sidecar tables if requested (no-op at default encoding)
-    per_compartment_files: list[Path] = []
-    try:
-        per_compartment_files = _emit_separate_compartment_tables(output_file, compartments, params)
-    except Exception as e:
-        sys.stderr.write(f"[warn] Failed to emit separate compartment tables: {e}\n")
-
-    # Copy the latest timestamped processing_parameters CSV to features dir
-    _copy_latest_params_csv(output_dir, masks_dir)
-
-    # Read final output to get statistics
-    if safe_path_exists(output_file):
-        df = pd.read_csv(win_safe_path(output_file), nrows=100)  # Sample for stats
-        feature_names = [c for c in df.columns if c.startswith("gpu_")]
-        num_features = len(feature_names)
-
-        # Get full count
-        with open(win_safe_path(output_file)) as f:
-            total_objects = sum(1 for _ in f) - 1  # Subtract header
-    else:
-        total_objects = 0
-        num_features = 0
-        feature_names = []
 
     result = {
         "num_objects": total_objects,

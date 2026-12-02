@@ -215,5 +215,79 @@ def test_a_population_without_the_batch_column_says_where_to_get_one():
     labelled = _plate("plateA", 0.0, seed=1)
     population = _plate("plateA", 0.0, seed=1).drop(columns=["dataset_id"])
 
-    with pytest.raises(ValueError, match="load_population_frames"):
+    with pytest.raises(ValueError, match="population_batch_stats"):
         normalize_per_batch(labelled, FEATURES, population=population)
+
+
+def _blocks_of(frame: pd.DataFrame, size: int):
+    def frames():
+        for start in range(0, len(frame), size):
+            yield frame.iloc[start : start + size].reset_index(drop=True)
+
+    return frames
+
+
+def _random_table(seed: int) -> pd.DataFrame:
+    rng = np.random.default_rng(seed)
+    n = int(rng.integers(40, 900))
+    frame = pd.DataFrame(
+        {
+            "dataset_id": rng.choice(["plateA", "plateB", "plateC", None], n, p=[0.45, 0.35, 0.15, 0.05]),
+            "volume": rng.normal(100, 25, n),
+            "int_mean": rng.integers(0, 40, n),  # many ties
+            "texture": rng.standard_normal(n) * 1e-300,
+            "text": rng.choice(["1.5", "2", "oops", ""], n),
+        }
+    )
+    frame.loc[rng.random(n) < 0.1, "volume"] = np.nan
+    frame.loc[rng.random(n) < 0.02, "volume"] = np.inf
+    frame.loc[frame.index[:3], "texture"] = [-0.0, 0.0, -0.0]
+    return frame
+
+
+STREAM_FEATURES = ["volume", "int_mean", "texture", "text", "absent_cells"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("seed", range(6))
+def test_stream_batch_stats_equals_compute_batch_stats_per_group(seed):
+    """Streaming median/MAD per plate is the in-memory np.median arithmetic, bit for bit."""
+    from bfs2.classification.batch_normalization import stream_batch_stats
+
+    frame = _random_table(seed)
+    frame["absent_cells"] = np.nan
+    expected = [
+        (key, compute_batch_stats(group, STREAM_FEATURES, dataset_id=str(key)))
+        for key, group in frame.groupby("dataset_id", sort=False)
+    ]
+    got = stream_batch_stats(_blocks_of(frame, 37 + seed), STREAM_FEATURES, batch_column="dataset_id")
+    assert [k for k, _ in got] == [k for k, _ in expected]
+    for (_, mine), (_, theirs) in zip(got, expected, strict=True):
+        assert mine.to_dict() == theirs.to_dict()
+        for column in STREAM_FEATURES:
+            assert np.float64(mine.median[column]).tobytes() == np.float64(theirs.median[column]).tobytes()
+            assert np.float64(mine.scale[column]).tobytes() == np.float64(theirs.scale[column]).tobytes()
+
+    whole = compute_batch_stats(frame, STREAM_FEATURES, dataset_id="(predicted batch)")
+    [(key, single)] = stream_batch_stats(_blocks_of(frame, 50), STREAM_FEATURES, dataset_id="(predicted batch)")
+    assert key is None and single.to_dict() == whole.to_dict()
+
+
+@pytest.mark.unit
+def test_normalize_per_batch_from_population_stats_equals_from_population_rows():
+    from bfs2.classification.batch_normalization import stream_batch_stats
+
+    population = pd.concat(
+        [_plate("plateA", 0.0, n=80, seed=1), _plate("plateB", 40.0, n=90, seed=2)], ignore_index=True
+    )
+    labelled = population.sample(n=50, random_state=3).sort_index()
+    stats = {str(k): s for k, s in stream_batch_stats(_blocks_of(population, 33), FEATURES, batch_column="dataset_id")}
+
+    from_rows = normalize_per_batch(labelled, FEATURES, population=population)
+    from_stats = normalize_per_batch(labelled, FEATURES, population_stats=stats)
+
+    pd.testing.assert_frame_equal(from_stats[0], from_rows[0])
+    assert {k: v.to_dict() for k, v in from_stats[1].items()} == {k: v.to_dict() for k, v in from_rows[1].items()}
+    assert from_stats[2] == from_rows[2]
+    with pytest.raises(ValueError, match="not both"):
+        normalize_per_batch(labelled, FEATURES, population=population, population_stats=stats)

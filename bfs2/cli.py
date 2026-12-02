@@ -4210,8 +4210,9 @@ class BFS2CLI:
             clevel: Compression level 0-5 (default: 1)
             threads: Threads per worker (default: 8)
             workers: Parallel workers (default: 4)
-            zarr_format: Zarr format version 2 or 3; unset picks v3 when the
-                zstd strip pass-through applies, else v2 (default: unset)
+            zarr_format: Zarr format version 2 or 3; unset uses v2 for
+                combined-time output (the default here). Per-position output
+                picks v3 when sharding is enabled, else v2 (default: unset)
             network_base: Network path for copy (empty = skip)
             copy_workers: Threads for network copy (default: 8)
             manifest_format: Manifest format yaml or csv (default: yaml)

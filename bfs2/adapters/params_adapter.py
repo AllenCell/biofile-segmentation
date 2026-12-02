@@ -780,6 +780,7 @@ def params_to_feature_request(
         cp_enable_manders=_get_param(params, "cp_enable_manders", False),
         cp_enable_costes=_get_param(params, "cp_enable_costes", False),
         cp_enable_rwc=_get_param(params, "cp_enable_rwc", False),
+        cp_enable_coloc_overlap=_get_param(params, "cp_enable_coloc_overlap", False),
         # CellProfiler legacy measurement-selection strings (GUI-canonical defaults)
         cp_intensity=_get_param(params, "feat_cp_intensity", ""),
         cp_areashape=_get_param(params, "feat_cp_areashape", ""),

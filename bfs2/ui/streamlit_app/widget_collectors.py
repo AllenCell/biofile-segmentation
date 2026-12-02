@@ -725,6 +725,7 @@ def collect_features_widgets() -> dict[str, str]:
         "cp_enable_manders",
         "cp_enable_costes",
         "cp_enable_rwc",
+        "cp_enable_coloc_overlap",
         # CellProfiler parameters
         "cp_texture_scales",
         "cp_texture_gray_levels",

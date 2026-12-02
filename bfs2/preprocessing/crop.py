@@ -27,6 +27,7 @@ from typing import Any
 
 import numpy as np
 
+from bfs2.io.zslab_source import ZSlabSource
 from bfs2.utils.xp import (
     get_array_module_from_array,
     xp_any,
@@ -36,6 +37,37 @@ from bfs2.utils.xp import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: Peak host bytes per voxel of crop detection on reference stacks held in RAM.
+_CROP_INRAM_BYTES_PER_VOXEL = 14
+#: ``auto`` reads the reference stacks in z-slabs only when detecting on them whole
+#: would not fit the host-RAM budget; ``always``/``never`` force one way.
+_CROP_STREAM = "auto"
+
+
+def crop_stack_streams(shape: tuple[int, ...], n_volumes: int = 1) -> bool:
+    """Whether crop detection must read ``n_volumes`` reference stacks of ``shape`` in z-slabs.
+
+    The detection's answer does not depend on this: every step it takes on a
+    :class:`~bfs2.io.zslab_source.ZSlabSource` is exact (see
+    :mod:`bfs2.segmentation.roi_streaming`). Only memory and time do.
+    """
+    if _CROP_STREAM in ("always", "never"):
+        return _CROP_STREAM == "always"
+    from bfs2.utils.memory import host_ram_budget_bytes
+
+    voxels = int(np.prod(shape, dtype=np.int64)) * max(1, int(n_volumes))
+    return voxels * _CROP_INRAM_BYTES_PER_VOXEL > host_ram_budget_bytes()
+
+
+def crop_stack_streamable_dtype(dtype) -> bool:
+    """Whether crop detection can read a stack of ``dtype`` in z-slabs.
+
+    Its streamed thresholds are exact order statistics from value counts, which
+    need 8/16-bit unsigned data; any other dtype is read whole, as before.
+    """
+    dtype = np.dtype(dtype)
+    return dtype.kind == "u" and dtype.itemsize <= 2
 
 
 def remove_zero_padded_borders(volume: np.ndarray) -> tuple[np.ndarray, tuple[int, int, int], tuple[int, int, int]]:
@@ -191,14 +223,20 @@ def br_subtract_and_crop(
 
             br_map = load_br_all_channels(br_path, cache_dir=cache_dir)
             vs = (int(roi_volume.shape[1]), int(roi_volume.shape[2]))
+
+            def subtract(volume, br_image):
+                if isinstance(volume, ZSlabSource):  # per plane, so per slab is the same subtraction
+                    return volume.map(lambda planes: subtract_black_reference_inplace(planes, br_image))
+                return subtract_black_reference_inplace(volume, br_image)
+
             br = get_br_for_channel(br_map, int(roi_channel), meta_channels or [], vs)
             if br is not None:
-                roi_volume = subtract_black_reference_inplace(roi_volume, br)
+                roi_volume = subtract(roi_volume, br)
             for i, zc in enumerate(z_extra_channels):
                 if i < len(z_extra_volumes):
                     brz = get_br_for_channel(br_map, int(zc), meta_channels or [], vs)
                     if brz is not None:
-                        z_extra_volumes[i] = subtract_black_reference_inplace(z_extra_volumes[i], brz)
+                        z_extra_volumes[i] = subtract(z_extra_volumes[i], brz)
             logger.info(f"[crop] per-channel BR subtracted for Z-detect (BR channels: {list(br_map.keys())})")
         except Exception as exc:  # noqa: BLE001 — degrade to no-BR rather than fail the crop
             logger.warning(f"[crop] BR subtraction failed ({exc}); computing crop without BR")
@@ -292,6 +330,77 @@ def expand_bounds_to_percentage(
     return max(0, int(new_lo)), min(int(limit), int(new_hi))
 
 
+def _positive_p999(volume) -> float | None:
+    """p99.9 of the positive voxels, or None when there are none (in RAM, or from a source's value counts)."""
+    if isinstance(volume, ZSlabSource):
+        from bfs2.segmentation import roi_streaming
+        from bfs2.utils.exact_quantiles import CountSelect
+
+        counts = roi_streaming.volume_counts(volume).counts.copy()
+        counts[0] = 0
+        positive = CountSelect(volume.dtype)
+        positive.add_counts(counts)
+        return None if positive.n == 0 else float(positive.percentile(99.9))
+    positive = volume[volume > 0]
+    return None if positive.size == 0 else float(xp_percentile(positive, 99.9))
+
+
+def _rescale_to_uint16(volume, scale: float):
+    """``clip(volume * scale, 0, 65535)`` as uint16 in float32 arithmetic; a source gets it as a lazy lookup table."""
+    if isinstance(volume, ZSlabSource):
+        if volume.dtype.kind == "u" and volume.dtype.itemsize <= 2:
+            # Per voxel, so applying it to every possible value and indexing gives the same result.
+            values = np.arange(1 << (8 * volume.dtype.itemsize), dtype=volume.dtype)
+            table = xp_clip(values.astype(np.float32) * scale, 0, 65535).astype(np.uint16)
+            return volume.map(lambda planes: table[planes], np.uint16)
+        return volume.map(lambda planes: _rescale_to_uint16(planes, scale), np.uint16)
+    return xp_clip(volume.astype(np.float32) * scale, 0, 65535).astype(np.uint16)
+
+
+def _modal_stretch_percentile_streamed(volume: ZSlabSource, percentile: float) -> tuple[Any, float]:
+    """``(mode, percentile of the modal-stretched volume)`` exactly as the in-RAM percentile mode computes them.
+
+    The mode comes from the same flat ``[::100]`` sample, counted; the stretch is
+    monotone, so the stretched volume's order statistics are the stretched value
+    counts', evaluated with the same NumPy expression and dtype.
+    """
+    from bfs2.segmentation import roi_streaming
+    from bfs2.utils.exact_quantiles import WeightedValues
+
+    hist, bin_edges = roi_streaming.flat_stride_counts(volume, 100).histogram(256)
+    mode_idx = np.argmax(hist)
+    mode_value = (bin_edges[mode_idx] + bin_edges[mode_idx + 1]) / 2
+    counts = roi_streaming.counted_values(roi_streaming.volume_counts(volume).counts, volume.dtype)
+    stretched = xp_clip(counts.values.astype(np.float32) - mode_value, 0, None)
+    return mode_value, float(WeightedValues.merged(stretched, counts.counts).percentile(percentile))
+
+
+def _foreground_centroid_streamed(region: ZSlabSource) -> tuple[float, float, float] | None:
+    """Mean (z, y, x) of the voxels above the region's Otsu threshold, or None when there are none.
+
+    The in-RAM step averages ``np.where`` coordinates with ``np.mean``, whose float64
+    sums of integers are exact below 2**53; the integer sums here give the same means.
+    """
+    from bfs2.segmentation import roi_streaming
+
+    counts = roi_streaming.counted_values(roi_streaming.volume_counts(region).counts, region.dtype)
+    try:
+        thr = roi_streaming.otsu_of_counts(counts)
+    except Exception:
+        thr = roi_streaming.volume_percentile(region, 95)
+    n = sum_z = sum_y = sum_x = 0
+    for z0, z1, planes in region.iter_slabs(roi_streaming.roi_slab_planes(region)):
+        fg = planes > thr
+        per_z = fg.sum(axis=(1, 2), dtype=np.int64)
+        n += int(per_z.sum())
+        sum_z += int(np.dot(np.arange(z0, z1, dtype=np.int64), per_z))
+        sum_y += int(np.dot(np.arange(fg.shape[1], dtype=np.int64), fg.sum(axis=(0, 2), dtype=np.int64)))
+        sum_x += int(np.dot(np.arange(fg.shape[2], dtype=np.int64), fg.sum(axis=(0, 1), dtype=np.int64)))
+    if n == 0:
+        return None
+    return sum_z / n, sum_y / n, sum_x / n
+
+
 def calculate_test_crop_coords(
     volume: np.ndarray,
     crop_percentage: float,
@@ -313,8 +422,10 @@ def calculate_test_crop_coords(
 
     Parameters
     ----------
-    volume : ndarray
-        Input volume (Z, Y, X) or (Z, C, Y, X)
+    volume : ndarray or ZSlabSource
+        Input volume (Z, Y, X) or (Z, C, Y, X). A (Z, Y, X)
+        :class:`~bfs2.io.zslab_source.ZSlabSource` is read in z-slabs instead of
+        held in RAM, with the same coordinates (:mod:`bfs2.segmentation.roi_streaming`).
     crop_percentage : float
         Percentage of ROI to keep (10-50)
     crop_xy_only : bool, optional
@@ -453,24 +564,21 @@ def calculate_test_crop_coords(
     # Z-extent detection uses a separate higher threshold inside detect_roi_gpu
     # to avoid noise amplification on empty Z-slices.
     if br_subtracted:
-        xp = get_array_module_from_array(roi_volume)
-        positive = roi_volume[roi_volume > 0]
-        if positive.size == 0:
+        p999 = _positive_p999(roi_volume)
+        if p999 is None:
             logger.warning("BR-subtracted ROI volume has no positive voxels; skipping rescale")
         else:
-            p999 = float(xp_percentile(positive, 99.9))
             if p999 > 0:
                 scale = 65535.0 / p999
-                roi_volume = xp_clip(roi_volume.astype(np.float32) * scale, 0, 65535).astype(np.uint16)
+                roi_volume = _rescale_to_uint16(roi_volume, scale)
                 logger.info(f"BR-subtracted volume rescaled for ROI: p99.9={p999:.1f} -> 65535")
         if z_extra_volumes:
             rescaled = []
             for zv in z_extra_volumes:
-                z_positive = zv[zv > 0]
-                if z_positive.size > 0:
-                    zp = float(xp_percentile(z_positive, 99.9))
+                zp = _positive_p999(zv)
+                if zp is not None:
                     if zp > 0:
-                        zv = xp_clip(zv.astype(np.float32) * (65535.0 / zp), 0, 65535).astype(np.uint16)
+                        zv = _rescale_to_uint16(zv, 65535.0 / zp)
                 rescaled.append(zv)
             z_extra_volumes = rescaled
 
@@ -480,18 +588,21 @@ def calculate_test_crop_coords(
         # Modal stretch subtracts camera offset (mode) for better threshold detection
         percentile = float(roi_params.get("crop_threshold_percentile", 97.0))
 
-        # Compute mode (camera offset) using histogram
-        sample = roi_volume.ravel()[::100]  # Subsample for speed
-        hist, bin_edges = np.histogram(sample, bins=256)
-        mode_idx = np.argmax(hist)
-        mode_value = (bin_edges[mode_idx] + bin_edges[mode_idx + 1]) / 2
+        if isinstance(roi_volume, ZSlabSource):
+            mode_value, stretch_threshold = _modal_stretch_percentile_streamed(roi_volume, percentile)
+        else:
+            # Compute mode (camera offset) using histogram
+            sample = roi_volume.ravel()[::100]  # Subsample for speed
+            hist, bin_edges = np.histogram(sample, bins=256)
+            mode_idx = np.argmax(hist)
+            mode_value = (bin_edges[mode_idx] + bin_edges[mode_idx + 1]) / 2
 
-        # Apply modal stretch: subtract mode, clip to 0 - GPU-accelerated
-        xp = get_array_module_from_array(roi_volume)
-        stretched = xp_clip(roi_volume.astype(xp.float32) - mode_value, 0, None)
+            # Apply modal stretch: subtract mode, clip to 0 - GPU-accelerated
+            xp = get_array_module_from_array(roi_volume)
+            stretched = xp_clip(roi_volume.astype(xp.float32) - mode_value, 0, None)
 
-        # Compute percentile on stretched data, then add mode back - GPU-accelerated
-        stretch_threshold = float(xp_percentile(stretched, percentile))
+            # Compute percentile on stretched data, then add mode back - GPU-accelerated
+            stretch_threshold = float(xp_percentile(stretched, percentile))
         threshold = stretch_threshold + mode_value
 
         roi_kwargs["threshold"] = threshold
@@ -598,7 +709,10 @@ def calculate_test_crop_coords(
         y0, y1, x0, x1 = roi[2], roi[3], roi[4], roi[5]
         try:
             blob_z = _bandpass_blob_z_bounds(
-                [v[:, y0:y1, x0:x1] for v in [roi_volume_orig, *z_extra_orig]],
+                [
+                    v.crop_yx(slice(y0, y1), slice(x0, x1)) if isinstance(v, ZSlabSource) else v[:, y0:y1, x0:x1]
+                    for v in [roi_volume_orig, *z_extra_orig]
+                ],
                 use_gpu,
                 obj_stats["counts"],
                 int(obj_stats["level"]),
@@ -723,19 +837,28 @@ def calculate_test_crop_coords(
         # <100%: Center crop on signal centroid within ROI
 
         # Extract ROI region and calculate intensity-weighted centroid
-        roi_region = roi_volume[roi[0] : roi[1], roi[2] : roi[3], roi[4] : roi[5]]
+        if isinstance(roi_volume, ZSlabSource):
+            region = roi_volume.crop(slice(roi[0], roi[1]), slice(roi[2], roi[3]), slice(roi[4], roi[5]))
+            centroid = _foreground_centroid_streamed(region)
+        else:
+            centroid = None
+            roi_region = roi_volume[roi[0] : roi[1], roi[2] : roi[3], roi[4] : roi[5]]
 
-        # Use threshold to find foreground signal
-        try:
-            from skimage.filters import threshold_otsu
+            # Use threshold to find foreground signal
+            try:
+                from skimage.filters import threshold_otsu
 
-            thr = threshold_otsu(roi_region)
-        except Exception:
-            thr = xp_percentile(roi_region, 95)
+                thr = threshold_otsu(roi_region)
+            except Exception:
+                thr = xp_percentile(roi_region, 95)
 
-        fg_mask = roi_region > thr
+            fg_mask = roi_region > thr
 
-        if xp_any(fg_mask):
+        if centroid is not None:
+            centroid_z = int(centroid[0]) + roi[0]
+            centroid_y = int(centroid[1]) + roi[2]
+            centroid_x = int(centroid[2]) + roi[4]
+        elif not isinstance(roi_volume, ZSlabSource) and xp_any(fg_mask):
             # Calculate centroid of foreground pixels
             xp = get_array_module_from_array(fg_mask)
             z_coords, y_coords, x_coords = xp.where(fg_mask)
