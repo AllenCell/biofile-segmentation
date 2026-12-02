@@ -430,6 +430,57 @@ def test_denoise_all_channels_task_omits_perf_flags_when_default(tmp_path, monke
     assert argv[argv.index("--cudnn_benchmark") + 1] == "true"
 
 
+@pytest.mark.unit
+def test_denoise_all_channels_task_drops_bfloat16_when_tensorrt_enabled(tmp_path, monkeypatch):
+    """bf16 + TensorRT crashes the runner, so TensorRT wins and --use_bfloat16 is not forwarded."""
+
+    captured: dict = {}
+
+    class _FakeStdout:
+        def __init__(self) -> None:
+            self._done = False
+
+        def readline(self) -> str:
+            if self._done:
+                return ""
+            self._done = True
+            return "ok\n"
+
+        def close(self) -> None:
+            return None
+
+    class _FakeProc:
+        def __init__(self, **kwargs) -> None:
+            captured["args"] = kwargs.get("args")
+            self.stdout = _FakeStdout()
+            self.returncode = 0
+
+        def poll(self):
+            return 0 if self.stdout._done else None
+
+    monkeypatch.setattr(subprocess, "Popen", lambda **kwargs: _FakeProc(**kwargs))
+
+    denoise_parallel.denoise_all_channels_task(
+        raw_path=str(tmp_path),
+        output_dir=str(tmp_path / "out"),
+        channels=[0],
+        tp_start=1,
+        tp_end=1,
+        mode="dynamic",
+        norm="percentile",
+        p_low=1.0,
+        p_high=99.0,
+        channel_params={},
+        cp3_python=sys.executable,
+        use_bfloat16=True,
+        use_tensorrt=True,
+    )
+
+    argv = captured["args"]
+    assert "--use_tensorrt" in argv
+    assert "--use_bfloat16" not in argv
+
+
 def test_denoise_all_channels_task_merges_stderr_to_avoid_pipe_deadlock(tmp_path, monkeypatch):
     """Subprocess stderr must be merged so runner cannot block on a full stderr pipe."""
 

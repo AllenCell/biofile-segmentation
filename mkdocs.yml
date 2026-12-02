@@ -88,11 +88,10 @@ nav:
       - AllenCell Mirror: allencell-mirror.md
       - Self-Hosted CI Runners: self-hosted-runners.md
       - Deployment: DEPLOY.md
+      - Docker & Beaker Batch Runs: docker-beaker.md
       - Testing Reference: TESTING.md
   - Reference:
       - Changelog: CHANGELOG.md
-      - Code Review: PUBLIC_RELEASE_CODE_REVIEW.md
-      - State Audit: STATE_AUDIT.md
   - About: about.md
 
 # Extensions

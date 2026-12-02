@@ -128,6 +128,75 @@ def test_compute_float_stats_handles_negative_outputs():
     assert stats["histogram"]["bin_edges"][0] < 0
 
 
+def _labelfree_like_volume() -> np.ndarray:
+    """Narrow background peak at -0.5 plus a bright tail, like a label-free prediction."""
+    rng = np.random.default_rng(seed=0)
+    background = rng.normal(-0.5, 0.08, 900_000)
+    signal = rng.gamma(2.0, 0.8, 100_000) - 0.3
+    return np.concatenate([background, signal]).astype(np.float32)
+
+
+@pytest.mark.unit
+def test_compute_float_stats_sparse_low_outliers_keep_modal_peak():
+    """A few extreme negative voxels (fp16 inference) must not flatten the histogram peak."""
+    vol = _labelfree_like_volume()
+    vol[np.random.default_rng(seed=1).choice(vol.size, 30, replace=False)] = -250.0
+    stats = ia.compute_float_stats(vol.reshape(10, 100, 1000))
+
+    edges = stats["histogram"]["bin_edges"]
+    assert edges[1] - edges[0] < 0.05
+    assert stats["mode"] == pytest.approx(-0.5, abs=0.03)
+    assert stats["min"] == -250.0
+    assert stats["trim_lo"] > -1.0
+
+
+@pytest.mark.unit
+def test_compute_float_stats_ignores_non_finite_voxels():
+    """inf/NaN voxels (fp16 overflow) are dropped instead of poisoning every statistic."""
+    vol = _labelfree_like_volume()
+    vol[:3] = np.inf
+    vol[3:5] = np.nan
+    vol[5:7] = -np.inf
+    stats = ia.compute_float_stats(vol.reshape(10, 100, 1000))
+
+    for key in ("min", "max", "mean", "p99", "p99.9", "mode", "trim_lo", "trim_hi"):
+        assert np.isfinite(stats[key]), key
+    assert stats["mode"] == pytest.approx(-0.5, abs=0.03)
+
+
+@pytest.mark.unit
+def test_compute_float_stats_all_non_finite_returns_error():
+    """A prediction with no finite voxel yields an error result instead of raising."""
+    vol = np.array([np.nan, np.inf, -np.inf, np.nan], dtype=np.float32).reshape(1, 2, 2)
+    stats = ia.compute_float_stats(vol)
+
+    assert "no finite values" in stats["error"]
+
+
+@pytest.mark.unit
+def test_create_float_histogram_figure_counts_trimmed_tail_voxels():
+    """Voxels trimmed from the histogram still appear in the below/above pixel summary."""
+    vol = _labelfree_like_volume()
+    vol[:30] = -250.0
+    stats = ia.compute_float_stats(vol.reshape(10, 100, 1000))
+    _, pixel_stats = ia.create_float_histogram_figure(stats, -0.4, 3.0)
+
+    assert pixel_stats["total"] == vol.size
+    assert stats["trimmed_lo_count"] >= 30
+    assert pixel_stats["below_min"] + pixel_stats["in_range"] + pixel_stats["above_max"] == vol.size
+
+
+@pytest.mark.unit
+def test_create_float_histogram_figure_left_edge_follows_trimmed_low():
+    """The plot's left edge tracks the trimmed range, not a lone extreme minimum."""
+    vol = _labelfree_like_volume()
+    vol[:30] = -250.0
+    stats = ia.compute_float_stats(vol.reshape(10, 100, 1000))
+    fig, _ = ia.create_float_histogram_figure(stats, -0.4, 3.0)
+
+    assert fig.axes[0].get_xlim()[0] > -1.0
+
+
 @pytest.mark.unit
 def test_compute_float_stats_uniform_volume_no_trim():
     """A fully uniform volume has P99.99 == max → no trim; histogram bins

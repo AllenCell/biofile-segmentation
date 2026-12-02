@@ -1,7 +1,7 @@
 """Widget <-> param-sync (WPS) round-trip and migration regression tests.
 
 Covers the Foundation-phase registry + migration changes from
-docs/WIDGET_PARAM_SYNC_REMEDIATION_PLAN.md:
+planning/archive/widget-param-sync/WIDGET_PARAM_SYNC_REMEDIATION_PLAN.md:
 
 - Every Phase-1 key is registered in DEFAULT_PARAMS (mode A acceptance).
 - denoise_compression / denoise_cudnn_benchmark / denoise_force_device_sharding

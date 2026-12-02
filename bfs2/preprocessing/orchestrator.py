@@ -154,26 +154,6 @@ def _lf_empty_pool_error(model_name: str, dev: int | None) -> str:
     )
 
 
-def _parse_lf_tuning_params(params: dict) -> dict:
-    """Extract label-free performance tuning params for LabelFreeSettings."""
-    kwargs: dict = {}
-    roi_str = str(params.get("lf_roi_size", "") or "").strip()
-    if roi_str:
-        try:
-            kwargs["roi_size_override"] = [int(x.strip()) for x in roi_str.split(",")]
-        except ValueError:
-            pass
-    try:
-        kwargs["sw_batch_size"] = int(float(params.get("lf_sw_batch_size", 4)))
-    except (ValueError, TypeError):
-        pass
-    try:
-        kwargs["overlap"] = float(params.get("lf_overlap", 0.25))
-    except (ValueError, TypeError):
-        pass
-    return kwargs
-
-
 def _skipped_enabled_stages(expected: list[str], stages_run: list[str]) -> list[str]:
     """Return enabled stages that never executed (Issue #234).
 
@@ -2951,6 +2931,7 @@ def _process_csv_batch(
             from .label_free_prediction import (
                 LabelFreeSettings,
                 borrow_lf_model,
+                parse_lf_tuning_params,
                 preload_lf_models,
                 return_lf_model,
             )
@@ -2962,12 +2943,15 @@ def _process_csv_batch(
             lf_output = output_dir / f"LabelFree{_lf_suffix}"
             lf_output.mkdir(parents=True, exist_ok=True)
 
+            lf_tuning = parse_lf_tuning_params(params)
             lf_settings = LabelFreeSettings(
                 enabled=True,
                 backend=label_free_backend,  # type: ignore[arg-type]
                 model_dir=Path(label_free_model_dir),
                 model_variant=label_free_model_variant,
-                **_parse_lf_tuning_params(params),
+                roi_size_override=lf_tuning.roi_size_override,
+                sw_batch_size=lf_tuning.sw_batch_size,
+                overlap=lf_tuning.overlap,
             )
 
             lf_models = lf_discover_models(Path(label_free_model_dir), variant=label_free_model_variant)
@@ -4019,7 +4003,13 @@ def _process_single_raw_file(
         import tifffile
 
         from .crop import get_crop_suffix as _lf_get_crop_suffix2
-        from .label_free_prediction import LabelFreeSettings, borrow_lf_model, preload_lf_models, return_lf_model
+        from .label_free_prediction import (
+            LabelFreeSettings,
+            borrow_lf_model,
+            parse_lf_tuning_params,
+            preload_lf_models,
+            return_lf_model,
+        )
         from .label_free_prediction import discover_models as lf_discover_models
         from .label_free_prediction import select_models_to_run as lf_select_models  # pragma: no cover
 
@@ -4027,12 +4017,15 @@ def _process_single_raw_file(
         lf_output = output_dir / f"LabelFree{_lf_suffix2}"
         lf_output.mkdir(parents=True, exist_ok=True)
 
+        lf_tuning = parse_lf_tuning_params(params)
         lf_settings = LabelFreeSettings(
             enabled=True,
             backend=label_free_backend,  # type: ignore[arg-type]
             model_dir=Path(label_free_model_dir),
             model_variant=label_free_model_variant,
-            **_parse_lf_tuning_params(params),
+            roi_size_override=lf_tuning.roi_size_override,
+            sw_batch_size=lf_tuning.sw_batch_size,
+            overlap=lf_tuning.overlap,
         )
 
         lf_models = lf_discover_models(Path(label_free_model_dir), variant=label_free_model_variant)
@@ -4825,7 +4818,13 @@ def _process_tiff_directory(
             import tifffile
 
             from .crop import get_crop_suffix as _lf_get_crop_suffix3
-            from .label_free_prediction import LabelFreeSettings, borrow_lf_model, preload_lf_models, return_lf_model
+            from .label_free_prediction import (
+                LabelFreeSettings,
+                borrow_lf_model,
+                parse_lf_tuning_params,
+                preload_lf_models,
+                return_lf_model,
+            )
             from .label_free_prediction import discover_models as lf_discover_models
             from .label_free_prediction import select_models_to_run as lf_select_models  # pragma: no cover
 
@@ -4833,12 +4832,15 @@ def _process_tiff_directory(
             lf_output = output_dir / f"LabelFree{_lf_suffix3}"
             lf_output.mkdir(parents=True, exist_ok=True)
 
+            lf_tuning = parse_lf_tuning_params(params)
             lf_settings = LabelFreeSettings(
                 enabled=True,
                 backend=label_free_backend,  # type: ignore[arg-type]
                 model_dir=Path(label_free_model_dir),
                 model_variant=label_free_model_variant,
-                **_parse_lf_tuning_params(params),
+                roi_size_override=lf_tuning.roi_size_override,
+                sw_batch_size=lf_tuning.sw_batch_size,
+                overlap=lf_tuning.overlap,
             )
             lf_models = lf_discover_models(Path(label_free_model_dir), variant=label_free_model_variant)
             lf_selection = str(params.get("lf_models_to_run", "both")).strip().lower()  # pragma: no cover

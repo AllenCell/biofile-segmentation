@@ -2315,13 +2315,26 @@ def render_denoise_tab(params: dict):
                 ),
             )
             sm.checkbox(
+                "Use TensorRT (ONNX→.plan)",
+                "denoise_use_tensorrt",
+                default=False,
+                help=(
+                    "Build an ONNX→TensorRT engine for the denoise net and cache it as a .plan "
+                    "(built once ~2 min, loaded instantly thereafter). Takes priority over "
+                    "torch.compile and needs no Triton, so it is the accelerator that works on "
+                    "Windows. Requires 'tensorrt' installed in the Cellpose 3 environment."
+                ),
+            )
+            sm.checkbox(
                 "Use BFloat16 Inference",
                 "denoise_use_bfloat16",
                 default=False,
+                disabled=bool(sm.get("denoise_use_tensorrt")),
                 help=(
                     "Run GPU inference under torch.autocast(bfloat16) — does not cast model weights; "
                     "Cellpose 3's fp32 input path is preserved. ~2x throughput on Blackwell. "
-                    "Validate output quality against fp32 baseline before flipping default."
+                    "Validate output quality against fp32 baseline before flipping default. "
+                    "Ignored when TensorRT is enabled (bf16 + TensorRT crashes the denoise runner)."
                 ),
             )
             sm.checkbox(
@@ -2332,17 +2345,6 @@ def render_denoise_tab(params: dict):
                     "Wrap the denoise net with torch.compile(mode='max-autotune'). "
                     "Pays ~30-60s warmup per slot, then faster steady-state inference. "
                     "Requires Triton — not available on Windows; prefer TensorRT there."
-                ),
-            )
-            sm.checkbox(
-                "Use TensorRT (ONNX→.plan)",
-                "denoise_use_tensorrt",
-                default=False,
-                help=(
-                    "Build an ONNX→TensorRT engine for the denoise net and cache it as a .plan "
-                    "(built once ~2 min, loaded instantly thereafter). Takes priority over "
-                    "torch.compile and needs no Triton, so it is the accelerator that works on "
-                    "Windows. Requires 'tensorrt' installed in the Cellpose 3 environment."
                 ),
             )
             sm.text_input(
@@ -2748,7 +2750,11 @@ def render_label_free_tab(params: dict):
 
         from bfs2.preprocessing.crop import get_crop_suffix
         from bfs2.preprocessing.intensity_analysis import compute_float_stats
-        from bfs2.preprocessing.label_free_prediction import LabelFreePredictor, select_models_to_run
+        from bfs2.preprocessing.label_free_prediction import (
+            LabelFreePredictor,
+            parse_lf_tuning_params,
+            select_models_to_run,
+        )
         from bfs2.ui.streamlit_app.pages.load_data import get_cached_zstack_for_crop
 
         bf_ch = int(get_param(params, "bf_channel_index", 0))
@@ -2810,12 +2816,16 @@ def render_label_free_tab(params: dict):
                     )
                 else:
                     lf_backend = get_param(params, "label_free_backend", "pytorch")
+                    # Patch size, batch and overlap must match the preprocessing run: the
+                    # model normalizes per patch, so stats from a different patch size
+                    # describe a different output distribution than the one being rescaled.
+                    lf_tuning = parse_lf_tuning_params(params)
                     all_stats: dict[int, dict] = {}
 
                     # Reuse predictor cache (same pattern as _run_lf_prediction_cached in load_data).
-                    # Key by selection so switching nuclei/cell/both does not reuse a
-                    # predictor for a now-deselected model.
-                    _pred_cache_key = f"_lf_predictors_{model_dir}_{variant}_{lf_backend}_{lf_selection}"
+                    # Key by selection and tuning so switching nuclei/cell/both or the patch
+                    # settings does not reuse a stale predictor.
+                    _pred_cache_key = f"_lf_predictors_{model_dir}_{variant}_{lf_backend}_{lf_selection}_{lf_tuning}"
                     predictors = get_state(_pred_cache_key)
                     if predictors is None:
                         import torch
@@ -2830,6 +2840,9 @@ def render_label_free_tab(params: dict):
                                 ckpt_path=cfg.ckpt_path,
                                 device=device,
                                 backend=lf_backend,
+                                roi_size_override=lf_tuning.roi_size_override,
+                                overlap=lf_tuning.overlap,
+                                sw_batch_size=lf_tuning.sw_batch_size,
                             )
                         set_state(_pred_cache_key, predictors)
                     else:

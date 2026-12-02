@@ -715,7 +715,7 @@ ignore_missing_imports = true
 no_implicit_optional = true
 show_error_codes = true
 # Disable noisy error codes that don't indicate real bugs in scientific code
-# Stage 13a of the staged re-enable (see docs/MASTER_FIX_REGISTER.md §7):
+# Stage 13a of the staged re-enable (see planning/archive/code-review-remediation/MASTER_FIX_REGISTER.md §7):
 # no-any-return, truthy-function, valid-type and list-item are now CLEAN and are
 # deliberately absent from this list. Do not re-add them without fixing the
 # errors first. The remaining codes are staged 13b-13e by error count.
@@ -738,13 +738,13 @@ show_error_codes = true
 # sitting behind these entries for months -- an unreachable `from BFS import
 # get_param`, a `del arr` followed by `arr.shape`, a one-argument callback
 # declared as two, and `use_3d` silently deriving False from a mistyped
-# segmentation method. See docs/MASTER_FIX_REGISTER.md §7.
+# segmentation method. See planning/archive/code-review-remediation/MASTER_FIX_REGISTER.md §7.
 disable_error_code = [
     "annotation-unchecked",  # A note about untyped function bodies, not an error
     "import-untyped",        # Missing third-party stubs; needs a CI dep, not a code fix
 ]
 
-# Stage 13 of the staged mypy re-enable is COMPLETE (docs/MASTER_FIX_REGISTER.md
+# Stage 13 of the staged mypy re-enable is COMPLETE (planning/archive/code-review-remediation/MASTER_FIX_REGISTER.md
 # §7). Sixteen of the original eighteen codes are enabled with NO per-module
 # grandfathering -- the 15 [[tool.mypy.overrides]] blocks that once exempted 44
 # modules are gone -- and `mypy bfs2/ --ignore-missing-imports

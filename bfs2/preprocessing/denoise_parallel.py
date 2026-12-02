@@ -512,7 +512,11 @@ def denoise_all_channels_task(
     if save_queue_depth and int(save_queue_depth) > 0:
         base_args.extend(["--save_queue_depth", str(int(save_queue_depth))])
     base_args.extend(["--cudnn_benchmark", "true" if cudnn_benchmark else "false"])
-    if use_bfloat16:
+    # bf16 + TensorRT crashes the denoise runner, and the TRT engine sets its own
+    # precision anyway, so bf16 autocast only applies to the PyTorch path.
+    if use_bfloat16 and use_tensorrt:
+        logger.warning(f"[{task_id}] BFloat16 is disabled because TensorRT is enabled for denoising.")
+    elif use_bfloat16:
         base_args.append("--use_bfloat16")
     if compile_model:
         base_args.append("--compile_model")
