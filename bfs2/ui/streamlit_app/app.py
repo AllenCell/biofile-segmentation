@@ -20,6 +20,7 @@ from pathlib import Path
 
 import streamlit as st
 
+from .examples import DOCS_BASE_URL, render_examples_page
 from .params import get_param, get_params, set_param
 from .params import load_params_csv_simple as load_params_csv
 from .params import save_params_csv_simple as save_params_csv
@@ -42,7 +43,7 @@ def configure_page():
     """Configure Streamlit page settings."""
     st.set_page_config(
         page_title="BFS2 - Bioimage Feature Suite",
-        page_icon=None,
+        page_icon=":material/biotech:",
         layout="wide",
         initial_sidebar_state="expanded",
     )
@@ -327,6 +328,7 @@ def render_sidebar():
         # Correct pipeline order
         pages = [
             ("Home", "home"),
+            ("Learn & Examples", "examples"),
             ("Load Data", "load_data"),
             ("Preprocess", "preprocessing"),
             ("Segment", "segmentation"),
@@ -342,6 +344,12 @@ def render_sidebar():
         current_page = get_state("current_page", "home")
 
         for label, page_key in pages:
+            if page_key == "home":
+                st.caption("Get started")
+            elif page_key == "load_data":
+                st.caption("Analyze")
+            elif page_key == "visualization":
+                st.caption("Review & automate")
             # Show completion status
             completed = is_stage_completed(page_key) or is_stage_completed(page_key.replace("_", ""))
             icon = " [done]" if completed else ""
@@ -393,14 +401,82 @@ def render_sidebar():
 
 def render_home_page():
     """Render the home page."""
-    st.title("BFS2 - Bioimage Feature Suite")
+    st.title("From microscopy images to measurable biology")
+    st.write("BFS2 · Restore images, segment cells, and explore their shape, behavior and organization.")
 
-    # Debug auto-reload section (shown at top for quick access)
     params = get_params()
+    project_root = get_state("project_root", "")
+    with st.container(border=True):
+        # `or str(project_root)`: a filesystem root has an empty .name, so the
+        # heading would read "Current project:" with no identity at all.
+        project_label = Path(project_root).name or str(project_root)
+        st.subheader(f"Current project: {project_label}" if project_root else "Choose a project to begin")
+        st.caption(str(project_root) if project_root else "Set your project folder in the sidebar.")
+        raw_path = get_param(params, "raw", "")
+        filelist_df = get_state("filelist_df")
+        input_col, status_col, action_col = st.columns(3)
+        with input_col:
+            if get_param(params, "input_mode", "") == "CSV File of Paths":
+                count = len(filelist_df) if filelist_df is not None else 0
+                st.metric("Filelist rows", count)
+            else:
+                st.metric("Input file", Path(raw_path).name if raw_path else "Not loaded")
+        with status_col:
+            completed = sum(1 for stage in STAGES if is_stage_completed(stage))
+            st.metric("Stages marked complete", f"{completed}/{len(STAGES)}")
+        with action_col:
+            if st.button("Open project pipeline", key="home_pipeline", width="stretch", disabled=not project_root):
+                set_state("current_page", "pipeline")
+                st.rerun()
+        st.caption("Review enabled stages and outputs in Pipeline. Stage status does not replace visual review.")
+
+    st.subheader("What would you like to do?")
+    data_col, examples_col, results_col = st.columns(3)
+    with data_col, st.container(border=True):
+        st.subheader("Analyze your images")
+        st.write("Choose a project folder in the sidebar, then load images and check channels and calibration.")
+        if st.button("Open Load Data", key="home_load_data", type="primary", width="stretch"):
+            set_state("current_page", "load_data")
+            st.rerun()
+    with examples_col, st.container(border=True):
+        st.subheader("Learn a workflow")
+        st.write("Explore worked guides for pretrained models, model fine-tuning and complete pipelines.")
+        if st.button("Browse examples", key="home_examples", width="stretch"):
+            set_state("current_page", "examples")
+            st.rerun()
+    with results_col, st.container(border=True):
+        st.subheader("Inspect your results")
+        st.write("Open your project's images, segmentation overlays and measurements for visual review.")
+        if st.button("Open Visualize", key="home_visualize", width="stretch"):
+            set_state("current_page", "visualization")
+            st.rerun()
+
+    st.subheader("Featured workflow")
+    with st.container(border=True):
+        st.markdown("### Measure 3D spheroid wall thickness")
+        st.write("Follow a spheroid from image restoration and cell segmentation to shell and lumen measurements.")
+        st.caption("3D · Written guide · Downloadable example bundle awaiting validation")
+        st.link_button(
+            "Read the spheroid guide",
+            f"{DOCS_BASE_URL}/workflows/training/3d-spheroid-thickness-pipeline.html",
+        )
+
+    with st.expander("How the pipeline fits together"):
+        st.markdown("""
+        1. **Load Data** — select images and confirm channels, voxel sizes and crops.
+        2. **Preprocess & Segment** — restore image quality and identify nuclei or cells.
+        3. **Features, Classify & Track** — measure objects and follow their behavior.
+        4. **Plugins & Postprocess** — add workflow-specific measurements and export results.
+        5. **Visualize** — inspect images, masks and measurements.
+
+        Use individual stage pages to review settings. Pipeline brings your enabled stages together for a run.
+        """)
+        st.link_button("Open documentation", f"{DOCS_BASE_URL}/")
+
     debug_mode = get_param(params, "debug_mode", False)
 
     if debug_mode:
-        with st.expander("Debug: Auto-Reload Settings", expanded=True):
+        with st.expander("Debug: Auto-Reload Settings", expanded=False):
             st.caption("Quickly reload previous parameter and filelist CSVs during debugging")
 
             sm.checkbox(
@@ -465,76 +541,6 @@ def render_home_page():
             if st.button("Save Debug Paths to Params CSV", key="save_debug_paths"):
                 save_params_csv()
                 st.success("Debug paths saved to parameters CSV")
-
-    st.markdown("""
-    Welcome to BFS2, a comprehensive pipeline for 3D cell analysis.
-
-    ## Quick Start
-
-    1. **Load Data** - Choose your microscopy data (ND2, CZI, TIFF) or load from CSV
-    2. **Preprocess** - Black reference, Z-attenuation, denoising
-    3. **Segment** - Detect nuclei using Cellpose
-    4. **Features** - Extract morphology and intensity measurements
-    5. **Classify** - Categorize cell states with ML classifiers
-    6. **Track** - Link cells across timepoints
-    7. **Postprocess** - Export to OME-Zarr, generate manifests
-    8. **Visualize** - Explore results in Napari
-
-    ## Features
-
-    - **GPU Accelerated**: Fast processing with CUDA support
-    - **Batch Processing**: Handle multiple positions and timepoints
-    - **Reproducible**: Full provenance tracking with manifests
-    - **Flexible**: Use GUI or CLI for automation
-    - **Parameter Persistence**: Save/load settings from CSV files
-    """)
-
-    # Quick actions
-    st.divider()
-    st.subheader("Quick Actions")
-
-    col1, col2, col3, col4 = st.columns(4)
-
-    with col1:
-        if st.button("Load Data", width="stretch", type="primary"):
-            set_state("current_page", "load_data")
-            st.rerun()
-
-    with col2:
-        if st.button("Pipeline", width="stretch"):
-            set_state("current_page", "pipeline")
-            st.rerun()
-
-    with col3:
-        if st.button("Visualize", width="stretch"):
-            set_state("current_page", "visualization")
-            st.rerun()
-
-    with col4:
-        st.link_button("Documentation", "https://github.com/AllenCell/biofile-segmentation", width="stretch")
-
-    # Show current data status
-    st.divider()
-    st.subheader("Current Status")
-
-    params = get_params()
-    raw_path = get_param(params, "raw", "")
-
-    col1, col2, col3 = st.columns(3)
-
-    with col1:
-        if raw_path:
-            st.metric("Input File", Path(raw_path).name[:30])
-        else:
-            st.metric("Input File", "Not loaded")
-
-    with col2:
-        completed = sum(1 for s in STAGES if is_stage_completed(s))
-        st.metric("Stages Complete", f"{completed}/{len(STAGES)}")
-
-    with col3:
-        project_root = get_state("project_root", "project")
-        st.metric("Project", Path(project_root).name)
 
 
 def render_settings_page():
@@ -647,6 +653,7 @@ def render_current_page():
 
     page_renderers = {
         "home": render_home_page,
+        "examples": render_examples_page,
         "load_data": render_load_data_page,
         "preprocessing": render_preprocessing_page,
         "segmentation": render_segment_page,
