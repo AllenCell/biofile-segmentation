@@ -2455,6 +2455,15 @@ def _mask_metadata_name(raw_path: str | Path, source_path: Path | None) -> tuple
     return Path(scene_folder_name), base_name + channel_suffix + timepoint_suffix
 
 
+def _roi_viz_every_n(params: dict[str, Any]) -> int:
+    """seg_roi_viz_every_n, with a blank or non-numeric cell meaning the registered default (10).
+
+    The in-RAM ROI step read it with a bare int() AFTER the ROI was set, so a blank cell raised inside the
+    step's try: its except skipped the preprocessing and crop, while the paste-back still used the ROI.
+    """
+    return int(get_param(params, "seg_roi_viz_every_n", 10))
+
+
 def _ooc_config(
     params: dict[str, Any],
     *,
@@ -2479,9 +2488,8 @@ def _ooc_config(
         and gpu_device is not None
         and any(k >= 0 and k != gpu_device for k in model_cache[1])
     )
-    # The in-RAM ROI step reads these two with int() inside its try block. A channel index that is not an integer
-    # (a blank CSV cell) fails the step, and the run proceeds without an ROI; a bad seg_roi_viz_every_n only skips
-    # the ROI picture, which this path never renders. Reproduce both instead of failing the run.
+    # The in-RAM ROI step reads the channel index with int() inside its try block. One that is not an integer
+    # (a blank CSV cell) fails the step, and the run proceeds without an ROI. Reproduce that instead of failing.
     try:
         roi_channel = int(params.get("seg_roi_source_channel_index", "0"))
     except ValueError as e:
@@ -2489,10 +2497,7 @@ def _ooc_config(
         if settings.get("roi_enable"):
             logger.warning(f"ROI detection failed: {e}; proceeding without ROI")
             settings["roi_enable"] = False
-    try:
-        roi_viz_every_n = int(params.get("seg_roi_viz_every_n", "1"))
-    except ValueError:
-        roi_viz_every_n = 0
+    roi_viz_every_n = _roi_viz_every_n(params)
     return ooc.Config(
         nuclei_stretch=nuclei.stretch,
         nuclei=nuclei if run_nuclei else None,
@@ -3795,7 +3800,7 @@ def run_segmentation(
                 logger.info(f"ROI detected: {roi} ({roi_volume_percent:.1f}% of volume)")
 
                 # Save ROI visualization
-                roi_viz_every_n = int(params.get("seg_roi_viz_every_n", "1"))
+                roi_viz_every_n = _roi_viz_every_n(params)
                 if roi_viz_every_n > 0:
                     try:
                         # Derive base_name from the input, including scene, channel, and timepoint

@@ -544,6 +544,62 @@ None of these raises on its own and CI sees none of them (no GPU, no cellpose). 
   maps to — so an absent mapped folder now falls back to the **sole** denoised folder (two or zero
   stay an error; never guess between them).
 
+### Benchmark and scaling sessions, 2026-09-28 to 10-06: traps that each cost hours
+- **`expandable_segments` breaks CUDA under WSL2.** With `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`
+  the first CUDA allocation raises `CUDA driver error: unknown error` (torch 2.12.1+cu132); native Linux
+  and Windows are fine. 139 queued jobs died in ~6 s each. `ensure_expandable_segments()` is now a no-op
+  under WSL (`bfs2/utils/wsl.py::is_wsl`). Smoke-test any allocator setting before a long queue:
+  `python -c "import torch; torch.ones(16, device='cuda')"`.
+- **A waiter can deadlock a measurement gate.** The gates treat any process whose command line holds the
+  study folder name as a foreign job, so a wait script run from that folder blocked the ladder for 2 h.
+  Run waiters from the scratchpad; anchor `pgrep -f` patterns (`python[^ ]* [^ ]*runseg\.py`) so they do
+  not match their own shell; each queue honours only its own PAUSE/STOP file -- never wait for a "natural gap".
+- **Copies stacked in z are not a scaling volume.** The ROI z-range kept one dominant run of slices, so
+  z-tiled copies with empty margins came back as one copy (798 nuclei instead of 3,200, no warning). #800
+  keeps every comparable run and warns on a dropped one, but tile in XY and assert the object count anyway.
+- **Tiled translation copies are not a segmentation-exactness test.** Cellpose's `make_tiles` lays tiles
+  with `np.linspace` over the whole image, so each copy sees a different tile layout and copies segmented
+  in one volume differ at ambiguous boundaries (~0.3% split/merge on the 353 Gvox lattice volume, the
+  same rate in C0). Exactness means OOC == C0 on the same volume; copy-count arithmetic holds only for
+  MASK copies (the tracking scaling volumes).
+- **Block-wise flow following: escaped points must move in bulk.** `blockwise_dynamics._follow_pointwise`
+  stepped each point that left its halo one at a time; full-resolution cells send ~326k of them, and the
+  job sat >2 h on one core with the GPU idle (C0: 37 min). `_follow_rebinned` fixes it bitwise-identically.
+  Nuclei and downsample-2 runs send a few hundred, so **test with full-resolution cells**.
+- **Windows memory-mapped scratch needs trimming, write-back and read-ahead** (none of it happens on Linux,
+  so WSL runs never show it). Every touched page stays in the working set; a `FILE_ATTRIBUTE_TEMPORARY`
+  file is never written out; trimmed dirty pages pile up on the Modified list (187 GB) and
+  `psutil.virtual_memory().available` excludes them, so the 20 GiB floor kills the job while private bytes
+  read 33 GB. Fix: no temporary flag, trim once a second, `FlushViewOfFile` in address order, backpressure.
+  Scratch larger than RAM turns strided reads into 32 KB fault clusters (4.7 TB read for 350 GB):
+  `PrefetchVirtualMemory` exact ranges plus row-band reads. Log Modified/Available/Standby with `typeperf`
+  on every Windows run, and when a watchdog calls `os._exit`, kill its children too -- an orphaned
+  `nvidia-smi -lms` held the WSL interop pipe open and hung the queue for 3.4 h.
+- **WSL's page cache is Windows memory.** Streaming tens of GB of Parquet in WSL filled its cache to 93 GB
+  mid native-Windows run; `autoMemoryReclaim=gradual` returns it slowly. No I/O-heavy WSL work during a
+  native-Windows measurement.
+- **"Compute once, reuse" state shared across worker threads must come from a defined input.** The denoise
+  selfcal recast was frozen by whichever timepoint finished first: 5 identical runs, outputs 11-32% apart.
+- **tifffile auto-switches to BigTIFF only for UNCOMPRESSED data.** A zstd stack over 4 GiB raises
+  `struct.error` and leaves a 4 GiB partial file that opens as one 2-D page, which skip-if-exists then
+  accepted. Pass `bigtiff=` from the uncompressed size; skip-if-exists checks page count and shape.
+- **A feature can exist only in a local clone.** Fig 3 used `seg_boundary_mode=expand_cells` from an
+  unpushed branch; `run_segmentation` read the raw value and silently ran "none" while the CLI raised
+  (#796). Validate every CSV enum with `as_literal` at every entry point, and confirm each option a paper
+  uses is on main (`git log origin/main -S <name>`, not `--all`, which also searches local branches).
+- **Feature pipeline guards were undersized and failures silent.** CP measurement failures (OOM included)
+  became NaN columns in a "successful" run -- they now fail it. Host-RAM peaks are 17-33 B/voxel (GPU) and
+  37-110 (CPU), not the assumed 6-8. An int32 cast in the CP relabel wrapped ids >= 2^31 negative.
+- **pandas' CSV float parser is not round-trip exact** (1.8M of 10M doubles came back 1 ulp off). An
+  "exact" refactor of a CSV-intermediate path must reproduce that, or switch to Parquet deliberately.
+- **`gh pr merge --delete-branch` from a checkout ON the PR branch** switches it to main, pulls and deletes
+  the local branch. Merge via `gh api -X PUT repos/<o>/<r>/pulls/<n>/merge -f merge_method=squash -f sha=<head>`.
+- **A dependency-sync bot push runs no Tests.** It raised CI streamlit 1.64 -> 1.65 and the next PR merge
+  was the first run to see it (7 UI tests: an icon expander reports as "expander", not "status"; #798).
+- **Check an output's build date before calling something a bug on main.** A "dangling parent_id" in a
+  2026-09-11 (2.34) `tracking_data.json` was already fixed by #764 (`lineage_refs_pruned`) and #780
+  (`truncated_lineage`). Read the output's manifest or date first.
+
 ### Napari Layer Loading (Visualization) — Lazy Dask, not eager (CRITICAL - OOM)
 This only surfaces by launching napari on a real (large/multi-overlay) dataset; unit tests use tiny arrays and won't catch the OOM. **File**: `bfs2/visualization/widgets.py`.
 - **Load additional layers lazily, like the primary path.** The primary image/mask layers stream via `create_lazy_stack` (Dask — one timepoint read on demand), but the *additional-layer* loaders `_load_additional_tif_image` / `_load_additional_tif_mask` originally read every timepoint eagerly with `tifffile.imread` + `np.stack`. A plugin emitting several overlay kinds (spheroid_fluidization: streamlines/flow_arrows/vorticity) then loaded *all* kinds' full time-series into RAM at once → napari hung on launch and ate all system memory. Always use `create_lazy_stack([str(f) for f in files])` for additional TIF layers too (PR #415).

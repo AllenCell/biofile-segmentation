@@ -324,8 +324,13 @@ def _cp3_python(params: dict[str, str]) -> str:
     return str(python)
 
 
-def run_runner_profile(tasks: list[dict], work_dir: Path, params: dict[str, str]) -> list[dict]:  # pragma: no cover
-    """Run the CP3 runner's ``--profile_tasks`` mode on ``tasks`` (GPU subprocess; tests replace it)."""
+def run_runner_profile(tasks: list[dict], work_dir: Path, params: dict[str, str]) -> list[dict]:
+    """Run the CP3 runner's ``--profile_tasks`` mode on ``tasks`` in a GPU subprocess.
+
+    Pinned like the denoise stage's subprocesses: one named GPU becomes the only visible one
+    (``CUDA_VISIBLE_DEVICES``) and the runner is told ``--device 0``.
+    """
+    import os
     import subprocess
 
     from bfs2.preprocessing.denoise_parallel import resolve_device_isolation
@@ -345,10 +350,15 @@ def run_runner_profile(tasks: list[dict], work_dir: Path, params: dict[str, str]
         "--selfcal_bright_k", str(s["bright_k"]), "--selfcal_area_max", str(s["area_max"]),
         "--selfcal_black_k", str(s["black_k"]),
     ]  # fmt: skip
-    device, _ = resolve_device_isolation(str(params.get("gpu_device", "") or "") or None)
+    device, visible_devices = resolve_device_isolation(str(params.get("gpu_device", "") or "") or None)
     if device is not None:
         cmd.extend(["--device", device])
-    subprocess.run(cmd, check=True)  # noqa: S603 - argv list, no shell
+    env = os.environ.copy()
+    if visible_devices is not None:
+        env["CUDA_VISIBLE_DEVICES"] = visible_devices
+    else:
+        env.pop("CUDA_VISIBLE_DEVICES", None)
+    subprocess.run(cmd, check=True, env=env)  # noqa: S603 - argv list, no shell
     return json.loads(out_json.read_text(encoding="utf-8"))["results"]
 
 
@@ -510,8 +520,13 @@ def profile_projects(
 
 
 def plate_csv_updates(report: dict[str, Any], plate_key: str) -> dict[str, str]:
-    """The processing-CSV rows the profile writes for one plate (existing const_ch names)."""
-    updates = {"denoise_profile_json": str(report["json_path"]), "denoise_profile_reference": str(report["reference"])}
+    """The processing-CSV rows the profile writes for one plate (existing const_ch names).
+
+    Not ``denoise_profile_reference``: that row is the user's input ("" means the first plate), and the
+    resolved reference is in the shared JSON. Writing it back pinned every plate's CSV to the first root,
+    so a later profile run from another plate refused it as "not one of the profiled projects".
+    """
+    updates = {"denoise_profile_json": str(report["json_path"])}
     for c, stats in report["plates"][plate_key]["channels"].items():
         updates[f"const_ch{c}_raw_max"] = str(int(stats["raw_max"]))
         updates[f"const_ch{c}_out_min"] = repr(float(stats["out_min"]))

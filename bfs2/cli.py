@@ -7428,18 +7428,44 @@ def _launches_segmentation(argv: list[str]) -> bool:
     return any(arg in _SEGMENTATION_SUBCOMMANDS for arg in argv)
 
 
-def _batch_params_csv(argv: list[str]) -> str | None:
-    """The params CSV of a ``bfs batch`` command line (its first argument, or ``--params_csv`` / ``--params-csv``)."""
-    if "batch" not in argv:
+def _segmentation_params_csv(argv: list[str]) -> str | None:
+    """The params CSV of a ``bfs batch`` / ``segment`` / ``pipeline`` command line.
+
+    ``--params_csv`` / ``--params-csv`` for all three; for ``batch`` also its first argument (the first
+    argument of ``segment`` and ``pipeline`` is the input path).
+    """
+    command = next((arg for arg in argv if arg in _SEGMENTATION_SUBCOMMANDS), None)
+    if command is None:
         return None
-    rest = argv[argv.index("batch") + 1 :]
+    rest = argv[argv.index(command) + 1 :]
     for i, arg in enumerate(rest):
         for flag in ("--params_csv", "--params-csv"):
             if arg == flag and i + 1 < len(rest):
                 return rest[i + 1]
             if arg.startswith(flag + "="):
                 return arg.split("=", 1)[1]
-    return rest[0] if rest and not rest[0].startswith("-") else None
+    if command == "batch" and rest and not rest[0].startswith("-"):
+        return rest[0]
+    return None
+
+
+def _segmentation_memfix_flag(argv: list[str]) -> str | None:
+    """The ``--seg_memfix`` / ``--seg-memfix`` value of a ``segment`` / ``pipeline`` command line.
+
+    Direct mode passes it into the run's parameters; with a params CSV the CSV's row is used
+    instead, which is why ``main`` only consults this when no CSV is given.
+    """
+    command = next((arg for arg in argv if arg in _SEGMENTATION_SUBCOMMANDS), None)
+    if command is None:
+        return None
+    rest = argv[argv.index(command) + 1 :]
+    for i, arg in enumerate(rest):
+        for flag in ("--seg_memfix", "--seg-memfix"):
+            if arg == flag and i + 1 < len(rest):
+                return rest[i + 1]
+            if arg.startswith(flag + "="):
+                return arg.split("=", 1)[1]
+    return None
 
 
 def main():
@@ -7452,13 +7478,17 @@ def main():
     """
     # PyTorch reads its allocator settings once, at CUDA initialisation, and the cuBLAS
     # warmup below initialises CUDA -- so expandable segments (seg_memfix "alloc", from
-    # BFS_SEG_MEMFIX or, for `bfs batch`, the params CSV's seg_memfix row) go in before it.
+    # BFS_SEG_MEMFIX, the params CSV's seg_memfix row, or a direct-mode --seg_memfix) go in before it.
     if _launches_segmentation(sys.argv[1:]):
         from .segmentation import memfix
 
-        params_csv = _batch_params_csv(sys.argv[1:])
-        if params_csv and Path(params_csv).is_file():
-            memfix.configure(load_params_csv(Path(params_csv)))
+        params_csv = _segmentation_params_csv(sys.argv[1:])
+        memfix_flag = _segmentation_memfix_flag(sys.argv[1:])
+        # expanded as the commands expand it: a quoted "~/params.csv" reaches argv unexpanded
+        if params_csv and Path(params_csv).expanduser().is_file():
+            memfix.configure(load_params_csv(Path(params_csv).expanduser()))
+        elif not params_csv and memfix_flag is not None:
+            memfix.configure({memfix.PARAM: memfix_flag})
         if memfix.enabled("alloc"):
             from .utils.torch_memory import ensure_expandable_segments
 
