@@ -718,3 +718,117 @@ def test_parse_lf_tuning_params_invalid_value_warns_and_keeps_default(params, na
 
     assert parse_lf_tuning_params(params) == LabelFreeTuning()
     assert f"Ignoring {name}=" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# z resampling to the model's training z spacing (lf_model_voxel_z_um)
+# ---------------------------------------------------------------------------
+
+
+def _identity_predictor(backend: str, z_resample_factor: float | None, seen: list[tuple[int, ...]]):
+    """A predictor whose model returns its input, recording the input shapes it was given."""
+    from bfs2.preprocessing.label_free_prediction import LabelFreePredictor
+
+    predictor = LabelFreePredictor.__new__(LabelFreePredictor)
+    predictor.device = torch.device("cpu")
+    predictor.backend = backend
+    predictor.use_amp = False
+    predictor.head_names = ["nuclei"]
+    predictor.inference_args = {"roi_size": [4, 8, 8], "overlap": 0.25, "sw_batch_size": 1}
+    predictor._trt_build_pending = False
+    predictor.z_resample_factor = z_resample_factor
+
+    def engine(x):
+        seen.append(tuple(x.shape))
+        return x
+
+    predictor.trt_engine = engine if backend == "tensorrt" else None
+    predictor._predict_pytorch_tensor = lambda tensor: seen.append(tuple(tensor.shape)) or tensor
+    return predictor
+
+
+def _bf(n_z: int = 10) -> np.ndarray:
+    return (np.random.default_rng(3).random((n_z, 8, 8)) * 4000 + 1000).astype(np.uint16)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("backend", ["pytorch", "tensorrt"])
+@pytest.mark.parametrize("return_float", [True, False])
+def test_predict_runs_the_model_on_its_z_grid_and_returns_the_input_planes(backend, return_float):
+    from bfs2.preprocessing.label_free_prediction import tile_starts
+
+    seen: list[tuple[int, ...]] = []
+    bf = _bf()
+
+    out = _identity_predictor(backend, 2.0, seen).predict(bf, return_float=return_float)
+
+    if backend == "pytorch":
+        assert seen == [(1, 1, 20, 8, 8)]
+    else:  # one engine call per sliding-window patch of the 20-plane volume
+        assert len(seen) == len(tile_starts((20, 8, 8), (4, 8, 8), 0.25))
+    assert out.shape == bf.shape
+    assert out.dtype == (np.float32 if return_float else np.uint16)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("backend", ["pytorch", "tensorrt"])
+def test_predict_pads_a_stack_the_coarser_model_grid_leaves_shallower_than_the_patch(backend):
+    """6 planes at factor 0.5 are 3 on the model grid; every patch the model sees keeps the ROI depth (4)."""
+    seen: list[tuple[int, ...]] = []
+    bf = _bf(6)
+
+    out = _identity_predictor(backend, 0.5, seen).predict(bf, return_float=True)
+
+    assert seen and all(shape[2] == 4 for shape in seen)
+    assert out.shape == bf.shape
+
+
+@pytest.mark.unit
+def test_predict_z_resampled_output_is_the_model_output_resampled_back():
+    from scipy import ndimage as ndi
+
+    bf = _bf()
+    x = ndi.zoom(bf.astype(np.float32), (2.0, 1, 1), order=1, mode="nearest", grid_mode=True)
+    expected = ndi.zoom((x - x.mean()) / x.std(), (0.5, 1, 1), order=1, mode="nearest", grid_mode=True)
+
+    out = _identity_predictor("pytorch", 2.0, []).predict(bf, return_float=True)
+
+    np.testing.assert_allclose(out, expected, atol=1e-5)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("return_float", [True, False])
+def test_predict_default_settings_leave_the_native_path_unchanged(return_float):
+    from bfs2.preprocessing.label_free_prediction import LabelFreePredictor, LabelFreeSettings, LabelFreeTuning
+
+    assert LabelFreeSettings().z_resample_factor is None
+    assert LabelFreeTuning().z_resample_factor is None
+    seen: list[tuple[int, ...]] = []
+    bf = _bf()
+
+    out = _identity_predictor("pytorch", LabelFreeSettings().z_resample_factor, seen).predict(
+        bf, return_float=return_float
+    )
+
+    x = bf.astype(np.float32)
+    z = (x - x.mean()) / x.std()
+    assert seen == [(1, 1, 10, 8, 8)]
+    np.testing.assert_array_equal(out, z if return_float else LabelFreePredictor._rescale_to_uint16(z))
+
+
+@pytest.mark.unit
+def test_parse_lf_tuning_params_carries_the_z_resample_factor():
+    from bfs2.preprocessing.label_free_prediction import LabelFreeTuning, parse_lf_tuning_params
+
+    got = parse_lf_tuning_params({"voxel_z_um": "1.0", "lf_model_voxel_z_um": "0.5"})
+    assert got == LabelFreeTuning(z_resample_factor=2.0)
+
+
+@pytest.mark.unit
+def test_parse_lf_tuning_params_refuses_an_invalid_model_z_spacing():
+    from bfs2.preprocessing.label_free_prediction import parse_lf_tuning_params
+
+    with pytest.raises(ValueError, match="lf_model_voxel_z_um"):
+        parse_lf_tuning_params({"voxel_z_um": "1.0", "lf_model_voxel_z_um": "-1"})
+    with pytest.raises(ValueError, match="voxel_z_um is blank"):
+        parse_lf_tuning_params({"voxel_z_um": "", "lf_model_voxel_z_um": "0.5"})

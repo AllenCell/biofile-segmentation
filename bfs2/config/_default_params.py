@@ -630,6 +630,16 @@ DEFAULT_PARAMS = [
         "Description": "Directory containing label-free model subdirectories",
     },
     {
+        "Parameter": "lf_model_voxel_z_um",
+        "Value": "",
+        "Stage": "preprocessing",
+        "Description": (
+            "Z spacing (um) the label-free model was trained at (e.g. 0.5). When it differs from voxel_z_um, "
+            "the brightfield stack is resampled along z (linear) to this spacing before prediction and the "
+            "prediction is resampled back to the stack's planes. Empty = predict at the stack's own z spacing"
+        ),
+    },
+    {
         "Parameter": "lf_roi_size",
         "Value": "",
         "Stage": "preprocessing",

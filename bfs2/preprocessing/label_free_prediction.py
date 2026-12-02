@@ -57,6 +57,7 @@ from .label_free_selection import (  # pragma: no cover
     _embedded_dynunet_config,
     select_models_to_run,
 )
+from .label_free_z_resample import pad_z_to, resample_z, resolve_lf_z_resample_factor, to_model_z_grid
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +103,8 @@ class LabelFreeSettings:
     # Model variant (e.g., "ZSD_20x_air") — when set, models are loaded
     # from model_dir/{name}/{variant}/ instead of model_dir/{name}/
     model_variant: str = ""
+    # voxel_z_um / lf_model_voxel_z_um; None runs the model at the stack's own z spacing
+    z_resample_factor: float | None = None
 
 
 def engine_only_model_error(
@@ -188,8 +191,10 @@ class LabelFreePredictor:
         overlap: float = 0.25,
         sw_batch_size: int = 4,
         use_amp: bool = True,
+        z_resample_factor: float | None = None,
     ):
         self.device = torch.device(device)
+        self.z_resample_factor = z_resample_factor
         engine_only_problem = engine_only_model_error(config_path, ckpt_path, self.device, backend)
         if engine_only_problem:
             raise FileNotFoundError(engine_only_problem)
@@ -647,21 +652,31 @@ class LabelFreePredictor:
         Returns
         -------
         np.ndarray
-            Predicted fluorescence volume, shape (Z, Y, X).
+            Predicted fluorescence volume, shape (Z, Y, X) -- the input's own planes, also
+            when ``z_resample_factor`` runs the model on a resampled z grid.
             float32 if return_float=True, else uint16.
         """
         # Build the TensorRT engine now, before this volume occupies GPU memory.
         if self._trt_build_pending:
             self._build_trt_engine_on_demand()
 
-        # Z-score normalize (matches NormalizeIntensityd channel_wise=True)
+        n_z = brightfield.shape[0]
         x = brightfield.astype(np.float32)
+        if self.z_resample_factor is not None:
+            x = to_model_z_grid(x, self.z_resample_factor)
+
+        # Z-score normalize (matches NormalizeIntensityd channel_wise=True)
         mean = x.mean()
         std = x.std()
         if std < 1e-8:
             logger.warning("Input brightfield has near-zero std, skipping normalization")
             std = 1.0
         x = (x - mean) / std
+        own_planes = slice(None)
+        if self.z_resample_factor is not None:
+            # A coarser model grid can leave the stack shallower than the patch; the window does not pad.
+            roi = self.inference_args.get("roi_size", 1)
+            x, own_planes = pad_z_to(x, roi if isinstance(roi, int) else int(roi[0]))
 
         # Shape: (1, 1, Z, Y, X) - batch dim + channel dim
         tensor = torch.from_numpy(x).unsqueeze(0).unsqueeze(0).to(self.device)
@@ -682,6 +697,8 @@ class LabelFreePredictor:
         # Use explicit indexing to remove only batch/channel dims (0, 1),
         # preserving the Z axis for single-slice inputs (avoids over-squeeze).
         result = pred[0, 0].cpu().float().numpy()
+        if self.z_resample_factor is not None:
+            result = resample_z(result[own_planes], n_z)
 
         if return_float:
             return result
@@ -1211,7 +1228,7 @@ def discover_models(model_dir: Path, variant: str = "") -> dict[str, LabelFreeCo
 
 @dataclass
 class LabelFreeTuning:
-    """Validated patch size / sliding-window batch / overlap from the params CSV.
+    """Validated patch size / sliding-window batch / overlap / z resampling from the params CSV.
 
     Shared by the preprocessing run and "Generate Float Stats" so both run the
     model with the same settings. Defaults match ``LabelFreeSettings``.
@@ -1220,6 +1237,7 @@ class LabelFreeTuning:
     roi_size_override: list[int] | None = None
     sw_batch_size: int = 4
     overlap: float = 0.25
+    z_resample_factor: float | None = None
 
 
 def _is_blank(value: Any) -> bool:
@@ -1227,13 +1245,15 @@ def _is_blank(value: Any) -> bool:
 
 
 def parse_lf_tuning_params(params: dict) -> LabelFreeTuning:
-    """Parse ``lf_roi_size``, ``lf_sw_batch_size`` and ``lf_overlap``.
+    """Parse ``lf_roi_size``, ``lf_sw_batch_size``, ``lf_overlap`` and ``lf_model_voxel_z_um``.
 
     A blank value keeps the default; an invalid one keeps the default and logs
     a warning naming the parameter, so a typo cannot reach sliding-window
     inference (a NaN overlap breaks tiling, an overlap of 1 steps one voxel).
+    ``lf_model_voxel_z_um`` instead raises ``ValueError`` when invalid: silently running
+    at the native z spacing would change every prediction.
     """
-    tuning = LabelFreeTuning()
+    tuning = LabelFreeTuning(z_resample_factor=resolve_lf_z_resample_factor(params))
 
     roi_str = "" if _is_blank(params.get("lf_roi_size")) else str(params.get("lf_roi_size")).strip()
     if roi_str:
@@ -1297,6 +1317,7 @@ def load_predictors(
             overlap=settings.overlap,
             sw_batch_size=settings.sw_batch_size,
             use_amp=settings.use_amp,
+            z_resample_factor=settings.z_resample_factor,
         )
     return predictors
 
@@ -1357,6 +1378,7 @@ def preload_lf_models(
             overlap=settings.overlap,
             sw_batch_size=settings.sw_batch_size,
             use_amp=settings.use_amp,
+            z_resample_factor=settings.z_resample_factor,
         )
 
     # Initialize empty queues

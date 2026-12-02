@@ -1094,8 +1094,16 @@ def _run_lf_prediction_cached(
 
     Returns dict mapping model name -> predicted volume, or None on error.
     """
+    from bfs2.preprocessing.label_free_z_resample import resolve_lf_z_resample_factor
+
+    try:
+        z_resample_factor = resolve_lf_z_resample_factor(params)
+    except ValueError as e:
+        print(f"[CROP LF] {e}")
+        return None
+
     # Check module-level cache first (thread-safe; session_state inaccessible from threads)
-    cache_key = f"_lf_crop_cache_{file_path}_{timepoint}_{scene}"
+    cache_key = f"_lf_crop_cache_{file_path}_{timepoint}_{scene}_{z_resample_factor}"
     with _lf_prediction_lock:
         cached = _lf_prediction_cache.get(cache_key)
     if cached is not None:
@@ -1145,7 +1153,7 @@ def _run_lf_prediction_cached(
         gpu_devices = list(range(n_gpus)) if n_gpus > 0 else []
 
         # Cache loaded predictors in module-level dict (thread-safe) to avoid reloading from disk
-        _predictor_cache_key = f"_lf_predictors_{model_path}_{variant}_{backend}_{n_gpus}"
+        _predictor_cache_key = f"_lf_predictors_{model_path}_{variant}_{backend}_{n_gpus}_{z_resample_factor}"
         with _lf_predictor_lock:
             predictors = _lf_predictor_cache.get(_predictor_cache_key)
         if predictors is None:
@@ -1178,6 +1186,7 @@ def _run_lf_prediction_cached(
                     backend=backend,
                     overlap=0.25,
                     sw_batch_size=4,
+                    z_resample_factor=z_resample_factor,
                 )
             with _lf_predictor_lock:
                 lru_put(_lf_predictor_cache, _predictor_cache_key, predictors, _LF_PREDICTOR_CACHE_MAX)

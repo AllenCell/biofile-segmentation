@@ -7,6 +7,7 @@ Handles black reference, z-attenuation, and denoising settings.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from pathlib import Path
 
 import streamlit as st
@@ -15,6 +16,7 @@ from bfs2.adapters import params_to_preprocess_request
 from bfs2.adapters.params_adapter import preprocessing_steps_enabled
 from bfs2.config.param_resolution import label_free_channel_indices
 from bfs2.preprocessing.channel_alignment import generate_channel_alignment, resolve_alignment_channels
+from bfs2.preprocessing.label_free_z_resample import params_with_rows_voxel_z_um, resolve_lf_z_resample_factor
 from bfs2.utils.folder_naming import (
     get_input_source_display_name,
     get_preproc_folder_name,
@@ -69,6 +71,21 @@ def _cached_detect_gpus():
         return detect_gpus()
     except Exception:  # noqa: BLE001
         return []
+
+
+def _float_stats_params(params: dict, row: Mapping | None) -> dict | None:
+    """Params for Generate Float Stats with the selected row's z spacing, or ``None`` after showing why not.
+
+    An invalid ``lf_model_voxel_z_um`` (or a row layout it cannot use) raises ``ValueError``; shown here
+    with ``st.error`` so the page keeps rendering instead of dying on the button press.
+    """
+    try:
+        scene_params = params_with_rows_voxel_z_um(params, [row] if row is not None else [])
+        resolve_lf_z_resample_factor(scene_params)
+    except ValueError as e:
+        st.error(f"Cannot generate float stats: {e}")
+        return None
+    return scene_params
 
 
 def build_label_free_request_kwargs(params: dict) -> dict:
@@ -172,6 +189,7 @@ _PREPROCESSING_PARAM_WIDGET_KEYS = [
     "label_free_enabled",
     "lf_model_variant",
     "label_free_backend",
+    "lf_model_voxel_z_um",
     "lf_roi_size",
     "lf_sw_batch_size",
     "lf_overlap",
@@ -2879,6 +2897,16 @@ def render_label_free_tab(params: dict):
         "inference runs on PyTorch.",
     )
 
+    sm.text_input(
+        "Model z spacing (µm)",
+        "lf_model_voxel_z_um",
+        default="",
+        help="The z spacing the label-free model was trained at (e.g. 0.5). When it differs from "
+        "voxel_z_um, the brightfield stack is resampled along z to this spacing before prediction and "
+        "the prediction is resampled back to the stack's own planes. Empty = predict at the stack's "
+        "own z spacing.",
+    )
+
     # ---- Performance Tuning ----
     with st.expander("Performance Tuning", expanded=False):
         st.caption(
@@ -2948,6 +2976,7 @@ def render_label_free_tab(params: dict):
     dataset_df = get_state("dataset_paths")
     scene_options: list[int] = []
     resolved_paths_by_scene: dict[int, str] = {}
+    rows_by_scene: dict[int, Mapping] = {}
     if dataset_df is not None and len(dataset_df) > 0:
         if "selected" in dataset_df.columns and "scene_index" in dataset_df.columns:
             selected_rows = dataset_df[dataset_df["selected"].fillna(False).astype(bool)]
@@ -2967,6 +2996,7 @@ def render_label_free_tab(params: dict):
                             continue
                         try:
                             resolved_paths_by_scene[int(row["scene_index"])] = path_str
+                            rows_by_scene[int(row["scene_index"])] = row
                         except (ValueError, TypeError):
                             continue
     if raw_path.lower().endswith(".csv") and not resolved_paths_by_scene:
@@ -3101,7 +3131,7 @@ def render_label_free_tab(params: dict):
 
         if not lf_available:
             st.error("No label-free models found")
-        else:
+        elif (lf_params := _float_stats_params(params, rows_by_scene.get(selected_scene))) is not None:
             bf_load_path = resolved_paths_by_scene.get(selected_scene, raw_path)
             raw_stem = Path(bf_load_path).stem
             # Mirror the orchestrator's Raw-folder resolution (Raw{suffix} →
@@ -3140,7 +3170,8 @@ def render_label_free_tab(params: dict):
                     # Patch size, batch and overlap must match the preprocessing run: the
                     # model normalizes per patch, so stats from a different patch size
                     # describe a different output distribution than the one being rescaled.
-                    lf_tuning = parse_lf_tuning_params(params)
+                    # lf_params carries the selected row's TIFF-layout z spacing, as the run uses.
+                    lf_tuning = parse_lf_tuning_params(lf_params)
                     all_stats: dict[int, dict] = {}
 
                     # Reuse predictor cache (same pattern as _run_lf_prediction_cached in load_data).
@@ -3164,6 +3195,7 @@ def render_label_free_tab(params: dict):
                                 roi_size_override=lf_tuning.roi_size_override,
                                 overlap=lf_tuning.overlap,
                                 sw_batch_size=lf_tuning.sw_batch_size,
+                                z_resample_factor=lf_tuning.z_resample_factor,
                             )
                         set_state(_pred_cache_key, predictors)
                     else:

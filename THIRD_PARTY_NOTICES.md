@@ -1,11 +1,11 @@
-# Third-party software notices — BFS2 2.42.1
+# Third-party software notices — BFS2 2.42.2
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
-Generated: 2026-11-21  
-Third-party packages: **266**
+Generated: 2026-11-26  
+Third-party packages: **265**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=266 sha256=d45449e3205fd782fa454f418241ae222c01ad927ff020d443f53388c756a9bc options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=d2561803ff30d433b35a0ef2b483676128133898f9cb8091df7e74161155de82 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -100,7 +100,7 @@ release, it will be provided on request.
 
 ### Apache-2.0 OR BSD-2-Clause  (1)
 
-- packaging 26.3 — <https://github.com/pypa/packaging>
+- packaging 26.4 — <https://github.com/pypa/packaging>
 
 ### Apache-2.0 OR BSD-3-Clause  (1)
 
@@ -169,8 +169,8 @@ release, it will be provided on request.
 - click 8.5.1 — <https://github.com/pallets/click/>
 - cloudpickle 3.1.3 — <https://github.com/cloudpipe/cloudpickle>
 - contourpy 1.4.0 — <https://github.com/contourpy/contourpy>
-- dask 2026.8.0 — <https://github.com/dask/dask/>
-- distributed 2026.8.0 — <https://distributed.dask.org>
+- dask 2026.11.0 — <https://github.com/dask/dask/>
+- distributed 2026.11.0 — <https://distributed.dask.org>
 - Flask 3.1.3 — <https://github.com/pallets/flask/>
 - flexparser 0.4 — <https://github.com/hgrecco/flexparser>
 - fsspec 2026.9.0 — <https://github.com/fsspec/filesystem_spec>
@@ -180,7 +180,7 @@ release, it will be provided on request.
 - imagecodecs 2026.11.11 — <https://github.com/cgohlke/imagecodecs/issues>
 - in-n-out 0.2.1 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/in-n-out>
 - ipykernel 7.4.0 — <https://ipython.org>
-- ipython 9.18.1 — <https://ipython.org>
+- ipython 9.19.1 — <https://ipython.org>
 - joblib 1.6.0 — <https://joblib.readthedocs.io>
 - jupyter_core 5.9.1 — <https://jupyter.org>
 - lazy-loader 0.6 — <https://github.com/scientific-python/lazy-loader>
@@ -212,8 +212,8 @@ release, it will be provided on request.
 - resource-backed-dask-array 0.1.0 — <https://github.com/tlambert03/resource-backed-dask-array>
 - roifile 2026.11.6 — <https://github.com/cgohlke/roifile/issues>
 - scikit-learn 1.9.1 — <https://scikit-learn.org>
-- semver 3.1.2 — <https://github.com/python-semver/python-semver>
-- sse-starlette 3.7.0 — <https://github.com/sysid/sse-starlette>
+- semver 3.1.3 — <https://github.com/python-semver/python-semver>
+- sse-starlette 3.7.1 — <https://github.com/sysid/sse-starlette>
 - starlette 1.10.0 — <https://github.com/Kludex/starlette>
 - superqt 0.9.2 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/superqt>
 - threadpoolctl 3.8.0 — <https://github.com/joblib/threadpoolctl>
@@ -268,7 +268,7 @@ release, it will be provided on request.
 - nvidia-libnvcomp-cu13 6.0.0.12 — <https://developer.nvidia.com/nvcomp>
 - nvidia-nvcomp-cu13 6.0.0.12 — <https://developer.nvidia.com/nvcomp>
 
-### MIT  (95)
+### MIT  (94)
 
 - aioitertools 0.13.0 — <https://aioitertools.omnilib.dev/en/latest/changelog.html>
 - annotated-doc 0.0.7 — <https://github.com/fastapi/annotated-doc>
@@ -276,15 +276,15 @@ release, it will be provided on request.
 - anyio 4.16.0 — <https://anyio.readthedocs.io/en/latest/>
 - array-api-compat 1.16.0 — <https://data-apis.org/array-api-compat/>
 - attrs 26.1.0 — <https://www.attrs.org/>
-- bioio-dv 1.2.0 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-dv>
-- bioio-nd2 2.6.0 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-nd2>
-- bioio-ome-tiff 1.5.0 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-ome-tiff>
-- bioio-ome-zarr 3.9.1 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-ome-zarr>
-- bioio-tifffile 1.3.1 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-tifffile>
+- bioio-dv 2.0.0 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-dv>
+- bioio-nd2 3.0.0 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-nd2>
+- bioio-ome-tiff 2.0.0 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-ome-tiff>
+- bioio-ome-zarr 4.0.0 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-ome-zarr>
+- bioio-tifffile 2.0.0 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-tifffile>
 - blinker 1.9.0 — declared as "MIT License" — <https://github.com/pallets-eco/blinker/>
 - bottle 0.13.4 — <https://github.com/bottlepy/bottle>
 - build 1.6.1 — <https://build.pypa.io>
-- charset-normalizer 3.5.2 — <https://github.com/jawah/charset_normalizer>
+- charset-normalizer 3.5.3 — <https://github.com/jawah/charset_normalizer>
 - choreographer 1.4.0 — <https://github.com/plotly/choreographer>
 - clr_loader 0.3.1 — not declared by the package; read from <https://github.com/pythonnet/clr-loader/blob/v0.3.1/LICENSE> — <https://github.com/pythonnet/clr-loader>
 - cp_measure 0.2.0 — not declared by the package; read from <https://github.com/afermg/cp_measure/blob/v0.2.0/LICENSE> — <https://github.com/afermg/cp_measure>
@@ -302,8 +302,8 @@ release, it will be provided on request.
 - elementpath 5.1.4 — <https://github.com/sissaschool/elementpath>
 - executing 2.3.0 — <https://github.com/alexmojaki/executing>
 - fastapi 0.165.0 — <https://github.com/fastapi/fastapi>
-- filelock 4.2.12 — <https://github.com/tox-dev/filelock>
-- fonttools 4.68.0 — <http://github.com/fonttools/fonttools>
+- filelock 4.3.1 — <https://github.com/tox-dev/filelock>
+- fonttools 4.69.1 — <http://github.com/fonttools/fonttools>
 - geff 1.4.0.1.3 — <https://github.com/live-image-tracking-tools/geff>
 - geff-spec 1.3.1 — <https://github.com/live-image-tracking-tools/geff>
 - h11 0.16.0 — <https://github.com/python-hyper/h11>
@@ -326,17 +326,17 @@ release, it will be provided on request.
 - natsort 8.4.0 — <https://github.com/SethMMorton/natsort>
 - numcodecs 0.17.1 — <https://github.com/zarr-developers/numcodecs>
 - ome-types 0.7.0 — <https://github.com/imaging-formats/ome-types>
-- ome-zarr-models 1.9.0 — declared as "MIT License" — <https://github.com/ome-zarr-models/ome-zarr-models-py>
+- ome-zarr-models 1.9.1 — declared as "MIT License" — <https://github.com/ome-zarr-models/ome-zarr-models-py>
 - parso 0.8.7 — <https://github.com/davidhalter/parso>
 - pip 26.3 — <https://pip.pypa.io/>
 - platformdirs 4.14.8 — <https://github.com/tox-dev/platformdirs>
-- plotly 7.1.0 — <https://plotly.com/python/>
+- plotly 7.2.0 — <https://plotly.com/python/>
 - proxy_tools 0.1.0 — <http://github.com/jtushman/proxy_tools>
 - pure_eval 0.2.4 — <http://github.com/alexmojaki/pure_eval>
 - pydantic 2.14.4 — <https://github.com/pydantic/pydantic>
 - pydantic-extra-types 2.11.1 — <https://github.com/pydantic/pydantic-extra-types>
 - pydantic-settings 2.16.3 — <https://github.com/pydantic/pydantic-settings>
-- pydantic-zarr 0.12.0 — <https://github.com/zarr-developers/pydantic-zarr>
+- pydantic-zarr 0.10.0 — <https://github.com/zarr-developers/pydantic-zarr>
 - pydantic_core 2.50.5 — <https://github.com/pydantic>
 - PyJWT 2.15.1 — <https://github.com/jpadilla/pyjwt>
 - pyparsing 3.3.3 — <https://github.com/pyparsing/pyparsing/>
@@ -354,16 +354,15 @@ release, it will be provided on request.
 - tomli_w 1.2.0 — declared as "MIT License" — <https://github.com/hukkin/tomli-w>
 - transformnd 0.9.2 — <https://github.com/clbarnes/transformnd>
 - truststore 0.10.5 — <https://github.com/sethmlarson/truststore>
-- typer 0.29.2 — <https://github.com/fastapi/typer>
+- typer 0.29.3 — <https://github.com/fastapi/typer>
 - typing-inspection 0.4.5 — <https://github.com/pydantic/typing-inspection>
 - urllib3 2.8.0 — <https://github.com/urllib3/urllib3>
 - validators 0.36.0 — <https://python-validators.github.io/validators>
-- wcwidth 0.9.4 — declared as "MIT License" — <https://github.com/jquast/wcwidth>
+- wcwidth 0.9.5 — declared as "MIT License" — <https://github.com/jquast/wcwidth>
 - xmlschema 4.3.2 — <https://github.com/sissaschool/xmlschema>
 - xmltodict 1.0.4 — <https://github.com/martinblech/xmltodict>
-- xsdata 26.10 — <https://github.com/tefra/xsdata>
+- xsdata 26.11 — <https://github.com/tefra/xsdata>
 - zarr 3.4.2 — <https://github.com/zarr-developers/zarr-python>
-- zarr-metadata 0.9.0 — <https://github.com/zarr-developers/zarr-python>
 - zipp 4.1.2 — <https://github.com/jaraco/zipp>
 
 ### MIT OR AFL-2.1  (1)
@@ -1798,7 +1797,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### bioio-dv 1.2.0 — licenses/LICENSE
+### bioio-dv 2.0.0 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -1831,7 +1830,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### bioio-nd2 2.6.0 — licenses/LICENSE
+### bioio-nd2 3.0.0 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -1864,7 +1863,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### bioio-ome-tiff 1.5.0 — licenses/LICENSE
+### bioio-ome-tiff 2.0.0 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -1897,7 +1896,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### bioio-ome-zarr 3.9.1 — licenses/LICENSE
+### bioio-ome-zarr 4.0.0 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -1930,7 +1929,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### bioio-tifffile 1.3.1 — licenses/LICENSE
+### bioio-tifffile 2.0.0 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -2424,7 +2423,7 @@ documentation is licensed as follows:
     DEALINGS IN THE SOFTWARE.
 ```
 
-### charset-normalizer 3.5.2 — licenses/LICENSE
+### charset-normalizer 3.5.3 — licenses/LICENSE
 
 ```text
 MIT License
@@ -3706,7 +3705,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### dask 2026.8.0 — licenses/LICENSE.txt
+### dask 2026.11.0 — licenses/LICENSE.txt
 
 ```text
 BSD 3-Clause License
@@ -3740,7 +3739,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### dask 2026.8.0 — licenses/dask/array/NUMPY_LICENSE.txt
+### dask 2026.11.0 — licenses/dask/array/NUMPY_LICENSE.txt
 
 ```text
 Copyright (c) 2005-2015, NumPy Developers.
@@ -4035,7 +4034,7 @@ SOFTWARE.
    limitations under the License.
 ```
 
-### distributed 2026.8.0 — licenses/LICENSE.txt
+### distributed 2026.11.0 — licenses/LICENSE.txt
 
 ```text
 ﻿BSD 3-Clause License
@@ -4210,7 +4209,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### filelock 4.2.12 — licenses/LICENSE
+### filelock 4.3.1 — licenses/LICENSE
 
 ```text
 MIT License
@@ -5118,7 +5117,7 @@ SOFTWARE AND DOCUMENTATION, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
 DAMAGE.
 ```
 
-### fonttools 4.68.0 — licenses/LICENSE
+### fonttools 4.69.1 — licenses/LICENSE
 
 ```text
 MIT License
@@ -5144,7 +5143,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### fonttools 4.68.0 — licenses/LICENSE.external
+### fonttools 4.69.1 — licenses/LICENSE.external
 
 ```text
 FontTools includes the following font projects for testing purposes, which are
@@ -6508,7 +6507,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### ipython 9.18.1 — licenses/COPYING.rst
+### ipython 9.19.1 — licenses/COPYING.rst
 
 ```text
 =============================
@@ -6554,7 +6553,7 @@ to indicate the copyright and license terms:
     # Distributed under the terms of the Modified BSD License.
 ```
 
-### ipython 9.18.1 — licenses/LICENSE
+### ipython 9.19.1 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -14717,7 +14716,7 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### ome-zarr-models 1.9.0 — licenses/LICENSE
+### ome-zarr-models 1.9.1 — licenses/LICENSE
 
 ```text
 Copyright 2024 ome-zarr-models-py developers.
@@ -18645,7 +18644,7 @@ SOFTWARE.
    limitations under the License.
 ```
 
-### packaging 26.3 — licenses/LICENSE
+### packaging 26.4 — licenses/LICENSE
 
 ```text
 This software is made available under the terms of *either* of the licenses
@@ -18653,7 +18652,7 @@ found in LICENSE.APACHE or LICENSE.BSD. Contributions to this software is made
 under the terms of *both* these licenses.
 ```
 
-### packaging 26.3 — licenses/LICENSE.APACHE
+### packaging 26.4 — licenses/LICENSE.APACHE
 
 ```text
 
@@ -18835,7 +18834,7 @@ under the terms of *both* these licenses.
    END OF TERMS AND CONDITIONS
 ```
 
-### packaging 26.3 — licenses/LICENSE.BSD
+### packaging 26.4 — licenses/LICENSE.BSD
 
 ```text
 Copyright (c) Donald Stufft and individual contributors.
@@ -24375,7 +24374,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### plotly 7.1.0 — licenses/LICENSE.txt
+### plotly 7.2.0 — licenses/LICENSE.txt
 
 ```text
 MIT License
@@ -27361,7 +27360,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### pydantic-zarr 0.12.0 — licenses/LICENSE
+### pydantic-zarr 0.10.0 — licenses/LICENSE
 
 ```text
 Copyright © 2023 Howard Hughes Medical Institute
@@ -33034,7 +33033,7 @@ Public License instead of this License.  But first, please read
    limitations under the License.
 ```
 
-### semver 3.1.2 — licenses/LICENSE.txt
+### semver 3.1.3 — licenses/LICENSE.txt
 
 ```text
 Copyright (c) 2013, Konstantine Rybnikov
@@ -33244,7 +33243,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### sse-starlette 3.7.0 — licenses/AUTHORS
+### sse-starlette 3.7.1 — licenses/AUTHORS
 
 ```text
 sysid <sysid@gmx.de>
@@ -33259,7 +33258,7 @@ issmirnov <smirnov_i@tass.ru>
 Cyprien <courtot.c@gmail.com>
 ```
 
-### sse-starlette 3.7.0 — licenses/LICENSE
+### sse-starlette 3.7.1 — licenses/LICENSE
 
 ```text
 Copyright © 2020, [sysid](https://sysid.github.io/).
@@ -39622,7 +39621,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### typer 0.29.2 — licenses/LICENSE
+### typer 0.29.3 — licenses/LICENSE
 
 ```text
 The MIT License (MIT)
@@ -40760,7 +40759,7 @@ limitations under the License.
    limitations under the License.
 ```
 
-### wcwidth 0.9.4 — licenses/LICENSE
+### wcwidth 0.9.5 — licenses/LICENSE
 
 ```text
 The MIT License (MIT)
@@ -41151,7 +41150,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### xsdata 26.10 — licenses/LICENSE
+### xsdata 26.11 — licenses/LICENSE
 
 ```text
 MIT License
@@ -41177,7 +41176,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### xsdata 26.10 — licenses/THIRD_PARTY_LICENSES.md
+### xsdata 26.11 — licenses/THIRD_PARTY_LICENSES.md
 
 ```text
 # Third-party licenses
@@ -41448,32 +41447,6 @@ SOFTWARE.
 ```
 
 ### zarr 3.4.2 — licenses/LICENSE.txt
-
-```text
-The MIT License (MIT)
-
-Copyright (c) 2015-2025 Zarr Developers <https://github.com/zarr-developers>
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-### zarr-metadata 0.9.0 — licenses/LICENSE.txt
 
 ```text
 The MIT License (MIT)
