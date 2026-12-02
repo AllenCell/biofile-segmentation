@@ -1608,7 +1608,8 @@ DEFAULT_PARAMS = [
         "Stage": "segment",
         "Description": (
             "seg_memfix ooc: host RAM budget in GiB for the out-of-core segmentation's chunks and slabs "
-            "(empty = 16); a smaller budget changes only buffer sizes, never the masks"
+            "(empty = a quarter of the available RAM, at least 16); a smaller budget changes only buffer sizes, "
+            "never the masks"
         ),
     },
     {

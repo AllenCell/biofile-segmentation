@@ -15,8 +15,9 @@ On Windows the files are not short-lived (their writes must reach the disk) and 
 keeps the mapped pages out of the process's working set, so the scratch does not take the machine's available
 memory with it.
 
-The RAM budget (``seg_ooc_ram_gb`` / ``$BFS_SEG_OOC_RAM_GB``, default :data:`DEFAULT_RAM_GB`) sizes every
-chunk, slab and batch buffer of the path; a smaller budget changes only those sizes, never a value.
+The RAM budget (``seg_ooc_ram_gb`` / ``$BFS_SEG_OOC_RAM_GB``; empty: a quarter of the available RAM, at least
+:data:`DEFAULT_RAM_GB`) sizes every chunk, slab and batch buffer of the path; a smaller budget changes only those
+sizes, never a value.
 """
 
 from __future__ import annotations
@@ -41,8 +42,8 @@ from bfs2.segmentation import band_run3d, memfix
 
 logger = logging.getLogger(__name__)
 
-#: Default host RAM budget (GiB) of the out-of-core path: covers the plane-sized network buffers of a
-#: 176 Gvox input (~4 GB for a 7760 x 8112 YX plane) with room for efficient chunks and slabs.
+#: Least host RAM budget (GiB) of the out-of-core path when ``seg_ooc_ram_gb`` is empty: covers the plane-sized
+#: network buffers of a 176 Gvox input (~4 GB for a 7760 x 8112 YX plane) with room for efficient chunks and slabs.
 DEFAULT_RAM_GB = 16.0
 DISK_HEADROOM = band_run3d.DISK_HEADROOM
 
@@ -51,10 +52,85 @@ class ScratchSpaceError(OSError):
     """No scratch directory has the room the out-of-core path needs."""
 
 
+#: cgroup mount and this process's membership (``0::<path>`` on v2, ``<id>:memory:<path>`` on v1).
+CGROUP_ROOT = Path("/sys/fs/cgroup")
+PROC_SELF_CGROUP = Path("/proc/self/cgroup")
+#: (subdirectory, limit, usage, reclaimable key of memory.stat) per cgroup version; v1's "no limit" is a huge number.
+_CGROUP_FILES = (
+    ("", "memory.max", "memory.current", "inactive_file"),
+    ("memory", "memory.limit_in_bytes", "memory.usage_in_bytes", "total_inactive_file"),
+)
+
+
+def _read_int(path: Path) -> int | None:
+    try:
+        text = path.read_text().strip()
+    except OSError:
+        return None
+    return int(text) if text.isdigit() and int(text) < 1 << 60 else None
+
+
+def _cgroup_dirs(sub: str) -> list[Path]:
+    """This process's cgroup directory and its ancestors up to the mount root, deepest first (the root alone when
+    the membership is unreadable or names a path not visible here, as in a container without a cgroup namespace)."""
+    root = CGROUP_ROOT / sub if sub else CGROUP_ROOT
+    rel = ""
+    try:
+        for line in PROC_SELF_CGROUP.read_text().splitlines():
+            _, controllers, path = line.split(":", 2)
+            if (not sub and controllers == "") or (sub and sub in controllers.split(",")):
+                rel = path.strip("/")
+                break
+    except (OSError, ValueError):
+        rel = ""
+    dirs = [root]
+    for part in rel.split("/") if rel else []:
+        dirs.append(dirs[-1] / part)
+    return [d for d in reversed(dirs) if d.is_dir()]
+
+
+def _cgroup_headroom() -> int | None:
+    """Bytes this process's cgroups can still take (limit - usage + inactive page cache), the least over the
+    process's cgroup and its ancestors; None when none of them sets a limit."""
+    least = None
+    for sub, limit_name, usage_name, reclaim_key in _CGROUP_FILES:
+        for d in _cgroup_dirs(sub):
+            limit = _read_int(d / limit_name)
+            if limit is None:
+                continue
+            usage = _read_int(d / usage_name) or 0
+            reclaimable = 0
+            try:
+                for line in (d / "memory.stat").read_text().splitlines():
+                    key, _, value = line.partition(" ")
+                    if key == reclaim_key and value.strip().isdigit():
+                        reclaimable = int(value)
+            except OSError:
+                pass
+            headroom = max(0, limit - max(0, usage - reclaimable))
+            least = headroom if least is None else min(least, headroom)
+        if least is not None:
+            return least
+    return None
+
+
 def ram_budget() -> int:
-    """Bytes the out-of-core path may use for its buffers: ``seg_ooc_ram_gb``, else :data:`DEFAULT_RAM_GB`."""
+    """Bytes the out-of-core path may use for its buffers: ``seg_ooc_ram_gb``, else a quarter of the available RAM
+    (band_run3d's fraction), at least :data:`DEFAULT_RAM_GB`. Under a cgroup memory limit (a container, a systemd
+    service) psutil reports the host's memory, so the available RAM is capped at the cgroup's headroom, and the floor
+    at half of it."""
     gb = memfix.parse_ram_gb(memfix.setting("ooc_ram_gb"), "seg_ooc_ram_gb")
-    return max(1, int((DEFAULT_RAM_GB if gb is None else gb) * 2**30))
+    if gb is not None:
+        return max(1, int(gb * 2**30))
+    import psutil
+
+    available = psutil.virtual_memory().available
+    floor = int(DEFAULT_RAM_GB * 2**30)
+    headroom = _cgroup_headroom()
+    if headroom is not None:
+        available = min(available, headroom)
+        floor = min(floor, headroom // 2)
+    return max(1, floor, int(band_run3d.RAM_BUDGET_FRACTION * available))
 
 
 @dataclass(frozen=True)

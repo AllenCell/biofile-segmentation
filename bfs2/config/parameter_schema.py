@@ -518,7 +518,7 @@ class SegmentationParameters:
     seg_memfix: str = ""  # comma-separated: pct, lean, input, read, alloc, upsample, band, block, block_cuda, ooc
     seg_band_ram_gb: float | None = None  # band: GiB per block; None = a quarter of the available RAM
     seg_band_dir: str = ""  # band: where a disk-backed yf lives ("" = automatic, "ram" = in RAM)
-    seg_ooc_ram_gb: float | None = None  # ooc: GiB for the out-of-core path's buffers; None = 16
+    seg_ooc_ram_gb: float | None = None  # ooc: GiB for buffers; None = a quarter of available RAM, >= 16
     seg_ooc_dir: str = ""  # ooc: scratch directory ("" = automatic: a local disk with room)
     # Cellpose 3-D flows tiles: "cellpose" (make_tiles) or "anchored" (absolute lattice)
     seg_tile_grid: str = "anchored"
