@@ -1101,6 +1101,7 @@ def render_auto_tune_section(params: dict, project_root: Path):
             "sparse - Low cell density",
             "lattice - Lattice lightsheet 3D, ~5-min interval",
             "mouse_organoid - Mouse organoid H2B light-sheet, ~10-min interval",
+            "mouse_organoid_mitotic - Mouse organoid, masks from the mitotic mask correction",
             "spinning_disk - Spinning-disk confocal 3D",
         ]
 

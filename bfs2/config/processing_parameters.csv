@@ -193,6 +193,8 @@ track_division_recovery_conservation_lo,0.6,track,"Division recovery: min combin
 track_division_recovery_conservation_hi,1.25,track,Division recovery: max combined daughter volume as a fraction of the parent
 track_division_recovery_ratio_max,1.5,track,"Division recovery: max volume ratio between the two daughters; sister nuclei are near-equal (measured 1.00-1.35)"
 track_division_birth_order,False,track,"Mitosis cleanup: a mother left with more than two daughters first loses the ones born while she was still alive (she did not divide into them), instead of keeping the two longest, which can keep one daughter from each of two events and break the real division"
+track_sister_refusion_max_frames,1,track,"Mitosis cleanup: a daughter of up to this many frames whose mask then fuses into its own sister was half of a mother cut in two by segmentation, so the division is removed. 1 tests one-frame daughters only; the Liberali mouse organoid's 8:1 sampling needs 10"
+track_reclaim_stolen_daughters,False,track,"Mitosis repair: when a neighbour that kept its own size took a dividing mother's second daughter, give the daughter back, so the mother divides and no daughter keeps her id"
 track_save_tracked_masks,True,track,Write per-timepoint *_tracked.tif label masks (default True; set False for fast param-tuning when only the lineage/geff is needed)
 track_save_merged_masks,False,track,Save merged-nuclei masks for inspection
 track_save_mitosis_masks,False,track,Save mitotic-nuclei masks for inspection

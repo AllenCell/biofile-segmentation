@@ -540,8 +540,12 @@ def test_the_registry_and_the_lattice_profile_are_unchanged_by_the_mouse_organoi
         "track_mitotic_resplit_image_folder",
         "track_lineage_override_csv",
         "track_division_birth_order",
+        "track_sister_refusion_max_frames",
+        "track_reclaim_stolen_daughters",
     )
     assert {k: v for k, v in track_rows.items() if k not in added} == _REGISTRY_TRACK_DEFAULTS
+    assert track_rows["track_sister_refusion_max_frames"] == "1", "only one-frame daughters unless a project asks"
+    assert track_rows["track_reclaim_stolen_daughters"] == "False", "the stolen-daughter repair is off unless asked"
     assert track_rows["track_mitotic_resplit"] == "false"
     assert track_rows["track_mitotic_resplit_image_folder"] == ""
     assert track_rows["track_division_birth_order"] == "False", "the birth-order cleanup is off unless a profile asks"
@@ -582,3 +586,67 @@ def test_the_mitotic_gate_is_on_only_when_the_mouse_organoid_profile_is_chosen(t
     request = params_to_tracking_request(chosen, tmp_path / "m", tmp_path / "o")
     assert request.mitotic_resplit is True
     assert (request.fragment_correction, request.merge_split, request.link_model) == (True, True, "none")
+
+
+_MOUSE_ORGANOID_MITOTIC_SETTINGS = {
+    **{
+        k: v for k, v in _MOUSE_ORGANOID_SETTINGS.items() if k not in ("track_fragment_rejoin", "track_mitotic_resplit")
+    },
+    "_validated": True,
+    "track_fragment_rejoin": False,
+    "track_mitotic_resplit": False,
+    "track_fragment_max_um3": 150.0,
+    "track_fragment_union_max_um3": 500.0,
+    "track_dist_weight_in_cost": 0.4,
+    "track_size_weight": 0.15,
+    "track_sister_refusion_max_frames": 10,
+    "track_reclaim_stolen_daughters": True,
+}
+# Named at their defaults on purpose: switching from mouse_organoid on the Track page turns them off.
+_SWITCHED_OFF = ("track_fragment_rejoin", "track_mitotic_resplit")
+
+
+@pytest.mark.unit
+def test_the_mitotic_correction_profile_is_the_validated_figure_arm(tmp_path):
+    """The run scored against the gold divisions and the reviewed lineage, every value registered and
+    off its default (but the two it switches off), never detected, and reaching the tracking request."""
+    from bfs2.tracking.profiles import apply_profile, profile_settings, same_setting, tracking_profile_setup
+
+    assert TRACKING_PROFILES["mouse_organoid_mitotic"]["settings"] == _MOUSE_ORGANOID_MITOTIC_SETTINGS
+    for key, value in profile_settings("mouse_organoid_mitotic").items():
+        assert key in REGISTRY, f"{key} is not a registered parameter"
+        assert (key in _SWITCHED_OFF) == same_setting(REGISTRY[key], value), key
+    for metadata in ({}, {"Microscope": "Lattice Lightsheet"}, {"Microscope": "Celldiscoverer 7"}):
+        assert tracking_profile_setup(metadata, dict(REGISTRY)).profile != "mouse_organoid_mitotic"
+    setup = apply_profile("mouse_organoid_mitotic", dict(REGISTRY))
+    chosen = {**REGISTRY, **{k: str(v) for k, v in setup.updates.items()}}
+    request = params_to_tracking_request(chosen, tmp_path / "m", tmp_path / "o")
+    assert (request.sister_refusion_max_frames, request.reclaim_stolen_daughters) == (10, True)
+    assert (request.mitotic_resplit, request.fragment_rejoin) == (False, False)
+
+
+@pytest.mark.unit
+def test_auto_tune_keeps_a_validated_profiles_values_over_its_own_estimates():
+    """Estimates from the data win over an ordinary profile, never over a validated one."""
+    from bfs2.tracking.auto_tuner import Confidence, ParameterEstimate, _merge_profile
+
+    def estimates():
+        return {
+            "track_dist_weight_in_cost": ParameterEstimate("track_dist_weight_in_cost", 0.05, Confidence.HIGH, "data")
+        }
+
+    ordinary = estimates()
+    _merge_profile(ordinary, "mouse_organoid")
+    assert ordinary["track_dist_weight_in_cost"].value == 0.05
+    assert ordinary["track_mitotic_resplit"].value is True
+    validated = estimates()
+    _merge_profile(validated, "mouse_organoid_mitotic")
+    assert validated["track_dist_weight_in_cost"].value == 0.4
+    assert "_validated" not in validated
+
+
+@pytest.mark.unit
+def test_every_tracking_profile_can_be_chosen_on_the_track_page():
+    source = (Path(__file__).parents[2] / "bfs2/ui/streamlit_app/pages/track.py").read_text(encoding="utf-8")
+    for name in TRACKING_PROFILES:
+        assert f'"{name} - ' in source, f"profile {name!r} has no option on the Track page"

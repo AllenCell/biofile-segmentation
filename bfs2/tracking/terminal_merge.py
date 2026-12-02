@@ -58,13 +58,49 @@ def find_terminal_merges(tracks: dict, file_list, min_length: int) -> dict[int, 
     """
     if min_length <= 1:
         return {}
+    return _merge_evidence(tracks, file_list, {tid for tid, points in tracks.items() if 0 < len(points) < min_length})
+
+
+def find_sister_refusions(tracks: dict, file_list, max_frames: int) -> dict[int, dict]:
+    """Return daughters of 2..``max_frames`` detections whose end fuses into their own sister.
+
+    The mother was cut in two and the pieces re-formed, so it never divided. The voxel
+    evidence is the terminal-merge test with the host required to be a sister (a track with
+    the same parent), and without the 1:4 size gate: a small piece re-joining the nucleus it
+    was cut from is the plainest case (0.19 and 0.24 of the sister on the Liberali run).
+    Fused into a neighbour, a daughter may be real and is left alone. One-frame daughters
+    are not tested here: ``find_terminal_merges`` already covers them.
+    """
+    if max_frames < 2:
+        return {}
+    born = defaultdict(set)
+    for tid, points in tracks.items():
+        parent = getattr(min(points, key=lambda n: n.timepoint), "parent_id", None) if points else None
+        if parent is not None:
+            born[parent].add(tid)
+    sisters = {d: kids - {d} for kids in born.values() if len(kids) > 1 for d in kids}
+    candidates = {d for d in sisters if 2 <= len(tracks[d]) <= max_frames}
+    evidence = _merge_evidence(tracks, file_list, candidates, comparable_sizes=False)
+    return {
+        tid: ev
+        for tid, ev in evidence.items()
+        if any(
+            int(n.timepoint) == ev["observed_timepoint"] and int(n.label_id) == ev["host_previous_object_id"]
+            for s in sisters[tid]
+            for n in tracks[s]
+        )
+    }
+
+
+def _merge_evidence(tracks: dict, file_list, candidate_ids: set, *, comparable_sizes: bool = True) -> dict[int, dict]:
+    """Voxel-overlap evidence that each candidate's last object fuses into a continuing host."""
     paths = {int(tp): str(path) for path, tp in file_list}
     by_frame: dict[int, dict[int, tuple[int, Any]]] = defaultdict(dict)
     ends = defaultdict(list)
     for tid, points in tracks.items():
         for n in points:
             by_frame[int(n.timepoint)][int(n.label_id)] = (int(tid), n)
-        if points and 0 < len(points) < min_length:
+        if points and tid in candidate_ids:
             last = max(points, key=lambda n: n.timepoint)
             tp = int(last.timepoint)
             if tp in paths and tp + 1 in paths:
@@ -105,7 +141,7 @@ def find_terminal_merges(tracks: dict, file_list, min_length: int) -> dict[int, 
                 ratio = counts_b[next_label] / (volume + host_volume)
                 if (
                     host_overlap > 0.5 * host_volume
-                    and 0.25 <= volume / host_volume <= 4.0
+                    and (not comparable_sizes or 0.25 <= volume / host_volume <= 4.0)
                     and 0.65 <= ratio <= 1.35
                     and counts_b[next_label] == int(target[1].area)
                 ):

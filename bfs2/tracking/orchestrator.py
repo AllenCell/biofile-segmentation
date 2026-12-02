@@ -2002,6 +2002,7 @@ def process_position_group(
                         float(params.get("voxel_z_um")) if params.get("voxel_z_um") not in (None, "") else None
                     ),
                     next_track_id=next_id,
+                    reclaim_from_continuing=_flt_bool("track_reclaim_stolen_daughters", False),
                 )
             )
             tracker.next_track_id = max([next_id, *(int(t) + 1 for t in tracker.tracks)])
@@ -2114,6 +2115,19 @@ def process_position_group(
             logger.warning(f"Terminal-merge daughter repair failed; detected merge evidence is kept: {e}")
             logger.debug(traceback.format_exc())
 
+    # A daughter that fuses back into its own sister within a few frames was half of its
+    # mother, cut in two by segmentation. The one-frame case is in the evidence above.
+    sister_refusions = {}
+    refusion_max_frames = _flt_int("track_sister_refusion_max_frames", 1)
+    if enable_mitosis and write_outputs and refusion_max_frames > 1:
+        from .terminal_merge import find_sister_refusions
+
+        try:
+            sister_refusions = find_sister_refusions(tracker.tracks, evidence_files, refusion_max_frames)
+        except Exception as e:
+            logger.warning(f"Sister re-fusion detection failed; no multi-frame daughter is detached for it: {e}")
+            logger.debug(traceback.format_exc())
+
     # Post-tracking mitosis cleanup
     if enable_mitosis:
         try:
@@ -2123,6 +2137,7 @@ def process_position_group(
             cleanup_stats = clean_mitotic_lineages(
                 tracks_dict=tracker.tracks,
                 terminal_merge_candidates=set(terminal_merges),
+                sister_refusions=sister_refusions,
                 min_daughter_track_length=int(params.get("min_daughter_track_length", 2)),
                 max_daughters_per_parent=2,
                 min_daughter_volume_um3=min_volume_um3,

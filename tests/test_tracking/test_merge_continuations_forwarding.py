@@ -206,6 +206,8 @@ _TUNING_CSV_FIXTURE: dict[str, str] = {
     "track_division_recovery_conservation_hi": "1.3",
     "track_division_recovery_ratio_max": "1.6",
     "track_division_birth_order": "TRUE",
+    "track_sister_refusion_max_frames": "10",
+    "track_reclaim_stolen_daughters": "TRUE",
     "track_compact_ids": "TRUE",
 }
 
