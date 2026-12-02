@@ -197,3 +197,29 @@ def test_a_division_whose_daughter_track_jumps_away_is_not_rejoined():
     }
 
     assert plan_split_rejoins(tracks) == {}
+
+
+@pytest.mark.unit
+def test_terminal_merge_daughter_is_not_rejoined_into_another_nucleus():
+    tracks = _nucleus_91_shape()
+    tracks[455][0]["terminal_merge"] = {
+        "status": "segmentation_merge_candidate",
+        "observed_timepoint": 240,
+        "observed_object_id": 12,
+        "host_previous_object_id": 99,
+    }
+    assert plan_split_rejoins(tracks) == {}
+    tracks[455][0]["terminal_merge"]["host_previous_object_id"] = 11
+    assert plan_split_rejoins(tracks) == {240: [[11, 12]]}
+
+
+@pytest.mark.unit
+def test_merge_host_cannot_be_rejoined_to_an_unrelated_anchor():
+    tracks = _nucleus_91_shape()
+    tracks[999] = _series(33, [(240, 500, (900, 900, 900))])
+    tracks[999][0]["terminal_merge"] = {
+        "observed_timepoint": 240,
+        "observed_object_id": 33,
+        "host_previous_object_id": 12,
+    }
+    assert plan_split_rejoins(tracks) == {}

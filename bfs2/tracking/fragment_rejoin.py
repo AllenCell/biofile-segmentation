@@ -722,6 +722,19 @@ def plan_split_rejoins(
     def radius_vox(d) -> float:
         return (3.0 * float(d.get("area") or 0) / (4.0 * np.pi)) ** (1.0 / 3.0)
 
+    merge_partners: dict[tuple[int, int], set[int]] = {}
+    division_observations: set[tuple[int, int]] = set()
+    for rows in ordered.values():
+        for d in rows:
+            if not (evidence := d.get("terminal_merge")):
+                continue
+            frame = int(evidence["observed_timepoint"])
+            piece, host = int(evidence["observed_object_id"]), int(evidence["host_previous_object_id"])
+            for a, b in ((piece, host), (host, piece)):
+                merge_partners.setdefault((frame, a), set()).add(b)
+                if evidence.get("parent_repair"):
+                    division_observations.add((frame, a))
+
     plan: dict[int, list[list[int]]] = {}
     claimed: set[tuple[int, int]] = set()
     for tp in sorted(at):
@@ -784,6 +797,18 @@ def plan_split_rejoins(
                         if int(d["timepoint"]) < left.get(t, merged_tp + reemerge_frames + 1)
                     )
                     if not reemerges and lo <= vol(survivor) / total <= hi:
+                        # A centroid/volume coincidence cannot override direct
+                        # overlap evidence that the piece merged into ANOTHER
+                        # object. Joining it to this anchor would steal a nucleus.
+                        wrong_host = any(
+                            (frame, label) in division_observations
+                            or not merge_partners.get((frame, label), set()).issubset(labels)
+                            for frame, labels in span
+                            for label in labels
+                        )
+                        if wrong_host:
+                            logger.info("T%s: split rejoin refused: overlap identifies a different merge host", tp)
+                            break
                         for frame, labels in span:
                             plan.setdefault(frame, []).append(labels)
                             claimed.update((frame, t) for t in pieces)

@@ -356,6 +356,7 @@ def filter_tracks_by_rules(
     n_timepoints: int,
     edge_margin_vox: float = 0.0,
     series_bounds: tuple[int, int] | None = None,
+    terminal_merge_candidates: set[int] | None = None,
 ) -> tuple[dict, dict]:
     """Quality-filter tracks in-memory. Returns ``(kept_tracks, removed_counts)``.
 
@@ -393,6 +394,10 @@ def filter_tracks_by_rules(
     series_bounds : tuple[int, int], optional
         First and last timepoint of the recording, for the boundary exemption of the
         length gate; by default the earliest and latest detection.
+
+    terminal_merge_candidates : set[int], optional
+        Tracks with voxel-overlap evidence of a terminal segmentation merge.
+        Exempt only from length-based gates; all other quality gates still apply.
 
     Returns
     -------
@@ -448,7 +453,12 @@ def filter_tracks_by_rules(
         )
 
         # --- length gates ---
-        if min_track_length > 1 and length < min_track_length and not truncated_lineage:
+        if (
+            min_track_length > 1
+            and length < min_track_length
+            and not truncated_lineage
+            and tid not in (terminal_merge_candidates or set())
+        ):
             counts["short"] += 1
             continue
         if max_track_length > 0 and length > max_track_length:
@@ -520,7 +530,7 @@ def filter_tracks_by_rules(
         # --- division artifact: short daughter track (first nucleus has parent_id) ---
         if remove_division_artifacts:
             is_daughter = pts[0].parent_id is not None
-            if is_daughter and length < max(2, min_track_length):
+            if is_daughter and length < max(2, min_track_length) and tid not in (terminal_merge_candidates or set()):
                 counts["division_artifact"] += 1
                 continue
 
@@ -559,6 +569,7 @@ def clean_mitotic_lineages(
     max_daughters_per_parent: int = 2,
     min_daughter_volume_um3: float = 0.0,
     drop_daughters_born_early: bool = False,
+    terminal_merge_candidates: set[int] | None = None,
 ) -> dict[str, int]:
     """Remove spurious mitotic linkages from tracking results.
 
@@ -588,6 +599,10 @@ def clean_mitotic_lineages(
     drop_daughters_born_early : bool
         In a multi-way split, detach the daughters born on or before the parent's last
         frame before ranking the rest. Default False.
+
+    terminal_merge_candidates : set[int], optional
+        Tracks with voxel-overlap evidence of a terminal segmentation merge;
+        exempt from short-daughter deletion, not from volume or multiway checks.
 
     Returns
     -------
@@ -619,7 +634,11 @@ def clean_mitotic_lineages(
             d_track = tracks_dict[dtid]
 
             # Short daughter (single-frame or below minimum)
-            if len(d_track) < min_daughter_track_length and d_track[-1].timepoint != last_timepoint:
+            if (
+                len(d_track) < min_daughter_track_length
+                and d_track[-1].timepoint != last_timepoint
+                and dtid not in (terminal_merge_candidates or set())
+            ):
                 tracks_to_remove.add(dtid)
                 stats["removed_short"] += 1
                 continue

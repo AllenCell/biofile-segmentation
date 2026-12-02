@@ -151,14 +151,15 @@ def test_async_writer_failure_is_handled_at_batch_level(tmp_path, monkeypatch, c
         "tracking_method": "overlap",
     }
     with caplog.at_level(logging.WARNING, logger=orchestrator.__name__):
-        process_position_group(position_key=("S0", "C0"), file_list=file_list, output_dir=out, params=params)
+        with pytest.raises(RuntimeError, match="tracked-mask series is incomplete"):
+            process_position_group(position_key=("S0", "C0"), file_list=file_list, output_dir=out, params=params)
 
-    # No masks on disk, and exactly one writer-level error (not one warning per frame).
     assert list(out.rglob("*_tracked.tif*")) == []
     writer_errors = [r for r in caplog.records if "tracked-mask writer failed" in r.message]
     assert len(writer_errors) == 1
-    # The partial-series guard must skip the debug-mask export (it reads *_tracked.tif).
-    assert any("Debug mask export skipped" in r.message for r in caplog.records)
+    # An incomplete mask series must not be published as a successful final export.
+    assert list(out.rglob("tracking_data.json")) == []
+    assert list(out.rglob("tracking_mask_consistency.json")) == []
 
 
 @pytest.mark.integration
