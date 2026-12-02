@@ -40,10 +40,16 @@ from datetime import date
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
+CURATED_LICENCES_PATH = Path(__file__).resolve().parent / "curated_licences.json"
 
 # Reciprocal licences get their own section in the output: LGPL grants the
 # recipient a right (replace the library, relink, and keep using the program)
 # that the notice file is the natural place to tell them about.
+# A License field may hold a licence *identifier* ("BSD-3-Clause") or the whole
+# licence *text*. Only the first can be matched against, so anything this long is
+# treated as text and the classifiers are used instead.
+MAX_LICENCE_ID_CHARS = 80
+
 LGPL_RE = re.compile(r"\blgpl|lesser general public", re.I)
 GPL_RE = re.compile(r"(?<!l)\bgpl|general public licence|general public license", re.I)
 
@@ -170,12 +176,69 @@ def _pypi_license(name: str, version: str) -> str:
             return expr
         classifiers = [c.split("::")[-1].strip() for c in (info.get("classifiers") or []) if c.startswith("License ::")]
         raw = (info.get("license") or "").strip().replace("\n", " ")
-        if raw and len(raw) < 80:
+        if raw and len(raw) < MAX_LICENCE_ID_CHARS:
             return raw
         if classifiers:
             return "; ".join(classifiers)
-        return raw[:80] or "UNDETERMINED"
+        return raw[:MAX_LICENCE_ID_CHARS] or "UNDETERMINED"
     return "UNDETERMINED"
+
+
+def _dist_key(name: str, version: str) -> str:
+    """Comparison key for a pin. Distribution names vary in case and separator."""
+    return f"{name.replace('_', '-').lower()}=={version}"
+
+
+def load_curated_licences(path: Path = CURATED_LICENCES_PATH) -> dict[str, dict[str, str]]:
+    """Human-verified licences for packages whose own metadata declares none.
+
+    Keys starting with "_" are documentation, not entries. Every entry must
+    carry both a licence and the source it was read from: an unsourced claim in
+    a licence notice cannot be checked by the person relying on it, which is the
+    only reason this file is allowed to exist.
+    """
+    if not path.exists():
+        return {}
+    curated = {}
+    for key, entry in json.loads(path.read_text(encoding="utf-8")).items():
+        if key.startswith("_"):
+            continue
+        if not isinstance(entry, dict) or not entry.get("license") or not entry.get("source"):
+            sys.exit(
+                f"error: curated licence entry {key!r} in {path} needs both a\n"
+                f"'license' and a 'source' URL. An unsourced entry cannot be verified."
+            )
+        name, _, version = key.partition("==")
+        curated[_dist_key(name, version)] = entry
+    return curated
+
+
+def apply_curated_licences(packages: list[dict], curated: dict[str, dict[str, str]]) -> int:
+    """Fill UNDETERMINED packages from the curated file. Returns how many.
+
+    A curated entry never overrides a declaration -- it applies only where the
+    package itself is silent, so a stale entry cannot misstate a package that
+    has since started declaring its licence. Such an entry is reported so it can
+    be deleted, but it is not an error: the same file serves every channel, and
+    an entry for a package this channel does not install is normal.
+    """
+    by_key = {_dist_key(p["name"], p["version"]): p for p in packages}
+    applied = 0
+    for key, entry in sorted(curated.items()):
+        pkg = by_key.get(key)
+        if pkg is None:
+            continue  # not installed in this channel
+        if pkg["license"] != "UNDETERMINED":
+            print(
+                f"note: curated entry {key} is obsolete -- the package now declares "
+                f'"{pkg["license"]}" itself, so the curated value was not used.',
+                file=sys.stderr,
+            )
+            continue
+        pkg["license"] = entry["license"]
+        pkg["curated_source"] = entry["source"]
+        applied += 1
+    return applied
 
 
 def collect_from_env(python: str) -> tuple[list[dict], list[str]]:
@@ -245,7 +308,8 @@ for dist in distributions():
     out.append({
         "name": name,
         "version": meta["Version"] or "",
-        "license": (meta.get("License-Expression") or meta.get("License") or "").strip(),
+        "license_expression": (meta.get("License-Expression") or "").strip(),
+        "license": (meta.get("License") or "").strip(),
         "classifiers": [c.split("::")[-1].strip() for c in meta.get_all("Classifier", [])
                         if c.startswith("License ::")],
         "url": url,
@@ -259,6 +323,21 @@ print(json.dumps({"packages": out, "skipped": skipped}))
     payload = json.loads(result.stdout)
     packages = payload["packages"]
     for pkg in packages:
+        # License-Expression is SPDX by definition, so it is an identifier at any
+        # length and is taken verbatim. torch declares a 99-character one
+        # ("Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND ..."), which the
+        # length rule below would otherwise throw away.
+        expression = pkg.pop("license_expression", "")
+        if expression:
+            pkg["license"] = expression
+        # License, by contrast, may hold a licence TEXT. Matching LGPL_RE/GPL_RE
+        # against that classifies a package by what it VENDORS rather than by its
+        # own terms: scipy ships its entire 46 KB notice there, bundled
+        # components included, so BSD-3-Clause scipy landed under "Your rights to
+        # the LGPL components". 13 packages in the default channel carry such a
+        # blob; matplotlib's is 64 KB.
+        elif len(pkg["license"]) >= MAX_LICENCE_ID_CHARS:
+            pkg["license"] = ""
         if not pkg["license"] and pkg["classifiers"]:
             pkg["license"] = "; ".join(pkg["classifiers"])
         if not pkg["license"]:
@@ -413,6 +492,10 @@ def render(packages: list[dict], *, channel: str, bfs2_version: str, complete: b
             # Show the package's own wording whenever it differs from the
             # heading, so the grouping never stands in for the declaration.
             declared = "" if pkg["license"] == license_name else f' — declared as "{pkg["license"]}"'
+            # A curated licence is not the package's own claim, so it is never
+            # presented as one: say where it was read from, in the line itself.
+            if pkg.get("curated_source"):
+                declared = f" — not declared by the package; read from <{pkg['curated_source']}>"
             add(f"- {pkg['name']} {pkg['version']}{declared}{url}")
         add("")
 
@@ -476,17 +559,20 @@ def main() -> int:
     if not packages:
         sys.exit("error: no packages found; refusing to write an empty notice file")
 
+    curated = apply_curated_licences(packages, load_curated_licences())
+
     args.output.write_text(
         render(packages, channel=args.channel, bfs2_version=version, complete=complete),
         encoding="utf-8",
         newline="\n",
     )
     kind = "complete" if complete else "inventory-only"
+    curated_note = f", {curated} curated" if curated else ""
     try:
         shown = args.output.relative_to(REPO)
     except ValueError:  # -o outside the repo is fine; just show it in full
         shown = args.output
-    print(f"wrote {shown} — {len(packages)} packages, {kind}")
+    print(f"wrote {shown} — {len(packages)} packages, {kind}{curated_note}")
     return 0
 
 
