@@ -183,3 +183,31 @@ def test_resolve_track_z_scale_rejects_malformed_explicit_ratio() -> None:
     fall back on, resolution raises rather than silently defaulting."""
     with pytest.raises(ValueError, match="Pixel sampling is undefined"):
         resolve_track_z_scale({"anisotropy_ratio": "not-a-number"})
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bad", ["nan", "NaN", "inf", "Infinity", "-inf", float("nan"), float("inf")])
+def test_resolve_voxel_sampling_rejects_non_finite_voxel_sizes(bad: Any) -> None:
+    """nan/inf is 'missing', never a calibration: NaN defeats the ``<= 0`` guard
+    and inf yields a 0.0/NaN anisotropy_ratio, either of which would reach
+    Cellpose anisotropy and the tracking z_scale unnoticed."""
+    with pytest.raises(ValueError, match="Pixel sampling is undefined"):
+        resolve_voxel_sampling({"voxel_xy_um": bad, "voxel_z_um": "1.0"})
+    with pytest.raises(ValueError, match="Pixel sampling is undefined"):
+        resolve_voxel_sampling({"voxel_xy_um": "0.5", "voxel_z_um": bad, "anisotropy_ratio": bad})
+
+
+@pytest.mark.unit
+def test_resolve_voxel_sampling_rejects_non_finite_metadata_voxel_sizes() -> None:
+    """The metadata fallback is coerced the same way — an inf/NaN PhysicalSize
+    must not become the calibration."""
+    meta = _FakeMetadata(voxel_size_x_um=float("inf"), voxel_size_z_um=float("nan"))
+    with pytest.raises(ValueError, match="Pixel sampling is undefined"):
+        resolve_voxel_sampling({}, image_metadata=meta)
+
+
+@pytest.mark.unit
+def test_missing_voxel_help_names_non_finite_values_as_undefined() -> None:
+    """The message must tell a user whose CSV holds 'inf' what to replace."""
+    with pytest.raises(ValueError, match=r"non-finite \(nan/inf\)"):
+        resolve_voxel_sampling({"voxel_xy_um": "inf", "voxel_z_um": "inf"})

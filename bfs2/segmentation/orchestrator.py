@@ -1474,8 +1474,16 @@ def harmonize_nuclei_cell_masks_fast(
 
         # Single-pass vectorized remap using LUT array (GPU or CPU). The LUT holds
         # nucleus IDs, so size its dtype to both masks -- cyto_masks.dtype alone can
-        # be too narrow and large nucleus IDs would wrap when written.
+        # be too narrow and large nucleus IDs would wrap when written. keep_unmatched
+        # allocates IDs ABOVE the largest nucleus ID, which the input dtypes need not
+        # represent at all (nuclei 255 + one unmatched cell = 256 in uint8), so widen
+        # only when the largest ID actually written does not fit. Folding
+        # min_scalar_type in unconditionally would widen signed masks that never
+        # overflow (it is always unsigned: int16 -> int32, int64 -> float64).
+        max_lut_id = max(cyto_to_nuc_lut.values(), default=0)
         lut_dtype = np.result_type(nuclei_masks.dtype, cyto_masks.dtype)
+        if max_lut_id > np.iinfo(lut_dtype).max:
+            lut_dtype = np.result_type(lut_dtype, np.min_scalar_type(max_lut_id))
         max_cyto_id = int(cyto_masks.max())
         lut = np.zeros(max_cyto_id + 1, dtype=lut_dtype)
         for cyto_id, nuc_id in cyto_to_nuc_lut.items():

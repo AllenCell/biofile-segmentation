@@ -6,6 +6,8 @@ files, the manifest, the join, and the decision about normalisation.
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -205,6 +207,38 @@ def test_the_summary_reports_the_evidence_not_just_a_score(two_projects):
     assert "leave-one-plate-out" in text
     assert "random-split accuracy" in text
     assert "plateA" in text and "plateB" in text
+
+
+@pytest.mark.unit
+def test_the_summarised_batch_effect_numbers_subtract():
+    """The gap is baseline minus the POOLED score, so that is what is printed.
+
+    Printing the plate mean beside a pooled-derived gap left a reader with
+    three numbers that do not subtract (two real plates: 0.877 - 0.825 = 0.052
+    read against a reported gap of 0.079). The plate mean is still shown,
+    labelled as such.
+    """
+    effect = {
+        "random_split": {"accuracy": 0.877},
+        "leave_one_plate_out": {"pooled_accuracy": 0.798, "mean_accuracy": 0.825},
+        "accuracy_gap": 0.877 - 0.798,
+    }
+    result = {
+        "n_rows": 2449,
+        "assembly": {"n_rows": 2449, "n_datasets": 2, "n_shared_features": 318, "dropped_features": {}},
+        "class_names": ["interphase", "mitotic"],
+        "batch_effect": effect,
+        "batch_normalize_decision": "leaving it off",
+        "validation": {"error": "not run in this test"},
+        "prerequisites": {"problems": [], "warnings": []},
+    }
+
+    line = next(line for line in summarize_run(result) if "random-split accuracy" in line)
+    baseline, lopo, gap = (float(v) for v in re.findall(r"\d\.\d{3}", line)[:3])
+
+    assert baseline - lopo == pytest.approx(gap, abs=1e-3), line
+    assert "pooled leave-one-plate-out" in line
+    assert "plate mean 0.825" in line
 
 
 @pytest.mark.unit

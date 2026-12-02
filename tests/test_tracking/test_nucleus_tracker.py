@@ -328,5 +328,52 @@ def test_save_tracking_data_writes_json_pickle_and_lut(tmp_path):
     assert (pos_dir / "object_id_to_track_id.csv").is_file()
 
 
+@pytest.mark.unit
+def test_object_id_lut_dataframe_carries_scene_id_and_track_id():
+    """The in-memory LUT holds the same rows _save_object_id_lut writes."""
+    tracker = NucleusTracker()
+    tracker.tracks = {
+        7: [Nucleus(label_id=3, mask=None, timepoint=1, centroid=(0.0, 0.0, 0.0), area=1)],
+        99: [Nucleus(label_id=7, mask=None, timepoint=1, centroid=(0.0, 0.0, 0.0), area=1)],
+    }
+
+    lut = tracker.object_id_lut_dataframe("pos_test")
+
+    assert list(lut.columns) == ["scene_id", "timepoint", "object_id", "track_id", "parent_id"]
+    assert sorted(zip(lut["object_id"], lut["track_id"], strict=False)) == [(3, 7), (7, 99)]
+    assert set(lut["scene_id"]) == {"pos_test"}
+    assert "scene_id" not in tracker.object_id_lut_dataframe().columns
+
+
+@pytest.mark.unit
+def test_split_on_phenotype_resolves_labels_through_the_in_memory_lut():
+    """Predictions are keyed by label_id: the split must land on the track owning that label."""
+    pd = pytest.importorskip("pandas")
+
+    tracker = NucleusTracker()
+    tracker.tracks = {
+        7: [Nucleus(label_id=3, mask=None, timepoint=t, centroid=(0.0, 0.0, 0.0), area=1) for t in (1, 2)],
+        99: [Nucleus(label_id=7, mask=None, timepoint=t, centroid=(0.0, 0.0, 0.0), area=1) for t in (1, 2)],
+    }
+    tracker.next_track_id = 100
+    predictions_df = pd.DataFrame(
+        {
+            "object_id": [7, 7],
+            "timepoint": [1, 2],
+            "predicted_class": ["mitotic", "interphase"],
+            "confidence": [0.9, 0.9],
+        }
+    )
+
+    num_splits = tracker.split_on_phenotype(
+        predictions_df=predictions_df, split_transitions=[("mitotic", "interphase")]
+    )
+
+    assert num_splits == 1
+    assert len(tracker.tracks[7]) == 2  # label 7 is not track 7
+    assert len(tracker.tracks[99]) == 1
+    assert tracker.tracks[100][0].parent_id == 99
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

@@ -320,3 +320,62 @@ class TestGlobalWindowFlushFailureIsRecorded:
         )
 
         assert 2 in result["failed_timepoints"] and 3 in result["failed_timepoints"], result["failed_timepoints"]
+
+
+@pytest.mark.unit
+class TestTrackedMaskDtypeKeepsHighTrackIds:
+    """Tracked masks carry track ids, which outgrow uint16 on a long acquisition.
+
+    Every write site cast to uint16 unconditionally, so id 65536 wrapped to 0
+    (the object vanished into background) and 65537 aliased onto track 1.
+    """
+
+    def test_tracked_mask_dtype_at_the_uint16_boundary(self):
+        from bfs2.tracking.orchestrator import _tracked_mask_dtype
+
+        assert _tracked_mask_dtype(65535) is np.uint16
+        assert _tracked_mask_dtype(65536) is np.uint32
+        assert _tracked_mask_dtype(65537) is np.uint32
+
+    def test_relabel_keeps_track_ids_above_65535(self, tmp_path):
+        from bfs2.tracking.orchestrator import _relabel_tracked_masks
+
+        path = tmp_path / "scene_T0001_tracked.tif"
+        tifffile.imwrite(path, np.array([[[1, 65536, 65537]]], dtype=np.uint32), photometric="minisblack")
+
+        _relabel_tracked_masks(tmp_path, {1: 2})
+
+        relabeled = tifffile.imread(path)
+        assert relabeled.tolist() == [[[2, 65536, 65537]]]
+        assert relabeled.dtype == np.uint32
+
+    def test_relabel_stays_uint16_when_every_id_fits(self, tmp_path):
+        from bfs2.tracking.orchestrator import _relabel_tracked_masks
+
+        path = tmp_path / "scene_T0001_tracked.tif"
+        tifffile.imwrite(path, np.array([[[1, 65535]]], dtype=np.uint16), photometric="minisblack")
+
+        _relabel_tracked_masks(tmp_path, {1: 2})
+
+        relabeled = tifffile.imread(path)
+        assert relabeled.tolist() == [[[2, 65535]]]
+        assert relabeled.dtype == np.uint16, "must not bloat every mask to uint32"
+
+    def test_mitosis_mask_export_keeps_track_ids_above_65535(self, tmp_path):
+        from types import SimpleNamespace
+
+        from bfs2.tracking.orchestrator import _save_debug_masks
+
+        tifffile.imwrite(
+            tmp_path / "scene_T0001_tracked.tif",
+            np.array([[[1, 65536, 65537]]], dtype=np.uint32),
+            photometric="minisblack",
+        )
+        daughter = SimpleNamespace(track_id=65536, timepoint=1, parent_id=1, children_ids=[])
+        tracker = SimpleNamespace(tracks={65536: [daughter]}, timepoint_nuclei={1: [daughter]})
+
+        _save_debug_masks(tmp_path, tracker, frame_stats={}, save_mitosis=True)
+
+        mitosis = tifffile.imread(tmp_path / "mitosis_masks" / "T001_mitosis.tif")
+        assert mitosis.tolist() == [[[0, 65536, 0]]]
+        assert mitosis.dtype == np.uint32

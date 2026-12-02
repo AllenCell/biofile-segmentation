@@ -38,6 +38,9 @@ def client(monkeypatch, tmp_path):
     """TestClient with an isolated catalog directory."""
     catalog_dir = tmp_path / "cat"
     monkeypatch.setenv("BFS2_CATALOG_DIR", str(catalog_dir))
+    # The catalog paths a client sends (features_path, catalog_dir) are confined
+    # to the service root, so the fixture's paths have to live inside one.
+    monkeypatch.setenv("BFS_SERVICE_ROOT", str(tmp_path))
     app = create_app()
     # An unauthenticated service serves loopback clients only; TestClient's
     # default peer is the non-address "testclient".
@@ -197,6 +200,56 @@ class TestCatalogREST:
         _register(c, "run_a", a)
         r = c.request("DELETE", "/api/v1/catalog/runs/run_a/tags", json={"tags": ["bad tag"]})
         assert r.status_code == 400
+
+    def test_project_analytics_inside_the_service_root_still_returns_rows(self, client, tmp_path):
+        """Verifies confining project_dir does not block a project inside the service root."""
+        from bfs2.analytics import FeatureCatalog
+
+        c, _ = client
+        project = tmp_path / "project"
+        features = _write_parquet_run(project / "features", pd.DataFrame({"object_id": [1, 2], "area": [3.0, 4.0]}))
+        FeatureCatalog(project).register_run("run_a", features)
+
+        listing = c.get("/api/v1/runs", params={"project_dir": str(project)})
+        assert listing.status_code == 200, listing.text
+        assert [run["run_id"] for run in listing.json()["runs"]] == ["run_a"]
+
+        query = c.get(
+            "/api/v1/runs/run_a/features",
+            params={"project_dir": str(project), "columns": "object_id,area"},
+        )
+        assert query.status_code == 200, query.text
+        assert query.json()["data"] == [{"object_id": 1, "area": 3.0}, {"object_id": 2, "area": 4.0}]
+
+    def test_register_run_with_features_path_outside_the_service_root_returns_403(self, client, tmp_path):
+        """Verifies POST /catalog/runs rejects a features_path that escapes the service root."""
+        c, _ = client
+        outside = _write_parquet_run(tmp_path.parent / "outside_features", pd.DataFrame({"object_id": [1]}))
+        r = c.post("/api/v1/catalog/runs", json={"run_id": "outside", "features_path": str(outside)})
+        assert r.status_code == 403
+        assert "features_path" in r.json()["detail"]
+
+    def test_catalog_dir_outside_the_service_root_returns_403(self, client, tmp_path):
+        """Verifies an explicit catalog_dir is confined while the server-configured default is not."""
+        c, _ = client
+        assert c.get("/api/v1/catalog/runs").status_code == 200
+        r = c.get("/api/v1/catalog/runs", params={"catalog_dir": str(tmp_path.parent / "outside_catalog")})
+        assert r.status_code == 403
+        assert "catalog_dir" in r.json()["detail"]
+
+    def test_export_training_set_cannot_write_outside_via_catalog_dir(self, client, two_run_paths, tmp_path):
+        """Verifies an outside catalog_dir cannot move the export guard's anchor outside the root."""
+        c, _ = client
+        a, _ = two_run_paths
+        _register(c, "run_a", a, tags=["ml"])
+        outside = tmp_path.parent / "outside_export"
+        r = c.post(
+            "/api/v1/catalog/training-sets/export",
+            params={"catalog_dir": str(outside)},
+            json={"output_path": str(outside / "leak.parquet"), "tag": "ml", "format": "parquet"},
+        )
+        assert r.status_code == 403
+        assert not (outside / "leak.parquet").exists()
 
     def test_export_training_set_with_unknown_tag_returns_400(self, client):
         """Verifies export with a tag that has no runs returns 400."""

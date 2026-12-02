@@ -192,6 +192,22 @@ LSP hover → type info + full docstring
 - **A test that does `BFS2CLI().my_command(...)` proves nothing about reachability** — it bypasses the console surface entirely. That is why 24 passing CLI tests and green CI still shipped an unreachable command. Assert through the console; `tests/test_cli_csv_parity.py::test_console_exposes_every_base_command_to_fire` now enforces it for every command with no exclusions.
 - **Run the real entrypoint once before claiming a command works**: `bfs <command> --help`. If the CLI is too heavy to import in the sandbox, confirm the routing rule directly — `fire.Fire(obj, command=["<name>"])` refuses a `__getattr__`-only delegate and routes an explicitly defined one.
 
+### Parallel worktree agents — `git stash` is shared across every worktree (CRITICAL)
+`refs/stash` lives in the common git dir, so a `git stash push` in one worktree can be popped by an
+agent in another. In one 17-worker round (PR #740 fixes), five workers popped each other's stashes:
+one received the installer diff, one the catalog diff, and one worker's stash entry was dropped by a
+sibling that could not re-push it. Every commit was verified file-by-file afterwards, but only because
+each worker reported the incident.
+- **Never `git stash` when other agents share the repo.** For a before/after comparison use
+  `git show HEAD:<path> > /tmp/.../before_<name>.py` and import that copy, or a read-only
+  `git worktree add <scratch> <sha>` of the baseline commit.
+- **Worktree prompts must say this explicitly**, and must state that the editable `bfs2` install
+  resolves to a *different* checkout, so every `python -m pytest`/`python -c` runs from the worktree
+  root and asserts `bfs2.__file__` once.
+- **Before merging worker branches, compare each one with its expected base (`git diff --name-status`,
+  then the full `git diff`) and verify only the assigned changes are present**; drop any leftover
+  stash entries only after checking their content equals what was committed.
+
 ### Branch Naming
 - **NEVER use random/auto-generated branch names** (e.g., `claude/trusting-borg`, `claude/merry-otter`, `claude/focused-faraday-0EN1C`, `claude/release-please-pr-failure-XsW8Y`)
 - Always use descriptive branch names following the PR title format: `<type>/<short-description>`

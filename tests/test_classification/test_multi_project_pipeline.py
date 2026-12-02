@@ -167,3 +167,102 @@ def test_csv_import_keeps_dataset_provenance():
 
     assert result["applied"] == 2, "without dataset_id the second row would overwrite the first"
     assert {a["dataset_id"] for a in manager.get_all_annotations()} == {"plateA", "plateB"}
+
+
+def _partly_annotated_project(root, dataset_id: str, offset: float, n_rows: int, n_labelled: int, seed: int):
+    """A project whose features table is far larger than its annotations.
+
+    That is the normal case — an annotator labels a few hundred of a plate's
+    cells — and the case in which the statistics population matters.
+    """
+    from bfs2.classification.annotation_manager import CellAnnotationManager
+
+    rng = np.random.default_rng(seed)
+    (root / "features").mkdir(parents=True, exist_ok=True)
+    (root / "annotations").mkdir(parents=True, exist_ok=True)
+
+    rows = []
+    for i in range(n_rows):
+        label = "interphase" if i % 2 == 0 else "anaphase"
+        rows.append(
+            {
+                "object_id": i,
+                "timepoint": 1,
+                "scene_id": "S0",
+                "volume": rng.normal(100 + (30 if label == "anaphase" else 0) + offset, 3),
+                "int_mean": rng.normal(50 + offset, 2),
+            }
+        )
+    pd.DataFrame(rows).to_csv(root / "features" / "features.csv", index=False)
+
+    manager = CellAnnotationManager()
+    for i in range(n_labelled):
+        label = "interphase" if i % 2 == 0 else "anaphase"
+        manager.annotate(object_id=i, timepoint=1, class_label=label, scene_id="S0", dataset_id=dataset_id)
+    manager.save(root / "annotations" / "annotations.json")
+    return root
+
+
+@pytest.mark.unit
+def test_a_partly_annotated_pool_trains_in_the_coordinates_it_predicts_in(tmp_path):
+    """BFS-07. The labelled rows are not the population the statistics belong to.
+
+    Training normalised each plate against the rows an annotator happened to
+    label — and left a plate with fewer than 30 of them raw — while
+    BatchClassifier normalises the whole plate it is handed. The same real
+    cell therefore reached the model as one number while training and another
+    while predicting, with nothing failing on either side.
+    """
+    from bfs2.classification import batch_normalization
+    from bfs2.classification.batch_classifier import BatchClassifier
+    from bfs2.classification.multi_project import manifest_from_projects, run_multi_project_training
+
+    a = _partly_annotated_project(tmp_path / "plateA", "plateA", 0.0, n_rows=120, n_labelled=20, seed=1)
+    b = _partly_annotated_project(tmp_path / "plateB", "plateB", 60.0, n_rows=120, n_labelled=40, seed=2)
+
+    result = run_multi_project_training(manifest_from_projects([a, b]), batch_normalize=True, measure=False)
+
+    assert result["batch_normalized"] is True
+    assert result["normalization"]["batches_left_alone"] == {}, "20 labelled rows is not 20 rows to estimate from"
+    assert result["normalization"]["stats_rows_per_batch"] == {"plateA": 120, "plateB": 120}
+
+    pooled = result["pooled"]
+    trained = pooled[(pooled["dataset_id"] == "plateA") & (pooled["object_id"] == 0)]
+
+    model_path = tmp_path / "pooled.pkl"
+    result["trainer"].save(model_path)
+    classifier = BatchClassifier.from_model_file(model_path)
+    assert classifier.trainer.batch_normalized is True, "the contract must survive save/load"
+
+    captured: list[pd.DataFrame] = []
+    real_normalize_new_batch = batch_normalization.normalize_new_batch
+
+    def _capture(frame, feature_columns, dataset_id=""):
+        normalized, stats = real_normalize_new_batch(frame, feature_columns, dataset_id=dataset_id)
+        captured.append(normalized)
+        return normalized, stats
+
+    batch_normalization.normalize_new_batch = _capture
+    try:
+        predictions = classifier.predict(str(a / "features" / "features.csv"))
+    finally:
+        batch_normalization.normalize_new_batch = real_normalize_new_batch
+
+    assert len(predictions) == 120
+    inferred = captured[0].iloc[0]
+    for column in result["feature_columns"]:
+        assert trained[column].iloc[0] == pytest.approx(inferred[column]), (
+            f"{column} differs between training and prediction for the same cell"
+        )
+
+
+@pytest.mark.unit
+def test_a_plate_too_small_to_normalise_refuses_instead_of_shipping_a_mixed_model(tmp_path):
+    """The flag is global, so a batch left raw makes the whole model dishonest."""
+    from bfs2.classification.multi_project import manifest_from_projects, run_multi_project_training
+
+    a = _partly_annotated_project(tmp_path / "plateA", "plateA", 0.0, n_rows=120, n_labelled=40, seed=3)
+    b = _partly_annotated_project(tmp_path / "plateB", "plateB", 60.0, n_rows=12, n_labelled=12, seed=4)
+
+    with pytest.raises(ValueError, match="batch_normalize=False"):
+        run_multi_project_training(manifest_from_projects([a, b]), batch_normalize=True, measure=False)

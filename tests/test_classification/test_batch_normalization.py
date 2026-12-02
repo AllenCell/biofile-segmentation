@@ -164,3 +164,56 @@ def test_integer_feature_columns_accept_float_z_scores():
 
     assert normalized["volume"].dtype.kind == "f"
     assert abs(normalized["volume"].median()) < 1e-9
+
+
+@pytest.mark.unit
+def test_statistics_come_from_the_population_not_the_rows_being_transformed():
+    """BFS-07: training and prediction have to land on the same coordinates.
+
+    ``normalize_new_batch`` estimates from the whole plate at prediction time,
+    so estimating here from the labelled subset gave the same real cell one
+    value while training and another while predicting — both halves succeeding.
+    """
+    plate = _plate("small", 0.0, n=40, seed=4).drop(columns=["dataset_id"])
+    labelled = plate.iloc[:20].copy()
+    labelled["dataset_id"] = "small"
+    population = plate.copy()
+    population["dataset_id"] = "small"
+
+    train, _, report = normalize_per_batch(labelled, FEATURES, population=population)
+    infer, _ = normalize_new_batch(plate, FEATURES, dataset_id="small")
+
+    assert report["batches_left_alone"] == {}
+    assert report["stats_rows_per_batch"] == {"small": 40}
+    for column in FEATURES:
+        assert train.loc[0, column] == pytest.approx(infer.loc[0, column])
+
+
+@pytest.mark.unit
+def test_a_batch_whose_population_is_too_small_is_still_left_alone_and_named():
+    labelled = pd.DataFrame({"dataset_id": ["tiny"] * 4, "volume": [1.0, 2, 3, 4], "int_mean": [1.0, 2, 3, 4]})
+    population = pd.DataFrame({"dataset_id": ["tiny"] * 10, "volume": [1.0] * 10, "int_mean": [1.0] * 10})
+
+    normalized, stats, report = normalize_per_batch(labelled, FEATURES, population=population)
+
+    assert stats == {}
+    assert report["batches_left_alone"] == {"tiny": 10}, "the population size decides, not the labelled count"
+    assert normalized["volume"].tolist() == [1.0, 2.0, 3.0, 4.0]
+
+
+@pytest.mark.unit
+def test_a_batch_missing_from_the_population_is_named():
+    labelled = pd.concat([_plate("plateA", 0.0, seed=1), _plate("plateB", 40.0, seed=2)], ignore_index=True)
+    population = _plate("plateA", 0.0, seed=1)
+
+    with pytest.raises(ValueError, match="plateB"):
+        normalize_per_batch(labelled, FEATURES, population=population)
+
+
+@pytest.mark.unit
+def test_a_population_without_the_batch_column_says_where_to_get_one():
+    labelled = _plate("plateA", 0.0, seed=1)
+    population = _plate("plateA", 0.0, seed=1).drop(columns=["dataset_id"])
+
+    with pytest.raises(ValueError, match="load_population_frames"):
+        normalize_per_batch(labelled, FEATURES, population=population)

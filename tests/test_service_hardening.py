@@ -168,6 +168,30 @@ def test_paths_inside_the_root_are_accepted(client, root):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    "path",
+    [
+        pytest.param("/api/v1/runs", id="list_runs"),
+        pytest.param("/api/v1/runs/run_a/features", id="query_features"),
+        pytest.param("/api/v1/runs/run_a/summary", id="run_summary"),
+    ],
+)
+def test_analytics_project_dir_outside_the_service_root_is_rejected(client, tmp_path, path):
+    """Test that the read-only analytics endpoints confine project_dir too.
+
+    They opened a FeatureCatalog on any directory the client named, so a sibling
+    project's features were queryable from outside the root. The two query
+    endpoints also wrap everything in `except Exception`, which would downgrade
+    the 403 to a 400 if the check moved inside the try.
+    """
+    outside = tmp_path.parent / "outside_project"
+    outside.mkdir(exist_ok=True)
+    r = client.get(path, params={"project_dir": str(outside)})
+    assert r.status_code == 403
+    assert "project_dir" in r.json()["detail"]
+
+
+@pytest.mark.unit
 def test_rejection_is_synchronous_not_deferred_to_the_job(client):
     """Test that the 403 reaches the caller instead of failing a queued job.
 

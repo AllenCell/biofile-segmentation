@@ -52,10 +52,17 @@ def leave_one_batch_out(
 ) -> dict[str, Any]:
     """Train on every batch but one, test on the holdout; rotate.
 
-    Returns per-batch accuracy, balanced accuracy, confusion matrix and row
-    counts, plus the means across batches. Balanced accuracy is reported
-    alongside plain accuracy because class balance shifts between plates —
-    a plate that is 95% interphase scores 0.95 by predicting one class.
+    Returns per-batch accuracy, balanced accuracy, confusion matrix, row
+    counts and class counts, plus the means across batches and the pooled
+    held-out score. Balanced accuracy is reported alongside plain accuracy
+    because class balance shifts between plates — a plate that is 95%
+    interphase scores 0.95 by predicting one class.
+
+    ``pooled_accuracy`` scores every held-out prediction in one go, so each
+    row counts once regardless of how big its plate is. That is the number
+    :func:`batch_effect_report` compares against the random-split baseline;
+    ``mean_accuracy`` weights every plate equally instead, which answers a
+    different question and is not comparable with a row-weighted score.
 
     Batches too small to score (< ``MIN_ROWS_PER_FOLD`` rows) or holding a
     single class are skipped and listed in ``skipped``, rather than being
@@ -71,6 +78,8 @@ def leave_one_batch_out(
 
     per_batch: dict[str, dict[str, Any]] = {}
     skipped: dict[str, str] = {}
+    pooled_truth: list[np.ndarray] = []
+    pooled_predicted: list[np.ndarray] = []
     for holdout in unique:
         test_mask = batches == holdout
         train_mask = ~test_mask
@@ -97,6 +106,7 @@ def leave_one_batch_out(
         truth = y[test_mask]
 
         labels = sorted(set(np.unique(truth)) | set(np.unique(predicted)))
+        truth_labels, truth_counts = np.unique(truth, return_counts=True)
         per_batch[str(holdout)] = {
             "n_train": int(train_mask.sum()),
             "n_test": n_test,
@@ -104,13 +114,20 @@ def leave_one_batch_out(
             "balanced_accuracy": float(balanced_accuracy_score(truth, predicted)),
             "confusion_matrix": confusion_matrix(truth, predicted, labels=labels).tolist(),
             "labels": [str(label) for label in labels],
+            # The prevalence behind the accuracy: two plates with different
+            # class mixes score differently on identical predictions.
+            "class_counts": {str(label): int(count) for label, count in zip(truth_labels, truth_counts, strict=True)},
         }
+        pooled_truth.append(np.asarray(truth))
+        pooled_predicted.append(np.asarray(predicted))
 
     if not per_batch:
         raise ValueError(f"No dataset could be held out and scored. Reasons: {skipped}")
 
     accuracies = [r["accuracy"] for r in per_batch.values()]
     balanced = [r["balanced_accuracy"] for r in per_batch.values()]
+    all_truth = np.concatenate(pooled_truth)
+    all_predicted = np.concatenate(pooled_predicted)
     result = {
         "per_batch": per_batch,
         "skipped": skipped,
@@ -118,6 +135,9 @@ def leave_one_batch_out(
         "std_accuracy": float(np.std(accuracies)),
         "mean_balanced_accuracy": float(np.mean(balanced)),
         "std_balanced_accuracy": float(np.std(balanced)),
+        "pooled_accuracy": float(accuracy_score(all_truth, all_predicted)),
+        "pooled_balanced_accuracy": float(balanced_accuracy_score(all_truth, all_predicted)),
+        "n_rows_scored": int(all_truth.size),
         "n_batches_scored": len(per_batch),
     }
     if class_names:
@@ -165,20 +185,33 @@ def batch_effect_report(
 ) -> dict[str, Any]:
     """Run both and report the gap. This is the §4 measurement.
 
-    ``accuracy_gap`` is random-split minus leave-one-plate-out. A gap near
-    zero means the features already travel across plates; a large gap means
-    the batch effect is real and now has a number attached.
+    ``accuracy_gap`` is random-split minus leave-one-plate-out, both scored
+    the same way: row-weighted over the same rows. Subtracting the *mean of
+    per-plate accuracies* from a row-weighted baseline mixes two weightings,
+    and on plates of different size and class prevalence that alone produces
+    a gap — a constant predictor that cannot learn any batch effect scored
+    0.32 that way. The baseline therefore runs on the rows
+    :func:`leave_one_batch_out` actually scored (a skipped plate is in
+    neither number), and the held-out side is its pooled accuracy.
+
+    Per-plate accuracies, row counts and class counts stay in
+    ``leave_one_plate_out``: they are what says whether the plates differ,
+    and they are not a generalization gap.
+
+    A gap near zero means the features already travel across plates; a large
+    gap means the batch effect is real and now has a number attached.
 
     No verdict is returned. What counts as "material" depends on how the model
     is used, and a hard-coded threshold would present a judgement as a fact.
     """
     lopo = leave_one_batch_out(X, y, batches, model_factory)
-    baseline = random_split_baseline(X, y, model_factory, cv_folds=cv_folds, random_state=random_state)
+    scored = np.array([str(batch) in lopo["per_batch"] for batch in np.asarray(batches)])
+    baseline = random_split_baseline(X[scored], y[scored], model_factory, cv_folds=cv_folds, random_state=random_state)
     return {
         "leave_one_plate_out": lopo,
         "random_split": baseline,
-        "accuracy_gap": float(baseline["accuracy"] - lopo["mean_accuracy"]),
-        "balanced_accuracy_gap": float(baseline["balanced_accuracy"] - lopo["mean_balanced_accuracy"]),
+        "accuracy_gap": float(baseline["accuracy"] - lopo["pooled_accuracy"]),
+        "balanced_accuracy_gap": float(baseline["balanced_accuracy"] - lopo["pooled_balanced_accuracy"]),
     }
 
 

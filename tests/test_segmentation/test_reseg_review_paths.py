@@ -528,6 +528,36 @@ class TestCropPairHarmonisation:
         assert seen["boundary_mode"] == "dilate"
         assert seen["keep_unmatched"] is True
 
+    def test_a_widened_crop_is_not_wrapped_into_the_callers_dtype(self):
+        """keep_unmatched can allocate an id above what the caller's dtype holds.
+        numpy slice assignment casts unsafely, so writing the widened crop back into
+        a uint16 array silently deletes the cell that wrapped to 0 and collides the
+        rest with ids 1..n. The output must be promoted instead.
+        """
+        from bfs2.segmentation import reseg_review
+
+        nuclei = np.zeros((4, 12, 12), dtype=np.uint16)
+        cells = np.zeros((4, 12, 12), dtype=np.uint16)
+        nuclei[1:3, 2:5, 2:5] = 65535
+        cells[1:3, 2:5, 2:5] = 7
+        # An unmatched cell inside the box: it is allocated 65535 + 1.
+        cells[1:3, 6:8, 6:8] = 8
+        # A neighbour outside the box, whose ids must survive untouched.
+        nuclei[1:3, 10:12, 10:12] = 41
+        cells[1:3, 10:12, 10:12] = 41
+
+        out_nuclei, out_cells, _changed = reseg_review.harmonize_crop_pair(
+            nuclei,
+            cells,
+            (1, 0, 0, 3, 10, 10),
+            ResegSettings(relabel_mode="cell_by_nuclei", boundary_mode="none", keep_unmatched=True),
+        )
+
+        assert int(out_cells[1, 7, 7]) == 65536, "the unmatched cell must keep its allocated id, not wrap to 0"
+        assert int(np.count_nonzero(out_cells)) == int(np.count_nonzero(cells)), "no cell voxel may be lost"
+        assert set(np.unique(out_cells[1:3, 10:12, 10:12]).tolist()) == {41}
+        assert set(np.unique(out_nuclei[1:3, 10:12, 10:12]).tolist()) == {41}
+
 
 @pytest.mark.unit
 class TestBothRolesProposal:

@@ -110,12 +110,22 @@ def normalize_per_batch(
     frame: pd.DataFrame,
     feature_columns: list[str],
     batch_column: str = "dataset_id",
+    population: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, dict[str, BatchStats], dict[str, Any]]:
     """Robust z-score each batch against **its own** statistics.
 
     Returns ``(normalized, stats_per_batch, report)``. The stats are returned
     so they can be persisted for inspection, NOT so they can be applied to a
     new plate — see the module docstring.
+
+    ``population`` is the set of rows each batch's median and MAD are estimated
+    from; ``frame`` is what gets transformed. They differ whenever ``frame``
+    holds only the labelled rows of a plate, and then they must be given
+    separately: :func:`normalize_new_batch` estimates from the whole plate at
+    prediction time, so estimating here from whichever cells an annotator
+    happened to label trains the model in coordinates no prediction run
+    reproduces. Omitted, the statistics come from ``frame`` itself, which is
+    only the same contract when ``frame`` already is the whole population.
 
     A batch with too few rows to estimate from is left untouched and named in
     the report, because a correction computed from 4 cells is not a
@@ -127,6 +137,12 @@ def normalize_per_batch(
             "came from. Assemble the table through training_manifest.assemble_training_table, which "
             "tags every row."
         )
+    if population is not None and batch_column not in population.columns:
+        raise ValueError(
+            f"No {batch_column!r} column in the population frame; it has to say which plate each row "
+            "came from or its statistics cannot be matched to the rows being transformed. Load it "
+            "through training_manifest.load_population_frames, which tags every row."
+        )
 
     out = frame.copy()
     # Same reason as apply_batch_stats: these columns receive float z-scores
@@ -135,14 +151,32 @@ def normalize_per_batch(
     for column in feature_columns:
         if column in out.columns:
             out[column] = pd.to_numeric(out[column], errors="coerce").astype(float)
+    stats_groups: dict[str, pd.DataFrame] | None = None
+    if population is not None:
+        stats_groups = {str(name): rows for name, rows in population.groupby(batch_column, sort=False)}
+
     stats: dict[str, BatchStats] = {}
     too_small: dict[str, int] = {}
+    stats_rows_per_batch: dict[str, int] = {}
     for dataset_id, group in frame.groupby(batch_column, sort=False):
-        if len(group) < MIN_ROWS_FOR_BATCH_STATS:
-            too_small[str(dataset_id)] = int(len(group))
+        name = str(dataset_id)
+        if stats_groups is None:
+            stats_rows = group
+        else:
+            from_population = stats_groups.get(name)
+            if from_population is None:
+                raise ValueError(
+                    f"Batch {name!r} has rows to normalise but none in the population frame, so its "
+                    f"median and MAD cannot be estimated. The population must cover every batch in the "
+                    f"table; it holds {sorted(stats_groups)}."
+                )
+            stats_rows = from_population
+        stats_rows_per_batch[name] = int(len(stats_rows))
+        if len(stats_rows) < MIN_ROWS_FOR_BATCH_STATS:
+            too_small[name] = int(len(stats_rows))
             continue
-        batch_stats = compute_batch_stats(group, feature_columns, dataset_id=str(dataset_id))
-        stats[str(dataset_id)] = batch_stats
+        batch_stats = compute_batch_stats(stats_rows, feature_columns, dataset_id=name)
+        stats[name] = batch_stats
         out.loc[group.index, feature_columns] = apply_batch_stats(group, feature_columns, batch_stats)[
             feature_columns
         ].to_numpy()
@@ -150,6 +184,7 @@ def normalize_per_batch(
     report: dict[str, Any] = {
         "batches_normalized": sorted(stats),
         "batches_left_alone": too_small,
+        "stats_rows_per_batch": stats_rows_per_batch,
         "n_features": len(feature_columns),
     }
     if too_small:

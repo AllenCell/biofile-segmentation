@@ -5,6 +5,36 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.33.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.32.0...v2.33.0) (2026-09-06)
+
+
+### Added
+
+* **installer:** populate the Windows version resource and add optional signing ([#729](https://github.com/AllenCell/biofile-segmentation/issues/729)) ([fba6f14](https://github.com/AllenCell/biofile-segmentation/commit/fba6f14806b4bb8777d42b15aa345700dad7e003))
+
+
+### Fixed
+
+* **analytics:** report a NULL boundary volume as unknown, not as an interior one ([#731](https://github.com/AllenCell/biofile-segmentation/issues/731)) ([baf3a9b](https://github.com/AllenCell/biofile-segmentation/commit/baf3a9b1562442ba0248f82b9199e0a4026a3e73))
+* **ci:** commit AllenCell sync messages from a file, not argv ([#726](https://github.com/AllenCell/biofile-segmentation/issues/726)) ([83c2ad1](https://github.com/AllenCell/biofile-segmentation/commit/83c2ad1433d9ce19e2c8264f206fb3a394d0bd76))
+* **postprocessing:** honour `times` when converting TIFF position folders ([#736](https://github.com/AllenCell/biofile-segmentation/issues/736)) ([edf0b39](https://github.com/AllenCell/biofile-segmentation/commit/edf0b3942445cc1e29b26417c3aace574507284f))
+* **postprocessing:** nvCOMP 2 GiB buffer limit, and stop the packaging picker narrowing conversion ([#730](https://github.com/AllenCell/biofile-segmentation/issues/730)) ([5bc9c5d](https://github.com/AllenCell/biofile-segmentation/commit/5bc9c5de22dc8495182db239a76632bdb348a8d1))
+* **tests:** skip NEVER_SYNC-path guard tests on the AllenCell mirror ([#728](https://github.com/AllenCell/biofile-segmentation/issues/728)) ([458e2bf](https://github.com/AllenCell/biofile-segmentation/commit/458e2bfe79d9f2f35e71d754b3ac89e4104f4392))
+* **ui:** run postprocessing, plugins, classifier and auto-tuning steps as background jobs ([#734](https://github.com/AllenCell/biofile-segmentation/issues/734)) ([77fbb23](https://github.com/AllenCell/biofile-segmentation/commit/77fbb23c004a7716955df021fa07562130ddb03b))
+* **ui:** run stage actions as background jobs so a lost browser session cannot kill them ([#733](https://github.com/AllenCell/biofile-segmentation/issues/733)) ([5654728](https://github.com/AllenCell/biofile-segmentation/commit/5654728fa3f09e3ea70b65767df506b3e746a656))
+* **ui:** sidebar background-job notices, refreshing job panel header, heal legacy zarr-format label on load ([#737](https://github.com/AllenCell/biofile-segmentation/issues/737)) ([d55741b](https://github.com/AllenCell/biofile-segmentation/commit/d55741b8bb3c883fad208b6ae4f46c8e5e495cb1))
+
+
+### Performance
+
+* **postprocessing:** pass a zstd TIFF's strips straight through as the OME-Zarr chunk ([#735](https://github.com/AllenCell/biofile-segmentation/issues/735)) ([8edfebb](https://github.com/AllenCell/biofile-segmentation/commit/8edfebb4d98b92a4590278ff4b8a563f518b1781))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([7b58cef](https://github.com/AllenCell/biofile-segmentation/commit/7b58cef23419f01e69d2263d2f8db9acdb78b3f4))
+* **workflows:** regenerate HTML [skip ci] ([b40296d](https://github.com/AllenCell/biofile-segmentation/commit/b40296d55ceeef51fc5c17588ee1bd0d9461801c))
+
 ## [2.32.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.31.2...v2.32.0) (2026-08-31)
 
 

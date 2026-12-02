@@ -161,6 +161,92 @@ class TestFeatureCatalog:
         summary = catalog.get_summary()
         assert summary["num_runs"] == 1
 
+    @pytest.mark.unit
+    def test_catalog_register_run_with_single_file_queries_only_that_file(self, tmp_path):
+        """Test that registering one parquet file ignores its neighbors in the same directory."""
+        pytest.importorskip("duckdb")
+        from bfs2.analytics import FeatureCatalog, FeatureQuery
+
+        features_dir = tmp_path / "features"
+        features_dir.mkdir()
+        pd.DataFrame({"object_id": [1, 2], "signal_a": [1.0, 2.0]}).to_parquet(features_dir / "a.parquet", index=False)
+        pd.DataFrame({"object_id": [1, 2], "signal_b": [3.0, 4.0], "extra": ["x", "y"]}).to_parquet(
+            features_dir / "b.parquet", index=False
+        )
+
+        catalog = FeatureCatalog(tmp_path / "catalog")
+        info = catalog.register_run("a_only", features_dir / "a.parquet")
+        df = FeatureQuery(catalog).filter_features("a_only").to_dataframe()
+
+        assert info.num_files == 1
+        assert sorted(df.columns) == ["object_id", "signal_a"]
+        assert df["signal_a"].tolist() == [1.0, 2.0]
+
+    @pytest.mark.unit
+    def test_catalog_register_run_with_single_file_excludes_same_schema_neighbor(self, tmp_path):
+        """Test that a same-schema neighbor is excluded instead of silently pooled into the run."""
+        pytest.importorskip("duckdb")
+        from bfs2.analytics import FeatureCatalog, FeatureQuery
+
+        features_dir = tmp_path / "features"
+        features_dir.mkdir()
+        pd.DataFrame({"object_id": [1, 2], "area": [10.0, 20.0]}).to_parquet(features_dir / "a.parquet", index=False)
+        pd.DataFrame({"object_id": [3, 4], "area": [30.0, 40.0]}).to_parquet(features_dir / "b.parquet", index=False)
+
+        catalog = FeatureCatalog(tmp_path / "catalog")
+        catalog.register_run("a_only", features_dir / "a.parquet")
+        df = FeatureQuery(catalog).filter_features("a_only").to_dataframe()
+
+        assert len(df) == 2
+        assert sorted(df["object_id"].tolist()) == [1, 2]
+        assert df["area"].sum() == 30.0
+
+    @pytest.mark.unit
+    def test_catalog_register_run_with_single_file_keeps_scope_after_reopen(self, tmp_path):
+        """Test that a single-file registration stays scoped when the catalog is reloaded."""
+        pytest.importorskip("duckdb")
+        from bfs2.analytics import FeatureCatalog, FeatureQuery
+
+        features_dir = tmp_path / "features"
+        features_dir.mkdir()
+        pd.DataFrame({"object_id": [1, 2], "signal_a": [1.0, 2.0]}).to_parquet(features_dir / "a.parquet", index=False)
+        pd.DataFrame({"object_id": [1, 2], "signal_b": [3.0, 4.0]}).to_parquet(features_dir / "b.parquet", index=False)
+
+        catalog = FeatureCatalog(tmp_path / "catalog")
+        catalog.register_run("a_only", features_dir / "a.parquet")
+        catalog.close()
+
+        reopened = FeatureCatalog(tmp_path / "catalog")
+        assert reopened.get_run("a_only").files == [features_dir / "a.parquet"]
+        df = FeatureQuery(reopened).filter_features("a_only").to_dataframe()
+        assert sorted(df.columns) == ["object_id", "signal_a"]
+
+    @pytest.mark.unit
+    def test_catalog_register_run_with_directory_includes_every_chunk(self, tmp_path):
+        """Test that a directory registration still queries all chunks, including later ones."""
+        pytest.importorskip("duckdb")
+        from bfs2.analytics import FeatureCatalog, FeatureQuery
+
+        features_dir = tmp_path / "features"
+        features_dir.mkdir()
+        for i in range(3):
+            pd.DataFrame({"object_id": [i], "signal_a": [float(i)]}).to_parquet(
+                features_dir / f"chunk_{i:06d}.parquet", index=False
+            )
+
+        catalog = FeatureCatalog(tmp_path / "catalog")
+        info = catalog.register_run("chunked", features_dir)
+        assert info.num_files == 3
+        assert info.files == []
+        assert len(FeatureQuery(catalog).filter_features("chunked").to_dataframe()) == 3
+        catalog.close()
+
+        pd.DataFrame({"object_id": [3], "signal_a": [3.0]}).to_parquet(
+            features_dir / "chunk_000003.parquet", index=False
+        )
+        reopened = FeatureCatalog(tmp_path / "catalog")
+        assert len(FeatureQuery(reopened).filter_features("chunked").to_dataframe()) == 4
+
 
 class TestFeatureQuery:
     """Tests for FeatureQuery class."""

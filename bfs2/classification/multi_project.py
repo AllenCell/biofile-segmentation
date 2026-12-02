@@ -26,7 +26,7 @@ from typing import Any
 
 import pandas as pd
 
-from bfs2.classification.batch_normalization import normalize_per_batch
+from bfs2.classification.batch_normalization import MIN_ROWS_FOR_BATCH_STATS, normalize_per_batch
 from bfs2.classification.cross_validation import (
     batch_effect_report,
     feature_group_comparison,
@@ -40,6 +40,7 @@ from bfs2.classification.training_manifest import (
     check_prerequisites,
     describe_assembly,
     load_manifest_frames,
+    load_population_frames,
 )
 
 logger = logging.getLogger(__name__)
@@ -180,10 +181,14 @@ def run_multi_project_training(
     if measure or batch_normalize == "auto":
         try:
             effect = batch_effect_report(X, y, batches, model_factory, cv_folds=cv_folds)
+            # The gap is baseline minus the POOLED leave-one-plate-out score,
+            # so that is the number to print beside it — printing the plate
+            # mean here left three numbers that do not subtract.
             logger.info(
                 f"Batch effect: random-split {effect['random_split']['accuracy']:.3f} vs "
-                f"leave-one-plate-out {effect['leave_one_plate_out']['mean_accuracy']:.3f} "
-                f"(gap {effect['accuracy_gap']:.3f})"
+                f"pooled leave-one-plate-out {effect['leave_one_plate_out']['pooled_accuracy']:.3f} "
+                f"(gap {effect['accuracy_gap']:.3f}; "
+                f"plate mean {effect['leave_one_plate_out']['mean_accuracy']:.3f})"
             )
         except ValueError as exc:
             # One dataset, or a class too rare to stratify. Not fatal — the
@@ -230,7 +235,25 @@ def run_multi_project_training(
 
     normalization_report: dict[str, Any] | None = None
     if normalize:
-        labelled, _, normalization_report = normalize_per_batch(labelled, features, batch_column=DATASET_COLUMN)
+        # The statistics come from every feature row of each plate, not from
+        # the labelled ones being transformed: BatchClassifier normalises the
+        # whole plate it is handed, so a median taken over whichever cells an
+        # annotator happened to label puts training and prediction in
+        # different coordinates for the same cell — silently, since both
+        # halves succeed.
+        population = load_population_frames(manifest, features)
+        labelled, _, normalization_report = normalize_per_batch(
+            labelled, features, batch_column=DATASET_COLUMN, population=population
+        )
+        left_raw = normalization_report["batches_left_alone"]
+        if left_raw:
+            raise ValueError(
+                f"Per-batch normalisation left {sorted(left_raw)} raw: fewer than "
+                f"{MIN_ROWS_FOR_BATCH_STATS} feature rows to estimate a median and MAD from "
+                f"({left_raw}). Training on those rows would mark the model normalised while part "
+                "of it is not, and prediction normalises every plate it is given. Drop those "
+                "project(s) from the manifest, or train with batch_normalize=False."
+            )
         X = labelled.loc[:, features].fillna(0.0).to_numpy(dtype=float)
 
     # Fit a real ClassifierTrainer, not a bare estimator. The prediction path
@@ -288,8 +311,9 @@ def summarize_run(result: dict[str, Any]) -> list[str]:
     elif effect:
         lines.append(
             f"  random-split accuracy {effect['random_split']['accuracy']:.3f} vs "
-            f"leave-one-plate-out {effect['leave_one_plate_out']['mean_accuracy']:.3f} "
-            f"(gap {effect['accuracy_gap']:.3f})"
+            f"pooled leave-one-plate-out {effect['leave_one_plate_out']['pooled_accuracy']:.3f} "
+            f"(gap {effect['accuracy_gap']:.3f}; "
+            f"plate mean {effect['leave_one_plate_out']['mean_accuracy']:.3f})"
         )
     lines.append(f"  {result['batch_normalize_decision']}")
 

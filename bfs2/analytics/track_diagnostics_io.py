@@ -29,6 +29,7 @@ Public surface:
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import asdict
@@ -38,6 +39,8 @@ from typing import Any
 from bfs2.io.manifest import get_git_info, hash_dict
 
 from .track_diagnostics import TrackingConfigSnapshot
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "classifier_provenance",
@@ -241,10 +244,25 @@ def make_true_iou_fn(
     iou_cache: dict[tuple[int, int], float | None] = {}
 
     def _load(t: int) -> Any:
-        if t not in mask_cache:  # pragma: no cover - reads a TIF from disk
-            from bfs2.tracking.file_utils import load_single_mask
+        if t not in mask_cache:
+            import tifffile
 
-            mask_cache[t] = load_single_mask(str(tp_to_path[t]))
+            # Read dtype-preserving: these are track-id masks, and a run with
+            # more than 65535 tracks writes them uint32. ``load_single_mask``
+            # narrows to uint16, which wraps those ids (65536 -> 0) and made the
+            # IoU compare the wrong instances. A missing/unreadable frame stays
+            # ``None`` so ``_voxel_iou`` falls back to the proxy IoU.
+            try:
+                mask_cache[t] = tifffile.imread(str(tp_to_path[t]))
+            except Exception as e:
+                logger.warning(
+                    "Could not read tracked mask %s: %s; the true IoU for timepoint %d falls back "
+                    "to the proxy IoU. Re-run tracking for this scene to restore it.",
+                    tp_to_path[t],
+                    e,
+                    t,
+                )
+                mask_cache[t] = None
             # Bound the cache to the two frames a pair needs (free older frames).
             for stale in [k for k in mask_cache if abs(k - t) > 1]:
                 mask_cache.pop(stale, None)

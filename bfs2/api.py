@@ -204,7 +204,9 @@ def _auto_register_features(
             if features_path.suffix.lower() != ".parquet":
                 log.debug("Skipping auto-register: not a parquet file (%s)", features_path)
                 return None
-            register_path = features_path.parent
+            # Register the file itself so the run's view is scoped to it; sibling
+            # parquet files in features/ belong to other runs.
+            register_path = features_path
         else:
             if not any(features_path.glob("*.parquet")):
                 log.debug("Skipping auto-register: no parquet output at %s", features_path)

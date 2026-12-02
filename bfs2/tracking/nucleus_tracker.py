@@ -1286,28 +1286,55 @@ class NucleusTracker:
         position_key : str
             Position identifier (used as scene_id).
         """
+        df = self.object_id_lut_dataframe(position_key)
+        if not df.empty:
+            lut_path = output_dir / "object_id_to_track_id.csv"
+            df.to_csv(win_safe_path(lut_path), index=False)
+            logger.info(f"Saved object_id->track_id LUT ({len(df)} rows) to {lut_path}")
+
+    def object_id_lut_dataframe(self, scene_id: str | None = None):
+        """Build the object_id to track_id lookup table from the current tracks.
+
+        These are the rows :meth:`_save_object_id_lut` writes to
+        ``object_id_to_track_id.csv``, so in-memory post-processing can resolve
+        label_ids to track_ids without the file having been written yet.
+
+        Parameters
+        ----------
+        scene_id : str, optional
+            Position identifier written as ``scene_id``. Omitted from the table
+            when None.
+
+        Returns
+        -------
+        pd.DataFrame
+            Table with ``timepoint``, ``object_id``, ``track_id``, ``parent_id``
+            columns (plus ``scene_id`` when given).
+        """
         import pandas as pd
 
-        rows = []
+        columns = ["timepoint", "object_id", "track_id", "parent_id"]
+        if scene_id is not None:
+            columns = ["scene_id", *columns]
+
+        rows: list[dict[str, Any]] = []
         for track_id, nuclei_list in self.tracks.items():
             for nucleus in nuclei_list:
-                rows.append(
+                row: dict[str, Any] = {} if scene_id is None else {"scene_id": scene_id}
+                row.update(
                     {
-                        "scene_id": position_key,
                         "timepoint": nucleus.timepoint,
                         "object_id": nucleus.label_id,  # label_id from mask = object_id
                         "track_id": int(track_id),
                         "parent_id": nucleus.parent_id,
                     }
                 )
+                rows.append(row)
 
-        if rows:
-            df = pd.DataFrame(rows)
-            # Sort for consistent output
-            df.sort_values(["timepoint", "object_id"], inplace=True)
-            lut_path = output_dir / "object_id_to_track_id.csv"
-            df.to_csv(win_safe_path(lut_path), index=False)
-            logger.info(f"Saved object_id->track_id LUT ({len(df)} rows) to {lut_path}")
+        df = pd.DataFrame(rows, columns=columns)
+        # Sort for consistent output
+        df.sort_values(["timepoint", "object_id"], inplace=True)
+        return df
 
     def split_on_outlier_step(self, k_sigma: float = 4.0) -> int:
         """Split tracks at single-step outlier displacements.
@@ -1371,6 +1398,7 @@ class NucleusTracker:
         predictions_df,
         split_transitions: list[tuple[str, str]] | None = None,
         min_confidence: float = 0.5,
+        scene_id: str | None = None,
     ) -> int:
         """Split tracks at phenotype transition points using classifier predictions.
 
@@ -1388,6 +1416,10 @@ class NucleusTracker:
             If None, splits on any phenotype change.
         min_confidence : float
             Minimum confidence threshold for predictions to be considered.
+        scene_id : str, optional
+            Position identifier the predictions are keyed by. Passed to the
+            in-memory LUT so a multi-scene predictions file resolves against this
+            position only.
 
         Returns
         -------
@@ -1398,12 +1430,15 @@ class NucleusTracker:
 
         tracks_before = len(self.tracks)
 
+        # Predictions are keyed by segmentation label_id, which is not the track_id;
+        # resolve them through the same table _save_object_id_lut writes.
         self.tracks, self.next_track_id = split_tracks_on_phenotype_transition(
             tracks=self.tracks,
             predictions_df=predictions_df,
             next_track_id=self.next_track_id,
             split_transitions=split_transitions,
             min_confidence=min_confidence,
+            lut_df=self.object_id_lut_dataframe(scene_id),
         )
 
         tracks_after = len(self.tracks)

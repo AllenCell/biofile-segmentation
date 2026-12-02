@@ -120,3 +120,73 @@ class TestFileSelectboxesAreGuarded:
         keys = self._calls()
         assert "cls_load_ann_file" in keys
         assert "cls_annotations_file" in keys
+
+
+@pytest.mark.unit
+class TestCumlCapabilityComesFromTheEngine:
+    """The page must not answer "GPU available?" with its own `import cuml`.
+
+    A partial cuML install (top-level module imports, its RandomForest does
+    not) satisfied the page's probe while `LabelClassifier` refused the
+    backend, so the page advertised a GPU option that training fell back from.
+    """
+
+    def _modules(self):
+        from bfs2.classification import classifier as clf
+        from bfs2.ui.streamlit_app.pages import classification as page
+
+        return clf, page
+
+    def test_a_partial_cuml_install_is_not_reported_as_available(self, monkeypatch):
+        import sys
+        import types
+
+        clf, page = self._modules()
+        monkeypatch.setitem(sys.modules, "cuml", types.ModuleType("cuml"))
+        monkeypatch.setattr(clf, "HAS_CUML", False)
+
+        assert page.check_cuml_available() is False
+        assert page.check_cuml_available() == clf.check_cuml_available()
+
+    def test_it_reports_available_when_the_engine_does(self, monkeypatch):
+        """Guards the guard: a hardcoded False would pass the test above."""
+        clf, page = self._modules()
+        monkeypatch.setattr(clf, "HAS_CUML", True)
+
+        assert page.check_cuml_available() is True
+
+    def test_the_reason_is_the_engines_failing_import(self, monkeypatch):
+        clf, page = self._modules()
+        monkeypatch.setattr(clf, "CUML_UNAVAILABLE_REASON", "No module named 'cuml.ensemble'. Install cuml-cu13.")
+
+        assert page.cuml_unavailable_reason() == "No module named 'cuml.ensemble'. Install cuml-cu13."
+
+    def test_the_status_line_shows_that_reason(self):
+        """The capability text is what an operator sees; it must carry the cause."""
+        source = PAGE.read_text(encoding="utf-8")
+        start = source.index('st.success("GPU RandomForest (cuML)")')
+        block = source[start : start + 400]
+        assert "cuml_unavailable_reason()" in block
+
+    def test_the_page_imports_no_cuml_of_its_own(self):
+        """The delegating helper is the only route to the answer."""
+        tree = ast.parse(PAGE.read_text(encoding="utf-8"))
+        imported = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported.update(alias.name.split(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported.add(node.module.split(".")[0])
+        assert "cuml" not in imported
+
+    def test_the_page_imports_no_gpu_stack_at_module_level(self):
+        """Importing the page must not pull CuPy in before a GPU is asked for."""
+        tree = ast.parse(PAGE.read_text(encoding="utf-8"))
+        top_level = set()
+        for node in tree.body:
+            if isinstance(node, ast.Import):
+                top_level.update(alias.name.split(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                top_level.add(node.module.split(".")[0])
+        assert "cupy" not in top_level
+        assert "cuml" not in top_level

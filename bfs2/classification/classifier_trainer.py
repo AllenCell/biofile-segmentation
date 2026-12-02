@@ -1066,15 +1066,24 @@ class ClassifierTrainer:
         """
         predictions = self.predict(X)
 
-        try:
+        if hasattr(self.model, "predict_proba"):
+            # A genuine predict_proba failure propagates: only the absence of the
+            # method means "this model cannot estimate probabilities".
             probabilities = self.predict_proba(X)
             confidences = probabilities.max(axis=1)
-        except Exception:
-            # Fall back to uniform confidence for models without proba
+        else:
+            # Fall back to a one-hot matrix with uniform confidence. Columns follow
+            # ``model.classes_`` -- the order predict_proba would use, and the order
+            # ``class_names`` was built in -- so a prediction is mapped through its
+            # label instead of being used as a column index. Class ids need not be
+            # zero-based (CellAnnotationManager numbers classes from 1), and indexing
+            # by the label ran off the end of the matrix.
+            model_classes = getattr(self.model, "classes_", np.arange(len(self.class_names)))
+            column_of_class: dict[Any, int] = {cls: col for col, cls in enumerate(model_classes)}
             confidences = np.ones(len(predictions))
-            probabilities = np.zeros((len(predictions), len(self.class_names)))
+            probabilities = np.zeros((len(predictions), len(model_classes)))
             for i, pred in enumerate(predictions):
-                probabilities[i, pred] = 1.0
+                probabilities[i, column_of_class[pred]] = 1.0
 
         return predictions, confidences, probabilities
 

@@ -174,6 +174,41 @@ def test_make_true_iou_fn_returns_none_for_track_absent_in_both_frames(tmp_path)
     assert iou_fn(99, 1) is None
 
 
+@pytest.mark.unit
+def test_make_true_iou_fn_keeps_track_ids_above_65535(tmp_path):
+    """Test that a uint32 tracked mask keeps ids > 65535 instead of wrapping them.
+
+    The masks were read through ``load_single_mask``, which narrows to uint16, so
+    a run with more than 65535 tracks had id 70000 read back as 4464 and the true
+    IoU compared the wrong instances (or none at all).
+    """
+    tracked = tmp_path / "tracked" / "sample_S0"
+    tracked.mkdir(parents=True)
+    prev = np.zeros((1, 4, 6), dtype=np.uint32)
+    prev[0, :, 0:4] = 70_000
+    curr = np.zeros((1, 4, 6), dtype=np.uint32)
+    curr[0, :, 2:6] = 70_000
+    tifffile.imwrite(tracked / "sample_S0_T000_tracked.tif", prev, photometric="minisblack")
+    tifffile.imwrite(tracked / "sample_S0_T001_tracked.tif", curr, photometric="minisblack")
+
+    iou_fn = make_true_iou_fn(tmp_path, "S0")
+
+    # Same geometry as the uint16 pair above: intersection 8, union 24.
+    assert iou_fn(70_000, 1) == pytest.approx(1.0 / 3.0)
+
+
+@pytest.mark.unit
+def test_make_true_iou_fn_returns_none_for_an_unreadable_mask(tmp_path):
+    """Test that a corrupt tracked TIF degrades to the proxy IoU instead of raising."""
+    tracked = tmp_path / "tracked" / "sample_S0"
+    _write_tracked_tif(tracked, 0, np.ones((1, 4, 4), dtype=np.uint16))
+    (tracked / "sample_S0_T001_tracked.tif").write_bytes(b"not a tiff")
+
+    iou_fn = make_true_iou_fn(tmp_path, "S0")
+
+    assert iou_fn(1, 1) is None
+
+
 # --------------------------------------------------------------------------- #
 # load_link_diagnostics_dump                                                  #
 # --------------------------------------------------------------------------- #

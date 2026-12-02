@@ -4797,7 +4797,38 @@ def _convert_position_to_zarr(
     first_shape, first_dtype, _ = get_tiff_metadata(first_file)
     z_size, y_size, x_size = first_shape
 
-    arr_dtype = first_dtype if dtype is None else np.dtype(dtype)
+    if dtype is not None:
+        arr_dtype = np.dtype(dtype)
+    else:
+        # Promote over EVERY file's dtype, not just the first one's, exactly as
+        # ``dask_loaders._stack_metadata`` does for the viewer. A tracked-mask
+        # series is uint16 while its track ids still fit 16 bits and uint32 from
+        # the timepoint the tracker passes 65535, so declaring the first file's
+        # dtype wrapped every later id in the published store (65536 -> 0).
+        # Header only, no pixel data: ``pages[0].dtype`` reads the first IFD,
+        # where ``get_tiff_metadata``'s ``series[0]`` walks all of them (2.0 s
+        # per file on the real 996-page lattice masks against 12 ms). The opens
+        # are latency-bound, so they run on the conversion's thread pool: 300
+        # real files cost 3.9 s serially and 0.29 s with 8 threads.
+        import tifffile as _tf
+
+        def _page0_dtype(path: str) -> np.dtype | None:
+            try:
+                with _tf.TiffFile(path) as tf:
+                    return tf.pages[0].dtype
+            except Exception as e:
+                logger.warning(
+                    "Could not read the TIFF header of %s: %s; the output dtype falls back to the "
+                    "first file's %s. Re-generate or remove that file if labels look truncated.",
+                    path,
+                    e,
+                    first_dtype,
+                )
+                return None
+
+        with ThreadPoolExecutor(max_workers=min(max(1, threads), len(organized))) as pool:
+            file_dtypes = [d for d in pool.map(_page0_dtype, organized.values()) if d is not None]
+        arr_dtype = np.result_type(first_dtype, *file_dtypes)
 
     # Normalize through the type-string round-trip so the dtype's concrete
     # class matches zarr's registry expectations. NumPy 2.4 added an abstract
