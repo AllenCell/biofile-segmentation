@@ -1375,6 +1375,11 @@ class TrackingRequest(BaseRequest):
     division_recovery_conservation_hi: float = 1.25  # max (d1+d2)/parent volume
     division_recovery_ratio_max: float = 1.5  # max daughter/daughter volume ratio
 
+    # Mitosis cleanup: a mother left with more than two daughters first loses those born
+    # while she was still alive, instead of keeping the two longest (which can keep one
+    # daughter from each of two events and break the real division).
+    division_birth_order: bool = False
+
     # Post-hoc continuation-relabel merge: fold single-child, volume-conserving
     # relabels (fragmentation) back into one track. Volume-conservation band
     # (ratio_lo..ratio_hi) leaves real ~0.5 half-divisions alone.
@@ -1407,6 +1412,17 @@ class TrackingRequest(BaseRequest):
     #: and the 3-frame baseline cannot tell them apart -- it is the thing that dipped.
     #: 0 disables the guard.
     merge_split_min_own_median: float = 1.4
+    #: Give a mitotic nucleus back the chromatin the segmentation handed to a touching
+    #: neighbour (the neighbour swells, the mitotic track shrinks, volume is conserved),
+    #: re-dividing their masks on the image. Reads the image the masks were segmented from:
+    #: ``mitotic_resplit_image_folder``, else ``intensity_image_folder``, else the project's
+    #: preprocessed folder for these masks. On in the ``mouse_organoid`` profile only.
+    mitotic_resplit: bool = False
+    mitotic_resplit_image_folder: str = ""
+    #: A curated ``object_id_to_track_id.csv`` (BFS's own format). When set, the tracker's
+    #: assignment and parents are replaced by it after the corrective passes and every output is
+    #: rebuilt from it. "" = off.
+    lineage_override_csv: str = ""
     bead_filter: bool = False
     bead_image_folder: str = ""
     bead_min_intensity: float = 0.0

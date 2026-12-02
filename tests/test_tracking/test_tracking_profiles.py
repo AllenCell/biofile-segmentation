@@ -85,6 +85,8 @@ FIG5_REQUEST = {
     "min_track_length": 3,
     "min_track_length_for_mitosis": 3,
     "min_volume_um3": 0.0,
+    "mitotic_resplit": False,
+    "mitotic_resplit_image_folder": "",
     "mitosis_cost_threshold": 0.7,
     "mitosis_max_area_ratio": 0.7,
     "mitosis_min_area_ratio": 0.3,
@@ -384,3 +386,199 @@ def test_turning_the_profile_off_restores_the_defaults_it_replaced():
     assert reverts["track_size_weight"] == REGISTRY["track_size_weight"]
     assert reverts["track_physical_units"] == REGISTRY["track_physical_units"]
     assert set(reverts) == set(TRACKING_PROFILES["lattice"]["settings"]) - {"track_min_length"} | {"track_profile"}
+
+
+# ---------------------------------------------------------------------------
+# The mouse organoid profile, and what it must leave alone
+# ---------------------------------------------------------------------------
+
+#: Every track_ registry default as it stood before the mouse organoid profile and the
+#: mitotic resplit existed. The registry IS the CTC configuration (Fig 5 CTC panel), so a
+#: drift in any of these changes CTC results; adding a profile must not move one.
+_REGISTRY_TRACK_DEFAULTS = {
+    "track_allow_division": "True",
+    "track_anisotropy": "True",
+    "track_appearance_weight": "0.03",
+    "track_bead_fiducial_max_drift_um": "3.0",
+    "track_bead_fiducial_min_nucleus_dist_um": "10.0",
+    "track_bead_filter": "false",
+    "track_bead_image_folder": "",
+    "track_bead_keep_fiducials": "5",
+    "track_bead_max_motion_um": "2.5",
+    "track_bead_max_um3": "600",
+    "track_bead_min_intensity": "0",
+    "track_bead_min_run": "3",
+    "track_bead_min_track_frames": "10",
+    "track_color_by": "track_id",
+    "track_compact_ids": "",
+    "track_continuation_max_dist_um": "15.0",
+    "track_continuation_max_gap": "2",
+    "track_continuation_ratio_hi": "1.4",
+    "track_continuation_ratio_lo": "0.7",
+    "track_daughter_max_distance_factor": "2.0",
+    "track_daughter_volume_ratio_max": "3.0",
+    "track_debug": "False",
+    "track_dist_weight_in_cost": "0.10",
+    "track_division_recovery": "False",
+    "track_division_recovery_conservation_hi": "1.25",
+    "track_division_recovery_conservation_lo": "0.6",
+    "track_division_recovery_max_dist_um": "11.0",
+    "track_division_recovery_ratio_max": "1.5",
+    "track_dump_diagnostics": "False",
+    "track_end_after": "0",
+    "track_export_geff": "True",
+    "track_fps": "10",
+    "track_fragment_correction": "false",
+    "track_fragment_max_frames": "5",
+    "track_fragment_max_um3": "600",
+    "track_fragment_rejoin": "false",
+    "track_fragment_union_max_um3": "1600",
+    "track_gap_closing": "True",
+    "track_gap_frames": "2",
+    "track_global_window": "6",
+    "track_gpu_auto_tune": "True",
+    "track_gpu_device": "auto",
+    "track_gpu_devices": "auto",
+    "track_gpu_slots_per_device": "1",
+    "track_input_source": "",
+    "track_intensity_image_folder": "",
+    "track_link_model": "default",
+    "track_mask_channel_index": "",
+    "track_masks_folder": "",
+    "track_max_displacement": "0.0",
+    "track_max_gap": "3",
+    "track_max_gap_dist": "100.0",
+    "track_max_gap_dist_um": "50.0",
+    "track_max_gap_frac": "1.0",
+    "track_max_jump_factor": "1.5",
+    "track_max_length": "0",
+    "track_max_z_step": "5.0",
+    "track_merge_continuations": "False",
+    "track_merge_split": "false",
+    "track_merge_split_min_history": "5",
+    "track_merge_split_min_own_median": "1.4",
+    "track_method": "overlap",
+    "track_metrics": "track_length,velocity",
+    "track_min_displacement": "0.0",
+    "track_min_division_separation": "5",
+    "track_min_length": "1",
+    "track_min_overlap_fraction": "0.03",
+    "track_min_track_length_for_mitosis": "3",
+    "track_min_volume_um3": "0.0",
+    "track_mitosis_cost_threshold": "0.7",
+    "track_mitosis_detection": "True",
+    "track_mitosis_phenotype_validation": "False",
+    "track_mitosis_volume_percentile": "25.0",
+    "track_motion_weight": "0.0",
+    "track_ooc": "False",
+    "track_ooc_ram_gb": "8.0",
+    "track_outlier_k_sigma": "3.0",
+    "track_output_folder": "",
+    "track_output_format": "csv",
+    "track_physical_units": "False",
+    "track_profile": "auto",
+    "track_remove_div_artifacts": "False",
+    "track_remove_edge": "False",
+    "track_remove_incomplete": "False",
+    "track_save_merged_masks": "False",
+    "track_save_mitosis_masks": "False",
+    "track_save_tracked_masks": "True",
+    "track_search_radius": "auto",
+    "track_search_radius_um": "25.0",
+    "track_show_ids": "False",
+    "track_size_weight": "0.3",
+    "track_skip_existing": "False",
+    "track_split_on_outlier_step": "True",
+    "track_start_before": "0",
+    "track_tail": "10",
+    "track_use_gpu": "True",
+    "track_workers": "8",
+}
+
+#: The Figure 5 lattice settings, pinned: a lattice run must stay byte-identical.
+_LATTICE_SETTINGS = {
+    "track_physical_units": True,
+    "track_search_radius_um": 9.5,
+    "track_max_jump_factor": 1.8,
+    "track_max_z_step": 10.0,
+    "track_min_overlap_fraction": 0.05,
+    "track_dist_weight_in_cost": 0.03,
+    "track_size_weight": 0.5,
+    "track_min_length": 3,
+    "track_max_gap": 6,
+    "track_max_gap_frac": 0.2,
+    "track_fragment_rejoin": True,
+    "track_merge_split": True,
+    "track_merge_continuations": True,
+    "track_division_recovery": True,
+    "track_output_format": "parquet",
+}
+
+_MOUSE_ORGANOID_SETTINGS = {
+    "track_fragment_correction": True,
+    "track_fragment_rejoin": True,
+    "track_link_model": "none",
+    "track_merge_split": True,
+    "track_max_z_step": 10.0,
+    "track_mitosis_cost_threshold": 0.9,
+    "track_daughter_max_distance_factor": 3.0,
+    "track_min_volume_um3": 100,
+    "track_merge_continuations": True,
+    "track_division_recovery": True,
+    "track_division_birth_order": True,
+    "track_mitotic_resplit": True,
+}
+
+
+@pytest.mark.unit
+def test_the_registry_and_the_lattice_profile_are_unchanged_by_the_mouse_organoid_profile():
+    """CTC runs track on the registry and lattice runs on the lattice profile: neither may move."""
+    track_rows = {k: v for k, v in REGISTRY.items() if k.startswith("track_")}
+
+    added = (
+        "track_mitotic_resplit",
+        "track_mitotic_resplit_image_folder",
+        "track_lineage_override_csv",
+        "track_division_birth_order",
+    )
+    assert {k: v for k, v in track_rows.items() if k not in added} == _REGISTRY_TRACK_DEFAULTS
+    assert track_rows["track_mitotic_resplit"] == "false"
+    assert track_rows["track_mitotic_resplit_image_folder"] == ""
+    assert track_rows["track_division_birth_order"] == "False", "the birth-order cleanup is off unless a profile asks"
+    assert track_rows["track_lineage_override_csv"] == "", "the lineage override is off unless a file is named"
+    for profile in TRACKING_PROFILES.values():
+        assert "track_lineage_override_csv" not in profile["settings"]
+    assert TRACKING_PROFILES["lattice"]["settings"] == _LATTICE_SETTINGS
+    assert not any(k.startswith("track_mitotic") for k in TRACKING_PROFILES["lattice"]["settings"])
+    assert "track_division_birth_order" not in TRACKING_PROFILES["lattice"]["settings"]
+
+
+@pytest.mark.unit
+def test_the_mouse_organoid_profile_is_the_validated_run_plus_the_mitotic_resplit():
+    from bfs2.tracking.profiles import same_setting
+
+    settings = TRACKING_PROFILES["mouse_organoid"]["settings"]
+    assert settings == _MOUSE_ORGANOID_SETTINGS
+    for key, value in settings.items():
+        assert key in REGISTRY, f"{key} is not a registered parameter"
+        assert not same_setting(REGISTRY[key], value), f"{key}={value!r} is already the registry default"
+
+
+@pytest.mark.unit
+def test_the_mitotic_gate_is_on_only_when_the_mouse_organoid_profile_is_chosen(tmp_path):
+    """Never detected: a fresh project stays on the defaults; choosing the profile turns it on."""
+    from bfs2.tracking.profiles import apply_profile, tracking_profile_setup
+
+    for metadata in ({}, {"Microscope": "Lattice Lightsheet"}, {"Microscope": "Celldiscoverer 7"}):
+        assert tracking_profile_setup(metadata, dict(REGISTRY)).profile != "mouse_organoid"
+    lattice = {**REGISTRY, "voxel_xy_um": VOXEL, "voxel_z_um": VOXEL}
+    lattice.update({k: str(v) for k, v in tracking_profile_setup(LATTICE_META, lattice).updates.items()})
+    assert params_to_tracking_request(lattice, tmp_path / "m", tmp_path / "o").mitotic_resplit is False
+    assert params_to_tracking_request(dict(REGISTRY), tmp_path / "m", tmp_path / "o").mitotic_resplit is False
+
+    setup = apply_profile("mouse_organoid", dict(REGISTRY))
+    assert setup.updates == {**_MOUSE_ORGANOID_SETTINGS, "track_profile": "mouse_organoid"}
+    chosen = {**REGISTRY, **{k: str(v) for k, v in setup.updates.items()}}
+    request = params_to_tracking_request(chosen, tmp_path / "m", tmp_path / "o")
+    assert request.mitotic_resplit is True
+    assert (request.fragment_correction, request.merge_split, request.link_model) == (True, True, "none")

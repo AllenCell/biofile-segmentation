@@ -1782,8 +1782,126 @@ def _split_targets_for_group(tracks_dir, group_result, group_params, request):
     return targets
 
 
+def _mitotic_image_folder(request) -> tuple[Path | None, str]:
+    """The intensity volumes the mitotic resplit reads: ``(folder, where it came from)``.
+
+    The image the masks were segmented from: ``mitotic_resplit_image_folder``, else the
+    appearance term's ``intensity_image_folder``, else the project's preprocessed folder for
+    these masks -- the same chain the bead filter resolves.
+    """
+    from .tracking.file_utils import resolve_bead_image_folder
+
+    return resolve_bead_image_folder(
+        str(getattr(request, "mitotic_resplit_image_folder", "") or ""),
+        str(getattr(request, "intensity_image_folder", "") or ""),
+        request.masks_dir,
+        explicit_param="track_mitotic_resplit_image_folder",
+    )
+
+
+def mitotic_resplit_problem(request) -> str | None:
+    """What stops the mitotic resplit from running, in words a user can act on; None when it can."""
+    if getattr(request, "ooc", False):
+        return "track_ooc is on: the mitotic resplit works on whole frames and does not run out of core"
+    folder, problem = _mitotic_image_folder(request)
+    if folder is None:
+        return problem
+    from .tracking.file_utils import intensity_volumes_in
+
+    if not intensity_volumes_in(folder):
+        return (
+            f"{folder} holds no intensity volumes (*.tif), in itself or in its scene folders; set "
+            "track_mitotic_resplit_image_folder to the images the masks were segmented from"
+        )
+    return None
+
+
+def _mitotic_targets_for_group(tracks_dir, group_result, group_params, request):
+    """Mitoses whose chromatin the segmentation handed to a neighbour, from this group's tracks.
+
+    The brightness gate needs each label's p95 signal above the frame background. Pass 1
+    records it while each frame is in memory (``label_p95``), on the appearance term's
+    image; a frame it did not record -- no image matched there, or a different image than
+    the one this gate reads -- is measured here from its mask and image.
+    """
+    import json as _json
+
+    from .config.voxel_sampling import resolve_voxel_sampling
+    from .tracking.file_utils import find_mask_files, group_files_by_position_and_channel, match_intensity_images
+    from .tracking.mitotic_resplit import frame_label_p95, plan_mitotic_resplits
+
+    log = _get_logger()
+    problem = mitotic_resplit_problem(request)
+    if problem:
+        log.warning("[mitotic-resplit] %s; skipping", problem)
+        return {}
+    folder, source = _mitotic_image_folder(request)
+    if folder is None:  # unreachable: mitotic_resplit_problem said it resolves
+        return {}
+    json_path = _group_tracks_json(tracks_dir, group_result)
+    if json_path is None:
+        log.warning("[mitotic-resplit] no tracking_data.json for this group; skipping")
+        return {}
+    try:
+        voxel_xy_um, voxel_z_um, _ = resolve_voxel_sampling(group_params)
+    except ValueError as exc:
+        log.warning("[mitotic-resplit] needs voxel sizes: %s", exc)
+        return {}
+    # This group's OWN masks, grouped as the orchestrator grouped them (see the bead planner).
+    key = (str(group_result.get("position")), str(group_result.get("channel")))
+    mask_groups = group_files_by_position_and_channel(
+        find_mask_files(Path(request.masks_dir), pattern="*_cp_masks.tif*")
+    )
+    masks_by_tp = {int(tp): Path(path) for path, tp in mask_groups.get(key, [])}
+    matched = match_intensity_images(list(masks_by_tp.values()), folder)
+    images_by_tp = {tp: matched[str(path)] for tp, path in masks_by_tp.items() if str(path) in matched}
+    log.info(
+        "[mitotic-resplit] intensity volumes from %s (%s): %d of %d masks matched",
+        folder,
+        source,
+        len(images_by_tp),
+        len(masks_by_tp),
+    )
+    if not images_by_tp:
+        log.warning("[mitotic-resplit] no mask matched an intensity volume in %s; skipping", folder)
+        return {}
+
+    recorded = group_result.get("label_p95") or {}
+    sources = group_result.get("label_p95_sources") or {}
+    label_p95: dict[int, dict[int, float]] = {
+        tp: p
+        for tp, p in recorded.items()
+        if tp in images_by_tp and tp in sources and Path(sources[tp]).resolve() == images_by_tp[tp].resolve()
+    }
+    missing = sorted(set(images_by_tp) - set(label_p95))
+    log.info(
+        "[mitotic-resplit] label p95 recorded by pass 1 on %d frame(s); measuring %d more",
+        len(label_p95),
+        len(missing),
+    )
+    if missing:
+        import tifffile
+
+        for tp in missing:
+            label_p95[tp] = frame_label_p95(tifffile.imread(masks_by_tp[tp]), tifffile.imread(images_by_tp[tp]))
+
+    tracks = _json.loads(json_path.read_text())["tracks"]
+    plan = plan_mitotic_resplits(tracks, label_p95, scale_um=(voxel_z_um, voxel_xy_um, voxel_xy_um))
+    group_params["_mitotic_images"] = {tp: str(images_by_tp[tp]) for tp in plan if tp in images_by_tp}
+    group_params["_voxel_volume_um3"] = voxel_xy_um * voxel_xy_um * voxel_z_um
+    log.info(
+        "[mitotic-resplit] %d event frame(s) planned over %d timepoint(s): %d mitos(es) started, %d frame(s) sustained",
+        sum(len(v) for v in plan.values()),
+        len(plan),
+        sum(1 for evs in plan.values() for e in evs if e.timepoint == e.start),
+        sum(1 for evs in plan.values() for e in evs if e.timepoint != e.start),
+    )
+    return plan
+
+
 CORRECTIVE_PASSES: tuple[tuple[str, str], ...] = (
     ("bead_targets", "bead_filter"),
+    ("mitotic_targets", "mitotic_resplit"),
     ("fragment_targets", "fragment_correction"),
     ("rejoin_targets", "fragment_rejoin"),
     ("split_targets", "merge_split"),
@@ -1826,12 +1944,15 @@ def _apply_corrective_passes(
     pass 1 holds that median fixed by construction.
 
     Targets still accumulate into ONE call: the appliers run at the mask-load hook in a
-    fixed order (beads, then rejoin, then split), so a single re-track applies the whole
-    correction set to the raw masks.
+    fixed order (beads, then mitotic resplit, then rejoin, then split), so a single
+    re-track applies the whole correction set to the raw masks. A merge-split target on a
+    label a mitotic event rewrites at the same timepoint is dropped: it would split an
+    object the mitotic resplit has already re-divided.
     """
     if planners is None:
         planners = {
             "bead_targets": _bead_targets_for_group,
+            "mitotic_targets": _mitotic_targets_for_group,
             "fragment_targets": _fragment_targets_for_group,
             "rejoin_targets": _rejoin_targets_for_group,
             "split_targets": _split_targets_for_group,
@@ -1849,6 +1970,17 @@ def _apply_corrective_passes(
             continue
         if targets:
             carried[stage] = targets
+    if carried.get("mitotic_targets") and carried.get("split_targets"):
+        from .tracking.mitotic_resplit import drop_targets_touched_by_mitoses
+
+        kept, dropped = drop_targets_touched_by_mitoses(carried["split_targets"], carried["mitotic_targets"])
+        _get_logger().info(
+            "[mitotic-resplit] dropped %d merge-split target(s) on labels a mitotic event re-divides", dropped
+        )
+        if kept:
+            carried["split_targets"] = kept
+        else:
+            del carried["split_targets"]
     # Bead-split and hidden-lineage plans and retained fiducials ride in group_params, not in
     # the targets: all are only honoured by pass 2 (pass 1 ran before planning), so all need it.
     if not carried and not any(
@@ -1981,6 +2113,20 @@ def run_tracking(
                     if output_callback:
                         output_callback(message)
                     request = dataclasses.replace(request, bead_filter=False)
+            # The same for the mitotic resplit: decided before pass 1, or a gate that cannot run (track_ooc,
+            # no intensity volumes) still turns pass 1 into a planning pass and costs a second pass that
+            # applies nothing.
+            if getattr(request, "mitotic_resplit", False):
+                mitotic_problem = mitotic_resplit_problem(request)
+                if mitotic_problem:
+                    message = (
+                        f"[mitotic-resplit] track_mitotic_resplit is on but cannot run: {mitotic_problem}. "
+                        "Tracking continues without the mitotic resplit."
+                    )
+                    log.warning(message)
+                    if output_callback:
+                        output_callback(message)
+                    request = dataclasses.replace(request, mitotic_resplit=False)
             _processing_log_path = _write_processing_log(request, "tracking")
             with performance_timer("tracking_total"):
                 # Validate inputs with descriptive errors
@@ -2002,6 +2148,24 @@ def run_tracking(
                 artifacts = ArtifactManifest()
                 num_tracks = 0
                 num_frames = 0
+                # A curated lineage is an INPUT the result depends on, so its path and sha256 go in
+                # the run's provenance (the manifest's artifacts and summary metrics).
+                override_csv = str(getattr(request, "lineage_override_csv", "") or "").strip()
+                override_provenance: dict[str, Any] = {}
+                if override_csv:
+                    from .tracking.lineage_override import file_sha256
+
+                    override_provenance = {"path": override_csv, "sha256": None, "positions": {}}
+                    if Path(override_csv).is_file():
+                        override_provenance["sha256"] = file_sha256(override_csv)
+                        artifacts.add_artifact(
+                            "lineage_override_csv", Path(override_csv), checksum=override_provenance["sha256"]
+                        )
+                    log.info(
+                        "[lineage-override] %s (sha256 %s) replaces the tracker's lineage",
+                        override_csv,
+                        override_provenance["sha256"],
+                    )
 
                 # Import and run the tracking orchestrator
                 from .tracking.file_utils import find_mask_files, group_files_by_position_and_channel
@@ -2157,6 +2321,8 @@ def run_tracking(
                         request, "division_recovery_conservation_hi", 1.25
                     ),
                     "track_division_recovery_ratio_max": getattr(request, "division_recovery_ratio_max", 1.5),
+                    # Mitosis cleanup: drop daughters born while their mother lived first
+                    "track_division_birth_order": getattr(request, "division_birth_order", False),
                     # Contiguous track-id renumbering (orchestrator reads track_compact_ids)
                     "track_compact_ids": getattr(request, "compact_ids", False),
                     # Post-filtering
@@ -2170,6 +2336,8 @@ def run_tracking(
                     # stage that silently never runs in either surface.
                     "track_fragment_rejoin": getattr(request, "fragment_rejoin", False),
                     "track_merge_split": getattr(request, "merge_split", False),
+                    "track_mitotic_resplit": getattr(request, "mitotic_resplit", False),
+                    "track_lineage_override_csv": override_csv,
                     "track_merge_split_min_history": getattr(request, "merge_split_min_history", 5),
                     "track_bead_filter": getattr(request, "bead_filter", False),
                     "track_bead_image_folder": getattr(request, "bead_image_folder", ""),
@@ -2250,6 +2418,8 @@ def run_tracking(
                         pass_one_params = dict(group_params, _planning_pass=True) if planning_pass else group_params
                         if planning_pass and getattr(request, "bead_filter", False):
                             pass_one_params["_record_label_percentiles"] = True
+                        if planning_pass and getattr(request, "mitotic_resplit", False):
+                            pass_one_params["_record_label_p95"] = True
                         if skip_pass_one_masks:
                             pass_one_params["save_tracked_masks"] = False
                         result = process_position_group(
@@ -2358,6 +2528,11 @@ def run_tracking(
                         f"{len(failed_groups)}/{total_groups} tracking groups failed:\n" + "\n".join(failed_groups)
                     )
 
+                if override_csv:
+                    for group_result in all_results:
+                        position_name = f"{group_result.get('position')}_{group_result.get('channel')}"
+                        override_provenance["positions"][position_name] = group_result.get("lineage_override")
+
                 # Find output files
                 tracks_path = tracks_dir / "tracks.json"
                 tracked_masks_dir = tracks_dir / "tracked_masks"
@@ -2386,6 +2561,7 @@ def run_tracking(
                         "gap_frames": request.gap_frames,
                         "use_gpu": request.use_gpu,
                         "groups_processed": len(all_results),
+                        **({"lineage_override": override_provenance} if override_csv else {}),
                     },
                     started_at=started_at,
                     completed_at=datetime.now().isoformat(),

@@ -695,7 +695,11 @@ def default_intensity_image_folder(masks_dir: str | Path) -> Path | None:
 
 
 def resolve_bead_image_folder(
-    bead_image_folder: str, intensity_image_folder: str, masks_dir: str | Path
+    bead_image_folder: str,
+    intensity_image_folder: str,
+    masks_dir: str | Path,
+    *,
+    explicit_param: str = "track_bead_image_folder",
 ) -> tuple[Path | None, str]:
     """The intensity volumes the bead filter reads: ``(folder, where it came from)``.
 
@@ -705,14 +709,17 @@ def resolve_bead_image_folder(
     It never reads ``bead_path``: that is the Load Data bead STACK for channel alignment,
     a separate acquisition, not the volumes the masks were segmented from.
 
+    ``explicit_param`` names the explicit folder's parameter in the messages, for another
+    gate that resolves its images the same way (the mitotic resplit).
+
     Returns ``(None, problem)`` when nothing resolves. An explicit folder that is not a
     directory is a problem too, never silently replaced by a guess.
     """
     explicit = str(bead_image_folder or "").strip()
     if explicit:
         if Path(explicit).is_dir():
-            return Path(explicit), "track_bead_image_folder"
-        return None, f"track_bead_image_folder={explicit!r} is not a readable directory"
+            return Path(explicit), explicit_param
+        return None, f"{explicit_param}={explicit!r} is not a readable directory"
     intensity = str(intensity_image_folder or "").strip()
     if intensity and Path(intensity).is_dir():
         return Path(intensity), "track_intensity_image_folder"
@@ -722,7 +729,7 @@ def resolve_bead_image_folder(
     return None, (
         f"no intensity volumes found for {masks_dir}: the masks are not in a BFS project's "
         "segmented/ folder, so the preprocessed images they came from cannot be found, and "
-        "neither track_bead_image_folder nor track_intensity_image_folder names a folder"
+        f"neither {explicit_param} nor track_intensity_image_folder names a folder"
     )
 
 

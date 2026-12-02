@@ -72,7 +72,7 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **810** — io: 22, preprocessing: 93, denoise: 70, segment: 224, track: 103, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
+_Total parameters: **814** — io: 22, preprocessing: 93, denoise: 70, segment: 224, track: 107, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
 
 ## I/O & Input Selection
 
@@ -513,7 +513,7 @@ _224 parameter(s) in stage `segment`._
 
 ## Tracking
 
-_103 parameter(s) in stage `track`._
+_107 parameter(s) in stage `track`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -535,6 +535,9 @@ _103 parameter(s) in stage `track`._
 | `track_merge_split` | `false` | After tracking, split objects the tracks reveal as two nuclei fused, then TRACK AGAIN. A merged object jumps to >=1.6x its own recent volume while covering two nuclei that each have their own history in the previous frame; those two seed a watershed inside it. Refuses a mitotic nucleus flickering between whole and pieces, and any seed covering less than 30% of its own volume. Costs a second tracking pass. |
 | `track_merge_split_min_history` | `5` | Frames a candidate's track must LIVE in total for it to seed a split -- not frames it had already run when the merge happened. Those differ: a nucleus entering the field and merging on its second frame has 1 frame of history and 100 frames of life, and judging it on the former threw away real splits. A transient over-segmentation still fails, because a 1-2 frame blip has a short track either way. Lower it and mitotic figures get cut in half. |
 | `track_merge_split_min_own_median` | `1.4` | A merged object is split only when its volume reaches this multiple of the merged track's OWN median volume over its whole life. A chronically large nucleus that dips for one frame clears the 1.6x-baseline test the moment it returns to its usual size, because the baseline measured the dip. On the AICS61 series that shape was every reviewer-confirmed false split (0.87-1.24x their own median, against 1.57-2.68x for every confirmed split). Lower it and those return; raise it past about 1.5 and real fusions start being refused. 0 disables the guard. |
+| `track_mitotic_resplit` | `false` | After tracking, give a mitotic nucleus back the chromatin the segmentation handed to a touching interphase neighbour, then TRACK AGAIN. The tracks show it: a bright track loses volume while a neighbour within 15 um swells by about as much, for the few frames of the mitosis. Their masks are re-divided on the image: the neighbour is seeded by its own footprint in the frame before, the chromatin outside it goes back to the mitotic nucleus, a second separate chromatin mass becomes a new object (a daughter) and dim haze is dropped. Built on a mouse intestinal organoid H2B light-sheet series (~10 min, 2 um z steps); on in the mouse_organoid profile only. Reads the image the masks were segmented from (see track_mitotic_resplit_image_folder). Costs a second tracking pass. |
+| `track_lineage_override_csv` | `_(empty)_` | A curated object_id_to_track_id.csv (BFS's own format: scene_id, timepoint, object_id, track_id, parent_id). After tracking and the corrective passes, the tracker's assignment of detections to tracks and the track parents are replaced by it, and every output -- tracked masks, tracking_data.json, the LUT, the statistics, the GEFF -- is rebuilt from it. Every row must name a detection the run has, or the override is refused and the run's own tracking is kept; run detections it does not cover keep their run identity, renumbered above its largest track id. Blank = off. |
+| `track_mitotic_resplit_image_folder` | `_(empty)_` | Folder of the intensity volumes the masks were segmented from, for the mitotic resplit, matched to the masks by name. Blank (the usual case): track_intensity_image_folder, else the project's preprocessed folder the masks were segmented from (segmented/<P>_<method> -> preprocessed/<P>). |
 | `track_fragment_max_frames` | `5` | A sub-interphase track this short or shorter is treated as an over-segmented piece. Keep it well BELOW the number of frames a real mitotic figure spans at your cadence (~9-12 frames at 5 min), or real mitotic nuclei will be merged away. |
 | `track_fragment_max_um3` | `600` | Only tracks whose median volume is below this are eligible. Set it to the bottom of the interphase range (H2B: 600 um^3) so a whole nucleus is never treated as a piece. |
 | `track_fragment_union_max_um3` | `1600` | A piece is merged only when piece + parent stays below this, so a piece cannot be glued onto a nucleus that is already whole. Set just above the top of the interphase range. |
@@ -608,6 +611,7 @@ _103 parameter(s) in stage `track`._
 | `track_division_recovery_conservation_lo` | `0.6` | Division recovery: min combined daughter volume as a fraction of the parent; material does not vanish across one frame (measured 0.62-1.10) |
 | `track_division_recovery_conservation_hi` | `1.25` | Division recovery: max combined daughter volume as a fraction of the parent |
 | `track_division_recovery_ratio_max` | `1.5` | Division recovery: max volume ratio between the two daughters; sister nuclei are near-equal (measured 1.00-1.35) |
+| `track_division_birth_order` | `False` | Mitosis cleanup: a mother left with more than two daughters first loses the ones born while she was still alive (she did not divide into them), instead of keeping the two longest, which can keep one daughter from each of two events and break the real division |
 | `track_save_tracked_masks` | `True` | Write per-timepoint *_tracked.tif label masks (default True; set False for fast param-tuning when only the lineage/geff is needed) |
 | `track_save_merged_masks` | `False` | Write a subfolder of TIFF masks containing only nuclei flagged as merged (for napari inspection) |
 | `track_save_mitosis_masks` | `False` | Write a subfolder of TIFF masks containing mitotic parent/daughter nuclei (for napari inspection) |

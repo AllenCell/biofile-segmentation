@@ -744,6 +744,77 @@ def _compose_frame_remaps(pending: dict[int, dict[int, int]], remap: dict[int, i
             pending.pop(int(tp), None)
 
 
+def _apply_lineage_override(
+    tracker,
+    path: str,
+    scene_id: str,
+    position_output_dir: Path,
+    *,
+    masks_written: bool,
+    masks_complete: bool,
+    written_labels: dict[int, np.ndarray],
+    stream_to_file: bool,
+) -> dict[str, Any]:
+    """Replace this position's tracks with a curated lineage; relabel the written masks to it.
+
+    Returns the report recorded in the run's provenance (``status`` ``applied`` or
+    ``refused: <reason>``). A refusal keeps the run's own result and is logged at ERROR.
+    """
+    from .lineage_override import LineageOverrideRefused, apply_lineage_override, read_lineage_override
+
+    try:
+        if masks_written and not masks_complete:
+            raise LineageOverrideRefused(
+                "the *_tracked.tif series is incomplete (the async writer reported a failure), so the masks "
+                "could not be relabelled to match"
+            )
+        override = read_lineage_override(path, scene_id)
+        run_ids_by_tp: dict[int, set[int]] = {}
+        for tid, nuclei in tracker.tracks.items():
+            for n in nuclei:
+                run_ids_by_tp.setdefault(int(n.timepoint), set()).add(int(tid))
+        new_tracks, remaps, report = apply_lineage_override(tracker.tracks, override)
+    except LineageOverrideRefused as exc:
+        logger.error("[lineage-override] %s: refused, the run's own tracking is kept: %s", path, exc)
+        return {"status": f"refused: {exc}"}
+    for warning in report["warnings"]:
+        logger.warning("[lineage-override] %s", warning)
+    strays = 0
+    if masks_written:
+        # A label in a written mask that no track holds (one the run dropped from its tracks) must
+        # not be merged into an override track that now takes its number.
+        for tp, frame in remaps.items():
+            known = written_labels.get(tp)
+            if known is None:
+                continue
+            hit = (set(np.asarray(known).tolist()) - run_ids_by_tp.get(tp, set())) & set(frame.values())
+            for label in hit:
+                frame[int(label)] = 0
+            strays += len(hit)
+        n_files = _apply_tracked_mask_corrections(
+            position_output_dir, remaps, labels_by_tp=written_labels, stream_to_file=stream_to_file
+        )
+        report["masks_relabelled"] = n_files
+    report["stray_labels_cleared"] = strays
+    tracker.tracks = new_tracks
+    tracker.next_track_id = max([int(getattr(tracker, "next_track_id", 1)), *(int(t) + 1 for t in new_tracks)])
+    report["status"] = "applied"
+    logger.info(
+        "[lineage-override] applied %s: %d row(s) over %d track(s); %d run detection(s) the override does not "
+        "cover kept in %d renumbered track(s); %d track(s) rewritten, %d frame(s) relabelled, %d stray label(s) "
+        "cleared",
+        path,
+        report["override_rows"],
+        report["override_tracks"],
+        report["uncovered_detections"],
+        report["renumbered_tracks"],
+        report["tracks_rewritten"],
+        report["frames_relabelled"],
+        strays,
+    )
+    return report
+
+
 def process_position_group(
     position_key: tuple[str, str],
     file_list: list[tuple[str, int]],
@@ -756,6 +827,7 @@ def process_position_group(
     bead_targets: dict[int, set[int]] | None = None,
     rejoin_targets: dict[int, set[int]] | None = None,
     split_targets: dict[int, dict[int, list[int]]] | None = None,
+    mitotic_targets: dict[int, list[Any]] | None = None,
 ) -> dict[str, Any]:
     """Process tracking for a single position/channel group.
 
@@ -1205,6 +1277,20 @@ def process_position_group(
 
         bead_remover = BeadRemover(bead_targets)
 
+    # Mitotic re-splitting keeps the frame before each event (its footprints) and reads the
+    # image of every event frame, so it is built once per position too.
+    mitotic_resplitter = None
+    if mitotic_targets:
+        from bfs2.tracking.mitotic_resplit import MitoticResplitter
+
+        # The event frames' images and the voxel volume are resolved once per run in
+        # api._mitotic_targets_for_group and travel in params, like the rejoin's volumes.
+        mitotic_resplitter = MitoticResplitter(
+            mitotic_targets,
+            images=params.get("_mitotic_images") or {},
+            voxel_volume_um3=float(params.get("_voxel_volume_um3", 0.0) or 0.0),
+        )
+
     # Rejoining is stateful too: it needs the PREVIOUS frame's mask to tell a shatter
     # (volume lost) from a division (volume conserved), so it is built once per position.
     rejoiner = None
@@ -1245,6 +1331,17 @@ def process_position_group(
         else None
     )
     percentile_sources: dict[int, tuple[str, str]] = {}
+    # The mitotic planner's brightness: each label's p95 image signal above the frame's
+    # background, from pass 1 (which corrects nothing), with the image each frame came from.
+    # Dense frames only: the mitotic resplit refuses out-of-core runs.
+    label_p95: dict[int, dict[int, float]] | None = (
+        {}
+        if params.get("_record_label_p95")
+        and not track_ooc
+        and not (fragment_targets or bead_targets or rejoin_targets or split_targets or mitotic_targets)
+        else None
+    )
+    label_p95_sources: dict[int, str] = {}
 
     def _release_device_pools(above: int = 0) -> None:
         """Hand the CuPy pool's cached blocks back to the device once they exceed ``above`` bytes.
@@ -1275,13 +1372,20 @@ def process_position_group(
     # The frame the next read gathers its image on (timepoint, and where that frame's corrected
     # foreground lies in the foreground it was read as; None when the two are the same).
     gathered_on: tuple[int, np.ndarray | None] | None = None
-    needs_dense = bead_remover is not None or rejoiner is not None or splitter is not None or bool(fragment_targets)
+    needs_dense = (
+        bead_remover is not None
+        or mitotic_resplitter is not None
+        or rejoiner is not None
+        or splitter is not None
+        or bool(fragment_targets)
+    )
 
     def _frame_array(mask):
         return mask if isinstance(mask, LazyLabels) else np.asarray(mask)
 
     def _correct(mask, timepoint: int):
-        """The corrective passes on one frame, in order: bead erase, fragment merge, rejoin, merge split.
+        """The corrective passes on one frame, in order: bead erase, mitotic resplit, fragment merge, rejoin,
+        merge split.
 
         ``mask`` is the dense frame, or out of core a ``LazyLabels`` one; each pass returns a new frame
         when it changes it, so an unchanged frame is the object it was given.
@@ -1294,6 +1398,13 @@ def process_position_group(
         frame_index: dict | None = {} if bead_remover is not None and rejoiner is not None else None
         if bead_remover is not None:
             mask = bead_remover.apply(_frame_array(mask), timepoint, index=frame_index)
+
+        # Mitotic chromatin handed back from the neighbour that took it. Right after the
+        # beads and before anything else rewrites the frame, so it sees the raw labels its
+        # plan was keyed on; merge-split targets on the labels it rewrites were dropped
+        # at planning (api._apply_corrective_passes).
+        if mitotic_resplitter is not None:
+            mask = mitotic_resplitter.apply(_frame_array(mask), timepoint)
 
         # Fragment correction, applied IN MEMORY. Writing corrected masks to
         # disk and re-reading them cost a full extra read+write of every
@@ -1497,6 +1608,15 @@ def process_position_group(
                         _release_device_pools(DEVICE_CACHE_RELEASE_BYTES)
                         label_percentiles[timepoint] = foreground_percentiles(sparse.labels, values)
                         percentile_sources[timepoint] = (str(file_path), str(intensity_images[str(file_path)]))
+                    if label_p95 is not None and values is not None and background is not None:
+                        from bfs2.tracking.bead_filter import foreground_percentiles
+
+                        _release_device_pools(DEVICE_CACHE_RELEASE_BYTES)
+                        label_p95[timepoint] = {
+                            k: v - float(background)
+                            for k, v in foreground_percentiles(sparse.labels, values, 95.0).items()
+                        }
+                        label_p95_sources[timepoint] = str(intensity_images[str(file_path)])
                     # The image on the previous frame's foreground, for the division evidence of the
                     # pair: gathered while this frame was read, on the foreground that frame was read as.
                     if values is not None and tracker.footprint_timepoint is not None:
@@ -1590,6 +1710,7 @@ def process_position_group(
     # (BeadRemover reports no "skipped"), so reaching for one would raise on a real run.
     for gate_name, gate in (
         ("bead-filter", bead_remover),
+        ("mitotic-resplit", mitotic_resplitter),
         ("fragment-rejoin", rejoiner),
         ("merge-split", splitter),
     ):
@@ -1905,11 +2026,17 @@ def process_position_group(
         try:
             from .track_postprocessing import clean_mitotic_lineages
 
+            birth_order_raw = params.get("track_division_birth_order", False)
             cleanup_stats = clean_mitotic_lineages(
                 tracks_dict=tracker.tracks,
                 min_daughter_track_length=int(params.get("min_daughter_track_length", 2)),
                 max_daughters_per_parent=2,
                 min_daughter_volume_um3=min_volume_um3,
+                drop_daughters_born_early=(
+                    birth_order_raw
+                    if isinstance(birth_order_raw, bool)
+                    else str(birth_order_raw).strip().lower() in ("true", "1", "yes")
+                ),
             )
             if any(v > 0 for v in cleanup_stats.values()):
                 logger.info(f"Mitosis cleanup: {cleanup_stats}")
@@ -2133,6 +2260,23 @@ def process_position_group(
             logger.warning(f"Track-id compaction failed: {e}")
             logger.debug(traceback.format_exc())
 
+    # A curated lineage replaces the tracker's, last of all, so every output below -- statistics,
+    # tracking_data.json, the LUT and the GEFF -- is written from it by the usual writers. Never on
+    # a planning pass: that one only feeds the corrective planners.
+    lineage_override: dict[str, Any] | None = None
+    override_path = str(params.get("track_lineage_override_csv") or "").strip()
+    if override_path and not params.get("_planning_pass"):
+        lineage_override = _apply_lineage_override(
+            tracker,
+            override_path,
+            position_output_dir.name,
+            position_output_dir,
+            masks_written=writes_tracked_masks,
+            masks_complete=tracked_masks_complete,
+            written_labels=written_labels,
+            stream_to_file=track_ooc,
+        )
+
     # Get statistics
     stats = tracker.get_tracking_statistics()
 
@@ -2343,6 +2487,9 @@ def process_position_group(
         "position_output_dir": str(position_output_dir),
         "label_percentiles": label_percentiles or {},
         "percentile_sources": percentile_sources,
+        "label_p95": label_p95 or {},
+        "label_p95_sources": label_p95_sources,
+        "lineage_override": lineage_override,
     }
 
 
@@ -2480,6 +2627,7 @@ def run_tracking(
     bead_targets: dict[int, set[int]] | None = None,
     rejoin_targets: dict[int, set[int]] | None = None,
     split_targets: dict[int, dict[int, list[int]]] | None = None,
+    mitotic_targets: dict[int, list[Any]] | None = None,
 ) -> dict[str, Any]:
     """Main tracking orchestration function.
 
@@ -2795,6 +2943,7 @@ def run_tracking(
                 bead_targets=bead_targets,
                 rejoin_targets=rejoin_targets,
                 split_targets=split_targets,
+                mitotic_targets=mitotic_targets,
             )
 
     if max_workers > 1:
