@@ -107,12 +107,15 @@ def _resolve_mask_flags(params: dict) -> tuple[bool, bool, bool]:
     return save_tracked, save_merged, save_mitosis
 
 
-# Check GPU availability
+# Check GPU availability. HAS_CUPY is the shared probe: cupy imports fine on a
+# host with no usable device, and reporting "GPU Status: ENABLED" there is
+# actively misleading when diagnosing a CPU fallback.
 try:
     import cupy as cp
 
-    GPU_AVAILABLE = True
-    GPU_INFO = {"available": True, "version": cp.__version__, "device_name": None, "memory_total": None}
+    from bfs2.utils.xp import HAS_CUPY as GPU_AVAILABLE
+
+    GPU_INFO = {"available": GPU_AVAILABLE, "version": cp.__version__, "device_name": None, "memory_total": None}
     try:
         device = cp.cuda.Device()
         GPU_INFO["device_name"] = device.name.decode("utf-8") if isinstance(device.name, bytes) else str(device.name)

@@ -52,18 +52,20 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+# GPU support. The orchestrator calls this module with a hardcoded use_gpu=True
+# and wraps the whole statistics block in `except Exception`, so gating on the
+# import instead of the device probe meant a device-less host silently produced
+# no tracking or frame statistics at all -- only a WARNING in the log.
+from bfs2.utils.xp import HAS_CUPY
+
 if TYPE_CHECKING:
     from .nucleus_tracker import Nucleus
 
 logger = logging.getLogger(__name__)
 
-# GPU support
 try:
     import cupy as cp
-
-    HAS_CUPY = True
 except ImportError:
-    HAS_CUPY = False
     cp = None
 
 

@@ -30,11 +30,37 @@ logger = logging.getLogger(__name__)
 # nvCOMP GPU codec (optional)
 # ---------------------------------------------------------------------------
 HAVE_NVCOMP = True
+# Why nvCOMP is unavailable, as a complete actionable sentence, so the raises
+# below name the real remedy: "not installed" and "no usable device" need
+# completely different fixes. The default covers a caller that forces
+# HAVE_NVCOMP off, so the message never renders a bare None.
+NVCOMP_UNAVAILABLE_REASON = "nvCOMP is unavailable on this host; select the CPU zstd backend"
 try:
     import nvidia.nvcomp as nvcomp
 except ImportError:  # pragma: no cover - optional dependency
     HAVE_NVCOMP = False
+    NVCOMP_UNAVAILABLE_REASON = (
+        "nvidia-nvcomp is not installed; install nvidia-nvcomp-cu13 or select the CPU zstd backend"
+    )
     nvcomp = None
+
+# nvcomp and cupy both import fine on a host with no usable CUDA device
+# (CUDA_VISIBLE_DEVICES="", a CPU-only machine, WSL without GPU passthrough);
+# the failure only surfaces once the encode path touches the device, by which
+# point a whole batch has already been read. Every GPU route through this module
+# goes through cupy (staging, `_release_device_memory`), so reuse the probe the
+# rest of BFS2 uses and let `HAVE_NVCOMP` mean "usable", not merely "installed".
+# Callers then fall back to the CPU zstd path instead of failing the conversion.
+if HAVE_NVCOMP:
+    from bfs2.utils.xp import HAS_CUPY
+
+    if not HAS_CUPY:  # pragma: no cover - depends on host GPU availability
+        NVCOMP_UNAVAILABLE_REASON = (
+            "nvCOMP is installed but no usable CUDA device was found; check CUDA_VISIBLE_DEVICES "
+            "and the NVIDIA driver, or select the CPU zstd backend"
+        )
+        logger.info("%s -- using CPU Zstd compression", NVCOMP_UNAVAILABLE_REASON)
+        HAVE_NVCOMP = False
 
 # ---------------------------------------------------------------------------
 # zstandard CPU codec (optional, preferred fallback)
@@ -438,7 +464,7 @@ def get_nvcomp_codec(
     Thread-safe: lock only on cache miss (rare after warmup).
     """
     if not HAVE_NVCOMP:
-        raise RuntimeError("nvCOMP not installed")
+        raise RuntimeError(NVCOMP_UNAVAILABLE_REASON)
     cache_key = (device_id, uncomp_chunk_size)
     # Fast path: read without lock (dict reads are thread-safe in CPython)
     codec = _CODEC_CACHE.get(cache_key)
@@ -474,7 +500,7 @@ def encode_on_gpu(
     import time as _time
 
     if not HAVE_NVCOMP:
-        raise RuntimeError("nvCOMP not installed")
+        raise RuntimeError(NVCOMP_UNAVAILABLE_REASON)
 
     _set_cuda_device(device_id)
     codec = get_nvcomp_codec(device_id, uncomp_chunk_size)
@@ -543,7 +569,7 @@ def encode_batch_on_gpu(
     import time as _time
 
     if not HAVE_NVCOMP:
-        raise RuntimeError("nvCOMP not installed")
+        raise RuntimeError(NVCOMP_UNAVAILABLE_REASON)
     if not buffers:
         return []
 
@@ -694,7 +720,7 @@ class NvcompZstdCompat(numcodecs.Zstd):
         import time as _time
 
         if not HAVE_NVCOMP:
-            raise RuntimeError("nvCOMP compression requested but nvidia-nvcomp is not installed")
+            raise RuntimeError(f"nvCOMP compression requested but {NVCOMP_UNAVAILABLE_REASON}")
         device_id = self._pick_device_id()
         _set_cuda_device(device_id)
         codec = get_nvcomp_codec(device_id, self._uncomp_chunk_size)

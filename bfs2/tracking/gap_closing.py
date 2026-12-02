@@ -12,15 +12,16 @@ import logging
 
 import numpy as np
 
+# Device-aware: cupy imports fine on a host with no usable GPU and only fails
+# on the first kernel launch, so gate on the probe, not on the import.
+from bfs2.utils.xp import HAS_CUPY as USE_GPU
+
 logger = logging.getLogger(__name__)
 
 # Try to import GPU libraries
 try:
     import cupy as cp
-
-    USE_GPU = True
 except ImportError:
-    USE_GPU = False
     cp = None
 
 
