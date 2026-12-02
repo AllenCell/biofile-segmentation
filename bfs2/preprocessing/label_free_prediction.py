@@ -200,6 +200,11 @@ class LabelFreePredictor:
             backend = "pytorch"
         self.backend = backend
         self.use_amp = use_amp
+        # TensorRT engines are built lazily on the first predict() when no cached
+        # engine exists, so loading a predictor never blocks on a multi-minute build.
+        self._trt_build_pending = False
+        self._trt_ckpt_path: str | Path | None = None
+        self._trt_precision = trt_precision
         self.model: _CombinedModel | None = None
         self.trt_engine: LFTRTEngineModule | None = None
         self.head_names: list[str] = []
@@ -406,21 +411,39 @@ class LabelFreePredictor:
         )
 
         if backend == "tensorrt":
-            from bfs2.preprocessing.lf_trt_compile import compile_lf_model_trt
+            self._init_trt_engine(ckpt_path, trt_precision)
 
-            device_id = self.device.index or 0
-            self.trt_engine = compile_lf_model_trt(
-                model=self.model,
-                head_names=self.head_names,
-                inference_args=self.inference_args,
-                cache_dir=label_free_trt_cache_dir(ckpt_path),
-                device_id=device_id,
-                precision=trt_precision,
-                model_name=Path(ckpt_path).parent.name,
-            )
-            if self.trt_engine is None:
-                # compile_lf_model_trt already logged the reason at WARNING.
-                logger.info("No verified TensorRT engine for this label-free model; using PyTorch.")
+    def _compile_trt(self, allow_build: bool) -> Any:
+        from bfs2.preprocessing.lf_trt_compile import compile_lf_model_trt
+
+        assert self.model is not None and self._trt_ckpt_path is not None
+        return compile_lf_model_trt(
+            model=self.model,
+            head_names=self.head_names,
+            inference_args=self.inference_args,
+            cache_dir=label_free_trt_cache_dir(self._trt_ckpt_path),
+            device_id=self.device.index or 0,
+            precision=self._trt_precision,
+            model_name=Path(self._trt_ckpt_path).parent.name,
+            allow_build=allow_build,
+        )
+
+    def _init_trt_engine(self, ckpt_path: str | Path, trt_precision: str) -> None:
+        """Load a cached engine now; otherwise defer the build to the first predict()."""
+        self._trt_ckpt_path = ckpt_path
+        self._trt_precision = trt_precision
+        self.trt_engine = self._compile_trt(allow_build=False)
+        if self.trt_engine is None:
+            self._trt_build_pending = True
+            logger.info("No cached TensorRT engine yet; it will be built on first prediction (cached afterwards).")
+
+    def _build_trt_engine_on_demand(self) -> None:
+        """Build (or load) the engine at first use. A failure falls back to PyTorch for good."""
+        self._trt_build_pending = False
+        self.trt_engine = self._compile_trt(allow_build=True)
+        if self.trt_engine is None:
+            # compile_lf_model_trt already logged the reason at WARNING.
+            logger.info("No verified TensorRT engine for this label-free model; using PyTorch.")
 
     def _load_from_ckpt_only(
         self,
@@ -505,21 +528,7 @@ class LabelFreePredictor:
         )
 
         if backend == "tensorrt":
-            from bfs2.preprocessing.lf_trt_compile import compile_lf_model_trt
-
-            device_id = self.device.index or 0
-            self.trt_engine = compile_lf_model_trt(  # type: ignore[assignment]
-                model=self.model,
-                head_names=self.head_names,
-                inference_args=self.inference_args,
-                cache_dir=label_free_trt_cache_dir(ckpt_path),
-                device_id=device_id,
-                precision=trt_precision,
-                model_name=Path(ckpt_path).parent.name,
-            )
-            if self.trt_engine is None:
-                # compile_lf_model_trt already logged the reason at WARNING.
-                logger.info("No verified TensorRT engine for this label-free model; using PyTorch.")
+            self._init_trt_engine(ckpt_path, trt_precision)
 
     # ------------------------------------------------------------------
     # PyTorch inference
@@ -588,6 +597,10 @@ class LabelFreePredictor:
             Predicted fluorescence volume, shape (Z, Y, X).
             float32 if return_float=True, else uint16.
         """
+        # Build the TensorRT engine now, before this volume occupies GPU memory.
+        if self._trt_build_pending:
+            self._build_trt_engine_on_demand()
+
         # Z-score normalize (matches NormalizeIntensityd channel_wise=True)
         x = brightfield.astype(np.float32)
         mean = x.mean()
