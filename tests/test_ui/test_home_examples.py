@@ -108,7 +108,9 @@ def test_examples_filters_without_changing_the_project(tmp_path, audience):
         guide.title for guide in WORKFLOW_GUIDES if audience == "Explore all workflows" or guide.audience == audience
     ]
     assert [heading.value for heading in at.subheader] == expected
-    assert "no example is marked as a verified runnable bundle" in at.info[0].value
+    # The page must still carry its caveat -- now that the packs exist, the honest
+    # one is that they are synthetic, not that no bundle exists.
+    assert "synthetic" in at.info[0].value
     assert not at.button, "guide browsing must not expose unvalidated processing launches"
     assert at.session_state["params"] == params
     assert at.session_state["project_root"] == str(tmp_path)
@@ -174,3 +176,28 @@ def test_home_heading_always_identifies_the_project(project_root, expected):
     assert not at.exception
     headings = [sub.value for sub in at.subheader]
     assert f"Current project: {expected}" in headings, headings
+
+
+def test_examples_page_describes_the_example_packs_that_actually_exist():
+    """The page said no example was a verified runnable bundle, which stopped being
+    true when `bfs examples` shipped. Pin the copy to the CLI so it cannot drift back.
+    """
+    from bfs2.training.examples import EXAMPLE_RECIPES
+    from bfs2.ui.streamlit_app.examples import WORKFLOW_GUIDES
+
+    at = AppTest.from_string("from bfs2.ui.streamlit_app.examples import render_examples_page\nrender_examples_page()")
+    at.run()
+    assert not at.exception
+    page = " ".join([el.value for el in at.info] + [el.value for el in at.caption] + [el.value for el in at.code])
+    assert "bfs examples prepare bfs-examples" in page
+    assert "bfs examples dry-run bfs-examples" in page
+    assert "no example is marked as a verified runnable bundle" not in page
+
+    # Honest about what the packs are: synthetic, and not an accuracy claim.
+    assert "synthetic" in page
+    assert "neural segmentation" in page
+
+    # Every card names a recipe the CLI can actually prepare.
+    assert {guide.slug for guide in WORKFLOW_GUIDES} == set(EXAMPLE_RECIPES)
+    for guide in WORKFLOW_GUIDES:
+        assert f"--recipe {guide.slug}" in page

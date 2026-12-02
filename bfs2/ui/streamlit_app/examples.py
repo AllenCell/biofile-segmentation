@@ -101,9 +101,12 @@ def render_examples_page():
     st.write("Choose a scientific goal and follow its written workflow alongside BFS.")
     st.caption(f"Guides for BFS {__version__}. Workflow guidance and model training are listed separately below.")
     st.info(
-        "These written guides vary in completeness. Downloadable example bundles and guided launches "
-        "are being prepared; no example is marked as a verified runnable bundle yet."
+        "Every guide below has a generated example pack. `bfs examples prepare bfs-examples` writes one, "
+        "and `bfs examples dry-run bfs-examples` runs and checks it. The packs are small synthetic volumes: "
+        "they exercise the real CPU stages, but they do not run neural segmentation or label-free inference "
+        "and they say nothing about accuracy on your own microscope."
     )
+    st.code("bfs examples prepare bfs-examples\nbfs examples dry-run bfs-examples", language="bash")
     st.link_button("Start with the GUI basics", f"{DOCS_BASE_URL}/workflows/gui-to-batch.html")
 
     audiences = ("Explore all workflows", "Run pretrained models", "Train or fine-tune a model", "Reproduce a pipeline")
@@ -118,6 +121,7 @@ def render_examples_page():
             st.caption(f"{guide.audience} · {guide.dimensions} · Written guide")
             st.write(guide.outcome)
             st.link_button("Read workflow", f"{DOCS_BASE_URL}/workflows/training/{guide.slug}.html")
+            st.caption(f"Example pack: `bfs examples prepare bfs-examples --recipe {guide.slug}`")
 
     st.caption(
         "Using your own data: check channel roles, voxel sizes, crop bounds and model paths before processing. "
