@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import requests
 
+from bfs2.io import czi_http_relay
 from bfs2.utils.path_utils import is_url_path
 
 # Module-level cache for ND2 metadata (chunkmap, dimensions, etc.)
@@ -804,10 +805,16 @@ def presign_s3_url(url: str) -> str:
     return signed
 
 
-def forget_presigned_url(url: str) -> None:
-    """Drop the cached presigned URL for ``s3://`` ``url`` so the next presign mints a new one."""
+def forget_presigned_url(url: str, stale: str | None = None) -> None:
+    """Drop the cached presigned URL for ``s3://`` ``url`` so the next presign mints a new one.
+
+    With ``stale``, only when the cached URL is still that one: a concurrent caller may
+    already have replaced the rejected signature with a working one.
+    """
     with _presign_lock:
-        _presigned_urls.pop(url, None)
+        cached = _presigned_urls.get(url)
+        if stale is None or (cached is not None and cached[0] == stale):
+            _presigned_urls.pop(url, None)
 
 
 # S3 error codes that mean "this presigned URL can no longer be used": its
@@ -853,10 +860,18 @@ def presigned_url_expired(url: str) -> bool:
 def czi_stream_url(path: str) -> str:
     """The location libCZI should open for ``path``: a presigned https URL for ``s3://``, else ``path``.
 
+    On Linux every remote ``path`` becomes a loopback relay URL instead, because
+    libCZI's own TLS is not thread-safe there (see :mod:`bfs2.io.czi_http_relay`).
+
     Only call this at the reader boundary, and keep ``path`` for logs, errors and
     cache keys — the translated URL may carry credentials.
     """
-    return presign_s3_url(path) if str(path).startswith("s3://") else path
+    path = str(path)
+    if path.startswith(("s3://", "http://", "https://")) and czi_http_relay.relay_needed():
+        if path.startswith("s3://"):
+            presign_s3_url(path)  # raises its own actionable errors here; the relay presigns per request
+        return czi_http_relay.relay_url(path)
+    return presign_s3_url(path) if path.startswith("s3://") else path
 
 
 def redact_url(text: str, url: str, shown_as: str) -> str:

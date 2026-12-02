@@ -17,6 +17,7 @@ from xml.etree import ElementTree
 import _pylibCZIrw
 import numpy as np
 
+from bfs2.io import czi_http_relay
 from bfs2.io.remote_file_utils import czi_stream_url, forget_presigned_url, presigned_url_expired, redact_url
 
 logger = logging.getLogger(__name__)
@@ -257,7 +258,16 @@ class CZIReader:
 
         # Primary reader for metadata. Goes through the pool so a remote reopen
         # reuses a parked reader instead of re-parsing the subblock directory.
-        self._reader = self._acquire_pooled_reader()
+        # Another open can replace the relay (or S3 can expire the signature)
+        # after the URL above was resolved, so the first open gets the same
+        # single retry on a renewed URL as a frame read.
+        stream_url = self._stream_url
+        try:
+            self._reader = self._acquire_pooled_reader()
+        except Exception:
+            if not self._renew_if_expired(stream_url):
+                raise
+            self._reader = self._acquire_pooled_reader()
 
         # Parse metadata (cached at module level)
         self._load_metadata()
@@ -409,24 +419,31 @@ class CZIReader:
         _close_quietly(reader)
 
     def _renew_if_expired(self, failed_url: str) -> bool:
-        """Re-sign the s3:// URL if S3 says ``failed_url`` expired; True means retry once.
+        """Re-sign the s3:// URL if S3 says ``failed_url`` expired, or replace a dead relay's URL; True means retry once.
 
         libCZI cannot report the HTTP status (see ``presigned_url_expired``), so
         S3 is asked directly, and only after a read has already failed. A reader
         opened on a URL that has since been re-signed is known dead and is retried
         without asking. Once a retry on a freshly signed URL has failed, the
-        signature is not the problem and nothing is renewed again.
+        signature is not the problem and nothing is renewed again. A loopback relay
+        URL (Linux, see :mod:`bfs2.io.czi_http_relay`) never expires, but it dies
+        with its relay process, and the next URL restarts the relay.
         """
         if self._stream_url == self.path:
             return False  # not presigned by us: nothing to re-sign
         with self._renew_lock:
             if failed_url != self._stream_url:
                 return True
-            if self._renewal_failed or not presigned_url_expired(failed_url):
+            relay_gone = czi_http_relay.is_stale(failed_url)
+            if self._renewal_failed or not (relay_gone or presigned_url_expired(failed_url)):
                 return False
-            forget_presigned_url(self.path)
+            if not relay_gone:
+                forget_presigned_url(self.path)
             self._stream_url = czi_stream_url(self.path)
-        logger.info(f"[CZI] Presigned URL for {self.path} expired mid-read; re-signed it and retrying")
+        if relay_gone:
+            logger.info(f"[CZI] The loopback relay for {self.path} exited mid-read; restarted it and retrying")
+        else:
+            logger.info(f"[CZI] Presigned URL for {self.path} expired mid-read; re-signed it and retrying")
         with _remote_pool_lock:
             dead = [r for (url, _mb), rs in _remote_reader_pool.items() if url == failed_url for r in rs]
             for key in [k for k in _remote_reader_pool if k[0] == failed_url]:
