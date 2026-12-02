@@ -307,6 +307,15 @@ def test_run_beaker_submits_when_requested(tmp_path, monkeypatch):
     assert len(calls) == 1 and calls[0][1] == "ai2/ws"
 
 
+def test_run_beaker_leaves_sys_path_alone(tmp_path, monkeypatch):
+    """A ``<repo>/bfs2`` entry on sys.path makes ``import beaker`` find ``bfs2/beaker`` for the rest of the process."""
+    pytest.importorskip("yaml")
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    before = list(sys.path)
+    assert lft.run_beaker([_one_job()], _beaker_args(tmp_path)) == 0
+    assert sys.path == before
+
+
 def test_run_beaker_submit_without_workspace_errors(tmp_path):
     pytest.importorskip("yaml")
     args = _beaker_args(tmp_path, beaker_submit=True, beaker_workspace="")

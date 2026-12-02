@@ -428,10 +428,6 @@ def _common_root(paths: list[str]) -> str:
 
 def run_beaker(jobs: list[TrainJob], args: argparse.Namespace) -> int:
     """Generate a Beaker spec per training job (and submit when asked)."""
-    # Work whether bfs2 is pip-installed or we're running from a checkout.
-    repo_root = str(Path(__file__).resolve().parent.parent)
-    if repo_root not in sys.path:
-        sys.path.insert(0, repo_root)
     from bfs2.beaker.spec_generator import BeakerJobConfig, generate_beaker_yaml
 
     projects_root = args.beaker_projects_root or _common_root([p for j in jobs for p in j.project_dirs])
