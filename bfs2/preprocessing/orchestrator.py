@@ -3117,6 +3117,7 @@ def _process_csv_batch(
                     label="label_free_prediction",
                 )
 
+                bf_channel_idx = _require_lf_bf_channel(params)
                 lf_model_pool = preload_lf_models(
                     settings=lf_settings,
                     devices=lf_gpu_devices,
@@ -3134,15 +3135,6 @@ def _process_csv_batch(
                         out_max = float(params.get(f"lf_ch{model_idx}_out_max", 1.0))
                         lf_const_thresholds[model_idx] = (out_min, out_max)
                     logger.info(f"Label-free constant rescaling: {lf_const_thresholds}")
-
-                bf_channel_raw = params.get("bf_channel_index")
-                if bf_channel_raw is None or str(bf_channel_raw).strip() == "":
-                    raise ValueError(
-                        "Brightfield channel index (bf_channel_index) is not set. "
-                        "Please set it in Load Data → Channel Specification → Brightfield Channel "
-                        "before running label-free prediction."
-                    )
-                bf_channel_idx = int(bf_channel_raw)
 
                 # Discover scene dirs in raw input, filtered to selected scenes from CSV
                 scene_subdirs = _filter_scene_subdirs(raw_input_dir, _lf_selected_scene_names(df, path_col))
@@ -3578,6 +3570,29 @@ def _run_stage_row(
         with gpu_scheduler.acquire(assigned_device) as active_device:
             return stage_fn(row_data, stage_name, active_device)
     return stage_fn(row_data, stage_name, None)
+
+
+def _require_lf_bf_channel(params: dict | None) -> int:
+    """Return ``bf_channel_index`` as an int, or raise if it is unset or negative.
+
+    Called before the label-free models are pre-loaded: loading them can include a
+    multi-minute TensorRT engine build, which a missing channel would otherwise waste.
+    """
+    raw = params.get("bf_channel_index") if params else None
+    if raw is None or str(raw).strip() == "":
+        raise ValueError(
+            "Brightfield channel index (bf_channel_index) is not set. "
+            "Please set it in Load Data → Channel Specification → Brightfield Channel "
+            "before running label-free prediction."
+        )
+    channel = int(raw)
+    if channel < 0:
+        # A negative index would silently select a channel counted from the end.
+        raise ValueError(
+            f"Brightfield channel index (bf_channel_index) is {channel}; it must be 0 or greater. "
+            "Set it in Load Data → Channel Specification → Brightfield Channel."
+        )
+    return channel
 
 
 def _ensure_label_free_bf_channel(params: dict, label_free_enabled: bool) -> None:
@@ -4191,6 +4206,7 @@ def _process_single_raw_file(
             )
 
             # --- Pre-load model pool (slots_per_device copies per GPU) ---
+            bf_channel_idx = _require_lf_bf_channel(params)
             lf_model_pool = preload_lf_models(
                 settings=lf_settings,
                 devices=lf_gpu_devices,
@@ -4233,15 +4249,6 @@ def _process_single_raw_file(
                     _omax = float(params.get(f"lf_ch{_mi}_out_max", 1.0))
                     lf_const_thresholds[_mi] = (_omin, _omax)
                 logger.info(f"Label-free constant rescaling: {lf_const_thresholds}")
-
-            bf_channel_raw = params.get("bf_channel_index") if params else None
-            if bf_channel_raw is None or str(bf_channel_raw).strip() == "":
-                raise ValueError(
-                    "Brightfield channel index (bf_channel_index) is not set. "
-                    "Please set it in Load Data → Channel Specification → Brightfield Channel "
-                    "before running label-free prediction."
-                )
-            bf_channel_idx = int(bf_channel_raw)
 
             # Parse timepoint range for filtering
             lf_tp_range = params.get("tp_range", "") if params else ""
@@ -5213,6 +5220,7 @@ def _process_tiff_directory(
                     use_gpu=lf_use_gpu,
                     label="label_free_prediction",
                 )
+                bf_channel_idx = _require_lf_bf_channel(params)
                 lf_model_pool = preload_lf_models(
                     settings=lf_settings,
                     devices=lf_gpu_devices,
@@ -5230,15 +5238,6 @@ def _process_tiff_directory(
                         _omax = float(params.get(f"lf_ch{_mi3}_out_max", 1.0))
                         lf_const_thresholds[_mi3] = (_omin, _omax)
                     logger.info(f"Label-free constant rescaling: {lf_const_thresholds}")
-
-                bf_channel_raw = params.get("bf_channel_index") if params else None
-                if bf_channel_raw is None or str(bf_channel_raw).strip() == "":
-                    raise ValueError(
-                        "Brightfield channel index (bf_channel_index) is not set. "
-                        "Please set it in Load Data → Channel Specification → Brightfield Channel "
-                        "before running label-free prediction."
-                    )
-                bf_channel_idx = int(bf_channel_raw)
 
                 # Raw (uncorrected) input, but the STAGED copy: tiff_dir may be a
                 # raw acquisition folder whose names carry no _C<c>_T<t> tokens,

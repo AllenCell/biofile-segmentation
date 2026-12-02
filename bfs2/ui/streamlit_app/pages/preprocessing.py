@@ -3025,7 +3025,16 @@ def render_label_free_tab(params: dict):
             st.warning(f"No lf_float_stats.json found in {target}. Generate stats first.")
 
     # Handle generate stats — load BF from raw file (reuses crop's cached reader)
+    bf_ch: int | None = None
     if generate_btn and raw_path:
+        from bfs2.preprocessing.orchestrator import _require_lf_bf_channel
+
+        try:
+            # Defaulting to channel 0 would compute the stats on the wrong channel.
+            bf_ch = _require_lf_bf_channel(params)
+        except ValueError as e:
+            st.error(str(e))
+    if generate_btn and raw_path and bf_ch is not None:
         import json
 
         from bfs2.preprocessing.crop import get_crop_suffix
@@ -3036,8 +3045,6 @@ def render_label_free_tab(params: dict):
             select_models_to_run,
         )
         from bfs2.ui.streamlit_app.pages.load_data import get_cached_zstack_for_crop
-
-        bf_ch = int(get_param(params, "bf_channel_index", 0))
 
         model_dir = Path(get_param(params, "label_free_model_dir", "models/labelfree"))
         if not model_dir.is_absolute() and not model_dir.exists():

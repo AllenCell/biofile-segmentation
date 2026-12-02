@@ -16,6 +16,7 @@ hydra/omegaconf to reconstruct the model.
 from __future__ import annotations
 
 import copy
+import gc
 import json
 import logging
 import math
@@ -29,6 +30,15 @@ from typing import Any
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+
+from bfs2.utils.trt_build_policy import (
+    MAX_WORKSPACE_MB,
+    failed_marker_path,
+    pick_workspace_mb,
+    record_failed_build,
+    should_skip_failed_build,
+    warn_if_low_vram,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -56,25 +66,15 @@ _FP32_EXPORT_FUNCS: frozenset[Callable[..., Any]] = frozenset(
 # Chunks per channel for the first stage of _SplitStatInstanceNorm's statistics.
 _NORM_STAT_SPLIT = 256
 
-# Per-engine locks for concurrent compile_lf_model_trt calls. ONNX export uses
+# One engine build at a time per process. ONNX export uses
 # torch.onnx._globals.GLOBALS.in_onnx_export, a process-wide flag that gets
 # trampled when threads export concurrently — surfacing as
 # "GLOBALS.in_onnx_export must be False/True" errors and partially-written
-# .plan files that hang on load. Per-path locks let cell and nuclei build in
-# parallel while preventing duplicate or interleaved builds of the same engine.
-_compile_locks: dict[str, threading.Lock] = {}
-_compile_locks_dict_lock = threading.Lock()
-
-
-def _lock_for_plan(plan_path: Path) -> threading.Lock:
-    """Return the lock associated with ``plan_path``, creating it on first use."""
-    key = str(plan_path)
-    with _compile_locks_dict_lock:
-        lock = _compile_locks.get(key)
-        if lock is None:
-            lock = threading.Lock()
-            _compile_locks[key] = lock
-        return lock
+# .plan files that hang on load. Builds now happen lazily on first prediction, so
+# several predictors (nuclei and cell, or several slots) can ask at once; on an
+# 8 GB GPU two builds at the same time would also not fit in memory. Whoever
+# waits re-checks the plan cache after acquiring the lock.
+_build_lock = threading.Lock()
 
 
 def _should_use_torch_tensorrt() -> bool:
@@ -351,8 +351,10 @@ class LFTRTEngineModule(nn.Module):
         super().__init__()
         import tensorrt as trt
 
+        from bfs2.utils.trt_logger import get_trt_logger
+
         self._device = device
-        self._logger = trt.Logger(trt.Logger.WARNING)
+        self._logger = get_trt_logger()
 
         # Set CUDA device before deserializing — TRT allocates engine memory
         # on the current device, so it must match the target device.
@@ -528,12 +530,21 @@ def _export_onnx_3d(
     logger.info(f"Exported ONNX ({precision}): {onnx_path}")
 
 
+def _free_vram_mb(device_id: int) -> int | None:
+    """Free VRAM on ``device_id`` in MB, or None if it cannot be queried."""
+    try:
+        free, _total = torch.cuda.mem_get_info(device_id)
+        return int(free // (1 << 20))
+    except Exception:
+        return None
+
+
 def _build_trt_engine_3d(
     onnx_path: Path,
     plan_path: Path,
     roi_size: list[int],
     max_batch_size: int,
-    vram_mb: int = 12000,
+    vram_mb: int = MAX_WORKSPACE_MB,
 ) -> None:
     """Parse ONNX and build a strongly typed TensorRT engine for a 3D label-free model.
 
@@ -542,7 +553,9 @@ def _build_trt_engine_3d(
     """
     import tensorrt as trt
 
-    trt_logger = trt.Logger(trt.Logger.WARNING)
+    from bfs2.utils.trt_logger import get_trt_logger
+
+    trt_logger = get_trt_logger()
     builder = trt.Builder(trt_logger)
     network = builder.create_network(1 << int(trt.NetworkDefinitionCreationFlag.STRONGLY_TYPED))
     parser = trt.OnnxParser(network, trt_logger)
@@ -571,7 +584,7 @@ def _build_trt_engine_3d(
     config.add_optimization_profile(profile)
 
     logger.info(
-        "Building strongly typed LF TRT engine: roi=%s, input dtype=%s, max_batch=%s, vram=%sMB",
+        "Building strongly typed LF TRT engine: roi=%s, input dtype=%s, max_batch=%s, workspace=%sMB",
         roi_size,
         inp.dtype,
         max_batch_size,
@@ -739,12 +752,14 @@ def compile_lf_model_trt(
     device_id: int = 0,
     precision: str = "fp16",
     model_name: str = "dynunet",
+    allow_build: bool = True,
 ) -> nn.Module | None:
     """Build or load a cached TRT engine for a label-free DynUNet model.
 
     On first run, exports to ONNX and builds a TRT engine (~2-5 min).
     On subsequent runs, loads the cached .plan file (instant).
-    Returns None on failure (caller falls back to PyTorch).
+    Returns None on failure (caller falls back to PyTorch). A failed build is
+    recorded next to the plan and not retried until more VRAM is free.
 
     Parameters
     ----------
@@ -762,6 +777,11 @@ def compile_lf_model_trt(
         Preferred engine precision ("fp16" or "fp32").
     model_name : str
         Model name for .plan filename.
+    allow_build : bool
+        When False, only load an already-cached engine; never export/build one
+        (returns None, so the caller can use PyTorch). ``LabelFreePredictor`` loads
+        with False and calls again with True on the first prediction, so loading a
+        model never blocks on a multi-minute build.
     """
     from bfs2.segmentation.trt_compile import warn_trt_unavailable_once
 
@@ -785,10 +805,24 @@ def compile_lf_model_trt(
         max_batch_size = max(1, sw_batch_size)
         engine_dir = cache_dir / _gpu_cache_subdir(device_id)
         precision_order = [precision] if precision == "fp32" else ["fp16", "fp32"]
-        export_model = _prepare_model_for_export(model)
+        export_model = _prepare_model_for_export(model) if allow_build else model
         cache_dir = engine_dir
 
         for candidate_precision in precision_order:
+            plan_path = engine_dir / _plan_filename(
+                roi_size,
+                candidate_precision,
+                model_name,
+                max_batch_size,
+            )
+            if not allow_build and not plan_path.exists():
+                logger.info(
+                    "No cached %s TRT engine (%s) and building is disabled here; using PyTorch.",
+                    candidate_precision,
+                    plan_path.name,
+                )
+                continue
+
             torchtrt_module = _compile_with_torch_tensorrt(
                 model,
                 cache_dir=cache_dir,
@@ -832,27 +866,43 @@ def compile_lf_model_trt(
                 )
                 _remove_cached_torchtrt_module(module_path)
 
-            plan_path = engine_dir / _plan_filename(
-                roi_size,
-                candidate_precision,
-                model_name,
-                max_batch_size,
-            )
             built_this_run = False
             trt_module = _load_cached_lf_engine(plan_path, device)
             if trt_module is None:
-                with _lock_for_plan(plan_path):
+                if not allow_build:
+                    # A cached plan existed but could not be loaded (now deleted).
+                    continue
+                with _build_lock:
                     # Another thread may have built it while we waited.
                     trt_module = _load_cached_lf_engine(plan_path, device)
                     if trt_module is None:
+                        free_mb = _free_vram_mb(device_id)
+                        if should_skip_failed_build(plan_path, free_mb):
+                            # Not `continue`: a failed build raises out of this loop (see the
+                            # except below), so fp32 was never tried after it either, and an
+                            # fp32 build needs more memory than the fp16 one that ran out.
+                            return None
+                        workspace_mb = pick_workspace_mb(free_mb)
+                        warn_if_low_vram(free_mb)
                         logger.info(
                             f"No cached LF {candidate_precision} engine found — building TRT engine "
-                            "(this takes ~2-5 minutes on first run)..."
+                            f"(this takes ~2-5 minutes on first run; workspace={workspace_mb} MB, "
+                            f"free VRAM={free_mb} MB)..."
                         )
                         onnx_path = engine_dir / plan_path.name.replace(".plan", ".onnx")
-                        _export_onnx_3d(export_model, onnx_path, roi_size, device, candidate_precision)
-                        _build_trt_engine_3d(onnx_path, plan_path, roi_size, max_batch_size)
+                        try:
+                            _export_onnx_3d(export_model, onnx_path, roi_size, device, candidate_precision)
+                            # Return the ONNX-export copy's cached blocks to the driver
+                            # so the builder can use them.
+                            gc.collect()
+                            torch.cuda.empty_cache()
+                            _build_trt_engine_3d(onnx_path, plan_path, roi_size, max_batch_size, vram_mb=workspace_mb)
+                        except Exception as build_err:
+                            record_failed_build(plan_path, free_mb, workspace_mb, build_err)
+                            onnx_path.unlink(missing_ok=True)
+                            raise
                         built_this_run = True
+                        failed_marker_path(plan_path).unlink(missing_ok=True)
                         if onnx_path.exists():
                             onnx_path.unlink()
                             logger.info("Cleaned up intermediate ONNX file")
@@ -895,7 +945,8 @@ def compile_lf_model_trt(
             del trt_module
             torch.cuda.empty_cache()
 
-        logger.warning("No verified TensorRT engine could be built for this label-free model")
+        if allow_build:
+            logger.warning("No verified TensorRT engine could be built for this label-free model")
         return None
 
     except Exception as e:

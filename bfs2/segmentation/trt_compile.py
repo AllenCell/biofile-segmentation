@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import gc
 import logging
 import threading
 from collections.abc import Callable, Collection
@@ -29,6 +30,15 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from torch.overrides import TorchFunctionMode
+
+from bfs2.utils.trt_build_policy import (
+    MAX_WORKSPACE_MB,
+    failed_marker_path,
+    pick_workspace_mb,
+    record_failed_build,
+    should_skip_failed_build,
+    warn_if_low_vram,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -324,7 +334,9 @@ class TRTEngineModule(nn.Module):
         import tensorrt as trt
 
         self._device = device
-        self._logger = trt.Logger(trt.Logger.WARNING)
+        from bfs2.utils.trt_logger import get_trt_logger
+
+        self._logger = get_trt_logger()
 
         plan_path = str(plan_path)
         with open(plan_path, "rb") as f, trt.Runtime(self._logger) as runtime:
@@ -560,7 +572,7 @@ def _build_trt_engine(
     plan_path: Path,
     batch_size: int,
     bsize: int,
-    vram_mb: int = 12000,
+    vram_mb: int = MAX_WORKSPACE_MB,
 ) -> None:
     """Parse ONNX and build a strongly typed TensorRT engine.
 
@@ -571,7 +583,9 @@ def _build_trt_engine(
     """
     import tensorrt as trt
 
-    trt_logger = trt.Logger(trt.Logger.WARNING)
+    from bfs2.utils.trt_logger import get_trt_logger
+
+    trt_logger = get_trt_logger()
     builder = trt.Builder(trt_logger)
     network = builder.create_network(1 << int(trt.NetworkDefinitionCreationFlag.STRONGLY_TYPED))
     parser = trt.OnnxParser(network, trt_logger)
@@ -601,7 +615,7 @@ def _build_trt_engine(
 
     logger.info(
         f"Building strongly typed TRT engine: batch=[1,{batch_size}], spatial={bsize}x{bsize}, "
-        f"input dtype={inp.dtype}, vram={vram_mb}MB"
+        f"input dtype={inp.dtype}, workspace={vram_mb}MB"
     )
 
     engine_blob = builder.build_serialized_network(network, config)
@@ -644,11 +658,25 @@ def _export_and_build(
             _export_onnx(
                 net, onnx_path, batch_size, bsize, device, torch.bfloat16 if bf16 else torch.float16, in_channels
             )
-        _build_trt_engine(onnx_path, plan_path, batch_size, bsize)
+        # Return the export's cached blocks to the driver, then size the workspace from what
+        # is actually free: a fixed 12 GB limit ran 8 GB GPUs out of memory mid-build.
+        gc.collect()
+        torch.cuda.empty_cache()
+        free_mb = _free_vram_mb(device.index or 0)
+        warn_if_low_vram(free_mb)
+        _build_trt_engine(onnx_path, plan_path, batch_size, bsize, vram_mb=pick_workspace_mb(free_mb))
     finally:
         # Only the .plan is needed at runtime.
         onnx_path.unlink(missing_ok=True)
     return plan_path
+
+
+def _free_vram_mb(device_id: int) -> int | None:
+    """Free VRAM on ``device_id`` in MB, or None if it cannot be queried."""
+    try:
+        return int(torch.cuda.mem_get_info(device_id)[0] // (1 << 20))
+    except Exception:
+        return None
 
 
 def _load_cached_engine(plan_path: Path, device: torch.device) -> TRTEngineModule | None:
@@ -793,12 +821,20 @@ def compile_model_trt(
                 if engine_module is None and engine_bf16:
                     engine_module = _load_cached_engine(fp16_plan, device)
                 if engine_module is None:
-                    logger.info("No cached engine found — building TRT engine (this takes ~2 minutes on first run)...")
+                    free_mb = _free_vram_mb(device_id)
+                    if should_skip_failed_build(plan_path, free_mb):
+                        return model
+                    logger.info(
+                        "No cached engine found — building TRT engine (this takes ~2 minutes on first run; "
+                        "free VRAM=%s MB)...",
+                        free_mb,
+                    )
                     build_args = (model.net, engine_dir, batch_size, bsize, model_name, in_channels, device)
                     try:
                         built_plan = _export_and_build(*build_args, bf16=engine_bf16)
                     except RuntimeError as exc:
                         if not engine_bf16:
+                            record_failed_build(plan_path, free_mb, pick_workspace_mb(free_mb), exc)
                             raise
                         # NOT a hardware limitation: Blackwell runs bf16
                         # ConvTranspose natively on its Tensor Cores (cuDNN/CUTLASS
@@ -814,7 +850,12 @@ def compile_model_trt(
                             "here. Underlying error: %s",
                             exc,
                         )
-                        built_plan = _export_and_build(*build_args, bf16=False)
+                        try:
+                            built_plan = _export_and_build(*build_args, bf16=False)
+                        except RuntimeError as fp16_exc:
+                            record_failed_build(plan_path, free_mb, pick_workspace_mb(free_mb), fp16_exc)
+                            raise
+                    failed_marker_path(plan_path).unlink(missing_ok=True)
                     engine_module = TRTEngineModule(built_plan, device)
 
         # Replace model.net. Carry over Cellpose's plain net config attributes
