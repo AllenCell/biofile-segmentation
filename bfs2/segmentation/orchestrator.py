@@ -2767,6 +2767,24 @@ def _run_segmentation_ooc(
     return nuclei_masks, cyto_masks, nuclei_stem, cyto_stem
 
 
+def _stitch_threshold_param(params: dict[str, str], key: str) -> float:
+    """``seg_*_stitch_threshold`` as a float: blank keeps Cellpose's 0.5, anything unparseable raises.
+
+    ``get_param`` would turn ``"0,25"`` into the default without a word, and a batch would then
+    finish with masks the CSV does not describe; a blank cell is the only silent fall-back here.
+    """
+    raw = str(params.get(key, "")).strip()
+    if raw == "":
+        return 0.5
+    try:
+        return float(raw)
+    except ValueError:
+        raise ValueError(
+            f"{key}={raw!r} is not a number. Use a value between 0 and 1 (Cellpose's default is 0.5) "
+            f"or leave the cell blank."
+        ) from None
+
+
 def run_segmentation(
     raw_path: str,
     project_root: str | Path,
@@ -2956,6 +2974,7 @@ def run_segmentation(
             nuclei_flow3D_smooth_xy,
         ]  # Anisotropic [z, y, x]
     nuclei_min_size = int(params.get("seg_nuclei_min_size", "1000"))
+    nuclei_stitch_threshold = _stitch_threshold_param(params, "seg_nuclei_stitch_threshold")
 
     # Cellpose parameters - Cell/Cyto-specific
     cell_flow_threshold = float(params.get("seg_cell_flow_threshold", "0.0"))
@@ -2976,6 +2995,7 @@ def run_segmentation(
             cell_flow3D_smooth_xy,
         ]  # Anisotropic [z, y, x]
     cell_min_size = int(params.get("seg_cell_min_size", "2000"))
+    cell_stitch_threshold = _stitch_threshold_param(params, "seg_cell_stitch_threshold")
 
     # Cellpose advanced parameters - Nuclei-specific (normalize and niter)
     nuclei_normalize = params.get("seg_nuclei_normalize", "True").lower() == "true"
@@ -4447,7 +4467,7 @@ def run_segmentation(
                                 masks, _, _ = eval_2d_stitched(
                                     model=nuc_model,
                                     volume=_eval_volume(nuclei_vol, anch_nuc_full),
-                                    stitch_threshold=0.5,
+                                    stitch_threshold=nuclei_stitch_threshold,
                                     flow_threshold=nuclei_flow_threshold,
                                     cellprob_threshold=nuclei_cellprob_threshold,
                                     batch_size=batch_size,
@@ -4497,7 +4517,7 @@ def run_segmentation(
                                 masks, _, _ = eval_2d_stitched(
                                     model=cyt_model,
                                     volume=_eval_volume(composite, anch_composite),
-                                    stitch_threshold=0.5,
+                                    stitch_threshold=cell_stitch_threshold,
                                     flow_threshold=cell_flow_threshold,
                                     cellprob_threshold=cell_cellprob_threshold,
                                     batch_size=batch_size,
@@ -4574,7 +4594,7 @@ def run_segmentation(
                         nuclei_masks, _, _ = eval_2d_stitched(
                             model=nuclei_cp_model,
                             volume=_eval_volume(nuclei_vol, anch_nuc_full),
-                            stitch_threshold=0.5,
+                            stitch_threshold=nuclei_stitch_threshold,
                             flow_threshold=nuclei_flow_threshold,
                             cellprob_threshold=nuclei_cellprob_threshold,
                             batch_size=batch_size,
@@ -4944,7 +4964,7 @@ def run_segmentation(
                                 cyto_masks, _, _ = eval_2d_stitched(
                                     model=cyto_cp_model,
                                     volume=_eval_volume(composite, anch_composite),
-                                    stitch_threshold=0.5,
+                                    stitch_threshold=cell_stitch_threshold,
                                     flow_threshold=cell_flow_threshold,
                                     cellprob_threshold=cell_cellprob_threshold,
                                     batch_size=batch_size,

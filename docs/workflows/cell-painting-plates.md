@@ -251,3 +251,124 @@ channels, and the site table resolves every plane file and loads a sampled site 
 - With 128 workers the archive server refused new connections for about 1% of requests (WinError 10061, and
   still while a second small run shared the machine); the same files fetched without trouble once the big run
   ended. A refused file stays missing, so re-run the same command until it reports nothing left to fetch.
+
+### Running PB000137 through BFS (2026-11-04)
+
+The whole plate (287 wells, HCT-116) went through `write_plate_scenes` -> `bfs batch --stages segment,features`
+-> `bfs profile` under `E:\cellpainting\projects\sbiad2254_PB000137_full\`; the settings were chosen on
+eight wells first (`..._PB000137*` sibling projects hold every variant). Everything below the defaults in
+`processing_parameters.csv`:
+
+| Parameter | Value | Why |
+|---|---|---|
+| `voxel_xy_um` / `voxel_z_um` | `0.225312` / `5.0` | OME header / the paper's protocol; anisotropy 22.2 |
+| `nuclei_channel_index` | `0` | DNA = HOECHST (`FileName_OrigDNA` in the site table) |
+| `seg_nuclei_input_source` | `Raw (no preprocessing)` | the scenes are already laid out |
+| `seg_model_nuc` | `cpsam` | |
+| `seg_nuclei_method` | `2d_stitched` | 3-D flows fail on this data, see below |
+| `seg_nuclei_stitch_threshold` | `0.25` | 5 um planes: consecutive sections of one nucleus overlap less than Cellpose's default 0.5 |
+| `seg_roi_enable` | `False` | the ROI box clipped nuclei at the spheroid edge (E16: 366 -> 614 objects, D12: 975 -> 1059) |
+| `seg_downsample` | `1` | the default 2 also halves Z (16 -> 8 planes of 10 um) |
+| `seg_min_object_volume` / `seg_min_z_slices` | `200` / `1` | not applied (`seg_obj_filtering` is off); the defaults 5000 voxels / 4 planes would remove every nucleus at 0.25 um3 per voxel |
+| `feat_cp_enabled` | `True` | CellProfiler intensity + size/shape on all five channels (channels come from the `C0..C4` filenames) |
+| `feat_plate_metadata_csv` / `feat_plate_annotations` | the project's `plate_sites.csv` / `sbiad2254_wells.parquet` | |
+| `prof_*` | `well`, `mad`, control `Metadata_is_control == True`, perturbation `Metadata_cmpdname`, annotation `Metadata_target`, tasks `PNSB,NSCB` | |
+
+**The data.** Every plane's OME header names an **air** 20x/0.8 objective (`PLAN APO 20x OFN25 DIC N2`,
+`Immersion="Air"`, `RefractiveIndex="1"`) on a Nikon Ti2 with an X-Light spinning disk (50 um pinhole,
+1.5x zoom, Prime BSI camera). Imaging 80 um into an aqueous spheroid through air optics gives the
+spherical aberration visible in every XZ view: bright, sharp nuclei in the top three or four planes,
+then streaked, dim ones. Whatever segments the top of a spheroid will under-segment its bottom; the
+archive's own per-plane CellProfiler tables show the same fall-off (B06: 36 nuclei at plane 5, 3 at plane 15).
+
+**Segmentation (8 wells: DMSO B22 C05 D12 E16; Vorinostat B06, Nutlin-3 B14, 5-FU F05, Adavosertib J07).**
+The archive's 2-D CellProfiler table holds 331 / 709 / 1464 / 2930 / 2862 / 2284 / 1559 / 390 per-plane
+nuclei for B06 / B14 / B22 / C05 / D12 / E16 / F05 / J07; a nucleus spans two to three 5 um planes, so
+about 40% of those numbers is what a 3-D count should come to. Objects per well, median volume in um3
+and the fraction of objects confined to one plane:
+
+| Setting | B06 | B14 | B22 | C05 | D12 | E16 | F05 | J07 | median um3 (D12) | 1-plane (D12) | s / well |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `3d_flows`, cpsam, anisotropy 22.2 | 69 | 218 | 286 | 1098 | 1949 | 225 | 472 | 47 | 89 | 0.05 | 183-338 |
+| `3d_flows`, `seg_anisotropy_override_value=1.0` | 158 | 303 | 335 | 701 | 942 | 318 | 481 | 165 | 229 | 0.18 | 64-110 |
+| `2d_stitched`, stitch 0.5 (Cellpose default) | 364 | 330 | 529 | 1351 | 1849 | 528 | 765 | 255 | 565 | 0.58 | 3.5-6.6 |
+| `2d_stitched`, stitch 0.25 | 309 | 232 | 372 | 793 | 975 | 366 | 529 | 220 | 805 | 0.35 | 3-7 |
+| `2d_stitched`, stitch 0.25, ROI off (**used**) | 400 | 313 | 439 | 951 | 1059 | 614 | 553 | 205 | 825 | 0.37 | 3-8 |
+| `2d_stitched`, stitch 0.10 | 283 | 204 | 337 | 674 | 806 | 327 | 477 | 207 | 969 | 0.30 | 3-7 |
+
+- **3-D flows at the true anisotropy segment only the top of the spheroid.** Cellpose resamples the 16
+  planes to 355 before the three orthogonal passes; on B06 it found 69 objects, 45 of them in plane 2
+  and 8 in plane 8, where the image shows well over a hundred nuclei, and the median object was 89-111
+  um3 (a 10-12 um nucleus is 500-900). Three to six minutes per well. With the anisotropy forced to 1.0
+  it runs in about a minute and finds more, still fragments (median 229 um3 on D12). `seg_flow_norm3d=False`
+  changes nothing: Cellpose 4.2.1.1 normalises a 3-D array as one block whatever `norm3D` says, and the
+  orchestrator logs that warning.
+- **2D+stitching works, and the stitch threshold is what matters.** At Cellpose's default 0.5 more than
+  half the objects were single 5 um slabs (a nucleus cut into two or three objects of about 500 um3
+  each); at 0.25 the per-plane outlines are clean through plane 9, objects span two to three planes and
+  the D12 median is 805 um3, which is a sphere of 11.5 um. 0.10 starts to chain neighbours (p90 4272
+  um3). The deep planes stay under-segmented at every setting; that is the optics, not the method.
+- **`seg_nuclei_stitch_threshold` did not reach Cellpose until this run.** The orchestrator hardcoded
+  `stitch_threshold=0.5` at all four `eval_2d_stitched` calls, so the registered row, the CLI's
+  `require_param_float("seg_nuclei_stitch_threshold")` and the Segment page widget all changed nothing:
+  the 0.25 run logged `stitch_threshold=0.5` and produced the default's masks to the object. Fixed in
+  `bfs2/segmentation/orchestrator.py` (nuclei and cell thresholds), pinned by
+  `tests/test_segmentation/test_stitch_threshold_param.py`, which fails on the old tree.
+- The ROI box is a bounding box of the bright core, so it cut off nuclei at the spheroid edge and the
+  satellite cells next to it; with 2D+stitching the whole 16 x 1024 x 1024 stack costs the same few
+  seconds, so the ROI is off.
+
+**Features.** `bfs batch --stages features` on the eight wells' stitch-0.5 masks (the `..._2dstitched` project,
+run before the threshold fix; the 5,971 objects are that row's total, not the 4,534 of the setting used for
+the plate): 5,971 objects x 309
+columns in 67 s (8 GPU `gpu_*` columns per channel plus 45 CellProfiler intensity / size-shape columns
+per channel, all five channels), every row carrying the five plate columns and the thirteen
+`Metadata_*` annotation columns (`Metadata_cmpdname`, `Metadata_cmpd_conc_um`, `Metadata_target`,
+`Metadata_cell_line`, `Metadata_is_control`, ...). `cp_Volume_um3` equals `gpu_volume_um3` equals
+voxels x 0.2538, `cp_Center_Z_um` runs 0-75 um, and no column is all-NaN. Two things to know when
+reading the table: `cp_EquivalentDiameter`, `cp_MajorAxisLength` and the other CellProfiler lengths are
+in **voxels** (CellProfiler's convention) and a voxel here is 0.225 x 0.225 x 5 um, so they are not
+physical lengths; and the CLI's `Features complete: N objects, 60 features` counts only the `gpu_*`
+columns (`batch_processor` builds `feature_names` from that prefix), not the 291 feature columns written.
+
+**Profiling** ran on that eight-well stitch-0.5 table in 18 s (156 features, MAD, pycytominer feature selection, which
+keeps 8 of 156 with 8 profiles) and on the plate as below. With one plate, `prof_batch_column =
+Metadata_Plate` gives PNSB nothing to retrieve: positives must differ in the batch column, so every
+compound has zero positive pairs and the task is reported `not scored: no query profile has a positive
+pair` (the stage does not fail). On a single plate the batch column has to be something that separates
+replicate wells of one compound, which here is the well itself (`prof_batch_column=Metadata_Well`:
+PNSB then asks whether a compound's wells retrieve each other across its concentrations).
+
+**The whole plate.** `write_plate_scenes` for 287 wells took 16 min (32 GB copied to the project); `bfs batch
+--stages segment,features` took 42 min on one RTX PRO 5000 (segmentation 33 min, 6.9 s per well; features 8.6 min),
+287 / 287 wells succeeded. 176,411 nuclei, 632 per well at the median (p10 327, p90 890; DMSO wells 669, compound
+wells 630), median volume 735 um3, 23% of objects under 150 um3. Two wells are near-empty in the raw data too: N23
+(0 objects; the archive's own table has no row for it either) and L02 (3). `features.parquet` is 250 MB, 309
+columns, every row annotated. `bfs profile` took 24 s per run on 286 well profiles (19 controls) and 156
+features, of which pycytominer's selection kept 15:
+
+| `prof_batch_column` | task | groups | mAP | mAP >= 0.75 | mAP >= 0.5 | retrieved (BH 0.05) |
+|---|---|---|---|---|---|---|
+| `Metadata_Plate` (one batch) | PNSB, NSCB | - | not scored: no positive pair | - | - | - |
+| `Metadata_Well` | PNSB = PNSBW | 38 compounds | 0.079 | 0 | 0 | 1 (Gemcitabine, 0.37) |
+| `Metadata_Well` | NSCB | 6 targets | 0.070 | 0 | 0 | 0 |
+
+Next after Gemcitabine: PD0325901 0.23, BMS-754807 0.21, AZD8055 0.18, Vemurafenib 0.16. So the pipeline
+runs end to end, and the answer it gives is that with 15 surviving hand-crafted nuclear features a compound's
+wells, which span 0.003 to 10 uM, do not retrieve each other on this plate. Before reading that as a biology
+result: the positives mix every concentration, the features are nuclei-only morphology and intensity from
+the top half of each spheroid, and PB000137 carries 39 of the 56 compounds (38 with more than one well)
+and only 6 targets shared by two or more compounds. Outputs: `profiling/` (well batch) and `profiling_batch_plate/` (plate batch).
+
+**Known gaps after this run.**
+
+- No setting recovers the nuclei below plane 9 or 10; a depth-dependent intensity correction
+  (`zatt_enabled`, which was not tried) or per-plane normalisation in Cellpose would be the next thing
+  to test, and 3-D flows would need both before they are worth another look.
+- Objects are nuclei only; cell segmentation (`seg_run_cyto`, AGP channel 3) was not run on the
+  spheroids.
+- `seg_obj_filtering` stays off, so single-plane fragments (35% of objects at stitch 0.25) go into the
+  feature table. `cp_Volume_um3` below about 150 is a fragment or a nucleus cut by the top or bottom
+  plane; filter on it when profiling.
+- The 2-D per-plane counts of the archive's CellProfiler run are the only reference; nobody has
+  annotated 3-D nuclei in this data, so the counts above are plausibility checks, not accuracy.
