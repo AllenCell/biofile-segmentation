@@ -309,6 +309,26 @@
     </li>
     </ul>
                   </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../claude-assistant/">Ask Claude (GUI assistant)</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#what-you-need">What you need</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#how-it-works">How it works</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#what-claude-can-run">What Claude can run</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#recipes-settings-reused-across-sessions">Recipes: settings reused across sessions</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#denoise-contrast-self-calibrated-by-default">Denoise contrast: self-calibrated by default</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#files-it-writes">Files it writes</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#settings">Settings</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#for-developers">For developers</a>
+    </li>
+    </ul>
+                  </li>
                   <li class="toctree-l1"><a class="reference internal" href="../troubleshooting/">Troubleshooting</a>
     <ul>
     <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#table-of-contents">Table of Contents</a>
@@ -1234,6 +1254,8 @@
     <li class="toctree-l2"><a class="reference internal" href="../cli/#output-expectations">Output expectations</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#analytics-cross-run-feature-catalog">Analytics (cross-run feature catalog)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#presets-validated-recipes">Presets (validated recipes)</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#timelapse-interval-profiling-nd2-and-czi">Timelapse interval profiling (ND2 and CZI)</a>
         <ul>
@@ -3188,7 +3210,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 <p>Parameters are grouped by pipeline stage in the tables below.</p>
 <!-- BEGIN GENERATED PARAMS -->
 
-<p><em>Total parameters: <strong>724</strong> — io: 21, preprocessing: 87, denoise: 50, segment: 200, track: 74, features: 90, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 34, metadata: 5, pipeline: 13, plugins: 1, postprocess: 50, state: 1</em></p>
+<p><em>Total parameters: <strong>731</strong> — io: 21, preprocessing: 87, denoise: 56, segment: 200, track: 74, features: 90, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 34, metadata: 5, pipeline: 14, plugins: 1, postprocess: 50, state: 1</em></p>
 <h2 id="io-input-selection">I/O &amp; Input Selection<a class="headerlink" href="#io-input-selection" title="Permanent link">&para;</a></h2>
 <p><em>21 parameter(s) in stage <code>io</code>.</em></p>
 <table>
@@ -3756,7 +3778,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="denoising-cellpose-3">Denoising (Cellpose 3)<a class="headerlink" href="#denoising-cellpose-3" title="Permanent link">&para;</a></h2>
-<p><em>50 parameter(s) in stage <code>denoise</code>.</em></p>
+<p><em>56 parameter(s) in stage <code>denoise</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -3778,8 +3800,8 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tr>
 <tr>
 <td><code>denoise_method</code></td>
-<td><code>dynamic</code></td>
-<td>Rescaling method: dynamic or constant</td>
+<td><code>selfcal</code></td>
+<td>Rescaling method: selfcal, dynamic, constant (selfcal: per-position recast computed in one pass and held across timepoints)</td>
 </tr>
 <tr>
 <td><code>denoise_eval_mode</code></td>
@@ -3930,6 +3952,36 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td><code>denoise_cuda_visible_devices</code></td>
 <td><code>_(empty)_</code></td>
 <td>Denoise subprocess CUDA_VISIBLE_DEVICES override (empty = derive from gpu_device)</td>
+</tr>
+<tr>
+<td><code>selfcal_black_k</code></td>
+<td><code>3.0</code></td>
+<td>Self-calibrated black point: out_min = modal background + k x background-noise sigma (higher clips more dim background)</td>
+</tr>
+<tr>
+<td><code>selfcal_headroom</code></td>
+<td><code>0.2</code></td>
+<td>Self-calibrated out_max headroom: out_max = masked P99.99 x (1 + headroom) (higher keeps bright mitotic nuclei below saturation)</td>
+</tr>
+<tr>
+<td><code>selfcal_bright_k</code></td>
+<td><code>3.0</code></td>
+<td>Self-calibrated debris mask brightness: mask = mode + k x (p90 - mode); masked objects do not set out_max</td>
+</tr>
+<tr>
+<td><code>selfcal_area_max_um2</code></td>
+<td><code>20.0</code></td>
+<td>Self-calibrated debris mask: largest compact bright object (um^2) excluded from out_max</td>
+</tr>
+<tr>
+<td><code>selfcal_black_point_frac</code></td>
+<td><code>0.1</code></td>
+<td>Self-calibrated black point cap as a fraction of out_max</td>
+</tr>
+<tr>
+<td><code>selfcal_black_k_sweep</code></td>
+<td><code>_(empty)_</code></td>
+<td>Comma-separated black point k values: writes one extra uint16 stack per k for inspection</td>
 </tr>
 <tr>
 <td><code>denoise_recast_use_tile_levels</code></td>
@@ -6654,7 +6706,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="pipeline">Pipeline<a class="headerlink" href="#pipeline" title="Permanent link">&para;</a></h2>
-<p><em>13 parameter(s) in stage <code>pipeline</code>.</em></p>
+<p><em>14 parameter(s) in stage <code>pipeline</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -6728,6 +6780,11 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td><code>pipeline_selected_scenes</code></td>
 <td><code>_(empty)_</code></td>
 <td>Comma-separated scenes to process (empty = all)</td>
+</tr>
+<tr>
+<td><code>recipe_id</code></td>
+<td><code>_(empty)_</code></td>
+<td>Recipe or preset these processing settings came from (set when one is applied; recorded with any setting changed since in the OME-Zarr provenance)</td>
 </tr>
 </tbody>
 </table>
@@ -6823,7 +6880,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 <tr>
 <td><code>post_chunk_mode</code></td>
 <td><code>auto</code></td>
-<td>Chunking mode: auto, fixed, or nvme</td>
+<td>Chunking mode: auto (targets ~16 MB per chunk, fastest to read), fixed (xy_chunk/z_chunk), or nvme (one chunk per volume - fastest to write, ~7x slower to read)</td>
 </tr>
 <tr>
 <td><code>post_xy_chunk</code></td>
@@ -6832,8 +6889,8 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tr>
 <tr>
 <td><code>post_z_chunk</code></td>
-<td><code>64</code></td>
-<td>Z chunk size for zarr</td>
+<td><code>8</code></td>
+<td>Z chunk size for zarr (fixed mode). 8 planes is ~14 MB on a 917x958 uint16 stack, which reads fastest</td>
 </tr>
 <tr>
 <td><code>post_full_xy_chunk</code></td>
@@ -6878,7 +6935,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 <tr>
 <td><code>post_zarr_format</code></td>
 <td><code>2</code></td>
-<td>Zarr format version (2 or 3)</td>
+<td>Zarr format version: 2 (default), or 3 to write level 0 as a shard of the source TIFF's zstd strips - much faster to write, much slower to scrub a full-resolution 3D view</td>
 </tr>
 <tr>
 <td><code>post_output_dir_name</code></td>

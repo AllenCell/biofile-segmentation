@@ -309,6 +309,26 @@
     </li>
     </ul>
                   </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../claude-assistant/">Ask Claude (GUI assistant)</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../claude-assistant/#what-you-need">What you need</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../claude-assistant/#how-it-works">How it works</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../claude-assistant/#what-claude-can-run">What Claude can run</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../claude-assistant/#recipes-settings-reused-across-sessions">Recipes: settings reused across sessions</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../claude-assistant/#denoise-contrast-self-calibrated-by-default">Denoise contrast: self-calibrated by default</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../claude-assistant/#files-it-writes">Files it writes</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../claude-assistant/#settings">Settings</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../claude-assistant/#for-developers">For developers</a>
+    </li>
+    </ul>
+                  </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../troubleshooting/">Troubleshooting</a>
     <ul>
     <li class="toctree-l2"><a class="reference internal" href="../../troubleshooting/#table-of-contents">Table of Contents</a>
@@ -1234,6 +1254,8 @@
     <li class="toctree-l2"><a class="reference internal" href="../../cli/#output-expectations">Output expectations</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../cli/#analytics-cross-run-feature-catalog">Analytics (cross-run feature catalog)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../cli/#presets-validated-recipes">Presets (validated recipes)</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../cli/#timelapse-interval-profiling-nd2-and-czi">Timelapse interval profiling (ND2 and CZI)</a>
         <ul>
@@ -3273,9 +3295,9 @@ synthetic fixtures in <code>tests/conftest.py</code> instead of reading checked-
 <a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>test_segment.py
 </code></pre></div>
 <h3 id="test-functions">Test Functions<a class="headerlink" href="#test-functions" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="k">def</span><span class="w"> </span><span class="nf">test_</span><span class="o">&lt;</span><span class="n">function_name</span><span class="o">&gt;</span><span class="n">_</span><span class="o">&lt;</span><span class="n">scenario</span><span class="o">&gt;</span><span class="p">():</span>
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="w">    </span><span class="sd">"""Test &lt;what is being tested&gt;."""</span>
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>    <span class="k">pass</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>def test_&lt;function_name&gt;_&lt;scenario&gt;():
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>    """Test &lt;what is being tested&gt;."""
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>    pass
 </code></pre></div>
 <p><strong>Pattern:</strong> <code>test_&lt;what&gt;_&lt;condition&gt;_&lt;expected&gt;</code></p>
 <p><strong>Examples:</strong>
@@ -3290,9 +3312,9 @@ synthetic fixtures in <code>tests/conftest.py</code> instead of reading checked-
 <a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="w">    </span><span class="sd">"""Test cropping does not change the volume dtype."""</span>
 <a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a>
 <a id="__codelineno-6-11" name="__codelineno-6-11" href="#__codelineno-6-11"></a><span class="c1"># Bad</span>
-<a id="__codelineno-6-12" name="__codelineno-6-12" href="#__codelineno-6-12"></a><span class="k">def</span><span class="w"> </span><span class="nf">test_function1</span><span class="p">():</span>  <span class="c1"># Too generic</span>
-<a id="__codelineno-6-13" name="__codelineno-6-13" href="#__codelineno-6-13"></a><span class="k">def</span><span class="w"> </span><span class="nf">test_parse</span><span class="p">():</span>      <span class="c1"># Unclear what's being tested</span>
-<a id="__codelineno-6-14" name="__codelineno-6-14" href="#__codelineno-6-14"></a><span class="k">def</span><span class="w"> </span><span class="nf">test_bug_fix</span><span class="p">():</span>    <span class="c1"># No context</span>
+<a id="__codelineno-6-12" name="__codelineno-6-12" href="#__codelineno-6-12"></a><span class="k">def</span><span class="w"> </span><span class="nf">test_function1</span><span class="p">():</span> <span class="o">...</span>  <span class="c1"># Too generic</span>
+<a id="__codelineno-6-13" name="__codelineno-6-13" href="#__codelineno-6-13"></a><span class="k">def</span><span class="w"> </span><span class="nf">test_parse</span><span class="p">():</span> <span class="o">...</span>      <span class="c1"># Unclear what's being tested</span>
+<a id="__codelineno-6-14" name="__codelineno-6-14" href="#__codelineno-6-14"></a><span class="k">def</span><span class="w"> </span><span class="nf">test_bug_fix</span><span class="p">():</span> <span class="o">...</span>    <span class="c1"># No context</span>
 </code></pre></div></p>
 <h3 id="test-classes-optional">Test Classes (Optional)<a class="headerlink" href="#test-classes-optional" title="Permanent link">&para;</a></h3>
 <p>Use classes to group related tests:</p>
