@@ -3317,6 +3317,7 @@ def write_omezarr(
     nvcomp_device_ids: list[int] | None = None,
     is_mask: bool = False,
     voxel_size_um: tuple[float, float, float] | None = None,
+    run_provenance: dict[str, Any] | None = None,
 ) -> None:
     """
     Write (t,c,z,y,x) dask array to OME-Zarr format.
@@ -3389,7 +3390,13 @@ def write_omezarr(
         voxel_size_um=voxel_size_um,
         channel_labels=[str(channel_label)] if (channel_label is not None and not is_mask) else None,
     )
-    write_ome_metadata(root, multiscales, omero, image_label=image_label)
+    write_ome_metadata(
+        root,
+        multiscales,
+        omero,
+        bfs=build_bfs_provenance(run_provenance=run_provenance) if run_provenance else None,
+        image_label=image_label,
+    )
 
     try:
         zarr.consolidate_metadata(root)
@@ -3420,6 +3427,7 @@ def convert_single_file(
     zarr_format: int | None = None,
     is_mask: bool = False,
     voxel_size_um: tuple[float, float, float] | None = None,
+    run_provenance: dict[str, Any] | None = None,
 ) -> Path:
     """
     Convert a single TIFF/ND2/CZI file to OME-Zarr.
@@ -3454,6 +3462,8 @@ def convert_single_file(
         Channel label for filename and metadata
     zarr_format : int, optional
         Zarr version (2 or 3)
+    run_provenance : dict, optional
+        Run record (bfs2.recipes.run_provenance), written to the store's ``bfs.run`` block
 
     Returns
     -------
@@ -3542,6 +3552,7 @@ def convert_single_file(
             zarr_format=zarr_format,
             is_mask=is_mask,
             voxel_size_um=voxel_size_um,
+            run_provenance=run_provenance,
         )
 
     return out_path
@@ -3565,6 +3576,7 @@ def _convert_file_worker(
     zarr_format: int | None,
     is_mask: bool = False,
     voxel_size_um: tuple[float, float, float] | None = None,
+    run_provenance: dict[str, Any] | None = None,
 ) -> str | None:
     """
     Worker function for parallel file conversion.
@@ -3599,6 +3611,7 @@ def _convert_file_worker(
             zarr_format=zarr_format,
             is_mask=is_mask,
             voxel_size_um=voxel_size_um,
+            run_provenance=run_provenance,
         )
         return None
 
@@ -3837,6 +3850,7 @@ def convert_folder(
             enable_sharding=enable_sharding,
             shard_z_blocks=shard_z_blocks,
             voxel_size_um=voxel_size_um,
+            run_provenance=run_provenance,
         )
 
     # Standard conversion (one zarr per file)
@@ -3868,6 +3882,7 @@ def convert_folder(
                     zarr_format=zarr_format,
                     is_mask=is_mask,
                     voxel_size_um=voxel_size_um,
+                    run_provenance=run_provenance,
                 )
                 success_count += 1
                 if output_callback:
@@ -3896,6 +3911,7 @@ def convert_folder(
             zarr_format=zarr_format,
             is_mask=is_mask,
             voxel_size_um=voxel_size_um,
+            run_provenance=run_provenance,
         )
 
         with ThreadPoolExecutor(max_workers=workers) as executor:
@@ -5017,6 +5033,7 @@ def _convert_with_time_combine(
     enable_sharding: bool = False,
     shard_z_blocks: int | None = None,
     voxel_size_um: tuple[float, float, float] | None = None,
+    run_provenance: dict[str, Any] | None = None,
 ) -> ConvertFolderSummary:
     """
     Convert files with timepoint combination.
@@ -5149,6 +5166,7 @@ def _convert_with_time_combine(
                 is_mask=is_mask,
                 voxel_size_um=voxel_size_um,
                 overwrite=overwrite,
+                run_provenance=run_provenance,
             )
             concat_success += 1
             if output_callback:
@@ -5192,6 +5210,7 @@ def _concatenate_timepoint_zarrs(
     is_mask: bool = False,
     voxel_size_um: tuple[float, float, float] | None = None,
     overwrite: bool = False,
+    run_provenance: dict[str, Any] | None = None,
 ) -> None:
     """
     Concatenate individual timepoint zarrs into single time series.
@@ -5285,7 +5304,13 @@ def _concatenate_timepoint_zarrs(
             voxel_size_um=voxel_size_um,
             channel_labels=[str(channel_token)] if (channel_token is not None and not is_mask) else None,
         )
-        write_ome_metadata(root, multiscales, omero, image_label=image_label)
+        write_ome_metadata(
+            root,
+            multiscales,
+            omero,
+            bfs=build_bfs_provenance(run_provenance=run_provenance) if run_provenance else None,
+            image_label=image_label,
+        )
 
         try:
             zarr.consolidate_metadata(root)

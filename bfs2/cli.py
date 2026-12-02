@@ -25,6 +25,7 @@ import signal
 import sys
 import threading
 import time
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
@@ -1110,6 +1111,7 @@ class BFS2CLI:
         self.beaker = BeakerCommands()
         self.analytics = AnalyticsCommands()
         self.tune = TuneCommands()
+        self.recipes = RecipeCommands()
         from .training.examples import TrainingExampleCommands
 
         self.examples = TrainingExampleCommands()
@@ -3300,6 +3302,30 @@ class BFS2CLI:
             if preset["warning"]:
                 print(f"    Warning: {preset['warning']}")
 
+    def assistant_mcp(self, project: str, params_csv: str = "") -> None:
+        """Serve the Claude assistant's ``bfs_*`` tools over stdio for one project.
+
+        The GUI's Claude window starts these tools itself. This command gives a Claude Code
+        session the same tools, e.g. on a workstation authoring the workflow recipes. Every run
+        the session starts is logged, with its QC, in the recipe store, where it can become a
+        recipe. Register it once:
+
+            claude mcp add bfs -- bfs assistant_mcp --project /path/to/project
+
+        ``params_csv`` defaults to ``<project>/configs/processing_parameters.csv``, which must exist
+        (``bfs recipes prepare`` or the GUI's Save makes it). Parameter changes are applied to that
+        file as the GUI applies them with auto-apply on.
+        """
+        from .ui.assistant.server import create_server
+        from .ui.assistant.session import AssistantSession
+        from .ui.assistant.tools import AssistantTools
+
+        root = Path(project).expanduser().resolve()
+        csv = Path(params_csv).expanduser().resolve() if params_csv else root / "configs" / "processing_parameters.csv"
+        if not csv.is_file():
+            raise ValueError(f"No parameters file at {csv}. Run `bfs recipes prepare` or save one from the GUI first.")
+        create_server(AssistantTools(AssistantSession(root, csv))).run("stdio")
+
     def formats(self) -> None:
         """Show which microscope formats this install can read."""
         from .io.formats import (
@@ -4179,7 +4205,7 @@ class BFS2CLI:
             project_dir: Project directory containing TIFF folders
             output_dir_name: Subdirectory name for zarr output (default: ZarrOut)
             xy_chunk: XY chunk size for zarr (default: 1024)
-            z_chunk: Z chunk size for zarr (default: 64)
+            z_chunk: Z chunk size for zarr (default: 8)
             clevel: Compression level 0-5 (default: 1)
             threads: Threads per worker (default: 8)
             workers: Parallel workers (default: 4)
@@ -6815,6 +6841,140 @@ class BeakerCommands:
         from .beaker import get_workload_status
 
         get_workload_status(experiment_id, workspace=workspace)
+
+
+class RecipeCommands:
+    """Recipes shipped with BFS2, each bound to the example dataset it was validated on.
+
+    A shipped recipe (``bfs2/recipe_library/<id>/``) is what a workflow guide runs: its processing
+    settings, the example dataset's own settings and file list (``s3://`` or ``https://`` inputs), and
+    the evidence its author recorded. ``draft`` recipes carry the guide's starter settings and have not
+    been run to a validated result yet. The assistant finds shipped recipes like the user's own.
+
+    Examples:
+        bfs recipes list
+        bfs recipes check 40x-spinning-disk-seg-track
+        bfs recipes prepare 40x-spinning-disk-seg-track /path/to/new/project
+        bfs recipes export my_validated_recipe --as-id 40x-spinning-disk-seg-track
+        bfs recipes draft lls-seg-track --uris s3://bucket/lls.czi --stages preprocess,segment,features,track
+    """
+
+    def list(self) -> None:
+        """List shipped recipes with their status, dataset and evidence."""
+        from .recipes import MemoryStore
+
+        store = MemoryStore()
+        shipped = store.shipped_recipes()
+        print(f"\nShipped recipes in {store.library}")
+        if not shipped:
+            print("  None.")
+            return
+        for recipe in shipped:
+            stats = store.validation(recipe)
+            uris = (recipe.get("dataset") or {}).get("uris") or []
+            print(f"  {recipe['recipe_id']} [{recipe.get('status')}, revision {recipe.get('revision', 0)}]")
+            print(f"    {stats['n_runs_ok']} run(s) ok, {stats['n_runs_failed']} failed. Guide: {recipe.get('doc')}")
+            if uris:
+                print(f"    Example data: {uris[0]}" + (f" (+{len(uris) - 1} more)" if len(uris) > 1 else ""))
+
+    def prepare(self, recipe_id: str, project: str, force: bool = False) -> None:
+        """Make a project that runs a shipped recipe on its example dataset.
+
+        Writes ``<project>/configs/processing_parameters.csv`` (registry defaults, the example's
+        dataset settings and the recipe's settings) and ``<project>/paths_csv/file_list.csv``, then
+        prints the ``bfs batch`` command. Reading data that is not public yet needs AWS credentials
+        in the environment; BFS2 reads ``s3://`` anonymously when none are set.
+        """
+        from .recipes import MemoryStore
+
+        made = MemoryStore().prepare_project(recipe_id, project, force=force)
+        print(f"Prepared {recipe_id} ({made['status']}) in {Path(made['params_csv']).parents[1]}")
+        if made["status"] != "validated":
+            print("  This recipe is a draft: its settings have not been run to a validated result yet.")
+        print(f"  Guide: {made['doc']}")
+        stages = ",".join(MemoryStore().shipped(recipe_id).get("stages") or []) or "preprocess,segment,features"
+        print(
+            f"\nRun it:\n  bfs batch {made['params_csv']} {made['file_list_csv']} "
+            f"--output-dir {Path(made['params_csv']).parents[1]} --stages {stages} --gpu=True"
+        )
+
+    def check(self, recipe_id: str) -> int:
+        """Read the metadata of a shipped recipe's example inputs.
+
+        Proves each input can be read from this machine (credentials, network) before a long run,
+        and prints what the guide states about the data: channels, voxel size, shape, timepoints,
+        scenes and frame interval. Exits 1 when any input cannot be read.
+        """
+        from .io.metadata_extractor import extract_metadata
+        from .recipes import MemoryStore, describe_fingerprint, fingerprint_from_metadata
+
+        recipe = MemoryStore().shipped(recipe_id)
+        uris = (recipe.get("dataset") or {}).get("uris") or []
+        if not uris:
+            raise ValueError(f"{recipe_id} names no example inputs.")
+        failed = 0
+        for uri in uris:
+            try:
+                meta = extract_metadata(uri)
+            except Exception as exc:  # noqa: BLE001 - each input is reported, and the exit code counts them
+                failed += 1
+                print(f"  FAILED {uri}\n    {type(exc).__name__}: {exc}")
+                continue
+            print(f"  ok {uri}\n    {describe_fingerprint(fingerprint_from_metadata(meta))}")
+            print(
+                f"    {meta.n_timepoints} timepoint(s), {meta.n_scenes} scene(s), shape {list(meta.shape)}, "
+                f"channels {meta.channel_names}"
+            )
+        if failed:
+            print(
+                f"\n{failed} of {len(uris)} input(s) could not be read. Data that is not public yet needs AWS "
+                "credentials in the environment (AWS_PROFILE, or AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY)."
+            )
+        return 1 if failed else 0
+
+    def draft(
+        self,
+        recipe_id: str,
+        uris: str | Sequence[str],
+        name: str = "",
+        stages: str | Sequence[str] = "preprocess,segment,features",
+        starter: str = "",
+    ) -> None:
+        """Start a shipped draft for a workflow guide: its starter settings bound to example inputs.
+
+        ``recipe_id`` is the guide's name (``docs/workflows/training/<recipe_id>.md``); ``uris`` are the
+        example's s3:// or https:// inputs, comma-separated. The starter settings default to the guide's
+        ``configs/<recipe_id>.csv``. Run from a repository checkout: the draft is written into its
+        ``bfs2/recipe_library``.
+        """
+        from .recipes import MemoryStore
+
+        def as_list(value: str | Sequence[str]) -> list[str]:
+            return [v.strip() for v in (value.split(",") if isinstance(value, str) else value) if v.strip()]
+
+        repo = Path(__file__).resolve().parents[1]
+        doc = f"docs/workflows/training/{recipe_id}.md"
+        starter_csv = (
+            Path(starter) if starter else repo / "docs" / "workflows" / "training" / "configs" / f"{recipe_id}.csv"
+        )
+        folder = MemoryStore().draft(
+            recipe_id, as_list(uris), starter_csv, name=name or recipe_id, doc=doc, stages=as_list(stages)
+        )
+        print(f"Drafted {recipe_id} in {folder}")
+
+    def export(self, recipe_id: str, as_id: str, drop: str | Sequence[str] = "", notes: str | None = None) -> None:
+        """Write a recipe you validated into the shipped library as ``as_id`` (a new revision if it exists).
+
+        The recipe's source run must have read its inputs from URLs (``s3://``/``https://``), and no
+        setting may name a file on this machine; ``--drop a,b`` leaves out settings the example does not
+        need. Commit ``bfs2/recipe_library/<as_id>/`` with the guide that uses it.
+        """
+        from .recipes import MemoryStore
+
+        # Fire hands `--drop a,b` over as a tuple; a single name arrives as a string.
+        names = [str(n).strip() for n in (drop.split(",") if isinstance(drop, str) else drop) if str(n).strip()]
+        folder = MemoryStore().export(recipe_id, as_id, drop=names, notes=notes)
+        print(f"Exported {recipe_id} to {folder}")
 
 
 class TuneCommands:

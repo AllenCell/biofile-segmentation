@@ -229,6 +229,7 @@ class CSVParityBFS2CLI:
         self.tune = self._base.tune
         self.analytics = self._base.analytics
         self.examples = self._base.examples
+        self.recipes = self._base.recipes
 
     def __getattr__(self, name: str) -> Any:
         """Delegate attribute access for base-CLI internals to the composed instance.
@@ -278,6 +279,15 @@ class CSVParityBFS2CLI:
         command.
         """
         return self._base.presets(*args, **kwargs)
+
+    def assistant_mcp(self, *args: Any, **kwargs: Any) -> None:
+        """Delegate ``assistant_mcp`` (the assistant's tools over stdio) to ``BFS2CLI``.
+
+        Fire only exposes commands that are explicitly defined on the composed
+        console class, so ``__getattr__`` alone is not enough to surface this
+        command.
+        """
+        return self._base.assistant_mcp(*args, **kwargs)
 
     def profile_timing(self, *args: Any, **kwargs: Any) -> None:
         """Delegate the ``profile-timing`` timelapse interval CLI to ``BFS2CLI``.

@@ -97,6 +97,18 @@ def test_reopening_an_unchanged_project_leaves_its_csv_untouched(workspace):
     assert csv.stat().st_mtime_ns == stamp and _csvs(base) == files
 
 
+def test_a_project_whose_csv_is_malformed_still_opens(workspace):
+    """The project_root sync cannot rewrite a CSV without the Parameter/Value header; the project opens anyway."""
+    base, last = workspace
+    project = base / "projM"
+    csv = project / "configs" / "processing_parameters.csv"
+    csv.parent.mkdir(parents=True)
+    csv.write_text("name,setting\nraw,D:/real/data.nd2\n", encoding="utf-8")
+    at = _open(last, project)
+    assert str(at.session_state["project_root"]) == str(project)
+    assert csv.read_text(encoding="utf-8") == "name,setting\nraw,D:/real/data.nd2\n", "the unreadable CSV was rewritten"
+
+
 def test_migration_ignores_row_order_and_writes_no_dated_copy(tmp_path):
     csv = tmp_path / "configs" / "processing_parameters.csv"
     ensure_default_params(csv)

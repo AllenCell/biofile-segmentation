@@ -377,3 +377,16 @@ class TestPackagedParamsCsvIntegrity:
 
     def test_uses_lf_line_endings(self) -> None:
         assert b"\r\n" not in PACKAGED_PARAMS_CSV.read_bytes()
+
+
+@pytest.mark.unit
+def test_load_params_csv_keeps_values_as_written_when_all_are_numeric(tmp_path: Path):
+    """pandas typed an all-numeric Value column as float, so a channel index "1" read back as "1.0"."""
+    from bfs2.config.params_io import load_params_csv
+
+    csv_path = tmp_path / "example_params.csv"
+    csv_path.write_text(
+        "Parameter,Value,Stage,Description\nnuclei_channel_index,1,io,d\nvoxel_xy_um,0.108,metadata,d\n",
+        encoding="utf-8",
+    )
+    assert load_params_csv(csv_path) == {"nuclei_channel_index": "1", "voxel_xy_um": "0.108"}

@@ -355,3 +355,31 @@ def test_partial_tail_reads_keep_topping_up_until_complete(monkeypatch):
     assert len(calls) > 2  # more than one top-up was required
     assert all(off + size <= needed for off, size in calls)  # never over-reads
     assert calls[0] == (0, needed - 64)
+
+
+@pytest.mark.unit
+def test_open_remote_binary_names_the_block_size_each_filesystem_takes(monkeypatch):
+    """fsspec.open hands extra keywords to the filesystem. S3FileSystem has no ``block_size``: the key reached
+    aiobotocore's session and raised, so every s3:// ND2 read failed before it sent a request."""
+    import fsspec
+
+    from bfs2.io import remote_file_utils as rfu
+
+    calls = []
+
+    class Opened:
+        def open(self):
+            return "handle"
+
+    def fake_open(url, **kwargs):
+        calls.append((url, kwargs))
+        return Opened()
+
+    monkeypatch.setattr(fsspec, "open", fake_open)
+    monkeypatch.setattr(rfu, "_s3_storage_options", lambda: {"anon": True})
+    assert rfu.open_remote_binary("s3://bucket/plate.nd2", 1024) == "handle"
+    assert rfu.open_remote_binary("https://host/plate.nd2", 2048) == "handle"
+    assert calls == [
+        ("s3://bucket/plate.nd2", {"mode": "rb", "default_block_size": 1024, "anon": True}),
+        ("https://host/plate.nd2", {"mode": "rb", "block_size": 2048}),
+    ]

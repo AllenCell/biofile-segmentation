@@ -823,7 +823,7 @@ class PostprocessParameters:
 
     # Conversion settings
     post_xy_chunk: int = 1024
-    post_z_chunk: int = 64
+    post_z_chunk: int = 8
     post_clevel: int = 1  # Compression level 0-5
     post_threads: int = 8
     post_workers: int = 4

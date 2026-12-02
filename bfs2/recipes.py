@@ -18,7 +18,19 @@ Layout under :func:`memory_root` (``BFS_MEMORY_DIR``, default ``~/.bfs/memory``)
     recipes/<recipe_id>.json     fingerprint, environment, status, notes, source run
     recipes/<recipe_id>.csv      the processing parameters
     runs/<YYYY-MM-DD>/<run_id>.json and .csv   run log and its parameters
+    runs/<YYYY-MM-DD>/<run_id>.files.csv       the file list the run read (runs the assistant starts)
     known_bad.jsonl              settings that failed, with the reason
+
+Recipes shipped with BFS2 live in :func:`library_root` (``bfs2/recipe_library``), read-only,
+one folder per workflow guide::
+
+    <recipe_id>/recipe.json          status (draft or validated), revision, dataset URIs, evidence, guide
+    <recipe_id>/params.csv           the processing settings
+    <recipe_id>/example_params.csv   the example dataset's own settings (channels, calibration, crops)
+    <recipe_id>/file_list.csv        the example's inputs, as s3:// or https:// URLs
+
+A shipped recipe is found, applied and counted like the user's own; ``bfs recipes export`` writes
+one from a recipe the user validated, and ``bfs recipes prepare`` makes a project from one.
 
 Plain files replaced atomically: the store may live on an SMB share, where SQLite
 locking is unreliable. Validation counts are derived from the run logs, never
@@ -46,10 +58,13 @@ from typing import Any
 
 from bfs2.config._default_params import DEFAULT_PARAMS
 from bfs2.config.params_io import load_params_csv
+from bfs2.utils.path_utils import atomic_replace
 
 logger = logging.getLogger(__name__)
 
 MEMORY_ENV = "BFS_MEMORY_DIR"
+#: Overrides where shipped recipes are read from (tests, and a checkout exporting into its own tree).
+LIBRARY_ENV = "BFS_RECIPE_LIBRARY"
 
 #: Registry stages a recipe carries. Paths, channel roles (io), calibration (metadata), crop
 #: boxes, pipeline toggles, packaging and display settings belong to a dataset or a run: they are
@@ -75,15 +90,42 @@ QC_MASKS = 40
 
 RUN_OUTCOMES = ("ok", "failed", "qc_fail", "stopped")
 RECIPE_STATUSES = ("candidate", "validated", "retired")
+#: A shipped recipe is a ``draft`` (starter settings bound to its example dataset, not yet run to a
+#: validated result) until ``bfs recipes export`` replaces it with a validated recipe and its evidence.
+SHIPPED_STATUSES = ("draft", "validated")
 #: The parameter that names the recipe a parameters file came from; OME-Zarr provenance reads it.
 RECIPE_PARAM = "recipe_id"
 #: Set by the assistant for the ``bfs batch`` it starts, so the outputs name the logged run.
 RUN_ID_ENV = "BFS_RUN_ID"
+#: Settings that name this machine's project; never shipped, always set by ``prepare_project``.
+PROJECT_PARAMS = frozenset({"project_root", "file_list_csv", RECIPE_PARAM})
+_URL = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
+#: What a shipped example's inputs may be: storage a reader can fetch from anywhere.
+_FETCHABLE = re.compile(r"^(s3|gs|https?)://", re.IGNORECASE)
 
 
 def memory_root() -> Path:
     configured = os.environ.get(MEMORY_ENV, "").strip()
     return Path(configured).expanduser() if configured else Path.home() / ".bfs" / "memory"
+
+
+def library_root() -> Path:
+    """Where shipped recipes live: ``bfs2/recipe_library/<recipe_id>/`` unless ``BFS_RECIPE_LIBRARY`` says otherwise."""
+    configured = os.environ.get(LIBRARY_ENV, "").strip()
+    return Path(configured).expanduser() if configured else Path(__file__).resolve().parent / "recipe_library"
+
+
+def is_local_path(value: str) -> bool:
+    """True for an absolute path on this machine (``/data``, ``C:\\data``, ``\\\\server\\share``, ``~``);
+    False for URLs (``s3://``, ``https://``), relative names and empty values."""
+    text = str(value).strip()
+    if not text:
+        return False
+    if text.lower().startswith("file:") or re.match(r"^[A-Za-z]:", text):
+        return True  # file:// URLs and drive letters (C:\\, C:/, C://) name this machine's disk
+    if _URL.match(text):
+        return False
+    return text.startswith(("/", "\\", "~"))
 
 
 def recipe_param_names() -> frozenset[str]:
@@ -122,7 +164,7 @@ def run_provenance(params: dict[str, Any], store: MemoryStore | None = None) -> 
         block["recipe_id"] = recipe_id
         store = store or MemoryStore()
         try:
-            path = store._recipe_path(recipe_id).with_suffix(".csv")
+            path = store.recipe_csv_path(recipe_id)
             block["recipe_sha256"] = params_digest(path.read_text(encoding="utf-8"))
             block["recipe_modified_params"] = sorted(recipe_differences(store.recipe_params(recipe_id), params))
         except (OSError, ValueError):
@@ -135,7 +177,9 @@ def _atomic_write(path: Path, text: str) -> None:
     tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
     try:
         tmp.write_text(text, encoding="utf-8")
-        os.replace(tmp, path)
+        # Retries while another handle briefly holds the destination (a reader, or a virus scanner),
+        # which fails a plain os.replace on Windows with WinError 5.
+        atomic_replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -417,8 +461,10 @@ class RecipeRefused(ValueError):
 class MemoryStore:
     """Run logs, recipes and known-bad settings under one root folder."""
 
-    def __init__(self, root: Path | str | None = None) -> None:
+    def __init__(self, root: Path | str | None = None, library: Path | str | None = None) -> None:
         self.root = Path(root) if root else memory_root()
+        #: Recipes shipped with BFS2: read-only, found and applied like the user's own.
+        self.library = Path(library) if library else library_root()
 
     # -------------------------------------------------------------- config
     def config(self) -> dict[str, Any]:
@@ -446,11 +492,13 @@ class MemoryStore:
         host = re.sub(r"[^A-Za-z0-9-]+", "", socket.gethostname())[:16] or "host"
         return f"{datetime.now():%Y%m%d-%H%M%S}-{host}-{uuid.uuid4().hex[:4]}"
 
-    def record_run(self, run: dict[str, Any], params_text: str) -> Path:
-        """Write a run log and the parameters it ran with."""
+    def record_run(self, run: dict[str, Any], params_text: str, files_text: str | None = None) -> Path:
+        """Write a run log, the parameters it ran with and, when given, the file list it ran on."""
         self._ensure_config()
         folder = _run_folder(self.root, run["run_id"])
         _atomic_write(folder / f"{run['run_id']}.csv", params_text)
+        if files_text is not None:
+            _atomic_write(folder / f"{run['run_id']}.files.csv", files_text)
         path = folder / f"{run['run_id']}.json"
         _atomic_write(path, json.dumps(run, indent=1, default=str) + "\n")
         return path
@@ -475,20 +523,50 @@ class MemoryStore:
             raise ValueError(f"Unknown recipe {recipe_id!r}.")
         return self.root / "recipes" / f"{recipe_id}.json"
 
+    def _shipped(self, recipe_id: str) -> dict[str, Any] | None:
+        self._recipe_path(recipe_id)  # validates the id
+        path = self.library / recipe_id / "recipe.json"
+        recipe = _read_json(path) if path.is_file() else None
+        if recipe is None:
+            return None
+        return {**recipe, "recipe_id": recipe_id, "source": "shipped"}
+
+    def shipped(self, recipe_id: str) -> dict[str, Any]:
+        """The shipped recipe ``recipe_id``, even when one of the user's recipes has the same id."""
+        recipe = self._shipped(recipe_id)
+        if recipe is None:
+            raise RecipeRefused(f"{recipe_id} is not a shipped recipe; `bfs recipes list` shows them.")
+        return recipe
+
+    def shipped_recipes(self) -> list[dict[str, Any]]:
+        if not self.library.is_dir():
+            return []
+        found = (self._shipped(d.name) for d in sorted(self.library.iterdir()) if re.fullmatch(r"[a-z0-9_-]+", d.name))
+        return [r for r in found if r]
+
     def recipes(self) -> list[dict[str, Any]]:
+        """The user's recipes, then shipped ones (a user's recipe of the same id takes precedence)."""
         folder = self.root / "recipes"
         found = (_read_json(p) for p in sorted(folder.glob("*.json"))) if folder.is_dir() else iter(())
-        return [r for r in found if r and r.get("recipe_id")]
+        own = [r for r in found if r and r.get("recipe_id")]
+        taken = {r["recipe_id"] for r in own}
+        return own + [r for r in self.shipped_recipes() if r["recipe_id"] not in taken]
 
     def get_recipe(self, recipe_id: str) -> dict[str, Any]:
-        recipe = _read_json(self._recipe_path(recipe_id))
+        own = self._recipe_path(recipe_id)
+        recipe = _read_json(own) if own.exists() else self._shipped(recipe_id)
         if recipe is None:
             raise ValueError(f"No recipe {recipe_id!r}. bfs_find_recipe lists the saved ones.")
         return recipe
 
+    def recipe_csv_path(self, recipe_id: str) -> Path:
+        """The parameters file of the user's recipe, or of the shipped one when the user has none."""
+        own = self._recipe_path(recipe_id)
+        return own.with_suffix(".csv") if own.exists() else self.library / recipe_id / "params.csv"
+
     def recipe_params(self, recipe_id: str) -> dict[str, str]:
         """A recipe's saved parameters; a missing or empty file is an error, never "no settings"."""
-        path = self._recipe_path(recipe_id).with_suffix(".csv")
+        path = self.recipe_csv_path(recipe_id)
         if not path.is_file():
             raise ValueError(f"Recipe {recipe_id!r} has no parameters file at {path}.")
         params = load_params_csv(path)
@@ -510,7 +588,7 @@ class MemoryStore:
             raise RecipeRefused(f"Run {run_id} has no dataset fingerprint, so a recipe could never be matched to it.")
         base = _slug(name) or f"recipe_{run_id[:8]}"
         recipe_id, n = base, 1
-        while self._recipe_path(recipe_id).exists():
+        while self._recipe_path(recipe_id).exists() or (self.library / recipe_id).exists():
             n += 1
             recipe_id = f"{base}_{n}"
         params_text = (_run_folder(self.root, run_id) / f"{run_id}.csv").read_text(encoding="utf-8")
@@ -533,7 +611,7 @@ class MemoryStore:
 
     def promote(self, recipe_id: str, *, approved_by: str) -> dict[str, Any]:
         """Mark a candidate ``validated`` after the user approved it; its run must still pass QC."""
-        recipe = self.get_recipe(recipe_id)
+        recipe = self._own_recipe(recipe_id)
         if recipe.get("status") != "candidate":
             raise RecipeRefused(f"{recipe_id} is {recipe.get('status')}; only a candidate can be validated.")
         run = self.get_run(recipe["source_run"])
@@ -550,33 +628,59 @@ class MemoryStore:
         return recipe
 
     def retire(self, recipe_id: str) -> dict[str, Any]:
-        recipe = self.get_recipe(recipe_id)
+        recipe = self._own_recipe(recipe_id)
         recipe.update(status="retired", retired_at=datetime.now().isoformat(timespec="seconds"))
         _atomic_write(self._recipe_path(recipe_id), json.dumps(recipe, indent=1, default=str) + "\n")
         self.write_index()
         return recipe
 
-    def validation(self, recipe: dict[str, Any], runs: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-        """Counts from the run logs: the recipe's own run plus every run that used it unmodified."""
-        runs = self.runs() if runs is None else runs
-        used = [
+    def _own_recipe(self, recipe_id: str) -> dict[str, Any]:
+        recipe = self.get_recipe(recipe_id)
+        if recipe.get("source") == "shipped":
+            raise RecipeRefused(
+                f"{recipe_id} is shipped with BFS2 and read-only here; a new revision comes from "
+                "`bfs recipes export` of a recipe you validated."
+            )
+        return recipe
+
+    @staticmethod
+    def _used_runs(recipe: dict[str, Any], runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The recipe's own run and every run that used it unmodified; for a shipped recipe, less the runs its
+        export already counted (on the author's machine they are in the local log too)."""
+        shipped = recipe.get("source") == "shipped"
+        counted = set(recipe.get("evidence_runs") or []) if shipped else set()
+        return [
             r
             for r in runs
-            if r["run_id"] == recipe.get("source_run")
-            or (
-                (r.get("recipe") or {}).get("recipe_id") == recipe["recipe_id"]
-                # A run whose recipe could not be read cannot show it ran the recipe unchanged.
-                and (r.get("recipe") or {}).get("recipe_found", True)
-                and not (r.get("recipe") or {}).get("modified_params")
+            if r["run_id"] not in counted
+            and (
+                (not shipped and r["run_id"] == recipe.get("source_run"))
+                or (
+                    (r.get("recipe") or {}).get("recipe_id") == recipe["recipe_id"]
+                    # A run whose recipe could not be read cannot show it ran the recipe unchanged.
+                    and (r.get("recipe") or {}).get("recipe_found", True)
+                    and not (r.get("recipe") or {}).get("modified_params")
+                )
             )
         ]
+
+    def validation(self, recipe: dict[str, Any], runs: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        """Counts from the run logs: the recipe's own run plus every run that used it unmodified.
+        A shipped recipe adds the runs its author recorded when exporting it."""
+        runs = self.runs() if runs is None else runs
+        used = self._used_runs(recipe, runs)
         ok = sorted((r for r in used if r.get("outcome") == "ok"), key=lambda r: r.get("finished_at") or "")
+        shipped = recipe.get("validation") if recipe.get("source") == "shipped" else None
+        shipped = shipped if isinstance(shipped, dict) else {}
+        last_ok = (ok[-1].get("finished_at") or "")[:10] if ok else None
         return {
-            "n_runs_ok": len(ok),
-            "n_runs_failed": sum(1 for r in used if r.get("outcome") == "failed"),
-            "n_runs_qc_fail": sum(1 for r in used if r.get("outcome") == "qc_fail"),
-            "last_ok": (ok[-1].get("finished_at") or "")[:10] if ok else None,
-            "last_ok_env": ok[-1].get("env") if ok else recipe.get("env"),
+            "n_runs_ok": len(ok) + int(shipped.get("n_runs_ok") or 0),
+            "n_runs_failed": sum(1 for r in used if r.get("outcome") == "failed")
+            + int(shipped.get("n_runs_failed") or 0),
+            "n_runs_qc_fail": sum(1 for r in used if r.get("outcome") == "qc_fail")
+            + int(shipped.get("n_runs_qc_fail") or 0),
+            "last_ok": max(filter(None, (last_ok, shipped.get("last_ok"))), default=None),
+            "last_ok_env": ok[-1].get("env") if ok else shipped.get("last_ok_env") or recipe.get("env"),
         }
 
     def match(self, fingerprint: dict[str, Any]) -> list[dict[str, Any]]:
@@ -598,6 +702,7 @@ class MemoryStore:
                     "recipe_id": recipe["recipe_id"],
                     "name": recipe.get("name"),
                     "status": recipe.get("status"),
+                    "source": recipe.get("source", "own"),
                     "confidence": fit["confidence"],
                     "differences": fit["differences"],
                     "validation": stats,
@@ -653,6 +758,186 @@ class MemoryStore:
         updates[RECIPE_PARAM] = recipe_id
         update_params_in_csv(csv, updates, backup=True)
         return sorted(differences)
+
+    # -------------------------------------------------------------- shipped recipes
+    def export(self, recipe_id: str, as_id: str, *, drop: Sequence[str] = (), notes: str | None = None) -> Path:
+        """Write a recipe the user validated into the shipped library as ``as_id``: its settings
+        (``params.csv``), the dataset-specific settings of its source run (``example_params.csv``), the file
+        list that run read (``file_list.csv``) and a descriptor with the run's evidence (``recipe.json``).
+
+        Refused unless every input and setting a reader needs can be fetched from another machine:
+        a local path in the file list, or in a setting not named in ``drop``, stops the export.
+        """
+        import pandas as pd
+
+        recipe = self._own_recipe(recipe_id)
+        if recipe.get("status") != "validated":
+            raise RecipeRefused(f"{recipe_id} is {recipe.get('status')}: validate it in the Claude window first.")
+        self._recipe_path(as_id)  # validates the shipped id
+        run = self.get_run(recipe["source_run"])
+        if run.get("trial"):
+            raise RecipeRefused(
+                f"Run {run['run_id']} was a trial on a subset. Run the full example (not a trial) with this recipe "
+                "and propose that run, so the shipped file list is the example a reader runs."
+            )
+        files = _run_folder(self.root, run["run_id"]) / f"{run['run_id']}.files.csv"
+        if not files.is_file():
+            raise RecipeRefused(
+                f"Run {run['run_id']} did not record its file list; run the recipe again from the assistant and "
+                "propose that run instead."
+            )
+        frame = pd.read_csv(files, dtype=str, keep_default_na=False)
+        column = next((c for c in ("scene_path", "path", "file_path", "input_path") if c in frame.columns), None)
+        unfetchable = [(column, v) for v in (frame[column] if column else []) if not _FETCHABLE.match(v.strip())]
+        unfetchable += [(c, v) for c in frame.columns if c != column for v in frame[c] if is_local_path(v)]
+        if column is not None and frame.empty:
+            raise RecipeRefused(
+                f"Run {run['run_id']} recorded an empty file list, so the recipe would ship no example inputs. "
+                "Run the full example with this recipe and propose that run."
+            )
+        if column is None or unfetchable:
+            where = f", e.g. {unfetchable[0][0]}={unfetchable[0][1]!r}" if unfetchable else ": it has no path column"
+            raise RecipeRefused(
+                f"The file list cannot be read on another machine{where}. A shipped example must read inputs a reader "
+                "can fetch: point it at their s3:// or https:// URLs and run it again."
+            )
+        method_names = recipe_param_names()
+        method = {k: v for k, v in self.recipe_params(recipe_id).items() if k in method_names and k not in drop}
+        example = {
+            name: value
+            for name, value in self.run_params(run["run_id"]).items()
+            if name not in method_names and name not in PROJECT_PARAMS and name not in drop
+        }
+        local = sorted(name for name, value in {**method, **example}.items() if is_local_path(value))
+        if local:
+            raise RecipeRefused(
+                f"Setting(s) {', '.join(local)} name files on this machine. Upload them and set their s3:// or "
+                "https:// URL, or pass them in drop if the example does not need them."
+            )
+        previous = self._shipped(as_id) or {}
+        stats = self.validation(recipe)
+        descriptor = {
+            "recipe_id": as_id,
+            "name": recipe.get("name"),
+            "status": "validated",
+            "revision": int(previous.get("revision") or 0) + 1,
+            "exported_at": datetime.now().isoformat(timespec="seconds"),
+            "exported_from": recipe_id,
+            "approved_by": recipe.get("approved_by"),
+            "approved_at": recipe.get("approved_at"),
+            "source_run": run["run_id"],
+            "fingerprint": recipe.get("fingerprint"),
+            "env": recipe.get("env") or {},
+            "stages": recipe.get("stages") or [],
+            "notes": recipe.get("notes", "") if notes is None else notes,
+            "validation": {
+                k: stats[k] for k in ("n_runs_ok", "n_runs_failed", "n_runs_qc_fail", "last_ok", "last_ok_env")
+            },
+            # The runs those counts came from, so the author's machine does not count them again.
+            "evidence_runs": sorted(r["run_id"] for r in self._used_runs(recipe, self.runs())),
+            "expected": {"qc": (run.get("qc") or {}).get("metrics") or {}},
+            "dataset": {
+                **(previous.get("dataset") or {}),
+                "uris": list(frame[column]),
+            },
+            "doc": previous.get("doc") or f"docs/workflows/training/{as_id}.md",
+        }
+        folder = self.library / as_id
+        _atomic_write(folder / "params.csv", _params_csv_text(method))
+        _atomic_write(folder / "example_params.csv", _params_csv_text(example))
+        _atomic_write(folder / "file_list.csv", files.read_text(encoding="utf-8"))
+        _atomic_write(folder / "recipe.json", json.dumps(descriptor, indent=1, default=str) + "\n")
+        return folder
+
+    def draft(
+        self,
+        recipe_id: str,
+        uris: Sequence[str],
+        starter_csv: Path | str,
+        *,
+        name: str,
+        doc: str,
+        stages: Sequence[str],
+    ) -> Path:
+        """Start a shipped ``draft``: a guide's starter settings (its processing settings only) bound to the
+        example inputs it will be validated on. ``bfs recipes export`` later replaces it with a validated recipe."""
+        self._recipe_path(recipe_id)  # validates the id
+        folder = self.library / recipe_id
+        if folder.exists():
+            raise RecipeRefused(f"{folder} already exists; edit it, or export a validated recipe over it.")
+        inputs = [str(u).strip() for u in uris if str(u).strip()]
+        if not inputs or not all(_FETCHABLE.match(u) for u in inputs):
+            raise RecipeRefused("A draft's example inputs must be s3:// or https:// URLs a reader can fetch.")
+        starter = load_params_csv(Path(starter_csv))
+        if not starter:
+            raise RecipeRefused(f"No starter settings in {starter_csv}.")
+        names = recipe_param_names()
+        descriptor = {
+            "name": name,
+            "status": "draft",
+            "revision": 0,
+            "stages": list(stages),
+            "notes": "The guide's starter settings bound to its example data; not yet run to a validated result.",
+            "dataset": {
+                "uris": inputs,
+                "public": False,
+                "access": "Readable with AWS credentials until the paper is published, anonymously afterwards.",
+            },
+            "doc": doc,
+        }
+        _atomic_write(folder / "params.csv", _params_csv_text({k: v for k, v in starter.items() if k in names}))
+        _atomic_write(folder / "file_list.csv", "path,selected\n" + "".join(f"{u},True\n" for u in inputs))
+        _atomic_write(folder / "recipe.json", json.dumps(descriptor, indent=1) + "\n")
+        return folder
+
+    def prepare_project(self, recipe_id: str, project: Path | str, *, force: bool = False) -> dict[str, Any]:
+        """Make a project that runs a shipped recipe on its example dataset: the registry defaults, the
+        example's dataset settings and the recipe's settings in ``configs/processing_parameters.csv``, and
+        its file list in ``paths_csv/file_list.csv``. Existing files are kept unless ``force``."""
+        from bfs2.config.params_io import ensure_default_params, update_params_in_csv
+
+        recipe = self.shipped(recipe_id)
+        folder = self.library / recipe_id
+        if not (folder / "file_list.csv").is_file():
+            raise RecipeRefused(
+                f"{recipe_id} is not a shipped recipe with an example dataset; `bfs recipes list` shows them."
+            )
+        project = Path(project).expanduser().resolve()
+        params_csv = project / "configs" / "processing_parameters.csv"
+        files_csv = project / "paths_csv" / "file_list.csv"
+        existing = [p for p in (params_csv, files_csv) if p.exists()]
+        if existing and not force:
+            raise RecipeRefused(f"{existing[0]} already exists; pick a new project folder or pass force.")
+        # Read everything the project gets BEFORE removing anything: with force, a missing or empty
+        # recipe file would otherwise delete the user's project files and write nothing in their place.
+        shipped_params = folder / "params.csv"
+        recipe_settings = load_params_csv(shipped_params) if shipped_params.is_file() else {}
+        if not recipe_settings:
+            raise RecipeRefused(f"{recipe_id} ships no settings ({shipped_params} is missing or empty).")
+        example = folder / "example_params.csv"
+        method_names = recipe_param_names()
+        updates = {
+            **(load_params_csv(example) if example.is_file() else {}),
+            **{k: v for k, v in recipe_settings.items() if k in method_names},
+            "project_root": str(project),
+            "input_mode": "CSV File of Paths",
+            "file_list_csv": str(files_csv),
+            RECIPE_PARAM: recipe_id,
+        }
+        file_list = (folder / "file_list.csv").read_text(encoding="utf-8")
+        for path in existing:
+            path.unlink()
+        ensure_default_params(params_csv)
+        update_params_in_csv(params_csv, updates, backup=False)
+        _atomic_write(files_csv, file_list)
+        return {
+            "recipe_id": recipe_id,
+            "status": recipe.get("status"),
+            "params_csv": str(params_csv),
+            "file_list_csv": str(files_csv),
+            "dataset": recipe.get("dataset") or {},
+            "doc": recipe.get("doc"),
+        }
 
     # -------------------------------------------------------------- known bad
     def add_known_bad(self, run_id: str, names: Sequence[str], reason: str) -> dict[str, Any]:
@@ -721,12 +1006,28 @@ class MemoryStore:
         _atomic_write(self.root / "index.md", header + "".join(f"- {line}\n" for line in lines))
 
 
+def _params_csv_text(params: dict[str, str]) -> str:
+    """A parameters CSV (the registry's columns) holding ``params``, with each registered row's stage and description."""
+    import csv
+    import io
+
+    registry = {r["Parameter"]: r for r in DEFAULT_PARAMS}
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(["Parameter", "Value", "Stage", "Description"])
+    for name in sorted(params):
+        row = registry.get(name, {})
+        writer.writerow([name, params[name], row.get("Stage", ""), row.get("Description", "")])
+    return out.getvalue()
+
+
 def params_digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
 __all__ = [
     "DEFAULT_CONFIG",
+    "LIBRARY_ENV",
     "MEMORY_ENV",
     "RECIPE_PARAM",
     "RUN_ID_ENV",
@@ -738,6 +1039,8 @@ __all__ = [
     "env_changes",
     "env_warning",
     "fingerprint_from_metadata",
+    "is_local_path",
+    "library_root",
     "measure_qc",
     "memory_root",
     "params_digest",

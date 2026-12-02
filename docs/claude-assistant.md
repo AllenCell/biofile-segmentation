@@ -119,11 +119,47 @@ workstations and users:
   at least one object per mask, as a placeholder: set yours.
 - `index.md`: one line per recipe
 - `recipes/<id>.json` and `.csv`: fingerprint, environment, status, notes, and the parameters
-- `runs/<date>/<run_id>.json` and `.csv`: each run and its parameters
+- `runs/<date>/<run_id>.json` and `.csv`: each run and its parameters, with `.files.csv`,
+  the file list it read
 - `known_bad.jsonl`
 
 Files are replaced atomically and run counts are derived from the run logs, so two
 workstations logging runs at once cannot overwrite each other's counts.
+
+### Recipes shipped with BFS2
+
+The [training guides](workflows/training/index.md) come with **shipped recipes** in
+`bfs2/recipe_library/<id>/`, one per guide, each bound to the guide's example dataset:
+
+- `params.csv`: the processing settings;
+- `example_params.csv`: the example dataset's own settings (channels, calibration, crops);
+- `file_list.csv`: its inputs, as `s3://` or `https://` URLs;
+- `recipe.json`: status, revision, the dataset, the guide, and the evidence its author
+  recorded (validation counts, the QC of the run it came from, the environment).
+
+A shipped recipe is found, applied and counted like your own, and is read-only: you
+cannot validate or retire it. A *draft* holds a guide's starter settings and has not been
+run to a validated result yet; treat it like a candidate. To run a guide's example:
+
+```bash
+bfs recipes list
+bfs recipes check 40x-spinning-disk-seg-track     # can this machine read its inputs?
+bfs recipes prepare 40x-spinning-disk-seg-track my-40x
+```
+
+`prepare` writes a project whose parameters and file list run the example as its author
+did, and prints the `bfs batch` command. Data that is not public yet needs AWS credentials
+in the environment; BFS2 reads `s3://` anonymously when none are set.
+
+A guide's author makes its shipped recipe on the workstation with the example data, using
+the `/author-recipe` command in `.claude/commands/`: run the example headless through the
+assistant's tools, validate the result in the Claude window, then
+`bfs recipes export <your recipe> --as-id <guide>`. Export refuses a recipe whose file list
+or settings name a path on the author's machine.
+
+`bfs assistant_mcp --project <folder>` serves the Claude window's tools over stdio, so a
+Claude Code session can use them too:
+`claude mcp add bfs -- bfs assistant_mcp --project /path/to/project`.
 
 ## Denoise contrast: self-calibrated by default
 
