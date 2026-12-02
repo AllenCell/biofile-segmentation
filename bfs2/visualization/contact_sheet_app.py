@@ -11,6 +11,8 @@ remains unit-testable without them.
 from __future__ import annotations
 
 import logging
+import threading
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -48,13 +50,19 @@ def _to_numpy_timepoint(volume_obj: Any, t_idx: int) -> np.ndarray | None:
 
 
 def make_volume_provider(vis_state: Any) -> cs.VolumeProvider:
-    """Build a ``(scene_id, storage_timepoint) -> (intensity, mask, overlay_mask)`` provider.
+    """Build a ``(scene_id, storage_timepoint) -> (intensity, mask, overlay_mask, ...)`` provider.
 
     Loads each scene's volumes on demand via the napari position loader and caches
     the per-scene channel data so repeated objects in a scene reuse one load.
 
     ``overlay_mask`` is a second label volume when the session loaded one (a
-    nuclei mask beside a cell mask); it is ``None`` otherwise.
+    nuclei mask beside a cell mask); it is ``None`` otherwise. The last two
+    elements are the channels the two masks were loaded from, which is the
+    image channel each was segmented from and so the one its CNR is measured
+    against.
+
+    Safe to call from several threads at once: the export reads volumes
+    concurrently.
     """
     from bfs2.visualization.napari_viewer import load_position_data_auto
 
@@ -65,57 +73,74 @@ def make_volume_provider(vis_state: Any) -> cs.VolumeProvider:
     mask_channels = getattr(vis_state, "mask_channels", None)
     voxel_size = getattr(vis_state, "voxel_size", (0.5, 0.16, 0.16))
 
-    # (image channels, primary label volume, second label volume or None)
-    scene_cache: dict[str, tuple[Any, Any, Any]] = {}
+    # (image channels, primary label volume, second label volume or None,
+    #  primary label channel, second label channel)
+    scene_cache: dict[str, tuple[Any, Any, Any, int | None, int | None]] = {}
+    # Held while a scene is set up, so two workers reading timepoints of the
+    # same scene build its lazy stacks once rather than each walking every file
+    # header in the series. Setting a scene up is cheap next to reading it, so
+    # serialising it costs the other workers almost nothing.
+    scene_lock = threading.Lock()
+
+    def _load_scene(scene_id: str) -> tuple[Any, Any, Any, int | None, int | None]:
+        """Lazy stacks for one scene: image channels, both label volumes and their channels."""
+        try:
+            result = load_position_data_auto(
+                position=scene_id,
+                raw_source=raw_source,
+                mask_source=mask_source,
+                source_type=source_type,
+                voxel_size=voxel_size,
+                image_channels=image_channels,
+                mask_channels=mask_channels,
+            )
+            channel_data = result[0] if isinstance(result, tuple) else result
+        except Exception as exc:
+            logger.warning(f"Could not load scene {scene_id!r} for contact sheet: {exc}")
+            channel_data = None
+        if channel_data:
+            # Keep EVERY image channel, not just the first. Taking
+            # channel 0 alone rendered a CAAX-only sheet even when the
+            # session had two channels loaded; the panel builder merges
+            # them into a two-colour image. Labels stay on the primary
+            # channel, since object_ids are defined by that segmentation.
+            channels = sorted(channel_data.keys())
+            # Keyed by channel NUMBER, not position. A positional list over
+            # the discovered channels renumbers them whenever the set is not
+            # 0..N-1: channels {0, 2} became positions [0, 1], so channel 2
+            # was drawn with channel 1's tint and the sheet mislabelled
+            # which marker was which.
+            img_objs = {c: channel_data[c][0] for c in channels}
+            # Labels define the object_ids, but they do not necessarily sit
+            # on the lowest-numbered channel; assuming channel 0 exported
+            # nothing at all for a scene whose masks live elsewhere.
+            label_channels = [c for c in channels if channel_data[c][1] is not None]
+            label_objs = [channel_data[c][1] for c in label_channels]
+            lbl_obj = label_objs[0] if label_objs else None
+            # A session with both a cell mask and a nuclei mask loads two
+            # label volumes on different channels. The first defines the
+            # object ids and the crop; the second is outlined inside it, so
+            # a cell holding two nuclei is distinguishable from one nucleus
+            # smeared across Z by the max-projection.
+            overlay_obj = label_objs[1] if len(label_objs) > 1 else None
+            if lbl_obj is None:
+                logger.warning(f"Scene {scene_id!r}: no label volume on any channel {channels}")
+            return (
+                img_objs,
+                lbl_obj,
+                overlay_obj,
+                label_channels[0] if label_channels else None,
+                label_channels[1] if len(label_channels) > 1 else None,
+            )
+        return ({}, None, None, None, None)
 
     def provider(
         scene_id: str, storage_timepoint: int
-    ) -> tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None]:
-        if scene_id not in scene_cache:
-            try:
-                result = load_position_data_auto(
-                    position=scene_id,
-                    raw_source=raw_source,
-                    mask_source=mask_source,
-                    source_type=source_type,
-                    voxel_size=voxel_size,
-                    image_channels=image_channels,
-                    mask_channels=mask_channels,
-                )
-                channel_data = result[0] if isinstance(result, tuple) else result
-            except Exception as exc:
-                logger.warning(f"Could not load scene {scene_id!r} for contact sheet: {exc}")
-                channel_data = None
-            if channel_data:
-                # Keep EVERY image channel, not just the first. Taking
-                # channel 0 alone rendered a CAAX-only sheet even when the
-                # session had two channels loaded; the panel builder merges
-                # them into a two-colour image. Labels stay on the primary
-                # channel, since object_ids are defined by that segmentation.
-                channels = sorted(channel_data.keys())
-                # Keyed by channel NUMBER, not position. A positional list over
-                # the discovered channels renumbers them whenever the set is not
-                # 0..N-1: channels {0, 2} became positions [0, 1], so channel 2
-                # was drawn with channel 1's tint and the sheet mislabelled
-                # which marker was which.
-                img_objs = {c: channel_data[c][0] for c in channels}
-                # Labels define the object_ids, but they do not necessarily sit
-                # on the lowest-numbered channel; assuming channel 0 exported
-                # nothing at all for a scene whose masks live elsewhere.
-                label_objs = [channel_data[c][1] for c in channels if channel_data[c][1] is not None]
-                lbl_obj = label_objs[0] if label_objs else None
-                # A session with both a cell mask and a nuclei mask loads two
-                # label volumes on different channels. The first defines the
-                # object ids and the crop; the second is outlined inside it, so
-                # a cell holding two nuclei is distinguishable from one nucleus
-                # smeared across Z by the max-projection.
-                overlay_obj = label_objs[1] if len(label_objs) > 1 else None
-                if lbl_obj is None:
-                    logger.warning(f"Scene {scene_id!r}: no label volume on any channel {channels}")
-                scene_cache[scene_id] = (img_objs, lbl_obj, overlay_obj)
-            else:
-                scene_cache[scene_id] = ({}, None, None)
-        img_objs, lbl_obj, overlay_obj = scene_cache[scene_id]
+    ) -> tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None, int | None, int | None]:
+        with scene_lock:
+            if scene_id not in scene_cache:
+                scene_cache[scene_id] = _load_scene(scene_id)
+            img_objs, lbl_obj, overlay_obj, lbl_channel, overlay_channel = scene_cache[scene_id]
         t_idx = int(storage_timepoint) - 1  # 1-based storage -> 0-based stack index
         # Keep each channel at its own index. Filtering missing channels out
         # of a positional list would shift the survivors, so a scene where
@@ -159,8 +184,15 @@ def make_volume_provider(vis_state: Any) -> cs.VolumeProvider:
                 # index IS the channel index downstream (it picks the tint), so
                 # omitting channel 0 would render channel 1 in channel 0's
                 # colour and mislabel which marker is which.
-                reference = present[0]
-                intensity = np.stack([arr if arr is not None else np.zeros_like(reference) for arr in per_channel])
+                # Filled in place: np.zeros hands back pages the OS has not
+                # touched yet, so a padded slot costs nothing until written,
+                # where zeros_like wrote every padded channel out and np.stack
+                # then copied it again -- 1.2 GB of zeros per volume for
+                # channels {2, 3} of a 152x1024x1024 stack.
+                intensity = np.zeros((len(per_channel), *present[0].shape), dtype=np.result_type(*present))
+                for c, arr in enumerate(per_channel):
+                    if arr is not None:
+                        intensity[c] = arr
             else:
                 # Channels that disagree on shape can't be stacked; fall back to
                 # the primary rather than failing the whole export.
@@ -168,9 +200,86 @@ def make_volume_provider(vis_state: Any) -> cs.VolumeProvider:
                 intensity = next((arr for arr in per_channel if arr is not None), None)
         mask = _to_numpy_timepoint(lbl_obj, t_idx)
         overlay_mask = _to_numpy_timepoint(overlay_obj, t_idx) if overlay_obj is not None else None
-        return intensity, mask, overlay_mask
+        return intensity, mask, overlay_mask, lbl_channel, overlay_channel
 
     return provider
+
+
+def console_progress(label: str, every: int = 25) -> Callable[[int, int], None]:
+    """Print ``label: done/total`` every ``every`` objects, and at the end.
+
+    An export spanning a couple of hundred volumes runs for minutes and writes
+    nothing until every panel is rendered, so without this there is no way to
+    tell how far it has got.
+    """
+
+    def report(done: int, total: int) -> None:
+        if done == total or (done and done % every == 0):
+            print(f"[INFO] {label}: {done}/{total} objects")
+
+    return report
+
+
+# The worker of the export now running, from any of the export buttons, or None.
+# Each export sizes its volume pool against the RAM it sees free, and volumes it
+# has just started have not allocated yet -- so two exports at once could each
+# claim the same headroom. Only touched on the napari thread.
+_running_export: Any = None
+
+
+def start_export_worker(
+    export: Callable[[], dict[str, Any]],
+    button: Any,
+    label: str,
+    on_done: Callable[[dict[str, Any]], None],
+    create_worker: Callable[..., Any] | None = None,
+) -> Any:
+    """Run one export off the napari thread, with ``button`` disabled until it ends.
+
+    An export spanning a couple of hundred volumes takes minutes, and on the
+    napari thread the whole window froze for all of it -- no repaint, no
+    scrolling the layer list, no sign it was still going. ``on_done`` gets the
+    summary on the napari thread, so it may touch widgets and state; a failure
+    is printed with its traceback, as the synchronous handlers did.
+
+    One export runs at a time, whichever button started it: while one is
+    running another is refused with a message and None is returned. Keeping
+    the button disabled says the same thing on the button that was clicked.
+    Returns the worker, which napari keeps alive until it finishes.
+    """
+    global _running_export
+    if _running_export is not None:
+        print(f"[WARN] A contact-sheet export is still running; start the {label} export when it has finished")
+        return None
+
+    if create_worker is None:
+        from napari.qt import threading as napari_threading
+
+        create_worker = napari_threading.create_worker
+
+    def failed(exc: BaseException) -> None:
+        import traceback
+
+        print(f"[ERROR] {label} export failed: {exc}")
+        traceback.print_exception(exc)
+
+    def finished() -> None:
+        global _running_export
+        _running_export = None
+        button.enabled = True
+
+    worker = create_worker(export)
+    worker.returned.connect(on_done)
+    worker.errored.connect(failed)
+    worker.finished.connect(finished)
+    button.enabled = False
+    _running_export = worker
+    try:
+        worker.start()
+    except BaseException:
+        finished()
+        raise
+    return worker
 
 
 def default_output_root(vis_state: Any, state: Any) -> Path:
@@ -281,13 +390,19 @@ def export_annotations(
     vis_state: Any | None = None,
     output_root: str | Path | None = None,
     grid: tuple[int, int] = (10, 10),
+    annotations: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Export contact sheets for ALL annotated objects (joined with predictions)."""
+    """Export contact sheets for ALL annotated objects (joined with predictions).
+
+    ``annotations`` is the annotation set already read from the manager; pass it
+    when running off the napari thread, so the export never iterates the live
+    set while the user is still annotating.
+    """
     vis_state = vis_state or getattr(state, "_visualization_state", None)
     manager = getattr(state, "annotation_manager", None)
     if manager is None:
         raise ValueError("No annotation_manager available on state")
-    annotations = manager.get_all_annotations()
+    annotations = manager.get_all_annotations() if annotations is None else annotations
     if not annotations:
         logger.warning("No annotations to export")
         return {"n_objects": 0, "n_skipped": 0, "pages_per_class": {}}
@@ -299,7 +414,15 @@ def export_annotations(
     provider = make_volume_provider(vis_state) if vis_state is not None else (lambda s, t: (None, None))
     out_root = Path(output_root) if output_root else default_output_root(vis_state, state)
     version = annotation_set_name(state, manager)
-    summary = cs.export_contact_sheets(records, provider, out_root, version, group_by="annotation", grid=grid)
+    summary = cs.export_contact_sheets(
+        records,
+        provider,
+        out_root,
+        version,
+        group_by="annotation",
+        grid=grid,
+        progress=console_progress("Annotation contact sheets"),
+    )
     logger.info(
         f"Annotation contact sheets: {summary['n_objects']} objects from "
         f"{summary['n_volumes']} volume(s) -> {summary['version_dir']}"
@@ -312,6 +435,7 @@ def export_disagreements(
     vis_state: Any | None = None,
     output_root: str | Path | None = None,
     grid: tuple[int, int] = (10, 10),
+    annotations: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Contact sheets for the confusion matrix's off-diagonal only.
 
@@ -327,12 +451,13 @@ def export_disagreements(
 
     Returns the usual export summary, with ``n_objects`` 0 when the model and
     the human agree everywhere (or there are no predictions to compare).
+    ``annotations`` is as for :func:`export_annotations`.
     """
     vis_state = vis_state or getattr(state, "_visualization_state", None)
     manager = getattr(state, "annotation_manager", None)
     if manager is None:
         raise ValueError("No annotation_manager available on state")
-    annotations = manager.get_all_annotations()
+    annotations = manager.get_all_annotations() if annotations is None else annotations
     if not annotations:
         logger.warning("No annotations to compare against predictions")
         return {"n_objects": 0, "n_skipped": 0, "pages_per_class": {}}
@@ -354,7 +479,15 @@ def export_disagreements(
     provider = make_volume_provider(vis_state) if vis_state is not None else (lambda s, t: (None, None))
     out_root = Path(output_root) if output_root else default_output_root(vis_state, state)
     version = f"{annotation_set_name(state, manager)}_disagreements"
-    summary = cs.export_contact_sheets(records, provider, out_root, version, group_by="annotation", grid=grid)
+    summary = cs.export_contact_sheets(
+        records,
+        provider,
+        out_root,
+        version,
+        group_by="annotation",
+        grid=grid,
+        progress=console_progress("Disagreement contact sheets"),
+    )
     logger.info(
         f"Disagreement contact sheets: {summary['n_objects']} of {len(annotations)} annotation(s) "
         f"from {summary['n_volumes']} volume(s) -> {summary['version_dir']}"
@@ -371,12 +504,13 @@ def export_predictions(
     model_name: str | None = None,
     output_root: str | Path | None = None,
     grid: tuple[int, int] = (10, 10),
+    annotations: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Export contact sheets for predictions within a probability range.
 
     Keeps the lowest-confidence ``max_count`` objects in ``[prob_min, prob_max]``
     so they can be reviewed and added to the training set. The version subfolder
-    is named after the model.
+    is named after the model. ``annotations`` is as for :func:`export_annotations`.
     """
     vis_state = vis_state or getattr(state, "_visualization_state", None)
     predictions_df = getattr(state, "_predictions_df", None)
@@ -387,14 +521,23 @@ def export_predictions(
         return {"n_objects": 0, "n_skipped": 0, "pages_per_class": {}}
 
     manager = getattr(state, "annotation_manager", None)
-    annotations = manager.get_all_annotations() if manager is not None else None
+    if annotations is None and manager is not None:
+        annotations = manager.get_all_annotations()
     records = cs.prediction_records(
         predictions_df, prob_min=prob_min, prob_max=prob_max, max_count=max_count, annotations=annotations
     )
     provider = make_volume_provider(vis_state) if vis_state is not None else (lambda s, t: (None, None))
     out_root = Path(output_root) if output_root else default_output_root(vis_state, state)
     version = prediction_set_name(state, vis_state, model_name)
-    summary = cs.export_contact_sheets(records, provider, out_root, version, group_by="prediction", grid=grid)
+    summary = cs.export_contact_sheets(
+        records,
+        provider,
+        out_root,
+        version,
+        group_by="prediction",
+        grid=grid,
+        progress=console_progress("Prediction contact sheets"),
+    )
     logger.info(
         f"Prediction contact sheets: {summary['n_objects']} objects from "
         f"{summary['n_volumes']} volume(s) -> {summary['version_dir']}"

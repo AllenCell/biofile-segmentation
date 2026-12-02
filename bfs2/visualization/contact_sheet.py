@@ -25,30 +25,52 @@ from __future__ import annotations
 
 import logging
 import os
-import queue
-import threading
-from collections.abc import Callable, Generator, Iterable, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from collections import deque
+from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
+import psutil
 
 from bfs2.utils.xp import get_array_module_from_array
 from bfs2.visualization.sheet_geometry import SheetGeometry, write_layout_sidecar
 
 logger = logging.getLogger(__name__)
 
-# How many volume pairs may be read ahead of the one being rendered. An export's
-# runtime is dominated by volume reads (see export_contact_sheets), which are
-# dask/tifffile IO and decompression and so release the GIL — a reader thread
-# genuinely overlaps with rendering. The bound is what keeps that safe: N24
-# capped this loop at one live volume pair (~1.5 GB at (60, 2048, 2048)) after
-# an unevicted cache held every pair at once, so reading ahead trades directly
-# against peak memory. Two ahead means at most three pairs alive.
-DEFAULT_PREFETCH_VOLUMES = 2
+# How many volumes are read and rendered at once. Each one is a whole read of
+# every channel and both masks plus the per-volume reductions (bounding boxes,
+# nucleus sizes, background statistics), and both halves release the GIL --
+# tifffile decodes on its own threads, the reductions are numpy/scipy loops --
+# so volumes run concurrently on threads. Every volume in flight is held whole
+# in memory, which is why this is also the memory bound: N24 capped the loop at
+# one live volume (~1.5 GB at (60, 2048, 2048)) after an unevicted cache held
+# all of them at once, and a volume is only started when the RAM it needs is
+# free (see volumes_to_start).
+#
+# Capped because the reads stop scaling almost at once. Measured on 40 real
+# two-channel cell+nuclei volumes (152x1024x1024, 64 cores, files in the page
+# cache): 0.97 s per volume one at a time, 0.77 at 2, 0.62 at 3, 0.70 at 4,
+# 0.66 at 6. Reading alone floors at ~0.45-0.5 s per volume whether 1 or 8 are
+# read at once and whether tifffile decodes on 4, 8 or 32 threads -- the limit
+# is not threads but writing ~1.2 GB of freshly allocated memory per volume --
+# so past 3 more workers only add volumes held in RAM.
+VOLUME_WORKER_CAP = 3
+# Cores per volume worker, so an 8-core machine runs two volumes rather than
+# three on cores tifffile is already decoding on.
+CORES_PER_VOLUME_WORKER = 4
+# Threads splitting one mask's background statistics by z-plane. 8 is where it
+# stopped improving on a 305x1400x1400 stack (0.52 s; 16 gave 0.44 s).
+BACKGROUND_STATS_WORKERS = 8
+# RAM left free for napari, the OS and everything else on the machine; a
+# volume is not started if it would eat into this.
+MEMORY_RESERVE_FRACTION = 0.2
+# A volume's peak is about twice the arrays it ends up as: the provider holds
+# the per-channel reads and their stacked copy at the same moment.
+VOLUME_PEAK_FACTOR = 2
 
 # Page writes are PNG encode + disk, also GIL-releasing, and each page is an
 # independent file. Small pool: this runs after every panel is rendered, so it
@@ -64,8 +86,8 @@ PNG_WRITE_WORKERS = 4
 # 10.6s at 4 workers, 9.7s at 16, 10.0s at 24. The speedup plateaus near 4x
 # because the per-object work is memory-bandwidth-bound, not CPU-bound -- so
 # scaling with cores helps a small machine reach the plateau and does not push
-# a large one past it. Parallelism ACROSS volumes is where more cores would pay,
-# and that is bounded by the read-ahead, not by this pool.
+# a large one past it. Parallelism ACROSS volumes is where more cores pay; see
+# VOLUME_WORKER_CAP.
 PANEL_WORKER_CAP = 16
 
 
@@ -89,10 +111,18 @@ def default_panel_workers(cpu_count: int | None = None) -> int:
 
 DEFAULT_PANEL_WORKERS = default_panel_workers()
 
-# How long closing the volume stream waits for its reader thread. Only reached
-# when a provider is wedged mid-read; generous enough that a slow but healthy
-# read of a large volume finishes rather than being reported as stuck.
-READER_JOIN_TIMEOUT_S = 60.0
+
+def default_volume_workers(cpu_count: int | None = None) -> int:
+    """Volumes to read and render at once on this machine, before RAM is checked.
+
+    Never less than 1, so a machine that will not report its CPU count still
+    exports, one volume at a time.
+    """
+    cores = cpu_count if cpu_count is not None else (os.cpu_count() or 4)
+    return max(1, min(VOLUME_WORKER_CAP, int(cores) // CORES_PER_VOLUME_WORKER))
+
+
+DEFAULT_VOLUME_WORKERS = default_volume_workers()
 
 # Layout constants. Named because the exported layout sidecar reports them and a
 # reviewer maps clicks back to tiles with them — a default argument changed in one
@@ -114,7 +144,15 @@ CAPTION_STRIP_H = CAPTION_FIRST_BASELINE + (CAPTION_MAX_LINES - 1) * CAPTION_LIN
 # optionally with a third element: a second label volume sharing the primary
 # mask's object ids (a nuclei mask beside a cell mask), outlined on the tile.
 # Any array may be None when that scene/timepoint cannot be loaded.
-VolumeProvider = Callable[[str, int], "tuple[np.ndarray | None, ...]"]
+# A multichannel intensity is (C, Z, Y, X) indexed by channel number, and the
+# provider may then add a fourth and fifth element: the channel each mask was
+# segmented from, which is the one its CNR is measured against.
+VolumeProvider = Callable[
+    [str, int],
+    "tuple[np.ndarray | None, np.ndarray | None]"
+    " | tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None]"
+    " | tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None, int | None, int | None]",
+]
 
 
 @dataclass
@@ -251,12 +289,15 @@ CNR_MIN_BACKGROUND_VOXELS = 20000
 DEFAULT_MIN_CNR = 3.0
 
 
-def plane_background_stats(intensity: Any, labels: Any) -> tuple[Any, Any, Any]:
+def plane_background_stats(intensity: Any, labels: Any, planes: Sequence[int] | None = None) -> tuple[Any, Any, Any]:
     """Per-z-plane ``(count, sum, sum_of_squares)`` over voxels in no mask.
 
     Three whole-volume reductions, once per volume, after which every object's
     CNR is a slice-and-sum over planes -- so a stack with hundreds of objects
     costs one pass, not one per object.
+
+    ``planes`` restricts the work to those z-planes, leaving the rest zero; see
+    :func:`object_background_stats` for when that is exact.
 
     Backend follows the input via ``get_array_module_from_array``, so the same
     code runs on CuPy when the caller hands it device arrays, matching
@@ -269,22 +310,72 @@ def plane_background_stats(intensity: Any, labels: Any) -> tuple[Any, Any, Any]:
     counts = xp.zeros(n_planes, dtype=xp.float64)
     sums = xp.zeros(n_planes, dtype=xp.float64)
     squares = xp.zeros(n_planes, dtype=xp.float64)
+    todo = range(n_planes) if planes is None else planes
+
     # One plane at a time. Whole-volume expressions here were a ~20 GB peak per
     # mask on a 305x1400x1400 stack -- a float64 copy of the volume, plus one
     # per where() and one for the squares -- which on a real export meant
     # minutes of swapping per scene. Per plane the same arithmetic peaks at a
-    # few tens of MB, and `where=` keeps the reduction from materialising the
-    # selection at all.
-    for z in range(n_planes):
-        background = label_volume[z] == 0
-        n_bg = int(background.sum())
-        counts[z] = n_bg
-        if not n_bg:
-            continue
-        plane = values[z]
-        sums[z] = plane.sum(where=background, dtype=xp.float64)
-        squares[z] = xp.square(plane, dtype=xp.float64).sum(where=background)
+    # few tens of MB.
+    #
+    # The background voxels are gathered and reduced with a dot product rather
+    # than with `sum(where=)`, whose masked reduction is not vectorised: 1.29 s
+    # against 1.97 s per mask on that stack, the same sums. Each plane is
+    # independent and numpy releases the GIL for all of it, so the planes are
+    # also spread over threads (0.52 s at 8). CuPy keeps the serial loop: the
+    # device is already parallel, and threads would only contend for it.
+    def one_plane(z: int) -> None:
+        background = values[z][label_volume[z] == 0].astype(xp.float64)
+        counts[z] = background.size
+        if background.size:
+            sums[z] = background.sum()
+            squares[z] = background @ background
+
+    if xp is np and len(todo) > 1:
+        with ThreadPoolExecutor(max_workers=min(BACKGROUND_STATS_WORKERS, len(todo))) as pool:
+            list(pool.map(one_plane, todo))
+    else:
+        for z in todo:
+            one_plane(z)
     return counts, sums, squares
+
+
+def object_background_stats(intensity: Any, labels: Any, windows: Sequence[tuple[slice, ...]]) -> tuple[Any, Any, Any]:
+    """:func:`plane_background_stats` for only the planes these objects span.
+
+    ``local_cnr`` reads the planes of its object's own box, and widens past
+    them only when they hold fewer than ``CNR_MIN_BACKGROUND_VOXELS`` background
+    voxels. So when every object's own planes reach that, statistics for just
+    those planes give exactly the CNR the full set would; when any falls short
+    every plane is computed, which is exact too. An export renders a handful of
+    objects per volume, so this is usually a fraction of the stack: their
+    planes are all that is ever read.
+    """
+    planes = sorted({z for window in windows for z in range(*window[0].indices(np.shape(labels)[0])[:2])})
+    stats = plane_background_stats(intensity, labels, planes=planes)
+    if any(float(stats[0][window[0]].sum()) < CNR_MIN_BACKGROUND_VOXELS for window in windows):
+        return plane_background_stats(intensity, labels)
+    return stats
+
+
+def cnr_intensity(intensity: Any, labels: Any, channel: int | None = None) -> Any:
+    """The ``(Z, Y, X)`` intensity a label volume's CNR is measured against, or None.
+
+    A single-channel intensity is the one the sheet displays, so every mask is
+    measured against it. A stacked ``(C, Z, Y, X)`` one is indexed by channel
+    number, and each mask is measured against the channel it was segmented
+    from -- a nucleus against the nuclear marker, a cell against the membrane
+    -- which is ``channel``. Without it there is no defensible choice, and None
+    leaves the CNR blank rather than measuring a nucleus against the membrane.
+    """
+    if intensity is None or labels is None:
+        return None
+    if np.shape(intensity) == np.shape(labels):
+        return intensity
+    if channel is None or np.ndim(intensity) != np.ndim(labels) + 1 or not 0 <= channel < len(intensity):
+        return None
+    plane = intensity[channel]
+    return plane if np.shape(plane) == np.shape(labels) else None
 
 
 def _assign_cnr(
@@ -295,6 +386,8 @@ def _assign_cnr(
     nucleus_side: str,
     stats: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] | None = None,
     bbox: tuple[slice, ...] | None = None,
+    overlay_intensity: np.ndarray | None = None,
+    overlay_bbox: tuple[slice, ...] | None = None,
 ) -> None:
     """Measure each compartment's local CNR and file it under the right name.
 
@@ -303,16 +396,20 @@ def _assign_cnr(
     columns a reader would have to decode. When the side could not be decided
     the primary volume is treated as the nuclei one, which is the single-mask
     case.
+
+    ``intensity`` is what the primary mask is measured against and
+    ``overlay_intensity`` what the overlay is (see :func:`cnr_intensity`);
+    either may be None, which leaves that compartment's CNR blank.
     """
-    if intensity is None:
-        return
     stats = stats if stats is not None else {}
-    primary = local_cnr(intensity, mask, record.object_id, stats.get("primary"), bbox=bbox)
+    primary = (
+        local_cnr(intensity, mask, record.object_id, stats.get("primary"), bbox=bbox) if intensity is not None else None
+    )
     overlay = None
-    if overlay_mask is not None and np.shape(overlay_mask) == np.shape(mask):
+    if overlay_intensity is not None and overlay_mask is not None and np.shape(overlay_mask) == np.shape(mask):
         # The overlay gets its own box: this object can occupy a different
         # extent in the second mask, and reusing the primary's would clip it.
-        overlay = local_cnr(intensity, overlay_mask, record.object_id, stats.get("overlay"))
+        overlay = local_cnr(overlay_intensity, overlay_mask, record.object_id, stats.get("overlay"), bbox=overlay_bbox)
     if nucleus_side == "overlay":
         record.nucleus_cnr, record.cell_cnr = overlay, primary
     else:
@@ -886,6 +983,7 @@ def stack_nucleus_volumes(
     mask: np.ndarray,
     overlay_mask: np.ndarray | None = None,
     boxes: dict[int, tuple[slice, ...]] | None = None,
+    overlay_boxes: dict[int, tuple[slice, ...]] | None = None,
 ) -> tuple[np.ndarray | None, str]:
     """Voxel counts of every nucleus in one stack, and which volume held them.
 
@@ -896,12 +994,13 @@ def stack_nucleus_volumes(
     "this object's only mask is its nucleus".
 
     Returns ``(sizes, side)`` where side is "primary", "overlay", or "" when
-    there was nothing to measure.
+    there was nothing to measure. ``boxes`` and ``overlay_boxes`` are each
+    mask's ``object_bounding_boxes``, when the caller already has them.
     """
     sizes = _label_sizes(mask, boxes)
     side = "primary" if sizes is not None and sizes.size else ""
     if overlay_mask is not None and np.shape(overlay_mask) == np.shape(mask):
-        other = _label_sizes(overlay_mask)
+        other = _label_sizes(overlay_mask, overlay_boxes)
         if other is not None and other.size:
             if sizes is None or not sizes.size or np.median(other) < np.median(sizes):
                 sizes, side = other, "overlay"
@@ -1292,18 +1391,21 @@ def write_png(path: Path, image: np.ndarray) -> bool:
 # --------------------------------------------------------------------------- #
 def _fetch_volume_pair(
     volume_provider: VolumeProvider, key: tuple[str, int]
-) -> tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None]:
-    """``(intensity, mask, overlay_mask)`` for one key; all None if it fails.
+) -> tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None, int | None, int | None]:
+    """``(intensity, mask, overlay_mask, mask_channel, overlay_channel)`` for one key.
 
-    A provider may return ``(intensity, mask)`` or, when the session has a
-    second label volume, ``(intensity, mask, overlay_mask)``. A provider that
-    raises costs this one volume, not the export.
+    A provider may return ``(intensity, mask)``, ``(intensity, mask,
+    overlay_mask)`` when the session has a second label volume, or those plus
+    the channel each mask was segmented from. Missing elements are None, and
+    every array is None when the read fails: a provider that raises costs this
+    one volume, not the export.
     """
     try:
-        fetched = volume_provider(key[0], key[1])
+        # Indexed by position below, whichever of the three shapes came back.
+        fetched: Sequence[Any] = volume_provider(key[0], key[1])
     except Exception as exc:
         logger.warning(f"volume_provider failed for {key}: {exc}")
-        return None, None, None
+        return None, None, None, None, None
     # A provider that returns None, or something too short to unpack, is a failed
     # volume like any other — not a reason to end the export. Validated here
     # rather than at the unpack so the rest of the volumes still render.
@@ -1311,79 +1413,62 @@ def _fetch_volume_pair(
         intensity, mask = fetched[0], fetched[1]
     except (TypeError, IndexError, KeyError) as exc:
         logger.warning(f"volume_provider returned an unusable result for {key} ({fetched!r}): {exc}")
-        return None, None, None
+        return None, None, None, None, None
     overlay = fetched[2] if len(fetched) > 2 else None
-    return intensity, mask, overlay
+    mask_channel = fetched[3] if len(fetched) > 3 else None
+    overlay_channel = fetched[4] if len(fetched) > 4 else None
+    return intensity, mask, overlay, mask_channel, overlay_channel
 
 
-def _prefetch_volumes(
-    keys: Sequence[tuple[str, int]],
-    volume_provider: VolumeProvider,
-    prefetch: int = DEFAULT_PREFETCH_VOLUMES,
-) -> Generator[tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None]]:
-    """Yield one ``(intensity, mask, overlay_mask)`` per key, in ``keys`` order.
+def _available_memory() -> tuple[int, int]:
+    """``(available, total)`` bytes of RAM on this machine."""
+    mem = psutil.virtual_memory()
+    return int(mem.available), int(mem.total)
 
-    A reader thread runs ahead of the consumer so the next volume decompresses
-    while the current one is being rendered. Order is preserved, so the caller
-    can zip the results straight back onto ``keys``.
 
-    The bound is a semaphore, not the queue: the reader takes a slot *before*
-    materialising a pair and the consumer returns it only once it has finished
-    with that pair, so at most ``1 + prefetch`` pairs are alive at any moment.
-    Bounding the queue instead would leave the reader holding a materialised
-    pair while parked on ``put``, which is one whole volume past the limit.
+def volumes_to_start(
+    in_flight: int,
+    limit: int,
+    volume_bytes: int | None,
+    available_bytes: int,
+    reserve_bytes: int,
+) -> int:
+    """How many more volumes may start now, given what is running and free RAM.
 
-    ``prefetch=0`` reads serially on the calling thread — the behaviour before
-    read-ahead, and what tests use when they need a deterministic call order.
+    ``volume_bytes`` is the peak one volume has been seen to need, and is None
+    until the first one has been read: that first volume runs alone and is what
+    sizes the rest, since nothing before the read says how large they are.
+    After that, volumes start only while ``available_bytes`` minus the reserve
+    still covers them, so a machine that is short of RAM -- or becomes short
+    mid-export because something else started -- runs fewer at once instead of
+    swapping.
+
+    Volumes already in flight may not have allocated yet, so their bytes are
+    not all reflected in ``available_bytes``; ``limit`` bounds how far that can
+    over-admit. With nothing in flight one volume always starts, so the export
+    never stalls, exactly as the one-at-a-time export would read it.
     """
-    if prefetch <= 0:
-        for key in keys:
-            yield _fetch_volume_pair(volume_provider, key)
-        return
+    room = limit - in_flight
+    if room <= 0:
+        return 0
+    floor = 0 if in_flight else 1
+    if not volume_bytes:
+        return floor
+    return min(room, max(floor, (available_bytes - reserve_bytes) // volume_bytes))
 
-    slots = threading.Semaphore(1 + prefetch)
-    abandoned = threading.Event()
-    # The exact 3-tuple _fetch_volume_pair returns, not a variadic one: the
-    # generator yields these straight through and declares three elements.
-    pairs: queue.Queue[tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None] | None] = queue.Queue()
 
-    def read() -> None:
-        try:
-            for key in keys:
-                slots.acquire()
-                if abandoned.is_set():
-                    break
-                pairs.put(_fetch_volume_pair(volume_provider, key))
-        finally:
-            # Sentinel in a finally: an unexpected error in the reader must end
-            # the consumer's loop rather than park it on an empty queue forever.
-            pairs.put(None)
+@dataclass
+class _VolumeResult:
+    """What one volume contributes to the export once it has been rendered."""
 
-    reader = threading.Thread(target=read, name="contact-sheet-volume-reader", daemon=True)
-    reader.start()
-    try:
-        while True:
-            item = pairs.get()
-            if item is None:
-                return
-            yield item
-            # Released *after* the consumer's body has run and dropped its
-            # references. Releasing at yield time would let the reader take a
-            # slot for a pair the consumer is still rendering from.
-            slots.release()
-    finally:
-        # Closed early (the consumer raised, or stopped short): wake a reader
-        # parked on acquire() so it can see the flag and exit.
-        abandoned.set()
-        slots.release()
-        # Joined so closing the stream also releases the volume the reader is
-        # holding. Without it an export that ends early leaves a thread with a
-        # live pair for as long as its read takes — the leak this bounds. The
-        # timeout is only a backstop against a wedged provider; the thread is a
-        # daemon, so a stuck one never blocks interpreter exit.
-        reader.join(timeout=READER_JOIN_TIMEOUT_S)
-        if reader.is_alive():
-            logger.debug("contact-sheet volume reader did not stop within its join timeout")
+    key: tuple[str, int]
+    loaded: bool
+    peak_bytes: int
+    sizes: np.ndarray | None
+    nucleus_side: str
+    # (record index, panel), or None for a record that could not be rendered,
+    # in the order of the record indices the volume was given.
+    panels: list[tuple[int, np.ndarray] | None]
 
 
 def _write_pages(
@@ -1423,7 +1508,7 @@ def export_contact_sheets(
     draw_text: bool = True,
     png_writer: Callable[[Path, np.ndarray], bool] = write_png,
     progress: Callable[[int, int], None] | None = None,
-    prefetch: int = DEFAULT_PREFETCH_VOLUMES,
+    volume_workers: int = DEFAULT_VOLUME_WORKERS,
     panel_workers: int = DEFAULT_PANEL_WORKERS,
 ) -> dict[str, Any]:
     """Render contact sheets + CSV for ``records`` into ``output_dir/version_name``.
@@ -1438,11 +1523,11 @@ def export_contact_sheets(
     emitted in the caller's original record order, so page layout and the index
     CSV are unaffected.
 
-    Volumes are read on a background thread up to ``prefetch`` ahead of the one
-    being rendered, so the next read overlaps with the current group's
-    rendering; at most ``1 + prefetch`` pairs are alive. Pass ``prefetch=0`` for
-    the serial behaviour. Page PNGs are written concurrently once every panel
-    is rendered.
+    Up to ``volume_workers`` volumes are read and rendered at once, each on its
+    own thread, and a volume only starts when the RAM it needs is free (see
+    :func:`volumes_to_start`); at most ``volume_workers`` are alive. Pass
+    ``volume_workers=1`` to read them one at a time on the calling thread. Page
+    PNGs are written concurrently once every panel is rendered.
 
     Returns a summary dict: ``{"version_dir", "csv_path", "n_objects",
     "n_skipped", "pages_per_class", "n_volumes"}``.
@@ -1467,13 +1552,11 @@ def export_contact_sheets(
     # evicted, so an export spanning S scenes x T timepoints held every
     # intensity+mask pair simultaneously (~1.5 GB per key at (60, 2048, 2048)).
     # Visiting the records grouped by key bounds that: each volume is fetched
-    # once and released as soon as its group is done, and the reader thread may
-    # hold at most `prefetch` more. Sorting the *iteration* only — the render
-    # order below is the original one.
+    # once, by one worker, and released when that worker returns. Sorting the
+    # *iteration* only — the render order below is the original one.
     order = sorted(range(total), key=lambda i: (records[i].scene_id, records[i].timepoint))
     # One entry per distinct volume, each with the record indices it serves, so
-    # the read-ahead has a key list to run down and every volume is asked for
-    # exactly once.
+    # every volume is asked for exactly once.
     groups: list[tuple[tuple[str, int], list[int]]] = []
     for idx in order:
         key = (records[idx].scene_id, records[idx].timepoint)
@@ -1497,82 +1580,95 @@ def export_contact_sheets(
     nucleus_sides: dict[tuple[str, int], str] = {}
     done = 0
 
-    # Driven with an explicit `next`, NOT `zip(groups, stream)`: CPython's zip
-    # caches the result tuple it yields and only overwrites its slots after
-    # pulling the next item, so the previous volume pair stays referenced for
-    # the whole duration of the next read — one live pair past the bound, and
-    # exactly the N24 failure this loop exists to avoid.
-    stream = _prefetch_volumes([k for k, _ in groups], volume_provider, prefetch=prefetch)
-    for key, group_idxs in groups:
-        intensity, mask, overlay_mask = next(stream, (None, None, None))
-        boxes: dict[int, tuple[slice, ...]] | None = None
-        # Bound before the branch: the per-record loop below reads it, and a
-        # volume that failed to load would otherwise raise NameError there
-        # rather than skipping the record like every other missing input does.
-        cnr_stats: dict[str, tuple[Any, Any, Any]] = {}
-        if mask is not None:
-            loaded_volumes.add(key)
-            # N28: one find_objects pass per volume instead of one full-volume
-            # `mask == object_id` scan per record.
-            boxes = object_bounding_boxes(mask)
-            # Reuses the boxes just computed for the primary mask, so the
-            # population baseline costs no extra pass over it.
-            sizes, nucleus_side = stack_nucleus_volumes(mask, overlay_mask, boxes=boxes)
-            # Three whole-volume reductions once per volume, after which every
-            # object's CNR is a slice-and-sum over z. Computed per object it
-            # would be one full pass each, which on a crowded stack dominates
-            # the export.
-            if intensity is not None:
-                cnr_stats["primary"] = plane_background_stats(intensity, mask)
-                if overlay_mask is not None and np.shape(overlay_mask) == np.shape(mask):
-                    cnr_stats["overlay"] = plane_background_stats(intensity, overlay_mask)
-            if sizes is not None and len(sizes):
-                populations[key] = sizes
-                nucleus_sides[key] = nucleus_side
+    def render_volume(key: tuple[str, int], group_idxs: list[int]) -> _VolumeResult:
+        """Read one volume and render every record it serves.
 
-        def build_one(
-            idx: int,
-            _intensity=intensity,
-            _mask=mask,
-            _overlay=overlay_mask,
-            _boxes=boxes,
-            _side=nucleus_sides.get(key, ""),
-            _stats=cnr_stats,
-        ) -> tuple[int, Any] | None:
+        Runs on a worker thread alongside other volumes. Everything it writes
+        belongs to its own volume -- its records, its result -- and the volume
+        itself is released when this returns, which is what bounds memory.
+        """
+        intensity, mask, overlay_mask, mask_channel, overlay_channel = _fetch_volume_pair(volume_provider, key)
+        if mask is None:
+            return _VolumeResult(key, False, 0, None, "", [None] * len(group_idxs))
+        peak_bytes = VOLUME_PEAK_FACTOR * sum(
+            int(getattr(a, "nbytes", 0)) for a in (intensity, mask, overlay_mask) if a is not None
+        )
+        # N28: one find_objects pass per volume instead of one full-volume
+        # `mask == object_id` scan per record.
+        boxes = object_bounding_boxes(mask)
+        has_overlay = overlay_mask is not None and np.shape(overlay_mask) == np.shape(mask)
+        # The second mask's boxes, once: the population baseline needs them
+        # anyway, and without them each object's overlay CNR would locate it
+        # with a full-volume scan.
+        overlay_boxes = object_bounding_boxes(overlay_mask) if has_overlay else None
+        sizes, nucleus_side = stack_nucleus_volumes(mask, overlay_mask, boxes=boxes, overlay_boxes=overlay_boxes)
+        # Each mask is measured against the channel it was segmented from; on a
+        # stacked intensity without that channel its CNR is left blank.
+        primary_intensity = cnr_intensity(intensity, mask, mask_channel)
+        overlay_intensity = cnr_intensity(intensity, overlay_mask, overlay_channel) if has_overlay else None
+        # Background reductions once per volume, after which every object's
+        # CNR is a slice-and-sum over z. Computed per object it would be one
+        # full pass each, which on a crowded stack dominates the export. Only
+        # the planes this volume's objects span when their boxes are known
+        # (exact; see object_background_stats), and skipped for a compartment
+        # with nothing to measure against, whose CNR is blank anyway.
+        object_ids = [records[i].object_id for i in group_idxs]
+        cnr_stats: dict[str, tuple[Any, Any, Any]] = {}
+        for name, values, labels, label_boxes in (
+            ("primary", primary_intensity, mask, boxes),
+            ("overlay", overlay_intensity, overlay_mask, overlay_boxes),
+        ):
+            if values is None:
+                continue
+            if label_boxes is None:
+                cnr_stats[name] = plane_background_stats(values, labels)
+            else:
+                windows = [label_boxes[i] for i in object_ids if i in label_boxes]
+                cnr_stats[name] = object_background_stats(values, labels, windows)
+
+        def build_one(idx: int) -> tuple[int, Any] | None:
             """One object's panel, or None when it could not be rendered.
 
             Safe to run concurrently across the objects of one volume: the
             shared state -- the volume, the masks, the bounding boxes, the CNR
             statistics -- is read-only here, and everything written belongs to
             this object's own record.
-
-            The volume is bound as a default argument rather than captured, so
-            a task cannot see the *next* group's volume if the loop moves on.
             """
             rec = records[idx]
-            if _mask is None:
-                return None
             bbox = None
-            if _boxes is not None:
-                bbox = _boxes.get(rec.object_id)
+            if boxes is not None:
+                bbox = boxes.get(rec.object_id)
                 if bbox is None:  # label absent from this volume
                     return None
-            crop = crop_to_object(_intensity, _mask, rec.object_id, bbox=bbox)
+            crop = crop_to_object(intensity, mask, rec.object_id, bbox=bbox)
             if crop is None:
                 return None
             # Measured off the crop rather than the volume: the padded crop
             # holds the whole object, so the voxel count is exact and the Z
             # centre only needs the crop's own Z origin added back.
             rec.n_voxels = int(np.count_nonzero(crop[1]))
-            rec.centroid_z = object_centroid_z(_mask, rec.object_id, bbox=bbox)
-            _assign_cnr(rec, _intensity, _mask, _overlay, _side, _stats, bbox=bbox)
+            rec.centroid_z = object_centroid_z(mask, rec.object_id, bbox=bbox)
+            overlay_bbox = overlay_boxes.get(rec.object_id) if overlay_boxes is not None else None
+            _assign_cnr(
+                rec,
+                primary_intensity,
+                mask,
+                overlay_mask,
+                nucleus_side,
+                cnr_stats,
+                bbox=bbox,
+                # An id with no box in the second mask is absent from it: blank,
+                # not a full-volume scan to find nothing.
+                overlay_intensity=None if overlay_boxes is not None and overlay_bbox is None else overlay_intensity,
+                overlay_bbox=overlay_bbox,
+            )
             # The second label volume, cropped to the same window and matched by
             # object id, so the nuclei outline lands on the cell it belongs to.
             overlay_crop = None
-            if _overlay is not None:
-                sl = object_crop_slices(_mask, rec.object_id, bbox=bbox)
-                if sl is not None and np.shape(_overlay) == np.shape(_mask):
-                    candidate = np.asarray(_overlay)[sl] == rec.object_id
+            if has_overlay:
+                sl = object_crop_slices(mask, rec.object_id, bbox=bbox)
+                if sl is not None:
+                    candidate = np.asarray(overlay_mask)[sl] == rec.object_id
                     n_overlay = int(np.count_nonzero(candidate))
                     # 0 means this object id is absent from the second mask,
                     # which is not the same measurement as a nucleus of volume
@@ -1593,22 +1689,27 @@ def export_contact_sheets(
             _border = attention_border_color(rec)
             if _border is not None:
                 panel = draw_attention_border(panel, _border)
-            # The intensity crop can be a *view* into the fetched volume (when
-            # the volume is already float32), which would keep it alive past
-            # this group and hold a whole volume past the prefetch bound. The
-            # panel is a fresh array.
-            del crop
             return (idx, panel)
 
         # Ordered results, so tile placement follows record order however the
-        # threads finish. The pool is per volume, never shared across groups:
-        # its workers read the volume this iteration holds.
-        if mask is None or panel_workers <= 1:
-            built_panels = [build_one(i) for i in group_idxs]
+        # threads finish. The pool is per volume: its workers read the volume
+        # this call holds, and it is shut down before the call returns.
+        if panel_workers <= 1:
+            built = [build_one(i) for i in group_idxs]
         else:
             with ThreadPoolExecutor(max_workers=min(panel_workers, max(1, len(group_idxs)))) as pool:
-                built_panels = list(pool.map(build_one, group_idxs))
-        for built in built_panels:
+                built = list(pool.map(build_one, group_idxs))
+        return _VolumeResult(key, True, peak_bytes, sizes, nucleus_side, built)
+
+    def collect(result: _VolumeResult) -> None:
+        """Fold one rendered volume into the export, on the calling thread."""
+        nonlocal done, n_skipped
+        if result.loaded:
+            loaded_volumes.add(result.key)
+            if result.sizes is not None and len(result.sizes):
+                populations[result.key] = result.sizes
+                nucleus_sides[result.key] = result.nucleus_side
+        for built in result.panels:
             if progress is not None:
                 progress(done, total)
             done += 1
@@ -1617,15 +1718,28 @@ def export_contact_sheets(
             else:
                 panels.append(built)
 
-        # Dropped before the loop asks the stream for the next pair, because
-        # that is when the stream returns this pair's slot to the reader. A
-        # name still bound here would keep the volume alive alongside the
-        # `prefetch` the reader is entitled to — one more than the bound.
-        # build_one too: the volume is bound into its DEFAULTS, so the function
-        # object holds a whole pair alive. Left bound, it survives until the
-        # next iteration rebinds it -- which happens after the stream has
-        # already fetched the next pair, putting one volume past the bound.
-        del intensity, mask, overlay_mask, boxes, build_one, built_panels
+    limit = max(1, int(volume_workers))
+    if limit == 1:
+        for key, group_idxs in groups:
+            collect(render_volume(key, group_idxs))
+    else:
+        pending = deque(groups)
+        running: set[Future[_VolumeResult]] = set()
+        volume_bytes: int | None = None
+        with ThreadPoolExecutor(max_workers=limit, thread_name_prefix="contact-sheet-volume") as volume_pool:
+            while pending or running:
+                available, total_ram = _available_memory()
+                n_start = volumes_to_start(
+                    len(running), limit, volume_bytes, available, int(total_ram * MEMORY_RESERVE_FRACTION)
+                )
+                for _ in range(min(n_start, len(pending))):
+                    running.add(volume_pool.submit(render_volume, *pending.popleft()))
+                finished, running = wait(running, return_when=FIRST_COMPLETED)
+                for future in finished:
+                    result = future.result()
+                    if result.peak_bytes:
+                        volume_bytes = max(volume_bytes or 0, result.peak_bytes)
+                    collect(result)
 
     # Captions are drawn HERE, not in the loop above: the relative nucleus
     # volume compares each nucleus against the median of its stack, which is

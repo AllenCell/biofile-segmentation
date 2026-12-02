@@ -1093,22 +1093,30 @@ def create_annotation_summary_widget(state: AnnotationState, template: Any):
     # after the table so the table stays at index 6 (other code indexes it there).
     annotation_export_btn = PushButton(text="Export contact sheets (annotations)")
 
-    def _on_export_annotations():
-        try:
-            from bfs2.visualization import contact_sheet_app
+    def _annotation_snapshot():
+        # Read here, on the napari thread, so the export running on its own
+        # thread never iterates the annotation set while it is being edited.
+        manager = getattr(state, "annotation_manager", None)
+        return manager.get_all_annotations() if manager is not None else None
 
-            print("[INFO] Building annotation contact sheets (this may take a while)...")
-            summary = contact_sheet_app.export_annotations(state)
+    def _on_export_annotations():
+        from bfs2.visualization import contact_sheet_app
+
+        def done(summary):
             print(
                 f"[INFO] Annotation contact sheets: {summary.get('n_objects', 0)} objects, "
                 f"{summary.get('n_skipped', 0)} skipped -> {summary.get('version_dir')}"
             )
             state._last_sheet_index = summary.get("csv_path")
-        except Exception as exc:
-            print(f"[ERROR] Annotation contact-sheet export failed: {exc}")
-            import traceback
 
-            traceback.print_exc()
+        print("[INFO] Building annotation contact sheets in the background (this may take a while)...")
+        annotations = _annotation_snapshot()
+        contact_sheet_app.start_export_worker(
+            lambda: contact_sheet_app.export_annotations(state, annotations=annotations),
+            annotation_export_btn,
+            "Annotation contact-sheet",
+            done,
+        )
 
     annotation_export_btn.changed.connect(_on_export_annotations)
 
@@ -1119,11 +1127,9 @@ def create_annotation_summary_widget(state: AnnotationState, template: Any):
     disagreement_export_btn = PushButton(text="Export contact sheets (disagreements)")
 
     def _on_export_disagreements():
-        try:
-            from bfs2.visualization import contact_sheet_app
+        from bfs2.visualization import contact_sheet_app
 
-            print("[INFO] Building disagreement contact sheets (annotation != prediction)...")
-            summary = contact_sheet_app.export_disagreements(state)
+        def done(summary):
             if not summary.get("n_objects"):
                 # Two very different situations reach zero objects — no
                 # predictions loaded, or genuine full agreement — and the log
@@ -1136,11 +1142,15 @@ def create_annotation_summary_widget(state: AnnotationState, template: Any):
             )
             state._last_sheet_index = summary.get("csv_path")
             print("[TIP] Click 'Review contact sheets' to step through them and correct the classes")
-        except Exception as exc:
-            print(f"[ERROR] Disagreement contact-sheet export failed: {exc}")
-            import traceback
 
-            traceback.print_exc()
+        print("[INFO] Building disagreement contact sheets (annotation != prediction) in the background...")
+        annotations = _annotation_snapshot()
+        contact_sheet_app.start_export_worker(
+            lambda: contact_sheet_app.export_disagreements(state, annotations=annotations),
+            disagreement_export_btn,
+            "Disagreement contact-sheet",
+            done,
+        )
 
     disagreement_export_btn.changed.connect(_on_export_disagreements)
 
@@ -3625,26 +3635,32 @@ def create_predictions_viewer_widget(
     export_predictions_btn = PushButton(text="Export contact sheets (predictions)")
 
     def _on_export_predictions():
-        try:
-            from bfs2.visualization import contact_sheet_app
+        from bfs2.visualization import contact_sheet_app
 
-            print("[INFO] Building prediction contact sheets (this may take a while)...")
-            summary = contact_sheet_app.export_predictions(
-                state,
-                prob_min=float(export_prob_min.value),
-                prob_max=float(export_prob_max.value),
-                max_count=int(export_max_count.value),
-                model_name=str(export_model_name.value) or None,
-            )
+        def done(summary):
             print(
                 f"[INFO] Prediction contact sheets: {summary.get('n_objects', 0)} objects, "
                 f"{summary.get('n_skipped', 0)} skipped -> {summary.get('version_dir')}"
             )
-        except Exception as exc:
-            print(f"[ERROR] Prediction contact-sheet export failed: {exc}")
-            import traceback
 
-            traceback.print_exc()
+        print("[INFO] Building prediction contact sheets in the background (this may take a while)...")
+        # Widget values and the annotation set are read here, on the napari
+        # thread; the export itself runs on its own.
+        manager = getattr(state, "annotation_manager", None)
+        annotations = manager.get_all_annotations() if manager is not None else None
+        kwargs = {
+            "prob_min": float(export_prob_min.value),
+            "prob_max": float(export_prob_max.value),
+            "max_count": int(export_max_count.value),
+            "model_name": str(export_model_name.value) or None,
+            "annotations": annotations,
+        }
+        contact_sheet_app.start_export_worker(
+            lambda: contact_sheet_app.export_predictions(state, **kwargs),
+            export_predictions_btn,
+            "Prediction contact-sheet",
+            done,
+        )
 
     export_predictions_btn.changed.connect(_on_export_predictions)
 
