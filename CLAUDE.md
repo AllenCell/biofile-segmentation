@@ -232,6 +232,11 @@ each worker reported the incident.
 - **Before merging worker branches, compare each one with its expected base (`git diff --name-status`,
   then the full `git diff`) and verify only the assigned changes are present**; drop any leftover
   stash entries only after checking their content equals what was committed.
+- **User messages relayed into a worker's context are not addressed to it.** During the #815–#818
+  round, the Docker worker received a user question to the coordinator about 3.14t wheels, answered
+  it as its final result, and stopped without doing its task, so it had to be relaunched. Every
+  worker prompt now carries a guard saying that relayed messages on other topics do not change the
+  task and must never end it early.
 
 ### To read another ref's file, `git show <ref>:<path>` -- never `git checkout <ref> -- .`
 `git checkout <ref> -- <pathspec>` is not a read: it overwrites the working tree with `<ref>`'s
@@ -276,6 +281,20 @@ sorted(series.astype(str).unique())   # scene ids, one of them missing
 - **Before claiming a change is green, run the touched tests against a second dependency set.** The
   2.33.0 Windows install at `C:\dev\BFS2_<version>_3.13\BFS\.venv` carries the CI-era pins
   (pandas 3.0.5) and is the cheapest second target — see the memory note for the WSLENV recipe.
+- **For a large PR, build the CI env itself and also run natively on Windows before pushing.** Use a
+  venv from `install/requirements/requirements-ci.txt` plus `pip install -e . --no-deps`. It has no torch, and it pins
+  Streamlit 1.65 and pandas 3. #815 and #817 passed the full local suite (15,725 tests) and still went red in CI
+  six ways, and none of them showed up in the conda env:
+  - A page that imported torch unguarded crashed in a torch-free env.
+  - `AppTest.query_params` returns a one-item list in Streamlit 1.64 and a bare `str` in 1.65.
+  - A test hard-coded `/` in a path.
+  - A test fixture had CRLF line endings.
+  - A test had a timing race.
+  - Concurrent appends lost data on Windows. Windows has no atomic `O_APPEND`: `open(..., "ab")`
+    seeks to the end and then writes, so concurrent appenders overwrite each other. Use `CreateFileW`
+    with `FILE_APPEND_DATA` and without `FILE_WRITE_DATA` (`bfs2/ui/assistant/notes.py`).
+
+  Each of these cost a CI round trip that a CI-like run would have caught in minutes.
 - **Windows filename rules bite test fixtures, not just production paths.** A fixture directory named
   `Python -> Install` (exercising a POSIX path containing `" -> "`) is unrepresentable on Windows:
   `>` is reserved, and `mkdir` fails with `OSError: [WinError 123] The filename, directory name, or
