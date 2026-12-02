@@ -72,7 +72,7 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **825** — io: 22, preprocessing: 93, denoise: 70, segment: 227, track: 115, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
+_Total parameters: **828** — io: 22, preprocessing: 93, denoise: 70, segment: 230, track: 115, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
 
 ## I/O & Input Selection
 
@@ -282,7 +282,7 @@ _70 parameter(s) in stage `denoise`._
 
 ## Segmentation (Cellpose 4)
 
-_227 parameter(s) in stage `segment`._
+_230 parameter(s) in stage `segment`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -385,7 +385,10 @@ _227 parameter(s) in stage `segment`._
 | `seg_roi_padding` | `5,8,8` | ROI padding (z,y,x pixels) |
 | `seg_roi_min_size` | `1000` | Minimum ROI size (voxels) |
 | `seg_roi_top_z_include_margin` | `5` | Include margin at top Z |
+| `seg_roi_extend_dim_edges` | `True` | Grow the detected ROI through dim but real tissue at the specimen's edges (added in #825). False gives the box ROI detection gave before #825, which reproduces runs made before it (the BFS paper's Figures 2-4). |
 | `seg_gpu_roi` | `True` | Use GPU for ROI detection |
+| `seg_roi_timeout` | `0` | ROI detection time budget in seconds, checked before each expensive stage (0 = no limit) |
+| `seg_skip_roi_if_slow` | `True` | Past seg_roi_timeout, skip the rest of ROI detection and segment the whole volume (else only warn) |
 | `seg_save_roi_visualization` | `False` | Save ROI visualization images |
 | `seg_save_roi_binary_mask` | `False` | Save ROI binary masks |
 | `seg_roi_viz_every_n` | `10` | ROI viz frequency (every N slices) |

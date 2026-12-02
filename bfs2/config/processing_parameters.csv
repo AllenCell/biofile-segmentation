@@ -51,6 +51,7 @@ seg_roi_threshold_method,percentile,segment,otsu|percentile|manual
 seg_roi_percentile_value,95.0,segment,ROI percentile threshold value
 seg_roi_padding,"1,10,10",segment,"ROI padding (z,y,x)"
 seg_roi_top_z_include_margin,2,segment,Top Z include margin
+seg_roi_extend_dim_edges,True,segment,"Grow the detected ROI through dim but real tissue at the specimen's edges (added in #825). False gives the box ROI detection gave before #825, which reproduces runs made before it (the BFS paper's Figures 2-4)."
 seg_save_roi_visualization,True,segment,Save ROI visualization
 seg_save_roi_binary_mask,True,segment,Save ROI binary mask
 seg_roi_viz_every_n,1,segment,Visualize ROI every N timepoints

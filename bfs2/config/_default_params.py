@@ -1863,6 +1863,16 @@ DEFAULT_PARAMS = [
         "Stage": "segment",
         "Description": "Include margin at top Z",
     },
+    {
+        "Parameter": "seg_roi_extend_dim_edges",
+        "Value": "True",
+        "Stage": "segment",
+        "Description": (
+            "Grow the detected ROI through dim but real tissue at the specimen's edges (added in #825). False "
+            "gives the box ROI detection gave before #825, which reproduces runs made before it (the BFS paper's "
+            "Figures 2-4)."
+        ),
+    },
     {"Parameter": "seg_gpu_roi", "Value": "True", "Stage": "segment", "Description": "Use GPU for ROI detection"},
     {
         "Parameter": "seg_roi_timeout",

@@ -1387,6 +1387,16 @@ def render_roi_settings(params: dict):
         )
 
         sm.checkbox(
+            "Grow the ROI through dim edge tissue",
+            "seg_roi_extend_dim_edges",
+            default=True,
+            help=(
+                "Extends the box through dim but real tissue at the specimen's edges. Turn off to get the box ROI "
+                "detection gave before this was added, e.g. to reproduce an earlier run."
+            ),
+        )
+
+        sm.checkbox(
             "Save ROI Visualization",
             "seg_save_roi_visualization",
             default=True,

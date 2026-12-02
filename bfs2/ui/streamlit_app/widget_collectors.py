@@ -310,6 +310,7 @@ def collect_segment_widgets() -> dict[str, str]:
         "seg_roi_padding",
         "seg_roi_min_size",
         "seg_roi_top_z_include_margin",
+        "seg_roi_extend_dim_edges",
         "seg_gpu_roi",
         "seg_roi_timeout",
         "seg_skip_roi_if_slow",

@@ -3721,6 +3721,7 @@ def detect_roi_smart(
     z_extra_volumes: list[np.ndarray] | None = None,
     br_subtracted: bool = False,
     return_mask: Literal[False] = False,
+    extend_dim_edges: bool = True,
 ) -> RoiBounds | None: ...
 
 
@@ -3739,6 +3740,7 @@ def detect_roi_smart(
     br_subtracted: bool = False,
     *,
     return_mask: Literal[True],
+    extend_dim_edges: bool = True,
 ) -> tuple[RoiBounds | None, np.ndarray | None]: ...
 
 
@@ -3755,6 +3757,7 @@ def detect_roi_smart(
     z_extra_volumes: list[np.ndarray] | None = None,
     br_subtracted: bool = False,
     return_mask: bool = False,
+    extend_dim_edges: bool = True,
 ) -> RoiSmartResult:
     """Smart ROI detection (see :func:`_detect_roi_smart_unextended`), then dim-edge growth.
 
@@ -3762,8 +3765,9 @@ def detect_roi_smart(
     :func:`_extend_bounds_for_dim_edges`, once, after the GPU/CPU choice and its fallbacks have
     run unchanged: growing inside the GPU detector pushed a box past its ">85% of the volume"
     check, which then swapped in the CPU detector's different bounds. Skipped for
-    BR-subtracted data (the low threshold is meaningless there) and for a volume streamed
-    from disk.
+    BR-subtracted data (the low threshold is meaningless there), for a volume streamed
+    from disk, and when ``extend_dim_edges`` is False (``seg_roi_extend_dim_edges``): the box
+    detection gave before the growth was added, which a run made before it needs to reproduce.
     """
     result = _detect_roi_smart_unextended(
         volume,
@@ -3782,7 +3786,7 @@ def detect_roi_smart(
     roi: Any
     mask: Any
     roi, mask = result if return_mask else (result, None)  # type: ignore[misc]
-    if roi is None or br_subtracted or not isinstance(volume, np.ndarray):
+    if roi is None or br_subtracted or not extend_dim_edges or not isinstance(volume, np.ndarray):
         return result
     z0, z1, y0, y1, x0, x1 = (int(v) for v in roi)
     grown = _extend_bounds_for_dim_edges(volume, z0, z1, y0, y1, x0, x1)

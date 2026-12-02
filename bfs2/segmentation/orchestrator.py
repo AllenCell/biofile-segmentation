@@ -2632,6 +2632,7 @@ def _ooc_config(
         roi_viz_every_n=roi_viz_every_n,
         composite_before_nuclei_eval=bool(split),
         nuclei_method=nuclei.method,
+        roi_extend_dim_edges=bool(get_param(params, "seg_roi_extend_dim_edges", True)),
         **settings,
     )
 
@@ -2922,6 +2923,7 @@ def run_segmentation(
             f"seg_roi_timeout must be a finite number of seconds (0 = no limit); got {params.get('seg_roi_timeout')!r}"
         )
     skip_roi_if_slow = bool(get_param(params, "seg_skip_roi_if_slow", True))
+    roi_extend_dim_edges = bool(get_param(params, "seg_roi_extend_dim_edges", True))
 
     # Filtering parameters
     enable_filtering = params.get("seg_obj_filtering", "False").lower() == "true"
@@ -3959,6 +3961,7 @@ def run_segmentation(
                         z_extra_volumes=z_extra_vols,
                         gpu_roi_detection=gpu_roi_detection,
                         return_mask=True,
+                        extend_dim_edges=roi_extend_dim_edges,
                     )
             if roi is not None:
                 z_min, z_max, y_min, y_max, x_min, x_max = roi
