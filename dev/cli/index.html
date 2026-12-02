@@ -4300,6 +4300,11 @@ applied last. Two nuclei-channel spellings that name different channels are an e
 <code>raw</code> or <code>preprocessed</code> target channel. <code>--init &lt;ckpt&gt;</code> fine-tunes from a checkpoint and
 <code>--init scratch</code> starts the default DynUNet from random weights. The output model directory
 (<code>&lt;model_name&gt;_epoch&lt;NNN&gt;.ckpt</code> plus <code>config.yaml</code>) is what label-free preprocessing loads.</p>
+<p><code>--temporal-context k</code> trains a model that predicts timepoint t from the brightfield frames t-k..t+k
+of the same scene (the edge frame repeats at the first and last timepoint). Every stem needs its
+neighbouring timepoints in its brightfield folder, and a single-frame <code>--init</code> checkpoint is widened
+with zero weights on the new frames, so training starts from exactly the single-frame model. The
+checkpoint records k, and preprocessing refuses to run it unless <code>lf_temporal_context</code> is the same k.</p>
 <p><code>bfs train_labelfree_select</code> fine-tunes each checkpoint in <code>--ckpts</code> (plus a from-scratch model unless
 <code>--include-scratch=False</code>) on the same data and split, spreads the runs over <code>--gpu-devices</code>, and ranks
 them by held-out quality (<code>--criterion</code>, default <code>pearson</code>) in
