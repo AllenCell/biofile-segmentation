@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import csv
+import pickle
+from concurrent import futures
 
 import numpy as np
 import pytest
@@ -343,31 +345,93 @@ def test_cli_refuses_to_overwrite_input(tmp_path, split_sphere_95_5):
     assert after.shape == split_sphere_95_5.shape
 
 
-@pytest.mark.unit
-def test_cli_parallel_workers(tmp_path, split_sphere_95_5, isolated_nucleus, mitotic_split_50_50):
-    """workers>1 uses ProcessPoolExecutor and produces the same outputs."""
-    from bfs2.cli import BFS2CLI
+class _InlineExecutor:
+    """ProcessPoolExecutor's interface, run inline in this process.
 
-    in_dir = tmp_path / "masks"
-    in_dir.mkdir()
+    Records what was submitted so a test can assert the parallel branch hands
+    the pool the same work item the serial branch calls directly.
+    """
+
+    instances: list[_InlineExecutor] = []
+
+    def __init__(self, max_workers=None, **kwargs):
+        self.max_workers = max_workers
+        self.submitted: list[tuple] = []
+        type(self).instances.append(self)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        return False
+
+    def submit(self, fn, *args, **kwargs):
+        self.submitted.append((fn, args, kwargs))
+        future: futures.Future = futures.Future()
+        try:
+            future.set_result(fn(*args, **kwargs))
+        except BaseException as exc:  # noqa: BLE001 - mirrors the pool's own behaviour
+            future.set_exception(exc)
+        return future
+
+
+@pytest.mark.unit
+def test_cli_parallel_workers_matches_serial_and_submits_picklable_work(
+    tmp_path, monkeypatch, split_sphere_95_5, isolated_nucleus, mitotic_split_50_50
+):
+    """workers>1 submits the serial work item to a pool and yields identical output.
+
+    This drives the parallel branch with an inline executor instead of a real
+    one. Spawning OS processes here exercised the platform rather than BFS2: on
+    Windows every worker re-imports the CLI module tree, and the pool
+    intermittently died with BrokenProcessPool or deadlocked until the job's
+    45-minute budget expired (it hit main at 1b25fc6f and PR #783).
+
+    What can actually regress is that the parallel branch drifts from the serial
+    one -- a new argument threaded into one call site and not the other -- or
+    that it submits something a real pool could not pickle. Both are asserted
+    directly, which the process-spawning version never did: it only checked the
+    exit code and that the files existed.
+    """
+    from bfs2 import cli as bfs2_cli
+
     fixtures = {
         "tp_000.tif": split_sphere_95_5,
         "tp_001.tif": isolated_nucleus,
         "tp_002.tif": mitotic_split_50_50,
     }
+    in_dir = tmp_path / "masks"
+    in_dir.mkdir()
     for name, arr in fixtures.items():
         tifffile.imwrite(str(in_dir / name), arr.astype(np.uint32))
 
-    out_dir = tmp_path / "merged"
-    exit_code = BFS2CLI().merge_fragments(
-        input_path=str(in_dir),
-        output=str(out_dir),
-        gpu=False,
-        workers=2,
+    serial_dir = tmp_path / "serial"
+    assert bfs2_cli.BFS2CLI().merge_fragments(input_path=str(in_dir), output=str(serial_dir), gpu=False, workers=1) == 0
+
+    _InlineExecutor.instances.clear()
+    monkeypatch.setattr(futures, "ProcessPoolExecutor", _InlineExecutor)
+
+    parallel_dir = tmp_path / "parallel"
+    assert (
+        bfs2_cli.BFS2CLI().merge_fragments(input_path=str(in_dir), output=str(parallel_dir), gpu=False, workers=2) == 0
     )
-    assert exit_code == 0
+
+    (executor,) = _InlineExecutor.instances
+    assert executor.max_workers == 2
+    assert len(executor.submitted) == len(fixtures)
+
+    for fn, args, kwargs in executor.submitted:
+        assert fn is bfs2_cli._merge_fragments_worker
+        assert not kwargs, "the pool is given positional arguments only"
+        # A real pool pickles the callable by qualified name and the arguments
+        # by value; this is the failure that made BrokenProcessPool the symptom.
+        pickle.loads(pickle.dumps((fn, args)))
+
     for name in fixtures:
-        assert (out_dir / name).exists(), f"missing {name}"
+        assert (parallel_dir / name).exists(), f"missing {name}"
+        assert (parallel_dir / name).read_bytes() == (serial_dir / name).read_bytes(), (
+            f"{name} differs between the serial and parallel paths"
+        )
 
 
 @pytest.mark.unit
