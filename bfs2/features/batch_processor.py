@@ -36,6 +36,7 @@ Key Features:
 
 from __future__ import annotations
 
+import contextlib
 import glob
 import math
 import multiprocessing as mp
@@ -851,18 +852,14 @@ def run_feature_extraction(args) -> None:
         f"[info] metrics: {', '.join(['gpu_' + m if not m.startswith('gpu_') else m for m in gpu_metrics])}\n"
     )
 
-    # Create per-device GPU concurrency semaphores.
+    # Per-device GPU concurrency semaphores are created with the pool below.
     # `gpu_slots` is interpreted as slots-per-device, so total capacity scales
     # automatically with the number of selected GPUs.
-    manager = mp.Manager()
     gpu_devices = _normalize_gpu_devices(
         getattr(args, "gpu_devices", None),
         fallback=getattr(args, "gpu_device", 0),
     )
     slots_per_device = max(0, int(getattr(args, "gpu_slots", 0))) if gpu else 0
-    gpu_semas_by_device = (
-        {dev: manager.BoundedSemaphore(slots_per_device) for dev in gpu_devices} if gpu and slots_per_device > 0 else {}
-    )
     if gpu:
         sys.stderr.write(
             f"[info] GPU scheduling: devices={gpu_devices}, "
@@ -910,7 +907,23 @@ def run_feature_extraction(args) -> None:
     n_tp = len(timepoints_to_process) if timepoints_to_process is not None else args.workers
     effective_workers = min(args.workers, max(1, n_tp))
     ctx = mp.get_context("spawn")
-    with ProcessPoolExecutor(max_workers=effective_workers, mp_context=ctx) as pool:
+    # The Manager shares the pool's lifetime: the pool exits first (joining the
+    # workers that hold its semaphore proxies), then the Manager shuts its server
+    # process down -- on a raise too. Left to garbage collection, a raise kept the
+    # frame, and with it the server process, alive through the traceback.
+    # Only a GPU run acquires the semaphores, so only a GPU run starts a Manager.
+    # Starting one spawns a server process and waits, with no timeout, for it to
+    # report its address -- on the Windows CI runner that wait intermittently
+    # never returned, hanging the job (faulthandler caught it in
+    # BaseManager.start, 2026-09-27). A CPU run has nothing to share.
+    needs_gpu_semas = gpu and slots_per_device > 0 and bool(gpu_devices)
+    with (
+        mp.Manager() if needs_gpu_semas else contextlib.nullcontext() as manager,
+        ProcessPoolExecutor(max_workers=effective_workers, mp_context=ctx) as pool,
+    ):
+        gpu_semas_by_device = (
+            {dev: manager.BoundedSemaphore(slots_per_device) for dev in gpu_devices} if needs_gpu_semas else {}
+        )
         pending: set[Future[Any]] = set()
 
         # Get mask_type for column naming (before submit function is defined)
@@ -1147,12 +1160,6 @@ def _run_gpu_features_flat(
         f"slots_per_device={gpu_slots_per_device}\n"
     )
 
-    # Single Manager + per-device semaphores (shared across ALL tasks)
-    manager = mp.Manager()
-    gpu_semas = (
-        {dev: manager.BoundedSemaphore(gpu_slots_per_device) for dev in gpu_devices} if gpu_slots_per_device > 0 else {}
-    )
-
     results: dict[tuple[int, str], list[pd.DataFrame]] = {}
     failures: list[FeatureTaskFailure] = []
     ctx = mp.get_context("spawn")
@@ -1162,7 +1169,19 @@ def _run_gpu_features_flat(
 
     pbar = tqdm(total=total_tasks, desc="Features (flat)", unit="task", smoothing=0.1, file=sys.stderr, position=0)
 
-    with ProcessPoolExecutor(max_workers=effective_workers, mp_context=ctx) as pool:
+    # Single Manager + per-device semaphores (shared across ALL tasks), scoped to
+    # the pool so it is shut down after the workers, on a raise too. Only a task
+    # with gpu=True (field 9) is ever handed a semaphore -- a CPU task gets
+    # device=None and gpu_semas.get(None) -- so without one there is no Manager to
+    # start (see run_feature_extraction for why starting one needlessly hurts).
+    needs_gpu_semas = gpu_slots_per_device > 0 and bool(gpu_devices) and any(t[9] for t in tasks)
+    with (
+        mp.Manager() if needs_gpu_semas else contextlib.nullcontext() as manager,
+        ProcessPoolExecutor(max_workers=effective_workers, mp_context=ctx) as pool,
+    ):
+        gpu_semas = (
+            {dev: manager.BoundedSemaphore(gpu_slots_per_device) for dev in gpu_devices} if needs_gpu_semas else {}
+        )
         pending: set = set()
 
         def _submit_next():

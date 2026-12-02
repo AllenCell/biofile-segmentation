@@ -341,7 +341,8 @@ jobs:
           --cov=bfs2 --cov-report=xml --cov-report=term \
           --junitxml=junit.xml \
           --ignore=tests/test_segmentation/test_cellpose_wrapper.py \
-          --maxfail=5
+          --maxfail=5 \
+          --timeout=600 --timeout-method=thread --max-worker-restart=0
 
     - name: Upload coverage to Codecov
       uses: codecov/codecov-action@v7
@@ -532,7 +533,24 @@ jobs:
         New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
         $env:TMP = $tempRoot
         $env:TEMP = $tempRoot
-        pytest tests/ -m "not slow and not gpu and not requires_cellpose and not gui" --ignore=tests/test_segmentation/test_cellpose_wrapper.py -n $env:PYTEST_WORKERS --dist loadfile --basetemp="$tempRoot\bt" --junitxml=junit.xml --maxfail=5
+        # A hung test is killed after 600 s (--timeout-method=thread: the only
+        # method that works on Windows, and the only one that breaks a C-level
+        # wait) and its stack is printed. --max-worker-restart=0 stops xdist
+        # replacing the killed worker. Without it, a kill during teardown leaves
+        # the item incomplete, xdist reschedules it onto a replacement worker,
+        # and it hangs again -- up to 4 restarts per worker, far past this job's
+        # 45-minute cap. With it, the killed test is reported as failed and the
+        # crash exceeds the restart limit, so xdist 3.8 reports "worker ...
+        # crashed and worker restarting disabled" and calls triggershutdown():
+        # the whole session stops, and tests not yet run on any worker may not
+        # run. That is acceptable -- the job fails either way -- and it fails
+        # fast and named. Measured with a test whose teardown blocks in
+        # multiprocessing _recv_bytes: without the flag the run looped until
+        # killed; with it, it failed in 20 s naming the test. The real
+        # 2026-09-27 hang was killed at 99%, so that run still showed
+        # 1 failed, 11985 passed. pytest.ini's
+        # faulthandler_timeout dumps every thread's stack at 300 s first.
+        pytest tests/ -m "not slow and not gpu and not requires_cellpose and not gui" --ignore=tests/test_segmentation/test_cellpose_wrapper.py -n $env:PYTEST_WORKERS --dist loadfile --basetemp="$tempRoot\bt" --junitxml=junit.xml --maxfail=5 --timeout=600 --timeout-method=thread --max-worker-restart=0
 
     - name: Upload test results to Codecov
       if: ${{ !cancelled() }}
