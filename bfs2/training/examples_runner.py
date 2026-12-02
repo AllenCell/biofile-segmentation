@@ -54,7 +54,7 @@ def _cli(project: Path, label: str, args: list[str], report: dict[str, Any]) -> 
     logs.mkdir(exist_ok=True)
     log = logs / f"{label}.log"
     command = [sys.executable, "-m", "bfs2.cli_entry", *args]
-    environment = dict(os.environ, CUDA_VISIBLE_DEVICES="", MPLBACKEND="Agg", PYTHONUTF8="1")
+    environment = dict(os.environ, MPLBACKEND="Agg", PYTHONUTF8="1")
     started = time.monotonic()
     step: dict[str, Any] = {"step": label, "command": command, "log": str(log.relative_to(project)), "status": "failed"}
     report["steps"].append(step)

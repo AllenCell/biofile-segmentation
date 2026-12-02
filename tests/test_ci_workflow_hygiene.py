@@ -525,3 +525,131 @@ def test_workflow_doc_anchors_also_resolve_when_github_renders_the_markdown():
         "Internal anchors that GitHub's markdown renderer cannot resolve (add an explicit "
         '<a id="..."></a> before the heading):\n  ' + "\n  ".join(broken)
     )
+
+
+# The five files that each carry their own copy of NEVER_SYNC_RE. The sync is a
+# tree-replacement, so a path missing from any one of them can still cross to the
+# public mirror through whichever workflow runs.
+_NEVER_SYNC_FILES = (
+    ".github/workflows/sync-pr-to-allencell.yml",
+    ".github/workflows/bootstrap-allencell.yml",
+    ".github/workflows/pull-pr-from-allencell.yml",
+    ".github/workflows/batch-pull-prs-from-allencell.yml",
+    ".github/scripts/sync_one_pr.sh",
+)
+
+
+def _never_sync_patterns() -> dict[str, str]:
+    found = {}
+    for name in _NEVER_SYNC_FILES:
+        path = REPO_ROOT / name
+        match = re.search(r"NEVER_SYNC_RE='([^']*)'", path.read_text(encoding="utf-8"))
+        assert match, f"{name}: no NEVER_SYNC_RE assignment found"
+        found[name] = match.group(1)
+    return found
+
+
+@pytest.mark.personal_repo_only
+def test_every_copy_of_never_sync_re_is_identical():
+    """Five files each hold their own copy, and CLAUDE.md requires they match.
+
+    Nothing enforced it until this test. Divergence is silent and one-directional:
+    a path dropped from a single copy still crosses to the public mirror through
+    whichever workflow happens to run, and the mirror is public.
+    """
+    patterns = _never_sync_patterns()
+    distinct = set(patterns.values())
+    assert len(distinct) == 1, "NEVER_SYNC_RE copies have diverged:\n" + "\n".join(
+        f"  {name}: {value}" for name, value in sorted(patterns.items())
+    )
+
+
+@pytest.mark.personal_repo_only
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".claude/settings.json",
+        "planning/gui-workstation-handoff/workstation-findings.md",
+        ".github/workflows/sync-pr-to-allencell.yml",
+        ".github/dependabot.yml",
+    ],
+)
+def test_never_sync_re_matches_the_paths_it_must_strip(path):
+    """Guard the intent, not just the string: these must never reach the mirror.
+
+    `planning/` holds workstation notes carrying absolute local paths, hardware
+    detail and dataset identifiers; it is not source and must not be published.
+    """
+    pattern = next(iter(set(_never_sync_patterns().values())))
+    assert re.search(pattern, path), f"{path} would cross to the public mirror"
+
+
+@pytest.mark.personal_repo_only
+@pytest.mark.parametrize("path", ["bfs2/cli.py", "tests/test_ci_workflow_hygiene.py", "docs/PLUGINS.md"])
+def test_never_sync_re_does_not_strip_ordinary_source(path):
+    """The mirror still has to receive the actual project."""
+    pattern = next(iter(set(_never_sync_patterns().values())))
+    assert not re.search(pattern, path), f"{path} would be stripped from the mirror"
+
+
+# The three places that DELETE never-sync paths from a tree before it is pushed.
+# (The other uses of NEVER_SYNC_RE only detect, to refuse a PR, where a
+# whitespace filename cannot cause a leak.)
+_STRIP_SITES = (
+    ".github/workflows/bootstrap-allencell.yml",
+    ".github/workflows/batch-pull-prs-from-allencell.yml",
+    ".github/scripts/sync_one_pr.sh",
+)
+
+
+@pytest.mark.personal_repo_only
+@pytest.mark.parametrize("name", _STRIP_SITES)
+def test_never_sync_strip_is_nul_delimited(name):
+    """`git ls-files | grep | xargs rm` splits a path containing whitespace.
+
+    The split path is not removed, so it survives into the tree that is then
+    force-pushed to the PUBLIC mirror. planning/ holds hand-authored notes, which
+    is exactly where a filename with a space shows up.
+    """
+    body = (REPO_ROOT / name).read_text(encoding="utf-8")
+    assert "git ls-files -z" in body, f"{name}: strip must read NUL-delimited paths"
+    assert "grep -zE" in body, f"{name}: strip must filter NUL-delimited paths"
+    assert re.search(r"mapfile -d '' -t", body), f"{name}: strip must collect paths NUL-delimited"
+    assert not re.search(r'echo "\$\{?(ITER_)?STRIP', body), f"{name}: still echoes the path list into a pipe"
+    assert not re.search(r"xargs -r rm", body), f"{name}: still deletes through whitespace-splitting xargs"
+
+
+@pytest.mark.personal_repo_only
+def test_never_sync_strip_removes_a_planning_path_containing_a_space(tmp_path):
+    """Run the real pipeline over a real tree, not just grep the source."""
+    import shlex
+    import subprocess
+
+    pattern = next(iter(set(_never_sync_patterns().values())))
+    repo = tmp_path / "tree"
+    (repo / "planning" / "gui handoff").mkdir(parents=True)
+    (repo / "planning" / "gui handoff" / "workstation findings.md").write_text("F:\\local\n", encoding="utf-8")
+    (repo / "bfs2").mkdir()
+    (repo / "bfs2" / "cli.py").write_text("code\n", encoding="utf-8")
+    for args in (
+        ["init", "-q", "."],
+        ["add", "-A"],
+        ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x"],
+    ):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+
+    script = (
+        "set -euo pipefail\n"
+        f"NEVER_SYNC_RE={shlex.quote(pattern)}\n"
+        "mapfile -d '' -t STRIP < <(git ls-files -z | grep -zE \"$NEVER_SYNC_RE\" || true)\n"
+        'if [ ${#STRIP[@]} -gt 0 ]; then rm -rf -- "${STRIP[@]}"; fi\n'
+    )
+    subprocess.run(["bash", "-c", script], cwd=repo, check=True, capture_output=True)
+
+    # rm -rf on a file leaves its now-empty parents; git does not track empty
+    # directories, so the file itself is what must be gone.
+    assert not (repo / "planning" / "gui handoff" / "workstation findings.md").exists(), (
+        "a planning path containing a space survived the strip and would reach the public mirror"
+    )
+    assert not list((repo / "planning").rglob("*.md")), "some planning file survived the strip"
+    assert (repo / "bfs2" / "cli.py").exists(), "the strip removed ordinary source"
