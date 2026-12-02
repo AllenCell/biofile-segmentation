@@ -8,6 +8,7 @@ written processing CSVs and the shared JSON runs for real.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -42,6 +43,9 @@ def _fake_runner(tasks, _work_dir, params):
         )
     finally:
         denoiser.shutdown()
+
+
+_REAL_RUNNER_PROFILE = dp.run_runner_profile
 
 
 @pytest.fixture(autouse=True)
@@ -470,3 +474,48 @@ def test_profile_reads_every_input_the_planner_finds(tmp_path, names):
     assert [dp._tiff_for(scene, 0, t).name for t in scene.timepoints] == names
     with pytest.raises(FileNotFoundError):
         dp._tiff_for(scene, 0, 3)
+
+
+@pytest.mark.unit
+def test_profile_projects_blank_reference_row_is_left_as_the_user_wrote_it(tmp_path):
+    """Test the profile keeps the resolved reference in its JSON, not in the plates' input row.
+
+    Writing the first root back into every plate's denoise_profile_reference made a later profile
+    run from another plate refuse that reference as not one of its projects."""
+    roots = [
+        _project(tmp_path / "A", gain=1.0, n_scenes=2, n_t=2),
+        _project(tmp_path / "B", gain=0.6, n_scenes=2, n_t=2),
+    ]
+    report = dp.profile_projects(roots, scope="projects", reference="", shared_json=tmp_path / "profile.json")
+    assert report["reference"] == str(roots[0].resolve())
+    assert json.loads((tmp_path / "profile.json").read_text())["reference"] == str(roots[0].resolve())
+    for root in roots:
+        assert load_params_csv(dp.project_params_csv(root))["denoise_profile_reference"] == ""
+    # The second plate profiled on its own: its blank reference still means "this plate".
+    alone = dp.profile_projects([roots[1]], reference=dp.profile_request_from_params(roots[1]).reference)
+    assert alone["reference"] == str(roots[1].resolve())
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("gpu_device", "inherited", "device_arg", "visible"),
+    [("1", "0", "0", "1"), ("0,1", "1", "0,1", None), ("", "1", None, None)],
+    ids=["one-gpu-pinned", "multi-gpu-unpinned", "unset"],
+)
+def test_run_runner_profile_gpu_device_pins_the_subprocess_like_the_denoise_stage(
+    monkeypatch, tmp_path, gpu_device, inherited, device_arg, visible
+):
+    """Test the profile subprocess gets resolve_device_isolation's CUDA_VISIBLE_DEVICES with its --device."""
+    seen: dict = {}
+
+    def _run(cmd, check, env=None):
+        seen["cmd"], seen["env"] = cmd, dict(os.environ if env is None else env)  # what the child inherits
+        Path(cmd[cmd.index("--profile_out") + 1]).write_text(json.dumps({"results": [{"ok": 1}]}))
+
+    monkeypatch.setattr(dp, "_cp3_python", lambda _params: sys.executable)
+    monkeypatch.setattr(subprocess, "run", _run)
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", inherited)
+    assert _REAL_RUNNER_PROFILE([{"t": 1}], tmp_path / "work", {"gpu_device": gpu_device}) == [{"ok": 1}]
+    cmd = seen["cmd"]
+    assert (cmd[cmd.index("--device") + 1] if "--device" in cmd else None) == device_arg
+    assert seen["env"].get("CUDA_VISIBLE_DEVICES") == visible

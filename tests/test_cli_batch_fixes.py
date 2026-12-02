@@ -17,10 +17,11 @@ import pandas as pd
 import pytest
 
 from bfs2.cli import (
-    _batch_params_csv,
     _batch_scene_selection,
     _launches_segmentation,
     _needs_cublas_warmup,
+    _segmentation_memfix_flag,
+    _segmentation_params_csv,
     _write_crops_to_source_filelist,
     _write_processed_filelist,
 )
@@ -86,10 +87,15 @@ class TestLaunchesSegmentation:
             (["batch", "--stages=segment"], None),
             (["batch"], None),
             (["segment", "p.csv"], None),
+            (["segment", "in_dir", "--params_csv", "p.csv"], "p.csv"),
+            (["segment", "--params-csv=p.csv"], "p.csv"),
+            (["pipeline", "in.nd2", "--stages", "segment", "--params_csv", "p.csv"], "p.csv"),
+            (["pipeline", "in.nd2"], None),
+            (["train", "--params_csv", "p.csv"], None),
         ],
     )
-    def test_batch_params_csv_finds_the_params_argument(self, argv, expected):
-        assert _batch_params_csv(argv) == expected
+    def test_segmentation_params_csv_finds_the_params_argument(self, argv, expected):
+        assert _segmentation_params_csv(argv) == expected
 
     @pytest.mark.parametrize(
         "csv_token,expected", [("alloc", ["alloc_conf", "warmup", "dispatch"]), ("", ["warmup", "dispatch"])]
@@ -109,6 +115,105 @@ class TestLaunchesSegmentation:
         monkeypatch.delenv("BFS_SEG_MEMFIX", raising=False)
         monkeypatch.setattr(memfix, "_config", memfix._config)  # restored after the test
         monkeypatch.setattr(sys, "argv", ["bfs", "batch", str(params), str(tmp_path / "data.csv")])
+        monkeypatch.setattr(torch_memory, "ensure_expandable_segments", lambda: order.append("alloc_conf"))
+        monkeypatch.setattr(cli, "_needs_cublas_warmup", lambda _argv: order.append("warmup") or False)
+        monkeypatch.setattr(cli_entry, "main", lambda: order.append("dispatch"))
+        monkeypatch.setattr(cli, "_install_signal_handlers", lambda: None)
+        monkeypatch.setattr(console_guard, "install_console_guards", lambda: {})
+        cli.main()
+        assert order == expected
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            ["segment", "--params_csv", "{csv}"],
+            ["segment", "--params-csv={csv}"],
+            ["pipeline", "--params_csv", "{csv}", "--stages", "segment"],
+            ["segment", "--params_csv", "~/processing_parameters.csv"],
+        ],
+        ids=["segment", "segment-dash", "pipeline", "segment-home"],
+    )
+    def test_main_reads_the_segment_and_pipeline_csv_token_before_the_cublas_warmup(
+        self, monkeypatch, tmp_path, command
+    ):
+        """bfs segment / pipeline: the params CSV's seg_memfix alloc applies before CUDA, as for bfs batch.
+
+        Dispatched through the real console (Fire), so the argv shape parsed here is one the command accepts.
+        """
+        import sys
+
+        import bfs2.cli as cli
+        from bfs2.cli_parity import CSVParityBFS2CLI
+        from bfs2.segmentation import memfix
+        from bfs2.utils import console_guard, torch_memory
+
+        params = tmp_path / "processing_parameters.csv"
+        params.write_text("Parameter,Value,Stage,Description\nseg_memfix,alloc,segment,\n")
+        order: list[str] = []
+
+        def _dispatched(_self, **kwargs):
+            order.append(f"dispatch:{Path(kwargs['params_csv']).name}")
+            return 0
+
+        monkeypatch.delenv("BFS_SEG_MEMFIX", raising=False)
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path))
+        monkeypatch.setattr(memfix, "_config", memfix._config)  # restored after the test
+        monkeypatch.setattr(sys, "argv", ["bfs", *(arg.format(csv=params) for arg in command)])
+        monkeypatch.setattr(torch_memory, "ensure_expandable_segments", lambda: order.append("alloc_conf"))
+        monkeypatch.setattr(cli, "_needs_cublas_warmup", lambda _argv: order.append("warmup") or False)
+        monkeypatch.setattr(CSVParityBFS2CLI, "_run_from_params_csv", _dispatched)
+        monkeypatch.setattr(cli, "_install_signal_handlers", lambda: None)
+        monkeypatch.setattr(console_guard, "install_console_guards", lambda: {})
+        cli.main()
+        assert order == ["alloc_conf", "warmup", "dispatch:processing_parameters.csv"]
+
+    @pytest.mark.parametrize(
+        "argv,expected",
+        [
+            (["segment", "in_dir", "--channel", "0", "--seg_memfix", "alloc"], "alloc"),
+            (["segment", "in_dir", "--seg-memfix=alloc,band"], "alloc,band"),
+            (["pipeline", "in.nd2", "--seg_memfix=alloc"], "alloc"),
+            (["segment", "in_dir"], None),
+            (["train", "--seg_memfix", "alloc"], None),
+        ],
+    )
+    def test_segmentation_memfix_flag_finds_the_direct_mode_flag(self, argv, expected):
+        assert _segmentation_memfix_flag(argv) == expected
+
+    @pytest.mark.parametrize(
+        "command,csv_token,expected",
+        [
+            (
+                ["segment", "in_dir", "--channel", "0", "--seg_memfix", "alloc"],
+                None,
+                ["alloc_conf", "warmup", "dispatch"],
+            ),
+            (["pipeline", "in.nd2", "--seg-memfix=alloc"], None, ["alloc_conf", "warmup", "dispatch"]),
+            (["segment", "in_dir", "--channel", "0"], None, ["warmup", "dispatch"]),
+            # with a params CSV the run uses the CSV's row and ignores the flag, so main() does too
+            (["segment", "--params_csv", "{csv}", "--seg_memfix", "alloc"], "", ["warmup", "dispatch"]),
+        ],
+        ids=["segment", "pipeline-dash", "no-flag", "csv-wins"],
+    )
+    def test_main_reads_the_direct_mode_memfix_flag_before_the_cublas_warmup(
+        self, monkeypatch, tmp_path, command, csv_token, expected
+    ):
+        """bfs segment / pipeline with --seg_memfix alloc and no params CSV: expandable segments go in before CUDA."""
+        import sys
+
+        import bfs2.cli as cli
+        import bfs2.cli_entry as cli_entry
+        from bfs2.segmentation import memfix
+        from bfs2.utils import console_guard, torch_memory
+
+        params = tmp_path / "processing_parameters.csv"
+        if csv_token is not None:
+            params.write_text(f"Parameter,Value,Stage,Description\nseg_memfix,{csv_token},segment,\n")
+        order: list[str] = []
+        monkeypatch.delenv("BFS_SEG_MEMFIX", raising=False)
+        monkeypatch.setattr(memfix, "_config", memfix._config)  # restored after the test
+        monkeypatch.setattr(sys, "argv", ["bfs", *(arg.format(csv=params) for arg in command)])
         monkeypatch.setattr(torch_memory, "ensure_expandable_segments", lambda: order.append("alloc_conf"))
         monkeypatch.setattr(cli, "_needs_cublas_warmup", lambda _argv: order.append("warmup") or False)
         monkeypatch.setattr(cli_entry, "main", lambda: order.append("dispatch"))
