@@ -28,6 +28,7 @@ Usage:
 from __future__ import annotations
 
 import logging
+import threading
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, Union, overload
 
 import numpy as np
@@ -786,3 +787,47 @@ def xp_ndimage_label(
 
 # Alias for backward compatibility
 CUPY_AVAILABLE = HAS_CUPY
+
+# Per-thread page-locked staging buffers for host->device transfers.
+# Tracking runs positions on worker threads, so the buffer must not be shared.
+_PINNED = threading.local()
+_PINNED_WARNED = False
+# Page-locked memory is taken from the host and never paged out; one buffer is kept
+# per worker thread. Inputs above this bound go straight to the device instead, so a
+# single oversized volume cannot pin that much host RAM for the life of the thread.
+PINNED_STAGING_MAX_BYTES = 4 << 30
+
+
+def to_device_pinned(arr: np.ndarray) -> Any:
+    """Copy ``arr`` to the GPU through a reused page-locked staging buffer.
+
+    A pageable numpy array (what tifffile hands back) copies to the device at
+    about 1 GB/s under WSL2/WDDM, which for a 1.38 GB mask volume is 1.3 s --
+    several times the cost of the work that follows it. Filling a page-locked
+    buffer runs at ~24 GB/s and the transfer out of it at ~58 GB/s, so the same
+    volume lands in 0.08 s. The buffer is per-thread and reused across
+    timepoints, so the page-locking cost is paid once rather than per frame.
+
+    Falls back to a direct transfer (warning once) when pinned memory cannot be
+    allocated -- the result is identical either way, only slower.
+    """
+    global _PINNED_WARNED
+    cp = get_array_module("cupy")
+    need = int(arr.nbytes)
+    if need > PINNED_STAGING_MAX_BYTES:
+        return cp.asarray(arr)
+    try:
+        mem = getattr(_PINNED, "mem", None)
+        if mem is None or int(getattr(_PINNED, "nbytes", 0)) < need:
+            _PINNED.mem = cp.cuda.alloc_pinned_memory(need)
+            _PINNED.nbytes = need
+        host = np.frombuffer(_PINNED.mem, dtype=arr.dtype, count=arr.size).reshape(arr.shape)
+        np.copyto(host, arr)
+        # CuPy copies out of pinned memory ASYNCHRONOUSLY by default, and the next call
+        # overwrites this same buffer -- so the transfer must finish before we return.
+        return cp.asarray(host, blocking=True)
+    except Exception as exc:  # pragma: no cover - needs a real GPU under memory pressure
+        if not _PINNED_WARNED:
+            _PINNED_WARNED = True
+            _logger.warning(f"Pinned staging unavailable, falling back to a direct transfer: {exc}")
+        return cp.asarray(arr)

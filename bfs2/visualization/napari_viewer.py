@@ -11,12 +11,14 @@ Lines: 226-450, 883-1111, 1185-1433
 import functools
 import json
 import os
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 from scipy import ndimage
 
 from bfs2.utils.channel_naming import parse_channel_index
+from bfs2.utils.folder_naming import scenes_in_filenames
 
 # Import cross-platform path utilities
 from bfs2.utils.path_utils import (
@@ -350,7 +352,7 @@ def discover_channels(raw_dir: str, mask_dir: str, position: str | None = None) 
     if os.path.exists(mask_dir):
         if position:
             # Scan specific position
-            pos_dirs = [os.path.join(mask_dir, position)]
+            pos_dirs = [resolve_position_mask_dir(mask_dir, position)]
         else:
             # Scan all position subdirectories
             pos_dirs = [
@@ -408,8 +410,10 @@ def discover_channels(raw_dir: str, mask_dir: str, position: str | None = None) 
 
         if position:
             # Check if position has subfolder
-            pos_subdir = os.path.join(raw_dir, position)
-            if os.path.exists(pos_subdir) and os.path.isdir(pos_subdir):
+            pos_subdir = resolve_position_raw_dir(
+                raw_dir, position, allow_sole_scene=resolve_position_mask_dir(mask_dir, position) == mask_dir
+            )
+            if pos_subdir:
                 # Subfolder structure
                 print(f"[DEBUG] Checking position subfolder: {pos_subdir}")
                 for pattern in raw_patterns:
@@ -545,8 +549,9 @@ def load_position_data(
     print(f"[INFO] Loading channels - Image: {image_channels}, Mask: {mask_channels}")
 
     # Detect folder structure for raw files
-    pos_subdir = os.path.join(raw_dir, position)
-    use_raw_subfolders = os.path.exists(pos_subdir) and os.path.isdir(pos_subdir)
+    pos_mask_dir = resolve_position_mask_dir(mask_dir, position)
+    pos_subdir = resolve_position_raw_dir(raw_dir, position, allow_sole_scene=pos_mask_dir == mask_dir)
+    use_raw_subfolders = pos_subdir is not None
 
     if use_raw_subfolders:
         print(f"[INFO] Using subfolder structure for raw files: {pos_subdir}")
@@ -560,8 +565,6 @@ def load_position_data(
         except Exception:
             pass
 
-    # Mask directory is always in subfolders
-    pos_mask_dir = os.path.join(mask_dir, position)
     if not os.path.exists(pos_mask_dir):
         print(f"[ERROR] Mask directory not found: {pos_mask_dir}")
         return {}
@@ -1152,7 +1155,9 @@ def add_tracks_layer(
     # Build lineage graph (line 1308)
     # Prefer the explicit tracking_json_path when provided (required for
     # Zarr datasets). Fall back to the legacy mask_dir/position/... layout.
-    resolved_tracking_json = tracking_json_path or os.path.join(mask_dir, position, "tracking_data.json")
+    resolved_tracking_json = tracking_json_path or os.path.join(
+        resolve_position_mask_dir(mask_dir, position), "tracking_data.json"
+    )
     try:
         graph = load_lineage_graph_from_json(resolved_tracking_json)
         print(f"[DIAG] Lineage graph: {len(graph)} entries (before filtering) from {resolved_tracking_json}")
@@ -1241,6 +1246,66 @@ def add_tracks_layer(
     return tracks_layer
 
 
+MASK_FILE_PATTERNS = ["*_tracked.tif", "*_cp_masks.tif", "*_masks.tif", "*.tif"]
+
+
+def dir_holds_masks(directory: str) -> bool:
+    """True when ``directory`` itself holds mask TIFFs (a flat stage folder).
+
+    Only mask-specific suffixes count: the catch-all ``*.tif`` in
+    MASK_FILE_PATTERNS would call any folder with a stray TIFF (a QC export next
+    to the per-scene subfolders) a flat mask folder.
+    """
+    if not os.path.isdir(directory):
+        return False
+    return any(safe_glob(os.path.join(directory, pattern)) for pattern in MASK_FILE_PATTERNS if pattern != "*.tif")
+
+
+def resolve_position_mask_dir(mask_dir: str, position: str) -> str:
+    """Directory holding ``position``'s masks.
+
+    Masks normally live in ``mask_dir/<position>/``, but a segment or track run
+    over a single externally stitched scene writes them flat into ``mask_dir``
+    itself. Resolving that here -- rather than assuming the subdirectory, as
+    every call site used to -- is what lets the viewer open a flat run; the raw
+    side has always auto-detected flat vs subfolder.
+    """
+    pos_dir = os.path.join(mask_dir, position)
+    if os.path.isdir(pos_dir):
+        return pos_dir
+    return mask_dir if dir_holds_masks(mask_dir) else pos_dir
+
+
+def resolve_position_raw_dir(raw_dir: str, position: str, allow_sole_scene: bool = False) -> str | None:
+    """Directory holding ``position``'s raw images, or None when flat.
+
+    ``raw_dir/<position>`` when that exists, else -- only with
+    ``allow_sole_scene``, i.e. when the position's masks resolved to a flat
+    mask directory -- the **sole** scene subdirectory holding TIFFs. Any other
+    position must match its own folder, so a mistyped or unrelated position
+    never silently loads the one scene that happens to be there. The
+    sole-subdirectory rule matters because a
+    flat mask folder takes its position name from its own filenames, which a
+    stage rename can leave different from the raw scene folder
+    (``AttenuationCorrected_Crop`` vs ``stitched_with_metadata_S0``) -- without
+    it the masks load and the image silently does not. Two or more scene
+    subdirectories stay ambiguous and return None (flat lookup), never a guess.
+    """
+    pos_dir = os.path.join(raw_dir, position)
+    if os.path.isdir(pos_dir):
+        return pos_dir
+    if not os.path.isdir(raw_dir):
+        return None
+    if not allow_sole_scene or safe_glob(os.path.join(raw_dir, "*.tif")):
+        return None  # genuinely flat, or not a flat-mask position
+    scene_dirs = [
+        os.path.join(raw_dir, d)
+        for d in sorted(os.listdir(raw_dir))
+        if os.path.isdir(os.path.join(raw_dir, d)) and safe_glob(os.path.join(raw_dir, d, "*.tif"))
+    ]
+    return scene_dirs[0] if len(scene_dirs) == 1 else None
+
+
 def discover_positions(mask_dir: str) -> list[str]:
     """
     Discover all available positions that have mask data.
@@ -1270,20 +1335,51 @@ def discover_positions(mask_dir: str) -> list[str]:
     >>> print(positions)
     ['plate1_A1_P0', 'plate1_A1_P1', 'plate1_B2_P0']
     """
+    if not os.path.isdir(mask_dir):
+        # A missing mask dir used to raise FileNotFoundError out of the launcher
+        # script, so the napari window died on a traceback instead of the
+        # caller's actionable "no valid positions in <dir>" message.
+        print(f"[ERROR] Mask directory does not exist: {mask_dir}")
+        return []
+
     pos_folders = [d for d in os.listdir(mask_dir) if os.path.isdir(os.path.join(mask_dir, d))]
 
     valid_positions = []
-    # Patterns to search for mask files
-    mask_patterns = ["*_tracked.tif", "*_cp_masks.tif", "*_masks.tif", "*.tif"]
 
     for pos in sorted(pos_folders):
         pos_mask_dir = os.path.join(mask_dir, pos)
         # Check each pattern until we find mask files
-        for pattern in mask_patterns:
+        for pattern in MASK_FILE_PATTERNS:
             mask_files = safe_glob(os.path.join(pos_mask_dir, pattern))
             if mask_files:
                 valid_positions.append(pos)
                 break  # Found masks, no need to check other patterns
+
+    if dir_holds_masks(mask_dir):
+        # Flat stage folder: the masks sit directly in ``mask_dir`` with the scene
+        # in the filename, which is what a segment/track run over an externally
+        # stitched series writes. Name the single position after that scene so the
+        # raw-side subfolder lookup and the dashboard's normalized scene token
+        # ("S0") both still resolve; fall back to the folder's own name.
+        #
+        # It goes FIRST, and is added even when a subdirectory also matched: a
+        # flat folder's siblings are by-products (``roi_viz/`` overlays), not
+        # scenes, and any one of them holding a stray .tif would otherwise be
+        # selected as the position while the real masks went unlisted.
+        #
+        # A flat folder holding SEVERAL scenes is refused: the loader globs it by
+        # channel, not by scene, so one position would stack both scenes' timepoints.
+        scenes = scenes_in_filenames(Path(mask_dir))
+        if len(scenes) > 1:
+            print(
+                f"[ERROR] {mask_dir} holds masks from {len(scenes)} scenes side by side "
+                f"({', '.join(sorted(scenes))}). Move each scene's masks into its own "
+                "subfolder to view them."
+            )
+        else:
+            scene = next(iter(scenes), None) or os.path.basename(os.path.normpath(mask_dir))
+            if scene not in valid_positions:
+                valid_positions.insert(0, scene)
 
     return valid_positions
 

@@ -70,6 +70,39 @@ class CZIChannelMetadata:
 
 
 @dataclass
+class CZIObjectiveMetadata:
+    """The objective an image was detected through, as declared by ZEN.
+
+    Kept as structured fields rather than only the formatted string
+    :meth:`describe` returns, because OME-XML wants the magnification, NA,
+    immersion and working distance in separate attributes.
+    """
+
+    id: str | None = None
+    name: str | None = None
+    model: str | None = None
+    nominal_magnification: float | None = None
+    lens_na: float | None = None
+    immersion: str | None = None
+    refractive_index: float | None = None
+    working_distance_um: float | None = None
+
+    def describe(self) -> str | None:
+        """Return a human-readable summary, or ``None`` when nothing is known."""
+        parts: list[str] = []
+        if self.model:
+            parts.append(self.model)
+        if self.nominal_magnification is not None:
+            mag = self.nominal_magnification
+            parts.append(f"{int(mag)}x" if mag.is_integer() else f"{mag:g}x")
+        if self.lens_na is not None:
+            parts.append(f"NA {self.lens_na:g}")
+        if self.immersion:
+            parts.append(self.immersion)
+        return " ".join(parts) if parts else None
+
+
+@dataclass
 class CZIAcquisitionMetadata:
     """File-level acquisition metadata (objective, instrument, date)."""
 
@@ -342,36 +375,71 @@ def extract_czi_metadata(czi_path: str) -> CZIAcquisitionMetadata:
 # ---------------------------------------------------------------------------
 
 
-def _parse_objective(root: ElementTree.Element) -> str | None:
-    """Extract objective description from CZI XML.
+def select_detection_objective(root: ElementTree.Element) -> CZIObjectiveMetadata | None:
+    """Return the objective the image was *detected* through.
 
-    Zeiss stores the objective under
-    ``Instrument/Objectives/Objective`` with child elements ``Model``,
-    ``ImmersionType``, ``LensNA``, and ``NominalMagnification``. We build
-    a human-friendly string like ``"Plan-Apo 40x/1.3 Oil"``.
+    A CZI can declare several objectives, and the first one in the file is not
+    necessarily the one that formed the image. A lattice acquisition lists both
+    the illumination objective (``Objective Reflected Light``, 13.3x NA 0.44) and
+    the detection objective (``Objective Observation``, 44.83x NA 1.0); taking
+    the first element reported the illumination optics as the imaging objective,
+    which understates the resolving power by more than a factor of two.
+
+    Resolution order:
+
+    1. ``Information/Image/ObjectiveSettings/ObjectiveRef`` — ZEN's own statement
+       of which objective the image was taken through. Note the deliberately
+       *narrow* path: each channel also carries an
+       ``SPIMIlluminationSettings/IlluminationObjectiveSettings/ObjectiveRef``
+       naming the illumination optics, and a ``.//ObjectiveRef`` search finds
+       that one first.
+    2. The highest ``LensNA`` among the declared objectives, for files with no
+       such reference.
+    3. The first objective carrying any usable field.
+
+    Returns ``None`` when the file declares no objective with any content —
+    Zeiss emits empty ``<Objective Id="Objective:2" />`` placeholders.
     """
-    obj_node = _find(root, ".//Instrument/Objectives/Objective")
-    if obj_node is None:
+    nodes = _findall(root, ".//Instrument/Objectives/Objective")
+    if not nodes:
         return None
 
-    model = _get_text_str(obj_node, "Model") or _get_text_str(obj_node, "Manufacturer/Model")
-    mag = _get_text_float(obj_node, "NominalMagnification")
-    na = _get_text_float(obj_node, "LensNA")
-    immersion = _get_text_str(obj_node, "ImmersionType") or _get_text_str(obj_node, "Immersion")
-
-    parts: list[str] = []
-    if model:
-        parts.append(model)
-    if mag is not None:
-        parts.append(f"{int(mag)}x" if mag.is_integer() else f"{mag:g}x")
-    if na is not None:
-        parts.append(f"NA {na:g}")
-    if immersion:
-        parts.append(immersion)
-
-    if not parts:
+    populated = [n for n in nodes if len(n) > 0]
+    if not populated:
         return None
-    return " ".join(parts)
+
+    chosen: ElementTree.Element | None = None
+    ref = _find(root, ".//Information/Image/ObjectiveSettings/ObjectiveRef")
+    if ref is not None and ref.get("Id"):
+        chosen = next((n for n in populated if n.get("Id") == ref.get("Id")), None)
+
+    if chosen is None:
+        by_na = [(n, _get_text_float(n, "LensNA")) for n in populated]
+        with_na = [(n, na) for n, na in by_na if na is not None]
+        chosen = max(with_na, key=lambda pair: pair[1])[0] if with_na else populated[0]
+
+    return CZIObjectiveMetadata(
+        id=chosen.get("Id"),
+        name=chosen.get("Name"),
+        model=_get_text_str(chosen, "Model") or _get_text_str(chosen, "Manufacturer/Model"),
+        nominal_magnification=_get_text_float(chosen, "NominalMagnification"),
+        lens_na=_get_text_float(chosen, "LensNA"),
+        immersion=_get_text_str(chosen, "ImmersionType") or _get_text_str(chosen, "Immersion"),
+        refractive_index=_get_text_float(chosen, "ImmersionRefractiveIndex"),
+        working_distance_um=_get_text_float(chosen, "WorkingDistance"),
+    )
+
+
+def _parse_objective(root: ElementTree.Element) -> str | None:
+    """Extract a human-readable objective description, e.g. ``"Plan-Apo 40x NA 1.3 Oil"``.
+
+    Delegates the choice of objective to :func:`select_detection_objective`; this
+    only formats it.
+    """
+    objective = select_detection_objective(root)
+    if objective is None:
+        return None
+    return objective.describe()
 
 
 def _parse_instrument(root: ElementTree.Element) -> str | None:
@@ -412,9 +480,14 @@ def _parse_channels(root: ElementTree.Element) -> list[CZIChannelMetadata]:
         excitation = _get_text_float(node, "ExcitationWavelength")
         emission = _get_text_float(node, "EmissionWavelength")
 
-        exposure_us = _get_text_float(node, "ExposureTime")
-        # Zeiss exposure units: microseconds per subblock (divided by 1000 -> ms)
-        exposure_ms = exposure_us / 1000.0 if exposure_us is not None else None
+        exposure_ns = _get_text_float(node, "ExposureTime")
+        # Information/Image/Channel/ExposureTime is NANOseconds, not microseconds.
+        # A lattice file reading 10000000 here is 10 ms, which is what ZEN's own
+        # UI shows and what the CameraFrameSetup blocks in the same file record
+        # (12.43 / 19.555, on a UI range of 1-600000 ms). Under the old /1000 it
+        # became 10 s per plane -- 951 planes x 2 channels would be 5.3 hours per
+        # timepoint, against a measured 309 s cadence.
+        exposure_ms = exposure_ns / 1e6 if exposure_ns is not None else None
 
         # Pinhole — usually in meters, convert to micrometers
         pinhole_m = _get_text_float(node, "PinholeSize")

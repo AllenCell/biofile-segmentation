@@ -56,15 +56,57 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 
+#: What ``project_root`` resolves to when nothing has set it. It is *relative*,
+#: so it lands under whatever directory Streamlit was launched from.
+FALLBACK_PROJECT_ROOT = "project"
+
+
+def using_fallback_project_root(root: str | None = None) -> bool:
+    """Whether the session is bound to the unnamed fallback project.
+
+    Pass ``root`` to test a value the session has not been updated with yet. The
+    sidebar's text input is read, warned about, and only then written back to
+    ``project_root``, so testing the session value during that rerun warned "No
+    project loaded" about the root the user had just typed in.
+
+    With no project loaded, ``get_params_csv_path`` resolves to the relative path
+    ``project/configs/processing_parameters.csv`` and ``ensure_default_params``
+    *creates* it, blank. Every ``get_param`` then reads blanks from a file the
+    user has never seen, sitting under the install directory rather than their
+    project — voxel sizes, filename pattern and raw path all read empty, and
+    nothing on screen said the app was not looking at their project.
+    """
+    resolved = str((root if root is not None else st.session_state.get("project_root", "")) or "").strip()
+    return resolved in ("", FALLBACK_PROJECT_ROOT)
+
+
 def get_params_csv_path() -> Path:
     """Get the current params CSV path based on current project_root.
 
     WARNING: This reads project_root dynamically from session state.
     For save operations, prefer get_cached_params_csv_path() to avoid
     saving to wrong location if project_root changed.
+
+    When ``project_root`` is unset this returns a path under the *relative*
+    :data:`FALLBACK_PROJECT_ROOT`; see :func:`using_fallback_project_root`.
     """
-    project_root = Path(st.session_state.get("project_root", "project"))
-    return project_root / "configs" / "processing_parameters.csv"
+    # Strip and re-default before building the path. `using_fallback_project_root`
+    # already treats "" and whitespace as "no project", but handing the raw value
+    # to Path does not: `Path("")` is `.`, which writes configs/ into whatever
+    # directory Streamlit was launched from, and `Path("  ")` makes a directory
+    # literally named with spaces. Both are read and written as if they were the
+    # project's CSV.
+    root = str(st.session_state.get("project_root", "") or "").strip()
+    project_root = Path(root or FALLBACK_PROJECT_ROOT)
+    csv_path = project_root / "configs" / "processing_parameters.csv"
+    if using_fallback_project_root() and not st.session_state.get("_fallback_project_root_warned"):
+        st.session_state["_fallback_project_root_warned"] = True
+        logger.warning(
+            "No project root is set; parameters resolve to the fallback %s. "
+            "Values read and written here belong to no project.",
+            csv_path.resolve(),
+        )
+    return csv_path
 
 
 def get_cached_params_csv_path() -> Path:

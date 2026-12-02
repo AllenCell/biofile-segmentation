@@ -530,3 +530,75 @@ def test_calculate_test_crop_coords_xy_from_mip_otsu_overrides_fullframe(monkeyp
     assert (coords[3] - coords[2]) < 600 and (coords[5] - coords[4]) < 600
     assert 120 <= coords[2] <= 180 and 420 <= coords[3] <= 480
     assert 120 <= coords[4] <= 180 and 420 <= coords[5] <= 480
+
+
+class TestExpandBoundsToPercentage:
+    """The one rule for crop-percentage padding on a single axis.
+
+    Extracted from ``calculate_test_crop_coords`` so the Load Data ROI preview
+    can draw the box the crop will actually take. The preview previously showed
+    only the raw detected ROI and applied no padding, so a configured 115% looked
+    like it was being ignored.
+    """
+
+    @pytest.mark.unit
+    def test_expands_around_the_roi_centre(self):
+        """Test that 115% grows a 400px extent to 460px, centred."""
+        from bfs2.preprocessing.crop import expand_bounds_to_percentage
+
+        lo, hi = expand_bounds_to_percentage(300, 700, 115, 2000)
+
+        assert hi - lo == 460
+        assert (lo + hi) // 2 == 500  # centre preserved
+
+    @pytest.mark.unit
+    def test_one_hundred_percent_is_the_identity(self):
+        """Test that 100% returns the ROI unchanged."""
+        from bfs2.preprocessing.crop import expand_bounds_to_percentage
+
+        assert expand_bounds_to_percentage(300, 700, 100, 2000) == (300, 700)
+
+    @pytest.mark.unit
+    def test_shifts_rather_than_shrinks_at_an_edge(self):
+        """Test that a window overhanging an edge slides inward, keeping its size.
+
+        Clamping instead would quietly hand back less padding than asked for on
+        every ROI near the frame edge.
+        """
+        from bfs2.preprocessing.crop import expand_bounds_to_percentage
+
+        lo, hi = expand_bounds_to_percentage(10, 110, 200, 1000)
+
+        assert lo == 0
+        assert hi - lo == 200
+
+    @pytest.mark.unit
+    def test_truncates_only_when_wider_than_the_volume(self):
+        """Test that a window larger than the axis is clamped to the axis."""
+        from bfs2.preprocessing.crop import expand_bounds_to_percentage
+
+        assert expand_bounds_to_percentage(10, 90, 1000, 100) == (0, 100)
+
+    @pytest.mark.unit
+    def test_matches_the_inline_math_it_replaced(self):
+        """Test that the extracted helper reproduces the previous inline result.
+
+        Pins the refactor: the >100% branch of ``calculate_test_crop_coords`` used
+        this exact centre/half/shift/clamp sequence inline for Y and X.
+        """
+        from bfs2.preprocessing.crop import expand_bounds_to_percentage
+
+        for lo, hi, pct, limit in [(300, 700, 115, 1400), (0, 50, 150, 1400), (1300, 1399, 130, 1400)]:
+            size = max(10, int((hi - lo) * pct / 100))
+            centre = (lo + hi) // 2
+            half = size // 2
+            y_min, y_max = centre - half, centre + (size - half)
+            if y_min < 0:
+                y_max += -y_min
+                y_min = 0
+            if y_max > limit:
+                y_min -= y_max - limit
+                y_max = limit
+            expected = (max(0, y_min), min(limit, y_max))
+
+            assert expand_bounds_to_percentage(lo, hi, pct, limit) == expected

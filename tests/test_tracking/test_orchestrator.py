@@ -379,3 +379,161 @@ class TestTrackedMaskDtypeKeepsHighTrackIds:
         mitosis = tifffile.imread(tmp_path / "mitosis_masks" / "T001_mitosis.tif")
         assert mitosis.tolist() == [[[0, 65536, 0]]]
         assert mitosis.dtype == np.uint32
+
+
+@pytest.mark.unit
+def test_statistics_exclude_retained_fiducial_beads():
+    """Fiducials are KEPT in the masks for drift correction, but they are not nuclei.
+
+    Reporting them alongside nuclei skews every population measure, so both statistics
+    views drop them -- filtering only the per-track view would leave them counted in the
+    per-frame object totals. Keyed by (timepoint, label id), never by track id: retention
+    leaves those detections to be tracked afresh, so their track ids are reassigned on
+    every pass and only the segmentation label still identifies them.
+    """
+    from bfs2.tracking.nucleus_tracker import Nucleus
+    from bfs2.tracking.orchestrator import _exclude_fiducials
+
+    def nucleus(timepoint, label):
+        return Nucleus(label_id=label, mask=None, timepoint=timepoint, centroid=(1.0, 1.0, 1.0), area=100)
+
+    tracks = {
+        1: [nucleus(0, 500), nucleus(1, 501)],  # entirely fiducial
+        2: [nucleus(0, 10), nucleus(1, 11)],  # a nucleus
+        3: [nucleus(0, 500), nucleus(1, 11)],  # one fiducial detection, one nucleus
+    }
+    frames = {0: [nucleus(0, 500), nucleus(0, 10)], 1: [nucleus(1, 501), nucleus(1, 11)]}
+
+    kept_tracks, kept_frames = _exclude_fiducials(tracks, frames, {0: {500}, 1: {501}})
+
+    assert sorted(kept_tracks) == [2, 3], "a track that is all fiducial must not be reported at all"
+    assert [n.label_id for n in kept_tracks[3]] == [11], "a mixed track keeps only its nucleus detections"
+    assert [n.label_id for n in kept_frames[0]] == [10]
+    assert [n.label_id for n in kept_frames[1]] == [11], "the per-frame view must be filtered too"
+    assert len(tracks) == 3 and len(frames[0]) == 2, "the fiducials must survive in the tracked output"
+
+
+@pytest.mark.unit
+def test_statistics_are_untouched_when_no_fiducial_is_retained():
+    """keep_fiducials=0 erases every bead, so there is nothing to exclude and nothing to copy."""
+    from bfs2.tracking.nucleus_tracker import Nucleus
+    from bfs2.tracking.orchestrator import _exclude_fiducials
+
+    tracks = {1: [Nucleus(label_id=10, mask=None, timepoint=0, centroid=(1.0, 1.0, 1.0), area=100)]}
+    frames = {0: tracks[1]}
+
+    kept_tracks, kept_frames = _exclude_fiducials(tracks, frames, {})
+
+    assert kept_tracks is tracks and kept_frames is frames
+
+
+@pytest.mark.unit
+def test_the_retained_fiducials_are_recorded_for_drift_correction(tmp_path):
+    """Keeping the beads is useless if nothing records which objects they are.
+
+    Their track ids are reassigned on every pass, so a downstream drift correction has no
+    handle on them unless this stage writes the (timepoint, label id) pairs it chose --
+    together with positions, which are the whole point of a drift reference.
+    """
+    import pandas as pd
+
+    from bfs2.tracking.nucleus_tracker import Nucleus
+    from bfs2.tracking.orchestrator import _write_fiducials_csv
+
+    def nucleus(timepoint, label, centroid):
+        return Nucleus(label_id=label, mask=None, timepoint=timepoint, centroid=centroid, area=100)
+
+    frames = {
+        0: [nucleus(0, 500, (2.0, 30.0, 40.0)), nucleus(0, 10, (50.0, 60.0, 70.0))],
+        1: [nucleus(1, 501, (2.1, 30.2, 40.1)), nucleus(1, 11, (51.0, 61.0, 71.0))],
+    }
+
+    written = _write_fiducials_csv(tmp_path, "S0_C1", frames, {0: {500}, 1: {501}})
+
+    assert written == 2
+    df = pd.read_csv(tmp_path / "fiducials.csv")
+    assert df["label_id"].tolist() == [500, 501], "only the fiducials, in time order"
+    assert df["centroid_z"].tolist() == [2.0, 2.1], "a drift reference is useless without its position"
+    assert {"position", "timepoint", "track_id", "label_id", "centroid_z", "volume_um3"} <= set(df.columns)
+
+
+@pytest.mark.unit
+def test_no_fiducials_file_is_written_when_none_were_retained(tmp_path):
+    """An empty file reads as "beads were kept and none qualified", which is a different
+    statement from "none were kept" -- and a consumer cannot tell those two apart."""
+    from bfs2.tracking.nucleus_tracker import Nucleus
+    from bfs2.tracking.orchestrator import _write_fiducials_csv
+
+    frames = {0: [Nucleus(label_id=10, mask=None, timepoint=0, centroid=(1.0, 1.0, 1.0), area=100)]}
+
+    assert _write_fiducials_csv(tmp_path, "S0_C1", frames, {}) == 0
+    assert not (tmp_path / "fiducials.csv").exists()
+
+
+@pytest.mark.unit
+def test_the_written_summary_does_not_carry_internal_plumbing_params(tmp_path):
+    """A corrective pass passes its evidence through params; that must not reach disk.
+
+    `_rejoin_previous_volumes` is a per-timepoint, per-label volume map. Serialized it
+    was 955 KB and made tracking_summary.json 537x larger (2 KB -> 1.2 MB) on a real
+    200-frame run. The in-memory dict must keep it, because the nested pass reads it.
+    """
+    import json as _json
+
+    from bfs2.tracking import orchestrator as orch
+
+    summary = {
+        "total_tracks": 3,
+        "position_results": [],
+        "params": {
+            "search_radius": 65.5,
+            "_rejoin_previous_volumes": {"100": {"7": 800.0}},
+            "_voxel_volume_um3": 0.003,
+        },
+    }
+    written = orch._summary_for_disk(summary, [])
+
+    assert written["params"] == {"search_radius": 65.5}, "internal _-prefixed keys must be stripped"
+    assert "_rejoin_previous_volumes" in summary["params"], "the in-memory dict must be untouched"
+    _json.dumps(written)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        ({"fragment_union_max_um3": 1600.0, "_voxel_volume_um3": 2.0}, 800),
+        ({"fragment_union_max_um3": 1600.0, "voxel_xy_um": "2", "voxel_z_um": "0.5"}, 800),
+        ({"fragment_union_max_um3": 1600.0}, None),
+        ({"fragment_union_max_um3": 1600.0, "voxel_xy_um": "", "voxel_z_um": "0.5"}, None),
+        ({"fragment_union_max_um3": 1600.0, "voxel_xy_um": "abc", "voxel_z_um": "0.5"}, None),
+    ],
+)
+def test_fragment_union_cap_is_converted_with_the_real_voxel_volume(params, expected):
+    """Without _voxel_volume_um3 the cap was divided by 1.0 -- um^3 read as voxels."""
+    from bfs2.tracking.orchestrator import _fragment_union_max_voxels
+
+    assert _fragment_union_max_voxels(params) == expected
+
+
+@pytest.mark.unit
+def test_fragment_merge_stays_on_the_cpu_in_cpu_mode(monkeypatch, tmp_path):
+    import bfs2.segmentation.tracker_merge_correction as tmc
+    import bfs2.tracking.orchestrator as orch
+
+    seen = []
+
+    def fake_merge(mask, wanted, *, union_max_voxels, xp=None):
+        seen.append((xp, union_max_voxels))
+        return mask, 0, 0
+
+    monkeypatch.setattr(tmc, "merge_fragment_labels", fake_merge)
+    monkeypatch.setattr(orch, "load_single_mask", lambda file_path, **kw: np.ones((2, 4, 4), dtype=np.uint16))
+    orch.process_position_group(
+        ("pos", "C0"),
+        [(str(tmp_path / "m_T1.tif"), 1)],
+        tmp_path / "out",
+        {"use_gpu": False, "save_tracked_masks": False, "write_outputs": False, "voxel_xy_um": 0.5, "voxel_z_um": 1.0},
+        fragment_targets={1: {1}},
+    )
+    assert seen == [(np, 6400)], "CPU mode must pass xp=np, and the cap must use the voxel volume"

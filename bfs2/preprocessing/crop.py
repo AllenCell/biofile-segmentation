@@ -257,6 +257,41 @@ def _gpu_illegal_addr_probe(stage: str, use_gpu: bool) -> None:
         raise
 
 
+def expand_bounds_to_percentage(
+    lo: int,
+    hi: int,
+    percentage: float,
+    limit: int,
+    *,
+    min_size: int = 10,
+) -> tuple[int, int]:
+    """Grow ``[lo, hi)`` to ``percentage`` of its extent, centred and kept inside ``[0, limit)``.
+
+    This is the one rule for "crop percentage" padding on one axis. It lives here
+    rather than inline so the Load Data ROI preview can show the *same* box the
+    crop will actually take — the preview previously drew the raw detected ROI
+    and applied no padding at all, which reads as "my 115% was ignored".
+
+    When the expanded window would fall off one end it is **shifted** back inside
+    before clamping, so the requested size is preserved wherever the volume
+    allows it; only a window wider than ``limit`` is truncated.
+    """
+    size = max(min_size, int((hi - lo) * percentage / 100))
+    center = (lo + hi) // 2
+    half = size // 2
+    new_lo = center - half
+    new_hi = center + (size - half)
+
+    if new_lo < 0:
+        new_hi += -new_lo
+        new_lo = 0
+    if new_hi > limit:
+        new_lo -= new_hi - limit
+        new_hi = limit
+
+    return max(0, int(new_lo)), min(int(limit), int(new_hi))
+
+
 def calculate_test_crop_coords(
     volume: np.ndarray,
     crop_percentage: float,
@@ -638,40 +673,8 @@ def calculate_test_crop_coords(
         else:
             z_min, z_max = roi[0], roi[1]
 
-        # Center expanded crop on ROI center
-        roi_center_y = (roi[2] + roi[3]) // 2
-        roi_center_x = (roi[4] + roi[5]) // 2
-        y_half = crop_y_size // 2
-        x_half = crop_x_size // 2
-
-        y_min = roi_center_y - y_half
-        y_max = roi_center_y + (crop_y_size - y_half)
-        x_min = roi_center_x - x_half
-        x_max = roi_center_x + (crop_x_size - x_half)
-
-        logger.info(
-            f"Crop {crop_percentage}%: expanding XY beyond ROI (before clipping): Y={y_min}:{y_max}, X={x_min}:{x_max}"
-        )
-
-        # Shift to stay within volume if one side overflows
-        if y_min < 0:
-            y_max += -y_min
-            y_min = 0
-        if y_max > y_dim:
-            y_min -= y_max - y_dim
-            y_max = y_dim
-        if x_min < 0:
-            x_max += -x_min
-            x_min = 0
-        if x_max > x_dim:
-            x_min -= x_max - x_dim
-            x_max = x_dim
-
-        # Final clamp to volume bounds
-        y_min = max(0, y_min)
-        y_max = min(y_dim, y_max)
-        x_min = max(0, x_min)
-        x_max = min(x_dim, x_max)
+        y_min, y_max = expand_bounds_to_percentage(roi[2], roi[3], crop_percentage, y_dim, min_size=crop_y_size)
+        x_min, x_max = expand_bounds_to_percentage(roi[4], roi[5], crop_percentage, x_dim, min_size=crop_x_size)
 
         logger.info(
             f"Crop {crop_percentage}%: final padded bounds: Z={z_min}:{z_max}, Y={y_min}:{y_max}, X={x_min}:{x_max}"

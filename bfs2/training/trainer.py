@@ -741,6 +741,10 @@ def finetune(
                 nimg_per_epoch=max(2, len(train_data)),
                 save_path=str(models_dir),
                 model_name=request.model_name,
+                save_every=max(1, int(getattr(request, "save_every", 0) or request.n_epochs)),
+                # Without save_each, cellpose overwrites one file at every checkpoint,
+                # so the periodic saves could never be used to pick an earlier epoch.
+                save_each=int(getattr(request, "save_every", 0) or 0) > 0,
             )
         except RuntimeError as e:
             msg = str(e)

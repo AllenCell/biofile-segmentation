@@ -905,3 +905,101 @@ def test_n09_gpu_and_cpu_paths_agree_including_missing_centroid(seed, n_tracks, 
 
     np.testing.assert_allclose(_numeric(gpu_traj), _numeric(cpu_traj), rtol=1e-5, atol=1e-5)
     np.testing.assert_allclose(gpu_stats, cpu_stats, rtol=1e-5, atol=1e-5)
+
+
+class TestMergeAgainstOwnTrackHistory:
+    """Merges are judged against the track's own recent volume, not only the frame median.
+
+    On a real lattice series the frame median fell from ~1080 to ~780 um3 during a
+    division wave, and "2x frame median" then flagged 241 large pre-division nuclei in
+    T195-263 where the masks held 14 real merges.
+    """
+
+    @staticmethod
+    def _frame(t, big_area, n_small, small_area, big_track=1, big_label=1):
+        big = create_mock_nucleus(big_label, t, (5.0, 5.0, 5.0), area=big_area, track_id=big_track)
+        small = [
+            create_mock_nucleus(100 + i, t, (50.0 + 10 * i, 50.0, 50.0), area=small_area, track_id=100 + i)
+            for i in range(n_small)
+        ]
+        return big, small
+
+    @pytest.mark.unit
+    def test_large_nucleus_growing_through_a_division_wave_is_not_a_merge(self):
+        tracks: dict = {}
+        timepoint_nuclei: dict = {}
+        # Big nucleus grows 1500 -> 1700 while the frame fills with small daughters.
+        for t, (area, small) in enumerate([(1500, 1000), (1600, 900), (1700, 700)]):
+            big, rest = self._frame(t, area, 5, small)
+            tracks.setdefault(1, []).append(big)
+            for n in rest:
+                tracks.setdefault(n.track_id, []).append(n)
+            timepoint_nuclei[t] = [big, *rest]
+
+        result = compute_frame_statistics_gpu(tracks, timepoint_nuclei, use_gpu=False)
+
+        assert 1700 > 2.0 * 700, "the old frame-median rule would flag this nucleus"
+        assert result[2]["merged_object_count"] == 0
+
+    @pytest.mark.unit
+    def test_sudden_doubling_is_a_merge_and_reports_the_track_id(self):
+        tracks: dict = {}
+        timepoint_nuclei: dict = {}
+        for t, area in enumerate([900, 950, 1900]):
+            big, rest = self._frame(t, area, 5, 1000, big_track=42, big_label=7)
+            tracks.setdefault(42, []).append(big)
+            for n in rest:
+                tracks.setdefault(n.track_id, []).append(n)
+            timepoint_nuclei[t] = [big, *rest]
+
+        result = compute_frame_statistics_gpu(tracks, timepoint_nuclei, use_gpu=False)
+
+        assert result[2]["merged_object_count"] == 1
+        assert result[2]["merged_object_ids"] == "7"
+        assert result[2]["merged_track_ids"] == "42"
+        assert result[1]["merged_object_count"] == 0
+
+    @pytest.mark.unit
+    def test_merged_track_id_comes_from_the_tracks_when_the_detection_has_none(self):
+        tracks: dict = {}
+        timepoint_nuclei: dict = {}
+        for t, area in enumerate([900, 950, 1900]):
+            big, rest = self._frame(t, area, 5, 1000, big_track=42, big_label=7)
+            big.track_id = None
+            tracks.setdefault(42, []).append(big)
+            for n in rest:
+                tracks.setdefault(n.track_id, []).append(n)
+            timepoint_nuclei[t] = [big, *rest]
+
+        result = compute_frame_statistics_gpu(tracks, timepoint_nuclei, use_gpu=False)
+
+        assert result[2]["merged_object_ids"] == "7"
+        assert result[2]["merged_track_ids"] == "42"
+
+    @pytest.mark.unit
+    def test_small_fragment_doubling_is_not_a_merge(self):
+        tracks: dict = {}
+        timepoint_nuclei: dict = {}
+        for t, area in enumerate([200, 200, 500]):
+            frag, rest = self._frame(t, area, 5, 1000)
+            tracks.setdefault(1, []).append(frag)
+            for n in rest:
+                tracks.setdefault(n.track_id, []).append(n)
+            timepoint_nuclei[t] = [frag, *rest]
+
+        result = compute_frame_statistics_gpu(tracks, timepoint_nuclei, use_gpu=False)
+
+        assert result[2]["merged_object_count"] == 0, "500 is 2.5x its history but only 0.5x the frame median"
+
+
+@pytest.mark.unit
+def test_statistics_dataframe_adds_volume_um3_when_voxel_size_known():
+    tracks = {1: [create_mock_nucleus(1, 0, (0.0, 0.0, 0.0), area=1000)]}
+    stats = compute_track_statistics_gpu(tracks, use_gpu=False)
+
+    with_size = generate_statistics_dataframe(stats, units="um", voxel_volume_um3=0.5)
+    without = generate_statistics_dataframe(stats)
+
+    assert with_size["volume_um3"].tolist() == [500.0]
+    assert with_size["area"].tolist() == [1000], "area stays a voxel count"
+    assert "volume_um3" not in without.columns

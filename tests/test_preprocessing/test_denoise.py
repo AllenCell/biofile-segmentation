@@ -7,6 +7,8 @@ Tests the Cellpose 3 denoising wrapper functionality including:
 - Subprocess execution (mocked)
 """
 
+import inspect
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
@@ -1501,3 +1503,170 @@ def test_denoise_cp3_batched_skips_only_when_complete(tmp_path):
     # Both scenes skipped → returned with exit code 0, no subprocess run.
     assert {str(p) for _, p in out} == {str(p) for p in results}
     assert all(code == 0 for code, _ in out)
+
+
+class TestDenoiseTimepointMapping:
+    """``tp_range`` counts 1..N; staged filenames carry the acquisition's numbering.
+
+    A series staged as ``T0100``..``T0299`` met a ``tp_range`` window of 1-200, so
+    only ``T0100``..``T0200`` passed the filter — 101 of 200 files — and the
+    runner then reported "Completed 101/101 tasks" because 101 was all it had
+    been handed. The stage returned success with half the dataset missing.
+    """
+
+    @staticmethod
+    def _staged(tmp_path, first: int, count: int, ch: int = 1):
+        d = tmp_path / "AttenuationCorrected_Crop" / "scene_S0"
+        d.mkdir(parents=True)
+        for t in range(first, first + count):
+            (d / f"stack_S0_C{ch}_T{t:04d}.tif").touch()
+        return d.parent
+
+    @pytest.mark.unit
+    def test_logical_range_maps_onto_the_filenames_on_disk(self, tmp_path):
+        """Test that 1-200 selects all 200 files of a T0100..T0299 series."""
+        from bfs2.preprocessing.denoise_parallel import resolve_timepoints_for_range
+
+        staged = self._staged(tmp_path, first=100, count=200)
+
+        tps = resolve_timepoints_for_range(staged, (1, 200))
+
+        assert len(tps) == 200
+        assert min(tps) == 100 and max(tps) == 299
+
+    @pytest.mark.unit
+    def test_a_subrange_selects_the_right_slice(self, tmp_path):
+        """Test that 1-3 picks the first three timepoints, whatever they are numbered."""
+        from bfs2.preprocessing.denoise_parallel import resolve_timepoints_for_range
+
+        staged = self._staged(tmp_path, first=100, count=10)
+
+        assert resolve_timepoints_for_range(staged, (1, 3)) == [100, 101, 102]
+
+    @pytest.mark.unit
+    def test_filenames_already_starting_at_one_are_unchanged(self, tmp_path):
+        """Test that the conventional T0001.. layout behaves exactly as before."""
+        from bfs2.preprocessing.denoise_parallel import resolve_timepoints_for_range
+
+        staged = self._staged(tmp_path, first=1, count=5)
+
+        assert resolve_timepoints_for_range(staged, (1, 5)) == [1, 2, 3, 4, 5]
+
+    @pytest.mark.unit
+    def test_a_non_directory_input_falls_back_to_the_literal_range(self, tmp_path):
+        """Test that ND2/CZI inputs (not a staged directory) keep the old behaviour."""
+        from bfs2.preprocessing.denoise_parallel import resolve_timepoints_for_range
+
+        nd2 = tmp_path / "movie.nd2"
+        nd2.touch()
+
+        assert resolve_timepoints_for_range(nd2, (1, 4)) == [1, 2, 3, 4]
+
+    @pytest.mark.unit
+    def test_an_empty_directory_falls_back_to_the_literal_range(self, tmp_path):
+        """Test that a directory with no parseable timepoints does not select nothing."""
+        from bfs2.preprocessing.denoise_parallel import resolve_timepoints_for_range
+
+        empty = tmp_path / "empty"
+        empty.mkdir()
+
+        assert resolve_timepoints_for_range(empty, (1, 3)) == [1, 2, 3]
+
+    @pytest.mark.unit
+    def test_a_range_past_the_end_is_truncated_not_extended(self, tmp_path):
+        """Test that asking for more timepoints than exist yields only what exists."""
+        from bfs2.preprocessing.denoise_parallel import resolve_timepoints_for_range
+
+        staged = self._staged(tmp_path, first=100, count=5)
+
+        assert resolve_timepoints_for_range(staged, (1, 50)) == [100, 101, 102, 103, 104]
+
+    @pytest.mark.unit
+    def test_forwarded_range_uses_filename_numbering_not_the_logical_window(self, tmp_path, monkeypatch):
+        """Test that --tp_start/--tp_end carry the on-disk T values, not 1..N.
+
+        The runner re-applies the forwarded range as a filter against the T
+        parsed out of each filename, so forwarding the logical 1-200 for a
+        series staged as T0100..T0299 matched nothing and the run aborted with
+        "no input files were discovered".
+        """
+        from bfs2.preprocessing import denoise_parallel as dp
+
+        staged = self._staged(tmp_path, first=100, count=200)
+        captured: dict[str, object] = {}
+
+        def _fake_task(**kwargs):
+            captured.update(kwargs)
+            return 0, "done", len(kwargs.get("channel_tasks") or {})
+
+        monkeypatch.setattr(dp, "denoise_all_channels_task", _fake_task)
+
+        exit_code, _ = dp.denoise_cp3_parallel(
+            raw_path=str(staged),
+            output_dir=str(tmp_path / "out"),
+            params={
+                "tp_range": "1-200",
+                "denoise_channels": "1",
+                "cp3_env_type": "venv",
+                "cp3_python": sys.executable,
+            },
+            scene_idx=0,
+            cp3_python=sys.executable,
+        )
+
+        assert exit_code == 0
+        assert (captured["tp_start"], captured["tp_end"]) == (100, 299)
+
+
+class TestDenoiseGpuTilerForwarding:
+    """``denoise_gpu_tiler`` has to survive params -> task kwargs -> subprocess argv.
+
+    The tiler batches ``trt_batch_size`` tiles per forward, so a TensorRT engine
+    built with the default profile of 8 would reject it at execute time. Both
+    values therefore have to travel together.
+    """
+
+    @pytest.mark.unit
+    def test_flag_and_batch_reach_the_subprocess_argv(self):
+        """Test that --gpu_tiler and a matching --trt_batch_size are emitted."""
+        from bfs2.preprocessing.denoise_parallel import denoise_all_channels_task
+
+        src = inspect.getsource(denoise_all_channels_task)
+
+        assert '"--gpu_tiler"' in src
+        assert '"--trt_batch_size", str(int(trt_batch_size))' in src
+
+    @pytest.mark.unit
+    def test_params_are_read_and_forwarded_by_the_parent(self):
+        """Test that denoise_cp3_parallel reads the params and puts them in the kwargs."""
+        from bfs2.preprocessing.denoise_parallel import denoise_cp3_parallel
+
+        src = inspect.getsource(denoise_cp3_parallel)
+
+        assert 'params.get("denoise_gpu_tiler"' in src
+        assert 'params.get("denoise_trt_batch_size"' in src
+        assert '"gpu_tiler": gpu_tiler,' in src
+        assert '"trt_batch_size": trt_batch_size,' in src
+
+    @pytest.mark.unit
+    def test_the_runner_only_takes_the_fast_path_on_pre_normalized_input(self):
+        """Test that the GPU tiler is gated on normalization already being off.
+
+        ``run_net_tiled_gpu`` performs no normalization, so taking it when
+        Cellpose was asked to normalize would silently skip that step.
+        """
+        from bfs2.preprocessing import denoise_cp3_runner
+
+        src = inspect.getsource(denoise_cp3_runner.ThreadedDenoiser)
+
+        assert "if pre_normalized and self.gpu_tiler_batch > 0:" in src
+
+    @pytest.mark.unit
+    def test_defaults_keep_the_tiler_off(self):
+        """Test that the registered default does not change existing runs' output."""
+        from bfs2.config._default_params import DEFAULT_PARAMS
+
+        rows = {p["Parameter"]: p["Value"] for p in DEFAULT_PARAMS}
+
+        assert rows["denoise_gpu_tiler"] == "False"
+        assert int(rows["denoise_trt_batch_size"]) >= 36

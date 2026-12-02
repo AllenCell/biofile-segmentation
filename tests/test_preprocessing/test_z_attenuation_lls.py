@@ -1067,3 +1067,105 @@ def test_lattice_tilt_arrow_flips_for_rising_signal():
     arrow_rise = -1.0 if cache_rise["oblique_alpha"] > 0 else 1.0
     assert arrow_decay == 1.0  # head at high-z end
     assert arrow_rise == -1.0  # head at low-z end
+
+
+@pytest.mark.unit
+def test_run_z_normalization_lattice_blank_bright_k_and_mip_voxel_z(tmp_path: Path, monkeypatch):
+    """A blank zatt_debris_bright_k falls back to 2.0, and the QC MIPs get the stack's z spacing."""
+    import bfs2.preprocessing.z_attenuation as za
+
+    seen: dict = {}
+    real = za._debris_suppressed_mips
+
+    def spy(*args, **kwargs):
+        seen["bright_k"] = args[2]
+        seen["voxel_z_um"] = kwargs.get("voxel_z_um")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(za, "_debris_suppressed_mips", spy)
+
+    in_dir = _write_synthetic_series(tmp_path, 2, 12, 24, 24)
+    out_dir = tmp_path / "out_lls_blank"
+    params_dict = {
+        "channel_count": "1",
+        "ch0_name": "C1",
+        "zatt_debris_bright_k": "",
+        "voxel_xy_um": "0.1",
+        "voxel_z_um": "0.3",
+    }
+    za._run_z_normalization(
+        params_dict=params_dict,
+        input_dir=str(in_dir),
+        output_dir=str(out_dir),
+        pattern="*_T*.tif",
+        use_gpu=False,
+        apply_gain=True,
+        write_images=False,
+        z_model="exp",
+        time_model="auto",
+        boost_only_z=True,
+        boost_only_t="auto",
+        nuclei_zrange_auto=True,
+        workers=1,
+        save_plots=True,
+        plots_pdf_name=str(out_dir / "Normalization_QC.pdf"),
+        save_fits=False,
+        save_z_fits=False,
+        csv_name=str(out_dir / "z_time_gains.csv"),
+        async_write=False,
+        prepass_fast=False,
+        dataset_modality="lattice_lightsheet",
+        lattice_n_t_bins=8,
+    )
+
+    assert seen["bright_k"] == 2.0
+    assert seen["voxel_z_um"] == 0.3
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("rise", [True, False])
+def test_choose_time_model_exp_a_is_the_absolute_t0_intercept(rise):
+    """exp(exp_a + exp_b*t) must reproduce model_exp on the fitted tail.
+
+    The reuse path rebuilds the model as exp(a + b*t) at absolute t; a fit_lo-centred
+    intercept (fit_lo = t_peak, or the edge trim) shifted every reused gain.
+    """
+    from bfs2.preprocessing.z_attenuation import choose_time_model
+
+    t = np.arange(40, dtype=np.float64)
+    decay = 800 * np.exp(-0.03 * (t - 10))
+    s = np.where(t < 10, 500 + 30 * t, decay) if rise else decay
+    _, model_exp, _, _, _, a, b, t_peak = choose_time_model(s.astype(np.float32), time_window=3)
+
+    tail = np.arange(t_peak, 40)
+    np.testing.assert_allclose(np.exp(a + b * tail), model_exp[tail], rtol=1e-5)
+
+
+@pytest.mark.unit
+def test_oblique_apply_holds_the_gain_flat_outside_the_fitted_t_band(tmp_path: Path):
+    """Voxels beyond the fitted t band get the band-edge gain, as the per-z summary does."""
+    from bfs2.preprocessing.z_attenuation import apply_and_write_oblique_full, compute_oblique_z_gain
+
+    rng = np.random.default_rng(0)
+    Z, H, W = 40, 64, 96
+    m_x = 1.73
+    z, _, x = np.meshgrid(np.arange(Z), np.arange(H), np.arange(W), indexing="ij")
+    t = m_x * x + z
+    vol = rng.normal(100, 3, (Z, H, W))
+    band = (t >= 60) & (t <= 140) & (rng.random(vol.shape) < 0.05)
+    vol[band] += 2000 * np.exp(-0.01 * (t[band] - 60))
+    vol = vol.clip(0).astype(np.uint16)
+
+    info, _ = compute_oblique_z_gain(vol, 1.0, 99.5, 10.0, False, m_x, 0.0, n_t_bins=32)
+    t_hi = info["oblique_t_fit_hi"]
+    assert t_hi is not None and t.max() > t_hi + 20
+
+    flat = np.full(vol.shape, 1100, dtype=np.uint16)
+    out = tmp_path / "g.tif"
+    apply_and_write_oblique_full(flat, info, 1.0, 1.0, out, compress=False)
+    applied = tifffile.imread(str(out)).astype(np.float64)
+    edge_gain = info["oblique_target"] * np.exp(-(info["oblique_alpha"] * t_hi + info["oblique_beta"]))
+    bg = float(np.nanmedian(info["bg"]))
+    expected = (1100 - bg) * max(1.0, edge_gain)
+    beyond = applied[t > t_hi + 1]
+    np.testing.assert_allclose(beyond, expected, rtol=2e-3, atol=1)

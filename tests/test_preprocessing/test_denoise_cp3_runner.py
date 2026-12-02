@@ -1121,3 +1121,33 @@ def test_every_accumulate_for_stats_call_site_passes_seen_and_unpacks_two_values
             f"line {node.lineno}: _accumulate_for_stats returns (bytes, seen); "
             "bind both, e.g. `ch_bytes, ch_seen = _accumulate_for_stats(...)`"
         )
+
+
+@pytest.mark.unit
+def test_denoise_volume_gpu_tiled_forwards_the_tile_size(monkeypatch):
+    """The GPU tiler's tile edge must match the TRT engine's (--trt_bsize), not a hardcoded 224."""
+    import bfs2.preprocessing.denoise_tiled_gpu as tiled
+
+    seen = {}
+
+    def fake_run_net(net, imgi, **kwargs):
+        seen.update(kwargs)
+        return imgi
+
+    monkeypatch.setattr(tiled, "run_net_tiled_gpu", fake_run_net)
+    model = types.SimpleNamespace(net=object(), device="cuda:0")
+    vol = np.zeros((2, 8, 8), dtype=np.float32)
+
+    out = runner._denoise_volume_gpu_tiled(model, vol, 4, 2, 256)
+
+    assert seen["bsize"] == 256
+    assert out.shape == vol.shape
+
+
+@pytest.mark.unit
+def test_threaded_denoiser_passes_the_trt_tile_size_to_the_gpu_tiler():
+    import inspect
+
+    assert runner.ThreadedDenoiser(model=object(), gpu_tiler_bsize=256, use_gpu=False).gpu_tiler_bsize == 256
+    assert "self.gpu_tiler_bsize," in inspect.getsource(runner.ThreadedDenoiser._denoise_volume)
+    assert "gpu_tiler_bsize=args.trt_bsize" in inspect.getsource(runner.main)

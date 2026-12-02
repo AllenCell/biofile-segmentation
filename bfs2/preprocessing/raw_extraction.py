@@ -849,6 +849,105 @@ def _read_staging_tiff_plane(f: Any) -> np.ndarray:
     return np.asarray(arr)
 
 
+#: Z stop for a crop that leaves Z blank; clamped to the stack depth where applied.
+_STAGING_FULL_Z = 2**31 - 1
+
+
+def _staging_crop_box(params: dict[str, Any]) -> tuple[int, int, int, int, int, int] | None:
+    """Return ``(z0, z1, y0, y1, x0, x1)`` for staging, or ``None``.
+
+    ``None`` when cropping is off or the XY box is incomplete — a partially filled
+    box is a half-configured project, and guessing the missing edges would crop
+    to something nobody chose.
+
+    Blank Z bounds are the exception: an XY-only crop (``crop_xy_only``) leaves Z
+    blank on purpose, and the extractor reads that as ``z_start=0`` /
+    ``z_end=<stack depth>``. The open end is returned as a sentinel that every
+    consumer clamps to the stack depth.
+    """
+    if str(params.get("crop_enabled", "")).strip().lower() not in ("true", "1", "yes"):
+        return None
+    keys = ("crop_z_min", "crop_z_max", "crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max")
+    values: list[int] = []
+    for key in keys:
+        raw = params.get(key)
+        if raw in (None, "", "None"):
+            if key == "crop_z_min":
+                values.append(0)
+                continue
+            if key == "crop_z_max":
+                values.append(_STAGING_FULL_Z)
+                continue
+            return None
+        try:
+            values.append(int(float(raw)))
+        except (TypeError, ValueError):
+            return None
+    return (values[0], values[1], values[2], values[3], values[4], values[5])
+
+
+def _apply_staging_crop(
+    vol: np.ndarray, box: tuple[int, int, int, int, int, int] | None, *, skip_z: bool = False
+) -> np.ndarray:
+    """Crop a ``(Z, Y, X)`` stack to ``box``, clamped, or return it unchanged.
+
+    A stack already at the box's XY size is not cropped in XY again, so
+    re-staging over cropped output does not crop twice; its Z is still cropped
+    unless it already matches the box (or ``skip_z``).
+
+    ``skip_z`` is for callers that already restricted the read to the crop's Z
+    range (see ``load_zstack_from_tiff_folder(z_range=...)``): slicing Z again
+    here would cut a second window out of the first.
+    """
+    if box is None or vol.ndim != 3:
+        return vol
+    z0, z1, y0, y1, x0, x1 = box
+    if skip_z:
+        z0, z1 = 0, vol.shape[0]
+    if vol.shape[1] == y1 - y0 and vol.shape[2] == x1 - x0:
+        if skip_z or vol.shape[0] == z1 - z0:
+            return vol
+        y0, y1, x0, x1 = 0, vol.shape[1], 0, vol.shape[2]
+    z0, y0, x0 = max(0, z0), max(0, y0), max(0, x0)
+    z1, y1, x1 = min(z1, vol.shape[0]), min(y1, vol.shape[1]), min(x1, vol.shape[2])
+    return vol[z0:z1, y0:y1, x0:x1]
+
+
+#: Log every staged file for the first N, then every Nth. Staging a 200-timepoint
+#: series is minutes of work; a line per file is useful at the start (is the rate
+#: sane?) and noise thereafter.
+_STAGE_LOG_EVERY = 10
+
+
+def _log_staged_file(out_path: Path, group, seconds: float, index: int) -> None:
+    """Report per-file staging throughput, mirroring the CZI/ND2 path's log_file_io.
+
+    Staging is read-bound -- it decodes the source TIFFs and re-encodes them -- so
+    the source-read rate is what tells you whether the share is the bottleneck.
+    Reports the SOURCE bytes read and the rate over them, not the (compressed)
+    output size, because that is the quantity the user is trying to diagnose.
+    """
+    if index >= _STAGE_LOG_EVERY and index % _STAGE_LOG_EVERY:
+        return
+    try:
+        src_mb = sum(Path(f).stat().st_size for f in group["file_path"]) / 1e6
+    except (OSError, KeyError, TypeError):
+        src_mb = 0.0
+    try:
+        out_mb = out_path.stat().st_size / 1e6
+    except OSError:
+        out_mb = 0.0
+    rate = f"{src_mb / seconds:.0f} MB/s read" if seconds > 0 and src_mb else "rate n/a"
+    logger.info(
+        "  staged %s: %.1f MB read -> %.1f MB written in %.2fs (%s)",
+        out_path.name,
+        src_mb,
+        out_mb,
+        seconds,
+        rate,
+    )
+
+
 def stage_tiff_folder_to_canonical(
     raw_path: str,
     output_dir: Path,
@@ -884,11 +983,11 @@ def stage_tiff_folder_to_canonical(
     import tifffile
 
     from bfs2.io.tiff_folder import (
-        DEFAULT_REGEX_NAME,
-        DEFAULT_REGEX_PRESETS,
+        AUTO_REGEX,
         TiffFolderLayout,
         load_zstack_from_tiff_folder,
         read_tiff_axis_sizes,
+        resolve_absolute_timepoint,
         scan_tiff_folder,
     )
 
@@ -901,7 +1000,10 @@ def stage_tiff_folder_to_canonical(
 
     raw_path_stem = src.name
 
-    regex = (params.get("tiff_filename_regex") or "").strip() or DEFAULT_REGEX_PRESETS[DEFAULT_REGEX_NAME]
+    # A blank param means "work it out", not "use the STC preset". Resolving it
+    # to a fixed preset here made AUTO_REGEX unreachable from the staging path,
+    # so a folder whose names no preset matches staged as a single timepoint.
+    regex = (params.get("tiff_filename_regex") or "").strip() or AUTO_REGEX
     kind = (params.get("tiff_scene_layout") or "auto").strip() or "auto"
 
     def _parse_float(key: str) -> float | None:
@@ -971,6 +1073,17 @@ def stage_tiff_folder_to_canonical(
         ome_meta["PhysicalSizeZ"] = float(z_um)
         ome_meta["PhysicalSizeZUnit"] = "µm"
 
+    # Honor the same 3D crop that ND2/CZI extraction applies while writing
+    # Raw_Crop. The crop box is decided on the Load Data page, so it is already
+    # known here; not applying it left a folder-of-TIFFs input full-frame while
+    # every later folder was still named *_Crop.
+    staging_crop = _staging_crop_box(params)
+    if staging_crop is not None:
+        logger.info(
+            "stage_tiff_folder_to_canonical: cropping to Z[%d:%d] Y[%d:%d] X[%d:%d]",
+            *staging_crop,
+        )
+
     # Honor the same channels_to_process / tp_range filters that
     # extract_scenes_to_tiff applies to ND2/CZI inputs, so a TIFF folder
     # row that requests a subset doesn't stage the full acquisition.
@@ -989,16 +1102,21 @@ def stage_tiff_folder_to_canonical(
         except ValueError:
             selected_channels = None
 
-    selected_timepoints: set[int] | None = None
+    # ``tp_range`` counts timepoints 1..N, like the filelist's tp_start/tp_end.
+    # The staging loop matches against the ABSOLUTE ``T`` the filenames carry,
+    # which is only the same thing when the filenames happen to start at 1. On a
+    # stitched series numbered TP100..TP299, "1-2" selected nothing at all and
+    # the stage produced no files, silently.
+    selected_logical_timepoints: set[int] | None = None
     tp_range = params.get("tp_range") or params.get("timepoint_range")
     if tp_range and str(tp_range).strip().lower() not in ("", "all"):
         try:
             start_str, _, end_str = str(tp_range).partition("-")
             start = int(start_str)
             end = int(end_str) if end_str else start
-            selected_timepoints = set(range(start, end + 1))
+            selected_logical_timepoints = set(range(start, end + 1))
         except ValueError:
-            selected_timepoints = None
+            selected_logical_timepoints = None
 
     z_present = df["z"].notna().any()
     staged_scenes: list[Path] = []
@@ -1009,9 +1127,24 @@ def stage_tiff_folder_to_canonical(
             logger.warning("No files for scene_idx=%d in %s; skipping", scene_idx, src)
             continue
 
+        # Translate the 1..N timepoint selection into the T values this scene's
+        # filenames actually use, so "1-2" means the first two timepoints
+        # whatever they are numbered.
+        selected_timepoints: set[int] | None = None
+        if selected_logical_timepoints is not None:
+            selected_timepoints = {
+                resolve_absolute_timepoint(scene_df, scene_idx, t) for t in selected_logical_timepoints
+            }
+            logger.info(
+                "stage_tiff_folder_to_canonical: timepoints %s -> filename T %s",
+                sorted(selected_logical_timepoints)[:5],
+                sorted(selected_timepoints)[:5],
+            )
+
         scene_dir = output_dir / f"{raw_path_stem}_S{scene_idx}"
         scene_dir.mkdir(parents=True, exist_ok=True)
         staged_scenes.append(scene_dir)
+        staged_written = 0
 
         # A single file whose name carries no T/C tokens may still hold those
         # axes internally (an ImageJ/OME hyperstack, e.g. TZCYX). Grouping only
@@ -1060,21 +1193,50 @@ def stage_tiff_folder_to_canonical(
                     )
                 if vol.ndim == 2:
                     vol = vol[np.newaxis, :, :]
+                vol = _apply_staging_crop(vol, staging_crop)
                 tifffile.imwrite(
                     win_safe_path(out_path),
-                    vol,
+                    np.ascontiguousarray(vol),
                     ome=embed_ome,
                     metadata=ome_meta if embed_ome else None,
+                    compression="zstd",
+                    compressionargs={"level": 3},
                 )
             continue
 
-        # Group rows into (t, c) z-stacks.
-        # Build an ordered list of (t, c) tuples present for this scene.
-        tc_groups = scene_df.groupby(["t", "c"], dropna=False, sort=True)
-        for (t_val, c_val), group in tc_groups:
-            t_int = int(t_val) if pd.notna(t_val) else 1
-            c_int = int(c_val) if pd.notna(c_val) else 0
+        # Filenames may carry no C token while each file still holds a C axis —
+        # externally stitched lattice exports are one CZYX file per timepoint.
+        # Grouping on the parsed (t, c) alone then yields a single group with
+        # c=NaN, so every timepoint staged as one "C0" file containing BOTH
+        # channels, and writing that 4-D array with axes="ZYX" failed outright
+        # ("axes do not match shape"). Enumerate the in-file channels instead.
+        in_file_channels = 1
+        if scene_df["c"].isna().all():
+            in_file_channels = int(read_tiff_axis_sizes(Path(scene_df.iloc[0]["file_path"])).get("C", 1))
+            if in_file_channels > 1:
+                logger.info(
+                    "stage_tiff_folder_to_canonical: filenames carry no channel token; "
+                    "splitting the %d channel(s) each file holds internally",
+                    in_file_channels,
+                )
 
+        # Group rows into (t, c) z-stacks, expanding in-file channels.
+        tc_groups = scene_df.groupby(["t", "c"], dropna=False, sort=True)
+        tc_items: list[tuple[int, int, Any]] = []
+        for (t_val, c_val), group in tc_groups:
+            t_i = int(t_val) if pd.notna(t_val) else 1
+            if pd.isna(c_val) and in_file_channels > 1:
+                tc_items.extend((t_i, c, group) for c in range(in_file_channels))
+            else:
+                tc_items.append((t_i, int(c_val) if pd.notna(c_val) else 0, group))
+
+        # Sequential by design. Threading this was measured on the real
+        # dataset (8 timepoints, 3.8 GB each) and is monotonically WORSE:
+        #   1 worker 15.4s | 2  16.0s | 3  18.7s | 4  22.8s | 6  26.2s | 8  35.5s
+        # Source and destination sit on the same array, so concurrent readers
+        # and writers contend; there is no crossover to find. Do not add a
+        # pool here without re-measuring on split source/destination disks.
+        for t_int, c_int, group in tc_items:
             if selected_channels is not None and c_int not in selected_channels:
                 continue
             if selected_timepoints is not None and t_int not in selected_timepoints:
@@ -1087,6 +1249,14 @@ def stage_tiff_folder_to_canonical(
                 logger.debug("Staged file already exists, skipping: %s", out_path)
                 continue
 
+            # Per-file timing. The CZI/ND2 extraction path reports throughput via
+            # log_file_io ("N MB in Ts, R MB/s"); this staging path had no per-file
+            # logging at all, so a long TIFF-folder run looked stalled between the
+            # scene-level start and end lines. Staging is the read-bound stage, so
+            # the read rate is the number that tells you whether the source share
+            # is the bottleneck.
+            _stage_t0 = time.perf_counter()
+
             if z_present and len(group) > 1:
                 # Z-slices spread across multiple files — stream each slice
                 # straight into the writer page-by-page instead of reading and
@@ -1097,13 +1267,31 @@ def stage_tiff_folder_to_canonical(
                 # the series).
                 ordered = group.sort_values("z")
                 z_paths = list(ordered["file_path"])
-                first_plane = _read_staging_tiff_plane(z_paths[0])
+                # Crop the Z range by selecting files and the XY box per plane,
+                # so the streaming write stays plane-at-a-time rather than
+                # materialising the volume just to slice it.
+                y_slice = slice(None)
+                x_slice = slice(None)
+                if staging_crop is not None:
+                    z0, z1, y0, y1, x0, x1 = staging_crop
+                    z_paths = z_paths[max(0, z0) : z1]
+                    if not z_paths:
+                        raise ValueError(
+                            f"stage_tiff_folder_to_canonical: crop Z[{z0}:{z1}] selects no slices "
+                            f"from the {len(ordered)} available for S{scene_idx} C{c_int} T{t_int}."
+                        )
+                    y_slice, x_slice = slice(max(0, y0), y1), slice(max(0, x0), x1)
+
+                def _read_cropped(path, ys=y_slice, xs=x_slice):
+                    return _read_staging_tiff_plane(path)[ys, xs]
+
+                first_plane = _read_cropped(z_paths[0])
                 n_z = len(z_paths)
 
-                def _plane_iter(paths=z_paths, head=first_plane):
+                def _plane_iter(paths=z_paths, head=first_plane, read=_read_cropped):
                     yield head
                     for f in paths[1:]:
-                        yield _read_staging_tiff_plane(f)
+                        yield read(f)
 
                 with tifffile.TiffWriter(win_safe_path(out_path), ome=embed_ome) as tw:
                     tw.write(
@@ -1111,7 +1299,46 @@ def stage_tiff_folder_to_canonical(
                         shape=(n_z, int(first_plane.shape[0]), int(first_plane.shape[1])),
                         dtype=first_plane.dtype,
                         metadata=ome_meta if embed_ome else None,
+                        compression="zstd",
+                        compressionargs={"level": 3},
                     )
+            elif in_file_channels > 1:
+                # The file holds several channels; take just this one as (Z, Y, X).
+                # Reading the file whole would emit every channel under one C
+                # label, and hardlinking it would do the same without even a
+                # rewrite — both silently wrong, so neither fallback applies here.
+                # Decode only the crop's Z planes; the reader then returns an
+                # already-Z-cropped volume and _apply_staging_crop does XY only.
+                vol = load_zstack_from_tiff_folder(
+                    src,
+                    scene_idx=scene_idx,
+                    t=t_int,
+                    c=c_int,
+                    layout=layout,
+                    df=group,
+                    z_range=(staging_crop[0], staging_crop[1]) if staging_crop else None,
+                    # No whole-file fallback: it honours neither `c` nor `z_range`,
+                    # so a declared-multi-channel file whose axes the hyperstack
+                    # reader does not recognise would be written with every channel
+                    # under this C label AND the full Z extent. Fail instead.
+                    require_channel_select=True,
+                )
+                if vol is None:
+                    raise ValueError(
+                        f"stage_tiff_folder_to_canonical: could not read T={t_int} C={c_int} from "
+                        f"{Path(group.iloc[0]['file_path']).name}, which declares {in_file_channels} channels."
+                    )
+                if vol.ndim == 2:
+                    vol = vol[np.newaxis, :, :]
+                vol = _apply_staging_crop(vol, staging_crop, skip_z=True)
+                tifffile.imwrite(
+                    win_safe_path(out_path),
+                    np.ascontiguousarray(vol),
+                    ome=embed_ome,
+                    metadata=ome_meta if embed_ome else None,
+                    compression="zstd",
+                    compressionargs={"level": 3},
+                )
             elif embed_ome:
                 # Single source file, re-write with embedded OME voxel sizes
                 # (either user overrides or values discovered from source).
@@ -1119,7 +1346,28 @@ def stage_tiff_folder_to_canonical(
                 arr = tifffile.imread(win_safe_path(src_path))
                 if arr.ndim == 2:
                     arr = arr[np.newaxis, :, :]
-                tifffile.imwrite(win_safe_path(out_path), arr, ome=True, metadata=ome_meta)
+                arr = _apply_staging_crop(arr, staging_crop)
+                tifffile.imwrite(
+                    win_safe_path(out_path),
+                    np.ascontiguousarray(arr),
+                    ome=True,
+                    metadata=ome_meta,
+                    compression="zstd",
+                    compressionargs={"level": 3},
+                )
+            elif staging_crop is not None:
+                # A hardlink or byte copy would carry the FULL frame into a
+                # directory named *_Crop, so the shortcut cannot be taken here.
+                src_path = Path(group.iloc[0]["file_path"])
+                arr = tifffile.imread(win_safe_path(src_path))
+                if arr.ndim == 2:
+                    arr = arr[np.newaxis, :, :]
+                tifffile.imwrite(
+                    win_safe_path(out_path),
+                    np.ascontiguousarray(_apply_staging_crop(arr, staging_crop)),
+                    compression="zstd",
+                    compressionargs={"level": 3},
+                )
             else:
                 # Pure copy / hardlink — preserves whatever metadata the source had.
                 src_path = Path(group.iloc[0]["file_path"])
@@ -1127,6 +1375,9 @@ def stage_tiff_folder_to_canonical(
                     out_path.hardlink_to(src_path)
                 except (OSError, NotImplementedError):
                     shutil.copy2(src_path, out_path)
+
+            _log_staged_file(out_path, group, time.perf_counter() - _stage_t0, staged_written)
+            staged_written += 1
 
     logger.info(
         "stage_tiff_folder_to_canonical: staged %d scene(s) from %s into %s",

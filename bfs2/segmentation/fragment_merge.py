@@ -48,6 +48,10 @@ class MergeAudit:
     rule_a_merges: int = 0
     rule_b_merges: int = 0
     rule_c_merges: int = 0
+    rule_d_merges: int = 0
+    rule_e_merges: int = 0
+    rule_a_blocked_by_ceiling: int = 0
+    bridges_blocked: int = 0
     labels_in: int = 0
     labels_out: int = 0
     labels_filtered: int = 0
@@ -59,6 +63,10 @@ class MergeAudit:
             "rule_a_merges": self.rule_a_merges,
             "rule_b_merges": self.rule_b_merges,
             "rule_c_merges": self.rule_c_merges,
+            "rule_d_merges": self.rule_d_merges,
+            "rule_e_merges": self.rule_e_merges,
+            "rule_a_blocked_by_ceiling": self.rule_a_blocked_by_ceiling,
+            "bridges_blocked": self.bridges_blocked,
             "labels_in": self.labels_in,
             "labels_out": self.labels_out,
             "labels_filtered": self.labels_filtered,
@@ -71,6 +79,7 @@ def merge_oversegmented_nuclei(
     masks: np.ndarray,
     *,
     relative_volume_pct: float = 0.30,
+    absorb_union_median_factor: float = 2.0,
     contact_fraction_min: float = 0.20,
     sphericity_min: float = 0.60,
     sphericity_gain_min: float = 0.02,
@@ -78,10 +87,13 @@ def merge_oversegmented_nuclei(
     cross_contact_psi_max: float = 0.50,
     cross_contact_psi_drop_max: float = 0.15,
     cross_contact_vol_max_pct: float = 0.70,
+    union_volume_max: int = 0,
+    union_contact_fraction_min: float = 0.10,
     min_volume_abs: int = 0,
     min_volume_rel: float = 0.0,
     audit_misses: bool = False,
     use_gpu: bool = True,
+    max_rounds: int = 1,
 ) -> tuple[np.ndarray, MergeAudit]:
     """
     Merge over-segmented 3D nucleus fragments back into their parent labels.
@@ -93,6 +105,12 @@ def merge_oversegmented_nuclei(
         label IDs are both supported.
     relative_volume_pct : float
         Rule A threshold. A label with volume < this fraction of the median
+    absorb_union_median_factor : float
+        Ceiling on a Rule A absorption, as a multiple of the population
+        median volume. ``0`` disables it. Rule A used to union on contact
+        alone, so a fragment could be glued onto an already over-merged
+        nucleus and make it larger still; the ceiling refuses that while
+        leaving a genuine fragment-on-nucleus merge (~1.2x median) alone.
         nucleus volume is eligible as a "fragment" looking for a parent.
     contact_fraction_min : float
         Minimum (shared faces / smaller-label surface area) for two labels
@@ -146,6 +164,41 @@ def merge_oversegmented_nuclei(
         20-50 % of median) while gating out pressed-together intact
         neighbours where individual psi is too close to the
         `cross_contact_psi_max` threshold to discriminate alone.
+    union_volume_max : int
+        Rule D ceiling, in VOXELS. Zero disables the rule (the default, so
+        existing callers are unchanged). Two touching labels merge when their
+        COMBINED volume stays under this ceiling and their contact clears
+        `contact_fraction_min`.
+
+        This is a stoichiometric argument rather than a geometric one, and it
+        catches what Rules B and C cannot: an anaphase/telophase figure whose
+        halves are neither small relative to the median (Rule A), nor made more
+        spherical by merging (Rule B rejects it -- a dumbbell is less spherical
+        than either lobe), nor reliably crosswise-sliced (Rule C). Set the
+        ceiling below twice the smallest real interphase nucleus and two pieces
+        that sum under it cannot BE two nuclei, whatever their shape.
+
+        Measured on a 200-timepoint lattice H2B series (interphase 600-1400 um3):
+        at a 1000 um3 ceiling, touching pairs split cleanly -- pairs under the
+        ceiling had median contact fraction 0.11-0.19 while the 3000 pairs above
+        it sat at 0.03-0.04 -- and the rule fired ~1.8 times per timepoint.
+        Contact fraction alone does NOT separate them: genuine neighbours reach
+        0.14-0.16, so the volume ceiling is what makes the test safe.
+    union_contact_fraction_min : float
+        Rule D's own contact gate, deliberately looser than
+        `contact_fraction_min` (0.20): the VOLUME ceiling is what makes Rule D
+        safe, so the contact test only has to exclude incidental single-voxel
+        touches. Measured on lattice H2B, real fragment pairs sit at 0.11-0.19,
+        so the 0.20 used by the other rules would reject almost all of them.
+    max_rounds : int
+        Re-run the whole rule set on the merged result, up to this many times,
+        stopping as soon as a round changes nothing. One round is single-pass:
+        volumes, surfaces and contacts are all measured BEFORE any merging, so a
+        piece that only becomes mergeable once a neighbouring merge has changed
+        the geometry is never revisited. Measured on a lattice H2B series, a
+        hand-run chain of four successive passes removed ~0.5 objects per frame
+        more than one pass, which compounded into ~40 fewer spurious tracks
+        across 200 timepoints.
     min_volume_abs : int
         Post-merge absolute volume floor in voxels. Labels whose
         final volume (after merging) is strictly below this are
@@ -181,6 +234,47 @@ def merge_oversegmented_nuclei(
     audit : MergeAudit
         Per-merge audit rows and counts.
     """
+    if masks is not None and masks.size and masks.ndim == 3 and max_rounds > 1:
+        kwargs: dict[str, Any] = {
+            "relative_volume_pct": relative_volume_pct,
+            "absorb_union_median_factor": absorb_union_median_factor,
+            "contact_fraction_min": contact_fraction_min,
+            "sphericity_min": sphericity_min,
+            "sphericity_gain_min": sphericity_gain_min,
+            "cross_contact_min": cross_contact_min,
+            "cross_contact_psi_max": cross_contact_psi_max,
+            "cross_contact_psi_drop_max": cross_contact_psi_drop_max,
+            "cross_contact_vol_max_pct": cross_contact_vol_max_pct,
+            "union_volume_max": union_volume_max,
+            "union_contact_fraction_min": union_contact_fraction_min,
+            "min_volume_abs": min_volume_abs,
+            "min_volume_rel": min_volume_rel,
+            "audit_misses": audit_misses,
+            "use_gpu": use_gpu,
+            "max_rounds": 1,
+        }
+        current = masks
+        total = MergeAudit()
+        for round_index in range(max_rounds):
+            current, audit = merge_oversegmented_nuclei(current, **kwargs)
+            info = audit.as_dict()
+            total.rule_a_merges += info["rule_a_merges"]
+            total.rule_b_merges += info["rule_b_merges"]
+            total.rule_c_merges += info["rule_c_merges"]
+            total.rule_d_merges += info["rule_d_merges"]
+            total.rule_e_merges += info["rule_e_merges"]
+            total.rule_a_blocked_by_ceiling += info.get("rule_a_blocked_by_ceiling", 0)
+            total.bridges_blocked += info.get("bridges_blocked", 0)
+            total.labels_filtered += info["labels_filtered"]
+            total.pairs.extend(info["pairs"])
+            if round_index == 0:
+                total.labels_in = info["labels_in"]
+                total.median_volume = info["median_volume"]
+            total.labels_out = info["labels_out"]
+            if info["labels_out"] == info["labels_in"]:
+                break  # fixed point reached
+        return current, total
+
     if masks is None:
         # Honour the declared return type rather than propagating None to callers.
         return np.zeros((0, 0, 0), dtype=np.uint16), MergeAudit()
@@ -199,11 +293,11 @@ def merge_oversegmented_nuclei(
                 np.asarray(out_masks),
                 min_volume_abs=min_volume_abs,
                 min_volume_rel=min_volume_rel,
+                use_gpu=use_gpu,
             )
             out_audit.labels_filtered = len(filtered_rows)
             out_audit.pairs.extend(filtered_rows)
-        new_labels = np.unique(out_masks)
-        out_audit.labels_out = int((new_labels > 0).sum())
+        out_audit.labels_out = _count_labels(out_masks, use_gpu)
         return out_masks, out_audit
 
     xp, on_gpu = _resolve_backend(use_gpu)
@@ -242,6 +336,14 @@ def merge_oversegmented_nuclei(
     bboxes = find_objects(_to_host(masks_xp))
 
     parent: dict[int, int] = {int(lid): int(lid) for lid in label_ids}
+    fragment_threshold = relative_volume_pct * median_volume
+
+    # Per-component bookkeeping for the bridge guard: total volume and how many
+    # nucleus-sized members (at or above the fragment threshold) each holds.
+    comp_volume: dict[int, float] = {int(lid): float(volume_host[int(lid)]) for lid in label_ids}
+    comp_cores: dict[int, int] = {int(lid): int(volume_host[int(lid)] >= fragment_threshold) for lid in label_ids}
+    # A merged object bigger than this cannot be ONE nucleus reassembled from pieces.
+    one_nucleus_max = float(union_volume_max) if union_volume_max > 0 else median_volume
 
     def find(x: int) -> int:
         while parent[x] != x:
@@ -257,10 +359,30 @@ def merge_oversegmented_nuclei(
         # ID is more likely to be the original parent rather than a fragment.
         if volume_host[ra] >= volume_host[rb]:
             parent[rb] = ra
+            root, gone = ra, rb
         else:
             parent[ra] = rb
+            root, gone = rb, ra
+        comp_volume[root] += comp_volume.pop(gone)
+        comp_cores[root] += comp_cores.pop(gone)
 
-    fragment_threshold = relative_volume_pct * median_volume
+    def bridges_two_nuclei(a: int, b: int) -> bool:
+        """True when joining a-b would fuse two nuclei through a small piece.
+
+        The rules judge one interface at a time and union-find is transitive, so
+        a debris or bead piece that passes against nucleus 1 and again against
+        nucleus 2 used to fuse both nuclei. On the AICS61 lattice series 9 of 14
+        confirmed merges were made that way (a 28-206 um3 piece between two
+        700-1170 um3 nuclei). A direct nucleus-nucleus decision (both labels at
+        or above the fragment threshold, e.g. two mitotic halves) is not a
+        bridge, and a result no bigger than one nucleus is still allowed, so a
+        mitotic nucleus shattered into several pieces still reassembles.
+        """
+        ra, rb = find(a), find(b)
+        if ra == rb or not (comp_cores[ra] and comp_cores[rb]):
+            return False
+        direct = volume_host[a] >= fragment_threshold and volume_host[b] >= fragment_threshold
+        return not direct and comp_volume[ra] + comp_volume[rb] > one_nucleus_max
 
     # Best parent per fragment (Rule A) is chosen by max contact fraction.
     best_parent_for_fragment: dict[int, tuple[float, int]] = {}
@@ -296,6 +418,12 @@ def merge_oversegmented_nuclei(
             if prev is None or small_contact > prev[0]:
                 best_parent_for_fragment[small] = (small_contact, large)
             rule_a_fired = True
+
+        # A pair whose union would fuse two nuclei through a small piece is
+        # refused by every rule below (see bridges_two_nuclei).
+        if bridges_two_nuclei(int(a), int(b)):
+            audit.bridges_blocked += 1
+            continue
 
         # Rule B: shape-validated merge for sized labels (e.g. mitotic 50/50).
         rule_b_fired = False
@@ -336,12 +464,39 @@ def merge_oversegmented_nuclei(
                     # so the user can see which threshold to nudge.
                     rule_c_missed = True
 
-        if rule_a_fired or rule_b_fired or rule_c_fired or rule_c_missed:
-            if rule_c_missed and not (rule_a_fired or rule_b_fired or rule_c_fired):
+        # Rule D: volume stoichiometry. Two pieces that TOGETHER are too small to
+        # be two nuclei are one nucleus, regardless of the shape they make -- the
+        # case Rule B structurally cannot accept, because merging the two halves
+        # of a dumbbell lowers sphericity.
+        # The ceiling applies to the COMPONENTS being joined, not the two labels: judged
+        # pairwise, A-B and then B-C each pass while the A-B-C result exceeds it.
+        rule_d_fired = False
+        root_a, root_b = find(int(a)), find(int(b))
+        rule_d_volume = v_merged if root_a == root_b else comp_volume[root_a] + comp_volume[root_b]
+        if (
+            union_volume_max > 0
+            and not rule_b_fired
+            and not rule_c_fired
+            and rule_d_volume <= union_volume_max
+            and contact_max >= union_contact_fraction_min
+        ):
+            union(int(a), int(b))
+            audit.rule_d_merges += 1
+            rule_d_fired = True
+
+        if rule_a_fired or rule_b_fired or rule_c_fired or rule_d_fired or rule_c_missed:
+            if rule_c_missed and not (rule_a_fired or rule_b_fired or rule_c_fired or rule_d_fired):
                 rule_label = "C-miss"
             else:
                 rule_label = "".join(
-                    tag for tag, fired in (("A", rule_a_fired), ("B", rule_b_fired), ("C", rule_c_fired)) if fired
+                    tag
+                    for tag, fired in (
+                        ("A", rule_a_fired),
+                        ("B", rule_b_fired),
+                        ("C", rule_c_fired),
+                        ("D", rule_d_fired),
+                    )
+                    if fired
                 )
             audit.pairs.append(
                 {
@@ -360,9 +515,92 @@ def merge_oversegmented_nuclei(
                 }
             )
 
-    for fragment_id, (_, parent_id) in best_parent_for_fragment.items():
+    # Rule A had NO ceiling: it absorbed a fragment into its best-contact
+    # neighbour on contact alone, so a piece could be glued onto a nucleus that
+    # was already an over-merge. Measured on two real lattice frames, that is
+    # exactly what happened -- the largest object went 1934 -> 2072 um3 and
+    # 1759 -> 2491, i.e. the merge step made the over-segmentation worse rather
+    # than better, and the result then "split" a frame later and cost a track.
+    #
+    # The ceiling is expressed against the population median the caller already
+    # computes, not an absolute volume, so it carries across datasets and needs
+    # no new configuration. A genuine fragment landing on a genuine nucleus stays
+    # well inside it (a 250 um3 piece on an 800 um3 parent is 1.2x a 884 um3
+    # median); only an already-oversized parent trips it.
+    #
+    # Volumes are tracked per COMPONENT, because Rules B-D have already merged
+    # labels and several fragments can target the same parent -- charging each
+    # union against the single label's volume would let a component grow past the
+    # ceiling one fragment at a time.
+    component_volume: dict[int, float] = {}
+    for lid in label_ids:
+        root = find(int(lid))
+        component_volume[root] = component_volume.get(root, 0.0) + float(volume_host[int(lid)])
+
+    absorb_ceiling = absorb_union_median_factor * median_volume if absorb_union_median_factor > 0 else 0.0
+    # Strongest interface first, so when the ceiling refuses a fragment it is the
+    # weakest attachment that loses rather than whichever happened to be iterated.
+    for fragment_id, (_, parent_id) in sorted(best_parent_for_fragment.items(), key=lambda kv: -kv[1][0]):
+        root_f, root_p = find(int(fragment_id)), find(int(parent_id))
+        if root_f == root_p:
+            continue
+        if bridges_two_nuclei(int(fragment_id), int(parent_id)):
+            audit.bridges_blocked += 1
+            continue
+        merged_volume = component_volume.get(root_f, 0.0) + component_volume.get(root_p, 0.0)
+        if absorb_ceiling > 0 and merged_volume > absorb_ceiling:
+            audit.rule_a_blocked_by_ceiling += 1
+            continue
         union(int(fragment_id), int(parent_id))
+        new_root = find(int(fragment_id))
+        component_volume.pop(root_f, None)
+        component_volume.pop(root_p, None)
+        component_volume[new_root] = merged_volume
         audit.rule_a_merges += 1
+
+    # Rule E: cluster-level stoichiometry, for a nucleus shattered into 3+ pieces.
+    #
+    # The pairwise rules judge one interface at a time, so a cluster whose members
+    # touch each other weakly is only partly reassembled: measured on real lattice
+    # frames, a 4-piece mitotic nucleus had interfaces at 0.032, 0.072 and 0.176 of
+    # the smaller surface, so Rule D's 0.10 gate joined one pair and left the rest.
+    # The stoichiometric argument is about the WHOLE cluster, not the interfaces:
+    # a connected group of sub-interphase pieces that touches no full-sized nucleus
+    # and sums to less than one nucleus cannot be several nuclei. Merge the group.
+    #
+    # Requires the cluster to be self-contained -- no member touching a label at or
+    # above the fragment threshold -- so this can never pull a piece off a real
+    # neighbouring nucleus; that case is Rule A's, and it has already run.
+    if union_volume_max > 0:
+        neighbours_of: dict[int, set[int]] = {}
+        for (a, b), shared in pair_counts.items():
+            if shared > 0:
+                neighbours_of.setdefault(a, set()).add(b)
+                neighbours_of.setdefault(b, set()).add(a)
+        small_labels = {int(lid) for lid in label_ids if volume_host[int(lid)] < fragment_threshold}
+        visited: set[int] = set()
+        for seed in sorted(small_labels):
+            if seed in visited:
+                continue
+            component, stack, touches_big = {seed}, [seed], False
+            visited.add(seed)
+            while stack:
+                label_now = stack.pop()
+                for neighbour in neighbours_of.get(label_now, ()):
+                    if neighbour not in small_labels:
+                        touches_big = True
+                    elif neighbour not in visited:
+                        visited.add(neighbour)
+                        component.add(neighbour)
+                        stack.append(neighbour)
+            if touches_big or len(component) < 3:
+                continue
+            if sum(volume_host[c] for c in component) > union_volume_max:
+                continue
+            members = sorted(component)
+            for other in members[1:]:
+                union(members[0], other)
+            audit.rule_e_merges += len(members) - 1
 
     lut_host = np.arange(max_label + 1, dtype=masks.dtype)
     changed = False
@@ -385,11 +623,49 @@ def merge_oversegmented_nuclei(
     return _finalize(merged, audit)
 
 
+def _touching_labels(masks: Any, candidates: Any, xp: Any = np) -> set[int]:
+    """The ``candidates`` that share a voxel face with a different non-zero label.
+
+    Only the candidates' own voxels and their six face-neighbours are read. The
+    previous version compared every voxel with its neighbour along all three axes
+    on the CPU and ran ``np.unique`` over the result: 7.8 s of a 16 s merge on one
+    702x970x1014 lattice frame, to classify the few small labels the volume filter
+    actually asks about.
+    """
+    candidates = _to_host(candidates).astype(np.int64, copy=False)
+    if candidates.size == 0:
+        return set()
+    m = xp.asarray(masks)
+    is_candidate = xp.zeros(int(m.max()) + 1, dtype=bool)
+    is_candidate[xp.asarray(candidates[candidates <= int(m.max())])] = True
+    coords = xp.nonzero(xp.take(is_candidate, m))
+    own = m[coords]
+    touching = xp.zeros(own.shape, dtype=bool)
+    for axis in range(m.ndim):
+        for step in (-1, 1):
+            shifted = coords[axis] + step
+            inside = (shifted >= 0) & (shifted < m.shape[axis])
+            neighbour_coords = list(coords)
+            neighbour_coords[axis] = xp.clip(shifted, 0, m.shape[axis] - 1)
+            neighbour = m[tuple(neighbour_coords)]
+            touching |= inside & (neighbour != 0) & (neighbour != own)
+    return {int(x) for x in _to_host(xp.unique(own[touching]))}
+
+
+def _count_labels(masks: np.ndarray, use_gpu: bool) -> int:
+    """Number of distinct non-zero labels, via a bincount on the chosen backend."""
+    xp, _ = _resolve_backend(use_gpu)
+    counts = xp.bincount(xp.asarray(masks).ravel().astype(xp.int64))
+    return int(_to_host((counts[1:] > 0).sum()))
+
+
 def _apply_post_merge_volume_filter(
     masks: np.ndarray,
     *,
     min_volume_abs: int,
     min_volume_rel: float,
+    protect_touching: bool = True,
+    use_gpu: bool = False,
 ) -> tuple[np.ndarray, list[dict[str, Any]]]:
     """Zero out labels whose post-merge volume falls below either threshold.
 
@@ -399,8 +675,22 @@ def _apply_post_merge_volume_filter(
     absolute or the relative threshold rejects it. Returns the filtered
     mask plus one ``rule="filtered"`` audit row per removed label so the
     CSV writer can surface which labels were dropped and at what volume.
+
+    ``protect_touching`` spares a sub-threshold label that still ATTACHES to
+    another label. The floor exists to delete free-floating debris and beads; a
+    small label fused to a nucleus is a piece of that nucleus, and deleting it
+    removes real nuclear volume. Measured on a lattice H2B series, mitotic nuclei
+    shattered into 3-4 pieces were reassembled by the merge rules but then lost
+    20-42% of their volume here, because the pieces the rules could not merge were
+    below the floor and deleted -- a 318 um3 nucleus was recorded as 183 um3,
+    which misclassifies it and invents a volume loss at division.
+
+    ``use_gpu`` runs the voxel counting, the touching test and the relabel on CuPy;
+    the result is identical to the NumPy path.
     """
-    bincount = np.bincount(masks.ravel())
+    xp, _ = _resolve_backend(use_gpu)
+    masks_xp = xp.asarray(masks)
+    bincount = _to_host(xp.bincount(masks_xp.ravel().astype(xp.int64)))
     if bincount.size <= 1:
         return masks, []
     fg_volumes = bincount[1:]
@@ -417,6 +707,12 @@ def _apply_post_merge_volume_filter(
 
     label_ids_to_remove = np.flatnonzero((bincount > 0) & (bincount < threshold))
     label_ids_to_remove = label_ids_to_remove[label_ids_to_remove > 0]
+    if protect_touching and label_ids_to_remove.size:
+        attached = _touching_labels(masks_xp, label_ids_to_remove, xp)
+        if attached:
+            label_ids_to_remove = np.array(
+                [lbl for lbl in label_ids_to_remove if int(lbl) not in attached], dtype=label_ids_to_remove.dtype
+            )
     if label_ids_to_remove.size == 0:
         return masks, []
 
@@ -440,7 +736,7 @@ def _apply_post_merge_volume_filter(
 
     lut = np.arange(bincount.size, dtype=masks.dtype)
     lut[label_ids_to_remove] = 0
-    return lut[masks], filtered_rows
+    return _to_host(xp.take(xp.asarray(lut), masks_xp)), filtered_rows
 
 
 def _resolve_backend(use_gpu: bool) -> tuple[Any, bool]:

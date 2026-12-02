@@ -1312,6 +1312,477 @@ def run_labelfree_selection(
     return df
 
 
+def _group_tracks_json(tracks_dir, group_result):
+    """This group's tracking_data.json, or None. Scoped to the POSITION, never json_paths[0].
+
+    Every plan below is keyed by timepoint and by segmentation LABEL id, both of which
+    denote different objects in a different position -- so a plan built from one group
+    and applied to another erases or merges whatever labels happen to share those ids.
+    """
+    from pathlib import Path as _Path
+
+    written_dir = group_result.get("position_output_dir")
+    if written_dir:
+        candidate = _Path(written_dir) / "tracking_data.json"
+    else:
+        position = group_result.get("position", "")
+        channel = group_result.get("channel", "")
+        candidate = _Path(tracks_dir) / f"{position}_{channel}" / "tracking_data.json"
+    return candidate if candidate.exists() else None
+
+
+def _bead_targets_for_group(tracks_dir, group_result, group_params, request):
+    """Bead detections to erase, from this group's own tracks.
+
+    A bead is a fixed marker: long-lived, nearly stationary, bright and small throughout.
+    Duration of a bright+small RUN is NOT sufficient -- annotated anaphase nuclei stayed
+    bright and small for up to 6 frames. Needs the intensity volumes, which tracking does
+    not otherwise read, so an unreadable folder skips rather than guesses.
+    """
+    import json as _json
+
+    from .config.voxel_sampling import resolve_voxel_sampling
+    from .tracking.bead_filter import (
+        BEAD_FIDUCIAL_MAX_DRIFT_UM,
+        BEAD_FIDUCIAL_MIN_NUCLEUS_DIST_UM,
+        BEAD_KEEP_FIDUCIALS,
+        bead_candidate_labels,
+        measure_bead_like_candidates,
+        plan_bead_removals,
+    )
+    from .tracking.file_utils import (
+        extract_timepoint_from_filename,
+        find_mask_files,
+        group_files_by_position_and_channel,
+    )
+
+    log = _get_logger()
+    min_intensity = float(getattr(request, "bead_min_intensity", 0.0) or 0.0)
+    if min_intensity <= 0:
+        log.warning("[bead-filter] bead_filter is on but bead_min_intensity is 0; skipping (the threshold is absolute)")
+        return {}
+    folder = str(getattr(request, "bead_image_folder", "") or "").strip()
+    if not folder or not Path(folder).is_dir():
+        log.warning("[bead-filter] bead_image_folder is not a readable directory (%r); skipping", folder)
+        return {}
+    json_path = _group_tracks_json(tracks_dir, group_result)
+    if json_path is None:
+        log.warning("[bead-filter] no tracking_data.json for this group; skipping")
+        return {}
+    try:
+        voxel_xy_um, voxel_z_um, _ = resolve_voxel_sampling(group_params)
+    except ValueError as exc:
+        log.warning("[bead-filter] needs voxel sizes to convert um^3 thresholds: %s", exc)
+        return {}
+
+    # This group's OWN masks, grouped exactly as the orchestrator grouped them. find_mask_files
+    # recurses across every position folder, and a dict keyed on timepoint alone kept whichever
+    # position sorted last -- so on a multi-position run every group was measured on that one
+    # position's masks.
+    key = (str(group_result.get("position")), str(group_result.get("channel")))
+    mask_groups = group_files_by_position_and_channel(
+        find_mask_files(Path(request.masks_dir), pattern="*_cp_masks.tif*")
+    )
+    masks_by_tp = {int(tp): Path(path) for path, tp in mask_groups.get(key, [])}
+    image_files = sorted(Path(folder).glob("*.tif*"))
+    image_groups = group_files_by_position_and_channel(image_files)
+    if len(image_groups) > 1:
+        if key not in image_groups:
+            log.warning(
+                "[bead-filter] bead_image_folder holds %d position/channel groups and none is %s; skipping",
+                len(image_groups),
+                key,
+            )
+            return {}
+        images_by_tp = {int(tp): Path(path) for path, tp in image_groups[key]}
+    elif (
+        len(image_groups) == 1 and len({pos for pos, _ch in mask_groups}) > 1 and next(iter(image_groups))[0] != key[0]
+    ):
+        # A multi-position run and a folder holding ONE other position's volumes: applying it
+        # to every group would judge this position's labels on another scene's intensities.
+        # (A single-position run keeps the fallback: its preprocessed volumes are routinely
+        # named after the stage folder, not the mask stem, so the position never matches.)
+        log.warning(
+            "[bead-filter] bead_image_folder holds only position %r but this run has several positions; skipping %s",
+            next(iter(image_groups))[0],
+            key,
+        )
+        return {}
+    else:
+        # One group in a single-position run, or no parsed group: the folder is this group's.
+        images_by_tp = {}
+        for path in image_files:
+            tp = extract_timepoint_from_filename(path.name)
+            if tp is not None:
+                images_by_tp[int(tp)] = path
+    timepoints = sorted(set(masks_by_tp) & set(images_by_tp))
+    if not timepoints:
+        log.warning(
+            "[bead-filter] no timepoint has both a mask and an intensity volume (%d masks, %d images); skipping",
+            len(masks_by_tp),
+            len(images_by_tp),
+        )
+        return {}
+
+    tracks = _json.loads(json_path.read_text())["tracks"]
+    voxel_volume_um3 = voxel_xy_um * voxel_xy_um * voxel_z_um
+    bead_max_um3 = float(getattr(request, "bead_max_um3", 600.0) or 600.0)
+    # Measure only what the plan can use. Every track rule in plan_bead_removals is a
+    # necessary condition readable from the tracks, so a label outside these candidates can
+    # never be dropped whatever its intensity, and the plan is identical. Reading every
+    # volume in full cost 13.7 min of a 72 min run on the AICS61 series for ~6 candidates
+    # per frame out of ~150.
+    candidates = bead_candidate_labels(
+        tracks,  # the SAME tracks plan_bead_removals sees, so both apply identical track rules
+        voxel_volume_um3,
+        max_volume_um3=bead_max_um3,
+        min_track_frames=int(getattr(request, "bead_min_track_frames", 10) or 10),
+        max_motion_um=float(getattr(request, "bead_max_motion_um", 2.5) or 2.5),
+        voxel_um=voxel_xy_um,
+    )
+    candidates = {tp: c for tp, c in candidates.items() if tp in masks_by_tp and tp in images_by_tp}
+    log.info(
+        "[bead-filter] measuring p99 intensity for %d candidate detection(s) over %d frame(s)",
+        sum(len(c) for c in candidates.values()),
+        len(candidates),
+    )
+    bead_like = measure_bead_like_candidates(
+        candidates,
+        lambda tp: masks_by_tp.get(tp),
+        lambda tp: images_by_tp.get(tp),
+        voxel_volume_um3,
+        min_intensity=min_intensity,
+        max_volume_um3=bead_max_um3,
+    )
+    # Divisions that are a nucleus shedding a bead it had fused with: one child bead-bright,
+    # the other dim. Measured here because only this planner reads the intensity volumes;
+    # applied after division recovery in pass 2.
+    from concurrent.futures import ThreadPoolExecutor as _Pool
+
+    from .tracking.bead_filter import division_children, label_percentiles, plan_bead_split_divisions
+
+    by_tp: dict[int, dict[int, tuple[tuple[float, ...], int]]] = {}
+    for firsts in division_children(tracks).values():
+        for d in firsts:
+            tp = int(d["timepoint"])
+            if tp in masks_by_tp and tp in images_by_tp:
+                by_tp.setdefault(tp, {})[int(d["label_id"])] = (
+                    tuple(float(c) for c in d["centroid"][:3]),
+                    int(d["area"]),
+                )
+    with _Pool(max_workers=4) as pool:
+        measured = pool.map(
+            lambda tp: (tp, label_percentiles(masks_by_tp[tp], images_by_tp[tp], by_tp[tp])), sorted(by_tp)
+        )
+        child_p99 = {(tp, lab): v for tp, vals in measured for lab, v in vals.items()}
+    bead_split = plan_bead_split_divisions(
+        tracks, child_p99, min_intensity=min_intensity, voxel_volume_um3=voxel_volume_um3, max_volume_um3=bead_max_um3
+    )
+    group_params["_bead_split_children"] = bead_split
+    log.info(
+        "[bead-filter] %d division(s) are a bead separating from a nucleus (of %d measured)",
+        sum(len(v) for v in bead_split.values()),
+        len(division_children(tracks)),
+    )
+
+    fiducials: list = []
+    fiducial_labels: dict[int, set[int]] = {}
+    targets = plan_bead_removals(
+        tracks,
+        bead_like,
+        min_run=int(getattr(request, "bead_min_run", 3) or 3),
+        min_track_frames=int(getattr(request, "bead_min_track_frames", 10) or 10),
+        max_motion_um=float(getattr(request, "bead_max_motion_um", 2.5) or 2.5),
+        voxel_um=voxel_xy_um,
+        keep_fiducials=int(getattr(request, "bead_keep_fiducials", BEAD_KEEP_FIDUCIALS) or 0),
+        fiducial_max_drift_um=float(
+            getattr(request, "bead_fiducial_max_drift_um", BEAD_FIDUCIAL_MAX_DRIFT_UM) or BEAD_FIDUCIAL_MAX_DRIFT_UM
+        ),
+        fiducial_min_nucleus_dist_um=float(
+            getattr(request, "bead_fiducial_min_nucleus_dist_um", BEAD_FIDUCIAL_MIN_NUCLEUS_DIST_UM)
+            or BEAD_FIDUCIAL_MIN_NUCLEUS_DIST_UM
+        ),
+        fiducials_out=fiducials,
+        fiducial_labels_out=fiducial_labels,
+    )
+    # Retention works by LEAVING these detections in the mask, so they are tracked again in
+    # the second pass and come back with different track ids -- the first-pass ids above are
+    # useless downstream. The segmentation label is the only handle that survives, so the
+    # statistics writer excludes fiducials by (timepoint, label id), not by track.
+    group_params["_bead_fiducial_labels"] = {int(tp): set(labels) for tp, labels in fiducial_labels.items()}
+    group_params["_bead_fiducial_first_pass_track_ids"] = [str(t) for t in fiducials]
+    log.info(
+        "[bead-filter] %d bead detection(s) over %d timepoint(s); %d fiducial(s) retained for drift correction %s",
+        sum(len(v) for v in targets.values()),
+        len(targets),
+        len(fiducials),
+        [str(t) for t in fiducials],
+    )
+    return targets
+
+
+def _rejoin_targets_for_group(tracks_dir, group_result, group_params, request):
+    """Survivors of a prophase shatter, from this group's own tracks."""
+    import json as _json
+
+    import numpy as np
+
+    from .config.voxel_sampling import resolve_voxel_sampling
+    from .tracking.fragment_rejoin import plan_fragment_rejoins, plan_split_rejoins
+
+    log = _get_logger()
+    json_path = _group_tracks_json(tracks_dir, group_result)
+    if json_path is None:
+        log.warning("[fragment-rejoin] no tracking_data.json for this group; skipping")
+        return {}
+    try:
+        voxel_xy_um, voxel_z_um, _ = resolve_voxel_sampling(group_params)
+    except ValueError as exc:
+        log.warning("[fragment-rejoin] needs voxel sizes: %s", exc)
+        return {}
+    tracks = _json.loads(json_path.read_text())["tracks"]
+    targets = plan_fragment_rejoins(tracks)
+    # Nuclei the segmentation split for a few frames and that re-formed afterwards. Joined
+    # in the mask by the same applier, before the shard rejoin reads the frame.
+    unions = plan_split_rejoins(tracks)
+    group_params["_rejoin_unions"] = unions
+    if unions:
+        log.info(
+            "[fragment-rejoin] %d split nucleus(es) to re-join over %d timepoint(s)",
+            sum(len(g) for g in unions.values()),
+            len(unions),
+        )
+        for tp in unions:
+            targets.setdefault(tp, set())
+    if not targets:
+        return {}
+
+    # The applier needs what the tracker measured in the PREVIOUS frame (a shatter loses
+    # volume, a division conserves it) and the population median (what counts as a shard).
+    previous_volumes: dict[int, dict[int, float]] = {}
+    all_volumes: list[float] = []
+    for entries in tracks.values():
+        for entry in entries:
+            volume = float(entry.get("volume_um3") or 0.0)
+            previous_volumes.setdefault(int(entry["timepoint"]), {})[int(entry["label_id"])] = volume
+            if volume > 0:
+                all_volumes.append(volume)
+    group_params["_rejoin_previous_volumes"] = previous_volumes
+    group_params["_rejoin_median_volume_um3"] = float(np.median(all_volumes)) if all_volumes else 0.0
+    group_params["_voxel_volume_um3"] = voxel_xy_um * voxel_xy_um * voxel_z_um
+    log.info(
+        "[fragment-rejoin] %d shattered nucleus(es) over %d timepoint(s)",
+        sum(len(v) for v in targets.values()),
+        len(targets),
+    )
+    return targets
+
+
+def _own_median_ratio(request) -> float:
+    """The own-median guard's ratio, with an explicit 0 preserved as "disabled".
+
+    ``value or default`` is the wrong fallback for this field twice over. 0.0 is falsy, and 0
+    is the documented way to turn the guard off -- in the registry, on the request, on the
+    Track page and on the constant itself -- so the ``or`` silently switched it back on and
+    the knob could not actually be set. NaN is the worse half: it is truthy, so it reached the
+    planner, where ``volume < nan * median`` is always False and the false-split guard would
+    have been disabled without a word. A blank CSV cell read back through pandas is exactly
+    that NaN. Normalising here rather than in the adapter also covers a request built directly.
+    """
+    import math
+
+    from .tracking.merge_split import SPLIT_MIN_OWN_MEDIAN_RATIO
+
+    try:
+        ratio = float(getattr(request, "merge_split_min_own_median", None))
+    except (TypeError, ValueError):
+        return SPLIT_MIN_OWN_MEDIAN_RATIO
+    if not math.isfinite(ratio) or ratio < 0.0:
+        return SPLIT_MIN_OWN_MEDIAN_RATIO
+    return ratio
+
+
+def _split_targets_for_group(tracks_dir, group_result, group_params, request):
+    """Merged objects to split, seeded by this group's own previous-frame nuclei."""
+    import json as _json
+
+    import numpy as np
+
+    from .config.voxel_sampling import resolve_voxel_sampling
+    from .tracking.merge_split import SPLIT_MIN_PIECE_FRACTION, plan_merge_splits
+
+    log = _get_logger()
+    json_path = _group_tracks_json(tracks_dir, group_result)
+    if json_path is None:
+        log.warning("[merge-split] no tracking_data.json for this group; skipping")
+        return {}
+    try:
+        voxel_xy_um, voxel_z_um, _ = resolve_voxel_sampling(group_params)
+    except ValueError as exc:
+        log.warning("[merge-split] needs voxel sizes: %s", exc)
+        return {}
+    tracks = _json.loads(json_path.read_text())["tracks"]
+    targets = plan_merge_splits(
+        tracks,
+        voxel_um=voxel_xy_um,
+        min_history=int(getattr(request, "merge_split_min_history", 5) or 5),
+        own_median_ratio=_own_median_ratio(request),
+    )
+    events = sum(1 for tp in targets for preds in targets[tp].values() if preds)
+    if not events:
+        return {}
+
+    # A split must not shave a sliver off a nucleus: every piece has to reach a fraction
+    # of the population's median nucleus volume, expressed in voxels for the applier.
+    voxel_volume_um3 = voxel_xy_um * voxel_xy_um * voxel_z_um
+    volumes = [float(e.get("volume_um3") or 0.0) for entries in tracks.values() for e in entries]
+    volumes = [v for v in volumes if v > 0]
+    median_volume_um3 = float(np.median(volumes)) if volumes else 0.0
+    group_params["_merge_split_min_piece_voxels"] = (
+        int(round(SPLIT_MIN_PIECE_FRACTION * median_volume_um3 / voxel_volume_um3)) if voxel_volume_um3 > 0 else 0
+    )
+    # A seed the plan could not name is recovered from the previous MASK, so it has no track
+    # to vouch for it and this size is the only thing standing between a real nucleus and a
+    # fragment. Same 0.5 x median the planner uses to tell a nucleus from a piece.
+    group_params["_merge_split_min_seed_voxels"] = (
+        int(round(0.5 * median_volume_um3 / voxel_volume_um3)) if voxel_volume_um3 > 0 else 0
+    )
+    group_params["_voxel_volume_um3"] = voxel_volume_um3
+    # Name the floor. It was computed here and never logged, so a run left no record of the
+    # threshold that decides whether a split is refused -- and an analysis parsing the log
+    # for it silently fell back to 0, comparing against a configuration that never ran.
+    log.info(
+        "[merge-split] %d merged object(s) planned over %d timepoint(s); piece floor %.2f x median %.0f um3 "
+        "= %d voxels; mask-recovered seeds must reach %d voxels",
+        events,
+        len(targets),
+        SPLIT_MIN_PIECE_FRACTION,
+        median_volume_um3,
+        int(group_params["_merge_split_min_piece_voxels"]),
+        int(group_params["_merge_split_min_seed_voxels"]),
+    )
+    return targets
+
+
+CORRECTIVE_PASSES: tuple[tuple[str, str], ...] = (
+    ("bead_targets", "bead_filter"),
+    ("fragment_targets", "fragment_correction"),
+    ("rejoin_targets", "fragment_rejoin"),
+    ("split_targets", "merge_split"),
+)
+
+
+def corrective_passes_enabled(request) -> bool:
+    """Whether any corrective gate will re-track this group in a second pass."""
+    return any(getattr(request, flag, False) for _stage, flag in CORRECTIVE_PASSES)
+
+
+def _apply_corrective_passes(
+    result, tracks_dir, group_params, request, run_group, planners=None, *, pass_one_wrote_masks=True
+):
+    """Re-track this group once per enabled corrective pass, accumulating targets.
+
+    Scoped to ONE position: every plan is keyed by timepoint and segmentation label id,
+    which denote different objects in another position.
+
+    TWO passes, never more: every gate is planned from the FIRST pass's tracks, then all
+    of them are applied together in a single re-track. Re-tracking once per gate cost a
+    full pass each (measured 95 min for three gates against 11 min of tracking) and, worse,
+    was not merely slower -- it changed the answer.
+
+    Each planner reads the group's ``tracking_data.json``, which a re-track OVERWRITES. So
+    in a per-gate chain the rejoin was planned against bead-corrected tracks, and
+    ``plan_fragment_rejoins`` gates a shard on ``volume >= 0.5 * frame_median[tp]`` -- a
+    median that MOVES when another gate adds or removes objects. Measured on the AICS61
+    lattice series at T254: the bead filter dropped 6 objects from that frame, the median
+    rose 829 -> 844 um3, the gate rose 414 -> 422, and a 420 um3 survivor that qualified
+    without the bead filter silently stopped qualifying with it. Planning everything from
+    pass 1 holds that median fixed by construction.
+
+    Targets still accumulate into ONE call: the appliers run at the mask-load hook in a
+    fixed order (beads, then rejoin, then split), so a single re-track applies the whole
+    correction set to the raw masks.
+    """
+    if planners is None:
+        planners = {
+            "bead_targets": _bead_targets_for_group,
+            "fragment_targets": _fragment_targets_for_group,
+            "rejoin_targets": _rejoin_targets_for_group,
+            "split_targets": _split_targets_for_group,
+        }
+    carried: dict[str, Any] = {}
+    for stage, flag in CORRECTIVE_PASSES:
+        if not getattr(request, flag, False):
+            continue
+        try:
+            targets = planners[stage](tracks_dir, result, group_params, request)
+        except Exception as exc:
+            # An optional correction must not fail a group whose pass 1 succeeded: one
+            # truncated intensity volume would otherwise discard the whole position.
+            _get_logger().warning("[%s] planning failed, gate NOT applied: %s", flag, exc, exc_info=True)
+            continue
+        if targets:
+            carried[stage] = targets
+    # A bead-split plan and retained fiducials ride in group_params, not in the targets:
+    # both are only honoured by pass 2 (pass 1 ran before planning), so both need it.
+    if not carried and not group_params.get("_bead_split_children") and not group_params.get("_bead_fiducial_labels"):
+        # Pass 1 skips the tracked masks whenever a corrective pass is expected, since
+        # pass 2 rewrites every one of them. When every plan comes back empty there is no
+        # pass 2 to write them, so run it anyway with no targets: same masks, same tracker,
+        # the same output a single pass would have produced.
+        return result if pass_one_wrote_masks else run_group()
+    return run_group(**carried)
+
+
+def _fragment_targets_for_group(tracks_dir, group_result, group_params, request):
+    """Segmentation label ids, per timepoint, that this group's tracks reveal as pieces.
+
+    Reads the tracking_data.json the first pass just wrote for this position. Keyed
+    on ``label_id`` (the label in the SEGMENTATION mask the tracker read), never the
+    track id -- the second pass re-reads those same segmentation masks, where track
+    ids do not exist, so keying on them silently matches nothing.
+
+    Returns an empty dict (a no-op second pass) when the json is missing or the
+    voxel sampling is unknown, rather than guessing a volume scale.
+    """
+    import json as _json
+
+    from .config.voxel_sampling import resolve_voxel_sampling
+    from .segmentation.tracker_merge_correction import fragment_targets_from_tracks
+
+    log = _get_logger()
+    position = group_result.get("position", "")
+    channel = group_result.get("channel", "")
+    json_path = _group_tracks_json(tracks_dir, group_result)
+    if json_path is None:
+        log.warning(f"Fragment correction: no tracking_data.json for {position}_{channel}; skipping")
+        return {}
+
+    try:
+        voxel_xy_um, voxel_z_um, _ = resolve_voxel_sampling(group_params)
+    except ValueError as exc:
+        log.warning(f"Fragment correction needs voxel sizes to convert um^3 thresholds: {exc}")
+        return {}
+    group_params["_voxel_volume_um3"] = voxel_xy_um * voxel_xy_um * voxel_z_um
+    group_params["fragment_union_max_um3"] = float(getattr(request, "fragment_union_max_um3", 1600.0))
+
+    tracks = _json.loads(json_path.read_text())["tracks"]
+    all_tps = [int(e["timepoint"]) for entries in tracks.values() for e in entries]
+    targets = fragment_targets_from_tracks(
+        tracks,
+        max_frames=int(getattr(request, "fragment_max_frames", 5)),
+        max_volume_um3=float(getattr(request, "fragment_max_um3", 600.0)),
+        first_timepoint=min(all_tps) if all_tps else None,
+        last_timepoint=max(all_tps) if all_tps else None,
+    )
+    n_detections = sum(len(v) for v in targets.values())
+    log.info(
+        f"Fragment correction {position}_{channel}: {n_detections} piece detections "
+        f"across {len(targets)} timepoints; re-tracking with them merged"
+    )
+    return targets
+
+
 def run_tracking(
     request: TrackingRequest,
     progress_callback: ProgressCallbackType = None,
@@ -1523,7 +1994,40 @@ def run_tracking(
                     "track_continuation_ratio_lo": getattr(request, "continuation_ratio_lo", 0.7),
                     "track_continuation_ratio_hi": getattr(request, "continuation_ratio_hi", 1.4),
                     "track_continuation_max_dist_um": getattr(request, "continuation_max_dist_um", 15.0),
+                    # Post-tracking division recovery (orchestrator reads track_* keys)
+                    "track_division_recovery": getattr(request, "division_recovery", False),
+                    "track_division_recovery_max_dist_um": getattr(request, "division_recovery_max_dist_um", 11.0),
+                    "track_division_recovery_conservation_lo": getattr(
+                        request, "division_recovery_conservation_lo", 0.60
+                    ),
+                    "track_division_recovery_conservation_hi": getattr(
+                        request, "division_recovery_conservation_hi", 1.25
+                    ),
+                    "track_division_recovery_ratio_max": getattr(request, "division_recovery_ratio_max", 1.5),
+                    # Contiguous track-id renumbering (orchestrator reads track_compact_ids)
+                    "track_compact_ids": getattr(request, "compact_ids", False),
                     # Post-filtering
+                    # Gap closing (CSV: track_gap_closing / track_max_gap)
+                    "gap_closing": getattr(request, "gap_closing", True),
+                    "max_gap_length": getattr(request, "max_gap_length", 3),
+                    # Track-informed fragment correction (second pass)
+                    "fragment_correction": getattr(request, "fragment_correction", False),
+                    # Every corrective pass, so the gates can fire from the CLI and the
+                    # GUI alike. Both call THIS function, so a key missing here is a
+                    # stage that silently never runs in either surface.
+                    "track_fragment_rejoin": getattr(request, "fragment_rejoin", False),
+                    "track_merge_split": getattr(request, "merge_split", False),
+                    "track_merge_split_min_history": getattr(request, "merge_split_min_history", 5),
+                    "track_bead_filter": getattr(request, "bead_filter", False),
+                    "track_bead_image_folder": getattr(request, "bead_image_folder", ""),
+                    "track_bead_min_intensity": getattr(request, "bead_min_intensity", 0.0),
+                    "track_bead_max_um3": getattr(request, "bead_max_um3", 600.0),
+                    "track_bead_min_run": getattr(request, "bead_min_run", 3),
+                    "track_bead_min_track_frames": getattr(request, "bead_min_track_frames", 10),
+                    "track_bead_max_motion_um": getattr(request, "bead_max_motion_um", 2.5),
+                    "fragment_max_frames": getattr(request, "fragment_max_frames", 5),
+                    "fragment_max_um3": getattr(request, "fragment_max_um3", 600.0),
+                    "fragment_union_max_um3": getattr(request, "fragment_union_max_um3", 1600.0),
                     "min_volume_um3": getattr(request, "min_volume_um3", 0.0),
                     "max_track_length": getattr(request, "max_track_length", 0),
                     "min_displacement": getattr(request, "min_displacement", 0.0),
@@ -1577,14 +2081,43 @@ def run_tracking(
                         group_params = dict(base_params)
                         if active_device is not None:
                             group_params["gpu_device"] = int(active_device)
-                        return process_position_group(
+                        # Pass 1 of a corrective run exists only to write tracking_data.json
+                        # for the planners. Pass 2 rewrites every *_tracked.tif, so building,
+                        # writing and relabeling pass 1's copies was pure cost: ~13 min of a
+                        # 72 min run on the AICS61 lattice series.
+                        from .tracking.orchestrator import _resolve_mask_flags
+
+                        skip_pass_one_masks = (
+                            corrective_passes_enabled(request) and _resolve_mask_flags(group_params)[0]
+                        )
+                        pass_one_params = (
+                            dict(group_params, save_tracked_masks=False) if skip_pass_one_masks else group_params
+                        )
+                        result = process_position_group(
                             position_key=position_key,
                             file_list=file_list,
                             output_dir=tracks_dir,
-                            params=group_params,
+                            params=pass_one_params,
                             progress_callback=None,  # Handle at group level
                             output_callback=output_callback,
                             gpu_device=active_device,
+                        )
+                        return _apply_corrective_passes(
+                            result,
+                            tracks_dir,
+                            group_params,
+                            request,
+                            lambda **targets: process_position_group(
+                                position_key=position_key,
+                                file_list=file_list,
+                                output_dir=tracks_dir,
+                                params=group_params,
+                                progress_callback=None,
+                                output_callback=output_callback,
+                                gpu_device=active_device,
+                                **targets,
+                            ),
+                            pass_one_wrote_masks=not skip_pass_one_masks,
                         )
 
                 completed_groups = 0

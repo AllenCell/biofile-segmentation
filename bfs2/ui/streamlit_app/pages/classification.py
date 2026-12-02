@@ -310,11 +310,21 @@ def scan_mask_directories(project_root: Path) -> list[tuple[str, str]]:
     """
     available = []
 
-    # Check for tracked masks in tracked/ folder
+    # Check for tracked masks in tracked/ folder.
+    #
+    # Match by CONTENT, not by folder name. `get_track_folder_name` appends
+    # `_tracked`, so a GUI or `bfs batch` run lands on `tracked/<seg>_tracked` and
+    # a name test works -- but `orchestrator.run_tracking(output_dir=...)` takes an
+    # explicit directory and applies no naming rule, so a headless/tuning run
+    # writes `tracked/<whatever>` full of `*_tracked.tif` and the folder was
+    # invisible here while its files were plainly tracked masks. The segmented
+    # branch below has always tested content; this one now matches it.
     tracked_root = project_root / "tracked"
     if tracked_root.exists():
-        for subdir in tracked_root.iterdir():
-            if subdir.is_dir() and subdir.name.endswith("_tracked"):
+        for subdir in sorted(tracked_root.iterdir()):
+            if not subdir.is_dir():
+                continue
+            if subdir.name.endswith("_tracked") or any(subdir.rglob("*_tracked.tif")):
                 available.append((f"Tracked - {subdir.name}", f"tracked/{subdir.name}"))
 
     # Check segmented directory for mask subdirs

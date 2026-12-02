@@ -136,6 +136,7 @@ class TrackingRequestModel(BaseModel):
     continuation_ratio_hi: float = 1.4
     continuation_max_dist_um: float = 15.0
     min_volume_um3: float = 0.0
+    compact_ids: bool = False
 
 
 class FeatureRequestModel(BaseModel):
@@ -617,6 +618,7 @@ async def _run_tracking_job(job_id: str, request: TrackingRequestModel):
             continuation_ratio_hi=request.continuation_ratio_hi,
             continuation_max_dist_um=request.continuation_max_dist_um,
             min_volume_um3=request.min_volume_um3,
+            compact_ids=request.compact_ids,
         )
 
         def on_progress(stage: str, current: int, total: int, message: str = ""):

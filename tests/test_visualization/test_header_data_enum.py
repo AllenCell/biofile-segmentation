@@ -74,7 +74,13 @@ def test_the_old_int_orientation_really_does_raise():
 
     app = QApplication.instance() or QApplication([])
     assert app is not None
-    model = QTableWidget(1, 1).model()
+    # Hold the widget: `QTableWidget(1, 1).model()` keeps no Python reference to the
+    # widget, so it is garbage-collected and the C++ object behind the model dies with
+    # it. headerData then raises RuntimeError("Internal C++ object already deleted")
+    # instead of the TypeError this test exists to pin -- a shiboken lifetime bug in
+    # the fixture, not in the code under test. The other tests here already do this.
+    table = QTableWidget(1, 1)
+    model = table.model()
 
     with pytest.raises(TypeError):
         model.headerData(0, 1, 0)

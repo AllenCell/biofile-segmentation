@@ -27,12 +27,15 @@ def check_plausible_link(
     max_jump_factor: float,
     max_z_step: float | None,
     z_scale: float,
+    max_volume_ratio: float | None = 4.0,
 ) -> bool:
     """Check if a link between two nuclei is physically plausible.
 
     Enforces:
     1. Maximum 3D displacement: d <= max_jump_factor * base_distance
     2. Maximum z-step (optional): |Δz| <= max_z_step
+    3. Volume conservation (optional): the two volumes differ by at most
+       ``max_volume_ratio``
 
     The 3D distance is computed with z-scaling to account for axial anisotropy:
         d = sqrt((z_scale * Δz)² + Δy² + Δx²)
@@ -84,6 +87,25 @@ def check_plausible_link(
         # Optional z-step limit (in slice indices, not scaled)
         if max_z_step is not None and dz > max_z_step:
             return False
+
+        # Volume conservation. The matcher gated on geometry alone, so a piece of
+        # apoptotic debris sitting next to a telophase nucleus could be linked
+        # into it -- annotated on the lattice series as tracks whose volume jumps
+        # from 26-48 um3 to 459-1569 um3 in one frame.
+        #
+        # The default is deliberately loose. A genuine link's volume ratio is
+        # 1.02 at the median and 2.85 at p99.9 over 38,107 real links, and the
+        # CONTINUATION half of a division sits near 2.0 (the parent loses ~53% of
+        # its volume) -- rejecting those would break division detection, which
+        # runs after assignment and needs the continuation to exist. 4.0 clears
+        # both, rejects 0.04% of real links, and still catches the debris.
+        if max_volume_ratio and max_volume_ratio > 0:
+            prev_area = float(getattr(prev_nucleus, "area", 0) or 0)
+            curr_area = float(getattr(curr_nucleus, "area", 0) or 0)
+            if prev_area > 0 and curr_area > 0:
+                ratio = max(prev_area, curr_area) / min(prev_area, curr_area)
+                if ratio > max_volume_ratio:
+                    return False
 
         return True
 

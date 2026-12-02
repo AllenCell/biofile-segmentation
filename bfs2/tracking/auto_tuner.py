@@ -298,20 +298,35 @@ TRACKING_PROFILES: dict[str, _ProfileEntry] = {
     "lattice": {
         "description": "Lattice lightsheet 3D, ~5-min interval, isotropic-after-deskew, oversampled Z (voxel_z ~0.14 um)",
         "settings": {
-            # search radius is the dominant lever for fast nuclei on isotropic lattice
-            # data: the r80 sweep (AICS61 H2B, 2026-07) found 80 µm is the clean knee —
-            # the largest radius before over-merging begins — cutting fragmentation
-            # (continuation relabels) ~43% vs the size-based ~25 µm auto estimate.
-            "track_search_radius_um": 80.0,
-            "track_max_jump_factor": 2.0,
-            "track_dist_weight_in_cost": 0.10,
-            "track_max_z_step": 5.0,
-            "track_size_weight": 0.3,
-            # 0.15 in the validated r80 config; motion prediction currently contributes
-            # nothing (motion term measured 0), kept to match the validated set exactly.
-            "track_motion_weight": 0.15,
-            "track_global_window": 6,
-            "track_min_overlap_fraction": 0.03,
+            # Re-measured 2026-09 on AICS61 H2B, 200 tp, denoised + 3d_flows + cpdino,
+            # 0.145 um isotropic, 5.16 min measured cadence, scored against the number
+            # of divisions implied by the object count (137 -> 237, so ~100 real).
+            # The previous values came from the r80 sweep on the PRE-DENOISE 2d_stitched
+            # pipeline and do not transfer: every one of them was measured harmful or
+            # inert here. Radius, one factor at a time, divisions called:
+            #   9.5 um -> 104   25 um -> 238   34 um -> 236   80 um (full old profile) -> 138
+            # and below the optimum divisions collapse as real parent->daughter links
+            # break (7 um -> 57, 6 um -> 11, 5 um -> 2), so 9.5 um is a true optimum
+            # bracketed on both sides, not the edge of the search.
+            "track_search_radius_um": 9.5,
+            # Weights, each changed ALONE from this set (divisions, 104 = best):
+            #   dist_weight 0.10 -> 82   motion_weight 0.15 -> 81   size_weight 0.3 -> 56
+            #   all three together -> 8
+            # size_weight is the worst because it penalises the volume CHANGE that a
+            # division *is*: a daughter is ~half its parent, so weighting size change
+            # is a direct penalty on the parent->daughter link. Every one of those
+            # variants LOWERED the track count and raised len==200 while destroying
+            # divisions -- tuning on track count picks exactly the wrong config.
+            "track_dist_weight_in_cost": 0.03,
+            "track_size_weight": 0.0,
+            "track_motion_weight": 0.0,
+            # 5.0 measured worse (94 divisions, 376 tracks); 10.0 is the measured set.
+            "track_max_z_step": 10.0,
+            "track_min_overlap_fraction": 0.05,
+            # Measured NO-OPS on this data (byte-identical results): max_jump_factor
+            # 1.8 vs 2.0 and global_window 5 vs 6. Kept at the measured-baseline values.
+            "track_max_jump_factor": 1.8,
+            "track_global_window": 5,
             "track_split_on_outlier_step": True,
             "track_outlier_k_sigma": 3.0,
         },

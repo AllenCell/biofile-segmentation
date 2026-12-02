@@ -13,6 +13,11 @@ import logging
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
+from bfs2.tracking.mitosis_detection import (
+    DIVISION_RECOVERY_CONSERVATION_MAX,
+    DIVISION_RECOVERY_CONSERVATION_MIN,
+    DIVISION_RECOVERY_DAUGHTER_RATIO_MAX,
+)
 from bfs2.utils.xp import (
     HAS_CUPY as USE_GPU,
 )
@@ -236,6 +241,117 @@ def build_overlap_cost_matrix(
     return cost_mat
 
 
+def _division_sister(tail, head, tracks_dict: dict, skip: tuple):
+    """The orphan newborn that, with ``head``, reads as ``tail``'s two daughters -- or None.
+
+    Same gates as ``recover_missed_divisions`` (volume conservation and daughter ratio),
+    so a pair declined here is a pair that pass can then link. There is no voxel size at
+    this level, so distance is measured against the parent's own equivalent-sphere
+    diameter in voxel-index space: on the AICS61 series the three folds that erased a
+    division had the sister 61-70 voxels from the parent against diameters of 84-87.
+    """
+    if head.timepoint != tail.timepoint + 1 or not tail.area or not head.area:
+        return None
+    reach = (6.0 * float(tail.area) / np.pi) ** (1.0 / 3.0)
+    c = np.asarray(tail.centroid, dtype=float)
+    best = None
+    for tid, ns in tracks_dict.items():
+        if tid in skip or not ns:
+            continue
+        first = min(ns, key=lambda m: m.timepoint)
+        if first.timepoint != head.timepoint or first.parent_id is not None or not first.area:
+            continue
+        d = float(np.linalg.norm(np.asarray(first.centroid, dtype=float) - c))
+        if d > reach:
+            continue
+        conservation = (float(head.area) + float(first.area)) / float(tail.area)
+        ratio = max(head.area, first.area) / min(head.area, first.area)
+        if not (DIVISION_RECOVERY_CONSERVATION_MIN <= conservation <= DIVISION_RECOVERY_CONSERVATION_MAX):
+            continue
+        if ratio > DIVISION_RECOVERY_DAUGHTER_RATIO_MAX:
+            continue
+        if best is None or d < best[0]:
+            best = (d, first)
+    return None if best is None else best[1]
+
+
+def release_prior_claim(prev_n, curr_n, tracks_dict: dict) -> None:
+    """Take ``curr_n`` off any track already holding it, before it links to ``prev_n``'s track.
+
+    Gap closing runs when the window commits t0 and can attach a nucleus at t0+2 to a
+    track that ended at t0. The t0+1 -> t0+2 match runs one commit later and linked the
+    same nucleus again, so it sat in two track lists; the short-track filter then cut
+    whichever copy was short and the break came back (21 such nuclei in T205-T220).
+
+    When ``prev_n``'s track began after the gap-closed track ended and has no parent, it
+    is the same cell under a new id -- the nucleus was missed by the t0 -> t0+1 match --
+    so it is folded into the gap-closed track. Otherwise the direct frame-to-frame match
+    wins and the gap-closed track keeps only what it had before.
+    """
+    old_id = curr_n.track_id
+    old = tracks_dict.get(old_id) if old_id is not None else None
+    if old is None or not any(m is curr_n for m in old):
+        return
+    old[:] = [m for m in old if m is not curr_n]
+    new_id = prev_n.track_id
+    if old_id == new_id:
+        return
+    if not old:
+        del tracks_dict[old_id]
+        return
+    new = tracks_dict[new_id]
+    head = min(new, key=lambda m: m.timepoint)
+    tail = max(old, key=lambda m: m.timepoint)
+    if tail.timepoint >= head.timepoint or head.parent_id is not None or any(m.children_ids for m in new):
+        return
+    # A parent that ends one frame before two orphan newborns appear beside it, sharing
+    # its volume, is a division -- not a cell that the t0 -> t0+1 match missed. Folding
+    # one daughter back in would un-end the parent, and recover_missed_divisions keys on
+    # a track's LAST detection followed by two orphans, so the division would vanish
+    # before anything could link it. Decline: the direct match wins, the parent keeps
+    # ending, and recovery sees the whole shape.
+    sister = _division_sister(tail, head, tracks_dict, skip=(old_id, new_id))
+    if sister is not None:
+        logger.debug(
+            "release_prior_claim DECLINED fold: track %s (ends T%s, %.0f um3) has two orphan "
+            "daughters at T%s -- %s (%.0f um3) and %s (%.0f um3)",
+            old_id,
+            tail.timepoint,
+            float(getattr(tail, "volume_um3", 0.0) or 0.0),
+            head.timepoint,
+            new_id,
+            float(getattr(head, "volume_um3", 0.0) or 0.0),
+            sister.track_id,
+            float(getattr(sister, "volume_um3", 0.0) or 0.0),
+        )
+        return
+    # This fold is the one step that can retire a parent-ENDS division before anything
+    # links it. recover_missed_divisions identifies a parent as a track whose LAST
+    # detection is followed by two orphan newborns; folding one of those newborns in
+    # here means the parent no longer ends, so that pass never sees the shape at all.
+    # Logged physically -- timepoints, volumes, separation -- because compact_track_ids
+    # renumbers every id before anything is written, so ids alone identify nothing.
+    if logger.isEnabledFor(logging.DEBUG):
+        _sep = float(np.linalg.norm(np.asarray(head.centroid, dtype=float) - np.asarray(tail.centroid, dtype=float)))
+        logger.debug(
+            "release_prior_claim FOLD: track %s (ends T%s, %.0f um3) absorbs track %s "
+            "(starts T%s, %.0f um3), %.0f vox apart",
+            old_id,
+            tail.timepoint,
+            float(getattr(tail, "volume_um3", 0.0) or 0.0),
+            new_id,
+            head.timepoint,
+            float(getattr(head, "volume_um3", 0.0) or 0.0),
+            _sep,
+        )
+    head.parent_object_number = tail.label_id
+    head.parent_image_number = tail.timepoint
+    for m in new:
+        m.track_id = old_id
+    old.extend(sorted(new, key=lambda m: m.timepoint))
+    del tracks_dict[new_id]
+
+
 def solve_assignment(
     cost_matrix: np.ndarray,
     prev_nuclei: list,
@@ -299,6 +415,7 @@ def solve_assignment(
             track_history_dict[next_track_id] = [prev_n.timepoint]
             next_track_id += 1
 
+        release_prior_claim(prev_n, curr_n, tracks_dict)
         curr_n.track_id = prev_n.track_id
         curr_n.track_length = prev_n.track_length + 1
         # Record parent linkage for CellProfiler compatibility
@@ -399,6 +516,7 @@ def swap_if_better(
                 track_history_dict[next_track_id] = [prev_n.timepoint]
                 next_track_id += 1
 
+            release_prior_claim(prev_n, curr_n, tracks_dict)
             curr_n.track_id = prev_n.track_id
             curr_n.track_length = prev_n.track_length + 1
             # Record parent linkage for CellProfiler compatibility
@@ -480,7 +598,13 @@ def swap_if_better(
                 parent_prev.children_ids = [old_curr_n.track_id]
             next_track_id += 1
 
-            # Second child: new track with parent linkage
+            # Second child: new track with parent linkage. It was unmatched here but
+            # gap closing may already hold it on another track.
+            prior = tracks_dict.get(child_n.track_id)
+            if prior is not None:
+                prior[:] = [m for m in prior if m is not child_n]
+                if not prior:
+                    del tracks_dict[child_n.track_id]
             child_n.track_id = next_track_id
             child_n.parent_id = parent_prev.track_id
             child_n.parent_object_number = parent_prev.label_id
@@ -529,6 +653,7 @@ def swap_if_better(
             if not plausibility_check_fn(prev_n, new_curr_n):
                 continue
 
+            release_prior_claim(prev_n, new_curr_n, tracks_dict)
             new_curr_n.track_id = prev_n.track_id
             new_curr_n.track_length = prev_n.track_length + 1
             # Record parent linkage for CellProfiler compatibility
@@ -689,6 +814,7 @@ def distance_rescue(
             track_history_dict[next_track_id] = [prev_n.timepoint]
             next_track_id += 1
 
+        release_prior_claim(prev_n, curr_n, tracks_dict)
         curr_n.track_id = prev_n.track_id
         curr_n.track_length = prev_n.track_length + 1
         # Record parent linkage for CellProfiler compatibility

@@ -439,18 +439,28 @@ def _format_model_source(role: str, model_path_or_type: str) -> str:
     return f"{kind} {role} model: {resolved}"
 
 
-def _trt_in_channels(compartment: str, backbone: str | None) -> int | None:
+def _trt_in_channels(compartment: str, backbone: str | None, method: str | None = None) -> int | None:
     """Engine input channels for a segmentation compartment, or None to derive.
 
     BFS cyto segmentation always evals the 2-channel (nuclei, cyto) composite
     (``create_composite_image``), and the dino backbones receive the input's
     own channel count — so a dino cyto engine must be built 2-channel or TRT
     rejects it at runtime ("Static dimension mismatch", [N,2,384,384] vs
-    [-1,1,384,384]). cpsam always sees 3 channels (cellpose converts), which
-    is compile_model_trt's backbone-derived default — return None for it.
+    [-1,1,384,384]).
+
+    ``3d_flows`` evals the raw single-channel volume rather than the 3-channel
+    composite cellpose builds for the 2D+stitch path, so it needs a 1-channel
+    engine. The "cpsam always sees 3 channels" assumption held only because
+    ``3d_flows`` never actually reached TensorRT: the params adapter derived the
+    method from the legacy ``cellpose_3d`` boolean and silently produced
+    ``2d_stitched``. With that fixed, a 3-channel engine meets [N,1,256,256] and
+    TRT rejects it ("Set dimensions are [32,1,256,256]. Expected dimensions are
+    [-1,3,256,256]").
     """
     if compartment == "cyto" and backbone is not None and backbone != "sam_vitl":
         return 2
+    if compartment != "cyto" and str(method or "").strip().lower() == "3d_flows":
+        return 1
     return None
 
 
@@ -530,7 +540,11 @@ def _maybe_compile_model(
             use_bfloat16=use_bfloat16,
             batch_size=batch_size,
             model_name=model_name,
-            in_channels=_trt_in_channels(compartment, getattr(model, "backbone", None)),
+            in_channels=_trt_in_channels(
+                compartment,
+                getattr(model, "backbone", None),
+                select_compartment_preproc_prefix(params, "nuclei" if compartment != "cyto" else "cell")[0],
+            ),
         )
 
 
@@ -929,6 +943,9 @@ def find_all_input_files(
     use_denoised: bool,
     use_raw: bool,
     channel_index: int,
+    input_source: str = "",
+    use_cropped: bool = True,
+    scene: str | None = None,
 ) -> list[Path]:
     """
     Find ALL input files for batch processing.
@@ -939,6 +956,31 @@ def find_all_input_files(
     logger.info(f"[find_all_input_files] raw_path={raw_path}")
     logger.info(f"[find_all_input_files] project_root={project_root}")
     logger.info(f"[find_all_input_files] use_denoised={use_denoised}, use_raw={use_raw}")
+
+    # Priority 0: the modern preprocessed layout, resolved exactly as the CLI
+    # batch loop and the GUI resolve it. The branches below look for a top-level
+    # ``Denoised/`` and ``Raw/``, which the TIFF-folder pipeline never writes --
+    # it produces ``preprocessed/<chain>_Crop/<scene>/`` -- so a headless run
+    # fell through to the raw acquisition folder and died with "no _T timepoint
+    # token", while the GUI resolved the same project without trouble.
+    if input_source:
+        from bfs2.utils.folder_naming import resolve_stage_input_dir
+
+        stage_dir = resolve_stage_input_dir(Path(project_root), input_source, use_cropped=use_cropped, scene=scene)
+        if stage_dir is not None:
+            files = sorted(
+                set(
+                    list(stage_dir.glob(f"*_C{channel_index}_*.tif"))
+                    + list(stage_dir.glob(f"*_C{channel_index}_*.tiff"))
+                )
+            )
+            if files:
+                logger.info(f"[find_all_input_files] Priority 0 ({input_source!r}) -> {stage_dir} ({len(files)} files)")
+                return files
+            logger.warning(
+                f"[find_all_input_files] {input_source!r} resolved to {stage_dir} but it holds no "
+                f"*_C{channel_index}_* TIFFs; falling through to the legacy layout search."
+            )
     logger.info(f"[find_all_input_files] channel_index={channel_index}")
 
     project_root = Path(project_root)
@@ -2233,6 +2275,8 @@ def run_segmentation(
     gpu_device: int | None = None,
     output_dir_override: str | None = None,
     model_cache: tuple | None = None,
+    merge_fragments: bool = False,
+    fragment_merge_intensity_path: str | Path | None = None,
 ) -> tuple[np.ndarray | None, np.ndarray | None, str, str | None]:
     """
     Execute segmentation with smart input selection.
@@ -2265,6 +2309,12 @@ def run_segmentation(
         Explicit output directory. When provided, used instead of computing
         from project_root/scene_folder_name. Ensures intermediate files
         (PreprocessCrops, roi_viz) go to the same directory as final masks.
+    merge_fragments : bool, optional
+        Run :func:`apply_fragment_merge` on the nuclei masks BEFORE nuclei/cyto
+        harmonization, so harmonization pairs the final nuclei. Without a cyto
+        channel it runs just before returning, where callers used to run it.
+    fragment_merge_intensity_path : str or Path, optional
+        Intensity image for the merge's hot-speck filter.
 
     Returns
     -------
@@ -2286,6 +2336,16 @@ def run_segmentation(
     """
     project_root = Path(project_root)
 
+    nuclei_merge_done = False
+
+    def _merge_nuclei(masks):
+        # Runs at most once: before harmonization when that runs, else before return.
+        nonlocal nuclei_merge_done
+        if not merge_fragments or nuclei_merge_done:
+            return masks
+        nuclei_merge_done = True
+        return apply_fragment_merge(masks, params, "nuclei", intensity_path=fragment_merge_intensity_path)
+
     # Parse parameters
     use_denoised = params.get("seg_use_denoised", "True").lower() == "true"
     use_raw = params.get("seg_use_raw", "False").lower() == "true"
@@ -2293,7 +2353,13 @@ def run_segmentation(
     cyto_model = params.get("seg_model_cyto", "")
     run_nuclei = params.get("seg_run_nuclei", "True").lower() == "true"
     run_cyto = params.get("seg_run_cyto", "True").lower() == "true"
-    seg_method = params.get("seg_method", "2d_stitched")
+    # `seg_method` is a migrate-DELETED duplicate of `seg_nuclei_method`, so a
+    # migrated project CSV carries only the canonical key. Reading `seg_method`
+    # alone therefore fell through to the "2d_stitched" default and ran 2D+
+    # stitching for every project configured as 3d_flows -- silently, and with
+    # different object counts (150 vs 168 on one real lattice timepoint).
+    # `select_compartment_preproc_prefix` already encodes this precedence; use it.
+    seg_method, _ = select_compartment_preproc_prefix(params, "nuclei")
     downsample = int(params.get("seg_downsample", "2"))
 
     # ROI parameters
@@ -2846,6 +2912,7 @@ def run_segmentation(
         # Apply mask harmonization (if both masks present)
         if nuclei_masks is not None and cyto_masks is not None and relabel_mode != "none":
             logger.info(f"Applying mask harmonization: mode={relabel_mode}")
+            nuclei_masks = _merge_nuclei(nuclei_masks)
             nuclei_masks, cyto_masks = harmonize_nuclei_cell_masks_fast(
                 nuclei_masks,
                 cyto_masks,
@@ -2876,6 +2943,7 @@ def run_segmentation(
         nuclei_stem = base_name
         cyto_stem = cyto_base_name if run_cyto else None
 
+        nuclei_masks = _merge_nuclei(nuclei_masks)
         logger.info("=== LOAD FROM SAVED MASKS COMPLETE ===")
         logger.info(
             f"Returning: nuclei={nuclei_masks.shape if nuclei_masks is not None else None}, "
@@ -4258,6 +4326,7 @@ def run_segmentation(
                             f"Shape mismatch: cyto_masks {cyto_masks.shape} vs nuclei_masks {nuclei_masks.shape}. Skipping mask harmonization."
                         )
                     else:
+                        nuclei_masks = _merge_nuclei(nuclei_masks)
                         before_harmonize = cyto_masks.max()
                         with performance_timer(
                             "mask_harmonization", scene=_perf_scene, timepoint=_perf_tp, mode=relabel_mode
@@ -4344,6 +4413,7 @@ def run_segmentation(
         # Add channel and timepoint back
         cyto_stem = cyto_stem + cyto_channel_suffix + cyto_timepoint_suffix
 
+    nuclei_masks = _merge_nuclei(nuclei_masks)
     return nuclei_masks, cyto_masks, nuclei_stem, cyto_stem
 
 
@@ -4616,6 +4686,16 @@ def run_segmentation_batch(
     run_nuclei = params.get("seg_run_nuclei", "True").lower() == "true"
     run_cyto = params.get("seg_run_cyto", "True").lower() == "true"
 
+    # Same three inputs the CLI batch loop and the GUI resolve with, so the headless
+    # path cannot pick a different folder than the GUI does. Shared by the nuclei and
+    # cyto lookups: both channels live in the same stage folder.
+    input_source = str(params.get("seg_nuclei_input_source", "") or "")
+    use_cropped = (
+        str(params.get("crop_enabled", "False")).lower() == "true"
+        or str(params.get("seg_use_cropped", "False")).lower() == "true"
+    )
+    scene = str(params.get("scene", "") or "") or None
+
     # Find ALL input files for nuclei channel
     nuclei_files = find_all_input_files(
         raw_path=raw_path,
@@ -4623,6 +4703,9 @@ def run_segmentation_batch(
         use_denoised=use_denoised,
         use_raw=use_raw,
         channel_index=nuclei_channel,
+        input_source=input_source,
+        use_cropped=use_cropped,
+        scene=scene,
     )
 
     if not nuclei_files:
@@ -4670,6 +4753,9 @@ def run_segmentation_batch(
             use_denoised=use_denoised,
             use_raw=use_raw,
             channel_index=cyto_channel,
+            input_source=input_source,
+            use_cropped=use_cropped,
+            scene=scene,
         )
 
         # Apply same timepoint filtering to cyto files
@@ -4990,6 +5076,8 @@ def run_segmentation_batch(
                         cyto_cp_model=cyt_model,
                         gpu_device=assigned_device,
                         output_dir_override=str(_scene_output_dir),
+                        merge_fragments=True,
+                        fragment_merge_intensity_path=nuclei_file,
                     )
 
                     # In dual nuclei mode the merged channel is segmented but the
@@ -5121,6 +5209,137 @@ def _narrow_label_dtype(masks: np.ndarray) -> np.ndarray:
     if max_id < 2**32 and masks.dtype != np.uint32:
         return masks.astype(np.uint32)
     return masks
+
+
+def _reject_hot_specks(masks, params: dict, label: str, intensity_path):
+    """Erase fiducial beads before anything downstream can inherit them.
+
+    A phagocytosed bead segments as a small near-point-source object far brighter
+    than any nucleus (measured on this series: p99 53899 against a population
+    median of 9645, at 218 um3 against 839). Left in, it survives the merge rules,
+    becomes a track, and can be absorbed INTO a real nucleus's mask -- corrupting
+    that nucleus's volume as well as adding a spurious track.
+
+    This runs BEFORE the merge rules for exactly that reason: Rule A would
+    otherwise be free to glue the bead onto its nearest neighbour.
+
+    Gated on ``seg_reject_hot_specks``. Needs the intensity image; when the
+    caller cannot supply one this logs and returns the masks untouched rather
+    than silently doing nothing.
+    """
+    if not get_param(params, "seg_reject_hot_specks", False):
+        return masks
+
+    # No `or <default>`: get_param already fills a blank cell, and an explicit 0 is
+    # the documented way to switch the brightness test off.
+    factor = float(get_param(params, "seg_hot_speck_brightness_factor", 3.0))
+    max_um3 = float(get_param(params, "seg_hot_speck_max_um3", 600.0))
+    if factor <= 0:
+        return masks
+
+    if intensity_path is None:
+        logger.warning(
+            "seg_reject_hot_specks is on but no intensity image was supplied for %s; "
+            "the bead filter needs one and is being skipped",
+            label,
+        )
+        return masks
+
+    try:
+        import tifffile as _tiff
+
+        from bfs2.config.voxel_sampling import resolve_voxel_sampling
+        from bfs2.segmentation.hot_speck import remove_hot_specks
+
+        voxel_xy_um, voxel_z_um, _ = resolve_voxel_sampling(params)
+        image = _tiff.imread(win_safe_path(str(intensity_path)))
+        if image.ndim != 3:
+            # A multi-channel file's C axis position and order are not known here, and
+            # nuclei_channel_index is the acquisition's channel, not this file's -- so
+            # any pick could compare brightness against the wrong channel.
+            logger.warning(
+                "seg_reject_hot_specks: intensity image %s for %s has shape %s, not a single "
+                "(Z, Y, X) channel; the bead filter is being skipped",
+                intensity_path,
+                label,
+                image.shape,
+            )
+            return masks
+        out, removed = remove_hot_specks(
+            masks,
+            image,
+            voxel_xy_um * voxel_xy_um * voxel_z_um,
+            brightness_factor=factor,
+            max_volume_um3=max_um3,
+        )
+        if removed:
+            logger.info("[%s] removed %d fiducial bead(s): %s", label, len(removed), removed[:20])
+        return out
+    except Exception as exc:
+        # A bead filter failing must not take the whole segmentation with it, but
+        # it must say so -- a silent pass-through here looks like "no beads".
+        logger.warning("Hot-speck rejection failed for %s (%s); masks left untouched", label, exc)
+        return masks
+
+
+def apply_fragment_merge(masks, params: dict, label: str = "nuclei", intensity_path=None):
+    """Merge over-segmented nucleus fragments before the mask is written.
+
+    Gated on ``seg_merge_fragments``. Returns ``masks`` untouched when the toggle
+    is off, so an existing project's output is bit-identical until the user opts in.
+
+    ``seg_merge_min_volume_um3`` is converted to voxels here rather than stored in
+    voxels, so one CSV value carries across datasets with different sampling. When
+    a floor is requested but the voxel sampling cannot be resolved this RAISES --
+    silently skipping the filter would publish debris as nuclei and the caller
+    would have no way to tell.
+    """
+    if masks is None:
+        return masks
+
+    masks = _reject_hot_specks(masks, params, label, intensity_path)
+
+    if not get_param(params, "seg_merge_fragments", False):
+        return masks
+
+    from bfs2.config.voxel_sampling import resolve_voxel_sampling
+
+    from .fragment_merge import merge_oversegmented_nuclei
+
+    raw_floor = get_param(params, "seg_merge_min_volume_um3", "")
+    try:
+        min_volume_um3 = float(str(raw_floor).strip()) if str(raw_floor).strip() else 0.0
+    except ValueError:
+        min_volume_um3 = 0.0
+
+    raw_ceiling = get_param(params, "seg_merge_union_max_um3", "")
+    try:
+        union_max_um3 = float(str(raw_ceiling).strip()) if str(raw_ceiling).strip() else 0.0
+    except ValueError:
+        union_max_um3 = 0.0
+
+    min_volume_abs = 0
+    union_volume_max = 0
+    if min_volume_um3 > 0 or union_max_um3 > 0:
+        voxel_xy_um, voxel_z_um, _ = resolve_voxel_sampling(params)
+        voxel_volume_um3 = voxel_xy_um * voxel_xy_um * voxel_z_um
+        min_volume_abs = int(round(min_volume_um3 / voxel_volume_um3)) if min_volume_um3 > 0 else 0
+        union_volume_max = int(round(union_max_um3 / voxel_volume_um3)) if union_max_um3 > 0 else 0
+
+    merged, audit = merge_oversegmented_nuclei(
+        masks,
+        min_volume_abs=min_volume_abs,
+        union_volume_max=union_volume_max,
+        use_gpu=True,
+        max_rounds=max(1, int(get_param(params, "seg_merge_rounds", 1) or 1)),
+    )
+    info = audit.as_dict()
+    logger.info(
+        f"[fragment-merge] {label}: {info['labels_in']} -> {info['labels_out']} labels "
+        f"(A={info['rule_a_merges']} B={info['rule_b_merges']} C={info['rule_c_merges']} "
+        f"D={info['rule_d_merges']}, below {min_volume_um3:g} um3 dropped={info['labels_filtered']})"
+    )
+    return merged
 
 
 def save_segmentation_results(
@@ -5448,8 +5667,9 @@ def segment_batch_from_csv(
                 # Extract preprocessing folder name from input_base_dir
                 preproc_name = input_base_dir.name  # e.g., "FixedOffsetCorrected_AttenuationCorrected_Denoised"
 
-                # Get segmentation method from params
-                seg_method = params.get("seg_method", "2d_stitched")
+                # Canonical key is seg_nuclei_method; `seg_method` is its
+                # migrate-deleted duplicate and is absent from migrated CSVs.
+                seg_method, _ = select_compartment_preproc_prefix(params, "nuclei")
 
                 # Create output root directory: project/{preproc}_{method}/
                 output_root = output_base_dir.parent / f"{preproc_name}_{seg_method}"
@@ -5527,8 +5747,9 @@ def segment_batch_from_csv(
                 # Extract preprocessing folder name from input_base_dir
                 preproc_name = input_base_dir.name  # e.g., "FixedOffsetCorrected_AttenuationCorrected_Denoised"
 
-                # Get segmentation method from params
-                seg_method = params.get("seg_method", "2d_stitched")
+                # Canonical key is seg_nuclei_method; `seg_method` is its
+                # migrate-deleted duplicate and is absent from migrated CSVs.
+                seg_method, _ = select_compartment_preproc_prefix(params, "nuclei")
 
                 # Create output root directory: project/{preproc}_{method}/
                 output_root = output_base_dir.parent / f"{preproc_name}_{seg_method}"
@@ -6039,6 +6260,8 @@ def run_segmentation_pipeline(
             gpu_device=gpu_device,
             model_cache=model_cache,
             output_dir_override=str(output_dir),
+            merge_fragments=True,
+            fragment_merge_intensity_path=nuclei_input_override or input_path,
         )
 
         # Save results OUTSIDE the acquire block so GPU slot is released during I/O

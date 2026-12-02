@@ -386,6 +386,7 @@ def _install_fake_cellpose(monkeypatch, model_names, created, train_calls=None):
     def _fake_train_seg(net, **kwargs):
         if train_calls is not None:
             train_calls["called"] = True
+            train_calls["kwargs"] = kwargs
         return ("/fake/model", [0.5, 0.4], [0.6, 0.5])
 
     cellpose_models.CellposeModel = _FakeModel
@@ -481,6 +482,45 @@ def test_finetune_binds_gpu_with_torch_only(tmp_path, monkeypatch):
     assert warm_calls == [(1, True)]
     assert train_calls.get("called") is True
     assert outcome.model_path == Path("/fake/model")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("save_every", "expected_every", "expected_each"), [(5, 5, True), (0, 20, False)])
+def test_finetune_save_every_keeps_each_checkpoint(tmp_path, monkeypatch, save_every, expected_every, expected_each):
+    """A periodic save_every must write each checkpoint to its own file (save_each)."""
+    import bfs2.training.trainer as tr
+
+    created: dict = {}
+    train_calls: dict = {}
+    _install_fake_cellpose(monkeypatch, ["cpsam"], created, train_calls)
+    _install_fake_torch(monkeypatch, cuda_available=False)
+    monkeypatch.setattr(tr, "warmup_cublas_before_cupy", lambda d, use_gpu=True: None)
+    monkeypatch.setattr(tr, "_plot_loss_curve", lambda *a, **k: None)
+    monkeypatch.setattr(tr, "_average_precision", lambda *a, **k: {})
+
+    staging = tr.StagingInfo(
+        train_dir=tmp_path / "train",
+        test_dir=tmp_path / "test",
+        n_source_volumes=1,
+        n_train_volumes=1,
+        n_test_volumes=0,
+        n_train_slices=1,
+        n_test_slices=0,
+    )
+    request = TrainingRequest(
+        dataset_dirs=[tmp_path],
+        output_dir=tmp_path / "out",
+        base_model="cpsam",
+        use_gpu=False,
+        n_epochs=20,
+        save_every=save_every,
+    )
+
+    tr.finetune(request, staging, tmp_path / "out")
+
+    kwargs = train_calls["kwargs"]
+    assert kwargs["save_every"] == expected_every
+    assert kwargs.get("save_each", False) is expected_each
 
 
 @pytest.mark.unit

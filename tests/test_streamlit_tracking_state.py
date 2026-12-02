@@ -23,6 +23,100 @@ def test_tracking_ui_omits_dead_controls():
 
 
 @pytest.mark.unit
+def test_every_corrective_gate_has_a_toggle():
+    """A gate reachable only by hand-editing the CSV cannot be turned on or off by a user.
+
+    `track_merge_split` shipped with registry rows and adapter wiring but NO widget anywhere
+    in bfs2/ui, so the one gate that splits fused nuclei was invisible in the GUI while the
+    other three had checkboxes.
+
+    Asserting the gate string appears SOMEWHERE in the file is not enough, and that weakness
+    had consequences: this test passed throughout the period when the GUI discarded all four
+    gates, because the names were present as widget keys. A key is satisfied by a comment or
+    a help string too. So parse the module and require each gate to be the key of a real
+    sm.checkbox call.
+    """
+    import ast
+
+    tree = ast.parse(_TRACK_PY.read_text(encoding="utf-8"))
+    checkbox_keys = {
+        node.args[1].value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "checkbox"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "sm"
+        and len(node.args) > 1
+        and isinstance(node.args[1], ast.Constant)
+        and isinstance(node.args[1].value, str)
+    }
+
+    for gate in (
+        "track_fragment_correction",
+        "track_bead_filter",
+        "track_fragment_rejoin",
+        "track_merge_split",
+    ):
+        assert gate in checkbox_keys, (
+            f"{gate} is not the key of any sm.checkbox call on the tracking page -- "
+            "a bare mention in the source is not a control"
+        )
+
+
+@pytest.mark.unit
+def test_the_fiducial_retention_controls_are_reachable_from_the_ui():
+    """Keeping drift references is useless if the thresholds can only be set by editing a CSV.
+
+    The displacement limit especially: it is deliberately loose (peak, not mean) because the
+    stage drifts, and a user on a different stage has to be able to raise it.
+    """
+    source = _TRACK_PY.read_text(encoding="utf-8")
+
+    for key in (
+        "track_bead_keep_fiducials",
+        "track_bead_fiducial_max_drift_um",
+        "track_bead_fiducial_min_nucleus_dist_um",
+    ):
+        assert f'"{key}"' in source, f"{key} has no control on the tracking page"
+
+
+@pytest.mark.unit
+def test_the_bead_filter_help_does_not_still_claim_it_deletes_every_bead():
+    """The default now RETAINS five beads; help text saying otherwise actively misleads."""
+    source = _TRACK_PY.read_text(encoding="utf-8")
+
+    assert "drop fiducial beads" not in source, "stale wording: the filter no longer drops all beads"
+
+
+@pytest.mark.unit
+def test_no_widget_calls_streamlit_directly_with_the_state_manager_convention():
+    """`sm.text_input(label, key, default=...)` and `st.text_input(label, value, ...)` look
+    alike and mean different things, so calling the wrong one is invisible on review.
+
+    The bead intensity folder shipped as `st.text_input("...", "track_bead_image_folder",
+    default="", help=...)`. Streamlit's own text_input takes no `default` kwarg, so ticking
+    the bead-filter checkbox raised TypeError and took the whole page down -- and had it not
+    raised, the key would have landed in `value` and rendered as the literal text
+    "track_bead_image_folder". Every widget on this page goes through the state manager.
+    """
+    source = _TRACK_PY.read_text(encoding="utf-8")
+
+    assert "st.text_input(" not in source, (
+        "use sm.text_input: st.text_input takes (label, value, ...), not (label, key, default=...)"
+    )
+
+
+@pytest.mark.unit
+def test_merge_split_min_history_is_reachable_from_the_ui():
+    """The floor separating two real nuclei from one mitotic figure's pieces. Lower it and
+    mitotic nuclei get cut in half, so it belongs on the page, not buried in the CSV."""
+    source = _TRACK_PY.read_text(encoding="utf-8")
+
+    assert '"track_merge_split_min_history"' in source
+
+
+@pytest.mark.unit
 def test_gpu_multiselect_defaults_restore_saved_ids():
     gpus = [
         (0, "RTX A6000", 48 * 1024**3),

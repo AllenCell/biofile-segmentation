@@ -803,6 +803,45 @@ def test_get_scene_crop_region_valid_params_returns_region():
     assert region == {"crop_y_min": 0, "crop_y_max": 556, "crop_x_min": 10, "crop_x_max": 621}
 
 
+def test_offset_crop_region_keeps_a_zero_bound():
+    """0 is a legal bound -- the natural value for a crop starting at the top or left edge.
+
+    The old expression filtered on truthiness (``if params.get(k)``), so ``crop_y_min=0`` was
+    dropped and a PARTIAL region went downstream. That was harmless only by coincidence:
+    ``_crop_stack_to_region`` defaults the mins to 0 as well, so the pixels came out the same.
+    It stops being harmless as soon as those defaults change, a consumer needs all four keys,
+    or the params are normalised to ints upstream -- a CSV string "0" is truthy and survives,
+    an int 0 does not.
+    """
+    from bfs2.preprocessing.orchestrator import _offset_crop_region
+
+    region = _offset_crop_region({"crop_y_min": 0, "crop_y_max": 556, "crop_x_min": 10, "crop_x_max": 621})
+    assert region == {"crop_y_min": 0, "crop_y_max": 556, "crop_x_min": 10, "crop_x_max": 621}
+
+
+def test_offset_crop_region_treats_blank_and_nan_as_unset():
+    """A blank CSV cell and a pandas NaN (a missing file-list column) both mean 'not set'.
+
+    NaN is the subtle one: it is TRUTHY, so the old truthiness filter let it through to
+    ``int(nan)``, which raises. It has to be filtered, not converted.
+    """
+    from bfs2.preprocessing.orchestrator import _offset_crop_region
+
+    assert _offset_crop_region(None) is None
+    assert _offset_crop_region({}) is None
+    assert _offset_crop_region({"crop_y_min": "", "crop_y_max": "", "crop_x_min": "", "crop_x_max": ""}) is None
+    assert _offset_crop_region({"crop_y_min": float("nan"), "crop_y_max": float("nan")}) is None
+
+
+def test_offset_crop_region_keeps_a_partial_region():
+    """Cropping Y and leaving X full is a SUPPORTED configuration: the consumer fills the
+    missing bounds from the array extent (mins to 0, maxes to the array shape). Requiring all
+    four keys would break it, which is why the all-or-nothing remedy was not taken."""
+    from bfs2.preprocessing.orchestrator import _offset_crop_region
+
+    assert _offset_crop_region({"crop_y_min": 0, "crop_y_max": 556}) == {"crop_y_min": 0, "crop_y_max": 556}
+
+
 def test_get_scene_crop_region_recovers_from_detected_crops_csv(tmp_path):
     """Batch re-run gap: file list + params carry no crop coords, but the auto-detected
     box was persisted to <project>/configs/detected_crops.csv on the first run. The BR

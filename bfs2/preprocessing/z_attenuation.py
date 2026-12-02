@@ -74,9 +74,11 @@ from __future__ import annotations
 import csv
 import gc
 import logging
+import math
 import re
 import threading
 import time
+import warnings
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -449,6 +451,160 @@ def _occupancy_chunked(arr3d, threshold: float, use_gpu: bool, xy_stride: int = 
     return out
 
 
+#: Z/XY voxel ratio at or below which a stack is treated as lattice lightsheet.
+#: A deskewed LLS volume is resampled to near-isotropic voxels (the 2026-06 AICS61
+#: set is 0.145/0.145 = 1.00), while a confocal/epi stack is strongly anisotropic
+#: (0.5/0.1625 = 3.08). 1.5 sits in the empty gap between those populations.
+LATTICE_ISOTROPY_MAX_RATIO = 1.5
+
+#: The only values every ``dataset_modality`` consumer understands. Anything else
+#: is auto-detected with a warning rather than passed through to a silent
+#: epifluorescence fallback.
+SUPPORTED_DATASET_MODALITIES = frozenset({"epifluorescence", "lattice_lightsheet"})
+
+
+def resolve_dataset_modality(params: dict) -> tuple[str, str | None]:
+    """Resolve ``dataset_modality``, auto-detecting it when set to ``auto``.
+
+    The modality gates the whole oblique-beam-axis path: the LLS branch estimates
+    the beam axis from bright-nuclei centroids, fits the gain along it, and writes
+    the XZ/YZ MIP validation page to the QC PDF. A project whose CSV simply omits
+    ``dataset_modality`` used to default to ``epifluorescence``, so a lattice
+    dataset silently got plain per-z gain and no MIP page — with nothing logged.
+
+    Auto-detection uses voxel isotropy, which is the defining geometric property
+    of a deskewed lattice volume and is already required to be correct for
+    segmentation anisotropy.
+
+    Returns ``(modality, warning)`` — ``warning`` is ``None`` when the answer is
+    confident, otherwise a message the caller must surface. It is never silent
+    about falling back.
+    """
+    raw = str(params.get("dataset_modality", "auto") or "auto").strip().lower()
+    unsupported = None
+    if raw and raw != "auto":
+        if raw in SUPPORTED_DATASET_MODALITIES:
+            return raw, None
+        # An unrecognised value is NOT a passthrough: every consumer tests
+        # ``== "lattice_lightsheet"``, so a typo ("lattice", "LLS") lands on the
+        # epifluorescence path with no oblique correction and nothing logged.
+        # Auto-detect instead, and say what was ignored.
+        unsupported = raw
+
+    def _positive(key: str) -> float | None:
+        try:
+            value = float(str(params.get(key, "")).strip())
+        except (TypeError, ValueError):
+            return None
+        # ``inf > 0`` is True and ``float("inf")`` parses fine, so a junk CSV cell
+        # reading "inf" would pass a bare positivity test and poison every ratio
+        # computed from it.
+        if not math.isfinite(value) or value <= 0:
+            return None
+        return value
+
+    prefix = (
+        f"dataset_modality={unsupported!r} is not one of "
+        f"{sorted(SUPPORTED_DATASET_MODALITIES)}, so it was ignored and the modality auto-detected. "
+        if unsupported
+        else ""
+    )
+
+    voxel_xy = _positive("voxel_xy_um")
+    voxel_z = _positive("voxel_z_um")
+    if voxel_xy is None or voxel_z is None:
+        return "epifluorescence", (
+            prefix + "dataset_modality=auto but voxel_xy_um/voxel_z_um are not set to a positive "
+            "finite value, so the modality could not be detected — falling back to "
+            "'epifluorescence'. If this is a lattice lightsheet dataset the oblique beam-axis "
+            "correction and its XZ/YZ MIP QC page will be SKIPPED. Set the voxel sizes on "
+            "Load Data, or set dataset_modality explicitly."
+        )
+
+    ratio = voxel_z / voxel_xy
+    # Tolerance so a stack sitting exactly on the threshold cannot be classified by
+    # float noise: 0.2 * 1.5 / 0.2 is 1.5000000000000002, not 1.5.
+    detected = "lattice_lightsheet" if ratio <= LATTICE_ISOTROPY_MAX_RATIO + 1e-9 else "epifluorescence"
+    return detected, (prefix + f"Detected {detected!r} from voxel_z/voxel_xy={ratio:.3f}." if prefix else None)
+
+
+def _resolved_modality(params: dict) -> str:
+    """``resolve_dataset_modality`` + surface the warning exactly once per call site."""
+    modality, warning = resolve_dataset_modality(params)
+    if warning:
+        logging.warning(f"[z-attenuation] {warning}")
+    elif str(params.get("dataset_modality", "auto") or "auto").strip().lower() == "auto":
+        # A confident auto-detection returns no warning, but it still picks the
+        # correction path; say which one and why, so a run can be audited.
+        logging.info(
+            f"[z-attenuation] dataset_modality=auto: detected {modality!r} from "
+            f"voxel_z_um={params.get('voxel_z_um')} / voxel_xy_um={params.get('voxel_xy_um')} "
+            f"(ratio <= {LATTICE_ISOTROPY_MAX_RATIO} is lattice). Set dataset_modality to override."
+        )
+    return modality
+
+
+def resolve_debris_area_max_px(params: dict, fallback_px: int = 60) -> tuple[int, str | None]:
+    """Debris-mask max object area in PIXELS, from a magnification-adaptive um^2.
+
+    The mask drops compact bright components so they cannot bias the z-attenuation
+    exp fit. Sizing it in pixels is wrong: the same physical object covers 16x more
+    pixels at 0.145 um than at 0.58 um, so a px threshold tuned on one objective
+    silently stops working on another. The shipped default of 60 px is 1.26 um^2 at
+    0.145 um voxels — far too small to catch calibration beads or bead clusters,
+    which then survive into the fit as "interphase nuclei". Denoise's self-calibration
+    already sizes the equivalent knob in um^2 (``selfcal_area_max_um2``, 20 um^2);
+    this matches it.
+
+    Returns ``(area_px, warning)``. Falls back to the raw px param when the voxel
+    size is unknown, and says so rather than silently using a mis-scaled threshold.
+    """
+
+    # Both must be positive AND finite. "inf" parses as a float and passes a bare
+    # ``> 0`` test: an infinite area then raises OverflowError at int(round(...)),
+    # and an infinite voxel size collapses the threshold to 1 px, masking out
+    # every object in the volume. Treat either as unset.
+    def _finite_positive(key: str) -> float:
+        try:
+            value = float(str(params.get(key, "")).strip())
+        except (TypeError, ValueError):
+            return 0.0
+        return value if math.isfinite(value) and value > 0 else 0.0
+
+    area_um2 = _finite_positive("zatt_debris_area_max_um2")
+    voxel_xy = _finite_positive("voxel_xy_um")
+
+    if area_um2 > 0 and voxel_xy > 0:
+        return max(1, int(round(area_um2 / (voxel_xy * voxel_xy)))), None
+
+    try:
+        px = int(float(str(params.get("zatt_debris_area_max", fallback_px)).strip()))
+    except (TypeError, ValueError):
+        px = int(fallback_px)
+    warning = None
+    if area_um2 > 0 and voxel_xy <= 0:
+        warning = (
+            f"zatt_debris_area_max_um2={area_um2} is set but voxel_xy_um is not, so the "
+            f"debris mask is falling back to {px} px. At a fine voxel size that is far too "
+            f"small and bright debris (e.g. calibration beads) will bias the z-attenuation "
+            f"fit. Set voxel_xy_um on Load Data."
+        )
+    return max(1, px), warning
+
+
+def _debris_area_px(params: dict) -> int:
+    """``resolve_debris_area_max_px`` + surface its warning."""
+    area_px, warning = resolve_debris_area_max_px(params)
+    if warning:
+        logging.warning(f"[z-attenuation] {warning}")
+    return area_px
+
+
+#: Cap the per-slice CNR noise at this multiple of the in-range median, so a
+#: debris-dominated slice cannot set the denominator (see compute_z_gain).
+_DEBRIS_NOISE_CLAMP = 3.0
+
+
 def _apoptotic_masked_hi(
     arr3d,
     bg: np.ndarray,
@@ -474,6 +630,7 @@ def _apoptotic_masked_hi(
     from scipy import ndimage as ndi
 
     Z = int(arr3d.shape[0])
+    sat_thr = saturation_threshold(arr3d)
     out = np.asarray(hi_fallback, dtype=np.float32).copy()
     for z in range(Z):
         thr = float(bg[z]) + float(bright_k) * max(float(p90[z]) - float(bg[z]), 1e-6)
@@ -484,11 +641,10 @@ def _apoptotic_masked_hi(
         lab, n = ndi.label(bright)
         if n == 0:
             continue
-        sizes = np.bincount(lab.ravel())  # index 0 = background
-        compact = np.nonzero(sizes[1:] <= int(area_max))[0] + 1  # small comps = apoptotic/mitotic
-        if compact.size == 0:
+        drop = _components_to_drop(lab, n, sl, int(area_max), sat_thr)
+        if not drop:
             continue
-        keep = sl[~np.isin(lab, compact)]
+        keep = sl[~np.isin(lab, np.fromiter(drop, dtype=np.int64))]
         if keep.size:
             out[z] = np.percentile(keep, float(q_hi))
     return out
@@ -650,6 +806,9 @@ def detect_nuclei_z_range(
     hi: np.ndarray,
     hi_frac: float = 0.5,
     smooth_w: int = 5,
+    ref_pct: float = 95.0,
+    bg_pct: float = 5.0,
+    narrow_warn_frac: float = 0.05,
 ) -> tuple[int, int]:
     """Locate the contiguous z-range containing bright signal (nuclei).
 
@@ -664,8 +823,18 @@ def detect_nuclei_z_range(
     ``_percentiles_multi_chunked``) — nuclei are much brighter than
     background so a simple intensity threshold delineates the active range.
 
+    The threshold is anchored on ROBUST levels, not on min/max. A handful of
+    planes carrying a calibration bead saturate their p99.5, so ``h_max`` is a
+    bead level and ``h_min + 0.5*(h_max - h_min)`` lands at half a bead -- far
+    above every genuine nucleus. On a real 702-plane lattice volume that returned
+    z=29..56, a 28-plane slab centred on the bead band, which was then treated as
+    authoritative by the tilt fit and by ``z_fit_end``. Percentile anchors make a
+    few spiked planes unable to move the scale.
+
     Returns ``(z_lo, z_hi)`` inclusive. Falls back to ``(0, Z-1)`` when the
-    heuristic fails (e.g. uniformly-bright volume).
+    heuristic fails (e.g. uniformly-bright volume). Warns when the surviving run
+    is narrower than ``narrow_warn_frac`` of the stack, which in practice means
+    the curve is still being driven by something other than nuclei.
     """
     Z = int(len(hi))
     if Z < 3:
@@ -677,11 +846,11 @@ def detect_nuclei_z_range(
         h = np.convolve(np.pad(hi.astype(np.float32), (k, k), mode="reflect"), ker, mode="valid")
     else:
         h = hi.astype(np.float32)
-    h_max = float(np.max(h))
-    h_min = float(np.min(h))
-    if h_max <= 0 or h_max - h_min < 1e-6:
+    h_ref = float(np.percentile(h, float(ref_pct)))
+    h_bg = float(np.percentile(h, float(bg_pct)))
+    if h_ref <= 0 or h_ref - h_bg < 1e-6:
         return 0, Z - 1
-    thr = h_min + float(hi_frac) * (h_max - h_min)
+    thr = h_bg + float(hi_frac) * (h_ref - h_bg)
     above = h > thr
     if not above.any():
         return 0, Z - 1
@@ -690,7 +859,156 @@ def detect_nuclei_z_range(
     splits = np.where(np.diff(idx) > 1)[0]
     runs = np.split(idx, splits + 1) if len(splits) else [idx]
     best = max(runs, key=len)
-    return int(best[0]), int(best[-1])
+    z_lo, z_hi = int(best[0]), int(best[-1])
+    if (z_hi - z_lo + 1) < max(3, int(float(narrow_warn_frac) * Z)):
+        logging.warning(
+            f"[z-attenuation] Nuclei z-range detected as {z_lo}-{z_hi} "
+            f"({z_hi - z_lo + 1} of {Z} planes, < {narrow_warn_frac:.0%}). That is narrow enough "
+            f"to suggest the per-z signal curve is still driven by debris (beads/apoptotic bodies) "
+            f"rather than nuclei — check zatt_debris_mask and zatt_debris_area_max_um2. The "
+            f"z-attenuation fit and, for lattice data, the beam-axis estimate are both built on "
+            f"this range."
+        )
+    return z_lo, z_hi
+
+
+#: A voxel at or above this fraction of the dtype's full scale is saturated and
+#: carries no quantitative information. On the AICS61 lattice series the
+#: calibration beads sit at 65000-65327 of uint16's 65535 while the 99.9th
+#: percentile of real signal is 616 -- a 100x separation, which makes saturation a
+#: far sharper bead discriminator than any area threshold.
+SATURATION_FRACTION = 0.9
+
+#: Radius, in microns, that a bead's PSF halo is grown by once its saturated core
+#: is found. Measured radially from a real bead core: 65000 at 0.9 um, 9810 at
+#: 1.45, 2315 at 2.17, 777 at 2.9 -- which is still comparable to the p99.9 of real
+#: signal -- 145 at 4.35 and 38 at 5.8. 4.5 um is where the halo has fallen well
+#: under the signal it would otherwise outshine.
+BEAD_HALO_DILATE_UM = 4.5
+
+
+#: Full scale assumed for floating-point volumes. The pipeline casts its uint16
+#: TIFFs to float32 long before z-attenuation sees them, so the dtype no longer
+#: carries the sensor range.
+ASSUMED_FULL_SCALE = 65535.0
+
+
+def saturation_threshold(arr) -> float:
+    """Absolute intensity at or above which a voxel is treated as saturated.
+
+    Saturation is a property of the SENSOR, never of the data's own maximum.
+    Scaling to ``0.9 * arr.max()`` would declare the brightest object in every
+    volume saturated -- including a perfectly valid bright nucleus -- and a
+    bead-rejection rule built on that deletes real signal from any image that
+    happens not to contain a bead.
+
+    Integer input uses its dtype's full scale. Floating-point input is assumed to
+    be a cast of 16-bit data (which is what this pipeline produces), and only
+    counts as saturated if it actually reaches 16-bit full scale; data nowhere
+    near it gets ``inf``, i.e. saturation-based rejection switched off.
+    """
+    dt = np.asarray(arr).dtype
+    if np.issubdtype(dt, np.integer):
+        return float(SATURATION_FRACTION * float(np.iinfo(dt).max))
+    # No scan of the data. An earlier version took np.nanmax here to decide
+    # whether the volume reached 16-bit scale, which is a full pass over ~690M
+    # floats on every call and showed up directly as apply-step slowdown. The
+    # check was never needed: a fixed threshold simply matches nothing in data
+    # that does not reach it.
+    return float(SATURATION_FRACTION * ASSUMED_FULL_SCALE)
+
+
+#: A saturated component is only treated as a bead while it stays within this
+#: multiple of the debris area. Beyond it the saturation is assumed to be a bead
+#: EMBEDDED in real signal rather than a free-standing one.
+SATURATED_COMPONENT_AREA_FACTOR = 10
+
+
+def _components_to_drop(labels: np.ndarray, n_comp: int, slice_values: np.ndarray, area_max: int, sat_thr: float):
+    """Component ids to mask: compact ones (apoptotic/mitotic) and small saturated ones (beads).
+
+    Area alone does not find a bead. The per-slice bright threshold is
+    ``bg + k*(p90-bg)``, which on a mostly-dark lattice slice is a very low
+    absolute value, so genuine signal merges into components of 4,000-14,000 px --
+    an order of magnitude over the 951 px debris threshold -- and the beads ride
+    inside them untouched. Saturation finds them.
+
+    But saturation must NOT drop a component of unbounded size. Inside a spheroid
+    the same low threshold merges a bead with the nuclei around it, and dropping
+    that whole component deletes a large patch of real tissue -- visible as flat
+    holes across the MIP, and as a biased percentile in the fit. Components past
+    ``SATURATED_COMPONENT_AREA_FACTOR * area_max`` are therefore left alone here;
+    a free-standing bead is removed by the 3D saturation ball instead, which
+    excises only the bead and its halo.
+    """
+    sizes = np.bincount(labels.ravel(), minlength=n_comp + 1)
+    compact = set((np.nonzero(sizes[1:] <= int(area_max))[0] + 1).tolist())
+    sat_cap = int(area_max) * SATURATED_COMPONENT_AREA_FACTOR
+    saturated = {int(c) for c in np.unique(labels[slice_values >= sat_thr]) if c != 0 and sizes[int(c)] <= sat_cap}
+    return compact | saturated
+
+
+def _drop_compact_components(mask: np.ndarray, area_max_px: int, stride: int) -> np.ndarray:
+    """Remove connected components at or below ``area_max_px`` from a 2D bool mask.
+
+    ``area_max_px`` is quoted in FULL-RESOLUTION pixels, but the caller may have
+    strided the slice, so the area threshold is divided by ``stride**2`` to stay
+    in the same physical units. Returns the mask unchanged when masking is off.
+    """
+    if area_max_px <= 0 or not mask.any():
+        return mask
+    from scipy import ndimage as ndi
+
+    lab, n_comp = ndi.label(mask)
+    if n_comp == 0:
+        return mask
+    sizes = np.bincount(lab.ravel())
+    area_scaled = max(1, int(round(float(area_max_px) / max(1, stride * stride))))
+    compact = np.nonzero(sizes[1:] <= area_scaled)[0] + 1
+    if compact.size == 0:
+        return mask
+    return mask & ~np.isin(lab, compact)
+
+
+#: Light-sheet angle measured from the COVERSLIP PLANE (xy), in degrees. The
+#: standard lattice geometry puts the sheet at ~30-32.45 deg above the coverslip,
+#: so the beam direction is (cos t, 0, sin t) and dx/dz = 1/tan(t) = 1.73 at 30 deg
+#: -- i.e. 60 deg away from the z axis.
+DEFAULT_LATTICE_SHEET_ANGLE_DEG = 30.0
+
+#: Reject an estimated tilt whose angle-from-z differs from the expected geometry
+#: by more than this. The estimator fits bright-voxel centroids, which measure the
+#: SPECIMEN, not the optics, so a wild answer means it locked onto structure (or
+#: beads) rather than the beam.
+LATTICE_TILT_ANGLE_TOLERANCE_DEG = 15.0
+
+
+def expected_lattice_slope_magnitude(params: dict) -> float:
+    """|dx/dz| in VOXEL-INDEX space for the configured light-sheet angle.
+
+    The angle is quoted from the coverslip plane, so ``dx/dz = 1/tan(angle)`` in
+    physical units; index space then scales by ``voxel_z / voxel_xy`` because a
+    step of one z index covers ``voxel_z`` um while one x index covers
+    ``voxel_xy``. For the isotropic deskewed volumes that auto-detection calls
+    lattice, that ratio is 1 and the two coincide.
+    """
+    try:
+        angle = float(str(params.get("zatt_lattice_sheet_angle_deg", "")).strip())
+    except (TypeError, ValueError):
+        angle = 0.0
+    if not math.isfinite(angle) or not (0.0 < angle < 90.0):
+        angle = DEFAULT_LATTICE_SHEET_ANGLE_DEG
+
+    def _pos(key: str) -> float:
+        try:
+            v = float(str(params.get(key, "")).strip())
+        except (TypeError, ValueError):
+            return 0.0
+        return v if math.isfinite(v) and v > 0 else 0.0
+
+    vx, vz = _pos("voxel_xy_um"), _pos("voxel_z_um")
+    ratio = (vz / vx) if (vx > 0 and vz > 0) else 1.0
+    return float(1.0 / math.tan(math.radians(angle)) * ratio)
 
 
 def estimate_lattice_tilt(
@@ -701,6 +1019,9 @@ def estimate_lattice_tilt(
     bright_pct: float = 95.0,
     xy_stride: int = 4,
     min_bright_voxels: int = 50,
+    debris_area_max: int = 0,
+    expected_slope_mag: float = 0.0,
+    angle_tolerance_deg: float = LATTICE_TILT_ANGLE_TOLERANCE_DEG,
 ) -> tuple[float, float, float]:
     """Estimate the lattice illumination axis tilt from bright-voxel centroids.
 
@@ -709,11 +1030,26 @@ def estimate_lattice_tilt(
     those centroids vs z. The slopes ``(m_x, m_y)`` give the lattice beam
     direction in voxel-index coordinates of the deskewed volume.
 
-    Returns ``(m_x, m_y, angle_deg)``. ``angle_deg`` is the equivalent tilt
-    angle in voxel-index space (``arctan(sqrt(m_x^2 + m_y^2))``). For typical
-    LLS (~30° physical, ~2.5x z/x voxel ratio) ``angle_deg`` lands around
-    50–60° because index-space differs from physical space — that's fine,
-    the slopes are what apply() needs.
+    Two guards, both learned from a real run that produced ``m_x = -4.928``
+    (78.6° from z) on a dataset whose sheet is at 30° from the coverslip, i.e.
+    an expected 60°:
+
+    - **Compact bright objects are masked first.** A ``bright_pct`` of 95 does not
+      select nuclei on a volume containing calibration beads — beads saturate, so
+      the percentile lands on them and the "nuclei centroid" is a bead centroid.
+      ``debris_area_max`` drops components at or below that pixel area per slice,
+      the same criterion ``_apoptotic_masked_hi`` uses for the z and time fits.
+    - **The result is validated against the known optical geometry.** Bright-voxel
+      centroid drift measures where the SPECIMEN sits, not where the beam points,
+      so this estimator can only ever corroborate the sheet angle. When the fitted
+      angle disagrees with ``expected_slope_mag`` by more than
+      ``angle_tolerance_deg``, the direction is kept but rescaled to the expected
+      magnitude and a warning is logged. Passing ``expected_slope_mag=0`` disables
+      the check.
+
+    ``angle_deg`` is the tilt from the z axis in voxel-index space
+    (``arctan(sqrt(m_x^2 + m_y^2))``); for isotropic deskewed volumes — which is
+    what auto-detection classifies as lattice — index space equals physical space.
 
     Falls back to ``(0.0, 0.0, 0.0)`` when too few bright voxels are
     available (e.g. sparse or uniform volume).
@@ -729,23 +1065,19 @@ def estimate_lattice_tilt(
     cys: list[float] = []
     for z in range(z_lo, z_hi + 1):
         if use_gpu and _HAVE_CUPY:
-            sl = cp.asarray(arr3d[z, ::stride, ::stride], dtype=cp.float32)
-            thr = float(cp.percentile(sl, float(bright_pct)))
-            mask = sl > thr
-            if int(mask.sum()) < min_bright_voxels:
-                continue
-            ys_g, xs_g = cp.where(mask)
-            cx = float(cp.mean(xs_g)) * stride
-            cy = float(cp.mean(ys_g)) * stride
+            sl_g = cp.asarray(arr3d[z, ::stride, ::stride], dtype=cp.float32)
+            thr = float(cp.percentile(sl_g, float(bright_pct)))
+            mask_np = cp.asnumpy(sl_g > thr)
         else:
-            sl = np.asarray(arr3d[z, ::stride, ::stride], dtype=np.float32)
-            thr = float(np.percentile(sl, float(bright_pct)))
-            mask = sl > thr
-            if int(mask.sum()) < min_bright_voxels:
-                continue
-            ys, xs = np.where(mask)
-            cx = float(np.mean(xs)) * stride
-            cy = float(np.mean(ys)) * stride
+            sl_c = np.asarray(arr3d[z, ::stride, ::stride], dtype=np.float32)
+            thr = float(np.percentile(sl_c, float(bright_pct)))
+            mask_np = sl_c > thr
+        mask_np = _drop_compact_components(mask_np, int(debris_area_max), int(stride))
+        if int(mask_np.sum()) < min_bright_voxels:
+            continue
+        ys, xs = np.where(mask_np)
+        cx = float(np.mean(xs)) * stride
+        cy = float(np.mean(ys)) * stride
         zs.append(float(z))
         cxs.append(cx)
         cys.append(cy)
@@ -754,8 +1086,37 @@ def estimate_lattice_tilt(
     zs_a = np.asarray(zs, dtype=np.float64)
     m_x, _ = np.polyfit(zs_a, np.asarray(cxs, dtype=np.float64), 1)
     m_y, _ = np.polyfit(zs_a, np.asarray(cys, dtype=np.float64), 1)
-    angle_deg = float(np.degrees(np.arctan(np.sqrt(m_x * m_x + m_y * m_y))))
-    return float(m_x), float(m_y), angle_deg
+    m_x, m_y = float(m_x), float(m_y)
+
+    mag = float(math.hypot(m_x, m_y))
+    angle_deg = float(np.degrees(np.arctan(mag)))
+    if expected_slope_mag <= 0:
+        return float(m_x), float(m_y), angle_deg
+
+    # The sheet angle is FIXED BY THE HARDWARE (e.g. the Zeiss Lattice
+    # Lightsheet 7 sits at 30 deg to the coverslip and does not vary per
+    # acquisition), so the magnitude is pinned, not fitted. The centroid fit
+    # supplies only the DIRECTION -- which lateral axis the beam leans along and
+    # which way -- because bright-voxel centroids track the specimen, not the
+    # beam, and a 28-plane bead-contaminated slab once fitted |m|=4.95 (78.6 deg)
+    # where the optics say 1.73 (60 deg). That inflated the along-beam coordinate
+    # to 82% x / 12% z and blew the gain up to 1e38.
+    expected_angle = float(np.degrees(np.arctan(float(expected_slope_mag))))
+    if abs(angle_deg - expected_angle) > float(angle_tolerance_deg):
+        logging.warning(
+            f"[z-attenuation] Lattice tilt estimate {angle_deg:.1f}° from z "
+            f"(m_x={m_x:.3f}, m_y={m_y:.3f}) disagrees with the sheet geometry "
+            f"({expected_angle:.1f}°, |m|={expected_slope_mag:.3f}) by more than "
+            f"{angle_tolerance_deg:.0f}°. Using the optical geometry and keeping only the "
+            f"fitted direction. If this system's sheet is not at "
+            f"zatt_lattice_sheet_angle_deg, correct that parameter."
+        )
+    if mag > 1e-9:
+        scale = float(expected_slope_mag) / mag
+        m_x, m_y = m_x * scale, m_y * scale
+    else:
+        m_x, m_y = float(expected_slope_mag), 0.0
+    return float(m_x), float(m_y), expected_angle
 
 
 def _oblique_t_coords(Z: int, H: int, W: int, m_x: float, m_y: float) -> tuple[np.ndarray, float, float]:
@@ -946,9 +1307,21 @@ def compute_oblique_z_gain(
     z_idx_full = np.arange(Z, dtype=np.float32)
     x_centre = float(W) / 2.0
     y_centre = float(H) / 2.0
-    g_per_z_raw = target * np.exp(
-        -(float(oblique_alpha) * (float(m_x) * x_centre + float(m_y) * y_centre + z_idx_full) + float(oblique_beta))
-    ).astype(np.float32)
+    t_centre_line = float(m_x) * x_centre + float(m_y) * y_centre + z_idx_full
+    # Clamp to the fitted t band before exponentiating. The exponential is only
+    # evidence inside the range it was fitted on; evaluated outside it, a decay
+    # constant of -0.028 over a t-span of several thousand voxels reaches e^169.
+    # A real lattice run put the frame-centre line entirely outside the nuclei t
+    # band and produced a 1e38 gain axis. Outside the band the gain now holds flat
+    # at the nearest fitted value, which is the honest extrapolation.
+    t_fit_lo: float | None = None
+    t_fit_hi: float | None = None
+    if np.isfinite(oblique_alpha) and len(fit_idx) >= 3:
+        t_fit_lo, t_fit_hi = float(np.min(t_fit)), float(np.max(t_fit))
+        t_eval = np.clip(t_centre_line, t_fit_lo, t_fit_hi)
+    else:
+        t_eval = t_centre_line
+    g_per_z_raw = target * np.exp(-(float(oblique_alpha) * t_eval + float(oblique_beta))).astype(np.float32)
     g_per_z = np.clip(g_per_z_raw, (1.0 if boost_only_z else 1.0 / max_gain), max_gain).astype(np.float32)
     bg_per_z = np.full_like(g_per_z, float(np.nanmedian(bg[np.isfinite(bg)])) if np.any(np.isfinite(bg)) else 0.0)
     hi_per_z = np.full_like(g_per_z, float(np.nanmedian(hi[np.isfinite(hi)])) if np.any(np.isfinite(hi)) else 0.0)
@@ -978,6 +1351,9 @@ def compute_oblique_z_gain(
         "oblique_target": float(target),
         "oblique_max_gain": float(max_gain),
         "oblique_boost_only_z": bool(boost_only_z),
+        # Fitted t band; the per-voxel apply clamps t to it (see _oblique_gain_fields).
+        "oblique_t_fit_lo": t_fit_lo,
+        "oblique_t_fit_hi": t_fit_hi,
         # Per-t-bin profile for QC plotting
         "t_centers": centers_np,
         "t_lo": float(t_min),
@@ -1191,6 +1567,8 @@ def compute_z_gain(
     debris_mask: bool = True,  # mask compact bright apoptotic/mitotic objects from the fit signal
     debris_bright_k: float = 2.0,  # bright threshold = bg + k x (p90 - bg)
     debris_area_max: int = 60,  # max component area (px) to treat as apoptotic/mitotic (compact)
+    debris_clamp_fit_end: bool = True,  # clamp z_fit_end to the debris-masked object extent
+    debris_clamp_frac: float = 0.1,  # masked-signal floor (fraction of peak) for that clamp
 ) -> tuple[dict[str, np.ndarray], float]:
     """
     Compute per-slice stats and gains.
@@ -1282,7 +1660,17 @@ def compute_z_gain(
             arr3d, bg, p90, float(q_hi), float(debris_bright_k), int(debris_area_max), hi_fallback=hi
         )
     stat = np.clip(hi - bg, 1e-6, None).astype(np.float32)
+    # Noise for the CNR denominator. qlo/qhi are RAW percentiles, so on a slice
+    # whose bright pixels are debris (a bead-only plane below the nuclei) the
+    # spread is set by objects the fit signal has already excluded — the CNR curve
+    # then reports detectability for something the correction never acts on, which
+    # is why it appeared to "start at the beads". Cap a slice's noise at a small
+    # multiple of the median so one debris-dominated plane cannot set it.
     noise_sigma = 0.5 * np.clip(qhi - qlo, 1e-6, None).astype(np.float32)
+    if debris_mask:
+        ref = float(np.nanmedian(noise_sigma))
+        if np.isfinite(ref) and ref > 0:
+            noise_sigma = np.minimum(noise_sigma, ref * _DEBRIS_NOISE_CLAMP).astype(np.float32)
     snr_pre = (stat / noise_sigma).astype(np.float32)
 
     # z_fit_start selection
@@ -1316,6 +1704,10 @@ def compute_z_gain(
     snr_peak = float(np.nanmax(snr_smooth[z_fit_start:])) if z_fit_start < Z else float(np.nanmax(snr_smooth))
     snr_peak = max(snr_peak, 1e-6)
     snr_end_abs = float(snr_end) * snr_peak if snr_relative else float(snr_end)
+    # True when z_fit_end comes from an extent that bypassed the object-extent
+    # detector (nuclei range, or a manual / trusted-crop index) -- the only case
+    # the debris clamp below is for.
+    extent_authoritative = nuclei_z_hi is not None or z_fit_end_index is not None
     if nuclei_z_hi is not None:
         # A manually-specified nuclei z-range (LLS) is authoritative — it already
         # bounds the object extent, so skip the auto object-extent detection.
@@ -1345,6 +1737,65 @@ def compute_z_gain(
             frac=float(z_fit_end_frac),
             debounce=int(z_fit_end_debounce),
         )
+    # Clamp to the deepest slice that still carries NON-DEBRIS signal. Both
+    # authoritative branches above bypass the object-extent detector -- a manual /
+    # LLS nuclei range pins z_fit_end to eff_z_hi, and `zatt_trust_crop_extent`
+    # pins it to Z-1 on the premise that the crop already trimmed to the last
+    # object slice. That premise fails when the crop's own object counter counted
+    # DEBRIS: calibration beads are compact and bright, pass the crop's area
+    # window, and so extend the cropped Z past the last nucleus. z_fit_end then
+    # runs to the end of the stack and the exponential extrapolates a large boost
+    # onto bead-and-noise planes (observed: gain 11.89 at z=701).
+    #
+    # `stat` is the debris-masked signal, so its own object extent is bead-free.
+    # Clamping to it is a no-op whenever the trusted extent was right, and only
+    # bites when the deep slices have no real signal left after masking.
+    #
+    # NOT applied to the auto-detected extent: that detector already measured the
+    # object extent, and a frac-of-peak floor cuts into dim-but-populated deep
+    # slices (a 10x attenuation is exactly what the correction exists for).
+    #
+    # The same holds INSIDE an authoritative extent, so the frac floor alone is not
+    # the criterion: a Z-cropped stack with >10x attenuation has its deepest nuclei
+    # below 10% of peak. The clamp only goes as deep as the occupancy detector's
+    # object extent too, i.e. it removes slices with neither masked signal above the
+    # floor NOR above-noise objects. Occupancy is computed only when the frac floor
+    # would bite, so an extent that was right costs no extra pass.
+    if extent_authoritative and debris_mask and debris_clamp_fit_end and z_fit_end > z_fit_start + 2:
+        masked_end = compute_z_fit_end(
+            stat,
+            snr_pre,
+            z_fit_start,
+            z_peak,
+            method="frac",
+            frac=float(debris_clamp_frac),
+            debounce=int(z_fit_end_debounce),
+        )
+        if masked_end < z_fit_end:
+            bg_noise = np.clip(med - qlo, 1e-6, None)
+            occ_thr = float(np.median(bg)) + float(occ_k) * float(np.median(bg_noise))
+            occupied_end = compute_z_fit_end(
+                stat,
+                snr_pre,
+                z_fit_start,
+                z_peak,
+                method="occupancy",
+                occupancy=_occupancy_chunked(arr3d, occ_thr, use_gpu, xy_stride=xy_stride, z_chunk=z_chunk),
+                occ_floor=float(occ_floor),
+                debounce=int(z_fit_end_debounce),
+            )
+            masked_end = max(masked_end, occupied_end)
+        # Never clamp the fit below three slices: a two-slice "fit" is not a fit.
+        if masked_end < z_fit_end and masked_end >= max(eff_z_lo, z_fit_start) + 2:
+            logging.warning(
+                f"[z-attenuation] z_fit_end {z_fit_end} -> {masked_end}: the debris-masked "
+                f"signal falls below {debris_clamp_frac:.0%} of peak and no above-noise objects "
+                f"remain above z={masked_end}, so the slices above it carry no non-debris signal. The larger extent came from "
+                f"a trusted crop or a manual/LLS nuclei range; boosting through it would "
+                f"amplify noise. Set zatt_debris_clamp_fit_end=False to keep the larger extent."
+            )
+            z_fit_end = masked_end
+
     eff_z_hi = min(eff_z_hi, z_fit_end)
 
     fit_lo = max(z_fit_start, eff_z_lo)
@@ -1675,11 +2126,17 @@ def apply_and_write_full_async(
     saver.save_async(out_path, out_np, compress, photometric=photometric)
 
 
-def _oblique_gain_fields(info, Z: int, H: int, W: int) -> tuple[np.ndarray, np.ndarray, float, float, float]:
-    """Precompute the separable oblique gain factors shared by the full and
-    streaming apply paths.
+def _oblique_gain_fields(info, Z: int, H: int, W: int) -> tuple[Callable[[int], np.ndarray], float, float, float]:
+    """Precompute the oblique gain field shared by the full and streaming apply paths.
 
-    Returns ``(g_z_factor, yx_gain, lower, max_gain, bg_scalar)``.
+    Returns ``(slice_gain, lower, max_gain, bg_scalar)`` where ``slice_gain(z)``
+    is the unclipped ``(H, W)`` gain for slice ``z``.
+
+    When the fit recorded its t band (``oblique_t_fit_lo/hi``), the per-voxel
+    ``t = z + m_y*y + m_x*x`` is clamped to it before the exponential, exactly as
+    the per-z summary is: the exponential is only evidence inside the band it was
+    fitted on, and extrapolating past it boosted voxels beyond the band by more
+    than the fitted gain at the band edge.
     """
     alpha = float(info["oblique_alpha"])
     beta = float(info["oblique_beta"])
@@ -1690,29 +2147,42 @@ def _oblique_gain_fields(info, Z: int, H: int, W: int) -> tuple[np.ndarray, np.n
     boost_only_z = bool(info.get("oblique_boost_only_z", True))
     bg_arr = np.asarray(info["bg"], dtype=np.float64)
     bg_scalar = float(np.nanmedian(bg_arr[np.isfinite(bg_arr)])) if np.any(np.isfinite(bg_arr)) else 0.0
+    lower = 1.0 if boost_only_z else 1.0 / float(max_gain)
 
-    z_idx = np.arange(Z, dtype=np.float32)
     y_idx = np.arange(H, dtype=np.float32)
     x_idx = np.arange(W, dtype=np.float32)
+    t_lo, t_hi = info.get("oblique_t_fit_lo"), info.get("oblique_t_fit_hi")
+    if t_lo is not None and t_hi is not None and np.isfinite(alpha) and np.isfinite(beta):
+        t_yx = (m_y * y_idx[:, None] + m_x * x_idx[None, :]).astype(np.float32)
+        lo_f, hi_f = float(t_lo), float(t_hi)
+
+        def clamped_slice_gain(z: int) -> np.ndarray:
+            t = np.clip(t_yx + np.float32(z), lo_f, hi_f)
+            return (float(target) * np.exp(-(alpha * t + beta))).astype(np.float32)
+
+        return clamped_slice_gain, lower, max_gain, bg_scalar
+
+    z_idx = np.arange(Z, dtype=np.float32)
     g_z_factor = (float(target) * np.exp(-(alpha * z_idx + beta))).astype(np.float32)
     g_y = np.exp(-alpha * m_y * y_idx).astype(np.float32)
     g_x = np.exp(-alpha * m_x * x_idx).astype(np.float32)
     yx_gain = (g_y[:, None] * g_x[None, :]).astype(np.float32)
-    lower = 1.0 if boost_only_z else 1.0 / float(max_gain)
     # NaN/inf in the fit (degenerate volume) becomes identity gain so the
     # apply step can't poison the output with NaNs propagated through clip.
     if not np.isfinite(g_z_factor).all():
         g_z_factor = np.where(np.isfinite(g_z_factor), g_z_factor, 1.0).astype(np.float32)
     if not np.isfinite(yx_gain).all():
         yx_gain = np.where(np.isfinite(yx_gain), yx_gain, 1.0).astype(np.float32)
-    return g_z_factor, yx_gain, lower, max_gain, bg_scalar
+
+    def separable_slice_gain(z: int) -> np.ndarray:
+        return g_z_factor[z] * yx_gain
+
+    return separable_slice_gain, lower, max_gain, bg_scalar
 
 
 def _apply_oblique_slice(
     vol_z,
-    z: int,
-    g_z_factor: np.ndarray,
-    yx_gain: np.ndarray,
+    slice_gain: np.ndarray,
     lower: float,
     max_gain: float,
     bg_scalar: float,
@@ -1722,7 +2192,6 @@ def _apply_oblique_slice(
     dtype_max_val,
 ) -> np.ndarray:
     """Apply the oblique gain to one z-slice; upcasts only that slice to f32."""
-    slice_gain = g_z_factor[z] * yx_gain
     np.clip(slice_gain, lower, float(max_gain), out=slice_gain)
     a_z = vol_z.astype(np.float32, copy=False)
     tmp = (a_z - bg_scalar) * slice_gain * float(t_gain) * float(scale_factor)
@@ -1752,7 +2221,7 @@ def apply_and_write_oblique_streaming(
     dtype = vol3d.dtype
     dtype_max_val = np.iinfo(dtype).max if np.issubdtype(dtype, np.integer) else None
     Z, H, W = vol3d.shape
-    g_z_factor, yx_gain, lower, max_gain, bg_scalar = _oblique_gain_fields(info, Z, H, W)
+    slice_gain_at, lower, max_gain, bg_scalar = _oblique_gain_fields(info, Z, H, W)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     with TiffWriter(str(out_path), bigtiff=True) as tw:
@@ -1762,9 +2231,7 @@ def apply_and_write_oblique_streaming(
             for z in range(s, e):
                 buf[z - s] = _apply_oblique_slice(
                     vol3d[z],
-                    z,
-                    g_z_factor,
-                    yx_gain,
+                    slice_gain_at(z),
                     lower,
                     max_gain,
                     bg_scalar,
@@ -1831,15 +2298,13 @@ def apply_and_write_oblique_full(
     dtype = vol3d.dtype
     dtype_max_val = np.iinfo(dtype).max if np.issubdtype(dtype, np.integer) else None
     Z, H, W = vol3d.shape
-    g_z_factor, yx_gain, lower, max_gain, bg_scalar = _oblique_gain_fields(info, Z, H, W)
+    slice_gain_at, lower, max_gain, bg_scalar = _oblique_gain_fields(info, Z, H, W)
 
     out_np = np.empty(vol3d.shape, dtype=dtype)
     for z in range(Z):
         out_np[z] = _apply_oblique_slice(
             vol3d[z],
-            z,
-            g_z_factor,
-            yx_gain,
+            slice_gain_at(z),
             lower,
             max_gain,
             bg_scalar,
@@ -1868,6 +2333,252 @@ def apply_and_write_oblique_full(
 
 
 # ---------------- time stat & model chooser ----------------
+def _debris_suppressed_mips(
+    vol3d,
+    q_bg: float,
+    bright_k: float,
+    area_max: int,
+    nz_lo: int,
+    nz_hi: int,
+    use_gpu: bool,
+    xy_stride: int,
+    z_chunk: int,
+    voxel_xy_um: float = 0.145,
+    voxel_z_um: float = 0.0,
+) -> tuple[np.ndarray, np.ndarray, float]:
+    """XZ/YZ max-projections with compact bright debris removed, plus a display vmax.
+
+    A calibration bead saturates its voxels, so on a raw MIP it is the brightest
+    thing in the frame and ``percentile(mip, 99.5)`` is set by beads. Every nucleus
+    then renders near-black and the tilt-validation page shows a field of dots with
+    no visible cells -- the panel cannot validate a beam axis fitted to nuclei when
+    the nuclei are invisible.
+
+    Removes beads ONLY, by saturation, and leaves everything else alone. The
+    per-slice component criterion the fit uses is deliberately not applied here:
+    on a real volume it rewrote 30% of the projection -- every noise component in
+    the background, plus large patches of spheroid wherever a bead had merged into
+    the surrounding tissue -- and left flat holes across the image. The saturation
+    ball touches 5%, all of it bead.
+
+    ``vmax`` comes from the masked projection inside the nuclei z-range, which is
+    the population the contrast should serve.
+    """
+    from scipy import ndimage as ndi
+
+    bg = _percentiles_multi_chunked(vol3d, [q_bg], use_gpu, xy_stride=xy_stride, z_chunk=z_chunk)[0]
+
+    sat_thr = saturation_threshold(vol3d)
+    n_z, n_y, n_x = (int(d) for d in np.shape(vol3d))
+    # Bead-halo exclusions as (z, y, x) box origin + boolean mask, applied per z-chunk
+    # below. A float32 copy of the whole volume (2.8 GB on a 690M-voxel lattice stack)
+    # plus nanmax's own NaN-filled copy of it was the peak of this QC-only path.
+    exclusions: list[tuple[int, int, int, np.ndarray]] = []
+
+    # Beads first, by saturation. Their SATURATED CORE is only ~1-1.5 um across,
+    # but the PSF halo around it stays above the level of real signal out to about
+    # 3 um, so seeding on saturation and growing by BEAD_HALO_DILATE_UM removes the
+    # whole object. Doing this by area instead does not work: the per-slice bright
+    # threshold is low enough that beads sit inside 4,000-14,000 px components.
+    #
+    # The growth is a 3D BALL, not a per-slice disk. A bead spans many z-planes but
+    # only saturates near its centre, so a 2D dilation clears a disk on the
+    # saturated slices and leaves the halo on the slices above and below -- which
+    # renders as a bright cap over and under a dark bar through every bead.
+    r_xy = max(1, int(round(float(BEAD_HALO_DILATE_UM) / max(float(voxel_xy_um), 1e-6))))
+    r_z = max(1, int(round(float(BEAD_HALO_DILATE_UM) / max(float(voxel_z_um or voxel_xy_um), 1e-6))))
+    step = max(1, int(z_chunk))
+    # Locate the saturated voxels one z-chunk at a time, so the mask and its labels
+    # only ever cover their (halo-padded) bounding box, not the whole volume.
+    sat_box: list[int] | None = None  # [z_lo, z_hi, y_lo, y_hi, x_lo, x_hi]
+    for z0 in range(0, n_z, step):
+        z1 = min(n_z, z0 + step)
+        sat_chunk = np.asarray(vol3d[z0:z1]) >= sat_thr
+        if not sat_chunk.any():
+            continue
+        zz = np.flatnonzero(sat_chunk.any(axis=(1, 2)))
+        yy = np.flatnonzero(sat_chunk.any(axis=(0, 2)))
+        xx = np.flatnonzero(sat_chunk.any(axis=(0, 1)))
+        found = [z0 + zz[0], z0 + zz[-1] + 1, yy[0], yy[-1] + 1, xx[0], xx[-1] + 1]
+        if sat_box is None:
+            sat_box = [int(v) for v in found]
+        else:
+            sat_box = [
+                int(min(a, b)) if k % 2 == 0 else int(max(a, b))
+                for k, (a, b) in enumerate(zip(sat_box, found, strict=True))
+            ]
+    if sat_box is not None:
+        # Pad by the halo radius so every bead's dilated box below lies inside it.
+        oz, oy, ox = max(0, sat_box[0] - r_z), max(0, sat_box[2] - r_xy), max(0, sat_box[4] - r_xy)
+        ez, ey, ex = min(n_z, sat_box[1] + r_z), min(n_y, sat_box[3] + r_xy), min(n_x, sat_box[5] + r_xy)
+        sat = np.asarray(vol3d[oz:ez, oy:ey, ox:ex]) >= sat_thr
+        # Only a handful of beads exist (16 on a real 702-plane volume, ~6000
+        # saturated voxels), so work in a padded box per bead rather than running a
+        # distance transform over 690M voxels.
+        lab_sat, n_sat = ndi.label(sat)
+        for comp_slice in ndi.find_objects(lab_sat):
+            if comp_slice is None:
+                continue
+            zs, ys, xs = comp_slice
+            z_lo_b, z_hi_b = max(0, oz + zs.start - r_z), min(n_z, oz + zs.stop + r_z)
+            y_lo_b, y_hi_b = max(0, oy + ys.start - r_xy), min(n_y, oy + ys.stop + r_xy)
+            x_lo_b, x_hi_b = max(0, ox + xs.start - r_xy), min(n_x, ox + xs.stop + r_xy)
+            seed = sat[z_lo_b - oz : z_hi_b - oz, y_lo_b - oy : y_hi_b - oy, x_lo_b - ox : x_hi_b - ox]
+            if not seed.any():
+                continue
+            # Anisotropy-aware distance: sampling scales each axis into microns.
+            dist = ndi.distance_transform_edt(
+                ~seed, sampling=(float(voxel_z_um or voxel_xy_um), float(voxel_xy_um), float(voxel_xy_um))
+            )
+            # EXCLUDE from the projection rather than overwrite. The halo reaches
+            # ~4.5 um, which is a 9 um ball -- nucleus-sized -- so writing the slice
+            # background into it punches a flat patch of dead tissue into the MIP
+            # (verified against the unmasked projection at the same vmax, which has
+            # no such patches). NaN drops these voxels out of the nanmax below, so
+            # the ray still reports whatever real signal lies in front of or behind
+            # the bead.
+            exclusions.append((z_lo_b, y_lo_b, x_lo_b, dist <= float(BEAD_HALO_DILATE_UM)))
+        del lab_sat, sat
+
+    # Both projections are per z-plane, so building them one z-chunk at a time is
+    # exact and holds only one chunk as float32.
+    xz = np.empty((n_z, n_x), dtype=np.float32)
+    yz = np.empty((n_z, n_y), dtype=np.float32)
+    for z0 in range(0, n_z, step):
+        z1 = min(n_z, z0 + step)
+        chunk = np.array(vol3d[z0:z1], dtype=np.float32)  # always a copy: NaN is written in
+        for bz, by, bx, halo in exclusions:
+            lo, hi = max(z0, bz), min(z1, bz + halo.shape[0])
+            if lo < hi:
+                chunk[lo - z0 : hi - z0, by : by + halo.shape[1], bx : bx + halo.shape[2]][halo[lo - bz : hi - bz]] = (
+                    np.nan
+                )
+        with warnings.catch_warnings():
+            # An all-NaN ray is legitimate (a bead against empty background) and comes
+            # back as NaN, which is filled with the slice background just below.
+            warnings.simplefilter("ignore", category=RuntimeWarning)
+            xz[z0:z1] = np.nanmax(chunk, axis=1)
+            yz[z0:z1] = np.nanmax(chunk, axis=2)
+    bg_col = np.asarray(bg, dtype=np.float32)
+    xz = np.where(np.isfinite(xz), xz, bg_col[:, None])
+    yz = np.where(np.isfinite(yz), yz, bg_col[:, None])
+
+    # Scale from the MIPs, not the volume: a percentile over the volume is
+    # background, because nuclei occupy well under 1% of voxels, and it renders
+    # every nucleus blown out. The projection is what the page displays and is
+    # where the nuclei actually dominate. Restrict to the nuclei z-band when that
+    # band is a plausible one -- a band covering a tiny slice of the stack is the
+    # signature of a z-range that locked onto debris, and scaling to it would hide
+    # exactly the failure this page exists to show.
+    lo = max(0, min(int(nz_lo), n_z - 1))
+    hi = max(lo + 1, min(int(nz_hi) + 1, n_z))
+    use_band = (hi - lo) >= max(3, int(0.05 * n_z))
+    ref = (
+        np.concatenate([xz[lo:hi].ravel(), yz[lo:hi].ravel()]) if use_band else np.concatenate([xz.ravel(), yz.ravel()])
+    )
+    vmax = float(np.percentile(ref, 99.5)) if ref.size else 1.0
+    if not np.isfinite(vmax) or vmax <= 0:
+        vmax = float(max(xz.max(), yz.max())) if xz.size else 1.0
+    return xz, yz, float(vmax)
+
+
+def _draw_beam_axis_arrow(ax, slope: float, n_lat: int, n_z: int, arrow_sign: float) -> None:
+    """Draw a fixed-length beam-axis arrow centred in an MIP panel.
+
+    The beam axis is ``lateral(z) = centre + slope * (z - z_centre)``. Drawing it
+    by its two endpoints at z=0 and z=Z-1 puts the arrow head at
+    ``centre + slope * Z/2`` laterally, which leaves the panel entirely once
+    |slope| exceeds ``n_lat / n_z``: a real m_x of -4.928 over 702 z-planes lands
+    at x=-1225 and x=+2230 on a panel spanning x=[0, 1000]. The arrow is then
+    invisible AND its label -- matplotlib does not clip text to the axes -- is
+    drawn far outside, which is what tight_layout was reserving half the figure
+    width for.
+
+    So take the *direction* from the slope and the *length* from the panel: two
+    points either side of centre are mapped through ``transLimits`` (which honours
+    the inverted y of ``origin="upper"``), normalised, and redrawn as a fixed
+    fraction of the panel. The arrow then always renders, at a readable size, and
+    still points the right way.
+    """
+    z_centre, lat_centre = n_z / 2.0, n_lat / 2.0
+    dz = max(n_z / 4.0, 1.0)
+    lo = ax.transLimits.transform((lat_centre - slope * dz, z_centre - dz))
+    hi = ax.transLimits.transform((lat_centre + slope * dz, z_centre + dz))
+
+    dx, dy = (hi[0] - lo[0]), (hi[1] - lo[1])
+    if arrow_sign <= 0:
+        dx, dy = -dx, -dy
+    norm = float(np.hypot(dx, dy))
+    if not np.isfinite(norm) or norm <= 0:
+        return
+    half = 0.17  # half the arrow length, in axes-fraction units
+    ux, uy = dx / norm * half, dy / norm * half
+
+    ax.annotate(
+        "",
+        xy=(0.5 + ux, 0.5 + uy),
+        xytext=(0.5 - ux, 0.5 - uy),
+        xycoords="axes fraction",
+        textcoords="axes fraction",
+        arrowprops={"arrowstyle": "-|>", "color": "red", "lw": 2.0, "mutation_scale": 20},
+    )
+    # Anchored to the panel, not to the arrow head: the head moves with the slope
+    # and collided with both the image and the nuclei-range legend (lower right).
+    ax.text(
+        0.03,
+        0.03,
+        "beam axis →\n(gain ↑ this way)",
+        transform=ax.transAxes,
+        color="red",
+        fontsize=8,
+        va="bottom",
+        ha="left",
+        bbox={"boxstyle": "round", "facecolor": "white", "alpha": 0.8, "edgecolor": "red"},
+    )
+
+
+def _draw_nuclei_z_band(ax, nz_lo: int, nz_hi: int) -> None:
+    """Mark the detected nuclei z-range with two labelled lines.
+
+    Two unexplained cyan dashes read as "what are the blue lines?", so the pair
+    carries ONE legend entry naming the range. Deliberately not a shaded span:
+    once the range detection was fixed the band covers most of the stack (46-545
+    of 702 on real data), and a fill over 70% of the panel tints the image it is
+    supposed to annotate.
+    """
+    ax.axhline(nz_lo, color="cyan", linestyle="--", linewidth=0.9, label=f"nuclei z-range {nz_lo}-{nz_hi}")
+    ax.axhline(nz_hi, color="cyan", linestyle="--", linewidth=0.9)
+
+
+def _time_stat_quantile(params: dict, q_hi_default: float) -> float:
+    """Signal percentile for the TIME curve (see ``zatt_time_hi_pct``)."""
+    try:
+        q = float(str(params.get("zatt_time_hi_pct", "")).strip())
+    except (TypeError, ValueError):
+        return float(q_hi_default)
+    if not math.isfinite(q) or not (0.0 < q <= 100.0):
+        return float(q_hi_default)
+    return q
+
+
+def _masked_hi_for_time(vol3d, P, q_hi: float, debris_mask: bool, bright_k: float, area_max: int):
+    """Per-slice q_hi for the TIME curve, with compact bright debris removed.
+
+    The time curve is ``median_z(hi - bg)`` per timepoint. Computed on raw
+    percentiles it tracks apoptotic bodies and calibration beads as well as the
+    interphase nuclei it is meant to follow — and apoptotic load grows over a long
+    series, so the curve can rise at the tail and drag the photobleach fit with it.
+    The z-gain path already masks this signal; the time path did not, so the two
+    fits were built on different data from the same volume.
+
+    Returns ``P[1]`` unchanged when masking is off, so the old behaviour is exactly
+    recoverable.
+    """
+    if not debris_mask:
+        return P[1]
+    return _apoptotic_masked_hi(vol3d, P[0], P[4], float(q_hi), float(bright_k), int(area_max), hi_fallback=P[1])
+
+
 def estimate_time_stat(
     arr,
     q_bg: float,
@@ -1881,7 +2592,10 @@ def estimate_time_stat(
     snr_lo_q: float,
     snr_hi_q: float,
     z_indices: np.ndarray | None = None,
-) -> tuple[float, float, np.ndarray | None]:
+    debris_mask: bool = False,
+    debris_bright_k: float = 2.0,
+    debris_area_max: int = 951,
+) -> tuple[float, float, np.ndarray | None, float]:
     r"""Return (median_z(\hat{Δ}_z), median_z SNR, z_indices_used) for the file.
 
     Parameters
@@ -1899,7 +2613,7 @@ def estimate_time_stat(
     """
     z_indices_used = None
 
-    def _one(vol3d) -> tuple[float, float]:
+    def _one(vol3d) -> tuple[float, float, float]:
         nonlocal z_indices_used
         Z = vol3d.shape[0]
         if prepass_fast:
@@ -1913,28 +2627,38 @@ def estimate_time_stat(
                     else np.linspace(0, Z - 1, nz_samples).round().astype(int)
                 )
             z_indices_used = z_idx  # Record which z-planes were used
+            sub = vol3d[z_idx]
             P = _percentiles_multi_chunked(
-                vol3d[z_idx], [q_bg, q_hi, snr_lo_q, snr_hi_q], use_gpu, xy_stride=xy_stride, z_chunk=z_chunk
+                sub, [q_bg, q_hi, snr_lo_q, snr_hi_q, 90.0], use_gpu, xy_stride=xy_stride, z_chunk=z_chunk
             )
-            stat = (P[1] - P[0]).astype(np.float32)
+            hi_t = _masked_hi_for_time(sub, P, q_hi, debris_mask, debris_bright_k, debris_area_max)
+            stat = (hi_t - P[0]).astype(np.float32)
             noise_sigma = 0.5 * np.clip(P[3] - P[2], 1e-6, None).astype(np.float32)
             stat_model = _smooth_1d(stat, model=z_model, window=5)
             snr_z = stat / np.clip(noise_sigma, 1e-6, None)
-            return float(xp_median(stat_model)), float(xp_median(snr_z))
+            return float(xp_median(stat_model)), float(xp_median(snr_z)), float(xp_median(noise_sigma))
         # Full z-stack mode (no subsampling)
         z_indices_used = np.arange(Z, dtype=int)
-        P = _percentiles_multi_chunked(vol3d, [q_bg, q_hi, snr_lo_q, snr_hi_q], use_gpu, xy_stride=1, z_chunk=z_chunk)
-        stat = (P[1] - P[0]).astype(np.float32)
+        P = _percentiles_multi_chunked(
+            vol3d, [q_bg, q_hi, snr_lo_q, snr_hi_q, 90.0], use_gpu, xy_stride=1, z_chunk=z_chunk
+        )
+        hi_t = _masked_hi_for_time(vol3d, P, q_hi, debris_mask, debris_bright_k, debris_area_max)
+        stat = (hi_t - P[0]).astype(np.float32)
         noise_sigma = 0.5 * np.clip(P[3] - P[2], 1e-6, None).astype(np.float32)
         stat_model = _smooth_1d(stat, model=z_model, window=9)
         snr_z = stat / np.clip(noise_sigma, 1e-6, None)
-        return float(xp_median(stat_model)), float(xp_median(snr_z))
+        return float(xp_median(stat_model)), float(xp_median(snr_z)), float(xp_median(noise_sigma))
 
     if arr.ndim == 4:
         vals = [_one(arr[c]) for c in range(arr.shape[0])]
-        return float(np.median([v[0] for v in vals])), float(np.median([v[1] for v in vals])), z_indices_used
-    stat, snr = _one(arr)
-    return stat, snr, z_indices_used
+        return (
+            float(np.median([v[0] for v in vals])),
+            float(np.median([v[1] for v in vals])),
+            z_indices_used,
+            float(np.median([v[2] for v in vals])),
+        )
+    stat, snr, noise = _one(arr)
+    return stat, snr, z_indices_used, noise
 
 
 def choose_time_model(
@@ -1943,6 +2667,7 @@ def choose_time_model(
     time_edge_trim: int = 3,
     auto_exp_margin: float = 0.98,
     time_fit_auto: str = "max",
+    phase_covariate: np.ndarray | None = None,
 ) -> tuple[str, np.ndarray, np.ndarray, float, float, float, float, int]:
     """Return (model_name, model_exp, model_ma, rmse_exp, rmse_ma, exp_a, exp_b, t_peak).
 
@@ -1958,6 +2683,36 @@ def choose_time_model(
       exponentials is dropped — once the fit is constrained to the decay
       tail, the exp is monotonic by construction (and if not, the RMSE
       comparison alone still picks "ma" for noisy tails).
+    - ``phase_covariate`` separates photobleaching from CELL-CYCLE periodicity.
+      In a proliferating spheroid H2B mean intensity roughly doubles from G1 to
+      G2 as DNA replicates, and condensed mitotic chromatin is brighter again, so
+      a population that cycles in step imposes a slow oscillation on top of the
+      bleaching decay. When the record is only about one cycle long the two are
+      not separable in frequency space — the cycle fundamental lands in the first
+      non-DC bin, exactly where a finite-window exponential puts its own power —
+      so filtering cannot recover the decay. Supplying a MEASURED per-timepoint
+      phase proxy instead turns it into ordinary least squares with a nuisance
+      regressor:
+
+          log stat(t) = a + b*t + c*phase(t)
+
+      ``b`` is then the bleaching rate with the cycle's contribution absorbed by
+      ``c``, and the returned exp model is evaluated at ``c=0`` — i.e. the decay
+      with the cycle projected out. This needs no periodicity assumption, no
+      estimate of the period, and is unaffected by the series starting at an
+      arbitrary phase. Pass ``None`` to keep the plain two-parameter fit.
+
+      **The covariate MUST NOT be derived from intensity.** The whole correction
+      to ``b`` comes from the covariate's linear-in-``t`` projection, so any
+      OTHER monotonic content in it is charged to the cycle and stolen from the
+      bleaching estimate. An intensity-derived proxy always carries such content,
+      because the thing being measured is itself bleaching: calibration beads
+      bleach, so a bead-contaminated brightness ratio drifts with time, and
+      apoptotic load accumulates over a long series. Use a COUNT — nuclei per
+      timepoint, or division events per timepoint from tracking. A count does not
+      bleach, so its only trend is the biology. Detrending the covariate to
+      sanitise it does not work: it makes the regressor orthogonal to ``t`` and
+      the fit reduces exactly to the two-parameter case.
     """
     n = len(stats_t)
     idx_full = np.arange(n, dtype=np.float32)
@@ -1982,12 +2737,47 @@ def choose_time_model(
         if n - 2 * et < 3:
             et = 0
         fit_lo, fit_hi = et, n - et
+    # Match the z implementation: fit the OBSERVED series over the restricted
+    # range, with the index centred at fit_lo. Fitting the MA-smoothed series
+    # instead (as this did) makes the exponential chase the smoother's own output
+    # rather than the data, and leaves `a` anchored at t=0 — far outside the fit
+    # window — which conditions the intercept badly on a long series.
     idx = np.arange(fit_lo, fit_hi, dtype=np.float32)
-    y = np.log(np.clip(s_for_fit[fit_lo:fit_hi], 1e-9, None))
+    y = np.log(np.clip(stats_t[fit_lo:fit_hi], 1e-9, None))
     if len(idx) == 0:
         idx = idx_full
-        y = np.log(np.clip(s_for_fit, 1e-9, None))
-    b, a = np.polyfit(idx, y, 1)
+        y = np.log(np.clip(stats_t, 1e-9, None))
+        fit_lo = 0
+    x_centred = idx - float(fit_lo)
+    ph_fit = None
+    if phase_covariate is not None:
+        ph_all = np.asarray(phase_covariate, dtype=np.float64)
+        if ph_all.shape == (n,) and np.all(np.isfinite(ph_all)):
+            seg = ph_all[int(idx[0]) : int(idx[-1]) + 1]
+            # A covariate with no variation over the fit window carries no
+            # information and makes the design matrix rank-deficient.
+            if seg.size == len(idx) and float(np.ptp(seg)) > 1e-12:
+                # Centre only -- deliberately NOT detrended. The correction to b
+                # comes entirely from the covariate's linear-in-t projection, so
+                # removing that projection makes the regressor orthogonal to t and
+                # the estimate of b provably identical to the plain fit. (Verified:
+                # a detrended covariate reproduces the two-parameter result to
+                # every digit.) The covariate has to carry the trend to be useful,
+                # which is exactly why it must not carry anything ELSE that trends
+                # -- see the caller contract in the docstring.
+                ph_fit = seg - float(np.mean(seg))
+    if ph_fit is not None:
+        design = np.column_stack([np.ones_like(x_centred, dtype=np.float64), x_centred.astype(np.float64), ph_fit])
+        coef, *_ = np.linalg.lstsq(design, y.astype(np.float64), rcond=None)
+        a, b = float(coef[0]), float(coef[1])
+    else:
+        b, a = np.polyfit(x_centred, y, 1)
+    # The fit is centred at fit_lo; every consumer of exp_a (the reuse path's
+    # exp(a + b*t), the plot label) evaluates at absolute t, so return the
+    # intercept at t=0.
+    a = float(a) - float(b) * float(fit_lo)
+    # Evaluated with the phase term at its mean (zero after centring), so the
+    # curve shown and scored is the bleaching decay with the cycle projected out.
     model_exp = np.exp(a + b * idx_full).astype(np.float32)
     if t_peak > 0:
         # Hold the exp model constant at the peak value for t < t_peak so
@@ -1997,8 +2787,13 @@ def choose_time_model(
     # RMSE calculation: Use smoothed data for exp (since fit was on smoothed data)
     # This ensures RMSE reflects actual fit quality, not mismatch with noisy raw data.
     # For MA, use raw data since MA inherently handles noise.
-    rmse_exp = _rmse_log(s_for_fit, model_exp)  # Compare smoothed to smoothed-fit
-    rmse_ma = _rmse_log(stats_t, model_ma)  # Compare raw to MA (which is itself a smoother)
+    # Score BOTH models against the same observed series. Comparing the exp to the
+    # smoothed data while comparing the MA to the raw data is apples-to-oranges:
+    # the MA is scored on how well it smooths (it reproduces its own input nearly
+    # exactly) and the exp on how well it models, so the selector was structurally
+    # biased toward "ma" regardless of which described the decay better.
+    rmse_exp = _rmse_log(stats_t, model_exp)
+    rmse_ma = _rmse_log(stats_t, model_ma)
     use_exp = rmse_exp <= float(auto_exp_margin) * rmse_ma
     return (
         "exp" if use_exp else "ma",
@@ -2180,11 +2975,17 @@ def _regenerate_plots_from_diag(
                 ax1.set_xlabel("time index")
                 ax1.set_ylabel("median_z(Δ̂_z)")
                 # Right axis for SNR if available
-                snr_t = d.get("snr_t", None)
+                # Prefer the fixed-floor CNR so this axis means the same thing as
+                # the z page's "CNR (vs fixed noise floor)". Falls back to the old
+                # per-timepoint SNR for diagnostics written before cnr_t existed.
+                snr_t = d.get("cnr_t", None)
+                cnr_axis = snr_t is not None
+                if snr_t is None:
+                    snr_t = d.get("snr_t", None)
                 ax2 = ax1.twinx()
                 if snr_t is not None and not (isinstance(snr_t, float) and np.isnan(snr_t)):
-                    ax2.plot(t, snr_t, color="purple", linestyle="--", label="SNR")
-                    ax2.set_ylabel("SNR (median_z)")
+                    ax2.plot(t, snr_t, color="purple", linestyle="--", label="CNR pre" if cnr_axis else "SNR")
+                    ax2.set_ylabel("CNR (vs fixed noise floor)" if cnr_axis else "SNR (median_z)")
                 # Compose equation text
                 exp_txt = (
                     f"exp: y = exp({a:.3g} + {b:.3g}·t)  |  RMSE={rmse_exp:.4g}"
@@ -2637,13 +3438,24 @@ def _run_z_normalization(
 
             stats_t: list[float] = []
             snr_t: list[float] = []
+            noise_t: list[float] = []
             z_indices_cache: np.ndarray | None = None  # Cache z-plane indices for consistency
             for p in tqdm(lst, desc=f"[Prepass] {ch}"):
                 arr = _open_stack(p, read_memmap)
-                s, snr, z_idx_used = estimate_time_stat(
+                # (d) Cycle-robust signal quantile for the TIME curve. q_hi is p99.5,
+                # which rides the brightest voxels in the volume — and in a
+                # proliferating spheroid those are the cell-cycle-driven ones: H2B
+                # roughly doubles from G1 to G2 as DNA replicates, and condensed
+                # mitotic chromatin is 2-4x an interphase nucleus. A lower quantile
+                # tracks the G1/interphase population instead, so the curve carries
+                # far less of the oscillation the bleaching fit has to compete with.
+                # The z-gain path keeps q_hi: there the top of the distribution is
+                # what the correction has to preserve.
+                _tq = _time_stat_quantile(params_dict or {}, float(q_hi))
+                s, snr, z_idx_used, noise_med = estimate_time_stat(
                     arr,
                     q_bg,
-                    q_hi,
+                    _tq,
                     z_model,
                     use_gpu,
                     prepass_fast,
@@ -2653,6 +3465,11 @@ def _run_z_normalization(
                     snr_lo_q,
                     snr_hi_q,
                     z_indices=z_indices_cache,
+                    # Same debris settings the z-gain path uses, so the time fit
+                    # and the z fit are built on the same signal from one volume.
+                    debris_mask=_parse_bool_param((params_dict or {}).get("zatt_debris_mask"), True),
+                    debris_bright_k=float((params_dict or {}).get("zatt_debris_bright_k", 2.0) or 2.0),
+                    debris_area_max=_debris_area_px(params_dict or {}),
                 )
                 # Cache z_indices from first file for consistent sampling across all timepoints
                 if z_indices_cache is None and z_idx_used is not None:
@@ -2660,9 +3477,28 @@ def _run_z_normalization(
                     logging.info(f"  [Ch{ch}] Using z-planes: {z_indices_cache.tolist()} (cached for all timepoints)")
                 stats_t.append(s)
                 snr_t.append(snr)
+                noise_t.append(noise_med)
                 del arr
             stats_t = np.asarray(stats_t, dtype=np.float32)
+            # No phase covariate is passed here. The only proxy computable at
+            # preprocessing time is a ratio of intensity percentiles, and this
+            # stack contains calibration beads, which bleach -- so its trend is
+            # part photobleaching and feeding it would charge real bleaching to
+            # the cycle term. A valid covariate must be count-based; see the
+            # contract in choose_time_model's docstring.
             snr_t = np.asarray(snr_t, dtype=np.float32)
+            # Detectability CNR on the SAME definition the z overlay uses: the
+            # signal over a single FIXED noise floor (see _fixed_noise_floor).
+            # The per-timepoint SNR plotted before divided by that timepoint's own
+            # noise, which makes it invariant to exactly the change the time gain
+            # applies — so the axis could not show what the correction bought.
+            # np.asarray on BOTH sides: `stats_t` is first bound as list[float] and
+            # rebound to an ndarray above, and mypy keeps the first binding — the
+            # "one name, two types" trap. Converting explicitly here keeps this line
+            # honest without renaming a variable used throughout the function.
+            cnr_t = (
+                np.asarray(stats_t, dtype=np.float32) / _fixed_noise_floor(np.asarray(noise_t, dtype=np.float32))
+            ).astype(np.float32)
             fallback_reason = ""
             if time_model == "auto":
                 (
@@ -2675,7 +3511,11 @@ def _run_z_normalization(
                     exp_b,
                     t_peak,
                 ) = choose_time_model(
-                    stats_t, time_window, time_edge_trim, time_auto_exp_margin, time_fit_auto=time_fit_auto
+                    stats_t,
+                    time_window,
+                    time_edge_trim,
+                    time_auto_exp_margin,
+                    time_fit_auto=time_fit_auto,
                 )
                 stats_model = model_exp if chosen == "exp" else model_ma
                 if chosen == "ma":
@@ -2693,7 +3533,11 @@ def _run_z_normalization(
                     exp_b,
                     t_peak,
                 ) = choose_time_model(
-                    stats_t, time_window, time_edge_trim, time_auto_exp_margin, time_fit_auto=time_fit_auto
+                    stats_t,
+                    time_window,
+                    time_edge_trim,
+                    time_auto_exp_margin,
+                    time_fit_auto=time_fit_auto,
                 )
                 rmse_exp = _rmse_log(stats_t, model_exp)
                 rmse_ma = _rmse_log(stats_t, model_ma)
@@ -2758,6 +3602,7 @@ def _run_z_normalization(
                 "exp_a": float(exp_a),
                 "exp_b": float(exp_b),
                 "snr_t": snr_t,
+                "cnr_t": cnr_t,
                 "z_indices": z_indices_cache,
                 "t_peak": int(t_peak),
                 "time_model_requested": time_model,
@@ -2872,6 +3717,27 @@ def _run_z_normalization(
                 P_seed = _percentiles_multi_chunked(vol3d, qs_seed, use_gpu, xy_stride=full_xy_stride, z_chunk=z_chunk)
                 hi_seed = P_seed[0]
                 if nuclei_zrange_auto and (nuclei_z_lo is None or nuclei_z_hi is None):
+                    # Mask compact bright debris BEFORE locating the nuclei z-range.
+                    # detect_nuclei_z_range thresholds the per-z p99.5 curve, and a
+                    # calibration bead is a p99.5-saturating object, so raw seed
+                    # percentiles keep bead-only planes above the threshold and the
+                    # range runs to the end of the stack. That range is then treated
+                    # as authoritative (z_fit_end = eff_z_hi), which is how a ~12x
+                    # gain ended up extrapolated onto bead-and-noise planes.
+                    _seed_params = params_dict or {}
+                    if _parse_bool_param(_seed_params.get("zatt_debris_mask"), True):
+                        P_bg = _percentiles_multi_chunked(
+                            vol3d, [q_bg, 90.0], use_gpu, xy_stride=full_xy_stride, z_chunk=z_chunk
+                        )
+                        hi_seed = _apoptotic_masked_hi(
+                            vol3d,
+                            P_bg[0],
+                            P_bg[1],
+                            float(q_hi),
+                            float(_seed_params.get("zatt_debris_bright_k", 2.0) or 2.0),
+                            _debris_area_px(_seed_params),
+                            hi_fallback=hi_seed,
+                        )
                     nz_lo, nz_hi = detect_nuclei_z_range(hi_seed, hi_frac=float(nuclei_hi_frac))
                 else:
                     nz_lo = int(nuclei_z_lo) if nuclei_z_lo is not None else 0
@@ -2879,17 +3745,44 @@ def _run_z_normalization(
                 # Reuse pre-detected tilt for this channel when available.
                 tilt = lattice_tilt_cache.get(c_label)
                 if tilt is None:
+                    _tilt_params = params_dict or {}
                     m_x, m_y, angle_deg = estimate_lattice_tilt(
-                        vol3d, nz_lo, nz_hi, use_gpu=use_gpu, xy_stride=max(2, full_xy_stride)
+                        vol3d,
+                        nz_lo,
+                        nz_hi,
+                        use_gpu=use_gpu,
+                        xy_stride=max(2, full_xy_stride),
+                        debris_area_max=(
+                            _debris_area_px(_tilt_params)
+                            if _parse_bool_param(_tilt_params.get("zatt_debris_mask"), True)
+                            else 0
+                        ),
+                        expected_slope_mag=expected_lattice_slope_magnitude(_tilt_params),
                     )
                     lattice_tilt_cache[c_label] = (m_x, m_y, angle_deg, nz_lo, nz_hi)
                     if c_label not in lattice_first_arr_cache:
                         # Keep a single z-projection (max along y) of the first
-                        # volume per channel for the QC PDF axis overlay.
-                        a = np.asarray(vol3d, dtype=np.float32)
+                        # volume per channel for the QC PDF axis overlay, with
+                        # beads/debris suppressed so the display contrast is set by
+                        # the nuclei rather than by saturated beads.
+                        _mip_params = params_dict or {}
+                        _xz, _yz, _vmax = _debris_suppressed_mips(
+                            vol3d,
+                            float(q_bg),
+                            float(_mip_params.get("zatt_debris_bright_k", 2.0) or 2.0),
+                            _debris_area_px(_mip_params),
+                            int(nz_lo),
+                            int(nz_hi),
+                            use_gpu,
+                            full_xy_stride,
+                            z_chunk,
+                            voxel_xy_um=float(_mip_params.get("voxel_xy_um", 0.145) or 0.145),
+                            voxel_z_um=float(_mip_params.get("voxel_z_um", 0.0) or 0.0),
+                        )
                         lattice_first_arr_cache[c_label] = {
-                            "xz_mip": a.max(axis=1).astype(np.float32),
-                            "yz_mip": a.max(axis=2).astype(np.float32),
+                            "xz_mip": _xz,
+                            "yz_mip": _yz,
+                            "mip_vmax": float(_vmax),
                             "m_x": float(m_x),
                             "m_y": float(m_y),
                             "angle_deg": float(angle_deg),
@@ -2998,8 +3891,10 @@ def _run_z_normalization(
                     gain_taper_width=int(_zpd.get("zatt_gain_taper_width", 4)),
                     # Per-slice apoptotic/mitotic object masking from the fit signal.
                     debris_mask=_parse_bool_param(_zpd.get("zatt_debris_mask"), True),
-                    debris_bright_k=float(_zpd.get("zatt_debris_bright_k", 2.0)),
-                    debris_area_max=int(_zpd.get("zatt_debris_area_max", 60)),
+                    debris_clamp_fit_end=_parse_bool_param(_zpd.get("zatt_debris_clamp_fit_end"), True),
+                    debris_clamp_frac=float(_zpd.get("zatt_debris_clamp_frac", 0.1) or 0.1),
+                    debris_bright_k=float(_zpd.get("zatt_debris_bright_k", 2.0) or 2.0),
+                    debris_area_max=_debris_area_px(_zpd),
                 )
 
             # Clamp total gain (z × t) to max_gain so the widget controls the
@@ -3326,11 +4221,20 @@ def _run_z_normalization(
                 if 0 < t_peak < len(stats_t) - 1:
                     ax1.axvline(t_peak, color="k", linestyle=":", linewidth=1, label=f"t_peak={t_peak}")
                 ax1.set_ylabel("median_z(Δ̂_z)")
-                snr_t = d.get("snr_t", None)
+                # Prefer the fixed-floor CNR so this axis means the same thing as
+                # the z page's "CNR (vs fixed noise floor)" and as the sibling
+                # time-curve plot. Falls back to the old per-timepoint SNR for
+                # diagnostics written before cnr_t existed.
+                snr_t = d.get("cnr_t", None)
+                cnr_axis = snr_t is not None
+                if snr_t is None:
+                    snr_t = d.get("snr_t", None)
                 ax2 = ax1.twinx()
                 if snr_t is not None and not (isinstance(snr_t, float) and np.isnan(snr_t)):
-                    ax2.plot(t, snr_t, color="purple", linestyle="--", alpha=0.8, label="SNR")
-                    ax2.set_ylabel("SNR (median_z)")
+                    ax2.plot(
+                        t, snr_t, color="purple", linestyle="--", alpha=0.8, label="CNR pre" if cnr_axis else "SNR"
+                    )
+                    ax2.set_ylabel("CNR (vs fixed noise floor)" if cnr_axis else "SNR (median_z)")
                 exp_txt = (
                     f"exp: y = exp({a:.3g} + {b:.3g}·t)  |  RMSE={rmse_exp:.4g}"
                     if np.isfinite(a) and np.isfinite(b)
@@ -3394,93 +4298,38 @@ def _run_z_normalization(
                     # toward the high-gain end.
                     alpha = float(cache.get("oblique_alpha", -1.0))
                     arrow_sign = -1.0 if alpha > 0 else 1.0  # +1 = head at high-z end
-                    fig3, (axxz, axyz) = plt.subplots(1, 2, figsize=(10.0, 5.0))
-                    # ---- XZ MIP (max-projection orthogonal to beam in y) ----
-                    vmax_xz = float(np.percentile(xz, 99.5)) if xz.size else 1.0
-                    axxz.imshow(xz, cmap="gray", origin="upper", aspect="auto", vmax=vmax_xz)
-                    axxz.set_title(f"XZ MIP (max along y) — m_x={m_x:.3f}")
-                    axxz.set_xlabel("x")
-                    axxz.set_ylabel("z")
-                    x_centre = Wc / 2.0
-                    # The two endpoints of the beam axis through the frame centre.
-                    z_top, z_bot = 0.0, float(Zc - 1)
-                    x_top = x_centre + m_x * (z_top - Zc / 2.0)
-                    x_bot = x_centre + m_x * (z_bot - Zc / 2.0)
-                    if arrow_sign > 0:
-                        start_xz, end_xz = (x_top, z_top), (x_bot, z_bot)
-                    else:
-                        start_xz, end_xz = (x_bot, z_bot), (x_top, z_top)
-                    axxz.annotate(
-                        "",
-                        xy=end_xz,
-                        xytext=start_xz,
-                        arrowprops={
-                            "arrowstyle": "-|>",
-                            "color": "red",
-                            "lw": 2.0,
-                            "mutation_scale": 20,
-                        },
-                    )
-                    # Label sitting near the arrow head
-                    axxz.text(
-                        end_xz[0],
-                        end_xz[1],
-                        "  beam axis →\n  (gain ↑ this way)",
-                        color="red",
-                        fontsize=8,
-                        va="center",
-                        ha="left",
-                        bbox={"boxstyle": "round", "facecolor": "white", "alpha": 0.7, "edgecolor": "red"},
-                    )
-                    axxz.axhline(nz_lo, color="cyan", linestyle="--", linewidth=0.8, label=f"nuclei z_lo={nz_lo}")
-                    axxz.axhline(nz_hi, color="cyan", linestyle="--", linewidth=0.8, label=f"nuclei z_hi={nz_hi}")
-                    axxz.legend(loc="lower right", fontsize=8)
-
-                    # ---- YZ MIP (max-projection orthogonal to beam in x) ----
-                    vmax_yz = float(np.percentile(yz, 99.5)) if yz.size else 1.0
-                    axyz.imshow(yz, cmap="gray", origin="upper", aspect="auto", vmax=vmax_yz)
-                    axyz.set_title(f"YZ MIP (max along x) — m_y={m_y:.3f}")
-                    axyz.set_xlabel("y")
-                    axyz.set_ylabel("z")
-                    y_centre = Hc / 2.0
-                    y_top = y_centre + m_y * (z_top - Zc2 / 2.0)
-                    y_bot = y_centre + m_y * (z_bot - Zc2 / 2.0)
-                    if arrow_sign > 0:
-                        start_yz, end_yz = (y_top, z_top), (y_bot, z_bot)
-                    else:
-                        start_yz, end_yz = (y_bot, z_bot), (y_top, z_top)
-                    axyz.annotate(
-                        "",
-                        xy=end_yz,
-                        xytext=start_yz,
-                        arrowprops={
-                            "arrowstyle": "-|>",
-                            "color": "red",
-                            "lw": 2.0,
-                            "mutation_scale": 20,
-                        },
-                    )
-                    axyz.text(
-                        end_yz[0],
-                        end_yz[1],
-                        "  beam axis →\n  (gain ↑ this way)",
-                        color="red",
-                        fontsize=8,
-                        va="center",
-                        ha="left",
-                        bbox={"boxstyle": "round", "facecolor": "white", "alpha": 0.7, "edgecolor": "red"},
-                    )
-                    axyz.axhline(nz_lo, color="cyan", linestyle="--", linewidth=0.8, label=f"nuclei z_lo={nz_lo}")
-                    axyz.axhline(nz_hi, color="cyan", linestyle="--", linewidth=0.8, label=f"nuclei z_hi={nz_hi}")
-                    axyz.legend(loc="lower right", fontsize=8)
+                    vmax_disp = float(cache.get("mip_vmax", 0.0)) or None
+                    fig3, (axxz, axyz) = plt.subplots(1, 2, figsize=(11.0, 5.2))
+                    for ax_panel, mip, slope, lat_label, slope_label, n_lat in (
+                        (axxz, xz, m_x, "x", "m_x", Wc),
+                        (axyz, yz, m_y, "y", "m_y", Hc),
+                    ):
+                        vmax_panel = vmax_disp
+                        if vmax_panel is None:
+                            vmax_panel = float(np.percentile(mip, 99.5)) if mip.size else 1.0
+                        ax_panel.imshow(mip, cmap="gray", origin="upper", aspect="auto", vmax=vmax_panel)
+                        ax_panel.set_title(
+                            f"{lat_label.upper()}Z MIP (max along {'y' if lat_label == 'x' else 'x'})\n"
+                            f"{slope_label}={slope:.3f}",
+                            fontsize=9,
+                        )
+                        ax_panel.set_xlabel(lat_label)
+                        ax_panel.set_ylabel("z")
+                        _draw_beam_axis_arrow(ax_panel, slope, n_lat, Zc, arrow_sign)
+                        _draw_nuclei_z_band(ax_panel, nz_lo, nz_hi)
+                        ax_panel.legend(loc="upper right", fontsize=8, framealpha=0.85)
                     fig3.suptitle(
                         (
                             f"Lattice tilt validation (ch {ch_lab}) — angle≈{angle_deg:.1f}° "
-                            f"(voxel-index)  |  α={alpha:+.3g}  arrow → direction of increasing z-attenuation gain"
+                            f"(voxel-index)  |  α={alpha:+.3g}\n"
+                            "red arrow → direction of increasing z-attenuation gain; "
+                            "beads/debris masked so contrast is set by the nuclei"
                         ),
-                        fontsize=10,
+                        fontsize=9,
                     )
-                    fig3.tight_layout()
+                    # Leave room for the two-line suptitle; a bare tight_layout()
+                    # runs the panel titles into it.
+                    fig3.tight_layout(rect=(0.0, 0.0, 1.0, 0.90))
                     pdf.savefig(fig3)
                     # Also export the tilt-axis overlay as a standalone PNG so the
                     # detected beam axis can be verified without opening the QC PDF.
@@ -3513,7 +4362,11 @@ def _run_z_normalization(
                         fig2, (axz, axgz) = plt.subplots(
                             2, 1, figsize=(7.2, 6.0), sharex=True, gridspec_kw={"height_ratios": [3, 1]}
                         )
-                        tag = " [oblique]" if is_obl else ""
+                        # In oblique mode the fit lives on t = m_x*x + m_y*y + z, and
+                        # these per-z arrays are a frame-centre CUT through that field,
+                        # not the fitted curve. Saying so stops the z page and the
+                        # along-beam page from looking like they disagree.
+                        tag = " [oblique: frame-centre cut, fit is along-beam]" if is_obl else ""
                         title = f"Z overlays (ch {ch}, T{t_pick:02d}){tag} — fit_start={int(zz['z_fit_start'])}"
                         if zz.get("reused"):
                             title += " (reuse)"
@@ -3560,11 +4413,30 @@ def _run_z_normalization(
                         g_raw = zz.get("gain_z_raw")
                         g_clamp = zz.get("gain_z")
                         if g_raw is not None and g_clamp is not None:
-                            axgz.plot(z, np.asarray(g_raw, dtype=np.float32), color="#888", label="gain_z_raw")
-                            axgz.plot(
-                                z, np.asarray(g_clamp, dtype=np.float32), color="#1f77b4", label="gain_z (applied)"
-                            )
+                            g_raw_a = np.asarray(g_raw, dtype=np.float64)
+                            g_clamp_a = np.asarray(g_clamp, dtype=np.float64)
+                            axgz.plot(z, g_raw_a, color="#888", label="gain_z_raw")
+                            axgz.plot(z, g_clamp_a, color="#1f77b4", label="gain_z (applied)")
                             axgz.axhline(1.0, color="k", linestyle=":", linewidth=0.6)
+                            # Scale to the APPLIED curve. gain_z_raw is the uncapped
+                            # analytic gain; extrapolated off the fitted range it reaches
+                            # 1e38, and letting it drive the y-axis compressed the capped
+                            # curve -- the one that is actually applied -- onto the zero
+                            # line. Observed on a real lattice QC page: a "1e38" axis with
+                            # nothing else legible on it.
+                            _finite = g_clamp_a[np.isfinite(g_clamp_a)]
+                            if _finite.size:
+                                _lo, _hi_g = float(_finite.min()), float(_finite.max())
+                                _pad = max(0.05 * max(_hi_g - _lo, 1e-6), 0.02)
+                                axgz.set_ylim(min(_lo, 1.0) - _pad, max(_hi_g, 1.0) + _pad)
+                                _off = int(np.sum(np.isfinite(g_raw_a) & (g_raw_a > _hi_g + _pad)))
+                                if _off:
+                                    axgz.plot(
+                                        [],
+                                        [],
+                                        color="#888",
+                                        label=f"({_off} raw pts above axis — capped)",
+                                    )
                             # max_gain: legend-only proxy (no line across the axes)
                             axgz.plot(
                                 [],
@@ -3703,7 +4575,7 @@ def run_z_attenuation_correction(
     nuclei_hi_frac: float = 0.5,
     nuclei_z_lo: int | None = None,
     nuclei_z_hi: int | None = None,
-    dataset_modality: str = "epifluorescence",
+    dataset_modality: str | None = None,
     lattice_n_t_bins: int = 64,
     **kwargs,
 ) -> str:
@@ -3900,7 +4772,17 @@ def run_z_attenuation_correction(
         "nuclei_hi_frac": nuclei_hi_frac,
         "nuclei_z_lo": nuclei_z_lo,
         "nuclei_z_hi": nuclei_z_hi,
-        "dataset_modality": dataset_modality,
+        # ALWAYS route through resolution. EVERY orchestrator path reaches
+        # z-attenuation through this function WITHOUT passing dataset_modality,
+        # so a hardcoded "epifluorescence" default silently disabled the lattice
+        # oblique-axis correction and its XZ/YZ MIP QC page for the GUI and CLI
+        # alike. An explicit argument overrides the project param but is still
+        # resolved: ``or``-ing it in would pass a literal "auto" (or a typo)
+        # straight to consumers that only test == "lattice_lightsheet", which is
+        # the same silent epifluorescence fallback by another route.
+        "dataset_modality": _resolved_modality(
+            {**(params_dict or {}), "dataset_modality": dataset_modality} if dataset_modality else (params_dict or {})
+        ),
         "lattice_n_t_bins": lattice_n_t_bins,
         "workers": workers,
         "z_chunk": z_chunk,
@@ -4161,7 +5043,7 @@ def z_atten_batch_from_csv(
             nuclei_hi_frac=float(params.get("zatt_nuclei_hi_frac", 0.5)),
             nuclei_z_lo=_parse_optional_int(params.get("zatt_nuclei_z_lo")),
             nuclei_z_hi=_parse_optional_int(params.get("zatt_nuclei_z_hi")),
-            dataset_modality=str(params.get("dataset_modality", "epifluorescence")),
+            dataset_modality=_resolved_modality(params),
             lattice_n_t_bins=int(params.get("zatt_lattice_n_t_bins", 64)),
             channels_to_process=channels_to_process,
             params_dict=params,
@@ -4277,7 +5159,7 @@ def z_atten_batch_from_csv(
                     nuclei_hi_frac=float(params.get("zatt_nuclei_hi_frac", 0.5)),
                     nuclei_z_lo=_parse_optional_int(params.get("zatt_nuclei_z_lo")),
                     nuclei_z_hi=_parse_optional_int(params.get("zatt_nuclei_z_hi")),
-                    dataset_modality=str(params.get("dataset_modality", "epifluorescence")),
+                    dataset_modality=_resolved_modality(params),
                     lattice_n_t_bins=int(params.get("zatt_lattice_n_t_bins", 64)),
                     channels_to_process=channels_to_process,
                     params_dict=params,

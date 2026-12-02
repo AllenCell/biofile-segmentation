@@ -355,6 +355,8 @@ def denoise_all_channels_task(
     compile_model: bool = False,
     use_tensorrt: bool = False,
     trt_cache_dir: str | None = None,
+    gpu_tiler: bool = False,
+    trt_batch_size: int = 8,
     stall_timeout_s: float = 1800.0,
     max_runtime_s: float = 0.0,
     tp_stride: int = 1,
@@ -524,6 +526,12 @@ def denoise_all_channels_task(
         base_args.append("--use_tensorrt")
         if trt_cache_dir:
             base_args.extend(["--trt_cache_dir", str(trt_cache_dir)])
+    if gpu_tiler:
+        base_args.append("--gpu_tiler")
+        # The tiler batches `trt_batch_size` tiles per forward, so the engine's
+        # dynamic profile has to be built that wide; Cellpose's own loop only
+        # ever asks for 8 and works under any wider profile.
+        base_args.extend(["--trt_batch_size", str(int(trt_batch_size))])
 
     if mode == "constant":
         base_args.extend(["--mode", "constant"])
@@ -854,8 +862,20 @@ def denoise_all_channels_task(
                 files_found,
             )
         elif files_found > 0:
-            logger.warning(f"[{task_id}] Partial: {files_found}/{expected_total} files created")
-            return 0, f"[PARTIAL] {files_found}/{expected_total} files created", files_found
+            # A partial run used to return 0, so the stage reported success with
+            # half the dataset missing: a 200-timepoint series produced 101 files
+            # and the pipeline carried on as if complete. ``files_found`` counts
+            # only the pairs THIS run was asked for, so a resumed run that fills
+            # its gaps still lands in the ``== expected_total`` branch above —
+            # reaching here genuinely means the run did less than it was asked.
+            logger.error(f"[{task_id}] Partial: {files_found}/{expected_total} files created")
+            return (
+                1,
+                f"[PARTIAL] only {files_found} of {expected_total} files were created. "
+                f"Re-run to fill the gap (existing outputs are skipped), or check the "
+                f"subprocess log above for why the remaining {expected_total - files_found} were not written.",
+                files_found,
+            )
         else:
             logger.error(f"[{task_id}] No output files created")
             last_output = "\n".join(stdout_lines[-30:])
@@ -928,6 +948,47 @@ def resolve_channels_spec(
         if output_callback:
             output_callback("[WARNING] Could not detect channels, defaulting to [0]")
         return [0]
+
+
+def resolve_timepoints_for_range(input_path: Path, tp_range: tuple[int, int]) -> list[int]:
+    """Map a 1-based ``tp_range`` onto the timepoint numbers on disk.
+
+    Canonical staged files are named ``..._C<c>_T<t>.tif``, and ``<t>`` is the
+    acquisition's own numbering -- ``T0100``..``T0299`` for a series stitched
+    from TP100 onwards. Selections elsewhere in BFS2 (``tp_range``, the file
+    list's tp_start/tp_end) count 1..N instead, so the two only coincide when the
+    filenames happen to start at 1.
+
+    Returns the ``tp_range``-th through ``tp_range``-th available timepoints, in
+    file order. Falls back to the literal range when the directory holds no
+    parseable timepoints (an ND2/CZI input, or an empty directory), which keeps
+    the previous behaviour for every non-staged caller.
+    """
+    if not input_path.is_dir():
+        return list(range(tp_range[0], tp_range[1] + 1))
+
+    available = sorted(
+        {
+            int(m.group(1))
+            for f in input_path.rglob("*.tif*")
+            if (m := re.search(r"_T(\d+)\.(?:ome\.)?tiff?$", f.name, flags=re.IGNORECASE))
+        }
+    )
+    if not available:
+        return list(range(tp_range[0], tp_range[1] + 1))
+
+    start = max(1, tp_range[0]) - 1
+    stop = min(tp_range[1], len(available))
+    selected = available[start:stop]
+    if not selected:
+        logger.warning(
+            "resolve_timepoints_for_range: %s selects nothing from %d available timepoints (T%d-T%d)",
+            tp_range,
+            len(available),
+            available[0],
+            available[-1],
+        )
+    return selected
 
 
 def denoise_cp3_parallel(
@@ -1127,8 +1188,36 @@ def denoise_cp3_parallel(
     # Parse timepoints
     tp_range = parse_timepoint_range(params.get("tp_range", ""))
     if tp_range:
-        timepoints = list(range(tp_range[0], tp_range[1] + 1))
-        logger.info(f"  Timepoint range: {tp_range[0]}-{tp_range[1]} = {len(timepoints)} timepoint(s)")
+        # ``tp_range`` counts 1..N; the staged filenames carry whatever the
+        # acquisition numbered its timepoints. Both the task set below and the
+        # runner's own ``--tp_start/--tp_end`` filter compare against the T
+        # parsed out of the filename, so a series staged as T0100..T0299 met a
+        # window of 1..200 and silently processed only T0100..T0200 -- 101 of
+        # 200 files, then reported "Completed 101/101 tasks" because 101 was
+        # all it had been given.
+        timepoints = resolve_timepoints_for_range(input_path, tp_range)
+        if not timepoints:
+            # resolve_timepoints_for_range warns and returns [] when the 1..N
+            # window maps onto no file. Failing here with the range and what IS
+            # on disk beats the bare "min() iterable argument is empty" that the
+            # forwarded-range derivation below would otherwise raise.
+            msg = (
+                f"Timepoint range {tp_range[0]}-{tp_range[1]} selects no timepoints from "
+                f"{input_path}. The range counts 1..N over the timepoints actually present, so "
+                f"check it against the staged files (and that the earlier stage produced them)."
+            )
+            logger.error(f"[Parallel Denoise] {msg}")
+            if output_callback:
+                output_callback(f"[ERROR] {msg}")
+            return 1, Path(output_dir)
+        logger.info(
+            f"  Timepoint range: {tp_range[0]}-{tp_range[1]} = {len(timepoints)} timepoint(s)"
+            + (
+                f" -> filename T{min(timepoints):04d}-T{max(timepoints):04d}"
+                if timepoints and (min(timepoints), max(timepoints)) != tp_range
+                else ""
+            )
+        )
     else:
         # No timepoint range specified - process timepoint 0 only as safe default
         timepoints = [0]
@@ -1160,14 +1249,19 @@ def denoise_cp3_parallel(
     # Forensic record so we can see exactly which (ch, tp) pairs were planned
     # this run vs. what the existing-outputs pre-flight thought was already on
     # disk. Helps diagnose any future "stopped early" / "off-by-one" reports.
-    # `tp_range` can be None on the no-range fallback path (timepoints=[0]); in
-    # that case derive bounds from the actual `timepoints` list we built above.
-    requested_tp_start, requested_tp_end = (tp_range[0], tp_range[1]) if tp_range else (timepoints[0], timepoints[-1])
+    #
+    # Bounds come from `timepoints`, NOT from `tp_range`: `timepoints` already
+    # holds the on-disk filename numbering that `resolve_timepoints_for_range`
+    # mapped the 1..N window onto, and the runner applies --tp_start/--tp_end as
+    # a second filter against the T parsed out of the filename. Forwarding the
+    # logical 1-200 for a series staged as T0100..T0299 excluded every file and
+    # the run died with "no input files were discovered".
+    requested_tp_start, requested_tp_end = min(timepoints), max(timepoints)
     for ch, tps in sorted(channel_tasks.items()):
         gap_preview = ",".join(str(t) for t in tps[:8])
         more = "" if len(tps) <= 8 else f", ... ({len(tps) - 8} more)"
         logger.info(
-            f"[Parallel Denoise] Ch{ch} missing TPs (1-based, requested {requested_tp_start}-{requested_tp_end}, "
+            f"[Parallel Denoise] Ch{ch} missing TPs (requested {requested_tp_start}-{requested_tp_end}, "
             f"count={len(tps)}): [{gap_preview}{more}]"
         )
 
@@ -1251,6 +1345,8 @@ def denoise_cp3_parallel(
     # cache to the Cellpose model directory (<MODEL_DIR>/<model>_trt) — built
     # once and reused across datasets/runs, alongside the model itself.
     trt_cache_dir = str(params.get("denoise_trt_cache_dir", "") or "")
+    gpu_tiler = str(params.get("denoise_gpu_tiler", "false")).lower() in ("true", "1", "yes")
+    trt_batch_size = int(params.get("denoise_trt_batch_size", 36) or 36)
     # Watchdog knobs: kill a subprocess only after this many seconds of zero
     # new completions (a hang), never just because a large 3D volume is slow.
     # `denoise_max_runtime_s` is an optional absolute ceiling (0 = disabled).
@@ -1262,15 +1358,15 @@ def denoise_cp3_parallel(
         f"gpu_slots_per_device={gpu_slots}, compression={compression}, "
         f"max_inflight={max_inflight or 'auto'}, save_queue_depth={save_queue_depth or 'auto'}, "
         f"cudnn_benchmark={cudnn_benchmark}, use_bfloat16={use_bfloat16}, compile_model={compile_model}, "
-        f"use_tensorrt={use_tensorrt}, stall_timeout_s={stall_timeout_s:.0f}, "
+        f"use_tensorrt={use_tensorrt}, gpu_tiler={gpu_tiler}, stall_timeout_s={stall_timeout_s:.0f}, "
         f"max_runtime_s={'disabled' if not max_runtime_s else f'{max_runtime_s:.0f}'}"
         + (f", trt_cache_dir={trt_cache_dir}" if use_tensorrt else "")
     )
 
-    # Preserve the user-requested range so a partial completion at the tail
-    # doesn't shrink the window — `max(channel_tasks)` would silently drop the
-    # high TP whenever the only missing pair lies below it. `requested_tp_start`
-    # and `requested_tp_end` are derived above and tolerate `tp_range is None`.
+    # Preserve the full requested window so a partial completion at the tail
+    # doesn't shrink it — `max(channel_tasks)` would silently drop the high TP
+    # whenever the only missing pair lies below it. These are filename-space
+    # values (see the derivation above), which is what the runner filters on.
     global_tp_start, global_tp_end = requested_tp_start, requested_tp_end
     channels_to_process = list(channel_tasks.keys())
 
@@ -1320,6 +1416,8 @@ def denoise_cp3_parallel(
         "compile_model": compile_model,
         "use_tensorrt": use_tensorrt,
         "trt_cache_dir": trt_cache_dir,
+        "gpu_tiler": gpu_tiler,
+        "trt_batch_size": trt_batch_size,
         "stall_timeout_s": stall_timeout_s,
         "max_runtime_s": max_runtime_s,
     }

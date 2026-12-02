@@ -219,21 +219,30 @@ def _load_zstack_for_scene(
 
     # TIFF folder branch first — no bioio import required.
     if Path(file_path).is_dir():
-        from bfs2.io.tiff_folder import TiffFolderLayout, load_zstack_from_tiff_folder, scan_tiff_folder
+        from bfs2.io.tiff_folder import (
+            TiffFolderLayout,
+            load_zstack_from_tiff_folder,
+            resolve_absolute_timepoint,
+            scan_tiff_folder,
+        )
 
         layout = tiff_layout if tiff_layout is not None else TiffFolderLayout()
-        # filelist uses 1-based timepoints; TIF filenames typically encode the
-        # same convention, so pass through unchanged.
+        # ``timepoint`` is 0-based here (crop_params.crop_timepoint defaults to
+        # 0). It used to be passed straight through as the absolute filename
+        # ``T``, which only lines up when the filenames themselves start at 0:
+        # a ``T001..`` folder looked for a non-existent T=0, and a stitched
+        # ``TP100..TP299`` series matched nothing at all. Map it instead.
         try:
             df = cache.get("tiff_df") if cache is not None else None
-            if df is None and cache is not None:
+            if df is None:
                 # Scan the folder once per file and reuse for every scene (I20).
                 df = scan_tiff_folder(Path(file_path), layout)
-                cache["tiff_df"] = df
+                if cache is not None:
+                    cache["tiff_df"] = df
             return load_zstack_from_tiff_folder(
                 Path(file_path),
                 scene_idx=scene_idx,
-                t=timepoint,
+                t=resolve_absolute_timepoint(df, scene_idx, int(timepoint) + 1),
                 c=channel,
                 layout=layout,
                 df=df,

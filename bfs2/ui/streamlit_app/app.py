@@ -122,6 +122,21 @@ def render_sidebar():
 
         st.text_input("Project Root", key="sidebar_project_root", help="Directory for all output files")
         project_root = st.session_state.get("sidebar_project_root", current_project)
+
+        # Without a project root, every parameter is read from (and written to) a
+        # blank CSV under the install directory. That is indistinguishable from a
+        # project whose values happen to be unset, which is how a session ended up
+        # reading defaults while appearing to be configured.
+        from .params import using_fallback_project_root
+
+        if using_fallback_project_root(project_root):
+            st.warning(
+                "**No project loaded.** Parameters are being read from a scratch file under the "
+                "install directory, not from a project. Voxel sizes, filename pattern and input "
+                "path will all read blank. Set a Project Root above, or import a "
+                "processing_parameters.csv, before configuring Load Data.",
+                icon="⚠️",
+            )
         if project_root != current_project:
             set_state("project_root", project_root)
             save_last_project_root(project_root)
