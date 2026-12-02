@@ -41,6 +41,7 @@ from .types.protocols import OutputCallbackType, ProgressCallbackType
 from .types.requests import (
     BaseRequest,
     ClassificationRequest,
+    DenoiseProfileRequest,
     FeatureRequest,
     LabelFreeTrainingRequest,
     PipelineRequest,
@@ -53,6 +54,7 @@ from .types.requests import (
 from .types.results import (
     ArtifactManifest,
     ClassificationResult,
+    DenoiseProfileResult,
     FeatureResult,
     LabelFreeTrainingResult,
     PipelineResult,
@@ -66,6 +68,7 @@ from .utils.path_utils import is_url_path
 
 __all__ = [
     "run_preprocessing",
+    "run_denoise_profile",
     "run_segmentation",
     "run_training",
     "run_labelfree_training",
@@ -2931,6 +2934,52 @@ def run_classification(
     result.manifest_path = _write_manifest(request, result)
 
     return result
+
+
+def run_denoise_profile(request: DenoiseProfileRequest) -> DenoiseProfileResult:
+    """Profile the request's plates, match each to the reference and persist the constants.
+
+    See :mod:`bfs2.preprocessing.denoise_profile`. Each plate's matched ``const_ch`` recast is
+    written into its own processing CSV (unless ``write_csv`` is off); the shared report JSON
+    is always written. Failures are returned as ``success=False`` with the error message.
+    """
+    from .preprocessing.denoise_profile import plate_table, profile_projects
+
+    log = _get_logger()
+    started, t0 = datetime.now().isoformat(), time.time()
+    common: dict[str, Any] = {"analysis_id": request.analysis_id, "run_id": request.run_id, "started_at": started}
+    try:
+        report = profile_projects(
+            request.project_roots,
+            scope=request.scope,
+            scenes=request.scenes,
+            timepoints=request.timepoints,
+            reference=request.reference,
+            anchor=request.anchor,
+            anchor_pct=request.anchor_pct,
+            shared_json=request.shared_json,
+            write_csv=request.write_csv,
+        )
+    except Exception as exc:  # noqa: BLE001 - reported to the caller, not swallowed
+        log.error(f"Denoise profile failed: {exc}")
+        return DenoiseProfileResult(
+            **common,
+            success=False,
+            error_message=str(exc),
+            completed_at=datetime.now().isoformat(),
+            duration_seconds=time.time() - t0,
+        )
+    return DenoiseProfileResult(
+        **common,
+        success=True,
+        json_path=Path(report["json_path"]),
+        reference=str(report["reference"]),
+        reference_fraction=dict(report["reference_fraction"]),
+        plates=plate_table(report),
+        warnings=list(report["warnings"]),
+        completed_at=datetime.now().isoformat(),
+        duration_seconds=time.time() - t0,
+    )
 
 
 def run_plugins(

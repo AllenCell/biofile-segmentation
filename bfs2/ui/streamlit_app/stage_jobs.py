@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 #: sidebar has to say which page a running job's panel lives on.
 JOB_PAGES: dict[str, tuple[str, str]] = {
     "preprocessing": ("preprocessing", "Preprocessing"),
+    "denoise_profile": ("preprocessing", "Denoise profile"),
     "segmentation": ("segmentation", "Segmentation"),
     "features": ("features", "Feature extraction"),
     "tracking": ("tracking", "Tracking"),

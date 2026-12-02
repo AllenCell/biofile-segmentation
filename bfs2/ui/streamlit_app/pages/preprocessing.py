@@ -22,7 +22,14 @@ from bfs2.utils.folder_naming import (
 from bfs2.utils.path_utils import is_url_path
 
 from ..background_jobs import JobState
-from ..params import DEFAULT_PARAMS, get_cached_params_csv_path, get_param, get_params, set_param
+from ..params import (
+    DEFAULT_PARAMS,
+    batch_update_params,
+    get_cached_params_csv_path,
+    get_param,
+    get_params,
+    set_param,
+)
 from ..stage_jobs import active_job, attach_to_job, render_job_panel, start_or_attach, stop_active_job
 from ..state import add_completed_stage, get_state, restore_completed_stages_from_disk, set_state
 from ..state_manager import sm
@@ -2015,6 +2022,110 @@ def run_generate_alignment(project_root: Path, params: dict) -> dict:
     )
 
 
+def profile_session_updates(result: dict, project_root: Path) -> dict[str, str]:
+    """The CSV rows a finished profile wrote for this project, to mirror into the session params.
+
+    The worker writes every plate's processing CSV; without this the page's params dict keeps the
+    old ``const_ch`` values and the next GUI save would write them back over the matched ones.
+    """
+    import json
+
+    from bfs2.preprocessing.denoise_profile import plate_csv_updates
+
+    if not result.get("success") or not result.get("json_path"):
+        return {}
+    report = {**json.loads(Path(result["json_path"]).read_text(encoding="utf-8")), "json_path": result["json_path"]}
+    key = str(Path(project_root).resolve())
+    return plate_csv_updates(report, key) if key in report.get("plates", {}) else {}
+
+
+def _render_denoise_profile_summary(job: JobState) -> None:
+    r = job.result
+    if job.status != "completed" or not r.get("success"):
+        st.error(f"Denoise profile failed: {r.get('error_message') or r.get('error')}")
+        return
+    st.success(f"Profiled {len({row['plate'] for row in r['plates']})} plate(s); report: {r['json_path']}")
+    for warning in r.get("warnings", []):
+        st.warning(warning)
+    st.dataframe(r["plates"], use_container_width=True, hide_index=True)
+
+
+def render_denoise_profile_ui(project_root: Path) -> None:
+    """Cross-project normalisation: profile plates and write each one's matched const_ch recast."""
+    with st.expander("Cross-project normalisation (profile plates)"):
+        st.caption(
+            "Denoise a sample of each plate, measure its background and a bright-foreground anchor, and "
+            "write constants into every plate's processing CSV that map both onto the reference plate's. "
+            "Run denoising in Constant mode (or Dynamic with the constant baseline) to use them."
+        )
+        pcol1, pcol2 = st.columns(2)
+        with pcol1:
+            sm.selectbox(
+                "Scope",
+                "denoise_profile_scope",
+                options=["filelist", "scenes", "projects"],
+                default="filelist",
+                help="filelist: every scene row; scenes: the listed scenes; projects: one plate per project root",
+            )
+            if sm.get("denoise_profile_scope") == "scenes":
+                sm.text_input("Scenes (e.g. 0-3,7)", "denoise_profile_scenes", default="")
+            if sm.get("denoise_profile_scope") == "projects":
+                sm.text_input("Project roots (separated by ;)", "denoise_profile_project_roots", default="")
+            sm.text_input(
+                "Timepoints",
+                "denoise_profile_timepoints",
+                default="first",
+                help="first, or N to spread N timepoints across the time-lapse",
+            )
+        with pcol2:
+            sm.text_input(
+                "Reference plate",
+                "denoise_profile_reference",
+                default="",
+                help="A project root, 'median' for the median of plates, or empty for the first plate",
+            )
+            sm.selectbox("Anchor", "denoise_profile_anchor", options=["percentile", "control"], default="percentile")
+            if sm.get("denoise_profile_anchor") == "control":
+                sm.text_input("Control scenes", "denoise_profile_control_scenes", default="")
+            sm.number_input(
+                "Anchor percentile of foreground",
+                "denoise_profile_anchor_pct",
+                default=99.0,
+                min_value=50.0,
+                max_value=100.0,
+            )
+
+        clicked = st.button("Profile now", key="denoise_profile_run")
+
+    # Outside the expander: the job panel draws its own expander, and Streamlit refuses nesting.
+    if clicked:
+        from bfs2.api import run_denoise_profile
+        from bfs2.preprocessing.denoise_profile import profile_request_from_params
+
+        request = profile_request_from_params(project_root, get_params())
+
+        def _profile_worker(job: JobState) -> dict:
+            """On the background thread: no Streamlit calls in here."""
+            job.update(current="Profiling plates...")
+            return run_denoise_profile(request).to_dict()
+
+        def _on_complete(job: JobState) -> None:
+            updates = profile_session_updates(job.result, project_root)
+            if updates:
+                batch_update_params(updates, save=True)
+
+        start_or_attach(
+            "denoise_profile",
+            project_root,
+            _profile_worker,
+            on_complete=_on_complete,
+            render_summary=_render_denoise_profile_summary,
+            label="denoise profile",
+        )
+    else:
+        render_job_panel("denoise_profile", project_root, label="denoise profile", stoppable=False)
+
+
 def render_denoise_tab(params: dict):
     """Render Cellpose 3 Denoising settings."""
     section("Cellpose 3 Denoising")
@@ -2117,6 +2228,10 @@ def render_denoise_tab(params: dict):
                     )
 
     if not sm.get("denoise_enabled"):
+        # A profile job started before denoising was switched off still shows, so it can be acknowledged.
+        render_job_panel(
+            "denoise_profile", Path(get_state("project_root", "project")), label="denoise profile", stoppable=False
+        )
         return
 
     # Display input/output paths
@@ -2281,6 +2396,8 @@ def render_denoise_tab(params: dict):
                     max_value=500.0,
                 )
 
+    render_denoise_profile_ui(Path(get_state("project_root", "project")))
+
     # Advanced settings - show different options based on rescaling method
     # Dynamic mode: Normalization, P Low/High, Eval Mode, GPU
     # Constant mode: Eval Mode, GPU only (rescaling is handled in Constant Rescaling section)
@@ -2328,6 +2445,36 @@ def render_denoise_tab(params: dict):
                     "Use GPU",
                     "denoise_use_gpu",
                     default=True,
+                )
+
+            st.caption(
+                "Baseline: start each scene from its self-calibrated (or the saved constant) recast and "
+                "follow intensity drift with a bounded, smoothed per-timepoint adjustment. "
+                "'none' keeps the per-timepoint normalization above."
+            )
+            bcol1, bcol2, bcol3 = st.columns(3)
+            with bcol1:
+                sm.selectbox(
+                    "Dynamic baseline",
+                    "denoise_dynamic_baseline",
+                    options=["none", "selfcal", "constant"],
+                    default="none",
+                )
+            with bcol2:
+                sm.number_input(
+                    "Max adjustment (±fraction)",
+                    "denoise_dynamic_max_adjust",
+                    default=0.10,
+                    min_value=0.0,
+                    max_value=1.0,
+                )
+            with bcol3:
+                sm.number_input(
+                    "Smoothing (EMA weight of the new timepoint)",
+                    "denoise_dynamic_smoothing",
+                    default=0.3,
+                    min_value=0.0,
+                    max_value=1.0,
                 )
     else:
         # Constant mode - only show eval mode and GPU options

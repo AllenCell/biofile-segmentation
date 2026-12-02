@@ -354,6 +354,15 @@ class CSVParityBFS2CLI:
         """
         return self._base.assistant_mcp(*args, **kwargs)
 
+    def denoise_profile(self, *args: Any, **kwargs: Any) -> int:
+        """Delegate the ``denoise_profile`` cross-project normalisation CLI to ``BFS2CLI``.
+
+        Fire only exposes commands that are explicitly defined on the composed
+        console class, so ``__getattr__`` alone is not enough to surface this
+        command.
+        """
+        return self._base.denoise_profile(*args, **kwargs)
+
     def profile_timing(self, *args: Any, **kwargs: Any) -> None:
         """Delegate the ``profile-timing`` timelapse interval CLI to ``BFS2CLI``.
 

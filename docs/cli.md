@@ -953,6 +953,48 @@ print(profile.drift_s_per_timepoint, profile.intervals_s)
 
 ---
 
+## Cross-project denoise normalisation
+
+Self-calibrated denoising (`denoise_method=selfcal`) fits a recast per scene, so two plates imaged on
+different scopes, or on different days, come out on different intensity scales. `bfs denoise_profile`
+puts them on one scale:
+
+```bash
+# Every scene in this project's file list, first timepoint (the denoise_profile_* rows supply the defaults)
+bfs denoise_profile /data/plates/P1
+
+# One plate per project, 3 timepoints spread across each time-lapse, matched to the median plate
+bfs denoise_profile /data/plates/P1 --scope projects --project-roots "/data/plates/P1;/data/plates/P2" \
+    --timepoints 3 --reference median
+
+# Profile and write the report, but leave every processing CSV unchanged
+bfs denoise_profile /data/plates/P1 --dry-run
+```
+
+Each plate's sampled volumes are denoised with Cellpose 3. The command measures the selfcal background
+(mode + k·σ) and a bright-foreground anchor (a percentile of the debris-masked foreground, or of
+`denoise_profile_control_scenes` with `--anchor control`). It then writes
+`const_ch{N}_raw_max/out_min/out_max` into every plate's `configs/processing_parameters.csv`, so each
+plate's background maps to 0 and its anchor to the same output level as the reference plate's.
+
+Run denoising in `constant` mode to use those rows. `dynamic` mode with `denoise_dynamic_baseline=constant`
+starts from them and follows drift within each time-lapse, bounded by `denoise_dynamic_max_adjust` and
+smoothed by `denoise_dynamic_smoothing`. Each adjustment is logged in the scene's
+`dynamic_adjustments.json`.
+
+One shared JSON (`--shared-json`, default `configs/denoise_profile.json` in the first project) records:
+- every plate's statistics, the reference and the sampled scenes and timepoints;
+- the code version;
+- per plate, the fraction of foreground voxels that its matched constants push above 65535.
+
+The command warns about:
+- any plate whose clipped fraction is above 0.1%;
+- a designated reference whose anchor leaves under 20% headroom (it suggests `--reference median`);
+- outlier plates, robust z > 3.5 on raw_max or signal span.
+
+The same run is available as `run_denoise_profile` in `bfs2.api`, as `POST /api/v1/denoise/profile`, and
+on the Preprocess page under **Cross-project normalisation**.
+
 ## Troubleshooting
 
 ### I do not know the parameter name

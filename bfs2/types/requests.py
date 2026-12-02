@@ -34,6 +34,7 @@ __all__ = [
     "FeatureRequest",
     "ClassificationRequest",
     "PluginsRequest",
+    "DenoiseProfileRequest",
     "NullModelRequest",
     "BOUNDARY_MODES",
     "PROJECTION_TYPES",
@@ -1671,6 +1672,47 @@ class PluginsRequest(BaseRequest):
         if isinstance(self.project_plugins_dir, str):
             self.project_plugins_dir = Path(self.project_plugins_dir)
         self.input_images = {k: Path(v) if isinstance(v, str) else v for k, v in self.input_images.items()}
+
+
+@dataclass
+class DenoiseProfileRequest(BaseRequest):
+    """Request for the cross-project denoise profile (:mod:`bfs2.preprocessing.denoise_profile`).
+
+    Attributes:
+        project_roots: One project root per plate (scope filelist/scenes: just this project).
+        scope: ``filelist`` (every scene row), ``scenes`` (the ``scenes`` indices) or ``projects``.
+        scenes: Scene indices for scope=scenes, e.g. ``"0-11"``.
+        timepoints: ``first`` or a count N spread across each time-lapse.
+        reference: A project root among ``project_roots``, ``median``, or empty (the first root).
+        anchor: ``percentile`` or ``control`` (each plate's denoise_profile_control_scenes).
+        anchor_pct: Percentile of the debris-masked foreground used as the anchor.
+        shared_json: Where the shared report goes (default: first root's configs/denoise_profile.json).
+        write_csv: Write each plate's matched const_ch recast into its processing CSV.
+    """
+
+    project_roots: list[Path] = field(default_factory=list)
+    scope: Literal["filelist", "scenes", "projects"] = "filelist"
+    scenes: str = ""
+    timepoints: str = "first"
+    reference: str = ""
+    anchor: Literal["percentile", "control"] = "percentile"
+    anchor_pct: float = 99.0
+    shared_json: Path | None = None
+    write_csv: bool = True
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.project_roots = [Path(p) for p in self.project_roots]
+        if isinstance(self.shared_json, str):
+            self.shared_json = Path(self.shared_json) if self.shared_json else None
+        self.scope = as_literal(str(self.scope), ("filelist", "scenes", "projects"), field="scope")
+        self.anchor = as_literal(str(self.anchor), ("percentile", "control"), field="anchor")
+        if not self.project_roots:
+            raise ValueError("DenoiseProfileRequest needs at least one project root")
+        if self.scope != "projects" and len(self.project_roots) != 1:
+            raise ValueError(f"scope={self.scope!r} profiles one project; got {len(self.project_roots)} roots")
+        if not 0.0 < float(self.anchor_pct) <= 100.0:
+            raise ValueError(f"anchor_pct={self.anchor_pct}: expected a percentile in (0, 100]")
 
 
 @dataclass

@@ -20,7 +20,7 @@ Parameters are grouped by pipeline stage in the tables below.
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **787** — io: 22, preprocessing: 93, denoise: 58, segment: 216, track: 100, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
+_Total parameters: **799** — io: 22, preprocessing: 93, denoise: 70, segment: 216, track: 100, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
 
 ## I/O & Input Selection
 
@@ -153,7 +153,7 @@ _93 parameter(s) in stage `preprocessing`._
 
 ## Denoising (Cellpose 3)
 
-_58 parameter(s) in stage `denoise`._
+_70 parameter(s) in stage `denoise`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -198,6 +198,18 @@ _58 parameter(s) in stage `denoise`._
 | `selfcal_area_max_um2` | `20.0` | Self-calibrated debris mask: largest compact bright object (um^2) excluded from out_max |
 | `selfcal_black_point_frac` | `0.1` | Self-calibrated black point cap as a fraction of out_max |
 | `selfcal_black_k_sweep` | `_(empty)_` | Comma-separated black point k values: writes one extra uint16 stack per k for inspection |
+| `denoise_profile_scope` | `filelist` | Cross-project denoise profile scope: filelist (every scene row of this project), scenes (denoise_profile_scenes of this project) or projects (every project in denoise_profile_project_roots) |
+| `denoise_profile_scenes` | `_(empty)_` | Cross-project denoise profile: scene indices for scope=scenes, e.g. 0-11 or 0,3,5 |
+| `denoise_profile_project_roots` | `_(empty)_` | Cross-project denoise profile: project roots for scope=projects, separated by ';' (plates from different scopes or days that feed one classifier) |
+| `denoise_profile_reference` | `_(empty)_` | Cross-project denoise profile reference: a project root (designated reference plate), 'median' (median of plates), or empty for this project |
+| `denoise_profile_anchor` | `percentile` | Cross-project denoise profile signal anchor: percentile (high percentile of foreground) or control (the same percentile over denoise_profile_control_scenes only) |
+| `denoise_profile_anchor_pct` | `99.0` | Cross-project denoise profile: percentile of the debris-masked foreground used as the signal anchor |
+| `denoise_profile_control_scenes` | `_(empty)_` | Cross-project denoise profile: this project's control scene indices (control wells) for anchor=control |
+| `denoise_profile_timepoints` | `first` | Cross-project denoise profile sample: first (first timepoint of each scene) or N (N timepoints spread across each time-lapse) |
+| `denoise_profile_json` | `_(empty)_` | Cross-project denoise profile: the shared JSON the last profile wrote (every plate's statistics, the reference, sampled scenes/timepoints, code version) |
+| `denoise_dynamic_baseline` | `none` | Dynamic denoise recast baseline: none (per-stack dynamic recast), selfcal (scene selfcal recast) or constant (the const_ch recast, e.g. from the cross-project profile); drift from the scene's first timepoint is bounded and smoothed |
+| `denoise_dynamic_max_adjust` | `0.1` | Dynamic baseline: largest per-timepoint drift correction, as a fraction of the baseline recast (scale and black point) |
+| `denoise_dynamic_smoothing` | `0.3` | Dynamic baseline: EMA weight of each new timepoint's drift (1 = no smoothing) |
 | `denoise_recast_use_tile_levels` | `False` | Optimize-contrast recast from sidecar tile-norm levels (floor/ceiling) instead of mode/P99.99 |
 | `cp3_python` | `_(empty)_` | Cellpose 3 Python executable path (takes priority) |
 | `cp3_env_name` | `bfs2-cp3` | Environment name for CP3 |

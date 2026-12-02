@@ -345,6 +345,61 @@ def plan_gpu_slots_for_workload(requested_slots: int, n_gpus: int, effective_tas
     return max(1, min(slots, tasks_per_gpu))
 
 
+def _uses_scene_reference(mode: str, task_kwargs: dict[str, Any]) -> bool:
+    """Whether the run freezes a per-scene recast reference (selfcal, or dynamic on a baseline).
+
+    Such a run must not be timepoint-sharded: each shard would measure its own reference."""
+    return mode == "selfcal" or "dynamic_baseline" in task_kwargs
+
+
+def _dynamic_baseline_kwargs(params: dict, mode: str, channel_params: dict) -> dict[str, Any]:
+    """The runner kwargs for dynamic mode on a baseline (``denoise_dynamic_baseline``); {} otherwise,
+    so a run without it builds exactly the command it always did."""
+    baseline = str(params.get("denoise_dynamic_baseline", "none") or "none").strip().lower()
+    if mode != "dynamic" or baseline in ("", "none"):
+        return {}
+    if baseline not in ("selfcal", "constant"):
+        raise ValueError(f"denoise_dynamic_baseline={baseline!r}: expected none, selfcal or constant")
+    kwargs: dict[str, Any] = {
+        "dynamic_baseline": baseline,
+        "dynamic_max_adjust": float(params.get("denoise_dynamic_max_adjust", 0.10)),
+        "dynamic_smoothing": float(params.get("denoise_dynamic_smoothing", 0.3)),
+        "profile_anchor_pct": float(params.get("denoise_profile_anchor_pct", 99.0)),
+    }
+    if baseline == "constant":
+        missing = [
+            f"const_ch{ch}_{k}"
+            for ch in channel_params
+            for k in ("raw_max", "out_min", "out_max")
+            if params.get(f"const_ch{ch}_{k}") in (None, "")
+        ]
+        if missing:
+            raise ValueError(
+                f"denoise_dynamic_baseline=constant needs the constant recast, but {missing} are not set; "
+                f"run the denoise profile (bfs denoise_profile) or set them, or use the selfcal baseline."
+            )
+        kwargs["baseline_constants"] = {
+            ch: (
+                _integer_raw_max(ch, params[f"const_ch{ch}_raw_max"]),
+                float(params[f"const_ch{ch}_out_min"]),
+                float(params[f"const_ch{ch}_out_max"]),
+            )
+            for ch in channel_params
+        }
+    return kwargs
+
+
+def _integer_raw_max(ch: int, value: Any) -> int:
+    """``const_ch{ch}_raw_max`` as the integer the CP3 runner's ``--ch{ch}_raw_max`` parses (``2000.0`` -> 2000)."""
+    number = float(value)
+    if not number.is_integer():
+        raise ValueError(
+            f"const_ch{ch}_raw_max={value!r} must be a whole number (the CP3 runner reads it as an integer); "
+            f"set it to {round(number)} or re-run the denoise profile."
+        )
+    return int(number)
+
+
 def _role_raw_max_mult(ch: int, params: dict) -> float:
     """Per-role raw_max multiplier for dynamic/selfcal denoise, derived from the channel roles
     (``nuclei_channel_index`` / ``cyto_channel_index`` — set by the filelist/param builder), matching
@@ -414,6 +469,11 @@ def denoise_all_channels_task(
     selfcal_black_k: float = 3.0,
     selfcal_black_k_sweep: str = "",
     host_ram_budget_gb: float = 0.0,
+    dynamic_baseline: str = "none",
+    dynamic_max_adjust: float = 0.10,
+    dynamic_smoothing: float = 0.3,
+    profile_anchor_pct: float = 99.0,
+    baseline_constants: dict | None = None,
 ) -> tuple[int, str, int]:
     """
     Denoise ALL channels and ALL timepoints in a SINGLE subprocess.
@@ -602,7 +662,7 @@ def denoise_all_channels_task(
         # selfcal additionally applies out_max headroom + black-point cap + interphase masking and
         # freezes the recast per position (see denoise_cp3_runner selfcal mode).
         base_args.extend(["--mode", mode, "--norm", norm, "--p_low", str(p_low), "--p_high", str(p_high)])
-        if mode == "selfcal":
+        if mode == "selfcal" or dynamic_baseline != "none":
             base_args.extend(
                 [
                     "--selfcal_headroom",
@@ -619,6 +679,31 @@ def denoise_all_channels_task(
                     str(selfcal_black_k_sweep),
                 ]
             )
+        if mode == "dynamic" and dynamic_baseline != "none":
+            # Dynamic on a baseline: the selfcal or constant recast, moved by bounded smoothed drift.
+            base_args.extend(
+                [
+                    "--dynamic_baseline",
+                    str(dynamic_baseline),
+                    "--dynamic_max_adjust",
+                    str(float(dynamic_max_adjust)),
+                    "--dynamic_smoothing",
+                    str(float(dynamic_smoothing)),
+                    "--profile_anchor_pct",
+                    str(float(profile_anchor_pct)),
+                ]
+            )
+            for ch, (raw_max, out_min, out_max) in (baseline_constants or {}).items():
+                base_args.extend(
+                    [
+                        f"--ch{ch}_raw_max",
+                        str(raw_max),
+                        f"--ch{ch}_out_min",
+                        str(out_min),
+                        f"--ch{ch}_out_max",
+                        str(out_max),
+                    ]
+                )
         # Per-channel dynamic (per-stack self-calibrating) recast params.
         for ch, (raw_max_mult, out_min_pct, out_max_pct) in channel_params.items():
             base_args.extend(
@@ -1609,6 +1694,7 @@ def denoise_cp3_parallel(
         "selfcal_area_max": selfcal_area_max_px,
         "selfcal_black_k": selfcal_black_k,
         "selfcal_black_k_sweep": selfcal_black_k_sweep,
+        **_dynamic_baseline_kwargs(params, mode_str, channel_params),
         "eval_mode": eval_mode,
         "save_raw": False,
         "scene_idx": scene_idx,
@@ -1701,11 +1787,14 @@ def denoise_cp3_parallel(
     # ._selfcal_cache, so the same scene/channel would freeze DIFFERENT recasts in different shards,
     # breaking constant-across-timepoints contrast. The single-subprocess path still uses all GPUs
     # (one model per device, shared cache), so a scene's recast is frozen once for all its timepoints.
-    use_sharding = n_gpus > 1 and force_device_sharding and tp_per_gpu >= shard_min_tp_per_gpu and mode_str != "selfcal"
-    if mode_str == "selfcal" and n_gpus > 1 and force_device_sharding and tp_per_gpu >= shard_min_tp_per_gpu:
+    # A dynamic baseline is the same: its drift reference and EMA chain are per scene.
+    scene_reference = _uses_scene_reference(mode_str, common_kwargs)
+    can_shard = n_gpus > 1 and force_device_sharding and tp_per_gpu >= shard_min_tp_per_gpu
+    use_sharding = can_shard and not scene_reference
+    if can_shard and scene_reference:
         logger.info(
-            "[Denoise] selfcal: timepoint-sharding disabled (single multi-GPU subprocess) so the "
-            "per-position recast stays constant across timepoints."
+            f"[Denoise] {mode_str}: timepoint-sharding disabled (single multi-GPU subprocess) so the "
+            "per-position recast reference stays the same across timepoints."
         )
 
     if use_sharding:
