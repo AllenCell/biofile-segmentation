@@ -182,3 +182,134 @@ bfs classifier-benchmark ... --feature-sets gpu+cp,emb:celldino3d_mitotic_v1,emb
 
 `pairwise.csv` then gives each embedding's paired difference against `gpu+cp`. The random-init
 control `emb:celldino3d_random` measures what the architecture and crop alone contribute.
+
+## Results: trained CellDINO-3D against the hand-crafted features (2026-11-06)
+
+`celldino3d_mitotic_v1` is a CellDINO-3D model pretrained on this plate's own nuclei: 107,964
+objects, labels never read, 100 epochs, 26.3 GPU hours on one GPU, 384 dimensions, the teacher
+backbone of the last epoch. `celldino3d_random` is the same architecture with random weights.
+Both were extracted in fp32 and joined on `(scene_id, timepoint, object_id)` as embeddings-only
+parquet tables. The model dir and both tables are under
+`D:\BFS_celldino3d_models\plate_3500008816_v1\`; the reports are in
+`reports\classifier_benchmark\celldino3d_7class\` and `celldino3d_merged\` next to the baseline.
+
+The embeddings cover 107,964 of the 108,295 feature-table objects. The 331 missing are under
+0.63 µm³, below CellDINO-3D's `min_voxels`, and two of them are annotated. The scored set is
+therefore **1,902** objects (apoptotic 96, every other count as above), and the baseline rows
+were re-run on those 1,902 so every pair is on the same folds. `gpu+cp` moves from 0.664 to
+0.663 on the two fewer objects.
+
+```bash
+bfs classifier-benchmark "<project>/annotations/mitotic_annotations_20261104_094115.json" \
+  "<project>/features/BROffsetCorrected_AttenuationCorrected_Crop_features.csv" \
+  --feature-sets gold,gpu+cp,emb:celldino3d_mitotic_v1,emb:celldino3d_random,gpu+cp+emb:celldino3d_mitotic_v1,all \
+  --gold-model "<project>/models/BROffsetCorrected_AttenuationCorrected_Crop/random_forest_classifier_20261103_095448.pkl" \
+  --extra-tables "<project>/reports/classifier_benchmark/_staged/emb_trained.parquet,<project>/reports/classifier_benchmark/_staged/emb_random.parquet" \
+  --output-dir "<project>/reports/classifier_benchmark/celldino3d_7class" --folds 5 --repeats 5 --seed 0
+# the same command with --merge-classes default --output-dir .../celldino3d_merged
+```
+
+The two staged tables are the model's `embeddings_trained.parquet` and `embeddings_random.parquet`
+cut to the key and the `emb_*` columns, as the
+[embeddings guide](celldino3d-embeddings.md#scoring-with-bfs-classifier-benchmark) describes:
+an extra table's other columns (`track_id`, `n_voxels`, centroids) would otherwise join every
+feature set.
+
+### Seven stages
+
+Balanced accuracy, mean ± sd over the 25 folds [95% CI, corrected resampled t]:
+
+| set | n | random forest | linear probe | kNN (k=10, cosine) |
+|---|---:|---|---|---|
+| gold | 100 | 0.674 ± 0.058 [0.609, 0.739] | 0.723 ± 0.051 [0.666, 0.780] | 0.595 ± 0.035 [0.555, 0.634] |
+| gpu+cp | 657 | 0.663 ± 0.040 [0.619, 0.708] | 0.615 ± 0.048 [0.562, 0.668] | 0.418 ± 0.036 [0.378, 0.458] |
+| **emb:celldino3d_mitotic_v1** | 384 | **0.705 ± 0.050 [0.649, 0.761]** | 0.678 ± 0.046 [0.627, 0.729] | **0.628 ± 0.029 [0.596, 0.660]** |
+| emb:celldino3d_random | 384 | 0.456 ± 0.025 [0.428, 0.484] | 0.375 ± 0.025 [0.347, 0.403] | 0.369 ± 0.017 [0.350, 0.387] |
+| **gpu+cp+emb:celldino3d_mitotic_v1** | 1041 | **0.725 ± 0.050 [0.669, 0.782]** | 0.698 ± 0.045 [0.648, 0.749] | 0.594 ± 0.034 [0.555, 0.632] |
+| all | 1425 | 0.704 ± 0.047 [0.651, 0.756] | 0.695 ± 0.038 [0.652, 0.737] | 0.612 ± 0.042 [0.566, 0.658] |
+
+Accuracy is 0.904 to 0.912 for every set but the random control (0.810), so the sets differ only
+on the rare classes. Per-class recall (random forest):
+
+| set | interphase | prophase | prometaphase | metaphase | anaphase | telophase | apoptotic |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| gold | 0.963 | 0.127 | 0.652 | 0.883 | 0.483 | 0.850 | 0.762 |
+| gpu+cp | 0.969 | 0.040 | 0.660 | 0.889 | 0.453 | 0.864 | 0.768 |
+| emb:celldino3d_mitotic_v1 | 0.960 | 0.333 | 0.732 | 0.903 | 0.450 | 0.838 | 0.718 |
+| emb:celldino3d_random | 0.914 | 0.000 | 0.151 | 0.730 | 0.027 | 0.797 | 0.573 |
+| gpu+cp+emb:celldino3d_mitotic_v1 | 0.957 | 0.257 | 0.743 | 0.907 | 0.537 | 0.890 | 0.787 |
+| all | 0.958 | 0.143 | 0.735 | 0.906 | 0.517 | 0.901 | 0.767 |
+
+Paired differences in balanced accuracy against `gpu+cp`, (set - gpu+cp) [95% CI], with the
+corrected resampled t-test's p:
+
+| set | random forest | linear probe | kNN |
+|---|---|---|---|
+| gold | +0.011 [-0.036, +0.058], p 0.64 | +0.108 [+0.062, +0.155], p 6e-5 | +0.177 [+0.111, +0.242], p 1e-5 |
+| emb:celldino3d_mitotic_v1 | +0.042 [-0.017, +0.100], p 0.15 | +0.063 [+0.001, +0.126], p 0.047 | +0.210 [+0.151, +0.269], p 1e-7 |
+| emb:celldino3d_random | -0.207 [-0.251, -0.163], p 9e-10 | -0.240 [-0.291, -0.189], p 1e-9 | -0.049 [-0.095, -0.003], p 0.036 |
+| gpu+cp+emb:celldino3d_mitotic_v1 | +0.062 [+0.005, +0.118], p 0.033 | +0.084 [+0.042, +0.125], p 4e-4 | +0.175 [+0.136, +0.215], p 3e-9 |
+| all | +0.040 [-0.003, +0.084], p 0.067 | +0.080 [+0.037, +0.123], p 7e-4 | +0.194 [+0.134, +0.253], p 6e-7 |
+
+Two more pairs matter. Trained against random init, the pretraining itself:
++0.249 [+0.190, +0.308] (RF, p 6e-9), +0.303 (probe), +0.259 (kNN). Trained against `gold`:
++0.031 [-0.036, +0.098] (RF, p 0.35), -0.045 (probe, p 0.08), +0.033 (kNN, p 0.09).
+
+### Three classes (`--merge-classes default`)
+
+Interphase 1,375, mitotic 431, apoptotic 96.
+
+| set | n | random forest | linear probe | kNN |
+|---|---:|---|---|---|
+| gold | 100 | 0.903 ± 0.033 [0.866, 0.940] | 0.916 ± 0.036 [0.876, 0.955] | 0.828 ± 0.040 [0.783, 0.872] |
+| gpu+cp | 657 | 0.899 ± 0.023 [0.874, 0.924] | 0.877 ± 0.044 [0.827, 0.926] | 0.665 ± 0.050 [0.610, 0.721] |
+| emb:celldino3d_mitotic_v1 | 384 | 0.841 ± 0.052 [0.783, 0.899] | 0.881 ± 0.042 [0.835, 0.928] | 0.857 ± 0.054 [0.797, 0.916] |
+| emb:celldino3d_random | 384 | 0.764 ± 0.051 [0.707, 0.822] | 0.710 ± 0.032 [0.674, 0.745] | 0.749 ± 0.029 [0.717, 0.782] |
+| gpu+cp+emb:celldino3d_mitotic_v1 | 1041 | 0.907 ± 0.023 [0.881, 0.933] | 0.914 ± 0.030 [0.880, 0.948] | 0.788 ± 0.062 [0.719, 0.857] |
+| all | 1425 | 0.880 ± 0.027 [0.850, 0.909] | 0.904 ± 0.037 [0.863, 0.945] | 0.861 ± 0.031 [0.826, 0.895] |
+
+Per-class recall (random forest): `gpu+cp` 0.977 / 0.931 / 0.788, `emb:celldino3d_mitotic_v1`
+0.979 / 0.923 / **0.620**, the concatenation 0.981 / 0.942 / 0.799 (interphase / mitotic /
+apoptotic). Against `gpu+cp`, the embedding alone is -0.058 [-0.118, +0.002] (RF, p 0.059) and
+`gold` beats it by +0.062 [+0.026, +0.098] (p 0.002); the concatenation is +0.009 (p 0.31), the
+probe +0.037 [+0.000, +0.074] (p 0.049), the kNN +0.192 [+0.111, +0.273] (p 6e-5) for the
+embedding alone.
+
+### Reading the result
+
+- **On the production read-out the seven-stage comparison is inconclusive.** The embedding alone
+  scores +0.042 [-0.017, +0.100] against `gpu+cp` (p 0.15) and +0.031 [-0.036, +0.098] against
+  `gold` (p 0.35) with the random forest. Both intervals admit a deficit as well as a gain, so
+  these 1,902 labels neither show the embedding beating the hand-crafted features nor rule it
+  out. The point estimate sits at the ~+0.04 the baseline named, but the embedding's larger
+  fold-to-fold spread (sd 0.050 against 0.040) widens its interval. On three classes `gold` is
+  significantly better than the embedding alone (+0.062, p 0.002; see the apoptotic point below).
+- **Concatenating the embedding onto `gpu+cp` is the only set that beats `gpu+cp` significantly
+  with the random forest** (+0.062, p 0.033). The two families carry different information: the
+  embedding lifts prophase recall from 0.04 to 0.33 and prometaphase from 0.66 to 0.73, the
+  hand-crafted features hold apoptotic and telophase, and the union gets the best of each
+  (anaphase 0.54, the only set above 0.5).
+- **As a metric space and under a linear probe the embedding beats `gpu+cp` clearly.** kNN
+  balanced accuracy is +0.21 over `gpu+cp` on seven stages and +0.19 on three (both p < 1e-4),
+  and the linear probe is +0.063 (p 0.047). Against `gold` the picture is mixed: the kNN
+  difference is +0.033 (p 0.09) and the gold linear probe is higher (0.723 against 0.678,
+  p 0.08). The kNN is the read-out the baseline predicted an embedding would win first, and it
+  is where a self-supervised representation is used in practice (retrieval, clustering,
+  profiling).
+- **Pretraining is the largest effect in the table.** Trained against random init is +0.25 (RF),
+  +0.30 (probe) and +0.26 (kNN); the random control is below `gpu+cp` on every read-out but the
+  3-class kNN.
+- **The embedding alone loses on apoptotic nuclei.** On three classes its random-forest apoptotic
+  recall is 0.62 against 0.79 for `gpu+cp`, which drives the one significant deficit in the table
+  (`gold` +0.062, p 0.002). Nothing in the pretraining objective asks the model to separate dying
+  nuclei, and 19 of the 115 annotated apoptotic nuclei have no segmented object at all. The
+  concatenation recovers the class (0.80).
+- `all` (1,425 columns) adds the 384 random-init columns to `gpu+cp+emb:celldino3d_mitotic_v1`
+  (1,041). It is lower on the random forest (0.704 against 0.725; 0.880 against 0.907 on three
+  classes) and level on the linear probe, and higher only on the kNN (0.612 against 0.594;
+  0.861 against 0.788 on three classes).
+
+These numbers come from the model's own `extract` output passed through `--extra-tables`.
+Running the same model through the BFS feature stage (`emb_enabled`, backend `celldino3d`,
+see [CellDINO-3D embeddings](celldino3d-embeddings.md)) is the publishable path; the two must
+agree to 1e-4 per vector, and that check has not been run on the full plate yet.

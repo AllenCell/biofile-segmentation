@@ -500,10 +500,18 @@ That run only checks the plumbing. Four scenes leave 515 annotated objects, so t
 span the whole range. The comparison that counts uses every annotated scene, with the
 benchmark's 5 folds x 5 repeats.
 
-- **Full-plate random init:** the run in
-  `D:\classifier annotations_8816_nikon_mitotic\reports\classifier_benchmark\celldino3d_merged_randomonly\`
-  gave 3-class random-forest balanced accuracy 0.764 [0.707, 0.822] for
-  `emb:celldino3d_random`, against 0.899 [0.874, 0.924] for `gpu+cp`.
+- **Full-plate result (2026-11-06):** the trained `celldino3d_mitotic_v1` (100 epochs on the
+  plate's own 107,964 nuclei) reaches 7-stage random-forest balanced accuracy 0.705 [0.649, 0.761]
+  against 0.663 [0.619, 0.708] for `gpu+cp` (+0.042, p 0.15) and 0.674 for `gold` (+0.031,
+  p 0.35), neither difference significant on these labels; it wins the kNN
+  read-out by +0.21 (p 1e-7), and concatenated onto `gpu+cp` gives 0.725, the only set that beats
+  `gpu+cp` significantly (p 0.033). Random init scores 0.456. On three classes the embedding alone
+  loses on apoptotic recall (0.62 vs 0.79); the concatenation recovers it. Tables, per-class recall
+  and every paired interval are in the
+  [results section](mitotic-classifier-benchmark.md#results-trained-celldino-3d-against-the-hand-crafted-features-2026-11-06)
+  of the benchmark page; the reports are in
+  `D:\classifier annotations_8816_nikon_mitotic\reports\classifier_benchmark\celldino3d_7class\`
+  and `celldino3d_merged\`.
 - **Where the protocol lives:** `bfs classifier-benchmark` and the baseline a trained model
   must beat are on the [Mitotic Classifier Benchmark](mitotic-classifier-benchmark.md) page.
   The **Classify > Benchmark** tab runs the same engine from the GUI (section 5).
