@@ -319,7 +319,9 @@ def _scene_file_stem(path: str) -> str:
 _SEG_RUNTIME_CACHE: dict[tuple, tuple[Any, Any]] = {}
 
 
-def _segmentation_runtime_key(params: dict, devices: list[int], slots: int, use_gpu: bool) -> tuple:
+def _segmentation_runtime_key(
+    params: dict, devices: list[int], slots: int, use_gpu: bool, trt_cache_root: str
+) -> tuple:
     """Cache key for the segmentation scheduler + model pool.
 
     The scheduler axes (devices, slots, GPU on/off) plus every param baked into the
@@ -329,7 +331,13 @@ def _segmentation_runtime_key(params: dict, devices: list[int], slots: int, use_
     what it passes on to ``_maybe_compile_model`` (``seg_use_bfloat16``,
     ``seg_use_tensorrt``, ``seg_batch_size``) — a TensorRT engine is built into the
     pooled instance, not chosen per call.
+
+    ``trt_cache_root`` is where that build saves a built-in model's engine: the output
+    directory's ``.trt_cache`` unless ``$BFS2_TRT_CACHE_DIR`` is set. With TensorRT on,
+    reusing a pool across roots would leave the second root without a saved engine, so
+    its next cold start rebuilds it. Without TensorRT nothing is saved and it is ignored.
     """
+    use_tensorrt = str(params.get("seg_use_tensorrt", "False")).lower()
     return (
         tuple(devices),
         int(slots),
@@ -339,8 +347,9 @@ def _segmentation_runtime_key(params: dict, devices: list[int], slots: int, use_
         str(params.get("seg_model_nuc", "")).strip(),
         str(params.get("seg_model_cyto", "")).strip(),
         str(params.get("seg_use_bfloat16", "False")).lower(),
-        str(params.get("seg_use_tensorrt", "False")).lower(),
+        use_tensorrt,
         str(params.get("seg_batch_size", "64")).strip(),
+        trt_cache_root if use_tensorrt == "true" else "",
     )
 
 
@@ -5526,6 +5535,7 @@ class BFS2CLI:
                 from bfs2.segmentation.band_run3d import tile_grid_halo_of, tile_grid_of
                 from bfs2.segmentation.orchestrator import (
                     ModelDependencyError,
+                    _trt_cache_for,
                     extract_timepoint_from_filename,
                     preload_segmentation_models,
                 )
@@ -5545,7 +5555,9 @@ class BFS2CLI:
                 n_gpus = len(seg_gpu_devices) if gpu else 1
                 batch_workers = _segmentation_batch_workers(seg_batch_workers, n_gpus, gpu)
 
-                _runtime_key = _segmentation_runtime_key(params, seg_gpu_devices, seg_slots, gpu)
+                _runtime_key = _segmentation_runtime_key(
+                    params, seg_gpu_devices, seg_slots, gpu, str(_trt_cache_for("", False, output_path))
+                )
                 _cached_runtime = _SEG_RUNTIME_CACHE.get(_runtime_key)
                 if _cached_runtime is not None:
                     shared_scheduler, model_cache = _cached_runtime
@@ -5569,8 +5581,11 @@ class BFS2CLI:
 
                     model_cache = None
                     try:
+                        # The CSV's project_root is blank or another machine's path, so
+                        # without the real output dir built-in TensorRT engines cached
+                        # under the CWD (/app/.trt_cache in the container).
                         nuclei_pool, cyto_pool = preload_segmentation_models(
-                            params=params,
+                            params={**params, "project_root": str(output_path)},
                             devices=seg_gpu_devices,
                             use_gpu=gpu,
                             slots_per_device=seg_slots,

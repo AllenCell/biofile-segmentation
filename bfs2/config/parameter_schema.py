@@ -147,7 +147,8 @@ class DenoiseParameters:
     # priority over denoise_compile_model and, unlike torch.compile, needs no
     # Triton — so it is the accelerator that actually works on Windows.
     denoise_use_tensorrt: bool = True
-    # Optional override for the .plan cache location. Default (empty): the
+    # Optional override for the .plan cache location. Default (empty):
+    # $BFS2_TRT_CACHE_DIR/denoise when set (the Docker image sets it), else the
     # Cellpose model dir (<cellpose_models>/<model>_trt), shared across datasets.
     # That model dir honors the CELLPOSE_LOCAL_MODELS_PATH env var (it is not
     # always a fixed ~/.cellpose/models).

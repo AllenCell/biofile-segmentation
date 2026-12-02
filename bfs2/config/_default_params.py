@@ -873,7 +873,7 @@ DEFAULT_PARAMS = [
         "Parameter": "denoise_trt_cache_dir",
         "Value": "",
         "Stage": "denoise",
-        "Description": "Override TensorRT .plan cache location (default: Cellpose model dir, <cellpose_models>/<model>_trt; honors CELLPOSE_LOCAL_MODELS_PATH)",
+        "Description": "Override TensorRT .plan cache location (default: $BFS2_TRT_CACHE_DIR/denoise when set, as in the Docker image, else the Cellpose model dir, <cellpose_models>/<model>_trt; honors CELLPOSE_LOCAL_MODELS_PATH)",
     },
     {
         "Parameter": "denoise_max_runtime_s",

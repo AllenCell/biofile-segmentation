@@ -678,11 +678,18 @@ BFS2 provides a GPU-accelerated Docker image for running batch processing on loc
 
 | Image | Contents | Built by |
 |-------|----------|----------|
-| `ghcr.io/allencell/bfs2-gpu` | Code + both Python environments (CP3 + CP4), no model weights | `docker.yml`, automatically on every release |
+| `ghcr.io/allencell/bfs2-gpu` | Code + both Python environments (CP3 + CP4), the models bundle at `/app/models`, and Cellpose's `cpsam`, `cpsam_v2` and `denoise_cyto3` at `/app/cellpose_cache` (about 19 GB) | `docker.yml`, automatically on every release |
 | `ghcr.io/allencell/bfs2-gpu-full` | The above with Cellpose + label-free weights baked in | `docker-full.yml`, **on demand only** (`workflow_dispatch`) — it also needs a `bfs2-models` image, which is pushed by hand |
 
-The images install the GPU stack without the `tensorrt` extra, so TensorRT
-acceleration is not available inside the container.
+Both Python environments in the images include TensorRT, so `seg_use_tensorrt` and
+`denoise_use_tensorrt` can run on TensorRT inside the container, and the label-free TensorRT
+backend has the packages it needs. Files the two environments share are stored once, so the
+image is 19.3 GB (2.36.0 without TensorRT: 22.9 GB). Engines are built on first use (20-30 s
+each) and saved in `/var/cache/bfs2/trt`. **Mount a volume there** (`-v
+bfs2-trt-cache:/var/cache/bfs2/trt`, as below) or every new container rebuilds them; see
+[TensorRT in the image](docs/docker-beaker.md#tensorrt-in-the-image), which also covers Beaker.
+The built-in Cellpose models are baked in outside `/app/models`, so segmentation works offline
+even with a read-only models mount.
 
 Use the slim image with mounted weights or `--models-source` for most runs; the
 full image exists for Beaker and air-gapped runs where fetching weights is
@@ -696,8 +703,9 @@ one.
 docker pull ghcr.io/allencell/bfs2-gpu:latest
 
 # Run batch processing with all GPUs
-docker run --gpus all \
+docker run --rm --gpus all \
   -v ./config:/config:ro -v ./output:/output \
+  -v bfs2-trt-cache:/var/cache/bfs2/trt \
   ghcr.io/allencell/bfs2-gpu:latest \
   batch /config/params.csv /config/dataset.csv \
     --stages preprocess,segment,features,track --output-dir /output

@@ -46,6 +46,9 @@ services:
       # to mount a different folder. Use a compose override to remove this
       # mount when you want to use baked-in /app/models.
       - ${BFS_MODELS_DIR:-./models}:/app/models:ro
+      # TensorRT engines ($BFS2_TRT_CACHE_DIR in the image). A named volume keeps
+      # them between runs; without it every run rebuilds them (~20-30 s each).
+      - bfs2-trt-cache:/var/cache/bfs2/trt
     environment:
       # AWS credentials for S3 access (pass-through from host)
       - AWS_ACCESS_KEY_ID
@@ -71,3 +74,6 @@ services:
         soft: -1
         hard: -1
     working_dir: /app
+
+volumes:
+  bfs2-trt-cache:

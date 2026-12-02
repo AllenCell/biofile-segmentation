@@ -48,6 +48,8 @@ import numpy as np
 import torch
 import torch.nn as nn
 
+from bfs2.utils.trt_cache import label_free_trt_cache_dir
+
 # Used by preload_lf_models and re-exported for back-compat; this torch-heavy
 # module is not importable in CI, so the line is excluded from coverage.
 from .label_free_selection import (  # pragma: no cover
@@ -167,7 +169,11 @@ class LabelFreePredictor:
         self.inference_args: dict[str, Any] = {}
 
         # ---- Cache-only TensorRT loading ----
-        if backend == "tensorrt" and config_path is None:
+        # Only for an engine-only model folder (discover_models' "TRT cache only"
+        # case). A checkpoint file goes through compile_lf_model_trt below, which
+        # loads the same cached plan but matches it to the patch size and batch and
+        # verifies it against the PyTorch model.
+        if backend == "tensorrt" and config_path is None and Path(ckpt_path).is_dir():
             from bfs2.preprocessing.lf_trt_compile import (
                 LF_TRT_ENGINE_VERSION,
                 LFTRTEngineModule,
@@ -176,8 +182,7 @@ class LabelFreePredictor:
             )
 
             device_id = self.device.index or 0
-            cache_root = Path(ckpt_path)
-            cache_dir = cache_root / _gpu_cache_subdir(device_id)
+            cache_dir = label_free_trt_cache_dir(ckpt_path) / _gpu_cache_subdir(device_id)
             meta_files = sorted(cache_dir.glob("*_meta.json"), reverse=True)
             for meta_path in meta_files:
                 meta = _load_metadata(meta_path)
@@ -193,20 +198,12 @@ class LabelFreePredictor:
                 self.head_names = meta.get("head_names", [])
                 logger.info(f"Label-free model loaded from TRT cache: {plan_path}")
                 return
-            # No cached engine — fall through to auto-derive + compile path below
-            logger.info(
-                "No cached TRT engine found for ckpt-only model; "
-                "will auto-derive architecture and compile (or fall back to PyTorch)."
+            raise FileNotFoundError(
+                f"Label-free model folder {ckpt_path} has no checkpoint and no usable TensorRT "
+                f"engine: none in {cache_dir} matches precision={trt_precision} and engine "
+                f"version {LF_TRT_ENGINE_VERSION}. Put the model's .ckpt (and config.yaml) in "
+                f"{ckpt_path} so the engine can be rebuilt."
             )
-            self._load_from_ckpt_only(
-                ckpt_path=ckpt_path,
-                roi_size_override=roi_size_override,
-                overlap=overlap,
-                sw_batch_size=sw_batch_size,
-                backend=backend,
-                trt_precision=trt_precision,
-            )
-            return
 
         # ---- Parse hydra config (or auto-derive from checkpoint) ----
         if config_path is None:
@@ -379,7 +376,7 @@ class LabelFreePredictor:
                 model=self.model,
                 head_names=self.head_names,
                 inference_args=self.inference_args,
-                cache_dir=Path(ckpt_path).parent,
+                cache_dir=label_free_trt_cache_dir(ckpt_path),
                 device_id=device_id,
                 precision=trt_precision,
                 model_name=Path(ckpt_path).parent.name,
@@ -479,7 +476,7 @@ class LabelFreePredictor:
                 model=self.model,
                 head_names=self.head_names,
                 inference_args=self.inference_args,
-                cache_dir=Path(ckpt_path).parent,
+                cache_dir=label_free_trt_cache_dir(ckpt_path),
                 device_id=device_id,
                 precision=trt_precision,
                 model_name=Path(ckpt_path).parent.name,

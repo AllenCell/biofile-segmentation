@@ -5,6 +5,10 @@
 #   - bfs2 (main): Cellpose 4, CuPy, PyTorch, full pipeline
 #   - bfs2-cp3:    Cellpose 3 for denoising (subprocess)
 #
+# TensorRT engines are cached in $BFS2_TRT_CACHE_DIR (/var/cache/bfs2/trt).
+# Mount a volume there or every new container rebuilds them:
+#   docker run --gpus all -v bfs2-trt-cache:/var/cache/bfs2/trt ... bfs2-gpu batch ...
+#
 # Build:
 #   docker build -t bfs2-gpu .
 #   docker build -t bfs2-gpu --build-arg PYTHON_VERSION=3.13 .
@@ -32,11 +36,12 @@ ARG DEBIAN_FRONTEND=noninteractive
 #   podman build --build-arg MODELS_SRC=./models -t bfs2-gpu .
 ARG MODELS_SRC=install/.empty-models
 
-# Whether to bake cellpose's built-in models (cpsam, cpsam_v2, cpdino,
-# cpdino-vitb) into the image so segmentation works offline with no first-run
-# HuggingFace download. Adds several GB to the image; pass
+# Whether to bake Cellpose's built-in cpsam and cpsam_v2 models (Cellpose 4) and
+# the default denoise_cyto3 model (Cellpose 3) into /app/cellpose_cache, so
+# segmentation and denoise run offline with no first-run download. Adds about
+# 2.5 GB; pass
 #   docker build --build-arg CACHE_CELLPOSE_MODELS=0 .
-# for an ad-hoc build that downloads/mounts them at runtime instead.
+# for an ad-hoc build that downloads them at runtime instead.
 ARG CACHE_CELLPOSE_MODELS=1
 
 # System dependencies for building native extensions
@@ -65,6 +70,11 @@ WORKDIR /app
 # code, so it belongs in the more stable position. (The runtime stage orders
 # these the same way, for the same reason.)
 COPY ${MODELS_SRC} /app/models/
+# The bundle carries the same weights under more than one folder (cellpose/ and
+# segmentation_models/ hold identical files: 2.4 GB on the 2.36.0 bundle).
+# Hardlinking identical files keeps every path and stores the bytes once; the
+# runtime stage's single COPY of /app/models keeps the links.
+RUN hardlink --ignore-time /app/models
 
 # Copy project files
 COPY pyproject.toml .
@@ -97,24 +107,49 @@ COPY scripts/cache_cellpose_models.py scripts/cache_cellpose_models.py
 # which use +cu132. Pass the cu132 wheel index (and the same unsafe-best-match
 # strategy the lockfile was compiled with) so the image installs torch
 # 2.14.1+cu132 to match. See pyproject.toml [project.optional-dependencies].gpu.
+#
+# TensorRT: the `tensorrt` extra (onnx, tensorrt, torch-tensorrt) makes
+# seg_use_tensorrt and the label-free TRT backend actually run on TensorRT;
+# without it both silently fall back to PyTorch. pypi.nvidia.com serves the
+# tensorrt-cu13 packages, and unsafe-best-match lets uv take each package from
+# whichever index has its best wheel. Same specs and indexes as the desktop
+# installer's _install_tensorrt_stack.
+#
+# The check below imports tensorrt and onnx but only LOCATES torch_tensorrt:
+# importing torch_tensorrt 2.14 calls torch.cuda.get_device_capability() at
+# module level, which raises "Found no NVIDIA driver" in a build container.
+# The runtime-stage check cannot import it either; run
+#   podman run --device nvidia.com/gpu=all --entrypoint python <image> -c "import torch_tensorrt"
+# on a GPU host to check the full import.
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv venv .venv --python ${PYTHON_VERSION} --relocatable && \
     uv pip install --python /app/.venv/bin/python \
         --extra-index-url https://download.pytorch.org/whl/cu132 \
+        --extra-index-url https://pypi.nvidia.com \
         --index-strategy unsafe-best-match \
-        -e ".[headless,label-free]" && \
+        -e ".[headless,label-free,tensorrt]" && \
     uv pip install --python /app/.venv/bin/python fsspec[s3] s3fs boto3 && \
     /app/.venv/bin/python -m compileall -q bfs2/ && \
-    /app/.venv/bin/python -c "import cellpose, bfs2; assert cellpose.version.startswith('4'), f'FATAL: main venv got cellpose {cellpose.version}, expected 4.x'; print(f'[OK] main venv: bfs2 {bfs2.__version__}, cellpose {cellpose.version}')"
+    /app/.venv/bin/python -c "import cellpose, bfs2; assert cellpose.version.startswith('4'), f'FATAL: main venv got cellpose {cellpose.version}, expected 4.x'; print(f'[OK] main venv: bfs2 {bfs2.__version__}, cellpose {cellpose.version}')" && \
+    /app/.venv/bin/python -c "import importlib.metadata as md, importlib.util as iu, tensorrt, onnx; assert iu.find_spec('torch_tensorrt'), 'FATAL: main venv has no torch_tensorrt'; print(f'[OK] main venv: tensorrt {tensorrt.__version__}, onnx {onnx.__version__}, torch-tensorrt {md.version(\"torch-tensorrt\")} (located, not imported)')"
 
-# Bake cellpose's built-in models into the bundle so the runtime image segments
-# offline. Writes into the models tree the runtime stage COPYs; runtime sets
-# CELLPOSE_LOCAL_MODELS_PATH to this dir. Gated by CACHE_CELLPOSE_MODELS so slim
-# images can skip the multi-GB download.
+# Bake Cellpose's built-in models so the runtime image segments offline. The
+# runtime sets CELLPOSE_LOCAL_MODELS_PATH to /app/cellpose_cache. Deliberately
+# NOT under /app/models: docker-compose.yml and the docs mount the host models
+# folder read-only over /app/models, which would hide a cache baked there.
+# Only cpsam (BFS's default) and cpsam_v2 (Cellpose's own fallback): cpdino and
+# cpdino-vitb need Meta's dinov3 package, which this image does not install, so
+# they could not run anyway. The script fails the build if a file did not land.
+# Downloads go to a cache mount so a code-only rebuild does not fetch 2.4 GB again.
 ARG CACHE_CELLPOSE_MODELS
-RUN if [ "$CACHE_CELLPOSE_MODELS" = "1" ]; then \
+RUN --mount=type=cache,target=/root/.cache/bfs2-cellpose-models \
+    mkdir -p /app/cellpose_cache && \
+    if [ "$CACHE_CELLPOSE_MODELS" = "1" ]; then \
         /app/.venv/bin/python scripts/cache_cellpose_models.py \
-            --cache-dir /app/models/cellpose_cache --no-gpu; \
+            --cache-dir /root/.cache/bfs2-cellpose-models --models cpsam cpsam_v2 && \
+        cp -a /root/.cache/bfs2-cellpose-models/cpsam /root/.cache/bfs2-cellpose-models/cpsam_v2 \
+            /app/cellpose_cache/ && \
+        chmod a+r /app/cellpose_cache/cpsam /app/cellpose_cache/cpsam_v2; \
     fi
 
 # Create Cellpose 3 environment for denoising (separate venv because CP3 and
@@ -125,13 +160,40 @@ RUN if [ "$CACHE_CELLPOSE_MODELS" = "1" ]; then \
 # "No module named 'packaging'", silently disabling ALL denoising in the
 # container. The verify step below imports denoise so a future regression fails
 # the build instead of surfacing only at runtime.
+#
+# onnx + tensorrt make denoise_use_tensorrt work: the CP3 runner builds its
+# ONNX -> TensorRT engine inside this venv, and without them it logs
+# "TensorRT unavailable" and denoises on PyTorch (~2.1x slower,
+# docs/performance-benchmark.md). torch-tensorrt is deliberately left out: the
+# denoise path never uses it, and it would pull a second torch resolution in.
+# Same split as the desktop installer's _install_cp3_tensorrt_stack.
+#
+# onnx is capped below 1.19 here, unlike in .venv: cellpose 3 pins numpy<2.1,
+# ml-dtypes 0.5+ needs numpy>=2.1 on Python 3.13, and onnx 1.19+ declares an
+# unbounded ml_dtypes while needing 0.5's float4_e2m1fn. Uncapped, uv resolves
+# onnx 1.19 with ml-dtypes 0.4.1 and `import onnx` fails with AttributeError.
+# onnx 1.18 does not depend on ml_dtypes and ships cp313 wheels. The desktop
+# installer's CP3 env is Python 3.12, where ml-dtypes 0.5 accepts numpy 2.0.
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv venv .venv-cp3 --python ${PYTHON_VERSION} --relocatable && \
     uv pip install --python /app/.venv-cp3/bin/python \
         --extra-index-url https://download.pytorch.org/whl/cu132 \
+        --extra-index-url https://pypi.nvidia.com \
         --index-strategy unsafe-best-match \
-        "cellpose>=3.0,<4.0" numpy scipy packaging && \
-    /app/.venv-cp3/bin/python -c "import cellpose; from cellpose import denoise; assert cellpose.version.startswith('3'), f'FATAL: cp3 venv got cellpose {cellpose.version}, expected 3.x'; print(f'[OK] cp3 venv: cellpose {cellpose.version} (+denoise import)')"
+        "cellpose>=3.0,<4.0" numpy scipy packaging \
+        "onnx>=1.17,<1.19" "tensorrt>=11.1,<11.2" && \
+    /app/.venv-cp3/bin/python -c "import cellpose; from cellpose import denoise; assert cellpose.version.startswith('3'), f'FATAL: cp3 venv got cellpose {cellpose.version}, expected 3.x'; print(f'[OK] cp3 venv: cellpose {cellpose.version} (+denoise import)')" && \
+    /app/.venv-cp3/bin/python -c "import tensorrt, onnx; print(f'[OK] cp3 venv: tensorrt {tensorrt.__version__}, onnx {onnx.__version__}')"
+
+# The default denoise model (denoise_model=denoise_cyto3, 26 MB) into the same
+# cache, so denoise also runs offline. Loaded exactly as the CP3 runner loads it;
+# Cellpose 3 reads CELLPOSE_LOCAL_MODELS_PATH at import.
+RUN if [ "$CACHE_CELLPOSE_MODELS" = "1" ]; then \
+        CELLPOSE_LOCAL_MODELS_PATH=/app/cellpose_cache /app/.venv-cp3/bin/python -c \
+            "from cellpose import denoise; denoise.DenoiseModel(gpu=False, model_type='denoise_cyto3', nchan=1, chan2=False)" && \
+        test -s /app/cellpose_cache/denoise_cyto3 && chmod a+r /app/cellpose_cache/denoise_cyto3 && \
+        ls -l /app/cellpose_cache; \
+    fi
 
 # Aggressive cleanup of both venvs before the multi-stage COPY.
 #
@@ -159,6 +221,14 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # ``tests``/``test`` suites are safe to strip. (Previously this matched
 # ``testing`` too and required an ever-growing ``-not -path`` exclude
 # list — torch, numpy, then cupy — and still missed xarray.)
+#
+# Then the two venvs move under /venvs and identical files are hardlinked.
+# Both run torch 2.14.1+cu132 with the same nvidia-* CUDA wheels, and both carry
+# tensorrt_libs (4.3 GB), so ~10 GB of .venv-cp3 is byte-identical to .venv.
+# The runtime stage copies /venvs/ in ONE COPY, which keeps the hardlinks
+# (verified in the built image: one inode, link count 2); two separate COPYs
+# would store every shared byte twice. Nothing writes into site-packages at
+# runtime, so sharing an inode between the venvs is safe.
 RUN set -eux; \
     for VENV in /app/.venv /app/.venv-cp3; do \
         test -d "$VENV"; \
@@ -169,8 +239,11 @@ RUN set -eux; \
         find "$VENV/lib" -type d \( -name "tests" -o -name "test" \) \
             -prune -exec rm -rf {} +; \
     done; \
-    # Show final venv sizes for the build log
-    du -sh /app/.venv /app/.venv-cp3
+    mkdir /venvs; \
+    mv /app/.venv /app/.venv-cp3 /venvs/; \
+    hardlink --ignore-time /venvs; \
+    # Show final venv sizes for the build log (du counts a hardlinked file once)
+    du -sh /venvs/.venv /venvs/.venv-cp3
 
 # Copy the uv-managed Python installation so the runtime stage has the interpreter
 RUN cp -a /root/.local/share/uv/python /app/.uv-python
@@ -178,7 +251,14 @@ RUN cp -a /root/.local/share/uv/python /app/.uv-python
 # ---------------------------------------------------------------------------
 # Stage 2: Runtime - slim image with pre-built environments
 # ---------------------------------------------------------------------------
-FROM nvidia/cuda:13.2.1-cudnn-runtime-ubuntu24.04 AS runtime
+#
+# The plain CUDA base, not cudnn-runtime: every CUDA library the venvs load comes
+# from the nvidia-* wheels (torch, CuPy and TensorRT find them through their own
+# paths), so cudnn-runtime's /usr/local/cuda libraries and system cuDNN were
+# 2.3 GB nobody loaded. Checked on this base: CuPy elementwise, NVRTC RawKernel
+# with cuda_fp16.h, FFT and cuBLAS; torch matmul/bmm and cuDNN conv in both venvs;
+# a TensorRT engine build; and a bfs batch denoise + segment run on TensorRT.
+FROM nvidia/cuda:13.2.1-base-ubuntu24.04 AS runtime
 
 ARG DEBIAN_FRONTEND=noninteractive
 
@@ -198,9 +278,10 @@ WORKDIR /app
 # Copy the uv-managed Python so venv symlinks resolve
 COPY --from=builder /app/.uv-python /root/.local/share/uv/python
 
-# Copy virtual environments from builder
-COPY --from=builder /app/.venv /app/.venv
-COPY --from=builder /app/.venv-cp3 /app/.venv-cp3
+# Copy both virtual environments in ONE COPY so the hardlinks between them
+# survive (see the dedup step in the builder). Lands as /app/.venv and
+# /app/.venv-cp3.
+COPY --from=builder /venvs/ /app/
 
 # Copy models bundle (real or empty sentinel) from builder stage.
 #
@@ -211,6 +292,10 @@ COPY --from=builder /app/.venv-cp3 /app/.venv-cp3
 # dedups it away on push.
 COPY --from=builder /app/models /app/models
 
+# Cellpose built-in models (CACHE_CELLPOSE_MODELS), outside /app/models so a
+# read-only models mount does not hide them. Also above the source COPY.
+COPY --from=builder /app/cellpose_cache /app/cellpose_cache
+
 # Copy BFS2 source
 COPY --from=builder /app/bfs2 /app/bfs2
 COPY --from=builder /app/pyproject.toml /app/pyproject.toml
@@ -218,15 +303,19 @@ COPY --from=builder /app/pyproject.toml /app/pyproject.toml
 # Verify BOTH venvs survived the COPY correctly.
 # Main venv must have Cellpose 4 (for segmentation with cpsam model).
 # CP3 venv must have Cellpose 3 (for denoising subprocess).
+# Both must still carry TensorRT after the cleanup step and the COPY.
 # If either assertion fails, the build fails immediately — no broken images.
 RUN /app/.venv/bin/python -c "\
 import bfs2, cellpose; \
 assert cellpose.version.startswith('4'), f'FATAL: main venv has cellpose {cellpose.version}, expected 4.x'; \
 print(f'[runtime] main venv OK: bfs2 {bfs2.__version__}, cellpose {cellpose.version}')" && \
+    /app/.venv/bin/python -c "import importlib.util as iu, tensorrt, onnx; assert iu.find_spec('torch_tensorrt'), 'FATAL: main venv has no torch_tensorrt'; print(f'[runtime] main venv OK: tensorrt {tensorrt.__version__}, onnx {onnx.__version__}')" && \
     /app/.venv-cp3/bin/python -c "\
 import cellpose; \
 assert cellpose.version.startswith('3'), f'FATAL: cp3 venv has cellpose {cellpose.version}, expected 3.x'; \
-print(f'[runtime] cp3 venv OK: cellpose {cellpose.version}')"
+print(f'[runtime] cp3 venv OK: cellpose {cellpose.version}')" && \
+    /app/.venv-cp3/bin/python -c "import tensorrt, onnx; print(f'[runtime] cp3 venv OK: tensorrt {tensorrt.__version__}')" && \
+    echo "[runtime] tensorrt_libs/libnvinfer.so.11 link count (2 = shared by both venvs): $(stat -c %h /app/.venv/lib/python*/site-packages/tensorrt_libs/libnvinfer.so.11)"
 
 # Environment setup
 ENV PATH="/app/.venv/bin:$PATH"
@@ -245,7 +334,7 @@ ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility
 #   CUDA 13.0 GA  →  Linux >= 580.65.06
 #   CUDA 13.x MVC →  Driver >= 580 (Minor Version Compatibility, no max)
 #
-# The nvidia/cuda:13.2.1-cudnn-runtime-ubuntu24.04 base image's default
+# The nvidia/cuda:13.2.1-base-ubuntu24.04 base image's default
 # NVIDIA_REQUIRE_CUDA lists tested driver branches (535.x, 570.x, 580.x,
 # 590.x) but does NOT list 595+, so the NVIDIA Container Runtime would
 # reject hosts running the Linux 595+ drivers that NVIDIA actually
@@ -270,13 +359,21 @@ ENV BFS2_DEFAULT_OUTPUT="/results"
 # (and Beaker specs) can override with a volume mount + BFS2_MODELS_DIR env.
 ENV BFS2_MODELS_DIR="/app/models"
 
-# Where cellpose looks for its built-in model weights. Matches the cache dir the
-# builder baked the models into (CACHE_CELLPOSE_MODELS) so segmentation runs
-# offline; override at runtime to point at a mounted cache.
-ENV CELLPOSE_LOCAL_MODELS_PATH="/app/models/cellpose_cache"
+# Where both Cellposes look for (and download) built-in model weights. Matches
+# the cache dir the builder baked them into (CACHE_CELLPOSE_MODELS) so
+# segmentation and denoise run offline; override at runtime to point at a
+# mounted cache.
+ENV CELLPOSE_LOCAL_MODELS_PATH="/app/cellpose_cache"
+
+# One writable cache for every TensorRT engine (built-in and custom
+# segmentation, CP3 denoise, label-free). Engines are built on first use and
+# saved here, under a trt_engines_<GPU name>_sm<arch>/ folder per GPU model, so
+# one volume serves mixed GPUs. Mount a volume here to keep them across
+# containers: -v bfs2-trt-cache:/var/cache/bfs2/trt
+ENV BFS2_TRT_CACHE_DIR="/var/cache/bfs2/trt"
 
 # Create standard mount points
-RUN mkdir -p /data /config /results /input
+RUN mkdir -p /data /config /results /input /var/cache/bfs2/trt
 
 # Health check — validates both venvs have the correct Cellpose major version.
 # Catches accidental CP3/CP4 swaps that would break segmentation or denoising.

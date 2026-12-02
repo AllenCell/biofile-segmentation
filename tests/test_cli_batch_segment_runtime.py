@@ -20,6 +20,7 @@ from bfs2.cli import (
     _segmentation_runtime_key,
     _segmentation_worker_count,
 )
+from bfs2.config._default_params import DEFAULT_PARAMS
 
 
 @pytest.fixture(autouse=True)
@@ -45,8 +46,8 @@ def _params(**overrides) -> dict[str, str]:
 
 @pytest.mark.unit
 def test_same_settings_produce_the_same_key():
-    a = _segmentation_runtime_key(_params(), [0, 1], 2, True)
-    b = _segmentation_runtime_key(_params(), [0, 1], 2, True)
+    a = _segmentation_runtime_key(_params(), [0, 1], 2, True, "/project/.trt_cache")
+    b = _segmentation_runtime_key(_params(), [0, 1], 2, True, "/project/.trt_cache")
     assert a == b
 
 
@@ -68,21 +69,21 @@ def test_same_settings_produce_the_same_key():
 def test_every_model_defining_param_changes_the_key(override):
     """A run whose model, precision or compilation differs must never reuse another's
     pool."""
-    base = _segmentation_runtime_key(_params(), [0], 1, True)
-    assert _segmentation_runtime_key(_params(**override), [0], 1, True) != base
+    base = _segmentation_runtime_key(_params(), [0], 1, True, "/project/.trt_cache")
+    assert _segmentation_runtime_key(_params(**override), [0], 1, True, "/project/.trt_cache") != base
 
 
 @pytest.mark.unit
 def test_devices_slots_and_gpu_flag_change_the_key():
-    base = _segmentation_runtime_key(_params(), [0], 1, True)
-    assert _segmentation_runtime_key(_params(), [0, 1], 1, True) != base
-    assert _segmentation_runtime_key(_params(), [0], 2, True) != base
-    assert _segmentation_runtime_key(_params(), [0], 1, False) != base
+    base = _segmentation_runtime_key(_params(), [0], 1, True, "/project/.trt_cache")
+    assert _segmentation_runtime_key(_params(), [0, 1], 1, True, "/project/.trt_cache") != base
+    assert _segmentation_runtime_key(_params(), [0], 2, True, "/project/.trt_cache") != base
+    assert _segmentation_runtime_key(_params(), [0], 1, False, "/project/.trt_cache") != base
 
 
 @pytest.mark.unit
 def test_key_is_hashable_so_it_can_index_the_cache():
-    key = _segmentation_runtime_key(_params(), [0, 1], 2, True)
+    key = _segmentation_runtime_key(_params(), [0, 1], 2, True, "/project/.trt_cache")
     _SEG_RUNTIME_CACHE[key] = ("scheduler", "pool")
     assert _SEG_RUNTIME_CACHE[key] == ("scheduler", "pool")
 
@@ -122,3 +123,122 @@ def test_worker_count_is_one_on_cpu():
 )
 def test_batch_workers_auto_scales_to_the_gpu_count(seg_batch_workers, use_gpu, n_gpus, expected):
     assert _segmentation_batch_workers(seg_batch_workers, n_gpus, use_gpu) == expected
+
+
+@pytest.mark.unit
+def test_batch_segment_preloads_models_with_the_output_dir_as_project_root(tmp_path, monkeypatch):
+    """`bfs batch` passed no project_root to the model pool, so built-in TensorRT engines
+    cached under the CWD (`/app/.trt_cache` in the container) instead of the project."""
+    from bfs2.cli import BFS2CLI
+    from bfs2.segmentation import orchestrator
+
+    project_root = tmp_path / "project"
+    _make_scene(project_root)
+    params = _batch_segment_params()
+    seen: dict[str, str] = {}
+
+    def fake_preload(params, **_kwargs):
+        seen["project_root"] = params.get("project_root", "")
+        raise orchestrator.ModelDependencyError("stop after the pool is requested")
+
+    monkeypatch.setattr(orchestrator, "preload_segmentation_models", fake_preload)
+
+    with pytest.raises(orchestrator.ModelDependencyError):
+        BFS2CLI()._run_batch_pipeline(
+            input_path=str(tmp_path / "sample.nd2"),
+            output_dir=str(project_root),
+            stages=["segment"],
+            params=params,
+            gpu=False,
+            verbose=False,
+        )
+    assert seen["project_root"] == str(project_root)
+    assert params["project_root"] == "", "the caller's params must not be mutated"
+
+
+@pytest.mark.unit
+def test_with_tensorrt_each_engine_cache_root_gets_its_own_pool():
+    """The pool's TensorRT build saves its engine under the cache root, so one pool reused
+    for a second root leaves that root with no saved engine."""
+    trt = _params(seg_use_tensorrt="True")
+    a = _segmentation_runtime_key(trt, [0], 1, True, "/project_a/.trt_cache")
+    b = _segmentation_runtime_key(trt, [0], 1, True, "/project_b/.trt_cache")
+    assert a != b
+
+
+@pytest.mark.unit
+def test_without_tensorrt_the_cache_root_does_not_split_the_pool():
+    """Nothing is saved without TensorRT, so a second output dir keeps reusing the pool."""
+    no_trt = _params(seg_use_tensorrt="False")
+    a = _segmentation_runtime_key(no_trt, [0], 1, True, "/project_a/.trt_cache")
+    b = _segmentation_runtime_key(no_trt, [0], 1, True, "/project_b/.trt_cache")
+    assert a == b
+
+
+def _batch_segment_params(**overrides) -> dict[str, str]:
+    params = {row["Parameter"]: str(row["Value"]) for row in DEFAULT_PARAMS}
+    params.update(
+        {
+            "project_root": "",
+            "seg_nuclei_input_source": "Label-Free",
+            "seg_skip_if_exists": "false",
+            "seg_use_cropped": "true",
+            "crop_enabled": "true",
+            "seg_structure_enable": "false",
+            "scene": "0",
+            "lf_nuclei_channel_index": "1",
+            "seg_nuclei_flow_threshold": "0.0",
+            "seg_nuclei_cellprob_threshold": "0.0",
+            "seg_nuclei_min_size": "100",
+            "seg_nuclei_stitch_threshold": "0.0",
+            "seg_anisotropy_override": "true",
+            "seg_anisotropy_override_value": "1.0",
+            "seg_gpu_slots_per_device": "1",
+            "seg_gpu_auto_tune": "false",
+        }
+    )
+    params.update(overrides)
+    return params
+
+
+def _make_scene(project_root) -> None:
+    scene_dir = project_root / "preprocessed" / "LabelFree_Crop" / "sample_S0"
+    scene_dir.mkdir(parents=True)
+    (scene_dir / "sample_S0_C1_T0001.tif").touch()
+
+
+@pytest.mark.unit
+def test_batch_segment_preloads_again_for_a_second_output_dir_with_tensorrt(tmp_path, monkeypatch):
+    """One process segmenting two output dirs with the same settings reused the first
+    dir's pool, so with BFS2_TRT_CACHE_DIR unset the second dir never got a saved engine."""
+    from bfs2 import cli
+    from bfs2.segmentation import orchestrator
+    from bfs2.types.results import SegmentationResult
+    from bfs2.utils.trt_cache import TRT_CACHE_DIR_ENV
+
+    monkeypatch.delenv(TRT_CACHE_DIR_ENV, raising=False)
+    preloaded_for: list[str] = []
+
+    def fake_preload(params, **_kwargs):
+        preloaded_for.append(params["project_root"])
+        return {}, {}
+
+    def fake_run_segmentation(request, **_kwargs):
+        return SegmentationResult(success=False, error_message="not run in this test")
+
+    monkeypatch.setattr(orchestrator, "preload_segmentation_models", fake_preload)
+    monkeypatch.setattr(cli, "run_segmentation", fake_run_segmentation)
+
+    roots = [tmp_path / "project_a", tmp_path / "project_b"]
+    for root in roots:
+        _make_scene(root)
+        cli.BFS2CLI()._run_batch_pipeline(
+            input_path=str(tmp_path / "sample.nd2"),
+            output_dir=str(root),
+            stages=["segment"],
+            params=_batch_segment_params(seg_use_tensorrt="true"),
+            gpu=False,
+            verbose=False,
+        )
+
+    assert preloaded_for == [str(root) for root in roots]

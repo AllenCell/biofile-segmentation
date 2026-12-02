@@ -38,6 +38,19 @@ def _seg_memfix_off():
 
 
 @pytest.fixture(autouse=True)
+def _no_shared_trt_cache():
+    """The Docker image sets BFS2_TRT_CACHE_DIR; tests of the default engine folders opt out of it.
+
+    Private MonkeyPatch for the same teardown-order reason as ``_seg_memfix_off``.
+    """
+    from bfs2.utils.trt_cache import TRT_CACHE_DIR_ENV
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.delenv(TRT_CACHE_DIR_ENV, raising=False)
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _restore_main_module():
     """Put back the real ``__main__`` after each test.
 

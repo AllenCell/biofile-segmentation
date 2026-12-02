@@ -10,6 +10,7 @@ Run BFS2 batch processing on local multi-GPU workstations and AI2 Beaker H100 cl
   - [Pull Pre-Built Image](#pull-pre-built-image)
   - [Build Locally](#build-locally)
   - [Image Architecture](#image-architecture)
+  - [TensorRT in the image](#tensorrt-in-the-image)
 - [Running Locally with Docker](#running-locally-with-docker)
   - [Quick Start](#quick-start)
   - [Docker Compose](#docker-compose)
@@ -21,6 +22,7 @@ Run BFS2 batch processing on local multi-GPU workstations and AI2 Beaker H100 cl
   - [Multi-Node Jobs (Dataset Sharding)](#multi-node-jobs-dataset-sharding)
   - [Preemptible Jobs (Low Priority)](#preemptible-jobs-low-priority)
   - [Data Sources](#data-sources)
+  - [Keeping TensorRT engines between Beaker jobs](#keeping-tensorrt-engines-between-beaker-jobs)
   - [Monitoring Jobs](#monitoring-jobs)
 - [Checkpoint & Resume System](#checkpoint--resume-system)
   - [How It Works](#how-it-works)
@@ -93,7 +95,7 @@ docker run --rm --gpus all nvidia/cuda:13.2.1-base-ubuntu24.04 nvidia-smi
 
 #### Driver Compatibility
 
-The BFS2 Docker image is built on `nvidia/cuda:13.2.1-cudnn-*-ubuntu24.04`. Per the official [NVIDIA CUDA Toolkit Release Notes](https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/), the native driver requirement table is:
+The BFS2 Docker image is built on `nvidia/cuda:13.2.1-cudnn-devel-ubuntu24.04` and runs on `nvidia/cuda:13.2.1-base-ubuntu24.04`. Per the official [NVIDIA CUDA Toolkit Release Notes](https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/), the native driver requirement table is:
 
 | CUDA Toolkit    | Linux x86_64 driver | Windows x86_64 driver |
 |-----------------|---------------------|-----------------------|
@@ -220,9 +222,11 @@ The image uses a multi-stage build for minimal size:
 | Stage | Base Image | Purpose | Size |
 |-------|-----------|---------|------|
 | Builder | `nvidia/cuda:13.2.1-cudnn-devel-ubuntu24.04` | Compile native extensions | ~8 GB |
-| Runtime | `nvidia/cuda:13.2.1-cudnn-runtime-ubuntu24.04` | Run BFS2 pipeline | ~4 GB |
+| Runtime | `nvidia/cuda:13.2.1-base-ubuntu24.04` | Run BFS2 pipeline | ~0.5 GB base |
 
-The **cudnn** variants include NVIDIA cuDNN which is required by PyTorch and Cellpose for GPU acceleration of convolutional neural networks.
+The runtime stage uses the plain CUDA base. PyTorch, CuPy and TensorRT load every CUDA library
+they need (cuBLAS, cuFFT, NVRTC, cuDNN, ...) from the `nvidia-*` wheels inside the venvs, so the
+`cudnn-runtime` base's system copies (2.3 GB) were never loaded.
 
 **Dual Python environments:**
 - `.venv` — Main: Cellpose 4, CuPy, PyTorch, all pipeline stages
@@ -231,9 +235,9 @@ The **cudnn** variants include NVIDIA cuDNN which is required by PyTorch and Cel
 Both venvs use the image's `PYTHON_VERSION` (3.13 by default). `.venv` pins PyTorch 2.14.1+cu132
 through the `gpu` extra; `.venv-cp3` installs `cellpose>=3.0,<4.0` from the cu132 index without
 pinning torch, so it gets whichever torch version Cellpose 3 resolves to.
-The image installs `bfs2[headless,label-free]`, which does **not** include the
-TensorRT stack (`bfs2[tensorrt]`), so `seg_use_tensorrt` / `denoise_use_tensorrt` run
-on plain PyTorch inside the container.
+Both venvs include TensorRT; see [TensorRT in the image](#tensorrt-in-the-image).
+Files that are byte-identical in both venvs (the shared torch, CUDA and TensorRT libraries,
+about 10 GB) are stored once as hardlinks.
 
 **Pre-created mount points:**
 | Path | Purpose |
@@ -243,12 +247,101 @@ on plain PyTorch inside the container.
 | `/results` | Output directory (Beaker convention) |
 | `/input` | Alternative input mount |
 | `/app/models` | Cellpose / label-free / classification models bundle |
+| `/var/cache/bfs2/trt` | TensorRT engine cache (`BFS2_TRT_CACHE_DIR`); mount a volume here |
+| `/app/cellpose_cache` | Baked Cellpose built-in models (`CELLPOSE_LOCAL_MODELS_PATH`) |
+
+### TensorRT in the image
+
+Both environments include the TensorRT stack, so `seg_use_tensorrt` and
+`denoise_use_tensorrt` can run on TensorRT inside the container, and the label-free
+TensorRT backend has the packages it needs. Segmentation and denoise still fall back to
+PyTorch if their engine cannot be built or saved (see the engine cache below):
+
+- `.venv` installs `bfs2[headless,label-free,tensorrt]`: `onnx`, `tensorrt` 11.1 and
+  `torch-tensorrt` 2.14.
+- `.venv-cp3` installs `onnx` and `tensorrt` only. The denoise path builds its engine
+  from ONNX and never uses `torch-tensorrt`. `onnx` is held below 1.19 there because
+  Cellpose 3 caps NumPy below 2.1, and newer `onnx` needs an `ml_dtypes` that requires
+  NumPy 2.1 on Python 3.13.
+
+The build fails if `tensorrt` or `onnx` cannot be imported in either venv, or if
+`torch_tensorrt` is missing from `.venv`. (`import torch_tensorrt` queries the GPU, so the
+build only checks that the package is installed.)
+
+**Engine cache.** TensorRT engines are built on the first run on a given GPU model and
+saved in `BFS2_TRT_CACHE_DIR`, which the image sets to `/var/cache/bfs2/trt`. Every engine
+kind uses it:
+
+| Engine | Folder under `/var/cache/bfs2/trt` |
+|--------|-------------------------------------|
+| Built-in Cellpose segmentation model (`cpsam`, ...) | `segmentation/` |
+| Custom segmentation weights | `segmentation/<weights name>-<hash>/` |
+| CP3 denoise | `denoise/` (unless `denoise_trt_cache_dir` is set, which wins) |
+| Label-free checkpoint | `labelfree/<checkpoint name>-<hash>/` |
+
+Each of these holds one `trt_engines_<GPU name>_sm<compute capability>/` subfolder per GPU
+model, and the plan file names carry the model, input channels, tile size, batch size and
+precision. One cache can therefore be shared by containers on different GPUs: an H100 and an
+L40S never load each other's engines. The `<hash>` is the start of the weights file's SHA-256,
+so retrained or replaced weights get new engines and identical copies share them. Each file is
+read once per process to compute it: 0.5-1 s for a 1.2 GB file, depending on whether it is
+already in the page cache.
+
+**Without a mount, every new container rebuilds every engine.** The cache folder is inside the
+container, so `--rm` (and every Beaker job, which always starts a fresh container) throws the
+engines away. Measured on an RTX PRO 5000 Blackwell, building took 23.6 s for the `cpsam`
+segmentation engine and about 28 s for the `denoise_cyto3` engine; loading them from the volume
+in the next container took 0.8 s and under 0.1 s. On a small test stack the whole
+`preprocess,segment` run went from 83 s to 34 s. Each engine is built once per GPU model and
+model, so a project using several models or GPU types pays this for each. Keep them with a
+named volume:
+
+```bash
+docker run --rm --gpus all \
+    -v bfs2-trt-cache:/var/cache/bfs2/trt \
+    -v ./models:/app/models:ro \
+    -v ./config:/config:ro -v ./output:/output \
+    ghcr.io/allencell/bfs2-gpu:latest \
+    batch /config/params.csv /config/dataset.csv --stages preprocess,segment --output-dir /output
+```
+
+A bind mount (`-v /path/on/host/trt_cache:/var/cache/bfs2/trt`) works too, and
+`docker-compose.yml` already declares the `bfs2-trt-cache` volume. To put the cache somewhere
+else, mount there and set `-e BFS2_TRT_CACHE_DIR=<path>`. For Beaker, see
+[Keeping TensorRT engines between Beaker jobs](#keeping-tensorrt-engines-between-beaker-jobs).
+
+Outside the container `BFS2_TRT_CACHE_DIR` is unset by default, and engines stay where they
+always were: built-in models under `<project>/.trt_cache`, custom and label-free weights next
+to the weights file, denoise in the Cellpose model folder.
+
+An engine whose cache folder cannot be written is not saved. Segmentation and CP3 denoise then
+run on PyTorch; label-free may instead keep an unsaved engine in memory and rebuild it on every
+run. A plan the installed TensorRT cannot load (for example one built by a different TensorRT
+version) is deleted and rebuilt, so a cache shared by two image versions with different
+TensorRT releases rebuilds engines each time the version changes.
+
+**Image size.** TensorRT's libraries (`tensorrt_libs`, 4.3 GB) are needed in both venvs, but
+the copies are stored once. Measured with the same models bundle as the 2.36.0 release:
+
+| Image | Size |
+|-------|------|
+| 2.36.0 release (no TensorRT) | 22.9 GB |
+| TensorRT added to both venvs | 32.0 GB |
+| + identical venv files hardlinked, venvs copied in one `COPY` (23.0 -> 12.6 GB) | ~21.7 GB |
+| + duplicate weights in the models bundle hardlinked (5.8 -> 3.2 GB) | ~19.1 GB |
+| + `cuda:13.2.1-base` instead of `cudnn-runtime` as the runtime base (-2.3 GB) | 16.8 GB |
+| + Cellpose `cpsam`, `cpsam_v2` and `denoise_cyto3` baked in (+2.5 GB) | **19.3 GB** |
+
+The 21.7 and 19.1 GB rows are computed from layer sizes; 16.8 GB is a measured test image
+with the first three changes, and 19.3 GB is the built image.
 
 ### Models: bake into image vs. mount at runtime
 
 The models bundle (typically >2 GB: Cellpose variants, label-free
-checkpoints, classification `.pkl` files) is **not** included in the slim
-default image. Two supported options:
+checkpoints, classification `.pkl` files) is baked into the published
+`bfs2-gpu` image at `/app/models` (`docker.yml` always passes it as
+`MODELS_SRC`); a local `docker build .` without `MODELS_SRC` leaves it empty.
+Two supported options:
 
 **Mount at runtime (recommended for CI and most deploys).** The default
 `.dockerignore` excludes `models/` from the build context, and
@@ -277,12 +370,19 @@ download from HuggingFace on first use into `CELLPOSE_LOCAL_MODELS_PATH`
 bundle under `/app/models/segmentation_models` and are selectable in the
 Segment page model dropdowns.
 
-The Dockerfile bakes them into `/app/models/cellpose_cache` at build time
-(controlled by the `CACHE_CELLPOSE_MODELS` build arg, default `1`) and sets
-`ENV CELLPOSE_LOCAL_MODELS_PATH=/app/models/cellpose_cache` so the runtime
-image segments offline. This adds several GB to the image — pass
-`--build-arg CACHE_CELLPOSE_MODELS=0` for slim images and let the models
-download (or mount a pre-populated cache) at runtime.
+The Dockerfile bakes `cpsam` (BFS2's default), `cpsam_v2` and the CP3 `denoise_cyto3` model
+into `/app/cellpose_cache` (controlled by the `CACHE_CELLPOSE_MODELS` build arg, default `1`)
+and sets `ENV CELLPOSE_LOCAL_MODELS_PATH=/app/cellpose_cache`, so segmentation and the default
+denoise model run with no network access. This adds 2.5 GB to the image (two 1.23 GB Cellpose 4 models and the 27 MB denoise model). The
+folder is deliberately outside `/app/models`, so the read-only models mount used by
+`docker-compose.yml` and the examples on this page does not hide it. `cpdino` and `cpdino-vitb`
+are not baked: they need Meta's `dinov3` package, which the image does not install, and BFS2
+refuses to run them without it. Pass `--build-arg CACHE_CELLPOSE_MODELS=0` for a smaller image
+that downloads the models at runtime.
+
+Images up to 2.36.0 set `CELLPOSE_LOCAL_MODELS_PATH=/app/models/cellpose_cache` but left that
+folder empty (the bake script cached the wrong models into the wrong folder), so built-in
+models downloaded from HuggingFace on every new container.
 
 To pre-populate a cache outside Docker (e.g. for an installer or an offline
 mount), run:
@@ -700,7 +800,7 @@ beaker image create ghcr.io/allencell/bfs2-gpu-full:v3 \
   --workspace ai2/<ws>
 ```
 
-The ~18 GB upload takes a while. (Run `beaker image create --help` to confirm
+The ~19 GB upload takes a while. (Run `beaker image create --help` to confirm
 flag names for your CLI version.)
 
 **4. Note the Beaker image reference.** The create output prints the image's
@@ -776,6 +876,9 @@ docker run --gpus all \
     --stages preprocess,segment,features,track \
     --output-dir /output --gpu
 ```
+
+Add `-v bfs2-trt-cache:/var/cache/bfs2/trt` to keep TensorRT engines between runs (see
+[TensorRT in the image](#tensorrt-in-the-image)).
 
 **What the arguments mean:**
 - `--gpus all` — Give the container access to all NVIDIA GPUs
@@ -1137,6 +1240,26 @@ fall back to anonymous access only for public buckets
 > paths and for any tooling in the job that needs AWS creds. Validate
 > against your bucket's access policy before a large H100 run.
 
+### Keeping TensorRT engines between Beaker jobs
+
+Every Beaker job starts a fresh container, so without a writable mount each job rebuilds its
+TensorRT engines (see [TensorRT in the image](#tensorrt-in-the-image)). Beaker datasets are
+read-only once committed, so the cache must be a writable mount: a Weka bucket, or a host path
+on on-prem clusters. `bfs beaker spec` has no option for it yet; add the mount and the variable
+to the generated YAML:
+
+```yaml
+  datasets:
+  - source: {weka: <your-bucket>}
+    mount_path: /weka/<your-bucket>
+  env_vars:
+  - {name: BFS2_TRT_CACHE_DIR, value: /weka/<your-bucket>/bfs2-trt-cache}
+```
+
+One cache serves every cluster: engines are stored per GPU model. Engine files are written in
+place, so before fanning a new image or GPU type out to many replicas, run one job to build the
+engines first; replicas that start together would otherwise all build them.
+
 ### Monitoring Jobs
 
 ```bash
@@ -1345,6 +1468,8 @@ Push to main → Release Please → Creates release PR
 | `AWS_ACCESS_KEY_ID` | S3 authentication |
 | `AWS_SECRET_ACCESS_KEY` | S3 authentication |
 | `BFS2_CP3_PYTHON` | Path to Cellpose 3 Python (set in Docker image) |
+| `BFS2_TRT_CACHE_DIR` | One folder for every TensorRT engine (set to `/var/cache/bfs2/trt` in the Docker image; unset elsewhere). Mount a volume there to keep engines between containers. `denoise_trt_cache_dir` still overrides it for denoise. |
+| `CELLPOSE_LOCAL_MODELS_PATH` | Where Cellpose 3 and 4 look for built-in model weights (set to `/app/cellpose_cache` in the Docker image) |
 | `BFS_MODELS_DIR` | **Host-side** override for `docker-compose.yml` — picks the directory bind-mounted into the container at `/app/models`. Defaults to `./models`. Read only on the host when launching Compose; **not** visible inside the container. |
 | `BFS2_MODELS_DIR` | **In-container** root of the mounted models bundle (set by the Dockerfile and by `bfs beaker spec` when `--models-source` is supplied). Overrides the relative CSV defaults for `cellpose_model_dir`, `label_free_model_dir`, and `classification_model_dir`. |
 | `BFS_LOG_LEVEL` | Logging level (DEBUG, INFO, WARNING, ERROR) |
