@@ -47,6 +47,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/.#what-bfs2-does">What BFS2 Does</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/.#the-gui">The GUI</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/.#pipeline-overview">Pipeline Overview</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/.#recommended-workflow">Recommended Workflow</a>
@@ -306,7 +308,17 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="/biofile-segmentation/dev/claude-assistant/">Ask Claude (GUI assistant)</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/claude-assistant/#what-you-need">What you need</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/claude-assistant/#setup">Setup</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/claude-assistant/#on-windows">On Windows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/claude-assistant/#on-macos-or-linux">On macOS or Linux</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/claude-assistant/#troubleshooting-the-sign-in">Troubleshooting the sign-in</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/claude-assistant/#other-ways-to-sign-in">Other ways to sign in</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/claude-assistant/#how-it-works">How it works</a>
     </li>
@@ -317,6 +329,10 @@
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/claude-assistant/#recipes-shipped-with-bfs2">Recipes shipped with BFS2</a>
     </li>
         </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/claude-assistant/#notes-claude-keeps">Notes Claude keeps</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/claude-assistant/#report-a-problem">Report a problem</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/claude-assistant/#denoise-contrast-self-calibrated-by-default">Denoise contrast: self-calibrated by default</a>
     </li>
@@ -356,7 +372,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/troubleshooting/#import-errors">Import Errors</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/troubleshooting/#modulenotfounderror-no-module-named-bfs">ModuleNotFoundError: No module named 'BFS'</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/troubleshooting/#modulenotfounderror-no-module-named-bfs2">ModuleNotFoundError: No module named 'bfs2'</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/troubleshooting/#importerror-dll-load-failed-windows">ImportError: DLL load failed (Windows)</a>
     </li>
@@ -701,7 +717,7 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="/biofile-segmentation/dev/labelfree-quickstart-5stack/">Quickstart (Windows): 5-stack label-free (issue #69)</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/labelfree-quickstart-5stack/#prefer-clickable-three-bat-files">Prefer clickable? Three .bat files</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/labelfree-quickstart-5stack/#prefer-clickable-numbered-bat-files">Prefer clickable? Numbered .bat files</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/labelfree-quickstart-5stack/#step-0-one-windows-env-that-does-everything">Step 0 — one Windows env that does everything</a>
     </li>
@@ -1221,6 +1237,10 @@
                   <li class="toctree-l1"><a class="reference internal" href="/biofile-segmentation/dev/cli/">CLI Usage</a>
     <ul>
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/cli/#entry-points">Entry points</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/cli/#command-index">Command index</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/cli/#portable-training-examples">Portable training examples</a>
     </li>
@@ -1239,6 +1259,10 @@
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/cli/#fine-tuning-custom-models-with-bfs-train">Fine-tuning custom models with bfs train</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/cli/#label-free-models-bfs-train_labelfree-bfs-train_labelfree_select">Label-free models (bfs train_labelfree, bfs train_labelfree_select)</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/cli/#full-single-file-pipeline-from-cli-args">Full single-file pipeline from CLI args</a>
     </li>
@@ -1297,6 +1321,24 @@
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/cli/#cross-project-denoise-normalisation">Cross-project denoise normalisation</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/cli/#viewing-results-in-luxar-gaussian-splats">Viewing results in luxar (Gaussian splats)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/cli/#more-commands">More commands</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/cli/#bfs-run-file-list-and-batch-in-one-step">bfs run - file list and batch in one step</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/cli/#bfs-merge_fragments-merge-over-segmented-nuclei-in-saved-masks">bfs merge_fragments - merge over-segmented nuclei in saved masks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/cli/#bfs-review_sheets-review-exported-contact-sheets">bfs review_sheets - review exported contact sheets</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/cli/#bfs-align-bead-camerachannel-alignment">bfs align - bead camera/channel alignment</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/cli/#bfs-classify_multi-one-classifier-across-several-projects">bfs classify_multi - one classifier across several projects</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/cli/#bfs-tune-parameter-sweeps-and-checks">bfs tune - parameter sweeps and checks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/cli/#system-commands">System commands</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/cli/#troubleshooting">Troubleshooting</a>
         <ul>
@@ -1465,6 +1507,8 @@
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/PLUGINS/#5-spheroid-thickness-metrics-plugin_spheroid_thicknesspy">5. Spheroid Thickness Metrics (plugin_spheroid_thickness.py)</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/PLUGINS/#6-epithelium-thickness-plugin_epithelium_thicknesspy">6. Epithelium Thickness (plugin_epithelium_thickness.py)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/PLUGINS/#7-spheroid-migration-null-model-plugin_spheroid_null_modelpy">7. Spheroid Migration Null Model (plugin_spheroid_null_model.py)</a>
     </li>
         </ul>
     </li>
@@ -3206,7 +3250,9 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/about/#version-history">Version History</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/about/#v231x-current">v2.31.x (Current)</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/about/#v236x-current">v2.36.x (Current)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/about/#v231x-highlights">v2.31.x highlights</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/about/#v213x-highlights">v2.13.x highlights</a>
     </li>

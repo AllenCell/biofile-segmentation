@@ -54,6 +54,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#what-bfs2-does">What BFS2 Does</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="#the-gui">The GUI</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="#pipeline-overview">Pipeline Overview</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#recommended-workflow">Recommended Workflow</a>
@@ -313,7 +315,17 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="claude-assistant/">Ask Claude (GUI assistant)</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="claude-assistant/#what-you-need">What you need</a>
+    <li class="toctree-l2"><a class="reference internal" href="claude-assistant/#setup">Setup</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="claude-assistant/#on-windows">On Windows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="claude-assistant/#on-macos-or-linux">On macOS or Linux</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="claude-assistant/#troubleshooting-the-sign-in">Troubleshooting the sign-in</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="claude-assistant/#other-ways-to-sign-in">Other ways to sign in</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="claude-assistant/#how-it-works">How it works</a>
     </li>
@@ -324,6 +336,10 @@
     <li class="toctree-l3"><a class="reference internal" href="claude-assistant/#recipes-shipped-with-bfs2">Recipes shipped with BFS2</a>
     </li>
         </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="claude-assistant/#notes-claude-keeps">Notes Claude keeps</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="claude-assistant/#report-a-problem">Report a problem</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="claude-assistant/#denoise-contrast-self-calibrated-by-default">Denoise contrast: self-calibrated by default</a>
     </li>
@@ -363,7 +379,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="troubleshooting/#import-errors">Import Errors</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="troubleshooting/#modulenotfounderror-no-module-named-bfs">ModuleNotFoundError: No module named 'BFS'</a>
+    <li class="toctree-l3"><a class="reference internal" href="troubleshooting/#modulenotfounderror-no-module-named-bfs2">ModuleNotFoundError: No module named 'bfs2'</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="troubleshooting/#importerror-dll-load-failed-windows">ImportError: DLL load failed (Windows)</a>
     </li>
@@ -708,7 +724,7 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="labelfree-quickstart-5stack/">Quickstart (Windows): 5-stack label-free (issue #69)</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="labelfree-quickstart-5stack/#prefer-clickable-three-bat-files">Prefer clickable? Three .bat files</a>
+    <li class="toctree-l2"><a class="reference internal" href="labelfree-quickstart-5stack/#prefer-clickable-numbered-bat-files">Prefer clickable? Numbered .bat files</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="labelfree-quickstart-5stack/#step-0-one-windows-env-that-does-everything">Step 0 — one Windows env that does everything</a>
     </li>
@@ -1228,6 +1244,10 @@
                   <li class="toctree-l1"><a class="reference internal" href="cli/">CLI Usage</a>
     <ul>
     <li class="toctree-l2"><a class="reference internal" href="cli/#entry-points">Entry points</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="cli/#command-index">Command index</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="cli/#portable-training-examples">Portable training examples</a>
     </li>
@@ -1246,6 +1266,10 @@
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="cli/#fine-tuning-custom-models-with-bfs-train">Fine-tuning custom models with bfs train</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="cli/#label-free-models-bfs-train_labelfree-bfs-train_labelfree_select">Label-free models (bfs train_labelfree, bfs train_labelfree_select)</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="cli/#full-single-file-pipeline-from-cli-args">Full single-file pipeline from CLI args</a>
     </li>
@@ -1304,6 +1328,24 @@
     <li class="toctree-l2"><a class="reference internal" href="cli/#cross-project-denoise-normalisation">Cross-project denoise normalisation</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="cli/#viewing-results-in-luxar-gaussian-splats">Viewing results in luxar (Gaussian splats)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="cli/#more-commands">More commands</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="cli/#bfs-run-file-list-and-batch-in-one-step">bfs run - file list and batch in one step</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="cli/#bfs-merge_fragments-merge-over-segmented-nuclei-in-saved-masks">bfs merge_fragments - merge over-segmented nuclei in saved masks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="cli/#bfs-review_sheets-review-exported-contact-sheets">bfs review_sheets - review exported contact sheets</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="cli/#bfs-align-bead-camerachannel-alignment">bfs align - bead camera/channel alignment</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="cli/#bfs-classify_multi-one-classifier-across-several-projects">bfs classify_multi - one classifier across several projects</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="cli/#bfs-tune-parameter-sweeps-and-checks">bfs tune - parameter sweeps and checks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="cli/#system-commands">System commands</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="cli/#troubleshooting">Troubleshooting</a>
         <ul>
@@ -1472,6 +1514,8 @@
     <li class="toctree-l3"><a class="reference internal" href="PLUGINS/#5-spheroid-thickness-metrics-plugin_spheroid_thicknesspy">5. Spheroid Thickness Metrics (plugin_spheroid_thickness.py)</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="PLUGINS/#6-epithelium-thickness-plugin_epithelium_thicknesspy">6. Epithelium Thickness (plugin_epithelium_thickness.py)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="PLUGINS/#7-spheroid-migration-null-model-plugin_spheroid_null_modelpy">7. Spheroid Migration Null Model (plugin_spheroid_null_model.py)</a>
     </li>
         </ul>
     </li>
@@ -3213,7 +3257,9 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="about/#version-history">Version History</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="about/#v231x-current">v2.31.x (Current)</a>
+    <li class="toctree-l3"><a class="reference internal" href="about/#v236x-current">v2.36.x (Current)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="about/#v231x-highlights">v2.31.x highlights</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="about/#v213x-highlights">v2.13.x highlights</a>
     </li>
@@ -3265,6 +3311,7 @@
 <ul>
 <li><strong><a href="installation/">Installation Guide</a></strong> - Detailed setup for all platforms</li>
 <li><strong><a href="quickstart/">Quick Start Tutorial</a></strong> - GUI-to-headless workflow</li>
+<li><strong><a href="claude-assistant/">Ask Claude (GUI assistant)</a></strong> - Describe your data in plain language and let Claude set up, test and run the pipeline in the GUI</li>
 <li><strong><a href="workflows/">Step-by-Step Workflows</a></strong> - End-to-end walkthroughs of the five primary workflows</li>
 <li><strong><a href="cli/">CLI Usage</a></strong> - Batch mode, CSV-backed standalone parity mode, and direct CLI commands</li>
 <li><strong><a href="BFS2_Parameter_Guide/">Parameter Guide</a></strong> - Parameter reference and tuning notes</li>
@@ -3273,13 +3320,40 @@
 </ul>
 <h2 id="what-bfs2-does">What BFS2 Does<a class="headerlink" href="#what-bfs2-does" title="Permanent link">&para;</a></h2>
 <ul>
-<li><strong>Preprocessing</strong>: raw extraction, black-reference correction, z-attenuation / photobleaching correction, denoising, label-free prediction, and cropping</li>
-<li><strong>Segmentation</strong>: Cellpose 4 nuclei/cell segmentation, optional Nellie structure segmentation, ROI detection, merged-object handling, and mask harmonization</li>
+<li><strong>Preprocessing</strong>: raw extraction, black-reference correction, z-attenuation / photobleaching correction, denoising (self-calibrated recast by default; constant or dynamic recasts and cross-project normalisation when several projects must share one intensity scale), label-free prediction, and cropping</li>
+<li><strong>Segmentation</strong>: Cellpose 4 nuclei/cell segmentation with translation-equivariant tiling (<code>seg_tile_grid=anchored</code>, the default), optional Nellie structure segmentation and organelle tracking, ROI detection, merged-object handling, and mask harmonization (including <code>expand_cells</code> boundary mode)</li>
 <li><strong>Feature extraction</strong>: morphology, intensity, texture, CellProfiler/cp_measure features, and GPU-accelerated measurements</li>
 <li><strong>Classification</strong>: model-driven cell-state prediction from extracted features</li>
-<li><strong>Tracking</strong>: frame-to-frame object linking, gap closing, mitosis handling, physical-unit distance constraints, and phenotype-aware splitting</li>
+<li><strong>Tracking</strong>: frame-to-frame object linking, gap closing, mitosis handling with a learned division veto, physical-unit distance constraints, phenotype-aware splitting, and corrective passes (bead filter with drift fiducials, fragment rejoin, merge-split)</li>
 <li><strong>Postprocessing</strong>: OME-Zarr conversion, manifest generation, network copy, and plugin execution</li>
+<li><strong>Review</strong>: napari viewer, Quick Preview, export and publication figures, and the interactive <a href="data-viewer/">Data Viewer</a> for per-track features</li>
+<li><strong>Guided setup</strong>: the <a href="claude-assistant/">Claude assistant</a> inspects your data, sets each page's parameters with an Undo for every change, tests on a small subset and runs the pipeline; recipes keep settings that worked for reuse</li>
 </ul>
+<h2 id="the-gui">The GUI<a class="headerlink" href="#the-gui" title="Permanent link">&para;</a></h2>
+<p>The Streamlit GUI groups its pages in the sidebar:</p>
+<table>
+<thead>
+<tr>
+<th>Group</th>
+<th>Pages</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Get started</td>
+<td><strong>Home</strong> (current project, Claude assistant, shortcuts to Load Data, examples and Visualize), <strong>Learn &amp; Examples</strong> (workflow guides and their example packs)</td>
+</tr>
+<tr>
+<td>Analyze</td>
+<td><strong>Load Data</strong>, <strong>Preprocess</strong>, <strong>Segment</strong>, <strong>Features</strong>, <strong>Classify</strong>, <strong>Track</strong>, <strong>Plugins</strong>, <strong>Postprocess</strong></td>
+</tr>
+<tr>
+<td>Review &amp; automate</td>
+<td><strong>Visualize</strong>, <strong>Pipeline</strong> (input selection, steps, presets, run and progress), <strong>Settings</strong></td>
+</tr>
+</tbody>
+</table>
+<p>Long stage runs execute as background jobs: they keep running if you reload the page or close the tab, and the sidebar lists them under <em>Background jobs</em> with a button to the page that shows them. A Pipeline run interrupted by a reload resumes its remaining stages from the Pipeline page. Every stage runs with the parameters saved in the project's <code>configs/processing_parameters.csv</code> (a stage page saves its widgets first).</p>
 <h2 id="pipeline-overview">Pipeline Overview<a class="headerlink" href="#pipeline-overview" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>Raw Data
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>  -&gt; [Preprocess]
@@ -3293,7 +3367,7 @@
 <h2 id="recommended-workflow">Recommended Workflow<a class="headerlink" href="#recommended-workflow" title="Permanent link">&para;</a></h2>
 <p>The supported reproducible workflow is:</p>
 <ol>
-<li>Launch the GUI with <code>bfs2-ui</code> or <code>streamlit run BFS.py</code>.</li>
+<li>Launch the GUI: the <strong>BFS2</strong> Start Menu or Desktop shortcut (Windows installer), <code>bfs2-ui</code>, or <code>streamlit run BFS.py</code> from a checkout.</li>
 <li>Configure and test parameters interactively on a small subset.</li>
 <li>Save the project configuration to <code>{project}/configs/processing_parameters.csv</code>.</li>
 <li>Create or save a file-list CSV for full-dataset processing.</li>
@@ -3348,15 +3422,18 @@
 <ul>
 <li><strong><a href="installation/">Installation Guide</a></strong> - Windows, Linux, macOS, WSL setup (Python 3.13+)</li>
 <li><strong><a href="quickstart/">Quick Start</a></strong> - GUI setup and headless execution</li>
+<li><strong><a href="claude-assistant/">Ask Claude (GUI assistant)</a></strong> - Setup, controls, tools, recipes and presets</li>
+<li><strong><a href="workflows/">Step-by-Step Workflows</a></strong> - Five end-to-end workflows plus <a href="workflows/training/">training and example guides</a></li>
+<li><strong><a href="data-viewer/">Data Viewer</a></strong> - Interactive per-track analysis linked to napari</li>
 <li><strong><a href="cli/">CLI Usage</a></strong> - Complete command-line reference and parity notes</li>
-<li><strong><a href="BFS2_Parameter_Guide/">Parameter Guide</a></strong> - Auto-generated reference for all 700+ parameters</li>
+<li><strong><a href="BFS2_Parameter_Guide/">Parameter Guide</a></strong> - Auto-generated reference for all 800+ parameters</li>
 <li><strong><a href="nellie_structure_tuning/">Nellie Structure Tuning</a></strong> - Structure/organelle segmentation tuning</li>
 <li><strong><a href="PLUGINS/">Plugin System</a></strong> - Custom postprocessing plugins</li>
 <li><strong><a href="troubleshooting/">Troubleshooting</a></strong> - Common issues and solutions</li>
 </ul>
 <h3 id="developer-guide">Developer Guide<a class="headerlink" href="#developer-guide" title="Permanent link">&para;</a></h3>
 <ul>
-<li><strong><a href="testing/">Testing Guide</a></strong> - Running and writing tests (9,500+ tests)</li>
+<li><strong><a href="testing/">Testing Guide</a></strong> - Running and writing tests (12,000+ test functions)</li>
 <li><strong><a href="environment-setup/">Environment Setup</a></strong> - Dual environment configuration</li>
 <li><strong><a href="contributing/">Contributing</a></strong> - Contributor workflow</li>
 <li><strong><a href="allencell-mirror/">AllenCell Mirror</a></strong> - Bidirectional sync with <code>AllenCell/biofile-segmentation</code></li>
@@ -3424,5 +3501,5 @@
 
 <!--
 MkDocs version : 1.6.1
-Build Date UTC : 2026-12-02 21:02:46.115305+00:00
+Build Date UTC : 2026-12-02 21:03:41.565018+00:00
 -->

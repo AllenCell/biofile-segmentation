@@ -54,6 +54,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="..#what-bfs2-does">What BFS2 Does</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#the-gui">The GUI</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="..#pipeline-overview">Pipeline Overview</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="..#recommended-workflow">Recommended Workflow</a>
@@ -313,7 +315,17 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../claude-assistant/">Ask Claude (GUI assistant)</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#what-you-need">What you need</a>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#setup">Setup</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#on-windows">On Windows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#on-macos-or-linux">On macOS or Linux</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#troubleshooting-the-sign-in">Troubleshooting the sign-in</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#other-ways-to-sign-in">Other ways to sign in</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#how-it-works">How it works</a>
     </li>
@@ -324,6 +336,10 @@
     <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#recipes-shipped-with-bfs2">Recipes shipped with BFS2</a>
     </li>
         </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#notes-claude-keeps">Notes Claude keeps</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#report-a-problem">Report a problem</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#denoise-contrast-self-calibrated-by-default">Denoise contrast: self-calibrated by default</a>
     </li>
@@ -363,7 +379,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#import-errors">Import Errors</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#modulenotfounderror-no-module-named-bfs">ModuleNotFoundError: No module named 'BFS'</a>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#modulenotfounderror-no-module-named-bfs2">ModuleNotFoundError: No module named 'bfs2'</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#importerror-dll-load-failed-windows">ImportError: DLL load failed (Windows)</a>
     </li>
@@ -708,7 +724,7 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../labelfree-quickstart-5stack/">Quickstart (Windows): 5-stack label-free (issue #69)</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../labelfree-quickstart-5stack/#prefer-clickable-three-bat-files">Prefer clickable? Three .bat files</a>
+    <li class="toctree-l2"><a class="reference internal" href="../labelfree-quickstart-5stack/#prefer-clickable-numbered-bat-files">Prefer clickable? Numbered .bat files</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../labelfree-quickstart-5stack/#step-0-one-windows-env-that-does-everything">Step 0 — one Windows env that does everything</a>
     </li>
@@ -1228,6 +1244,10 @@
                   <li class="toctree-l1 current"><a class="reference internal current" href="#">CLI Usage</a>
     <ul class="current">
     <li class="toctree-l2"><a class="reference internal" href="#entry-points">Entry points</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#command-index">Command index</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#portable-training-examples">Portable training examples</a>
     </li>
@@ -1246,6 +1266,10 @@
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#fine-tuning-custom-models-with-bfs-train">Fine-tuning custom models with bfs train</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#label-free-models-bfs-train_labelfree-bfs-train_labelfree_select">Label-free models (bfs train_labelfree, bfs train_labelfree_select)</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#full-single-file-pipeline-from-cli-args">Full single-file pipeline from CLI args</a>
     </li>
@@ -1304,6 +1328,24 @@
     <li class="toctree-l2"><a class="reference internal" href="#cross-project-denoise-normalisation">Cross-project denoise normalisation</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#viewing-results-in-luxar-gaussian-splats">Viewing results in luxar (Gaussian splats)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#more-commands">More commands</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#bfs-run-file-list-and-batch-in-one-step">bfs run - file list and batch in one step</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#bfs-merge_fragments-merge-over-segmented-nuclei-in-saved-masks">bfs merge_fragments - merge over-segmented nuclei in saved masks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#bfs-review_sheets-review-exported-contact-sheets">bfs review_sheets - review exported contact sheets</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#bfs-align-bead-camerachannel-alignment">bfs align - bead camera/channel alignment</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#bfs-classify_multi-one-classifier-across-several-projects">bfs classify_multi - one classifier across several projects</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#bfs-tune-parameter-sweeps-and-checks">bfs tune - parameter sweeps and checks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#system-commands">System commands</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#troubleshooting">Troubleshooting</a>
         <ul>
@@ -1472,6 +1514,8 @@
     <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#5-spheroid-thickness-metrics-plugin_spheroid_thicknesspy">5. Spheroid Thickness Metrics (plugin_spheroid_thickness.py)</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#6-epithelium-thickness-plugin_epithelium_thicknesspy">6. Epithelium Thickness (plugin_epithelium_thickness.py)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#7-spheroid-migration-null-model-plugin_spheroid_null_modelpy">7. Spheroid Migration Null Model (plugin_spheroid_null_model.py)</a>
     </li>
         </ul>
     </li>
@@ -3213,7 +3257,9 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../about/#version-history">Version History</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../about/#v231x-current">v2.31.x (Current)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#v236x-current">v2.36.x (Current)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#v231x-highlights">v2.31.x highlights</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../about/#v213x-highlights">v2.13.x highlights</a>
     </li>
@@ -3288,7 +3334,55 @@
 </tr>
 </tbody>
 </table>
-<p><code>bfs</code> covers everything below. <code>bfs --help</code> lists the top-level subcommands; the most important are <code>preprocess</code>, <code>segment</code>, <code>track</code>, <code>features</code>, <code>classify</code>, <code>pipeline</code>, <code>postprocess</code>, <code>batch</code>, <code>service</code>, <code>info</code>, <code>version</code>, <code>profile-timing</code> (measured ND2/CZI timelapse intervals), <code>presets</code> (validated recipes), <code>analytics</code> (catalog), <code>query</code> (legacy per-project SQL), and <code>beaker</code> (cluster spec/submit).</p>
+<p><code>bfs</code> covers everything below. <code>bfs --help</code> lists the top-level subcommands and <code>bfs &lt;command&gt; --help</code> prints one command's flags. Command names are accepted with dashes or underscores (<code>bfs profile-timing</code> and <code>bfs profile_timing</code> are the same command).</p>
+<h3 id="command-index">Command index<a class="headerlink" href="#command-index" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Group</th>
+<th>Commands</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Pipeline stages</td>
+<td><code>preprocess</code>, <code>segment</code>, <code>features</code>, <code>classify</code>, <code>track</code>, <code>postprocess</code>, <code>pipeline</code> (several stages on one input), <code>batch</code> (a params CSV plus a file list), <code>run</code> (build the file list from a file, then run <code>batch</code>)</td>
+</tr>
+<tr>
+<td>Parameters and recipes</td>
+<td><code>params</code> (alias <code>parameters</code>), <code>presets</code>, <code>recipes list/check/prepare/draft/export</code>, <code>tune grid/analyze</code></td>
+</tr>
+<tr>
+<td>Post-segmentation and QC</td>
+<td><code>merge_fragments</code>, <code>review_sheets</code>, <code>align</code> (bead camera/channel alignment), <code>classify_multi</code> (one classifier pooled across projects)</td>
+</tr>
+<tr>
+<td>Training</td>
+<td><code>train</code>, <code>train_sweep</code> (Cellpose), <code>train_labelfree</code>, <code>train_labelfree_select</code> (label-free), <code>examples prepare/dry_run</code></td>
+</tr>
+<tr>
+<td>Acquisition and intensity checks</td>
+<td><code>profile_timing</code>, <code>denoise_profile</code></td>
+</tr>
+<tr>
+<td>luxar (Gaussian splats)</td>
+<td><code>luxar_tracks</code>, <code>luxar_qc</code></td>
+</tr>
+<tr>
+<td>Feature catalog</td>
+<td><code>analytics list/register/unregister/tag/untag/tags/export_training_set</code>, <code>query</code> (per-project SQL)</td>
+</tr>
+<tr>
+<td>Cluster</td>
+<td><code>beaker spec/train_spec/hello/submit/status</code></td>
+</tr>
+<tr>
+<td>System</td>
+<td><code>info</code>, <code>version</code>, <code>formats</code> (readable microscope formats), <code>service</code> (REST API), <code>tools_path</code> (workflow wrapper scripts), <code>assistant_mcp</code> (the Claude assistant's tools over stdio)</td>
+</tr>
+</tbody>
+</table>
+<p>Each is described below or in the page it links to.</p>
 <h2 id="portable-training-examples">Portable training examples<a class="headerlink" href="#portable-training-examples" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>bfs<span class="w"> </span>examples<span class="w"> </span>prepare<span class="w"> </span>bfs-examples
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w"> </span>bfs-examples
@@ -3323,7 +3417,7 @@ fitting are explicitly not run. See <a href="../workflows/training/#run-the-foll
 <a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>segment
 <a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>preprocessing
 <a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>track
-<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>postprocessing
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>postprocess
 <a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>
 <a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="c1"># Search across all stages</span>
 <a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>cellpose
@@ -3374,14 +3468,15 @@ fitting are explicitly not run. See <a href="../workflows/training/#run-the-foll
 </tr>
 <tr>
 <td><code>--xy-chunk</code></td>
-<td><code>pp_xy_chunk</code></td>
+<td><code>post_xy_chunk</code></td>
 </tr>
 <tr>
 <td><code>--z-chunk</code></td>
-<td><code>pp_z_chunk</code></td>
+<td><code>post_z_chunk</code></td>
 </tr>
 </tbody>
 </table>
+<p>A flag that matches no registered parameter is not rejected: it is stored under its own name and nothing reads it. Check unfamiliar names with <code>bfs params --search &lt;name&gt;</code> before relying on them, and confirm the run with <code>--save-params-csv</code>.</p>
 <hr />
 <h2 id="custom-cellpose-models-from-cli">Custom Cellpose models from CLI<a class="headerlink" href="#custom-cellpose-models-from-cli" title="Permanent link">&para;</a></h2>
 <p>BFS2 supports fine-tuned Cellpose model files. The GUI auto-discovers them with the same model-discovery convention used for label-free models.</p>
@@ -3435,8 +3530,8 @@ fitting are explicitly not run. See <a href="../workflows/training/#run-the-foll
 <a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">  </span>--channel<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">  </span>--seg-run-nuclei<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">  </span>--seg-run-cyto<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="w">  </span>--seg-nuclei-channel-index<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="w">  </span>--seg-cyto-channel-index<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="w">  </span>--nuclei-channel-index<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="w">  </span>--cyto-channel-index<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="w">  </span>--seg-model-nuc<span class="w"> </span>/models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a><span class="w">  </span>--seg-model-cyto<span class="w"> </span>/models/segmentation_models/Nikon_40x_WI/cell/CAAX_3D_best/CAAX_3D_best.pth<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-6-11" name="__codelineno-6-11" href="#__codelineno-6-11"></a><span class="w">  </span>--seg-nuclei-method<span class="w"> </span>3d_flows<span class="w"> </span><span class="se">\</span>
@@ -3491,12 +3586,24 @@ fitting are explicitly not run. See <a href="../workflows/training/#run-the-foll
 <td>Comma-separated directories of paired image/mask TIFFs (pooled).</td>
 </tr>
 <tr>
+<td><code>--masks-dir</code></td>
+<td>Separate ground-truth mask tree in the BFS layout (e.g. <code>.../segmented/&lt;variant&gt;_3d_flows</code>); each image is found in a dataset dir at the same scene subpath and stem. Empty = masks sit next to the images.</td>
+</tr>
+<tr>
+<td><code>--channel</code></td>
+<td>Keep only files whose name carries <code>_C&lt;n&gt;_</code>. <code>-1</code> (default) reads <code>nuclei_channel_index</code> (or <code>cyto_channel_index</code> for <code>cell</code>) from each dataset dir's project.</td>
+</tr>
+<tr>
 <td><code>--compartment</code></td>
 <td><code>nuclei</code> (single image) or <code>cell</code> (nuclei+cell composited).</td>
 </tr>
 <tr>
 <td><code>--base-model</code></td>
 <td>Built-in (<code>cpsam</code>, <code>cpsam_v2</code>, <code>cpdino</code>, <code>cpdino-vitb</code>) or a custom model path.</td>
+</tr>
+<tr>
+<td><code>--base-models</code></td>
+<td>Compare several base models on the same staged set (comma-separated, or <code>all</code>); writes <code>model_sweep_results.csv</code>.</td>
 </tr>
 <tr>
 <td><code>--model-name</code></td>
@@ -3547,8 +3654,16 @@ fitting are explicitly not run. See <a href="../workflows/training/#run-the-foll
 <td>Training hyperparameters.</td>
 </tr>
 <tr>
-<td><code>--gpu</code> / <code>--gpu-device</code></td>
-<td>Use GPU; select device index.</td>
+<td><code>--gpu</code> / <code>--training-gpu-device</code></td>
+<td>Use GPU; device index for the training step.</td>
+</tr>
+<tr>
+<td><code>--eval-gpu-devices</code></td>
+<td>Comma-separated GPU ids to spread evaluation (and <code>--base-models</code> runs) across; empty = the training device.</td>
+</tr>
+<tr>
+<td><code>--reuse-staged</code></td>
+<td>Reuse slices already staged under <code>--output-dir</code> instead of re-slicing.</td>
 </tr>
 <tr>
 <td><code>--dry-run</code></td>
@@ -3566,295 +3681,335 @@ fitting are explicitly not run. See <a href="../workflows/training/#run-the-foll
 <a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="w">  </span>--gpu-devices<span class="w"> </span><span class="m">0</span>,1,2,3<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a><span class="w">  </span>--output-dir<span class="w"> </span>/analysis/finetune
 </code></pre></div>
+<h3 id="label-free-models-bfs-train_labelfree-bfs-train_labelfree_select">Label-free models (<code>bfs train_labelfree</code>, <code>bfs train_labelfree_select</code>)<a class="headerlink" href="#label-free-models-bfs-train_labelfree-bfs-train_labelfree_select" title="Permanent link">&para;</a></h3>
+<p><code>bfs train_labelfree</code> trains or fine-tunes a brightfield-to-fluorescence model. In project mode
+(<code>--project-dirs</code> and/or <code>--training-csv</code>) the brightfield input and the <code>--compartment</code> target
+(<code>nuclei</code> or <code>cell</code>) are read from each project's <code>processing_parameters.csv</code>; <code>--fl-source</code> picks the
+<code>raw</code> or <code>preprocessed</code> target channel. <code>--init &lt;ckpt&gt;</code> fine-tunes from a checkpoint and
+<code>--init scratch</code> starts the default DynUNet from random weights. The output model directory
+(<code>&lt;model_name&gt;_epoch&lt;NNN&gt;.ckpt</code> plus <code>config.yaml</code>) is what label-free preprocessing loads.</p>
+<p><code>bfs train_labelfree_select</code> fine-tunes each checkpoint in <code>--ckpts</code> (plus a from-scratch model unless
+<code>--include-scratch=False</code>) on the same data and split, spreads the runs over <code>--gpu-devices</code>, and ranks
+them by held-out quality (<code>--criterion</code>, default <code>pearson</code>) in
+<code>&lt;output_dir&gt;/training/&lt;model_name&gt;_selection/model_selection.csv</code>.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span>/data/plates/P1,/data/plates/P2<span class="w"> </span>--compartment<span class="w"> </span>nuclei<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="w">  </span>--init<span class="w"> </span>/zoo/nuclei/anm.ckpt<span class="w"> </span>--output-dir<span class="w"> </span>/analysis/lf<span class="w"> </span>--model-name<span class="w"> </span>lf_nuclei
+<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>bfs<span class="w"> </span>train_labelfree_select<span class="w"> </span>--project-dirs<span class="w"> </span>/data/plates/P1<span class="w"> </span>--compartment<span class="w"> </span>cell<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="w">  </span>--ckpts<span class="w"> </span>/zoo/cell/acm_v2.ckpt,/zoo/cell/acm_v3.ckpt<span class="w"> </span>--gpu-devices<span class="w"> </span><span class="m">0</span>,1<span class="w"> </span>--output-dir<span class="w"> </span>/analysis/lf
+</code></pre></div>
+<p>Both commands take many more flags (loss, augmentation, sampling, evaluation); <code>bfs train_labelfree --help</code>
+lists them, and <a href="../workflows/training/labelfree-finetune-nuclei/">Label-free fine-tuning (nuclei)</a> walks
+through a full run.</p>
 <hr />
 <h2 id="full-single-file-pipeline-from-cli-args">Full single-file pipeline from CLI args<a class="headerlink" href="#full-single-file-pipeline-from-cli-args" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="w">  </span>--input-path<span class="w"> </span>/data/experiment_001.nd2<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="w">  </span>--output-dir<span class="w"> </span>/analysis/experiment_001<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="w">  </span>--scene<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="w">  </span>--tp-range<span class="w"> </span><span class="m">1</span>-50<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="w">  </span>--channel<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a><span class="w">  </span>--channels<span class="w"> </span><span class="m">0</span>,1<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a><span class="w">  </span>--ch0-name<span class="w"> </span>CAAX<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-10" name="__codelineno-10-10" href="#__codelineno-10-10"></a><span class="w">  </span>--ch1-name<span class="w"> </span>H2B<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a><span class="w">  </span>--blackref-enabled<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-12" name="__codelineno-10-12" href="#__codelineno-10-12"></a><span class="w">  </span>--blackref-mode<span class="w"> </span>image<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-13" name="__codelineno-10-13" href="#__codelineno-10-13"></a><span class="w">  </span>--br-path<span class="w"> </span>/data/experiment_001_BR.nd2<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-14" name="__codelineno-10-14" href="#__codelineno-10-14"></a><span class="w">  </span>--zatt-enabled<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-15" name="__codelineno-10-15" href="#__codelineno-10-15"></a><span class="w">  </span>--zatt-z-model<span class="w"> </span>exp<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-16" name="__codelineno-10-16" href="#__codelineno-10-16"></a><span class="w">  </span>--zatt-time-model<span class="w"> </span>auto<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-17" name="__codelineno-10-17" href="#__codelineno-10-17"></a><span class="w">  </span>--denoise-enabled<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-18" name="__codelineno-10-18" href="#__codelineno-10-18"></a><span class="w">  </span>--denoise-model<span class="w"> </span>denoise_cyto3<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-19" name="__codelineno-10-19" href="#__codelineno-10-19"></a><span class="w">  </span>--seg-run-nuclei<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-20" name="__codelineno-10-20" href="#__codelineno-10-20"></a><span class="w">  </span>--seg-model-nuc<span class="w"> </span>/models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-21" name="__codelineno-10-21" href="#__codelineno-10-21"></a><span class="w">  </span>--seg-nuclei-method<span class="w"> </span>3d_flows<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-22" name="__codelineno-10-22" href="#__codelineno-10-22"></a><span class="w">  </span>--seg-roi-enable<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-23" name="__codelineno-10-23" href="#__codelineno-10-23"></a><span class="w">  </span>--seg-enable-merged<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-24" name="__codelineno-10-24" href="#__codelineno-10-24"></a><span class="w">  </span>--feat-channels<span class="w"> </span><span class="m">0</span>,1<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-25" name="__codelineno-10-25" href="#__codelineno-10-25"></a><span class="w">  </span>--feature-output-format<span class="w"> </span>parquet<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-26" name="__codelineno-10-26" href="#__codelineno-10-26"></a><span class="w">  </span>--track-method<span class="w"> </span>hybrid<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-27" name="__codelineno-10-27" href="#__codelineno-10-27"></a><span class="w">  </span>--track-search-radius<span class="w"> </span>auto<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-28" name="__codelineno-10-28" href="#__codelineno-10-28"></a><span class="w">  </span>--track-physical-units<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-29" name="__codelineno-10-29" href="#__codelineno-10-29"></a><span class="w">  </span>--track-search-radius-um<span class="w"> </span><span class="m">25</span>.0<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-30" name="__codelineno-10-30" href="#__codelineno-10-30"></a><span class="w">  </span>--voxel-xy-um<span class="w"> </span><span class="m">0</span>.16<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-31" name="__codelineno-10-31" href="#__codelineno-10-31"></a><span class="w">  </span>--voxel-z-um<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-32" name="__codelineno-10-32" href="#__codelineno-10-32"></a><span class="w">  </span>--gpu<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-33" name="__codelineno-10-33" href="#__codelineno-10-33"></a><span class="w">  </span>--save-params-csv<span class="w"> </span>/analysis/experiment_001/configs/processing_parameters.csv
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="w">  </span>--input-path<span class="w"> </span>/data/experiment_001.nd2<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="w">  </span>--output-dir<span class="w"> </span>/analysis/experiment_001<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="w">  </span>--scene<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="w">  </span>--tp-range<span class="w"> </span><span class="m">1</span>-50<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a><span class="w">  </span>--channel<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a><span class="w">  </span>--channels<span class="w"> </span><span class="m">0</span>,1<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a><span class="w">  </span>--ch0-name<span class="w"> </span>CAAX<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-10" name="__codelineno-11-10" href="#__codelineno-11-10"></a><span class="w">  </span>--ch1-name<span class="w"> </span>H2B<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-11" name="__codelineno-11-11" href="#__codelineno-11-11"></a><span class="w">  </span>--blackref-enabled<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-12" name="__codelineno-11-12" href="#__codelineno-11-12"></a><span class="w">  </span>--blackref-mode<span class="w"> </span>image<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-13" name="__codelineno-11-13" href="#__codelineno-11-13"></a><span class="w">  </span>--br-path<span class="w"> </span>/data/experiment_001_BR.nd2<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-14" name="__codelineno-11-14" href="#__codelineno-11-14"></a><span class="w">  </span>--zatt-enabled<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-15" name="__codelineno-11-15" href="#__codelineno-11-15"></a><span class="w">  </span>--zatt-z-model<span class="w"> </span>exp<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-16" name="__codelineno-11-16" href="#__codelineno-11-16"></a><span class="w">  </span>--zatt-time-model<span class="w"> </span>auto<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-17" name="__codelineno-11-17" href="#__codelineno-11-17"></a><span class="w">  </span>--denoise-enabled<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-18" name="__codelineno-11-18" href="#__codelineno-11-18"></a><span class="w">  </span>--denoise-model<span class="w"> </span>denoise_cyto3<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-19" name="__codelineno-11-19" href="#__codelineno-11-19"></a><span class="w">  </span>--seg-run-nuclei<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-20" name="__codelineno-11-20" href="#__codelineno-11-20"></a><span class="w">  </span>--seg-model-nuc<span class="w"> </span>/models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-21" name="__codelineno-11-21" href="#__codelineno-11-21"></a><span class="w">  </span>--seg-nuclei-method<span class="w"> </span>3d_flows<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-22" name="__codelineno-11-22" href="#__codelineno-11-22"></a><span class="w">  </span>--seg-roi-enable<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-23" name="__codelineno-11-23" href="#__codelineno-11-23"></a><span class="w">  </span>--seg-enable-merged<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-24" name="__codelineno-11-24" href="#__codelineno-11-24"></a><span class="w">  </span>--feat-channels<span class="w"> </span><span class="m">0</span>,1<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-25" name="__codelineno-11-25" href="#__codelineno-11-25"></a><span class="w">  </span>--feature-output-format<span class="w"> </span>parquet<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-26" name="__codelineno-11-26" href="#__codelineno-11-26"></a><span class="w">  </span>--track-method<span class="w"> </span>hybrid<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-27" name="__codelineno-11-27" href="#__codelineno-11-27"></a><span class="w">  </span>--track-search-radius<span class="w"> </span>auto<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-28" name="__codelineno-11-28" href="#__codelineno-11-28"></a><span class="w">  </span>--track-physical-units<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-29" name="__codelineno-11-29" href="#__codelineno-11-29"></a><span class="w">  </span>--track-search-radius-um<span class="w"> </span><span class="m">25</span>.0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-30" name="__codelineno-11-30" href="#__codelineno-11-30"></a><span class="w">  </span>--voxel-xy-um<span class="w"> </span><span class="m">0</span>.16<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-31" name="__codelineno-11-31" href="#__codelineno-11-31"></a><span class="w">  </span>--voxel-z-um<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-32" name="__codelineno-11-32" href="#__codelineno-11-32"></a><span class="w">  </span>--gpu<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-33" name="__codelineno-11-33" href="#__codelineno-11-33"></a><span class="w">  </span>--save-params-csv<span class="w"> </span>/analysis/experiment_001/configs/processing_parameters.csv
 </code></pre></div>
 <hr />
 <h2 id="stage-specific-direct-command-examples">Stage-specific direct command examples<a class="headerlink" href="#stage-specific-direct-command-examples" title="Permanent link">&para;</a></h2>
 <p>Each stage accepts canonical keys for that stage, plus shared IO/runtime keys such as <code>raw</code>, <code>project_root</code>, <code>scene</code>, <code>tp_range</code>, <code>channel_count</code>, channel names, voxel sizes, GPU controls, and skip/debug options.</p>
 <h3 id="1-io-load-data-project-setup-keys">1. IO / load-data / project setup keys<a class="headerlink" href="#1-io-load-data-project-setup-keys" title="Permanent link">&para;</a></h3>
 <p>These are typically used with <code>bfs pipeline</code> or exported to CSV. They define the input and metadata context for downstream stages.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="w">  </span>--input-path<span class="w"> </span>/data/experiment_001.nd2<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="w">  </span>--output-dir<span class="w"> </span>/analysis/experiment_001<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="w">  </span>--input-mode<span class="w"> </span><span class="s2">"Single Path"</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="w">  </span>--scene<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a><span class="w">  </span>--tp-range<span class="w"> </span><span class="m">1</span>-50<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a><span class="w">  </span>--channel-count<span class="w"> </span><span class="m">2</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a><span class="w">  </span>--ch0-name<span class="w"> </span>CAAX<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-11-10" name="__codelineno-11-10" href="#__codelineno-11-10"></a><span class="w">  </span>--ch1-name<span class="w"> </span>H2B<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-11-11" name="__codelineno-11-11" href="#__codelineno-11-11"></a><span class="w">  </span>--nuclei-channel-index<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-11-12" name="__codelineno-11-12" href="#__codelineno-11-12"></a><span class="w">  </span>--cyto-channel-index<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-11-13" name="__codelineno-11-13" href="#__codelineno-11-13"></a><span class="w">  </span>--voxel-xy-um<span class="w"> </span><span class="m">0</span>.16<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-11-14" name="__codelineno-11-14" href="#__codelineno-11-14"></a><span class="w">  </span>--voxel-z-um<span class="w"> </span><span class="m">0</span>.5
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="w">  </span>--input-path<span class="w"> </span>/data/experiment_001.nd2<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="w">  </span>--output-dir<span class="w"> </span>/analysis/experiment_001<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a><span class="w">  </span>--input-mode<span class="w"> </span><span class="s2">"Single Path"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a><span class="w">  </span>--scene<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a><span class="w">  </span>--tp-range<span class="w"> </span><span class="m">1</span>-50<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-12-8" name="__codelineno-12-8" href="#__codelineno-12-8"></a><span class="w">  </span>--channel-count<span class="w"> </span><span class="m">2</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-12-9" name="__codelineno-12-9" href="#__codelineno-12-9"></a><span class="w">  </span>--ch0-name<span class="w"> </span>CAAX<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-12-10" name="__codelineno-12-10" href="#__codelineno-12-10"></a><span class="w">  </span>--ch1-name<span class="w"> </span>H2B<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-12-11" name="__codelineno-12-11" href="#__codelineno-12-11"></a><span class="w">  </span>--nuclei-channel-index<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-12-12" name="__codelineno-12-12" href="#__codelineno-12-12"></a><span class="w">  </span>--cyto-channel-index<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-12-13" name="__codelineno-12-13" href="#__codelineno-12-13"></a><span class="w">  </span>--voxel-xy-um<span class="w"> </span><span class="m">0</span>.16<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-12-14" name="__codelineno-12-14" href="#__codelineno-12-14"></a><span class="w">  </span>--voxel-z-um<span class="w"> </span><span class="m">0</span>.5
 </code></pre></div>
 <p>List all IO/load-data keys:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>io
-<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>load_data
-<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>metadata
+<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>io
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>load_data
+<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>metadata
 </code></pre></div>
 <h3 id="2-preprocessing">2. Preprocessing<a class="headerlink" href="#2-preprocessing" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>bfs<span class="w"> </span>preprocess<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="w">  </span>--input-path<span class="w"> </span>/data/experiment_001.nd2<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="w">  </span>--output-dir<span class="w"> </span>/analysis/experiment_001<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="w">  </span>--channels<span class="w"> </span><span class="m">0</span>,1<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a><span class="w">  </span>--scene<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a><span class="w">  </span>--tp-range<span class="w"> </span><span class="m">1</span>-50<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a><span class="w">  </span>--black-reference<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-13-8" name="__codelineno-13-8" href="#__codelineno-13-8"></a><span class="w">  </span>--blackref-mode<span class="w"> </span>image<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-13-9" name="__codelineno-13-9" href="#__codelineno-13-9"></a><span class="w">  </span>--br-path<span class="w"> </span>/data/experiment_001_BR.nd2<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-13-10" name="__codelineno-13-10" href="#__codelineno-13-10"></a><span class="w">  </span>--blackref-channels<span class="w"> </span>all<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-13-11" name="__codelineno-13-11" href="#__codelineno-13-11"></a><span class="w">  </span>--z-attenuation<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-13-12" name="__codelineno-13-12" href="#__codelineno-13-12"></a><span class="w">  </span>--zatt-z-model<span class="w"> </span>exp<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-13-13" name="__codelineno-13-13" href="#__codelineno-13-13"></a><span class="w">  </span>--zatt-time-model<span class="w"> </span>auto<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-13-14" name="__codelineno-13-14" href="#__codelineno-13-14"></a><span class="w">  </span>--zatt-max-gain<span class="w"> </span><span class="m">10</span>.0<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-13-15" name="__codelineno-13-15" href="#__codelineno-13-15"></a><span class="w">  </span>--denoise<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-13-16" name="__codelineno-13-16" href="#__codelineno-13-16"></a><span class="w">  </span>--denoise-model<span class="w"> </span>denoise_cyto3<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-13-17" name="__codelineno-13-17" href="#__codelineno-13-17"></a><span class="w">  </span>--denoise-eval-mode<span class="w"> </span>3d<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-13-18" name="__codelineno-13-18" href="#__codelineno-13-18"></a><span class="w">  </span>--denoise-norm<span class="w"> </span>percentile<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-13-19" name="__codelineno-13-19" href="#__codelineno-13-19"></a><span class="w">  </span>--denoise-p-low<span class="w"> </span><span class="m">1</span>.0<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-13-20" name="__codelineno-13-20" href="#__codelineno-13-20"></a><span class="w">  </span>--denoise-p-high<span class="w"> </span><span class="m">99</span>.0<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-13-21" name="__codelineno-13-21" href="#__codelineno-13-21"></a><span class="w">  </span>--save-raw<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-13-22" name="__codelineno-13-22" href="#__codelineno-13-22"></a><span class="w">  </span>--gpu
+<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>bfs<span class="w"> </span>preprocess<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="w">  </span>--input-path<span class="w"> </span>/data/experiment_001.nd2<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="w">  </span>--output-dir<span class="w"> </span>/analysis/experiment_001<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="w">  </span>--channels<span class="w"> </span><span class="m">0</span>,1<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="w">  </span>--scene<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a><span class="w">  </span>--tp-range<span class="w"> </span><span class="m">1</span>-50<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a><span class="w">  </span>--black-reference<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a><span class="w">  </span>--blackref-mode<span class="w"> </span>image<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-9" name="__codelineno-14-9" href="#__codelineno-14-9"></a><span class="w">  </span>--br-path<span class="w"> </span>/data/experiment_001_BR.nd2<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-10" name="__codelineno-14-10" href="#__codelineno-14-10"></a><span class="w">  </span>--blackref-channels<span class="w"> </span>all<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-11" name="__codelineno-14-11" href="#__codelineno-14-11"></a><span class="w">  </span>--z-attenuation<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-12" name="__codelineno-14-12" href="#__codelineno-14-12"></a><span class="w">  </span>--zatt-z-model<span class="w"> </span>exp<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-13" name="__codelineno-14-13" href="#__codelineno-14-13"></a><span class="w">  </span>--zatt-time-model<span class="w"> </span>auto<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-14" name="__codelineno-14-14" href="#__codelineno-14-14"></a><span class="w">  </span>--zatt-max-gain<span class="w"> </span><span class="m">10</span>.0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-15" name="__codelineno-14-15" href="#__codelineno-14-15"></a><span class="w">  </span>--denoise<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-16" name="__codelineno-14-16" href="#__codelineno-14-16"></a><span class="w">  </span>--denoise-model<span class="w"> </span>denoise_cyto3<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-17" name="__codelineno-14-17" href="#__codelineno-14-17"></a><span class="w">  </span>--denoise-eval-mode<span class="w"> </span>3d<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-18" name="__codelineno-14-18" href="#__codelineno-14-18"></a><span class="w">  </span>--denoise-norm<span class="w"> </span>percentile<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-19" name="__codelineno-14-19" href="#__codelineno-14-19"></a><span class="w">  </span>--denoise-p-low<span class="w"> </span><span class="m">1</span>.0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-20" name="__codelineno-14-20" href="#__codelineno-14-20"></a><span class="w">  </span>--denoise-p-high<span class="w"> </span><span class="m">99</span>.0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-21" name="__codelineno-14-21" href="#__codelineno-14-21"></a><span class="w">  </span>--save-raw<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-22" name="__codelineno-14-22" href="#__codelineno-14-22"></a><span class="w">  </span>--gpu
 </code></pre></div>
 <p>List preprocessing and denoising keys:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>preprocessing
-<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>denoise
-<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>zatt
-<a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>blackref
-<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>label_free
+<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>preprocessing
+<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>denoise
+<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>zatt
+<a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>blackref
+<a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>label_free
 </code></pre></div>
 <h3 id="3-segmentation-nuclei-only">3. Segmentation: nuclei-only<a class="headerlink" href="#3-segmentation-nuclei-only" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>bfs<span class="w"> </span>segment<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a><span class="w">  </span>--input-path<span class="w"> </span>/analysis/experiment_001/preprocessed/Raw_Crop/experiment_001_S0<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a><span class="w">  </span>--output-dir<span class="w"> </span>/analysis/experiment_001<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a><span class="w">  </span>--channel<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a><span class="w">  </span>--seg-run-nuclei<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a><span class="w">  </span>--seg-run-cyto<span class="w"> </span><span class="nb">false</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a><span class="w">  </span>--seg-nuclei-input-source<span class="w"> </span><span class="s2">"Raw Denoised"</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-8" name="__codelineno-15-8" href="#__codelineno-15-8"></a><span class="w">  </span>--seg-model-nuc<span class="w"> </span>/models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-9" name="__codelineno-15-9" href="#__codelineno-15-9"></a><span class="w">  </span>--seg-nuclei-method<span class="w"> </span>3d_flows<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-10" name="__codelineno-15-10" href="#__codelineno-15-10"></a><span class="w">  </span>--seg-nuclei-flow-threshold<span class="w"> </span><span class="m">0</span>.0<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-11" name="__codelineno-15-11" href="#__codelineno-15-11"></a><span class="w">  </span>--seg-nuclei-cellprob-threshold<span class="w"> </span><span class="m">0</span>.0<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-12" name="__codelineno-15-12" href="#__codelineno-15-12"></a><span class="w">  </span>--seg-nuclei-min-size<span class="w"> </span><span class="m">1000</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-13" name="__codelineno-15-13" href="#__codelineno-15-13"></a><span class="w">  </span>--seg-nuclei-flow3d-smooth-z<span class="w"> </span><span class="m">3</span>.0<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-14" name="__codelineno-15-14" href="#__codelineno-15-14"></a><span class="w">  </span>--seg-nuclei-flow3d-smooth-xy<span class="w"> </span><span class="m">0</span>.0<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-15" name="__codelineno-15-15" href="#__codelineno-15-15"></a><span class="w">  </span>--seg-flow-enable-percentile-stretch<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-16" name="__codelineno-15-16" href="#__codelineno-15-16"></a><span class="w">  </span>--seg-flow-percentile-low<span class="w"> </span><span class="m">1</span>.0<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-17" name="__codelineno-15-17" href="#__codelineno-15-17"></a><span class="w">  </span>--seg-flow-percentile-high<span class="w"> </span><span class="m">90</span>.0<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-18" name="__codelineno-15-18" href="#__codelineno-15-18"></a><span class="w">  </span>--seg-roi-enable<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-19" name="__codelineno-15-19" href="#__codelineno-15-19"></a><span class="w">  </span>--seg-roi-threshold-method<span class="w"> </span>percentile<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-20" name="__codelineno-15-20" href="#__codelineno-15-20"></a><span class="w">  </span>--seg-roi-percentile-value<span class="w"> </span><span class="m">95</span>.0<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-21" name="__codelineno-15-21" href="#__codelineno-15-21"></a><span class="w">  </span>--seg-roi-padding<span class="w"> </span><span class="m">1</span>,10,10<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-22" name="__codelineno-15-22" href="#__codelineno-15-22"></a><span class="w">  </span>--seg-enable-merged<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-23" name="__codelineno-15-23" href="#__codelineno-15-23"></a><span class="w">  </span>--seg-merged-volume-threshold<span class="w"> </span><span class="m">2</span>.0<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-24" name="__codelineno-15-24" href="#__codelineno-15-24"></a><span class="w">  </span>--seg-merged-score-threshold<span class="w"> </span><span class="m">0</span>.4<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-25" name="__codelineno-15-25" href="#__codelineno-15-25"></a><span class="w">  </span>--seg-skip-if-exists<span class="w"> </span><span class="nb">false</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-26" name="__codelineno-15-26" href="#__codelineno-15-26"></a><span class="w">  </span>--gpu
-</code></pre></div>
-<h3 id="4-segmentation-nuclei-cell">4. Segmentation: nuclei + cell<a class="headerlink" href="#4-segmentation-nuclei-cell" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>bfs<span class="w"> </span>segment<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="w">  </span>--input-path<span class="w"> </span>/analysis/experiment_001/preprocessed/Raw_Crop/experiment_001_S0<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a><span class="w">  </span>--output-dir<span class="w"> </span>/analysis/experiment_001<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a><span class="w">  </span>--seg-run-nuclei<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a><span class="w">  </span>--seg-run-cyto<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-16-6" name="__codelineno-16-6" href="#__codelineno-16-6"></a><span class="w">  </span>--seg-nuclei-channel-index<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-16-7" name="__codelineno-16-7" href="#__codelineno-16-7"></a><span class="w">  </span>--seg-cyto-channel-index<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-16-8" name="__codelineno-16-8" href="#__codelineno-16-8"></a><span class="w">  </span>--seg-nuclei-input-source<span class="w"> </span><span class="s2">"Raw Denoised"</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-16-9" name="__codelineno-16-9" href="#__codelineno-16-9"></a><span class="w">  </span>--seg-cell-input-source<span class="w"> </span><span class="s2">"Fixed Offset Corrected"</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-16-10" name="__codelineno-16-10" href="#__codelineno-16-10"></a><span class="w">  </span>--seg-model-nuc<span class="w"> </span>/models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-16-11" name="__codelineno-16-11" href="#__codelineno-16-11"></a><span class="w">  </span>--seg-model-cyto<span class="w"> </span>/models/segmentation_models/Nikon_40x_WI/cell/CAAX_3D_best/CAAX_3D_best.pth<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-16-12" name="__codelineno-16-12" href="#__codelineno-16-12"></a><span class="w">  </span>--seg-nuclei-method<span class="w"> </span>3d_flows<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-16-13" name="__codelineno-16-13" href="#__codelineno-16-13"></a><span class="w">  </span>--seg-cell-method<span class="w"> </span>3d_flows<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-16-14" name="__codelineno-16-14" href="#__codelineno-16-14"></a><span class="w">  </span>--seg-cell-flow-threshold<span class="w"> </span><span class="m">0</span>.0<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-16-15" name="__codelineno-16-15" href="#__codelineno-16-15"></a><span class="w">  </span>--seg-cell-cellprob-threshold<span class="w"> </span><span class="m">0</span>.0<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-16-16" name="__codelineno-16-16" href="#__codelineno-16-16"></a><span class="w">  </span>--seg-cell-min-size<span class="w"> </span><span class="m">2000</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-16-17" name="__codelineno-16-17" href="#__codelineno-16-17"></a><span class="w">  </span>--seg-filter-cyto-by-nuclei<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-16-18" name="__codelineno-16-18" href="#__codelineno-16-18"></a><span class="w">  </span>--seg-multichannel-input<span class="w"> </span><span class="nb">false</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-16-19" name="__codelineno-16-19" href="#__codelineno-16-19"></a><span class="w">  </span>--gpu
+<a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a><span class="w">  </span>--channel<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a><span class="w">  </span>--seg-run-nuclei<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-6" name="__codelineno-16-6" href="#__codelineno-16-6"></a><span class="w">  </span>--seg-run-cyto<span class="w"> </span><span class="nb">false</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-7" name="__codelineno-16-7" href="#__codelineno-16-7"></a><span class="w">  </span>--seg-nuclei-input-source<span class="w"> </span><span class="s2">"Raw Denoised"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-8" name="__codelineno-16-8" href="#__codelineno-16-8"></a><span class="w">  </span>--seg-model-nuc<span class="w"> </span>/models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-9" name="__codelineno-16-9" href="#__codelineno-16-9"></a><span class="w">  </span>--seg-nuclei-method<span class="w"> </span>3d_flows<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-10" name="__codelineno-16-10" href="#__codelineno-16-10"></a><span class="w">  </span>--seg-nuclei-flow-threshold<span class="w"> </span><span class="m">0</span>.0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-11" name="__codelineno-16-11" href="#__codelineno-16-11"></a><span class="w">  </span>--seg-nuclei-cellprob-threshold<span class="w"> </span><span class="m">0</span>.0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-12" name="__codelineno-16-12" href="#__codelineno-16-12"></a><span class="w">  </span>--seg-nuclei-min-size<span class="w"> </span><span class="m">1000</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-13" name="__codelineno-16-13" href="#__codelineno-16-13"></a><span class="w">  </span>--seg-nuclei-flow3d-smooth-z<span class="w"> </span><span class="m">3</span>.0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-14" name="__codelineno-16-14" href="#__codelineno-16-14"></a><span class="w">  </span>--seg-nuclei-flow3d-smooth-xy<span class="w"> </span><span class="m">0</span>.0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-15" name="__codelineno-16-15" href="#__codelineno-16-15"></a><span class="w">  </span>--seg-flow-enable-percentile-stretch<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-16" name="__codelineno-16-16" href="#__codelineno-16-16"></a><span class="w">  </span>--seg-flow-percentile-low<span class="w"> </span><span class="m">1</span>.0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-17" name="__codelineno-16-17" href="#__codelineno-16-17"></a><span class="w">  </span>--seg-flow-percentile-high<span class="w"> </span><span class="m">90</span>.0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-18" name="__codelineno-16-18" href="#__codelineno-16-18"></a><span class="w">  </span>--seg-roi-enable<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-19" name="__codelineno-16-19" href="#__codelineno-16-19"></a><span class="w">  </span>--seg-roi-threshold-method<span class="w"> </span>percentile<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-20" name="__codelineno-16-20" href="#__codelineno-16-20"></a><span class="w">  </span>--seg-roi-percentile-value<span class="w"> </span><span class="m">95</span>.0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-21" name="__codelineno-16-21" href="#__codelineno-16-21"></a><span class="w">  </span>--seg-roi-padding<span class="w"> </span><span class="m">1</span>,10,10<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-22" name="__codelineno-16-22" href="#__codelineno-16-22"></a><span class="w">  </span>--seg-enable-merged<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-23" name="__codelineno-16-23" href="#__codelineno-16-23"></a><span class="w">  </span>--seg-merged-volume-threshold<span class="w"> </span><span class="m">2</span>.0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-24" name="__codelineno-16-24" href="#__codelineno-16-24"></a><span class="w">  </span>--seg-merged-score-threshold<span class="w"> </span><span class="m">0</span>.4<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-25" name="__codelineno-16-25" href="#__codelineno-16-25"></a><span class="w">  </span>--seg-skip-if-exists<span class="w"> </span><span class="nb">false</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-26" name="__codelineno-16-26" href="#__codelineno-16-26"></a><span class="w">  </span>--gpu
 </code></pre></div>
-<h3 id="5-segmentation-nellie-structure-segmentation">5. Segmentation: Nellie structure segmentation<a class="headerlink" href="#5-segmentation-nellie-structure-segmentation" title="Permanent link">&para;</a></h3>
+<p>Two segmentation keys change which masks come out for the same model and thresholds:</p>
+<ul>
+<li><code>seg_tile_grid</code> (default <code>anchored</code>) lays Cellpose tiles on a fixed lattice at absolute coordinates, so content that moves with its crop gets the same masks. <code>cellpose</code> restores Cellpose's own tiling over the ROI crop, which reproduces the masks of BFS releases from before <code>anchored</code> became the default. <code>--seg-tile-grid-halo true</code> (anchored only) also makes the masks independent of where the ROI is cut, at about 3x the network time.</li>
+<li><code>seg_boundary_mode</code> (default <code>none</code>) decides how nuclei and cell masks are reconciled: <code>shave</code> nuclei, <code>reassign</code> nuclei, <code>expand_cells</code> to contain their matched nuclei, or <code>none</code>.</li>
+</ul>
+<p>Use <code>--seg-nuclei-method 3d_flows</code> or <code>2d_stitched</code> to choose the method; <code>--use-3d</code> does not change it once <code>seg_nuclei_method</code> is set, which it always is in direct CLI mode.</p>
+<h3 id="4-segmentation-nuclei-cell">4. Segmentation: nuclei + cell<a class="headerlink" href="#4-segmentation-nuclei-cell" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>bfs<span class="w"> </span>segment<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a><span class="w">  </span>--input-path<span class="w"> </span>/analysis/experiment_001/preprocessed/Raw_Crop/experiment_001_S0<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a><span class="w">  </span>--output-dir<span class="w"> </span>/analysis/experiment_001<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a><span class="w">  </span>--channel<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a><span class="w">  </span>--seg-run-nuclei<span class="w"> </span><span class="nb">false</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a><span class="w">  </span>--seg-structure-enable<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-17-7" name="__codelineno-17-7" href="#__codelineno-17-7"></a><span class="w">  </span>--seg-structure-input-source<span class="w"> </span><span class="s2">"Raw (no preprocessing)"</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-17-8" name="__codelineno-17-8" href="#__codelineno-17-8"></a><span class="w">  </span>--seg-structure-channel-index<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-17-9" name="__codelineno-17-9" href="#__codelineno-17-9"></a><span class="w">  </span>--seg-nellie-label-level<span class="w"> </span>organelle<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-17-10" name="__codelineno-17-10" href="#__codelineno-17-10"></a><span class="w">  </span>--seg-nellie-device<span class="w"> </span>auto<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-17-11" name="__codelineno-17-11" href="#__codelineno-17-11"></a><span class="w">  </span>--seg-nellie-low-memory<span class="w"> </span><span class="nb">false</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-17-12" name="__codelineno-17-12" href="#__codelineno-17-12"></a><span class="w">  </span>--seg-nellie-filter-min-radius-um<span class="w"> </span><span class="m">0</span>.25<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-17-13" name="__codelineno-17-13" href="#__codelineno-17-13"></a><span class="w">  </span>--seg-nellie-filter-max-radius-um<span class="w"> </span><span class="m">1</span>.0<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-17-14" name="__codelineno-17-14" href="#__codelineno-17-14"></a><span class="w">  </span>--voxel-xy-um<span class="w"> </span><span class="m">0</span>.16<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-17-15" name="__codelineno-17-15" href="#__codelineno-17-15"></a><span class="w">  </span>--voxel-z-um<span class="w"> </span><span class="m">0</span>.5
+<a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a><span class="w">  </span>--seg-run-nuclei<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a><span class="w">  </span>--seg-run-cyto<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a><span class="w">  </span>--nuclei-channel-index<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-17-7" name="__codelineno-17-7" href="#__codelineno-17-7"></a><span class="w">  </span>--cyto-channel-index<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-17-8" name="__codelineno-17-8" href="#__codelineno-17-8"></a><span class="w">  </span>--seg-nuclei-input-source<span class="w"> </span><span class="s2">"Raw Denoised"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-17-9" name="__codelineno-17-9" href="#__codelineno-17-9"></a><span class="w">  </span>--seg-cell-input-source<span class="w"> </span><span class="s2">"Fixed Offset Corrected"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-17-10" name="__codelineno-17-10" href="#__codelineno-17-10"></a><span class="w">  </span>--seg-model-nuc<span class="w"> </span>/models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-17-11" name="__codelineno-17-11" href="#__codelineno-17-11"></a><span class="w">  </span>--seg-model-cyto<span class="w"> </span>/models/segmentation_models/Nikon_40x_WI/cell/CAAX_3D_best/CAAX_3D_best.pth<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-17-12" name="__codelineno-17-12" href="#__codelineno-17-12"></a><span class="w">  </span>--seg-nuclei-method<span class="w"> </span>3d_flows<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-17-13" name="__codelineno-17-13" href="#__codelineno-17-13"></a><span class="w">  </span>--seg-cell-method<span class="w"> </span>3d_flows<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-17-14" name="__codelineno-17-14" href="#__codelineno-17-14"></a><span class="w">  </span>--seg-cell-flow-threshold<span class="w"> </span><span class="m">0</span>.0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-17-15" name="__codelineno-17-15" href="#__codelineno-17-15"></a><span class="w">  </span>--seg-cell-cellprob-threshold<span class="w"> </span><span class="m">0</span>.0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-17-16" name="__codelineno-17-16" href="#__codelineno-17-16"></a><span class="w">  </span>--seg-cell-min-size<span class="w"> </span><span class="m">2000</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-17-17" name="__codelineno-17-17" href="#__codelineno-17-17"></a><span class="w">  </span>--seg-filter-cyto-by-nuclei<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-17-18" name="__codelineno-17-18" href="#__codelineno-17-18"></a><span class="w">  </span>--gpu
+</code></pre></div>
+<h3 id="5-segmentation-nellie-structure-segmentation">5. Segmentation: Nellie structure segmentation<a class="headerlink" href="#5-segmentation-nellie-structure-segmentation" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a>bfs<span class="w"> </span>segment<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a><span class="w">  </span>--input-path<span class="w"> </span>/analysis/experiment_001/preprocessed/Raw_Crop/experiment_001_S0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a><span class="w">  </span>--output-dir<span class="w"> </span>/analysis/experiment_001<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a><span class="w">  </span>--channel<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a><span class="w">  </span>--seg-run-nuclei<span class="w"> </span><span class="nb">false</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-18-6" name="__codelineno-18-6" href="#__codelineno-18-6"></a><span class="w">  </span>--seg-structure-enable<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-18-7" name="__codelineno-18-7" href="#__codelineno-18-7"></a><span class="w">  </span>--seg-structure-input-source<span class="w"> </span><span class="s2">"Raw (no preprocessing)"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-18-8" name="__codelineno-18-8" href="#__codelineno-18-8"></a><span class="w">  </span>--seg-structure-channel-index<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-18-9" name="__codelineno-18-9" href="#__codelineno-18-9"></a><span class="w">  </span>--seg-structure-model<span class="w"> </span>nellie<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-18-10" name="__codelineno-18-10" href="#__codelineno-18-10"></a><span class="w">  </span>--seg-nellie-device<span class="w"> </span>auto<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-18-11" name="__codelineno-18-11" href="#__codelineno-18-11"></a><span class="w">  </span>--seg-nellie-low-memory<span class="w"> </span><span class="nb">false</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-18-12" name="__codelineno-18-12" href="#__codelineno-18-12"></a><span class="w">  </span>--seg-nellie-filter-min-radius-um<span class="w"> </span><span class="m">0</span>.25<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-18-13" name="__codelineno-18-13" href="#__codelineno-18-13"></a><span class="w">  </span>--seg-nellie-filter-max-radius-um<span class="w"> </span><span class="m">1</span>.0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-18-14" name="__codelineno-18-14" href="#__codelineno-18-14"></a><span class="w">  </span>--voxel-xy-um<span class="w"> </span><span class="m">0</span>.16<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-18-15" name="__codelineno-18-15" href="#__codelineno-18-15"></a><span class="w">  </span>--voxel-z-um<span class="w"> </span><span class="m">0</span>.5
 </code></pre></div>
 <p>List all segmentation keys:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>segment
-<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>cellpose
-<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>nuclei
-<a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>cyto
-<a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>nellie
-<a id="__codelineno-18-6" name="__codelineno-18-6" href="#__codelineno-18-6"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>merged
-<a id="__codelineno-18-7" name="__codelineno-18-7" href="#__codelineno-18-7"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>roi
+<div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>segment
+<a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>cellpose
+<a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>nuclei
+<a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>cyto
+<a id="__codelineno-19-5" name="__codelineno-19-5" href="#__codelineno-19-5"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>nellie
+<a id="__codelineno-19-6" name="__codelineno-19-6" href="#__codelineno-19-6"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>merged
+<a id="__codelineno-19-7" name="__codelineno-19-7" href="#__codelineno-19-7"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>roi
 </code></pre></div>
 <h3 id="6-feature-extraction">6. Feature extraction<a class="headerlink" href="#6-feature-extraction" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a>bfs<span class="w"> </span>features<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a><span class="w">  </span>--masks-dir<span class="w"> </span>/analysis/experiment_001/segmented/Raw_Crop_3d_flows<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a><span class="w">  </span>--raw-dir<span class="w"> </span>/analysis/experiment_001/preprocessed/Raw_Crop<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a><span class="w">  </span>--channels<span class="w"> </span><span class="m">0</span>,1<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-19-5" name="__codelineno-19-5" href="#__codelineno-19-5"></a><span class="w">  </span>--output-dir<span class="w"> </span>/analysis/experiment_001<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-19-6" name="__codelineno-19-6" href="#__codelineno-19-6"></a><span class="w">  </span>--feat-channels<span class="w"> </span><span class="m">0</span>,1<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-19-7" name="__codelineno-19-7" href="#__codelineno-19-7"></a><span class="w">  </span>--feature-output-format<span class="w"> </span>parquet<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-19-8" name="__codelineno-19-8" href="#__codelineno-19-8"></a><span class="w">  </span>--measurements<span class="w"> </span>intensity,shape,texture<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-19-9" name="__codelineno-19-9" href="#__codelineno-19-9"></a><span class="w">  </span>--voxel-xy-um<span class="w"> </span><span class="m">0</span>.16<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-19-10" name="__codelineno-19-10" href="#__codelineno-19-10"></a><span class="w">  </span>--voxel-z-um<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-19-11" name="__codelineno-19-11" href="#__codelineno-19-11"></a><span class="w">  </span>--gpu
+<div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a>bfs<span class="w"> </span>features<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a><span class="w">  </span>--masks-dir<span class="w"> </span>/analysis/experiment_001/segmented/Raw_Crop_3d_flows<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a><span class="w">  </span>--raw-dir<span class="w"> </span>/analysis/experiment_001/preprocessed/Raw_Crop<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a><span class="w">  </span>--channels<span class="w"> </span><span class="m">0</span>,1<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-20-5" name="__codelineno-20-5" href="#__codelineno-20-5"></a><span class="w">  </span>--output-dir<span class="w"> </span>/analysis/experiment_001<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-20-6" name="__codelineno-20-6" href="#__codelineno-20-6"></a><span class="w">  </span>--feat-channels<span class="w"> </span><span class="m">0</span>,1<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-20-7" name="__codelineno-20-7" href="#__codelineno-20-7"></a><span class="w">  </span>--feature-output-format<span class="w"> </span>parquet<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-20-8" name="__codelineno-20-8" href="#__codelineno-20-8"></a><span class="w">  </span>--measurements<span class="w"> </span>intensity,shape,texture<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-20-9" name="__codelineno-20-9" href="#__codelineno-20-9"></a><span class="w">  </span>--voxel-xy-um<span class="w"> </span><span class="m">0</span>.16<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-20-10" name="__codelineno-20-10" href="#__codelineno-20-10"></a><span class="w">  </span>--voxel-z-um<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-20-11" name="__codelineno-20-11" href="#__codelineno-20-11"></a><span class="w">  </span>--gpu
 </code></pre></div>
 <p>List feature keys:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>features
-<a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>feature
-<a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>cp_
+<div class="highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>features
+<a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>feature
+<a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>cp_
 </code></pre></div>
 <h3 id="7-classification">7. Classification<a class="headerlink" href="#7-classification" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a>bfs<span class="w"> </span>classify<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a><span class="w">  </span>--features-path<span class="w"> </span>/analysis/experiment_001/features/experiment_001_features.parquet<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a><span class="w">  </span>--output-dir<span class="w"> </span>/analysis/experiment_001<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-21-4" name="__codelineno-21-4" href="#__codelineno-21-4"></a><span class="w">  </span>--classification-model-dir<span class="w"> </span>/models/classification<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-21-5" name="__codelineno-21-5" href="#__codelineno-21-5"></a><span class="w">  </span>--classification-model<span class="w"> </span>/models/classification/EMT_classifier/classifier.pkl<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-21-6" name="__codelineno-21-6" href="#__codelineno-21-6"></a><span class="w">  </span>--classifier-type<span class="w"> </span>random_forest<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-21-7" name="__codelineno-21-7" href="#__codelineno-21-7"></a><span class="w">  </span>--gpu
+<p>The classify stage reads the <code>cls_*</code> keys, so pass the model, its type and (optionally) the
+features table under those names:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a>bfs<span class="w"> </span>classify<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a><span class="w">  </span>--features-path<span class="w"> </span>/analysis/experiment_001/features/Raw_Crop_features.parquet<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a><span class="w">  </span>--cls-features-file<span class="w"> </span>/analysis/experiment_001/features/Raw_Crop_features.parquet<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-22-4" name="__codelineno-22-4" href="#__codelineno-22-4"></a><span class="w">  </span>--cls-model-file<span class="w"> </span>/models/classification/EMT_classifier/classifier.pkl<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-22-5" name="__codelineno-22-5" href="#__codelineno-22-5"></a><span class="w">  </span>--cls-model-type<span class="w"> </span>random_forest<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-22-6" name="__codelineno-22-6" href="#__codelineno-22-6"></a><span class="w">  </span>--output-dir<span class="w"> </span>/analysis/experiment_001<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-22-7" name="__codelineno-22-7" href="#__codelineno-22-7"></a><span class="w">  </span>--gpu
 </code></pre></div>
-<p>Classification model discovery supports top-level <code>.pkl</code> files and one-level nested <code>name/classifier.pkl</code> layouts under <code>classification_model_dir</code>.</p>
+<p><code>--features-path</code> is required in direct mode but only names the input; the stage itself reads
+<code>cls_features_file</code>, and when that is empty it takes the newest main features table in
+<code>&lt;output-dir&gt;/features/</code>. Predictions are written to <code>classification/predictions.csv</code>. The
+<code>--model-path</code>, <code>--annotations-path</code> and <code>--classifier-type</code> flags are stored under keys the stage does
+not read, so use <code>--cls-model-file</code>, <code>--cls-annotations-file</code> and <code>--cls-model-type</code> instead.</p>
+<p>The GUI discovers classifier models as top-level <code>.pkl</code> files and one-level nested <code>name/classifier.pkl</code>
+layouts under <code>classification_model_dir</code>; on the command line pass the resolved file.</p>
+<p>To train one classifier pooled across several projects, see <code>bfs classify_multi</code> under
+<a href="#more-commands">More commands</a>.</p>
 <p>List classification keys:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>classify
-<a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>classification
-<a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>classifier
+<div class="highlight"><pre><span></span><code><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>classification
+<a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>classification
+<a id="__codelineno-23-3" name="__codelineno-23-3" href="#__codelineno-23-3"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>classifier
 </code></pre></div>
 <h3 id="8-tracking">8. Tracking<a class="headerlink" href="#8-tracking" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a>bfs<span class="w"> </span>track<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a><span class="w">  </span>--masks-dir<span class="w"> </span>/analysis/experiment_001/segmented/Raw_Crop_3d_flows<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-23-3" name="__codelineno-23-3" href="#__codelineno-23-3"></a><span class="w">  </span>--output-dir<span class="w"> </span>/analysis/experiment_001<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-23-4" name="__codelineno-23-4" href="#__codelineno-23-4"></a><span class="w">  </span>--channel<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-23-5" name="__codelineno-23-5" href="#__codelineno-23-5"></a><span class="w">  </span>--track-method<span class="w"> </span>hybrid<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-23-6" name="__codelineno-23-6" href="#__codelineno-23-6"></a><span class="w">  </span>--track-search-radius<span class="w"> </span>auto<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-23-7" name="__codelineno-23-7" href="#__codelineno-23-7"></a><span class="w">  </span>--track-search-radius-um<span class="w"> </span><span class="m">25</span>.0<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-23-8" name="__codelineno-23-8" href="#__codelineno-23-8"></a><span class="w">  </span>--track-max-gap-dist-um<span class="w"> </span><span class="m">50</span>.0<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-23-9" name="__codelineno-23-9" href="#__codelineno-23-9"></a><span class="w">  </span>--track-physical-units<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-23-10" name="__codelineno-23-10" href="#__codelineno-23-10"></a><span class="w">  </span>--track-gap-closing<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-23-11" name="__codelineno-23-11" href="#__codelineno-23-11"></a><span class="w">  </span>--track-gap-frames<span class="w"> </span><span class="m">2</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-23-12" name="__codelineno-23-12" href="#__codelineno-23-12"></a><span class="w">  </span>--track-max-gap<span class="w"> </span><span class="m">3</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-23-13" name="__codelineno-23-13" href="#__codelineno-23-13"></a><span class="w">  </span>--track-min-length<span class="w"> </span><span class="m">3</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-23-14" name="__codelineno-23-14" href="#__codelineno-23-14"></a><span class="w">  </span>--track-mitosis-detection<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-23-15" name="__codelineno-23-15" href="#__codelineno-23-15"></a><span class="w">  </span>--track-allow-division<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-23-16" name="__codelineno-23-16" href="#__codelineno-23-16"></a><span class="w">  </span>--track-output-format<span class="w"> </span>csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-23-17" name="__codelineno-23-17" href="#__codelineno-23-17"></a><span class="w">  </span>--track-save-visualization<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-23-18" name="__codelineno-23-18" href="#__codelineno-23-18"></a><span class="w">  </span>--voxel-xy-um<span class="w"> </span><span class="m">0</span>.16<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-23-19" name="__codelineno-23-19" href="#__codelineno-23-19"></a><span class="w">  </span>--voxel-z-um<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-23-20" name="__codelineno-23-20" href="#__codelineno-23-20"></a><span class="w">  </span>--gpu
+<div class="highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a>bfs<span class="w"> </span>track<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a><span class="w">  </span>--masks-dir<span class="w"> </span>/analysis/experiment_001/segmented/Raw_Crop_3d_flows<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-24-3" name="__codelineno-24-3" href="#__codelineno-24-3"></a><span class="w">  </span>--output-dir<span class="w"> </span>/analysis/experiment_001<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-24-4" name="__codelineno-24-4" href="#__codelineno-24-4"></a><span class="w">  </span>--channel<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-24-5" name="__codelineno-24-5" href="#__codelineno-24-5"></a><span class="w">  </span>--track-method<span class="w"> </span>hybrid<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-24-6" name="__codelineno-24-6" href="#__codelineno-24-6"></a><span class="w">  </span>--track-search-radius<span class="w"> </span>auto<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-24-7" name="__codelineno-24-7" href="#__codelineno-24-7"></a><span class="w">  </span>--track-search-radius-um<span class="w"> </span><span class="m">25</span>.0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-24-8" name="__codelineno-24-8" href="#__codelineno-24-8"></a><span class="w">  </span>--track-max-gap-dist-um<span class="w"> </span><span class="m">50</span>.0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-24-9" name="__codelineno-24-9" href="#__codelineno-24-9"></a><span class="w">  </span>--track-physical-units<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-24-10" name="__codelineno-24-10" href="#__codelineno-24-10"></a><span class="w">  </span>--track-gap-closing<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-24-11" name="__codelineno-24-11" href="#__codelineno-24-11"></a><span class="w">  </span>--track-gap-frames<span class="w"> </span><span class="m">2</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-24-12" name="__codelineno-24-12" href="#__codelineno-24-12"></a><span class="w">  </span>--track-max-gap<span class="w"> </span><span class="m">3</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-24-13" name="__codelineno-24-13" href="#__codelineno-24-13"></a><span class="w">  </span>--track-min-length<span class="w"> </span><span class="m">3</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-24-14" name="__codelineno-24-14" href="#__codelineno-24-14"></a><span class="w">  </span>--track-mitosis-detection<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-24-15" name="__codelineno-24-15" href="#__codelineno-24-15"></a><span class="w">  </span>--track-allow-division<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-24-16" name="__codelineno-24-16" href="#__codelineno-24-16"></a><span class="w">  </span>--track-output-format<span class="w"> </span>csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-24-17" name="__codelineno-24-17" href="#__codelineno-24-17"></a><span class="w">  </span>--voxel-xy-um<span class="w"> </span><span class="m">0</span>.16<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-24-18" name="__codelineno-24-18" href="#__codelineno-24-18"></a><span class="w">  </span>--voxel-z-um<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-24-19" name="__codelineno-24-19" href="#__codelineno-24-19"></a><span class="w">  </span>--gpu
 </code></pre></div>
 <p>List tracking keys:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>track
-<a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>radius
-<a id="__codelineno-24-3" name="__codelineno-24-3" href="#__codelineno-24-3"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>gap
-<a id="__codelineno-24-4" name="__codelineno-24-4" href="#__codelineno-24-4"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>mitosis
+<div class="highlight"><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>track
+<a id="__codelineno-25-2" name="__codelineno-25-2" href="#__codelineno-25-2"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>radius
+<a id="__codelineno-25-3" name="__codelineno-25-3" href="#__codelineno-25-3"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>gap
+<a id="__codelineno-25-4" name="__codelineno-25-4" href="#__codelineno-25-4"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>mitosis
 </code></pre></div>
 <h3 id="9-postprocessing-ome-zarr-manifests">9. Postprocessing / OME-Zarr / manifests<a class="headerlink" href="#9-postprocessing-ome-zarr-manifests" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a>bfs<span class="w"> </span>postprocess<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-25-2" name="__codelineno-25-2" href="#__codelineno-25-2"></a><span class="w">  </span>--project-dir<span class="w"> </span>/analysis/experiment_001<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-25-3" name="__codelineno-25-3" href="#__codelineno-25-3"></a><span class="w">  </span>--pp-enabled<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-25-4" name="__codelineno-25-4" href="#__codelineno-25-4"></a><span class="w">  </span>--pp-output-dir<span class="w"> </span>ZarrOut<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-25-5" name="__codelineno-25-5" href="#__codelineno-25-5"></a><span class="w">  </span>--xy-chunk<span class="w"> </span><span class="m">1024</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-25-6" name="__codelineno-25-6" href="#__codelineno-25-6"></a><span class="w">  </span>--z-chunk<span class="w"> </span><span class="m">64</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-25-7" name="__codelineno-25-7" href="#__codelineno-25-7"></a><span class="w">  </span>--clevel<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-25-8" name="__codelineno-25-8" href="#__codelineno-25-8"></a><span class="w">  </span>--threads<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-25-9" name="__codelineno-25-9" href="#__codelineno-25-9"></a><span class="w">  </span>--workers<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-25-10" name="__codelineno-25-10" href="#__codelineno-25-10"></a><span class="w">  </span>--zarr-format<span class="w"> </span><span class="m">2</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-25-11" name="__codelineno-25-11" href="#__codelineno-25-11"></a><span class="w">  </span>--pp-channel-pattern<span class="w"> </span><span class="s1">'_C(\\d+)_'</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-25-12" name="__codelineno-25-12" href="#__codelineno-25-12"></a><span class="w">  </span>--pp-time-pattern<span class="w"> </span><span class="s1">'_T(\\d+)'</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-25-13" name="__codelineno-25-13" href="#__codelineno-25-13"></a><span class="w">  </span>--pp-include-images<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-25-14" name="__codelineno-25-14" href="#__codelineno-25-14"></a><span class="w">  </span>--pp-include-masks<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-25-15" name="__codelineno-25-15" href="#__codelineno-25-15"></a><span class="w">  </span>--manifest-format<span class="w"> </span>yaml<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-25-16" name="__codelineno-25-16" href="#__codelineno-25-16"></a><span class="w">  </span>--manifest-name<span class="w"> </span>experiment_001<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-25-17" name="__codelineno-25-17" href="#__codelineno-25-17"></a><span class="w">  </span>--network-base<span class="w"> </span><span class="s1">'\\server\\share\\zarr_outputs'</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-25-18" name="__codelineno-25-18" href="#__codelineno-25-18"></a><span class="w">  </span>--copy-workers<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-25-19" name="__codelineno-25-19" href="#__codelineno-25-19"></a><span class="w">  </span>--overwrite<span class="w"> </span><span class="nb">false</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a>bfs<span class="w"> </span>postprocess<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-26-2" name="__codelineno-26-2" href="#__codelineno-26-2"></a><span class="w">  </span>--project-dir<span class="w"> </span>/analysis/experiment_001<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-26-3" name="__codelineno-26-3" href="#__codelineno-26-3"></a><span class="w">  </span>--output-dir-name<span class="w"> </span>ZarrOut<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-26-4" name="__codelineno-26-4" href="#__codelineno-26-4"></a><span class="w">  </span>--post-chunk-mode<span class="w"> </span>fixed<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-26-5" name="__codelineno-26-5" href="#__codelineno-26-5"></a><span class="w">  </span>--xy-chunk<span class="w"> </span><span class="m">1024</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-26-6" name="__codelineno-26-6" href="#__codelineno-26-6"></a><span class="w">  </span>--z-chunk<span class="w"> </span><span class="m">64</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-26-7" name="__codelineno-26-7" href="#__codelineno-26-7"></a><span class="w">  </span>--clevel<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-26-8" name="__codelineno-26-8" href="#__codelineno-26-8"></a><span class="w">  </span>--threads<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-26-9" name="__codelineno-26-9" href="#__codelineno-26-9"></a><span class="w">  </span>--workers<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-26-10" name="__codelineno-26-10" href="#__codelineno-26-10"></a><span class="w">  </span>--zarr-format<span class="w"> </span><span class="m">2</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-26-11" name="__codelineno-26-11" href="#__codelineno-26-11"></a><span class="w">  </span>--post-include-image-folders<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-26-12" name="__codelineno-26-12" href="#__codelineno-26-12"></a><span class="w">  </span>--post-include-mask-folders<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-26-13" name="__codelineno-26-13" href="#__codelineno-26-13"></a><span class="w">  </span>--manifest-format<span class="w"> </span>yaml<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-26-14" name="__codelineno-26-14" href="#__codelineno-26-14"></a><span class="w">  </span>--manifest-name<span class="w"> </span>experiment_001<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-26-15" name="__codelineno-26-15" href="#__codelineno-26-15"></a><span class="w">  </span>--network-base<span class="w"> </span><span class="s1">'\\server\share\zarr_outputs'</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-26-16" name="__codelineno-26-16" href="#__codelineno-26-16"></a><span class="w">  </span>--copy-workers<span class="w"> </span><span class="m">8</span>
 </code></pre></div>
+<p>The named flags write the <code>post_*</code> keys the stage reads (<code>--output-dir-name</code> is
+<code>post_output_dir_name</code>, <code>--xy-chunk</code> is <code>post_xy_chunk</code>, and so on); any other <code>post_*</code> key can be
+passed by its own name, as <code>--post-chunk-mode</code> and <code>--post-include-*</code> are above.
+<code>post_chunk_mode</code> defaults to <code>auto</code> (about 16 MB per chunk), in which case <code>--xy-chunk</code> / <code>--z-chunk</code>
+are not the chunk shape; set <code>fixed</code> to use them. <code>--enable-sharding</code> and <code>--shard-z-blocks</code> need
+<code>--zarr-format 3</code>. <code>--overwrite</code> replaces existing stores. With <code>--params-csv</code> the saved CSV supplies
+all of these and the flags are ignored.</p>
 <p>List postprocessing keys:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>postprocessing
-<a id="__codelineno-26-2" name="__codelineno-26-2" href="#__codelineno-26-2"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>pp_
-<a id="__codelineno-26-3" name="__codelineno-26-3" href="#__codelineno-26-3"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>zarr
-<a id="__codelineno-26-4" name="__codelineno-26-4" href="#__codelineno-26-4"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>manifest
+<div class="highlight"><pre><span></span><code><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>postprocess
+<a id="__codelineno-27-2" name="__codelineno-27-2" href="#__codelineno-27-2"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>post_
+<a id="__codelineno-27-3" name="__codelineno-27-3" href="#__codelineno-27-3"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>zarr
+<a id="__codelineno-27-4" name="__codelineno-27-4" href="#__codelineno-27-4"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>manifest
 </code></pre></div>
 <h3 id="10-plugins">10. Plugins<a class="headerlink" href="#10-plugins" title="Permanent link">&para;</a></h3>
 <p>Plugin parameters are also round-tripped through the same parameter dictionary. Plugin keys follow the convention written by each plugin widget, usually:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a>plugin_&lt;plugin_id&gt;_&lt;parameter_key&gt;
+<div class="highlight"><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a>plugin_&lt;plugin_id&gt;_&lt;parameter_key&gt;
 </code></pre></div>
 <p>Example pattern:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a><span class="w">  </span>--input-path<span class="w"> </span>/data/experiment_001.nd2<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-28-3" name="__codelineno-28-3" href="#__codelineno-28-3"></a><span class="w">  </span>--output-dir<span class="w"> </span>/analysis/experiment_001<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-28-4" name="__codelineno-28-4" href="#__codelineno-28-4"></a><span class="w">  </span>--stages<span class="w"> </span>plugins<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-28-5" name="__codelineno-28-5" href="#__codelineno-28-5"></a><span class="w">  </span>--plugin-myplugin-enabled<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-28-6" name="__codelineno-28-6" href="#__codelineno-28-6"></a><span class="w">  </span>--plugin-myplugin-threshold<span class="w"> </span><span class="m">0</span>.5
+<div class="highlight"><pre><span></span><code><a id="__codelineno-29-1" name="__codelineno-29-1" href="#__codelineno-29-1"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-29-2" name="__codelineno-29-2" href="#__codelineno-29-2"></a><span class="w">  </span>--input-path<span class="w"> </span>/data/experiment_001.nd2<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-29-3" name="__codelineno-29-3" href="#__codelineno-29-3"></a><span class="w">  </span>--output-dir<span class="w"> </span>/analysis/experiment_001<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-29-4" name="__codelineno-29-4" href="#__codelineno-29-4"></a><span class="w">  </span>--stages<span class="w"> </span>plugins<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-29-5" name="__codelineno-29-5" href="#__codelineno-29-5"></a><span class="w">  </span>--plugin-selected<span class="w"> </span>myplugin<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-29-6" name="__codelineno-29-6" href="#__codelineno-29-6"></a><span class="w">  </span>--plugin-myplugin-threshold<span class="w"> </span><span class="m">0</span>.5
 </code></pre></div>
+<p><code>plugin_selected</code> (comma-separated plugin names) decides which plugins the stage runs; the
+<code>plugin_&lt;plugin_id&gt;_*</code> keys are not registered, so <code>bfs params</code> does not list them. Each plugin's
+own documentation names its keys.</p>
 <p>List plugin-related keys present in the installed parameter schema:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-29-1" name="__codelineno-29-1" href="#__codelineno-29-1"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>plugin
+<div class="highlight"><pre><span></span><code><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>plugin
 </code></pre></div>
 <hr />
 <h2 id="csv-backed-single-filestage-mode">CSV-backed single-file/stage mode<a class="headerlink" href="#csv-backed-single-filestage-mode" title="Permanent link">&para;</a></h2>
 <p>For a single input file using a GUI-saved CSV, use <code>bfs pipeline --params-csv</code>. This keeps the CSV as the source of truth but overrides the input file for that run.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-30-2" name="__codelineno-30-2" href="#__codelineno-30-2"></a><span class="w">  </span>--params-csv<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-30-3" name="__codelineno-30-3" href="#__codelineno-30-3"></a><span class="w">  </span>--input-path<span class="w"> </span>/path/to/input.nd2<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-30-4" name="__codelineno-30-4" href="#__codelineno-30-4"></a><span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-30-5" name="__codelineno-30-5" href="#__codelineno-30-5"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-30-6" name="__codelineno-30-6" href="#__codelineno-30-6"></a><span class="w">  </span>--gpu
+<div class="highlight"><pre><span></span><code><a id="__codelineno-31-1" name="__codelineno-31-1" href="#__codelineno-31-1"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-31-2" name="__codelineno-31-2" href="#__codelineno-31-2"></a><span class="w">  </span>--params-csv<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-31-3" name="__codelineno-31-3" href="#__codelineno-31-3"></a><span class="w">  </span>--input-path<span class="w"> </span>/path/to/input.nd2<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-31-4" name="__codelineno-31-4" href="#__codelineno-31-4"></a><span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-31-5" name="__codelineno-31-5" href="#__codelineno-31-5"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-31-6" name="__codelineno-31-6" href="#__codelineno-31-6"></a><span class="w">  </span>--gpu
 </code></pre></div>
 <p>Stage-specific commands also accept <code>--params-csv</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-31-1" name="__codelineno-31-1" href="#__codelineno-31-1"></a>bfs<span class="w"> </span>preprocess<span class="w"> </span>--params-csv<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span>--input-path<span class="w"> </span>/path/to/input.nd2
-<a id="__codelineno-31-2" name="__codelineno-31-2" href="#__codelineno-31-2"></a>bfs<span class="w"> </span>segment<span class="w"> </span>--params-csv<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span>--input-path<span class="w"> </span>/path/to/input.nd2
-<a id="__codelineno-31-3" name="__codelineno-31-3" href="#__codelineno-31-3"></a>bfs<span class="w"> </span>features<span class="w"> </span>--params-csv<span class="w"> </span>/path/to/project/configs/processing_parameters.csv
-<a id="__codelineno-31-4" name="__codelineno-31-4" href="#__codelineno-31-4"></a>bfs<span class="w"> </span>classify<span class="w"> </span>--params-csv<span class="w"> </span>/path/to/project/configs/processing_parameters.csv
-<a id="__codelineno-31-5" name="__codelineno-31-5" href="#__codelineno-31-5"></a>bfs<span class="w"> </span>track<span class="w"> </span>--params-csv<span class="w"> </span>/path/to/project/configs/processing_parameters.csv
-<a id="__codelineno-31-6" name="__codelineno-31-6" href="#__codelineno-31-6"></a>bfs<span class="w"> </span>postprocess<span class="w"> </span>--params-csv<span class="w"> </span>/path/to/project/configs/processing_parameters.csv
+<div class="highlight"><pre><span></span><code><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a>bfs<span class="w"> </span>preprocess<span class="w"> </span>--params-csv<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span>--input-path<span class="w"> </span>/path/to/input.nd2
+<a id="__codelineno-32-2" name="__codelineno-32-2" href="#__codelineno-32-2"></a>bfs<span class="w"> </span>segment<span class="w"> </span>--params-csv<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span>--input-path<span class="w"> </span>/path/to/input.nd2
+<a id="__codelineno-32-3" name="__codelineno-32-3" href="#__codelineno-32-3"></a>bfs<span class="w"> </span>features<span class="w"> </span>--params-csv<span class="w"> </span>/path/to/project/configs/processing_parameters.csv
+<a id="__codelineno-32-4" name="__codelineno-32-4" href="#__codelineno-32-4"></a>bfs<span class="w"> </span>classify<span class="w"> </span>--params-csv<span class="w"> </span>/path/to/project/configs/processing_parameters.csv
+<a id="__codelineno-32-5" name="__codelineno-32-5" href="#__codelineno-32-5"></a>bfs<span class="w"> </span>track<span class="w"> </span>--params-csv<span class="w"> </span>/path/to/project/configs/processing_parameters.csv
+<a id="__codelineno-32-6" name="__codelineno-32-6" href="#__codelineno-32-6"></a>bfs<span class="w"> </span>postprocess<span class="w"> </span>--params-csv<span class="w"> </span>/path/to/project/configs/processing_parameters.csv
 </code></pre></div>
-<p>When <code>--params-csv</code> is supplied, the saved CSV is the parameter source. Direct CLI flags are ignored except for runtime routing arguments such as <code>--input-path</code>, <code>--dataset-csv</code>, <code>--output-dir</code>, <code>--stages</code>, <code>--gpu</code>, and <code>--verbose</code>.</p>
+<p>When <code>--params-csv</code> is supplied, the saved CSV is the parameter source. Direct CLI flags are ignored except for runtime routing arguments such as <code>--input-path</code>, <code>--dataset-csv</code>, <code>--output-dir</code>, <code>--stages</code>, <code>--gpu</code>, and <code>--verbose</code>; <code>--save-params-csv</code> is ignored too. To change one value for one run, copy the CSV and edit the copy.</p>
 <h3 id="precedence-rules-in-csv-backed-mode">Precedence rules in CSV-backed mode<a class="headerlink" href="#precedence-rules-in-csv-backed-mode" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Explicit <code>--dataset-csv</code> forces true batch mode.</li>
@@ -3865,10 +4020,10 @@ fitting are explicitly not run. See <a href="../workflows/training/#run-the-foll
 <hr />
 <h2 id="processing_parameterscsv"><code>processing_parameters.csv</code><a class="headerlink" href="#processing_parameterscsv" title="Permanent link">&para;</a></h2>
 <p>The GUI writes parameters to:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a>{project}/configs/processing_parameters.csv
+<div class="highlight"><pre><span></span><code><a id="__codelineno-33-1" name="__codelineno-33-1" href="#__codelineno-33-1"></a>{project}/configs/processing_parameters.csv
 </code></pre></div>
 <p>The file format is:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-33-1" name="__codelineno-33-1" href="#__codelineno-33-1"></a>Parameter,Value,Stage,Description
+<div class="highlight"><pre><span></span><code><a id="__codelineno-34-1" name="__codelineno-34-1" href="#__codelineno-34-1"></a>Parameter,Value,Stage,Description
 </code></pre></div>
 <p>Examples of current parameter key families:</p>
 <table>
@@ -3893,15 +4048,15 @@ fitting are explicitly not run. See <a href="../workflows/training/#run-the-foll
 </tr>
 <tr>
 <td>Segmentation</td>
-<td><code>seg_run_nuclei</code>, <code>seg_run_cyto</code>, <code>seg_model_nuc</code>, <code>seg_model_cyto</code>, <code>cellpose_model_dir</code>, <code>cellpose_variant</code>, <code>seg_nuclei_method</code>, <code>seg_cell_method</code>, <code>seg_roi_enable</code>, <code>seg_structure_enable</code>, <code>seg_enable_merged</code></td>
+<td><code>seg_run_nuclei</code>, <code>seg_run_cyto</code>, <code>seg_model_nuc</code>, <code>seg_model_cyto</code>, <code>cellpose_model_dir</code>, <code>cellpose_variant</code>, <code>seg_nuclei_method</code>, <code>seg_cell_method</code>, <code>seg_tile_grid</code>, <code>seg_boundary_mode</code>, <code>seg_roi_enable</code>, <code>seg_structure_enable</code>, <code>seg_structure_model</code>, <code>seg_nellie_*</code>, <code>seg_enable_merged</code></td>
 </tr>
 <tr>
 <td>Features</td>
-<td><code>feat_channels</code>, <code>feature_output_format</code>, <code>cp_enable_intensity</code>, <code>cp_enable_texture</code>, <code>gpu_basic_enabled</code></td>
+<td><code>feat_channels</code>, <code>feature_output_format</code>, <code>feat_cp_enabled</code>, <code>cp_enable_intensity</code>, <code>cp_enable_texture</code>, <code>feat_gpu_basic_enabled</code></td>
 </tr>
 <tr>
 <td>Classification</td>
-<td><code>classification_model_dir</code>, <code>classification_model</code>, classifier-specific <code>cls_*</code> keys where enabled</td>
+<td><code>cls_model_type</code>, <code>cls_model_file</code>, <code>cls_features_file</code>, <code>cls_annotations_file</code>, <code>classify_use_gpu</code>, <code>classification_model_dir</code> (GUI model discovery)</td>
 </tr>
 <tr>
 <td>Tracking</td>
@@ -3909,26 +4064,26 @@ fitting are explicitly not run. See <a href="../workflows/training/#run-the-foll
 </tr>
 <tr>
 <td>Postprocessing</td>
-<td><code>pp_enabled</code>, <code>pp_output_dir</code>, <code>pp_xy_chunk</code>, <code>pp_z_chunk</code>, <code>pp_network_path</code>, <code>pp_manifest_format</code></td>
+<td><code>post_zarr_export</code>, <code>post_output_dir_name</code>, <code>post_chunk_mode</code>, <code>post_xy_chunk</code>, <code>post_z_chunk</code>, <code>post_zarr_format</code>, <code>post_network_base</code>, <code>post_manifest_format</code></td>
 </tr>
 </tbody>
 </table>
 <p>Direct CLI can export the effective parameter set:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-34-1" name="__codelineno-34-1" href="#__codelineno-34-1"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span>...<span class="w"> </span>--save-params-csv<span class="w"> </span>/analysis/experiment_001/configs/processing_parameters.csv
+<div class="highlight"><pre><span></span><code><a id="__codelineno-35-1" name="__codelineno-35-1" href="#__codelineno-35-1"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span>...<span class="w"> </span>--save-params-csv<span class="w"> </span>/analysis/experiment_001/configs/processing_parameters.csv
 </code></pre></div>
 <hr />
 <h2 id="datasetfile-list-csv">Dataset/file-list CSV<a class="headerlink" href="#datasetfile-list-csv" title="Permanent link">&para;</a></h2>
 <p><code>bfs batch</code> accepts a dataset CSV with one row per input file or scene.</p>
 <p>Required path column: one of <code>scene_path</code>, <code>path</code>, <code>file_path</code>, or <code>input_path</code>.</p>
 <p>Common optional per-row override columns:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-35-1" name="__codelineno-35-1" href="#__codelineno-35-1"></a>path,scene,tp_start,tp_end,channels,br_path,crop_z_min,crop_z_max,crop_y_min,crop_y_max,crop_x_min,crop_x_max
-<a id="__codelineno-35-2" name="__codelineno-35-2" href="#__codelineno-35-2"></a>/data/exp1/sample1.nd2,0,1,50,0,/data/br/sample1_BR.nd2,10,80,300,1500,400,1600
-<a id="__codelineno-35-3" name="__codelineno-35-3" href="#__codelineno-35-3"></a>/data/exp1/sample2.nd2,0,1,50,0,/data/br/sample2_BR.nd2,,,,,,
+<div class="highlight"><pre><span></span><code><a id="__codelineno-36-1" name="__codelineno-36-1" href="#__codelineno-36-1"></a>path,scene,tp_start,tp_end,channels,br_path,crop_z_min,crop_z_max,crop_y_min,crop_y_max,crop_x_min,crop_x_max
+<a id="__codelineno-36-2" name="__codelineno-36-2" href="#__codelineno-36-2"></a>/data/exp1/sample1.nd2,0,1,50,0,/data/br/sample1_BR.nd2,10,80,300,1500,400,1600
+<a id="__codelineno-36-3" name="__codelineno-36-3" href="#__codelineno-36-3"></a>/data/exp1/sample2.nd2,0,1,50,0,/data/br/sample2_BR.nd2,,,,,,
 </code></pre></div>
 <p>Per-row values override the matching global parameter for that file.</p>
 <hr />
 <h2 id="batch-options">Batch options<a class="headerlink" href="#batch-options" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-36-1" name="__codelineno-36-1" href="#__codelineno-36-1"></a>bfs<span class="w"> </span>batch<span class="w"> </span>&lt;params_csv&gt;<span class="w"> </span>&lt;dataset_csv&gt;<span class="w"> </span><span class="o">[</span>options<span class="o">]</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-37-1" name="__codelineno-37-1" href="#__codelineno-37-1"></a>bfs<span class="w"> </span>batch<span class="w"> </span>&lt;params_csv&gt;<span class="w"> </span>&lt;dataset_csv&gt;<span class="w"> </span><span class="o">[</span>options<span class="o">]</span>
 </code></pre></div>
 <p>Common options:</p>
 <table>
@@ -3945,11 +4100,11 @@ fitting are explicitly not run. See <a href="../workflows/training/#run-the-foll
 </tr>
 <tr>
 <td><code>--stages</code></td>
-<td>Comma-separated stages.</td>
+<td>Comma-separated stages, run in the order preprocess, segment, features, classify, track, plugins, postprocess. Default <code>preprocess,segment,features,classify,track</code>.</td>
 </tr>
 <tr>
-<td><code>--gpu</code> / <code>--no-gpu</code></td>
-<td>Enable or disable GPU execution where supported.</td>
+<td><code>--gpu</code> / <code>--nogpu</code></td>
+<td>Enable or disable GPU execution where supported (<code>--gpu=False</code> also works; <code>--no-gpu</code> does not).</td>
 </tr>
 <tr>
 <td><code>--verbose</code></td>
@@ -3957,41 +4112,55 @@ fitting are explicitly not run. See <a href="../workflows/training/#run-the-foll
 </tr>
 <tr>
 <td><code>--shard-index</code></td>
-<td>Process one shard of the dataset, 0-based.</td>
+<td>Process one shard of the dataset, 0-based. Read from <code>BEAKER_REPLICA_RANK</code> when not set.</td>
 </tr>
 <tr>
 <td><code>--num-shards</code></td>
-<td>Total number of dataset shards.</td>
+<td>Total number of dataset shards. Read from <code>BEAKER_REPLICA_COUNT</code> when not set.</td>
+</tr>
+<tr>
+<td><code>--force</code></td>
+<td>Clear the completion checkpoints of the selected stages first, so they re-run instead of resuming.</td>
 </tr>
 </tbody>
 </table>
+<p><code>bfs batch</code> resumes on its own. Each finished file and stage writes a marker under
+<code>&lt;output-dir&gt;/.checkpoints/&lt;stage&gt;/</code>, and a re-run with the same output directory skips those, printing
+<code>Resuming from checkpoints</code> with a count per stage. A marker carries a hash of the parameters its stage
+reads, so editing one stage's own parameters re-runs that stage without discarding the others. <code>bfs pipeline</code> and the
+single-stage commands do not checkpoint.</p>
 <p>Manual sharding example:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-37-1" name="__codelineno-37-1" href="#__codelineno-37-1"></a>bfs<span class="w"> </span>batch<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span>--shard-index<span class="w"> </span><span class="m">0</span><span class="w"> </span>--num-shards<span class="w"> </span><span class="m">4</span><span class="w"> </span>--output-dir<span class="w"> </span>/project
-<a id="__codelineno-37-2" name="__codelineno-37-2" href="#__codelineno-37-2"></a>bfs<span class="w"> </span>batch<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span>--shard-index<span class="w"> </span><span class="m">1</span><span class="w"> </span>--num-shards<span class="w"> </span><span class="m">4</span><span class="w"> </span>--output-dir<span class="w"> </span>/project
-<a id="__codelineno-37-3" name="__codelineno-37-3" href="#__codelineno-37-3"></a>bfs<span class="w"> </span>batch<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span>--shard-index<span class="w"> </span><span class="m">2</span><span class="w"> </span>--num-shards<span class="w"> </span><span class="m">4</span><span class="w"> </span>--output-dir<span class="w"> </span>/project
-<a id="__codelineno-37-4" name="__codelineno-37-4" href="#__codelineno-37-4"></a>bfs<span class="w"> </span>batch<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span>--shard-index<span class="w"> </span><span class="m">3</span><span class="w"> </span>--num-shards<span class="w"> </span><span class="m">4</span><span class="w"> </span>--output-dir<span class="w"> </span>/project
+<div class="highlight"><pre><span></span><code><a id="__codelineno-38-1" name="__codelineno-38-1" href="#__codelineno-38-1"></a>bfs<span class="w"> </span>batch<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span>--shard-index<span class="w"> </span><span class="m">0</span><span class="w"> </span>--num-shards<span class="w"> </span><span class="m">4</span><span class="w"> </span>--output-dir<span class="w"> </span>/project
+<a id="__codelineno-38-2" name="__codelineno-38-2" href="#__codelineno-38-2"></a>bfs<span class="w"> </span>batch<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span>--shard-index<span class="w"> </span><span class="m">1</span><span class="w"> </span>--num-shards<span class="w"> </span><span class="m">4</span><span class="w"> </span>--output-dir<span class="w"> </span>/project
+<a id="__codelineno-38-3" name="__codelineno-38-3" href="#__codelineno-38-3"></a>bfs<span class="w"> </span>batch<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span>--shard-index<span class="w"> </span><span class="m">2</span><span class="w"> </span>--num-shards<span class="w"> </span><span class="m">4</span><span class="w"> </span>--output-dir<span class="w"> </span>/project
+<a id="__codelineno-38-4" name="__codelineno-38-4" href="#__codelineno-38-4"></a>bfs<span class="w"> </span>batch<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span>--shard-index<span class="w"> </span><span class="m">3</span><span class="w"> </span>--num-shards<span class="w"> </span><span class="m">4</span><span class="w"> </span>--output-dir<span class="w"> </span>/project
 </code></pre></div>
 <hr />
 <h2 id="docker-and-beaker-usage">Docker and Beaker usage<a class="headerlink" href="#docker-and-beaker-usage" title="Permanent link">&para;</a></h2>
 <p>The Docker and Beaker workflows use the same <code>bfs batch</code> command internally:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-38-1" name="__codelineno-38-1" href="#__codelineno-38-1"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>spec<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-38-2" name="__codelineno-38-2" href="#__codelineno-38-2"></a><span class="w">  </span>--gpu-count<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-38-3" name="__codelineno-38-3" href="#__codelineno-38-3"></a><span class="w">  </span>--num-nodes<span class="w"> </span><span class="m">4</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-38-4" name="__codelineno-38-4" href="#__codelineno-38-4"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,track
-<a id="__codelineno-38-5" name="__codelineno-38-5" href="#__codelineno-38-5"></a>
-<a id="__codelineno-38-6" name="__codelineno-38-6" href="#__codelineno-38-6"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>submit<span class="w"> </span>beaker-spec.yaml
-<a id="__codelineno-38-7" name="__codelineno-38-7" href="#__codelineno-38-7"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>status<span class="w"> </span>&lt;experiment_id&gt;
+<div class="highlight"><pre><span></span><code><a id="__codelineno-39-1" name="__codelineno-39-1" href="#__codelineno-39-1"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>spec<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-39-2" name="__codelineno-39-2" href="#__codelineno-39-2"></a><span class="w">  </span>--gpu-count<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-39-3" name="__codelineno-39-3" href="#__codelineno-39-3"></a><span class="w">  </span>--num-nodes<span class="w"> </span><span class="m">4</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-39-4" name="__codelineno-39-4" href="#__codelineno-39-4"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,track
+<a id="__codelineno-39-5" name="__codelineno-39-5" href="#__codelineno-39-5"></a>
+<a id="__codelineno-39-6" name="__codelineno-39-6" href="#__codelineno-39-6"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>submit<span class="w"> </span>beaker-spec.yaml
+<a id="__codelineno-39-7" name="__codelineno-39-7" href="#__codelineno-39-7"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>status<span class="w"> </span>&lt;experiment_id&gt;
 </code></pre></div>
+<p><code>bfs beaker hello --cluster &lt;cluster&gt; --budget &lt;budget&gt;</code> submits a hello-world job to check Beaker
+auth, workspace and cluster access before a real run. <code>bfs beaker submit --dry-run</code> validates a spec
+without submitting it. <code>bfs beaker train-spec "&lt;bfs subcommand and flags&gt;" --projects-source &lt;dataset&gt;
+--zoo-source &lt;dataset&gt;</code> writes a spec that runs a training command (for example <code>train_labelfree_select</code>)
+in the container instead of <code>bfs batch</code>. See <a href="../docker-beaker/">Docker and Beaker</a>.</p>
 <p>For local Docker:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-39-1" name="__codelineno-39-1" href="#__codelineno-39-1"></a>docker<span class="w"> </span>run<span class="w"> </span>--gpus<span class="w"> </span>all<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-39-2" name="__codelineno-39-2" href="#__codelineno-39-2"></a><span class="w">  </span>-v<span class="w"> </span>/path/to/project:/project<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-39-3" name="__codelineno-39-3" href="#__codelineno-39-3"></a><span class="w">  </span>-v<span class="w"> </span>/path/to/data:/data:ro<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-39-4" name="__codelineno-39-4" href="#__codelineno-39-4"></a><span class="w">  </span>-v<span class="w"> </span>/path/to/models:/models:ro<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-39-5" name="__codelineno-39-5" href="#__codelineno-39-5"></a><span class="w">  </span>-e<span class="w"> </span><span class="nv">BFS2_MODELS_DIR</span><span class="o">=</span>/models<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-39-6" name="__codelineno-39-6" href="#__codelineno-39-6"></a><span class="w">  </span>ghcr.io/allencell/bfs2-gpu:latest<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-39-7" name="__codelineno-39-7" href="#__codelineno-39-7"></a><span class="w">  </span>batch<span class="w"> </span>/project/configs/processing_parameters.csv<span class="w"> </span>/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-39-8" name="__codelineno-39-8" href="#__codelineno-39-8"></a><span class="w">  </span>--output-dir<span class="w"> </span>/project<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-39-9" name="__codelineno-39-9" href="#__codelineno-39-9"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,track
+<div class="highlight"><pre><span></span><code><a id="__codelineno-40-1" name="__codelineno-40-1" href="#__codelineno-40-1"></a>docker<span class="w"> </span>run<span class="w"> </span>--gpus<span class="w"> </span>all<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-40-2" name="__codelineno-40-2" href="#__codelineno-40-2"></a><span class="w">  </span>-v<span class="w"> </span>/path/to/project:/project<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-40-3" name="__codelineno-40-3" href="#__codelineno-40-3"></a><span class="w">  </span>-v<span class="w"> </span>/path/to/data:/data:ro<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-40-4" name="__codelineno-40-4" href="#__codelineno-40-4"></a><span class="w">  </span>-v<span class="w"> </span>/path/to/models:/models:ro<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-40-5" name="__codelineno-40-5" href="#__codelineno-40-5"></a><span class="w">  </span>-e<span class="w"> </span><span class="nv">BFS2_MODELS_DIR</span><span class="o">=</span>/models<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-40-6" name="__codelineno-40-6" href="#__codelineno-40-6"></a><span class="w">  </span>ghcr.io/allencell/bfs2-gpu:latest<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-40-7" name="__codelineno-40-7" href="#__codelineno-40-7"></a><span class="w">  </span>batch<span class="w"> </span>/project/configs/processing_parameters.csv<span class="w"> </span>/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-40-8" name="__codelineno-40-8" href="#__codelineno-40-8"></a><span class="w">  </span>--output-dir<span class="w"> </span>/project<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-40-9" name="__codelineno-40-9" href="#__codelineno-40-9"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,track
 </code></pre></div>
 <hr />
 <h2 id="output-expectations">Output expectations<a class="headerlink" href="#output-expectations" title="Permanent link">&para;</a></h2>
@@ -4009,13 +4178,16 @@ fitting are explicitly not run. See <a href="../workflows/training/#run-the-foll
 <p>The <code>bfs analytics</code> subcommands manage the global feature catalog that pools
 runs from multiple <code>output_dir</code>s into a shared store for ML training and
 cross-run queries. See <code>workflows/analytics.md</code> for full details.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-40-1" name="__codelineno-40-1" href="#__codelineno-40-1"></a>bfs<span class="w"> </span>analytics<span class="w"> </span>list<span class="w">                                 </span><span class="c1"># all registered runs</span>
-<a id="__codelineno-40-2" name="__codelineno-40-2" href="#__codelineno-40-2"></a>bfs<span class="w"> </span>analytics<span class="w"> </span>list<span class="w"> </span>--tag<span class="w"> </span>cohort:hela<span class="w">               </span><span class="c1"># filter by tag</span>
-<a id="__codelineno-40-3" name="__codelineno-40-3" href="#__codelineno-40-3"></a>bfs<span class="w"> </span>analytics<span class="w"> </span>register<span class="w"> </span>run_001<span class="w"> </span>/path/to/features<span class="w">   </span><span class="c1"># manual registration</span>
-<a id="__codelineno-40-4" name="__codelineno-40-4" href="#__codelineno-40-4"></a>bfs<span class="w"> </span>analytics<span class="w"> </span>tag<span class="w"> </span>run_001<span class="w"> </span>cohort:hela,batch:may<span class="w">    </span><span class="c1"># add tags</span>
-<a id="__codelineno-40-5" name="__codelineno-40-5" href="#__codelineno-40-5"></a>bfs<span class="w"> </span>analytics<span class="w"> </span>export-training-set<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-40-6" name="__codelineno-40-6" href="#__codelineno-40-6"></a><span class="w">    </span>--tag<span class="w"> </span>cohort:hela<span class="w"> </span>--output<span class="w"> </span>train.parquet<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-40-7" name="__codelineno-40-7" href="#__codelineno-40-7"></a><span class="w">    </span>--union-mode<span class="w"> </span>by_name
+<div class="highlight"><pre><span></span><code><a id="__codelineno-41-1" name="__codelineno-41-1" href="#__codelineno-41-1"></a>bfs<span class="w"> </span>analytics<span class="w"> </span>list<span class="w">                                 </span><span class="c1"># all registered runs</span>
+<a id="__codelineno-41-2" name="__codelineno-41-2" href="#__codelineno-41-2"></a>bfs<span class="w"> </span>analytics<span class="w"> </span>list<span class="w"> </span>--tag<span class="w"> </span>cohort:hela<span class="w">               </span><span class="c1"># filter by tag</span>
+<a id="__codelineno-41-3" name="__codelineno-41-3" href="#__codelineno-41-3"></a>bfs<span class="w"> </span>analytics<span class="w"> </span>register<span class="w"> </span>run_001<span class="w"> </span>/path/to/features<span class="w">   </span><span class="c1"># manual registration</span>
+<a id="__codelineno-41-4" name="__codelineno-41-4" href="#__codelineno-41-4"></a>bfs<span class="w"> </span>analytics<span class="w"> </span>tag<span class="w"> </span>run_001<span class="w"> </span>cohort:hela,batch:may<span class="w">    </span><span class="c1"># add tags (--replace to overwrite)</span>
+<a id="__codelineno-41-5" name="__codelineno-41-5" href="#__codelineno-41-5"></a>bfs<span class="w"> </span>analytics<span class="w"> </span>untag<span class="w"> </span>run_001<span class="w"> </span>batch:may<span class="w">              </span><span class="c1"># remove tags</span>
+<a id="__codelineno-41-6" name="__codelineno-41-6" href="#__codelineno-41-6"></a>bfs<span class="w"> </span>analytics<span class="w"> </span>tags<span class="w">                                 </span><span class="c1"># every tag and its runs</span>
+<a id="__codelineno-41-7" name="__codelineno-41-7" href="#__codelineno-41-7"></a>bfs<span class="w"> </span>analytics<span class="w"> </span>unregister<span class="w"> </span>run_001<span class="w">                   </span><span class="c1"># drop from the catalog (files are kept)</span>
+<a id="__codelineno-41-8" name="__codelineno-41-8" href="#__codelineno-41-8"></a>bfs<span class="w"> </span>analytics<span class="w"> </span>export-training-set<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-41-9" name="__codelineno-41-9" href="#__codelineno-41-9"></a><span class="w">    </span>--tag<span class="w"> </span>cohort:hela<span class="w"> </span>--output<span class="w"> </span>train.parquet<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-41-10" name="__codelineno-41-10" href="#__codelineno-41-10"></a><span class="w">    </span>--union-mode<span class="w"> </span>by_name
 </code></pre></div>
 <p>By default the catalog lives at <code>~/.bfs2/catalog</code>. Resolution precedence
 (highest to lowest):</p>
@@ -4026,16 +4198,19 @@ cross-run queries. See <code>workflows/analytics.md</code> for full details.</p>
 <li><code>~/.bfs2/catalog</code> (default)</li>
 </ol>
 <p>The legacy per-project <code>bfs query</code> command remains available for ad-hoc SQL
-on a single project's features directory.</p>
+on a single project's features directory:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-42-1" name="__codelineno-42-1" href="#__codelineno-42-1"></a>bfs<span class="w"> </span>query<span class="w"> </span>project/<span class="w"> </span>--sql<span class="w"> </span><span class="s2">"SELECT * FROM run_001 WHERE area &gt; 100"</span>
+<a id="__codelineno-42-2" name="__codelineno-42-2" href="#__codelineno-42-2"></a>bfs<span class="w"> </span>query<span class="w"> </span>project/<span class="w"> </span>--run-id<span class="w"> </span>run_001<span class="w"> </span>--limit<span class="w"> </span><span class="m">50</span><span class="w"> </span>--output<span class="w"> </span>csv<span class="w">     </span><span class="c1"># table (default), csv or json</span>
+</code></pre></div>
 <hr />
 <h2 id="presets-validated-recipes">Presets (validated recipes)<a class="headerlink" href="#presets-validated-recipes" title="Permanent link">&para;</a></h2>
 <p>A <em>recipe</em> is the processing settings of a successful run, saved by the Claude assistant and
 validated by you in its Claude window. Once a validated recipe has run cleanly again (at
 least two runs ok and no failures by default, set under <code>preset</code> in the store's
 <code>config.json</code>), it becomes a <em>preset</em> you can run without the assistant:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-41-1" name="__codelineno-41-1" href="#__codelineno-41-1"></a>bfs<span class="w"> </span>presets<span class="w">                                                         </span><span class="c1"># list them</span>
-<a id="__codelineno-41-2" name="__codelineno-41-2" href="#__codelineno-41-2"></a>bfs<span class="w"> </span>presets<span class="w"> </span>--apply<span class="w"> </span>lumenoid_40x<span class="w"> </span>--params-csv<span class="w"> </span>project/configs/processing_parameters.csv
-<a id="__codelineno-41-3" name="__codelineno-41-3" href="#__codelineno-41-3"></a>bfs<span class="w"> </span>batch<span class="w"> </span>project/configs/processing_parameters.csv<span class="w"> </span>project/paths_csv/file_list.csv<span class="w"> </span>--output-dir<span class="w"> </span>project
+<div class="highlight"><pre><span></span><code><a id="__codelineno-43-1" name="__codelineno-43-1" href="#__codelineno-43-1"></a>bfs<span class="w"> </span>presets<span class="w">                                                         </span><span class="c1"># list them</span>
+<a id="__codelineno-43-2" name="__codelineno-43-2" href="#__codelineno-43-2"></a>bfs<span class="w"> </span>presets<span class="w"> </span>--apply<span class="w"> </span>lumenoid_40x<span class="w"> </span>--params-csv<span class="w"> </span>project/configs/processing_parameters.csv
+<a id="__codelineno-43-3" name="__codelineno-43-3" href="#__codelineno-43-3"></a>bfs<span class="w"> </span>batch<span class="w"> </span>project/configs/processing_parameters.csv<span class="w"> </span>project/paths_csv/file_list.csv<span class="w"> </span>--output-dir<span class="w"> </span>project
 </code></pre></div>
 <p><code>--apply</code> writes the preset's processing settings and <code>recipe_id</code> into the CSV (with a
 backup). The input, channel roles, calibration and crop box stay as they are, so set those
@@ -4044,11 +4219,13 @@ since it was applied, and a digest of the parameters, under <code>bfs.run</code>
 The store is <code>~/.bfs/memory</code> unless <code>BFS_MEMORY_DIR</code> names another folder; see
 <a href="../claude-assistant/#recipes-settings-reused-across-sessions">the Claude assistant</a>.</p>
 <h2 id="shipped-recipes-training-guide-examples">Shipped recipes (training-guide examples)<a class="headerlink" href="#shipped-recipes-training-guide-examples" title="Permanent link">&para;</a></h2>
-<p>Each <a href="../workflows/training/">training guide</a> has a shipped recipe bound to its
-example dataset (<code>s3://</code> inputs). <code>bfs recipes</code> lists, checks and prepares them:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-42-1" name="__codelineno-42-1" href="#__codelineno-42-1"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>list<span class="w">                                              </span><span class="c1"># status, evidence, example data</span>
-<a id="__codelineno-42-2" name="__codelineno-42-2" href="#__codelineno-42-2"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>check<span class="w"> </span>40x-spinning-disk-seg-track<span class="w">                 </span><span class="c1"># read each input's metadata; exit 1 if one fails</span>
-<a id="__codelineno-42-3" name="__codelineno-42-3" href="#__codelineno-42-3"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>40x-spinning-disk-seg-track<span class="w"> </span>my-40x<span class="w">        </span><span class="c1"># project + file list; prints the bfs batch command</span>
+<p>A shipped recipe binds a <a href="../workflows/training/">training guide</a>'s settings to its example
+dataset (<code>s3://</code> inputs). The library in <code>bfs2/recipe_library/</code> currently holds one,
+<code>40x-spinning-disk-seg-track</code>, with status <code>draft</code>; the other guides do not have one yet.
+<code>bfs recipes</code> lists, checks and prepares them:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-44-1" name="__codelineno-44-1" href="#__codelineno-44-1"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>list<span class="w">                                              </span><span class="c1"># status, evidence, example data</span>
+<a id="__codelineno-44-2" name="__codelineno-44-2" href="#__codelineno-44-2"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>check<span class="w"> </span>40x-spinning-disk-seg-track<span class="w">                 </span><span class="c1"># read each input's metadata; exit 1 if one fails</span>
+<a id="__codelineno-44-3" name="__codelineno-44-3" href="#__codelineno-44-3"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>40x-spinning-disk-seg-track<span class="w"> </span>my-40x<span class="w">        </span><span class="c1"># project + file list; prints the bfs batch command</span>
 </code></pre></div>
 <p>Guide authors also use <code>bfs recipes draft &lt;guide&gt; --uris s3://...</code> (start a draft from the
 guide's starter preset) and <code>bfs recipes export &lt;recipe&gt; --as-id &lt;guide&gt;</code> (ship a recipe
@@ -4094,11 +4271,11 @@ metadata — and reports what the run did:</p>
 </table>
 <p>The report names which record it used (<code>Measured from:</code>), and the CSV carries it
 in a <code>source</code> column.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-43-1" name="__codelineno-43-1" href="#__codelineno-43-1"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>experiment.nd2<span class="w">                       </span><span class="c1"># scene 0</span>
-<a id="__codelineno-43-2" name="__codelineno-43-2" href="#__codelineno-43-2"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>experiment.czi<span class="w"> </span>--scene<span class="w"> </span>all
-<a id="__codelineno-43-3" name="__codelineno-43-3" href="#__codelineno-43-3"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>D:<span class="se">\T</span>imelapses<span class="w"> </span>--scene<span class="w"> </span><span class="m">0</span><span class="w"> </span>--output-csv<span class="w"> </span>timing.csv
-<a id="__codelineno-43-4" name="__codelineno-43-4" href="#__codelineno-43-4"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>file_list.csv<span class="w"> </span>--output-csv<span class="w"> </span>timing.csv<span class="w">        </span><span class="c1"># a BFS file list</span>
-<a id="__codelineno-43-5" name="__codelineno-43-5" href="#__codelineno-43-5"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>manifest.csv<span class="w"> </span>--path-column<span class="w"> </span><span class="s2">"File Path (Local VAST)"</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-45-1" name="__codelineno-45-1" href="#__codelineno-45-1"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>experiment.nd2<span class="w">                       </span><span class="c1"># scene 0</span>
+<a id="__codelineno-45-2" name="__codelineno-45-2" href="#__codelineno-45-2"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>experiment.czi<span class="w"> </span>--scene<span class="w"> </span>all
+<a id="__codelineno-45-3" name="__codelineno-45-3" href="#__codelineno-45-3"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>D:<span class="se">\T</span>imelapses<span class="w"> </span>--scene<span class="w"> </span><span class="m">0</span><span class="w"> </span>--output-csv<span class="w"> </span>timing.csv
+<a id="__codelineno-45-4" name="__codelineno-45-4" href="#__codelineno-45-4"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>file_list.csv<span class="w"> </span>--output-csv<span class="w"> </span>timing.csv<span class="w">        </span><span class="c1"># a BFS file list</span>
+<a id="__codelineno-45-5" name="__codelineno-45-5" href="#__codelineno-45-5"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>manifest.csv<span class="w"> </span>--path-column<span class="w"> </span><span class="s2">"File Path (Local VAST)"</span>
 </code></pre></div>
 <p>A <code>.csv</code> input is read as a file list or FMS manifest. <strong>Each row is read from the
 fastest source it has</strong>, in this order:</p>
@@ -4115,18 +4292,18 @@ that mounts there. <code>--path-column</code> pins the run to a single column in
 <p>The <code>selected</code> column is honored if present, and repeated paths are profiled
 once, so a per-scene file list does not re-read the same file per row. The run
 reports where its paths came from:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-44-1" name="__codelineno-44-1" href="#__codelineno-44-1"></a>manifest.csv: 580 file(s) to profile (454 from 'File Path (Local VAST)', 126 from 'file_path')
+<div class="highlight"><pre><span></span><code><a id="__codelineno-46-1" name="__codelineno-46-1" href="#__codelineno-46-1"></a>manifest.csv: 580 file(s) to profile (454 from 'File Path (Local VAST)', 126 from 'file_path')
 </code></pre></div>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-45-1" name="__codelineno-45-1" href="#__codelineno-45-1"></a>20260101_timelapse.nd2  [scene 0 of 4]
-<a id="__codelineno-45-2" name="__codelineno-45-2" href="#__codelineno-45-2"></a>  Dimensions:       30T x 2C x 41Z
-<a id="__codelineno-45-3" name="__codelineno-45-3" href="#__codelineno-45-3"></a>  Measured from:    AcqTimesCache
-<a id="__codelineno-45-4" name="__codelineno-45-4" href="#__codelineno-45-4"></a>  Nominal interval: 600.00 s  (from metadata)
-<a id="__codelineno-45-5" name="__codelineno-45-5" href="#__codelineno-45-5"></a>  Measured:         median 656.00 s | min 600.00 | max 712.00 | first 600.00 | last 712.00
-<a id="__codelineno-45-6" name="__codelineno-45-6" href="#__codelineno-45-6"></a>  Median vs nominal: +9.3% (+56.00 s per timepoint)
-<a id="__codelineno-45-7" name="__codelineno-45-7" href="#__codelineno-45-7"></a>  Interval drift:   +4.000 s per timepoint (least-squares slope)
-<a id="__codelineno-45-8" name="__codelineno-45-8" href="#__codelineno-45-8"></a>  Stack duration:   median 87.25 s | first 80.00 | last 94.50
-<a id="__codelineno-45-9" name="__codelineno-45-9" href="#__codelineno-45-9"></a>  Total elapsed:    5.28 h over 30 timepoints
-<a id="__codelineno-45-10" name="__codelineno-45-10" href="#__codelineno-45-10"></a>  vs nominal total: 4.83 h  (+9.3%)
+<div class="highlight"><pre><span></span><code><a id="__codelineno-47-1" name="__codelineno-47-1" href="#__codelineno-47-1"></a>20260101_timelapse.nd2  [scene 0 of 4]
+<a id="__codelineno-47-2" name="__codelineno-47-2" href="#__codelineno-47-2"></a>  Dimensions:       30T x 2C x 41Z
+<a id="__codelineno-47-3" name="__codelineno-47-3" href="#__codelineno-47-3"></a>  Measured from:    AcqTimesCache
+<a id="__codelineno-47-4" name="__codelineno-47-4" href="#__codelineno-47-4"></a>  Nominal interval: 600.00 s  (from metadata)
+<a id="__codelineno-47-5" name="__codelineno-47-5" href="#__codelineno-47-5"></a>  Measured:         median 656.00 s | min 600.00 | max 712.00 | first 600.00 | last 712.00
+<a id="__codelineno-47-6" name="__codelineno-47-6" href="#__codelineno-47-6"></a>  Median vs nominal: +9.3% (+56.00 s per timepoint)
+<a id="__codelineno-47-7" name="__codelineno-47-7" href="#__codelineno-47-7"></a>  Interval drift:   +4.000 s per timepoint (least-squares slope)
+<a id="__codelineno-47-8" name="__codelineno-47-8" href="#__codelineno-47-8"></a>  Stack duration:   median 87.25 s | first 80.00 | last 94.50
+<a id="__codelineno-47-9" name="__codelineno-47-9" href="#__codelineno-47-9"></a>  Total elapsed:    5.28 h over 30 timepoints
+<a id="__codelineno-47-10" name="__codelineno-47-10" href="#__codelineno-47-10"></a>  vs nominal total: 4.83 h  (+9.3%)
 </code></pre></div>
 <ul>
 <li><strong>Interval drift</strong> is the number to watch: positive means each timepoint waits
@@ -4150,8 +4327,8 @@ each file normalised by its own median, the distribution of drift across the
 cohort, measured median against declared interval, and a per-file table sorted by
 drift. ND2 and CZI are coloured apart, so one report answers whether a drift is a
 Zeiss trait or a timelapse trait.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-46-1" name="__codelineno-46-1" href="#__codelineno-46-1"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>manifest.csv<span class="w"> </span>--output-csv<span class="w"> </span>timing.csv<span class="w"> </span>--report-html<span class="w"> </span>timing.html
-<a id="__codelineno-46-2" name="__codelineno-46-2" href="#__codelineno-46-2"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>timing.csv<span class="w"> </span>--report-html<span class="w"> </span>timing.html<span class="w">    </span><span class="c1"># re-render, no re-reading</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-48-1" name="__codelineno-48-1" href="#__codelineno-48-1"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>manifest.csv<span class="w"> </span>--output-csv<span class="w"> </span>timing.csv<span class="w"> </span>--report-html<span class="w"> </span>timing.html
+<a id="__codelineno-48-2" name="__codelineno-48-2" href="#__codelineno-48-2"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>timing.csv<span class="w"> </span>--report-html<span class="w"> </span>timing.html<span class="w">    </span><span class="c1"># re-render, no re-reading</span>
 </code></pre></div>
 <p>Passing a CSV that <code>--output-csv</code> wrote re-renders from the saved rows instead of
 profiling the files again — the profiling is a network round-trip per file, which
@@ -4160,10 +4337,10 @@ are told apart by their columns, never by their name.</p>
 <p>The plots are inline SVG, so the report needs neither matplotlib nor plotly and
 opens anywhere, including on an acquisition workstation.</p>
 <p>The same measurement is available in Python:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-47-1" name="__codelineno-47-1" href="#__codelineno-47-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.io.timelapse_timing</span><span class="w"> </span><span class="kn">import</span> <span class="n">profile_timing</span>
-<a id="__codelineno-47-2" name="__codelineno-47-2" href="#__codelineno-47-2"></a>
-<a id="__codelineno-47-3" name="__codelineno-47-3" href="#__codelineno-47-3"></a><span class="n">profile</span> <span class="o">=</span> <span class="n">profile_timing</span><span class="p">(</span><span class="s2">"experiment.czi"</span><span class="p">,</span> <span class="n">scene</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>   <span class="c1"># .nd2 or .czi</span>
-<a id="__codelineno-47-4" name="__codelineno-47-4" href="#__codelineno-47-4"></a><span class="nb">print</span><span class="p">(</span><span class="n">profile</span><span class="o">.</span><span class="n">drift_s_per_timepoint</span><span class="p">,</span> <span class="n">profile</span><span class="o">.</span><span class="n">intervals_s</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-49-1" name="__codelineno-49-1" href="#__codelineno-49-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.io.timelapse_timing</span><span class="w"> </span><span class="kn">import</span> <span class="n">profile_timing</span>
+<a id="__codelineno-49-2" name="__codelineno-49-2" href="#__codelineno-49-2"></a>
+<a id="__codelineno-49-3" name="__codelineno-49-3" href="#__codelineno-49-3"></a><span class="n">profile</span> <span class="o">=</span> <span class="n">profile_timing</span><span class="p">(</span><span class="s2">"experiment.czi"</span><span class="p">,</span> <span class="n">scene</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>   <span class="c1"># .nd2 or .czi</span>
+<a id="__codelineno-49-4" name="__codelineno-49-4" href="#__codelineno-49-4"></a><span class="nb">print</span><span class="p">(</span><span class="n">profile</span><span class="o">.</span><span class="n">drift_s_per_timepoint</span><span class="p">,</span> <span class="n">profile</span><span class="o">.</span><span class="n">intervals_s</span><span class="p">)</span>
 </code></pre></div>
 <p><strong>CZI caveats:</strong></p>
 <ul>
@@ -4200,15 +4377,15 @@ opens anywhere, including on an acquisition workstation.</p>
 <p>Self-calibrated denoising (<code>denoise_method=selfcal</code>) fits a recast per scene, so two plates imaged on
 different scopes, or on different days, come out on different intensity scales. <code>bfs denoise_profile</code>
 puts them on one scale:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-48-1" name="__codelineno-48-1" href="#__codelineno-48-1"></a><span class="c1"># Every scene in this project's file list, first timepoint (the denoise_profile_* rows supply the defaults)</span>
-<a id="__codelineno-48-2" name="__codelineno-48-2" href="#__codelineno-48-2"></a>bfs<span class="w"> </span>denoise_profile<span class="w"> </span>/data/plates/P1
-<a id="__codelineno-48-3" name="__codelineno-48-3" href="#__codelineno-48-3"></a>
-<a id="__codelineno-48-4" name="__codelineno-48-4" href="#__codelineno-48-4"></a><span class="c1"># One plate per project, 3 timepoints spread across each time-lapse, matched to the median plate</span>
-<a id="__codelineno-48-5" name="__codelineno-48-5" href="#__codelineno-48-5"></a>bfs<span class="w"> </span>denoise_profile<span class="w"> </span>/data/plates/P1<span class="w"> </span>--scope<span class="w"> </span>projects<span class="w"> </span>--project-roots<span class="w"> </span><span class="s2">"/data/plates/P1;/data/plates/P2"</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-48-6" name="__codelineno-48-6" href="#__codelineno-48-6"></a><span class="w">    </span>--timepoints<span class="w"> </span><span class="m">3</span><span class="w"> </span>--reference<span class="w"> </span>median
-<a id="__codelineno-48-7" name="__codelineno-48-7" href="#__codelineno-48-7"></a>
-<a id="__codelineno-48-8" name="__codelineno-48-8" href="#__codelineno-48-8"></a><span class="c1"># Profile and write the report, but leave every processing CSV unchanged</span>
-<a id="__codelineno-48-9" name="__codelineno-48-9" href="#__codelineno-48-9"></a>bfs<span class="w"> </span>denoise_profile<span class="w"> </span>/data/plates/P1<span class="w"> </span>--dry-run
+<div class="highlight"><pre><span></span><code><a id="__codelineno-50-1" name="__codelineno-50-1" href="#__codelineno-50-1"></a><span class="c1"># Every scene in this project's file list, first timepoint (the denoise_profile_* rows supply the defaults)</span>
+<a id="__codelineno-50-2" name="__codelineno-50-2" href="#__codelineno-50-2"></a>bfs<span class="w"> </span>denoise_profile<span class="w"> </span>/data/plates/P1
+<a id="__codelineno-50-3" name="__codelineno-50-3" href="#__codelineno-50-3"></a>
+<a id="__codelineno-50-4" name="__codelineno-50-4" href="#__codelineno-50-4"></a><span class="c1"># One plate per project, 3 timepoints spread across each time-lapse, matched to the median plate</span>
+<a id="__codelineno-50-5" name="__codelineno-50-5" href="#__codelineno-50-5"></a>bfs<span class="w"> </span>denoise_profile<span class="w"> </span>/data/plates/P1<span class="w"> </span>--scope<span class="w"> </span>projects<span class="w"> </span>--project-roots<span class="w"> </span><span class="s2">"/data/plates/P1;/data/plates/P2"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-50-6" name="__codelineno-50-6" href="#__codelineno-50-6"></a><span class="w">    </span>--timepoints<span class="w"> </span><span class="m">3</span><span class="w"> </span>--reference<span class="w"> </span>median
+<a id="__codelineno-50-7" name="__codelineno-50-7" href="#__codelineno-50-7"></a>
+<a id="__codelineno-50-8" name="__codelineno-50-8" href="#__codelineno-50-8"></a><span class="c1"># Profile and write the report, but leave every processing CSV unchanged</span>
+<a id="__codelineno-50-9" name="__codelineno-50-9" href="#__codelineno-50-9"></a>bfs<span class="w"> </span>denoise_profile<span class="w"> </span>/data/plates/P1<span class="w"> </span>--dry-run
 </code></pre></div>
 <p>Each plate's sampled volumes are denoised with Cellpose 3. The command measures the selfcal background
 (mode + k·σ) and a bright-foreground anchor (a percentile of the debris-masked foreground, or of
@@ -4243,8 +4420,8 @@ frame index and the source timepoint is kept as the <code>timepoint</code> prope
 <code>--space voxel</code> (the default) keeps voxel coordinates and records the voxel size
 as each axis' scale, matching luxar's default voxel-space fits; <code>--space physical</code>
 writes micrometers, matching <code>batch-fit --physical</code>.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-49-1" name="__codelineno-49-1" href="#__codelineno-49-1"></a>bfs<span class="w"> </span>luxar-tracks<span class="w"> </span>tracking/tracking_data.json<span class="w"> </span>tracks.geff<span class="w"> </span>--voxel-xy-um<span class="w"> </span><span class="m">0</span>.145<span class="w"> </span>--voxel-z-um<span class="w"> </span><span class="m">0</span>.4
-<a id="__codelineno-49-2" name="__codelineno-49-2" href="#__codelineno-49-2"></a>bfs<span class="w"> </span>luxar-tracks<span class="w"> </span>tracking_data.json<span class="w"> </span>tracks.geff<span class="w"> </span>--timepoints<span class="w"> </span><span class="m">100</span>-149<span class="w">   </span><span class="c1"># only the fitted frames</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-51-1" name="__codelineno-51-1" href="#__codelineno-51-1"></a>bfs<span class="w"> </span>luxar-tracks<span class="w"> </span>tracking/tracking_data.json<span class="w"> </span>tracks.geff<span class="w"> </span>--voxel-xy-um<span class="w"> </span><span class="m">0</span>.145<span class="w"> </span>--voxel-z-um<span class="w"> </span><span class="m">0</span>.4
+<a id="__codelineno-51-2" name="__codelineno-51-2" href="#__codelineno-51-2"></a>bfs<span class="w"> </span>luxar-tracks<span class="w"> </span>tracking_data.json<span class="w"> </span>tracks.geff<span class="w"> </span>--timepoints<span class="w"> </span><span class="m">100</span>-149<span class="w">   </span><span class="c1"># only the fitted frames</span>
 </code></pre></div>
 <p><code>bfs luxar-qc</code> flags nuclei a fit reproduced too faintly or dropped — luxar's
 documented failure mode on dim objects. It compares, per BFS mask label, the mean
@@ -4254,20 +4431,109 @@ that same basis, using the <code>image_min</code> each <code>*.gsplats.zarr</cod
 entirely below the floor is reported as <code>below_floor</code>. Files are matched by the
 <code>_T&lt;n&gt;</code> in their names. Always render with <code>--shape</code> equal to the source volume,
 or luxar sizes the render from the splats' bounding box.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-50-1" name="__codelineno-50-1" href="#__codelineno-50-1"></a>luxar<span class="w"> </span>gsplat<span class="w"> </span>fit<span class="w"> </span>denoised/X_T0100.tif<span class="w"> </span>fits/X_T0100.gsplats.zarr<span class="w"> </span>--seeds<span class="w"> </span><span class="m">200000</span>
-<a id="__codelineno-50-2" name="__codelineno-50-2" href="#__codelineno-50-2"></a>luxar<span class="w"> </span>gsplat<span class="w"> </span>render<span class="w"> </span>fits/X_T0100.gsplats.zarr<span class="w"> </span>rendered/X_T0100.tif<span class="w"> </span>--shape<span class="w"> </span><span class="m">702</span>,970,1014
-<a id="__codelineno-50-3" name="__codelineno-50-3" href="#__codelineno-50-3"></a>bfs<span class="w"> </span>luxar-qc<span class="w"> </span>denoised/<span class="w"> </span>rendered/<span class="w"> </span>masks/<span class="w"> </span>luxar_qc.csv<span class="w"> </span>--gsplats-dir<span class="w"> </span>fits/<span class="w"> </span>--min-retention<span class="w"> </span><span class="m">0</span>.8
+<div class="highlight"><pre><span></span><code><a id="__codelineno-52-1" name="__codelineno-52-1" href="#__codelineno-52-1"></a>luxar<span class="w"> </span>gsplat<span class="w"> </span>fit<span class="w"> </span>denoised/X_T0100.tif<span class="w"> </span>fits/X_T0100.gsplats.zarr<span class="w"> </span>--seeds<span class="w"> </span><span class="m">200000</span>
+<a id="__codelineno-52-2" name="__codelineno-52-2" href="#__codelineno-52-2"></a>luxar<span class="w"> </span>gsplat<span class="w"> </span>render<span class="w"> </span>fits/X_T0100.gsplats.zarr<span class="w"> </span>rendered/X_T0100.tif<span class="w"> </span>--shape<span class="w"> </span><span class="m">702</span>,970,1014
+<a id="__codelineno-52-3" name="__codelineno-52-3" href="#__codelineno-52-3"></a>bfs<span class="w"> </span>luxar-qc<span class="w"> </span>denoised/<span class="w"> </span>rendered/<span class="w"> </span>masks/<span class="w"> </span>luxar_qc.csv<span class="w"> </span>--gsplats-dir<span class="w"> </span>fits/<span class="w"> </span>--min-retention<span class="w"> </span><span class="m">0</span>.8
 </code></pre></div>
 <p>luxar chooses a splat count by blind-spot cross-validation (<code>luxar gsplat cal</code>),
 which assumes noise is independent between voxels. On denoised input that
 assumption fails, and the held-out curve may never turn down. Pick the count by
 size or fidelity instead, and let <code>bfs luxar-qc</code> show whether dim nuclei survived.</p>
+<h2 id="more-commands">More commands<a class="headerlink" href="#more-commands" title="Permanent link">&para;</a></h2>
+<h3 id="bfs-run-file-list-and-batch-in-one-step"><code>bfs run</code> - file list and batch in one step<a class="headerlink" href="#bfs-run-file-list-and-batch-in-one-step" title="Permanent link">&para;</a></h3>
+<p><code>bfs run</code> takes one multi-scene file (<code>--path</code>) or a skeleton CSV with a <code>path</code> column (<code>--paths-csv</code>),
+writes a fully populated file list (one row per scene, with 3D crop coordinates when cropping is on) to
+<code>&lt;output-dir&gt;/paths_csv/file_list_&lt;timestamp&gt;.csv</code> plus a <code>__filtered</code> copy holding only the scenes
+picked by <code>--selected</code> (comma-separated scene names or 0-based indices; all scenes when omitted), and
+runs <code>bfs batch</code> on that copy. <code>--stages</code> defaults to the <code>bfs batch</code> default. Cropping follows
+<code>crop_enabled</code> from the params CSV; <code>--crop</code> or <code>--nocrop</code> overrides it. <code>--dry-run</code> writes the file
+lists and stops.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-53-1" name="__codelineno-53-1" href="#__codelineno-53-1"></a>bfs<span class="w"> </span>run<span class="w"> </span>--path<span class="w"> </span>movie.czi<span class="w"> </span>--selected<span class="w"> </span><span class="s2">"0,2"</span><span class="w"> </span>--params-csv<span class="w"> </span>params.csv<span class="w"> </span>--output-dir<span class="w"> </span>out/
+<a id="__codelineno-53-2" name="__codelineno-53-2" href="#__codelineno-53-2"></a>bfs<span class="w"> </span>run<span class="w"> </span>--paths-csv<span class="w"> </span>skeleton.csv<span class="w"> </span>--params-csv<span class="w"> </span>params.csv<span class="w"> </span>--output-dir<span class="w"> </span>out/<span class="w"> </span>--crop
+<a id="__codelineno-53-3" name="__codelineno-53-3" href="#__codelineno-53-3"></a>bfs<span class="w"> </span>run<span class="w"> </span>--path<span class="w"> </span>movie.czi<span class="w"> </span>--params-csv<span class="w"> </span>params.csv<span class="w"> </span>--dry-run
+</code></pre></div>
+<h3 id="bfs-merge_fragments-merge-over-segmented-nuclei-in-saved-masks"><code>bfs merge_fragments</code> - merge over-segmented nuclei in saved masks<a class="headerlink" href="#bfs-merge_fragments-merge-over-segmented-nuclei-in-saved-masks" title="Permanent link">&para;</a></h3>
+<p>Works on label masks only (no Cellpose, no raw image). Input is one mask TIFF or a directory
+(<code>--glob</code>, default <code>*.tif</code>). With no <code>--output</code>, each result is written beside its input as
+<code>&lt;stem&gt;_merged.tif</code>; with an output directory, the original file names are kept there. The merge rules
+are tuned with <code>--relative-volume-pct</code>, <code>--contact-fraction-min</code>, <code>--sphericity-min</code>,
+<code>--cross-contact-*</code> and <code>--union-volume-max</code>; <code>--min-volume-abs</code> / <code>--min-volume-rel</code> drop small labels
+after merging. <code>--audit-csv</code> writes a per-pair audit table, <code>--workers</code> and <code>--gpu-devices</code> parallelise
+directory inputs, and <code>--compression zstd</code> compresses the output.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-54-1" name="__codelineno-54-1" href="#__codelineno-54-1"></a>bfs<span class="w"> </span>merge_fragments<span class="w"> </span>/analysis/exp/segmented/Raw_Crop_3d_flows/exp_S0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-54-2" name="__codelineno-54-2" href="#__codelineno-54-2"></a><span class="w">  </span>--output<span class="w"> </span>/analysis/exp/segmented/Raw_Crop_3d_flows_merged/exp_S0<span class="w"> </span>--audit-csv<span class="w"> </span>--compression<span class="w"> </span>zstd
+</code></pre></div>
+<p><code>bfs merge_fragments --help</code> lists every rule threshold with its rationale.</p>
+<h3 id="bfs-review_sheets-review-exported-contact-sheets"><code>bfs review_sheets</code> - review exported contact sheets<a class="headerlink" href="#bfs-review_sheets-review-exported-contact-sheets" title="Permanent link">&para;</a></h3>
+<p>Opens the contact-sheet review window for a <code>contact_sheet_index.csv</code> from an export. Corrections are
+appended to a new datetime-stamped annotation file; the annotations file you pass is never modified.
+<code>--raw-dir</code> and <code>--mask-dir</code> enable the "open in napari" button; <code>--wait</code> blocks until the window
+closes.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-55-1" name="__codelineno-55-1" href="#__codelineno-55-1"></a>bfs<span class="w"> </span>review_sheets<span class="w"> </span>exports/contact_sheet_index.csv<span class="w"> </span>annotations.json<span class="w"> </span>--reviewer<span class="w"> </span>jdoe
+</code></pre></div>
+<h3 id="bfs-align-bead-camerachannel-alignment"><code>bfs align</code> - bead camera/channel alignment<a class="headerlink" href="#bfs-align-bead-camerachannel-alignment" title="Permanent link">&para;</a></h3>
+<p>Fits a transform (<code>--transform affine</code> by default, or <code>translation</code>) from a bead image that maps each
+channel onto the reference camera, applies it to the denoised TIFFs, and crops every preprocessing
+output to the common valid field of view. Channel roles come from image metadata; set
+<code>--ref-camera-channels</code> / <code>--ref-channel</code> when they are not recognised.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-56-1" name="__codelineno-56-1" href="#__codelineno-56-1"></a>bfs<span class="w"> </span>align<span class="w"> </span>--project-root<span class="w"> </span>/data/plates
+<a id="__codelineno-56-2" name="__codelineno-56-2" href="#__codelineno-56-2"></a>bfs<span class="w"> </span>align<span class="w"> </span>--project-root<span class="w"> </span>/data/plates<span class="w"> </span>--barcodes<span class="w"> </span><span class="m">3500008771</span><span class="w"> </span>--dry-run
+<a id="__codelineno-56-3" name="__codelineno-56-3" href="#__codelineno-56-3"></a>bfs<span class="w"> </span>align<span class="w"> </span>--project-root<span class="w"> </span>/data/plates<span class="w"> </span>--transform<span class="w"> </span>translation<span class="w"> </span>--no-qc
+</code></pre></div>
+<h3 id="bfs-classify_multi-one-classifier-across-several-projects"><code>bfs classify_multi</code> - one classifier across several projects<a class="headerlink" href="#bfs-classify_multi-one-classifier-across-several-projects" title="Permanent link">&para;</a></h3>
+<p>Checks prerequisites, assembles the pooled training set, measures leave-one-plate-out accuracy, and
+applies per-batch normalisation only when that measurement calls for it (<code>--batch-normalize auto</code>).
+<code>--measure-only</code> reports the measurement without saving the model.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-57-1" name="__codelineno-57-1" href="#__codelineno-57-1"></a>bfs<span class="w"> </span>classify_multi<span class="w"> </span>--measure-only<span class="w"> </span>--projects<span class="w"> </span><span class="s2">"/proj/3500008816,/proj/3500008817"</span>
+<a id="__codelineno-57-2" name="__codelineno-57-2" href="#__codelineno-57-2"></a>bfs<span class="w"> </span>classify_multi<span class="w"> </span>--projects<span class="w"> </span><span class="s2">"/proj/a,/proj/b"</span><span class="w"> </span>--output<span class="w"> </span>/models/pooled.pkl
+</code></pre></div>
+<h3 id="bfs-tune-parameter-sweeps-and-checks"><code>bfs tune</code> - parameter sweeps and checks<a class="headerlink" href="#bfs-tune-parameter-sweeps-and-checks" title="Permanent link">&para;</a></h3>
+<p><code>bfs tune grid &lt;params_csv&gt; &lt;dataset_csv&gt; --stage segment --grid "param_a=1,2; param_b=3,4"</code> sweeps one
+stage (<code>segment</code> or <code>features</code>) and ranks the combinations; <code>bfs tune analyze &lt;params_csv&gt;</code> reports
+missing headless-required values, metadata mismatches and empty outputs, and exits 1 on any error.
+See <a href="../pipeline-tuning/">Pipeline tuning</a>.</p>
+<h3 id="system-commands">System commands<a class="headerlink" href="#system-commands" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>bfs info</code></td>
+<td>Print the BFS2 version and system information.</td>
+</tr>
+<tr>
+<td><code>bfs version</code></td>
+<td>Print the BFS2 version.</td>
+</tr>
+<tr>
+<td><code>bfs formats</code></td>
+<td>List the microscope formats this install can read.</td>
+</tr>
+<tr>
+<td><code>bfs service --host 127.0.0.1 --port 8000</code></td>
+<td>Start the REST API (<code>--workers</code>, <code>--reload</code>). Binding anything other than loopback requires <code>BFS_API_KEY</code>, which clients send as the <code>X-API-Key</code> header.</td>
+</tr>
+<tr>
+<td><code>bfs tools-path [--platform windows]</code></td>
+<td>Print where the numbered workflow wrapper scripts (<code>.bat</code> / <code>.sh</code>) live in this install.</td>
+</tr>
+<tr>
+<td><code>bfs assistant_mcp --project &lt;folder&gt;</code></td>
+<td>Serve the Claude assistant's tools over stdio for a Claude Code session (see <a href="#shipped-recipes-training-guide-examples">Shipped recipes</a>).</td>
+</tr>
+</tbody>
+</table>
+<hr />
 <h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">&para;</a></h2>
 <h3 id="i-do-not-know-the-parameter-name">I do not know the parameter name<a class="headerlink" href="#i-do-not-know-the-parameter-name" title="Permanent link">&para;</a></h3>
 <p>Use the parameter lister:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-51-1" name="__codelineno-51-1" href="#__codelineno-51-1"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>segment
-<a id="__codelineno-51-2" name="__codelineno-51-2" href="#__codelineno-51-2"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>model
-<a id="__codelineno-51-3" name="__codelineno-51-3" href="#__codelineno-51-3"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>cellpose
+<div class="highlight"><pre><span></span><code><a id="__codelineno-58-1" name="__codelineno-58-1" href="#__codelineno-58-1"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>segment
+<a id="__codelineno-58-2" name="__codelineno-58-2" href="#__codelineno-58-2"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>model
+<a id="__codelineno-58-3" name="__codelineno-58-3" href="#__codelineno-58-3"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>cellpose
 </code></pre></div>
 <h3 id="direct-cli-is-not-applying-a-parameter">Direct CLI is not applying a parameter<a class="headerlink" href="#direct-cli-is-not-applying-a-parameter" title="Permanent link">&para;</a></h3>
 <p>Use the canonical CSV parameter key as the flag name, for example <code>--seg-roi-enable true</code> or <code>--track-search-radius auto</code>. Then use <code>--save-params-csv</code> to inspect the final effective parameter set.</p>
@@ -4279,8 +4545,8 @@ size or fidelity instead, and let <code>bfs luxar-qc</code> show whether dim nuc
 <p>Prefer absolute <code>--output-dir</code> paths. CSV-backed mode defaults to <code>project_root</code> from the saved CSV when <code>--output-dir</code> is left as <code>project</code>.</p>
 <h3 id="my-file-list-is-ignored">My file list is ignored<a class="headerlink" href="#my-file-list-is-ignored" title="Permanent link">&para;</a></h3>
 <p>Check that either:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-52-1" name="__codelineno-52-1" href="#__codelineno-52-1"></a>file_list_csv=/path/to/file_list.csv
-<a id="__codelineno-52-2" name="__codelineno-52-2" href="#__codelineno-52-2"></a>input_mode=CSV File of Paths
+<div class="highlight"><pre><span></span><code><a id="__codelineno-59-1" name="__codelineno-59-1" href="#__codelineno-59-1"></a>file_list_csv=/path/to/file_list.csv
+<a id="__codelineno-59-2" name="__codelineno-59-2" href="#__codelineno-59-2"></a>input_mode=CSV File of Paths
 </code></pre></div>
 <p>is saved in <code>processing_parameters.csv</code>, or pass the file list positionally to <code>bfs batch</code>.</p>
 <h3 id="which-command-should-i-use">Which command should I use?<a class="headerlink" href="#which-command-should-i-use" title="Permanent link">&para;</a></h3>

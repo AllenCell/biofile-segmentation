@@ -54,6 +54,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="..#what-bfs2-does">What BFS2 Does</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#the-gui">The GUI</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="..#pipeline-overview">Pipeline Overview</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="..#recommended-workflow">Recommended Workflow</a>
@@ -313,7 +315,17 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../claude-assistant/">Ask Claude (GUI assistant)</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#what-you-need">What you need</a>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#setup">Setup</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#on-windows">On Windows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#on-macos-or-linux">On macOS or Linux</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#troubleshooting-the-sign-in">Troubleshooting the sign-in</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#other-ways-to-sign-in">Other ways to sign in</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#how-it-works">How it works</a>
     </li>
@@ -324,6 +336,10 @@
     <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#recipes-shipped-with-bfs2">Recipes shipped with BFS2</a>
     </li>
         </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#notes-claude-keeps">Notes Claude keeps</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#report-a-problem">Report a problem</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#denoise-contrast-self-calibrated-by-default">Denoise contrast: self-calibrated by default</a>
     </li>
@@ -363,7 +379,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#import-errors">Import Errors</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#modulenotfounderror-no-module-named-bfs">ModuleNotFoundError: No module named 'BFS'</a>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#modulenotfounderror-no-module-named-bfs2">ModuleNotFoundError: No module named 'bfs2'</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#importerror-dll-load-failed-windows">ImportError: DLL load failed (Windows)</a>
     </li>
@@ -708,7 +724,7 @@
                   </li>
                   <li class="toctree-l1 current"><a class="reference internal current" href="#">Quickstart (Windows): 5-stack label-free (issue #69)</a>
     <ul class="current">
-    <li class="toctree-l2"><a class="reference internal" href="#prefer-clickable-three-bat-files">Prefer clickable? Three .bat files</a>
+    <li class="toctree-l2"><a class="reference internal" href="#prefer-clickable-numbered-bat-files">Prefer clickable? Numbered .bat files</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#step-0-one-windows-env-that-does-everything">Step 0 — one Windows env that does everything</a>
     </li>
@@ -1228,6 +1244,10 @@
                   <li class="toctree-l1"><a class="reference internal" href="../cli/">CLI Usage</a>
     <ul>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#entry-points">Entry points</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#command-index">Command index</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#portable-training-examples">Portable training examples</a>
     </li>
@@ -1246,6 +1266,10 @@
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#fine-tuning-custom-models-with-bfs-train">Fine-tuning custom models with bfs train</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#label-free-models-bfs-train_labelfree-bfs-train_labelfree_select">Label-free models (bfs train_labelfree, bfs train_labelfree_select)</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#full-single-file-pipeline-from-cli-args">Full single-file pipeline from CLI args</a>
     </li>
@@ -1304,6 +1328,24 @@
     <li class="toctree-l2"><a class="reference internal" href="../cli/#cross-project-denoise-normalisation">Cross-project denoise normalisation</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#viewing-results-in-luxar-gaussian-splats">Viewing results in luxar (Gaussian splats)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#more-commands">More commands</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-run-file-list-and-batch-in-one-step">bfs run - file list and batch in one step</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-merge_fragments-merge-over-segmented-nuclei-in-saved-masks">bfs merge_fragments - merge over-segmented nuclei in saved masks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-review_sheets-review-exported-contact-sheets">bfs review_sheets - review exported contact sheets</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-align-bead-camerachannel-alignment">bfs align - bead camera/channel alignment</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-classify_multi-one-classifier-across-several-projects">bfs classify_multi - one classifier across several projects</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-tune-parameter-sweeps-and-checks">bfs tune - parameter sweeps and checks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#system-commands">System commands</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#troubleshooting">Troubleshooting</a>
         <ul>
@@ -1472,6 +1514,8 @@
     <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#5-spheroid-thickness-metrics-plugin_spheroid_thicknesspy">5. Spheroid Thickness Metrics (plugin_spheroid_thickness.py)</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#6-epithelium-thickness-plugin_epithelium_thicknesspy">6. Epithelium Thickness (plugin_epithelium_thickness.py)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#7-spheroid-migration-null-model-plugin_spheroid_null_modelpy">7. Spheroid Migration Null Model (plugin_spheroid_null_model.py)</a>
     </li>
         </ul>
     </li>
@@ -3213,7 +3257,9 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../about/#version-history">Version History</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../about/#v231x-current">v2.31.x (Current)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#v236x-current">v2.36.x (Current)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#v231x-highlights">v2.31.x highlights</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../about/#v213x-highlights">v2.13.x highlights</a>
     </li>
@@ -3278,7 +3324,7 @@ command below is Windows PowerShell. (A WSL/Linux equivalent is in the
 <p>For the full, all‑plates version and the deeper "why", see the
 <a href="../labelfree-from-issues-runbook/">Issues → Plates → Label‑free Model runbook</a>.</p>
 <hr />
-<h2 id="prefer-clickable-three-bat-files">Prefer clickable? Three <code>.bat</code> files<a class="headerlink" href="#prefer-clickable-three-bat-files" title="Permanent link">&para;</a></h2>
+<h2 id="prefer-clickable-numbered-bat-files">Prefer clickable? Numbered <code>.bat</code> files<a class="headerlink" href="#prefer-clickable-numbered-bat-files" title="Permanent link">&para;</a></h2>
 <p>If you'd rather not touch PowerShell, double‑clickable batch files wrap this whole flow. They ship
 as package data, so a plain <code>pip install bfs2</code> has them too — run <strong><code>bfs tools-path</code></strong> to print the
 directory. Windows and Linux/macOS wrappers live in separate platform directories
@@ -3295,6 +3341,10 @@ against the raw files. Edit the paths at the top of each if your layout differs:
 </tr>
 </thead>
 <tbody>
+<tr>
+<td><strong><code>0_configure.bat</code></strong></td>
+<td>Run once per workstation (and again after installing a new BFS version): prompts for the BFS install folder and saves it as <code>BFS_INSTALL_PATH</code>, which every numbered script reads.</td>
+</tr>
 <tr>
 <td><strong><code>1_install_aicsfiles.bat</code></strong></td>
 <td>One‑time: installs the internal <code>aicsfiles</code> FMS client into the 2.26.1 installer venv (Step 0).</td>
@@ -3327,9 +3377,17 @@ against the raw files. Edit the paths at the top of each if your layout differs:
 <td><strong><code>7_batch_norm.bat</code></strong></td>
 <td><strong>Per‑plate denoise batch normalization.</strong> From each plate's denoise output it computes, per FL channel, <code>out_min = P1 above the mode</code>, <code>out_max = P99 × (1 + headroom)</code> (prompted; <strong>20%</strong> default — leaves range above P99 for mitotic DNA so its predicted probability stays above interphase), and <code>raw_max = P99.9</code> of the pre‑denoise step. Saves <strong>both configs per plate for comparison</strong> — <code>processing_parameters_no_batch_norm.csv</code> (the untouched baseline) and <code>processing_parameters_batch_norm.csv</code> (with the <code>const_ch{ch}_*</code> values + <code>denoise_method=Constant Rescaling</code>) — and points the canonical <code>processing_parameters.csv</code> at the batch‑norm version so a denoise <strong>re‑run</strong> lands every plate in a consistent range; brightfield is report‑only. Emits an auditable <code>batch_norm_report.csv</code> and a <code>batch_norm_zscore.csv</code> (cross‑plate CV — run before/after to confirm the variance dropped). Flow: process → 7 → re‑run denoise.</td>
 </tr>
+<tr>
+<td><strong><code>9_align_channels.bat</code></strong></td>
+<td><strong>Camera/channel alignment</strong> for label‑free training. Per barcode it registers every channel onto the reference camera from the bead calibration image (affine), saves <code>configs\channel_alignment.json</code>/<code>.csv</code> plus bead QC, and applies the transform to the denoised TIFFs. Run after processing (3/5) and before 4.</td>
+</tr>
+<tr>
+<td><strong><code>clear_github_token.bat</code></strong></td>
+<td>Removes the <code>GITHUB_TOKEN</code> that bat 2 offered to save to your Windows user environment.</td>
+</tr>
 </tbody>
 </table>
-<p>Order: run <strong>1</strong> once, <strong>2</strong> to build the per‑dataset files, <strong>tune + check each plate in the GUI</strong>,
+<p>Order: run <strong>0</strong> and <strong>1</strong> once, <strong>2</strong> to build the per‑dataset files, <strong>tune + check each plate in the GUI</strong>,
 then either <strong>3</strong> (process) → <strong>4</strong> (train), or <strong>5</strong> to do both in one shot. The manual PowerShell
 steps below are the same thing spelled out, and are the better reference for a <strong>single barcode</strong>
 (issue #69).</p>
@@ -3347,7 +3405,7 @@ install once from the copy already on your C: drive.</p>
 <p><strong>One‑time only</strong> — install <code>aicsfiles</code> into that venv so the FMS query works, and verify:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="p">&amp;</span> <span class="nv">$PY</span> <span class="n">-m</span> <span class="n">pip</span> <span class="n">install</span> <span class="n">-e</span> <span class="n">C</span><span class="p">:\</span><span class="n">dev</span><span class="p">\</span><span class="n">aicsfiles-python</span><span class="p">\</span><span class="n">aicsfiles-python</span>
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="p">&amp;</span> <span class="nv">$PY</span> <span class="n">-c</span> <span class="s2">"import aicsfiles; print('aicsfiles OK')"</span>
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="n">bfs</span> <span class="p">-</span><span class="n">-version</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="n">bfs</span> <span class="n">version</span>
 </code></pre></div>
 <p>(If <code>pip install</code> complains about a dependency, re‑run it with <code>--no-build-isolation</code>, or ask —
 <code>aicsfiles</code>'s runtime deps are public.)</p>

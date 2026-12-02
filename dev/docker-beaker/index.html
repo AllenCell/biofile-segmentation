@@ -54,6 +54,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="..#what-bfs2-does">What BFS2 Does</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#the-gui">The GUI</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="..#pipeline-overview">Pipeline Overview</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="..#recommended-workflow">Recommended Workflow</a>
@@ -313,7 +315,17 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../claude-assistant/">Ask Claude (GUI assistant)</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#what-you-need">What you need</a>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#setup">Setup</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#on-windows">On Windows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#on-macos-or-linux">On macOS or Linux</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#troubleshooting-the-sign-in">Troubleshooting the sign-in</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#other-ways-to-sign-in">Other ways to sign in</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#how-it-works">How it works</a>
     </li>
@@ -324,6 +336,10 @@
     <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#recipes-shipped-with-bfs2">Recipes shipped with BFS2</a>
     </li>
         </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#notes-claude-keeps">Notes Claude keeps</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#report-a-problem">Report a problem</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#denoise-contrast-self-calibrated-by-default">Denoise contrast: self-calibrated by default</a>
     </li>
@@ -363,7 +379,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#import-errors">Import Errors</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#modulenotfounderror-no-module-named-bfs">ModuleNotFoundError: No module named 'BFS'</a>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#modulenotfounderror-no-module-named-bfs2">ModuleNotFoundError: No module named 'bfs2'</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#importerror-dll-load-failed-windows">ImportError: DLL load failed (Windows)</a>
     </li>
@@ -708,7 +724,7 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../labelfree-quickstart-5stack/">Quickstart (Windows): 5-stack label-free (issue #69)</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../labelfree-quickstart-5stack/#prefer-clickable-three-bat-files">Prefer clickable? Three .bat files</a>
+    <li class="toctree-l2"><a class="reference internal" href="../labelfree-quickstart-5stack/#prefer-clickable-numbered-bat-files">Prefer clickable? Numbered .bat files</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../labelfree-quickstart-5stack/#step-0-one-windows-env-that-does-everything">Step 0 — one Windows env that does everything</a>
     </li>
@@ -1228,6 +1244,10 @@
                   <li class="toctree-l1"><a class="reference internal" href="../cli/">CLI Usage</a>
     <ul>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#entry-points">Entry points</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#command-index">Command index</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#portable-training-examples">Portable training examples</a>
     </li>
@@ -1246,6 +1266,10 @@
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#fine-tuning-custom-models-with-bfs-train">Fine-tuning custom models with bfs train</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#label-free-models-bfs-train_labelfree-bfs-train_labelfree_select">Label-free models (bfs train_labelfree, bfs train_labelfree_select)</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#full-single-file-pipeline-from-cli-args">Full single-file pipeline from CLI args</a>
     </li>
@@ -1304,6 +1328,24 @@
     <li class="toctree-l2"><a class="reference internal" href="../cli/#cross-project-denoise-normalisation">Cross-project denoise normalisation</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#viewing-results-in-luxar-gaussian-splats">Viewing results in luxar (Gaussian splats)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#more-commands">More commands</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-run-file-list-and-batch-in-one-step">bfs run - file list and batch in one step</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-merge_fragments-merge-over-segmented-nuclei-in-saved-masks">bfs merge_fragments - merge over-segmented nuclei in saved masks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-review_sheets-review-exported-contact-sheets">bfs review_sheets - review exported contact sheets</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-align-bead-camerachannel-alignment">bfs align - bead camera/channel alignment</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-classify_multi-one-classifier-across-several-projects">bfs classify_multi - one classifier across several projects</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-tune-parameter-sweeps-and-checks">bfs tune - parameter sweeps and checks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#system-commands">System commands</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#troubleshooting">Troubleshooting</a>
         <ul>
@@ -1472,6 +1514,8 @@
     <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#5-spheroid-thickness-metrics-plugin_spheroid_thicknesspy">5. Spheroid Thickness Metrics (plugin_spheroid_thickness.py)</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#6-epithelium-thickness-plugin_epithelium_thicknesspy">6. Epithelium Thickness (plugin_epithelium_thickness.py)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#7-spheroid-migration-null-model-plugin_spheroid_null_modelpy">7. Spheroid Migration Null Model (plugin_spheroid_null_model.py)</a>
     </li>
         </ul>
     </li>
@@ -3213,7 +3257,9 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../about/#version-history">Version History</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../about/#v231x-current">v2.31.x (Current)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#v236x-current">v2.36.x (Current)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#v231x-highlights">v2.31.x highlights</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../about/#v213x-highlights">v2.13.x highlights</a>
     </li>
@@ -3476,7 +3522,7 @@ fails fast instead of hanging if the cluster is full. See the README's
 <a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>docker<span class="w"> </span>pull<span class="w"> </span>ghcr.io/allencell/bfs2-gpu:latest
 <a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>
 <a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="c1"># Specific version</span>
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>docker<span class="w"> </span>pull<span class="w"> </span>ghcr.io/allencell/bfs2-gpu:2.22.0
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>docker<span class="w"> </span>pull<span class="w"> </span>ghcr.io/allencell/bfs2-gpu:2.36.0
 <a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>
 <a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="c1"># Specific commit</span>
 <a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>docker<span class="w"> </span>pull<span class="w"> </span>ghcr.io/allencell/bfs2-gpu:abc1234
@@ -3536,6 +3582,12 @@ Actions build — see
 <p><strong>Dual Python environments:</strong>
 - <code>.venv</code> — Main: Cellpose 4, CuPy, PyTorch, all pipeline stages
 - <code>.venv-cp3</code> — Denoising: Cellpose 3 (called as subprocess for denoise models)</p>
+<p>Both venvs use the image's <code>PYTHON_VERSION</code> (3.13 by default). <code>.venv</code> pins PyTorch 2.14.1+cu132
+through the <code>gpu</code> extra; <code>.venv-cp3</code> installs <code>cellpose&gt;=3.0,&lt;4.0</code> from the cu132 index without
+pinning torch, so it gets whichever torch version Cellpose 3 resolves to.
+The image installs <code>bfs2[headless,label-free]</code>, which does <strong>not</strong> include the
+TensorRT stack (<code>bfs2[tensorrt]</code>), so <code>seg_use_tensorrt</code> / <code>denoise_use_tensorrt</code> run
+on plain PyTorch inside the container.</p>
 <p><strong>Pre-created mount points:</strong>
 | Path | Purpose |
 |------|---------|
@@ -4041,7 +4093,7 @@ entirely and is the more reliable path for private deployments.</p>
 <a id="__codelineno-29-3" name="__codelineno-29-3" href="#__codelineno-29-3"></a><span class="na">BFS_PARAMS</span><span class="o">=</span><span class="s">./processing_parameters.csv</span>
 <a id="__codelineno-29-4" name="__codelineno-29-4" href="#__codelineno-29-4"></a><span class="na">BFS_DATASET</span><span class="o">=</span><span class="s">./file_list.csv</span>
 <a id="__codelineno-29-5" name="__codelineno-29-5" href="#__codelineno-29-5"></a><span class="na">BFS_STAGES</span><span class="o">=</span><span class="s">preprocess,segment,features,track</span>
-<a id="__codelineno-29-6" name="__codelineno-29-6" href="#__codelineno-29-6"></a><span class="na">BFS_IMAGE</span><span class="o">=</span><span class="s">ghcr.io/allencell/bfs2-gpu:2.22.0</span>
+<a id="__codelineno-29-6" name="__codelineno-29-6" href="#__codelineno-29-6"></a><span class="na">BFS_IMAGE</span><span class="o">=</span><span class="s">ghcr.io/allencell/bfs2-gpu:2.36.0</span>
 </code></pre></div></p>
 <h3 id="s3-cloud-data">S3 / Cloud Data<a class="headerlink" href="#s3-cloud-data" title="Permanent link">&para;</a></h3>
 <p>BFS2 natively supports S3 paths via fsspec — no data download needed:</p>
@@ -4150,7 +4202,7 @@ populated <code>features/</code> parquet means the full image + baked models are
 </code></pre></div>
 <p><strong>Step 2: Generate experiment spec</strong></p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-37-1" name="__codelineno-37-1" href="#__codelineno-37-1"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>spec<span class="w"> </span>my-workspace/my-exp-config<span class="w"> </span>my-workspace/my-exp-config<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-37-2" name="__codelineno-37-2" href="#__codelineno-37-2"></a><span class="w">  </span>--docker-image<span class="w"> </span>ghcr.io/allencell/bfs2-gpu:2.22.0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-37-2" name="__codelineno-37-2" href="#__codelineno-37-2"></a><span class="w">  </span>--docker-image<span class="w"> </span>ghcr.io/allencell/bfs2-gpu:2.36.0<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-37-3" name="__codelineno-37-3" href="#__codelineno-37-3"></a><span class="w">  </span>--cluster<span class="w"> </span>ai2/jupiter-cirrascale-2<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-37-4" name="__codelineno-37-4" href="#__codelineno-37-4"></a><span class="w">  </span>--gpu-count<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-37-5" name="__codelineno-37-5" href="#__codelineno-37-5"></a><span class="w">  </span>--gpu-type<span class="w"> </span>h100<span class="w"> </span><span class="se">\</span>
@@ -4166,7 +4218,7 @@ populated <code>features/</code> parquet means the full image + baked models are
 <a id="__codelineno-38-4" name="__codelineno-38-4" href="#__codelineno-38-4"></a><span class="nt">tasks</span><span class="p">:</span>
 <a id="__codelineno-38-5" name="__codelineno-38-5" href="#__codelineno-38-5"></a><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">bfs2-batch</span>
 <a id="__codelineno-38-6" name="__codelineno-38-6" href="#__codelineno-38-6"></a><span class="w">  </span><span class="nt">image</span><span class="p">:</span>
-<a id="__codelineno-38-7" name="__codelineno-38-7" href="#__codelineno-38-7"></a><span class="w">    </span><span class="nt">docker</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">ghcr.io/allencell/bfs2-gpu:2.22.0</span>
+<a id="__codelineno-38-7" name="__codelineno-38-7" href="#__codelineno-38-7"></a><span class="w">    </span><span class="nt">docker</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">ghcr.io/allencell/bfs2-gpu:2.36.0</span>
 <a id="__codelineno-38-8" name="__codelineno-38-8" href="#__codelineno-38-8"></a><span class="w">  </span><span class="nt">command</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">bfs</span><span class="p p-Indicator">]</span>
 <a id="__codelineno-38-9" name="__codelineno-38-9" href="#__codelineno-38-9"></a><span class="w">  </span><span class="nt">arguments</span><span class="p">:</span>
 <a id="__codelineno-38-10" name="__codelineno-38-10" href="#__codelineno-38-10"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">batch</span>
@@ -4204,7 +4256,7 @@ populated <code>features/</code> parquet means the full image + baked models are
 <h3 id="multi-node-jobs-dataset-sharding">Multi-Node Jobs (Dataset Sharding)<a class="headerlink" href="#multi-node-jobs-dataset-sharding" title="Permanent link">&para;</a></h3>
 <p>For large datasets, split processing across multiple nodes. Each node automatically processes a disjoint subset of files:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-40-1" name="__codelineno-40-1" href="#__codelineno-40-1"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>spec<span class="w"> </span>my-workspace/config<span class="w"> </span>my-workspace/config<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-40-2" name="__codelineno-40-2" href="#__codelineno-40-2"></a><span class="w">  </span>--docker-image<span class="w"> </span>ghcr.io/allencell/bfs2-gpu:2.22.0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-40-2" name="__codelineno-40-2" href="#__codelineno-40-2"></a><span class="w">  </span>--docker-image<span class="w"> </span>ghcr.io/allencell/bfs2-gpu:2.36.0<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-40-3" name="__codelineno-40-3" href="#__codelineno-40-3"></a><span class="w">  </span>--cluster<span class="w"> </span>ai2/jupiter-cirrascale-2<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-40-4" name="__codelineno-40-4" href="#__codelineno-40-4"></a><span class="w">  </span>--gpu-count<span class="w"> </span><span class="m">8</span><span class="w"> </span>--gpu-type<span class="w"> </span>h100<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-40-5" name="__codelineno-40-5" href="#__codelineno-40-5"></a><span class="w">  </span>--num-nodes<span class="w"> </span><span class="m">4</span><span class="w"> </span><span class="se">\</span>
@@ -4228,7 +4280,7 @@ populated <code>features/</code> parquet means the full image + baked models are
 <h3 id="preemptible-jobs-low-priority">Preemptible Jobs (Low Priority)<a class="headerlink" href="#preemptible-jobs-low-priority" title="Permanent link">&para;</a></h3>
 <p>Run at low priority to use idle cluster capacity. Jobs can be preempted (killed) when higher-priority work arrives, then automatically restarted:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-43-1" name="__codelineno-43-1" href="#__codelineno-43-1"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>spec<span class="w"> </span>my-workspace/config<span class="w"> </span>my-workspace/config<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-43-2" name="__codelineno-43-2" href="#__codelineno-43-2"></a><span class="w">  </span>--docker-image<span class="w"> </span>ghcr.io/allencell/bfs2-gpu:2.22.0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-43-2" name="__codelineno-43-2" href="#__codelineno-43-2"></a><span class="w">  </span>--docker-image<span class="w"> </span>ghcr.io/allencell/bfs2-gpu:2.36.0<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-43-3" name="__codelineno-43-3" href="#__codelineno-43-3"></a><span class="w">  </span>--cluster<span class="w"> </span>ai2/jupiter-cirrascale-2<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-43-4" name="__codelineno-43-4" href="#__codelineno-43-4"></a><span class="w">  </span>--gpu-count<span class="w"> </span><span class="m">8</span><span class="w"> </span>--gpu-type<span class="w"> </span>h100<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-43-5" name="__codelineno-43-5" href="#__codelineno-43-5"></a><span class="w">  </span>--num-nodes<span class="w"> </span><span class="m">4</span><span class="w"> </span><span class="se">\</span>
@@ -4449,7 +4501,7 @@ against your bucket's access policy before a large H100 run.</p>
 | Tag | When | Example |
 |-----|------|---------|
 | <code>latest</code> | Every release | <code>ghcr.io/allencell/bfs2-gpu:latest</code> |
-| <code>{version}</code> | Every release | <code>ghcr.io/allencell/bfs2-gpu:2.22.0</code> |
+| <code>{version}</code> | Every release | <code>ghcr.io/allencell/bfs2-gpu:2.36.0</code> |
 | <code>{major}.{minor}</code> | Every release | <code>ghcr.io/allencell/bfs2-gpu:2.1</code> |
 | <code>{sha}</code> | Every build | <code>ghcr.io/allencell/bfs2-gpu:abc1234</code> |</p>
 <hr />

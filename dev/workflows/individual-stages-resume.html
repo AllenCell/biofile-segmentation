@@ -14,7 +14,7 @@
       <a href="./home.html">Step-by-step Workflows</a>
       <span>›</span>
       <span>Individual Stages and Resume</span>
-      <span class="version">v2.35.0</span>
+      <span class="version">v2.36.0</span>
     </div>
 
     <div class="eyebrow">BFS2 · workflows</div>
@@ -42,7 +42,7 @@
         preprocessed/  segmented/    features/   classification/ tracked/   plugin_output/ ZarrOut/
                                                                                           manifests/
 </code></pre></div>
-<p>Each stage's output directory is the next stage's input directory. The CSV remembers the stage outputs so you can resume by skipping completed stages.</p>
+<p>Each stage's output directory is the next stage's input directory. <code>bfs batch</code> records every finished file and stage under <code>&lt;project&gt;/.checkpoints/</code>, so re-running it skips completed work.</p>
 <hr />
 <h2 id="inputs-at-a-glance">Inputs at a glance</h2>
 <table>
@@ -59,13 +59,13 @@
 <td>Preprocess</td>
 <td><code>bfs preprocess</code></td>
 <td>raw input file</td>
-<td><code>preprocessed/Raw_Crop/&lt;stem&gt;/</code></td>
+<td><code>preprocessed/Raw_Crop/&lt;stem&gt;_S&lt;n&gt;/</code></td>
 </tr>
 <tr>
 <td>Segment</td>
 <td><code>bfs segment</code></td>
-<td><code>preprocessed/Raw_Crop/&lt;stem&gt;/</code></td>
-<td><code>segmented/Raw_Crop_3d_flows/</code></td>
+<td><code>preprocessed/Raw_Crop/&lt;stem&gt;_S&lt;n&gt;/</code></td>
+<td><code>segmented/Raw_Crop_3d_flows/&lt;stem&gt;_S&lt;n&gt;/</code></td>
 </tr>
 <tr>
 <td>Features</td>
@@ -83,7 +83,7 @@
 <td>Track</td>
 <td><code>bfs track</code></td>
 <td><code>segmented/Raw_Crop_3d_flows/</code></td>
-<td><code>tracked/</code></td>
+<td><code>tracked/Raw_Crop_3d_flows_tracked/</code></td>
 </tr>
 <tr>
 <td>Plugins</td>
@@ -131,7 +131,7 @@
 <p><strong>Segment a preprocessed folder.</strong> The input is the per-file folder produced by preprocessing:</p>
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>segment<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--input-path<span class="w"> </span>/path/to/project/preprocessed/Raw_Crop/experiment_001_S0<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--channel<span class="w"> </span>H2B<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--channel<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--model<span class="w"> </span>/models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--gpu
@@ -142,7 +142,7 @@
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>features<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--masks-dir<span class="w"> </span>/path/to/project/segmented/Raw_Crop_3d_flows<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--raw-dir<span class="w"> </span>/path/to/project/preprocessed/Raw_Crop/experiment_001_S0<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--channels<span class="w"> </span>H2B,Membrane<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--channels<span class="w"> </span><span class="m">0</span>,1<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--gpu
 </code></pre></div>
@@ -158,9 +158,9 @@
 <p><strong>Classify pre-extracted features.</strong></p>
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>classify<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--params-csv<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--features-dir<span class="w"> </span>/path/to/project/features<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project
 </code></pre></div>
+<p>The stage reads <code>cls_features_file</code> from the CSV, or the newest main features table in <code>&lt;output-dir&gt;/features/</code> when that row is empty.</p>
 </li>
 <li>
 <p><strong>Run plugins.</strong> Plugins are not a standalone subcommand; run them as a stage of <code>bfs pipeline</code>. The plugins to run come from the <code>plugin_selected</code> row of the CSV (comma-separated for multiple). See <a href="../PLUGINS/">Plugins</a> for authoring and configuration:</p>
@@ -182,16 +182,32 @@
 </details>
 <hr />
 <h2 id="resume-after-a-failure">Resume after a failure</h2>
-<p>When <code>bfs batch</code> or <code>bfs pipeline</code> fails partway through, you do not need to start over.</p>
+<p>When <code>bfs batch</code> fails or is interrupted partway through, you do not need to start over.</p>
 <ol>
 <li>
-<p><strong>Find the failed stage.</strong> Check the manifests folder. The most recent successful stage produces a manifest entry; the next stage is the one that failed:</p>
-<div class="highlight"><pre><span></span><code>ls<span class="w"> </span>-lt<span class="w"> </span>/path/to/project/manifests/<span class="w"> </span><span class="p">|</span><span class="w"> </span>head
+<p><strong>Re-run the same command.</strong> <code>bfs batch</code> writes a marker under <code>&lt;output-dir&gt;/.checkpoints/&lt;stage&gt;/</code> for every file and stage it finishes. On a re-run with the same <code>--output-dir</code> it prints <code>Resuming from checkpoints</code> with a count per stage and skips the finished work:</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>batch<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,classify,track,plugins,postprocess<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--gpu
 </code></pre></div>
-<p>Open the latest <code>*_manifest.yaml</code> for the affected file. The <code>stages</code> list shows which stages completed.</p>
 </li>
 <li>
-<p><strong>Re-run only the missing stages.</strong> Use <code>--stages</code> to skip what is already done. If preprocessing and segmentation succeeded but features failed:</p>
+<p><strong>Parameter edits re-run only the stage that reads them.</strong> Each marker stores a hash of the parameters its stage reads. If you change, say, a tracking value and re-run, tracking runs again while finished preprocessing and segmentation are still skipped. Two cases need <code>--force</code> (below):</p>
+<ul>
+<li><strong>Downstream stages.</strong> Changing a preprocessing or segmentation parameter re-runs that stage only; later stages that read its output keep their markers and are skipped. Force every downstream stage that should see the new output.</li>
+<li><strong>Markers written before this check existed.</strong> A marker with no recorded hash is always honoured, so edits made after upgrading do not invalidate it. Force the affected stages when resuming such a run.</li>
+</ul>
+</li>
+<li>
+<p><strong>Force a re-run</strong> of stages whose parameters did not change with <code>--force</code>, which clears the checkpoints of the selected stages first:</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>batch<span class="w"> </span>params.csv<span class="w"> </span>file_list.csv<span class="w"> </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span>--stages<span class="w"> </span>segment<span class="w"> </span>--force
+</code></pre></div>
+</li>
+<li>
+<p><strong><code>bfs pipeline</code> and the single-stage commands do not checkpoint.</strong> After a failed <code>bfs pipeline</code> run, pass only the stages that still need to run:</p>
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--params-csv<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--input-path<span class="w"> </span>/data/experiment_001.nd2<span class="w"> </span><span class="se">\</span>
@@ -199,17 +215,12 @@
 <span class="w">  </span>--stages<span class="w"> </span>features,classify,track,plugins,postprocess<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--gpu
 </code></pre></div>
-</li>
-<li>
-<p><strong>For batch runs</strong>, the same <code>--stages</code> filter works. If only some files failed at the features stage, you can either re-run <code>bfs batch</code> with <code>--stages features,classify,track,plugins,postprocess</code> (it will quickly skip already-done outputs) or build a smaller <code>file_list.csv</code> containing only the failed files.</p>
+<p>Each stage writes <code>performance_reports/provenance_run/&lt;scene&gt;/provenance_&lt;stage&gt;_*.json</code> when it completes, which shows how far the run got.</p>
 </li>
 </ol>
-<blockquote>
-<p><strong>Note:</strong> The pipeline does not currently auto-detect which stages already finished — you select the stages explicitly. The manifest tells you what to pick.</p>
-</blockquote>
 <hr />
 <h2 id="outputs">Outputs</h2>
-<p>Each stage writes only its own output directory plus a stage entry in the per-file manifest. See <a href="gui-to-batch.html#outputs">GUI to Headless Batch</a> for the full layout.</p>
+<p>Each stage writes only its own output directory plus a provenance JSON under <code>performance_reports/provenance_run/</code>. See <a href="gui-to-batch.html#outputs">GUI to Headless Batch</a> for the full layout.</p>
 <hr />
 <h2 id="verify-each-stage">Verify each stage</h2>
 <table>
@@ -226,7 +237,7 @@
 </tr>
 <tr>
 <td>Segment</td>
-<td>Mask TIFF in <code>segmented/Raw_Crop_3d_flows/</code>; opens in napari; <code>np.unique(mask).size &gt; 1</code>.</td>
+<td><code>*_cp_masks.tif</code> files in <code>segmented/Raw_Crop_3d_flows/&lt;stem&gt;_S&lt;n&gt;/</code>; open in napari; <code>np.unique(mask).size &gt; 1</code>.</td>
 </tr>
 <tr>
 <td>Features</td>
@@ -234,11 +245,11 @@
 </tr>
 <tr>
 <td>Classify</td>
-<td>Predictions parquet in <code>classification/</code>; column count matches expected classes.</td>
+<td><code>classification/predictions.csv</code> exists; its classes match the model's.</td>
 </tr>
 <tr>
 <td>Track</td>
-<td>Tracks parquet in <code>tracked/</code> with <code>track_id</code> column; <code>track_id.nunique()</code> looks reasonable.</td>
+<td><code>tracked/&lt;masks&gt;_tracked/&lt;scene&gt;_C&lt;ch&gt;/</code> holds the tracked masks and <code>tracking_data.json</code>; the track count looks reasonable.</td>
 </tr>
 <tr>
 <td>Plugins</td>
@@ -300,6 +311,12 @@ bfs<span class="w"> </span>track<span class="w"> </span><span class="se">\</span
         <tbody>
 
           <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/58aa1c0cf43ff13992b63269735ab31b7fc4232e">58aa1c0</a></td>
+            <td class="when">2026-10-08</td>
+            <td>docs: bring the README, roadmap and docs site up to date with v2.36 (#810)</td>
+          </tr>
+
+          <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/d613ec5ecd0841144c474071623db55930cc5f3e">d613ec5</a></td>
             <td class="when">2026-05-19</td>
             <td>docs: add plugins stage to canonical pipeline enumerations (#292)</td>
@@ -333,11 +350,11 @@ bfs<span class="w"> </span>track<span class="w"> </span><span class="se">\</span
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
 
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/individual-stages-resume%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/individual-stages-resume.html&commit=d613ec5ecd0841144c474071623db55930cc5f3e" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/individual-stages-resume%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/individual-stages-resume.html&commit=58aa1c0cf43ff13992b63269735ab31b7fc4232e" target="_blank" rel="noopener">Suggest changes</a>
 
       </div>
 
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/d613ec5ecd0841144c474071623db55930cc5f3e"><code>d613ec5</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/58aa1c0cf43ff13992b63269735ab31b7fc4232e"><code>58aa1c0</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
 
     </section>
 

@@ -54,6 +54,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="..#what-bfs2-does">What BFS2 Does</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#the-gui">The GUI</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="..#pipeline-overview">Pipeline Overview</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="..#recommended-workflow">Recommended Workflow</a>
@@ -313,7 +315,17 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../claude-assistant/">Ask Claude (GUI assistant)</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#what-you-need">What you need</a>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#setup">Setup</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#on-windows">On Windows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#on-macos-or-linux">On macOS or Linux</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#troubleshooting-the-sign-in">Troubleshooting the sign-in</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#other-ways-to-sign-in">Other ways to sign in</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#how-it-works">How it works</a>
     </li>
@@ -324,6 +336,10 @@
     <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#recipes-shipped-with-bfs2">Recipes shipped with BFS2</a>
     </li>
         </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#notes-claude-keeps">Notes Claude keeps</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#report-a-problem">Report a problem</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#denoise-contrast-self-calibrated-by-default">Denoise contrast: self-calibrated by default</a>
     </li>
@@ -363,7 +379,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#import-errors">Import Errors</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#modulenotfounderror-no-module-named-bfs">ModuleNotFoundError: No module named 'BFS'</a>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#modulenotfounderror-no-module-named-bfs2">ModuleNotFoundError: No module named 'bfs2'</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#importerror-dll-load-failed-windows">ImportError: DLL load failed (Windows)</a>
     </li>
@@ -708,7 +724,7 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../labelfree-quickstart-5stack/">Quickstart (Windows): 5-stack label-free (issue #69)</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../labelfree-quickstart-5stack/#prefer-clickable-three-bat-files">Prefer clickable? Three .bat files</a>
+    <li class="toctree-l2"><a class="reference internal" href="../labelfree-quickstart-5stack/#prefer-clickable-numbered-bat-files">Prefer clickable? Numbered .bat files</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../labelfree-quickstart-5stack/#step-0-one-windows-env-that-does-everything">Step 0 — one Windows env that does everything</a>
     </li>
@@ -1228,6 +1244,10 @@
                   <li class="toctree-l1"><a class="reference internal" href="../cli/">CLI Usage</a>
     <ul>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#entry-points">Entry points</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#command-index">Command index</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#portable-training-examples">Portable training examples</a>
     </li>
@@ -1246,6 +1266,10 @@
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#fine-tuning-custom-models-with-bfs-train">Fine-tuning custom models with bfs train</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#label-free-models-bfs-train_labelfree-bfs-train_labelfree_select">Label-free models (bfs train_labelfree, bfs train_labelfree_select)</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#full-single-file-pipeline-from-cli-args">Full single-file pipeline from CLI args</a>
     </li>
@@ -1304,6 +1328,24 @@
     <li class="toctree-l2"><a class="reference internal" href="../cli/#cross-project-denoise-normalisation">Cross-project denoise normalisation</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#viewing-results-in-luxar-gaussian-splats">Viewing results in luxar (Gaussian splats)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#more-commands">More commands</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-run-file-list-and-batch-in-one-step">bfs run - file list and batch in one step</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-merge_fragments-merge-over-segmented-nuclei-in-saved-masks">bfs merge_fragments - merge over-segmented nuclei in saved masks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-review_sheets-review-exported-contact-sheets">bfs review_sheets - review exported contact sheets</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-align-bead-camerachannel-alignment">bfs align - bead camera/channel alignment</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-classify_multi-one-classifier-across-several-projects">bfs classify_multi - one classifier across several projects</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-tune-parameter-sweeps-and-checks">bfs tune - parameter sweeps and checks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#system-commands">System commands</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#troubleshooting">Troubleshooting</a>
         <ul>
@@ -1472,6 +1514,8 @@
     <li class="toctree-l3"><a class="reference internal" href="#5-spheroid-thickness-metrics-plugin_spheroid_thicknesspy">5. Spheroid Thickness Metrics (plugin_spheroid_thickness.py)</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#6-epithelium-thickness-plugin_epithelium_thicknesspy">6. Epithelium Thickness (plugin_epithelium_thickness.py)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#7-spheroid-migration-null-model-plugin_spheroid_null_modelpy">7. Spheroid Migration Null Model (plugin_spheroid_null_model.py)</a>
     </li>
         </ul>
     </li>
@@ -3213,7 +3257,9 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../about/#version-history">Version History</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../about/#v231x-current">v2.31.x (Current)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#v236x-current">v2.36.x (Current)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#v231x-highlights">v2.31.x highlights</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../about/#v213x-highlights">v2.13.x highlights</a>
     </li>
@@ -3549,7 +3595,7 @@ when configured in the Streamlit UI. This enables:</p>
 <a id="__codelineno-10-37" name="__codelineno-10-37" href="#__codelineno-10-37"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Success: </span><span class="si">{</span><span class="n">result</span><span class="o">.</span><span class="n">success</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </code></pre></div>
 <h2 id="included-example-plugins">Included Example Plugins<a class="headerlink" href="#included-example-plugins" title="Permanent link">&para;</a></h2>
-<p>BFS2 ships with six example plugins in <code>bfs2/plugins/</code>:</p>
+<p>BFS2 ships with seven example plugins in <code>bfs2/plugins/</code>:</p>
 <h3 id="1-threshold-filter-plugin_threshold_filterpy">1. Threshold Filter (<code>plugin_threshold_filter.py</code>)<a class="headerlink" href="#1-threshold-filter-plugin_threshold_filterpy" title="Permanent link">&para;</a></h3>
 <p>Applies global or Otsu intensity thresholding to create binary masks.</p>
 <p><strong>Widgets:</strong>
@@ -3631,11 +3677,28 @@ inner diameter predictions. Supports single-file and batch mode.</p>
 <p>Measures Z-directed thickness from one ZYX integer TIFF or a selected folder of filled cell/tissue masks. Adjacent positive labels form a continuous tissue column. A run of N occupied voxels has thickness N × Z sampling between voxel faces. Background, columns touching either Z boundary, and columns with internal empty voxels are excluded from thickness statistics and stored as NaN in the map. This is axial extent for a sheet aligned with XY, not a surface-normal measurement.</p>
 <p>Select the actual labels path/pattern and enter positive XY and Z sampling in micrometers. Nuclei and unfilled membrane outlines are not tissue boundaries. The plugin writes <code>tables/epithelium_thickness.csv</code>, <code>arrays/*_axial_thickness_um.tif</code>, and <code>labels/*_thickness_qc.tif</code> below <code>plugin_output/epithelium_thickness/</code>. QC values are 0 background, 1 measured, 2 clipped, 3 discontinuous, and 4 both. The table includes occupied/measured column counts, excluded-column counts, projected/measured area, volume, and thickness statistics. Clipped and discontinuous counts can overlap.</p>
 <p>The <a href="../workflows/training/zeiss-20x-labelfree-epithelium/">complete epithelium exercise</a> covers prediction prerequisites, cell segmentation, manual comparison, and coverage QC. A result with zero measured columns requires investigation even when files were written successfully.</p>
+<h3 id="7-spheroid-migration-null-model-plugin_spheroid_null_modelpy">7. Spheroid Migration Null Model (<code>plugin_spheroid_null_model.py</code>)<a class="headerlink" href="#7-spheroid-migration-null-model-plugin_spheroid_null_modelpy" title="Permanent link">&para;</a></h3>
+<p>Simulates a physics-based null model for cells migrating on a hollow acinar
+spheroid: active Brownian particles constrained to a sphere, with soft Hertzian
+steric exclusion, short-range Morse adhesion and tunable self-propulsion speed
+and persistence time. The sphere radius, centre and cell count can be fitted
+from an empirical <code>tracking_data.json</code>, or set by hand.</p>
+<p><strong>Output:</strong> <code>plugin_output/spheroid_null_model/</code> containing:
+- <code>arrays/trajectory_zyx.npy</code> — <code>(T, N, 3)</code> <code>(z, y, x)</code> micrometer trajectory
+- <code>tables/tracks.csv</code> — long-form <code>track_id,timepoint,z,y,x</code> table
+- <code>metadata/tracking_data.json</code> — tracks in the layout the Spheroid Fluidization
+  Metrics plugin reads, so the null can be scored with the same metrics as real tracks
+- <code>metadata/null_model.simularium</code> — optional viewer file for
+  <a href="https://simularium.allencell.org">simularium.allencell.org</a> (needs the optional
+  <code>simulariumio</code> package; skipped with a note when it is absent)
+- <code>metadata/null_model_result.json</code> — run metadata</p>
 <h2 id="plugin-discovery-and-validation">Plugin Discovery and Validation<a class="headerlink" href="#plugin-discovery-and-validation" title="Permanent link">&para;</a></h2>
 <h3 id="how-discovery-works">How Discovery Works<a class="headerlink" href="#how-discovery-works" title="Permanent link">&para;</a></h3>
 <ol>
-<li>The Plugins tab scans <code>&lt;project_root&gt;/plugins/</code> for <code>*.py</code> files</li>
-<li>Files starting with <code>_</code> are skipped (helper modules)</li>
+<li>The Plugins tab scans <code>&lt;project_root&gt;/plugins/</code> and the built-in <code>bfs2/plugins/</code>
+   directory for <code>plugin_*.py</code> files; a project plugin whose <code>name</code> matches a
+   built-in one overrides it</li>
+<li>Other files (helper modules such as <code>_my_helpers.py</code>) are not imported as plugins</li>
 <li>Each file is imported and inspected for <code>BFS2Plugin</code> subclasses</li>
 <li>Each candidate class is validated (see below)</li>
 <li>Valid plugins appear in the dropdown</li>
@@ -3654,7 +3717,7 @@ inner diameter predictions. Supports single-file and batch mode.</p>
 <p>If your plugin doesn't appear in the dropdown:</p>
 <ol>
 <li>Check the terminal/console for warning messages</li>
-<li>Ensure the file is named <code>plugin_*.py</code> (or any <code>.py</code> not starting with <code>_</code>)</li>
+<li>Ensure the file is named <code>plugin_*.py</code> (other filenames are not scanned)</li>
 <li>Verify <code>name</code> is set to something other than <code>"Unnamed Plugin"</code></li>
 <li>Test your plugin independently:</li>
 </ol>

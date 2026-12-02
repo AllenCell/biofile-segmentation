@@ -14,7 +14,7 @@
       <a href="./home.html">Step-by-step Workflows</a>
       <span>›</span>
       <span>Python API and FastAPI Service</span>
-      <span class="version">v2.35.0</span>
+      <span class="version">v2.36.0</span>
     </div>
 
     <div class="eyebrow">BFS2 · workflows</div>
@@ -72,17 +72,32 @@
 </tr>
 <tr>
 <td><code>run_plugins(req)</code></td>
-<td><code>PluginRequest</code></td>
-<td><code>PluginResult</code></td>
+<td><code>PluginsRequest</code></td>
+<td><code>PluginsResult</code></td>
 </tr>
 <tr>
 <td><code>run_pipeline(req)</code></td>
 <td><code>PipelineRequest</code></td>
 <td><code>PipelineResult</code></td>
 </tr>
+<tr>
+<td><code>run_training(req)</code></td>
+<td><code>TrainingRequest</code></td>
+<td><code>TrainingResult</code></td>
+</tr>
+<tr>
+<td><code>run_labelfree_training(req)</code></td>
+<td><code>LabelFreeTrainingRequest</code></td>
+<td><code>LabelFreeTrainingResult</code></td>
+</tr>
+<tr>
+<td><code>run_denoise_profile(req)</code></td>
+<td><code>DenoiseProfileRequest</code></td>
+<td><code>DenoiseProfileResult</code></td>
+</tr>
 </tbody>
 </table>
-<p>All requests share the <code>BaseRequest</code> fields (<code>analysis_id</code>, <code>run_id</code>, <code>output_dir</code>, <code>config_hash</code>); all results share <code>BaseResult</code> (<code>success</code>, <code>error_message</code>, <code>duration_seconds</code>, <code>manifest_path</code>).</p>
+<p>All requests share the <code>BaseRequest</code> fields (<code>analysis_id</code>, <code>run_id</code>, <code>config_path</code>, <code>config_hash</code>, <code>output_dir</code>, <code>project_root</code>, <code>dry_run</code>); <code>output_dir</code> must be absolute unless an absolute <code>project_root</code> is given to anchor it. All results share <code>BaseResult</code> (<code>success</code>, <code>error_message</code>, <code>manifest_path</code>, <code>started_at</code>, <code>completed_at</code>, <code>duration_seconds</code>).</p>
 <h3 id="single-stage-example-segmentation">Single-stage example: segmentation</h3>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
 
@@ -93,13 +108,13 @@
     <span class="n">input_path</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">"/path/to/project/preprocessed/Raw_Crop/experiment_001_S0"</span><span class="p">),</span>
     <span class="n">channel</span><span class="o">=</span><span class="s2">"H2B"</span><span class="p">,</span>
     <span class="n">output_dir</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">"/path/to/project"</span><span class="p">),</span>
-    <span class="n">model_type</span><span class="o">=</span><span class="s2">"cpsam"</span><span class="p">,</span>
+    <span class="n">model_nuc</span><span class="o">=</span><span class="s2">"cpsam"</span><span class="p">,</span>
+    <span class="n">nuclei_method</span><span class="o">=</span><span class="s2">"3d_flows"</span><span class="p">,</span>
+    <span class="n">nuclei_flow_threshold</span><span class="o">=</span><span class="mf">0.4</span><span class="p">,</span>
+    <span class="n">nuclei_cellprob_threshold</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span>
+    <span class="n">nuclei_min_size</span><span class="o">=</span><span class="mi">100</span><span class="p">,</span>
     <span class="n">diameter</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-    <span class="n">flow_threshold</span><span class="o">=</span><span class="mf">0.4</span><span class="p">,</span>
-    <span class="n">cellprob_threshold</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span>
-    <span class="n">min_size</span><span class="o">=</span><span class="mi">100</span><span class="p">,</span>
     <span class="n">use_gpu</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-    <span class="n">use_3d</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
 <span class="p">)</span>
 
 <span class="n">result</span> <span class="o">=</span> <span class="n">run_segmentation</span><span class="p">(</span><span class="n">request</span><span class="p">)</span>
@@ -109,8 +124,9 @@
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Segmented </span><span class="si">{</span><span class="n">result</span><span class="o">.</span><span class="n">num_objects</span><span class="si">}</span><span class="s2"> objects in </span><span class="si">{</span><span class="n">result</span><span class="o">.</span><span class="n">duration_seconds</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">s"</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Manifest: </span><span class="si">{</span><span class="n">result</span><span class="o">.</span><span class="n">manifest_path</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </code></pre></div>
+<p><code>input_path</code> is a folder holding the TIFFs directly (one scene); masks are written straight into <code>output_dir</code>. Choose 2-D or 3-D segmentation with <code>nuclei_method</code>: <code>"2d_stitched"</code> (the default) or <code>"3d_flows"</code>. Settings are per compartment: <code>model_nuc</code>, <code>nuclei_method</code>, <code>nuclei_flow_threshold</code> and the other <code>nuclei_*</code> fields for nuclei, and their <code>cell_*</code> twins for whole cells (with <code>run_cyto=True</code>). The single-compartment fields (<code>model_type</code>, <code>flow_threshold</code>, <code>min_size</code>, <code>use_3d</code>) are still accepted, but use the per-compartment fields: in particular <code>use_3d=True</code> on its own does not select 3-D segmentation, so an older script that sets only <code>use_3d</code> must also set <code>nuclei_method="3d_flows"</code>.</p>
 <h3 id="full-pipeline-example">Full-pipeline example</h3>
-<p><code>PipelineRequest</code> composes nested per-stage requests. Set a stage's request to <code>None</code> (or omit it from <code>stages</code>) to skip it.</p>
+<p><code>PipelineRequest</code> composes nested per-stage requests. Set a stage's request to <code>None</code> (or omit it from <code>stages</code>) to skip it. Valid stage names are <code>preprocess</code>, <code>segment</code>, <code>track</code>, <code>features</code>, <code>classify</code> and <code>plugins</code>; stages run in the order listed. <code>run_pipeline</code> overwrites every nested request's <code>output_dir</code> with the pipeline's own, and segmentation writes its masks straight into that directory, so tracking and features read their masks from <code>output_dir</code>.</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.api</span><span class="w"> </span><span class="kn">import</span> <span class="n">run_pipeline</span>
@@ -135,20 +151,22 @@
         <span class="n">channels</span><span class="o">=</span><span class="p">[</span><span class="s2">"H2B"</span><span class="p">,</span> <span class="s2">"Membrane"</span><span class="p">,</span> <span class="s2">"BF"</span><span class="p">],</span>
     <span class="p">),</span>
     <span class="n">segmentation</span><span class="o">=</span><span class="n">SegmentationRequest</span><span class="p">(</span>
-        <span class="n">input_path</span><span class="o">=</span><span class="n">output_dir</span> <span class="o">/</span> <span class="s2">"preprocessed/Raw_Crop"</span><span class="p">,</span>
+        <span class="c1"># A folder holding the preprocessed TIFFs directly.</span>
+        <span class="n">input_path</span><span class="o">=</span><span class="n">output_dir</span> <span class="o">/</span> <span class="s2">"preprocessed/Raw_Crop/experiment_001_S0"</span><span class="p">,</span>
         <span class="n">output_dir</span><span class="o">=</span><span class="n">output_dir</span><span class="p">,</span>
         <span class="n">channel</span><span class="o">=</span><span class="s2">"H2B"</span><span class="p">,</span>
-        <span class="n">model_type</span><span class="o">=</span><span class="s2">"cpsam"</span><span class="p">,</span>
+        <span class="n">model_nuc</span><span class="o">=</span><span class="s2">"cpsam"</span><span class="p">,</span>
+        <span class="n">nuclei_method</span><span class="o">=</span><span class="s2">"3d_flows"</span><span class="p">,</span>
         <span class="n">use_gpu</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
     <span class="p">),</span>
     <span class="n">features</span><span class="o">=</span><span class="n">FeatureRequest</span><span class="p">(</span>
-        <span class="n">masks_dir</span><span class="o">=</span><span class="n">output_dir</span> <span class="o">/</span> <span class="s2">"segmented/Raw_Crop_3d_flows"</span><span class="p">,</span>
-        <span class="n">raw_dir</span><span class="o">=</span><span class="n">output_dir</span> <span class="o">/</span> <span class="s2">"preprocessed/Raw_Crop"</span><span class="p">,</span>
+        <span class="n">masks_dir</span><span class="o">=</span><span class="n">output_dir</span><span class="p">,</span>
+        <span class="n">raw_dir</span><span class="o">=</span><span class="n">output_dir</span> <span class="o">/</span> <span class="s2">"preprocessed/Raw_Crop/experiment_001_S0"</span><span class="p">,</span>
         <span class="n">output_dir</span><span class="o">=</span><span class="n">output_dir</span><span class="p">,</span>
         <span class="n">channels</span><span class="o">=</span><span class="p">[</span><span class="s2">"H2B"</span><span class="p">,</span> <span class="s2">"Membrane"</span><span class="p">],</span>
     <span class="p">),</span>
     <span class="n">tracking</span><span class="o">=</span><span class="n">TrackingRequest</span><span class="p">(</span>
-        <span class="n">masks_dir</span><span class="o">=</span><span class="n">output_dir</span> <span class="o">/</span> <span class="s2">"segmented/Raw_Crop_3d_flows"</span><span class="p">,</span>
+        <span class="n">masks_dir</span><span class="o">=</span><span class="n">output_dir</span><span class="p">,</span>
         <span class="n">output_dir</span><span class="o">=</span><span class="n">output_dir</span><span class="p">,</span>
     <span class="p">),</span>
 <span class="p">)</span>
@@ -157,16 +175,24 @@
 <span class="nb">print</span><span class="p">(</span><span class="s2">"ok"</span> <span class="k">if</span> <span class="n">result</span><span class="o">.</span><span class="n">success</span> <span class="k">else</span> <span class="n">result</span><span class="o">.</span><span class="n">error_message</span><span class="p">)</span>
 </code></pre></div>
 <h3 id="loading-parameters-from-a-saved-csv">Loading parameters from a saved CSV</h3>
-<p>For GUI parity, load the saved <code>processing_parameters.csv</code> into a <code>BFS2Configuration</code> rather than constructing every request field by hand:</p>
-<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.config.parameter_manager</span><span class="w"> </span><span class="kn">import</span> <span class="n">ParameterManager</span>
+<p>For GUI parity, build the requests from the saved <code>processing_parameters.csv</code> with the same adapters <code>bfs batch</code> uses, rather than constructing every request field by hand:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
 
-<span class="n">config</span> <span class="o">=</span> <span class="n">ParameterManager</span><span class="o">.</span><span class="n">load_csv</span><span class="p">(</span><span class="s2">"/path/to/project/configs/processing_parameters.csv"</span><span class="p">)</span>
-<span class="c1"># `config` is a BFS2Configuration with one nested dataclass per stage.</span>
-<span class="c1"># Inspect or override fields, then construct the per-stage requests</span>
-<span class="c1"># (PreprocessRequest, SegmentationRequest, ...) from the matching</span>
-<span class="c1"># config sections and pass them into PipelineRequest as above.</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.adapters</span><span class="w"> </span><span class="kn">import</span> <span class="n">params_to_pipeline_request</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.api</span><span class="w"> </span><span class="kn">import</span> <span class="n">load_params_csv</span><span class="p">,</span> <span class="n">run_pipeline</span>
+
+<span class="n">params</span> <span class="o">=</span> <span class="n">load_params_csv</span><span class="p">(</span><span class="s2">"/path/to/project/configs/processing_parameters.csv"</span><span class="p">)</span>
+<span class="n">request</span> <span class="o">=</span> <span class="n">params_to_pipeline_request</span><span class="p">(</span>
+    <span class="n">params</span><span class="p">,</span>
+    <span class="n">input_path</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">"/data/experiment_001.nd2"</span><span class="p">),</span>
+    <span class="n">output_dir</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">"/path/to/project"</span><span class="p">),</span>
+<span class="p">)</span>
+<span class="c1"># Stages come from the CSV's pipeline_run_* rows; inspect or override the</span>
+<span class="c1"># nested requests (request.segmentation, request.tracking, ...) before running.</span>
+<span class="n">result</span> <span class="o">=</span> <span class="n">run_pipeline</span><span class="p">(</span><span class="n">request</span><span class="p">)</span>
 </code></pre></div>
-<p>For most embedding scenarios the CLI form (<code>bfs pipeline --params-csv ...</code> via <code>subprocess</code>) is simpler than rebuilding the request graph in Python.</p>
+<p>The CSV must carry voxel sampling (<code>voxel_xy_um</code> and <code>voxel_z_um</code>, or <code>anisotropy_ratio</code>); building the segmentation request raises when it cannot resolve one. Per-stage adapters (<code>params_to_preprocess_request</code>, <code>params_to_segmentation_request</code>, <code>params_to_tracking_request</code>, <code>params_to_feature_request</code>, <code>params_to_classification_request</code>) are exported from <code>bfs2.adapters</code> as well. <code>bfs2.config.parameter_manager.ParameterManager.load_csv()</code> loads the same file into a <code>BFS2Configuration</code> when you want the typed configuration rather than requests.</p>
+<p>For most embedding scenarios the CLI form (<code>bfs batch &lt;params_csv&gt; &lt;file_list_csv&gt; --output-dir ...</code> via <code>subprocess</code>) is simpler than rebuilding the request graph in Python.</p>
 <hr />
 <h2 id="section-b-fastapi-service">Section B — FastAPI Service</h2>
 <p>The FastAPI app lives at <code>bfs2/service/app.py</code>. It exposes pipeline operations as REST endpoints, runs long jobs in FastAPI background tasks, and tracks job status in memory.</p>
@@ -196,9 +222,24 @@
 <td>Start a tracking job.</td>
 </tr>
 <tr>
+<td><code>POST /api/v1/preprocess</code></td>
+<td><code>PreprocessRequestModel</code></td>
+<td>Start a preprocessing job. <code>params</code> holds processing-CSV keys.</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/denoise/profile</code></td>
+<td><code>DenoiseProfileRequestModel</code></td>
+<td>Profile denoise intensities across plates and write each plate's constant recast to its own processing CSV.</td>
+</tr>
+<tr>
 <td><code>POST /api/v1/features</code></td>
 <td><code>FeatureRequestModel</code></td>
 <td>Start a feature extraction job.</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/classify</code></td>
+<td><code>ClassificationRequestModel</code></td>
+<td>Start a classification job.</td>
 </tr>
 <tr>
 <td><code>POST /api/v1/pipeline</code></td>
@@ -235,8 +276,44 @@
 <td>—</td>
 <td>Run summary statistics. Requires DuckDB.</td>
 </tr>
+<tr>
+<td><code>GET /api/v1/catalog/runs</code></td>
+<td>—</td>
+<td>List runs in the global catalog. Optional <code>?tag=</code> and <code>?catalog_dir=</code>.</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/catalog/runs/{run_id}</code></td>
+<td>—</td>
+<td>One catalog run's metadata and summary statistics.</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/catalog/runs</code></td>
+<td><code>RegisterRunModel</code></td>
+<td>Register a feature directory with the global catalog.</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/catalog/runs/{run_id}/tags</code></td>
+<td><code>TagRunModel</code></td>
+<td>Add tags to a run (<code>"replace": true</code> replaces them).</td>
+</tr>
+<tr>
+<td><code>DELETE /api/v1/catalog/runs/{run_id}/tags</code></td>
+<td><code>TagRunModel</code></td>
+<td>Remove tags from a run.</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/catalog/tags</code></td>
+<td>—</td>
+<td>List every tag and its run IDs.</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/catalog/training-sets/export</code></td>
+<td><code>ExportTrainingSetModel</code></td>
+<td>Write a pooled training set; <code>output_path</code> must be inside the catalog directory.</td>
+</tr>
 </tbody>
 </table>
+<p>Every catalog endpoint accepts an optional <code>?catalog_dir=</code>; without it the server-owned global catalog is used (see <a href="analytics.html">Analytics</a>). The catalog endpoints also require DuckDB.</p>
 <p>The Pydantic request models are defined at the top of <code>bfs2/service/app.py</code>; their fields mirror the dataclasses in <code>bfs2/types/requests.py</code>.</p>
 <h3 id="launch-the-service">Launch the service</h3>
 <div class="highlight"><pre><span></span><code><span class="c1"># Local development (loopback only, no credential needed)</span>
@@ -263,8 +340,9 @@ bfs<span class="w"> </span>service<span class="w"> </span>--host<span class="w">
 <p>For production, run behind nginx or a similar reverse proxy and replace the in-memory job store. The default in-process job map is fine for single-process or single-host deployments only.</p>
 <h3 id="health-check">Health check</h3>
 <div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-s<span class="w"> </span>http://localhost:8000/health
-<span class="c1"># {"status": "healthy", "version": "2.13.0"}</span>
+<span class="c1"># {"status": "healthy", "version": "2.0.0"}</span>
 </code></pre></div>
+<p>The <code>version</code> field is a fixed string in <code>bfs2/service/app.py</code>, not the installed release; run <code>bfs version</code> on the server for that.</p>
 <h3 id="submit-a-segmentation-job">Submit a segmentation job</h3>
 <div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-s<span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span>http://localhost:8000/api/v1/segment<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span><span class="se">\</span>
@@ -273,10 +351,10 @@ bfs<span class="w"> </span>service<span class="w"> </span>--host<span class="w">
 <span class="s1">    "channel": "H2B",</span>
 <span class="s1">    "output_dir": "/path/to/project",</span>
 <span class="s1">    "model_type": "cpsam",</span>
-<span class="s1">    "use_gpu": true,</span>
-<span class="s1">    "use_3d": true</span>
+<span class="s1">    "use_gpu": true</span>
 <span class="s1">  }'</span>
 </code></pre></div>
+<p><code>SegmentationRequestModel</code> exposes a curated subset (<code>model_type</code>, <code>diameter</code>, <code>flow_threshold</code>, <code>cellprob_threshold</code>, <code>min_size</code>, GPU settings, <code>tile_grid</code>, <code>tile_grid_halo</code>). It has no <code>nuclei_method</code>, and the <code>use_3d</code> field it accepts is overwritten from <code>nuclei_method</code> when the job builds its <code>SegmentationRequest</code>, so REST segmentation jobs currently run <code>2d_stitched</code>. Use the Python API with <code>nuclei_method="3d_flows"</code> (or <code>bfs batch</code> with a saved CSV) for 3-D flows.</p>
 <p>Response (truncated):</p>
 <div class="highlight"><pre><span></span><code><span class="p">{</span>
 <span class="w">  </span><span class="nt">"job_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"5b9d..."</span><span class="p">,</span>
@@ -320,37 +398,38 @@ bfs<span class="w"> </span>service<span class="w"> </span>--host<span class="w">
 <ol>
 <li><strong>Library</strong>: <code>result.success is True</code> and <code>result.manifest_path</code> exists.</li>
 <li><strong>Service</strong>: poll <code>GET /api/v1/jobs/{job_id}</code> until <code>status == "completed"</code>; inspect <code>result.result</code> for output paths.</li>
-<li><strong>Health</strong>: <code>curl /health</code> returns 200 and the BFS2 version string.</li>
+<li><strong>Health</strong>: <code>curl /health</code> returns 200 with <code>"status": "healthy"</code>.</li>
 </ol>
 <hr />
 <h2 id="troubleshooting">Troubleshooting</h2>
 <dl>
 <dt><strong><code>ImportError: fastapi</code></strong></dt>
-<dd>The service deps are optional. Install with <code>uv pip install --system fastapi uvicorn</code> (or add <code>[service]</code> extras if available).</dd>
+<dd>The service deps are optional. Install the <code>fastapi</code> extra (<code>uv pip install --system -e ".[fastapi]"</code> from a source checkout) or <code>uv pip install --system fastapi uvicorn</code>.</dd>
 <dt><strong><code>501 DuckDB not installed</code></strong> on the analytics endpoints</dt>
 <dd>Install DuckDB: <code>pip install duckdb</code>.</dd>
 <dt><strong>Job stuck in <code>pending</code></strong></dt>
-<dd>The service uses FastAPI background tasks, which run inside the same event loop. If you submitted many jobs, they queue. For real concurrency, switch to an external queue (Redis + RQ, Celery, or similar) and replace the in-memory <code>_jobs</code> map.</dd>
+<dd>Jobs start as FastAPI background tasks and run the stage in the event loop's default thread pool, all inside the one service process. Many submitted jobs compete for that process (and its GPUs). For real concurrency, switch to an external queue (Redis + RQ, Celery, or similar) and replace the in-memory <code>_jobs</code> map.</dd>
 <dt><strong>Cannot reach service across hosts</strong></dt>
-<dd>Default is <code>0.0.0.0:8000</code> — confirm firewall and that you ran <code>uvicorn</code> with <code>--host 0.0.0.0</code>. CORS is open by default; lock it down before exposing publicly.</dd>
+<dd>The default bind is <code>127.0.0.1:8000</code>, reachable from this machine only. Start with <code>--host 0.0.0.0</code> and set <code>BFS_API_KEY</code> (see Authentication above), then confirm the firewall allows the port. CORS is closed unless <code>BFS_CORS_ORIGINS</code> is set.</dd>
 <dt><strong>Different output than the CLI for the same parameters</strong></dt>
-<dd>Confirm you are passing every relevant parameter. The <code>PipelineRequestModel</code> in <code>bfs2/service/app.py</code> exposes a curated subset; for full GUI parity, use the Python API with <code>PipelineRequest.from_params()</code> plus a saved CSV.</dd>
+<dd>Confirm you are passing every relevant parameter. The <code>PipelineRequestModel</code> in <code>bfs2/service/app.py</code> exposes a curated subset; for full GUI parity, use the Python API with <code>bfs2.adapters.params_to_pipeline_request()</code> plus a saved CSV (see <a href="#loading-parameters-from-a-saved-csv">Loading parameters from a saved CSV</a>).</dd>
 </dl>
 <hr />
 <h2 id="try-it-with-sample-data">Try it with sample data</h2>
 <blockquote>
 <p><strong>Note:</strong> Replace the <code>/data/bfs_sample/sample.nd2</code> path below with any small ND2/CZI/OME-TIFF/TIFF file you have on hand.</p>
 </blockquote>
-<p>Library — single segmentation call, the simplest end-to-end smoke test:</p>
+<p>Library — single segmentation call, the simplest end-to-end smoke test. Segmentation reads a folder of TIFFs, so point it at a preprocessed scene folder (or any folder of single-timepoint TIFF stacks), not at the raw ND2:</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.api</span><span class="w"> </span><span class="kn">import</span> <span class="n">run_segmentation</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.types.requests</span><span class="w"> </span><span class="kn">import</span> <span class="n">SegmentationRequest</span>
 
 <span class="n">result</span> <span class="o">=</span> <span class="n">run_segmentation</span><span class="p">(</span>
     <span class="n">SegmentationRequest</span><span class="p">(</span>
-        <span class="n">input_path</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">"/data/bfs_sample/sample.nd2"</span><span class="p">),</span>
+        <span class="n">input_path</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">"/data/bfs_sample/tiffs"</span><span class="p">),</span>
         <span class="n">output_dir</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">"/tmp/bfs_sample_api"</span><span class="p">),</span>
         <span class="n">channel</span><span class="o">=</span><span class="s2">"nuclei"</span><span class="p">,</span>
+        <span class="n">nuclei_method</span><span class="o">=</span><span class="s2">"2d_stitched"</span><span class="p">,</span>  <span class="c1"># the default; "3d_flows" for 3-D flow segmentation</span>
         <span class="n">use_gpu</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
     <span class="p">)</span>
 <span class="p">)</span>
@@ -382,6 +461,18 @@ curl<span class="w"> </span>-s<span class="w"> </span>-X<span class="w"> </span>
           <tr><th>SHA</th><th>When</th><th>Change</th></tr>
         </thead>
         <tbody>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/14c0f270896aa4d44e8291e88760fd4e4846c4d0">14c0f27</a></td>
+            <td class="when">2026-10-08</td>
+            <td>docs: step-by-step Claude assistant setup, plain nuclei_method guidance, and the use_3d fix plan (#812)</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/58aa1c0cf43ff13992b63269735ab31b7fc4232e">58aa1c0</a></td>
+            <td class="when">2026-10-08</td>
+            <td>docs: bring the README, roadmap and docs site up to date with v2.36 (#810)</td>
+          </tr>
 
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/37aefe2aa75434b3fb1a65587facd2890464342c">37aefe2</a></td>
@@ -429,11 +520,11 @@ curl<span class="w"> </span>-s<span class="w"> </span>-X<span class="w"> </span>
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
 
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/python-api-and-service%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/python-api-and-service.html&commit=37aefe2aa75434b3fb1a65587facd2890464342c" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/python-api-and-service%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/python-api-and-service.html&commit=14c0f270896aa4d44e8291e88760fd4e4846c4d0" target="_blank" rel="noopener">Suggest changes</a>
 
       </div>
 
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/37aefe2aa75434b3fb1a65587facd2890464342c"><code>37aefe2</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/14c0f270896aa4d44e8291e88760fd4e4846c4d0"><code>14c0f27</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
 
     </section>
 

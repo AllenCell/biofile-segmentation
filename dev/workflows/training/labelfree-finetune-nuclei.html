@@ -14,7 +14,7 @@
       <a href="../home.html">Step-by-step Workflows</a>
       <span>›</span>
       <span>Label-free fine-tune — nuclei (ANM)</span>
-      <span class="version">v2.35.0</span>
+      <span class="version">v2.36.0</span>
     </div>
 
     <div class="eyebrow">BFS2 · training · label-free · train</div>
@@ -3338,7 +3338,7 @@ and re-scoring on the float32 output (<code>caax_texture_objects_f32.csv</code>,
 <h2 id="adapting-this-to-your-own-microscope-dataset">Adapting this to your own microscope dataset</h2>
 <ol>
 <li><strong>Set the channel indices</strong> in <code>processing_parameters.csv</code>: <code>bf_channel_index</code> (input) and <code>nuclei_channel_index</code> (target). Swapping them trains the model backwards.</li>
-<li><strong>Set <code>voxel_z_um</code></strong> and the Cellpose <code>nuclei_model</code> path in the project config — <code>--seg-eval</code> reads these for anisotropy and segmentation.</li>
+<li><strong>Set <code>voxel_z_um</code></strong>, the anisotropy (<code>anisotropy_ratio</code>, or <code>seg_anisotropy_override_value</code> with <code>seg_anisotropy_override</code> on) and the Cellpose nuclei weights path in <code>seg_model_nuc</code> in the project config — <code>--seg-eval</code> reads these for z-centroids, anisotropy and segmentation.</li>
 <li><strong>Provide gold masks</strong> under <code>segmented/&lt;correction&gt;_3d_flows/&lt;scene&gt;/&lt;stem&gt;_cp_masks.tif</code> if you want instance metrics, oversampling, <code>l1_boundary</code>/<code>l1grad_boundary</code> (both take their rim weights from the masks), or <code>--tversky-gate mask</code>. No masks → image metrics only.</li>
 <li><strong>Pin the holdout</strong> with <code>--holdout-stems</code> before you run anything you intend to compare.</li>
 <li><strong>Get the right base checkpoint</strong> — it outweighs every other choice here: pretraining is worth <strong>3× mAP</strong> and <strong>9.6× AP@0.75</strong>, and from-scratch finds only 48% of the nuclei. Then budget epochs over unique voxels (<code>--tile-overlap 0</code>, <code>--n-epochs 100</code>) rather than chasing overlap.</li>
@@ -3387,6 +3387,12 @@ and re-scoring on the float32 output (<code>caax_texture_objects_f32.csv</code>,
           <tr><th>SHA</th><th>When</th><th>Change</th></tr>
         </thead>
         <tbody>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/58aa1c0cf43ff13992b63269735ab31b7fc4232e">58aa1c0</a></td>
+            <td class="when">2026-10-08</td>
+            <td>docs: bring the README, roadmap and docs site up to date with v2.36 (#810)</td>
+          </tr>
 
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/fff8cac1ba7bef8391fa2a5d5a058133a9b357a8">fff8cac</a></td>
@@ -3446,11 +3452,11 @@ and re-scoring on the float32 output (<code>caax_texture_objects_f32.csv</code>,
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
 
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/labelfree-finetune-nuclei%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-nuclei.html&commit=fff8cac1ba7bef8391fa2a5d5a058133a9b357a8" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/labelfree-finetune-nuclei%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-nuclei.html&commit=58aa1c0cf43ff13992b63269735ab31b7fc4232e" target="_blank" rel="noopener">Suggest changes</a>
 
       </div>
 
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/fff8cac1ba7bef8391fa2a5d5a058133a9b357a8"><code>fff8cac</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/58aa1c0cf43ff13992b63269735ab31b7fc4232e"><code>58aa1c0</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
 
     </section>
 

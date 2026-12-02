@@ -54,6 +54,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="..#what-bfs2-does">What BFS2 Does</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#the-gui">The GUI</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="..#pipeline-overview">Pipeline Overview</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="..#recommended-workflow">Recommended Workflow</a>
@@ -313,7 +315,17 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../claude-assistant/">Ask Claude (GUI assistant)</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#what-you-need">What you need</a>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#setup">Setup</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#on-windows">On Windows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#on-macos-or-linux">On macOS or Linux</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#troubleshooting-the-sign-in">Troubleshooting the sign-in</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#other-ways-to-sign-in">Other ways to sign in</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#how-it-works">How it works</a>
     </li>
@@ -324,6 +336,10 @@
     <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#recipes-shipped-with-bfs2">Recipes shipped with BFS2</a>
     </li>
         </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#notes-claude-keeps">Notes Claude keeps</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#report-a-problem">Report a problem</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#denoise-contrast-self-calibrated-by-default">Denoise contrast: self-calibrated by default</a>
     </li>
@@ -363,7 +379,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#import-errors">Import Errors</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#modulenotfounderror-no-module-named-bfs">ModuleNotFoundError: No module named 'BFS'</a>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#modulenotfounderror-no-module-named-bfs2">ModuleNotFoundError: No module named 'bfs2'</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#importerror-dll-load-failed-windows">ImportError: DLL load failed (Windows)</a>
     </li>
@@ -708,7 +724,7 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../labelfree-quickstart-5stack/">Quickstart (Windows): 5-stack label-free (issue #69)</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../labelfree-quickstart-5stack/#prefer-clickable-three-bat-files">Prefer clickable? Three .bat files</a>
+    <li class="toctree-l2"><a class="reference internal" href="../labelfree-quickstart-5stack/#prefer-clickable-numbered-bat-files">Prefer clickable? Numbered .bat files</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../labelfree-quickstart-5stack/#step-0-one-windows-env-that-does-everything">Step 0 — one Windows env that does everything</a>
     </li>
@@ -1228,6 +1244,10 @@
                   <li class="toctree-l1"><a class="reference internal" href="../cli/">CLI Usage</a>
     <ul>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#entry-points">Entry points</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#command-index">Command index</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#portable-training-examples">Portable training examples</a>
     </li>
@@ -1246,6 +1266,10 @@
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#fine-tuning-custom-models-with-bfs-train">Fine-tuning custom models with bfs train</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#label-free-models-bfs-train_labelfree-bfs-train_labelfree_select">Label-free models (bfs train_labelfree, bfs train_labelfree_select)</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#full-single-file-pipeline-from-cli-args">Full single-file pipeline from CLI args</a>
     </li>
@@ -1304,6 +1328,24 @@
     <li class="toctree-l2"><a class="reference internal" href="../cli/#cross-project-denoise-normalisation">Cross-project denoise normalisation</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#viewing-results-in-luxar-gaussian-splats">Viewing results in luxar (Gaussian splats)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#more-commands">More commands</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-run-file-list-and-batch-in-one-step">bfs run - file list and batch in one step</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-merge_fragments-merge-over-segmented-nuclei-in-saved-masks">bfs merge_fragments - merge over-segmented nuclei in saved masks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-review_sheets-review-exported-contact-sheets">bfs review_sheets - review exported contact sheets</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-align-bead-camerachannel-alignment">bfs align - bead camera/channel alignment</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-classify_multi-one-classifier-across-several-projects">bfs classify_multi - one classifier across several projects</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-tune-parameter-sweeps-and-checks">bfs tune - parameter sweeps and checks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#system-commands">System commands</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#troubleshooting">Troubleshooting</a>
         <ul>
@@ -1472,6 +1514,8 @@
     <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#5-spheroid-thickness-metrics-plugin_spheroid_thicknesspy">5. Spheroid Thickness Metrics (plugin_spheroid_thickness.py)</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#6-epithelium-thickness-plugin_epithelium_thicknesspy">6. Epithelium Thickness (plugin_epithelium_thickness.py)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#7-spheroid-migration-null-model-plugin_spheroid_null_modelpy">7. Spheroid Migration Null Model (plugin_spheroid_null_model.py)</a>
     </li>
         </ul>
     </li>
@@ -3213,7 +3257,9 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#version-history">Version History</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#v231x-current">v2.31.x (Current)</a>
+    <li class="toctree-l3"><a class="reference internal" href="#v236x-current">v2.36.x (Current)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#v231x-highlights">v2.31.x highlights</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#v213x-highlights">v2.13.x highlights</a>
     </li>
@@ -3267,14 +3313,16 @@
 <li><strong>Black Reference Subtraction</strong>: Remove camera fixed pattern noise</li>
 <li><strong>Z-Attenuation Correction</strong>: Correct depth-dependent signal loss</li>
 <li><strong>Photobleaching Correction</strong>: Correct time-dependent signal decay</li>
-<li><strong>Cellpose 3 Denoising</strong>: Deep learning-based noise suppression (separate environment)</li>
+<li><strong>Cellpose 3 Denoising</strong>: Deep learning-based noise suppression (separate environment), with optional TensorRT, an optional GPU tiler, and cross-project normalisation so plates from different days share one intensity scale</li>
 <li><strong>3D Bounding Box Cropping</strong>: GPU-accelerated ROI detection for fast testing</li>
 <li><strong>Label-Free Prediction</strong>: Brightfield-to-fluorescence virtual staining using CytoDL DynUNet models</li>
 </ul>
 <h3 id="segmentation">Segmentation<a class="headerlink" href="#segmentation" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>Cellpose 4</strong>: State-of-the-art instance segmentation with CP-SAM generalist model</li>
-<li><strong>Nellie Structure Segmentation</strong>: Multi-scale Frangi filtering for organelle/branch-level labels</li>
+<li><strong>Structure Segmentation</strong>: Nellie (multi-scale Frangi filtering for organelle/branch-level labels, with optional organelle tracking) or MegaSeg, per input and channel, with per-object structure features</li>
+<li><strong>Translation-equivariant tiling</strong>: <code>seg_tile_grid=anchored</code> (default) gives the same masks for the same content wherever the ROI crop places it</li>
+<li><strong>Out-of-core 3-D segmentation</strong>: bounded host memory for volumes larger than RAM (<code>seg_memfix</code>)</li>
 <li><strong>3D Methods</strong>: 2D-stitched and true 3D flow-based segmentation</li>
 <li><strong>ROI Detection</strong>: Automatic tissue region detection with multi-ROI support</li>
 <li><strong>Merged Detection</strong>: Re-segment touching/dividing cells</li>
@@ -3288,6 +3336,7 @@
 <li><strong>Mitosis Detection</strong>: Track cell divisions and lineages</li>
 <li><strong>Physical Units</strong>: Distance metrics in micrometers</li>
 <li><strong>Post-filtering</strong>: Outlier detection, track length filtering</li>
+<li><strong>Out-of-core tracking</strong>: frames larger than memory are read in z-slabs (<code>track_ooc</code>); intensity images, when supplied, must be 8- or 16-bit, and every axis must be under 2^24 voxels, or the out-of-core run fails</li>
 </ul>
 <h3 id="feature-extraction">Feature Extraction<a class="headerlink" href="#feature-extraction" title="Permanent link">&para;</a></h3>
 <ul>
@@ -3305,7 +3354,7 @@
 </ul>
 <h3 id="postprocessing">Postprocessing<a class="headerlink" href="#postprocessing" title="Permanent link">&para;</a></h3>
 <ul>
-<li><strong>OME-Zarr Conversion</strong>: Auto-discovery and conversion of all output folders</li>
+<li><strong>OME-Zarr Conversion</strong>: Auto-discovery and conversion of all output folders, streamed in z-slabs, chunked for fast reading (~16 MB chunks by default)</li>
 <li><strong>Manifest Generation</strong>: YAML/CSV cataloguing of pipeline outputs</li>
 <li><strong>Network Copy</strong>: Parallel copy to shared storage</li>
 <li><strong>Plugin System</strong>: Custom postprocessing analyses with GUI and CLI integration</li>
@@ -3315,8 +3364,10 @@
 <li><strong>ND2</strong> (Nikon NIS-Elements)</li>
 <li><strong>CZI</strong> (Zeiss)</li>
 <li><strong>OME-TIFF</strong> (Open Microscopy Environment)</li>
-<li><strong>Multi-page TIFF</strong></li>
+<li><strong>Multi-page TIFF</strong> and folders of TIFFs</li>
+<li><strong>Zeiss LSM</strong>, <strong>OME-Zarr/Zarr</strong>, <strong>DeltaVision</strong> (<code>.dv</code>/<code>.r3d</code>)</li>
 <li><strong>S3/HTTPS URLs</strong> (cloud storage, streamed via byte-range requests)</li>
+<li>More formats through optional bioio plugins; <code>bfs formats</code> lists what an install can read</li>
 </ul>
 <h2 id="system-requirements">System Requirements<a class="headerlink" href="#system-requirements" title="Permanent link">&para;</a></h2>
 <h3 id="minimum">Minimum<a class="headerlink" href="#minimum" title="Permanent link">&para;</a></h3>
@@ -3335,15 +3386,28 @@
 </ul>
 <h2 id="version-history">Version History<a class="headerlink" href="#version-history" title="Permanent link">&para;</a></h2>
 <p>For the per-release changelog see <a href="../CHANGELOG/"><code>docs/CHANGELOG.md</code></a>.</p>
-<h3 id="v231x-current">v2.31.x (Current)<a class="headerlink" href="#v231x-current" title="Permanent link">&para;</a></h3>
+<h3 id="v236x-current">v2.36.x (Current)<a class="headerlink" href="#v236x-current" title="Permanent link">&para;</a></h3>
+<ul>
+<li>PyTorch 2.14.1 (CUDA 13.2, or 13.0 fallback), TensorRT 11.1, torch-tensorrt 2.14, napari 0.9</li>
+<li>Translation-equivariant Cellpose segmentation, on by default (<code>seg_tile_grid=anchored</code>)</li>
+<li>Out-of-core Cellpose 3-D segmentation and tracking for volumes and frames larger than memory;
+  streaming preprocessing, features, classification and OME-Zarr conversion for 100+ Gvox volumes</li>
+<li>Cross-project denoise normalisation; optional GPU tiler for Cellpose 3 denoise</li>
+<li>Structure masks per input and engine, per-object structure features, Nellie organelle tracking</li>
+<li><code>expand_cells</code> boundary mode</li>
+<li>CZI from <code>s3://</code> without the GPL extra; 2-D CZI; single-plane ND2 without z spacing</li>
+<li>Branded Windows installer: Start Menu and Desktop shortcuts, own app window, uninstall from Settings &gt; Apps</li>
+<li>btrack dropped; <code>seg_compile_model</code> removed</li>
+<li>About 12,200 test functions across 648 files, CI on Ubuntu and Windows (Python 3.13)</li>
+<li>Parameter guide auto-generated from <code>bfs2/config/_default_params.py</code> (808 parameters)</li>
+</ul>
+<h3 id="v231x-highlights">v2.31.x highlights<a class="headerlink" href="#v231x-highlights" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Blocking <code>mypy</code> gate in CI — 454 findings cleared, no per-module overrides</li>
 <li>Reproducible GPU performance benchmark harness — see <a href="../performance-benchmark/">Performance Benchmark</a></li>
 <li>Broadened microscope-format coverage via the bioio plugin ecosystem (<code>bfs formats</code>)</li>
 <li>Measured timelapse intervals from ND2/CZI acquisition times (<code>bfs profile-timing</code>)</li>
 <li>Parameter registry audit: every pipeline- and UI-read key registered, dead keys removed</li>
-<li>9,500+ tests across 464 files, CI on Ubuntu and Windows (Python 3.13)</li>
-<li>Parameter guide auto-generated from <code>bfs2/config/_default_params.py</code> (724 parameters)</li>
 </ul>
 <h3 id="v213x-highlights">v2.13.x highlights<a class="headerlink" href="#v213x-highlights" title="Permanent link">&para;</a></h3>
 <ul>

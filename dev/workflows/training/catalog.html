@@ -14,7 +14,7 @@
       <a href="../home.html">Step-by-step Workflows</a>
       <span>›</span>
       <span>Training recipes</span>
-      <span class="version">v2.35.0</span>
+      <span class="version">v2.36.0</span>
     </div>
 
     <div class="eyebrow">BFS2 · training examples</div>
@@ -189,6 +189,13 @@ bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w
 <p>The parent folder receives <code>dry_run_all.json</code> and <code>dry_run_all.csv</code> (or a recipe-specific filename). Each record includes commands, elapsed time, verified outputs, errors and <strong>not-run</strong> items. A nonzero command exit signals failure; read the named stage log. The report never treats an ID-only feature table, missing output or failed subprocess as success.</p>
 <p>The CPU exercise uses reference masks, so <strong>Cellpose segmentation, label-free inference and neural model fitting are not executed</strong>. Label-free preflight uses the real <code>train_labelfree --init scratch --dry-run=True</code> path, writes its training list and exported recipe, and checks that <code>example_03</code> is excluded from training. No checkpoint or training-quality claim is produced. The simple classifier demonstration uses its teaching labels again for prediction; its result is not a held-out accuracy estimate or a validated mitosis detector. Tuning produces candidate configurations without choosing a model or winner.</p>
 <p>For the GUI, select a generated recipe project, import its completed parameter CSV and load its file list. Features and Track already point to the reference masks. Run the dry run first for the sorting exercise, then import its generated <code>configs/sorting_parameters.csv</code> to use the real predictions and selected nuclear centroids in Plugins. The spheroid preset explicitly selects extracted images, reference masks and plugin label outputs for local export; original multi-axis source TIFFs remain in <code>input/</code>.</p>
+<h3 id="shipped-recipes-bound-to-real-example-data">Shipped recipes bound to real example data</h3>
+<p>Separately from the synthetic packs, BFS ships recipes under <code>bfs2/recipe_library/&lt;recipe&gt;/</code>: a guide's processing settings bound to a real example dataset read from <code>s3://</code> or <code>https://</code> URLs, with the evidence its author recorded. <code>bfs recipes list</code> shows each one's status, run evidence and example data; <code>bfs recipes check &lt;recipe&gt;</code> reads the metadata of every input (exit 1 when one cannot be read); <code>bfs recipes prepare &lt;recipe&gt; &lt;project&gt;</code> writes <code>configs/processing_parameters.csv</code> and <code>paths_csv/file_list.csv</code> into a new project and prints the <code>bfs batch</code> command to run it.</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>recipes<span class="w"> </span>list
+bfs<span class="w"> </span>recipes<span class="w"> </span>check<span class="w"> </span>40x-spinning-disk-seg-track
+bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>40x-spinning-disk-seg-track<span class="w"> </span>my-40x
+</code></pre></div>
+<p>Today the library holds one recipe, <code>40x-spinning-disk-seg-track</code>, with status <strong>draft</strong>: the guide's starter settings bound to its example ND2, not yet run to a validated result. Its input is readable with AWS credentials until the paper is published, and anonymously afterwards. See <a href="../../cli/#shipped-recipes-training-guide-examples">the CLI reference</a> for <code>bfs recipes draft</code> and <code>bfs recipes export</code>, which guide authors use to add or validate recipes.</p>
 <h3 id="moving-from-examples-to-real-data">Moving from examples to real data</h3>
 <p>The acquisition guides below use their general starter presets, whose channels and calibration must be filled from your own data. Keep the generated example CSVs specific to the example images. For public microscopy, <a href="https://www.allencell.org/data-downloading.html">Allen Cell downloads</a> and the <a href="https://cfe.allencell.org/">Cell Feature Explorer</a> provide source data and access instructions. <a href="https://celltrackingchallenge.net/datasets/">Cell Tracking Challenge datasets</a> provide their own access and usage terms; they are not copied into these packs. Record the dataset version and license, verify axes and channels, and follow each recipe’s real-data verification checklist.</p>
 <h2 id="how-to-use-a-recipe">How to use a recipe</h2>
@@ -201,6 +208,7 @@ bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w
 <li>Complete the recipe's verification checklist on your outputs, including a held-out scene when tuning or training. Preserve baseline results before a deliberate rerun.</li>
 <li>Record BFS/model versions, inputs, effective parameters, elapsed time, reviewed overlays, error counts, and unresolved limitations. Export the board record when reporting completion.</li>
 </ol>
+<p>Since 2.36.0, segmentation defaults to <code>seg_tile_grid=anchored</code>, which changes the masks. The recipe presets carry no <code>seg_tile_grid</code> row, so they get the new default; loading a CSV that has segmentation rows but no <code>seg_tile_grid</code> row logs a warning saying so. Measured results recorded in a guide before that release were segmented with Cellpose's own tiling; set <code>seg_tile_grid=cellpose</code> in the project CSV to reproduce them.</p>
 <p>The guides are implemented workflows. Dataset-specific performance remains something to measure: successful execution, a populated table, or a high object count does not by itself establish biological accuracy. New plugin measurements have analytic regression tests; real-data validation still uses the evidence described in each recipe.</p>
 <h2 id="contributing-a-recipe">Contributing a recipe</h2>
 <p>Follow <a href="https://github.com/AllenCell/biofile-segmentation/blob/main/CONTRIBUTING-WORKFLOWS.md">the workflow contribution guide</a> in the repository. Edit Markdown and presets, validate parameter names and commands, regenerate the sibling HTML and board with <code>python scripts/build_workflow_html.py</code>, and commit source and generated files together.</p>
@@ -213,6 +221,12 @@ bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w
           <tr><th>SHA</th><th>When</th><th>Change</th></tr>
         </thead>
         <tbody>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/58aa1c0cf43ff13992b63269735ab31b7fc4232e">58aa1c0</a></td>
+            <td class="when">2026-10-08</td>
+            <td>docs: bring the README, roadmap and docs site up to date with v2.36 (#810)</td>
+          </tr>
 
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/9f94197104a1004e5919c9722bfc77195be383ba">9f94197</a></td>
@@ -260,11 +274,11 @@ bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
 
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/catalog%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/catalog.html&commit=9f94197104a1004e5919c9722bfc77195be383ba" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/catalog%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/catalog.html&commit=58aa1c0cf43ff13992b63269735ab31b7fc4232e" target="_blank" rel="noopener">Suggest changes</a>
 
       </div>
 
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/9f94197104a1004e5919c9722bfc77195be383ba"><code>9f94197</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/58aa1c0cf43ff13992b63269735ab31b7fc4232e"><code>58aa1c0</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
 
     </section>
 

@@ -54,6 +54,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="..#what-bfs2-does">What BFS2 Does</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#the-gui">The GUI</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="..#pipeline-overview">Pipeline Overview</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="..#recommended-workflow">Recommended Workflow</a>
@@ -313,7 +315,17 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../claude-assistant/">Ask Claude (GUI assistant)</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#what-you-need">What you need</a>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#setup">Setup</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#on-windows">On Windows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#on-macos-or-linux">On macOS or Linux</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#troubleshooting-the-sign-in">Troubleshooting the sign-in</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#other-ways-to-sign-in">Other ways to sign in</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#how-it-works">How it works</a>
     </li>
@@ -324,6 +336,10 @@
     <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#recipes-shipped-with-bfs2">Recipes shipped with BFS2</a>
     </li>
         </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#notes-claude-keeps">Notes Claude keeps</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#report-a-problem">Report a problem</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#denoise-contrast-self-calibrated-by-default">Denoise contrast: self-calibrated by default</a>
     </li>
@@ -363,7 +379,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#import-errors">Import Errors</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#modulenotfounderror-no-module-named-bfs">ModuleNotFoundError: No module named 'BFS'</a>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#modulenotfounderror-no-module-named-bfs2">ModuleNotFoundError: No module named 'bfs2'</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#importerror-dll-load-failed-windows">ImportError: DLL load failed (Windows)</a>
     </li>
@@ -708,7 +724,7 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../labelfree-quickstart-5stack/">Quickstart (Windows): 5-stack label-free (issue #69)</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../labelfree-quickstart-5stack/#prefer-clickable-three-bat-files">Prefer clickable? Three .bat files</a>
+    <li class="toctree-l2"><a class="reference internal" href="../labelfree-quickstart-5stack/#prefer-clickable-numbered-bat-files">Prefer clickable? Numbered .bat files</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../labelfree-quickstart-5stack/#step-0-one-windows-env-that-does-everything">Step 0 — one Windows env that does everything</a>
     </li>
@@ -1228,6 +1244,10 @@
                   <li class="toctree-l1"><a class="reference internal" href="../cli/">CLI Usage</a>
     <ul>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#entry-points">Entry points</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#command-index">Command index</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#portable-training-examples">Portable training examples</a>
     </li>
@@ -1246,6 +1266,10 @@
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#fine-tuning-custom-models-with-bfs-train">Fine-tuning custom models with bfs train</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#label-free-models-bfs-train_labelfree-bfs-train_labelfree_select">Label-free models (bfs train_labelfree, bfs train_labelfree_select)</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#full-single-file-pipeline-from-cli-args">Full single-file pipeline from CLI args</a>
     </li>
@@ -1304,6 +1328,24 @@
     <li class="toctree-l2"><a class="reference internal" href="../cli/#cross-project-denoise-normalisation">Cross-project denoise normalisation</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#viewing-results-in-luxar-gaussian-splats">Viewing results in luxar (Gaussian splats)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#more-commands">More commands</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-run-file-list-and-batch-in-one-step">bfs run - file list and batch in one step</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-merge_fragments-merge-over-segmented-nuclei-in-saved-masks">bfs merge_fragments - merge over-segmented nuclei in saved masks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-review_sheets-review-exported-contact-sheets">bfs review_sheets - review exported contact sheets</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-align-bead-camerachannel-alignment">bfs align - bead camera/channel alignment</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-classify_multi-one-classifier-across-several-projects">bfs classify_multi - one classifier across several projects</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-tune-parameter-sweeps-and-checks">bfs tune - parameter sweeps and checks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#system-commands">System commands</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#troubleshooting">Troubleshooting</a>
         <ul>
@@ -1472,6 +1514,8 @@
     <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#5-spheroid-thickness-metrics-plugin_spheroid_thicknesspy">5. Spheroid Thickness Metrics (plugin_spheroid_thickness.py)</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#6-epithelium-thickness-plugin_epithelium_thicknesspy">6. Epithelium Thickness (plugin_epithelium_thickness.py)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#7-spheroid-migration-null-model-plugin_spheroid_null_modelpy">7. Spheroid Migration Null Model (plugin_spheroid_null_model.py)</a>
     </li>
         </ul>
     </li>
@@ -3213,7 +3257,9 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../about/#version-history">Version History</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../about/#v231x-current">v2.31.x (Current)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#v236x-current">v2.36.x (Current)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#v231x-highlights">v2.31.x highlights</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../about/#v213x-highlights">v2.13.x highlights</a>
     </li>
@@ -3375,6 +3421,11 @@ mirror). It queries FMS by plate barcode and writes a full BFS filelist per run 
 <td>Explicit <code>channels_to_process</code> (<code>all</code> or <code>0,1,3</code>); overrides name-exclusion.</td>
 </tr>
 <tr>
+<td><code>--channels-scope</code></td>
+<td><code>fl+bf</code></td>
+<td>Which roles land in the params CSV's <code>channels_to_process</code>: <code>fl+bf</code> (every non-empty channel) or <code>fl</code> (fluorescence only; brightfield stays in <code>Raw_Crop</code>).</td>
+</tr>
+<tr>
 <td><code>--file-type</code></td>
 <td><code>nd2,czi</code></td>
 <td>Which FMS file types count as positions (<code>--all</code> keeps everything).</td>
@@ -3390,6 +3441,11 @@ mirror). It queries FMS by plate barcode and writes a full BFS filelist per run 
 <td>Mark only the first N rows <code>selected=True</code> — handy for a small test run.</td>
 </tr>
 <tr>
+<td><code>--limit N</code></td>
+<td>all</td>
+<td>Cap the number of files returned from FMS.</td>
+</tr>
+<tr>
 <td><code>--env</code></td>
 <td><code>prod</code></td>
 <td>FMS environment (<code>prod</code>/<code>stg</code>/<code>dev</code>).</td>
@@ -3398,6 +3454,11 @@ mirror). It queries FMS by plate barcode and writes a full BFS filelist per run 
 <td><code>--dry-run-count</code></td>
 <td>off</td>
 <td>Query + print counts/paths/channels, write nothing.</td>
+</tr>
+<tr>
+<td><code>--python</code></td>
+<td>—</td>
+<td>Re-run under an external Python that has FMS and <code>\\allen</code> access (for WSL2); also read from <code>$BFS_WIN_PYTHON</code>.</td>
 </tr>
 </tbody>
 </table>
@@ -3606,7 +3667,7 @@ established, on that project:</p>
 <li><code>--scope both</code> plans <strong>per-barcode</strong> models (one project each) <strong>and</strong> a <strong>pooled</strong> model (all projects together), for <strong>both</strong> compartments.</li>
 <li><code>--target beaker</code> emits the commands for the cluster instead of running locally; <code>--dry-run</code> previews only.</li>
 <li><code>--params-csv</code> copies the per-barcode params into each <code>&lt;project&gt;/configs/processing_parameters.csv</code> if missing — training reads it for <code>bf_channel_index</code> (input) and <code>nuclei_channel_index</code>/<code>cyto_channel_index</code> (target).</li>
-<li><strong>Few-position plates:</strong> <code>--test-split</code> defaults to <code>0.1</code>; on a 2–3 position plate that floors to <strong>0</strong> held-out volumes (metrics come back <code>None</code> and the ranking is trivial). Raise it (e.g. <code>--test-split 0.5</code>) so the split yields ≥1 test volume.</li>
+<li><strong>Few-position plates:</strong> <code>--test-split</code> defaults to <code>0.2</code>, and the held-out count is <code>round(n_volumes * test_split)</code>, so a 2-position plate gets <strong>0</strong> held-out volumes (metrics come back <code>None</code> and the ranking is trivial). Raise it (e.g. <code>--test-split 0.5</code>) so the split yields ≥1 test volume.</li>
 <li><strong>Seg-eval bundle per candidate (on by default).</strong> Every ranked candidate — each base checkpoint AND the auto from-scratch model — gets its own sub-folder with the full held-out validation bundle, identical to a single <code>bfs train_labelfree</code> run: <code>recipe.md</code>/<code>recipe.txt</code>/<code>run.sh</code> (the exact command that reproduces it), <code>training_report.*</code>, <code>config.yaml</code>, <code>loss_curve.png</code>, <code>z_profile.*</code>, and the seg-eval 3Ds (<code>accuracy_vs_iou.csv/.png</code>, <code>volumetric_object_eval.csv</code>, <code>accuracy_vs_depth_and_cnr.csv</code>, <code>accuracy_vs_zcentroid.*</code>, <code>accuracy_vs_cnr.*</code>) plus predicted stacks. So each candidate can be <strong>validated on the held-out volumes</strong>, not just compared on the regression ranking metric. Defaults to <code>--seg-eval-out-max-percentile 99.5</code> (the experiment recipe's white-point); pass <code>--no-seg-eval</code> for a faster ranking-only pass. Seg-eval needs the project's gold masks + a resolvable Cellpose model in the config.</li>
 </ul>
 <p><strong>Validated end-to-end</strong> on the 2-position test plate (1 epoch, <code>--test-split 0.5</code>, seg-eval on): fine-tuning

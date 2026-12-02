@@ -54,6 +54,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="..#what-bfs2-does">What BFS2 Does</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#the-gui">The GUI</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="..#pipeline-overview">Pipeline Overview</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="..#recommended-workflow">Recommended Workflow</a>
@@ -313,7 +315,17 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../claude-assistant/">Ask Claude (GUI assistant)</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#what-you-need">What you need</a>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#setup">Setup</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#on-windows">On Windows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#on-macos-or-linux">On macOS or Linux</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#troubleshooting-the-sign-in">Troubleshooting the sign-in</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#other-ways-to-sign-in">Other ways to sign in</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#how-it-works">How it works</a>
     </li>
@@ -324,6 +336,10 @@
     <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#recipes-shipped-with-bfs2">Recipes shipped with BFS2</a>
     </li>
         </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#notes-claude-keeps">Notes Claude keeps</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#report-a-problem">Report a problem</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#denoise-contrast-self-calibrated-by-default">Denoise contrast: self-calibrated by default</a>
     </li>
@@ -363,7 +379,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#import-errors">Import Errors</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#modulenotfounderror-no-module-named-bfs">ModuleNotFoundError: No module named 'BFS'</a>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#modulenotfounderror-no-module-named-bfs2">ModuleNotFoundError: No module named 'bfs2'</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#importerror-dll-load-failed-windows">ImportError: DLL load failed (Windows)</a>
     </li>
@@ -708,7 +724,7 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../labelfree-quickstart-5stack/">Quickstart (Windows): 5-stack label-free (issue #69)</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../labelfree-quickstart-5stack/#prefer-clickable-three-bat-files">Prefer clickable? Three .bat files</a>
+    <li class="toctree-l2"><a class="reference internal" href="../labelfree-quickstart-5stack/#prefer-clickable-numbered-bat-files">Prefer clickable? Numbered .bat files</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../labelfree-quickstart-5stack/#step-0-one-windows-env-that-does-everything">Step 0 — one Windows env that does everything</a>
     </li>
@@ -1228,6 +1244,10 @@
                   <li class="toctree-l1"><a class="reference internal" href="../cli/">CLI Usage</a>
     <ul>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#entry-points">Entry points</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#command-index">Command index</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#portable-training-examples">Portable training examples</a>
     </li>
@@ -1246,6 +1266,10 @@
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#fine-tuning-custom-models-with-bfs-train">Fine-tuning custom models with bfs train</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#label-free-models-bfs-train_labelfree-bfs-train_labelfree_select">Label-free models (bfs train_labelfree, bfs train_labelfree_select)</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#full-single-file-pipeline-from-cli-args">Full single-file pipeline from CLI args</a>
     </li>
@@ -1304,6 +1328,24 @@
     <li class="toctree-l2"><a class="reference internal" href="../cli/#cross-project-denoise-normalisation">Cross-project denoise normalisation</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#viewing-results-in-luxar-gaussian-splats">Viewing results in luxar (Gaussian splats)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#more-commands">More commands</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-run-file-list-and-batch-in-one-step">bfs run - file list and batch in one step</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-merge_fragments-merge-over-segmented-nuclei-in-saved-masks">bfs merge_fragments - merge over-segmented nuclei in saved masks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-review_sheets-review-exported-contact-sheets">bfs review_sheets - review exported contact sheets</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-align-bead-camerachannel-alignment">bfs align - bead camera/channel alignment</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-classify_multi-one-classifier-across-several-projects">bfs classify_multi - one classifier across several projects</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-tune-parameter-sweeps-and-checks">bfs tune - parameter sweeps and checks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#system-commands">System commands</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#troubleshooting">Troubleshooting</a>
         <ul>
@@ -1472,6 +1514,8 @@
     <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#5-spheroid-thickness-metrics-plugin_spheroid_thicknesspy">5. Spheroid Thickness Metrics (plugin_spheroid_thickness.py)</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#6-epithelium-thickness-plugin_epithelium_thicknesspy">6. Epithelium Thickness (plugin_epithelium_thickness.py)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#7-spheroid-migration-null-model-plugin_spheroid_null_modelpy">7. Spheroid Migration Null Model (plugin_spheroid_null_model.py)</a>
     </li>
         </ul>
     </li>
@@ -3213,7 +3257,9 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../about/#version-history">Version History</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../about/#v231x-current">v2.31.x (Current)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#v236x-current">v2.36.x (Current)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#v231x-highlights">v2.31.x highlights</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../about/#v213x-highlights">v2.13.x highlights</a>
     </li>
@@ -3271,13 +3317,18 @@ viewer sit side by side: select tracks in the dashboard and the <strong>same</st
 window filters to them — no relaunch.</p>
 <hr />
 <h2 id="requirements">Requirements<a class="headerlink" href="#requirements" title="Permanent link">&para;</a></h2>
-<p>The Data Viewer is gated behind the <code>analytics</code> optional dependency group:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>-e<span class="w"> </span><span class="s2">".[analytics]"</span><span class="w">   </span><span class="c1"># duckdb, pyarrow, dash, pywebview (+plotly via dash)</span>
+<p>The Data Viewer is gated behind the <code>analytics</code> optional dependency group. The Windows
+installer and the <code>headless</code> extra already include it; for a manual checkout:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>-e<span class="w"> </span><span class="s2">".[analytics]"</span>
 </code></pre></div>
 <ul>
 <li><strong>DuckDB + PyArrow</strong> — fast, zero-copy reads of the feature/tracking/classification
   tables (parquet, CSV, or a mix).</li>
 <li><strong>Dash + Plotly</strong> — the interactive charts and the standalone HTML export.</li>
+<li><strong>Dash Mantine Components, dash-iconify, dash-ag-grid, dash-dynamic-grid-layout</strong> — the
+  control rail, icons, data table and the draggable, resizable panel grid.</li>
+<li><strong>kaleido</strong> — PNG/SVG figure export. Without it, HTML export still works and PNG/SVG
+  report why they could not run.</li>
 <li><strong>pywebview</strong> — renders the dashboard in a native desktop window. On Linux it needs a
   webview backend (GTK or Qt WebEngine); on Windows it uses the built‑in WebView2. If
   <code>pywebview</code> is unavailable the dashboard still serves over <code>http://127.0.0.1:&lt;port&gt;</code>
@@ -3288,57 +3339,67 @@ window filters to them — no relaunch.</p>
 <hr />
 <h2 id="opening-the-data-viewer">Opening the Data Viewer<a class="headerlink" href="#opening-the-data-viewer" title="Permanent link">&para;</a></h2>
 <ol>
-<li>Launch the GUI: <code>streamlit run BFS.py</code>.</li>
+<li>Launch the GUI (the <strong>BFS2</strong> Start Menu shortcut, <code>bfs2-ui</code>, or <code>streamlit run BFS.py</code>;
+   see <a href="../quickstart/#1-launch-the-gui">Quick Start</a>).</li>
 <li>Go to <strong>Visualize → Napari Viewer</strong>.</li>
 <li>Select your <strong>image</strong> and <strong>mask</strong> sources in the existing multiselectors. These
    accept legacy per‑timepoint <strong>TIF</strong> folders <em>and</em> <strong>OME‑Zarr</strong> pyramids — the
-   viewer is source‑agnostic and zarr loads faster.</li>
-<li>Check <strong>“Data Viewer (interactive analysis window)”</strong>. The launcher panel appears.</li>
+   viewer is source‑agnostic and zarr loads faster. The Data Viewer needs only a
+   features table, so it stays available when no mask source is selected.</li>
+<li>Check <strong>“Data Viewer (interactive analysis window)”</strong>. The launcher panel appears; it
+   says whether the window is running (and on which port).</li>
 <li>Click <strong>Open Data Viewer</strong>. A native window opens with the dashboard.</li>
-<li>Re‑pick sources/scene and click <strong>Update</strong> to refresh the existing window; <strong>Stop</strong>
-   closes it. The window is <strong>persistent</strong> for the session and heartbeat‑guarded
+<li>Re‑pick sources/scene and click <strong>Update Data Viewer</strong> to refresh the existing window;
+   <strong>Stop</strong> closes it. The window is <strong>persistent</strong> for the session and heartbeat‑guarded
    (if you close it, the next Open relaunches it).</li>
 </ol>
+<p>If <strong>Enable Annotation Mode</strong> is on in the Visualize tab, the napari window the Data
+Viewer opens starts with the annotation interface, the custom classes, and the
+annotation file picked under <em>Load from Annotation File</em> (or a new file), so
+mis‑classified cells can be corrected from the dashboard.</p>
 <p>The results tables (<code>features/</code>, <code>tracked/</code>, <code>classification/</code>) are read from the
 project root for <strong>both</strong> TIF and zarr projects — postprocessing does not copy them
 into <code>ZarrOut/</code>, so the same data layer serves both.</p>
 <hr />
 <h2 id="using-the-dashboard">Using the dashboard<a class="headerlink" href="#using-the-dashboard" title="Permanent link">&para;</a></h2>
-<p>The dashboard exposes a <strong>chart‑type registry</strong> over the merged track table:</p>
+<p>The dashboard has a header with a theme toggle, a collapsible control rail on the left,
+and a main area of panels: KPI cards, the main chart, a lineage tree and a paginated data
+table. Panels can be dragged and resized (<strong>Add panel</strong>, <strong>Even split</strong>, <strong>Restore
+layout</strong>). Chart, KPIs and table update together.</p>
 <table>
 <thead>
 <tr>
-<th>Control</th>
-<th>What it does</th>
+<th>Rail section</th>
+<th>Controls</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><strong>Chart type</strong></td>
-<td><code>scatter</code>, <code>line</code>, <code>line+markers</code>, <code>trellis</code> (small multiples, one panel per track), <code>histogram</code>, <code>box</code>, <code>violin</code>, <code>bar</code>, <code>stacked_area</code> (e.g. class proportion vs time).</td>
+<td><strong>Data</strong></td>
+<td><strong>Scene</strong>, <strong>Max tracks to plot</strong>, <strong>Tracks</strong> (narrow to specific track IDs, or leave empty for all)</td>
 </tr>
 <tr>
-<td><strong>X / Y</strong></td>
-<td>Any column for X (default <code>timepoint</code>) and any numeric feature for Y (e.g. <code>volume</code>).</td>
+<td><strong>Classifier</strong></td>
+<td><strong>Prediction run</strong> (which predictions file to use), <strong>Compare classifiers</strong> (add runs to compare)</td>
 </tr>
 <tr>
-<td><strong>Color by</strong></td>
-<td>Any categorical column (e.g. <code>predicted_class</code>). Colors are stable across reruns and exports.</td>
+<td><strong>Chart</strong></td>
+<td><strong>Type</strong> (<code>scatter</code>, <code>line</code>, <code>line+markers</code>, <code>trellis</code> — small multiples, one panel per track — <code>scatter3d</code>, <code>histogram</code>, <code>box</code>, <code>violin</code>, <code>bar</code>, <code>stacked_area</code>), <strong>X axis</strong> (default <code>timepoint</code>), <strong>Y (features)</strong> (one or more numeric features), <strong>Color by</strong> (any categorical column, e.g. <code>predicted_class</code>; colors are stable across reruns and exports), <strong>Facet by</strong> (for <code>trellis</code>, default <code>track_id</code>), <strong>Marker size</strong>, <strong>Trellis columns</strong>, <strong>Timelapse interval (min/frame)</strong> and <strong>X units</strong>, and <em>Grey context dots</em></td>
 </tr>
 <tr>
-<td><strong>Facet by</strong></td>
-<td>Column to split <code>trellis</code> panels on (defaults to <code>track_id</code>).</td>
+<td><strong>Filters</strong></td>
+<td>Spatial zone (<strong>Select zone</strong>), <strong>Class</strong>, <strong>Confidence</strong>, <strong>Timepoint</strong>, numeric filters on any feature (<strong>Add numeric filter</strong>), a category filter column; <strong>Quality control</strong>: <strong>Outlier rule (× median volume)</strong> and <strong>Outlier direction</strong> (shown when a volume column exists), <strong>Min track length</strong>, <strong>QC mode</strong> (<em>Exclude</em> or <em>Show only</em>), <strong>Export outliers (CSV)</strong>, <strong>Reset filters</strong></td>
 </tr>
 <tr>
-<td><strong>Scene</strong></td>
-<td>Position/scene to load.</td>
-</tr>
-<tr>
-<td><strong>Tracks</strong></td>
-<td>Narrow to specific track IDs, or leave empty for all.</td>
+<td><strong>Actions</strong></td>
+<td><strong>Visualize in napari</strong>, figure export (<strong>HTML</strong>, <strong>PNG</strong>, <strong>SVG</strong>), <strong>Export MP4 (selected track)</strong> with its <strong>FPS</strong></td>
 </tr>
 </tbody>
 </table>
+<p><strong>Presets.</strong> Above the panels, <strong>Save preset</strong> / <strong>Load preset</strong> / <strong>Delete</strong> store named
+views (panels, layout, axes, color, binning and filters) in
+<code>&lt;project&gt;/.data_viewer/presets.json</code>; <strong>Set as default</strong> loads the current view on the
+next launch; <strong>Export to file</strong> / <strong>Import from file</strong> share a view as a <code>.json</code> file.</p>
 <p><strong>Selecting tracks → napari.</strong> On the <em>selectable</em> chart types (<code>scatter</code>, <code>line</code>,
 <code>line+markers</code>, <code>trellis</code>) every point carries its <code>track_id</code> as <code>customdata</code>.
 Click / box / lasso‑select points, then press <strong>Visualize in napari</strong>: the selected
@@ -3346,14 +3407,21 @@ track IDs are written to the IPC command channel and the napari viewer filters t
 exactly those tracks. Select a different set and it re‑filters the same window.</p>
 <hr />
 <h2 id="exports">Exports<a class="headerlink" href="#exports" title="Permanent link">&para;</a></h2>
+<p>Figure, MP4 and outlier exports are written under <code>&lt;project&gt;/visualizations/exports/</code> and
+also downloaded by the browser; the status line names the written file.</p>
 <ul>
-<li><strong>Interactive HTML</strong> — exports the current figure as a standalone, fully interactive
-  Plotly HTML file (Plotly JS via CDN).</li>
+<li><strong>HTML / PNG / SVG</strong> — the current figure, as a standalone, fully interactive Plotly
+  HTML file (Plotly JS via CDN), or as a static image (PNG/SVG need <code>kaleido</code>).</li>
 <li><strong>Per‑track MP4</strong> — for a single selected track, renders a cropped orthogonal
   (xy / xz / yz) max‑projection movie that <strong>follows the track over time</strong> with its
   mask contour drawn, beside a <strong>synced feature‑vs‑time plot with a moving playhead</strong>.
-  Frames are written via <code>imageio-ffmpeg</code>; output is capped at <code>MAX_EXPORT_FRAMES</code>
-  (600) frames.</li>
+  It runs in the background; <strong>FPS</strong> sets the playback rate (default 7, 1–60). Frames are
+  written via <code>imageio-ffmpeg</code>; output is capped at <code>MAX_EXPORT_FRAMES</code> (600) frames.</li>
+<li><strong>Outliers (CSV)</strong> — two timestamped files: the short tracks
+  (<code>qc_short_tracks_&lt;timestamp&gt;.csv</code>) and the track/timepoint rows the outlier rule flags
+  (<code>qc_outlier_rows_&lt;timestamp&gt;.csv</code>).</li>
+<li><strong>Data table</strong> — <strong>Export CSV</strong> on a table panel downloads that table's rows through the
+  browser.</li>
 </ul>
 <hr />
 <h2 id="how-it-works-architecture">How it works (architecture)<a class="headerlink" href="#how-it-works-architecture" title="Permanent link">&para;</a></h2>
@@ -3395,7 +3463,7 @@ thin), so it can be reused and is unit‑tested without a running server.</p>
 </tr>
 <tr>
 <td><code>DataSources</code> (frozen dataclass)</td>
-<td><code>features_glob</code>, <code>features_is_parquet</code>, <code>lut_globs</code>, <code>predictions_globs</code>, <code>mtime_signature</code>; <code>.has_features()</code>.</td>
+<td><code>features_glob</code>, <code>features_is_parquet</code>, <code>lut_globs</code>, <code>tracking_stats_globs</code>, <code>predictions_globs</code>, <code>predictions_name</code>, <code>extra_predictions</code>, <code>mtime_signature</code>, <code>project_root</code>; <code>.has_features</code>.</td>
 </tr>
 <tr>
 <td><code>TrackDataStore(sources)</code></td>
@@ -3462,11 +3530,11 @@ thin), so it can be reused and is unit‑tested without a running server.</p>
 <tbody>
 <tr>
 <td><code>CHART_TYPES</code></td>
-<td>The supported chart‑type strings (see table above).</td>
+<td>The supported chart‑type strings (see <em>Using the dashboard</em>).</td>
 </tr>
 <tr>
 <td><code>ChartSpec</code> (dataclass)</td>
-<td>Declarative chart description: <code>chart_type</code>, <code>x</code>, <code>y</code>, <code>color_by</code>, <code>facet_by</code>, <code>track_col</code>, <code>nbins</code>, <code>barmode</code>, <code>max_facets</code>, <code>color_map</code>.</td>
+<td>Declarative chart description: <code>chart_type</code>, <code>x</code>, <code>y</code> (plus <code>y_extra</code> and <code>dual_axis</code> for several Y features), <code>color_by</code>, <code>facet_by</code>, <code>track_col</code>, <code>nbins</code>, <code>barmode</code>, <code>max_facets</code>, <code>trellis_cols</code>, <code>marker_size</code>, <code>color_map</code>, time-axis fields (<code>x_time_interval_min</code>, <code>x_time_unit</code>, <code>x_label</code>) and binning/context fields.</td>
 </tr>
 <tr>
 <td><code>build_figure(df, spec) -&gt; go.Figure</code></td>
@@ -3585,7 +3653,7 @@ thin), so it can be reused and is unit‑tested without a running server.</p>
 <td>Stack image + plot panels side by side at matched height.</td>
 </tr>
 <tr>
-<td><code>export_track_movie(store, scene, track_id, feature, raw_dir, mask_dir, source_type="tif", color_by=None, voxel_size=..., output_path=..., fps=10, ...) -&gt; Path</code></td>
+<td><code>export_track_movie(store, scene, track_id, feature, raw_dir, mask_dir, source_type="tif", color_by=None, voxel_size=..., output_path=..., fps=7, ...) -&gt; Path</code></td>
 <td>Orchestrator: pull the track time series, load volumes via the source‑agnostic loader, render+composite each frame, write the MP4. <code>writer</code>/<code>provider</code> are injectable for testing.</td>
 </tr>
 </tbody>
@@ -3636,7 +3704,7 @@ thin), so it can be reused and is unit‑tested without a running server.</p>
 <tbody>
 <tr>
 <td><code>parse_args(argv=None)</code></td>
-<td>CLI: <code>--project-root --image-dirs --mask-dirs --source-type {tif,zarr} --session-id --host --port</code>.</td>
+<td>CLI: <code>--project-root --image-dirs --mask-dirs --source-type {tif,zarr} --session-id --host --port</code>, the annotation options (<code>--annotation-mode --annotation-classes --annotation-save-name --annotation-add-timestamp --annotation-file</code>) and <code>--debug</code>.</td>
 </tr>
 <tr>
 <td><code>build_config(args) -&gt; DashboardConfig</code></td>
@@ -3673,16 +3741,16 @@ thin), so it can be reused and is unit‑tested without a running server.</p>
 </tr>
 <tr>
 <td><code>render_data_viewer_launcher(image_dirs, mask_dirs, source_type, project_root, params, session_id)</code></td>
-<td>The expandable panel: status (alive/port), <strong>Open / Update / Stop</strong>.</td>
+<td>The launcher panel: status (alive/port), <strong>Open Data Viewer / Update Data Viewer / Stop</strong>.</td>
 </tr>
 </tbody>
 </table>
 <hr />
 <h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">&para;</a></h2>
 <ul>
-<li><strong>“Run features/tracking first”</strong> — <code>discover_sources</code> found no feature table. Run the
-  Features (and Tracking/Classification) stages so <code>features/</code>, <code>tracked/</code>, and
-  <code>classification/</code> exist under the project root.</li>
+<li><strong>“No features table found”</strong> (in the launcher panel) — <code>discover_sources</code> found no
+  feature table. Run the Features (and Tracking/Classification) stages so <code>features/</code>,
+  <code>tracked/</code>, and <code>classification/</code> exist under the project root.</li>
 <li><strong>No <code>predicted_class</code> in color‑by</strong> — the <code>classification/</code> predictions are missing;
   the merge keeps feature rows but the column is absent/<code>NULL</code>. Run classification, or
   color by another categorical column.</li>
