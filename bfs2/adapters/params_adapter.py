@@ -26,6 +26,7 @@ from bfs2.types import (
     TrackingRequest,
     as_literal,
 )
+from bfs2.types.requests import BOUNDARY_MODES
 
 
 def _resolve_segmentation_anisotropy(params: dict[str, str]) -> float:
@@ -330,12 +331,185 @@ def params_to_preprocess_request(
         gpu_auto_tune=_get_param(params, "gpu_auto_tune", True),
         # Label-free (mirrors build_label_free_request_kwargs)
         label_free_enabled=_get_param(params, "label_free_enabled", False),
-        label_free_backend=_get_param(params, "label_free_backend", "pytorch"),
+        label_free_backend=_get_param(params, "label_free_backend", "tensorrt"),
         label_free_model_dir=lf_model_dir,
         label_free_model_variant=_get_param(params, "lf_model_variant", ""),
         # Full CSV for channel metadata (channel_count, ch*_name) + downstream reads
         extra_params=params,
     )
+
+
+# Registered segmentation CSV keys whose value reaches the orchestrator only through a
+# SegmentationRequest field: api.run_segmentation rebuilds each of these keys from the
+# request and lays them OVER the CSV, so a key missing here runs at the dataclass
+# default whatever the CSV says (seg_model_nuc=cpdino ran cpsam). Each entry is
+# (SegmentationRequest attr, CSV key); values are coerced to the field default's type.
+# Keys with their own handling below (method, anisotropy, GPUs, memfix/band/ooc, tile
+# grid, the method-prefixed preprocessing keys, seg_fragment_max_pct) are not listed.
+_SEGMENTATION_CSV_PARAMS: tuple[tuple[str, str], ...] = (
+    ("seg_structure_enable", "seg_structure_enable"),
+    ("megaseg_model_path", "megaseg_model_path"),
+    ("megaseg_threshold", "megaseg_threshold"),
+    ("megaseg_overlap", "megaseg_overlap"),
+    ("megaseg_sw_batch_size", "megaseg_sw_batch_size"),
+    ("megaseg_roi_size", "megaseg_roi_size"),
+    ("seg_structure_channels", "seg_structure_channels"),
+    ("nellie_track", "seg_nellie_track"),
+    ("nellie_features", "seg_nellie_features"),
+    ("nellie_low_memory", "seg_nellie_low_memory"),
+    ("nellie_max_chunk_voxels", "seg_nellie_max_chunk_voxels"),
+    ("nellie_filter_remove_edges", "seg_nellie_filter_remove_edges"),
+    ("nellie_filter_min_radius_um", "seg_nellie_filter_min_radius_um"),
+    ("nellie_filter_max_radius_um", "seg_nellie_filter_max_radius_um"),
+    ("nellie_filter_alpha_sq", "seg_nellie_filter_alpha_sq"),
+    ("nellie_filter_beta_sq", "seg_nellie_filter_beta_sq"),
+    ("nellie_filter_frob_thresh_division", "seg_nellie_filter_frob_thresh_division"),
+    ("nellie_filter_max_threshold_samples", "seg_nellie_filter_max_threshold_samples"),
+    ("nellie_label_otsu_thresh_intensity", "seg_nellie_label_otsu_thresh_intensity"),
+    ("nellie_label_flush_interval", "seg_nellie_label_flush_interval"),
+    ("nellie_label_min_radius_um", "seg_nellie_label_min_radius_um"),
+    ("nellie_label_threshold_sampling_pixels", "seg_nellie_label_threshold_sampling_pixels"),
+    ("nellie_label_histogram_nbins", "seg_nellie_label_histogram_nbins"),
+    ("nellie_network_min_radius_um", "seg_nellie_network_min_radius_um"),
+    ("nellie_network_max_radius_um", "seg_nellie_network_max_radius_um"),
+    ("run_nuclei", "seg_run_nuclei"),
+    ("run_cyto", "seg_run_cyto"),
+    ("model_nuc", "seg_model_nuc"),
+    ("model_cyto", "seg_model_cyto"),
+    ("nuclei_flow_threshold", "seg_nuclei_flow_threshold"),
+    ("nuclei_cellprob_threshold", "seg_nuclei_cellprob_threshold"),
+    ("nuclei_flow3d_smooth_z", "seg_nuclei_flow3d_smooth_z"),
+    ("nuclei_flow3d_smooth_xy", "seg_nuclei_flow3d_smooth_xy"),
+    ("nuclei_min_size", "seg_nuclei_min_size"),
+    ("nuclei_stitch_threshold", "seg_nuclei_stitch_threshold"),
+    ("nuclei_normalize", "seg_nuclei_normalize"),
+    ("nuclei_niter", "seg_nuclei_niter"),
+    ("cell_flow_threshold", "seg_cell_flow_threshold"),
+    ("cell_cellprob_threshold", "seg_cell_cellprob_threshold"),
+    ("cell_flow3d_smooth_z", "seg_cell_flow3d_smooth_z"),
+    ("cell_flow3d_smooth_xy", "seg_cell_flow3d_smooth_xy"),
+    ("cell_min_size", "seg_cell_min_size"),
+    ("cell_stitch_threshold", "seg_cell_stitch_threshold"),
+    ("cell_normalize", "seg_cell_normalize"),
+    ("cell_niter", "seg_cell_niter"),
+    ("flow3d_smooth", "seg_flow3d_smooth"),
+    ("use_gpu", "seg_use_gpu"),
+    ("batch_size", "seg_batch_size"),
+    ("downsample", "seg_downsample"),
+    ("skip_existing", "seg_skip_if_exists"),
+    ("roi_enable", "seg_roi_enable"),
+    ("roi_threshold_method", "seg_roi_threshold_method"),
+    ("roi_min_area", "seg_roi_min_size"),
+    ("roi_padding", "seg_roi_padding"),
+    ("multi_roi", "seg_multi_roi_enable"),
+    ("max_rois", "seg_multi_roi_max_components"),
+    ("obj_filtering", "seg_obj_filtering"),
+    ("min_z_slices", "seg_min_z_slices"),
+    ("min_object_volume", "seg_min_object_volume"),
+    ("do_merge_detection", "seg_enable_merged"),
+    ("merged_volume_threshold", "seg_merged_volume_threshold"),
+    ("merged_z_peak_threshold", "seg_merged_z_peak_threshold"),
+    ("merged_score_threshold", "seg_merged_score_threshold"),
+    ("merged_smoothing_sigma", "seg_merged_smoothing_sigma"),
+    ("merged_peak_height_ratio", "seg_merged_peak_height_ratio"),
+    ("merged_peak_prominence_ratio", "seg_merged_peak_prominence_ratio"),
+    ("merged_peak_distance", "seg_merged_peak_distance"),
+    ("merged_padding", "seg_merged_padding"),
+    ("merged_min_overlap_ratio", "seg_merged_min_overlap_ratio"),
+    ("save_merged_analysis", "seg_save_merged_analysis"),
+    ("save_merged_crops", "seg_save_merged_crops"),
+    ("reseg_batch_size", "seg_reseg_batch_size"),
+    ("keep_unmatched", "seg_keep_unmatched"),
+    ("ensure_sequential", "seg_ensure_sequential"),
+    ("debug_mode", "seg_debug_mode"),
+    ("verbose_logging", "seg_verbose_logging"),
+    ("save_preprocess_crops", "seg_save_preprocess_crops"),
+    ("save_preprocess_seg_crops", "seg_save_preprocess_seg_crops"),
+    ("save_roi_visualization", "seg_save_roi_visualization"),
+    ("save_roi_binary_mask", "seg_save_roi_binary_mask"),
+    ("load_from_seg_crops", "seg_load_from_seg_crops"),
+    ("fix_fragments_before", "seg_fix_fragments_before"),
+    ("fix_fragments_after", "seg_fix_fragments_after"),
+)
+
+# Fields whose default is None, so the type cannot be read off the default.
+_SEGMENTATION_OPTIONAL_FLOATS = (
+    ("nellie_filter_frob_thresh", "seg_nellie_filter_frob_thresh"),
+    ("nellie_label_threshold", "seg_nellie_label_threshold"),
+)
+_SEGMENTATION_OPTIONAL_INTS = (("nellie_label_chunk_z", "seg_nellie_label_chunk_z"),)
+
+# Literal-typed fields: an unrecognised CSV string raises instead of running a default.
+_SEGMENTATION_LITERALS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("seg_structure_model", "seg_structure_model", ("nellie", "megaseg")),
+    ("nellie_device", "seg_nellie_device", ("auto", "cpu", "gpu")),
+    ("relabel_mode", "seg_relabel_mode", ("cell_by_nuclei", "nuclei_by_cell", "nuclei_by_cell_expand", "none")),
+    ("boundary_mode", "seg_boundary_mode", BOUNDARY_MODES),
+)
+
+# Per-compartment preprocessing: one request field, read from the key prefix of the
+# compartment's method (seg_flow_ / seg_stitch_ / seg_cell_flow_ / seg_cell_stitch_).
+_SEGMENTATION_PREPROC_SUFFIXES = (
+    ("percentile_low", "percentile_low"),
+    ("percentile_high", "percentile_high"),
+    ("norm3d", "norm3d"),
+    ("invert", "invert"),
+    ("noise_floor_enable", "noise_floor_enable"),
+)
+
+
+def segmentation_params_from_csv(params: dict[str, Any]) -> dict[str, Any]:
+    """Map the registered segmentation CSV keys onto SegmentationRequest kwargs.
+
+    Only keys present with a non-blank value are emitted, so a blank cell keeps the
+    dataclass default. ``test_segmentation_request_carries_every_registered_csv_value``
+    pins this against ``api.run_segmentation``, which rebuilds the orchestrator's
+    params from these fields.
+    """
+    from bfs2.segmentation.orchestrator import select_compartment_preproc_prefix
+
+    defaults = {f.name: f.default for f in dataclasses.fields(SegmentationRequest)}
+
+    def _cell(key: str) -> str | None:
+        raw = params.get(key)
+        if raw is None or (isinstance(raw, str) and raw.strip() == ""):
+            return None
+        return str(raw).strip()
+
+    out: dict[str, Any] = {}
+
+    def _coerced(attr: str, key: str, default: Any) -> None:
+        cell = _cell(key)
+        if cell is None:
+            return
+        if isinstance(default, bool):
+            out[attr] = cell.lower() in ("true", "1", "yes")
+        elif isinstance(default, int):
+            out[attr] = int(float(cell))
+        elif isinstance(default, float):
+            out[attr] = float(cell)
+        else:
+            out[attr] = cell
+
+    for attr, key in _SEGMENTATION_CSV_PARAMS:
+        _coerced(attr, key, defaults[attr])
+    for attr, key in _SEGMENTATION_OPTIONAL_FLOATS:
+        _coerced(attr, key, 0.0)
+    for attr, key in _SEGMENTATION_OPTIONAL_INTS:
+        _coerced(attr, key, 0)
+    for attr, key, allowed in _SEGMENTATION_LITERALS:
+        cell = _cell(key)
+        if cell is not None:
+            out[attr] = as_literal(cell, allowed, field=attr)
+    for compartment, field_prefix in (("nuclei", "nuclei_"), ("cell", "cell_")):
+        _method, key_prefix = select_compartment_preproc_prefix(params, compartment)
+        for attr_suffix, key_suffix in _SEGMENTATION_PREPROC_SUFFIXES:
+            attr = f"{field_prefix}{attr_suffix}"
+            _coerced(attr, f"{key_prefix}{key_suffix}", defaults[attr])
+    pct = _cell("seg_fragment_max_pct")
+    if pct is not None:
+        out["fragment_max_pct"] = float(pct) / 100.0
+    return out
 
 
 def params_to_segmentation_request(
@@ -374,12 +548,22 @@ def params_to_segmentation_request(
     if seg_method not in ("2d_stitched", "3d_flows"):
         seg_method = "3d_flows" if _get_param(params, "cellpose_3d", False) else "2d_stitched"
 
+    # The cell compartment has its own method key; reusing the nuclei method ignored it.
+    cell_method = str(_get_param(params, "seg_cell_method", "") or "").strip().lower() or seg_method
+
     seg_gpu_device = int(_get_param(params, "seg_gpu_device", 0))
-    seg_gpu_devices = _parse_int_list(_get_param(params, "seg_gpu_devices", ""))
+    # "auto" (the registry default) means every detected GPU, not device 0.
+    requested_gpus = params.get("seg_gpu_devices") or params.get("seg_gpu_device") or "auto"
+    if str(requested_gpus).strip().lower() == "auto":
+        from bfs2.utils.gpu_scheduler import resolve_gpu_devices  # noqa: PLC0415
+
+        seg_gpu_devices = resolve_gpu_devices("auto")
+    else:
+        seg_gpu_devices = _parse_int_list(_get_param(params, "seg_gpu_devices", ""))
     if not seg_gpu_devices:
         seg_gpu_devices = [seg_gpu_device]
 
-    return SegmentationRequest(
+    request = SegmentationRequest(
         input_path=input_path,
         channel=channel,
         output_dir=output_dir,
@@ -398,7 +582,7 @@ def params_to_segmentation_request(
             field="nuclei_method",
         ),
         cell_method=as_literal(
-            seg_method,
+            cell_method,
             (
                 "2d_stitched",
                 "3d_flows",
@@ -426,7 +610,7 @@ def params_to_segmentation_request(
         gpu_slots_per_device=int(_get_param(params, "seg_gpu_slots_per_device", 1)),
         gpu_auto_tune=_get_param(params, "seg_gpu_auto_tune", True),
         # Model compilation / TRT
-        use_tensorrt=_get_param(params, "seg_use_tensorrt", False),
+        use_tensorrt=_get_param(params, "seg_use_tensorrt", True),
         use_bfloat16=_get_param(params, "seg_use_bfloat16", False),
         generate_performance_report=_get_param(params, "seg_generate_performance_report", False),
         memfix=str(params.get("seg_memfix") or ""),
@@ -437,6 +621,12 @@ def params_to_segmentation_request(
         tile_grid=tile_grid_of(params),
         tile_grid_halo=tile_grid_halo_of(params),
     )
+    # Then every registered seg_* key the CSV sets: api.run_segmentation rebuilds the
+    # orchestrator's params from these request fields, so a registered key left out
+    # here runs at the field's dataclass default. The full CSV goes along as `bfs batch`
+    # passes it: keys no request field carries (the fragment merge, voxel sizes, ...)
+    # reach the orchestrator only that way.
+    return dataclasses.replace(request, extra_params=dict(params), **segmentation_params_from_csv(params))
 
 
 def params_to_tracking_request(
@@ -464,7 +654,7 @@ def params_to_tracking_request(
         Typed tracking request
     """
     from bfs2.config.voxel_sampling import resolve_track_z_scale
-    from bfs2.types.requests import as_literal
+    from bfs2.types.requests import TRACKING_METHODS, as_literal
 
     # Read defaults off the dataclass FIELDS, not an instance: TrackingRequest
     # validates in __post_init__ (a relative output_dir without project_root
@@ -544,7 +734,15 @@ def params_to_tracking_request(
     )
 
     track_gpu_device = int(_get_param(params, "track_gpu_device", 0))
-    track_gpu_devices = _parse_int_list(_get_param(params, "track_gpu_devices", ""))
+    # The registry default for both keys is "auto" (all detected GPUs). Parsed as an
+    # int list it came back empty and collapsed to device 0, so tracking used one GPU.
+    requested_gpus = params.get("track_gpu_devices") or params.get("track_gpu_device") or "auto"
+    if str(requested_gpus).strip().lower() == "auto":
+        from bfs2.utils.gpu_scheduler import resolve_gpu_devices  # noqa: PLC0415
+
+        track_gpu_devices = resolve_gpu_devices("auto")
+    else:
+        track_gpu_devices = _parse_int_list(_get_param(params, "track_gpu_devices", ""))
     if not track_gpu_devices:
         track_gpu_devices = [track_gpu_device]
 
@@ -564,8 +762,13 @@ def params_to_tracking_request(
             if use_physical_units
             else _resolve_search_radius_param(_get_param(params, "track_search_radius", "auto"))
         ),
-        gap_frames=_get_param(params, "track_gap_frames", 2),
-        min_track_length=_get_param(params, "track_min_length", 1),
+        gap_frames=_get_int_param(params, "track_gap_frames", 2),
+        min_track_length=_get_int_param(params, "track_min_length", 1),
+        tracking_method=as_literal(
+            str(_get_param(params, "track_method", _TD["tracking_method"]) or _TD["tracking_method"]).strip().lower(),
+            TRACKING_METHODS,
+            field="track_method",
+        ),
         # Linking geometry. `track_search_radius_um` is honoured only when
         # `track_physical_units` is on — matching cli.py, where the µm value is
         # converted to voxels by dividing by voxel_xy_um and the pixel-domain
@@ -576,14 +779,18 @@ def params_to_tracking_request(
         search_radius_um=(float(_get_param(params, "track_search_radius_um", 25.0)) if use_physical_units else None),
         max_gap_distance=max_gap_distance,
         max_displacement=max_gap_distance,
-        max_jump_factor=_get_param(params, "track_max_jump_factor", 1.8),
-        max_z_step=_get_param(params, "track_max_z_step", 10.0),
-        min_overlap_fraction=_get_param(params, "track_min_overlap_fraction", 0.05),
+        # A missing row falls back to the DATACLASS default, which equals the registry
+        # (test_tracking_defaults_parity). These literals used to be the lattice values
+        # (1.8 / 10 / 0.05 / 0.5 / 0.03), so a caller passing no CSV silently tracked with
+        # half of the lattice profile; the profile now lives only in TRACKING_PROFILES.
+        max_jump_factor=_get_param(params, "track_max_jump_factor", _TD["max_jump_factor"]),
+        max_z_step=_get_param(params, "track_max_z_step", _TD["max_z_step"]),
+        min_overlap_fraction=_get_param(params, "track_min_overlap_fraction", _TD["min_overlap_fraction"]),
         # Cost weights. Dropping these made every tuned profile (e.g. the
         # validated `lattice` preset) collapse to defaults on the adapter path,
         # with nothing in the log to say so.
-        size_weight=_get_param(params, "track_size_weight", 0.5),
-        dist_weight_in_cost=_get_param(params, "track_dist_weight_in_cost", 0.03),
+        size_weight=_get_param(params, "track_size_weight", _TD["size_weight"]),
+        dist_weight_in_cost=_get_param(params, "track_dist_weight_in_cost", _TD["dist_weight_in_cost"]),
         motion_weight=_get_param(params, "track_motion_weight", 0.0),
         # Anisotropy / voxel sampling
         anisotropy_enabled=_get_param(params, "track_anisotropy", True),
@@ -595,7 +802,7 @@ def params_to_tracking_request(
         nuclei_channel_index=nuclei_channel_index,
         # Division handling
         allow_division=_get_param(params, "track_allow_division", True),
-        min_division_interval=_get_param(params, "track_min_division_separation", 5),
+        min_division_interval=_get_int_param(params, "track_min_division_separation", 5),
         # Mitosis / continuation-merge / min-volume families. The GUI track page
         # supplies these by spreading ``tracking_tuning_params_from_csv`` and the REST
         # API maps them explicitly, but THIS builder -- the one `bfs batch` uses --
@@ -630,28 +837,30 @@ def params_to_tracking_request(
         # the TrackingRequest already; the adapter path (params_to_pipeline_request)
         # previously dropped every filter except min_track_length, so a pipeline
         # built via the adapter silently ignored the user's filter settings.
-        max_track_length=_get_param(params, "track_max_length", 0),
+        max_track_length=_get_int_param(params, "track_max_length", 0),
         min_displacement=_get_param(params, "track_min_displacement", 0.0),
         max_displacement_filter=_get_param(params, "track_max_displacement", 0.0),
-        must_start_before=_get_param(params, "track_start_before", 0),
-        must_end_after=_get_param(params, "track_end_after", 0),
+        must_start_before=_get_int_param(params, "track_start_before", 0),
+        must_end_after=_get_int_param(params, "track_end_after", 0),
         max_gap_fraction=_get_param(params, "track_max_gap_frac", 1.0),
         remove_edge=_get_param(params, "track_remove_edge", False),
         remove_incomplete=_get_param(params, "track_remove_incomplete", False),
         remove_division_artifacts=_get_param(params, "track_remove_div_artifacts", False),
         # Post-processing (global linking + outlier-step splitting). Registry
         # defaults: 6 / True / 3.0 — kept in sync with the orchestrator reads.
-        global_window=int(_get_param(params, "track_global_window", 6)),
+        global_window=_get_int_param(params, "track_global_window", 6),
         split_on_outlier_step=bool(_get_param(params, "track_split_on_outlier_step", True)),
         outlier_k_sigma=float(_get_param(params, "track_outlier_k_sigma", 3.0)),
         # Execution / I-O knobs. cli.py forwards these too; leaving them out made
         # an adapter-built pipeline ignore the user's worker counts and output
         # format and silently write a different artifact set than `bfs batch`.
-        num_workers=int(_get_param(params, "track_workers", _TD["num_workers"])),
-        chunk_frames=int(_get_param(params, "track_chunk_frames", _TD["chunk_frames"])),
-        prefetch=int(_get_param(params, "track_prefetch", _TD["prefetch"])),
+        num_workers=_get_int_param(params, "track_workers", _TD["num_workers"]),
+        chunk_frames=_get_int_param(params, "track_chunk_frames", _TD["chunk_frames"]),
+        prefetch=_get_int_param(params, "track_prefetch", _TD["prefetch"]),
         save_lineage=_get_param(params, "track_save_lineage", _TD["save_lineage"]),
         save_tracked_masks=_get_param(params, "track_save_tracked_masks", _TD["save_tracked_masks"]),
+        save_merged_masks=_get_param(params, "track_save_merged_masks", _TD["save_merged_masks"]),
+        save_mitosis_masks=_get_param(params, "track_save_mitosis_masks", _TD["save_mitosis_masks"]),
         save_cost_matrix=_get_param(params, "track_save_costs", _TD["save_cost_matrix"]),
         export_geff=_get_param(params, "track_export_geff", _TD["export_geff"]),
         output_format=as_literal(
@@ -705,7 +914,7 @@ def params_to_tracking_request(
         use_gpu=_get_param(params, "track_use_gpu", True),
         gpu_device=track_gpu_device,
         gpu_devices=track_gpu_devices,
-        gpu_slots_per_device=int(_get_param(params, "track_gpu_slots_per_device", 1)),
+        gpu_slots_per_device=_get_int_param(params, "track_gpu_slots_per_device", 1),
         gpu_auto_tune=_get_param(params, "track_gpu_auto_tune", True),
         # Debug logging (M-TRK3): UI persists `track_debug`; forwarded to the
         # orchestrator's debug_mode read via api.run_tracking base_params.

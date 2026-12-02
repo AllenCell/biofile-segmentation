@@ -39,6 +39,7 @@ if TYPE_CHECKING:
 # ONE definition of stage-input resolution, shared with the segmentation
 # orchestrator so the CLI and the GUI cannot resolve a project differently.
 from bfs2.utils.folder_naming import folder_present as _folder_present
+from bfs2.utils.folder_naming import resolve_seg_input_source
 from bfs2.utils.folder_naming import sole_denoised_folder as _sole_denoised_folder
 
 from .adapters import (
@@ -337,7 +338,7 @@ def _segmentation_runtime_key(
     reusing a pool across roots would leave the second root without a saved engine, so
     its next cold start rebuilds it. Without TensorRT nothing is saved and it is ignored.
     """
-    use_tensorrt = str(params.get("seg_use_tensorrt", "False")).lower()
+    use_tensorrt = str(params.get("seg_use_tensorrt", "True")).lower()
     return (
         tuple(devices),
         int(slots),
@@ -1360,7 +1361,9 @@ class BFS2CLI:
             gpu_devices=_parse_gpu_devices(gpu_devices, fallback=gpu_device),
             gpu_slots_per_device=gpu_slots_per_device,
             gpu_auto_tune=gpu_auto_tune,
-            seg_method="3d_flows" if use_3d else "2d_stitched",
+            # nuclei_method, not seg_method: __post_init__ derives seg_method (and use_3d)
+            # from nuclei_method, so a seg_method passed here was overwritten with 2d_stitched.
+            nuclei_method="3d_flows" if use_3d else "2d_stitched",
         )
 
         print(f"Segmenting: {input_path} [{channel}]")
@@ -2592,10 +2595,10 @@ class BFS2CLI:
         masks_dir: str,
         output_dir: str = "project",
         channel: str = "",
-        search_radius: float = 50.0,
+        search_radius: float | str = "auto",
         gap_frames: int = 2,
         min_track_length: int = 1,
-        export_geff: bool = False,
+        export_geff: bool = True,
         gpu: bool = True,
         gpu_device: int = 0,
         gpu_devices: str = "",
@@ -2610,7 +2613,7 @@ class BFS2CLI:
             masks_dir: Directory containing segmentation masks
             output_dir: Output directory (default: project)
             channel: Channel name (for filtering)
-            search_radius: Maximum search radius for linking (pixels)
+            search_radius: Maximum search radius for linking (pixels), or "auto" to estimate it from the masks
             gap_frames: Maximum gap for gap closing
             min_track_length: Minimum track length to keep
             export_geff: Also write tracking_graph.geff (geff spatial-graph format)
@@ -5060,6 +5063,11 @@ class BFS2CLI:
                 # file: a future edit that starts reading it fails loudly instead of
                 # silently processing one position's worth of a whole-project pass.
                 input_path="",
+                # Only the tracking-profile detector reads this: one header, to recognise
+                # the instrument (lattice light-sheet) when the project's raw row is blank.
+                profile_input_hint=next(
+                    (info.get("input_path") for info in file_infos if info.get("input_path")), None
+                ),
                 output_dir=str(Path(output_dir)),
                 stages=[stage],
                 params=params,
@@ -5114,6 +5122,7 @@ class BFS2CLI:
         features_path_hint: Path | None = None,
         predictions_path_hint: Path | None = None,
         selected_scene_keys: list[str] | None = None,
+        profile_input_hint: str | None = None,
     ) -> bool | dict:
         """Run pipeline for one batch unit — a single file, or the whole project for
         the project-scoped stages (see ``PROJECT_SCOPED_STAGES``).
@@ -5302,7 +5311,12 @@ class BFS2CLI:
                     "Label Free": "LabelFree",  # legacy alias: older CSVs use the space variant
                     "Label-Free": "LabelFree",
                 }
-                input_source = require_param("seg_nuclei_input_source")
+                # A blank cell means the registry default, auto: the folder the enabled
+                # preprocessing chain writes. An explicit label is used as written.
+                requested_source = optional_param("seg_nuclei_input_source", default="auto") or "auto"
+                input_source = resolve_seg_input_source({**params, "seg_nuclei_input_source": requested_source})
+                if input_source != requested_source:
+                    print(f"  Segmentation input source auto: '{input_source}' (from the enabled preprocessing)")
                 target_folder = _source_to_folder.get(input_source, "")
                 # The denoise stage names its output after the *preprocessing
                 # chain it actually ran*, which need not match the label picked in
@@ -5476,6 +5490,13 @@ class BFS2CLI:
 
             nuclei_files = sorted(f for f in seg_input_path.glob("*.tif") if nuclei_pattern in f.name)
             cyto_files = sorted(f for f in seg_input_path.glob("*.tif") if cyto_pattern in f.name)
+            from bfs2.segmentation.orchestrator import files_in_timepoint_window, staged_segmentation_window
+
+            seg_window = staged_segmentation_window(input_path, params)
+            if seg_window is not None:
+                nuclei_files = files_in_timepoint_window(nuclei_files, seg_window)
+                cyto_files = files_in_timepoint_window(cyto_files, seg_window)
+                print(f"  Timepoint window: staged T{seg_window[0]:04d}-T{seg_window[1]:04d}")
 
             if not nuclei_files:
                 print(f"  No nuclei files matching {nuclei_pattern} in {seg_input_path}")
@@ -5812,7 +5833,7 @@ class BFS2CLI:
                         fix_fragments_after=optional_param_bool("seg_fix_fragments_after", default=False),
                         fragment_max_pct=(optional_param_float("seg_fragment_max_pct", default=10.0) or 10.0) / 100.0,
                         use_3d=nuclei_method == "3d_flows",
-                        use_tensorrt=optional_param_bool("seg_use_tensorrt", default=False),
+                        use_tensorrt=optional_param_bool("seg_use_tensorrt", default=True),
                         generate_performance_report=optional_param_bool(
                             "seg_generate_performance_report", default=False
                         ),
@@ -5947,7 +5968,7 @@ class BFS2CLI:
                     fix_fragments_after=optional_param_bool("seg_fix_fragments_after", default=False),
                     fragment_max_pct=(optional_param_float("seg_fragment_max_pct", default=10.0) or 10.0) / 100.0,
                     use_3d=nuclei_method == "3d_flows",
-                    use_tensorrt=optional_param_bool("seg_use_tensorrt", default=False),
+                    use_tensorrt=optional_param_bool("seg_use_tensorrt", default=True),
                     generate_performance_report=optional_param_bool("seg_generate_performance_report", default=False),
                     memfix=optional_param("seg_memfix", default="") or "",
                     band_ram_gb=optional_param_float("seg_band_ram_gb"),
@@ -6248,6 +6269,23 @@ class BFS2CLI:
         # Run tracking if in stages (after features and classify, matching GUI order)
         if "track" in stages:
             print("  Running tracking...")
+            # Same rule as the Track page: a project still on track_profile=auto gets the
+            # profile its acquisition calls for (lattice light-sheet -> "lattice"), written
+            # only into settings still at their defaults. Rebinding (not mutating) keeps the
+            # caller's dict -- and so the next project in this batch -- untouched.
+            from bfs2.tracking.profiles import raw_input_for_profile, read_profile_metadata, tracking_profile_setup
+
+            profile_setup = tracking_profile_setup(
+                read_profile_metadata(input_path or profile_input_hint or raw_input_for_profile(params)), params
+            )
+            if profile_setup.profile and profile_setup.updates:
+                params = {**params, **{k: str(v) for k, v in profile_setup.updates.items()}}
+                applied = ", ".join(f"{k}={v}" for k, v in profile_setup.updates.items() if k != "track_profile")
+                print(f"  Tracking profile '{profile_setup.profile}' applied ({profile_setup.reason}): {applied}")
+                if profile_setup.kept:
+                    print(f"  Kept your own values: {profile_setup.kept}")
+            elif verbose:
+                print(f"  Tracking profile: none applied ({profile_setup.reason})")
             # Narrow a per-scene segmentation artifact to its variant dir:
             # _resolve_tracking_masks_dir returns the hint verbatim, and tracking runs
             # once for the project (scene filtering is selected_scene_keys' job), so a

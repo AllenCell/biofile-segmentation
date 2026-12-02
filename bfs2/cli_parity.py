@@ -17,16 +17,18 @@ from __future__ import annotations
 
 import csv
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
 import fire
 
-from bfs2.api import load_params_csv
+from bfs2.api import _resolve_classifier_type, load_params_csv
 from bfs2.cli import BFS2CLI as _BaseBFS2CLI
 from bfs2.cli import _looks_like_absolute_path
 from bfs2.config._default_params import DEFAULT_PARAMS
 from bfs2.config.voxel_sampling import VOXEL_METADATA_KEYS, voxel_file_updates, voxel_follows_file
+from bfs2.types.requests import as_literal
 
 logger = logging.getLogger(__name__)
 
@@ -44,16 +46,16 @@ _PARAM_ALIASES: dict[str, str] = {
     "model": "seg_model_nuc",
     "cellpose_model": "seg_model_nuc",
     "cyto_model": "seg_model_cyto",
-    "method": "seg_method",
+    "method": "seg_nuclei_method",
     "track_method_name": "track_method",
     "search_radius": "track_search_radius",
     "gap_frames": "track_gap_frames",
     "min_track_length": "track_min_length",
     "masks_dir": "track_masks_folder",
-    "features_path": "classification_features_path",
-    "model_path": "classification_model",
-    "annotations_path": "classification_annotations_path",
-    "classifier_type": "classification_type",
+    "features_path": "cls_features_file",
+    "model_path": "cls_model_file",
+    "annotations_path": "cls_annotations_file",
+    "classifier_type": "cls_model_type",
     "output_format": "feature_output_format",
     "measurements": "feat_measurements",
     # post_* is what the postprocess stage reads (bfs2/cli.py); the pp_* spelling these
@@ -71,12 +73,9 @@ _PARAM_ALIASES: dict[str, str] = {
 }
 
 _EMPTY_CLEAR_KEYS: set[str] = {
-    "classification_model",
-    "classification_annotations_path",
-    "classification_features_path",
-    "model_path",
-    "annotations_path",
-    "features_path",
+    "cls_model_file",
+    "cls_annotations_file",
+    "cls_features_file",
 }
 
 _BOOL_STRINGS = {"true", "false", "yes", "no", "on", "off"}
@@ -197,6 +196,96 @@ def _is_int_like(value: Any) -> bool:
         return True
     except (TypeError, ValueError):
         return False
+
+
+_NUCLEI_METHODS = ("2d_stitched", "3d_flows")
+
+
+def _check_nuclei_method_flags(overrides: dict[str, Any]) -> None:
+    """Reject an invalid ``--use-3d`` / ``--method`` / ``--seg-nuclei-method``, or two that disagree.
+
+    All three write ``seg_nuclei_method``. ``use_3d`` defaults to ``None`` on the commands,
+    so only an explicit ``--use-3d`` takes part; otherwise ``--seg-nuclei-method 2d_stitched``
+    would be overridden by a default.
+    """
+    chosen: dict[str, str] = {}
+    for key, value in overrides.items():
+        normalized = _normalize_key(key)
+        if value is None or (isinstance(value, str) and value.strip() == ""):
+            continue
+        flag = "--" + normalized.replace("_", "-")
+        if normalized == "use_3d":
+            raw = str(value).strip().lower()
+            if not isinstance(value, bool) and raw not in _BOOL_STRINGS:
+                raise ValueError(f"{flag}={value!r} is not a boolean. Pass --use-3d true or --use-3d false.")
+            chosen[flag] = "3d_flows" if raw in {"true", "yes", "on"} else "2d_stitched"
+        elif _canonical_key(normalized) == "seg_nuclei_method":
+            chosen[flag] = as_literal(str(value).strip(), _NUCLEI_METHODS, field=flag)
+    if len(set(chosen.values())) > 1:
+        given = ", ".join(f"{flag} selects {method}" for flag, method in chosen.items())
+        raise ValueError(f"Conflicting segmentation method flags: {given}. Pass only one of them.")
+
+
+#: Spellings the CLI accepts for the nuclei channel. Segmentation reads only
+#: ``nuclei_channel_index`` (bfs2/cli.py) and tracking falls back to it, so any of them
+#: has to set the channel every stage uses, not just the key it names.
+_NUCLEI_CHANNEL_FLAGS = ("nuclei_channel_index", "seg_nuclei_channel_index", "seg_input_channel_index")
+
+
+def _explicit_nuclei_channel(overrides: dict[str, Any]) -> str:
+    """The channel an explicit ``--nuclei-channel-index`` (or another spelling of it) selects, else ``""``.
+
+    Raises when two spellings name different channels, since only one can be segmented.
+    """
+    given: dict[str, str] = {}
+    for key, value in overrides.items():
+        normalized = _normalize_key(key)
+        if normalized in _NUCLEI_CHANNEL_FLAGS and value is not None and str(value).strip() != "":
+            given["--" + normalized.replace("_", "-")] = str(value).strip()
+    if len(set(given.values())) > 1:
+        named = ", ".join(f"{flag} {value}" for flag, value in given.items())
+        raise ValueError(f"Conflicting nuclei channel flags: {named}. Pass only one of them.")
+    return next(iter(given.values()), "")
+
+
+def _channel_index_for_name(name: str, params: dict[str, Any], input_path: str) -> int:
+    """Resolve a channel name to its index from the ``ch{i}_name`` params, else the input's metadata.
+
+    Names compare case-insensitively. Direct CLI mode leaves every ``ch{i}_name`` row blank
+    unless ``--ch<i>-name`` is passed, so an unmatched name falls back to the channel names
+    the input file reports.
+    """
+    wanted = name.strip().casefold()
+    named = {
+        int(key[2:-5]): str(value).strip()
+        for key, value in params.items()
+        if key.startswith("ch") and key.endswith("_name") and key[2:-5].isdigit() and str(value).strip()
+    }
+    for index, channel_name in sorted(named.items()):
+        if channel_name.casefold() == wanted:
+            return index
+    file_names: list[str] = []
+    read_error = ""
+    if input_path:
+        from bfs2.io.metadata_extractor import extract_metadata
+        from bfs2.io.remote_file_utils import redact_url, url_for_display
+
+        try:
+            file_names = [str(n) for n in extract_metadata(input_path).channel_names]
+        except Exception as exc:  # noqa: BLE001 -- reported in the error below if nothing matches
+            # A presigned URL's query string is its credentials; keep it out of the message.
+            shown = url_for_display(input_path)
+            read_error = f" Could not read channel names from {shown}: {redact_url(str(exc), input_path, shown)}."
+    for index, channel_name in enumerate(file_names):
+        if channel_name.strip().casefold() == wanted:
+            return index
+    known = [f"{i}={n}" for i, n in sorted(named.items())] + [
+        f"{i}={n}" for i, n in enumerate(file_names) if i not in named
+    ]
+    raise ValueError(
+        f"--channel {name!r} matches no channel name. Known channels: {', '.join(known) or 'none'}.{read_error} "
+        "Pass the channel index instead (for example --channel 1), or name it with --ch<i>-name."
+    )
 
 
 #: Keys ``install.ps1`` rewrites inside the packaged CSV with absolute paths, so the
@@ -500,29 +589,31 @@ class CSVParityBFS2CLI:
                 value = False
 
         if normalized == "use_3d":
-            params["seg_method"] = "3d_flows" if bool(value) else "2d_stitched"
+            params["seg_nuclei_method"] = "3d_flows" if bool(value) else "2d_stitched"
             return
 
         params[_canonical_key(normalized)] = _to_csv_value(value)
 
     @classmethod
-    def _apply_channel(cls, params: dict[str, Any], channel: str | int | None) -> None:
-        """Map a channel argument onto the segmentation/tracking channel params."""
+    def _apply_channel(cls, params: dict[str, Any], channel: str | int | None, *, input_path: str = "") -> None:
+        """Map a channel index or name onto the segmentation/tracking channel-index params.
+
+        A name is resolved to its index through ``ch{i}_name`` (then the input's own
+        channel names); an unknown name raises.
+        """
         if channel is None or str(channel).strip() == "":
             return
         raw = str(channel).strip()
-        params["seg_channel"] = raw
-        if _is_int_like(raw):
-            for key in (
-                "nuclei_channel_index",
-                "seg_nuclei_channel_index",
-                "seg_input_channel_index",
-                "seg_roi_source_channel_index",
-                "track_mask_channel_index",
-            ):
-                params[key] = raw
-        else:
-            params["seg_channel_name"] = raw
+        if not _is_int_like(raw):
+            raw = str(_channel_index_for_name(raw, params, input_path))
+        for key in (
+            "nuclei_channel_index",
+            "seg_nuclei_channel_index",
+            "seg_input_channel_index",
+            "seg_roi_source_channel_index",
+            "track_mask_channel_index",
+        ):
+            params[key] = raw
 
     @classmethod
     def _apply_common_runtime(
@@ -633,7 +724,17 @@ class CSVParityBFS2CLI:
             gpu_slots_per_device=gpu_slots_per_device,
             gpu_auto_tune=gpu_auto_tune,
         )
-        self._apply_channel(params, channel)
+        overrides = overrides or {}
+        _check_nuclei_method_flags(overrides)
+        # A channel name resolves through ch{i}_name, so a --ch<i>-name given on the same
+        # command line must be in place first. An explicit nuclei channel replaces --channel
+        # as the source of every channel-index key, so segmentation (nuclei_channel_index)
+        # and tracking's mask channel agree; an explicit --track-mask-channel-index or
+        # --seg-roi-source-channel-index is applied with the other overrides and still wins.
+        for key, value in overrides.items():
+            if re.fullmatch(r"ch\d+_name", _normalize_key(key)):
+                self._apply_override(params, key, value)
+        self._apply_channel(params, _explicit_nuclei_channel(overrides) or channel, input_path=input_path)
         if channels:
             params["channels_to_process"] = channels
             params["feat_channels"] = channels
@@ -641,10 +742,10 @@ class CSVParityBFS2CLI:
             params["blackref_channels"] = channels
             params["zatt_channels"] = channels
 
-        for key, value in (overrides or {}).items():
-            canonical = _canonical_key(key)
-            allow_empty = canonical in _EMPTY_CLEAR_KEYS or _normalize_key(key) in _EMPTY_CLEAR_KEYS
-            self._apply_override(params, key, value, allow_empty=allow_empty)
+        for key, value in overrides.items():
+            if _normalize_key(key) in _NUCLEI_CHANNEL_FLAGS:
+                continue  # already set (a name resolved to its index) by _apply_channel above
+            self._apply_override(params, key, value, allow_empty=_canonical_key(key) in _EMPTY_CLEAR_KEYS)
 
         # Auto-populate voxel sampling from input metadata when the user
         # didn't pass it explicitly. Cellpose anisotropy and tracking z_scale
@@ -842,7 +943,7 @@ class CSVParityBFS2CLI:
         gpu_devices: str = "",
         gpu_slots_per_device: int = 1,
         gpu_auto_tune: bool = True,
-        use_3d: bool = True,
+        use_3d: bool | None = None,
         params_csv: str = "",
         dataset_csv: str = "",
         save_params_csv: str = "",
@@ -857,8 +958,6 @@ class CSVParityBFS2CLI:
         if channel is None or (isinstance(channel, str) and channel == ""):
             channel = self._kwargs_get(
                 kwargs,
-                "seg_channel_name",
-                "seg_channel",
                 "seg_nuclei_channel_index",
                 "seg_input_channel_index",
                 "nuclei_channel_index",
@@ -1017,7 +1116,7 @@ class CSVParityBFS2CLI:
         **kwargs: Any,
     ) -> int:
         """Classify features from either CSV-backed or direct CLI arguments."""
-        features_path = features_path or self._kwargs_get(kwargs, "classification_features_path", "features_path")
+        features_path = features_path or self._kwargs_get(kwargs, "cls_features_file", "features_path")
         if params_csv:
             return self._run_from_params_csv(
                 params_csv=params_csv,
@@ -1030,11 +1129,13 @@ class CSVParityBFS2CLI:
         if not features_path:
             print("Error: features_path is required unless --params-csv is supplied")
             return 1
+        # Validate what the stage will hand the trainer; --cls-model-type outranks --classifier-type.
+        _resolve_classifier_type(self._kwargs_get(kwargs, "cls_model_type") or classifier_type)
         overrides = {
-            "classification_features_path": features_path,
-            "classification_model": model_path or "",
-            "classification_annotations_path": annotations_path or "",
-            "classification_type": classifier_type,
+            "cls_features_file": features_path,
+            "cls_model_file": model_path or "",
+            "cls_annotations_file": annotations_path or "",
+            "cls_model_type": classifier_type,
             **kwargs,
         }
         params = self._build_params_from_cli(
@@ -1061,7 +1162,7 @@ class CSVParityBFS2CLI:
         channel: str = "",
         search_radius: str | float = "auto",
         gap_frames: int = 2,
-        min_track_length: int = 3,
+        min_track_length: int = 1,
         gpu: bool = True,
         gpu_device: int = 0,
         gpu_devices: str = "",
@@ -1075,7 +1176,7 @@ class CSVParityBFS2CLI:
     ) -> int:
         """Track masks from either CSV-backed or direct CLI arguments."""
         masks_dir = masks_dir or self._kwargs_get(kwargs, "track_masks_folder", "masks_dir")
-        channel = channel or self._kwargs_get(kwargs, "track_mask_channel_index", "seg_channel_name", "channel")
+        channel = channel or self._kwargs_get(kwargs, "track_mask_channel_index", "channel")
         if params_csv:
             return self._run_from_params_csv(
                 params_csv=params_csv,
@@ -1125,7 +1226,7 @@ class CSVParityBFS2CLI:
         channel: str = "",
         channels: str = "",
         model: str = "cpsam",
-        use_3d: bool = True,
+        use_3d: bool | None = None,
         gpu: bool = True,
         gpu_device: int = 0,
         gpu_devices: str = "",
@@ -1141,8 +1242,6 @@ class CSVParityBFS2CLI:
         input_path = input_path or self._kwargs_get(kwargs, "raw", "input_path")
         channel = channel or self._kwargs_get(
             kwargs,
-            "seg_channel_name",
-            "seg_channel",
             "seg_nuclei_channel_index",
             "seg_input_channel_index",
             "nuclei_channel_index",

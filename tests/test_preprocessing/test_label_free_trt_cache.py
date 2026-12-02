@@ -4,6 +4,9 @@ Saving, the cache-only lookup and the compile call must all resolve the same fol
 (``bfs2.utils.trt_cache.label_free_trt_cache_dir``): next to the checkpoint by default,
 under ``$BFS2_TRT_CACHE_DIR/labelfree/<key>`` when that is set. An engine-only model
 folder (no checkpoint) can only use the engines inside it.
+
+The predictor runs TensorRT only on a CUDA device (on the CPU it uses PyTorch), so these
+tests ask for ``cuda:0``; no CUDA call is made before the engine step they observe.
 """
 
 from __future__ import annotations
@@ -65,7 +68,7 @@ def test_engine_only_folder_loads_its_own_engine(cache_mode, tmp_path, monkeypat
     loaded: list[Path] = []
     monkeypatch.setattr(lf_trt_compile, "LFTRTEngineModule", lambda path, _device: loaded.append(path) or "engine")
 
-    predictor = LabelFreePredictor(config_path=None, ckpt_path=model_dir, device="cpu", backend="tensorrt")
+    predictor = LabelFreePredictor(config_path=None, ckpt_path=model_dir, device="cuda:0", backend="tensorrt")
 
     assert loaded == [plan]
     assert predictor.trt_engine == "engine"
@@ -80,7 +83,7 @@ def test_engine_only_folder_without_a_matching_engine_says_so(cache_mode, tmp_pa
 
     with pytest.raises(FileNotFoundError, match="has no checkpoint and no usable TensorRT engine"):
         LabelFreePredictor(
-            config_path=None, ckpt_path=model_dir, device="cpu", backend="tensorrt", trt_precision="fp16"
+            config_path=None, ckpt_path=model_dir, device="cuda:0", backend="tensorrt", trt_precision="fp16"
         )
 
 
@@ -108,11 +111,61 @@ def test_checkpoint_file_compiles_into_the_resolved_cache_folder(cache_mode, tmp
         return None  # no engine: the predictor falls back to PyTorch
 
     monkeypatch.setattr(lf_trt_compile, "compile_lf_model_trt", fake_compile)
+    # The model is moved to cuda:0 before the compile step; keep it where it is.
+    monkeypatch.setattr(torch.nn.Module, "to", lambda self, *args, **kwargs: self)
 
-    LabelFreePredictor(config_path=None, ckpt_path=ckpt, device="cpu", backend="tensorrt")
+    LabelFreePredictor(config_path=None, ckpt_path=ckpt, device="cuda:0", backend="tensorrt")
 
     if cache_mode == "set":
         expected = tmp_path / "shared_cache" / "labelfree" / weights_cache_key(ckpt)
     else:
         expected = ckpt.parent
     assert compiled_into == [expected]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("device", "backend", "remedy"),
+    [
+        ("cpu", "tensorrt", "a TensorRT engine runs only on a CUDA GPU, and this run uses cpu"),
+        ("cpu", "pytorch", "a TensorRT engine runs only on a CUDA GPU, and this run uses cpu"),
+        ("cuda:0", "pytorch", "it runs only with label_free_backend=tensorrt, and this run asks for pytorch"),
+    ],
+)
+def test_engine_only_folder_where_its_engine_cannot_run_says_so(tmp_path, device, backend, remedy):
+    """On the CPU the TensorRT backend falls back to PyTorch, which has no checkpoint to load
+    here: the folder used to reach torch.load and fail with IsADirectoryError."""
+    model_dir = tmp_path / "models" / "nucleus"
+    _write_engine(model_dir, "fp16")
+
+    with pytest.raises(FileNotFoundError, match="holds only a TensorRT engine and no checkpoint") as err:
+        LabelFreePredictor(config_path=None, ckpt_path=model_dir, device=device, backend=backend)
+    assert remedy in str(err.value)
+    assert "Put the model's .ckpt" in str(err.value)
+
+
+@pytest.mark.unit
+def test_engine_only_model_error_leaves_a_checkpoint_alone(tmp_path):
+    from bfs2.preprocessing.label_free_prediction import engine_only_model_error
+
+    ckpt = tmp_path / "model.ckpt"
+    ckpt.write_bytes(b"ckpt")
+    assert engine_only_model_error(None, ckpt, "cpu", "tensorrt") is None
+    assert engine_only_model_error(None, tmp_path, "cuda:0", "tensorrt") is None
+
+
+@pytest.mark.unit
+def test_preload_refuses_an_engine_only_model_on_the_cpu_before_building_any(tmp_path, monkeypatch):
+    """The stage's model preload is where the run learns this, before any timepoint.
+    A failed build there is only logged, so it used to drop the model and fail each file
+    later with an empty pool and an install hint that had nothing to do with it."""
+    import bfs2.preprocessing.label_free_prediction as lfp
+
+    _write_engine(tmp_path / "labelfree" / "nuclei", "fp16")
+    built: list[str] = []
+    monkeypatch.setattr(lfp, "LabelFreePredictor", lambda **kwargs: built.append(kwargs["device"]))
+    settings = lfp.LabelFreeSettings(enabled=True, model_dir=tmp_path / "labelfree")
+
+    with pytest.raises(FileNotFoundError, match="holds only a TensorRT engine and no checkpoint"):
+        lfp.preload_lf_models(settings, devices=[])
+    assert built == []

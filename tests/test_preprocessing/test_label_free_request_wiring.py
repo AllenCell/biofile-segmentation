@@ -19,7 +19,7 @@ def test_build_label_free_request_kwargs_uses_configured_model_dir():
     """Issue #234: a user-configured label_free_model_dir must reach the request."""
     params = {
         "label_free_enabled": "true",
-        "label_free_backend": "tensorrt",
+        "label_free_backend": "pytorch",  # not the default, so the mapping is what is tested
         "label_free_model_dir": "/data/custom/labelfree_models",
         "lf_model_variant": "v2",
     }
@@ -28,7 +28,7 @@ def test_build_label_free_request_kwargs_uses_configured_model_dir():
 
     assert kwargs["label_free_model_dir"] == "/data/custom/labelfree_models"
     assert kwargs["label_free_enabled"] is True
-    assert kwargs["label_free_backend"] == "tensorrt"
+    assert kwargs["label_free_backend"] == "pytorch"
     assert kwargs["label_free_model_variant"] == "v2"
 
 
@@ -39,7 +39,7 @@ def test_build_label_free_request_kwargs_defaults_when_unset():
 
     assert kwargs["label_free_model_dir"] == "models/labelfree"
     assert kwargs["label_free_enabled"] is False
-    assert kwargs["label_free_backend"] == "pytorch"
+    assert kwargs["label_free_backend"] == "tensorrt"
     assert kwargs["label_free_model_variant"] == ""
 
 

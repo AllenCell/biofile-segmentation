@@ -85,6 +85,13 @@ TILE_GRIDS: tuple[TileGrid, ...] = get_args(TileGrid)
 #: numpy function the exporter calls, so the two cannot drift apart.
 PROJECTION_TYPES = ("max", "mean", "sum", "std")
 
+#: Frame-linking methods ``track_method`` accepts. Only ``overlap`` is implemented
+#: (Hungarian assignment on an overlap + distance cost, NucleusTracker._track_overlap);
+#: ``hungarian`` and ``hybrid`` are older spellings the tracker maps onto it, kept so an
+#: existing project CSV (registered default ``hybrid`` until 2.35) still loads.
+TrackingMethod = Literal["overlap", "hungarian", "hybrid"]
+TRACKING_METHODS: tuple[TrackingMethod, ...] = get_args(TrackingMethod)
+
 #: Track-overlay coloring modes with an actual data source in the exporter.
 TRACK_COLOR_MODES = ("track_id", "velocity")
 
@@ -325,7 +332,7 @@ class PreprocessRequest(BaseRequest):
 
     # Label-free prediction
     label_free_enabled: bool = False
-    label_free_backend: Literal["pytorch", "tensorrt"] = "pytorch"
+    label_free_backend: Literal["pytorch", "tensorrt"] = "tensorrt"
     label_free_model_dir: str = "models/labelfree"
     label_free_model_variant: str = ""
 
@@ -1244,14 +1251,17 @@ class TrackingRequest(BaseRequest):
     # Channel filtering - to select only nuclei masks when both nuclei and cyto masks exist
     nuclei_channel_index: int | None = None  # e.g., 1 for C1 channel masks
 
-    # Linking parameters
-    search_radius: float | str = 50.0  # "auto" estimates the radius from the masks
+    # Linking parameters. Every default below equals its registry row (track_*): a request
+    # built with no CSV must track the way a fresh project does, and
+    # test_tracking_defaults_parity pins the whole family so the layers cannot drift.
+    tracking_method: TrackingMethod = "overlap"  # track_method; see TRACKING_METHODS
+    search_radius: float | str = "auto"  # "auto" estimates the radius from the masks
     max_displacement: float = 100.0
     gap_frames: int = 2
     min_track_length: int = 1
     max_gap_distance: float = 100.0
     physical_units: bool = False
-    search_radius_um: float = 10.0
+    search_radius_um: float = 25.0
 
     # Anisotropy
     anisotropy_enabled: bool = True
@@ -1263,18 +1273,18 @@ class TrackingRequest(BaseRequest):
     voxel_z_um: float | None = None
 
     # Plausibility gates (used by overlap matcher)
-    max_jump_factor: float = 1.8  # Max displacement as factor of search_radius
-    max_z_step: float | None = 10.0  # Max Z movement per frame in µm (converted to voxels using voxel_z_um)
+    max_jump_factor: float = 1.5  # Max displacement as factor of search_radius
+    max_z_step: float | None = 5.0  # Max Z movement per frame in µm (converted to voxels using voxel_z_um)
     z_scale: float = 1.0  # Mirrors anisotropy_ratio; populated from metadata
-    dist_weight_in_cost: float = 0.03  # Distance weight in overlap cost function
-    min_overlap_fraction: float = 0.05  # Minimum overlap to consider a match
+    dist_weight_in_cost: float = 0.10  # Distance weight in overlap cost function
+    min_overlap_fraction: float = 0.03  # Minimum overlap to consider a match
 
     # Cost function
     cost_function: Literal["iou", "centroid", "hybrid"] = "iou"
     iou_threshold: float = 0.1
 
     # Cost weights
-    size_weight: float = 0.5
+    size_weight: float = 0.3
     shape_weight: float = 0.0
     overlap_weight: float = 0.0
     motion_weight: float = 0.0
@@ -1426,7 +1436,7 @@ class TrackingRequest(BaseRequest):
     mitosis_max_area_ratio: float = 0.7
 
     # Output options
-    output_format: Literal["parquet", "csv", "hdf5"] = "parquet"
+    output_format: Literal["parquet", "csv", "hdf5"] = "csv"
     save_lineage: bool = True
     save_cost_matrix: bool = False
     # Per-timepoint *_tracked.tif label masks. On by default; set False for fast
@@ -1458,6 +1468,7 @@ class TrackingRequest(BaseRequest):
             self.masks_dir = Path(self.masks_dir)
         if isinstance(self.raw_dir, str):
             self.raw_dir = Path(self.raw_dir)
+        self.tracking_method = as_literal(self.tracking_method, TRACKING_METHODS, field="track_method")
         if not math.isfinite(self.appearance_weight) or self.appearance_weight < 0:
             raise ValueError(
                 f"appearance_weight={self.appearance_weight!r} must be a finite value >= 0 "

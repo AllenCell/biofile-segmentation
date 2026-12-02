@@ -84,11 +84,8 @@ _LAZY_IMPORTS = {
     "sanitize_filename": (".path_utils", "sanitize_filename"),
     # Folder naming conventions
     "get_preproc_folder_name": (".folder_naming", "get_preproc_folder_name"),
-    "get_preproc_folder_from_params": (".folder_naming", "get_preproc_folder_from_params"),
     "get_seg_folder_name": (".folder_naming", "get_seg_folder_name"),
-    "get_seg_folder_from_params": (".folder_naming", "get_seg_folder_from_params"),
     "get_track_folder_name": (".folder_naming", "get_track_folder_name"),
-    "get_track_folder_from_params": (".folder_naming", "get_track_folder_from_params"),
     "get_display_name": (".folder_naming", "get_display_name"),
     "scan_preproc_directories": (".folder_naming", "scan_preproc_directories"),
     "scan_seg_directories": (".folder_naming", "scan_seg_directories"),

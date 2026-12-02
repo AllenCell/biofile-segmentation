@@ -99,12 +99,33 @@ Common aliases are also supported for readability:
 | `--black-reference` | `blackref_enabled` |
 | `--z-attenuation` | `zatt_enabled` |
 | `--denoise` | `denoise_enabled` |
+| `--method` | `seg_nuclei_method` |
 | `--search-radius` | `track_search_radius` |
 | `--masks-dir` | `track_masks_folder` |
+| `--features-path` | `cls_features_file` |
+| `--model-path` | `cls_model_file` |
+| `--annotations-path` | `cls_annotations_file` |
+| `--classifier-type` | `cls_model_type` |
 | `--xy-chunk` | `post_xy_chunk` |
 | `--z-chunk` | `post_z_chunk` |
 
 A flag that matches no registered parameter is not rejected: it is stored under its own name and nothing reads it. Check unfamiliar names with `bfs params --search <name>` before relying on them, and confirm the run with `--save-params-csv`.
+
+`--channel` takes a channel index (`--channel 1`) or a channel name (`--channel H2B`). A name is
+matched case-insensitively against the `ch<i>_name` parameters, then against the channel names
+the input file reports; the matching index fills `nuclei_channel_index`,
+`seg_nuclei_channel_index`, `seg_input_channel_index`, `seg_roi_source_channel_index` and
+`track_mask_channel_index`. Direct mode leaves `ch<i>_name` blank unless you pass it
+(`--ch1-name H2B`), so for an input that reports no names, such as a TIFF folder without embedded names,
+pass the index or a `--ch<i>-name`. A name that matches nothing is an error that lists the known
+names. With `--params-csv`, `--channel` is ignored like other direct flags.
+
+An explicit `--nuclei-channel-index` (or its older spellings `--seg-nuclei-channel-index` and
+`--seg-input-channel-index`) beats `--channel` and fills the same five keys, so segmentation,
+which reads `nuclei_channel_index`, and tracking's mask channel both use it:
+`--channel 1 --nuclei-channel-index 2` segments and tracks channel 2. Pass
+`--track-mask-channel-index` or `--seg-roi-source-channel-index` to set those two apart; they are
+applied last. Two nuclei-channel spellings that name different channels are an error.
 
 ---
 
@@ -441,7 +462,9 @@ Two segmentation keys change which masks come out for the same model and thresho
 - `seg_tile_grid` (default `anchored`) lays Cellpose tiles on a fixed lattice at absolute coordinates, so content that moves with its crop gets the same masks. `cellpose` restores Cellpose's own tiling over the ROI crop, which reproduces the masks of BFS releases from before `anchored` became the default. `--seg-tile-grid-halo true` (anchored only) also makes the masks independent of where the ROI is cut, at about 3x the network time.
 - `seg_boundary_mode` (default `none`) decides how nuclei and cell masks are reconciled: `shave` nuclei, `reassign` nuclei, `expand_cells` to contain their matched nuclei, or `none`.
 
-Use `--seg-nuclei-method 3d_flows` or `2d_stitched` to choose the method; `--use-3d` does not change it once `seg_nuclei_method` is set, which it always is in direct CLI mode.
+Use `--seg-nuclei-method 3d_flows` or `2d_stitched` to choose the method (default `3d_flows`).
+`--use-3d true` / `--use-3d false` and `--method` set the same key. Without `--use-3d` the
+method comes from `--seg-nuclei-method`; passing both with different methods is an error.
 
 ### 4. Segmentation: nuclei + cell
 
@@ -524,24 +547,29 @@ bfs params --search cp_
 
 ### 7. Classification
 
-The classify stage reads the `cls_*` keys, so pass the model, its type and (optionally) the
-features table under those names:
-
 ```bash
 bfs classify \
   --features-path /analysis/experiment_001/features/Raw_Crop_features.parquet \
-  --cls-features-file /analysis/experiment_001/features/Raw_Crop_features.parquet \
-  --cls-model-file /models/classification/EMT_classifier/classifier.pkl \
-  --cls-model-type random_forest \
+  --model-path /models/classification/EMT_classifier/classifier.pkl \
+  --classifier-type random_forest \
   --output-dir /analysis/experiment_001 \
   --gpu
 ```
 
-`--features-path` is required in direct mode but only names the input; the stage itself reads
-`cls_features_file`, and when that is empty it takes the newest main features table in
-`<output-dir>/features/`. Predictions are written to `classification/predictions.csv`. The
-`--model-path`, `--annotations-path` and `--classifier-type` flags are stored under keys the stage does
-not read, so use `--cls-model-file`, `--cls-annotations-file` and `--cls-model-type` instead.
+The classify flags set the `cls_*` keys the stage reads:
+
+| Flag | Parameter |
+|---|---|
+| `--features-path` | `cls_features_file` |
+| `--model-path` | `cls_model_file` |
+| `--annotations-path` | `cls_annotations_file` |
+| `--classifier-type` | `cls_model_type` |
+
+`--features-path` (or `--cls-features-file`) is required in direct mode. `--classifier-type` takes a
+classifier the trainer has registered (`random_forest`, `gradient_boosting`, `logistic_regression`,
+`svm`, ... and `xgboost` / `lightgbm` when installed) or one of the request names `gradient_boost`,
+`logistic`, `ridge`; anything else is rejected before the run. Predictions are written to
+`classification/predictions.csv`.
 
 The GUI discovers classifier models as top-level `.pkl` files and one-level nested `name/classifier.pkl`
 layouts under `classification_model_dir`; on the command line pass the resolved file.

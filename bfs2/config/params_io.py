@@ -105,6 +105,10 @@ CHANGED_DEFAULTS = {
         "segmentation now uses the anchored tile grid (seg_tile_grid=anchored, the new default), which changes the "
         "masks; set seg_tile_grid=cellpose in this CSV to reproduce masks segmented by earlier BFS versions"
     ),
+    "label_free_backend": (
+        "label-free prediction now defaults to TensorRT (label_free_backend=tensorrt, fp16 engines verified "
+        "against PyTorch); set label_free_backend=pytorch in this CSV to keep the earlier PyTorch predictions"
+    ),
 }
 _warned_changed_defaults: set[tuple[str, str]] = set()
 

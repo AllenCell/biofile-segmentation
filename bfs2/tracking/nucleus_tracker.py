@@ -493,6 +493,8 @@ class NucleusTracker:
                 f"Unknown tracking matcher {matcher!r}. "
                 f"Valid values: {sorted(self._VALID_MATCHERS | set(self._MATCHER_ALIASES))}."
             )
+        if matcher_normalized != matcher:
+            logger.info("track_method=%r is an older name for the %r matcher, which runs.", matcher, matcher_normalized)
         self.matcher = matcher_normalized
 
         # Global window (K>0 uses sliding-window optimization)

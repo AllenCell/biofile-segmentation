@@ -1,9 +1,9 @@
 """Tests for standalone single OME-TIFF/TIFF preprocess input (Issue #8).
 
 A single .tif/.tiff/.ome.tif/.ome.tiff file passed to the standalone
-preprocess entry must be coerced to its parent directory and routed through
-the TIFF-directory handling (mirroring the batch path), rather than raising
-"Unsupported input type".
+preprocess entry is routed through the TIFF-directory handling, rather than
+raising "Unsupported input type". The file itself is handed over (staging
+stages that one file under its own stem), not its parent directory.
 """
 
 from unittest.mock import patch
@@ -28,7 +28,7 @@ def test_is_tiff_file_recognizes_ome_tiff_variants():
 
 @pytest.mark.unit
 def test_run_preprocessing_pipeline_single_ometiff_routes_as_tiff_directory(tmp_path):
-    """A single .ome.tif input is routed to the parent dir, not rejected (Issue #8)."""
+    """A single .ome.tif input is routed as TIFF input, not rejected (Issue #8)."""
     tiff_file = tmp_path / "scene.ome.tif"
     tiff_file.write_bytes(b"")  # content irrelevant; processing is mocked
     output_dir = tmp_path / "out"
@@ -45,8 +45,8 @@ def test_run_preprocessing_pipeline_single_ometiff_routes_as_tiff_directory(tmp_
     # Must not fall through to the "Unsupported input type" ValueError handler.
     assert result is sentinel
     mock_proc.assert_called_once()
-    # Coerced to the parent directory of the single file.
-    assert mock_proc.call_args.kwargs["tiff_dir"] == tiff_file.parent
+    # The file itself, not its folder: the folder may hold other TIFFs.
+    assert mock_proc.call_args.kwargs["tiff_dir"] == tiff_file
 
 
 @pytest.mark.unit

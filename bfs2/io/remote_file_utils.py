@@ -875,6 +875,20 @@ def redact_url(text: str, url: str, shown_as: str) -> str:
     return text.replace(query, "<redacted>") if query else text
 
 
+def url_for_display(path: str) -> str:
+    """``path`` safe to print: a URL loses its query, fragment and user info; a local path is unchanged.
+
+    A presigned ``https://`` or ``s3://`` URL carries its credentials in the query string,
+    so an error message that quotes the input verbatim leaks them to the console and logs.
+    """
+    from urllib.parse import urlsplit, urlunsplit
+
+    parts = urlsplit(str(path))
+    if not parts.scheme or not parts.netloc:
+        return str(path)
+    return urlunsplit((parts.scheme, parts.netloc.rpartition("@")[2], parts.path, "", ""))
+
+
 def open_remote_binary(url: str, block_size: int) -> Any:
     """A seekable binary handle on a remote file, fetched in ``block_size`` byte ranges.
 

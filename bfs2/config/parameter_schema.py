@@ -544,7 +544,7 @@ class TrackingParameters:
     """
 
     # ===== Input Selection =====
-    track_masks_folder: str | None = None  # Path to masks folder (e.g., "segmented/FixedOffsetCorrected_3d_flow")
+    track_masks_folder: str | None = None  # Path to masks folder (e.g., "segmented/FixedOffsetCorrected_3d_flows")
     track_input_source: str = "Raw_Denoised_2d_stitched"  # Legacy: folder name for backwards compatibility
 
     # ===== Core Tracking =====

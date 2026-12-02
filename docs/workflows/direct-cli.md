@@ -190,8 +190,8 @@ Same layout as the other workflows. See [GUI to Headless Batch](gui-to-batch.md#
 **`bfs params` cannot find the flag I want**
 :   The parameter may be stage-scoped. Try `bfs params --stage <stage>` or `bfs params --search <substring>`. CLI flags are kebab-case versions of the CSV `snake_case` keys. A flag that matches no parameter is accepted without an error and read by nothing, so a typo silently does nothing; check the `--save-params-csv` capture.
 
-**A channel name was ignored**
-:   Pass channel indices (`--channel 1`, `--channels 0,1`, `--nuclei-channel-index 1`), not names such as `H2B`; a name passed to `--channel` does not set the channel index.
+**`--channel H2B` says the name matches no channel**
+:   `--channel` takes an index or a name. A name is looked up, ignoring case, in the `ch<i>_name` parameters and then in the channel names the input file reports. A TIFF folder without embedded channel names reports none, and direct mode leaves `ch<i>_name` blank, so either pass the index (`--channel 1`, as in the examples) or name the channel on the same command (`--ch1-name H2B --channel H2B`). `--channels` and `--nuclei-channel-index` take indices only.
 
 **Boolean flags not behaving as expected**
 :   For parameter keys (anything `bfs params` lists), pass the value explicitly: `--seg-roi-enable true` / `--seg-roi-enable false`. For a command's own switches (`--gpu`, `--dry-run`, `--verbose`), a bare `--flag` means true and `--noflag` or `--flag=False` means false. `--no-gpu` does not work, and `--gpu false` passes the string `"false"`, not `False`.

@@ -150,12 +150,13 @@ H8_KEYS = ("track_global_window", "track_split_on_outlier_step", "track_outlier_
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("profile_name", ["lattice", "spinning_disk"])
-def test_autotuner_profile_emits_h8_keys(profile_name):
-    """The lattice/spinning_disk profiles define all three H8 keys."""
-    settings = TRACKING_PROFILES[profile_name]["settings"]
+def test_autotuner_profile_emits_h8_keys():
+    """The spinning_disk profile defines all three H8 keys. (The lattice profile holds only
+    values that differ from the registry, and its H8 values are the registry's.)"""
+    settings = TRACKING_PROFILES["spinning_disk"]["settings"]
     for key in H8_KEYS:
-        assert key in settings, f"{profile_name} missing {key}"
+        assert key in settings, f"spinning_disk missing {key}"
+    assert not set(H8_KEYS) & set(TRACKING_PROFILES["lattice"]["settings"]), "lattice repeats registry values"
 
 
 @pytest.mark.unit
@@ -163,7 +164,7 @@ def test_autotuner_applies_profile_h8_keys_to_params_dict(tmp_path):
     """A detected profile forwards the H8 keys into TuningResult.get_params_dict()."""
     tuner = AutoTrackingTuner(mask_dir=tmp_path)
     result = TuningResult()
-    detected_profile = "lattice"
+    detected_profile = "spinning_disk"
 
     # Mirror the orchestration block in AutoTrackingTuner.run: apply profile
     # settings only when not already estimated.
@@ -204,7 +205,7 @@ def test_autotuner_profile_does_not_override_existing_h8_estimate():
         source="dynamic",
     )
 
-    for param_name, value in TRACKING_PROFILES["lattice"]["settings"].items():
+    for param_name, value in TRACKING_PROFILES["spinning_disk"]["settings"].items():
         if param_name.startswith("_"):
             continue
         if param_name not in result.parameters:
@@ -216,7 +217,7 @@ def test_autotuner_profile_does_not_override_existing_h8_estimate():
                 source="profile",
             )
 
-    # Profile's preset (6) must NOT override the pre-existing 12.
+    # The profile's preset (5) must NOT override the pre-existing 12.
     assert result.get_params_dict()["track_global_window"] == 12
 
 

@@ -113,7 +113,7 @@ def test_segment_direct_mode_populates_seg_nuclei_thresholds(tmp_path, monkeypat
     monkeypatch.setattr(cli, "_run_direct_cli", _capture)
     cli.segment(
         input_path=str(tmp_path),
-        channel="C:0",
+        channel="0",  # a name that matches no channel now raises instead of being ignored
         gpu=False,
         flow_threshold=0.5,
         cellprob_threshold=0.2,

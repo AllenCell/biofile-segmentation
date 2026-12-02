@@ -18,6 +18,7 @@ from bfs2.utils.gpu_scheduler import resolve_gpu_devices
 from bfs2.utils.memory import host_ram_budget_bytes
 
 from .denoise import (
+    TP_RANGE_STAGED_KEY,
     enumerate_existing_denoise_outputs,
     parse_timepoint_range,
     resolve_cp3_python_from_params,
@@ -1150,6 +1151,27 @@ def resolve_timepoints_for_range(input_path: Path, tp_range: tuple[int, int]) ->
     return selected
 
 
+def timepoints_for_window(input_path: Path, tp_range: tuple[int, int], params: dict[str, Any]) -> list[int]:
+    """The filename timepoints a ``tp_range`` selects from ``input_path``.
+
+    When an earlier step already applied the window to this input (the orchestrator sets
+    ``TP_RANGE_STAGED_KEY``), ``tp_range`` is in the staged files' own ``T`` numbers and
+    is matched literally: the input holds only the window, so counting it 1..N again
+    turned 97-108 into "the 97th to 108th of 12 files" and selected nothing. Otherwise
+    the range counts 1..N over the timepoints present (resolve_timepoints_for_range).
+    """
+    if not params.get(TP_RANGE_STAGED_KEY):
+        return resolve_timepoints_for_range(input_path, tp_range)
+    if not input_path.is_dir():
+        return list(range(tp_range[0], tp_range[1] + 1))
+    present = {
+        int(m.group(1))
+        for f in input_path.rglob("*.tif*")
+        if (m := re.search(r"_T(\d+)\.(?:ome\.)?tiff?$", f.name, flags=re.IGNORECASE))
+    }
+    return sorted(t for t in present if tp_range[0] <= t <= tp_range[1])
+
+
 def discard_stale_selfcal_recasts(
     scene_dirs: list[Path], channels: list[int], timepoints: list[int], *, skip_existing: bool
 ) -> list[str]:
@@ -1424,16 +1446,23 @@ def denoise_cp3_parallel(
         # window of 1..200 and silently processed only T0100..T0200 -- 101 of
         # 200 files, then reported "Completed 101/101 tasks" because 101 was
         # all it had been given.
-        timepoints = resolve_timepoints_for_range(input_path, tp_range)
+        timepoints = timepoints_for_window(input_path, tp_range, params)
         if not timepoints:
             # resolve_timepoints_for_range warns and returns [] when the 1..N
             # window maps onto no file. Failing here with the range and what IS
             # on disk beats the bare "min() iterable argument is empty" that the
             # forwarded-range derivation below would otherwise raise.
             msg = (
-                f"Timepoint range {tp_range[0]}-{tp_range[1]} selects no timepoints from "
-                f"{input_path}. The range counts 1..N over the timepoints actually present, so "
-                f"check it against the staged files (and that the earlier stage produced them)."
+                (
+                    f"No staged file in {input_path} carries T{tp_range[0]:04d}-T{tp_range[1]:04d}, the "
+                    f"timepoints staging selected for this window; check that the earlier stage produced them."
+                )
+                if params.get(TP_RANGE_STAGED_KEY)
+                else (
+                    f"Timepoint range {tp_range[0]}-{tp_range[1]} selects no timepoints from "
+                    f"{input_path}. The range counts 1..N over the timepoints actually present, so "
+                    f"check it against the staged files (and that the earlier stage produced them)."
+                )
             )
             logger.error(f"[Parallel Denoise] {msg}")
             if output_callback:
@@ -1469,7 +1498,7 @@ def denoise_cp3_parallel(
     # scenes whose timepoints differ are denoised one at a time, each on its own plan.
     if scene_manifest and len(scene_manifest) > 1:
         plans = [
-            resolve_timepoints_for_range(Path(entry["raw"]), tp_range)
+            timepoints_for_window(Path(entry["raw"]), tp_range, params)
             if tp_range
             else all_timepoints(entry["raw"], entry.get("scene_idx"))
             for entry in scene_manifest
@@ -1628,7 +1657,7 @@ def denoise_cp3_parallel(
     cudnn_benchmark = str(params.get("denoise_cudnn_benchmark") or "true").lower() in ("true", "1", "yes")
     use_bfloat16 = str(params.get("denoise_use_bfloat16", "false")).lower() in ("true", "1", "yes")
     compile_model = str(params.get("denoise_compile_model", "false")).lower() in ("true", "1", "yes")
-    use_tensorrt = str(params.get("denoise_use_tensorrt", "false")).lower() in ("true", "1", "yes")
+    use_tensorrt = str(params.get("denoise_use_tensorrt", "true")).lower() in ("true", "1", "yes")
     # TRT engines are GPU/model-specific, not scene-specific. When no explicit
     # denoise_trt_cache_dir is set, leave this empty so the runner defaults the
     # cache to the Cellpose model directory (<MODEL_DIR>/<model>_trt) — built

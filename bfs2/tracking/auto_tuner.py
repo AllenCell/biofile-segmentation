@@ -297,38 +297,46 @@ TRACKING_PROFILES: dict[str, _ProfileEntry] = {
     },
     "lattice": {
         "description": "Lattice lightsheet 3D, ~5-min interval, isotropic-after-deskew, oversampled Z (voxel_z ~0.14 um)",
+        # The COMPLETE Figure 5 lattice configuration: every tracking value that run used
+        # and the registry does not. Registry + these + the dataset's own rows (voxel
+        # sizes, image folders, beads) rebuilds that run's TrackingRequest field for field
+        # (test_the_lattice_profile_rebuilds_the_figure_5_request), so reproducing it no
+        # longer leans on adapter/dataclass fallbacks -- which is where five of these
+        # values came from until the fallbacks were aligned to the registry. Only values
+        # that differ from the registry belong here; the registry itself stays the CTC
+        # configuration (Fig 5 CTC panel, 38 sequences).
+        #
+        # Beads are NOT here: whether a sample carries fiducial beads is a property of the
+        # dataset, so track_bead_filter / track_bead_min_intensity belong to the project
+        # (the AICS61 recipe sets them on, 48000).
+        #
+        # Figure 5 run (AICS61 H2B, T100-299, 0.145 um isotropic, 5.16 min cadence):
+        # 105/106 confirmed divisions, 17/17 tracking cases, 60/61 false divisions avoided.
         "settings": {
-            # Re-measured 2026-09 on AICS61 H2B, 200 tp, denoised + 3d_flows + cpdino,
-            # 0.145 um isotropic, 5.16 min measured cadence, scored against the number
-            # of divisions implied by the object count (137 -> 237, so ~100 real).
-            # The previous values came from the r80 sweep on the PRE-DENOISE 2d_stitched
-            # pipeline and do not transfer: every one of them was measured harmful or
-            # inert here. Radius, one factor at a time, divisions called:
-            #   9.5 um -> 104   25 um -> 238   34 um -> 236   80 um (full old profile) -> 138
-            # and below the optimum divisions collapse as real parent->daughter links
-            # break (7 um -> 57, 6 um -> 11, 5 um -> 2), so 9.5 um is a true optimum
-            # bracketed on both sides, not the edge of the search.
+            # Radius in micrometres. Measured one factor at a time (divisions called):
+            #   9.5 um -> 104   25 um -> 238   34 um -> 236   80 um -> 138
+            # and below it real parent->daughter links break (7 um -> 57, 6 um -> 11),
+            # so 9.5 um is an optimum bracketed on both sides.
+            "track_physical_units": True,
             "track_search_radius_um": 9.5,
-            # Weights, each changed ALONE from this set (divisions, 104 = best):
-            #   dist_weight 0.10 -> 82   motion_weight 0.15 -> 81   size_weight 0.3 -> 56
-            #   all three together -> 8
-            # size_weight is the worst because it penalises the volume CHANGE that a
-            # division *is*: a daughter is ~half its parent, so weighting size change
-            # is a direct penalty on the parent->daughter link. Every one of those
-            # variants LOWERED the track count and raised len==200 while destroying
-            # divisions -- tuning on track count picks exactly the wrong config.
-            "track_dist_weight_in_cost": 0.03,
-            "track_size_weight": 0.0,
-            "track_motion_weight": 0.0,
-            # 5.0 measured worse (94 divisions, 376 tracks); 10.0 is the measured set.
+            # Gates on the ~150-nucleus, 0.145 um field: a 10 um z step and a 1.8x jump.
+            "track_max_jump_factor": 1.8,
             "track_max_z_step": 10.0,
             "track_min_overlap_fraction": 0.05,
-            # Measured NO-OPS on this data (byte-identical results): max_jump_factor
-            # 1.8 vs 2.0 and global_window 5 vs 6. Kept at the measured-baseline values.
-            "track_max_jump_factor": 1.8,
-            "track_global_window": 5,
-            "track_split_on_outlier_step": True,
-            "track_outlier_k_sigma": 3.0,
+            # Cost weights. dist_weight 0.10 measured 82 divisions against 104 at 0.03.
+            "track_dist_weight_in_cost": 0.03,
+            "track_size_weight": 0.5,
+            # Gap closing over the frames a mitotic figure goes missing in, and no
+            # tracks shorter than 3 frames or more than 20% gap.
+            "track_min_length": 3,
+            "track_max_gap": 6,
+            "track_max_gap_frac": 0.2,
+            # The corrective passes and post-tracking repairs the figure ran with.
+            "track_fragment_rejoin": True,
+            "track_merge_split": True,
+            "track_merge_continuations": True,
+            "track_division_recovery": True,
+            "track_output_format": "parquet",
         },
     },
     "spinning_disk": {
@@ -1362,7 +1370,7 @@ class TrackingResultsAnalyzer:
             suggestions.append(
                 RefinementSuggestion(
                     parameter="track_dist_weight_in_cost",
-                    current_value=current_params.get("track_dist_weight_in_cost", 0.03) if current_params else 0.03,
+                    current_value=current_params.get("track_dist_weight_in_cost", 0.10) if current_params else 0.10,
                     suggested_value=0.08,
                     reason=f"High track fragmentation ({track_fragmentation:.1f}x objects). "
                     "Increase distance weight to prefer nearby matches.",
@@ -1376,7 +1384,7 @@ class TrackingResultsAnalyzer:
             suggestions.append(
                 RefinementSuggestion(
                     parameter="track_size_weight",
-                    current_value=current_params.get("track_size_weight", 0.5) if current_params else 0.5,
+                    current_value=current_params.get("track_size_weight", 0.3) if current_params else 0.3,
                     suggested_value=0.3,
                     reason=f"Low track coverage ({coverage:.1%}). Reduce size weight to be "
                     "more tolerant of size changes between frames.",
@@ -1487,7 +1495,7 @@ class TrackingResultsAnalyzer:
                 suggestions.append(
                     RefinementSuggestion(
                         parameter="track_max_jump_factor",
-                        current_value=current_params.get("track_max_jump_factor", 2.0) if current_params else 2.0,
+                        current_value=current_params.get("track_max_jump_factor", 1.5) if current_params else 1.5,
                         suggested_value=min(3.0, 1.5 + disp_cv),
                         reason=f"High displacement variability (CV={disp_cv:.2f}). "
                         "Increase max jump factor to accommodate occasional large moves.",
@@ -1503,7 +1511,7 @@ class TrackingResultsAnalyzer:
                 suggestions.append(
                     RefinementSuggestion(
                         parameter="track_size_weight",
-                        current_value=current_params.get("track_size_weight", 0.5) if current_params else 0.5,
+                        current_value=current_params.get("track_size_weight", 0.3) if current_params else 0.3,
                         suggested_value=max(0.1, 0.5 - median_area_cv),
                         reason=f"High area variability in tracks (median CV={median_area_cv:.2f}). "
                         "Reduce size weight to tolerate size changes.",
@@ -1517,7 +1525,7 @@ class TrackingResultsAnalyzer:
             short_track_frac = sum(1 for track_len in track_lengths if track_len < 5) / len(track_lengths)
             if short_track_frac > 0.3:
                 current_dist_weight = (
-                    float(current_params.get("track_dist_weight_in_cost", 0.03)) if current_params else 0.03
+                    float(current_params.get("track_dist_weight_in_cost", 0.10)) if current_params else 0.10
                 )
                 suggestions.append(
                     RefinementSuggestion(
@@ -1607,7 +1615,7 @@ class TrackingResultsAnalyzer:
         if all_new_distances:
             close_new = sum(1 for d in all_new_distances if d < 20)
             if close_new > 0.3 * len(all_new_distances):
-                current_size_weight = float(current_params.get("track_size_weight", 0.5)) if current_params else 0.5
+                current_size_weight = float(current_params.get("track_size_weight", 0.3)) if current_params else 0.3
                 suggestions.append(
                     RefinementSuggestion(
                         parameter="track_size_weight",
@@ -1625,7 +1633,7 @@ class TrackingResultsAnalyzer:
             close_lost = sum(1 for d in all_lost_distances if d < 20)
             if close_lost > 0.3 * len(all_lost_distances):
                 current_dist_weight = (
-                    float(current_params.get("track_dist_weight_in_cost", 0.03)) if current_params else 0.03
+                    float(current_params.get("track_dist_weight_in_cost", 0.10)) if current_params else 0.10
                 )
                 suggestions.append(
                     RefinementSuggestion(
@@ -1651,7 +1659,7 @@ class TrackingResultsAnalyzer:
                 # 0.10 (a higher value than the 0.05 default), which rejected
                 # more matches and contradicted its own reason string.
                 current_min_overlap = (
-                    float(current_params.get("track_min_overlap_fraction", 0.05)) if current_params else 0.05
+                    float(current_params.get("track_min_overlap_fraction", 0.03)) if current_params else 0.03
                 )
                 suggestions.append(
                     RefinementSuggestion(

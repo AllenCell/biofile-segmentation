@@ -81,10 +81,10 @@ class LabelFreeSettings:
     """Top-level settings exposed in the BFS UI."""
 
     enabled: bool = False
-    # PyTorch with AMP is the safest default. TensorRT is available as an
-    # experimental backend and is only activated when the compiled engine
-    # passes post-build verification against PyTorch.
-    backend: Literal["pytorch", "tensorrt"] = "pytorch"
+    # TensorRT is the default (label_free_backend). An engine is used only once it
+    # passes post-build verification against PyTorch; without TensorRT, CUDA or a
+    # verified engine, inference runs on PyTorch with AMP.
+    backend: Literal["pytorch", "tensorrt"] = "tensorrt"
     model_dir: Path = Path("models/labelfree")
     device: str = "cuda:0"
     # fp16 autocast for PyTorch path
@@ -102,6 +102,35 @@ class LabelFreeSettings:
     # Model variant (e.g., "ZSD_20x_air") — when set, models are loaded
     # from model_dir/{name}/{variant}/ instead of model_dir/{name}/
     model_variant: str = ""
+
+
+def engine_only_model_error(
+    config_path: str | Path | None,
+    ckpt_path: str | Path,
+    device: torch.device | str,
+    backend: str,
+) -> str | None:
+    """Why an engine-only model folder cannot run on ``device`` with ``backend``, else ``None``.
+
+    discover_models hands a folder holding only a TensorRT engine (no checkpoint) to the
+    predictor as ``ckpt_path``. Its engine is the only model there, and it runs only through
+    the TensorRT backend on a CUDA device; anywhere else there is nothing to load.
+    """
+    if config_path is not None or not Path(ckpt_path).is_dir():
+        return None
+    run_device = torch.device(device)
+    if run_device.type == "cuda" and backend == "tensorrt":
+        return None
+    if run_device.type != "cuda":
+        need = f"a TensorRT engine runs only on a CUDA GPU, and this run uses {run_device}"
+        fix = "or run on a GPU (use_gpu=TRUE) with label_free_backend=tensorrt"
+    else:
+        need = f"it runs only with label_free_backend=tensorrt, and this run asks for {backend}"
+        fix = "or set label_free_backend=tensorrt"
+    return (
+        f"Label-free model folder {ckpt_path} holds only a TensorRT engine and no checkpoint: {need}. "
+        f"Put the model's .ckpt (and config.yaml) in {ckpt_path}, {fix}."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -161,6 +190,14 @@ class LabelFreePredictor:
         use_amp: bool = True,
     ):
         self.device = torch.device(device)
+        engine_only_problem = engine_only_model_error(config_path, ckpt_path, self.device, backend)
+        if engine_only_problem:
+            raise FileNotFoundError(engine_only_problem)
+        if backend == "tensorrt" and self.device.type != "cuda":
+            # A TensorRT engine runs only on CUDA. Building one here would target cuda:0
+            # while this model and its inputs stay on the CPU.
+            logger.info("Label-free on %s: TensorRT needs a CUDA device; using PyTorch.", self.device)
+            backend = "pytorch"
         self.backend = backend
         self.use_amp = use_amp
         self.model: _CombinedModel | None = None
@@ -382,9 +419,8 @@ class LabelFreePredictor:
                 model_name=Path(ckpt_path).parent.name,
             )
             if self.trt_engine is None:
-                logger.warning(
-                    "TensorRT backend requested but no verified engine was available; using PyTorch instead."
-                )
+                # compile_lf_model_trt already logged the reason at WARNING.
+                logger.info("No verified TensorRT engine for this label-free model; using PyTorch.")
 
     def _load_from_ckpt_only(
         self,
@@ -482,7 +518,8 @@ class LabelFreePredictor:
                 model_name=Path(ckpt_path).parent.name,
             )
             if self.trt_engine is None:
-                logger.warning("TensorRT backend requested but no verified engine available; using PyTorch.")
+                # compile_lf_model_trt already logged the reason at WARNING.
+                logger.info("No verified TensorRT engine for this label-free model; using PyTorch.")
 
     # ------------------------------------------------------------------
     # PyTorch inference
@@ -1231,8 +1268,18 @@ def preload_lf_models(
     model_pool: dict[str, dict[int, Any]] = {}
     device_list: list[int | None] = list(devices) if devices else [None]
 
+    def _dev_str(dev: int | None) -> str:
+        return "cpu" if dev is None else f"cuda:{dev}"
+
+    # Refuse before any build: a per-model build failure is only logged and drops the model,
+    # so this one would surface per file as an empty pool with an unrelated install hint.
+    for cfg in configs.values():
+        problem = engine_only_model_error(cfg.config_path, cfg.ckpt_path, _dev_str(device_list[0]), settings.backend)
+        if problem:
+            raise FileNotFoundError(problem)
+
     def _build_predictor(name: str, cfg, dev):
-        dev_str = "cpu" if dev is None else f"cuda:{dev}"
+        dev_str = _dev_str(dev)
         logger.info(f"Pre-loading label-free model '{name}' on {dev_str} ({slots_per_device} instance(s))")
         return LabelFreePredictor(
             config_path=cfg.config_path,
@@ -1485,9 +1532,11 @@ def label_free_ui(default_model_dir: str = "models/labelfree"):
     backend = st.radio(
         "Inference backend",
         ["PyTorch", "TensorRT"],
+        index=1,  # label_free_backend defaults to tensorrt
         horizontal=True,
-        help="TensorRT compiles an optimized engine on first run (cached for reuse). "
-        "PyTorch with AMP is a good default.",
+        help="TensorRT compiles an optimized engine on first run (cached for reuse) and uses it only "
+        "after it matches PyTorch in a verification pass; otherwise, and without a CUDA GPU, "
+        "inference runs on PyTorch.",
     )
 
     return LabelFreeSettings(

@@ -10,7 +10,7 @@ BFS2 (Bioimage Feature Suite 2) is a comprehensive pipeline for processing 3D+ti
 - **Black Reference Subtraction**: Remove camera fixed pattern noise
 - **Z-Attenuation Correction**: Correct depth-dependent signal loss
 - **Photobleaching Correction**: Correct time-dependent signal decay
-- **Cellpose 3 Denoising**: Deep learning-based noise suppression (separate environment), with optional TensorRT, an optional GPU tiler, and cross-project normalisation so plates from different days share one intensity scale
+- **Cellpose 3 Denoising**: Deep learning-based noise suppression (separate environment), with TensorRT on by default, an optional GPU tiler, and cross-project normalisation so plates from different days share one intensity scale
 - **3D Bounding Box Cropping**: GPU-accelerated ROI detection for fast testing
 - **Label-Free Prediction**: Brightfield-to-fluorescence virtual staining using CytoDL DynUNet models
 

@@ -12,7 +12,7 @@ import fire
 
 from bfs2.api import load_params_csv
 from bfs2.cli_parity import CSVParityBFS2CLI as _CSVParityBFS2CLI
-from bfs2.cli_parity import _default_param_rows
+from bfs2.cli_parity import _default_param_rows, _explicit_nuclei_channel
 from bfs2.config.parameter_schema import CropParameters
 from bfs2.config.stages import DEFAULT_BATCH_STAGES
 from bfs2.io.filelist_generator import (
@@ -74,7 +74,10 @@ class BFS2Console(_CSVParityBFS2CLI):
         explicit = _normalized_override_keys(overrides if isinstance(overrides, dict) else {})
         explicit.update(_normalized_override_keys({k: v for k, v in kwargs.items() if v not in (None, "")}))
 
-        has_channel = bool(str(kwargs.get("channel", "") or "").strip())
+        # An explicit --nuclei-channel-index sets the channel-derived keys just as --channel does.
+        has_channel = bool(str(kwargs.get("channel", "") or "").strip()) or bool(
+            _explicit_nuclei_channel(overrides if isinstance(overrides, dict) else {})
+        )
         for key in _RUNTIME_KEYS_TO_CLEAR:
             if key in explicit:
                 continue
@@ -506,7 +509,7 @@ class BFS2Console(_CSVParityBFS2CLI):
         every scene of every file is selected.
 
         Crop computation honors ``crop_enabled`` from the params CSV; pass
-        ``--crop`` or ``--no-crop`` to override. Pre-computed crop coords in a
+        ``--crop`` or ``--nocrop`` to override. Pre-computed crop coords in a
         skeleton CSV row are used as-is and short-circuit recomputation for
         that file.
 

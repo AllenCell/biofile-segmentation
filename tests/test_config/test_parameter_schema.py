@@ -778,8 +778,9 @@ def test_performance_defaults_are_the_benchmarked_optimum():
     should not have to discover those flags. slots=1 is deliberate: each extra
     slot costs ~3.5 GB for no gain on per-stack work.
 
-    label_free_backend stays "pytorch" on purpose — for label-free inference
-    PyTorch measured FASTER than TensorRT (4.3s vs 9.7s per timepoint).
+    label_free_backend is "tensorrt": the 4.3 s vs 9.7 s per timepoint that once
+    kept it on PyTorch came from single-pass norm kernels, fixed in #804
+    (_SplitStatInstanceNorm: 27 ms per batch against 79 ms eager).
     """
     from bfs2.config._default_params import DEFAULT_PARAMS
 
@@ -789,4 +790,4 @@ def test_performance_defaults_are_the_benchmarked_optimum():
     assert d["seg_roi_enable"] == "true"
     assert d["seg_downsample"] == "2"
     assert d["seg_gpu_slots_per_device"] == "1"
-    assert d["label_free_backend"] == "pytorch"
+    assert d["label_free_backend"] == "tensorrt"

@@ -22,7 +22,7 @@ Tracking:
 
 Examples:
     - Raw_Denoised_2d_stitched
-    - FixedOffsetCorrected_AttenuationCorrected_3d_flow
+    - FixedOffsetCorrected_AttenuationCorrected_3d_flows
     - FixedOffsetCorrected_2d_stitched_tracked
 """
 
@@ -60,8 +60,12 @@ PREPROC_DISPLAY_NAMES = {
 PREPROC_SOURCE_FOLDERS = {display: folder for folder, display in PREPROC_DISPLAY_NAMES.items()}
 PREPROC_SOURCE_FOLDERS["Label Free"] = "LabelFree"
 
-# Segmentation methods
-SEG_METHODS = ["2d_stitched", "3d_flow"]
+#: ``seg_nuclei_input_source`` / ``seg_cell_input_source`` value (the registered default)
+#: meaning "the folder this project's enabled preprocessing chain writes".
+AUTO_INPUT_SOURCE = "auto"
+
+# Segmentation methods, as the orchestrator names its output folders
+SEG_METHODS = ["2d_stitched", "3d_flows"]
 
 
 _MAIN_FEATURES_RE = re.compile(r"^(?:.+_)?features(?:_\d{8}_\d{6})?$")
@@ -126,33 +130,33 @@ def get_preproc_folder_name(
     return "_".join(parts)
 
 
-def get_preproc_folder_from_params(params: dict[str, Any]) -> str:
+def resolve_seg_input_source(params: dict[str, Any], key: str = "seg_nuclei_input_source") -> str:
+    """The input-source label a segmentation run reads, with ``auto`` resolved.
+
+    ``auto`` names the folder the enabled preprocessing chain produces: the black
+    reference (``blackref_enabled``/``blackref_mode``), then ``zatt_enabled``, then
+    ``denoise_enabled`` -- e.g. ``Raw (no preprocessing)`` when nothing is enabled,
+    ``Fixed Offset + Attenuation + Denoised`` when all three are. The cell source never
+    takes the denoised folder (brightfield is segmented un-denoised). Any other value is
+    the user's explicit choice and is returned as written; a blank one too, so a caller
+    that gives blank its own meaning keeps it.
     """
-    Build preprocessing folder name from parameters dictionary.
+    value = str(params.get(key) or "").strip()
+    if value.lower() != AUTO_INPUT_SOURCE:
+        return value
 
-    Args:
-        params: Parameters dictionary with keys like 'blackref_mode',
-                'z_attenuation', 'denoise', 'crop_enabled'
+    def enabled(name: str) -> bool:
+        return str(params.get(name) or "").strip().lower() in ("true", "1", "yes")
 
-    Returns:
-        Folder name encoding the preprocessing chain
-    """
-
-    def get_param(key: str, default: Any = None) -> Any:
-        val = params.get(key, default)
-        if isinstance(val, str):
-            if val.lower() in ("true", "1", "yes"):
-                return True
-            if val.lower() in ("false", "0", "no", ""):
-                return False
-        return val
-
-    return get_preproc_folder_name(
-        blackref_mode=get_param("blackref_mode", "offset"),
-        z_attenuation=get_param("z_attenuation", False),
-        denoise=get_param("denoise", False),
-        crop=get_param("crop_enabled", False),
+    blackref_mode = (
+        str(params.get("blackref_mode") or "offset").strip().lower() if enabled("blackref_enabled") else "none"
     )
+    folder = get_preproc_folder_name(
+        blackref_mode,
+        z_attenuation=enabled("zatt_enabled"),
+        denoise=enabled("denoise_enabled") and key != "seg_cell_input_source",
+    )
+    return PREPROC_DISPLAY_NAMES[folder]
 
 
 def get_seg_folder_name(
@@ -164,41 +168,16 @@ def get_seg_folder_name(
 
     Args:
         preproc_folder: Preprocessing folder name (e.g., "FixedOffsetCorrected")
-        seg_method: Segmentation method ("2d_stitched" or "3d_flow")
+        seg_method: Segmentation method ("2d_stitched" or "3d_flows")
 
     Returns:
         Folder name encoding preprocessing + segmentation
 
     Examples:
-        >>> get_seg_folder_name("FixedOffsetCorrected", "3d_flow")
-        'FixedOffsetCorrected_3d_flow'
+        >>> get_seg_folder_name("FixedOffsetCorrected", "3d_flows")
+        'FixedOffsetCorrected_3d_flows'
     """
     return f"{preproc_folder}_{seg_method}"
-
-
-def get_seg_folder_from_params(params: dict[str, Any]) -> str:
-    """
-    Build segmentation folder name from parameters dictionary.
-
-    Args:
-        params: Parameters dictionary with preprocessing and segmentation params
-
-    Returns:
-        Folder name encoding preprocessing + segmentation chain
-    """
-    preproc_folder = get_preproc_folder_from_params(params)
-
-    # Get segmentation method
-    seg_method = params.get("seg_method", "2d_stitched")
-    if isinstance(seg_method, str):
-        # Normalize method name
-        seg_method = seg_method.lower().replace("-", "_")
-        if "3d" in seg_method or "flow" in seg_method:
-            seg_method = "3d_flow"
-        else:
-            seg_method = "2d_stitched"
-
-    return get_seg_folder_name(preproc_folder, seg_method)
 
 
 def get_track_folder_name(seg_folder: str) -> str:
@@ -218,26 +197,12 @@ def get_track_folder_name(seg_folder: str) -> str:
     return f"{seg_folder}_tracked"
 
 
-def get_track_folder_from_params(params: dict[str, Any]) -> str:
-    """
-    Build tracking folder name from parameters dictionary.
-
-    Args:
-        params: Parameters dictionary
-
-    Returns:
-        Folder name encoding full processing chain + tracked
-    """
-    seg_folder = get_seg_folder_from_params(params)
-    return get_track_folder_name(seg_folder)
-
-
 def get_display_name(folder_name: str) -> str:
     """
     Get human-readable display name for a folder.
 
     Args:
-        folder_name: Folder name (e.g., "FixedOffsetCorrected_3d_flow")
+        folder_name: Folder name (e.g., "FixedOffsetCorrected_3d_flows")
 
     Returns:
         Human-readable display name

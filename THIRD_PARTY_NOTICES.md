@@ -1,11 +1,11 @@
-# Third-party software notices — BFS2 2.35.0
+# Third-party software notices — BFS2 2.36.0
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
 Generated: 2026-10-08  
-Third-party packages: **259**
+Third-party packages: **261**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=259 sha256=0e83d4c814b76122f4b5d295772301a7659cde791e3cf9bceb69863ccef997d1 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=261 sha256=1f5e3168299458685052bbe8f09392f189f5106c33cfa34b2849862f70d2967f options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -19,10 +19,12 @@ These packages are under the GNU Lesser General Public License:
 - **fastremap** 1.20.0 — LGPL-3.0
 - **fill_voids** 2.1.2 — LGPL-3.0-or-later
 - **pylibCZIrw** 6.1.0 — GNU Lesser General Public License v3 (LGPLv3)
-- **PySide6** 6.11.2 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
-- **PySide6_Addons** 6.11.2 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
-- **PySide6_Essentials** 6.11.2 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
-- **shiboken6** 6.11.2 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+- **PySide6** 6.12.0 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+- **PySide6_Addons** 6.12.0 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+- **PySide6_Essentials** 6.12.0 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+- **PySide6_Pdf** 6.12.0.140 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+- **PySide6_WebEngine** 6.12.0.140 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+- **shiboken6** 6.12.0 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 
 BFS2 uses each of them as a separate, unmodified, prebuilt library, loaded
 while BFS2 runs. None is modified, compiled into BFS2's own files, or copied
@@ -147,7 +149,7 @@ release, it will be provided on request.
 
 ### BSD-2-Clause  (7)
 
-- ImageIO 2.38.0 — <https://github.com/imageio/imageio>
+- ImageIO 2.38.1 — <https://github.com/imageio/imageio>
 - imageio-ffmpeg 0.6.0 — <https://github.com/imageio/imageio-ffmpeg>
 - locket 1.0.0 — <http://github.com/mwilliamson/locket.py>
 - ome-zarr 0.21.0 — <https://github.com/ome/ome-zarr-py>
@@ -196,7 +198,7 @@ release, it will be provided on request.
 - psutil 7.2.2 — <https://github.com/giampaolo/psutil>
 - psygnal 0.16.1 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/psygnal>
 - pyconify 0.2.1 — <https://github.com/pyapp-kit/pyconify>
-- pycparser 3.0 — <https://github.com/eliben/pycparser>
+- pycparser 3.1 — <https://github.com/eliben/pycparser>
 - python-dotenv 1.2.4 — <https://github.com/theskumar/python-dotenv>
 - pyzmq 27.2.0 — <https://pyzmq.readthedocs.org>
 - resource-backed-dask-array 0.1.0 — <https://github.com/tlambert03/resource-backed-dask-array>
@@ -239,12 +241,14 @@ release, it will be provided on request.
 - fastremap 1.20.0 — declared as "LGPL-3.0" — <https://github.com/seung-lab/fastremap/>
 - pylibCZIrw 6.1.0 — declared as "GNU Lesser General Public License v3 (LGPLv3)"
 
-### LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only  (4)
+### LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only  (6)
 
-- PySide6 6.11.2 — <https://pyside.org>
-- PySide6_Addons 6.11.2 — <https://pyside.org>
-- PySide6_Essentials 6.11.2 — <https://pyside.org>
-- shiboken6 6.11.2 — <https://pyside.org>
+- PySide6 6.12.0 — <https://pyside.org>
+- PySide6_Addons 6.12.0 — <https://pyside.org>
+- PySide6_Essentials 6.12.0 — <https://pyside.org>
+- PySide6_Pdf 6.12.0.140 — <https://pyside.org>
+- PySide6_WebEngine 6.12.0.140 — <https://pyside.org>
+- shiboken6 6.12.0 — <https://pyside.org>
 
 ### LGPL-3.0-or-later  (1)
 
@@ -288,7 +292,7 @@ release, it will be provided on request.
 - duckdb 1.5.6 — declared as "MIT License" — <https://github.com/duckdb/duckdb-python>
 - elementpath 5.1.4 — <https://github.com/sissaschool/elementpath>
 - executing 2.2.1 — <https://github.com/alexmojaki/executing>
-- fastapi 0.142.4 — <https://github.com/fastapi/fastapi>
+- fastapi 0.143.0 — <https://github.com/fastapi/fastapi>
 - filelock 4.0.12 — <https://github.com/tox-dev/py-filelock>
 - fonttools 4.66.1 — <http://github.com/fonttools/fonttools>
 - geff 1.3.1.1.3 — <https://github.com/live-image-tracking-tools/geff>
@@ -329,7 +333,7 @@ release, it will be provided on request.
 - PyJWT 2.15.1 — <https://github.com/jpadilla/pyjwt>
 - pyparsing 3.3.3 — <https://github.com/pyparsing/pyparsing/>
 - pyproject_hooks 1.3.3 — <https://github.com/pypa/pyproject-hooks>
-- pythonnet 3.2.0 — <https://pythonnet.github.io/>
+- pythonnet 3.2.1 — <https://pythonnet.github.io/>
 - PyYAML 6.0.3 — <https://github.com/yaml/pyyaml/issues>
 - QtPy 2.4.3 — <https://github.com/spyder-ide/qtpy>
 - referencing 0.37.0 — <https://github.com/python-jsonschema/referencing>
@@ -351,7 +355,7 @@ release, it will be provided on request.
 - xmlschema 4.3.2 — <https://github.com/sissaschool/xmlschema>
 - xmltodict 1.0.4 — <https://github.com/martinblech/xmltodict>
 - xsdata 26.2 — <https://github.com/tefra/xsdata>
-- zarr 3.4.0 — <https://github.com/zarr-developers/zarr-python>
+- zarr 3.4.1 — <https://github.com/zarr-developers/zarr-python>
 - zipp 4.1.1 — <https://github.com/jaraco/zipp>
 
 ### MIT OR AFL-2.1  (1)
@@ -4172,7 +4176,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### fastapi 0.142.4 — licenses/LICENSE
+### fastapi 0.143.0 — licenses/LICENSE
 
 ```text
 The MIT License (MIT)
@@ -6543,7 +6547,7 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### ImageIO 2.38.0 — licenses/LICENSE
+### ImageIO 2.38.1 — licenses/LICENSE
 
 ```text
 Copyright (c) 2014-2026, imageio developers
@@ -24964,12 +24968,12 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### pycparser 3.0 — licenses/LICENSE
+### pycparser 3.1 — licenses/LICENSE
 
 ```text
 pycparser -- A C parser in Python
 
-Copyright (c) 2008-2022, Eli Bendersky
+Copyright (c) 2008-2027, Eli Bendersky
 All rights reserved.
 
 Redistribution and use in source and binary forms, with or without modification,
@@ -26411,7 +26415,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### PySide6 6.11.2 — licenses/LicenseRef-Qt-Commercial.txt
+### PySide6 6.12.0 — licenses/LicenseRef-Qt-Commercial.txt
 
 ```text
 Licensees holding valid commercial Qt licenses may use this software in
@@ -26424,7 +26428,7 @@ For the latest licensing terms and conditions, see https://www.qt.io/terms-condi
 For further information use the contact form at https://www.qt.io/contact-us.
 ```
 
-### PySide6_Addons 6.11.2 — licenses/LicenseRef-Qt-Commercial.txt
+### PySide6_Addons 6.12.0 — licenses/LicenseRef-Qt-Commercial.txt
 
 ```text
 Licensees holding valid commercial Qt licenses may use this software in
@@ -26437,7 +26441,33 @@ For the latest licensing terms and conditions, see https://www.qt.io/terms-condi
 For further information use the contact form at https://www.qt.io/contact-us.
 ```
 
-### PySide6_Essentials 6.11.2 — licenses/LicenseRef-Qt-Commercial.txt
+### PySide6_Essentials 6.12.0 — licenses/LicenseRef-Qt-Commercial.txt
+
+```text
+Licensees holding valid commercial Qt licenses may use this software in
+accordance with the the terms contained in a written agreement between
+you and The Qt Company. Alternatively, the terms and conditions that were
+accepted by the licensee when buying and/or downloading the
+software do apply.
+
+For the latest licensing terms and conditions, see https://www.qt.io/terms-conditions.
+For further information use the contact form at https://www.qt.io/contact-us.
+```
+
+### PySide6_Pdf 6.12.0.140 — licenses/LicenseRef-Qt-Commercial.txt
+
+```text
+Licensees holding valid commercial Qt licenses may use this software in
+accordance with the the terms contained in a written agreement between
+you and The Qt Company. Alternatively, the terms and conditions that were
+accepted by the licensee when buying and/or downloading the
+software do apply.
+
+For the latest licensing terms and conditions, see https://www.qt.io/terms-conditions.
+For further information use the contact form at https://www.qt.io/contact-us.
+```
+
+### PySide6_WebEngine 6.12.0.140 — licenses/LicenseRef-Qt-Commercial.txt
 
 ```text
 Licensees holding valid commercial Qt licenses may use this software in
@@ -26748,7 +26778,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    limitations under the License.
 ```
 
-### pythonnet 3.2.0 — licenses/AUTHORS.md
+### pythonnet 3.2.1 — licenses/AUTHORS.md
 
 ```text
 # Credits
@@ -26845,7 +26875,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 -   Kerbiter ([@Metadorius](https://github.com/Metadorius))
 ```
 
-### pythonnet 3.2.0 — licenses/LICENSE
+### pythonnet 3.2.1 — licenses/LICENSE
 
 ```text
 MIT License
@@ -30763,7 +30793,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### shiboken6 6.11.2 — licenses/LicenseRef-Qt-Commercial.txt
+### shiboken6 6.12.0 — licenses/LicenseRef-Qt-Commercial.txt
 
 ```text
 Licensees holding valid commercial Qt licenses may use this software in
@@ -41216,7 +41246,7 @@ SOFTWARE.
    limitations under the License.
 ```
 
-### zarr 3.4.0 — licenses/LICENSE.txt
+### zarr 3.4.1 — licenses/LICENSE.txt
 
 ```text
 The MIT License (MIT)

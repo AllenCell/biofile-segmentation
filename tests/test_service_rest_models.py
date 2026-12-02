@@ -122,6 +122,22 @@ def test_new_endpoints_registered():
     assert "/api/v1/classify" in paths
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize(("given", "expected"), [("auto", "auto"), (12, 12.0), ("12.5", 12.5)])
+def test_tracking_search_radius_accepts_auto_or_a_number(given, expected):
+    model = service_app.TrackingRequestModel(masks_dir="/m", search_radius=given)
+    assert model.search_radius == expected
+
+
+@pytest.mark.unit
+def test_tracking_search_radius_rejects_any_other_text_at_submit():
+    """A typo is a 422 when the job is submitted, not a float() error inside the job later."""
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        service_app.TrackingRequestModel(masks_dir="/m", search_radius="autoo")
+
+
 @pytest.fixture
 def rest_client(tmp_path, monkeypatch):
     """A loopback TestClient over a service rooted at tmp_path, with no API key."""

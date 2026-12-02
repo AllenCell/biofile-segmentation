@@ -31,15 +31,14 @@ def test_lattice_profile_has_tuned_search_radius_and_jump():
 
 
 @pytest.mark.unit
-def test_lattice_profile_does_not_weight_size_or_motion():
-    """Both suppress division detection: a daughter is ~half its parent, so weighting
-    the volume CHANGE penalises exactly the parent->daughter link. Measured one at a
-    time against a ~100-division ground truth: size_weight 0.3 -> 56 divisions,
-    motion_weight 0.15 -> 81, dist_weight 0.10 -> 82, all three -> 8."""
+def test_lattice_profile_carries_the_figure_5_cost_weights():
+    """The Figure 5 run's weights, two of which it took from adapter fallbacks before
+    the fallbacks were aligned to the registry: size_weight 0.5 and dist_weight 0.03
+    (0.10 measured 82 divisions against 104). motion_weight is the registry's 0.0."""
     settings = TRACKING_PROFILES["lattice"]["settings"]
-    assert settings["track_size_weight"] == 0.0
-    assert settings["track_motion_weight"] == 0.0
+    assert settings["track_size_weight"] == 0.5
     assert settings["track_dist_weight_in_cost"] == 0.03
+    assert "track_motion_weight" not in settings
 
 
 @pytest.mark.unit

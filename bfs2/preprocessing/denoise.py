@@ -185,6 +185,12 @@ def resolve_cp3_python_from_params(
     return None, env_name or None
 
 
+#: Params flag set by the preprocessing orchestrator once staging/extraction has applied
+#: the source window: ``tp_range`` then holds the staged files' own ``T`` numbers
+#: (raw_extraction.staged_timepoint_window) and is matched literally, not counted 1..N again.
+TP_RANGE_STAGED_KEY = "_tp_range_staged"
+
+
 def parse_timepoint_range(tp_str: str | list[int] | tuple[int, ...] | None) -> tuple[int, int] | None:
     """
     Parse timepoint range string.
@@ -272,6 +278,19 @@ def parse_timepoint_range(tp_str: str | list[int] | tuple[int, ...] | None) -> t
             return (tp, tp)
         except ValueError:
             raise
+
+
+def format_timepoint_range(timepoints: list[int] | tuple[int, ...] | None) -> str:
+    """Render a typed timepoint selection as the ``tp_range`` string every stage parses.
+
+    ``PreprocessRequest.timepoints`` is a 1-based list, while the params dict that the
+    preprocessing stages read carries ``tp_range`` as ``"start-end"`` (the CSV form).
+    Handing the list through unconverted is how ``bfs batch`` staged every frame of a
+    windowed TIFF folder: staging could not parse ``"[97, 98, ...]"`` and fell back to
+    all timepoints. Non-contiguous or 0-based selections raise rather than widen.
+    """
+    window = parse_timepoint_range(list(timepoints) if timepoints is not None else None)
+    return f"{window[0]}-{window[1]}" if window else ""
 
 
 def find_local_raw_tiffs(project_root: Path, filename_stem: str) -> Path | None:

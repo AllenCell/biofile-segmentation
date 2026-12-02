@@ -371,7 +371,8 @@ def test_raw_extraction_resolves_a_blank_regex_to_auto():
 
     from bfs2.preprocessing import raw_extraction
 
-    source = inspect.getsource(raw_extraction.stage_tiff_folder_to_canonical)
+    # Staging scans its source through _scan_staging_source, which owns the layout.
+    source = inspect.getsource(raw_extraction._scan_staging_source)
     regex_line = next(line for line in source.splitlines() if line.strip().startswith("regex = (params.get("))
 
     assert "AUTO_REGEX" in regex_line

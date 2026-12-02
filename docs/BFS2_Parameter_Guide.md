@@ -18,9 +18,61 @@ about isn't here, it isn't in the pipeline yet.
 
 Parameters are grouped by pipeline stage in the tables below.
 
+## Tracking profiles and fiducial beads
+
+The tracking defaults in the tables below are the configuration the Cell Tracking Challenge
+benchmark runs on. Lattice light-sheet data gets a different, measured configuration
+automatically: the **`lattice` profile** in `bfs2/tracking/auto_tuner.py` (`TRACKING_PROFILES`).
+It holds the complete Figure 5 lattice tracking settings, so registry + profile + the dataset's
+own rows rebuild that run's request exactly.
+
+| Parameter | Default | Lattice profile |
+|---|---|---|
+| `track_physical_units` / `track_search_radius_um` | `False` / `25.0` | `True` / `9.5` |
+| `track_max_jump_factor` | `1.5` | `1.8` |
+| `track_max_z_step` | `5.0` | `10.0` |
+| `track_min_overlap_fraction` | `0.03` | `0.05` |
+| `track_dist_weight_in_cost` | `0.10` | `0.03` |
+| `track_size_weight` | `0.3` | `0.5` |
+| `track_min_length` | `1` | `3` |
+| `track_max_gap` | `3` | `6` |
+| `track_max_gap_frac` | `1.0` | `0.2` |
+| `track_fragment_rejoin` / `track_merge_split` | `false` / `false` | `True` / `True` |
+| `track_merge_continuations` / `track_division_recovery` | `False` / `False` | `True` / `True` |
+| `track_output_format` | `csv` | `parquet` |
+
+**When it applies.** `track_profile` is `auto` in a new project. When tracking is set up for a
+run (the Track page, a run started from the Pipeline page, or `bfs batch`), BFS reads the raw
+input's header: a CZI whose `Instrument/Microscopes/Microscope@Name` is `Lattice Lightsheet` or
+whose channels' `AcquisitionMode` is `LatticeLightsheet`, or a stitched OME-TIFF carrying the same
+fields (`Microscope@Model`, `ChannelN.ZenAcquisitionMode`, written by
+`scripts/embed_czi_metadata_in_tiffs.py`), selects the profile. `dataset_modality =
+lattice_lightsheet` selects it too (`epifluorescence` there only picks the z-attenuation
+correction and does not rule the profile out). Isotropic voxels alone do not select it: any
+deskewed or resampled volume is isotropic. The profile is
+written only into settings still at their defaults (a value you changed is kept and reported),
+and `track_profile` then records `lattice`, after which the CSV is used as written.
+
+**Turning it off.** Untick **Use the lattice tracking profile** in the Dataset section of the
+Track page: the settings still at the profile's values return to the defaults and
+`track_profile` becomes `none`. Set `track_profile = none` in a CSV to stop `bfs batch` from
+applying it.
+
+**Fiducial beads.** `track_bead_filter` means "this dataset contains fiducial beads" (the Dataset
+section's checkbox). It is a property of the sample and has nothing to do with `bead_path`, the
+bead stack used for channel alignment on Load Data, which tracking never reads. The filter reads
+the intensity volumes the masks were segmented from: `track_bead_image_folder` when set, else
+`track_intensity_image_folder`, else the project's `preprocessed/<P>` folder for
+`segmented/<P>_<method>` masks. `track_bead_min_intensity` must be set for the dataset (48000 on
+the AICS61 lattice denoised volumes): it is an absolute p99 in the units of the preprocessed
+volumes, set by the camera, dye and denoise rescale, and the only data-derived form tried (a
+ratio to the frame median) missed 17% of the beads. When the threshold or the volumes are
+missing, the run logs what is missing and tracks without the filter (no second pass). The lattice
+profile does not turn the bead filter on; the AICS61 recipe does, because that sample has beads.
+
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **808** — io: 22, preprocessing: 93, denoise: 70, segment: 223, track: 102, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
+_Total parameters: **809** — io: 22, preprocessing: 93, denoise: 70, segment: 223, track: 103, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
 
 ## I/O & Input Selection
 
@@ -122,7 +174,7 @@ _93 parameter(s) in stage `preprocessing`._
 | `zatt_stream_write` | `True` | Stream write output |
 | `zatt_input_source` | `auto` | Z-attenuation input source override: auto, raw, blackref_corrected, denoised, custom |
 | `label_free_enabled` | `False` | Enable label-free prediction from brightfield |
-| `label_free_backend` | `pytorch` | Label-free inference backend (pytorch or tensorrt) |
+| `label_free_backend` | `tensorrt` | Label-free inference backend (pytorch or tensorrt). tensorrt uses an engine only after it matches PyTorch in a post-build check, and runs on PyTorch when TensorRT, CUDA or a verified engine is unavailable |
 | `label_free_model_dir` | `models/labelfree` | Directory containing label-free model subdirectories |
 | `lf_roi_size` | `_(empty)_` | Label-free inference patch size (e.g., 32,256,256). Empty = use model config default. |
 | `lf_sw_batch_size` | `4` | Sliding window batch size for label-free inference (higher = faster TRT, more VRAM) |
@@ -234,8 +286,8 @@ _223 parameter(s) in stage `segment`._
 
 | Parameter | Default | Description |
 |---|---|---|
-| `seg_nuclei_input_source` | `Raw Denoised` | Input source for nuclei segmentation (denoised for fluorescent) |
-| `seg_cell_input_source` | `Fixed Offset Corrected` | Input source for cell segmentation (non-denoised for brightfield) |
+| `seg_nuclei_input_source` | `auto` | Input source for nuclei segmentation. auto: the folder the enabled preprocessing writes (black reference, attenuation correction, denoising), so 'Raw (no preprocessing)' when none is enabled. Or name one, e.g. 'Raw Denoised' |
+| `seg_cell_input_source` | `auto` | Input source for cell segmentation. auto: the folder the enabled preprocessing writes, without denoising (brightfield is segmented un-denoised). Or name one, e.g. 'Fixed Offset Corrected' |
 | `seg_structure_enable` | `False` | Enable structure segmentation (Nellie) |
 | `seg_structure_input_source` | `Raw (no preprocessing)` | Input source for structure segmentation |
 | `seg_structure_channel_index` | `0` | Channel index for structure segmentation input (legacy single-channel) |
@@ -460,7 +512,7 @@ _223 parameter(s) in stage `segment`._
 
 ## Tracking
 
-_102 parameter(s) in stage `track`._
+_103 parameter(s) in stage `track`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -469,9 +521,9 @@ _102 parameter(s) in stage `track`._
 | `track_appearance_weight` | `0.03` | Weight of the intensity appearance term: the change in a nucleus's mean and std intensity between frames, in units of the frame's spread of those values across nuclei, capped at 1. Breaks near-ties the masks cannot (at 0.03 it can only change a link whose geometric cost margin is under 0.03); larger weights broke more links than they fixed on the CTC training data. Acts only when intensity images are found; 0 disables it. |
 | `track_link_model` | `default` | Learned scorer that may veto a division the tracking gates admitted: a small gradient-boosted tree model over the candidate's geometry, sizes, signal, border contact, track history, appearance, link costs and local density, trained on the Cell Tracking Challenge ground truth (scripts/train_tracking_scorer.py). It only refuses candidates the gates already admit, so it never creates a division. 'default' uses the model shipped with BFS2, a path uses that model JSON, 'none' switches it off. |
 | `track_intensity_image_folder` | `_(empty)_` | Folder of the intensity volumes the masks were segmented from, matched to the masks by name (<stem>_cp_masks.tif <- <stem>.tif), for the appearance term. Empty uses the project's preprocessed folder for these masks (segmented/<P>_<method> -> preprocessed/<P>). |
-| `track_bead_filter` | `false` | After tracking, remove fiducial beads -- keeping the best track_bead_keep_fiducials of them as stage-drift references -- and TRACK AGAIN. A detection is removed only when its whole TRACK is bright and small: at least track_bead_min_run consecutive frames above track_bead_min_intensity and under track_bead_max_um3, and at least 80% of that track's own detections bead-like. One frame cannot separate a bead from an anaphase daughter -- both measure p99 48-55k at 326-548 um3 -- and neither can the run length alone; the track must also live track_bead_min_track_frames and move under track_bead_max_motion_um. Needs track_bead_image_folder. Measures intensity only for candidate labels the tracks already allow, plus a second tracking pass. |
-| `track_bead_image_folder` | `_(empty)_` | Folder of intensity volumes matching the masks by timepoint, required by track_bead_filter. Tracking otherwise reads only masks, and the bead test needs the raw brightness. Empty disables the filter rather than guessing a folder. |
-| `track_bead_min_intensity` | `0` | Absolute p99 intensity at or above which an object may be a bead. Absolute, NOT a ratio to the frame median: the ratio form missed 17% of bead detections on a real series, because a frame crowded with mitotic chromatin lifts the median. Must be set per acquisition; 0 disables the filter. |
+| `track_bead_filter` | `false` | This dataset contains fiducial beads: filter them out of tracking. A property of the SAMPLE, unrelated to the Load Data bead_path (the bead stack for channel alignment), which tracking never reads. After tracking, beads are removed -- keeping the best track_bead_keep_fiducials as stage-drift references -- and the masks are TRACKED AGAIN. A detection is removed only when its whole TRACK is bright and small: at least track_bead_min_run consecutive frames above track_bead_min_intensity and under track_bead_max_um3, and at least 80% of that track's own detections bead-like. One frame cannot separate a bead from an anaphase daughter -- both measure p99 48-55k at 326-548 um3 -- and neither can the run length alone; the track must also live track_bead_min_track_frames and move under track_bead_max_motion_um. Reads the intensity volumes the masks were segmented from (see track_bead_image_folder) and needs track_bead_min_intensity; when either is missing the run says so and tracks without it. |
+| `track_bead_image_folder` | `_(empty)_` | Folder of intensity volumes for the bead filter, matching the masks by timepoint. Blank (the usual case): track_intensity_image_folder, else the project's preprocessed folder the masks were segmented from (segmented/<P>_<method> -> preprocessed/<P>). Not the Load Data bead_path: that is the channel-alignment bead stack, a separate acquisition. |
+| `track_bead_min_intensity` | `0` | Absolute p99 intensity at or above which an object may be a bead, in the units of the preprocessed volumes (48000 on the AICS61 lattice denoised data: beads 51-56k, interphase nuclei below ~37k). Set per dataset, not derived: it depends on the camera, the dye and the denoise rescale, and the one data-derived form tried, a ratio to the frame median, missed 17% of bead detections because a frame crowded with mitotic chromatin lifts the median. 0 with track_bead_filter on: the run says the threshold is missing and tracks without the filter. |
 | `track_bead_min_track_frames` | `10` | Frames a track must live before it can be called a bead. A bright+small RUN is NOT enough: on an annotated series, confirmed anaphase nuclei stayed bright and small for 6 frames, so a run rule alone deleted eight real nuclei, six of them mitotic. A fiducial bead is a fixed marker that persists. A second review (2026-09-25) confirmed beads of 25-28 frames that a 35-frame floor let through; nothing but those beads is removed at 10 on that series, and the anaphase tracks that looked bead-like lasted at most 8 frames. Tuned for precision: leaving a bead in costs one object, deleting a mitotic nucleus teaches the model to erase them. |
 | `track_bead_max_motion_um` | `2.5` | Mean centroid step, in microns per frame, above which an object moves like a nucleus rather than a fixed fiducial marker. Applied together with track_bead_min_track_frames. This decides what IS a bead; track_bead_fiducial_max_drift_um decides which beads are kept. |
 | `track_bead_keep_fiducials` | `5` | Beads KEPT as stage-drift references instead of erased. Deleting every bead destroys the fixed markers downstream drift correction depends on. The best few are retained: full length, least drift, furthest from any nucleus, nearest the coverslip (z minimum). 0 restores the old behaviour of erasing all of them. Retained fiducials are excluded from tracking_statistics.csv, which reports nuclei only. |
@@ -485,7 +537,8 @@ _102 parameter(s) in stage `track`._
 | `track_fragment_max_frames` | `5` | A sub-interphase track this short or shorter is treated as an over-segmented piece. Keep it well BELOW the number of frames a real mitotic figure spans at your cadence (~9-12 frames at 5 min), or real mitotic nuclei will be merged away. |
 | `track_fragment_max_um3` | `600` | Only tracks whose median volume is below this are eligible. Set it to the bottom of the interphase range (H2B: 600 um^3) so a whole nucleus is never treated as a piece. |
 | `track_fragment_union_max_um3` | `1600` | A piece is merged only when piece + parent stays below this, so a piece cannot be glued onto a nucleus that is already whole. Set just above the top of the interphase range. |
-| `track_method` | `hybrid` | Method: overlap, hungarian, hybrid |
+| `track_profile` | `auto` | Tracking profile for this dataset. auto: when tracking is set up for a run, detect it from the acquisition -- Zeiss Lattice Lightsheet data (CZI Microscope 'Lattice Lightsheet' / AcquisitionMode 'LatticeLightsheet', also carried into stitched OME-TIFFs) or dataset_modality=lattice_lightsheet gets the 'lattice' profile, the Figure 5 lattice settings, written into every tracking setting still at its default; a setting you changed is kept. Anything else is left on the defaults. Once applied this row holds the profile name and the CSV is used as written. none: never apply a profile automatically (turning the profile off on the Track page also restores the defaults it replaced). |
+| `track_method` | `overlap` | Frame-linking method. overlap (Hungarian assignment on an overlap + distance cost) is the only one implemented; hungarian and hybrid are older names for it and run the same matcher |
 | `track_search_radius` | `auto` | Search radius (auto or pixels) |
 | `track_search_radius_um` | `25.0` | Search radius in micrometers (physical units) |
 | `track_max_gap_dist` | `100.0` | Max gap closing distance (pixels) |

@@ -115,8 +115,9 @@ def test_track_min_length_ui_default_is_one():
     widget_match = re.search(r'"track_min_length",\s*default=(\d+)', src)
     assert widget_match is not None, "track_min_length number_input not found"
     assert widget_match.group(1) == "1", "track_min_length widget default must be 1"
-    # TrackingRequest fallback default.
-    assert 'get_param(params, "track_min_length", 1)' in src
+    # TrackingRequest fallback default: the page builds its request through the adapter.
+    adapter_src = (_PAGES_DIR.parents[2] / "adapters" / "params_adapter.py").read_text(encoding="utf-8")
+    assert '_get_int_param(params, "track_min_length", 1)' in adapter_src
     # No remaining default-3 literal for track_min_length anywhere in the page.
     assert 'get_param(params, "track_min_length", 3)' not in src
     assert not re.search(r'"track_min_length",\s*default=3\b', src)

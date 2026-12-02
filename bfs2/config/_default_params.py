@@ -615,9 +615,13 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "label_free_backend",
-        "Value": "pytorch",
+        "Value": "tensorrt",
         "Stage": "preprocessing",
-        "Description": "Label-free inference backend (pytorch or tensorrt)",
+        "Description": (
+            "Label-free inference backend (pytorch or tensorrt). tensorrt uses an engine only after it "
+            "matches PyTorch in a post-build check, and runs on PyTorch when TensorRT, CUDA or a verified "
+            "engine is unavailable"
+        ),
     },
     {
         "Parameter": "label_free_model_dir",
@@ -1216,15 +1220,23 @@ DEFAULT_PARAMS = [
     # Segmentation - General
     {
         "Parameter": "seg_nuclei_input_source",
-        "Value": "Raw Denoised",
+        "Value": "auto",
         "Stage": "segment",
-        "Description": "Input source for nuclei segmentation (denoised for fluorescent)",
+        "Description": (
+            "Input source for nuclei segmentation. auto: the folder the enabled preprocessing writes "
+            "(black reference, attenuation correction, denoising), so 'Raw (no preprocessing)' when none "
+            "is enabled. Or name one, e.g. 'Raw Denoised'"
+        ),
     },
     {
         "Parameter": "seg_cell_input_source",
-        "Value": "Fixed Offset Corrected",
+        "Value": "auto",
         "Stage": "segment",
-        "Description": "Input source for cell segmentation (non-denoised for brightfield)",
+        "Description": (
+            "Input source for cell segmentation. auto: the folder the enabled preprocessing writes, "
+            "without denoising (brightfield is segmented un-denoised). Or name one, e.g. "
+            "'Fixed Offset Corrected'"
+        ),
     },
     {
         "Parameter": "seg_structure_enable",
@@ -2656,15 +2668,17 @@ DEFAULT_PARAMS = [
         "Value": "false",
         "Stage": "track",
         "Description": (
-            "After tracking, remove fiducial beads -- keeping the best track_bead_keep_fiducials of them "
-            "as stage-drift references -- and TRACK AGAIN. A detection is removed only when its "
-            "whole TRACK is bright and small: at least track_bead_min_run consecutive frames above "
-            "track_bead_min_intensity and under track_bead_max_um3, and at least 80% of that track's own "
-            "detections bead-like. One frame cannot separate a bead from an anaphase daughter -- both "
-            "measure p99 48-55k at 326-548 um3 -- and neither can the run length alone; the track must "
-            "also live track_bead_min_track_frames and move under track_bead_max_motion_um. Needs "
-            "track_bead_image_folder. Measures intensity only for candidate labels the tracks already "
-            "allow, plus a second tracking pass."
+            "This dataset contains fiducial beads: filter them out of tracking. A property of the SAMPLE, "
+            "unrelated to the Load Data bead_path (the bead stack for channel alignment), which tracking "
+            "never reads. After tracking, beads are removed -- keeping the best track_bead_keep_fiducials "
+            "as stage-drift references -- and the masks are TRACKED AGAIN. A detection is removed only "
+            "when its whole TRACK is bright and small: at least track_bead_min_run consecutive frames "
+            "above track_bead_min_intensity and under track_bead_max_um3, and at least 80% of that "
+            "track's own detections bead-like. One frame cannot separate a bead from an anaphase daughter "
+            "-- both measure p99 48-55k at 326-548 um3 -- and neither can the run length alone; the track "
+            "must also live track_bead_min_track_frames and move under track_bead_max_motion_um. Reads "
+            "the intensity volumes the masks were segmented from (see track_bead_image_folder) and needs "
+            "track_bead_min_intensity; when either is missing the run says so and tracks without it."
         ),
     },
     {
@@ -2672,9 +2686,10 @@ DEFAULT_PARAMS = [
         "Value": "",
         "Stage": "track",
         "Description": (
-            "Folder of intensity volumes matching the masks by timepoint, required by track_bead_filter. "
-            "Tracking otherwise reads only masks, and the bead test needs the raw brightness. Empty "
-            "disables the filter rather than guessing a folder."
+            "Folder of intensity volumes for the bead filter, matching the masks by timepoint. Blank "
+            "(the usual case): track_intensity_image_folder, else the project's preprocessed folder the "
+            "masks were segmented from (segmented/<P>_<method> -> preprocessed/<P>). Not the Load Data "
+            "bead_path: that is the channel-alignment bead stack, a separate acquisition."
         ),
     },
     {
@@ -2682,10 +2697,12 @@ DEFAULT_PARAMS = [
         "Value": "0",
         "Stage": "track",
         "Description": (
-            "Absolute p99 intensity at or above which an object may be a bead. Absolute, NOT a ratio to "
-            "the frame median: the ratio form missed 17% of bead detections on a real series, because a "
-            "frame crowded with mitotic chromatin lifts the median. Must be set per acquisition; 0 "
-            "disables the filter."
+            "Absolute p99 intensity at or above which an object may be a bead, in the units of the "
+            "preprocessed volumes (48000 on the AICS61 lattice denoised data: beads 51-56k, interphase "
+            "nuclei below ~37k). Set per dataset, not derived: it depends on the camera, the dye and the "
+            "denoise rescale, and the one data-derived form tried, a ratio to the frame median, missed 17% "
+            "of bead detections because a frame crowded with mitotic chromatin lifts the median. 0 with "
+            "track_bead_filter on: the run says the threshold is missing and tracks without the filter."
         ),
     },
     {
@@ -3286,10 +3303,28 @@ DEFAULT_PARAMS = [
     },
     # Tracking - Core Settings
     {
-        "Parameter": "track_method",
-        "Value": "hybrid",
+        "Parameter": "track_profile",
+        "Value": "auto",
         "Stage": "track",
-        "Description": "Method: overlap, hungarian, hybrid",
+        "Description": (
+            "Tracking profile for this dataset. auto: when tracking is set up for a run, detect it from "
+            "the acquisition -- Zeiss Lattice Lightsheet data (CZI Microscope 'Lattice Lightsheet' / "
+            "AcquisitionMode 'LatticeLightsheet', also carried into stitched OME-TIFFs) or "
+            "dataset_modality=lattice_lightsheet gets the 'lattice' profile, the Figure 5 lattice "
+            "settings, written into every tracking setting still at its default; a setting you changed "
+            "is kept. Anything else is left on the defaults. Once applied this row holds the profile "
+            "name and the CSV is used as written. none: never apply a profile automatically (turning "
+            "the profile off on the Track page also restores the defaults it replaced)."
+        ),
+    },
+    {
+        "Parameter": "track_method",
+        "Value": "overlap",
+        "Stage": "track",
+        "Description": (
+            "Frame-linking method. overlap (Hungarian assignment on an overlap + distance cost) is the only "
+            "one implemented; hungarian and hybrid are older names for it and run the same matcher"
+        ),
     },
     {
         "Parameter": "track_search_radius",

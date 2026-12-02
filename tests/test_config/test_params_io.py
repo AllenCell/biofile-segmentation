@@ -365,7 +365,9 @@ class TestPackagedParamsCsvIntegrity:
         df = pd.read_csv(PACKAGED_PARAMS_CSV)
         row = df.loc[df["Parameter"] == "track_method"].iloc[0]
         assert row["Stage"] == "track"
-        assert row["Description"] == "Method: overlap, hungarian, hybrid"
+        assert row["Value"] == "overlap"
+        assert row["Description"].startswith("Frame-linking method. overlap (Hungarian assignment on an overlap + ")
+        assert row["Description"].endswith("hungarian and hybrid are older names for it and run the same matcher")
 
     def test_migrate_params_csv_does_not_raise(self, tmp_path: Path) -> None:
         # migrate_params_csv is called unguarded on the batch path; a ParserError

@@ -42,20 +42,19 @@ def get_config_lattice_isotropic_h2b() -> BFS2Configuration:
     Tracking defaults were re-measured 2026-09 on AICS61 H2B (200 tp, denoised +
     3d_flows + cpdino, 5.16 min measured cadence) and scored against the number of
     divisions implied by the object count rather than the track count. The optimum
-    is a SMALL radius — 9.5 µm — and zero size/motion weighting; the earlier r80
-    values came from the pre-denoise 2d_stitched pipeline and measured harmful or
-    inert here. Measured p95 per-frame nuclear motion on this data is 2.83 µm, so
-    9.5 µm is ~3x the real motion. A dataset with a faster cadence or a more motile
-    line will need more; re-measure rather than assuming this transfers.
+    is a SMALL radius — 9.5 µm; the earlier r80 values came from the pre-denoise
+    2d_stitched pipeline and measured harmful or inert here. Measured p95 per-frame
+    nuclear motion on this data is 2.83 µm, so 9.5 µm is ~3x the real motion. A
+    dataset with a faster cadence or a more motile line will need more; re-measure
+    rather than assuming this transfers.
 
-    This factory sets the schema-representable subset of the tuned preset
-    (``search_radius``, ``max_jump_factor``, ``z_scale``, ``max_z_step``,
-    ``dist_weight_in_cost``, ``global_window``). The remaining validated knobs —
-    ``size_weight`` (0.0), ``motion_weight`` (0.0), ``min_overlap_fraction``
-    (0.03) — are CSV-level parameters with no dedicated ``TrackingParameters``
-    field, so the **authoritative, complete** lattice default is the ``"lattice"``
-    entry in :data:`bfs2.tracking.auto_tuner.TRACKING_PROFILES`; prefer it to
-    reproduce the exact validated run.
+    This factory sets the schema-representable subset of the Figure 5 lattice
+    settings (``search_radius``, ``max_jump_factor``, ``z_scale``, ``max_z_step``,
+    ``dist_weight_in_cost``). The rest -- ``size_weight`` 0.5, ``min_overlap_fraction``
+    0.05, gap closing, track filters and the corrective passes -- have no dedicated
+    ``TrackingParameters`` field, so the **authoritative, complete** lattice default is
+    the ``"lattice"`` entry in :data:`bfs2.tracking.auto_tuner.TRACKING_PROFILES`, which
+    rebuilds the Figure 5 run exactly; prefer it.
     """
     config = get_config_40x_widefield_h2b()
 
@@ -73,7 +72,6 @@ def get_config_lattice_isotropic_h2b() -> BFS2Configuration:
     config.tracking.search_radius = round(9.5 / voxel_um)  # 9.5 µm ≈ 66 px
     config.tracking.max_jump_factor = 1.8
     config.tracking.dist_weight_in_cost = 0.03
-    config.tracking.global_window = 5
 
     return config
 

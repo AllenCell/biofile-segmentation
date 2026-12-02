@@ -222,8 +222,8 @@ bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</s
 <dl>
 <dt><strong><code>bfs params</code> cannot find the flag I want</strong></dt>
 <dd>The parameter may be stage-scoped. Try <code>bfs params --stage &lt;stage&gt;</code> or <code>bfs params --search &lt;substring&gt;</code>. CLI flags are kebab-case versions of the CSV <code>snake_case</code> keys. A flag that matches no parameter is accepted without an error and read by nothing, so a typo silently does nothing; check the <code>--save-params-csv</code> capture.</dd>
-<dt><strong>A channel name was ignored</strong></dt>
-<dd>Pass channel indices (<code>--channel 1</code>, <code>--channels 0,1</code>, <code>--nuclei-channel-index 1</code>), not names such as <code>H2B</code>; a name passed to <code>--channel</code> does not set the channel index.</dd>
+<dt><strong><code>--channel H2B</code> says the name matches no channel</strong></dt>
+<dd><code>--channel</code> takes an index or a name. A name is looked up, ignoring case, in the <code>ch&lt;i&gt;_name</code> parameters and then in the channel names the input file reports. A TIFF folder without embedded channel names reports none, and direct mode leaves <code>ch&lt;i&gt;_name</code> blank, so either pass the index (<code>--channel 1</code>, as in the examples) or name the channel on the same command (<code>--ch1-name H2B --channel H2B</code>). <code>--channels</code> and <code>--nuclei-channel-index</code> take indices only.</dd>
 <dt><strong>Boolean flags not behaving as expected</strong></dt>
 <dd>For parameter keys (anything <code>bfs params</code> lists), pass the value explicitly: <code>--seg-roi-enable true</code> / <code>--seg-roi-enable false</code>. For a command's own switches (<code>--gpu</code>, <code>--dry-run</code>, <code>--verbose</code>), a bare <code>--flag</code> means true and <code>--noflag</code> or <code>--flag=False</code> means false. <code>--no-gpu</code> does not work, and <code>--gpu false</code> passes the string <code>"false"</code>, not <code>False</code>.</dd>
 <dt><strong>Long argument list is unreadable</strong></dt>
@@ -263,6 +263,12 @@ bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</s
         <tbody>
 
           <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/f46004c5dbabb2672890885772e3b2aab68b8ae9">f46004c</a></td>
+            <td class="when">2026-10-08</td>
+            <td>fix(cli): map classify, method, channel and use-3d flags to the keys the engine reads</td>
+          </tr>
+
+          <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/58aa1c0cf43ff13992b63269735ab31b7fc4232e">58aa1c0</a></td>
             <td class="when">2026-10-08</td>
             <td>docs: bring the README, roadmap and docs site up to date with v2.36 (#810)</td>
@@ -296,11 +302,11 @@ bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</s
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
 
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/direct-cli%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/direct-cli.html&commit=58aa1c0cf43ff13992b63269735ab31b7fc4232e" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/direct-cli%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/direct-cli.html&commit=f46004c5dbabb2672890885772e3b2aab68b8ae9" target="_blank" rel="noopener">Suggest changes</a>
 
       </div>
 
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/58aa1c0cf43ff13992b63269735ab31b7fc4232e"><code>58aa1c0</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/f46004c5dbabb2672890885772e3b2aab68b8ae9"><code>f46004c</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
 
     </section>
 

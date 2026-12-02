@@ -11,8 +11,6 @@ from pathlib import Path
 
 import streamlit as st
 
-from bfs2.adapters import tracking_tuning_params_from_csv
-from bfs2.config.voxel_sampling import resolve_track_z_scale
 from bfs2.utils.channel_naming import parse_channel_index
 
 from ..background_jobs import JobState
@@ -257,6 +255,27 @@ For most 3D timelapse microscopy of nuclei:
 
 ---
 
+### Dataset: tracking profile and fiducial beads
+
+**Lattice profile.** Zeiss Lattice Lightsheet data is recognised from the acquisition metadata
+(CZI `Microscope = Lattice Lightsheet` / `AcquisitionMode = LatticeLightsheet`, carried into
+stitched OME-TIFFs), or from `dataset_modality = lattice_lightsheet`. When tracking is set up for
+such a project the **lattice** profile -- the Figure 5 lattice settings -- is written into every
+tracking setting still at its default: 9.5 um search radius in physical units, 1.8x jump, 10 um
+z step, min overlap 0.05, size weight 0.5, distance weight 0.03, gap closing over 6 frames,
+minimum track length 3, max gap fraction 0.2, fragment rejoin, merge split, continuation merge,
+division recovery, parquet output. A setting you changed first is kept. Untick **Use the lattice
+tracking profile** in the Dataset section to restore the defaults (`track_profile = none`).
+Other data keeps the defaults.
+
+**Fiducial beads.** Tick **This dataset contains fiducial beads** when the SAMPLE has beads. It
+is unrelated to the bead stack on Load Data, which is for channel alignment only. The filter
+finds the intensity volumes itself (tracking intensity folder, else the preprocessed folder the
+masks came from); set **Min p99 intensity** for your camera and preprocessing (48000 on the
+AICS61 lattice denoised data). If either is missing the run says so and tracks without it.
+
+---
+
 ### 1. LINKING TAB - Core Tracking Parameters
 
 #### Search Radius (pixels)
@@ -358,19 +377,19 @@ cost = d/R + dist_weight × (1 - IoU) + size_weight × |a1-a2|/max(a1,a2)
 - **Size term** = area difference, normalized
 - **Motion term** = distance from velocity-predicted position (linear extrapolation from last 2 frames)
 
-#### Distance Weight in Cost (default: 0.03)
+#### Distance Weight in Cost (default: 0.10)
 **What it does:** Controls how much centroid distance matters relative to IoU.
 
 **Tuning:**
 - 0.01-0.05 → IoU-dominated (good for dense, slow-moving nuclei)
 - 0.1-0.3 → Distance matters more (useful when IoU is noisy)
 
-#### Size Weight (default: 0.0)
+#### Size Weight (default: 0.3)
 **What it does:** Penalizes linking nuclei of different sizes.
 
 **Tuning:**
-- 0.0 (default) → Ignore size differences
-- 0.1-0.3 → Moderate size consistency required
+- 0.0 → Ignore size differences
+- 0.1-0.3 (default 0.3) → Moderate size consistency required
 - For dividing cells, keep low (daughters are smaller)
 
 #### Motion Prediction Weight (default: 0.0)
@@ -392,7 +411,7 @@ cost = d/R + dist_weight × (1 - IoU) + size_weight × |a1-a2|/max(a1,a2)
 
 - Uses Z-Scale for anisotropy-corrected distances
 
-#### Max Jump Factor (default: 1.8)
+#### Max Jump Factor (default: 1.5)
 **What it does:** Maximum displacement as multiple of avg nucleus diameter.
 
 **Tuning:**
@@ -599,6 +618,9 @@ def render_track_page():
     project_root = Path(get_state("project_root", "project"))
     render_mask_folder_selection(params, project_root)
 
+    # ==================== DATASET (profile + beads) ====================
+    render_dataset_section(params, project_root)
+
     st.divider()
 
     # ==================== AUTO-TUNE SECTION ====================
@@ -701,6 +723,232 @@ def render_track_page():
                 default=False,
                 help="Save intermediate outputs for debugging",
             )
+
+
+def render_dataset_section(params: dict, project_root: Path) -> None:
+    """What the user tells tracking about the DATA: its profile and whether it has beads."""
+    with st.expander("Dataset", expanded=True):
+        st.caption("Settings that describe the sample and the microscope rather than the tracker.")
+        _render_tracking_profile(params)
+        st.divider()
+        _render_bead_switch(params, project_root)
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _cached_profile_metadata(raw_input: str) -> dict[str, str]:
+    """One header read of the raw input, cached: this runs on every Track page render."""
+    from bfs2.tracking.profiles import read_profile_metadata
+
+    return read_profile_metadata(raw_input)
+
+
+def _write_tracking_params(rows: dict) -> None:
+    for name, value in rows.items():
+        set_param(name, value, save=True)
+        st.session_state[name] = value
+
+
+def _render_tracking_profile(params: dict) -> None:
+    """Apply the detected profile on first set-up, and say so, with a way to turn it off."""
+    from bfs2.tracking.profiles import (
+        AUTO,
+        LATTICE,
+        NONE,
+        apply_profile,
+        detect_tracking_profile,
+        profile_reverts,
+        raw_input_for_profile,
+        tracking_profile_setup,
+    )
+
+    raw_input = raw_input_for_profile(params)
+    metadata = _cached_profile_metadata(raw_input) if raw_input else {}
+    current = str(get_param(params, "track_profile", AUTO) or AUTO).strip().lower()
+    if current == AUTO:
+        setup = tracking_profile_setup(metadata, params)
+        if setup.profile and setup.updates:
+            _write_tracking_params(setup.updates)
+            params.update(setup.updates)
+            current = setup.profile
+            changed = [k for k in setup.updates if k != "track_profile"]
+            st.success(
+                f"Detected lattice light-sheet data ({setup.reason}): applied the '{setup.profile}' tracking "
+                f"profile to {len(changed)} setting(s): {', '.join(changed)}."
+            )
+            if setup.kept:
+                st.info(
+                    "Kept the values you had already set: "
+                    + ", ".join(f"{k}={v}" for k, v in sorted(setup.kept.items()))
+                )
+
+    detected, reason = detect_tracking_profile(metadata, params)
+    if current not in (AUTO, NONE) and current != LATTICE:
+        st.caption(f"Tracking profile: **{current}** (applied with 'Apply Preset Only').")
+        return
+    if current != LATTICE and detected != LATTICE:
+        st.caption("Tracking profile: none detected for this dataset; the defaults apply.")
+        return
+    use = st.checkbox(
+        "Use the lattice tracking profile",
+        value=current == LATTICE,
+        key="track_profile_use_lattice",
+        help=(
+            "The Figure 5 lattice light-sheet settings: 9.5 um search radius in physical units, 1.8x jump, "
+            "10 um z step, size weight 0.5, distance weight 0.03, gap closing over 6 frames, minimum track "
+            "length 3, and the fragment-rejoin, merge-split, continuation-merge and division-recovery "
+            "repairs. Applied automatically to lattice data; untick to restore the defaults it replaced "
+            "(settings you changed since are kept)."
+        ),
+    )
+    if current == LATTICE:
+        st.caption(f"Lattice profile in use ({reason}).")
+    if use and current != LATTICE:
+        setup = apply_profile(LATTICE, params, reason)
+        _write_tracking_params(setup.updates)
+        st.rerun()
+    elif not use and current == LATTICE:
+        _write_tracking_params(profile_reverts(LATTICE, params))
+        st.rerun()
+
+
+def _render_bead_switch(params: dict, project_root: Path) -> None:
+    sm.checkbox(
+        "This dataset contains fiducial beads (filter them out of tracking)",
+        "track_bead_filter",
+        default=False,
+        help=(
+            "Tick this when the SAMPLE has fiducial beads. It has nothing to do with the bead stack on "
+            "Load Data, which is a separate acquisition used only for channel alignment. After tracking, "
+            "beads are removed and the masks are tracked AGAIN, keeping the best few beads as stage-drift "
+            "references (see 'Fiducial beads to keep'). A detection is removed only when its whole TRACK "
+            "is long-lived, nearly stationary and bright+small throughout: confirmed anaphase nuclei "
+            "stayed bright and small for up to 6 frames, so a run-length rule alone deletes real mitotic "
+            "figures. Costs a second tracking pass."
+        ),
+    )
+
+    if sm.get("track_bead_filter"):
+        _render_bead_filter_status(params, project_root)
+        sm.text_input(
+            "Intensity folder (blank = found automatically)",
+            "track_bead_image_folder",
+            default="",
+            help=(
+                "Folder of intensity volumes matching the masks by timepoint. Leave blank: the filter "
+                "uses the tracking intensity folder, else the preprocessed folder these masks were "
+                "segmented from."
+            ),
+        )
+        bead_cols = st.columns(4)
+        with bead_cols[0]:
+            sm.number_input(
+                "Min p99 intensity",
+                "track_bead_min_intensity",
+                default=0.0,
+                min_value=0.0,
+                step=1000.0,
+                help=(
+                    "Absolute p99 at or above which an object may be a bead, in the units of the "
+                    "preprocessed volumes (48000 on the AICS61 lattice denoised data, where beads measure "
+                    "51-56k and interphase nuclei stay below ~37k). Set it for your camera and "
+                    "preprocessing; it is not derived from the data."
+                ),
+            )
+        with bead_cols[1]:
+            sm.number_input(
+                "Max volume (um^3)",
+                "track_bead_max_um3",
+                default=600.0,
+                min_value=0.0,
+                step=50.0,
+                help="Objects at or above this volume are nuclei whatever their intensity.",
+            )
+        with bead_cols[2]:
+            sm.number_input(
+                "Min track frames",
+                "track_bead_min_track_frames",
+                default=10,
+                min_value=1,
+                max_value=500,
+                step=1,
+                help=(
+                    "A fiducial marker persists. Confirmed beads ran 16-200 frames while 7 of 8 confirmed "
+                    "non-beads lasted 3-8. Lower this and anaphase daughters start being deleted."
+                ),
+            )
+        with bead_cols[3]:
+            sm.number_input(
+                "Max motion (um/frame)",
+                "track_bead_max_motion_um",
+                default=2.5,
+                min_value=0.0,
+                step=0.5,
+                help="Mean centroid step above which the object moves like a nucleus, not a fixed marker.",
+            )
+            sm.number_input(
+                "Fiducial beads to keep",
+                "track_bead_keep_fiducials",
+                default=5,
+                min_value=0,
+                max_value=50,
+                step=1,
+                help=(
+                    "Beads KEPT as stage-drift references instead of erased. Deleting every bead destroys "
+                    "the fixed markers drift correction depends on. The best few are retained: full length, "
+                    "least drift, furthest from any nucleus, nearest the coverslip. 0 erases all of them. "
+                    "Retained fiducials are excluded from tracking_statistics.csv, which reports nuclei only."
+                ),
+            )
+            sm.number_input(
+                "Fiducial max drift (µm/frame, peak)",
+                "track_bead_fiducial_max_drift_um",
+                default=3.0,
+                min_value=0.0,
+                step=0.5,
+                help=(
+                    "Upper limit on a fiducial's PEAK per-frame displacement. This is NOT 'never moves': "
+                    "the stage itself drifts and that drift is the signal being measured. On the AICS61 "
+                    "series the fiducials peak at 2.5-2.8 µm per frame while averaging only 0.5, so a limit "
+                    "applied to the mean would delete every marker on a drifting stage."
+                ),
+            )
+            sm.number_input(
+                "Fiducial min distance from a nucleus (µm)",
+                "track_bead_fiducial_min_nucleus_dist_um",
+                default=10.0,
+                min_value=0.0,
+                step=1.0,
+                help=(
+                    "A phagocytosed bead travels with the cell and is useless as a drift reference. On the "
+                    "AICS61 series the three beads that were taken up came within 7.8-8.6 µm of a nucleus, "
+                    "while every usable fiducial stayed at least 14.9 µm away."
+                ),
+            )
+
+
+def _render_bead_filter_status(params: dict, project_root: Path) -> None:
+    """Say where the bead filter will read its volumes, or what it is missing."""
+    from bfs2.tracking.file_utils import resolve_bead_image_folder
+
+    masks_folder = get_param(params, "track_masks_folder", None) or ""
+    folder, source = resolve_bead_image_folder(
+        str(get_param(params, "track_bead_image_folder", "") or ""),
+        str(get_param(params, "track_intensity_image_folder", "") or ""),
+        project_root / masks_folder if masks_folder else project_root,
+    )
+    if folder is None:
+        st.warning(f"The bead filter cannot run yet: {source}. Set the intensity folder below.")
+    else:
+        st.caption(f"Bead filter reads intensity volumes from `{folder}` ({source}).")
+    try:
+        min_intensity = float(get_param(params, "track_bead_min_intensity", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        min_intensity = 0.0
+    if min_intensity <= 0:
+        st.warning(
+            "Set 'Min p99 intensity' below: the brightness that marks a bead depends on the camera and the "
+            "preprocessing, so it is not guessed (48000 on the AICS61 lattice denoised data)."
+        )
 
 
 def render_mask_folder_selection(params: dict, project_root: Path):
@@ -966,6 +1214,10 @@ def apply_tracking_profile(profile_name: str) -> dict[str, object]:
         set_param(name, value, save=True)
         st.session_state[name] = value
         applied[name] = value
+    if applied:
+        # Recorded so the Dataset section's auto-detection never layers a second profile on top.
+        set_param("track_profile", profile_name, save=True)
+        st.session_state["track_profile"] = profile_name
     return applied
 
 
@@ -1241,10 +1493,10 @@ def _run_refinement_analysis(json_path: Path, params: dict):
             # Build current params dict for comparison
             current_params = {
                 "track_search_radius": get_param(params, "track_search_radius", 50.0),
-                "track_dist_weight_in_cost": get_param(params, "track_dist_weight_in_cost", 0.03),
-                "track_size_weight": get_param(params, "track_size_weight", 0.0),
-                "track_max_jump_factor": get_param(params, "track_max_jump_factor", 1.8),
-                "track_min_overlap_fraction": get_param(params, "track_min_overlap_fraction", 0.05),
+                "track_dist_weight_in_cost": get_param(params, "track_dist_weight_in_cost", 0.10),
+                "track_size_weight": get_param(params, "track_size_weight", 0.3),
+                "track_max_jump_factor": get_param(params, "track_max_jump_factor", 1.5),
+                "track_min_overlap_fraction": get_param(params, "track_min_overlap_fraction", 0.03),
             }
 
             result = refine_from_tracking_results(json_path, current_params)
@@ -1699,113 +1951,6 @@ def render_linking_tab(params: dict):
             )
 
     sm.checkbox(
-        "Bead filter (second tracking pass)",
-        "track_bead_filter",
-        default=False,
-        help=(
-            "After tracking, remove fiducial beads and track AGAIN, keeping the best few as stage-drift "
-            "references (see 'Fiducial beads to keep'). A detection is removed only when its "
-            "whole TRACK is long-lived, nearly stationary and bright+small throughout. A bright+small run "
-            "is NOT enough on its own: confirmed anaphase nuclei stayed bright and small for up to 6 "
-            "frames, so a run-length rule deletes real mitotic figures. Needs the intensity folder."
-        ),
-    )
-
-    if sm.get("track_bead_filter"):
-        sm.text_input(
-            "Intensity folder (matches masks by timepoint)",
-            "track_bead_image_folder",
-            default="",
-            help=(
-                "Folder of intensity volumes. Tracking otherwise reads only masks, and the bead test "
-                "needs the raw brightness. Empty disables the filter rather than guessing a folder."
-            ),
-        )
-        bead_cols = st.columns(4)
-        with bead_cols[0]:
-            sm.number_input(
-                "Min p99 intensity",
-                "track_bead_min_intensity",
-                default=0.0,
-                min_value=0.0,
-                step=1000.0,
-                help=(
-                    "Absolute p99 at or above which an object may be a bead. Absolute, NOT a ratio to the "
-                    "frame median. Must be set per acquisition; 0 disables the filter."
-                ),
-            )
-        with bead_cols[1]:
-            sm.number_input(
-                "Max volume (um^3)",
-                "track_bead_max_um3",
-                default=600.0,
-                min_value=0.0,
-                step=50.0,
-                help="Objects at or above this volume are nuclei whatever their intensity.",
-            )
-        with bead_cols[2]:
-            sm.number_input(
-                "Min track frames",
-                "track_bead_min_track_frames",
-                default=10,
-                min_value=1,
-                max_value=500,
-                step=1,
-                help=(
-                    "A fiducial marker persists. Confirmed beads ran 16-200 frames while 7 of 8 confirmed "
-                    "non-beads lasted 3-8. Lower this and anaphase daughters start being deleted."
-                ),
-            )
-        with bead_cols[3]:
-            sm.number_input(
-                "Max motion (um/frame)",
-                "track_bead_max_motion_um",
-                default=2.5,
-                min_value=0.0,
-                step=0.5,
-                help="Mean centroid step above which the object moves like a nucleus, not a fixed marker.",
-            )
-            sm.number_input(
-                "Fiducial beads to keep",
-                "track_bead_keep_fiducials",
-                default=5,
-                min_value=0,
-                max_value=50,
-                step=1,
-                help=(
-                    "Beads KEPT as stage-drift references instead of erased. Deleting every bead destroys "
-                    "the fixed markers drift correction depends on. The best few are retained: full length, "
-                    "least drift, furthest from any nucleus, nearest the coverslip. 0 erases all of them. "
-                    "Retained fiducials are excluded from tracking_statistics.csv, which reports nuclei only."
-                ),
-            )
-            sm.number_input(
-                "Fiducial max drift (µm/frame, peak)",
-                "track_bead_fiducial_max_drift_um",
-                default=3.0,
-                min_value=0.0,
-                step=0.5,
-                help=(
-                    "Upper limit on a fiducial's PEAK per-frame displacement. This is NOT 'never moves': "
-                    "the stage itself drifts and that drift is the signal being measured. On the AICS61 "
-                    "series the fiducials peak at 2.5-2.8 µm per frame while averaging only 0.5, so a limit "
-                    "applied to the mean would delete every marker on a drifting stage."
-                ),
-            )
-            sm.number_input(
-                "Fiducial min distance from a nucleus (µm)",
-                "track_bead_fiducial_min_nucleus_dist_um",
-                default=10.0,
-                min_value=0.0,
-                step=1.0,
-                help=(
-                    "A phagocytosed bead travels with the cell and is useless as a drift reference. On the "
-                    "AICS61 series the three beads that were taken up came within 7.8-8.6 µm of a nucleus, "
-                    "while every usable fiducial stayed at least 14.9 µm away."
-                ),
-            )
-
-    sm.checkbox(
         "Prophase fragment rejoin (second tracking pass)",
         "track_fragment_rejoin",
         default=False,
@@ -1988,7 +2133,7 @@ def render_cost_weights_tab(params: dict):
         sm.slider(
             "Distance Weight in Cost",
             "track_dist_weight_in_cost",
-            default=0.03,
+            default=0.10,
             min_value=0.0,
             max_value=1.0,
             step=0.01,
@@ -1998,7 +2143,7 @@ def render_cost_weights_tab(params: dict):
         sm.slider(
             "Size Weight",
             "track_size_weight",
-            default=0.0,
+            default=0.3,
             min_value=0.0,
             max_value=1.0,
             step=0.01,
@@ -2021,7 +2166,7 @@ def render_cost_weights_tab(params: dict):
         sm.slider(
             "Min Overlap Fraction",
             "track_min_overlap_fraction",
-            default=0.05,
+            default=0.03,
             min_value=0.01,
             max_value=0.5,
             step=0.01,
@@ -2031,7 +2176,7 @@ def render_cost_weights_tab(params: dict):
         sm.slider(
             "Max Jump Factor",
             "track_max_jump_factor",
-            default=1.8,
+            default=1.5,
             min_value=1.0,
             max_value=5.0,
             step=0.1,
@@ -2041,7 +2186,7 @@ def render_cost_weights_tab(params: dict):
         sm.number_input(
             "Max Z Step (µm)",
             "track_max_z_step",
-            default=10.0,
+            default=5.0,
             min_value=0.1,
             max_value=500.0,
             help="Maximum Z movement per frame in micrometers. Converted to voxels using voxel_z_um.",
@@ -2702,10 +2847,12 @@ def run_phenotype_split_action(
 
 def run_tracking_action(params: dict):
     """Run tracking with current parameters."""
+    import dataclasses
     import traceback
 
+    from bfs2.adapters import params_to_tracking_request
     from bfs2.api import run_tracking
-    from bfs2.types import TrackingRequest
+    from bfs2.config.voxel_sampling import resolve_track_z_scale
 
     from ..params import batch_update_params, reload_params_from_csv
     from ..stage_context import apply_force_rerun
@@ -2726,6 +2873,16 @@ def run_tracking_action(params: dict):
 
     # Step 2: Reload params from CSV to get the freshly saved values
     params = reload_params_from_csv()
+    # A run started from the Pipeline page never renders the Dataset section, so the
+    # profile set-up runs here too: same rule, same rows, only while track_profile=auto.
+    from bfs2.tracking.profiles import raw_input_for_profile, tracking_profile_setup
+
+    raw_input = raw_input_for_profile(params)
+    profile_setup = tracking_profile_setup(_cached_profile_metadata(raw_input) if raw_input else {}, params)
+    if profile_setup.profile and profile_setup.updates:
+        batch_update_params(profile_setup.updates, save=True, backup=True)
+        params = reload_params_from_csv()
+        st.info(f"Applied the '{profile_setup.profile}' tracking profile ({profile_setup.reason}).")
     # Force Rerun All (Pipeline page) overrides track_skip_existing for this run
     # only — the saved checkbox keeps whatever the user set it to.
     params = apply_force_rerun(params)
@@ -2783,102 +2940,24 @@ def run_tracking_action(params: dict):
         # Get nuclei channel index for filtering (only use nuclei masks, not cyto)
         nuclei_ch_idx = _get_tracking_mask_channel_index(params, masks_folder)
 
-        # Handle physical units mode - convert µm to pixels
-        use_physical_units = get_param(params, "track_physical_units", False)
-        voxel_xy_um = get_param(params, "voxel_xy_um", None)
-        if voxel_xy_um:
-            try:
-                voxel_xy_um = float(voxel_xy_um)
-            except (ValueError, TypeError):
-                voxel_xy_um = None
-
-        if use_physical_units and voxel_xy_um and voxel_xy_um > 0:
-            # Convert µm values to pixels
-            search_radius_um = get_param(params, "track_search_radius_um", 25.0)
-            max_gap_dist_um = get_param(params, "track_max_gap_dist_um", 50.0)
-            search_radius_px = float(search_radius_um) / voxel_xy_um
-            max_gap_dist_px = float(max_gap_dist_um) / voxel_xy_um
-            st.info(
-                f"Using physical units: search_radius={search_radius_um}µm ({search_radius_px:.1f}px), max_gap_dist={max_gap_dist_um}µm ({max_gap_dist_px:.1f}px)"
-            )
-        else:
-            # Use pixel values directly
-            search_radius_px = get_param(params, "track_search_radius", 50.0)
-            max_gap_dist_px = get_param(params, "track_max_gap_dist", 100.0)
-
-        _track_z_scale = resolve_track_z_scale(params)
-        request = TrackingRequest(
-            masks_dir=project_root / masks_folder,  # Use selected masks folder
-            output_dir=track_output_dir,  # Use named tracking output folder
+        # Build through the SAME adapter `bfs batch` uses, then apply only what the page
+        # resolves itself (the mask source's channel, the file-list scene filter). An
+        # inline request here dropped track_max_gap / track_gap_closing and a dozen
+        # other keys, so a GUI run silently tracked with different settings than the
+        # identical CSV run headless.
+        # The adapter falls back to an isotropic z_scale of 1.0 in pixel mode when no
+        # voxel sampling is set; the page refuses instead (raises into the st.error below).
+        resolve_track_z_scale(params)
+        request = dataclasses.replace(
+            params_to_tracking_request(params, masks_dir=project_root / masks_folder, output_dir=track_output_dir),
             nuclei_channel_index=nuclei_ch_idx if nuclei_ch_idx is not None else _resolved_channel_index,
-            # Linking parameters (converted to pixels if physical units mode)
-            search_radius=float(search_radius_px),
-            max_displacement=float(max_gap_dist_px),
-            gap_frames=get_param(params, "track_gap_frames", 2),
-            min_track_length=get_param(params, "track_min_length", 1),
-            max_gap_distance=float(max_gap_dist_px),
-            physical_units=use_physical_units,
-            search_radius_um=get_param(params, "track_search_radius_um", 25.0),
-            # Physical calibration (for anisotropy-corrected statistics)
-            voxel_xy_um=get_param(params, "voxel_xy_um", None),
-            voxel_z_um=get_param(params, "voxel_z_um", None),
-            # Anisotropy (from load data metadata). z_scale is derived from
-            # voxel_z_um/voxel_xy_um when anisotropy_ratio is blank, and
-            # raises if sampling is undefined — never a silent isotropic 1.0.
-            anisotropy_enabled=get_param(params, "track_anisotropy", True),
-            anisotropy_ratio=_track_z_scale,
-            auto_anisotropy=True,  # Always use metadata value
-            # Plausibility gates (used by overlap matcher)
-            max_jump_factor=float(get_param(params, "track_max_jump_factor", 1.8)),
-            max_z_step=get_param(params, "track_max_z_step", None),
-            z_scale=_track_z_scale,
-            dist_weight_in_cost=float(get_param(params, "track_dist_weight_in_cost", 0.03)),
-            min_overlap_fraction=float(get_param(params, "track_min_overlap_fraction", 0.05)),
-            # Cost weights
-            size_weight=get_param(params, "track_size_weight", 0.0),
-            motion_weight=get_param(params, "track_motion_weight", 0.0),
-            # Division handling
-            allow_division=get_param(params, "track_allow_division", True),
-            # Mitosis / continuation-merge / min-volume families — shared
-            # CSV mapper so GUI runs match headless `bfs batch` exactly.
-            **tracking_tuning_params_from_csv(params),
-            # Post-filtering
-            max_track_length=get_param(params, "track_max_length", 0),
-            min_displacement=get_param(params, "track_min_displacement", 0.0),
-            max_displacement_filter=get_param(params, "track_max_displacement", 0.0),
-            must_start_before=get_param(params, "track_start_before", 0),
-            must_end_after=get_param(params, "track_end_after", 0),
-            max_gap_fraction=get_param(params, "track_max_gap_frac", 1.0),
-            remove_edge=get_param(params, "track_remove_edge", False),
-            remove_incomplete=get_param(params, "track_remove_incomplete", False),
-            remove_division_artifacts=get_param(params, "track_remove_div_artifacts", False),
-            # Post-processing (global linking + outlier-step splitting)
-            global_window=int(get_param(params, "track_global_window", 6)),
-            split_on_outlier_step=bool(get_param(params, "track_split_on_outlier_step", True)),
-            outlier_k_sigma=float(get_param(params, "track_outlier_k_sigma", 3.0)),
-            # Processing options
-            use_gpu=get_param(params, "track_use_gpu", True),
-            gpu_device=get_param(params, "track_gpu_device", 0),
-            gpu_devices=_parse_gpu_ids(
-                get_param(params, "track_gpu_devices", get_param(params, "track_gpu_device", "auto"))
-            ),
-            gpu_slots_per_device=int(get_param(params, "track_gpu_slots_per_device", 1)),
-            gpu_auto_tune=get_param(params, "track_gpu_auto_tune", True),
-            num_workers=get_param(params, "track_workers", 8),
-            # Output options
-            output_format=get_param(params, "track_output_format", "csv"),
-            export_geff=get_param(params, "track_export_geff", True),
-            # Debug logging (M-TRK3): UI Debug toggle -> orchestrator debug_mode
-            debug=bool(get_param(params, "track_debug", False)),
-            # The page has a "Save tracked mask TIFFs" checkbox and headless honours
-            # it (bfs2/cli.py); without forwarding it here the GUI always wrote them.
-            save_tracked_masks=get_param(params, "track_save_tracked_masks", True),
-            # Debug mask export
-            save_merged_masks=get_param(params, "track_save_merged_masks", False),
-            save_mitosis_masks=get_param(params, "track_save_mitosis_masks", False),
-            # Filelist scene filter: only track positions in this set
             selected_scene_keys=sorted(selected_scene_keys) if selected_scene_keys else None,
         )
+        if request.physical_units:
+            st.info(
+                f"Using physical units: search_radius={request.search_radius_um}µm "
+                f"({float(request.search_radius):.1f}px), max_gap_dist={request.max_gap_distance:.1f}px"
+            )
 
     except Exception as e:  # noqa: BLE001 - a bad request is reported, not raised into Streamlit
         st.error(f"Tracking error: {e}")

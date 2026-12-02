@@ -264,7 +264,7 @@ def test_direct_pipeline_args_build_params_without_csv(tmp_path):
     assert params["scene"] == ""
     assert params["tp_range"] == ""
     assert params["seg_model_nuc"] == "cpsam"
-    assert params["seg_method"] == "3d_flows"
+    assert params["seg_nuclei_method"] == "3d_flows"
     assert params["seg_roi_enable"] == "False"
     assert params["nuclei_channel_index"] == "1"
     assert params["seg_nuclei_channel_index"] == "1"
@@ -293,6 +293,7 @@ def test_direct_segment_args_build_stage_params_without_csv(tmp_path):
         input_path=str(tmp_path / "preprocessed"),
         output_dir=str(tmp_path / "project"),
         channel="H2B",
+        ch0_name="H2B",
         model="custom_model_path",
         diameter=35.0,
         flow_threshold=0.4,
@@ -306,9 +307,9 @@ def test_direct_segment_args_build_stage_params_without_csv(tmp_path):
     assert exit_code == 0
     assert captured["stages"] == ["segment"]
     params = captured["params"]
-    assert params["seg_channel_name"] == "H2B"
+    assert params["seg_nuclei_channel_index"] == "0"
     assert params["seg_model_nuc"] == "custom_model_path"
-    assert params["seg_method"] == "2d_stitched"
+    assert params["seg_nuclei_method"] == "2d_stitched"
     assert params["seg_diameter"] == "35.0"
     assert params["seg_flow_threshold"] == "0.4"
     assert params["seg_cellprob_threshold"] == "-1.0"
