@@ -1349,24 +1349,56 @@ def _flat_threshold_z_bounds(nz_fracs: np.ndarray, label: str = "ROI") -> tuple[
             f"floor rather than at the tissue edge; switching to baseline-aware profile detection"
         )
         return _find_z_bounds_from_signal_profile(nz_fracs, dropoff_fraction=0.05)
-    # Highest-signal contiguous run so a detached bright-debris slice near the stack top
-    # cannot inflate z1.
-    return _dominant_signal_run(passing, nz_fracs, max_gap=max(2, n // 40))
+    # The highest-signal run plus every comparable one, so a detached bright-debris slice near
+    # the stack top cannot inflate z1 while a second cell layer is not dropped.
+    return _dominant_signal_run(passing, nz_fracs, max_gap=max(2, n // 40), label=label)
 
 
-def _dominant_signal_run(above: np.ndarray, weights: np.ndarray, max_gap: int = 0) -> tuple[int, int]:
-    """Return the bounds of the highest-signal contiguous above-cutoff run.
+# A z-run is kept, together with the strongest one, when its integrated signal is at least
+# this share of the strongest run's. On the 100 published Fig 2/3 stacks the specimen runs
+# that the single-run rule discarded carried 24.5%, 39.9% and 86.8% of the kept run's signal
+# (F2-H-S21, F2-H-S12, F3-L-S24, each losing to a haze slab at the stack end), while edge
+# slivers and debris carried <= 1.2%.
+_Z_RUN_KEEP_FRACTION = 0.20
+# A discarded run carrying at least this share is large enough to hold cells, so dropping it
+# is a warning rather than an info line.
+_Z_RUN_WARN_FRACTION = 0.05
+# Signal share cannot tell a specimen from out-of-focus glow: on those stacks the glow runs
+# carried 3.8-91.8% of the strongest run's signal. All 14 of them shared one shape the specimen
+# runs never had: the run touches the last (or first) plane, its occupancy peaks there, and it
+# rises toward that end (edge slice 7.6-91x the run's inner end). Such a run only enters the
+# bounds when it is the strongest; a layer that merely touches the stack end, without that
+# rise, is kept like any other.
+_Z_RUN_EDGE_PEAK_FRACTION = 0.9
+_Z_RUN_EDGE_RISE = 3.0
+# Largest share of the baseline-corrected phase-1 signal the edge-aware phase may cut off the
+# side opposite a preserved edge that holds the profile's peak (see
+# _find_z_bounds_from_signal_profile): floor trims measured <= 7.2%, specimen losses 25-41%.
+_Z_EDGE_CUT_MAX_SHARE = 0.15
+
+
+def _dominant_signal_run(
+    above: np.ndarray, weights: np.ndarray, max_gap: int = 0, label: str = "ROI"
+) -> tuple[int, int]:
+    """Return the Z bounds of the highest-signal above-cutoff run and every comparable run.
 
     Splits the boolean per-slice ``above`` mask into runs, bridging gaps of at
     most ``max_gap`` consecutive False slices (a debounce for dim interphase
-    slices so they do not fragment a real object), then selects the run whose
-    integrated ``weights`` (object content, e.g. occupancy fraction) is largest.
+    slices so they do not fragment a real object), and scores each run by its
+    integrated ``weights`` (object content, e.g. occupancy fraction).
 
-    Selecting by integrated signal rather than by peak amplitude is what makes
-    this robust to bright apoptotic/mitotic debris: a narrow debris speck near
-    the top of the stack can out-peak a dim interphase object yet carries little
-    total signal, so a detached debris run separated by a real empty gap is
-    excluded and cannot inflate the detected Z extent.
+    The bounds span the strongest run and every run carrying at least
+    ``_Z_RUN_KEEP_FRACTION`` of its signal, except a run that rises to a stack
+    end (out-of-focus glow, see ``_Z_RUN_EDGE_RISE``). Scoring by
+    integrated signal rather than peak amplitude excludes bright debris: a
+    narrow speck near the top of the stack can out-peak a dim interphase object
+    yet carries little total signal, so a detached debris run separated by a real
+    empty gap is dropped and cannot inflate the detected Z extent. Keeping only
+    the single strongest run dropped whole cell layers instead: two specimens (or
+    tiled copies) separated by more than ``max_gap`` empty planes, or a colony
+    below a brighter full-frame haze slab, lost everything but one run, with no
+    log line. Discarding a run of at least ``_Z_RUN_KEEP_FRACTION`` (glow), or
+    of at least ``_Z_RUN_WARN_FRACTION`` that is not glow, is a warning.
 
     Parameters
     ----------
@@ -1378,31 +1410,22 @@ def _dominant_signal_run(above: np.ndarray, weights: np.ndarray, max_gap: int = 
     max_gap : int
         Maximum number of consecutive below-cutoff slices to bridge before a run
         is considered ended.
+    label : str
+        Prefix for the log lines.
 
     Returns
     -------
     z0, z1 : int
-        Run bounds (z1 exclusive). Returns (0, len(above)) if no slice is above.
+        Bounds (z1 exclusive). Returns (0, len(above)) if no slice is above.
     """
     nz = len(above)
     if nz == 0:
         return 0, 0
 
-    best_weight = -1.0
-    best_start = 0
-    best_end = nz - 1
+    runs: list[tuple[int, int, float]] = []  # (start, stop-exclusive, integrated weight)
     run_start: int | None = None
-    run_end: int | None = None
+    run_end = 0
     gap = 0
-
-    def _score(start: int, end: int) -> None:
-        nonlocal best_weight, best_start, best_end
-        w = float(np.sum(weights[start : end + 1]))
-        if w > best_weight:
-            best_weight = w
-            best_start = start
-            best_end = end
-
     for z in range(nz):
         if above[z]:
             if run_start is None:
@@ -1412,18 +1435,54 @@ def _dominant_signal_run(above: np.ndarray, weights: np.ndarray, max_gap: int = 
         elif run_start is not None:
             gap += 1
             if gap > max_gap:
-                _score(run_start, run_end)
+                runs.append((run_start, run_end + 1, float(np.sum(weights[run_start : run_end + 1]))))
                 run_start = None
-                run_end = None
                 gap = 0
-
     if run_start is not None:
-        _score(run_start, run_end)
+        runs.append((run_start, run_end + 1, float(np.sum(weights[run_start : run_end + 1]))))
 
-    if best_weight < 0:
+    if not runs:
         return 0, nz
 
-    return best_start, best_end + 1
+    best = max(runs, key=lambda r: r[2])  # first of equals, as before
+
+    def _edge_glow(a: int, b: int) -> bool:
+        """The run touches a stack end, peaks there and rises toward it (out-of-focus glow)."""
+        peak = float(np.max(weights[a:b]))
+        for edge, inner, touches in ((weights[b - 1], weights[a], b == nz), (weights[a], weights[b - 1], a == 0)):
+            if touches and edge >= _Z_RUN_EDGE_PEAK_FRACTION * peak and edge >= _Z_RUN_EDGE_RISE * inner:
+                return True
+        return False
+
+    kept = [r for r in runs if r is best or (r[2] >= _Z_RUN_KEEP_FRACTION * best[2] and not _edge_glow(r[0], r[1]))]
+    z0, z1 = min(r[0] for r in kept), max(r[1] for r in kept)
+    if len(kept) > 1:
+        logger.info(
+            f"{label}: keeping {len(kept)} z-runs separated by more than {max_gap} empty slices, "
+            f"each >= {_Z_RUN_KEEP_FRACTION:.0%} of the strongest run's signal: "
+            + ", ".join(f"Z[{a}:{b}] ({w / best[2]:.0%})" for a, b, w in kept)
+            + f" -> Z[{z0}:{z1}]"
+        )
+    for a, b, w in runs:
+        if a >= z0 and b <= z1:
+            continue
+        share = w / best[2] if best[2] > 0 else 0.0
+        glow = _edge_glow(a, b)
+        if share >= _Z_RUN_KEEP_FRACTION or (share >= _Z_RUN_WARN_FRACTION and not glow):
+            reason = (
+                "its occupancy rises to the stack end like out-of-focus glow"
+                if glow
+                else f"that is below the {_Z_RUN_KEEP_FRACTION:.0%} keep share"
+            )
+            logger.warning(
+                f"{label}: discarding z-run Z[{a}:{b}] ({b - a} slices) outside Z[{z0}:{z1}]: it carries "
+                f"{share:.1%} of the strongest run's signal and {reason}. If it holds cells they are "
+                f"outside the ROI; check the volume, or disable the ROI for this stack."
+            )
+        else:
+            kind = "edge glow" if glow else "debris"
+            logger.info(f"{label}: discarding z-run Z[{a}:{b}] ({share:.1%} of the strongest run's signal, {kind})")
+    return z0, z1
 
 
 def _find_z_bounds_from_signal_profile(nz_fracs: np.ndarray, dropoff_fraction: float = 0.05) -> tuple[int, int]:
@@ -1473,13 +1532,13 @@ def _find_z_bounds_from_signal_profile(nz_fracs: np.ndarray, dropoff_fraction: f
     if not np.any(above):
         return 0, nz
 
-    # Restrict to the contiguous above-cutoff run that contains the signal
-    # peak, instead of the global first/last above-cutoff slice. A short
-    # below-cutoff dropout (dim interphase slices) is bridged via a debounce,
-    # but a detached debris/haze blob separated from the object by a real empty
-    # gap is dropped so it cannot push z1 tens of slices past the true top.
+    # Restrict to the strongest above-cutoff run and every comparable one (see
+    # _dominant_signal_run), instead of the global first/last above-cutoff slice.
+    # A short below-cutoff dropout (dim interphase slices) is bridged via a
+    # debounce, but a small detached debris blob separated from the object by a
+    # real empty gap is dropped so it cannot push z1 tens of slices past the top.
     max_gap = max(2, nz // 40)
-    z0, z1 = _dominant_signal_run(above, smoothed, max_gap=max_gap)
+    z0, z1 = _dominant_signal_run(above, smoothed, max_gap=max_gap, label="GPU ROI")
 
     logger.info(
         f"GPU ROI: Z-profile dropoff detection: reference={reference:.2%}, "
@@ -1552,6 +1611,35 @@ def _find_z_bounds_from_signal_profile(nz_fracs: np.ndarray, dropoff_fraction: f
     # to the tissue core, preserve that edge instead of trimming it.
     preserve_left = left_edge_ratio >= preserve_edge_fraction
     preserve_right = right_edge_ratio >= preserve_edge_fraction
+
+    # When the profile's peak sits inside a preserved edge (out-of-focus glow rising to the
+    # stack end), that edge sets the dynamic range and the opposite edge's 15%-of-dynamic
+    # threshold can land inside it: F2-H-S11, F2-H-S15 and F3-L-S14 kept only the top glow slab
+    # and dropped the specimen below it, cutting 25-41% of the baseline-corrected signal of the
+    # phase-1 run. Where a peak in a preserved edge is just tissue reaching the stack end, the
+    # same cut trims floor slices (<= 7.2% of that signal on the published Fig 2/3 stacks). So
+    # when the cut would discard at least _Z_EDGE_CUT_MAX_SHARE, keep phase 1's bound on that
+    # side; the gradient phase would chase the same peak, so stop here.
+    peak_in_right_edge = preserve_right and not preserve_left and peak_center >= nz - edge_window
+    peak_in_left_edge = preserve_left and not preserve_right and peak_center < edge_window
+    if peak_in_right_edge or peak_in_left_edge:
+        if peak_in_right_edge:
+            corrected = np.maximum(smoothed[z0:z1] - left_baseline, 0.0)
+            cut = corrected[: max(0, z0_edge - z0)]
+            z0_keep, z1_keep = z0, nz
+        else:
+            corrected = np.maximum(smoothed[z0:z1] - right_baseline, 0.0)
+            cut = corrected[max(0, z1_edge - z0) :]
+            z0_keep, z1_keep = 0, z1
+        total = float(corrected.sum())
+        cut_share = float(cut.sum()) / total if total > 0 else 0.0
+        if cut_share >= _Z_EDGE_CUT_MAX_SHARE:
+            logger.warning(
+                f"GPU ROI: Z-profile peak lies in the preserved {'top' if peak_in_right_edge else 'bottom'} edge "
+                f"(peak at z={peak_center}), and the edge-aware cut Z=[{z0_edge}:{z1_edge}] would discard "
+                f"{cut_share:.0%} of the signal; keeping the cutoff bound instead: Z=[{z0_keep}:{z1_keep}]"
+            )
+            return z0_keep, z1_keep
 
     if preserve_left:
         z0_edge = 0
