@@ -211,6 +211,40 @@ jobs:
           echo "PODMAN_RUNTIME=$RUNTIME" >> "$GITHUB_ENV"
           echo "OCI runtime: $RUNTIME ($("$RUNTIME" --version | head -1))"
 
+      - name: Reclaim podman storage
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          # The image is ~22 GB and the builder stage's layers add more; v2.35.0
+          # failed with "no space left on device" committing a layer at 52 GB free.
+          MIN_FREE_GB: 120
+        run: |
+          set -euo pipefail
+          # Every build leaves its ~22 GB image in the runner's local store and
+          # nothing removed them: 31 bfs2-gpu tags (378 GB) had filled the WSL disk.
+          # Keep only the newest image of this repository, which is the --layers
+          # build cache; every older one is already in the registry.
+          store=$(podman info --format '{{.Store.GraphRoot}}')
+          # awk, not head: head exits early, podman gets SIGPIPE and pipefail fails the step
+          newest=$(podman images "$IMAGE" --format '{{.ID}}' | awk 'NR == 1')
+          # No --force: an image a container still uses is skipped, never its container.
+          # Only this repository's images are touched; the base images the build
+          # pulls and anything else on this workstation are left alone.
+          podman images "$IMAGE" --format '{{.ID}} {{.Repository}}:{{.Tag}}' |
+            awk -v keep="$newest" '$1 != keep {print $2}' | sort -u |
+            while read -r ref; do
+              podman rmi "$ref" >/dev/null || echo "::warning::kept $ref (in use by a container)"
+            done
+          # No global `podman image prune`: it would also delete other projects'
+          # untagged images on this workstation. Removing an image's last tag already
+          # removes its own untagged parent layers.
+          free_gb=$(df -BG --output=avail "$store" | tail -n 1 | tr -dc '0-9')
+          echo "podman store $store: ${free_gb} GB free after cleanup (kept ${newest:-none})"
+          if [ "$free_gb" -lt "$MIN_FREE_GB" ]; then
+            echo "::error::only ${free_gb} GB free on the podman store ($store); the build needs about ${MIN_FREE_GB} GB."
+            echo "::error::Free space on the runner's disk (see 'podman system df' and 'du -xsh ~/*') and re-run."
+            exit 1
+          fi
+
       - name: Build and push (podman)
         env:
           TAGS: ${{ steps.meta.outputs.tags }}

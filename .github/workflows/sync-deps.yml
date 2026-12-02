@@ -84,7 +84,53 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add install/environments/ install/requirements/ install/fork_wheel_pins.sh THIRD_PARTY_NOTICES.md
           git commit -m "chore: sync dependency files and third-party notices from pyproject.toml"
-          git push
+          git push && exit 0
+
+          # Rejected: main moved while the sync ran. On v2.35.0 release-please's docs
+          # job pushed its "[skip ci]" HTML commit 30 s before this push, and the
+          # locks and notice never landed. Re-apply the generated files on top of the
+          # new main, which is only valid if what they were generated FROM is
+          # unchanged there. Otherwise push nothing: a pyproject.toml change starts
+          # its own sync run. The checkout is shallow, so no rebase: copy the files
+          # aside, move to the new main, put them back.
+          inputs="pyproject.toml scripts/sync_deps.py scripts/generate_third_party_notices.py"
+          paths="install/environments install/requirements install/fork_wheel_pins.sh THIRD_PARTY_NOTICES.md"
+          base=$(git rev-parse HEAD~1)
+          stash=$(mktemp -d)
+          tar -cf "$stash/generated.tar" $paths
+          for attempt in 1 2 3 4 5; do
+            sleep $((attempt * 10))
+            git fetch --depth=1 origin main
+            for f in $inputs; do
+              if [ "$(git rev-parse "$base:$f")" != "$(git rev-parse "FETCH_HEAD:$f")" ]; then
+                echo "::warning::$f changed on main since this sync started; not pushing (that change starts its own sync run)"
+                exit 0
+              fi
+            done
+            git checkout -q -B main FETCH_HEAD
+            rm -rf $paths
+            tar -xf "$stash/generated.tar"
+            git add -A -- $paths
+            if git diff --cached --quiet; then
+              # e.g. an overlapping sync run already pushed the same files
+              echo "main already carries these files; nothing to push"
+              exit 0
+            fi
+            # The generated paths must be untouched on main too, or putting ours back
+            # would silently revert someone else's commit to them. Nothing else will
+            # re-sync main then, so fail the run rather than end green.
+            for f in $paths; do
+              if [ "$(git rev-parse "$base:$f")" != "$(git rev-parse "FETCH_HEAD:$f")" ]; then
+                echo "::error::$f was changed on main by another commit while this sync ran; not overwriting it. Re-run this workflow (workflow_dispatch) on main."
+                exit 1
+              fi
+            done
+            git commit -q -m "chore: sync dependency files and third-party notices from pyproject.toml"
+            if git push origin HEAD:main; then exit 0; fi
+            echo "push attempt $attempt rejected; retrying"
+          done
+          echo "::error::could not push the dependency sync after 5 attempts; re-run this workflow (workflow_dispatch) on main"
+          exit 1
 
   # Pre-merge: when Dependabot bumps a pin in pyproject.toml it does NOT
   # regenerate the derived files, so the Lint "Verify dependency files are in
