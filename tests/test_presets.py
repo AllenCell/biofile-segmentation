@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
+from bfs2.analytics import presets as presets_mod
 from bfs2.analytics.presets import (
     EXPORTS_DIRNAME,
     PRESET_FILE_KIND,
@@ -425,3 +427,19 @@ def test_per_panel_config_round_trips_export_import(tmp_path):
     imported_panel = load_presets(dst_root)["team panels"]["layout"][0]
     assert imported_panel["y_bin"] == {"mode": "percentile", "value": 5}
     assert imported_panel["color_by"] == "track_id"
+
+
+def test_save_preset_swaps_through_atomic_replace(tmp_path, monkeypatch):
+    """Test that a preset write retries the swap on Windows, where a reader blocks os.replace (WinError 5)."""
+    calls = []
+    real = presets_mod.atomic_replace
+
+    def recording(src, dst, **kwargs):
+        calls.append(Path(dst).name)
+        real(src, dst, **kwargs)
+
+    monkeypatch.setattr(presets_mod, "atomic_replace", recording)
+    save_preset(tmp_path, "a", {"x": 1})
+    delete_preset(tmp_path, "a")
+
+    assert calls == [PRESETS_FILENAME, PRESETS_FILENAME]

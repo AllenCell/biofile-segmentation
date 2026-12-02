@@ -35,12 +35,19 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, ClassVar, Literal, get_args
 
-from mcp.types import CallToolResult, TextContent
 from pydantic import BaseModel, ConfigDict
 
 from bfs2.visualization import ipc
 
-from .tool_base import ToolMixin, _image_block, content_result, structured_content_errors, structured_errors
+from .tool_base import (
+    CallToolResult,
+    TextContent,
+    ToolMixin,
+    _image_block,
+    content_result,
+    structured_content_errors,
+    structured_errors,
+)
 
 #: Characters a bfs_viewer_state result aims to stay under (about 1k tokens).
 MAX_STATE_CHARS = 4000

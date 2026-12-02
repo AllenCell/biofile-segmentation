@@ -39,7 +39,6 @@ from itertools import batched
 from pathlib import Path
 from typing import Annotated, Any, ClassVar, Literal, cast
 
-from mcp.types import CallToolResult
 from pydantic import BaseModel, ConfigDict, Field
 
 from bfs2.analytics.explore.describe import describe, measurement_columns, plate_column, well_column
@@ -79,7 +78,7 @@ from bfs2.analytics.provenance_diff import (
 )
 from bfs2.analytics.provenance_diff import ProjectRef as ProvenanceRef
 
-from .tool_base import ToolMixin, content_result, structured_content_errors
+from .tool_base import CallToolResult, ToolMixin, content_result, structured_content_errors
 
 #: Most projects one analysis set (and one call) may cover; also the number of views kept open.
 MAX_PROJECTS = 8

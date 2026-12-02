@@ -91,6 +91,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from bfs2.utils.path_utils import atomic_replace
+
 __all__ = [
     "EXPORTS_DIRNAME",
     "PRESET_FILE_KIND",
@@ -204,7 +206,8 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(tmp_path, path)
+        # not os.replace: on Windows it fails with WinError 5 while a reader has the file open
+        atomic_replace(tmp_path, path)
     except BaseException:
         tmp_path.unlink(missing_ok=True)
         raise
