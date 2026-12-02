@@ -415,6 +415,46 @@ class ClassificationResult(BaseResult):
 
 
 @dataclass
+class ProfilingResult(BaseResult):
+    """
+    Result from the profiling stage.
+
+    Attributes:
+        output_dir: ``<output_dir>/profiling``
+        profiles_path: Corrected profiles (Parquet)
+        metrics_path: One row per retrieval task (CSV)
+        n_input_rows / n_profiles / n_features: Rows read, profiles built, features kept
+        corrections_run: Correction steps that ran, in order
+        metrics: The summary rows of ``metrics_path``
+    """
+
+    output_dir: Path | None = None
+    profiles_path: Path | None = None
+    metrics_path: Path | None = None
+    n_input_rows: int = 0
+    n_profiles: int = 0
+    n_features: int = 0
+    corrections_run: tuple[str, ...] = ()
+    metrics: list[dict[str, Any]] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        result = super().to_dict()
+        result.update(
+            {
+                "output_dir": str(self.output_dir) if self.output_dir else None,
+                "profiles_path": str(self.profiles_path) if self.profiles_path else None,
+                "metrics_path": str(self.metrics_path) if self.metrics_path else None,
+                "n_input_rows": self.n_input_rows,
+                "n_profiles": self.n_profiles,
+                "n_features": self.n_features,
+                "corrections_run": list(self.corrections_run),
+                "metrics": self.metrics,
+            }
+        )
+        return result
+
+
+@dataclass
 class DiagnosticReportResult(BaseResult):
     """
     Result from ``bfs2.classification.diagnostics.generate_diagnostic_report``.

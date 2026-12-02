@@ -444,6 +444,7 @@ _STAGE_PARAM_GROUPS: dict[str, frozenset[str]] = {
     "segment": frozenset({"segment"}),
     "features": frozenset({"features"}),
     "classify": frozenset({"classification"}),
+    "profiling": frozenset({"profiling"}),
     "track": frozenset({"track"}),
     "plugins": frozenset({"plugins"}),
     "postprocess": frozenset({"postprocess"}),
@@ -1126,6 +1127,7 @@ class BFS2CLI:
         self.tune = TuneCommands()
         self.recipes = RecipeCommands()
         self.memory = MemoryCommands()
+        self.models = ModelCommands()
         from .training.examples import TrainingExampleCommands
 
         self.examples = TrainingExampleCommands()
@@ -3699,6 +3701,56 @@ class BFS2CLI:
             print(f"WARNING: {warning}")
         print(f"Report: {result.json_path}")
         return 0
+
+    # --- profiling (W6)
+    def profile(self, project: str, params_csv: str = "", verbose: bool = False, **overrides: Any) -> int:
+        """Build well-level profiles and score retrieval (PNSB / PNSBW / NSCB) from a project's features.
+
+        Reads ``<project>/features/features.parquet`` (or ``prof_feature_table``), aggregates objects to
+        sites and wells, runs the listed batch corrections in the paper's order (Abdelmoula et al.,
+        Nature Methods 2026), scores the copairs retrieval tasks and writes 2-D maps. Every table goes to
+        ``<project>/profiling/`` with ``profiling_manifest.json``. Settings come from the project's
+        ``prof_*`` rows (``--params_csv``, default ``<project>/configs/processing_parameters.csv``);
+        any ``--prof_<name>=<value>`` flag overrides its row for this run only.
+
+        Args:
+            project: Project root (holds features/ and receives profiling/).
+            params_csv: Parameter CSV (default: the project's configs/processing_parameters.csv, if any).
+            verbose: Show detailed output.
+            **overrides: prof_* parameters, e.g. --prof_feature_families=cp,gpu --prof_corrections=mad.
+
+        Examples:
+            bfs profile E:\\cellpainting\\plate1
+            bfs profile E:\\cellpainting\\plate1 --prof_feature_families=emb --prof_corrections=sphering,mad,harmony
+        """
+        from bfs2.adapters.params_adapter import params_to_profiling_request
+        from bfs2.api import run_profiling
+
+        root = Path(project).resolve()
+        csv_path = Path(params_csv) if params_csv else root / "configs" / "processing_parameters.csv"
+        params: dict[str, str] = {}
+        if params_csv or csv_path.exists():
+            params = {k: str(v) for k, v in load_params_csv(csv_path).items()}
+        unknown = sorted(k for k in overrides if not k.startswith("prof_"))
+        if unknown:
+            print(f"Error: unknown option(s) {unknown}; only prof_* parameters can be overridden here")
+            return 1
+        for key, value in overrides.items():
+            # Fire hands back "a,b" as a tuple; the CSV cell is comma-separated text.
+            params[key] = ",".join(map(str, value)) if isinstance(value, (list, tuple)) else str(value)
+
+        request = params_to_profiling_request(params, root)
+        print(f"Profiling: {request.feature_table or root / 'features'}")
+        result = run_profiling(
+            request, progress_callback=_progress_callback if verbose else None, output_callback=print
+        )
+        if not result.success:
+            print(f"Profiling failed: {result.error_message}")
+            return 1
+        print(f"{result.n_profiles} profiles, {result.n_features} features -> {result.output_dir}")
+        return 0
+
+    # --- end profiling (W6)
 
     def profile_timing(
         self,
@@ -6439,6 +6491,25 @@ class BFS2CLI:
                 print("  Classification complete")
                 predictions_path_from_run = getattr(classification_result, "predictions_path", None)
 
+        # --- profiling (W6): well profiles + retrieval metrics from the features table
+        if "profiling" in stages:
+            from bfs2.adapters.params_adapter import params_to_profiling_request
+            from bfs2.api import run_profiling
+
+            print("  Running profiling...")
+            prof_request = params_to_profiling_request(params, output_path)
+            if prof_request.feature_table is None and features_path_from_run and Path(features_path_from_run).is_file():
+                prof_request.feature_table = Path(features_path_from_run)
+            prof_result = run_profiling(
+                prof_request,
+                progress_callback=_progress_callback if verbose else None,
+                output_callback=lambda message: print(f"    {message}"),
+            )
+            if not prof_result.success:
+                print(f"  Profiling failed: {prof_result.error_message}")
+                return False
+            print(f"  Profiling complete: {prof_result.n_profiles} profiles -> {prof_result.output_dir}")
+
         # Run tracking if in stages (after features and classify, matching GUI order)
         if "track" in stages:
             print("  Running tracking...")
@@ -7498,6 +7569,46 @@ class MemoryCommands:
                 print(f"  {title}: {item}")
 
 
+class ModelCommands:
+    """Install models that BFS does not bundle.
+
+    Examples:
+        bfs models fetch-embedding dinov2_vitb16_jump --accept-license
+        bfs models fetch-embedding dinov2_vitb16_jump --source C:/dev/DeepCellMorpho --accept-license
+    """
+
+    def fetch_embedding(
+        self,
+        name: str,
+        source: str = "",
+        model_dir: str = "models/embeddings",
+        accept_license: bool = False,
+        force: bool = False,
+    ) -> int:
+        """Install an embedding model into <model_dir>/<name>/ (weights + config.yaml).
+
+        Args:
+            name: Catalogue name (dinov2_vitb16_jump).
+            source: Local weights file, a folder holding it (a DeepCellMorpho checkout works),
+                or a URL. Empty downloads from the catalogue URL.
+            model_dir: Embedding model folder (emb_model_dir in the params CSV).
+            accept_license: Confirms you accept the weights' licence, printed first.
+            force: Re-copy or re-download even when valid weights are already installed.
+        """
+        from .features.embeddings import EMBEDDING_CATALOG, WEIGHTS_LICENSE_NOTICE, fetch_embedding_model
+
+        print(WEIGHTS_LICENSE_NOTICE)
+        if name not in EMBEDDING_CATALOG:
+            print(f"Unknown embedding model {name!r}; known: {', '.join(sorted(EMBEDDING_CATALOG))}", file=sys.stderr)
+            return 1
+        if not accept_license:
+            print("Re-run with --accept-license to accept these terms and install the weights.", file=sys.stderr)
+            return 1
+        dest = fetch_embedding_model(name, Path(model_dir).expanduser(), source=source, force=force)
+        print(f"Installed {name} in {dest}. Enable it with emb_enabled=TRUE and emb_models={name}.")
+        return 0
+
+
 class TuneCommands:
     """Grid-search tuning of pipeline parameters.
 
@@ -7709,7 +7820,8 @@ def _install_signal_handlers():
 # (cublasSgemm / cublasLtMatmulAlgoGetHeuristic) so Cellpose 4.x dies with
 # CUBLAS_STATUS_NOT_INITIALIZED. Not just training: `batch`/`pipeline` run
 # preprocess (imports CuPy) then segment (Cellpose), and a bare `segment` does too.
-_CUBLAS_WARMUP_SUBCOMMANDS = ("train", "train_sweep", "batch", "pipeline", "segment")
+# `features` runs the embedding family's torch models after the CuPy feature phases.
+_CUBLAS_WARMUP_SUBCOMMANDS = ("train", "train_sweep", "batch", "pipeline", "segment", "features")
 
 
 def _needs_cublas_warmup(argv: list[str]) -> bool:

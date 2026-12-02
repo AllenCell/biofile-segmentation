@@ -460,8 +460,15 @@ def eval_2d_stitched(
             "Silent defaults were removed — wrong sampling silently corrupts segmentation."
         )
     try:
-        # Z is axis 0 even for one slice: Cellpose rejects z_axis=None for any 3-D array.
-        z_axis = 0
+        # Z is axis 0 even for one slice: Cellpose rejects z_axis=None for any 3-D array ...
+        z_axis: int | None = 0
+        if anchor is None and volume.shape[0] == 1 and stitch_threshold == 0:
+            # ... except that without stitching it runs its 2-D path, which rejects ANY z_axis
+            # (convert_image: do_3D = do_3D or stitch_threshold > 0). Hand it the plane itself.
+            volume = volume[0]
+            z_axis = None
+            if channel_axis is not None and channel_axis > 0:
+                channel_axis -= 1
 
         logger.info(f"Starting 2D+stitching segmentation on volume shape: {volume.shape}, dtype: {volume.dtype}")
         logger.info(

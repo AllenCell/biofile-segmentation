@@ -240,6 +240,14 @@ class ClassificationRequestModel(BaseModel):
     annotations_path: str | None = None
 
 
+# --- profiling (W6)
+class ProfilingRequestModel(BaseModel):
+    """API request for profiling (params = the project's prof_* rows; output_dir = the project root)."""
+
+    output_dir: str
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
 class FeatureQueryModel(BaseModel):
     """API request for feature query."""
 
@@ -492,6 +500,8 @@ _PARAM_PATH_BUILDERS: dict[str, Any] = {
     # params_to_classification_request: output_dir / "models" | "annotations"
     "cls_model_file": lambda raw, out: out / "models" / raw,
     "cls_annotations_file": lambda raw, out: out / "annotations" / raw,
+    # params_to_profiling_request: relative values anchored on the project root (W6)
+    "prof_feature_table": lambda raw, out: Path(raw) if Path(raw).is_absolute() else out / raw,
 }
 
 
@@ -993,6 +1003,50 @@ async def _run_denoise_profile_job(job_id: str, profile_request: Any):
         job.error = str(e)
 
 
+# --- profiling (W6)
+async def _run_profiling_job(job_id: str, request: ProfilingRequestModel):
+    """Run profiling in background via the single-source CSV adapter."""
+    job = _jobs[job_id]
+    job.status = JobStatus.RUNNING
+    job.started_at = datetime.now()
+
+    try:
+        from bfs2.adapters import params_to_profiling_request
+        from bfs2.api import run_profiling
+
+        prof_request = params_to_profiling_request(
+            {k: "" if v is None else str(v) for k, v in request.params.items()}, _effective_output_dir(request)
+        )
+
+        def on_progress(stage: str, current: int, total: int, message: str = ""):
+            if total > 0:
+                job.progress = current / total
+                job.message = f"{stage}: {message}"
+
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(None, lambda: run_profiling(prof_request, progress_callback=on_progress))
+
+        if job_id in _cancelled_jobs:
+            _release_cancelled(job_id)
+            return
+        if result.success:
+            job.status = JobStatus.COMPLETED
+            job.progress = 1.0
+        else:
+            job.status = JobStatus.FAILED
+            job.error = result.error_message
+        job.completed_at = datetime.now()
+        job.result = result.to_dict()
+
+    except Exception as e:
+        if job_id in _cancelled_jobs:
+            _release_cancelled(job_id)
+            return
+        job.status = JobStatus.FAILED
+        job.completed_at = datetime.now()
+        job.error = str(e)
+
+
 async def _run_classification_job(job_id: str, request: ClassificationRequestModel):
     """Run classification in background via the single-source CSV adapter."""
     job = _jobs[job_id]
@@ -1227,6 +1281,20 @@ def create_app() -> FastAPI:
         validate_params_paths(request.params, output_dir)
         job = _create_job("classification", output_dir)
         background_tasks.add_task(_run_classification_job, job.job_id, request)
+        return job
+
+    # --- profiling (W6)
+    @app.post("/api/v1/profile", response_model=JobInfo)
+    async def start_profile(
+        request: ProfilingRequestModel,
+        background_tasks: BackgroundTasks,
+    ):
+        """Start a profiling job (well profiles, batch correction, retrieval metrics)."""
+        validate_request_paths(request)
+        output_dir = _effective_output_dir(request)
+        validate_params_paths(request.params, output_dir)
+        job = _create_job("profiling", output_dir)
+        background_tasks.add_task(_run_profiling_job, job.job_id, request)
         return job
 
     @app.post("/api/v1/pipeline", response_model=JobInfo)

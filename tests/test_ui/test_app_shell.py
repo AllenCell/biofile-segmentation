@@ -91,7 +91,7 @@ def test_settings_button_navigates_to_the_settings_page(tmp_path):
 def test_sidebar_reports_system_status_with_badges(tmp_path):
     at = _sidebar(tmp_path, completed=["load_data"])
     badges = [markdown.value for markdown in at.markdown if "-badge[" in markdown.value]
-    assert any("1/8 stages" in badge for badge in badges)
+    assert any("1/9 stages" in badge for badge in badges)
     assert any("GPU" in badge for badge in badges)
 
 

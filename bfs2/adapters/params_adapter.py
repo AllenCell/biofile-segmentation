@@ -22,6 +22,7 @@ from bfs2.types import (
     FeatureRequest,
     PipelineRequest,
     PreprocessRequest,
+    ProfilingRequest,
     SegmentationRequest,
     TrackingRequest,
     as_literal,
@@ -1133,6 +1134,17 @@ def params_to_feature_request(
         plate_metadata_csv=_get_param(params, "feat_plate_metadata_csv", ""),
         plate_annotations=_get_param(params, "feat_plate_annotations", ""),
         plate_annotation_columns=_get_param(params, "feat_plate_annotation_columns", ""),
+        # --- embeddings (W5) ---
+        emb_enabled=_get_param(params, "emb_enabled", False),
+        emb_model_dir=_get_param(params, "emb_model_dir", "models/embeddings"),
+        emb_models=_get_param(params, "emb_models", ""),
+        emb_level=as_literal(
+            str(_get_param(params, "emb_level", "fov")).strip().lower(), ("fov", "object"), field="emb_level"
+        ),
+        emb_batch_size=_get_int_param(params, "emb_batch_size", 64),
+        emb_crop_size=_get_int_param(params, "emb_crop_size", 0),
+        emb_channel_order=_get_param(params, "emb_channel_order", ""),
+        # --- end embeddings (W5) ---
     )
 
 
@@ -1187,6 +1199,73 @@ def params_to_classification_request(
         classifier_type=classifier_type,
         use_gpu=_get_param(params, "classify_use_gpu", True),
     )
+
+
+# --- profiling (W6)
+def _profiling_list(params: dict[str, str], name: str, default: str) -> tuple[str, ...]:
+    """A comma-separated CSV cell as a tuple; a blank cell or ``none`` is empty, an absent one ``default``."""
+    raw = params.get(name)
+    text = default if raw is None else str(raw)
+    parts = tuple(part.strip() for part in text.split(",") if part.strip())
+    return () if parts == ("none",) else parts
+
+
+def _profiling_number(params: dict[str, str], name: str, default: float) -> float:
+    """A numeric CSV cell; blank or absent reads ``default``, anything unparsable raises."""
+    raw = params.get(name)
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        return float(str(raw).strip())
+    except ValueError:
+        raise ValueError(
+            f"{name}={raw!r} is not a number. Set it in the project's processing_parameters.csv."
+        ) from None
+
+
+def params_to_profiling_request(params: dict[str, str], output_dir: Path) -> ProfilingRequest:
+    """Convert CSV parameters to a ProfilingRequest (every ``prof_*`` key; defaults mirror the dataclass).
+
+    Column names (batch, control, annotation) and the feature families must be non-empty, so a blank
+    cell reads the default; the step and task lists treat a blank cell as "none".
+    """
+
+    def text(name: str, default: str) -> str:
+        return str(params.get(name) or "").strip() or default
+
+    feature_table = str(params.get("prof_feature_table") or "").strip()
+    table_path = Path(feature_table) if feature_table else None
+    if table_path is not None and not table_path.is_absolute():
+        table_path = output_dir / table_path
+    return ProfilingRequest(
+        output_dir=output_dir,
+        feature_table=table_path,
+        feature_families=_profiling_list(params, "prof_feature_families", "all") or ("all",),
+        aggregation_level=as_literal(
+            text("prof_aggregation_level", "well"), ("site", "well"), field="prof_aggregation_level"
+        ),
+        aggregation_statistic=as_literal(
+            text("prof_aggregation_statistic", "median"), ("median", "mean"), field="prof_aggregation_statistic"
+        ),
+        corrections=_profiling_list(params, "prof_corrections", "mad"),
+        feature_selection=_get_param(params, "prof_feature_selection", True),
+        batch_column=text("prof_batch_column", "Metadata_Batch"),
+        control_column=text("prof_control_column", "Metadata_control_type"),
+        control_label=text("prof_control_label", "negcon"),
+        perturbation_columns=_profiling_list(params, "prof_perturbation_column", "Metadata_broad_sample")
+        or ("Metadata_broad_sample",),
+        annotation_column=text("prof_annotation_column", "Metadata_paper_target"),
+        tasks=_profiling_list(params, "prof_tasks", "PNSB,PNSBW,NSCB"),
+        null_size=int(_profiling_number(params, "prof_null_size", 100_000)),
+        fdr_threshold=_profiling_number(params, "prof_fdr_threshold", 0.05),
+        map_thresholds=tuple(float(t) for t in _profiling_list(params, "prof_map_thresholds", "0.25,0.5,0.75,0.95")),
+        engine=as_literal(text("prof_engine", "dense"), ("dense", "copairs"), field="prof_engine"),
+        embedding_methods=_profiling_list(params, "prof_embedding_methods", "umap,tsne"),
+        seed=int(_profiling_number(params, "prof_seed", 0)),
+    )
+
+
+# --- end profiling (W6)
 
 
 def params_to_pipeline_request(

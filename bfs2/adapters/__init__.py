@@ -13,6 +13,7 @@ from .params_adapter import (
     params_to_feature_request,
     params_to_pipeline_request,
     params_to_preprocess_request,
+    params_to_profiling_request,
     params_to_segmentation_request,
     params_to_tracking_request,
     result_to_legacy_output,
@@ -26,6 +27,7 @@ __all__ = [
     "params_to_feature_request",
     "params_to_classification_request",
     "params_to_pipeline_request",
+    "params_to_profiling_request",
     "result_to_legacy_output",
     "tracking_tuning_params_from_csv",
 ]

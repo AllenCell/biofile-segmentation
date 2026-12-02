@@ -1738,8 +1738,19 @@ class FeatureRequest(BaseRequest):
     plate_annotations: str = ""
     plate_annotation_columns: str = ""
 
+    # --- embeddings (W5): bfs2.features.embeddings. Off unless emb_enabled. ---
+    emb_enabled: bool = False
+    emb_model_dir: str = "models/embeddings"
+    emb_models: str = ""
+    emb_level: Literal["fov", "object"] = "fov"
+    emb_batch_size: int = 64
+    emb_crop_size: int = 0
+    emb_channel_order: str = ""
+    # --- end embeddings (W5) ---
+
     def __post_init__(self):
         super().__post_init__()
+        self.emb_level = as_literal(self.emb_level, ("fov", "object"), field="emb_level")
         if isinstance(self.masks_dir, str):
             self.masks_dir = Path(self.masks_dir)
         if isinstance(self.raw_dir, str):
@@ -1792,6 +1803,88 @@ class ClassificationRequest(BaseRequest):
             self.annotations_path = Path(self.annotations_path)
         if isinstance(self.output_predictions_path, str):
             self.output_predictions_path = Path(self.output_predictions_path)
+
+
+PROFILING_FEATURE_FAMILIES = ("all", "cp", "gpu", "emb")
+PROFILING_CORRECTIONS = ("sphering", "mad", "harmony")
+PROFILING_TASKS = ("PNSB", "PNSBW", "NSCB")
+PROFILING_EMBEDDINGS = ("umap", "tsne")
+
+
+def _check_members(values: tuple[str, ...], allowed: tuple[str, ...], *, field: str) -> None:
+    unknown = [v for v in values if v not in allowed]
+    if unknown:
+        raise ValueError(f"{field} has unrecognised values {unknown}. Expected any of: {', '.join(allowed)}.")
+
+
+@dataclass
+class ProfilingRequest(BaseRequest):
+    """
+    Request for the profiling stage (well-level Cell Painting profiles and retrieval metrics).
+
+    Reads a BFS feature table carrying the plate columns, aggregates objects to sites and wells,
+    corrects batch effects and scores the copairs retrieval tasks of Abdelmoula et al. (Nature
+    Methods 2026). Outputs go to ``<output_dir>/profiling/``.
+
+    Attributes:
+        feature_table: Feature table to profile (None = ``<output_dir>/features/features.parquet``)
+        feature_families: Feature columns by prefix: ``cp`` (cp_*), ``gpu`` (gpu_*), ``emb`` (emb_*), or ``all``
+        aggregation_level: Profiles per ``site`` or per ``well``
+        aggregation_statistic: ``median`` or ``mean``, for objects -> sites -> wells and for the
+            per-task aggregation before retrieval
+        corrections: Batch-correction steps to run, in the paper's order whatever the order given
+        feature_selection: pycytominer feature selection on the hand-crafted (non-``emb_``) columns
+        batch_column: Experimental batch column (Harmony variable, retrieval "different batch")
+        control_column / control_label: Negative-control profiles (sphering reference, not retrieved)
+        perturbation_columns: Columns naming the perturbation; the first non-empty one per profile wins
+        annotation_column: Annotation NSCB retrieves by (the gene target)
+        tasks: Retrieval tasks to score
+        null_size / fdr_threshold / seed: copairs mAP null size, Benjamini-Hochberg level, RNG seed
+        map_thresholds: mAP levels at which retrieved groups are counted in the summary
+        engine: ``dense`` (exact AP, scales to whole screens) or ``copairs`` (identical numbers)
+        embedding_methods: 2-D maps to compute (UMAP, t-SNE)
+    """
+
+    feature_table: Path | None = None
+    feature_families: tuple[str, ...] = ("all",)
+    aggregation_level: Literal["site", "well"] = "well"
+    aggregation_statistic: Literal["median", "mean"] = "median"
+    corrections: tuple[str, ...] = ("mad",)
+    feature_selection: bool = True
+    batch_column: str = "Metadata_Batch"
+    control_column: str = "Metadata_control_type"
+    control_label: str = "negcon"
+    perturbation_columns: tuple[str, ...] = ("Metadata_broad_sample",)
+    annotation_column: str = "Metadata_paper_target"
+    tasks: tuple[str, ...] = PROFILING_TASKS
+    null_size: int = 100_000
+    fdr_threshold: float = 0.05
+    map_thresholds: tuple[float, ...] = (0.25, 0.5, 0.75, 0.95)
+    engine: Literal["dense", "copairs"] = "dense"
+    embedding_methods: tuple[str, ...] = PROFILING_EMBEDDINGS
+    seed: int = 0
+
+    def __post_init__(self):
+        super().__post_init__()
+        if isinstance(self.feature_table, str):
+            self.feature_table = Path(self.feature_table) if self.feature_table else None
+        self.aggregation_level = as_literal(self.aggregation_level, ("site", "well"), field="prof_aggregation_level")
+        self.aggregation_statistic = as_literal(
+            self.aggregation_statistic, ("median", "mean"), field="prof_aggregation_statistic"
+        )
+        self.engine = as_literal(self.engine, ("dense", "copairs"), field="prof_engine")
+        _check_members(self.feature_families, PROFILING_FEATURE_FAMILIES, field="prof_feature_families")
+        _check_members(self.corrections, PROFILING_CORRECTIONS, field="prof_corrections")
+        _check_members(self.tasks, PROFILING_TASKS, field="prof_tasks")
+        _check_members(self.embedding_methods, PROFILING_EMBEDDINGS, field="prof_embedding_methods")
+        if not self.feature_families:
+            raise ValueError("prof_feature_families is empty; use 'all' or any of cp, gpu, emb")
+        if not self.perturbation_columns:
+            raise ValueError("prof_perturbation_column is empty; name the column(s) holding the perturbation")
+        if self.null_size < 1:
+            raise ValueError(f"prof_null_size={self.null_size} must be 1 or greater")
+        if not 0 < self.fdr_threshold < 1:
+            raise ValueError(f"prof_fdr_threshold={self.fdr_threshold} must be between 0 and 1")
 
 
 @dataclass

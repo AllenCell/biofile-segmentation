@@ -29,11 +29,11 @@ from bfs2.cli import (
 
 @pytest.mark.unit
 class TestNeedsCublasWarmup:
-    @pytest.mark.parametrize("sub", ["train", "train_sweep", "batch", "pipeline", "segment"])
+    @pytest.mark.parametrize("sub", ["train", "train_sweep", "batch", "pipeline", "segment", "features"])
     def test_true_for_torch_inference_subcommands(self, sub):
         assert _needs_cublas_warmup([sub, "params.csv", "data.csv"]) is True
 
-    @pytest.mark.parametrize("argv", [["preprocess"], ["features"], ["track"], ["--help"], []])
+    @pytest.mark.parametrize("argv", [["preprocess"], ["track"], ["--help"], []])
     def test_false_for_other_commands(self, argv):
         assert _needs_cublas_warmup(argv) is False
 

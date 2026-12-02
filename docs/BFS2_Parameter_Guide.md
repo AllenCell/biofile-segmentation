@@ -72,7 +72,7 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **829** — io: 22, preprocessing: 93, denoise: 70, segment: 231, track: 115, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
+_Total parameters: **858** — io: 22, preprocessing: 93, denoise: 70, segment: 231, track: 115, features: 101, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 15, plugins: 1, postprocess: 50, profiling: 18, state: 1_
 
 ## I/O & Input Selection
 
@@ -642,7 +642,7 @@ _115 parameter(s) in stage `track`._
 
 ## Feature Extraction
 
-_91 parameter(s) in stage `features`._
+_101 parameter(s) in stage `features`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -662,6 +662,16 @@ _91 parameter(s) in stage `features`._
 | `feat_gpu_auto_tune` | `True` | Auto-tune feature GPU slot count |
 | `feat_input_source` | `_(empty)_` | Input source directory for feature extraction |
 | `track_input_source` | `_(empty)_` | Batch features: tracked-directory prefix to read ({name}_tracked; empty = auto) |
+| `feat_plate_metadata_csv` | `_(empty)_` | Plate site table (plate_sites.csv or a filelist with Metadata_* columns); adds Metadata_Source/Batch/Plate/Well/Site to every object row (empty = off) |
+| `feat_plate_annotations` | `_(empty)_` | Per-well perturbation table (CSV/Parquet keyed Metadata_Plate + Metadata_Well) joined onto the plate columns; needs feat_plate_metadata_csv (empty = off) |
+| `feat_plate_annotation_columns` | `_(empty)_` | Comma-separated annotation columns to carry (empty = all non-key columns) |
+| `emb_enabled` | `False` | Add self-supervised image embeddings (emb_<model>_<i> columns) to the feature table |
+| `emb_model_dir` | `models/embeddings` | Embedding model folder holding <name>/config.yaml + weights (relative = under the working directory, the project or the install; `bfs models fetch-embedding <name>` fills it) |
+| `emb_models` | `_(empty)_` | Comma-separated embedding models to run (empty = every model in emb_model_dir) |
+| `emb_level` | `fov` | Embedding level: fov (one vector per field of view, replicated onto its objects, plus an embeddings/*_fov_embeddings.parquet sidecar) or object (one masked crop per object, 2-D) |
+| `emb_batch_size` | `64` | Crops per embedding model forward pass |
+| `emb_crop_size` | `0` | Object-level crop size in pixels (0 = the model's own crop size) |
+| `emb_channel_order` | `_(empty)_` | Comma-separated channel indices fed to the model's input channels in order (empty = channels 0..n-1; DINOv2 JUMP expects DNA,ER,RNA,AGP,Mito) |
 | `feat_masks_selected` | `_(empty)_` | Selected mask directories (comma-separated) |
 | `feat_all_channels` | `true` | Extract features from all channels |
 | `feat_selected_channels` | `_(empty)_` | Selected channel names (comma-separated) |
@@ -930,7 +940,7 @@ _7 parameter(s) in stage `metadata`._
 
 ## Pipeline
 
-_14 parameter(s) in stage `pipeline`._
+_15 parameter(s) in stage `pipeline`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -941,6 +951,7 @@ _14 parameter(s) in stage `pipeline`._
 | `pipeline_run_track` | `True` | Run tracking |
 | `pipeline_run_plugins` | `False` | Run selected plugins (custom analyses) |
 | `pipeline_run_postprocess` | `False` | Run postprocessing |
+| `pipeline_run_profiling` | `False` | Run profiling |
 | `pipeline_dry_run` | `False` | Validate configuration without running |
 | `pipeline_use_gpu` | `True` | Pipeline page: run stages with GPU enabled |
 | `pipeline_continue_on_error` | `False` | Pipeline page: continue with remaining files after a failure |
@@ -1013,6 +1024,31 @@ _50 parameter(s) in stage `postprocess`._
 | `post_manifest_grouping` | `per_scene` | Manifest grouping mode: per_scene, per_type (anything else groups per_scene) |
 | `post_include_performance_report_artifacts` | `false` | Include performance report artifacts in packaging |
 | `post_include_config_artifacts` | `true` | Include config artifacts in packaging |
+
+## Profiling
+
+_18 parameter(s) in stage `profiling`._
+
+| Parameter | Default | Description |
+|---|---|---|
+| `prof_feature_table` | `_(empty)_` | Feature table to profile (blank = <project>/features/features.parquet) |
+| `prof_feature_families` | `all` | Feature columns to profile, by prefix: cp, gpu, emb (comma-separated) or all |
+| `prof_aggregation_level` | `well` | Profile level: site or well (objects -> sites -> wells) |
+| `prof_aggregation_statistic` | `median` | Aggregation statistic: median or mean |
+| `prof_corrections` | `mad` | Batch-correction steps, comma-separated from sphering, mad, harmony (always run in the paper's order; the paper uses all three, sphering needs more control wells than features, harmony needs bfs2[harmony]) |
+| `prof_feature_selection` | `True` | pycytominer feature selection on hand-crafted (cp_/gpu_) columns |
+| `prof_batch_column` | `Metadata_Batch` | Experimental batch column (Harmony variable; retrieval positives differ in it) |
+| `prof_control_column` | `Metadata_control_type` | Column marking negative-control wells |
+| `prof_control_label` | `negcon` | Value of the control column for negative controls (sphering reference, never retrieved) |
+| `prof_perturbation_column` | `Metadata_broad_sample` | Column(s) naming the perturbation, comma-separated; the first non-empty one per well wins |
+| `prof_annotation_column` | `Metadata_paper_target` | Annotation NSCB retrieves by (gene target) |
+| `prof_tasks` | `PNSB,PNSBW,NSCB` | Retrieval tasks to score, comma-separated from PNSB, PNSBW, NSCB |
+| `prof_null_size` | `100000` | copairs mAP null distribution size |
+| `prof_fdr_threshold` | `0.05` | Benjamini-Hochberg significance level for retrieved groups |
+| `prof_map_thresholds` | `0.25,0.5,0.75,0.95` | mAP levels at which retrieved groups are counted |
+| `prof_engine` | `dense` | AP engine: dense (exact, scales to whole screens) or copairs (same numbers) |
+| `prof_embedding_methods` | `umap,tsne` | 2-D maps of the profiles, comma-separated from umap, tsne (blank = none) |
+| `prof_seed` | `0` | Random seed (mAP null, Harmony, UMAP, t-SNE) |
 
 ## State
 

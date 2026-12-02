@@ -299,5 +299,31 @@ def test_eval_2d_stitched_single_plane_is_a_one_slice_stack():
     assert masks.shape == (1, 8, 8)
 
 
+@pytest.mark.unit
+def test_eval_2d_stitched_single_plane_without_stitching_is_a_true_2d_eval():
+    """With stitch_threshold=0 Cellpose takes its 2-D path, which rejects ANY z_axis: the plane goes in as (Y, X)."""
+    import numpy as np
+
+    from bfs2.segmentation import cellpose_wrapper
+
+    seen = []
+
+    class _Model:
+        def eval(self, volume, **kwargs):
+            seen.append((volume.ndim, kwargs["z_axis"], kwargs["channel_axis"]))
+            return np.ones(volume.shape[-2:], np.uint16), None, None
+
+    masks, _, _ = cellpose_wrapper.eval_2d_stitched(
+        _Model(), np.zeros((1, 8, 8), np.float32), anisotropy=1.0, stitch_threshold=0.0
+    )
+    assert seen == [(2, None, None)]
+    assert masks.shape == (1, 8, 8)
+    seen.clear()
+    cellpose_wrapper.eval_2d_stitched(
+        _Model(), np.zeros((1, 2, 8, 8), np.float32), anisotropy=1.0, stitch_threshold=0.0, channel_axis=1
+    )
+    assert seen == [(3, None, 0)]  # (Z, C, Y, X) -> (C, Y, X)
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

@@ -16,6 +16,7 @@ PIPELINE_STAGES: tuple[str, ...] = (
     "segment",
     "features",
     "classify",
+    "profiling",
     "track",
     "plugins",
     "postprocess",
@@ -24,7 +25,9 @@ PIPELINE_STAGES: tuple[str, ...] = (
 #: Stages that operate on the whole project rather than one file, so each runs ONCE per
 #: invocation — matching the GUI, whose per-page actions already handle the full scope
 #: of work in a single call (see ``bfs2/ui/streamlit_app/pages/pipeline.py``).
-PROJECT_SCOPED_STAGES: frozenset[str] = frozenset({"features", "classify", "track", "plugins", "postprocess"})
+PROJECT_SCOPED_STAGES: frozenset[str] = frozenset(
+    {"features", "classify", "profiling", "track", "plugins", "postprocess"}
+)
 
 #: Checkpoint key for the project-scoped stages (they have no per-file identity).
 PROJECT_CHECKPOINT_STEM = "__project__"

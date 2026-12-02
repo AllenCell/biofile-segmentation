@@ -466,6 +466,7 @@ def _load_file_list_csv_into_state(csv_path: Path, *, show_feedback: bool = Fals
             with st.spinner(f"Enumerating scenes for {len(df)} file(s)..."):
                 expanded_df = _expand_paths_to_per_scene_rows(df)
         except ValueError as exc:  # e.g. one Metadata_Well given for a file holding several scenes
+            logger.error("Could not load the file list %s: %s", csv_path, exc)
             if show_feedback:
                 st.error(f"Could not load the file list {csv_path.name}: {exc}")
             return False

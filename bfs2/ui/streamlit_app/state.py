@@ -53,6 +53,7 @@ STAGES = [
     "segmentation",
     "features",
     "classification",
+    "profiling",
     "tracking",
     "plugins",
     "postprocessing",
@@ -68,6 +69,7 @@ class PipelineStage(StrEnum):
     SEGMENTATION = "segmentation"
     FEATURES = "features"  # After segmentation
     CLASSIFICATION = "classification"  # After features
+    PROFILING = "profiling"  # After features (plates)
     TRACKING = "tracking"  # After classification
     POSTPROCESSING = "postprocessing"
     VISUALIZATION = "visualization"
@@ -457,6 +459,11 @@ def sync_widget_state_from_params(params: dict[str, str]) -> None:
         "post_layer_name_components": lambda v: [item.strip() for item in str(v).split("|") if item.strip()],
         "post_selected_zarr_dirs": lambda v: [item.strip() for item in str(v).split("|") if item.strip()],
         "post_selected_artifact_items": lambda v: [item.strip() for item in str(v).split("|") if item.strip()],
+        # --- profiling (W6): comma lists; "none" is the CLI's spelling of an empty list
+        **{
+            name: lambda v: [item.strip() for item in str(v).split(",") if item.strip() not in {"", "none"}]
+            for name in ("prof_feature_families", "prof_corrections", "prof_tasks", "prof_embedding_methods")
+        },
     }
 
     # Some params intentionally use non-widget sentinel strings in the CSV

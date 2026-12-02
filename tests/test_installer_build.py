@@ -4774,6 +4774,9 @@ GPL_FORBIDDEN_IN_INSTALLERS = [
     # pip install bfs2[lif].
     "bioio-lif",
     "readlif",
+    # harmonypy (Harmony batch correction) is GPL-3.0-or-later. Opt-in extra only:
+    # pip install bfs2[harmony].
+    "harmonypy",
 ]
 
 

@@ -459,6 +459,7 @@ def render_steps_tab(params: dict):
         ("pipeline_run_segment", "Segmentation", "Cellpose nuclei/cytoplasm detection"),
         ("pipeline_run_features", "Feature Extraction", "GPU-accelerated measurements"),
         ("pipeline_run_classify", "Classification", "ML-based cell state classification"),
+        ("pipeline_run_profiling", "Profiling", "Well profiles and retrieval metrics (plates)"),
         ("pipeline_run_track", "Tracking", "Cell linking across timepoints"),
         ("pipeline_run_plugins", "Plugins", "Run selected plugins (custom analyses)"),
         ("pipeline_run_postprocess", "Postprocessing", "OME-Zarr export, manifests"),
@@ -470,6 +471,7 @@ def render_steps_tab(params: dict):
         # Default disabled for classify, plugins; enabled for others
         default_disabled = param_name in (
             "pipeline_run_classify",
+            "pipeline_run_profiling",
             "pipeline_run_plugins",
         )
 
@@ -569,6 +571,7 @@ def render_run_tab(params: dict, project_root: Path):
             ("pipeline_run_segment", "Segment"),
             ("pipeline_run_features", "Features"),
             ("pipeline_run_classify", "Classify"),
+            ("pipeline_run_profiling", "Profile"),
             ("pipeline_run_track", "Track"),
             ("pipeline_run_plugins", "Plugins"),
             ("pipeline_run_postprocess", "Postprocess"),
@@ -836,6 +839,7 @@ PIPELINE_STAGE_MAPPING: list[tuple[str, bool, str]] = [
     ("pipeline_run_segment", True, "segment"),
     ("pipeline_run_features", True, "features"),
     ("pipeline_run_classify", False, "classify"),
+    ("pipeline_run_profiling", False, "profiling"),
     ("pipeline_run_track", True, "track"),
     ("pipeline_run_plugins", False, "plugins"),
     ("pipeline_run_postprocess", False, "postprocess"),
@@ -1015,13 +1019,14 @@ _STAGE_STATE_NAMES = {
     "segment": "segmentation",
     "features": "features",
     "classify": "classification",
+    "profiling": "profiling",
     "track": "tracking",
     "plugins": "plugins",
     "postprocess": "postprocessing",
 }
 
 
-_FALLBACK_ONLY_STAGES = {"classify", "plugins", "postprocess"}
+_FALLBACK_ONLY_STAGES = {"classify", "profiling", "plugins", "postprocess"}
 
 
 def _job_stage_name(stage: str) -> str:

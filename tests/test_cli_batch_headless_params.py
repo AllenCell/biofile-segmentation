@@ -80,6 +80,7 @@ def test_pipeline_stages_is_the_documented_canonical_order():
         "segment",
         "features",
         "classify",
+        "profiling",
         "track",
         "plugins",
         "postprocess",

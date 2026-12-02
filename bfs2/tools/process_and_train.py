@@ -53,6 +53,7 @@ CANONICAL_STAGE_ORDER: tuple[str, ...] = (
     "segment",
     "features",
     "classify",
+    "profiling",
     "track",
     "plugins",
     "postprocess",

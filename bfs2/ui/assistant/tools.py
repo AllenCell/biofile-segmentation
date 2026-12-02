@@ -77,7 +77,7 @@ from .session import AssistantSession
 
 logger = logging.getLogger(__name__)
 
-Stage = Literal["preprocess", "segment", "features", "classify", "track", "plugins", "postprocess"]
+Stage = Literal["preprocess", "segment", "features", "classify", "profiling", "track", "plugins", "postprocess"]
 Page = Literal[
     "home",
     "load_data",
@@ -85,6 +85,7 @@ Page = Literal[
     "segmentation",
     "features",
     "classification",
+    "profiling",
     "tracking",
     "plugins",
     "postprocessing",
@@ -103,11 +104,13 @@ PageJob = Literal[
     "plugins",
     "classifier_training",
     "classifier_prediction",
+    "profiling",
     "zarr_conversion",
     "network_copy",
     "manifest_generation",
     "postprocessing",
     "pipeline_classify",
+    "pipeline_profiling",
     "pipeline_plugins",
     "pipeline_postprocess",
 ]
@@ -763,6 +766,7 @@ _PREREQUISITES: dict[str, tuple[str, ...]] = {
     "segment": ("preprocess",),
     "features": ("segment",),
     "classify": ("features",),
+    "profiling": ("features",),
     "track": ("segment",),
     "plugins": ("segment",),
     "postprocess": ("segment",),

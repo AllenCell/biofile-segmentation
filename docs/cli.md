@@ -713,6 +713,35 @@ bfs postprocess --params-csv /path/to/project/configs/processing_parameters.csv
 
 When `--params-csv` is supplied, the saved CSV is the parameter source. Direct CLI flags are ignored except for runtime routing arguments such as `--input-path`, `--dataset-csv`, `--output-dir`, `--stages`, `--gpu`, and `--verbose`; `--save-params-csv` is ignored too. To change one value for one run, copy the CSV and edit the copy.
 
+### 11. Profiling (Cell Painting plates)
+
+`bfs profile` turns a plate project's feature table into well-level profiles and scores the
+retrieval tasks of Abdelmoula et al. (Nature Methods 2026): PNSB (a compound retrieves itself in
+other batches), PNSBW (and at other well positions) and NSCB (other compounds with the same
+target). It needs the plate columns from the features stage (`feat_plate_metadata_csv`) and the
+`profiling` extra (`pip install 'bfs2[profiling]'`: copairs, pycytominer, umap-learn). Harmony is
+in the separate `harmony` extra because harmonypy is GPL-3.0.
+
+```bash
+# the project's prof_* rows, outputs in <project>/profiling/
+bfs profile /analysis/plate_001
+
+# override rows for one run: SSL embeddings with the paper's full correction recipe
+bfs profile /analysis/plate_001 --prof_feature_families=emb --prof_corrections=sphering,mad,harmony
+
+# inside a batch run, after features
+bfs batch --params_csv plate_params.csv --dataset_csv plate_sites.csv --stages segment,features,profiling --output_dir /analysis/plate_001
+```
+
+Key rows: `prof_feature_families` (`cp`, `gpu`, `emb` or `all`), `prof_aggregation_level`
+(`well`/`site`), `prof_corrections` (any of `sphering,mad,harmony`, always run in the paper's
+order; `none` for none), `prof_perturbation_column` (comma-separated, first non-empty wins),
+`prof_batch_column`, `prof_control_column`/`prof_control_label` (control wells fit the sphering
+and are never retrieved), `prof_annotation_column` (NSCB target), `prof_tasks`. `bfs params
+--search prof_` lists them all. Outputs: `profiles.parquet`, `metrics_summary.csv`,
+`map_<task>.csv`, `ap_<task>.parquet`, `PNSB_by_batch_count.csv`, `embedding_<umap|tsne>.csv`
+and `profiling_manifest.json`.
+
 ### Precedence rules in CSV-backed mode
 
 - Explicit `--dataset-csv` forces true batch mode.

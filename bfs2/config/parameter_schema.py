@@ -743,6 +743,16 @@ class FeatureExtractionParameters:
     feat_plate_annotations: str = ""  # Per-well perturbation table joined on plate + well
     feat_plate_annotation_columns: str = ""  # Annotation columns to carry (empty = all)
 
+    # --- embeddings (W5): bfs2.features.embeddings ---
+    emb_enabled: bool = False
+    emb_model_dir: str = "models/embeddings"
+    emb_models: str = ""  # Comma-separated model names (empty = every model in emb_model_dir)
+    emb_level: str = "fov"  # fov | object
+    emb_batch_size: int = 64
+    emb_crop_size: int = 0  # Object-level crop size (0 = the model's own)
+    emb_channel_order: str = ""  # Channel indices fed to the model (empty = 0..n-1)
+    # --- end embeddings (W5) ---
+
 
 # ============================================================================
 # VISUALIZATION PARAMETERS
@@ -779,6 +789,31 @@ class VisualizationParameters:
 # ============================================================================
 # CLASSIFICATION PARAMETERS
 # ============================================================================
+
+
+# --- profiling (W6)
+@dataclass
+class ProfilingParameters:
+    """Cell Painting profiling: aggregation, batch correction, retrieval metrics, 2-D maps."""
+
+    prof_feature_table: str = ""
+    prof_feature_families: str = "all"
+    prof_aggregation_level: str = "well"
+    prof_aggregation_statistic: str = "median"
+    prof_corrections: str = "mad"
+    prof_feature_selection: bool = True
+    prof_batch_column: str = "Metadata_Batch"
+    prof_control_column: str = "Metadata_control_type"
+    prof_control_label: str = "negcon"
+    prof_perturbation_column: str = "Metadata_broad_sample"
+    prof_annotation_column: str = "Metadata_paper_target"
+    prof_tasks: str = "PNSB,PNSBW,NSCB"
+    prof_null_size: int = 100_000
+    prof_fdr_threshold: float = 0.05
+    prof_map_thresholds: str = "0.25,0.5,0.75,0.95"
+    prof_engine: str = "dense"
+    prof_embedding_methods: str = "umap,tsne"
+    prof_seed: int = 0
 
 
 @dataclass
@@ -923,6 +958,7 @@ class BFS2Configuration:
     features: FeatureExtractionParameters = field(default_factory=FeatureExtractionParameters)
     visualization: VisualizationParameters = field(default_factory=VisualizationParameters)
     classification: ClassificationParameters = field(default_factory=ClassificationParameters)
+    profiling: ProfilingParameters = field(default_factory=ProfilingParameters)  # W6
     plugins: PluginsParameters = field(default_factory=PluginsParameters)
     postprocess: PostprocessParameters = field(default_factory=PostprocessParameters)
     analytics: AnalyticsParameters = field(default_factory=AnalyticsParameters)

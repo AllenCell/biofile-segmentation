@@ -114,3 +114,27 @@ def test_no_scenes_at_all_raises_instead_of_reporting_zero_objects(tmp_path):
         run_feature_extraction_pipeline(
             masks_dir=empty, raw_dir=raw, output_dir=tmp_path / "out", channels=["0"], use_gpu=False
         )
+
+
+@pytest.mark.unit
+def test_plate_scene_check_sees_only_the_selected_scenes(project, tmp_path, monkeypatch):
+    """The site table names a scene the filelist deselected; the one scene to measure is not in it.
+
+    Checked before the selection filter, that read as a partial match (a warning) and the run
+    measured the plate before the metadata join failed at the end.
+    """
+    import pandas as pd
+
+    from bfs2.features import batch_processor
+
+    sites = pd.DataFrame({"scene_id": [_SCENES[0]], "Metadata_Plate": ["p"], "Metadata_Well": ["A01"]})
+    monkeypatch.setattr(batch_processor, "_load_plate_metadata_param", lambda params: sites)
+    with pytest.raises(ValueError, match="None of the 1 scenes"):
+        batch_processor.run_feature_extraction_pipeline(
+            masks_dir=project / "segmented" / "Raw_Denoised_3d_flows",
+            raw_dir=project / "preprocessed" / "Raw_Denoised",
+            output_dir=tmp_path / "out",
+            channels=["0"],
+            use_gpu=False,
+            params={"selected_scene_keys": [_SCENES[1]], "feat_plate_metadata_csv": "sites.csv"},
+        )
