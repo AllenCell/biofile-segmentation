@@ -1379,6 +1379,209 @@ class TestStagingAppliesCrop:
         )
         assert _staging_crop_box(TestStagingAppliesCrop.CROP) == (1, 4, 10, 30, 5, 25)
 
+    #: crop_enabled with a blank box, and ROI minimums small enough for a 64x64 frame.
+    BLANK_BOX = {
+        "crop_enabled": "true",
+        "crop_use_gpu": "False",
+        "crop_min_roi_z": "1",
+        "crop_min_roi_y": "4",
+        "crop_min_roi_x": "4",
+        "voxel_xy_um": "0.145",
+        "voxel_z_um": "0.145",
+        "tiff_scene_layout": "single_scene",
+        **dict.fromkeys(("crop_z_min", "crop_z_max", "crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max"), ""),
+    }
+
+    @staticmethod
+    def _bright_block_folder(tmp_path: Path) -> Path:
+        """A one-timepoint, one-channel folder whose signal sits in Y 20:36, X 30:46."""
+        folder = tmp_path / "blank_box"
+        folder.mkdir()
+        rng = np.random.default_rng(3)
+        vol = rng.integers(90, 110, size=(6, 64, 64), dtype=np.uint16)
+        vol[:, 20:36, 30:46] = 4000
+        tifffile.imwrite(folder / "blank_box_TP1.ome.tif", vol, metadata={"axes": "ZYX"}, ome=True)
+        return folder
+
+    @pytest.mark.unit
+    def test_a_blank_crop_box_is_computed_headlessly(self, tmp_path: Path):
+        """Test that crop_enabled with a blank box crops to a detected box, not the full frame.
+
+        Only the Load Data page computed a TIFF input's box, so a headless run staged
+        full-frame data into Raw_Crop and every later *_Crop folder inherited it.
+        """
+        from bfs2.preprocessing.orchestrator import _ensure_canonical_tiff_input
+
+        params = dict(self.BLANK_BOX)
+        staged = _ensure_canonical_tiff_input(self._bright_block_folder(tmp_path), tmp_path / "preprocessed", params)
+
+        box = [
+            int(params[k]) for k in ("crop_z_min", "crop_z_max", "crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max")
+        ]
+        z0, z1, y0, y1, x0, x1 = box
+        assert y0 <= 20 and y1 >= 36 and x0 <= 30 and x1 >= 46  # the signal is inside the box
+        assert y1 - y0 < 64 and x1 - x0 < 64  # and it is smaller than the frame
+        assert tifffile.imread(sorted(staged.rglob("*.tif"))[0]).shape == (z1 - z0, y1 - y0, x1 - x0)
+        record = pd.read_csv(tmp_path / "configs" / "detected_crops.csv")
+        assert record.iloc[-1].tolist() == ["blank_box", *box]
+
+    @pytest.mark.unit
+    def test_a_single_ome_tiff_records_its_box_under_the_staged_scene_stem(self, tmp_path: Path):
+        """Test that the record's stem prefixes the staged scene folder and reads back for the BR crop."""
+        import logging
+
+        from bfs2.preprocessing.orchestrator import _ensure_canonical_tiff_input, _get_scene_crop_region
+
+        src = self._bright_block_folder(tmp_path) / "blank_box_TP1.ome.tif"
+        # An earlier run's record under the old .ome-stripped stem, with a different box.
+        (tmp_path / "configs").mkdir()
+        (tmp_path / "configs" / "detected_crops.csv").write_text(
+            "file_stem,crop_z_min,crop_z_max,crop_y_min,crop_y_max,crop_x_min,crop_x_max\nblank_box_TP1,0,6,1,2,3,4\n"
+        )
+        params = dict(self.BLANK_BOX)
+        staged = _ensure_canonical_tiff_input(src, tmp_path / "preprocessed", params)
+
+        stem = pd.read_csv(tmp_path / "configs" / "detected_crops.csv").iloc[-1]["file_stem"]
+        assert stem == "blank_box_TP1.ome"
+        assert [d.name for d in staged.iterdir() if d.is_dir()] == [f"{stem}_S0"]
+        # A re-run with blank params recovers the same box from the record.
+        region = _get_scene_crop_region(0, {}, src, logging.getLogger(__name__), tmp_path / "preprocessed")
+        assert region == {k: int(params[k]) for k in ("crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max")}
+
+    @pytest.mark.unit
+    def test_the_csv_route_carries_a_computed_box_to_the_row_params(self, tmp_path: Path, monkeypatch):
+        """Test that the box staging computes reaches the black-reference stages of that row."""
+        import bfs2.preprocessing.orchestrator as orch
+
+        seen: dict = {}
+
+        def _fake_process_tiff(tiff_dir, output_dir, params, **kwargs):
+            seen.update(params)
+            return {"ok": True}
+
+        monkeypatch.setattr(orch, "_process_tiff_directory", _fake_process_tiff)
+        folder = self._bright_block_folder(tmp_path)
+        row = pd.Series({"path": str(folder), "scene_index": pd.NA, "selected": True, "tiff_layout_json": pd.NA})
+        orch._process_csv_row(
+            row,
+            path_col="path",
+            output_dir=tmp_path / "preprocessed",
+            params=dict(self.BLANK_BOX),
+            black_reference=False,
+            black_reference_mode="offset",
+            black_reference_offset=0,
+            black_reference_path=None,
+            z_attenuation=False,
+            z_attenuation_model="exp",
+            denoise=False,
+            denoise_model="",
+        )
+
+        assert seen.get("crop_y_min") not in (None, "")
+        assert int(seen["crop_y_max"]) - int(seen["crop_y_min"]) < 64
+
+    @pytest.mark.unit
+    def test_a_partial_crop_box_is_refused_at_staging(self, tmp_path: Path):
+        """Test that a half-filled XY box raises instead of staging full-frame into Raw_Crop."""
+        from bfs2.preprocessing.raw_extraction import stage_tiff_folder_to_canonical
+
+        params = {**self.BLANK_BOX, "crop_y_min": "10"}
+        with pytest.raises(ValueError, match="incomplete or unreadable"):
+            stage_tiff_folder_to_canonical(str(self._bright_block_folder(tmp_path)), tmp_path / "Raw_Crop", params)
+
+    @pytest.mark.unit
+    def test_a_missing_crop_volume_is_refused(self, tmp_path: Path):
+        """Test that a box with no ROI volume to detect on raises rather than staging the full frame."""
+        from bfs2.preprocessing.raw_extraction import stage_tiff_folder_to_canonical
+
+        # The series holds two timepoints, so timepoint 7 has no volume.
+        params = {**self.BLANK_BOX, "crop_use_specific_timepoint": "True", "crop_timepoint": "7"}
+        with pytest.raises(ValueError, match="at timepoint 7"):
+            stage_tiff_folder_to_canonical(str(self._folder(tmp_path)), tmp_path / "Raw_Crop", params)
+        assert not list((tmp_path / "Raw_Crop").rglob("*.tif"))
+
+    @pytest.mark.unit
+    def test_a_virtual_crop_roi_channel_falls_back_to_brightfield(self, tmp_path: Path, monkeypatch):
+        """Test that a label-free ROI channel the input cannot hold detects on bf_channel_index, as ND2/CZI do."""
+        import bfs2.preprocessing.crop as crop
+        from bfs2.preprocessing.raw_extraction import stage_tiff_folder_to_canonical
+
+        detected_on: list[int] = []
+        real = crop.br_subtract_and_crop
+
+        def _spy(roi_volume, z_extra_volumes, roi_channel, *args, **kwargs):
+            detected_on.append(roi_channel)
+            return real(roi_volume, z_extra_volumes, roi_channel, *args, **kwargs)
+
+        monkeypatch.setattr(crop, "br_subtract_and_crop", _spy)
+        params = {**self.BLANK_BOX, "crop_roi_channel": "5", "bf_channel_index": "1"}  # the series holds C0, C1
+        stage_tiff_folder_to_canonical(str(self._folder(tmp_path)), tmp_path / "Raw_Crop", params)
+
+        assert detected_on == [1]
+        assert params["crop_y_min"] not in (None, "")
+
+    @pytest.mark.unit
+    def test_z_detect_channels_load_the_present_ones_and_skip_the_missing(
+        self, tmp_path: Path, monkeypatch, caplog: pytest.LogCaptureFixture
+    ):
+        """Test that a missing Z-detect channel is skipped and a present one reaches detection.
+
+        The filenames carry the channel, so the channel count comes from them, and each
+        file is a single 2-D plane.
+        """
+        import bfs2.preprocessing.crop as crop
+        from bfs2.io.tiff_folder import DEFAULT_REGEX_PRESETS
+        from bfs2.preprocessing.raw_extraction import stage_tiff_folder_to_canonical
+
+        folder = tmp_path / "planes"
+        folder.mkdir()
+        rng = np.random.default_rng(5)
+        for c in (0, 1):
+            plane = rng.integers(90, 110, size=(64, 64), dtype=np.uint16)
+            plane[20:36, 30:46] = 4000
+            tifffile.imwrite(folder / f"T001_C{c}.tif", plane)
+
+        seen: dict = {}
+        real = crop.br_subtract_and_crop
+
+        def _spy(roi_volume, z_extra_volumes, roi_channel, z_extra_channels, *args, **kwargs):
+            seen["roi_ndim"] = roi_volume.ndim
+            seen["extra"] = list(z_extra_channels)
+            return real(roi_volume, z_extra_volumes, roi_channel, z_extra_channels, *args, **kwargs)
+
+        monkeypatch.setattr(crop, "br_subtract_and_crop", _spy)
+        # C2 is unreadable: an optional Z-detect channel that fails to read is skipped too.
+        # channels_to_process keeps staging itself away from it.
+        (folder / "T001_C2.tif").write_bytes(b"not a tiff")
+        params = {
+            **self.BLANK_BOX,
+            "crop_z_detect_channels": "0,1,2,7",
+            "channels_to_process": "0,1",
+            "tiff_filename_regex": DEFAULT_REGEX_PRESETS["TC_only"],
+        }
+        with caplog.at_level("WARNING", logger="bfs2.preprocessing.raw_extraction"):
+            stage_tiff_folder_to_canonical(str(folder), tmp_path / "Raw_Crop", params)
+
+        assert seen == {"roi_ndim": 3, "extra": [1]}
+        assert "Crop Z-detect channel 2 read failed" in caplog.text
+        assert int(params["crop_x_max"]) - int(params["crop_x_min"]) < 64
+
+    @pytest.mark.unit
+    def test_a_failed_crop_detection_is_refused(self, tmp_path: Path, monkeypatch):
+        """Test that a detector error raises instead of the ND2/CZI full-frame fallback."""
+        import bfs2.preprocessing.crop as crop
+        from bfs2.preprocessing.raw_extraction import stage_tiff_folder_to_canonical
+
+        def _boom(*args, **kwargs):
+            raise RuntimeError("no ROI found")
+
+        monkeypatch.setattr(crop, "br_subtract_and_crop", _boom)
+        with pytest.raises(ValueError, match="no ROI found"):
+            stage_tiff_folder_to_canonical(
+                str(self._bright_block_folder(tmp_path)), tmp_path / "Raw_Crop", dict(self.BLANK_BOX)
+            )
+        assert not list((tmp_path / "Raw_Crop").rglob("*.tif"))
+
     @pytest.mark.unit
     def test_the_staged_folder_takes_the_crop_suffix(self, tmp_path: Path):
         """Test that the staged root is Raw_Crop when cropping, matching the CZI route."""
