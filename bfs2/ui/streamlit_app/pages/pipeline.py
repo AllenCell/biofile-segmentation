@@ -8,17 +8,23 @@ scene selection, and full pipeline execution.
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import streamlit as st
 
+from ..background_jobs import JobState, get_job
 from ..params import get_param, get_params, set_param
 from ..script_control import SCRIPT_CONTROL_EXCEPTIONS as _SCRIPT_CONTROL_EXCEPTIONS
 from ..stage_context import apply_force_rerun, widgets_offscreen
 from ..stage_context import force_rerun as force_rerun_scope
+from ..stage_jobs import active_job, finish_render, render_job_panel, start_or_attach, stop_active_job
 from ..state import STAGES, add_completed_stage, get_state, is_stage_completed, reset_all_stages, set_state
 from ..state_manager import sm
 
@@ -535,7 +541,13 @@ def render_run_tab(params: dict, project_root: Path):
     with col4:
         if st.button("Stop Pipeline", width="stretch", type="secondary"):
             set_state("pipeline_stop_requested", True)
+            # The classify/plugins/postprocess job checks between files; the
+            # action stages stop between stages, as before.
+            for fallback_stage in _FALLBACK_ONLY_STAGES:
+                stop_active_job(_job_stage_name(fallback_stage), project_root)
             st.warning("Stop requested - will stop after current stage")
+
+    render_pending_run(params, project_root)
 
 
 def render_progress_tab(params: dict, project_root: Path):
@@ -865,6 +877,188 @@ _STAGE_STATE_NAMES = {
 _FALLBACK_ONLY_STAGES = {"classify", "plugins", "postprocess"}
 
 
+def _job_stage_name(stage: str) -> str:
+    """Key the stage's background job is registered under.
+
+    The action stages register under their state name (``segmentation``, ...);
+    the CLI-fallback stages run under ``pipeline_<stage>`` so a job started
+    from the Postprocessing page on the same project is not mistaken for one
+    this page is sequencing.
+    """
+    if stage in _FALLBACK_ONLY_STAGES:
+        return f"pipeline_{stage}"
+    return _STAGE_STATE_NAMES[stage]
+
+
+@dataclass
+class PendingPipelineRun:
+    """A pipeline run whose script run was torn down while a stage job kept going.
+
+    The stage survives (it runs on a job thread); the sequencing did not. The
+    Run tab picks this up on its next render, waits for the job, and resumes
+    with the stages after ``in_flight``.
+    """
+
+    stages: list[str]
+    in_flight: str
+    force_rerun: bool
+
+    def remaining(self) -> list[str]:
+        return self.stages[self.stages.index(self.in_flight) + 1 :]
+
+
+_PENDING_RUNS: dict[str, PendingPipelineRun] = {}
+_PENDING_LOCK = threading.Lock()
+
+
+def pending_run(project_root: Path | str) -> PendingPipelineRun | None:
+    with _PENDING_LOCK:
+        return _PENDING_RUNS.get(str(project_root))
+
+
+def _remember_pending_run(project_root: Path | str, run: PendingPipelineRun) -> None:
+    with _PENDING_LOCK:
+        _PENDING_RUNS[str(project_root)] = run
+
+
+def _take_pending_run(project_root: Path | str) -> PendingPipelineRun | None:
+    """Claim the pending run, so exactly one script run resumes it (two tabs may both see the job finish)."""
+    with _PENDING_LOCK:
+        return _PENDING_RUNS.pop(str(project_root), None)
+
+
+def render_pending_run(params: dict, project_root: Path) -> None:
+    """Resume a pipeline run whose script run was torn down mid-stage.
+
+    Rendered on every pass over the Run tab. While the detached stage's job is
+    still running this shows its live panel (which reruns the page when it
+    finishes); once it has finished, the script run that claims the pending
+    entry applies the stage's completion and continues the sequence.
+    """
+    pending = pending_run(project_root)
+    if pending is None:
+        return
+    job_stage = _job_stage_name(pending.in_flight)
+    job = get_job(job_stage, project_root)
+    if job is None:
+        _take_pending_run(project_root)
+        return
+    remaining = pending.remaining()
+    if job.is_active:
+        follow_up = (
+            f"{', '.join(remaining)} start automatically when it finishes, as long as this page stays open."
+            if remaining
+            else "It was the last stage."
+        )
+        st.info(
+            f"Pipeline run detached: the browser session that started it ended while **{pending.in_flight}** "
+            f"was running. The stage continues in the background. {follow_up}"
+        )
+        render_job_panel(job_stage, project_root, label=pending.in_flight)
+        return
+    if _take_pending_run(project_root) is None:
+        return  # another script run claimed it first
+    st.markdown(f"**{pending.in_flight}** finished in the background: {job.status}")
+    finish_render(job)
+    state_stage = _STAGE_STATE_NAMES[pending.in_flight]
+    if job.status != "completed" or not is_stage_completed(state_stage):
+        save_run_history(
+            project_root, pending.stages, f"failed: {pending.in_flight} ({job.status}) after the UI session ended"
+        )
+        logger.error(
+            "[pipeline] detached stage %s ended as %s; the remaining stages (%s) were not run",
+            pending.in_flight,
+            job.status,
+            ", ".join(remaining) or "none",
+        )
+        st.error(
+            f"{pending.in_flight} ended as {job.status}; the remaining stages were not run. "
+            f"Fix the cause and resume with Continue From = {state_stage}."
+        )
+        return
+    if not remaining:
+        save_run_history(project_root, pending.stages, "completed")
+        logger.info("[pipeline] completed after a detached %s: %s", pending.in_flight, ", ".join(pending.stages))
+        st.success("Pipeline completed successfully!")
+        return
+    logger.info("[pipeline] resuming after detached stage %s with %s", pending.in_flight, ", ".join(remaining))
+    st.info(f"Resuming the pipeline with {', '.join(remaining)}")
+    run_full_pipeline(params, project_root, "beginning", pending.force_rerun, resume_stages=remaining)
+
+
+def _run_fallback_stage(
+    job: JobState,
+    *,
+    cli: Any,
+    stage: str,
+    file_infos: list[dict],
+    gpu: bool,
+    force_rerun: bool,
+    continue_on_error: bool,
+) -> dict:
+    """The classify / plugins / postprocess per-file CLI loop, on the job thread: no Streamlit calls in here.
+
+    Each ``file_info`` is updated in place with the output-path hints the next
+    stage reads. ``failed`` names the inputs that raised or reported failure;
+    without ``continue_on_error`` the loop ends at the first one.
+    """
+    failed: list[str] = []
+    done = 0
+    job.update(total=max(len(file_infos), 1), completed=0, current=f"Starting {stage}...")
+    for info in file_infos:
+        if job.stop_requested:
+            return {"ok": False, "stopped": True, "failed": failed, "done": done}
+        job.update(completed=done, current=f"{stage}: {info['stem']}")
+        # Unlike the stage actions, the CLI fallback runs on exactly the
+        # dict it is handed, so the override is applied to it directly.
+        file_params = apply_force_rerun(dict(info["params"]), active=force_rerun)
+        try:
+            result = cli._run_batch_pipeline(
+                input_path=info["input_path"],
+                output_dir=str(job.project_root),
+                stages=[stage],
+                params=file_params,
+                gpu=gpu,
+                verbose=False,
+                masks_path_hint=info.get("masks_path"),
+                features_path_hint=info.get("features_path"),
+                predictions_path_hint=info.get("predictions_path"),
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.exception("[pipeline] stage %s raised on %s", stage, info["input_path"])
+            job.log(
+                "error",
+                f"{stage} error on {info['stem']} ({info['input_path']}): {e}. See the pipeline log for the "
+                f"traceback, correct the input or its parameters, and re-run.",
+            )
+            failed.append(info["stem"])
+            done += 1
+            if not continue_on_error:
+                break
+            continue
+
+        if isinstance(result, dict):
+            info["masks_path"] = result.get("masks_path") or info.get("masks_path")
+            info["features_path"] = result.get("features_path") or info.get("features_path")
+            info["predictions_path"] = result.get("predictions_path") or info.get("predictions_path")
+            success = bool(result.get("success", True))
+        else:
+            success = bool(result)
+        done += 1
+        if not success:
+            logger.error("[pipeline] stage %s failed on %s", stage, info["input_path"])
+            job.log(
+                "error",
+                f"{stage} failed on {info['stem']} ({info['input_path']}). See the pipeline log for details, "
+                f"correct the input or its parameters, and re-run.",
+            )
+            failed.append(info["stem"])
+            if not continue_on_error:
+                break
+    job.update(completed=done)
+    return {"ok": not failed, "stopped": False, "failed": failed, "done": done}
+
+
 def _filter_stages_from_continue(stages: list[str], continue_from: str) -> list[str]:
     """Drop stages preceding ``continue_from``.
 
@@ -884,8 +1078,18 @@ def _filter_stages_from_continue(stages: list[str], continue_from: str) -> list[
     return stages[start:]
 
 
-def run_full_pipeline(params: dict, project_root: Path, continue_from: str, force_rerun: bool):
+def run_full_pipeline(
+    params: dict,
+    project_root: Path,
+    continue_from: str,
+    force_rerun: bool,
+    *,
+    resume_stages: list[str] | None = None,
+):
     """Execute the pipeline via the same code path as the per-step buttons.
+
+    ``resume_stages`` (CLI names) is how ``render_pending_run`` continues a run
+    whose script run was torn down: exactly those stages, in that order.
 
     For every stage that has a dedicated per-step action function (preprocess,
     segment, features, track), this calls that action once — matching the exact
@@ -900,7 +1104,11 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
     add_log_message(f"Pipeline started at {project_root}")
     if continue_from != "beginning":
         add_log_message(f"Continuing from: {continue_from}")
-    if force_rerun:
+    if force_rerun and resume_stages is not None:
+        # Resuming a detached run: the stages before this point are done and
+        # their markers must stay; only the skip-if-exists override carries on.
+        logger.info("[pipeline] force rerun carried into the resumed stages; completed-stage markers kept")
+    elif force_rerun:
         add_log_message(
             "Force rerun requested: clearing completed-stage markers and overriding "
             "every stage's skip-if-exists for this run (saved settings untouched)"
@@ -913,19 +1121,22 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
     progress_bar = st.progress(0)
     status_text = st.empty()
 
-    try:
-        stages = _compute_enabled_stages(params)
-        if not stages:
-            status_text.error("No pipeline stages enabled.")
+    if resume_stages is not None:
+        stages = list(resume_stages)
+    else:
+        try:
+            stages = _compute_enabled_stages(params)
+            if not stages:
+                status_text.error("No pipeline stages enabled.")
+                return
+        except ValueError as cfg_err:
+            status_text.error(str(cfg_err))
             return
-    except ValueError as cfg_err:
-        status_text.error(str(cfg_err))
-        return
 
-    stages = _filter_stages_from_continue(stages, continue_from)
-    if not stages:
-        status_text.error(f"No stages to run after continue_from={continue_from!r}.")
-        return
+        stages = _filter_stages_from_continue(stages, continue_from)
+        if not stages:
+            status_text.error(f"No stages to run after continue_from={continue_from!r}.")
+            return
 
     gpu = _as_bool(get_param(params, "pipeline_use_gpu", True), default=True)
     continue_on_error = _as_bool(get_param(params, "pipeline_continue_on_error", False), default=False)
@@ -954,6 +1165,7 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
     overall_success = True
     stopped = False
     outcome_recorded = False
+    current_stage: str | None = None
 
     try:
         for stage in stages:
@@ -967,6 +1179,7 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
                 break
 
             set_state("current_stage", stage)
+            current_stage = stage
             state_stage = _STAGE_STATE_NAMES.get(stage, stage)
 
             if stage in action_runners:
@@ -1026,82 +1239,70 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
                     progress_bar.progress(step / total_steps)
                 continue
 
-            # Fallback path for classify / postprocess — still per-file.
+            # Fallback path for classify / plugins / postprocess: the per-file CLI
+            # loop, run as ONE background job (like the action stages) so a lost
+            # browser session cannot kill an OME-Zarr conversion half-way.
             from bfs2.cli import BFS2CLI
 
             logger.info("[pipeline] stage %s starting (%d file(s), fallback path)", stage, len(file_infos))
-            cli = BFS2CLI()
-            stage_ok = True
-            for info in file_infos:
-                if get_state("pipeline_stop_requested", False):
-                    # See above: recorded and rendered by the terminal block.
-                    stopped = True
-                    break
-                status_text.text(f"Running {stage}: {info['stem']} ({step + 1}/{total_steps})")
-                # Unlike the stage actions, the CLI fallback runs on exactly the
-                # dict it is handed, so the override is applied to it directly.
-                file_params = apply_force_rerun(dict(info["params"]), active=force_rerun)
-                try:
-                    result = cli._run_batch_pipeline(
-                        input_path=info["input_path"],
-                        output_dir=str(project_root),
-                        stages=[stage],
-                        params=file_params,
-                        gpu=gpu,
-                        verbose=False,
-                        masks_path_hint=info.get("masks_path"),
-                        features_path_hint=info.get("features_path"),
-                        predictions_path_hint=info.get("predictions_path"),
-                    )
-                except Exception as e:  # noqa: BLE001
-                    logger.exception("[pipeline] stage %s raised on %s", stage, info["input_path"])
-                    save_run_history(project_root, stages, f"failed: {stage} on {info['stem']}: {e}")
-                    overall_success = False
-                    if not continue_on_error:
-                        # Recorded before the visible write — see the stage handler above.
-                        outcome_recorded = True
-                    status_text.error(
-                        f"{stage} error on {info['stem']} ({info['input_path']}): {e}. "
-                        f"See the pipeline log for the traceback, correct the input or its "
-                        f"parameters, and re-run."
-                    )
-                    if not continue_on_error:
-                        return
-                    result = False
+            status_text.text(f"Running {stage} ({step + 1}/{total_steps})")
 
-                if isinstance(result, dict):
-                    info["masks_path"] = result.get("masks_path") or info.get("masks_path")
-                    info["features_path"] = result.get("features_path") or info.get("features_path")
-                    info["predictions_path"] = result.get("predictions_path") or info.get("predictions_path")
-                    success = bool(result.get("success", True))
-                else:
-                    success = bool(result)
+            def _fallback_on_complete(job: JobState, _state_stage: str = state_stage) -> None:
+                if job.status == "completed" and job.result.get("ok"):
+                    add_completed_stage(_state_stage)
 
-                if not success:
-                    stage_ok = False
-                    overall_success = False
-                    logger.error("[pipeline] stage %s failed on %s", stage, info["input_path"])
-                    save_run_history(project_root, stages, f"failed: {stage} on {info['stem']}")
-                    if not continue_on_error:
-                        # Recorded before the visible write — see the stage handler above.
-                        outcome_recorded = True
-                    status_text.error(
-                        f"{stage} failed on {info['stem']} ({info['input_path']}). "
-                        f"See the pipeline log for details, correct the input or its "
-                        f"parameters, and re-run."
-                    )
-                    if not continue_on_error:
-                        return
-
-                step += 1
-                if step < total_steps:
-                    progress_bar.progress(step / total_steps)
-
-            if stopped:
+            job = start_or_attach(
+                _job_stage_name(stage),
+                project_root,
+                partial(
+                    _run_fallback_stage,
+                    cli=BFS2CLI(),
+                    stage=stage,
+                    file_infos=file_infos,
+                    gpu=gpu,
+                    force_rerun=force_rerun,
+                    continue_on_error=continue_on_error,
+                ),
+                on_complete=_fallback_on_complete,
+                render_summary=None,
+                label=stage,
+            )
+            if job is None or job.status == "failed":
+                err = job.error if job is not None else "the stage job could not be started"
+                logger.error("[pipeline] stage %s failed: %s", stage, err)
+                save_run_history(project_root, stages, f"failed: {stage}: {err}")
+                overall_success = False
+                if not continue_on_error:
+                    # Recorded before the visible write — see the stage handler above.
+                    outcome_recorded = True
+                status_text.error(f"{stage} error: {err}. See the pipeline log for the traceback.")
+                if not continue_on_error:
+                    return
+                step += len(file_infos)
+                continue
+            outcome = job.result
+            step += max(int(outcome.get("done", 0)), 1)
+            if job.status == "stopped" or outcome.get("stopped"):
+                # Recorded and rendered by the terminal block below.
+                stopped = True
                 break
-            if stage_ok:
-                add_completed_stage(state_stage)
+            failed_inputs = outcome.get("failed", [])
+            if failed_inputs:
+                overall_success = False
+                save_run_history(project_root, stages, f"failed: {stage} on {', '.join(failed_inputs)}")
+                if not continue_on_error:
+                    # Recorded before the visible write — see the stage handler above.
+                    outcome_recorded = True
+                status_text.error(
+                    f"{stage} failed on {', '.join(failed_inputs)}. See the messages above and the pipeline "
+                    f"log, correct the input or its parameters, and re-run."
+                )
+                if not continue_on_error:
+                    return
+            else:
                 logger.info("[pipeline] stage %s complete", stage)
+            if step < total_steps:
+                progress_bar.progress(step / total_steps)
 
         # Record the outcome BEFORE rendering it: a status write is the point at
         # which a reaped Streamlit session raises, and losing the history entry
@@ -1130,12 +1331,24 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
         # st.*, so the remaining stages cannot run; record why, then re-raise so
         # Streamlit completes its own teardown instead of running on against a
         # session it has already reaped.
-        aborted_stage = get_state("current_stage") or "?"
+        aborted_stage = current_stage or get_state("current_stage") or "?"
         # A rerun is a different event from a reaped session: the script is
         # restarting in a live session (a widget elsewhere changed), so blaming a
         # browser disconnect and telling the user to switch to `bfs batch` would
         # be wrong. Both still end the run and both must be recorded.
         is_rerun = type(script_control).__name__ == "RerunException"
+        # The stage itself runs on a job thread and survives this. Remember the
+        # run so the Run tab resumes the stages after it once the job finishes.
+        detached_job = active_job(_job_stage_name(aborted_stage), project_root) if aborted_stage in stages else None
+        if detached_job is not None:
+            _remember_pending_run(project_root, PendingPipelineRun(list(stages), aborted_stage, force_rerun))
+            logger.warning(
+                "[pipeline] %s keeps running in the background (%d/%d); the remaining stages resume the next "
+                "time the Pipeline page's Run tab is rendered",
+                aborted_stage,
+                detached_job.completed,
+                detached_job.total,
+            )
         if is_rerun:
             logger.error(
                 "[pipeline] interrupted during %s: Streamlit restarted the script (rerun). "
@@ -1156,10 +1369,12 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
         # been filed as completed/stopped/partial — appending "aborted" there
         # would overwrite a true outcome with a false one.
         if not outcome_recorded:
+            event = "UI rerun" if is_rerun else "UI session ended"
             reason = (
-                f"aborted: UI rerun during {aborted_stage}"
-                if is_rerun
-                else f"aborted: UI session ended during {aborted_stage}"
+                f"detached: {event} during {aborted_stage}; the stage continues in the background and the "
+                f"pipeline resumes from the Run tab"
+                if detached_job is not None
+                else f"aborted: {event} during {aborted_stage}"
             )
             try:
                 save_run_history(project_root, stages, reason)

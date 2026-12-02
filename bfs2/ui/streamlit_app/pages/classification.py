@@ -14,6 +14,7 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import streamlit as st
@@ -35,12 +36,14 @@ from .._analytics_pool import (
 from .._analytics_pool import (
     safe_multiselect_default as _safe_multiselect_default,
 )
+from ..background_jobs import JobState
 from ..model_discovery import (
     build_classification_model_options,
     classification_model_error,
     list_classification_models,
 )
 from ..params import get_param, get_params, set_param
+from ..stage_jobs import active_job, render_job_panel, start_or_attach
 from ..state import add_completed_stage, get_state, is_stage_completed, restore_completed_stages_from_disk, set_state
 from ..state_manager import sm
 
@@ -1704,7 +1707,10 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
             "Add timestamp", value=True, key="cls_model_add_timestamp", help="Append datetime to model filename"
         )
 
-    if train_button:
+    render_job_panel("classifier_training", project_root, label="classifier training")
+    if train_button and active_job("classifier_training", project_root) is not None:
+        st.warning("Classifier training is already running for this project; its progress is shown above.")
+    elif train_button:
         # A new model makes the displayed evaluation stale; require an
         # explicit Evaluate click rather than showing the previous model's.
         set_state("cls_show_evaluation", False)
@@ -1999,7 +2005,10 @@ def render_predict_tab(params: dict, project_root: Path):
     with col2:
         predict_button = st.button("Predict All Cells", key="cls_predict_button", type="primary")
 
-    if predict_button:
+    render_job_panel("classifier_prediction", project_root, label="batch prediction")
+    if predict_button and active_job("classifier_prediction", project_root) is not None:
+        st.warning("Batch prediction is already running for this project; its progress is shown above.")
+    elif predict_button:
         model_error = classification_model_error(model_path)
         if model_error:
             st.error(model_error)
@@ -2287,7 +2296,7 @@ def run_training(
     n_top_features=50,
     use_balanced_weights=False,
 ):
-    """Execute model training with optional feature selection."""
+    """Execute model training (with optional feature selection) as a background job."""
     features_path = get_state("cls_features_path")
     annotations_path = get_state("cls_annotations_path")
 
@@ -2299,316 +2308,401 @@ def run_training(
         st.error("Please select or create annotations first. Use Napari to annotate cells.")
         return
 
-    with st.spinner("Training classifier..."):
+    project_root = Path(project_root)
+
+    def _training_worker(job: JobState) -> dict:
+        return _train_classifier(
+            job,
+            features_path=str(features_path),
+            annotations_path=str(annotations_path),
+            project_root=project_root,
+            model_type=model_type,
+            cv_folds=cv_folds,
+            normalize_method=normalize_method,
+            generate_report=generate_report,
+            add_timestamp_model=add_timestamp_model,
+            cuml_available=cuml_available,
+            use_top_features=use_top_features,
+            n_top_features=n_top_features,
+            use_balanced_weights=use_balanced_weights,
+        )
+
+    def _on_complete(job: JobState) -> None:
+        r = job.result
+        if job.status != "completed" or not r.get("ok"):
+            return
+        model_path = Path(r["model_path"])
+        if r.get("trainer") is not None:
+            # Store trainer in session state for evaluate button
+            set_state("cls_trained_model", r["trainer"])
+        set_state("cls_trained_model_name", model_path.stem)
+        add_completed_stage("classification", save_to_csv=True)
+
+    start_or_attach(
+        "classifier_training",
+        project_root,
+        _training_worker,
+        on_complete=_on_complete,
+        render_summary=_render_training_summary,
+        label="classifier training",
+    )
+
+
+def _stopped_result(notes: list[str]) -> dict:
+    """What a worker returns when Stop was pressed at a phase boundary; ``_run`` files the job as stopped."""
+    return {"ok": False, "stopped": True, "notes": notes}
+
+
+def _train_classifier(
+    job: JobState,
+    *,
+    features_path: str,
+    annotations_path: str,
+    project_root: Path,
+    model_type: str,
+    cv_folds: int,
+    normalize_method: str,
+    generate_report: bool,
+    add_timestamp_model: bool,
+    cuml_available: bool,
+    use_top_features: bool,
+    n_top_features: int,
+    use_balanced_weights: bool,
+) -> dict:
+    """Load, train, save. Runs on the job thread: no Streamlit calls in here.
+
+    Everything the page used to print goes into the returned dict, which
+    ``_render_training_summary`` draws and ``run_training``'s completion hook
+    stores. An ``ImportError`` propagates so the job records it as a failure
+    with its traceback.
+    """
+    from bfs2.classification import (
+        CellAnnotationManager,
+        ClassifierTrainer,
+        FeatureLoader,
+        LabelClassifier,
+        ReportGenerator,
+    )
+
+    notes: list[str] = []
+    warnings: list[str] = []
+    job.update(total=4, completed=0, current="Loading features...")
+
+    # Load features
+    if features_path.endswith(".parquet"):
+        # FeatureLoader doesn't have from_parquet, load manually
+        features_df = pd.read_parquet(features_path)
+        # Create a temporary CSV for FeatureLoader
+        import tempfile
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as f:
+            features_df.to_csv(f.name, index=False)
+            loader = FeatureLoader.from_csv(f.name)
+    else:
+        loader = FeatureLoader.from_csv(features_path)
+    notes.append(f"Loaded {len(loader)} samples with {len(loader.feature_columns)} features")
+
+    # Apply normalization
+    if normalize_method != "none":
+        loader.normalize(method=normalize_method)
+
+    # Load annotations
+    if annotations_path.endswith(".csv"):
+        ann_manager = CellAnnotationManager.load_csv(annotations_path)
+    else:
+        ann_manager = CellAnnotationManager.load(annotations_path)
+
+    notes.append(f"Loaded {len(ann_manager)} annotations")
+    notes.append(f"Class distribution: {ann_manager.get_class_counts()}")
+
+    # Get training data
+    X, y, sample_ids = loader.get_training_data(ann_manager)
+
+    if len(X) == 0:
+        return {"ok": False, "error": "No matching samples found between features and annotations", "notes": notes}
+
+    class_names_filtered = loader.get_training_class_names()
+    if job.stop_requested:
+        return _stopped_result(notes)
+    job.update(completed=1, current="Training classifier...")
+
+    models_dir = project_root / "models"
+    models_dir.mkdir(exist_ok=True)
+    if add_timestamp_model:
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        model_path = models_dir / f"{model_type}_classifier_{timestamp}.pkl"
+    else:
+        model_path = models_dir / f"{model_type}_classifier.pkl"
+
+    # Train classifier
+    if model_type == "gpu_random_forest" and cuml_available:
+        gpu_classifier = LabelClassifier(use_gpu=True, class_names=class_names_filtered)
+        gpu_classifier.fit(X, y)
+        y_pred = gpu_classifier.predict(X)
+
+        # Calculate metrics
+        import numpy as np
+        from sklearn.metrics import (
+            accuracy_score,
+            balanced_accuracy_score,
+            f1_score,
+            precision_score,
+            recall_score,
+        )
+
+        accuracy = accuracy_score(y, y_pred)
+        balanced_acc = balanced_accuracy_score(y, y_pred)
+        unique_labels = np.unique(np.concatenate([y, y_pred]))
+        precision = precision_score(y, y_pred, labels=unique_labels, average=None, zero_division=0)
+        recall = recall_score(y, y_pred, labels=unique_labels, average=None, zero_division=0)
+        f1 = f1_score(y, y_pred, labels=unique_labels, average=None, zero_division=0)
+        actual_class_names = [
+            class_names_filtered[i] if i < len(class_names_filtered) else f"Class_{i}" for i in unique_labels
+        ]
+        per_class: list[dict[str, Any]] = [
+            {"Class": c, "Precision": float(p), "Recall": float(r), "F1 Score": float(f)}
+            for c, p, r, f in zip(actual_class_names, precision, recall, f1, strict=True)
+        ]
+
+        # Save scaler and feature columns so prediction works correctly
+        gpu_classifier.scaler = loader.scaler
+        gpu_classifier.normalize_method = normalize_method
+        gpu_classifier._feature_columns = loader.feature_columns
+
+        job.update(completed=3, current="Saving model...")
+        gpu_classifier.save(model_path)
+        job.update(completed=4, current="GPU training complete")
+        return {
+            "ok": True,
+            "gpu": True,
+            "notes": notes,
+            "warnings": warnings,
+            "metrics": {"accuracy": float(accuracy), "balanced_accuracy": float(balanced_acc)},
+            "per_class": per_class,
+            "model_path": str(model_path),
+            "trainer": None,
+        }
+
+    # Use sklearn ClassifierTrainer
+    import numpy as np
+
+    # Build model_params with optional balanced class weights
+    model_params = None
+    if use_balanced_weights:
+        from bfs2.classification.classifier_trainer import inject_balanced_class_weight
+
+        model_params, balanced_info = inject_balanced_class_weight(model_type, None)
+        notes.append(balanced_info or "Using balanced class weights to handle class imbalance")
+
+    feature_names_to_use = loader.feature_columns
+    X_train = X
+    # Set when feature selection runs; the preliminary trainer is the
+    # only one that ranked the rejected features.
+    selection_ranker = None
+    selected_feature_names = None
+    top_features_table = None
+
+    # Feature Selection: Train initial model to get importances, then retrain with top features
+    if use_top_features and n_top_features < len(loader.feature_columns):
+        job.update(current=f"Feature selection: training initial model to determine top {n_top_features} features...")
+        notes.append(f"Feature selection: trained an initial model to determine the top {n_top_features} features")
+
+        # Train preliminary model to get feature importances
+        preliminary_trainer = ClassifierTrainer(model_type=model_type, model_params=model_params)
+        preliminary_trainer.fit(
+            X,
+            y,
+            class_names=class_names_filtered,
+            feature_names=loader.feature_columns,
+            cv_folds=cv_folds,
+        )
+
+        # Get top features
+        top_features = preliminary_trainer.get_top_features(n_top_features)
+        notes.append(f"Selected top {len(top_features)} features by importance")
+        importance_df = preliminary_trainer.get_feature_importance_df()
+        if importance_df is not None:
+            top_features_table = importance_df.head(n_top_features).to_dict(orient="records")
+
+        # Keep the preliminary trainer: it ranked EVERY candidate
+        # feature, so it is the only thing that can say what was
+        # rejected and by how little. The final trainer never sees
+        # the losers.
+        selection_ranker = preliminary_trainer
+        selected_feature_names = list(top_features)
+
+        # Filter X to only use top features
+        feature_indices = [loader.feature_columns.index(f) for f in top_features if f in loader.feature_columns]
+        X_train = X[:, feature_indices]
+        feature_names_to_use = top_features
+        job.update(completed=2, current=f"Retraining with {len(feature_names_to_use)} selected features...")
+
+    if job.stop_requested:
+        return _stopped_result(notes)
+    # Train final model
+    trainer = ClassifierTrainer(model_type=model_type, model_params=model_params)
+    result = trainer.fit(
+        X_train,
+        y,
+        class_names=class_names_filtered,
+        feature_names=feature_names_to_use,
+        cv_folds=cv_folds,
+    )
+    result.annotations_file = str(annotations_path)
+    result.features_file = str(features_path)
+
+    # Save scaler so prediction applies the same normalization.
+    # When using top features, subset the scaler to match the
+    # reduced feature set (the full scaler was fit on all features).
+    if use_top_features and loader.scaler is not None and feature_names_to_use != loader.feature_columns:
+        from sklearn.base import clone
+
+        feature_indices = [loader.feature_columns.index(f) for f in feature_names_to_use if f in loader.feature_columns]
+        subset_scaler = clone(loader.scaler)
+        # Copy fitted state for the selected feature subset
+        for attr in ("mean_", "scale_", "var_", "center_", "data_min_", "data_max_", "data_range_"):
+            if hasattr(loader.scaler, attr):
+                setattr(subset_scaler, attr, getattr(loader.scaler, attr)[feature_indices])
+        if hasattr(loader.scaler, "n_features_in_"):
+            subset_scaler.n_features_in_ = len(feature_indices)
+        if hasattr(loader.scaler, "n_samples_seen_"):
+            subset_scaler.n_samples_seen_ = loader.scaler.n_samples_seen_
+        if hasattr(loader.scaler, "feature_names_in_"):
+            subset_scaler.feature_names_in_ = np.array(feature_names_to_use)
+        trainer.scaler = subset_scaler
+    else:
+        trainer.scaler = loader.scaler
+    trainer.normalize_method = normalize_method
+
+    metrics = {"accuracy": float(result.accuracy), "balanced_accuracy": float(result.balanced_accuracy)}
+    if result.cv_scores is not None:
+        metrics["cv_mean"] = float(result.cv_scores.mean())
+        metrics["cv_std"] = float(result.cv_scores.std())
+    if result.roc_auc and "macro_avg" in result.roc_auc:
+        metrics["roc_auc_macro"] = float(result.roc_auc["macro_avg"])
+
+    # Per-class metrics
+    n_classes = min(
+        len(result.class_names) if result.class_names else 0,
+        len(result.precision) if result.precision is not None else 0,
+        len(result.recall) if result.recall is not None else 0,
+        len(result.f1) if result.f1 is not None else 0,
+    )
+    per_class = []
+    for i in range(n_classes):
+        row: dict[str, Any] = {
+            "Class": result.class_names[i],
+            "Precision": f"{result.precision[i]:.3f}",
+            "Recall": f"{result.recall[i]:.3f}",
+            "F1 Score": f"{result.f1[i]:.3f}",
+        }
+        if result.roc_auc:
+            auc_val = result.roc_auc.get(result.class_names[i])
+            row["AUC"] = f"{auc_val:.3f}" if auc_val else "N/A"
+        per_class.append(row)
+
+    # Save model
+    job.update(completed=3, current="Saving model...")
+    trainer.save(model_path)
+
+    # Ranked-feature export. The ranking was only ever in the
+    # model pickle; the report summary and the GUI table both
+    # stopped at 20 rows, so a model trained on the top 50 had no
+    # artifact saying which 50. Export from the preliminary
+    # trainer when selection ran — it ranked every candidate, so
+    # the CSV also shows what was rejected and by how little.
+    importance_csv_written: str | None = None
+    try:
+        importance_csv = model_path.with_name(f"{model_path.stem}_feature_importance.csv")
+        written = (selection_ranker or trainer).export_feature_importance(
+            importance_csv, selected_features=selected_feature_names
+        )
+        if written is not None:
+            importance_csv_written = str(written)
+    except Exception as e:  # noqa: BLE001 - never fail a completed training run over a side artifact
+        warnings.append(f"Could not write the ranked-feature CSV: {e}")
+
+    # Generate report
+    report_dir: str | None = None
+    report_files: list[str] = []
+    if generate_report:
+        job.update(current="Generating diagnostic report...")
+        reports_dir = project_root / "reports" / model_path.stem
+        reports_dir.mkdir(parents=True, exist_ok=True)
         try:
-            # Import classification modules
-            from bfs2.classification import (
-                CellAnnotationManager,
-                ClassifierTrainer,
-                FeatureLoader,
-                LabelClassifier,
-                ReportGenerator,
-            )
+            generator = ReportGenerator()
+            report = generator.generate(result)
+            saved_files = report.save(reports_dir, prefix="report")
+            report_dir = str(reports_dir)
+            report_files = [f.name for f in saved_files]
+        except Exception as e:  # noqa: BLE001 - the report is a side artifact
+            warnings.append(f"Report generation failed: {e}")
 
-            # Load features
-            if features_path.endswith(".parquet"):
-                # FeatureLoader doesn't have from_parquet, load manually
-                features_df = pd.read_parquet(features_path)
-                # Create a temporary CSV for FeatureLoader
-                import tempfile
+    job.update(completed=4, current="Training complete")
+    return {
+        "ok": True,
+        "gpu": False,
+        "notes": notes,
+        "warnings": warnings,
+        "metrics": metrics,
+        "per_class": per_class,
+        "top_features": top_features_table,
+        "n_top_features": n_top_features,
+        "model_path": str(model_path),
+        "importance_csv": importance_csv_written,
+        "report_dir": report_dir,
+        "report_files": report_files,
+        "trainer": trainer,
+    }
 
-                with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as f:
-                    features_df.to_csv(f.name, index=False)
-                    loader = FeatureLoader.from_csv(f.name)
-            else:
-                loader = FeatureLoader.from_csv(features_path)
-            st.write(f"Loaded {len(loader)} samples with {len(loader.feature_columns)} features")
 
-            # Apply normalization
-            if normalize_method != "none":
-                loader.normalize(method=normalize_method)
-
-            # Load annotations
-            if str(annotations_path).endswith(".csv"):
-                ann_manager = CellAnnotationManager.load_csv(annotations_path)
-            else:
-                ann_manager = CellAnnotationManager.load(annotations_path)
-
-            st.write(f"Loaded {len(ann_manager)} annotations")
-            st.write(f"Class distribution: {ann_manager.get_class_counts()}")
-
-            # Get training data
-            X, y, sample_ids = loader.get_training_data(ann_manager)
-
-            if len(X) == 0:
-                st.error("No matching samples found between features and annotations")
-                return
-
-            class_names_filtered = loader.get_training_class_names()
-
-            # Train classifier
-            if model_type == "gpu_random_forest" and cuml_available:
-                gpu_classifier = LabelClassifier(use_gpu=True, class_names=class_names_filtered)
-                gpu_classifier.fit(X, y)
-                y_pred = gpu_classifier.predict(X)
-
-                # Calculate metrics
-                import numpy as np
-                from sklearn.metrics import (
-                    accuracy_score,
-                    balanced_accuracy_score,
-                    f1_score,
-                    precision_score,
-                    recall_score,
-                )
-
-                accuracy = accuracy_score(y, y_pred)
-                balanced_acc = balanced_accuracy_score(y, y_pred)
-                unique_labels = np.unique(np.concatenate([y, y_pred]))
-                precision = precision_score(y, y_pred, labels=unique_labels, average=None, zero_division=0)
-                recall = recall_score(y, y_pred, labels=unique_labels, average=None, zero_division=0)
-                f1 = f1_score(y, y_pred, labels=unique_labels, average=None, zero_division=0)
-                actual_class_names = [
-                    class_names_filtered[i] if i < len(class_names_filtered) else f"Class_{i}" for i in unique_labels
-                ]
-
-                st.success("GPU Training complete!")
-
-                col1, col2 = st.columns(2)
-                with col1:
-                    st.metric("Accuracy", f"{accuracy:.1%}")
-                with col2:
-                    st.metric("Balanced Accuracy", f"{balanced_acc:.1%}")
-
-                st.markdown("#### Per-Class Metrics")
-                metrics_df = pd.DataFrame(
-                    {
-                        "Class": actual_class_names,
-                        "Precision": precision,
-                        "Recall": recall,
-                        "F1 Score": f1,
-                    }
-                )
-                st.dataframe(metrics_df, hide_index=True)
-
-                # Save scaler and feature columns so prediction works correctly
-                gpu_classifier.scaler = loader.scaler
-                gpu_classifier.normalize_method = normalize_method
-                gpu_classifier._feature_columns = loader.feature_columns
-
-                # Save model
-                models_dir = project_root / "models"
-                models_dir.mkdir(exist_ok=True)
-                if add_timestamp_model:
-                    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                    model_path = models_dir / f"{model_type}_classifier_{timestamp}.pkl"
-                else:
-                    model_path = models_dir / f"{model_type}_classifier.pkl"
-                gpu_classifier.save(model_path)
-                st.success(f"Model saved to: {model_path}")
-
-            else:
-                # Use sklearn ClassifierTrainer
-                import numpy as np
-
-                # Build model_params with optional balanced class weights
-                model_params = None
-                if use_balanced_weights:
-                    from bfs2.classification.classifier_trainer import (
-                        inject_balanced_class_weight,
-                    )
-
-                    model_params, balanced_info = inject_balanced_class_weight(model_type, None)
-                    if balanced_info:
-                        st.info(balanced_info)
-                    else:
-                        st.info("Using balanced class weights to handle class imbalance")
-
-                feature_names_to_use = loader.feature_columns
-                X_train = X
-                # Set when feature selection runs; the preliminary trainer is the
-                # only one that ranked the rejected features.
-                selection_ranker = None
-                selected_feature_names = None
-
-                # Feature Selection: Train initial model to get importances, then retrain with top features
-                if use_top_features and n_top_features < len(loader.feature_columns):
-                    st.info(f"Feature selection: Training initial model to determine top {n_top_features} features...")
-
-                    # Train preliminary model to get feature importances
-                    preliminary_trainer = ClassifierTrainer(model_type=model_type, model_params=model_params)
-                    preliminary_trainer.fit(
-                        X,
-                        y,
-                        class_names=class_names_filtered,
-                        feature_names=loader.feature_columns,
-                        cv_folds=cv_folds,
-                    )
-
-                    # Get top features
-                    top_features = preliminary_trainer.get_top_features(n_top_features)
-                    st.success(f"Selected top {len(top_features)} features by importance")
-
-                    # Show top features preview
-                    with st.expander("Top Features Selected"):
-                        importance_df = preliminary_trainer.get_feature_importance_df()
-                        if importance_df is not None:
-                            st.dataframe(importance_df.head(n_top_features), hide_index=True)
-
-                    # Keep the preliminary trainer: it ranked EVERY candidate
-                    # feature, so it is the only thing that can say what was
-                    # rejected and by how little. The final trainer never sees
-                    # the losers.
-                    selection_ranker = preliminary_trainer
-                    selected_feature_names = list(top_features)
-
-                    # Filter X to only use top features
-                    feature_indices = [
-                        loader.feature_columns.index(f) for f in top_features if f in loader.feature_columns
-                    ]
-                    X_train = X[:, feature_indices]
-                    feature_names_to_use = top_features
-                    st.info(f"Retraining with {len(feature_names_to_use)} selected features...")
-
-                # Train final model
-                trainer = ClassifierTrainer(model_type=model_type, model_params=model_params)
-                result = trainer.fit(
-                    X_train,
-                    y,
-                    class_names=class_names_filtered,
-                    feature_names=feature_names_to_use,
-                    cv_folds=cv_folds,
-                )
-                result.annotations_file = str(annotations_path)
-                result.features_file = str(features_path)
-
-                # Save scaler so prediction applies the same normalization.
-                # When using top features, subset the scaler to match the
-                # reduced feature set (the full scaler was fit on all features).
-                if use_top_features and loader.scaler is not None and feature_names_to_use != loader.feature_columns:
-                    from sklearn.base import clone
-
-                    feature_indices = [
-                        loader.feature_columns.index(f) for f in feature_names_to_use if f in loader.feature_columns
-                    ]
-                    subset_scaler = clone(loader.scaler)
-                    # Copy fitted state for the selected feature subset
-                    for attr in ("mean_", "scale_", "var_", "center_", "data_min_", "data_max_", "data_range_"):
-                        if hasattr(loader.scaler, attr):
-                            setattr(subset_scaler, attr, getattr(loader.scaler, attr)[feature_indices])
-                    if hasattr(loader.scaler, "n_features_in_"):
-                        subset_scaler.n_features_in_ = len(feature_indices)
-                    if hasattr(loader.scaler, "n_samples_seen_"):
-                        subset_scaler.n_samples_seen_ = loader.scaler.n_samples_seen_
-                    if hasattr(loader.scaler, "feature_names_in_"):
-                        subset_scaler.feature_names_in_ = np.array(feature_names_to_use)
-                    trainer.scaler = subset_scaler
-                else:
-                    trainer.scaler = loader.scaler
-                trainer.normalize_method = normalize_method
-
-                # Store trainer in session state for evaluate button
-                set_state("cls_trained_model", trainer)
-
-                st.success("Training complete!")
-                st.caption(
-                    "Note: Metrics computed using cross-validated (out-of-fold) predictions for realistic estimates"
-                )
-
-                col1, col2, col3, col4 = st.columns(4)
-                with col1:
-                    st.metric("Accuracy", f"{result.accuracy:.1%}")
-                with col2:
-                    st.metric("Balanced Accuracy", f"{result.balanced_accuracy:.1%}")
-                with col3:
-                    if result.cv_scores is not None:
-                        st.metric("CV Accuracy", f"{result.cv_scores.mean():.1%} ± {result.cv_scores.std():.1%}")
-                with col4:
-                    if result.roc_auc and "macro_avg" in result.roc_auc:
-                        st.metric("ROC AUC (Macro)", f"{result.roc_auc['macro_avg']:.3f}")
-
-                # Per-class metrics
-                st.markdown("#### Per-Class Metrics")
-                n_classes = min(
-                    len(result.class_names) if result.class_names else 0,
-                    len(result.precision) if result.precision is not None else 0,
-                    len(result.recall) if result.recall is not None else 0,
-                    len(result.f1) if result.f1 is not None else 0,
-                )
-                if n_classes > 0:
-                    metrics_data = {
-                        "Class": result.class_names[:n_classes],
-                        "Precision": [f"{p:.3f}" for p in result.precision[:n_classes]],
-                        "Recall": [f"{r:.3f}" for r in result.recall[:n_classes]],
-                        "F1 Score": [f"{f:.3f}" for f in result.f1[:n_classes]],
-                    }
-                    # Add AUC per class if available
-                    if result.roc_auc:
-                        auc_values = []
-                        for cls_name in result.class_names[:n_classes]:
-                            auc_val = result.roc_auc.get(cls_name)
-                            auc_values.append(f"{auc_val:.3f}" if auc_val else "N/A")
-                        metrics_data["AUC"] = auc_values
-
-                    metrics_df = pd.DataFrame(metrics_data)
-                    st.dataframe(metrics_df, hide_index=True)
-
-                # Save model
-                models_dir = project_root / "models"
-                models_dir.mkdir(exist_ok=True)
-                if add_timestamp_model:
-                    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                    model_path = models_dir / f"{model_type}_classifier_{timestamp}.pkl"
-                else:
-                    model_path = models_dir / f"{model_type}_classifier.pkl"
-                trainer.save(model_path)
-                set_state("cls_trained_model_name", model_path.stem)
-                st.success(f"Model saved to: {model_path}")
-
-                # Ranked-feature export. The ranking was only ever in the
-                # model pickle; the report summary and the GUI table both
-                # stopped at 20 rows, so a model trained on the top 50 had no
-                # artifact saying which 50. Export from the preliminary
-                # trainer when selection ran — it ranked every candidate, so
-                # the CSV also shows what was rejected and by how little.
-                try:
-                    importance_csv = model_path.with_name(f"{model_path.stem}_feature_importance.csv")
-                    written = (selection_ranker or trainer).export_feature_importance(
-                        importance_csv, selected_features=selected_feature_names
-                    )
-                    if written is not None:
-                        st.success(f"Ranked features saved to: {written}")
-                except Exception as e:
-                    # Never fail a completed training run over a side artifact.
-                    st.warning(f"Could not write the ranked-feature CSV: {e}")
-
-                # Generate report
-                if generate_report:
-                    st.markdown("#### Generating Diagnostic Report...")
-                    model_name = model_path.stem
-                    reports_dir = project_root / "reports" / model_name
-                    reports_dir.mkdir(parents=True, exist_ok=True)
-
-                    try:
-                        generator = ReportGenerator()
-                        report = generator.generate(result)
-                        saved_files = report.save(reports_dir, prefix="report")
-                        st.success(f"Report saved to: {reports_dir}")
-                        for f in saved_files:
-                            st.write(f"  - {f.name}")
-                    except Exception as e:
-                        st.warning(f"Report generation failed: {e}")
-
-            add_completed_stage("classification", save_to_csv=True)
-
-        except ImportError as e:
-            st.error(f"Missing classification module: {e}")
-            st.info("Install required packages: pip install scikit-learn")
-        except Exception as e:
-            st.error(f"Training failed: {e}")
-            import traceback
-
-            st.code(traceback.format_exc())
+def _render_training_summary(job: JobState) -> None:
+    r = job.result
+    for line in r.get("notes", []):
+        st.write(line)
+    if job.status == "stopped":
+        st.warning("Training stopped by request")
+        return
+    if not r.get("ok"):
+        st.error(r.get("error") or job.error or "Training failed")
+        return
+    metrics = r.get("metrics", {})
+    if r.get("gpu"):
+        st.success("GPU Training complete!")
+        col1, col2 = st.columns(2)
+        with col1:
+            st.metric("Accuracy", f"{metrics.get('accuracy', 0):.1%}")
+        with col2:
+            st.metric("Balanced Accuracy", f"{metrics.get('balanced_accuracy', 0):.1%}")
+    else:
+        st.success("Training complete!")
+        st.caption("Note: Metrics computed using cross-validated (out-of-fold) predictions for realistic estimates")
+        col1, col2, col3, col4 = st.columns(4)
+        with col1:
+            st.metric("Accuracy", f"{metrics.get('accuracy', 0):.1%}")
+        with col2:
+            st.metric("Balanced Accuracy", f"{metrics.get('balanced_accuracy', 0):.1%}")
+        with col3:
+            if "cv_mean" in metrics:
+                st.metric("CV Accuracy", f"{metrics['cv_mean']:.1%} ± {metrics['cv_std']:.1%}")
+        with col4:
+            if "roc_auc_macro" in metrics:
+                st.metric("ROC AUC (Macro)", f"{metrics['roc_auc_macro']:.3f}")
+    if r.get("per_class"):
+        st.markdown("#### Per-Class Metrics")
+        st.dataframe(pd.DataFrame(r["per_class"]), hide_index=True)
+    if r.get("top_features"):
+        with st.expander("Top Features Selected"):
+            st.dataframe(pd.DataFrame(r["top_features"]), hide_index=True)
+    st.success(f"Model saved to: {r.get('model_path')}")
+    if r.get("importance_csv"):
+        st.success(f"Ranked features saved to: {r['importance_csv']}")
+    if r.get("report_dir"):
+        st.success(f"Report saved to: {r['report_dir']}")
+        for name in r.get("report_files", []):
+            st.write(f"  - {name}")
+    for line in r.get("warnings", []):
+        st.warning(line)
 
 
 def _predict_with_label_classifier(classifier, loader, min_confidence):
@@ -2674,7 +2768,7 @@ def _predict_with_label_classifier(classifier, loader, min_confidence):
 
 
 def run_prediction(params, project_root, model_path, min_confidence):
-    """Execute batch prediction."""
+    """Execute batch prediction as a background job."""
     # Use the same feature file selected in the Training Data tab
     features_path_str = get_state("cls_features_path")
     if not features_path_str or not Path(features_path_str).exists():
@@ -2682,111 +2776,137 @@ def run_prediction(params, project_root, model_path, min_confidence):
         return
 
     features_path = Path(features_path_str)
+    project_root = Path(project_root)
+    model_path = Path(model_path)
 
-    with st.spinner("Generating predictions for all scenes..."):
-        try:
-            from bfs2.classification import BatchClassifier, ClassifierTrainer, FeatureLoader
+    def _prediction_worker(job: JobState) -> dict:
+        return _predict_all_cells(
+            job,
+            features_path=features_path,
+            project_root=project_root,
+            model_path=model_path,
+            min_confidence=min_confidence,
+        )
 
-            st.info(f"Using features file: {features_path.name}")
+    start_or_attach(
+        "classifier_prediction",
+        project_root,
+        _prediction_worker,
+        on_complete=_prediction_on_complete,
+        render_summary=_render_prediction_summary,
+        label="batch prediction",
+    )
 
-            # Load the selected feature file
-            if features_path.suffix == ".parquet":
-                features_df = pd.read_parquet(features_path)
-                import tempfile
 
-                with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as tmp:
-                    features_df.to_csv(tmp.name, index=False)
-                    loader = FeatureLoader.from_csv(tmp.name)
-            else:
-                loader = FeatureLoader.from_csv(features_path)
+def _predict_all_cells(
+    job: JobState, *, features_path: Path, project_root: Path, model_path: Path, min_confidence: float
+) -> dict:
+    """Load, predict, save. Runs on the job thread: no Streamlit calls in here."""
+    from bfs2.classification import BatchClassifier, ClassifierTrainer, FeatureLoader
 
-            st.info(f"Loaded {len(loader.data)} total cells")
+    notes: list[str] = [f"Using features file: {features_path.name}"]
+    job.update(total=3, completed=0, current="Loading features...")
 
-            # Check for scene_id column and show details
-            if "scene_id" in loader.data.columns:
-                unique_scenes = loader.data["scene_id"].nunique()
-                st.info(f"Scenes: {unique_scenes}")
-            elif "position" in loader.data.columns:
-                unique_scenes = loader.data["position"].nunique()
-                st.info(f"Positions: {unique_scenes}")
+    # Load the selected feature file
+    if features_path.suffix == ".parquet":
+        features_df = pd.read_parquet(features_path)
+        import tempfile
 
-            # Check for timepoint column
-            if "timepoint" in loader.data.columns:
-                unique_timepoints = loader.data["timepoint"].nunique()
-                st.info(f"Timepoints: {unique_timepoints}")
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as tmp:
+            features_df.to_csv(tmp.name, index=False)
+            loader = FeatureLoader.from_csv(tmp.name)
+    else:
+        loader = FeatureLoader.from_csv(features_path)
 
-            # Load model - auto-detect format (ClassifierTrainer vs LabelClassifier)
-            try:
-                trainer = ClassifierTrainer.load(model_path)
-                batch = BatchClassifier(trainer)
-                class_names = trainer.class_names if hasattr(trainer, "class_names") else []
-                predictions = batch.predict(loader, min_confidence=min_confidence)
-            except KeyError:
-                # LabelClassifier pickle format (GPU/cuML models)
-                from bfs2.classification.classifier import LabelClassifier
+    notes.append(f"Loaded {len(loader.data)} total cells")
+    if "scene_id" in loader.data.columns:
+        notes.append(f"Scenes: {loader.data['scene_id'].nunique()}")
+    elif "position" in loader.data.columns:
+        notes.append(f"Positions: {loader.data['position'].nunique()}")
+    if "timepoint" in loader.data.columns:
+        notes.append(f"Timepoints: {loader.data['timepoint'].nunique()}")
 
-                classifier = LabelClassifier.load(model_path)
-                class_names = classifier.class_names
-                predictions = _predict_with_label_classifier(classifier, loader, min_confidence)
+    if job.stop_requested:
+        return _stopped_result(notes)
+    job.update(completed=1, current="Generating predictions for all scenes...")
+    # Load model - auto-detect format (ClassifierTrainer vs LabelClassifier).
+    # Only the load is probed for the KeyError that marks the other format; a
+    # KeyError raised by prediction itself must surface as the real error.
+    trainer = None
+    try:
+        trainer = ClassifierTrainer.load(model_path)
+    except KeyError:
+        pass  # LabelClassifier pickle format (GPU/cuML models)
+    if trainer is not None:
+        batch = BatchClassifier(trainer)
+        class_names = trainer.class_names if hasattr(trainer, "class_names") else []
+        predictions = batch.predict(loader, min_confidence=min_confidence)
+    else:
+        from bfs2.classification.classifier import LabelClassifier
 
-            # Display summary
-            st.success(f"Generated {len(predictions)} predictions across all scenes and timepoints")
-            st.write(f"Mean confidence: {predictions['confidence'].mean():.1%}")
+        classifier = LabelClassifier.load(model_path)
+        class_names = classifier.class_names
+        predictions = _predict_with_label_classifier(classifier, loader, min_confidence)
 
-            # Show scene distribution WITH class counts
-            if "scene_id" in predictions.columns:
-                st.markdown("#### Class Distribution by Scene")
+    job.update(completed=2, current="Saving predictions...")
+    predictions_dir = project_root / "classifier_predictions" / model_path.stem
+    predictions_dir.mkdir(parents=True, exist_ok=True)
+    predictions_path = predictions_dir / "predictions.csv"
+    predictions.to_csv(predictions_path, index=False)
+    job.update(completed=3, current=f"Generated {len(predictions)} predictions")
+    return {
+        "ok": True,
+        "notes": notes,
+        "predictions": predictions,
+        "class_names": list(class_names),
+        "predictions_path": str(predictions_path),
+    }
 
-                # Create pivot table: scene_id vs predicted_class counts
-                scene_class_counts = predictions.groupby(["scene_id", "predicted_class"]).size().unstack(fill_value=0)
 
-                # Ensure all classes are represented
-                for cls in class_names:
-                    if cls not in scene_class_counts.columns:
-                        scene_class_counts[cls] = 0
+def _prediction_on_complete(job: JobState) -> None:
+    if job.status == "completed" and job.result.get("ok"):
+        add_completed_stage("classification", save_to_csv=True)
 
-                # Reorder columns to match class_names order
-                ordered_cols = [c for c in class_names if c in scene_class_counts.columns]
-                other_cols = [c for c in scene_class_counts.columns if c not in ordered_cols]
-                scene_class_counts = scene_class_counts[ordered_cols + other_cols]
 
-                # Add total column
-                scene_class_counts["Total"] = scene_class_counts.sum(axis=1)
+def _render_prediction_summary(job: JobState) -> None:
+    r = job.result
+    for line in r.get("notes", []):
+        st.info(line)
+    if job.status != "completed" or not r.get("ok"):
+        if job.status == "stopped":
+            st.warning("Prediction stopped by request")
+        return
+    predictions = r["predictions"]
+    class_names = r.get("class_names", [])
+    st.success(f"Generated {len(predictions)} predictions across all scenes and timepoints")
+    st.write(f"Mean confidence: {predictions['confidence'].mean():.1%}")
 
-                st.dataframe(scene_class_counts, width="stretch")
+    # Show scene distribution WITH class counts
+    if "scene_id" in predictions.columns:
+        st.markdown("#### Class Distribution by Scene")
+        scene_class_counts = predictions.groupby(["scene_id", "predicted_class"]).size().unstack(fill_value=0)
+        # Ensure all classes are represented, in class_names order
+        for cls in class_names:
+            if cls not in scene_class_counts.columns:
+                scene_class_counts[cls] = 0
+        ordered_cols = [c for c in class_names if c in scene_class_counts.columns]
+        other_cols = [c for c in scene_class_counts.columns if c not in ordered_cols]
+        scene_class_counts = scene_class_counts[ordered_cols + other_cols]
+        scene_class_counts["Total"] = scene_class_counts.sum(axis=1)
+        st.dataframe(scene_class_counts, width="stretch")
+        with st.expander("Class Distribution (Percentages)"):
+            scene_class_pct = scene_class_counts.div(scene_class_counts["Total"], axis=0) * 100
+            scene_class_pct = scene_class_pct.drop(columns=["Total"])
+            st.dataframe(scene_class_pct.round(1).astype(str) + "%", width="stretch")
 
-                # Show as percentage too
-                with st.expander("Class Distribution (Percentages)"):
-                    scene_class_pct = scene_class_counts.div(scene_class_counts["Total"], axis=0) * 100
-                    scene_class_pct = scene_class_pct.drop(columns=["Total"])
-                    st.dataframe(scene_class_pct.round(1).astype(str) + "%", width="stretch")
+    # Show timepoint distribution if available
+    if "timepoint" in predictions.columns and predictions["timepoint"].nunique() > 1:
+        st.markdown("#### Class Distribution by Timepoint")
+        tp_class_counts = predictions.groupby(["timepoint", "predicted_class"]).size().unstack(fill_value=0)
+        tp_class_counts["Total"] = tp_class_counts.sum(axis=1)
+        st.dataframe(tp_class_counts, width="stretch")
 
-            # Show timepoint distribution if available
-            if "timepoint" in predictions.columns and predictions["timepoint"].nunique() > 1:
-                st.markdown("#### Class Distribution by Timepoint")
-                tp_class_counts = predictions.groupby(["timepoint", "predicted_class"]).size().unstack(fill_value=0)
-                tp_class_counts["Total"] = tp_class_counts.sum(axis=1)
-                st.dataframe(tp_class_counts, width="stretch")
-
-            # Overall class distribution
-            st.markdown("#### Overall Predicted Class Distribution")
-            class_counts = predictions["predicted_class"].value_counts()
-            st.bar_chart(class_counts)
-
-            # Save predictions
-            model_name = model_path.stem
-            predictions_dir = project_root / "classifier_predictions" / model_name
-            predictions_dir.mkdir(parents=True, exist_ok=True)
-            predictions_path = predictions_dir / "predictions.csv"
-            predictions.to_csv(predictions_path, index=False)
-            st.success(f"Predictions saved to: {predictions_path}")
-
-            add_completed_stage("classification", save_to_csv=True)
-
-        except ImportError as e:
-            st.error(f"Missing classification module: {e}")
-        except Exception as e:
-            st.error(f"Prediction failed: {e}")
-            import traceback
-
-            st.code(traceback.format_exc())
+    # Overall class distribution
+    st.markdown("#### Overall Predicted Class Distribution")
+    st.bar_chart(predictions["predicted_class"].value_counts())
+    st.success(f"Predictions saved to: {r.get('predictions_path')}")

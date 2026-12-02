@@ -19,7 +19,9 @@ from typing import TYPE_CHECKING, Any
 
 import streamlit as st
 
+from ..background_jobs import JobState
 from ..params import get_params, set_param
+from ..stage_jobs import active_job, render_job_panel, start_or_attach, stop_active_job
 from ..state import get_state, set_state
 from ..state_manager import sm
 
@@ -510,59 +512,39 @@ def render_plugins_page() -> None:
 
     any_validation_error = any(err for err in plugin_validation_errors.values())
     run_label = f"Run {len(selected_names)} Plugin(s)" if len(selected_names) > 1 else f"Run {selected_names[0]}"
-    if st.button(
-        run_label,
-        type="primary",
-        width="stretch",
-        disabled=any_validation_error,
-        key="run_plugin_btn",
-    ):
-        results: list[dict[str, Any]] = []
-        for selected_name in selected_names:
-            plugin = plugins.get(selected_name)
-            if plugin is None:
-                continue
-            widget_params = plugin_widget_params.get(selected_name, {})
-            with st.spinner(f"Running {selected_name}..."):
-                try:
-                    result = plugin.run(widget_params, project_root, input_images)
-                    if result.success:
-                        try:
-                            from bfs2.postprocessing.plugin_manifest import (
-                                write_plugin_manifest,
-                            )
+    render_job_panel("plugins", project_root, label="plugin run")
+    run_col, stop_col = st.columns(2)
+    with stop_col:
+        if st.button("Stop Plugins", key="stop_plugin_btn", width="stretch"):
+            stop_active_job("plugins", project_root)
+            st.warning("Stop requested - the run will stop after the current plugin completes")
+    with run_col:
+        run_clicked = st.button(
+            run_label,
+            type="primary",
+            width="stretch",
+            disabled=any_validation_error,
+            key="run_plugin_btn",
+        )
+    if run_clicked:
+        if active_job("plugins", project_root) is not None:
+            st.warning("A plugin run is already in progress for this project; its progress is shown above.")
+        else:
+            to_run = [
+                (name, plugins[name], plugin_widget_params.get(name, {})) for name in selected_names if name in plugins
+            ]
 
-                            write_plugin_manifest(
-                                plugin.output_layout(project_root),
-                                plugin,
-                                result,
-                                widget_params,
-                            )
-                        except Exception as manifest_exc:
-                            logger.warning(
-                                "Plugin %s manifest write failed: %s",
-                                selected_name,
-                                manifest_exc,
-                            )
-                    results.append(
-                        {
-                            "plugin_name": selected_name,
-                            "success": result.success,
-                            "error_message": result.error_message,
-                            "output_paths": {k: str(v) for k, v in result.output_paths.items()},
-                            "summary": result.summary,
-                        }
-                    )
-                except Exception as exc:
-                    logger.exception("Plugin %s failed", selected_name)
-                    results.append(
-                        {
-                            "plugin_name": selected_name,
-                            "success": False,
-                            "error_message": str(exc),
-                        }
-                    )
-        set_state("plugin_results", results)
+            def _plugins_worker(job: JobState) -> dict:
+                return _run_plugins(job, to_run, project_root, input_images)
+
+            start_or_attach(
+                "plugins",
+                project_root,
+                _plugins_worker,
+                on_complete=_plugins_on_complete,
+                render_summary=_render_plugins_summary,
+                label="plugin run",
+            )
 
     last_results = get_state("plugin_results", None)
     if last_results:
@@ -581,3 +563,67 @@ def render_plugins_page() -> None:
                         st.markdown(f"- {out_name}: `{path}`")
             else:
                 st.error(f"{name} failed: {last_result.get('error_message', 'Unknown error')}")
+
+
+def _run_plugins(
+    job: JobState, to_run: list[tuple[str, Any, dict[str, Any]]], project_root: Path, input_images: Any
+) -> dict:
+    """Run each selected plugin in turn on the job thread. No Streamlit calls in here.
+
+    Returns ``{"results": [...], "stopped": bool, "ok": bool}`` where each
+    result mirrors what the page stores in ``plugin_results``.
+    """
+    results: list[dict[str, Any]] = []
+    stopped = False
+    job.update(total=max(len(to_run), 1), completed=0, current="Starting plugins...")
+    for i, (selected_name, plugin, widget_params) in enumerate(to_run, start=1):
+        if job.stop_requested:
+            stopped = True
+            break
+        job.update(current=f"Running {selected_name}...")
+        try:
+            result = plugin.run(widget_params, project_root, input_images)
+            if result.success:
+                try:
+                    from bfs2.postprocessing.plugin_manifest import write_plugin_manifest
+
+                    write_plugin_manifest(plugin.output_layout(project_root), plugin, result, widget_params)
+                except Exception as manifest_exc:  # noqa: BLE001 - the manifest is a side artifact
+                    logger.warning("Plugin %s manifest write failed: %s", selected_name, manifest_exc)
+                job.log("info", f"{selected_name} completed successfully")
+            else:
+                job.log("warning", f"{selected_name} failed: {result.error_message}")
+            results.append(
+                {
+                    "plugin_name": selected_name,
+                    "success": result.success,
+                    "error_message": result.error_message,
+                    "output_paths": {k: str(v) for k, v in result.output_paths.items()},
+                    "summary": result.summary,
+                }
+            )
+        except Exception as exc:  # noqa: BLE001 - one plugin's failure must not sink the run
+            logger.exception("Plugin %s failed", selected_name)
+            job.log("error", f"{selected_name} failed: {exc}")
+            results.append({"plugin_name": selected_name, "success": False, "error_message": str(exc)})
+        job.update(completed=i)
+    return {"results": results, "stopped": stopped, "ok": all(r.get("success") for r in results) and not stopped}
+
+
+def _plugins_on_complete(job: JobState) -> None:
+    # The page renders plugin_results below the buttons, so a run that
+    # finished while nobody was watching still shows up on the next load.
+    # A job with no payload (the worker raised) leaves the previous results alone.
+    if "results" in job.result:
+        set_state("plugin_results", job.result["results"])
+
+
+def _render_plugins_summary(job: JobState) -> None:
+    r = job.result
+    for res in r.get("results", []):
+        if res.get("success"):
+            st.success(f"{res.get('plugin_name', '?')} completed successfully")
+        else:
+            st.error(f"{res.get('plugin_name', '?')} failed: {res.get('error_message')}")
+    if job.status == "stopped" or r.get("stopped"):
+        st.warning("Plugin run stopped by request")

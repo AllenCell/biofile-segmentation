@@ -44,7 +44,7 @@ def _keyword(call: ast.Call, name: str) -> ast.expr | None:
 def test_run_zarr_conversion_accepts_an_overwrite_argument():
     tree = _page_module_ast()
     func = next(
-        node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "_run_zarr_conversion"
+        node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "_prepare_zarr_conversion"
     )
     names = [a.arg for a in func.args.kwonlyargs] + [a.arg for a in func.args.args]
     assert "overwrite" in names
@@ -55,10 +55,10 @@ def test_convert_folder_is_handed_the_callers_overwrite_flag():
     """A hardcoded constant here is exactly the bug: the flag must be the parameter."""
     tree = _page_module_ast()
     func = next(
-        node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "_run_zarr_conversion"
+        node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "_prepare_zarr_conversion"
     )
     calls = _calls_named(func, "convert_folder")
-    assert calls, "_run_zarr_conversion must call convert_folder"
+    assert calls, "_prepare_zarr_conversion must call convert_folder"
     for call in calls:
         value = _keyword(call, "overwrite")
         assert isinstance(value, ast.Name) and value.id == "overwrite", (
@@ -69,7 +69,10 @@ def test_convert_folder_is_handed_the_callers_overwrite_flag():
 @pytest.mark.unit
 def test_every_page_call_site_forwards_post_overwrite():
     tree = _page_module_ast()
-    calls = _calls_named(tree, "_run_zarr_conversion")
+    # The standalone button runs the plan; Run All only prepares it and
+    # composes it into one job — both must forward the checkbox.
+    calls = _calls_named(tree, "_run_zarr_conversion") + _calls_named(tree, "_prepare_zarr_conversion")
+    calls = [c for c in calls if any(kw.arg == "overwrite" for kw in c.keywords)]
     assert len(calls) >= 2, "expected the standalone convert button and Run All"
     # Assert the whole expression, not just that the key name appears somewhere in it:
     # `not sm.get("post_overwrite")` would satisfy a substring check and invert the
@@ -85,7 +88,7 @@ def _run_zarr_conversion_ast() -> ast.FunctionDef:
     return next(
         node
         for node in ast.walk(_page_module_ast())
-        if isinstance(node, ast.FunctionDef) and node.name == "_run_zarr_conversion"
+        if isinstance(node, ast.FunctionDef) and node.name == "_prepare_zarr_conversion"
     )
 
 
@@ -100,17 +103,18 @@ def _st_calls(nodes, attr: str) -> list[ast.Call]:
 
 
 @pytest.mark.unit
-def test_run_zarr_conversion_branches_the_folder_badge_on_the_returned_status():
-    """A folder whose conversion reported failures must not be shown as complete.
+def test_run_zarr_conversion_branches_the_folder_outcome_on_the_returned_status():
+    """A folder whose conversion reported failures must not be recorded as complete.
 
     ``convert_folder`` reports per-position/per-file failures in its summary and
     does not raise, so the page's ``except`` never fired and every folder got the
-    green ``state="complete"`` badge. Only ``result["success"]`` was read, which is
-    a count, not an outcome.
+    green badge. Only ``result["success"]`` was read, which is a count, not an
+    outcome. The loop now runs on a background job thread, so the outcome is a
+    recorded ``folder_state`` (rendered by the summary) and an error-level job
+    message, not a live widget.
 
     Asserted structurally rather than by string presence: the point is that the
-    error branch hangs off the status test, not that the words appear somewhere in
-    a 230-line function.
+    error branch hangs off the status test.
     """
     func = _run_zarr_conversion_ast()
     status_ifs = [
@@ -118,26 +122,34 @@ def test_run_zarr_conversion_branches_the_folder_badge_on_the_returned_status():
     ]
     assert status_ifs, "the conversion summary's status must be tested, not just its counts"
 
-    branch = status_ifs[0]
-    assert _st_calls(branch.body, "error"), "the failure branch must reach the user, not just a local variable"
-    states = {
-        ast.unparse(kw.value) for call in _st_calls(branch.body, "update") for kw in call.keywords if kw.arg == "state"
-    }
-    assert states == {"'error'"}, f"the failed folder's badge must be the error state, got {states}"
+    def _folder_states(nodes) -> set[str]:
+        return {
+            ast.unparse(node.value)
+            for parent in nodes
+            for node in ast.walk(parent)
+            if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "folder_state" for t in node.targets)
+        }
 
-    ok_states = {
-        ast.unparse(kw.value)
-        for call in _st_calls(branch.orelse, "update")
-        for kw in call.keywords
-        if kw.arg == "state"
-    }
-    assert ok_states == {"'complete'"}, f"the clean branch must still report complete, got {ok_states}"
+    branch = status_ifs[0]
+    error_logs = [
+        call for call in _st_calls(branch.body, "log") if call.args and ast.unparse(call.args[0]) == "'error'"
+    ]
+    assert error_logs, "the failure branch must reach the user through an error-level job message"
+    assert _folder_states(branch.body) == {"'error'"}, "the failed folder's outcome must be the error state"
+    assert _folder_states(branch.orelse) == {"'complete'"}, "the clean branch must still record complete"
+    assert (
+        "st." not in ast.unparse(func)[ast.unparse(func).index("def _conversion_worker") :].split("start_or_attach")[0]
+    ), "the conversion worker runs on a thread with no script context; no st.* allowed"
 
 
 @pytest.mark.unit
 def test_run_zarr_conversion_final_success_banner_is_conditional():
     """The closing banner must not claim success when a folder failed."""
-    func = _run_zarr_conversion_ast()
+    func = next(
+        node
+        for node in ast.walk(_page_module_ast())
+        if isinstance(node, ast.FunctionDef) and node.name == "_render_zarr_conversion_result"
+    )
     banner_ifs = [
         node
         for node in ast.walk(func)

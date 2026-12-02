@@ -896,7 +896,10 @@ def render_auto_tune_section(params: dict, project_root: Path):
                 ),
             )
 
-        if run_autotune:
+        render_job_panel("auto_tuning", project_root, label="auto-tuning", stoppable=False)
+        if run_autotune and active_job("auto_tuning", project_root) is not None:
+            st.warning("Auto-tuning is already running for this project; its progress is shown above.")
+        elif run_autotune:
             if not track_masks_folder:
                 st.error("Please select a mask folder first")
             else:
@@ -972,41 +975,55 @@ def _run_auto_tuning(
     channel_filter: int | None,
     params: dict,
 ):
-    """Run auto-tuning and store results in session state."""
+    """Run auto-tuning as a background job and store results in session state."""
     from bfs2.tracking.auto_tuner import run_auto_tuning
 
-    progress_bar = st.progress(0, text="Starting auto-tuning...")
+    project_root = Path(get_state("project_root", "project"))
 
-    def progress_callback(current: int, total: int, message: str):
-        progress_bar.progress(current / total, text=message)
+    def _autotune_worker(job: JobState) -> dict:
+        """On the background thread: no Streamlit calls in here."""
 
-    try:
-        with st.spinner("Running auto-tuning..."):
-            result = run_auto_tuning(
-                mask_dir=masks_dir,
-                profile=profile,
-                run_dynamic=run_dynamic,
-                anisotropy_ratio=anisotropy_ratio,
-                channel_filter=channel_filter,
-                progress_callback=progress_callback,
-            )
+        def _progress(current: int, total: int, message: str) -> None:
+            job.update(completed=current, total=max(total, 1), current=message)
 
-        # Store result in session state
+        job.update(current="Starting auto-tuning...")
+        result = run_auto_tuning(
+            mask_dir=masks_dir,
+            profile=profile,
+            run_dynamic=run_dynamic,
+            anisotropy_ratio=anisotropy_ratio,
+            channel_filter=channel_filter,
+            progress_callback=_progress,
+        )
+        return {"result": result, "ok": True}
+
+    start_or_attach(
+        "auto_tuning",
+        project_root,
+        _autotune_worker,
+        on_complete=_autotune_on_complete,
+        render_summary=_render_autotune_summary,
+        label="auto-tuning",
+    )
+
+
+def _autotune_on_complete(job: JobState) -> None:
+    result = job.result.get("result")
+    if job.status == "completed" and result is not None:
+        # Store result in session state for the results panel
         st.session_state["autotune_result"] = result
-        progress_bar.progress(1.0, text="Auto-tuning complete!")
 
+
+def _render_autotune_summary(job: JobState) -> None:
+    result = job.result.get("result")
+    if job.status == "completed" and result is not None:
         st.success(
             f"Auto-tuning complete in {result.processing_time_seconds:.1f}s | "
             f"Detected profile: **{result.detected_profile}** | "
             f"Quality score: **{result.quality_score:.2f}**"
         )
-
-    except Exception as e:
-        st.error(f"Auto-tuning failed: {e}")
-        import traceback
-
-        with st.expander("Error details"):
-            st.code(traceback.format_exc())
+    elif job.status == "stopped":
+        st.warning("Auto-tuning stopped by request")
 
 
 def _render_autotune_results(params: dict):

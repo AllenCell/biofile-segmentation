@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypedDict, cast
 
@@ -18,7 +20,9 @@ from bfs2.postprocessing.manifest_generator import scan_zarr_outputs
 from bfs2.utils.channel_naming import parse_channel_index
 from bfs2.utils.path_utils import is_zarr_staging_path, join_paths, to_posix_path
 
+from ..background_jobs import JobState
 from ..params import get_param, get_params, save_params_csv_simple, set_param
+from ..stage_jobs import active_job, render_job_panel, start_or_attach, stop_active_job
 from ..state import add_completed_stage, get_state
 from ..state_manager import sm
 
@@ -1226,7 +1230,20 @@ def render_postprocessing_page():
         )
 
         # --- Convert Button ---
-        if st.button("Convert to OME-Zarr", type="primary", key="btn_convert_zarr"):
+        render_job_panel("zarr_conversion", project_root, label="OME-Zarr conversion")
+        convert_col, stop_col = st.columns(2)
+        with stop_col:
+            if st.button("Stop Conversion", key="btn_stop_convert_zarr", width="stretch"):
+                stop_active_job("zarr_conversion", project_root)
+                stop_active_job("postprocessing", project_root)
+                st.warning("Stop requested - conversion will stop after the current folder completes")
+        with convert_col:
+            convert_clicked = st.button("Convert to OME-Zarr", type="primary", key="btn_convert_zarr", width="stretch")
+        if convert_clicked:
+            busy = _postprocess_busy(project_root)
+            if busy is not None:
+                st.warning(f"{busy.capitalize()} is already running for this project; finish or stop it first.")
+                return
             save_params_csv_simple()
             if available_channels and not selected_channel_indices:
                 st.error("Select at least one channel before starting conversion.")
@@ -1488,6 +1505,10 @@ def render_postprocessing_page():
         _manifest_name,
     )
 
+    render_job_panel("network_copy", project_root, label="network copy")
+    render_job_panel("manifest_generation", project_root, label="manifest generation")
+    render_job_panel("postprocessing", project_root, label="Run All postprocessing")
+
     btn_c1, btn_c2 = st.columns(2)
 
     with btn_c1:
@@ -1496,6 +1517,10 @@ def render_postprocessing_page():
             key="btn_copy_network",
             width="stretch",
         ):
+            busy = _postprocess_busy(project_root)
+            if busy is not None:
+                st.warning(f"{busy.capitalize()} is already running for this project; finish or stop it first.")
+                return
             save_params_csv_simple()
             _run_network_copy(
                 project_root=project_root,
@@ -1512,6 +1537,10 @@ def render_postprocessing_page():
             key="btn_gen_manifest",
             width="stretch",
         ):
+            busy = _postprocess_busy(project_root)
+            if busy is not None:
+                st.warning(f"{busy.capitalize()} is already running for this project; finish or stop it first.")
+                return
             save_params_csv_simple()
             _run_manifest_generation(
                 project_root=project_root,
@@ -1539,12 +1568,16 @@ def render_postprocessing_page():
             type="primary",
             width="stretch",
         ):
+            busy = _postprocess_busy(project_root)
+            if busy is not None:
+                st.warning(f"{busy.capitalize()} is already running for this project; finish or stop it first.")
+                st.stop()
             save_params_csv_simple()
             # Step 1: OME-Zarr conversion — abort early if channel selection invalid
             if available_channels and not selected_channel_indices:
                 st.error("Select at least one channel before starting conversion.")
                 st.stop()
-            _run_zarr_conversion(
+            _conversion_plan = _prepare_zarr_conversion(
                 project_root=project_root,
                 all_targets=tiff_targets,
                 selected_targets=_resolve_tiff_targets(tiff_targets, sm.get("post_selected_tiff_targets", [])),
@@ -1571,13 +1604,20 @@ def render_postprocessing_page():
                 voxel_xy=float(voxel_xy) if voxel_xy else None,
                 voxel_z=float(voxel_z) if voxel_z else None,
                 layer_name_components=sm.get("post_layer_name_components", ["Subfolder", "Position"]),
+                # Same pyramid/sharding settings as the standalone Convert button:
+                # Run All used to drop them and silently convert without either.
+                pyramid_levels=(int(sm.get("post_pyramid_levels", 0)) or -1)
+                if sm.get("post_pyramid_enabled", False)
+                else 0,
+                enable_sharding=bool(sm.get("post_sharding_enabled", False)),
+                shard_z_blocks=int(sm.get("post_shard_z_blocks", 0)) or None,
                 source_image_path=(get_param(params, "raw", "") or None),
                 overwrite=bool(sm.get("post_overwrite", False)),
             )
-            # Step 2: Network copy
+            # Step 2: Network copy (only when a network base is set)
             _network_base = sm.get("post_network_base", "")
-            if _network_base:
-                _run_network_copy(
+            _copy_plan = (
+                _prepare_network_copy(
                     project_root=project_root,
                     package_items=selected_package_items,
                     dataset_name=_manifest_name,
@@ -1585,8 +1625,11 @@ def render_postprocessing_page():
                     overwrite=bool(sm.get("post_overwrite", False)),
                     n_workers=int(sm.get("post_copy_workers", 8)),
                 )
+                if _network_base
+                else None
+            )
             # Step 3: Manifest generation
-            _run_manifest_generation(
+            _manifest_plan = _prepare_manifest_generation(
                 project_root=project_root,
                 package_items=selected_package_items,
                 manifest_output=sm.get("post_manifest_output", str(project_root / "manifest_logs" / "manifests")),
@@ -1596,8 +1639,12 @@ def render_postprocessing_page():
                 manifest_grouping=sm.get("post_manifest_grouping", "per_scene"),
                 params=params,
             )
-            add_completed_stage("postprocessing")
-            st.success("All postprocessing complete!")
+            # One job for the whole sequence: a lost browser session between
+            # steps must not drop the later ones, and the stage is only marked
+            # complete when every step ran clean.
+            _plans = [p for p in (_conversion_plan, _copy_plan, _manifest_plan) if p is not None]
+            if _plans:
+                _run_postprocess_sequence(project_root, _plans)
 
 
 # =============================================================================
@@ -1605,7 +1652,116 @@ def render_postprocessing_page():
 # =============================================================================
 
 
-def _run_zarr_conversion(
+@dataclass
+class StepPlan:
+    """A postprocessing step, preflighted on the page thread, ready to run as a job.
+
+    ``target(job)`` runs on the job thread (no Streamlit calls) and returns a
+    result dict with an ``ok`` flag; ``on_complete(result)`` applies page-side
+    side effects once; ``render_summary(result, status)`` draws the outcome.
+    Standalone buttons run one plan; **Run All** runs several in one job so a
+    lost browser session between steps cannot drop the later ones.
+    """
+
+    stage: str
+    label: str
+    target: Callable[[JobState], dict]
+    render_summary: Callable[[dict, str], None]
+    on_complete: Callable[[dict], None] | None = None
+
+
+_POSTPROCESS_STAGES = (
+    ("zarr_conversion", "OME-Zarr conversion"),
+    ("network_copy", "network copy"),
+    ("manifest_generation", "manifest generation"),
+    ("postprocessing", "Run All postprocessing"),
+)
+
+
+def _postprocess_busy(project_root: Path) -> str | None:
+    """Label of the postprocessing job already running for this project, if any."""
+    for stage, label in _POSTPROCESS_STAGES:
+        if active_job(stage, project_root) is not None:
+            return label
+    return None
+
+
+def _run_step(project_root: Path, plan: StepPlan) -> None:
+    """Run one preflighted step as its own background job and block on it."""
+
+    def _on_complete(job: JobState) -> None:
+        if plan.on_complete is not None:
+            plan.on_complete(job.result)
+
+    def _render_summary(job: JobState) -> None:
+        plan.render_summary(job.result, job.status)
+
+    start_or_attach(
+        plan.stage,
+        project_root,
+        plan.target,
+        on_complete=_on_complete if plan.on_complete is not None else None,
+        render_summary=_render_summary,
+        label=plan.label,
+    )
+
+
+def _run_postprocess_sequence(project_root: Path, plans: list[StepPlan]) -> None:
+    """Run several steps in ONE background job, stopping at the first failure."""
+
+    def _sequence_worker(job: JobState) -> dict:
+        results: dict = {"steps": [], "stopped": False, "ok": True}
+        for plan in plans:
+            if job.stop_requested:
+                results["stopped"] = True
+                break
+            job.log("info", f"--- {plan.label} ---")
+            r = plan.target(job)
+            results[plan.stage] = r
+            results["steps"].append(plan.stage)
+            if r.get("stopped"):
+                results["stopped"] = True
+                break
+            if not r.get("ok", False):
+                results["ok"] = False
+                job.log("error", f"{plan.label} did not complete cleanly; later steps were not run")
+                break
+        return results
+
+    def _on_complete(job: JobState) -> None:
+        r = job.result
+        for plan in plans:
+            if plan.on_complete is not None and plan.stage in r:
+                plan.on_complete(r[plan.stage])
+        if job.status == "completed" and r.get("ok") and len(r.get("steps", [])) == len(plans):
+            add_completed_stage("postprocessing")
+
+    def _render_summary(job: JobState) -> None:
+        r = job.result
+        for plan in plans:
+            if plan.stage in r:
+                st.markdown(f"**{plan.label.capitalize()}**")
+                plan.render_summary(r[plan.stage], "stopped" if r[plan.stage].get("stopped") else "completed")
+            else:
+                st.caption(f"{plan.label.capitalize()}: not run")
+        if job.status == "completed" and r.get("ok") and len(r.get("steps", [])) == len(plans):
+            st.success("All postprocessing complete!")
+        elif job.status == "stopped" or r.get("stopped"):
+            st.warning("Postprocessing stopped by request")
+        else:
+            st.error("Postprocessing finished with failures; see the steps above")
+
+    start_or_attach(
+        "postprocessing",
+        project_root,
+        _sequence_worker,
+        on_complete=_on_complete,
+        render_summary=_render_summary,
+        label="Run All postprocessing",
+    )
+
+
+def _prepare_zarr_conversion(
     *,
     project_root: Path,
     all_targets: list[TiffTarget],
@@ -1634,8 +1790,8 @@ def _run_zarr_conversion(
     shard_z_blocks: int | None = None,
     source_image_path: str | None = None,
     overwrite: bool = False,
-) -> None:
-    """Run OME-Zarr conversion for selected TIFF folders."""
+) -> StepPlan | None:
+    """Preflight the OME-Zarr conversion and return its job plan (None = nothing to do)."""
     from bfs2.postprocessing.omezarr_converter import convert_folder
 
     if layer_name_components is None:
@@ -1643,7 +1799,7 @@ def _run_zarr_conversion(
 
     if not selected_targets:
         st.warning("No folders or subfolders selected for conversion.")
-        return
+        return None
 
     output_base = project_root / output_dir_name
     effective_xy_chunk = _FULL_EXTENT_SENTINEL if use_full_xy_chunk else xy_chunk
@@ -1687,40 +1843,37 @@ def _run_zarr_conversion(
             filtered_targets.append(target)
 
     total = len(filtered_targets)
-    overall_progress = st.progress(0, text="Starting conversion...")
-    failed_folders: list[str] = []
 
-    # Process folders sequentially so each gets full GPU + SSD bandwidth.
-    # Parallel folder conversion causes PCIe contention and thread starvation
-    # (each store gets 2 threads instead of 16, dropping from GB/s to ~100 MB/s).
-    # Sequential is faster because each OME-Zarr writes timepoints in order,
-    # enabling optimal prefetch and sequential SSD writes.
-    for idx, target in enumerate(filtered_targets, start=1):
-        folder_name = target["label"]
-        input_dir = Path(target["target_path"])
-        folder_output = output_base / target["output_rel_dir"]
+    def _conversion_worker(job: JobState) -> dict:
+        """The folder loop, on the background thread. No Streamlit calls in here.
 
-        with st.status(f"[{idx}/{total}] Converting {folder_name}...", expanded=(total == 1)) as status:
-            log_container = st.empty()
-            log_lines: list[str] = []
+        Process folders sequentially so each gets full GPU + SSD bandwidth.
+        Parallel folder conversion causes PCIe contention and thread starvation
+        (each store gets 2 threads instead of 16, dropping from GB/s to ~100 MB/s).
+        Sequential is faster because each OME-Zarr writes timepoints in order,
+        enabling optimal prefetch and sequential SSD writes.
+        """
+        folders: list[dict] = []
+        failed_folders: list[str] = []
+        stopped = False
+        # Progress is folders x 100 so the per-position progress inside a
+        # folder still moves the bar.
+        job.update(total=total * 100, completed=0, current="Starting conversion...")
 
-            def _output_cb(msg: str, _lines=log_lines, _container=log_container):
-                _lines.append(msg)
-                _container.code("\n".join(_lines[-20:]), language=None)
+        for idx, target in enumerate(filtered_targets, start=1):
+            if job.stop_requested:
+                stopped = True
+                break
+            folder_name = target["label"]
+            input_dir = Path(target["target_path"])
+            folder_output = output_base / target["output_rel_dir"]
+            job.update(completed=(idx - 1) * 100, current=f"[{idx}/{total}] Converting {folder_name}...")
 
-            def _progress_cb(
-                current: int,
-                total_positions: int,
-                msg: str,
-                _idx=idx,
-                _folder_name=folder_name,
-            ):
-                # Blend position progress within the overall folder progress
-                folder_pct = (_idx - 1) / total
-                position_pct = current / max(total_positions, 1) / total
-                overall_progress.progress(
-                    min(folder_pct + position_pct, 1.0),
-                    text=f"[{_idx}/{total}] {_folder_name}: {msg}",
+            def _progress_cb(current: int, total_positions: int, msg: str, _idx=idx, _folder_name=folder_name):
+                position_pct = current / max(total_positions, 1)
+                job.update(
+                    completed=int(((_idx - 1) + position_pct) * 100),
+                    current=f"[{_idx}/{total}] {_folder_name}: {msg}",
                 )
 
             # Build layer name prefix from selected components
@@ -1742,6 +1895,8 @@ def _run_zarr_conversion(
             if input_dir.name and input_dir.name not in pipeline_steps:
                 pipeline_steps.append(input_dir.name)
 
+            folder_state = "complete"
+            detail = ""
             try:
                 result = convert_folder(
                     input_dir=str(input_dir),
@@ -1765,7 +1920,7 @@ def _run_zarr_conversion(
                     include_position_in_prefix=include_position,
                     overwrite=overwrite,
                     progress_callback=_progress_cb,
-                    output_callback=_output_cb,
+                    output_callback=lambda msg: job.log("info", msg),
                     pyramid_levels=pyramid_levels,
                     is_mask=target.get("folder_type") == "mask",
                     enable_sharding=enable_sharding,
@@ -1780,25 +1935,71 @@ def _run_zarr_conversion(
                 if result.get("status") == "failed":
                     failed_folders.append(folder_name)
                     n_failed = result.get("failed", 0)
-                    status.update(
-                        label=f"{folder_name}: FAILED ({n_failed} failed, {n_converted} converted)",
-                        state="error",
-                    )
-                    st.error(f"{folder_name}: {n_failed} item(s) failed to convert — see the log above.")
+                    folder_state = "error"
+                    detail = f"FAILED ({n_failed} failed, {n_converted} converted)"
+                    job.log("error", f"{folder_name}: {n_failed} item(s) failed to convert")
                 else:
-                    status.update(
-                        label=f"{folder_name}: {n_converted} files converted",
-                        state="complete",
-                    )
-            except Exception as e:
+                    folder_state = "complete"
+                    detail = f"{n_converted} files converted"
+                    job.log("info", f"{folder_name}: {detail}")
+            except Exception as e:  # noqa: BLE001 - one folder's failure must not sink the batch
                 failed_folders.append(folder_name)
                 logger.exception(f"Conversion failed for {folder_name}")
-                status.update(label=f"{folder_name}: FAILED", state="error")
-                st.error(f"Error converting {folder_name}: {e}")
+                folder_state = "error"
+                detail = f"FAILED: {e}"
+                job.log("error", f"Error converting {folder_name}: {e}")
+            folders.append({"label": folder_name, "state": folder_state, "detail": detail})
+            job.update(completed=idx * 100, current=f"Completed {idx}/{total} folders")
 
-        overall_progress.progress(idx / total, text=f"Completed {idx}/{total} folders")
+        if not stopped:
+            job.update(current="Conversion complete!")
+        return {
+            "ok": not failed_folders and not stopped,
+            "folders": folders,
+            "failed_folders": failed_folders,
+            "total": total,
+            "stopped": stopped,
+        }
 
-    overall_progress.progress(1.0, text="Conversion complete!")
+    return StepPlan(
+        stage="zarr_conversion",
+        label="OME-Zarr conversion",
+        target=_conversion_worker,
+        render_summary=_render_zarr_conversion_result,
+        on_complete=_zarr_conversion_on_complete,
+    )
+
+
+def _run_zarr_conversion(**kwargs: Any) -> None:
+    """Run OME-Zarr conversion for selected TIFF folders as a background job."""
+    plan = _prepare_zarr_conversion(**kwargs)
+    if plan is not None:
+        _run_step(kwargs["project_root"], plan)
+
+
+def _zarr_conversion_on_complete(result: dict) -> None:
+    # New zarrs were just written — invalidate cached discovery so the next
+    # render lists them.
+    _discover_zarr_folders.clear()
+    _discover_packaging_artifacts.clear()
+
+
+def _render_zarr_conversion_result(r: dict, status: str) -> None:
+    total = r.get("total", 0)
+    failed_folders = r.get("failed_folders", [])
+    for folder in r.get("folders", []):
+        if folder["state"] == "error":
+            st.error(f"{folder['label']}: {folder['detail']}")
+        else:
+            st.caption(f"{folder['label']}: {folder['detail']}")
+    if status == "stopped" or r.get("stopped"):
+        st.warning(f"OME-Zarr conversion stopped by request after {len(r.get('folders', []))} of {total} folder(s)")
+        return
+    if status == "failed":
+        st.error(
+            f"OME-Zarr conversion failed after {len(r.get('folders', []))} of {total} folder(s); see the error above"
+        )
+        return
     if failed_folders:
         st.error(
             f"OME-Zarr conversion finished with failures in {len(failed_folders)} of {total} folder(s): "
@@ -1806,10 +2007,6 @@ def _run_zarr_conversion(
         )
     else:
         st.success(f"OME-Zarr conversion finished for {total} folder(s)")
-    # New zarrs were just written — invalidate cached discovery so the next
-    # render lists them.
-    _discover_zarr_folders.clear()
-    _discover_packaging_artifacts.clear()
 
 
 # =============================================================================
@@ -1817,7 +2014,7 @@ def _run_zarr_conversion(
 # =============================================================================
 
 
-def _run_network_copy(
+def _prepare_network_copy(
     *,
     project_root: Path,
     package_items: list[PackageItem],
@@ -1825,37 +2022,31 @@ def _run_network_copy(
     network_base: str,
     overwrite: bool,
     n_workers: int,
-) -> None:
-    """Copy selected zarr directories and artifact files to network location."""
+) -> StepPlan | None:
+    """Preflight the network copy and return its job plan (None = nothing to do)."""
     from bfs2.postprocessing.manifest_generator import copy_to_network
 
     if not network_base:
         st.warning("Please enter a Network Base Path.")
-        return
+        return None
 
     if not package_items:
         st.warning("No zarr directories or artifact files selected for copying.")
-        return
+        return None
 
     params_item = _build_processing_params_item(project_root)
     effective_items = list(package_items)
     if params_item and all(Path(item["path"]) != Path(params_item["path"]) for item in effective_items):
         effective_items.extend(_apply_dataset_layout([params_item], dataset_name))
 
-    with st.status("Copying to network...", expanded=True) as status:
-        log_container = st.empty()
-        log_lines: list[str] = []
-        progress_bar = st.progress(0)
+    def _copy_worker(job: JobState) -> dict:
+        """On the background thread: no Streamlit calls in here."""
 
-        def output_cb(msg: str):
-            log_lines.append(msg)
-            log_container.code("\n".join(log_lines[-20:]), language=None)
+        def _progress(current: int, total: int, msg: str) -> None:
+            job.update(completed=current, total=max(total, 1), current=f"[{current}/{total}] {msg}")
 
-        def progress_cb(current: int, total: int, msg: str):
-            progress_bar.progress(current / max(total, 1), text=f"[{current}/{total}] {msg}")
-
+        job.update(total=max(len(effective_items), 1), completed=0, current="Copying to network...")
         try:
-            # Determine source dir from the zarr items
             # Use project_root as source since items have full paths
             result = copy_to_network(
                 source_dir=str(project_root),
@@ -1863,29 +2054,56 @@ def _run_network_copy(
                 zarr_items=effective_items,
                 overwrite=overwrite,
                 n_workers=n_workers,
-                progress_callback=progress_cb,
-                output_callback=output_cb,
+                progress_callback=_progress,
+                output_callback=lambda msg: job.log("info", msg),
             )
-
-            success = result.get("success", 0)
-            failed = result.get("failed", 0)
-            total_mb = result.get("total_mb", 0)
-
-            if failed == 0:
-                status.update(
-                    label=f"Network copy complete: {success} package items ({total_mb:.1f} MB)",
-                    state="complete",
-                )
-            else:
-                status.update(
-                    label=f"Network copy: {success} succeeded, {failed} failed",
-                    state="error",
-                )
-
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - reported in the summary, the job itself completes
             logger.exception("Network copy failed")
-            status.update(label="Network copy: FAILED", state="error")
-            st.error(f"Network copy error: {e}")
+            job.log("error", f"Network copy error: {e}")
+            return {"ok": False, "error": str(e), "success": 0, "failed": 0, "total_mb": 0.0}
+        # copy_to_network reports an unreachable share or an empty match as a
+        # status, not as an exception, and neither dict carries the counts.
+        status = result.get("status", "completed")
+        if status != "completed":
+            error = result.get("error") or (
+                "no files matched the selected package items"
+                if status == "no_files"
+                else f"copy ended with status {status!r}"
+            )
+            job.log("error", f"Network copy did not run: {error}")
+            return {"ok": False, "error": error, "success": 0, "failed": 0, "total_mb": 0.0}
+        success = result.get("success", 0)
+        failed = result.get("failed", 0)
+        return {
+            "ok": failed == 0,
+            "error": None,
+            "success": success,
+            "failed": failed,
+            "total_mb": float(result.get("total_mb", 0)),
+        }
+
+    return StepPlan(
+        stage="network_copy",
+        label="network copy",
+        target=_copy_worker,
+        render_summary=_render_network_copy_result,
+    )
+
+
+def _run_network_copy(**kwargs: Any) -> None:
+    """Copy selected zarr directories and artifact files to the network location."""
+    plan = _prepare_network_copy(**kwargs)
+    if plan is not None:
+        _run_step(kwargs["project_root"], plan)
+
+
+def _render_network_copy_result(r: dict, status: str) -> None:
+    if r.get("error"):
+        st.error(f"Network copy error: {r['error']}")
+    elif r.get("failed", 0) == 0:
+        st.success(f"Network copy complete: {r.get('success', 0)} package items ({r.get('total_mb', 0):.1f} MB)")
+    else:
+        st.error(f"Network copy: {r.get('success', 0)} succeeded, {r.get('failed', 0)} failed")
 
 
 # =============================================================================
@@ -1893,7 +2111,7 @@ def _run_network_copy(
 # =============================================================================
 
 
-def _run_manifest_generation(
+def _prepare_manifest_generation(
     *,
     project_root: Path,
     package_items: list[PackageItem],
@@ -1903,13 +2121,13 @@ def _run_manifest_generation(
     network_base: str,
     manifest_grouping: str = "per_scene",
     params: dict[str, str],
-) -> None:
-    """Generate manifest files for selected zarr directories and artifact files."""
+) -> StepPlan | None:
+    """Preflight manifest generation and return its job plan (None = nothing to do)."""
     from bfs2.postprocessing.manifest_generator import generate_manifest
 
     if not package_items:
         st.warning("No zarr directories or artifact files selected for manifest generation.")
-        return
+        return None
 
     output_path = Path(manifest_output)
     output_path.mkdir(parents=True, exist_ok=True)
@@ -1948,22 +2166,22 @@ def _run_manifest_generation(
     else:
         manifest_params_file = params_file
 
-    generated: list[Path] = []
+    groups = _group_package_items_for_manifests(package_items, grouping=manifest_grouping)
 
-    with st.status("Generating manifests...", expanded=True) as status:
+    def _manifest_worker(job: JobState) -> dict:
+        """On the background thread: no Streamlit calls in here."""
+        generated: list[str] = []
+        copied: list[str] = []
+        copy_error: str | None = None
+        job.update(total=max(len(groups), 1), completed=0, current="Generating manifests...")
         try:
-            groups = _group_package_items_for_manifests(package_items, grouping=manifest_grouping)
-
-            for group_name, items in groups.items():
+            for i, (group_name, items) in enumerate(groups.items(), start=1):
                 if not items:
                     continue
-
                 readable_group = group_name.replace("zarr_", "").replace("artifact_", "")
                 name = f"{manifest_name}_{readable_group}" if readable_group else manifest_name
-
                 ext = ".yaml" if manifest_format == "yaml" else ".csv"
                 out_file = output_path / f"{name}{ext}"
-
                 result_path = generate_manifest(
                     zarr_items=items,
                     output_path=out_file,
@@ -1975,40 +2193,67 @@ def _run_manifest_generation(
                     processing_params_file=manifest_params_file,
                     add_timestamp=True,
                 )
-                generated.append(result_path)
-                st.success(f"Manifest generated: {result_path}")
+                generated.append(str(result_path))
+                job.log("info", f"Manifest generated: {result_path}")
+                job.update(completed=i, current=f"Generated {name}{ext}")
 
-                # Show manifest preview
-                if result_path.exists():
-                    content = result_path.read_text(encoding="utf-8")
-                    lang = "yaml" if manifest_format == "yaml" else None
-                    st.code(content, language=lang)
+            # Copy manifests to network base path if provided
+            if generated and network_base:
+                import shutil
 
-            if generated:
-                # Copy manifests to network base path if provided
-                if network_base:
-                    import shutil
-
-                    net_manifest_dir = Path(network_base) / "manifests"
-                    try:
-                        net_manifest_dir.mkdir(parents=True, exist_ok=True)
-                        for manifest_file in generated:
-                            dest = net_manifest_dir / manifest_file.name
-                            shutil.copy2(str(manifest_file), str(dest))
-                            st.info(f"Copied manifest to network: {dest}")
-                    except Exception as copy_err:
-                        logger.warning("Failed to copy manifests to network: %s", copy_err)
-                        st.warning(f"Could not copy manifests to network: {copy_err}")
-
-                status.update(
-                    label=f"Generated {len(generated)} manifest(s)",
-                    state="complete",
-                )
-            else:
-                status.update(label="No manifests generated", state="error")
-                st.warning("No zarr items matched for manifest generation.")
-
-        except Exception as e:
+                net_manifest_dir = Path(network_base) / "manifests"
+                try:
+                    net_manifest_dir.mkdir(parents=True, exist_ok=True)
+                    for manifest_file in generated:
+                        dest = net_manifest_dir / Path(manifest_file).name
+                        shutil.copy2(manifest_file, str(dest))
+                        copied.append(str(dest))
+                        job.log("info", f"Copied manifest to network: {dest}")
+                except Exception as err:  # noqa: BLE001 - the network copy of manifests is best-effort
+                    logger.warning("Failed to copy manifests to network: %s", err)
+                    copy_error = str(err)
+        except Exception as e:  # noqa: BLE001 - reported in the summary, the job itself completes
             logger.exception("Manifest generation failed")
-            status.update(label="Manifest generation: FAILED", state="error")
-            st.error(f"Manifest generation error: {e}")
+            job.log("error", f"Manifest generation error: {e}")
+            return {"ok": False, "error": str(e), "generated": generated, "copied": copied, "copy_error": copy_error}
+        return {
+            "ok": bool(generated),
+            "error": None,
+            "generated": generated,
+            "copied": copied,
+            "copy_error": copy_error,
+            "format": manifest_format,
+        }
+
+    return StepPlan(
+        stage="manifest_generation",
+        label="manifest generation",
+        target=_manifest_worker,
+        render_summary=_render_manifest_generation_result,
+    )
+
+
+def _run_manifest_generation(**kwargs: Any) -> None:
+    """Generate manifest files for selected zarr directories and artifact files."""
+    plan = _prepare_manifest_generation(**kwargs)
+    if plan is not None:
+        _run_step(kwargs["project_root"], plan)
+
+
+def _render_manifest_generation_result(r: dict, status: str) -> None:
+    if r.get("error"):
+        st.error(f"Manifest generation error: {r['error']}")
+        return
+    generated = r.get("generated", [])
+    for path_str in generated:
+        st.success(f"Manifest generated: {path_str}")
+        path = Path(path_str)
+        if path.exists():
+            with st.expander(f"Preview: {path.name}"):
+                st.code(path.read_text(encoding="utf-8"), language="yaml" if r.get("format") == "yaml" else None)
+    for dest in r.get("copied", []):
+        st.info(f"Copied manifest to network: {dest}")
+    if r.get("copy_error"):
+        st.warning(f"Could not copy manifests to network: {r['copy_error']}")
+    if not generated:
+        st.warning("No zarr items matched for manifest generation.")
