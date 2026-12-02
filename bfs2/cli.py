@@ -3672,6 +3672,139 @@ class BFS2CLI:
             written = write_report_html(profiles, Path(report_html), title=f"Timelapse timing: {path.stem}")
             print(f"\nWrote report to {written}")
 
+    def luxar_tracks(
+        self,
+        tracking_json: str,
+        output_path: str,
+        voxel_xy_um: float | None = None,
+        voxel_z_um: float | None = None,
+        space: str = "voxel",
+        timepoints: str = "",
+    ) -> None:
+        """Write a tracking_data.json as a geff store laid out for a luxar scene.
+
+        A luxar time-lapse stacks one splat fit per timepoint in frame order, so
+        node ``t`` here is the frame index, not the acquisition timepoint BFS
+        reads from file names (``_T0100`` is t=100 everywhere else in BFS). The
+        source timepoint is kept as the ``timepoint`` node property.
+
+        Args:
+            tracking_json: A ``tracking_data.json`` written by ``bfs track``.
+            output_path: Destination store, conventionally ``tracks.geff``.
+            voxel_xy_um: XY voxel size in micrometers.
+            voxel_z_um: Z voxel size in micrometers.
+            space: ``voxel`` (default) keeps voxel coordinates and records the voxel
+                size as each axis' scale, matching luxar fits made in voxel space
+                (the ``luxar gsplat fit`` / ``batch-fit`` default). ``physical``
+                writes micrometers, matching ``batch-fit --physical``; it needs
+                both voxel sizes.
+            timepoints: The timepoints the splat stack was fitted from, in any order,
+                e.g. ``100-199`` or ``0,5,10-20``. Default: every tracked timepoint.
+                Detections at other timepoints are dropped.
+
+        Examples:
+            bfs luxar-tracks tracking/tracking_data.json tracks.geff --voxel-xy-um 0.145 --voxel-z-um 0.145
+            bfs luxar-tracks tracking_data.json tracks.geff --space physical --voxel-xy-um 0.145 --voxel-z-um 0.4
+            bfs luxar-tracks tracking_data.json tracks.geff --timepoints 100-149
+        """
+        import json
+
+        from .tracking.geff_export import COORDINATE_SPACES, write_geff
+        from .types.requests import as_literal
+        from .visualization.luxar_export import parse_timepoint_list
+
+        coordinate_space = as_literal(space, COORDINATE_SPACES, field="space")
+        if coordinate_space == "physical" and (voxel_xy_um is None or voxel_z_um is None):
+            raise ValueError(
+                "space=physical writes micrometers, which needs --voxel-xy-um and --voxel-z-um. "
+                "Pass both, or use --space voxel."
+            )
+        tracking_data = json.loads(Path(tracking_json).read_text(encoding="utf-8"))
+        frame_timepoints = parse_timepoint_list(timepoints)
+        if frame_timepoints is None:
+            frame_timepoints = sorted(
+                {int(n.get("timepoint", 0)) for nuclei in tracking_data.get("tracks", {}).values() for n in nuclei}
+            )
+            gaps = (
+                sorted(set(range(frame_timepoints[0], frame_timepoints[-1] + 1)) - set(frame_timepoints))
+                if frame_timepoints
+                else []
+            )
+            if gaps:
+                # A fitted timepoint with no tracked detection would otherwise shift
+                # every later frame one step early against the splat stack.
+                print(
+                    f"WARNING: timepoints {gaps[:10]}{' ...' if len(gaps) > 10 else ''} have no tracked "
+                    "detection, so they get no frame and later frames shift earlier. If the splat stack "
+                    "was fitted from them, pass --timepoints with the fitted range."
+                )
+        written = write_geff(
+            tracking_data,
+            output_path,
+            voxel_xy_um=voxel_xy_um,
+            voxel_z_um=voxel_z_um,
+            coordinate_space=coordinate_space,
+            frame_timepoints=frame_timepoints,
+        )
+        if frame_timepoints:
+            print(
+                f"Wrote {written}: frames 0..{len(frame_timepoints) - 1} = timepoints "
+                f"{frame_timepoints[0]}..{frame_timepoints[-1]} ({len(frame_timepoints)} frames, {coordinate_space} space)"
+            )
+
+    def luxar_qc(
+        self,
+        source_dir: str,
+        rendered_dir: str,
+        masks_dir: str,
+        output_csv: str,
+        gsplats_dir: str = "",
+        image_min: float | None = None,
+        min_retention: float = 0.8,
+    ) -> None:
+        """Flag nuclei that a luxar Gaussian-splat fit reproduced too faintly or dropped.
+
+        Compares, per BFS mask label, the mean intensity of ``luxar gsplat render``
+        output with the volume the fit was made from, on the fit's own
+        background-subtracted basis. Files are matched by the timepoint in their
+        names (``_T0100``).
+
+        Args:
+            source_dir: TIFFs the fits were made from (raw or denoised).
+            rendered_dir: ``luxar gsplat render`` TIFFs, one per timepoint, same grid.
+            masks_dir: BFS nucleus masks for the same timepoints.
+            output_csv: Per-label table (timepoint, label, retention, flagged, ...).
+            gsplats_dir: The fitted ``*.gsplats.zarr`` stores; each one's recorded
+                ``image_min`` sets the basis for its timepoint.
+            image_min: Override the subtracted level for every timepoint.
+            min_retention: Flag labels whose rendered/source mean ratio is below this.
+
+        Examples:
+            bfs luxar-qc denoised/ rendered/ masks/ luxar_qc.csv --gsplats-dir fits/
+            bfs luxar-qc denoised/ rendered/ masks/ luxar_qc.csv --gsplats-dir fits/ --min-retention 0.9
+        """
+        from .visualization.luxar_export import run_luxar_qc
+
+        table = run_luxar_qc(
+            source_dir,
+            rendered_dir,
+            masks_dir,
+            gsplats_dir=gsplats_dir or None,
+            image_min=image_min,
+            min_retention=min_retention,
+        )
+        csv_path = Path(output_csv)
+        csv_path.parent.mkdir(parents=True, exist_ok=True)
+        table.to_csv(csv_path, index=False)
+        flagged = table[table["flagged"]]
+        print(
+            f"{len(flagged)}/{len(table)} nuclei flagged across {table['timepoint'].nunique()} timepoint(s) "
+            f"(retention < {min_retention} or erased by the floor). Wrote {csv_path}"
+        )
+        for row in flagged.sort_values("retention", na_position="first").head(20).itertuples():
+            reason = "below floor" if row.below_floor else f"retention {row.retention:.2f}"
+            print(f"  T{row.timepoint} label {row.label}: {reason} ({row.n_voxels} voxels)")
+
     def _do_postprocess(
         self,
         project_path: Path,

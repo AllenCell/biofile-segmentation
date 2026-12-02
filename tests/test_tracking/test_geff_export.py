@@ -213,3 +213,172 @@ def test_tracking_data_to_digraph_missing_exact_parent_linkage_uses_parent_track
     # The earlier parent detection (seg_id 10) is not the division source.
     parent_first = next(n for n, d in graph.nodes(data=True) if d["seg_id"] == 10)
     assert not graph.has_edge(parent_first, daughter)
+
+
+def _three_frame_tracking_data() -> dict:
+    """One track across acquisition timepoints 100-102, dividing into two daughters at 103."""
+    parent = [
+        {"timepoint": tp, "object_id": 5, "centroid": [2.0, 10.0, 20.0], "track_id": 1, "parent_id": None}
+        for tp in (100, 101, 102)
+    ]
+    daughters = {
+        str(tid): [
+            {
+                "timepoint": 103,
+                "object_id": oid,
+                "centroid": [2.0, 10.0, 20.0 + oid],
+                "track_id": tid,
+                "parent_id": 1,
+                "parent_image_number": 102,
+                "parent_object_number": 5,
+            }
+        ]
+        for tid, oid in ((2, 6), (3, 7))
+    }
+    return {"tracks": {"1": parent, **daughters}}
+
+
+@pytest.mark.unit
+def test_tracking_data_to_digraph_frame_timepoints_reindexes_to_frame_order():
+    """A splat stack starts at frame 0, so node t must be the frame index, not T100."""
+    graph = tracking_data_to_digraph(_three_frame_tracking_data(), frame_timepoints=[103, 100, 101, 102])
+
+    frames = sorted((d["timepoint"], d["t"]) for _, d in graph.nodes(data=True))
+    assert frames == [(100, 0), (101, 1), (102, 2), (103, 3), (103, 3)]
+    assert [n for n in graph.nodes if graph.out_degree(n) == 2]  # the division survives
+
+
+@pytest.mark.unit
+def test_tracking_data_to_digraph_frame_timepoints_drops_unfitted_detections_and_edges():
+    """Detections outside the fitted frames go, and so do the edges that touched them."""
+    graph = tracking_data_to_digraph(_three_frame_tracking_data(), frame_timepoints=[100, 101])
+
+    assert graph.number_of_nodes() == 2
+    assert graph.number_of_edges() == 1
+    assert sorted(d["t"] for _, d in graph.nodes(data=True)) == [0, 1]
+
+
+@pytest.mark.unit
+def test_tracking_data_to_digraph_without_frame_timepoints_keeps_acquisition_timepoints():
+    graph = tracking_data_to_digraph(_three_frame_tracking_data())
+
+    assert sorted({d["t"] for _, d in graph.nodes(data=True)}) == [100, 101, 102, 103]
+    assert all("timepoint" not in d for _, d in graph.nodes(data=True))
+
+
+@pytest.mark.unit
+def test_tracking_data_to_digraph_voxel_space_keeps_voxel_coordinates():
+    graph = tracking_data_to_digraph(
+        _three_frame_tracking_data(), voxel_xy_um=0.5, voxel_z_um=2.0, coordinate_space="voxel"
+    )
+
+    _, data = next(iter(graph.nodes(data=True)))
+    assert (data["z"], data["y"], data["x"]) == (2.0, 10.0, 20.0)
+
+
+@pytest.mark.unit
+def test_write_geff_voxel_space_records_voxel_size_as_axis_scale(tmp_path):
+    """luxar's read_geff multiplies positions by each axis' scale to get micrometers."""
+    pytest.importorskip("geff")
+    import zarr
+
+    out = write_geff(
+        _three_frame_tracking_data(),
+        tmp_path / "tracks.geff",
+        voxel_xy_um=0.5,
+        voxel_z_um=2.0,
+        coordinate_space="voxel",
+        frame_timepoints=[100, 101, 102, 103],
+    )
+
+    group = zarr.open_group(str(out), mode="r")
+    axes = {ax["name"]: ax for ax in dict(group.attrs)["geff"]["axes"]}
+    assert (axes["z"]["scale"], axes["y"]["scale"], axes["x"]["scale"]) == (2.0, 0.5, 0.5)
+    # geff: `unit` is the STORED unit, `scaled_unit` the unit after `scale`.
+    assert [axes[a]["unit"] for a in "zyx"] == ["pixel"] * 3
+    assert [axes[a]["scaled_unit"] for a in "zyx"] == ["micrometer"] * 3
+    z = group["nodes/props/z/values"][:]
+    assert float(z[0]) * axes["z"]["scale"] == pytest.approx(4.0)  # 2 voxels x 2 um
+    assert sorted(set(group["nodes/props/t/values"][:].tolist())) == [0, 1, 2, 3]
+
+
+@pytest.mark.unit
+def test_tracking_data_to_digraph_warns_when_a_skipped_detection_breaks_a_track(caplog):
+    """A malformed centroid used to raise KeyError; now it is dropped, so it must be visible."""
+    data = _three_frame_tracking_data()
+    data["tracks"]["1"][1]["centroid"] = [1.0, 2.0]
+
+    with caplog.at_level("WARNING", logger="bfs2.tracking.geff_export"):
+        graph = tracking_data_to_digraph(data)
+
+    assert graph.number_of_nodes() == 4
+    assert "dropped 2 edge(s)" in caplog.text
+
+
+@pytest.mark.unit
+def test_tracking_data_to_digraph_warns_when_a_division_parent_track_is_missing(caplog):
+    """Older tracking outputs (before #764/#780) can name a parent track that is not in the file."""
+    data = _division_tracking_data()
+    del data["tracks"]["1"]
+
+    with caplog.at_level("WARNING", logger="bfs2.tracking.geff_export"):
+        graph = tracking_data_to_digraph(data)
+
+    assert graph.number_of_edges() == 1  # daughter 2's own link; no parent edges
+    assert "division edges of 1 parent track(s) that are not in tracking_data: [1]" in caplog.text
+
+
+@pytest.mark.unit
+def test_tracking_data_to_digraph_unfitted_parent_counts_as_a_dropped_edge_not_a_missing_track(caplog):
+    with caplog.at_level("INFO", logger="bfs2.tracking.geff_export"):
+        tracking_data_to_digraph(_three_frame_tracking_data(), frame_timepoints=[103])
+
+    assert "not in tracking_data" not in caplog.text
+    assert "dropped 4 edge(s)" in caplog.text
+
+
+@pytest.mark.unit
+def test_tracking_data_to_digraph_subset_drop_is_not_a_warning(caplog):
+    with caplog.at_level("INFO", logger="bfs2.tracking.geff_export"):
+        tracking_data_to_digraph(_three_frame_tracking_data(), frame_timepoints=[100, 101])
+
+    records = [r for r in caplog.records if "dropped" in r.getMessage()]
+    assert records and all(r.levelname == "INFO" for r in records)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("space", "units", "scales", "scaled"),
+    [
+        (
+            "voxel",
+            ["frame", "pixel", "pixel", "pixel"],
+            [None, 2.0, 0.5, 0.5],
+            [None, "micrometer", "micrometer", "micrometer"],
+        ),
+        ("physical", ["frame", "micrometer", "micrometer", "micrometer"], None, None),
+    ],
+)
+def test_write_geff_passes_axis_metadata_for_each_space(tmp_path, monkeypatch, space, units, scales, scaled):
+    """CI installs no geff, so the real round-trip skips there; this pins what write_geff hands it."""
+    import sys
+    import types
+
+    calls = {}
+    fake = types.ModuleType("geff")
+    fake.write = lambda graph, store, **kw: calls.update(kw, graph=graph)  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "geff", fake)
+
+    write_geff(
+        _three_frame_tracking_data(),
+        tmp_path / "t.geff",
+        voxel_xy_um=0.5,
+        voxel_z_um=2.0,
+        coordinate_space=space,
+        frame_timepoints=[100, 101, 102, 103],
+    )
+
+    assert calls["axis_units"] == units
+    assert calls["axis_scales"] == scales
+    assert calls["scaled_units"] == scaled
+    assert sorted({d["t"] for _, d in calls["graph"].nodes(data=True)}) == [0, 1, 2, 3]

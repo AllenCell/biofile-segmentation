@@ -372,6 +372,20 @@ class CSVParityBFS2CLI:
         """
         return self._base.profile_timing(*args, **kwargs)
 
+    def luxar_tracks(self, *args: Any, **kwargs: Any) -> None:
+        """Delegate ``luxar-tracks`` (frame-indexed geff for a luxar scene) to ``BFS2CLI``.
+
+        Fire only routes commands defined on this class; ``__getattr__`` is not enough.
+        """
+        return self._base.luxar_tracks(*args, **kwargs)
+
+    def luxar_qc(self, *args: Any, **kwargs: Any) -> None:
+        """Delegate ``luxar-qc`` (per-nucleus splat retention check) to ``BFS2CLI``.
+
+        Fire only routes commands defined on this class; ``__getattr__`` is not enough.
+        """
+        return self._base.luxar_qc(*args, **kwargs)
+
     def query(self, *args: Any, **kwargs: Any) -> None:
         """Delegate the ``query`` feature-catalog SQL CLI to ``BFS2CLI``.
 
