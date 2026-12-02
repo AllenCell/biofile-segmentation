@@ -130,6 +130,83 @@ def test_both_panels_mirror_each_other_explicitly():
 
 
 @pytest.mark.unit
+def test_a_multi_row_selection_is_not_mirrored_into_the_summary():
+    """Select-all must keep every row selected.
+
+    The summary mirrors one object. When the first selected object is
+    annotated, it highlights that object and mirrors it straight back into
+    this table, whose selector clears first — so a corner-button select-all
+    collapsed to row 0 and its class colours were repainted away.
+    """
+    fn = _predictions_widget()
+    inner = next(
+        n for n in ast.walk(fn) if isinstance(n, ast.FunctionDef) and n.name == "_on_table_selection_changed_inner"
+    )
+    mirror_ifs = [
+        n
+        for n in ast.walk(inner)
+        if isinstance(n, ast.If) and any(isinstance(x, ast.Name) and x.id == "_mirror" for x in ast.walk(n.test))
+    ]
+    assert mirror_ifs, "the row handler no longer mirrors into the annotation summary"
+    for node in mirror_ifs:
+        names = {x.id for x in ast.walk(node.test) if isinstance(x, ast.Name)}
+        assert "is_single_selection" in names, (
+            f"the summary mirror at line {node.lineno} also runs for a multi-row selection"
+        )
+
+    # The multi-row branch clears the summary instead, inside the paint guard
+    # so the summary's own row handler does not run on that clear.
+    guarded_clears = [
+        call
+        for node in mirror_ifs
+        for stmt in node.orelse
+        for w in ast.walk(stmt)
+        if isinstance(w, ast.With)
+        and any(getattr(getattr(i.context_expr, "func", None), "id", None) == "_painting_layers" for i in w.items)
+        for call in ast.walk(w)
+        if isinstance(call, ast.Call) and getattr(call.func, "attr", None) == "clearSelection"
+    ]
+    assert guarded_clears, "a multi-row selection must clear the stale summary selection under _painting_layers"
+
+
+@pytest.mark.unit
+def test_prediction_colours_reach_every_labels_layer():
+    """The nuclei layer must take the predicted class too, like the summary.
+
+    Both paint paths wrote the primary (cell) layer only, so "Color cells by
+    prediction" and a row highlight left the nuclei mask at its own colours.
+    """
+    fn = _predictions_widget()
+    nested = {n.name: n for n in ast.walk(fn) if isinstance(n, ast.FunctionDef)}
+
+    def calls(node: ast.AST) -> set[str]:
+        return {getattr(c.func, "id", "") for c in ast.walk(node) if isinstance(c, ast.Call)}
+
+    painter = nested.get("_paint_labels_layers")
+    assert painter is not None, "_paint_labels_layers is gone"
+    loops = [n for n in ast.walk(painter) if isinstance(n, ast.For) and "_all_labels_layers" in calls(n.iter)]
+    assert loops, "_paint_labels_layers must iterate every Labels layer"
+    # A fresh DirectLabelColormap has use_selection=False and the layer's
+    # colormap setter does not copy show_selected_label, so without this the
+    # 3D isolation applied just before the paint is silently undone.
+    assigned = {
+        t.attr
+        for n in ast.walk(painter)
+        if isinstance(n, ast.Assign)
+        for t in n.targets
+        if isinstance(t, ast.Attribute)
+    }
+    assert {"use_selection", "selection"} <= assigned, (
+        "_paint_labels_layers must carry the layer's selection state onto the new colormap"
+    )
+    for name in ("apply_prediction_colors", "highlight_selected_predictions"):
+        assert "_paint_labels_layers" in calls(nested[name]), f"{name} paints only the primary layer"
+    assert "_all_labels_layers" in calls(nested["restore_original_colors"]), (
+        "restore_original_colors must restore the nuclei layer's colormap too"
+    )
+
+
+@pytest.mark.unit
 def test_the_mirror_clears_the_previous_selection():
     """Otherwise the two tables show different objects at once (461 and 471)."""
     import inspect
