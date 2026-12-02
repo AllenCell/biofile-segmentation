@@ -12,6 +12,8 @@ from pathlib import Path
 import streamlit as st
 
 from bfs2.adapters import params_to_preprocess_request
+from bfs2.adapters.params_adapter import preprocessing_steps_enabled
+from bfs2.config.param_resolution import label_free_channel_indices
 from bfs2.preprocessing.channel_alignment import generate_channel_alignment, resolve_alignment_channels
 from bfs2.utils.folder_naming import (
     get_input_source_display_name,
@@ -21,6 +23,7 @@ from bfs2.utils.folder_naming import (
 )
 from bfs2.utils.path_utils import is_url_path
 
+from ..assistant_panel import pressed_by_assistant
 from ..background_jobs import JobState
 from ..params import (
     DEFAULT_PARAMS,
@@ -775,7 +778,7 @@ def render_constant_rescaling_ui(params: dict, paths: dict, channels_to_denoise:
             "Compute const_ch raw_max/out_min/out_max from float_stats_ch{N}.json, matching "
             "bfs2/tools/batch_norm.py / process_and_train.py. Run denoise first."
         ),
-    ):
+    ) or pressed_by_assistant("optimize_contrast_per_plate_btn"):
         if contrast_scope == "position":
             project_dir = Path(get_state("project_root", "project"))
             filelist_path = get_param(params, "file_list_csv", "") or get_state("csv_filepath")
@@ -922,13 +925,14 @@ def render_constant_rescaling_ui(params: dict, paths: dict, channels_to_denoise:
     # Analysis buttons side by side (full paths already shown above via _render_path_display)
     btn_col1, btn_col2 = st.columns(2)
     with btn_col1:
+        input_disabled = not paths["input_exists"] or not available_scenes
         analyze_input_btn = st.button(
-            "Analyze Inputs", key="analyze_input_btn", disabled=(not paths["input_exists"] or not available_scenes)
-        )
+            "Analyze Inputs", key="analyze_input_btn", disabled=input_disabled
+        ) or pressed_by_assistant("analyze_input_btn", disabled=input_disabled)
     with btn_col2:
         analyze_output_btn = st.button(
             "Analyze Outputs", key="analyze_output_btn", disabled=(not paths["output_exists"])
-        )
+        ) or pressed_by_assistant("analyze_output_btn", disabled=not paths["output_exists"])
 
     # Handle input analysis
     # Use available_scenes (already filtered to selected scenes) for consistency with dropdown
@@ -1383,7 +1387,12 @@ def render_preprocessing_page():
         )
 
     # Create tabs for each preprocessing stage
-    tabs = st.tabs(["Black Reference", "Z-Attenuation", "Denoise", "Label-Free Prediction", "Performance"])
+    # Keyed, so the Claude assistant can open the tab of a button it presses.
+    tabs = st.tabs(
+        ["Black Reference", "Z-Attenuation", "Denoise", "Label-Free Prediction", "Performance"],
+        key="preprocessing_tab",
+        on_change="rerun",
+    )
 
     # ==================== BLACK REFERENCE ====================
     with tabs[0]:
@@ -2095,7 +2104,7 @@ def render_denoise_profile_ui(project_root: Path) -> None:
                 max_value=100.0,
             )
 
-        clicked = st.button("Profile now", key="denoise_profile_run")
+        clicked = st.button("Profile now", key="denoise_profile_run") or pressed_by_assistant("denoise_profile_run")
 
     # Outside the expander: the job panel draws its own expander, and Streamlit refuses nesting.
     if clicked:
@@ -2214,7 +2223,7 @@ def render_denoise_tab(params: dict):
                 "Register each non-reference-camera channel of the bead calibration stack onto the "
                 "reference and write configs/channel_alignment.json for this project."
             ),
-        ):
+        ) or pressed_by_assistant("generate_alignment_btn"):
             project_root = Path(get_state("project_root", "project"))
             with st.spinner("Generating channel alignment from bead stack..."):
                 try:
@@ -2693,10 +2702,10 @@ def render_label_free_tab(params: dict):
         new_val = st.session_state["label_free_enabled"]
         set_param("label_free_enabled", str(new_val).lower(), save=True)
         if new_val:
-            _n_real = int(get_param(get_params(), "channel_count", 1))
-            if _n_real > 0:
-                set_param("lf_nuclei_channel_index", str(_n_real), save=True)
-                set_param("lf_cell_channel_index", str(_n_real + 1), save=True)
+            _lf_nuclei, _lf_cell = label_free_channel_indices(int(get_param(get_params(), "channel_count", 1)))
+            if _lf_nuclei > 0:
+                set_param("lf_nuclei_channel_index", str(_lf_nuclei), save=True)
+                set_param("lf_cell_channel_index", str(_lf_cell), save=True)
 
     sm.checkbox(
         "Enable Label-Free Prediction",
@@ -2707,6 +2716,17 @@ def render_label_free_tab(params: dict):
     )
 
     if not sm.get("label_free_enabled"):
+        return
+
+    # Model discovery lives in the predictor module, which needs PyTorch: an install without it
+    # gets a message here instead of an exception that takes down the whole Preprocessing page.
+    try:
+        import bfs2.preprocessing.label_free_prediction  # noqa: F401
+    except ImportError as exc:
+        st.warning(
+            f"Label-free prediction is not available in this install ({exc}). It needs PyTorch: "
+            "install BFS2 with the `gpu` extra (or use a full installer build) to run it."
+        )
         return
 
     model_dir_raw = get_param(params, "label_free_model_dir", "models/labelfree")
@@ -2973,7 +2993,7 @@ def render_label_free_tab(params: dict):
             key="lf_generate_stats_btn",
             disabled=not raw_path,
             help="Load BF from raw file, run LF prediction (1 timepoint) to compute float stats",
-        )
+        ) or pressed_by_assistant("lf_generate_stats_btn", disabled=not raw_path)
 
     # Handle load existing stats
     if load_btn and lf_scene_dirs:
@@ -3569,6 +3589,7 @@ def run_preprocessing_action(params: dict):
         return
 
     label_free_enabled = bool(get_param(params, "label_free_enabled", False))
+    steps_enabled = preprocessing_steps_enabled(params)
     channel_count = int(get_param(params, "channel_count", 1))
     primary_nuc_idx = int(get_param(params, "nuclei_channel_index", 0))
     # The orchestrator writes label-free output to preprocessed/LabelFree{crop_suffix};
@@ -3595,6 +3616,8 @@ def run_preprocessing_action(params: dict):
             "output_folder": output_folder,
             "lf_nuclei_channel_index": None,
             "lf_cell_channel_index": None,
+            # What this run was set to do; none means it only staged the raw images (Claude reads this).
+            "steps_enabled": steps_enabled,
         }
         # Label-free virtual channel indices, read off the LabelFree output here
         # (disk only) so the page-side hook has nothing to discover.

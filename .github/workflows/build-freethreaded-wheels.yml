@@ -24,10 +24,37 @@ name: Build free-threaded (cp314t) Wheels
 # TRITON_CP314T_SHA256 in install/bfs2_installer.py. Linux cp314t triton ships
 # with torch — Windows only.
 #
+# Also covered (SOURCE BUILD): pywin32 (Windows only). PyPI ships cp39-cp315 GIL
+# wheels and no cp314t, and the old retagged cp314 wheel could never load: its
+# .pyd files import python314.dll, which a free-threaded interpreter does not
+# ship ("DLL load failed while importing _win32sysloader"). That broke `import
+# mcp` (the Claude assistant) on every Windows 3.14t install. The `build-pywin32`
+# job compiles the OFFICIAL mhammond/pywin32 tag b312 under 3.14t on the hosted
+# windows-2022 image (MSVC v143 with ATL/MFC, which Pythonwin/win32ui need). b312
+# predates upstream's free-threading declarations, so CPython re-enables the GIL
+# when a pywin32 module is imported; that is intended. Pin its SHA256 in
+# PYWIN32_CP314T_SHA256 in install/bfs2_installer.py.
+#
+# Also covered (SOURCE BUILD): PySide6 (napari's Qt binding), as shiboken6 +
+# PySide6_Essentials for win_amd64 and manylinux_2_34_x86_64. Qt for Python
+# publishes only abi3 wheels, which free-threaded CPython cannot load (Python.h
+# rejects Py_LIMITED_API with Py_GIL_DISABLED, and the Windows abi3 build links
+# python3.dll), so a retag cannot work. The build-pyside6-* jobs build the
+# OFFICIAL pyside-setup tag with --limited-api=no under 3.14t; the logic is in
+# install/wheel_builds/pyside6_windows.ps1 and pyside6_linux.sh (also runnable
+# locally), with the small build-script patch in pyside6_cp314t.patch. The
+# generated modules declare Py_MOD_GIL_USED, so CPython re-enables the GIL when
+# PySide6 is imported. Pin both wheels' SHA256s in PYSIDE6_CP314T_SHA256.
+#
 # Manual-only (workflow_dispatch): never runs on push/PR. After a run, copy the
 # printed SHA256s into FREETHREADED_WHEELS in install/bfs2_installer.py. As
 # upstream starts shipping cp314t wheels, drop the corresponding package here
 # and clear its pin.
+#
+# `only` picks ONE package to build and publish; `all` builds everything. The
+# publish job never replaces an asset already in the release (installers pin
+# their SHA256s): it refuses to run when a built wheel's filename is already
+# published, so a rebuild must carry a new version or filename.
 
 on:
   workflow_dispatch:
@@ -57,11 +84,46 @@ on:
         required: true
         default: "3.8.0.post29"
       self_hosted:
-        description: "Run build-triton-windows on vars.WINDOWS_RUNNER instead of a GitHub-hosted runner"
+        description: "Run build-triton-windows and build-pyside6-* on vars.WINDOWS_RUNNER / vars.LINUX_RUNNER instead of GitHub-hosted runners"
         type: boolean
         default: false
+      pywin32_ref:
+        description: "mhammond/pywin32 tag to build (the official repo)"
+        required: true
+        default: "b312"
+      pywin32_sha:
+        description: "Commit the pywin32 tag must resolve to (refuses a moved tag)"
+        required: true
+        default: "2a277cb5552756c2b4d42b524dc36d25e0bb6354"
+      pywin32_version:
+        description: "Wheel version the tag must produce (must match PYWIN32_CP314T_VERSION in bfs2_installer.py)"
+        required: true
+        default: "312"
+      pyside6_ref:
+        description: "pyside-setup tag to build (the official code.qt.io/pyside/pyside-setup)"
+        required: true
+        default: "v6.11.2"
+      pyside6_commit:
+        description: "Commit the pyside-setup tag must resolve to (refuses a moved tag)"
+        required: true
+        default: "24627cd36e1593adf22eb1f2950e4248e7bcc1ec"
+      pyside6_version:
+        description: "Wheel version the tag must produce (must match PYSIDE6_CP314T_VERSION in bfs2_installer.py)"
+        required: true
+        default: "6.11.2"
+      only:
+        description: "Build and publish only this package (all = every package)"
+        type: choice
+        options:
+          - all
+          - triton-windows
+          - pywin32
+          - pyside6
+          - pyside6-windows
+          - pyside6-linux
+        default: all
       triton_only:
-        description: "Build and publish ONLY triton-windows (leaves the pinned zstandard/duckdb/numcodecs/centrosome assets untouched)"
+        description: "Same as only=triton-windows (kept for existing dispatches; overrides `only`)"
         type: boolean
         default: false
 
@@ -71,7 +133,7 @@ permissions:
 jobs:
   build-linux:
     name: Build linux ${{ matrix.pkg }}
-    if: ${{ !inputs.triton_only }}
+    if: ${{ !inputs.triton_only && inputs.only == 'all' }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -161,7 +223,7 @@ jobs:
 
   build-windows:
     name: Build windows ${{ matrix.pkg }}
-    if: ${{ !inputs.triton_only }}
+    if: ${{ !inputs.triton_only && inputs.only == 'all' }}
     # Pinned to windows-2022 (MSVC 14.4x), NOT windows-latest. The latest image
     # moved to VS18 / MSVC 14.51, whose STL removed `stdext::checked_array_iterator`
     # — duckdb 1.5.3's vendored fmt still references it, so it builds on 14.4x
@@ -287,6 +349,7 @@ jobs:
     # trick, Proton off, cibuildwheel cp314t, import gate, exact-filename check)
     # is in install/wheel_builds/triton_windows.ps1, shared with local builds.
     name: Build triton-windows cp314t from source
+    if: ${{ inputs.triton_only || inputs.only == 'all' || inputs.only == 'triton-windows' }}
     # windows-2022 (MSVC v143), NOT windows-latest (VS18/MSVC 14.51). BUILD.md warns
     # a too-new MSVC yields a libtriton needing the latest vcredist (otherwise
     # "DLL load failed importing libtriton"); v143 matches the published wheels.
@@ -324,8 +387,239 @@ jobs:
           path: dist/triton_windows-*.whl
           if-no-files-found: error
 
+  build-pywin32:
+    # Build a GENUINE cp314t pywin32 from the official mhammond/pywin32 tag. A
+    # retagged cp314 wheel imports python314.dll and cannot load free-threaded.
+    name: Build pywin32 cp314t from source
+    if: ${{ !inputs.triton_only && (inputs.only == 'all' || inputs.only == 'pywin32') }}
+    # Hosted windows-2022 only: MSVC v143 WITH the ATL/MFC components. Without
+    # them setup.py skips Pythonwin/win32ui and exits 1000+n, which must fail the
+    # build rather than ship a wheel missing those modules. The self-hosted
+    # Windows runner has neither VS 2022 nor ATL/MFC.
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      PYWIN32_REF: ${{ inputs.pywin32_ref }}
+      PYWIN32_SHA: ${{ inputs.pywin32_sha }}
+      PYWIN32_VERSION: ${{ inputs.pywin32_version }}
+    steps:
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+
+      - name: Build the cp314t wheel from the pinned upstream tag
+        shell: bash
+        run: |
+          set -euxo pipefail
+          SRC="$RUNNER_TEMP/pywin32"
+          git clone --depth 1 --branch "$PYWIN32_REF" https://github.com/mhammond/pywin32 "$SRC"
+          ACTUAL="$(git -C "$SRC" rev-parse HEAD)"
+          if [ "$ACTUAL" != "$PYWIN32_SHA" ]; then
+            echo "::error::mhammond/pywin32 tag $PYWIN32_REF is $ACTUAL, expected $PYWIN32_SHA. Refusing a moved tag."
+            exit 1
+          fi
+
+          uv venv --python cpython-3.14t "$RUNNER_TEMP/bvenv"
+          PY="$RUNNER_TEMP/bvenv/Scripts/python.exe"
+          "$PY" -c "import sys, sysconfig; print(sys.version); assert sysconfig.get_config_var('Py_GIL_DISABLED') == 1, 'not a free-threaded interpreter'"
+          # b312's own floor is setuptools>=77.0.3. setuptools 84 made Extension
+          # unhashable and b312's build_ext then dies AFTER compiling everything
+          # ("cannot use 'WinExt_pythonwin' as a set element", run 37842616410);
+          # upstream fixed setup.py for 84 only after b312 (pywin32 #2787).
+          uv pip install --python "$PY" pip "setuptools>=77.0.3,<84" wheel
+          "$PY" -c "import setuptools; print('setuptools', setuptools.__version__)"
+
+          # No build isolation, so the setuptools pinned above is the one that builds.
+          # setuptools' build_ext adds -DPy_GIL_DISABLED=1 and links python314t.lib
+          # on a free-threaded interpreter (no CL/LINK overrides; that was duckdb's
+          # CMake build only). pipefail keeps a non-zero setup.py exit fatal.
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          "$PY" -m pip wheel "$SRC" --no-deps --no-build-isolation -v -w "$GITHUB_WORKSPACE/dist" 2>&1 | tee "$RUNNER_TEMP/pywin32-build.log"
+          echo "Py_GIL_DISABLED mentions in the build log: $(grep -c 'Py_GIL_DISABLED' "$RUNNER_TEMP/pywin32-build.log" || true)"
+
+          EXPECTED="pywin32-${PYWIN32_VERSION}-cp314-cp314t-win_amd64.whl"
+          ls -la "$GITHUB_WORKSPACE/dist"
+          COUNT="$(find "$GITHUB_WORKSPACE/dist" -name '*.whl' | wc -l)"
+          if [ "$COUNT" != "1" ] || [ ! -f "$GITHUB_WORKSPACE/dist/$EXPECTED" ]; then
+            echo "::error::expected exactly $EXPECTED in dist/"
+            exit 1
+          fi
+          "$PY" - "$GITHUB_WORKSPACE/dist/$EXPECTED" "$PYWIN32_VERSION" <<'PY'
+          import sys, zipfile
+          whl, version = sys.argv[1], sys.argv[2]
+          with zipfile.ZipFile(whl) as z:
+              names = z.namelist()
+              wheel_meta = z.read(f"pywin32-{version}.dist-info/WHEEL").decode()
+          print(wheel_meta)
+          tags = [l.split(":", 1)[1].strip() for l in wheel_meta.splitlines() if l.startswith("Tag:")]
+          assert tags == ["cp314-cp314t-win_amd64"], f"WHEEL tags {tags}"
+          # Pythonwin/win32ui need ATL/MFC; their absence means a partial build.
+          for need in ("win32/win32api.pyd", "win32/win32job.pyd", "win32/_win32sysloader.pyd", "pythonwin/win32ui.pyd"):
+              assert need in names, f"{need} missing from the wheel"
+          print(f"{len(names)} files; WHEEL tag and required modules OK")
+          PY
+
+      - uses: ilammy/msvc-dev-cmd@v1  # dumpbin for the import-table check below
+
+      - name: Every binary imports python314t.dll, never python314.dll or python3.dll
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/whl"
+          mkdir -p "$OUT"
+          unzip -q "$GITHUB_WORKSPACE/dist/pywin32-${PYWIN32_VERSION}-cp314-cp314t-win_amd64.whl" -d "$OUT"
+          BAD=0
+          CHECKED=0
+          while IFS= read -r -d '' f; do
+            CHECKED=$((CHECKED + 1))
+            # '-' option prefix: Git bash rewrites a leading '/' as a POSIX path.
+            deps="$(dumpbin -nologo -dependents "$(cygpath -w "$f")" | tr -d '\r' | awk 'NF == 1 && tolower($1) ~ /\.dll$/ {print tolower($1)}')"
+            rel="${f#"$OUT"/}"
+            if printf '%s\n' "$deps" | grep -qxE 'python314\.dll|python3\.dll'; then
+              echo "::error::$rel imports a GIL CPython DLL: $(printf '%s\n' "$deps" | tr '\n' ' ')"
+              BAD=1
+            elif [[ "$f" == *.pyd ]] && ! printf '%s\n' "$deps" | grep -qx 'python314t\.dll'; then
+              echo "::error::$rel does not import python314t.dll: $(printf '%s\n' "$deps" | tr '\n' ' ')"
+              BAD=1
+            else
+              echo "  ok  $rel: $(printf '%s\n' "$deps" | grep -E '^python' | tr '\n' ' ')"
+            fi
+          done < <(find "$OUT" -type f \( -iname '*.pyd' -o -iname '*.dll' -o -iname '*.exe' \) -print0)
+          echo "checked $CHECKED binaries"
+          [ "$CHECKED" -gt 0 ] && [ "$BAD" = 0 ]
+
+      - name: Smoke test in a fresh 3.14t venv (what mcp imports on Windows)
+        shell: bash
+        run: |
+          set -euxo pipefail
+          uv venv --python cpython-3.14t "$RUNNER_TEMP/smoke"
+          SMOKE="$RUNNER_TEMP/smoke/Scripts/python.exe"
+          uv pip install --python "$SMOKE" "$GITHUB_WORKSPACE/dist/pywin32-${PYWIN32_VERSION}-cp314-cp314t-win_amd64.whl"
+          cat > "$RUNNER_TEMP/pywin32_smoke.py" <<'PY'
+          import sys
+
+          assert not sys._is_gil_enabled(), "GIL already on before importing pywin32"
+          import pythoncom, pywintypes, win32api, win32con, win32job  # noqa: E401
+
+          job = win32job.CreateJobObject(None, "")
+          info = win32job.QueryInformationJobObject(job, win32job.JobObjectExtendedLimitInformation)
+          info["BasicLimitInformation"]["LimitFlags"] = win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+          win32job.SetInformationJobObject(job, win32job.JobObjectExtendedLimitInformation, info)
+          win32api.CloseHandle(job)
+          assert win32con.PROCESS_TERMINATE == 1
+          print("pywintypes", pywintypes.__file__)
+          print("GIL enabled after import:", sys._is_gil_enabled())
+          # b312 modules do not declare Py_MOD_GIL_NOT_USED, so CPython turns the
+          # GIL back on (with a RuntimeWarning). Anything else is not b312's ABI.
+          assert sys._is_gil_enabled(), "expected the GIL to be re-enabled by pywin32 b312"
+          PY
+          "$SMOKE" -X faulthandler -W always "$RUNNER_TEMP/pywin32_smoke.py"
+
+      - name: Print SHA256 (pin in PYWIN32_CP314T_SHA256)
+        shell: bash
+        run: sha256sum "$GITHUB_WORKSPACE"/dist/*.whl
+
+      - name: Upload wheel artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: freethreaded-windows-pywin32
+          path: dist/pywin32-*.whl
+          if-no-files-found: error
+
+  build-pyside6-windows:
+    # Genuine cp314t shiboken6 + PySide6_Essentials (win_amd64) from the official
+    # pyside-setup tag; all logic is in install/wheel_builds/pyside6_windows.ps1,
+    # which loads vcvars64 itself, checks every binary's imports with dumpbin and
+    # smoke-tests napari offscreen in a fresh 3.14t venv.
+    name: Build PySide6 cp314t from source (windows)
+    if: ${{ !inputs.triton_only && (inputs.only == 'all' || inputs.only == 'pyside6' || inputs.only == 'pyside6-windows') }}
+    runs-on: ${{ inputs.self_hosted && vars.WINDOWS_RUNNER || 'windows-2022' }}
+    timeout-minutes: 300
+    env:
+      PYSIDE_REF: ${{ inputs.pyside6_ref }}
+      PYSIDE_COMMIT: ${{ inputs.pyside6_commit }}
+      PYSIDE_VERSION: ${{ inputs.pyside6_version }}
+    steps:
+      - name: Require a runner label for self-hosted
+        if: ${{ inputs.self_hosted && vars.WINDOWS_RUNNER == '' }}
+        shell: bash
+        run: |
+          echo "::error::self_hosted=true but vars.WINDOWS_RUNNER is unset (Settings -> Variables)."
+          exit 1
+
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+
+      - name: Build, gate and smoke-test the cp314t wheels (pin in PYSIDE6_CP314T_SHA256)
+        shell: pwsh
+        run: ./install/wheel_builds/pyside6_windows.ps1 -Ref $env:PYSIDE_REF -Commit $env:PYSIDE_COMMIT -Version $env:PYSIDE_VERSION
+
+      - name: Upload wheel artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: freethreaded-windows-pyside6
+          path: |
+            dist/shiboken6-*.whl
+            dist/pyside6_essentials-*.whl
+          if-no-files-found: error
+
+  build-pyside6-linux:
+    # The same build for manylinux_2_34_x86_64, inside quay.io/pypa/manylinux_2_34_x86_64
+    # (docker on hosted runners; a self-hosted runner needs docker or podman).
+    name: Build PySide6 cp314t from source (linux)
+    if: ${{ !inputs.triton_only && (inputs.only == 'all' || inputs.only == 'pyside6' || inputs.only == 'pyside6-linux') }}
+    runs-on: ${{ inputs.self_hosted && vars.LINUX_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 300
+    env:
+      PYSIDE_REF: ${{ inputs.pyside6_ref }}
+      PYSIDE_COMMIT: ${{ inputs.pyside6_commit }}
+      PYSIDE_VERSION: ${{ inputs.pyside6_version }}
+      CUDA_IMAGE: quay.io/pypa/manylinux_2_34_x86_64
+    steps:
+      - name: Require a runner label for self-hosted
+        if: ${{ inputs.self_hosted && vars.LINUX_RUNNER == '' }}
+        run: |
+          echo "::error::self_hosted=true but vars.LINUX_RUNNER is unset (Settings -> Variables)."
+          exit 1
+
+      - uses: actions/checkout@v7
+
+      # GitHub-hosted only: the Qt SDK plus the build tree need ~25 GB.
+      - name: Free disk (GitHub-hosted only)
+        if: ${{ !inputs.self_hosted }}
+        run: |
+          df -h /
+          sudo rm -rf /opt/hostedtoolcache /usr/share/dotnet /usr/local/lib/android \
+                      /usr/share/swift /usr/local/.ghcup
+          df -h /
+
+      - name: Build, gate and smoke-test the cp314t wheels (pin in PYSIDE6_CP314T_SHA256)
+        run: bash install/wheel_builds/run_in_cuda_container.sh pyside6_linux.sh
+
+      - name: Upload wheel artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: freethreaded-linux-pyside6
+          path: |
+            dist/shiboken6-*.whl
+            dist/pyside6_essentials-*.whl
+          if-no-files-found: error
+
+      # Rootless podman (a self-hosted runner) can leave files the container wrote on a sub-uid
+      # (100999) the runner user cannot delete, and the next job's checkout then fails. The build
+      # script chowns them back; this also recovers a run that died before it could.
+      - name: Return workspace files to the runner user
+        if: ${{ always() }}
+        run: |
+          if command -v podman >/dev/null 2>&1 && [ "$(podman info --format '{{.Host.Security.Rootless}}' 2>/dev/null)" = "true" ]; then
+            podman unshare chown -R 0:0 "$GITHUB_WORKSPACE"
+          fi
+
   publish:
-    needs: [build-linux, build-windows, build-triton-windows]
+    needs: [build-linux, build-windows, build-triton-windows, build-pywin32, build-pyside6-windows, build-pyside6-linux]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     # contents: write is no longer needed — this job publishes to the PUBLIC
@@ -343,6 +637,29 @@ jobs:
 
       - name: Print SHA256 for pinning
         run: sha256sum dist/*.whl
+
+      # Released installers pin these SHA256s, so an asset already in the
+      # release must never be replaced. Refuse the whole publish if any built
+      # wheel's filename is already there (rebuild under a new version or
+      # filename instead); overwrite_files: false below is a second guard.
+      - name: Refuse to replace an asset that is already published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/derekthirstrup/bfs2-wheels/releases/tags/freethreaded-wheels-v1 --jq '.assets[].name' > existing-assets.txt
+          echo "release has $(wc -l < existing-assets.txt) assets"
+          CLASH=0
+          for whl in dist/*.whl; do
+            name="$(basename "$whl")"
+            if grep -qxF "$name" existing-assets.txt; then
+              echo "::error::$name is already published in freethreaded-wheels-v1; refusing to replace it"
+              CLASH=1
+            else
+              echo "  new: $name"
+            fi
+          done
+          [ "$CLASH" = 0 ]
 
       # Publishes to the PUBLIC wheel host, not this repo. The installer
       # downloads these anonymously on end-user machines (and install.sh has no
@@ -368,5 +685,35 @@ jobs:
             triton-lang/triton-windows via cibuildwheel. Consumed by the installer's
             `_preinstall_triton_py314` step; pin its SHA256 into
             `TRITON_CP314T_SHA256` in `install/bfs2_installer.py`.
+
+            Also includes pywin32 cp314t (win_amd64), SOURCE-BUILT under
+            free-threaded CPython 3.14t from the unmodified upstream tag
+            https://github.com/mhammond/pywin32/tree/${{ inputs.pywin32_ref }}
+            (commit ${{ inputs.pywin32_sha }}). Its modules do not declare
+            free-threading support, so CPython re-enables the GIL when they are
+            imported. Consumed by the installer's `_preinstall_pywin32_py314`
+            step; pin its SHA256 into `PYWIN32_CP314T_SHA256`.
+
+            Also includes shiboken6 and PySide6_Essentials cp314t (win_amd64 and
+            manylinux_2_34_x86_64), SOURCE-BUILT with --limited-api=no under
+            free-threaded CPython 3.14t from the official Qt for Python tag
+            https://code.qt.io/cgit/pyside/pyside-setup.git/tag/?h=${{ inputs.pyside6_ref }}
+            (commit ${{ inputs.pyside6_commit }}; mirror
+            https://github.com/qtproject/pyside-pyside-setup/tree/${{ inputs.pyside6_ref }})
+            against the Qt ${{ inputs.pyside6_version }} SDK (qt.io online repository).
+            The only change to that source is the build-script patch attached to
+            this release as pyside6-${{ inputs.pyside6_version }}-cp314t-pyside-setup.patch
+            (python314t.lib on Windows, a cp314t instead of an abi3 wheel tag, and
+            the licence texts in each .dist-info); the C++ sources are unmodified.
+            Qt for Python and the bundled Qt libraries are licensed under
+            LGPL-3.0-only (or GPL-2.0-only / GPL-3.0-only); the licence texts are in
+            each wheel's .dist-info/licenses directory, and the corresponding source
+            is the tag above, that patch, and the Qt ${{ inputs.pyside6_version }}
+            sources at https://download.qt.io/official_releases/qt/. The generated modules
+            declare Py_MOD_GIL_USED, so CPython re-enables the GIL when PySide6 is
+            imported. Consumed by the installer's `_preinstall_pyside6_py314` step;
+            pin the SHA256s into `PYSIDE6_CP314T_SHA256`.
           files: dist/*.whl
           fail_on_unmatched_files: true
+          # Never delete-and-reupload an existing asset (installers pin SHA256s).
+          overwrite_files: false

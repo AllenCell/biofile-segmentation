@@ -13,6 +13,7 @@ import streamlit as st
 
 from bfs2.utils.channel_naming import parse_channel_index
 
+from ..assistant_panel import pressed_by_assistant
 from ..background_jobs import JobState
 from ..params import get_param, get_params, set_param
 from ..stage_jobs import active_job, attach_to_job, render_job_panel, start_or_attach, stop_active_job
@@ -637,7 +638,10 @@ def render_track_page():
             "Post-Filtering",
             "Phenotype Splitting",
             "Performance",
-        ]
+        ],
+        # Keyed, so the Claude assistant can open the tab of a button it presses.
+        key="track_tab",
+        on_change="rerun",
     )
 
     # ==================== LINKING ====================
@@ -1474,7 +1478,9 @@ def _render_refine_from_results_section(params: dict, project_root: Path):
         help="Choose which tracking output to analyze for refinement suggestions",
     )
 
-    if st.button("Analyze and Suggest Refinements", type="secondary", width="stretch"):
+    if st.button(
+        "Analyze and Suggest Refinements", key="track_refine_btn", type="secondary", width="stretch"
+    ) or pressed_by_assistant("track_refine_btn"):
         if selected_json:
             json_path = project_root / selected_json
             _run_refinement_analysis(json_path, params)
@@ -1801,8 +1807,9 @@ def render_linking_tab(params: dict):
 
     if st.button(
         "Auto-estimate Search Radius",
+        key="track_estimate_radius_btn",
         help="Estimate optimal search radius from nucleus sizes in masks (accounts for 3D anisotropy)",
-    ):
+    ) or pressed_by_assistant("track_estimate_radius_btn"):
         if track_masks_folder:
             masks_dir = project_root / track_masks_folder
             if masks_dir.exists():

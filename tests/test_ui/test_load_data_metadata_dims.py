@@ -44,3 +44,31 @@ def test_metadata_section_shows_the_axis_order_in_the_dimensions_metric():
     at = AppTest.from_function(script, default_timeout=30).run()
     assert not at.exception, at.exception
     assert {m.label: m.value for m in at.metric}["Dimensions"] == "TCZYX"
+
+
+@pytest.mark.unit
+def test_load_data_reads_the_channel_names_claude_derives_from_a_tiff_and_from_its_folder(tmp_path):
+    """Seen live: with the input set to a single ImageJ TIFF, Load Data saved bioio's raw "Channel:0:0"
+    while Claude's rule (extract_metadata) said "Channel_0", and the name flipped with every input
+    change and was written back over Claude's twice. Both now read one rule."""
+    pytest.importorskip("bioio_tifffile")
+    import numpy as np
+    import tifffile
+
+    from bfs2.config.param_resolution import channel_metadata_updates, ui_metadata
+    from bfs2.io.metadata_extractor import extract_metadata
+    from bfs2.ui.streamlit_app.pages.load_data import get_cached_metadata
+
+    image = tmp_path / "nuclei.tif"
+    tifffile.imwrite(
+        image,
+        np.zeros((3, 8, 16, 16), dtype=np.uint16),
+        imagej=True,
+        resolution=(5.0, 5.0),
+        metadata={"axes": "TZYX", "spacing": 0.5, "unit": "um", "finterval": 300},
+    )
+    get_cached_metadata.clear()
+    page = channel_metadata_updates(get_cached_metadata(str(image)))
+    assert page["ch0_name"] == "Channel_0", page
+    assert page == channel_metadata_updates(ui_metadata(extract_metadata(str(image))))
+    assert page == channel_metadata_updates(get_cached_metadata(str(tmp_path))), "the file and its folder agree"

@@ -1,7 +1,7 @@
 # cp314t wheel builds
 
-NVIDIA, pytorch/TensorRT and triton-windows publish cp313 and cp314 wheels but no
-free-threaded **cp314t** ones, so BFS builds three wheels itself and the installer
+NVIDIA, pytorch/TensorRT, triton-windows and pywin32 publish cp313 and cp314 wheels but no
+free-threaded **cp314t** ones (and Qt for Python publishes only abi3 wheels, which 3.14t cannot load), so BFS builds these wheels itself and the installer
 downloads them from the public release repo `derekthirstrup/bfs2-wheels`:
 
 | Wheel | Script(s) | Release tag | Installer pin (`install/bfs2_installer.py`) |
@@ -9,9 +9,11 @@ downloads them from the public release repo `derekthirstrup/bfs2-wheels`:
 | `tensorrt-11.1.0.106-cp314-cp314t-{linux_x86_64,win_amd64}.whl` | `tensorrt_linux.sh`, `tensorrt_windows.ps1` | `tensorrt-wheels-v11.1.0.106` | `TENSORRT_CP314T_SHA256["linux_x86_64" / "win_amd64"]` |
 | `torch_tensorrt-2.14.0-cp314-cp314t-{manylinux_2_39_x86_64,win_amd64}.whl` | `torch_tensorrt_linux.sh`, `torch_tensorrt_windows.sh` | `torch-tensorrt-wheels-v2.14.0` | `TORCH_TENSORRT_SHA256["cp314t"][<platform tag>]` |
 | `triton_windows-3.8.0.post29-cp314-cp314t-win_amd64.whl` | `triton_windows.ps1` | `freethreaded-wheels-v1` | `TRITON_CP314T_SHA256["win_amd64"]` |
+| `pywin32-312-cp314-cp314t-win_amd64.whl` | none (inline in the `build-pywin32` job; hosted CI only) | `freethreaded-wheels-v1` | `PYWIN32_CP314T_SHA256["win_amd64"]` |
+| `shiboken6-6.11.2-cp314-cp314t-{win_amd64,manylinux_2_34_x86_64}.whl`, `pyside6_essentials-6.11.2-cp314-cp314t-{...}.whl` | `pyside6_windows.ps1`, `pyside6_linux.sh` (+ `pyside6_cp314t.patch`, `pyside6_wheel_gate.py`, `pyside6_smoke.py`) | `freethreaded-wheels-v1` | `PYSIDE6_CP314T_SHA256[<platform tag>]["shiboken6" / "pyside6_essentials"]` |
 
 The GitHub workflows (`build-tensorrt-wheels.yml`, `build-torch-tensorrt-wheels.yml`,
-`build-freethreaded-wheels.yml` job `build-triton-windows`) call these same scripts,
+`build-freethreaded-wheels.yml` jobs `build-triton-windows` and `build-pyside6-*`) call these same scripts,
 so a local build runs exactly the code CI runs and costs no Actions minutes.
 Each script's header lists its environment variables / parameters; the defaults are
 the versions above. Wheels land in `<repo>/dist/` (override with `DIST_DIR` / `-DistDir`).
@@ -26,6 +28,17 @@ install/wheel_builds/run_in_cuda_container.sh torch_tensorrt_linux.sh  # ~1-1.5 
 
 Runs in `nvidia/cuda:13.2.1-devel-ubuntu24.04` (override with `CUDA_IMAGE`; pick the
 engine with `CONTAINER_ENGINE=podman`). Needs ~40 GB free for the torch-tensorrt build.
+The wheels in `dist/` are handed back to you: they are chowned to the owner of the mounted
+repository as the container sees it, which under rootless podman is root (0), not your uid.
+If an older run left `dist/` owned by a sub-uid such as 100999, `podman unshare chown -R 0:0 dist`
+returns it.
+
+PySide6 (shiboken6 + PySide6_Essentials) builds in the manylinux image instead, ~10 min
+at 16 jobs, and finishes with a napari Viewer smoke test under Xvfb:
+
+```bash
+CUDA_IMAGE=quay.io/pypa/manylinux_2_34_x86_64 install/wheel_builds/run_in_cuda_container.sh pyside6_linux.sh
+```
 
 ## Local, Windows workstation
 
@@ -38,15 +51,34 @@ VS 2022** at the repo root:
 ./install/wheel_builds/tensorrt_windows.ps1        # add -Python <python.org 3.14t python.exe> if uv's 3.14t lacks libs\python314t.lib
 & "C:\Program Files\Git\bin\bash.exe" install/wheel_builds/torch_tensorrt_windows.sh
 ./install/wheel_builds/triton_windows.ps1
+./install/wheel_builds/pyside6_windows.ps1 -WorkDir C:\p6   # keep it short: the build tree is deep
 ```
+
+`pyside6_windows.ps1` loads `vcvars64` itself (VS 2022 or newer) and bundles the MSVC
+runtime of the compiler that built the wheels into `shiboken6/`, as the official wheels
+do. Outside Actions its smoke test builds a napari `Viewer` with the native platform
+plugin; under Actions it stops before the Viewer (Qt's offscreen plugin and a CI
+service session have no OpenGL 2 context, which fails with the official abi3 wheels
+too), so run it on a desktop once per new version. The release notes point LGPL
+recipients at the build-script patch, so after publishing a new PySide6 version attach it
+once, under a new name and never with `--clobber`:
+`gh release upload freethreaded-wheels-v1 -R derekthirstrup/bfs2-wheels pyside6-<version>-cp314t-pyside-setup.patch`
+(a copy of `pyside6_cp314t.patch`).
 
 ## GitHub Actions, hosted runners
 
 Actions -> *Build tensorrt Wheels* / *Build torch-tensorrt Wheels* / *Build free-threaded
 (cp314t) Wheels* -> Run workflow, defaults as-is. The `publish` job uploads to the release
 (with `--clobber`) using the `WHEELS_REPO_PAT` secret and prints the SHA256s.
-Note the free-threaded workflow also rebuilds and re-uploads every other cp314t wheel in
-`freethreaded-wheels-v1`, which then all need re-pinning in `FREETHREADED_WHEELS`.
+The free-threaded workflow is different: pick one package with **only** (`triton-windows`,
+`pywin32`, `pyside6` (both platforms), `pyside6-windows`, `pyside6-linux`, or `all`), and its `publish` job refuses to run if any built wheel's filename is
+already in `freethreaded-wheels-v1`, because released installers pin those SHA256s. A
+rebuild of a published wheel therefore needs a new version or filename.
+
+`pywin32-312-cp314-cp314t-win_amd64.whl` (pin: `PYWIN32_CP314T_SHA256["win_amd64"]`) is
+built only by the `build-pywin32` job on the hosted `windows-2022` runner, from the
+official `mhammond/pywin32` tag `b312`. It needs MSVC v143 with the C++ ATL and MFC
+components (for Pythonwin/win32ui), which the self-hosted Windows runner does not have.
 
 ## GitHub Actions, self-hosted runners (no Actions minutes)
 
@@ -69,4 +101,4 @@ install/wheel_builds/publish_wheels.sh freethreaded-wheels-v1 dist/triton_window
 The script prints each wheel's SHA256, creates the release if it is missing, and refuses to
 overwrite an existing asset unless you pass `--clobber` first. Paste the SHA256s into
 `install/bfs2_installer.py`: `TENSORRT_CP314T_SHA256`, `TORCH_TENSORRT_SHA256["cp314t"]`,
-`TRITON_CP314T_SHA256`.
+`TRITON_CP314T_SHA256`, `PYSIDE6_CP314T_SHA256`.

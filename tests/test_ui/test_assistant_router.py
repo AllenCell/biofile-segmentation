@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -20,7 +21,9 @@ from bfs2.ui.assistant.router import (
     answering_model,
     auth_failure,
     describe_tool_call,
+    model_display_name,
     split_command,
+    unavailable_hint,
 )
 from bfs2.ui.assistant.session import AssistantSession
 
@@ -70,6 +73,7 @@ def test_a_message_runs_the_cli_with_only_the_bfs_tools_and_streams_progress(rou
     [args] = _argv(router)
     assert args[args.index("--model") + 1] == "sonnet" and args[args.index("--effort") + 1] == "high"
     assert "--resume" not in args and "--strict-mcp-config" in args and "--bare" not in args
+    assert "--disable-slash-commands" in args, "the user's personal Claude Code skills stay out of the assistant"
     assert args[args.index("--disallowedTools") + 1] == ",".join(BLOCKED_TOOLS)
     assert args[args.index("--permission-mode") + 1] == "dontAsk"
     assert "--append-system-prompt-file" in args and args[args.index("--output-format") + 1] == "stream-json"
@@ -120,6 +124,7 @@ def test_a_refused_sign_in_is_named_and_locks_the_box_until_a_check_passes(route
     assert router.describe()["usable"] is True
     verify_args = _argv(router)[-1]
     assert verify_args[verify_args.index("--max-turns") + 1] == "1" and "--mcp-config" not in verify_args
+    assert "--disable-slash-commands" in verify_args
 
 
 def test_an_empty_reply_is_reported_not_shown_as_an_answer(router):
@@ -253,3 +258,226 @@ def test_a_failure_while_streaming_does_not_leave_claude_running(router, monkeyp
     finally:
         for proc in started:
             proc.kill()
+
+
+DLL_ERROR = "DLL load failed while importing _win32sysloader: The specified module could not be found."
+
+
+def _break_mcp_import(monkeypatch, error: ImportError) -> None:
+    """Make importing the MCP server fail the way mcp does when pywin32 cannot load (Windows 3.14t)."""
+    import builtins
+
+    import bfs2.ui.assistant as package
+
+    real_import = builtins.__import__
+
+    def failing_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if level == 0 and (name == "mcp" or name.startswith("mcp.")):
+            raise error
+        return real_import(name, globals, locals, fromlist, level)
+
+    # Forget the already-imported server module, so the next import re-runs its `from mcp.server import ...`.
+    monkeypatch.delitem(sys.modules, "bfs2.ui.assistant.server", raising=False)
+    monkeypatch.delattr(package, "server", raising=False)
+    monkeypatch.setattr(builtins, "__import__", failing_import)
+
+
+def _free_threaded(monkeypatch) -> None:
+    import sysconfig
+
+    real = sysconfig.get_config_var
+    monkeypatch.setattr(sysconfig, "get_config_var", lambda name: 1 if name == "Py_GIL_DISABLED" else real(name))
+
+
+def test_an_mcp_that_cannot_load_makes_the_assistant_unavailable_instead_of_failing_the_send(
+    router, monkeypatch, caplog
+):
+    """On Windows 3.14t, mcp's pywin32 import fails; the first message used to die with that traceback."""
+    _free_threaded(monkeypatch)
+    _break_mcp_import(monkeypatch, ImportError(DLL_ERROR, name="_win32sysloader"))
+    with caplog.at_level("WARNING", logger="bfs2.ui.assistant.router"):
+        with pytest.raises(ValueError, match="needs pywin32"):
+            router.submit("Set up my data")
+        assert router.session.snapshot()["requests"] == []
+        info = router.describe()
+        with pytest.raises(ValueError, match="needs pywin32"):
+            router.verify()
+    assert info["available"] is False and info["usable"] is False and info["cli_found"] is True
+    assert "needs pywin32" in info["hint"] and "free-threaded Python" in info["hint"] and "3.13" in info["hint"]
+    # Logged once with the original traceback, however often the page asks.
+    [record] = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert record.exc_info is not None and DLL_ERROR in str(record.exc_info[1])
+    assert _argv(router) == []
+
+
+def test_concurrent_unavailable_checks_import_the_server_once(router, monkeypatch, caplog):
+    """Two tabs asking at once must not both run a failing import and log two tracebacks."""
+    import builtins
+    import threading
+
+    _break_mcp_import(monkeypatch, ImportError(DLL_ERROR, name="_win32sysloader"))
+    failing_import = builtins.__import__
+    attempts = []
+
+    def slow_failing_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if level == 0 and (name == "mcp" or name.startswith("mcp.")):
+            attempts.append(name)
+            time.sleep(0.3)  # long enough for every other thread to reach the check
+        return failing_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", slow_failing_import)
+    start = threading.Barrier(4)
+    results: list[str | None] = []
+
+    def ask() -> None:
+        start.wait()
+        results.append(router.unavailable())
+
+    threads = [threading.Thread(target=ask) for _ in range(4)]
+    with caplog.at_level("WARNING", logger="bfs2.ui.assistant.router"):
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+    assert len(attempts) == 1
+    assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 1
+    assert len(results) == 4 and all(r is not None and "needs pywin32" in r for r in results)
+
+
+def test_the_unavailable_hint_names_pywin32_only_when_it_failed(monkeypatch):
+    assert "needs pywin32, which failed to load (" in unavailable_hint(ImportError(DLL_ERROR))
+    other = unavailable_hint(ImportError("No module named 'mcp'", name="mcp"))
+    assert other.startswith("The Claude assistant could not load its MCP server") and "pywin32" not in other
+    _free_threaded(monkeypatch)
+    hint = unavailable_hint(ImportError(DLL_ERROR))
+    assert f"({sys.version_info.major}.{sys.version_info.minor}t)" in hint and "current installer" in hint
+
+
+def test_the_unavailable_hint_ignores_a_directory_named_win32():
+    """Only the failing module and file names count, not where BFS2 happens to be installed."""
+    code = compile("raise ImportError(\"No module named 'mcp'\", name='mcp')", r"C:\win32\BFS\bfs2\server.py", "exec")
+    try:
+        exec(code)
+    except ImportError as exc:
+        hint = unavailable_hint(exc)
+    assert hint.startswith("The Claude assistant could not load its MCP server") and "pywin32" not in hint
+
+
+def test_a_missing_cli_says_to_restart_bfs2_and_links_the_setup_page(router):
+    hint = AssistantRouter(router.session, command=["definitely-not-claude-xyz"]).describe()["hint"]
+    assert "https://code.claude.com/docs/en/setup" in hint and "claude auth login" in hint
+    assert "restart BFS2 (close its window and its console)" in hint and "reload this page" not in hint
+
+
+def test_model_display_name():
+    assert model_display_name("claude-sonnet-5-5") == "Sonnet 5.5"
+    assert model_display_name("claude-opus-5-5") == "Opus 5.5"
+    assert model_display_name("claude-haiku-4-5-20251001") == "Haiku 4.5"
+    assert model_display_name("claude-sonnet-4-20250514") == "Sonnet 4"
+    assert model_display_name("claude-opus-5-5[1m]") == "Opus 5.5"
+    assert model_display_name("claude-sonnet-test") == "claude-sonnet-test"
+    assert model_display_name("gpt-x") == "gpt-x"
+
+
+def test_a_run_that_fails_before_its_result_still_records_the_model_it_resolved_to(router):
+    router.submit("INIT_THEN_FAIL", model="sonnet")
+    request = _wait(router)
+    assert request["status"] == "failed" and "overloaded" in request["error"]
+    assert request["summary"]["model"] == "claude-sonnet-5-5"
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (subprocess.TimeoutExpired(["claude"], 1), "did not finish within"),
+        (RuntimeError("worker crashed"), "worker crashed"),
+    ],
+    ids=["timeout", "worker-exception"],
+)
+def test_a_run_that_times_out_or_crashes_after_init_still_records_its_model(router, monkeypatch, error, message):
+    """The timeout and worker-exception paths end a run without a result, like a failure does."""
+
+    def finish(_request, _outcome):
+        raise error
+
+    monkeypatch.setattr(router, "_finish", finish)
+    router.submit("INIT_THEN_FAIL", model="sonnet")
+    request = _wait(router)
+    assert request["status"] == "failed" and message in request["error"]
+    assert request["summary"]["model"] == "claude-sonnet-5-5"
+
+
+def test_the_child_keeps_no_memory_or_instructions_of_its_own(router, monkeypatch):
+    """Claude Code's auto-memory (a per-machine folder) and CLAUDE.md files must not reach the assistant.
+
+    A live run before this answered "yes" to both: its instructions described a file-based memory at
+    ~/.claude/projects/<cwd>/memory and carried the user's own ~/.claude/CLAUDE.md.
+    """
+    monkeypatch.setenv("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "0")
+    env = router._child_env()
+    assert env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1" and env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] == "1"
+
+
+def test_a_note_claude_saves_is_recorded_under_its_reply(router):
+    router.submit("REMEMBER_THIS please")
+    request = _wait(router)
+    assert request["status"] == "answered", request
+    [saved] = request["memory"]["saved"]
+    assert (saved["scope"], saved["text"]) == ("all_projects", "Nuclei are always channel 1.")
+    assert request["memory"]["removed"] == []
+    router.submit("Thanks")
+    assert "memory" not in _wait(router), "a reply that saved nothing records nothing"
+
+
+def test_a_reply_that_moved_the_project_lists_only_the_notes_it_saved(router, tmp_path, monkeypatch):
+    """bfs_set_project moved the conversation into a folder that already held notes: those are not
+    "saved" by this reply (each would get a Forget button), and the scratch folder's are not "removed"."""
+    from bfs2.ui.assistant import router as router_mod
+    from bfs2.ui.assistant.notes import add_note, list_notes
+
+    monkeypatch.setenv("BFS_MEMORY_DIR", str(tmp_path / "memory"))
+    add_note(router.session.project_root, "Scratch folder note.", scope="project", by="claude")
+    target = tmp_path / "lab"
+    target_csv = target / "configs" / "processing_parameters.csv"
+    ensure_default_params(target_csv)
+    # Written in the same second the request starts: its timestamp alone cannot tell it apart.
+    add_note(target, "The lab folder's own older note.", scope="project", by="user")
+
+    def move_and_remember(request, config_path, *, resume):
+        router.session.relocate(target, target_csv)
+        assert router.tools.bfs_remember("Saved after the move.", "project")["ok"]
+        return router_mod.CliOutcome({"result": "Moved."}, 0, "", "Moved.", False)
+
+    monkeypatch.setattr(router, "_invoke", move_and_remember)
+    router.submit("Use the lab folder")
+    request = _wait(router)
+    assert [n["text"] for n in request["memory"]["saved"]] == ["Saved after the move."], request["memory"]
+    assert request["memory"]["removed"] == []
+    assert {n.text for n in list_notes(target)} >= {"The lab folder's own older note.", "Saved after the move."}
+
+
+def test_answering_claudes_question_sends_the_learning_instruction(router, monkeypatch):
+    log = router.session.project_root / "prompts.jsonl"
+    monkeypatch.setenv("BFS_TEST_PROMPT_LOG", str(log))
+    router.submit("ASK_ME before you set the voxel size")
+    assert _wait(router)["answer"] == "Which microscope did you use?"
+    router.submit("The lattice light-sheet, 0.145 um isotropic.")
+    _wait(router)
+    first, second = (json.loads(line) for line in log.read_text(encoding="utf-8").splitlines())
+    assert "Learning from the user" not in first
+    assert "this message answers your question 'Which microscope did you use?'" in second
+    assert second.index("Learning from the user") < second.index("The user wrote:")
+
+
+def test_notes_that_cannot_be_read_do_not_fail_the_reply(router, monkeypatch, caplog):
+    from bfs2.ui.assistant import router as router_mod
+
+    def unreadable(_root):
+        raise OSError("share offline")
+
+    monkeypatch.setattr(router_mod, "list_notes", unreadable)
+    with caplog.at_level("WARNING", logger="bfs2.ui.assistant.router"):
+        router.submit("REMEMBER_THIS please")
+        request = _wait(router)
+    assert request["status"] == "answered" and "memory" not in request
+    assert "share offline" in caplog.text

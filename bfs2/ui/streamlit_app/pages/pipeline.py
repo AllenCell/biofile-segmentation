@@ -19,7 +19,8 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from ..background_jobs import JobState, get_job
+from ..assistant_panel import pressed_by_assistant
+from ..background_jobs import JobState, get_job, pipeline_run, record_pipeline_run
 from ..params import batch_update_params, get_param, get_params, reload_params_from_csv, set_param
 from ..script_control import SCRIPT_CONTROL_EXCEPTIONS as _SCRIPT_CONTROL_EXCEPTIONS
 from ..stage_context import apply_force_rerun, widgets_offscreen
@@ -40,6 +41,25 @@ def _as_bool(value: str | bool | None, default: bool = True) -> bool:
     return str(value).strip().lower() in ("true", "1", "yes", "on")
 
 
+#: The page's tabs. Keyed, so the Claude assistant can open the one holding what it changed or presses.
+PIPELINE_TAB_KEY = "pipeline_tab"
+PIPELINE_TABS = ("Data Selection", "Pipeline Steps", "Run Pipeline", "Progress")
+
+
+def pipeline_tab_for(names: set[str]) -> str | None:
+    """The tab that shows these settings (the steps win: they decide what a run does), or None.
+
+    Where each setting is drawn comes from this page's own source (``setting_tabs``).
+    """
+    from ..setting_tabs import setting_tab
+
+    shown = {tab.label for name in names if (tab := setting_tab(name)) is not None and tab.page == "pipeline"}
+    for label in ("Pipeline Steps", "Run Pipeline", "Data Selection"):
+        if label in shown:
+            return label
+    return None
+
+
 def render_pipeline_page():
     """Render the Pipeline page."""
     page_header("Pipeline", subtitle="Choose the input data, pick the steps to run and start the pipeline.")
@@ -48,8 +68,9 @@ def render_pipeline_page():
     params = get_params()
     project_root = Path(get_state("project_root", "project"))
 
-    # Create tabs
-    tabs = st.tabs(["Data Selection", "Pipeline Steps", "Run Pipeline", "Progress"])
+    if st.session_state.get(PIPELINE_TAB_KEY) not in PIPELINE_TABS:
+        st.session_state.pop(PIPELINE_TAB_KEY, None)
+    tabs = st.tabs(list(PIPELINE_TABS), key=PIPELINE_TAB_KEY, on_change="rerun")
 
     # ==================== DATA SELECTION ====================
     with tabs[0]:
@@ -174,7 +195,7 @@ def render_csv_path_selection(params: dict, project_root: Path):
 
     # Load from path
     if csv_path and Path(csv_path).exists():
-        if st.button("Load CSV", key="load_csv_paths"):
+        if st.button("Load CSV", key="load_csv_paths") or pressed_by_assistant("load_csv_paths"):
             try:
                 df = pd.read_csv(csv_path)
                 set_state("dataset_paths", df)
@@ -232,18 +253,11 @@ def render_csv_path_selection(params: dict, project_root: Path):
             subsection("Filter by Scene")
             unique_scenes = sorted(dataset_paths[scene_col].unique())
 
-            # Delete key before create to avoid key/default conflict
-            _scene_sel = unique_scenes
-            if "pipeline_scenes" in st.session_state:
-                _ss_val = st.session_state["pipeline_scenes"]
-                if isinstance(_ss_val, list):
-                    _valid = [v for v in _ss_val if v in unique_scenes]
-                    if _valid:
-                        _scene_sel = _valid
-                try:
-                    del st.session_state["pipeline_scenes"]
-                except Exception:
-                    pass
+            # The saved pipeline_selected_scenes is the selection (empty = all), so a value set
+            # elsewhere (the Claude assistant, a loaded CSV) shows here. Delete the key before
+            # creating the widget to avoid the key/default conflict.
+            _scene_sel = selected_scenes_for(params, unique_scenes)
+            st.session_state.pop("pipeline_scenes", None)
 
             def _on_pipeline_scenes_change():
                 _sel = st.session_state.get("pipeline_scenes", [])
@@ -290,6 +304,14 @@ def render_csv_path_selection(params: dict, project_root: Path):
             else:
                 filtered_df.to_csv(selection_path, index=False)
             st.success(f"Selection saved to: {selection_path}")
+
+
+def selected_scenes_for(params: dict, unique_scenes: list) -> list:
+    """The scenes the saved ``pipeline_selected_scenes`` selects, compared as text; all when none match."""
+    raw = str(get_param(params, "pipeline_selected_scenes", "") or "")
+    wanted = {s.strip() for s in raw.split(",") if s.strip()}
+    chosen = [scene for scene in unique_scenes if str(scene) in wanted]
+    return chosen or list(unique_scenes)
 
 
 def render_directory_scan(params: dict, project_root: Path):
@@ -581,6 +603,18 @@ def render_run_tab(params: dict, project_root: Path):
             ),
         )
         force_rerun = sm.get("pipeline_force_rerun", False)
+        sm.checkbox(
+            "Use GPU",
+            "pipeline_use_gpu",
+            default=True,
+            help="Classify, plugins and postprocess run with GPU enabled; the other stages use their pages' settings.",
+        )
+        sm.checkbox(
+            "Continue on error",
+            "pipeline_continue_on_error",
+            default=False,
+            help="Keep going with the remaining stages and files after a failure.",
+        )
 
     st.divider()
 
@@ -595,7 +629,9 @@ def render_run_tab(params: dict, project_root: Path):
             st.success("Parameters saved")
 
     with col2:
-        if st.button("Save & Run Pipeline", type="primary", width="stretch"):
+        if st.button(
+            "Save & Run Pipeline", key="pipeline_run_btn", type="primary", width="stretch"
+        ) or pressed_by_assistant("pipeline_run_btn"):
             from ..params import save_params_csv_simple
 
             save_params_csv_simple()
@@ -611,15 +647,42 @@ def render_run_tab(params: dict, project_root: Path):
             st.rerun()
 
     with col4:
-        if st.button("Stop Pipeline", width="stretch", type="secondary"):
-            set_state("pipeline_stop_requested", True)
-            # The classify/plugins/postprocess job checks between files; the
-            # action stages stop between stages, as before.
-            for fallback_stage in _FALLBACK_ONLY_STAGES:
-                stop_active_job(_job_stage_name(fallback_stage), project_root)
-            st.warning("Stop requested - will stop after current stage")
+        if st.button(
+            "Stop Pipeline", key="pipeline_stop_btn", width="stretch", type="secondary"
+        ) or pressed_by_assistant("pipeline_stop_btn"):
+            stop_pipeline(project_root)
+            st.warning("Stop requested: the running stage stops after its current item and no later stage starts")
 
     render_pending_run(params, project_root)
+
+
+def stop_pipeline(project_root: Path) -> None:
+    """Stop a Pipeline-page run, including one whose script run was detached.
+
+    The click itself reruns the page, which detaches a running pipeline (it is remembered as a
+    pending run that resumes when its stage finishes). So a stop also drops that pending run and
+    asks the in-flight stage job to stop: setting the flag alone let the resumed run carry on.
+    """
+    from bfs2.utils.stop_flag import request_stop
+
+    set_state("pipeline_stop_requested", True)
+    # The classify/plugins/postprocess job checks between files.
+    for fallback_stage in _FALLBACK_ONLY_STAGES:
+        stop_active_job(_job_stage_name(fallback_stage), project_root)
+    pending = _take_pending_run(project_root)
+    run = pipeline_run(project_root)
+    outcome = None if run is None else run.get("outcome")
+    if pending is None and (run is None or (outcome is not None and not str(outcome).startswith("detached"))):
+        return  # no pipeline run: a stage started on its own page is not this button's to stop
+    # The action stages stop at the flag between items.
+    request_stop(project_root)
+    in_flight = pending.in_flight if pending is not None else (run or {}).get("current")
+    if in_flight:
+        stop_active_job(_job_stage_name(in_flight), project_root)
+    record_pipeline_run(project_root, outcome="stopped")
+    if pending is not None:
+        save_run_history(project_root, pending.stages, f"stopped during {pending.in_flight}")
+        logger.info("[pipeline] stopped while detached during %s", pending.in_flight)
 
 
 def render_progress_tab(params: dict, project_root: Path):
@@ -1037,6 +1100,7 @@ def render_pending_run(params: dict, project_root: Path) -> None:
         save_run_history(
             project_root, pending.stages, f"failed: {pending.in_flight} ({job.status}) after the UI session ended"
         )
+        record_pipeline_run(project_root, outcome=f"failed: {pending.in_flight} ({job.status})")
         logger.error(
             "[pipeline] detached stage %s ended as %s; the remaining stages (%s) were not run",
             pending.in_flight,
@@ -1050,6 +1114,7 @@ def render_pending_run(params: dict, project_root: Path) -> None:
         return
     if not remaining:
         save_run_history(project_root, pending.stages, "completed")
+        record_pipeline_run(project_root, outcome="completed")
         logger.info("[pipeline] completed after a detached %s: %s", pending.in_flight, ", ".join(pending.stages))
         st.success("Pipeline completed successfully!")
         return
@@ -1189,6 +1254,11 @@ def run_full_pipeline(
         reset_all_stages()
 
     project_root.mkdir(parents=True, exist_ok=True)
+    if resume_stages is None:
+        from bfs2.utils.stop_flag import clear_stop
+
+        # A Stop Pipeline left the flag set: the stage actions would stop at once.
+        clear_stop(project_root)
 
     progress_bar = st.progress(0)
     status_text = st.empty()
@@ -1239,6 +1309,8 @@ def run_full_pipeline(
     outcome_recorded = False
     current_stage: str | None = None
 
+    # Recorded only once preflight passed: the try/finally below is what files how the run ended.
+    record_pipeline_run(project_root, stages=list(stages))
     try:
         for stage in stages:
             if get_state("pipeline_stop_requested", False):
@@ -1251,6 +1323,7 @@ def run_full_pipeline(
                 break
 
             set_state("current_stage", stage)
+            record_pipeline_run(project_root, current=stage)
             current_stage = stage
             state_stage = _STAGE_STATE_NAMES.get(stage, stage)
 
@@ -1462,6 +1535,10 @@ def run_full_pipeline(
         status_text.error(f"Pipeline error: {e}")
     finally:
         set_state("current_stage", None)
+        # Whatever ended the run (a return, a failure, a detach), the last status it filed is how it ended.
+        run = pipeline_run(project_root)
+        if run is not None and run.get("outcome") is None:
+            record_pipeline_run(project_root, outcome=run.get("last_status") or "ended")
 
 
 def save_run_history(project_root: Path, stages: list, status: str):
@@ -1484,3 +1561,4 @@ def save_run_history(project_root: Path, stages: list, status: str):
     )
 
     history_file.write_text(json.dumps(history, indent=2))
+    record_pipeline_run(project_root, last_status=status)

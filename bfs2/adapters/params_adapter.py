@@ -240,6 +240,26 @@ def _resolve_search_radius_param(value: Any) -> float | str:
         return "auto"
 
 
+#: The steps a preprocessing run applies to the images, by the CSV setting that turns each on: the
+#: flags params_to_preprocess_request reads (``align_enabled`` reaches the orchestrator through
+#: extra_params), plus the dual nuclei merge the orchestrator runs last, after every other stage.
+#: With none on, preprocessing only stages the raw images for segmentation.
+PREPROCESSING_STEPS: dict[str, str] = {
+    "crop_enabled": "3D crop",
+    "blackref_enabled": "black reference",
+    "zatt_enabled": "Z-attenuation",
+    "denoise_enabled": "denoise",
+    "align_enabled": "channel alignment",
+    "label_free_enabled": "label-free prediction",
+    "nuclei_merge_enabled": "dual nuclei merge",
+}
+
+
+def preprocessing_steps_enabled(params: dict[str, Any]) -> list[str]:
+    """The preprocessing steps ``params`` turns on, in run order (empty: preprocessing processes nothing)."""
+    return [label for key, label in PREPROCESSING_STEPS.items() if _get_param(params, key, False)]
+
+
 def params_to_preprocess_request(
     params: dict[str, str],
     # A remote URL stays a str all the way to PreprocessRequest.input_path

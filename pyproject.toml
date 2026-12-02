@@ -79,11 +79,13 @@ dependencies = [
     # Zeiss CZI reading. Imported directly by bfs2/io/czi_reader.py and
     # czi_channel_metadata.py (as `_pylibCZIrw`); previously arrived only
     # transitively via bioio-czi, which is now an opt-in extra. LGPLv3 —
-    # imported, never vendored. Floor is 6.0.1, not 6.1: Python 3.14/3.14t
-    # install the derekthirstrup fork wheel 6.0.1+py314.fork (upstream ships no
-    # cp314 wheels), and a 6.1 floor rejected it and forced a failing sdist
-    # build. 6.1.0 only adds subblock-header enumeration, which bfs2 never calls.
-    "pylibczirw>=6.0.1,<7",
+    # imported, never vendored. Python 3.14/3.14t install the derekthirstrup
+    # fork wheel 6.1.0+py314.fork (upstream ships no cp314 wheels), so this
+    # floor must never rise above PYLIBCZIRW_CP314_VERSION in
+    # install/bfs2_installer.py: a floor the fork wheel cannot satisfy makes uv
+    # replace it with the sdist and fail the build (#804). Raise both together,
+    # after the fork release exists.
+    "pylibczirw>=6.1.0,<7",
     "tifffile>=2026.2,<2027",
     "imageio>=2.37",
     "imageio-ffmpeg>=0.6",
@@ -154,7 +156,11 @@ dependencies = [
     # All Qt access in bfs2/ goes through the binding-agnostic `qtpy`, so no
     # source changes are needed. The exclusions mirror napari's own: 6.11.0 and
     # 6.11.1 are known-broken with napari.
-    "pyside6>=6.10,!=6.11.0,!=6.11.1",
+    # The <6.12 cap holds every Python on the version 3.14t runs: Qt for Python
+    # publishes no cp314t wheels, so the installer ships PySide6/shiboken6 wheels
+    # source-built at 6.11.2 (PYSIDE6_CP314T_VERSION in install/bfs2_installer.py).
+    # Bump the cap, those wheels and that constant together.
+    "pyside6>=6.10,!=6.11.0,!=6.11.1,<6.12",
 ]
 
 [project.optional-dependencies]

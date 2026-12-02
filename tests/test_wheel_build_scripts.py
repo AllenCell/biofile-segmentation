@@ -35,7 +35,7 @@ WORKFLOWS = {
 OWNED_JOBS = {
     "build-tensorrt-wheels.yml": ("linux", "windows"),
     "build-torch-tensorrt-wheels.yml": ("build-linux", "build-windows"),
-    "build-freethreaded-wheels.yml": ("build-triton-windows",),
+    "build-freethreaded-wheels.yml": ("build-triton-windows", "build-pyside6-windows", "build-pyside6-linux"),
 }
 HOSTED_ONLY_MARKERS = ("Jimver/cuda-toolkit", "choco install", "sudo rm -rf")
 
@@ -160,6 +160,293 @@ def test_publish_steps_target_the_release_tags_the_installer_downloads():
     installer = (REPO / "install" / "bfs2_installer.py").read_text(encoding="utf-8")
     assert "releases/download/tensorrt-wheels-v{TENSORRT_CP314_VERSION}" in installer
     assert "releases/download/torch-tensorrt-wheels-v{TORCH_TENSORRT_VERSION}" in installer
+
+
+def _job_runs(job: dict, inputs: dict[str, object]) -> bool:
+    """Evaluate a job's `if:` for dispatch inputs (only the `!`, `&&`, `||`, `==` forms used here)."""
+    expr = job.get("if")
+    if expr is None:
+        return True
+    expr = expr.strip().removeprefix("${{").removesuffix("}}")
+    assert "always()" not in expr or expr.strip() == "always()", expr
+    if expr.strip() == "always()":
+        return True
+    py = re.sub(r"!\s*(?=inputs\.)", "not ", expr).replace("&&", " and ").replace("||", " or ")
+    return bool(eval(py, {}, {"inputs": type("Inputs", (), inputs)}))  # noqa: S307 - our own workflow file
+
+
+@pytest.mark.parametrize(
+    ("dispatch", "expected"),
+    [
+        (
+            {},
+            {
+                "build-linux",
+                "build-windows",
+                "build-triton-windows",
+                "build-pywin32",
+                "build-pyside6-windows",
+                "build-pyside6-linux",
+            },
+        ),
+        ({"only": "pywin32"}, {"build-pywin32"}),
+        ({"only": "pyside6"}, {"build-pyside6-windows", "build-pyside6-linux"}),
+        # One platform at a time, so a rebuild never re-publishes the other's assets.
+        ({"only": "pyside6-windows"}, {"build-pyside6-windows"}),
+        ({"only": "pyside6-linux"}, {"build-pyside6-linux"}),
+        ({"only": "triton-windows"}, {"build-triton-windows"}),
+        # The pre-selector input keeps meaning "triton-windows only".
+        ({"triton_only": True}, {"build-triton-windows"}),
+    ],
+)
+def test_free_threaded_selector_builds_only_the_chosen_package(dispatch, expected):
+    inputs = {**_dispatch_defaults("build-freethreaded-wheels.yml"), **dispatch}
+    jobs = _workflow("build-freethreaded-wheels.yml")["jobs"]
+    built = {name for name in jobs if name != "publish" and _job_runs(jobs[name], inputs)}
+    assert built == expected
+    assert set(jobs["publish"]["needs"]) == set(jobs) - {"publish"}
+
+
+def test_free_threaded_publish_never_replaces_a_published_asset():
+    """Released installers pin these SHA256s, so an existing asset must never be swapped."""
+    steps = _workflow("build-freethreaded-wheels.yml")["jobs"]["publish"]["steps"]
+    names = [step.get("name", "") for step in steps]
+    publish = next(step for step in steps if "softprops/action-gh-release" in step.get("uses", ""))
+    assert publish["with"]["overwrite_files"] is False
+    guard = next(step for step in steps if "already published" in step.get("name", ""))
+    assert names.index(guard["name"]) < names.index(publish["name"])
+    tag = publish["with"]["tag_name"]
+    assert f"releases/tags/{tag}" in guard["run"] and publish["with"]["repository"] in guard["run"]
+    assert 'grep -qxF "$name"' in guard["run"] and '[ "$CLASH" = 0 ]' in guard["run"]
+
+
+def test_pywin32_build_matches_the_installer_pin():
+    pins = _installer_constants()
+    ft = _dispatch_defaults("build-freethreaded-wheels.yml")
+    assert ft["pywin32_version"] == pins["PYWIN32_CP314T_VERSION"]
+    assert ft["pywin32_ref"] == f"b{pins['PYWIN32_CP314T_VERSION']}"
+    assert re.fullmatch(r"[0-9a-f]{40}", str(ft["pywin32_sha"]))
+    # The installer's provenance comment names the commit the job verifies.
+    assert str(ft["pywin32_sha"]) in (REPO / "install" / "bfs2_installer.py").read_text(encoding="utf-8")
+
+
+def test_pywin32_job_builds_on_hosted_windows_2022_and_keeps_build_failures_fatal():
+    """Only the hosted image has MSVC v143 with ATL/MFC; a skipped Pythonwin must fail the job."""
+    job = _workflow("build-freethreaded-wheels.yml")["jobs"]["build-pywin32"]
+    assert job["runs-on"] == "windows-2022"
+    build = job["steps"][1]["run"]
+    assert build.startswith("set -euxo pipefail")
+    wheel_line = next(line for line in build.splitlines() if "-m pip wheel" in line)
+    assert "|| true" not in wheel_line and "--no-build-isolation" in wheel_line
+    assert 'ACTUAL" != "$PYWIN32_SHA"' in build
+
+
+def _installer_text() -> str:
+    return (REPO / "install" / "bfs2_installer.py").read_text(encoding="utf-8")
+
+
+def test_pyside6_build_matches_the_installer_pin():
+    pins = _installer_constants()
+    ft = _dispatch_defaults("build-freethreaded-wheels.yml")
+    version = pins["PYSIDE6_CP314T_VERSION"]
+    assert ft["pyside6_version"] == version
+    assert ft["pyside6_ref"] == f"v{version}"
+    commit = str(ft["pyside6_commit"])
+    assert re.fullmatch(r"[0-9a-f]{40}", commit)
+    assert _script_default("pyside6_windows.ps1", r'\[string\]\$Version = "([^"]+)"') == version
+    assert _script_default("pyside6_windows.ps1", r'\[string\]\$Ref = "([^"]+)"') == ft["pyside6_ref"]
+    assert _script_default("pyside6_windows.ps1", r'\[string\]\$Commit = "([^"]+)"') == commit
+    assert _script_default("pyside6_linux.sh", r'PYSIDE_VERSION="\$\{PYSIDE_VERSION:-([^}]+)\}"') == version
+    assert _script_default("pyside6_linux.sh", r'PYSIDE_REF="\$\{PYSIDE_REF:-([^}]+)\}"') == ft["pyside6_ref"]
+    assert _script_default("pyside6_linux.sh", r'PYSIDE_COMMIT="\$\{PYSIDE_COMMIT:-([^}]+)\}"') == commit
+    # The Windows smoke venv takes the pywin32 wheel the installer pins (napari needs it).
+    pywin32 = _script_default("pyside6_windows.ps1", r'\$Pywin32Sha256 = "([0-9a-f]{64})"')
+    assert f'"win_amd64": "{pywin32}"' in _installer_text()
+
+
+def test_pyside6_jobs_gate_build_smoke_and_publish_only_the_essentials_pair():
+    wf = _workflow("build-freethreaded-wheels.yml")
+    for name, platform_tag in (
+        ("build-pyside6-windows", "win_amd64"),
+        ("build-pyside6-linux", "manylinux_2_34_x86_64"),
+    ):
+        job = wf["jobs"][name]
+        upload = next(s for s in job["steps"] if "actions/upload-artifact" in s.get("uses", ""))
+        assert upload["with"]["name"].startswith("freethreaded-")
+        assert upload["with"]["path"].split() == ["dist/shiboken6-*.whl", "dist/pyside6_essentials-*.whl"]
+        script = BUILDS / ("pyside6_windows.ps1" if "windows" in name else "pyside6_linux.sh")
+        text = script.read_text(encoding="utf-8")
+        assert "--limited-api=no" in text and "pyside6_cp314t.patch" in text
+        assert "pyside6_wheel_gate.py" in text and platform_tag in text and "pyside6_smoke.py" in text
+    assert wf["jobs"]["build-pyside6-linux"]["env"]["CUDA_IMAGE"] == "quay.io/pypa/manylinux_2_34_x86_64"
+    # The release notes carry the LGPL source pointer the redistribution needs.
+    body = next(s for s in wf["jobs"]["publish"]["steps"] if "softprops/action-gh-release" in s.get("uses", ""))
+    notes = body["with"]["body"]
+    assert "code.qt.io/cgit/pyside/pyside-setup.git" in notes and "${{ inputs.pyside6_commit }}" in notes
+    assert "LGPL-3.0-only" in notes and "pyside6-${{ inputs.pyside6_version }}-cp314t-pyside-setup.patch" in notes
+
+
+def test_pyside6_patch_targets_only_the_build_scripts_it_documents():
+    patch = (BUILDS / "pyside6_cp314t.patch").read_text(encoding="utf-8")
+    files = re.findall(r"^diff --git a/(\S+) b/", patch, re.MULTILINE)
+    assert files == [
+        "build_scripts/build_info_collector.py",
+        "build_scripts/config.py",
+        "wheel_artifacts/pyproject.toml.base",
+        "wheel_artifacts/setup.py.base",
+    ]
+    assert '-py_limited_api = "cp310"' in patch and "py_limited_api=False" in patch
+    assert "LGPL-3.0-only.txt" in patch and 'Py_GIL_DISABLED") else ""' in patch
+
+
+def _load_module(name: str):
+    spec = importlib.util.spec_from_file_location(name, BUILDS / f"{name}.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _fake_pyside_wheel(dist_dir: Path, dist: str, platform_tag: str, *, tag=None, files=(), licence=True) -> Path:
+    name = f"{dist}-6.11.2-cp314-cp314t-{platform_tag}.whl"
+    info = f"{'PySide6_Essentials' if dist == 'pyside6_essentials' else dist}-6.11.2.dist-info"
+    path = dist_dir / name
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr(f"{info}/WHEEL", f"Wheel-Version: 1.0\nTag: {tag or f'cp314-cp314t-{platform_tag}'}\n")
+        if licence:
+            zf.writestr(f"{info}/licenses/LGPL-3.0-only.txt", "LGPL")
+        for member in files:
+            zf.writestr(member, b"")
+    return path
+
+
+_WIN_GOOD = {
+    "shiboken6": ("shiboken6/Shiboken.cp314t-win_amd64.pyd", "shiboken6/msvcp140.dll"),
+    "pyside6_essentials": ("PySide6/QtCore.cp314t-win_amd64.pyd", "PySide6/Qt6Core.dll"),
+}
+_LINUX_GOOD = {
+    "shiboken6": (
+        "shiboken6/Shiboken.cpython-314t-x86_64-linux-gnu.so",
+        "shiboken6/libshiboken6.cpython-314t-x86_64-linux-gnu.so.6.11",
+    ),
+    "pyside6_essentials": ("PySide6/QtCore.cpython-314t-x86_64-linux-gnu.so", "PySide6/Qt/lib/libQt6Core.so.6"),
+}
+
+
+@pytest.mark.parametrize(("platform_tag", "good"), [("win_amd64", _WIN_GOOD), ("manylinux_2_34_x86_64", _LINUX_GOOD)])
+def test_pyside6_gate_accepts_a_genuine_cp314t_pair(tmp_path, platform_tag, good):
+    gate = _load_module("pyside6_wheel_gate")
+    for dist, files in good.items():
+        _fake_pyside_wheel(tmp_path, dist, platform_tag, files=files)
+    assert gate.check_dist(tmp_path, "6.11.2", platform_tag) == []
+    assert gate.main([str(tmp_path), "6.11.2", platform_tag]) == 0
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "problem"),
+    [
+        ({"tag": "cp310-abi3-win_amd64"}, "WHEEL tags"),
+        ({"files": ("PySide6/QtCore.pyd",)}, "without the cp314t suffix"),
+        ({"files": ("PySide6/QtCore.cp314t-win_amd64.pyd", "PySide6/pyside6.abi3.dll")}, "abi3"),
+        ({"files": ("PySide6/QtCore.cp314t-win_amd64.pyd",), "licence": False}, "LGPL-3.0-only.txt missing"),
+        ({"files": ()}, "no extension modules"),
+    ],
+)
+def test_pyside6_gate_refuses_a_wheel_that_is_not_genuine_cp314t(tmp_path, kwargs, problem):
+    gate = _load_module("pyside6_wheel_gate")
+    _fake_pyside_wheel(tmp_path, "shiboken6", "win_amd64", files=_WIN_GOOD["shiboken6"])
+    _fake_pyside_wheel(tmp_path, "pyside6_essentials", "win_amd64", **kwargs)
+    problems = gate.check_dist(tmp_path, "6.11.2", "win_amd64")
+    assert any(problem in p for p in problems), problems
+    assert gate.main([str(tmp_path), "6.11.2", "win_amd64"]) == 1
+
+
+def test_pyside6_gate_requires_exactly_the_two_wheels_and_the_right_version(tmp_path):
+    gate = _load_module("pyside6_wheel_gate")
+    _fake_pyside_wheel(tmp_path, "shiboken6", "win_amd64", files=_WIN_GOOD["shiboken6"])
+    assert any("expected wheels" in p for p in gate.check_dist(tmp_path, "6.11.2", "win_amd64"))
+    _fake_pyside_wheel(tmp_path, "pyside6_essentials", "win_amd64", files=_WIN_GOOD["pyside6_essentials"])
+    assert any("expected shiboken6-6.12.0" in p for p in gate.check_dist(tmp_path, "6.12.0", "win_amd64"))
+    assert gate.main([]) == 2
+    with pytest.raises(ValueError, match="no known extension suffix"):
+        gate.extension_suffix("macosx_11_0_arm64")
+
+
+def test_pyside6_gate_ignores_other_builds_wheels_but_not_a_second_pyside_pair(tmp_path):
+    """dist/ is shared with the triton/TensorRT builds, so only the PySide6 pair is gated."""
+    gate = _load_module("pyside6_wheel_gate")
+    for dist, files in _WIN_GOOD.items():
+        _fake_pyside_wheel(tmp_path, dist, "win_amd64", files=files)
+    (tmp_path / "triton_windows-3.8.0.post29-cp314-cp314t-win_amd64.whl").write_bytes(b"")
+    assert [w.name.split("-", 1)[0] for w in gate._pyside_wheels(tmp_path)] == ["pyside6_essentials", "shiboken6"]
+    assert gate.check_dist(tmp_path, "6.11.2", "win_amd64") == []
+    assert gate.main([str(tmp_path), "6.11.2", "win_amd64"]) == 0
+    # A stale PySide6 build in the same directory still fails: exactly one wheel per dist.
+    (tmp_path / "old").mkdir()
+    stale = _fake_pyside_wheel(tmp_path / "old", "shiboken6", "win_amd64", files=_WIN_GOOD["shiboken6"])
+    stale.rename(tmp_path / stale.name.replace("6.11.2", "6.10.3"))
+    assert any("expected wheels" in p for p in gate.check_dist(tmp_path, "6.11.2", "win_amd64"))
+
+
+def _fake_qt_modules(monkeypatch, version: str) -> list[str]:
+    """Stand-ins for PySide6 and napari so the smoke script's control flow runs without Qt."""
+    import types
+
+    calls: list[str] = []
+    pyside = types.ModuleType("PySide6")
+    pyside.__version__ = version
+    pyside.__file__ = "PySide6/__init__.py"
+    monkeypatch.setitem(sys.modules, "PySide6", pyside)
+    for sub in ("QtCore", "QtGui", "QtOpenGL", "QtOpenGLWidgets", "QtSvg", "QtSvgWidgets", "QtTest", "QtWidgets"):
+        mod = types.ModuleType(f"PySide6.{sub}")
+        setattr(pyside, sub, mod)
+        monkeypatch.setitem(sys.modules, f"PySide6.{sub}", mod)
+    pyside.QtCore.qVersion = lambda: version
+
+    class Viewer:
+        def __init__(self, show):
+            calls.append(f"Viewer(show={show})")
+
+        def add_image(self, data):
+            calls.append(f"add_image{data.shape}")
+
+        def close(self):
+            calls.append("close")
+
+    napari = types.ModuleType("napari")
+    napari.__version__ = "0.9.2"
+    napari.Viewer = Viewer
+    qt = types.ModuleType("napari.qt")
+    qt.get_qapp = lambda: calls.append("get_qapp") or object()
+    napari.qt = qt
+    monkeypatch.setitem(sys.modules, "napari", napari)
+    monkeypatch.setitem(sys.modules, "napari.qt", qt)
+    return calls
+
+
+def test_pyside6_smoke_builds_a_viewer_unless_told_to_skip_it(monkeypatch):
+    pytest.importorskip("numpy")
+    smoke = _load_module("pyside6_smoke")
+    calls = _fake_qt_modules(monkeypatch, "6.11.2")
+    assert smoke.main(["6.11.2"]) == 0
+    assert calls == ["get_qapp", "Viewer(show=False)", "add_image(8, 8)", "close"]
+    calls.clear()
+    assert smoke.main(["6.11.2", "--skip-viewer"]) == 0
+    assert calls == ["get_qapp"]
+
+
+def test_pyside6_smoke_fails_on_a_version_mismatch(monkeypatch):
+    pytest.importorskip("numpy")
+    smoke = _load_module("pyside6_smoke")
+    calls = _fake_qt_modules(monkeypatch, "6.10.3")
+    assert smoke.main(["6.11.2"]) == 1
+    assert calls == []
+
+
+def test_pyside6_smoke_needs_an_interpreter_that_reports_the_gil(monkeypatch):
+    smoke = _load_module("pyside6_smoke")
+    monkeypatch.delattr(sys, "_is_gil_enabled", raising=False)
+    assert smoke.main(["6.11.2"]) == 1
 
 
 def _load_renderer():

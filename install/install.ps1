@@ -881,7 +881,7 @@ if ($Dev) {
 $oldErrorAction = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
 
-# Python 3.14 / 3.14t: pre-install pylibCZIrw 6.0.1+py314.fork from the
+# Python 3.14 / 3.14t: pre-install pylibCZIrw 6.1.0+py314.fork from the
 # derekthirstrup fork release because Zeiss/pylibCZIrw has no cp314 or
 # cp314t wheels on PyPI yet. bioio-czi will then resolve its transitive
 # dep as already satisfied. Remove once upstream ships cp314/cp314t.
@@ -936,14 +936,14 @@ $archAMD64 = ($actualPyBits -eq 64) -and ($actualPyArch -in @("amd64", "x86_64")
 if (($actualPyMinor -eq "3.14" -or $actualPyMinor -eq "3.14t") -and $archAMD64) {
     if ($actualPyMinor -eq "3.14t") {
         $pylibczirwAbi = "cp314t"
-        $expectedSha = "c8ab9d1a4de4af507be41b9c9b64a51c02f68af62b25df551ae59cd86ab4baf7"
+        $expectedSha = "8e26ad832edffcd2410e929e21b80bc47f68372cf0bcd823e37fb3d419c403cb"
     } else {
         $pylibczirwAbi = "cp314"
-        $expectedSha = "d966a571b9a19bbb4a2ad1ff8a730d8264fddf315a9009ae4fbe482ef9022337"
+        $expectedSha = "9722c4d17acd7606c7b6e3903dafee182f8697d55ee55429627429128015f3aa"
     }
-    $pylibczirwWheelName = "pylibczirw-6.0.1+py314.fork-cp314-${pylibczirwAbi}-win_amd64.whl"
-    $pylibczirwWheel = "https://github.com/derekthirstrup/pylibczirw/releases/download/v6.0.1%2Bpy314/$pylibczirwWheelName"
-    Write-Host "  Pre-installing pylibCZIrw 6.0.1+py314.fork ($pylibczirwAbi wheel from fork)..." -ForegroundColor Cyan
+    $pylibczirwWheelName = "pylibczirw-6.1.0+py314.fork-cp314-${pylibczirwAbi}-win_amd64.whl"
+    $pylibczirwWheel = "https://github.com/derekthirstrup/pylibczirw/releases/download/v6.1.0%2Bpy314/$pylibczirwWheelName"
+    Write-Host "  Pre-installing pylibCZIrw 6.1.0+py314.fork ($pylibczirwAbi wheel from fork)..." -ForegroundColor Cyan
     $tmpWheel = Join-Path $env:TEMP $pylibczirwWheelName
     try {
         Invoke-WebRequest -Uri $pylibczirwWheel -OutFile $tmpWheel -UseBasicParsing
@@ -1025,13 +1025,15 @@ if (($actualPyMinor -eq "3.14t") -and $archAMD64) {
     }
 }
 
-# pywin32 (napari transitive on Windows). cp314t-only, Windows-only.
-# Piggybacks on the cupy fork release. SHA from PYWIN32_CP314T_SHA256["win_amd64"].
+# pywin32 (mcp and napari on Windows). cp314t-only, Windows-only. A genuine
+# cp314t wheel source-built from mhammond/pywin32 tag b312 by
+# build-freethreaded-wheels.yml (build-pywin32); a retagged cp314 wheel imports
+# python314.dll and cannot load. SHA from PYWIN32_CP314T_SHA256["win_amd64"].
 if (($actualPyMinor -eq "3.14t") -and $archAMD64) {
-    $pywin32Sha = "48e98eb349eaefc62baeb95bd346a77948464c61ae0b6a71b7be2bad5892625f"
-    $pywin32WheelName = "pywin32-311-cp314-cp314t-win_amd64.whl"
-    $pywin32Wheel = "https://github.com/derekthirstrup/cupy/releases/download/v14.0.1%2Bpy314/$pywin32WheelName"
-    Write-Host "  Pre-installing pywin32 311 from fork release (cp314t wheel for win_amd64)..." -ForegroundColor Cyan
+    $pywin32Sha = "7966f44e33d8a2c4c4d69d0333313ad6a268ed7561b62e06f2073e4a3f55cd60"
+    $pywin32WheelName = "pywin32-312-cp314-cp314t-win_amd64.whl"
+    $pywin32Wheel = "https://github.com/derekthirstrup/bfs2-wheels/releases/download/freethreaded-wheels-v1/$pywin32WheelName"
+    Write-Host "  Pre-installing pywin32 312 source-built cp314t wheel (win_amd64)..." -ForegroundColor Cyan
     $tmpWheel = Join-Path $env:TEMP $pywin32WheelName
     try {
         Invoke-WebRequest -Uri $pywin32Wheel -OutFile $tmpWheel -UseBasicParsing
@@ -1060,24 +1062,77 @@ if (($actualPyMinor -eq "3.14t") -and $archAMD64) {
     }
 }
 
-# Qt binding (napari GUI dep): ships only an abi3 wheel; uv rejects abi3 on
-# cp314t. This used to fetch a repackaged Qt wheel from our own fork release —
-# that binding was GPL-3.0, so hosting it made this project a distributor of
-# GPL binaries, contradicting the BSD-3-Clause licence. The LGPL replacement
-# has no cp314t wheel published, so there is nothing to pre-install here.
-# Mirrors _preinstall_pyside6_py314's empty-SHA path in bfs2_installer.py:
-# skip-with-warning, never fatal. See PYSIDE6_CP314T_SHA256 there for how to
-# publish one.
+# PySide6 (napari's Qt binding). cp314t-only, win_amd64-only. Qt for Python
+# publishes only abi3 wheels, which a free-threaded interpreter cannot load (a
+# retagged one still fails on import), so this pre-installs the shiboken6 +
+# PySide6_Essentials wheels source-built for cp314t by
+# build-freethreaded-wheels.yml (build-pyside6-windows). Both are LGPL-3.0; never
+# put PyQt6 (GPL-3.0) here. SHAs from PYSIDE6_CP314T_SHA256["win_amd64"] in
+# bfs2_installer.py. Mirrors _preinstall_pyside6_py314.
+$qtPreinstalled = $false
+if (($actualPyMinor -eq "3.14t") -and $archAMD64) {
+    $pysideVersion = "6.11.2"
+    $pysideShas = [ordered]@{
+        "shiboken6" = "078fb32cfed3264c96fb2e8c335d2bd13ee43346935f1af488489ec271a7697c"
+        "pyside6_essentials" = "5eb96646d88b76d52ac5a3fcb3c8424d441dc32d5447f13dd2ec554b7cbb3be4"
+    }
+    Write-Host "  Pre-installing PySide6 $pysideVersion source-built cp314t wheels (shiboken6 + PySide6_Essentials, win_amd64)..." -ForegroundColor Cyan
+    $pysideFiles = @()
+    foreach ($dist in $pysideShas.Keys) {
+        $wheelName = "$dist-$pysideVersion-cp314-cp314t-win_amd64.whl"
+        $wheelUrl = "https://github.com/derekthirstrup/bfs2-wheels/releases/download/freethreaded-wheels-v1/$wheelName"
+        $tmpWheel = Join-Path $env:TEMP $wheelName
+        try {
+            Invoke-WebRequest -Uri $wheelUrl -OutFile $tmpWheel -UseBasicParsing
+        } catch {
+            Write-Host "  ERROR: $dist cp314t wheel download failed: $_" -ForegroundColor Red
+            $ErrorActionPreference = $oldErrorAction
+            throw "$dist cp314t download failed (url: $wheelUrl)"
+        }
+        $actualSha = (Get-FileHash -Path $tmpWheel -Algorithm SHA256).Hash.ToLower()
+        if ($actualSha -ne $pysideShas[$dist]) {
+            Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
+            Write-Host "  ERROR: $dist cp314t wheel SHA256 mismatch - refusing to install." -ForegroundColor Red
+            Write-Host "    Expected: $($pysideShas[$dist])" -ForegroundColor Red
+            Write-Host "    Actual:   $actualSha" -ForegroundColor Red
+            $ErrorActionPreference = $oldErrorAction
+            throw "$dist cp314t SHA256 mismatch"
+        }
+        Write-Host "  SHA256 verified ($dist)" -ForegroundColor Green
+        $pysideFiles += $tmpWheel
+    }
+    # --no-deps: Essentials' shiboken6==X must not send uv to PyPI's abi3 shiboken6.
+    & uv pip install --no-deps @pysideFiles 2>&1 | Write-Host
+    $installRC = $LASTEXITCODE
+    $pysideFiles | ForEach-Object { Remove-Item -Force $_ -ErrorAction SilentlyContinue }
+    if ($installRC -ne 0) {
+        Write-Host "  ERROR: PySide6 cp314t pre-install failed" -ForegroundColor Red
+        $ErrorActionPreference = $oldErrorAction
+        throw "PySide6 cp314t pre-install failed"
+    }
+    $qtPreinstalled = $true
+}
+
+# The PySide6 dist itself ships only abi3 wheels, and its meta wheel would also
+# demand the abi3-only PySide6_Addons, so on cp314t it always leaves the resolve.
+# Gated on the interpreter ALONE: that holds on arm64 as much as amd64, and an
+# arch gate would let a 3.14t arm64 install fall through to an unsatisfiable
+# resolve. Matches install.sh's qt_override_args gate.
 $qtOverrideArgs = @()
-# Gated on the interpreter ALONE, unlike the fork-wheel pre-installs above which
-# are also arch-gated because they fetch win_amd64 wheels. Nothing is fetched
-# here, and the reason no Qt binding is installable is abi3: PySide6 publishes
-# abi3-only wheels for every version this project's constraint allows, and a
-# free-threaded build cannot load one. That holds on arm64 as much as amd64, so
-# an arch gate would let a 3.14t arm64 install fall through to the same
-# unsatisfiable resolve. Matches install.sh's qt_override_args gate.
-if ($actualPyMinor -eq "3.14t") {
-    Write-Host "  Skipping Qt binding pre-install: no cp314t wheel published." -ForegroundColor Yellow
+if (($actualPyMinor -eq "3.14t") -and $qtPreinstalled) {
+    # Only pyside6 is suppressed: napari[pyside6]'s extra then adds nothing, so
+    # napari resolves against the pre-installed PySide6_Essentials, and pyproject's
+    # napari[pyside6] override (which merges with this file) still keeps nellie's
+    # napari[all] from pulling GPL PyQt6. Verified against uv.
+    $qtOverridesFile = Join-Path $env:TEMP "bfs2-cp314t-qt-overrides.txt"
+    @(
+        '# Generated by install.ps1 for cp314t win_amd64: PySide6_Essentials is pre-installed.',
+        '# An always-false marker removes the requirement from uv''s resolve.',
+        'pyside6 ; python_version < "0"'
+    ) | Set-Content -Path $qtOverridesFile -Encoding utf8
+    $qtOverrideArgs = @("--overrides", $qtOverridesFile)
+} elseif ($actualPyMinor -eq "3.14t") {
+    Write-Host "  Skipping Qt binding pre-install: no cp314t PySide6 build for this architecture." -ForegroundColor Yellow
     Write-Host "    The napari GUI will be unavailable on this free-threaded" -ForegroundColor Yellow
     Write-Host "    interpreter; headless processing is unaffected." -ForegroundColor Yellow
 
@@ -1093,7 +1148,7 @@ if ($actualPyMinor -eq "3.14t") {
     # its siblings are unaffected.
     $qtOverridesFile = Join-Path $env:TEMP "bfs2-no-qt-cp314t-overrides.txt"
     @(
-        '# Generated by install.ps1 for cp314t win_amd64, where no Qt wheel exists.',
+        '# Generated by install.ps1 for cp314t, where no PySide6 build exists for this architecture.',
         '# An always-false marker removes the requirement from uv''s resolve.',
         'pyside6 ; python_version < "0"',
         'napari ; python_version < "0"'

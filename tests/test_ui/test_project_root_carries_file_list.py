@@ -25,14 +25,15 @@ def _sidebar_source() -> str:
     return inspect.getsource(app.render_sidebar)
 
 
-def _statement_lines(source: str, needle: str) -> list[int]:
-    """Every line number where ``needle`` appears as code, not in a comment.
+def _switch_source() -> str:
+    """The one project-switch body both sidebar paths (and Claude's bfs_set_project) run."""
+    from bfs2.ui.streamlit_app import project_switch
 
-    All occurrences, not just the first: the sidebar has two project-switch
-    paths (typed input and Browse "Select This") and each must be checked on its
-    own. Recording only the first occurrence let the typed path satisfy the
-    assertion for both, so a regression in the browse path would pass unnoticed.
-    """
+    return inspect.getsource(project_switch.open_project)
+
+
+def _statement_lines(source: str, needle: str) -> list[int]:
+    """Every line number where ``needle`` appears as code, not in a comment."""
     lines: list[int] = []
     for lineno, line in enumerate(inspect.cleandoc(source).splitlines(), start=1):
         # Strip comments: the explanatory comment above the capture names
@@ -44,83 +45,44 @@ def _statement_lines(source: str, needle: str) -> list[int]:
 
 
 @pytest.mark.unit
-def test_file_list_is_captured_before_the_project_reset_clears_it():
-    """Test that BOTH project-switch paths capture csv_filepath before the reset.
+def test_both_sidebar_switch_paths_go_through_the_one_switch_function():
+    """The typed Project Root input and Browse "Select This" each open the project the same way.
 
-    The sidebar switches project root in two places -- the typed Project Root
-    input and the Browse "Select This" button -- and each clears project state.
-    Both are checked, pairwise, so a regression in either one fails.
+    They used to carry two copies of the switch body, checked pairwise here because a fix landed in
+    one copy only. Now both call ``open_project``, which the next tests check once.
     """
     source = _sidebar_source()
+    assert len(_statement_lines(source, "open_project(")) == 2
+    assert _statement_lines(source, "reset_project_state()") == []
+
+
+@pytest.mark.unit
+def test_file_list_is_captured_before_the_project_reset_clears_it():
+    """The switch captures csv_filepath before reset_project_state() clears it."""
+    source = _switch_source()
     captures = _statement_lines(source, 'carried_file_list = get_state("csv_filepath")')
     resets = _statement_lines(source, "reset_project_state()")
-
-    assert len(resets) == 2, (
-        f"Expected exactly two project-switch paths calling reset_project_state() "
-        f"(typed input and Browse 'Select This'); found {len(resets)} at lines "
-        f"{resets}. If a path was added or removed, this test must be updated to "
-        f"cover it -- an unchecked switch path is how the original bug shipped."
+    assert len(resets) == 1 and len(captures) == 1, (captures, resets)
+    assert captures[0] < resets[0], (
+        f"The capture at line {captures[0]} must come BEFORE reset_project_state() at line {resets[0]}, "
+        "which clears csv_filepath. Reading it afterwards always yields None."
     )
-    assert len(captures) == len(resets), (
-        f"Every project-switch path must capture the open file list before "
-        f"resetting: found {len(captures)} captures at {captures} for "
-        f"{len(resets)} resets at {resets}. A path without one writes an empty "
-        f"file_list_csv into the new project's CSV and Load Data comes up blank."
-    )
-    for index, (capture, reset) in enumerate(zip(captures, resets, strict=True)):
-        assert capture < reset, (
-            f"Switch path {index + 1}: the capture at line {capture} must come "
-            f"BEFORE reset_project_state() at line {reset}, which clears "
-            f"csv_filepath. Reading it afterwards always yields None."
-        )
 
 
 @pytest.mark.unit
 def test_no_project_switch_reads_csv_filepath_after_the_reset():
-    """Test that neither project-switch path re-reads csv_filepath post-reset.
-
-    The 'Create Project Dir' button also calls ensure_project_dir_synced, but it
-    is not preceded by a reset, so reading the live value there is correct. Only
-    the two switch paths must use the captured value.
-    """
-    source = inspect.cleandoc(_sidebar_source())
-    tree = ast.parse("if True:\n" + "\n".join("    " + ln for ln in source.splitlines()[1:]))
-
-    offenders: list[int] = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        if getattr(node.func, "id", None) != "ensure_project_dir_synced":
-            continue
-        for kw in node.keywords:
-            if kw.arg != "file_list_csv":
-                continue
-            # A live get_state(...) call is only acceptable where no reset precedes it.
-            if isinstance(kw.value, ast.Call) and getattr(kw.value.func, "id", "") == "get_state":
-                offenders.append(node.lineno)
-
-    carried = 0
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        if getattr(node.func, "id", None) != "ensure_project_dir_synced":
-            continue
-        for kw in node.keywords:
-            if kw.arg == "file_list_csv" and isinstance(kw.value, ast.Name):
-                if kw.value.id == "carried_file_list":
-                    carried += 1
-
-    assert carried == 2, (
-        f"Both project-switch paths must pass the captured file list to "
-        f"ensure_project_dir_synced; found {carried} doing so. Passing a live "
-        f"get_state('csv_filepath') there reads None, because the reset just "
-        f"cleared it."
-    )
-    assert len(offenders) <= 1, (
-        f"At most one ensure_project_dir_synced call (the Create Project Dir button, "
-        f"which has no preceding reset) may read csv_filepath live; found "
-        f"{len(offenders)} at lines {offenders}. The project-switch paths must pass "
-        f"the value captured before reset_project_state()."
+    """The switch passes the captured file list, never a live get_state(...) read after the reset."""
+    tree = ast.parse(_switch_source())
+    calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "ensure_project_dir_synced"
+    ]
+    assert len(calls) == 1
+    (keyword,) = [kw for kw in calls[0].keywords if kw.arg == "file_list_csv"]
+    assert isinstance(keyword.value, ast.Name) and keyword.value.id == "carried_file_list", (
+        "The switch must pass the captured file list to ensure_project_dir_synced. Passing a live "
+        "get_state('csv_filepath') there reads None, because the reset just cleared it."
     )
 
 

@@ -525,7 +525,12 @@ def render_features_page():
         st.success("Segmentation complete - ready for feature extraction")
 
     # Create tabs for organized settings
-    tabs = st.tabs(["Measurements", "Channels", "Timepoint Range", "Output Settings", "Performance"])
+    tabs = st.tabs(
+        ["Measurements", "Channels", "Timepoint Range", "Output Settings", "Performance"],
+        # Keyed, so the Claude assistant can open the tab of a setting it changes.
+        key="features_tab",
+        on_change="rerun",
+    )
 
     # ==================== MEASUREMENTS ====================
     with tabs[0]:

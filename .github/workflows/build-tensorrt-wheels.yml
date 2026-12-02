@@ -86,6 +86,16 @@ jobs:
           path: dist/*.whl
           if-no-files-found: error
 
+      # Rootless podman (a self-hosted runner) can leave files the container wrote on a sub-uid
+      # (100999) the runner user cannot delete, and the next job's checkout then fails. The build
+      # script chowns them back; this also recovers a run that died before it could.
+      - name: Return workspace files to the runner user
+        if: ${{ always() }}
+        run: |
+          if command -v podman >/dev/null 2>&1 && [ "$(podman info --format '{{.Host.Security.Rootless}}' 2>/dev/null)" = "true" ]; then
+            podman unshare chown -R 0:0 "$GITHUB_WORKSPACE"
+          fi
+
   windows:
     name: Build windows cp314t
     runs-on: ${{ inputs.self_hosted && vars.WINDOWS_RUNNER || 'windows-2022' }}

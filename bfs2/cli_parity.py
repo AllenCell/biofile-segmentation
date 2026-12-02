@@ -384,6 +384,7 @@ class CSVParityBFS2CLI:
         self.analytics = self._base.analytics
         self.examples = self._base.examples
         self.recipes = self._base.recipes
+        self.memory = self._base.memory
 
     def __getattr__(self, name: str) -> Any:
         """Delegate attribute access for base-CLI internals to the composed instance.

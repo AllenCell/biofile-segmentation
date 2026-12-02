@@ -115,9 +115,15 @@ def attach_to_job(job: JobState, progress_bar: Any, *, label: str) -> None:
     page re-attaches on its next render.
     """
     last_seq = 0
+    # Lazy: assistant_panel imports this module.
+    from .assistant_panel import assistant_press_waiting
 
     def _tick(j: JobState) -> None:
         nonlocal last_seq
+        if assistant_press_waiting():
+            # This run blocks on the job, so it would never take Claude's click (a Stop, say). Rerun
+            # as a user's click does: the job keeps going and the page re-attaches to it.
+            st.rerun()
         progress_bar.progress(j.progress(), text=j.current or f"Starting {label}...")
         for m in j.messages_after(last_seq):
             if m.level == "warning":
@@ -233,14 +239,24 @@ def sidebar_job_notices(project_root: Path | str) -> list[tuple[str, str, str]]:
     for job in jobs_for_project(project_root):
         page, label = JOB_PAGES.get(job.stage, ("home", job.stage))
         if job.is_active:
+            stage = job.details.get("stage")
             notices.append(
                 (
                     page,
-                    f"{label} is running in the background ({job.completed}/{job.total} done, "
-                    f"{job.elapsed() / 60:.0f} min elapsed).",
+                    f"{label} is running in the background ({job.completed}/{job.total} done"
+                    + (f", now {stage}" if stage else "")
+                    + f", {job.elapsed() / 60:.0f} min elapsed).",
                     "running",
                 )
             )
+        elif job.result.get("notice"):
+            # A run that reports a one-line outcome (Claude's runs) stays listed, so its result and
+            # folder are visible from every page and the app never looks stuck after it ends.
+            finished = datetime.fromtimestamp(job.finished_at or job.started_at).strftime("%H:%M")
+            # Green only for a clean outcome: a run that failed its QC or stopped is listed as a warning.
+            outcome = job.result.get("outcome", "ok")
+            kind = job.status if outcome == "ok" else str(outcome)
+            notices.append((page, f"{label} finished at {finished}. {job.result['notice']}", kind))
         elif not job.acknowledged:
             notices.append((page, f"{label} finished ({job.status}); its result has not been shown yet.", job.status))
     pending = _pending_pipeline_run(project_root)

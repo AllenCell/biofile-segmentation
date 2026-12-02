@@ -94,7 +94,7 @@ CP3_PACKAGES = [
     "cellpose>=3.1,<4.0",
     "bioio>=3.2",
     "bioio-nd2>=1.6",
-    "pylibczirw>=6.0.1,<7",
+    "pylibczirw>=6.1.0,<7",
     "bioio-ome-tiff>=1.4",
     "tifffile>=2026.2,<2027",
     "numpy>=2.0",
@@ -128,28 +128,31 @@ PYTORCH_PINS_BY_INDEX = {
 }
 
 # Upstream pylibCZIrw on PyPI does not yet ship cp314 / cp314t wheels. The
-# derekthirstrup/pylibczirw v6.0.1+py314 fork release publishes both ABIs for
-# all three supported platforms; the installer picks one based on the venv
-# interpreter's free-threaded build. SHA256s pinned per asset — the installer
-# refuses to use any wheel whose hash doesn't match. Remove this whole block
+# derekthirstrup/pylibczirw v6.1.0+py314 fork release publishes both ABIs for
+# all three supported platforms, built from the unmodified upstream v6.1.0 tag
+# (only the version string carries the +py314.fork label); the installer picks
+# one based on the venv interpreter's free-threaded build. The cp314t wheels are
+# genuine free-threaded builds, but the extension does not declare that it can
+# run without the GIL, so importing it turns the GIL back on. SHA256s pinned
+# per asset — the installer refuses to use any wheel whose hash doesn't match. Remove this whole block
 # once Zeiss/pylibCZIrw publishes cp314/cp314t wheels on PyPI.
 # Tag contains '+' (PEP 440 local version); GitHub requires it percent-encoded
 # in the download URL path but the asset filenames themselves keep the literal
 # '+'.
-PYLIBCZIRW_CP314_RELEASE = "https://github.com/derekthirstrup/pylibczirw/releases/download/v6.0.1%2Bpy314"
-PYLIBCZIRW_CP314_VERSION = "6.0.1+py314.fork"
+PYLIBCZIRW_CP314_RELEASE = "https://github.com/derekthirstrup/pylibczirw/releases/download/v6.1.0%2Bpy314"
+PYLIBCZIRW_CP314_VERSION = "6.1.0+py314.fork"
 PYLIBCZIRW_CP314_SHA256: dict[str, str] = {
-    "win_amd64": "d966a571b9a19bbb4a2ad1ff8a730d8264fddf315a9009ae4fbe482ef9022337",
-    "manylinux_2_39_x86_64": "c605f3a40880cdafa7b2d3d2762e0be2065eff470918947f6fef4f536997dd5b",
-    "macosx_11_0_arm64": "c96ce9b19d5c6ff74ff6260d8098bab49105f10cb3ffedd1e5a9cf6658372b14",
+    "win_amd64": "9722c4d17acd7606c7b6e3903dafee182f8697d55ee55429627429128015f3aa",
+    "manylinux_2_39_x86_64": "b50ffd70e9ee99f2b0d5d5c6dffc66d0748c15bb3a855f021a4ed259f9df4f83",
+    "macosx_11_0_arm64": "312746656679209662fd47b737367f6a32fa867cc08bf14f24b5f514f9c6da53",
 }
 # Free-threaded (cp314t) wheels live in the same fork release as cp314, just
 # with a different ABI tag in the filename. Keep dicts separate so a future
 # rebuild of one ABI doesn't require touching the other's hashes.
 PYLIBCZIRW_CP314T_SHA256: dict[str, str] = {
-    "win_amd64": "c8ab9d1a4de4af507be41b9c9b64a51c02f68af62b25df551ae59cd86ab4baf7",
-    "manylinux_2_39_x86_64": "1d6470cadebc747a3de371308cd27f26fcd1f7d2df0c4c84af2df44b9cae453a",
-    "macosx_11_0_arm64": "8ea9b1b857cd5810dc40dc820a8239dc9fdf95fbfc8aae765f57c59fefde365a",
+    "win_amd64": "8e26ad832edffcd2410e929e21b80bc47f68372cf0bcd823e37fb3d419c403cb",
+    "manylinux_2_39_x86_64": "1ff1e8a7e37f2e82844798341a53d37b47ef9c1c9ea7ea2648558c4b43e7be3f",
+    "macosx_11_0_arm64": "8021104e058307b1e29a19acbbb3cfa4449c3cfc5b47e9157d7b7db70d4336d0",
 }
 
 # aicspylibczi (GPL-3.0) used to be pre-installed here from a fork release to
@@ -158,15 +161,6 @@ PYLIBCZIRW_CP314T_SHA256: dict[str, str] = {
 # ``bfs2.io.czi_reader`` — and bioio-czi itself is now the opt-in ``[czi]``
 # extra, so the default install redistributes no GPL wheels. Anyone opting into
 # ``[czi]`` on 3.14 resolves aicspylibczi from PyPI (or builds it) themselves.
-
-# Release holding the cp314t fork wheels that PyPI still lacks (pywin32,
-# opencv-python-headless, PySide6 when pinned). It was created for the cupy fork,
-# which cupy-cuda13x 14.2.0's upstream cp314t wheels have since replaced.
-#
-# Tag contains '+' (PEP 440 local version); GitHub requires it
-# percent-encoded in the download URL path but the asset filenames
-# themselves keep the literal '+'.
-FORK_CP314_RELEASE = "https://github.com/derekthirstrup/cupy/releases/download/v14.0.1%2Bpy314"
 
 # opencv-python-headless ships only abi3 wheels, 5.0.x included
 # (cp37-abi3-win_amd64). On Windows free-threaded CPython 3.14t there is
@@ -220,42 +214,65 @@ OPENCV_CP314T_SHA256: dict[str, str] = {
     OPENCV_CP314T_LINUX_PLATFORM_TAG: ("aa1fd5be64ce66c049e7d7dc77f6e61c87677ecb058a212c2ebb3d64bfba2171"),
 }
 
-# napari (a bfs2[label-free] runtime dep) pulls pywin32 on Windows.
-# pywin32 311 ships per-Python-version wheels (cp38-cp314) but no
-# cp314t — its C extension binds the Windows API and hasn't been
-# audited for free-threading. Same retag pattern as opencv: rewrite
-# the wheel Tag from cp314-cp314-win_amd64 to cp314-cp314t-win_amd64.
-# CPython will re-enable the GIL when pywin32 imports — fine for
-# BFS2 since pywin32 is used by napari for Windows-specific file/
-# process ops, not concurrency primitives. Linux installs don't need
-# pywin32 (it's Windows-only). Remove this block once pywin32
-# publishes a proper cp314t wheel.
-PYWIN32_CP314_RELEASE = FORK_CP314_RELEASE
-PYWIN32_CP314T_VERSION = "311"
+# pywin32 on Windows 3.14t. mcp (the Claude assistant) imports pywintypes,
+# win32api, win32con and win32job at import time on Windows, and napari uses
+# pywin32 too. PyPI ships cp39-cp315 GIL wheels and no cp314t, and a retagged
+# cp314 wheel cannot work: its .pyd files import python314.dll, which a
+# free-threaded interpreter does not ship ("DLL load failed while importing
+# _win32sysloader"). So _preinstall_pywin32_py314 installs a genuine cp314t
+# wheel SOURCE-BUILT from the official mhammond/pywin32 tag b312 (the same 312
+# the 3.13/3.14 locks pin) by build-freethreaded-wheels.yml (build-pywin32) and
+# published to the freethreaded release. b312 does not declare free-threading
+# support, so CPython re-enables the GIL when pywin32 is imported. Linux
+# installs don't need pywin32. Remove this block once pywin32 publishes a
+# cp314t wheel on PyPI.
+PYWIN32_CP314T_VERSION = "312"
 PYWIN32_CP314T_SHA256: dict[str, str] = {
-    "win_amd64": "48e98eb349eaefc62baeb95bd346a77948464c61ae0b6a71b7be2bad5892625f",
+    # Source-built from mhammond/pywin32 @ b312 (2a277cb5552756c2b4d42b524dc36d25e0bb6354)
+    # by build-freethreaded-wheels.yml (only=pywin32, run 37843662055), import-gated
+    # under 3.14t on windows-2022.
+    "win_amd64": "7966f44e33d8a2c4c4d69d0333313ad6a268ed7561b62e06f2073e4a3f55cd60",
 }
 
-# PySide6 ships only abi3 wheels (cp310-abi3); uv refuses abi3 on cp314t.
-# Source-building it requires qmake + the full Qt SDK, which is not available
-# on user machines. Same retag pattern as opencv: rewrite the Tag to
-# cp314-cp314t. The wheel bundles pre-built Qt6 binaries that work
-# cross-version because they're pure C++ — the Python layer is what the Tag
-# controls. CPython will re-enable the GIL on import (same as
-# opencv/cupy/pywin32), fine since napari uses Qt as a GUI layer, not a
-# concurrency primitive.
+# PySide6 (napari's Qt binding) on 3.14t. Qt for Python publishes only abi3
+# wheels (cp310-abi3 for 6.11; checked through 6.12.0), and a free-threaded
+# interpreter cannot load them: Python.h rejects Py_LIMITED_API together with
+# Py_GIL_DISABLED, and the Windows abi3 build links python3.dll, which 3.14t does
+# not ship. Retagging the wheel therefore cannot work, for the same reason it
+# failed for triton-windows and pywin32. _preinstall_pyside6_py314 installs
+# shiboken6 + PySide6_Essentials wheels SOURCE-BUILT from the official
+# pyside-setup tag with --limited-api=no under 3.14t (install/wheel_builds/
+# pyside6_windows.ps1 / pyside6_linux.sh, run by build-freethreaded-wheels.yml)
+# and published to the freethreaded release. Essentials holds every Qt module
+# napari, vispy and BFS2 import (Core, Gui, Widgets, Svg, OpenGL, OpenGLWidgets,
+# Test); the PySide6 meta wheel would also require PySide6_Addons, so on 3.14t the
+# resolve takes plain napari instead of napari[pyside6] (see _uv_overrides_text).
+# The generated modules declare Py_MOD_GIL_USED, so CPython re-enables the GIL
+# when PySide6 is imported. Both wheels are LGPL-3.0 (licence texts in their
+# .dist-info); never populate this with PyQt6, which is GPL-3.0. Remove this
+# block once Qt for Python publishes cp314t wheels (PYSIDE-2221).
 #
-# NOTE: no cp314t PySide6 wheel has been published to the release yet, so the
-# SHA map is intentionally empty and the pre-install step logs and skips
-# (non-fatal) on 3.14t. This replaced a PyQt6 wheel that we repackaged and
-# redistributed from our own release — PyQt6 is GPL-3.0, so hosting it made
-# this project a distributor of GPL binaries. Populate this map only with a
-# PySide6 (LGPL) wheel. Remove this block once PySide6 publishes cp314t.
-PYSIDE6_CP314_RELEASE = FORK_CP314_RELEASE
 # Must satisfy the `pyside6` requirement in pyproject.toml, which excludes the
-# napari-incompatible 6.11.0/6.11.1 (see tests/test_installer_build.py).
-PYSIDE6_CP314T_VERSION = "6.10.3"
-PYSIDE6_CP314T_SHA256: dict[str, str] = {}
+# napari-incompatible 6.11.0/6.11.1 (see tests/test_installer_build.py), and
+# matches the py314 locks.
+PYSIDE6_CP314T_VERSION = "6.11.2"
+# Install order: PySide6_Essentials requires shiboken6==PYSIDE6_CP314T_VERSION.
+PYSIDE6_CP314T_DISTS = ("shiboken6", "pyside6_essentials")
+# platform tag -> {wheel-name prefix -> SHA256}. A platform absent here has no
+# Qt binding on 3.14t, and napari leaves the resolve there.
+PYSIDE6_CP314T_SHA256: dict[str, dict[str, str]] = {
+    # Source-built from pyside-setup v6.11.2 (24627cd36e1593adf22eb1f2950e4248e7bcc1ec)
+    # by build-freethreaded-wheels.yml on the self-hosted runners: Linux in run
+    # 37852823819 (only=pyside6), Windows in run 37853578315 (only=pyside6-windows).
+    "win_amd64": {
+        "shiboken6": "078fb32cfed3264c96fb2e8c335d2bd13ee43346935f1af488489ec271a7697c",
+        "pyside6_essentials": "5eb96646d88b76d52ac5a3fcb3c8424d441dc32d5447f13dd2ec554b7cbb3be4",
+    },
+    "manylinux_2_34_x86_64": {
+        "shiboken6": "84f50a41095ec9093a0c8139b93d2e865b9d9a86371217c1cae9b0abbe8d8463",
+        "pyside6_essentials": "8ec071c7161e5c79ed6e14b78e534068da8c503d100d393ad3a699b41fc4ebc1",
+    },
+}
 
 # cp_measure (feature extraction) pulls in mahotas, a C++ extension. PyPI ships
 # mahotas win_amd64 wheels only through cp312, so on Windows Python 3.13/3.14 uv
@@ -373,13 +390,15 @@ CENTROSOME_SHA256: dict[str, dict[str, str]] = {
 # source-builds where a compiler exists). Drop a package (and clear its pin) as
 # soon as PyPI ships its cp314t wheel — then 3.14t resolves it directly.
 #
-# RE-PIN AFTER EVERY WORKFLOW RUN. build-freethreaded-wheels.yml re-uploads all
-# four assets, so a run dispatched to rebuild ONE package (the 2026-06-25 triton
-# 3.7.0.post26 rebuild) silently replaces the other three too. Only the triton
-# pin was updated that day and these four went stale — invisible because the
-# host below 404'd first, so the download never got far enough to check them.
-# The wheels are staged into the installer by build-installer.yml and the
-# bundled copy is SHA-verified, so a stale pin now fails loudly instead.
+# build-freethreaded-wheels.yml used to re-upload all four assets on every run,
+# so a run dispatched to rebuild ONE package (the 2026-06-25 triton 3.7.0.post26
+# rebuild) silently replaced the other three too. Only the triton pin was
+# updated that day and these four went stale — invisible because the host below
+# 404'd first, so the download never got far enough to check them. Its publish
+# job now refuses to replace an asset that is already published, and `only`
+# builds a single package. The wheels are staged into the installer by
+# build-installer.yml and the bundled copy is SHA-verified, so a stale pin fails
+# loudly.
 FREETHREADED_WHEELS_RELEASE = f"https://github.com/{PUBLIC_WHEEL_REPO}/releases/download/freethreaded-wheels-v1"
 FREETHREADED_WHEELS: dict[str, dict[str, object]] = {
     "zstandard": {
@@ -535,6 +554,22 @@ IS_MACOS = platform.system() == "Darwin"
 _MACHINE = platform.machine().lower()
 IS_X86_64 = _MACHINE in ("x86_64", "amd64")
 IS_ARM64 = _MACHINE in ("aarch64", "arm64")
+
+
+def _pyside6_cp314t_platform_tag() -> str | None:
+    """Return this machine's platform tag when a cp314t PySide6 build is pinned for it.
+
+    None means 3.14t has no Qt binding here, so napari leaves the resolve.
+    """
+    if IS_X86_64 and IS_WINDOWS:
+        tag = "win_amd64"
+    elif IS_X86_64 and IS_LINUX:
+        tag = "manylinux_2_34_x86_64"
+    else:
+        return None
+    return tag if PYSIDE6_CP314T_SHA256.get(tag) else None
+
+
 PYTHON_VERSIONS = ALL_PYTHON_VERSIONS
 
 # What the GUI shows beside each version. The version strings are easy to
@@ -1057,11 +1092,14 @@ class BFS2Installer:
             # before uv's main resolve runs:
             #
             # All platforms (Linux + Windows):
-            #   - pylibCZIrw                 (CZI reader, Cython source-built)
+            #   - pylibCZIrw                 (CZI reader, pybind11 extension)
             #   - opencv-python-headless     (rebuilt with PR #1051's patch)
             #
             # Windows-only:
-            #   - pywin32, PySide6  (Windows-specific deps, retagged wheels)
+            #   - pywin32  (source-built cp314t)
+            #
+            # Wherever PYSIDE6_CP314T_SHA256 pins a build: shiboken6 +
+            # PySide6_Essentials (source-built cp314t), napari's Qt binding.
             #
             # cupy-cuda13x resolves from PyPI: 14.2.0 ships cp314t wheels for
             # Linux and Windows.
@@ -1070,23 +1108,25 @@ class BFS2Installer:
             # declared free-threading-safe upstream, so CPython will
             # auto-re-enable the GIL when they import. BFS2's own code
             # still benefits from free-threading until that point.
+            qt_tag = _pyside6_cp314t_platform_tag()
+            qt_note = f"; PySide6 {PYSIDE6_CP314T_VERSION} for the napari viewer" if qt_tag else ""
             self.log(
                 "  NOTE: Python 3.14t (free-threaded) selected. Fork "
                 "wheels for cp314t-missing deps will be pre-installed: "
                 "pylibCZIrw + opencv-python-headless on "
-                "all platforms; pywin32 on Windows only. CuPy 14.2 and "
+                f"all platforms; pywin32 on Windows only{qt_note}. CuPy 14.2 and "
                 "Torch 2.14.1 have upstream cp314t wheels and "
                 "installs normally. Some packages haven't declared "
                 "free-threading safety yet, so CPython will auto-re-enable "
                 "the GIL when they're imported."
             )
-            if not PYSIDE6_CP314T_SHA256:
+            if not qt_tag:
                 self.log(
-                    "  NOTE: No cp314t PySide6 wheel is pinned yet, so PySide6 "
-                    "and napari will be dropped from this install and the "
-                    "napari viewer will be unavailable on 3.14t. Headless "
-                    "processing is unaffected. Use Python 3.13 or 3.14 if you "
-                    "need the viewer."
+                    "  NOTE: No cp314t PySide6 build is published for "
+                    f"{platform.system()}-{platform.machine()}, so PySide6 and "
+                    "napari will be dropped from this install and the napari "
+                    "viewer will be unavailable on 3.14t. Headless processing is "
+                    "unaffected. Use Python 3.13 or 3.14 if you need the viewer."
                 )
 
     def _step_install_uv(self):
@@ -1681,9 +1721,9 @@ class BFS2Installer:
         # opencv ships only abi3 wheels which uv rejects on cp314t. Pre-install
         # a repackaged copy whose Tag has been rewritten to cp314-cp314t.
         self._preinstall_opencv_py314(venv_dir, bfs_dir)
-        # pywin32 (napari transitive on Windows) — same retag situation.
+        # pywin32 (mcp and napari on Windows): a source-built cp314t wheel.
         self._preinstall_pywin32_py314(venv_dir, bfs_dir)
-        # PySide6 (napari GUI dep) — same abi3 retag situation as opencv.
+        # PySide6 (napari's Qt binding): source-built cp314t shiboken6 + Essentials.
         self._preinstall_pyside6_py314(venv_dir, bfs_dir)
         # triton-windows ([compile] extra) has no cp314t wheel on PyPI; pre-install
         # a source-built cp314t wheel so torch.compile/TRT work on 3.14t Windows.
@@ -2073,108 +2113,86 @@ class BFS2Installer:
             self._mark_preinstalled("pylibCZIrw")
 
     def _preinstall_pyside6_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
-        """Install a PySide6 cp314t wheel from the fork release.
+        """Install the source-built cp314t shiboken6 + PySide6_Essentials wheels.
 
-        PySide6 ships only abi3 wheels (cp310-abi3); uv refuses abi3 on cp314t.
-        Source-building it requires qmake + the full Qt SDK, which no user
-        machine has. Same retag pattern as opencv: rewrite the wheel Tag to
-        cp314-cp314t. CPython will re-enable the GIL when PySide6 imports —
-        fine since napari uses Qt as a GUI layer, not a concurrency primitive.
+        Qt for Python publishes only abi3 wheels, which a free-threaded
+        interpreter cannot load, and a retagged abi3 wheel still fails on import
+        (see PYSIDE6_CP314T_SHA256). build-freethreaded-wheels.yml builds the
+        official pyside-setup tag with --limited-api=no under 3.14t. Both wheels
+        are recorded as pre-installed so the main resolve keeps them, and
+        _uv_overrides_text then resolves napari without its pyside6 extra, whose
+        PySide6 meta wheel would also demand the abi3-only PySide6_Addons.
 
-        No cp314t PySide6 wheel has been published yet, so this logs and skips
-        (non-fatal) rather than failing the install: 3.13/3.14 resolve PySide6
-        normally from PyPI and are unaffected.
-
-        Remove this method once PySide6 publishes a proper cp314t wheel.
+        Where no build is pinned for this platform the step is non-fatal: it
+        marks pyside6 and napari unavailable, so the headless install completes
+        without the viewer. 3.13/3.14 resolve PySide6 from PyPI and skip this.
         """
         venv_py_minor = self._detect_venv_python_minor(venv_dir)
         if venv_py_minor != "3.14t":
             return
 
-        if not (IS_WINDOWS and IS_X86_64):
-            # Same reasoning as the no-SHA branch below: on 3.14t there is no
-            # installable PySide6 artifact for this platform either, so leaving
-            # it in the resolve would send uv into a qmake/Qt-SDK source build
-            # that always fails. Mark it unavailable so the headless install
-            # still completes with the GUI absent.
+        platform_tag = _pyside6_cp314t_platform_tag()
+        if platform_tag is None:
+            # pyside6 and napari[pyside6] are core dependencies, so leaving them
+            # in the resolve makes uv reject the abi3 wheel on cp314t and fall
+            # through to a qmake/Qt-SDK source build that always fails, taking
+            # the whole install with it. Mark both unavailable so the resolve
+            # skips them and the headless install still completes.
             self._mark_unavailable("pyside6")
             self._mark_unavailable("napari")
             self.log(
-                f"  Skipping PySide6 pre-install: no wheel for "
-                f"{platform.system()}-{platform.machine()}. The napari GUI will "
-                "be unavailable on this free-threaded interpreter; headless "
-                "processing is unaffected."
+                "  Skipping PySide6 pre-install: no genuine cp314t PySide6 build is "
+                f"published for {platform.system()}-{platform.machine()}. The napari "
+                "GUI will be unavailable on this free-threaded interpreter; headless "
+                "processing is unaffected. Use Python 3.13 or 3.14 for the viewer."
             )
             return
 
-        platform_tag = "win_amd64"
-
-        expected_sha = PYSIDE6_CP314T_SHA256.get(platform_tag)
-        if not expected_sha:
-            # Non-fatal by design — see PYSIDE6_CP314T_SHA256. The GUI stays
-            # unavailable on 3.14t until a wheel is published; headless
-            # processing is unaffected.
-            #
-            # Skipping the pre-install is not enough on its own: pyside6 and
-            # napari[pyside6] are core dependencies, so leaving them in the
-            # resolve makes uv reject the abi3 wheel on cp314t and fall through
-            # to a qmake/Qt-SDK source build that always fails, taking the whole
-            # install with it. Mark both unavailable so the resolve skips them
-            # and the headless install still completes. Plain napari is still
-            # pulled transitively by the napari-* plugins, just with no Qt
-            # binding, which is exactly the intended 3.14t state.
-            self._mark_unavailable("pyside6")
-            self._mark_unavailable("napari")
-            self.log(
-                f"  Skipping PySide6 pre-install: no cp314t wheel published for "
-                f"'{platform_tag}'. The napari GUI will be unavailable on this "
-                "free-threaded interpreter; headless processing is unaffected. "
-                "To enable it, repackage the abi3 wheel from PyPI with the Tag "
-                "rewritten to cp314-cp314t, publish it to "
-                f"{PYSIDE6_CP314_RELEASE}, and add the SHA256 to "
-                "PYSIDE6_CP314T_SHA256 in bfs2_installer.py."
-            )
-            return
-
-        wheel_filename = f"pyside6-{PYSIDE6_CP314T_VERSION}-cp314-cp314t-{platform_tag}.whl"
-        wheel_url = f"{PYSIDE6_CP314_RELEASE}/{wheel_filename}"
-
+        expected = PYSIDE6_CP314T_SHA256[platform_tag]
         self.log(
-            f"  Pre-installing PySide6 {PYSIDE6_CP314T_VERSION} from fork release (cp314t wheel for {platform_tag})..."
+            f"  Pre-installing PySide6 {PYSIDE6_CP314T_VERSION} source-built cp314t wheels "
+            f"(shiboken6 + PySide6_Essentials, {platform_tag})..."
         )
-
         with tempfile.TemporaryDirectory(prefix="pyside6_cp314t_") as tmpdir:
-            local_path = Path(tmpdir) / wheel_filename
-            self.log(f"  Downloading {wheel_url}")
-            try:
-                self._download_file(wheel_url, local_path)
-            except (OSError, urllib.error.URLError) as e:
-                raise RuntimeError(f"PySide6 cp314t wheel download failed: {e}\n  URL: {wheel_url}") from e
+            local_paths: list[str] = []
+            for dist in PYSIDE6_CP314T_DISTS:
+                wheel_filename = f"{dist}-{PYSIDE6_CP314T_VERSION}-cp314-cp314t-{platform_tag}.whl"
+                wheel_url = f"{FREETHREADED_WHEELS_RELEASE}/{wheel_filename}"
+                local_path = Path(tmpdir) / wheel_filename
+                self.log(f"  Downloading {wheel_url}")
+                try:
+                    self._download_file(wheel_url, local_path)
+                except (OSError, urllib.error.URLError) as e:
+                    raise RuntimeError(f"PySide6 cp314t wheel download failed: {e}\n  URL: {wheel_url}") from e
 
-            hasher = hashlib.sha256()
-            with local_path.open("rb") as fh:
-                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-                    hasher.update(chunk)
-            actual_sha = hasher.hexdigest()
-            if actual_sha != expected_sha:
-                raise RuntimeError(
-                    f"PySide6 cp314t wheel SHA256 mismatch — refusing to install.\n"
-                    f"  URL:      {wheel_url}\n"
-                    f"  Expected: {expected_sha}\n"
-                    f"  Actual:   {actual_sha}\n"
-                    "If you trust a new fork release, update "
-                    "PYSIDE6_CP314T_SHA256 in bfs2_installer.py."
-                )
-            self.log(f"  SHA256 verified ({actual_sha[:16]}...)")
+                hasher = hashlib.sha256()
+                with local_path.open("rb") as fh:
+                    for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                        hasher.update(chunk)
+                actual_sha = hasher.hexdigest()
+                if actual_sha != expected[dist]:
+                    raise RuntimeError(
+                        f"PySide6 cp314t wheel SHA256 mismatch — refusing to install.\n"
+                        f"  URL:      {wheel_url}\n"
+                        f"  Expected: {expected[dist]}\n"
+                        f"  Actual:   {actual_sha}\n"
+                        "If you trust a new build-pyside6 release asset, update "
+                        "PYSIDE6_CP314T_SHA256 in bfs2_installer.py."
+                    )
+                self.log(f"  SHA256 verified ({actual_sha[:16]}...)")
+                local_paths.append(str(local_path))
 
+            # --no-deps: the pair is complete, and Essentials' shiboken6==X
+            # requirement must not send uv to PyPI's abi3 shiboken6.
             result = _run(
-                [self._uv, "pip", "install", "--python", self._venv_python(venv_dir), str(local_path)],
+                [self._uv, "pip", "install", "--python", self._venv_python(venv_dir), "--no-deps", *local_paths],
                 cwd=bfs_dir,
                 log_fn=self.log,
             )
             if result.returncode != 0:
                 raise RuntimeError(f"PySide6 cp314t pip install failed: {result.stderr}")
-            self._mark_preinstalled("pyside6")
+        for dist in ("pyside6", *PYSIDE6_CP314T_DISTS):
+            self._mark_preinstalled(dist)
 
     def _preinstall_triton_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
         """Pre-install a SOURCE-BUILT cp314t triton-windows wheel on free-threaded Windows.
@@ -2222,17 +2240,17 @@ class BFS2Installer:
             self.log(f"  WARNING: triton-windows cp314t wheel pre-install failed (non-fatal): {e}")
 
     def _preinstall_pywin32_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
-        """Install pywin32 cp314t wheel from the fork release.
+        """Install the source-built cp314t pywin32 wheel from the freethreaded release.
 
-        napari (bfs2[label-free] runtime dep) requires pywin32 on Windows.
-        pywin32 311 ships per-version wheels (cp38-cp314) but no cp314t —
-        its C extension binds the Windows API and hasn't been ported to
-        free-threading. We host a repackaged copy whose wheel Tag has
+        mcp (the Claude assistant) and napari import pywin32 on Windows, and
+        PyPI has no cp314t wheel. build-freethreaded-wheels.yml (build-pywin32)
+        compiles the official mhammond/pywin32 tag under 3.14t, so its .pyd
+        files import python314t.dll. It replaced a GIL wheel whose Tag had
         been rewritten from cp314-cp314-win_amd64 to cp314-cp314t-
-        win_amd64 (same trick as opencv). CPython will re-enable the
-        GIL when pywin32 imports — fine for BFS2 since pywin32 is used
-        by napari for Windows-specific file/process operations, not
-        concurrency primitives. Linux installs don't need pywin32.
+        win_amd64 (same trick as opencv). A retag cannot fix a C
+        extension on Windows, though: its .pyd files link python314.dll,
+        not python314t.dll, so _verify_pywin32_imports checks the result.
+        Linux installs don't need pywin32.
 
         Remove this method once pywin32 publishes a proper cp314t wheel.
         """
@@ -2251,18 +2269,15 @@ class BFS2Installer:
         if not expected_sha:
             raise RuntimeError(
                 f"No SHA256 pinned for pywin32 {abi_tag} / '{platform_tag}'. "
-                "Repackage the cp314 wheel from PyPI with the Tag rewritten "
-                f"to cp314-cp314t, publish it to {PYWIN32_CP314_RELEASE}, and "
-                "add the SHA256 to PYWIN32_CP314T_SHA256 in bfs2_installer.py."
+                "Run the build-pywin32 job in build-freethreaded-wheels.yml "
+                f"(only=pywin32), which publishes to {FREETHREADED_WHEELS_RELEASE}, "
+                "and add the SHA256 to PYWIN32_CP314T_SHA256 in bfs2_installer.py."
             )
 
         wheel_filename = f"pywin32-{PYWIN32_CP314T_VERSION}-cp314-{abi_tag}-{platform_tag}.whl"
-        wheel_url = f"{PYWIN32_CP314_RELEASE}/{wheel_filename}"
+        wheel_url = f"{FREETHREADED_WHEELS_RELEASE}/{wheel_filename}"
 
-        self.log(
-            f"  Pre-installing pywin32 {PYWIN32_CP314T_VERSION} from fork "
-            f"release ({abi_tag} wheel for {platform_tag})..."
-        )
+        self.log(f"  Pre-installing pywin32 {PYWIN32_CP314T_VERSION} source-built {abi_tag} wheel ({platform_tag})...")
 
         with tempfile.TemporaryDirectory(prefix=f"pywin32_{abi_tag}_") as tmpdir:
             local_path = Path(tmpdir) / wheel_filename
@@ -2283,7 +2298,7 @@ class BFS2Installer:
                     f"  URL:      {wheel_url}\n"
                     f"  Expected: {expected_sha}\n"
                     f"  Actual:   {actual_sha}\n"
-                    "If you trust a new fork release, update "
+                    "If you trust a new build-pywin32 release asset, update "
                     "PYWIN32_CP314T_SHA256 in bfs2_installer.py."
                 )
             self.log(f"  SHA256 verified ({actual_sha[:16]}...)")
@@ -2296,6 +2311,32 @@ class BFS2Installer:
             if result.returncode != 0:
                 raise RuntimeError(f"pywin32 {abi_tag} pip install failed: {result.stderr}")
             self._mark_preinstalled("pywin32")
+        self._verify_pywin32_imports(venv_dir, bfs_dir)
+
+    def _verify_pywin32_imports(self, venv_dir: Path, bfs_dir: Path) -> bool:
+        """Import pywin32 in the venv and warn, without failing the install, when it does not load.
+
+        mcp (the Claude assistant) imports pywintypes and win32job at import time on Windows,
+        and napari uses pywin32 too, so a pywin32 that installs but cannot load breaks both.
+        """
+        try:
+            result = _run(
+                [self._venv_python(venv_dir), "-c", "import pywintypes, win32job"],
+                cwd=bfs_dir,
+                log_fn=self.log,
+            )
+        except (OSError, subprocess.SubprocessError) as e:
+            self.log(f"  pywin32 import check could not run: {e}")
+        else:
+            if result.returncode == 0:
+                self.log("  pywin32 imports OK")
+                return True
+        self.log(
+            "  WARNING: pywin32 is installed but does not load on this free-threaded Python (3.14t). "
+            "The Claude assistant and some napari features will not work. To use them, reinstall "
+            "BFS2 with Python 3.13."
+        )
+        return False
 
     def _preinstall_opencv_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
         """Install opencv-python-headless cp314t wheel from the fork release.
@@ -2546,9 +2587,9 @@ class BFS2Installer:
             # Verify the bundled bytes, exactly as the download path does. Being
             # inside the .exe is not provenance: the staging step fetches from a
             # release whose assets can be replaced in place (a rebuild of one
-            # package in build-freethreaded-wheels.yml re-uploads all of them),
-            # so an unverified bundle is how a wheel nobody reviewed ships to
-            # every user under the expected filename.
+            # package in build-freethreaded-wheels.yml once re-uploaded all of
+            # them), so an unverified bundle is how a wheel nobody reviewed
+            # ships to every user under the expected filename.
             hasher = hashlib.sha256()
             with bundled.open("rb") as fh:
                 for chunk in iter(lambda: fh.read(1024 * 1024), b""):
@@ -3098,14 +3139,26 @@ class BFS2Installer:
         Returns an empty string when there is nothing to override, so the caller
         can omit ``--overrides`` entirely.
         """
-        if _dist_name("napari") in self._unavailable_dist_names:
-            # cp314t: no Qt binding of any licence has an installable wheel, so
-            # napari has to leave the resolve entirely -- including nellie's
-            # transitive requirement on it, which _drop_preinstalled_requirements
-            # cannot reach because it only filters our own explicit list. An
+        napari_unavailable = _dist_name("napari") in self._unavailable_dist_names
+        qt_preinstalled = _dist_name("pyside6") in self._preinstalled_dist_names
+        if napari_unavailable or qt_preinstalled:
+            # cp314t only: _preinstall_pyside6_py314 either installed the
+            # source-built shiboken6 + PySide6_Essentials wheels or found no build
+            # for this platform. Either way the PySide6 dist must leave the
+            # resolve: its only wheels are abi3 (unusable on cp314t), and the
+            # meta wheel would also require the abi3-only PySide6_Addons. An
             # always-false marker makes uv treat the requirement as inapplicable
-            # and omit it. Mirrors install.sh's qt_override_args and install.ps1's
-            # $qtOverrideArgs.
+            # and omit it. Mirrors install.sh's qt_override_args and
+            # install.ps1's $qtOverrideArgs.
+            #
+            # napari follows the same rule. With Essentials installed it resolves
+            # as plain napari (same version range, no pyside6 extra): qtpy finds
+            # PySide6 by import, and the override also rewrites nellie's
+            # transitive `napari[all]`, so the GPL PyQt6 binding stays out exactly
+            # as it does elsewhere. With no Qt binding at all, napari leaves the
+            # resolve entirely -- including nellie's transitive requirement on it,
+            # which _drop_preinstalled_requirements cannot reach because it only
+            # filters our own explicit list.
             #
             # Only the Qt entries are replaced: the non-Qt overrides (e.g. the
             # pillow security floor) still have to apply here, or cp314t would
@@ -3122,13 +3175,20 @@ class BFS2Installer:
             # resolves on free-threaded Python without a source build.
             qt = {"napari", "pyside6"}
             kept = [req for req in BFS2_OVERRIDE_DEPS if _dist_name(req) not in qt]
+            if napari_unavailable:
+                reason = "no Qt wheel exists on this interpreter"
+                napari_line = 'napari ; python_version < "0"'
+            else:
+                reason = "the cp314t PySide6_Essentials wheel is pre-installed"
+                napari_req = next((req for req in BFS2_OVERRIDE_DEPS if _dist_name(req) == "napari"), "napari")
+                napari_line = re.sub(r"\[[^\]]*\]", "", napari_req, count=1)
             return (
-                "# Generated by bfs2_installer.py: no Qt wheel exists on this interpreter.\n"
+                f"# Generated by bfs2_installer.py: {reason}.\n"
                 "# An always-false marker removes the requirement from uv's resolve.\n"
                 "# kaleido>=0.2,<1 + plotly<6: kaleido 1.x needs orjson (no cp314t wheel);\n"
                 "# plotly>=6.1 dropped kaleido 0.x, so pin both to a compatible pair.\n"
                 'pyside6 ; python_version < "0"\n'
-                'napari ; python_version < "0"\n'
+                f"{napari_line}\n"
                 "kaleido>=0.2,<1\n"
                 "plotly<6\n" + "".join(f"{req}\n" for req in kept)
             )
@@ -3443,19 +3503,19 @@ class BFS2Installer:
         # otherwise-complete install over an optional speedup.
         try:
             result = _run(
-            [
-                self._uv,
-                "pip",
-                "install",
-                "--python",
-                self._venv_python(cp3_dir),
-                # NVIDIA index serves tensorrt-cu13[-bindings/-libs].
-                "--extra-index-url",
-                NVIDIA_PYPI_INDEX,
-                "--index-strategy",
-                "unsafe-best-match",
-            ]
-            + specs,
+                [
+                    self._uv,
+                    "pip",
+                    "install",
+                    "--python",
+                    self._venv_python(cp3_dir),
+                    # NVIDIA index serves tensorrt-cu13[-bindings/-libs].
+                    "--extra-index-url",
+                    NVIDIA_PYPI_INDEX,
+                    "--index-strategy",
+                    "unsafe-best-match",
+                ]
+                + specs,
                 cwd=bfs_dir,
                 log_fn=self.log,
             )

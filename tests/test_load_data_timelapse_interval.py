@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import pytest
 
+from bfs2.config.param_resolution import resolved_voxel_sizes
+
 
 def _load_data():
     # Lazy import: avoid pulling Streamlit at collection time. Deliberately NOT
@@ -148,7 +150,7 @@ def test_interval_min_from_metadata_returns_none_when_unknown(meta):
 @pytest.mark.unit
 def test_resolved_voxel_sizes_prefers_the_saved_override():
     """Test that a saved param wins over the file's own metadata."""
-    helper = _load_data().resolved_voxel_sizes
+    helper = resolved_voxel_sizes
     meta = {"voxel_size_x_um": 0.145, "voxel_size_z_um": 0.145}
 
     assert helper(meta, {"voxel_xy_um": "0.108", "voxel_z_um": "0.5"}) == (0.108, 0.5)
@@ -157,7 +159,7 @@ def test_resolved_voxel_sizes_prefers_the_saved_override():
 @pytest.mark.unit
 def test_resolved_voxel_sizes_falls_back_to_file_metadata():
     """Test that blank params fall through to the values the file carries."""
-    helper = _load_data().resolved_voxel_sizes
+    helper = resolved_voxel_sizes
     meta = {"voxel_size_x_um": 0.14499219272808386, "voxel_size_z_um": 0.14499219272808386}
 
     assert helper(meta, {"voxel_xy_um": "", "voxel_z_um": ""}) == (
@@ -170,7 +172,7 @@ def test_resolved_voxel_sizes_falls_back_to_file_metadata():
 @pytest.mark.parametrize("bad", ["", "0", "-1", "not-a-number", None])
 def test_resolved_voxel_sizes_treats_unusable_values_as_absent(bad):
     """Test that blank, zero, negative and unparseable all mean 'unknown'."""
-    helper = _load_data().resolved_voxel_sizes
+    helper = resolved_voxel_sizes
 
     assert helper(None, {"voxel_xy_um": bad, "voxel_z_um": bad}) == (None, None)
 

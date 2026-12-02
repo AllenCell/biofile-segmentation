@@ -364,7 +364,7 @@ class TestUILaunchersChangeDir:
 # ---------------------------------------------------------------------------
 # _preinstall_pylibczirw_py314 tests — pylibCZIrw is a core dep but
 # Zeiss ships no cp314/cp314t wheels, so the installer pre-installs the right
-# ABI wheel from the derekthirstrup fork release v6.0.1+py314.
+# ABI wheel from the derekthirstrup fork release v6.1.0+py314.
 # ---------------------------------------------------------------------------
 
 
@@ -445,7 +445,7 @@ class TestPreinstallPylibczirwPy314Cp314:
         assert mock_run.call_count == 1
         called_cmd = mock_run.call_args.args[0]
         assert called_cmd[:3] == ["uv", "pip", "install"]
-        assert called_cmd[-1].endswith("pylibczirw-6.0.1+py314.fork-cp314-cp314-win_amd64.whl")
+        assert called_cmd[-1].endswith("pylibczirw-6.1.0+py314.fork-cp314-cp314-win_amd64.whl")
         log_messages = [str(c) for c in installer.log.call_args_list]
         assert any("cp314 wheel for win_amd64" in m for m in log_messages)
         assert any("SHA256 verified" in m for m in log_messages)
@@ -516,7 +516,7 @@ class TestPreinstallPylibczirwPy314Cp314t:
         assert mock_run.call_count == 1
         called_cmd = mock_run.call_args.args[0]
         assert called_cmd[:3] == ["uv", "pip", "install"]
-        assert called_cmd[-1].endswith("pylibczirw-6.0.1+py314.fork-cp314-cp314t-manylinux_2_39_x86_64.whl")
+        assert called_cmd[-1].endswith("pylibczirw-6.1.0+py314.fork-cp314-cp314t-manylinux_2_39_x86_64.whl")
         assert captured_urls and "cp314-cp314t-manylinux_2_39_x86_64" in captured_urls[0]
         log_messages = [str(c) for c in installer.log.call_args_list]
         assert any("cp314t wheel for manylinux_2_39_x86_64" in m for m in log_messages)
@@ -932,9 +932,9 @@ class TestPreinstallOpencvPy314:
 
 
 # ---------------------------------------------------------------------------
-# _preinstall_pywin32_py314 tests — pywin32 ships cp314 but not cp314t. We
-# repackage the cp314 wheel as cp314t (the C extension is GIL-compatible
-# under free-threaded Python; only the wheel Tag string differs). Windows-only.
+# _preinstall_pywin32_py314 tests — pywin32 ships cp314 but not cp314t, and a
+# retagged cp314 wheel cannot load (its .pyd files import python314.dll). The
+# installer pre-installs a wheel source-built under 3.14t. Windows-only.
 # ---------------------------------------------------------------------------
 
 
@@ -1006,16 +1006,55 @@ class TestPreinstallPywin32Py314:
             patch.object(inst_mod, "PYWIN32_CP314T_SHA256", {"win_amd64": expected_sha}),
             patch.object(installer, "_download_file", side_effect=fake_download),
             patch.object(inst_mod, "_run", return_value=ok) as mock_run,
+            patch.object(installer, "_verify_pywin32_imports") as mock_verify,
         ):
             installer._preinstall_pywin32_py314(tmp_path, tmp_path)
 
         assert mock_run.call_count == 1
+        mock_verify.assert_called_once_with(tmp_path, tmp_path)
         called_cmd = mock_run.call_args.args[0]
         assert called_cmd[:3] == ["uv", "pip", "install"]
         assert called_cmd[-1].endswith(f"pywin32-{inst_mod.PYWIN32_CP314T_VERSION}-cp314-cp314t-win_amd64.whl")
         log_messages = [str(c) for c in installer.log.call_args_list]
         assert any("Pre-installing pywin32" in m for m in log_messages)
         assert any("SHA256 verified" in m for m in log_messages)
+
+    def test_verify_pywin32_imports_passes_quietly_when_pywin32_loads(self, tmp_path):
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+        ok = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        with patch.object(inst_mod, "_run", return_value=ok) as mock_run:
+            assert installer._verify_pywin32_imports(tmp_path, tmp_path) is True
+        assert mock_run.call_args.args[0] == ["python", "-c", "import pywintypes, win32job"]
+        assert not any("WARNING" in str(c) for c in installer.log.call_args_list)
+
+    def test_verify_pywin32_imports_warns_that_the_assistant_and_napari_will_not_work(self, tmp_path):
+        """A retagged GIL-build pywin32 installs on 3.14t but its .pyd files link python314.dll."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+        failed = subprocess.CompletedProcess(
+            [], 1, stdout="ImportError: DLL load failed while importing _win32sysloader", stderr=""
+        )
+        with patch.object(inst_mod, "_run", return_value=failed):
+            assert installer._verify_pywin32_imports(tmp_path, tmp_path) is False
+        [warning] = [str(c) for c in installer.log.call_args_list if "WARNING" in str(c)]
+        assert "Claude assistant" in warning and "napari" in warning and "Python 3.13" in warning
+
+    @pytest.mark.parametrize(
+        "error", [OSError("python.exe not found"), subprocess.TimeoutExpired(["python"], 1800)], ids=str
+    )
+    def test_verify_pywin32_imports_warns_instead_of_failing_the_install_when_the_check_cannot_run(
+        self, tmp_path, error
+    ):
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+        with patch.object(inst_mod, "_run", side_effect=error):
+            assert installer._verify_pywin32_imports(tmp_path, tmp_path) is False
+        logged = [str(c) for c in installer.log.call_args_list]
+        assert any("could not run" in m for m in logged) and any("WARNING" in m for m in logged)
 
     def test_preinstall_pywin32_raises_on_sha_mismatch(self, tmp_path):
         """Wheel whose SHA256 doesn't match the pinned value is rejected."""
@@ -1039,13 +1078,56 @@ class TestPreinstallPywin32Py314:
         ):
             installer._preinstall_pywin32_py314(tmp_path, tmp_path)
 
+    def test_preinstall_pywin32_downloads_the_source_built_wheel_from_the_freethreaded_release(self, tmp_path):
+        """The wheel comes from build-pywin32's release, not the retag on the cupy fork release."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+        wheel_bytes = b"fake-pywin32-cp314t-bytes"
+        urls: list[str] = []
+
+        def fake_download(url, dest):
+            urls.append(url)
+            Path(dest).write_bytes(wheel_bytes)
+
+        ok = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "PYWIN32_CP314T_SHA256", {"win_amd64": hashlib.sha256(wheel_bytes).hexdigest()}),
+            patch.object(installer, "_download_file", side_effect=fake_download),
+            patch.object(inst_mod, "_run", return_value=ok),
+        ):
+            installer._preinstall_pywin32_py314(tmp_path, tmp_path)
+
+        assert urls == [f"{inst_mod.FREETHREADED_WHEELS_RELEASE}/pywin32-312-cp314-cp314t-win_amd64.whl"]
+
+    def test_ps1_pins_the_same_pywin32_wheel_as_the_installer(self):
+        """install.ps1 hardcodes its own copy; nothing else stops it drifting."""
+        ps1 = (Path(__file__).resolve().parent.parent / "install" / "install.ps1").read_text(encoding="utf-8-sig")
+        wheel = f"pywin32-{inst_mod.PYWIN32_CP314T_VERSION}-cp314-cp314t-win_amd64.whl"
+        assert f'$pywin32Sha = "{inst_mod.PYWIN32_CP314T_SHA256["win_amd64"]}"' in ps1
+        assert f'$pywin32WheelName = "{wheel}"' in ps1
+        assert f'$pywin32Wheel = "{inst_mod.FREETHREADED_WHEELS_RELEASE}/$pywin32WheelName"' in ps1
+
+
+@pytest.mark.unit
+def test_pywin32_cp314t_version_matches_the_windows_locks():
+    """3.14t must run the same pywin32 as the locked 3.13/3.14 Windows installs."""
+    locked = Path(__file__).resolve().parent.parent / "install" / "requirements" / "locked"
+    for name in ("py313-windows.txt", "py314-windows.txt"):
+        pins = re.findall(r"^pywin32==(\S+)", (locked / name).read_text(encoding="utf-8"), re.MULTILINE)
+        assert pins == [inst_mod.PYWIN32_CP314T_VERSION], f"{name} pins pywin32 {pins}"
+
 
 # ---------------------------------------------------------------------------
-# _preinstall_pyside6_py314 tests — PySide6 ships abi3 wheels which fail to load
-# under cp314t on Windows. We repackage the cp310-abi3 wheel as cp314-cp314t
-# so uv accepts it; runtime behavior is fine since Qt is GIL-naive anyway.
-# Unlike the other fork wheels, an unpinned SHA is NON-FATAL here: no cp314t
-# PySide6 wheel is published yet, and a missing GUI must not fail the install.
+# _preinstall_pyside6_py314 tests — Qt for Python ships only abi3 wheels, which
+# a free-threaded interpreter cannot load (and a retag still fails on import), so
+# 3.14t pre-installs shiboken6 + PySide6_Essentials SOURCE-BUILT for cp314t by
+# build-freethreaded-wheels.yml. A platform with no pinned build is NON-FATAL:
+# pyside6 and napari leave the resolve and the headless install completes.
 # ---------------------------------------------------------------------------
 
 
@@ -1076,6 +1158,42 @@ def test_pyside6_cp314t_version_satisfies_pyproject_constraint():
 
 
 @pytest.mark.unit
+def test_pyside6_cp314t_version_matches_the_py314_locks():
+    """3.14t must run the same PySide6 and shiboken6 the py314 locks give 3.14."""
+    import re
+
+    locked = Path(__file__).resolve().parent.parent / "install" / "requirements" / "locked"
+    for name in ("py314-windows.txt", "py314-linux.txt"):
+        text = (locked / name).read_text(encoding="utf-8")
+        for dist in ("pyside6", "shiboken6"):
+            pins = re.findall(rf"^{dist}==(\S+)", text, re.MULTILINE)
+            assert pins == [inst_mod.PYSIDE6_CP314T_VERSION], f"{name} pins {dist} {pins}"
+
+
+@pytest.mark.unit
+def test_pyproject_caps_pyside6_below_the_next_minor_of_the_cp314t_wheels():
+    """A re-lock must not move 3.13/3.14 to a PySide6 minor 3.14t has no wheels for.
+
+    Main's dependency sync re-locked 6.12.0 the day it was released while the
+    installer ships source-built cp314t wheels at 6.11.2; only a cap in
+    pyproject.toml keeps the next sync from doing it again.
+    """
+    import tomllib
+
+    from packaging.requirements import Requirement
+    from packaging.version import Version
+
+    pyproject = Path(__file__).resolve().parent.parent / "pyproject.toml"
+    deps = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["dependencies"]
+    spec = next(Requirement(d).specifier for d in deps if Requirement(d).name == "pyside6")
+
+    version = Version(inst_mod.PYSIDE6_CP314T_VERSION)
+    next_minor = f"{version.major}.{version.minor + 1}.0"
+    assert spec.contains(str(version)), f"'{spec}' rejects the cp314t wheels' {version}"
+    assert not spec.contains(next_minor), f"'{spec}' admits {next_minor}; cap it below that"
+
+
+@pytest.mark.unit
 def test_pylibczirw_cp314_fork_version_satisfies_every_pylibczirw_pin():
     """The cp314/cp314t fork wheel must satisfy the pins the main and CP3 installs resolve.
 
@@ -1100,9 +1218,113 @@ def test_pylibczirw_cp314_fork_version_satisfies_every_pylibczirw_pin():
         )
 
 
+_PYSIDE6_FAKE_WHEELS = {"shiboken6": b"fake-shiboken6-cp314t", "pyside6_essentials": b"fake-essentials-cp314t"}
+
+
+def _pyside6_platform(*, windows: bool = False, linux: bool = False, x86_64: bool = True):
+    """Patch the platform flags _pyside6_cp314t_platform_tag reads."""
+    from contextlib import ExitStack
+
+    stack = ExitStack()
+    for name, value in (
+        ("IS_WINDOWS", windows),
+        ("IS_LINUX", linux),
+        ("IS_MACOS", False),
+        ("IS_X86_64", x86_64),
+        ("IS_ARM64", not x86_64),
+    ):
+        stack.enter_context(patch.object(inst_mod, name, value))
+    return stack
+
+
+def _pyside6_pins(tag: str, shas: dict[str, str] | None = None) -> dict[str, dict[str, str]]:
+    import hashlib
+
+    return {tag: shas or {d: hashlib.sha256(b).hexdigest() for d, b in _PYSIDE6_FAKE_WHEELS.items()}}
+
+
+@pytest.mark.unit
+class TestPyside6Cp314tPlatformTag:
+    """_pyside6_cp314t_platform_tag names a platform only when a build is pinned for it."""
+
+    def test_windows_x86_64_with_a_pinned_build_is_win_amd64(self):
+        with (
+            _pyside6_platform(windows=True),
+            patch.object(inst_mod, "PYSIDE6_CP314T_SHA256", _pyside6_pins("win_amd64")),
+        ):
+            assert inst_mod._pyside6_cp314t_platform_tag() == "win_amd64"
+
+    def test_linux_x86_64_with_a_pinned_build_is_manylinux_2_34(self):
+        pins = _pyside6_pins("manylinux_2_34_x86_64")
+        with _pyside6_platform(linux=True), patch.object(inst_mod, "PYSIDE6_CP314T_SHA256", pins):
+            assert inst_mod._pyside6_cp314t_platform_tag() == "manylinux_2_34_x86_64"
+
+    def test_a_platform_without_a_pinned_build_is_none(self):
+        with _pyside6_platform(linux=True), patch.object(inst_mod, "PYSIDE6_CP314T_SHA256", _pyside6_pins("win_amd64")):
+            assert inst_mod._pyside6_cp314t_platform_tag() is None
+
+    def test_arm64_is_none(self):
+        with (
+            _pyside6_platform(windows=True, x86_64=False),
+            patch.object(inst_mod, "PYSIDE6_CP314T_SHA256", _pyside6_pins("win_amd64")),
+        ):
+            assert inst_mod._pyside6_cp314t_platform_tag() is None
+
+
+@pytest.mark.unit
+def test_ps1_pins_the_same_pylibczirw_wheels_as_the_installer():
+    """install.ps1 hardcodes its own pylibCZIrw version, URL and SHAs; nothing regenerates them.
+
+    A ps1 left on an older release still downloads (published assets are never
+    deleted), installs a wheel the raised floor rejects, and uv then falls back to
+    the cp314-less sdist.
+    """
+    import re
+
+    ps1 = (Path(__file__).resolve().parent.parent / "install" / "install.ps1").read_text(encoding="utf-8-sig")
+    version = inst_mod.PYLIBCZIRW_CP314_VERSION
+
+    assert f'$expectedSha = "{inst_mod.PYLIBCZIRW_CP314T_SHA256["win_amd64"]}"' in ps1
+    assert f'$expectedSha = "{inst_mod.PYLIBCZIRW_CP314_SHA256["win_amd64"]}"' in ps1
+    assert f'$pylibczirwWheel = "{inst_mod.PYLIBCZIRW_CP314_RELEASE}/$pylibczirwWheelName"' in ps1
+    assert f'"pylibczirw-{version}-cp314-${{pylibczirwAbi}}-win_amd64.whl"' in ps1
+    # Every pylibCZIrw version the ps1 mentions (comment, wheel name, log line) and
+    # every fork release tag it downloads from must be the pinned one.
+    assert set(re.findall(r"(?i)pylibczirw[- ](\d+\.\d+\.\d+\+py314\.fork)", ps1)) == {version}
+    tags = set(re.findall(r"derekthirstrup/pylibczirw/releases/download/([^/\"]+)/", ps1))
+    assert tags == {f"v{version.split('+', 1)[0]}%2Bpy314"}
+
+
 @pytest.mark.unit
 class TestPreinstallPyside6Py314:
-    """Test the PySide6 cp314t fork-wheel pre-install path."""
+    """Test the source-built cp314t shiboken6 + PySide6_Essentials pre-install."""
+
+    def _installer(self):
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+        return installer
+
+    def _run_preinstall(self, installer, tmp_path, tag, pins, *, windows, linux, wheels=_PYSIDE6_FAKE_WHEELS):
+        downloaded: list[str] = []
+
+        def fake_download(url, dest):
+            downloaded.append(url)
+            Path(dest).write_bytes(wheels[Path(dest).name.split("-", 1)[0]])
+
+        ok = MagicMock()
+        ok.returncode = 0
+        ok.stderr = ""
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            _pyside6_platform(windows=windows, linux=linux),
+            patch.object(inst_mod, "PYSIDE6_CP314T_SHA256", pins),
+            patch.object(installer, "_download_file", side_effect=fake_download),
+            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
+        ):
+            installer._preinstall_pyside6_py314(tmp_path, tmp_path)
+        return downloaded, mock_run
 
     def test_preinstall_pyside6_skips_when_minor_is_3_13(self, tmp_path):
         """Non-3.14t interpreters skip — upstream PyPI wheels work for 3.13."""
@@ -1111,18 +1333,15 @@ class TestPreinstallPyside6Py314:
         with patch.object(installer, "_detect_venv_python_minor", return_value="3.13"):
             installer._preinstall_pyside6_py314(tmp_path, tmp_path)
         assert not any("Pre-installing PySide6" in str(c) for c in installer.log.call_args_list)
+        assert installer._unavailable_dist_names == set()
 
     def test_preinstall_pyside6_skips_when_platform_unsupported(self, tmp_path):
-        """Platforms without a fork wheel log and return."""
+        """Platforms without a pinned build log and return."""
         installer = _make_installer()
         installer.log = MagicMock()
         with (
             patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
-            patch.object(inst_mod, "IS_WINDOWS", False),
-            patch.object(inst_mod, "IS_LINUX", False),
-            patch.object(inst_mod, "IS_MACOS", False),
-            patch.object(inst_mod, "IS_X86_64", False),
-            patch.object(inst_mod, "IS_ARM64", False),
+            _pyside6_platform(x86_64=False),
         ):
             installer._preinstall_pyside6_py314(tmp_path, tmp_path)
         log_messages = [str(c) for c in installer.log.call_args_list]
@@ -1135,20 +1354,19 @@ class TestPreinstallPyside6Py314:
         assert installer._unavailable_dist_names == {"pyside6", "napari"}
 
     def test_preinstall_pyside6_skips_when_sha_unpinned(self, tmp_path):
-        """No published cp314t wheel logs and returns instead of failing the install."""
+        """No published cp314t build logs and returns instead of failing the install."""
         installer = _make_installer()
         installer.log = MagicMock()
         with (
             patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
-            patch.object(inst_mod, "IS_WINDOWS", True),
-            patch.object(inst_mod, "IS_LINUX", False),
-            patch.object(inst_mod, "IS_MACOS", False),
-            patch.object(inst_mod, "IS_X86_64", True),
+            _pyside6_platform(windows=True),
             patch.object(inst_mod, "PYSIDE6_CP314T_SHA256", {}),
         ):
             installer._preinstall_pyside6_py314(tmp_path, tmp_path)
         log_messages = [str(c) for c in installer.log.call_args_list]
-        assert any("no cp314t wheel published" in m for m in log_messages)
+        assert any("no genuine cp314t PySide6 build" in m for m in log_messages)
+        # The old message told users to retag the abi3 wheel, which cannot work.
+        assert not any("rewritten" in m or "repackage" in m for m in log_messages)
         assert "pyside6" not in installer._preinstalled_dist_names
         # Skipping alone is not enough: pyside6/napari must also leave the
         # resolve, or uv attempts a qmake source build and fails the install.
@@ -1160,10 +1378,7 @@ class TestPreinstallPyside6Py314:
         installer.log = MagicMock()
         with (
             patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
-            patch.object(inst_mod, "IS_WINDOWS", True),
-            patch.object(inst_mod, "IS_LINUX", False),
-            patch.object(inst_mod, "IS_MACOS", False),
-            patch.object(inst_mod, "IS_X86_64", True),
+            _pyside6_platform(windows=True),
             patch.object(inst_mod, "PYSIDE6_CP314T_SHA256", {}),
         ):
             installer._preinstall_pyside6_py314(tmp_path, tmp_path)
@@ -1173,70 +1388,107 @@ class TestPreinstallPyside6Py314:
         )
         assert kept == ["numpy>=2.4", "cellpose>=4.2"]
 
-    def test_preinstall_pyside6_installs_when_sha_matches(self, tmp_path):
-        """Supported cp314t platform installs the wheel when pinned SHA matches."""
-        import hashlib
+    @pytest.mark.parametrize(
+        ("tag", "windows", "linux"),
+        [("win_amd64", True, False), ("manylinux_2_34_x86_64", False, True)],
+    )
+    def test_preinstall_pyside6_installs_both_wheels_when_shas_match(self, tmp_path, tag, windows, linux):
+        """shiboken6 and PySide6_Essentials come from the freethreaded release, verified, in one install."""
+        installer = self._installer()
+        downloaded, mock_run = self._run_preinstall(
+            installer, tmp_path, tag, _pyside6_pins(tag), windows=windows, linux=linux
+        )
 
-        installer = _make_installer()
-        installer.log = MagicMock()
-        installer._uv = "uv"
-        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
-
-        wheel_bytes = b"fake-pyside6-cp314t-bytes"
-        expected_sha = hashlib.sha256(wheel_bytes).hexdigest()
-
-        def fake_download(_url, dest):
-            Path(dest).write_bytes(wheel_bytes)
-
-        ok = MagicMock()
-        ok.returncode = 0
-        ok.stderr = ""
-
-        with (
-            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
-            patch.object(inst_mod, "IS_WINDOWS", True),
-            patch.object(inst_mod, "IS_LINUX", False),
-            patch.object(inst_mod, "IS_MACOS", False),
-            patch.object(inst_mod, "IS_X86_64", True),
-            patch.object(inst_mod, "PYSIDE6_CP314T_SHA256", {"win_amd64": expected_sha}),
-            patch.object(installer, "_download_file", side_effect=fake_download),
-            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
-        ):
-            installer._preinstall_pyside6_py314(tmp_path, tmp_path)
-
+        version = inst_mod.PYSIDE6_CP314T_VERSION
+        names = [f"shiboken6-{version}-cp314-cp314t-{tag}.whl", f"pyside6_essentials-{version}-cp314-cp314t-{tag}.whl"]
+        assert downloaded == [f"{inst_mod.FREETHREADED_WHEELS_RELEASE}/{n}" for n in names]
         assert mock_run.call_count == 1
         called_cmd = mock_run.call_args.args[0]
         assert called_cmd[:3] == ["uv", "pip", "install"]
-        assert called_cmd[-1].endswith(f"pyside6-{inst_mod.PYSIDE6_CP314T_VERSION}-cp314-cp314t-win_amd64.whl")
+        # --no-deps: Essentials' shiboken6==X must not pull PyPI's abi3 shiboken6.
+        assert "--no-deps" in called_cmd
+        assert [Path(c).name for c in called_cmd[-2:]] == names
         log_messages = [str(c) for c in installer.log.call_args_list]
         assert any("Pre-installing PySide6" in m for m in log_messages)
-        assert any("SHA256 verified" in m for m in log_messages)
-        # A successful pre-install records pyside6 so the main resolve drops it.
-        assert "pyside6" in installer._preinstalled_dist_names
+        assert sum("SHA256 verified" in m for m in log_messages) == 2
+        # Recorded so the main resolve keeps them and resolves napari without its Qt extra.
+        assert {"pyside6", "shiboken6", "pyside6-essentials"} <= installer._preinstalled_dist_names
+        assert installer._unavailable_dist_names == set()
 
     def test_preinstall_pyside6_raises_on_sha_mismatch(self, tmp_path):
-        """Wheel whose SHA256 doesn't match the pinned value is rejected."""
-        installer = _make_installer()
-        installer.log = MagicMock()
-        installer._uv = "uv"
-        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+        """Either wheel failing its pinned SHA256 is rejected before anything installs."""
+        installer = self._installer()
+        pins = _pyside6_pins("win_amd64")
+        pins["win_amd64"]["pyside6_essentials"] = "deadbeef" * 8
+        with pytest.raises(RuntimeError, match="PySide6 cp314t wheel SHA256 mismatch"):
+            self._run_preinstall(installer, tmp_path, "win_amd64", pins, windows=True, linux=False)
+        assert "pyside6" not in installer._preinstalled_dist_names
 
-        wheel_bytes = b"not-a-real-pyside6-wheel"
 
-        def fake_download(_url, dest):
-            Path(dest).write_bytes(wheel_bytes)
+@pytest.mark.unit
+class TestDevInstallersPyside6Cp314t:
+    """install.ps1 and install.sh pre-install the same cp314t PySide6 pair as bfs2_installer.py."""
 
-        with (
-            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
-            patch.object(inst_mod, "IS_WINDOWS", True),
-            patch.object(inst_mod, "IS_LINUX", False),
-            patch.object(inst_mod, "IS_MACOS", False),
-            patch.object(inst_mod, "IS_X86_64", True),
-            patch.object(inst_mod, "PYSIDE6_CP314T_SHA256", {"win_amd64": "deadbeef" * 8}),
-            patch.object(installer, "_download_file", side_effect=fake_download),
-            pytest.raises(RuntimeError, match="PySide6 cp314t wheel SHA256 mismatch"),
-        ):
-            installer._preinstall_pyside6_py314(tmp_path, tmp_path)
+    INSTALL = Path(__file__).resolve().parent.parent / "install"
+
+    def test_ps1_pins_the_same_win_amd64_wheels_as_the_installer(self):
+        ps1 = (self.INSTALL / "install.ps1").read_text(encoding="utf-8-sig")
+        pins = inst_mod.PYSIDE6_CP314T_SHA256["win_amd64"]
+        assert f'$pysideVersion = "{inst_mod.PYSIDE6_CP314T_VERSION}"' in ps1
+        for dist in inst_mod.PYSIDE6_CP314T_DISTS:
+            assert f'"{dist}" = "{pins[dist]}"' in ps1
+        assert f'$wheelUrl = "{inst_mod.FREETHREADED_WHEELS_RELEASE}/$wheelName"' in ps1
+        assert "& uv pip install --no-deps @pysideFiles" in ps1
+
+    def test_sh_pins_the_same_manylinux_wheels_as_the_installer(self):
+        sh = (self.INSTALL / "install.sh").read_text(encoding="utf-8")
+        pins = inst_mod.PYSIDE6_CP314T_SHA256["manylinux_2_34_x86_64"]
+        assert f'pyside_version="{inst_mod.PYSIDE6_CP314T_VERSION}"' in sh
+        assert f'pyside_base="{inst_mod.FREETHREADED_WHEELS_RELEASE}"' in sh
+        for dist in inst_mod.PYSIDE6_CP314T_DISTS:
+            assert f'"{pins[dist]}" --no-deps' in sh
+
+    @pytest.mark.parametrize("script", ["install.ps1", "install.sh"])
+    def test_with_essentials_installed_only_pyside6_leaves_the_resolve(self, script):
+        """napari stays; dropping it too would remove the viewer the pre-install just enabled."""
+        text = (self.INSTALL / script).read_text(encoding="utf-8-sig")
+        block = text[text.index("PySide6_Essentials is pre-installed.") :]
+        block = block[: block.index("pyside6 ; python_version") + 60]
+        assert 'pyside6 ; python_version < "0"' in block
+        assert 'napari ; python_version < "0"' not in block
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(sys.platform == "win32" or not Path("/bin/bash").exists(), reason="needs a POSIX bash")
+def test_install_sh_verified_wheel_keeps_the_wheel_filename(tmp_path):
+    """uv refuses a wheel whose filename does not parse, so the temp copy must keep the real name.
+
+    The helper used to download to ``mktemp <label>.XXXXXX.whl``, which uv
+    rejects ("The wheel filename ... is invalid: Must have a version"), so every
+    non-fatal cp314t pre-install in install.sh failed and warned.
+    """
+    text = (Path(__file__).resolve().parent.parent / "install" / "install.sh").read_text(encoding="utf-8")
+    start = text.index("install_verified_wheel() {")
+    helper = text[start : text.index("\n}\n", start) + 3]
+    payload = tmp_path / "payload.whl"
+    payload.write_bytes(b"wheel-bytes")
+    sha = hashlib.sha256(b"wheel-bytes").hexdigest()
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    # curl: copy the payload to the -o path. uv: record the wheel path and its args.
+    (bindir / "curl").write_text(f'#!/bin/bash\nwhile [ "$1" != -o ]; do shift; done\ncp "{payload}" "$2"\n')
+    (bindir / "uv").write_text(f'#!/bin/bash\necho "$@" > "{tmp_path}/uv_args"\n')
+    for tool in ("curl", "uv"):
+        (bindir / tool).chmod(0o755)
+    url = "https://github.com/derekthirstrup/bfs2-wheels/releases/download/freethreaded-wheels-v1/shiboken6-6.11.2-cp314-cp314t-manylinux_2_34_x86_64.whl"
+    script = f'BLUE=; GREEN=; RED=; YELLOW=; NC=\n{helper}\ninstall_verified_wheel shiboken6_cp314t "{url}" "{sha}" --no-deps\n'
+    env = {**os.environ, "PATH": f"{bindir}:/usr/bin:/bin", "TMPDIR": str(tmp_path)}
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    wheel_arg, *rest = (tmp_path / "uv_args").read_text().split()[2:]
+    assert Path(wheel_arg).name == "shiboken6-6.11.2-cp314-cp314t-manylinux_2_34_x86_64.whl"
+    assert rest == ["--no-deps"]
+    assert not Path(wheel_arg).parent.exists(), "the temp directory must be removed"
 
 
 # ---------------------------------------------------------------------------
@@ -1351,7 +1603,7 @@ class TestNormalizeRequestedPythonVersion:
         installer = _make_installer()
         installer.python_version = python_version
         installer.log = MagicMock()
-        with patch.object(inst_mod, "PYSIDE6_CP314T_SHA256", sha256):
+        with _pyside6_platform(windows=True), patch.object(inst_mod, "PYSIDE6_CP314T_SHA256", sha256):
             installer._normalize_requested_python_version()
         return "\n".join(str(c) for c in installer.log.call_args_list)
 
@@ -1363,8 +1615,14 @@ class TestNormalizeRequestedPythonVersion:
         assert not re.search(r"pre-installed:[^\"]*PySide6", output)
 
     def test_314t_omits_the_viewer_warning_once_a_wheel_is_pinned(self):
-        output = self._log_for("3.14t", {"win_amd64": "0" * 64})
+        output = self._log_for("3.14t", _pyside6_pins("win_amd64"))
         assert "napari viewer will be unavailable" not in output
+        assert f"PySide6 {inst_mod.PYSIDE6_CP314T_VERSION} for the napari viewer" in output
+
+    def test_314t_warns_on_a_platform_whose_build_is_not_pinned(self):
+        """A Linux-only pin still leaves the Windows viewer unavailable."""
+        output = self._log_for("3.14t", _pyside6_pins("manylinux_2_34_x86_64"))
+        assert "napari viewer will be unavailable" in output
 
     def test_313_emits_no_free_threaded_notes(self):
         output = self._log_for("3.13", {})
@@ -3427,6 +3685,27 @@ class TestInstallResolvedDependencies:
         assert body is not None
         assert 'napari ; python_version < "0"' in body
         assert "pillow>=12.3.0" in body
+
+    def test_preinstalled_essentials_overrides_resolve_plain_napari(self, tmp_path):
+        """With the cp314t Essentials wheel installed, napari stays but loses its pyside6 extra.
+
+        napari[pyside6] requires the PySide6 meta wheel, which also demands the
+        abi3-only PySide6_Addons. Plain napari at the same range keeps the viewer,
+        and rewriting nellie's `napari[all]` to it keeps GPL PyQt6 out.
+        """
+        installer = self._base_installer()
+        installer._mark_preinstalled("pyside6")
+        with patch.object(inst_mod, "BFS2_OVERRIDE_DEPS", ["napari[pyside6]>=0.9,<0.10", "pillow>=12.3.0"]):
+            cmd, body = self._capture_overrides(installer, tmp_path)
+
+        assert "--overrides" in cmd
+        assert body is not None
+        lines = body.splitlines()
+        assert "napari>=0.9,<0.10" in lines
+        assert 'pyside6 ; python_version < "0"' in lines
+        assert 'napari ; python_version < "0"' not in lines
+        assert not any(line.startswith("napari[") for line in lines)
+        assert "pillow>=12.3.0" in lines
 
 
 @pytest.mark.unit

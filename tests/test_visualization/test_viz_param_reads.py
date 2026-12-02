@@ -373,7 +373,7 @@ def _stub_visualize_page(monkeypatch: pytest.MonkeyPatch, project_root, rendered
     """
     monkeypatch.setattr(viz.st, "subheader", lambda *_a, **_k: None)
     monkeypatch.setattr(viz.st, "error", errors.append)
-    monkeypatch.setattr(viz.st, "tabs", lambda labels: [contextlib.nullcontext() for _ in labels])
+    monkeypatch.setattr(viz.st, "tabs", lambda labels, **_kw: [contextlib.nullcontext() for _ in labels])
     monkeypatch.setattr(viz, "get_params", lambda *_a, **_k: {})
     monkeypatch.setattr(viz, "get_state", lambda key, default=None: project_root if key == "project_root" else default)
     for name in ("render_napari_tab", "render_preview_tab", "render_export_tab", "render_figures_tab"):

@@ -80,6 +80,10 @@ class JobState:
     #: markers) exactly once; this records that it did.
     acknowledged: bool = False
     stop_requested: bool = False
+    #: Facts the worker publishes for the page while it runs (an assistant run's output folder and
+    #: the stages it has finished so far). Replaced whole by :meth:`set_details`, so a reader's copy
+    #: never changes under it.
+    details: dict[str, Any] = field(default_factory=dict)
     _messages: deque[JobMessage] = field(default_factory=lambda: deque(maxlen=MESSAGE_HISTORY))
     _seq: int = 0
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
@@ -102,6 +106,10 @@ class JobState:
                 self.completed = completed
             if current is not None:
                 self.current = current
+
+    def set_details(self, **fields: Any) -> None:
+        with self._lock:
+            self.details = {**self.details, **fields}
 
     def log(self, level: str, text: str) -> None:
         with self._lock:
@@ -253,6 +261,33 @@ def start_job(
     thread.start()
     logger.info("Background %s job started for %s", stage, project_root)
     return job
+
+
+#: The Pipeline page's run per project: which stages, the one running, and how it ended. The
+#: sequencing lives in the script run (each stage is a job of its own), so this is how the
+#: assistant's tools, on other threads, see where a page-started pipeline run is.
+_pipeline_runs: dict[str, dict[str, Any]] = {}
+
+
+def record_pipeline_run(project_root: Path | str, **fields: Any) -> None:
+    """Start (``stages=``), advance (``current=``) or end (``outcome=``) the project's pipeline record."""
+    key = str(Path(project_root).resolve())
+    with _registry_lock:
+        if "stages" in fields:
+            _pipeline_runs[key] = {"started_at": time.time(), "finished_at": None, "current": None, "outcome": None}
+        run = _pipeline_runs.get(key)
+        if run is None:
+            return
+        run.update(fields)
+        if fields.get("outcome") is not None:
+            run["finished_at"] = time.time()
+
+
+def pipeline_run(project_root: Path | str) -> dict[str, Any] | None:
+    """A copy of the project's latest Pipeline-page run record, or None."""
+    with _registry_lock:
+        run = _pipeline_runs.get(str(Path(project_root).resolve()))
+        return dict(run) if run is not None else None
 
 
 def wait_for_job(job: JobState, on_tick: Callable[[JobState], None] | None = None, interval: float = 1.0) -> None:

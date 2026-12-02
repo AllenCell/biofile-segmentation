@@ -17,7 +17,7 @@ BFS2 installs three console scripts, defined in `pyproject.toml` `[project.scrip
 | Group | Commands |
 |---|---|
 | Pipeline stages | `preprocess`, `segment`, `features`, `classify`, `track`, `postprocess`, `pipeline` (several stages on one input), `batch` (a params CSV plus a file list), `run` (build the file list from a file, then run `batch`) |
-| Parameters and recipes | `params` (alias `parameters`), `presets`, `recipes list/check/prepare/draft/export`, `tune grid/analyze` |
+| Parameters and recipes | `params` (alias `parameters`), `presets`, `recipes list/check/prepare/draft/export`, `memory where/export/merge` (the Claude assistant's memory), `tune grid/analyze` |
 | Post-segmentation and QC | `merge_fragments`, `review_sheets`, `align` (bead camera/channel alignment), `classify_multi` (one classifier pooled across projects) |
 | Training | `train`, `train_sweep` (Cellpose), `train_labelfree`, `train_labelfree_select` (label-free), `examples prepare/dry_run` |
 | Acquisition and intensity checks | `profile_timing`, `denoise_profile` |
@@ -936,6 +936,21 @@ they validated, with its evidence). Both write into the `bfs2/recipe_library` of
 checkout that is imported. `bfs assistant_mcp --project <folder>` serves the Claude
 window's tools over stdio for a Claude Code session. See
 [the Claude assistant](claude-assistant.md#recipes-shipped-with-bfs2).
+
+## Assistant memory (moving it to another workstation)
+
+The Claude assistant's memory store (`BFS_MEMORY_DIR`, default `~/.bfs/memory`) holds its notes
+for all projects, the recipes, the run logs they are validated by, and known-bad settings:
+
+```bash
+bfs memory where                       # where the store is and what it holds
+bfs memory export my_bfs_memory.zip    # one zip with everything above
+bfs memory merge my_bfs_memory.zip     # on the new workstation: merge, never overwrite
+```
+
+`merge` skips what is already there, keeps a file that differs from the bundle and names it,
+and replaces a recipe only with a newer state of the same recipe. A project's own notes stay in
+its folder. See [the Claude assistant](claude-assistant.md#notes-claude-keeps).
 
 ## Timelapse interval profiling (ND2 and CZI)
 

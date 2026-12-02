@@ -166,10 +166,13 @@ class TestEnsureProjectDirSyncedIsCalled:
         """The Browse Directory 'Select This' flow must also run the helper,
         otherwise selecting a project folder bypasses the stale-CSV protection.
         """
-        src = (Path(__file__).resolve().parents[1] / "bfs2/ui/streamlit_app/app.py").read_text(encoding="utf-8")
-        # Both project-root change paths (typed input + Browse "Select This")
-        # should invoke the helper.
-        assert src.count("ensure_project_dir_synced(") >= 3
+        root = Path(__file__).resolve().parents[1] / "bfs2/ui/streamlit_app"
+        src = (root / "app.py").read_text(encoding="utf-8")
+        switch = (root / "project_switch.py").read_text(encoding="utf-8")
+        # Both project-root change paths (typed input + Browse "Select This") open the
+        # project through open_project, which runs the helper; Create Project Dir calls it too.
+        assert src.count("open_project(") >= 2 and src.count("ensure_project_dir_synced(") >= 1
+        assert "ensure_project_dir_synced(" in switch
 
     def test_load_data_save_csv_imports_ensure_project_dir_synced(self):
         src = (Path(__file__).resolve().parents[1] / "bfs2/ui/streamlit_app/pages/load_data.py").read_text(

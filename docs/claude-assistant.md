@@ -20,6 +20,14 @@ The two work side by side.
 
 ### On Windows
 
+**Older free-threaded (3.14t) installs.** The assistant's tool server imports `pywin32`.
+Installers before this release put a `pywin32` on Windows 3.14t that cannot load there, so
+on such an install the panel says "The Claude assistant needs pywin32, which failed to
+load" and **Send** stays greyed out. The current installer ships a genuine free-threaded
+`pywin32`, so reinstalling BFS2 with it fixes this; Python 3.13 and 3.14 installs were
+never affected. If the installer log warns that `pywin32` does not load, reinstall with
+Python 3.13 or 3.14.
+
 1. **Open PowerShell.** Click **Start**, type `PowerShell`, and click **Windows
    PowerShell**. A window with a blue or black background and a blinking cursor opens.
    You do not need "Run as administrator".
@@ -92,7 +100,8 @@ BFS2 and do step 7 above. Homebrew (`brew install --cask claude-code`) also work
 | `'claude' was not found` | Claude Code is not installed, or BFS2 was started before it was. Do steps 2-4, then restart BFS2 (step 6). Reloading the browser page is not enough. |
 | `Claude Code is installed but not signed in` | Run `claude auth login` in PowerShell or Terminal (step 5), then press **Check sign-in**. |
 | `Anthropic rejected Claude Code's sign-in` | The sign-in expired, or the account cannot use Claude Code: a Claude account needs a paid plan, and an Anthropic Console account needs the `Claude Code` or `Developer` role. Run `claude auth login` (or `claude auth login --console`) again, and check the account's plan or role. |
-| **Send** and **Check sign-in** are greyed out | Same as `'claude' was not found`. |
+| `The Claude assistant needs pywin32, which failed to load` | An older installer put a `pywin32` on a Windows free-threaded (3.14t) install that cannot load there. Reinstall BFS2 with the current installer, or with Python 3.13 or 3.14 (see [On Windows](#on-windows)). |
+| **Send** and **Check sign-in** are greyed out | Same as `'claude' was not found`, or the `pywin32` message above. |
 
 If `where.exe claude` shows an older Claude desktop app's `Claude.exe` above the
 `.local\bin\claude.exe` line, `claude` starts the desktop app instead of Claude Code.
@@ -130,14 +139,18 @@ To switch the assistant off, set `BFS_ASSISTANT_MODE=off`.
 
 1. On **Home**, pick a **Model** (`opus`, `sonnet`, `haiku` or `fable`) and an **Effort**
    (`low` to `max`), or leave either on *CLI default* to use Claude Code's own setting;
-   the choice is remembered per project. Press **Open Claude window**: it opens the
+   the choice is remembered per project. Each reply names the model that answered, for
+   example *Sonnet 5.5 (sonnet)*, and once a model has answered the **Model** picker
+   shows which version its alias ran last (*Model (last run: Sonnet 5.5)*). Press
+   **Open Claude window**: it opens the
    conversation in a new browser tab or window, which you put beside the BFS2 one. Home
    also keeps a compact chat (the latest exchange and a message box) for a single screen.
 2. Claude works through BFS2's tools only. It cannot run shell commands, read other files
    or browse the web. Its steps appear under the reply while it works. **Stop** ends the
    reply; background jobs Claude started keep running.
-3. **Claude changes settings as it goes.** It opens the page that owns them, so the BFS2
-   tab follows it and you see each widget change. A banner at the top of that page lists
+3. **Claude changes settings as it goes.** It opens the page that owns them, and the tab of
+   that page that draws them, before each change, one tab at a time, so the BFS2 tab follows
+   it and you see each widget change. A banner at the top of that page lists
    every setting Claude changed there: the value before, the value now, why, and the
    evidence it came from (for example `bfs_inspect_data: voxel_size_z_um`). Tick settings
    and press **Undo N selected** to restore them (a setting you edited again since is left
@@ -160,15 +173,24 @@ To switch the assistant off, set `BFS_ASSISTANT_MODE=off`.
 | Inspect data | Reads an image's metadata: dimensions, voxel sizes, channel names, timepoints, scenes, time interval and objective; a folder is listed and its first supported file read (`bfs_inspect_data`) |
 | File lists | Writes a file-list CSV under `paths_csv/` from paths, `s3://`/`https://` URLs or a folder (`bfs_make_file_list`) |
 | Settings | Looks up parameters (name, stage, owning page, value, default, description) and changes them, each with a reason and evidence; invalid names, values or choices are refused (`bfs_list_params`, `bfs_propose_params`) |
-| Pages and buttons | Opens a page in your BFS2 tab, and presses a Load Data button: **Load Preview**, the crop calculation for one or all scenes, or the crop for this file or all files of a file list. Claude cannot see the result and asks you what it shows (`bfs_focus_page`, `bfs_press_button`) |
-| Check setup | Required values that are empty, metadata mismatches, empty outputs (`bfs_check_setup`, as `bfs tune analyze`) |
+| Pages and buttons | Opens a page (and the tab the button is on) in your BFS2 tab and presses a button there, so you watch it run: the Load Data previews and crop calculations, **Run Pipeline** and **Stop Pipeline**, each stage's Run and Stop, and the preview, analyze and tune actions (`bfs_focus_page`, `bfs_press_button`). A Run button that starts stages first passes the same start-of-stage checks as a pipeline run: Claude is refused, with the fixes, when a stage would fail at start or no project folder is chosen. A Run that would replace a stage's existing outputs is not pressed until you agree. Publishing buttons stay yours while they would copy to the network or replace published stores. Claude follows a run with the job status and asks you what a preview shows |
+| Check setup | Runs every check the chosen stages make when they start, without running them (required values, channel indices, Z calibration, label-free models, the folders each stage reads), applies the fixes BFS2 can derive with Undo, and lists what is left as a choice, plus metadata mismatches and empty outputs (`bfs_check_setup`). For lattice light-sheet data it also applies the lattice tracking profile once, as the Track page does: only settings still at their defaults change, and Claude says which of yours it kept. Turning on the bead filter stays your call; Claude asks whether the dataset has fiducial beads |
 | Preprocessing contrast | Preprocesses a subset (optionally sweeping settings such as `selfcal_black_k` or `selfcal_headroom`) and reports, per step and channel, the share of pixels saturated or at 0, P1/P50/P99.9 and the range used, plus the batch-norm Constant Rescaling recast the denoise statistics imply (`bfs_optimize_preprocessing`) |
-| Tuning sweep | Grid over segmentation parameters: the subset is preprocessed once, then each combination is segmented and ranked by object counts (`bfs_tune_grid`) |
+| Tuning sweep | Grid over segmentation parameters: the subset is preprocessed once, then each combination is segmented and ranked by object counts. Without a GPU, a sweep runs only its first 2 combinations, at most once per message, and reports the measured time per combination and the estimate for the rest; Claude asks you before running more (`bfs_tune_grid`) |
 | Tracking auto-tune | Estimates tracking parameters from segmentation masks, with confidence and rationale (`bfs_auto_tune_tracking`) |
-| Pipeline run | `bfs batch` with the saved parameters. A *trial* (a few files, timepoints or one scene) writes to a new `assistant_trials/<name>/` and leaves the project's outputs alone; it adds the stages the requested ones need, since the subset is cut at preprocessing. A full run writes to the project (`bfs_run_pipeline`) |
+| Pipeline run | `bfs batch` with the saved parameters, into the project folder, in the layout a run from the app writes. A subset (a few files, timepoints or one scene) is written there too; without one the run uses the input as Load Data saved it. A stage the requested ones need is added when the project has no outputs for it yet. Claude is told what the project already holds and what the run will skip or overwrite; a run that would replace existing outputs does not start until Claude passes `force=True`, which it does only once you agree. A subset cuts only preprocessing, so in a project that is already preprocessed, segmentation and later stages still read every preprocessed image. The sidebar shows the stage it is on, and the app marks each stage done as it finishes, as a page run does. Only a side-by-side comparison you ask for goes to a separate `assistant_trials/<name>/`, shown as a finished trial with its folder; it marks nothing in the project. The run first passes the same checks as Check setup. Only in the **Run in the background** mode (`bfs_run_pipeline`) |
+| Project folder | When BFS2 was started without a project folder (and its default `project` folder holds no outputs yet), Claude sets one: the folder you name, otherwise a new folder next to your data, named after it (`D:/data/exp1.nd2` -> `D:/data/exp1_BFS`). Your BFS2 tab switches to it, and the settings, the conversation and the notes move with it. If the folder already has a parameters file, Claude asks you first whether to keep that folder's settings or merge in the ones it prepared, listing the ones that differ. A folder holding other files is used only once you agree. Once a project is set, only you change it, in the sidebar (`bfs_set_project`) |
 | Jobs and outputs | Status and log tail of a job, stopping one, and a summary of what a run produced: images, masks with object counts, tracks and feature tables, with the same red flags as Check setup (`bfs_job_status`, `bfs_stop_job`, `bfs_summarize_outputs`) |
 | Recipes | Find, read, apply and save recipes, and record known-bad settings (`bfs_find_recipe`, `bfs_get_recipe`, `bfs_apply_recipe`, `bfs_propose_recipe`, `bfs_mark_known_bad`; see below) |
 | Notes | Saves or deletes a short note that every later message carries (`bfs_remember`, `bfs_forget`; see below) |
+
+**Runs** (next to Model and Effort) decides how Claude runs things. **Drive the app** (the
+default): Claude runs stages and the pipeline by pressing their buttons on the pages, so you
+watch each run where you would start it yourself; its own pipeline runs and tracking
+auto-tune are refused. **Run in the background**: Claude may also start `bfs batch` runs of its
+own. They write into the project folder, like a page run, and the app marks each stage done
+as it finishes; only a separate trial you ask for goes to `assistant_trials/`. Sweeps
+(Preprocessing contrast, Tuning sweep) work in both modes and write to `tuning/`.
 
 Runs, sweeps and auto-tunes are background jobs: they appear in the sidebar, survive a
 page reload, and keep going after Claude replies. **Stop Processing** (on Home and in the Claude window) ends a run
@@ -209,6 +231,8 @@ Claude the list with every message.
   segmentation, features, classification and tracking. The input, channel roles,
   calibration, crop box and pipeline toggles are always set from the data in hand.
   Applying a recipe goes through the same banners and Undo as any change Claude makes.
+  With auto-apply on it goes one page and tab at a time in pipeline order, so you watch
+  each group of settings change; otherwise the changes wait on Home for your approval.
 - **Known-bad settings.** When settings make a run fail, Claude can record them
   (`bfs_mark_known_bad`). They come back with every lookup for the same kind of data.
 
@@ -245,10 +269,12 @@ workstations and users:
 - `runs/<date>/<run_id>.json` and `.csv`: each run and its parameters, with `.files.csv`,
   the file list it read
 - `known_bad.jsonl`
-- `assistant_notes.jsonl`: notes that apply to all projects
+- `assistant_notes.jsonl`: notes that apply to all projects (see [Notes Claude keeps](#notes-claude-keeps))
 
-Files are replaced atomically and run counts are derived from the run logs, so two
-workstations logging runs at once cannot overwrite each other's counts.
+Files are replaced atomically, notes and known-bad entries are only appended, and run counts are
+derived from the run logs, so two workstations logging runs at once cannot overwrite each other's
+counts. To move the store instead of sharing it, see
+[Moving memory to a new workstation](#moving-memory-to-a-new-workstation).
 
 ### Recipes shipped with BFS2
 
@@ -287,12 +313,66 @@ Claude Code session can use them too:
 
 ## Notes Claude keeps
 
-Claude saves a short note when you correct it or explain how you work, so you do not
-re-explain it in a new session; every message carries the notes, newest first. A note
-applies to this project (`.bfs_assistant/notes.jsonl`) or to all projects
-(`assistant_notes.jsonl` in the memory store). In the Claude window, open *Notes Claude
-keeps* to read them, **Add note** (choose *Applies to*), or pick notes and press
-**Delete selected**.
+Claude Code does not remember earlier conversations by itself. BFS2 keeps short **notes**
+instead and puts them in every message, so you do not explain the same thing twice.
+
+**What is remembered.** A note is one or two sentences: a fact about your data ("nuclei are
+always channel 1"), a preference ("preview two scenes before cropping") or a lesson from a
+mistake. A note applies to **this project** or to **all projects**.
+
+**How notes are saved.** Claude saves a note with `bfs_remember` when you correct it, answer a
+question it asked, or tell it how you work. BFS2 does not leave that to chance:
+
+- when your message answers a question Claude's previous reply asked, or opens by correcting it
+  ("No, ...", "Actually ...", "I meant ..."), BFS2 adds an instruction to that message telling
+  Claude to save the resolved fact before it replies (unless a note already says it);
+- every reply has thumbs up and down. After a thumbs-down, your next message tells Claude that
+  its reply was unhelpful (quoting it, so this works in a new chat too) and asks it to fix it
+  and record the lesson. Say what was wrong in that message.
+
+**What you see.** Each reply lists what it saved or removed, for example *Saved to memory (all
+projects): Nuclei are always channel 1.*, with **Forget** to delete that note at once. In the
+Claude window, *Notes Claude keeps* lists every note: read them, **Add note** (choose *Applies
+to*), or pick notes and press **Delete selected**.
+
+**How notes are used.** Every message carries the notes, up to about 6,000 characters. When
+there are more, the notes you wrote come first, then Claude's, newest first; the rest are left
+out (the message says how many), so delete notes that no longer apply.
+
+**Where they are kept.**
+
+| Notes for | File | Moves with |
+|---|---|---|
+| This project | `<project>/.bfs_assistant/notes.jsonl` | the project folder: copy or open the folder on another workstation |
+| All projects | `assistant_notes.jsonl` in the memory store (`BFS_MEMORY_DIR`, default `~/.bfs/memory`) | an export, or a shared `BFS_MEMORY_DIR` (below) |
+
+The memory store also holds your recipes, their run logs and known-bad settings, so moving it
+moves everything Claude learned that is not tied to one project. Claude Code's own memory and
+`CLAUDE.md` files are switched off for the assistant: BFS2's notes are the only memory it
+carries between sessions, so nothing is left behind in a per-machine folder.
+
+### Moving memory to a new workstation
+
+- **Export and merge.** In the Claude window, open *Notes Claude keeps*, press **Export memory**
+  and **Download memory export** (one `.zip`). On the new workstation, choose the file under
+  *Merge a memory export* and press **Merge into this workstation's memory**. From a terminal:
+  `bfs memory export my_bfs_memory.zip`, then `bfs memory merge my_bfs_memory.zip` (see the
+  [CLI guide](cli.md#assistant-memory-moving-it-to-another-workstation)). A merge never
+  overwrites: a note with the same text, or one you deleted here, is skipped; a run log or
+  `config.json` that differs is kept as it is here and named; a recipe is replaced only by a
+  newer state of the same recipe (for example *candidate* to *validated*), and a different
+  recipe with the same id is added beside it once as `<id>_2` (merging the same export again
+  finds that copy instead of adding another). The message after a merge counts each.
+- **Share one memory automatically.** Set `BFS_MEMORY_DIR` to the same synced folder (OneDrive)
+  or network share on every workstation. Notes files are only ever appended to (a deletion is
+  a marker line, not a rewrite), so two workstations writing at once keep each other's notes,
+  and a line cut short by a crash or a sync conflict is skipped without hiding the next one.
+  If OneDrive does report a conflict, it keeps a second copy of the file named after the
+  workstation: copy that file's lines onto the end of `assistant_notes.jsonl` (a note whose
+  text is already there is listed once) and delete the copy.
+- **This project's notes** are in the project folder and need nothing extra. A project's
+  conversation does not move: Claude Code keeps it on the workstation that ran it, so the first
+  message on another workstation starts a new conversation, with every note.
 
 ## Report a problem
 
@@ -332,13 +412,21 @@ In the project folder (recipes and run logs are in the memory store, see above):
 |---|---|
 | `BFS_ASSISTANT_MODE=off` | Turns the assistant off |
 | `BFS_ASSISTANT_COMMAND` | How to start Claude Code, for example `npx claude` (default `claude`) |
-| `BFS_MEMORY_DIR` | Where recipes and run logs are kept (default `~/.bfs/memory`) |
+| `BFS_MEMORY_DIR` | Where notes for all projects, recipes and run logs are kept (default `~/.bfs/memory`); point it at a synced folder or share to share them between workstations |
 | `ANTHROPIC_API_KEY` | Bill an API key instead of the signed-in account (runs Claude Code with `--bare`) |
 
 ## For developers
 
 The assistant runs `claude -p` from `<project>/.bfs_assistant/cli/` with hooks switched off
-and only the `mcp__bfs__*` tools allowed. The repo's `CLAUDE.md`, skills and hooks never
-reach it. Its working procedure is `SYSTEM_PROMPT` in `bfs2/ui/assistant/router.py`, and the
-recipe list and the notes are added to each message by `build_prompt`. One message may
+and only the `mcp__bfs__*` tools allowed. Its environment sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`
+and `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` (`CHILD_ENV_OVERRIDES`), so neither Claude Code's
+per-machine auto-memory nor any `CLAUDE.md` (the user's own, or a repository's above the
+project) reaches it; without them, a live run's child described a file-based memory under
+`~/.claude/projects/` and followed the user's global `CLAUDE.md`. Hooks are off. It runs with
+`--disable-slash-commands`, so the user's own Claude Code skills (`~/.claude/skills`, plugins) are
+not listed to it either; only the `bfs_*` tools are allowed. Its working procedure is
+`SYSTEM_PROMPT` in `bfs2/ui/assistant/router.py`, and the
+recipe list, the notes and any learning instruction (`notes.learning_nudge`) are added to each
+message by `build_prompt`; the notes a reply saved or removed are recorded on it by comparing the
+notes before and after the run. One message may
 take up to 60 turns and one hour; a reply that runs longer fails with a timeout message.

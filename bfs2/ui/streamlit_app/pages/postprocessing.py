@@ -22,6 +22,7 @@ from bfs2.recipes import run_provenance
 from bfs2.utils.channel_naming import parse_channel_index
 from bfs2.utils.path_utils import is_zarr_staging_path, join_paths, to_posix_path
 
+from ..assistant_panel import pressed_by_assistant
 from ..background_jobs import JobState
 from ..params import get_param, get_params, save_params_csv_simple, set_param
 from ..stage_jobs import active_job, render_job_panel, start_or_attach, stop_active_job
@@ -1571,7 +1572,7 @@ def render_postprocessing_page():
             "Generate Manifest",
             key="btn_gen_manifest",
             width="stretch",
-        ):
+        ) or pressed_by_assistant("btn_gen_manifest"):
             busy = _postprocess_busy(project_root)
             if busy is not None:
                 st.warning(f"{busy.capitalize()} is already running for this project; finish or stop it first.")

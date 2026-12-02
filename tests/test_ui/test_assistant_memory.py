@@ -302,9 +302,12 @@ def fake_batch(monkeypatch, tmp_path):
         encoding="utf-8",
     )
     monkeypatch.setattr(tools_mod, "_batch_command", lambda: [sys.executable, str(script)])
+    # These tests are about the run log, not the setup: the preflight gate has its own tests.
+    monkeypatch.setattr(tools_mod.AssistantTools, "preflight_gate", lambda self, stages, output_dir=None: None)
 
 
 def _run_trial(tools, name="t"):
+    tools.session.set_run_mode("background")  # a trial is Claude's own run
     out = tools.bfs_run_pipeline(["segment"], max_files=1, trial_name=name, wait_seconds=JOB_WAIT_SECONDS)
     assert out["status"] == "completed", out
     return out["result"]
@@ -326,6 +329,24 @@ def test_every_run_is_logged_with_its_outcome(tools, fake_batch, monkeypatch):
     failed = _run_trial(tools, "failed")
     assert failed["outcome"] == "failed"
     assert MemoryStore().get_run(failed["run_id"])["errors"] == ["Error [segment] plate1: out of memory"]
+
+
+def test_a_run_whose_preprocessing_has_no_step_enabled_says_it_was_skipped(tools, fake_batch, monkeypatch):
+    """Seen live: Claude read an all-off preprocessing as "processed no channels" and blamed it."""
+    skipped = _run_trial(tools)
+    assert skipped["preprocessing"]["skipped"] is True and skipped["preprocessing"]["steps_enabled"] == []
+    assert "no preprocessing steps are enabled" in skipped["preprocessing"]["note"]
+    update_params_in_csv(tools.session.params_csv, {"denoise_enabled": "True", "blackref_enabled": "True"})
+    ran = _run_trial(tools, "denoised")
+    assert ran["preprocessing"] == {"steps_enabled": ["black reference", "denoise"]}
+
+    # A failed run must not hear that staging the raw images went as expected.
+    update_params_in_csv(tools.session.params_csv, {"denoise_enabled": "False", "blackref_enabled": "False"})
+    monkeypatch.setenv("FAKE_BFS_EXIT", "1")
+    failed = _run_trial(tools, "failed")
+    assert failed["outcome"] == "failed" and failed["preprocessing"]["skipped"] is True
+    assert "not a failure" not in failed["preprocessing"]["note"]
+    assert "did not finish" in failed["preprocessing"]["note"]
 
 
 def test_a_saved_recipe_is_found_applied_and_credited_in_a_fresh_session(tools, fake_batch):
