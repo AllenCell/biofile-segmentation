@@ -745,6 +745,9 @@ def finetune(
                 learning_rate=request.learning_rate,
                 weight_decay=request.weight_decay,
                 nimg_per_epoch=max(2, len(train_data)),
+                # Cellpose otherwise drops every slice with fewer than 5 masks, silently overriding
+                # the staging filter: 66% of the slices of a sparse 3-D crop set never trained.
+                min_train_masks=request.min_objects_per_slice,
                 save_path=str(models_dir),
                 model_name=request.model_name,
                 save_every=max(1, int(getattr(request, "save_every", 0) or request.n_epochs)),

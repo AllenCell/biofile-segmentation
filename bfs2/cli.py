@@ -1532,7 +1532,7 @@ class BFS2CLI:
             sys.exit(1)
 
         dirs = [Path(d.strip()) for d in str(dataset_dirs).split(",") if d.strip()]
-        plane_tuple = tuple(p.strip().upper() for p in str(planes).split(",") if p.strip())
+        plane_tuple = tuple(p.upper() for p in _comma_items(planes))
         skip_class_rules = [r.strip() for r in str(skip_class).split(",") if r.strip()]
         boost_class_rules = [r.strip() for r in str(boost_class).split(",") if r.strip()]
         class_fraction_rules = [r.strip() for r in str(frac_class).split(",") if r.strip()]
@@ -2542,7 +2542,7 @@ class BFS2CLI:
         dirs = [Path(d.strip()) for d in str(dataset_dirs).split(",") if d.strip()]
         size_list = [float(s.strip()) for s in str(sizes).split(",") if s.strip()]
         devices = _parse_gpu_devices(gpu_devices, fallback=0) if gpu_devices else None
-        plane_tuple = tuple(p.strip().upper() for p in str(planes).split(",") if p.strip())
+        plane_tuple = tuple(p.upper() for p in _comma_items(planes))
 
         resolved_output_dir = _resolve_labelfree_output_dir(output_dir, [], dirs)
 
