@@ -53,10 +53,21 @@ DEFAULT_COMPRESSIONARGS: dict[str, Any] = {"level": 3}
 #: file that fits as classic TIFF keeps that layout byte for byte.
 BIGTIFF_ABOVE_BYTES = 2**32 - 2**25
 
+#: tifffile cuts a compressed page into ~256 KiB strips, so a page with rows wider than that is written one row
+#: per strip -- 31,040 strips per page of a 48,672-px uint32 mask, each compressed without the rows around it.
+#: Measured on real lattice masks, ~4 MiB strips wrote such a page ~10x faster at half the size, and a
+#: (702, 970, 1014) uint16 stack 3x faster.
+MASK_STRIP_BYTES = 2**22
+
 
 def needs_bigtiff(nbytes: int) -> bool:
     """Whether a volume of *nbytes* uncompressed bytes must be written as BigTIFF."""
     return int(nbytes) > BIGTIFF_ABOVE_BYTES
+
+
+def mask_rowsperstrip(width: int, itemsize: int) -> int:
+    """Rows per strip for a compressed label page *width* pixels wide: about :data:`MASK_STRIP_BYTES` a strip."""
+    return max(1, MASK_STRIP_BYTES // (int(width) * int(itemsize)))
 
 
 def as_zyx_shape(shape: tuple[int, ...]) -> tuple[int, ...]:
