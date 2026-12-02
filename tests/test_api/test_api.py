@@ -460,7 +460,12 @@ class TestRunSegmentation:
         recorded = result.summary_metrics["seg_memfix"]
         assert recorded["tokens"] == ["band", "lean", "pct"] and recorded["source"] == "seg_memfix"
         assert (seg_params["seg_ooc_ram_gb"], seg_params["seg_ooc_dir"]) == ("8.0", "/scratch")
-        assert recorded["settings"] == {"band_ram_gb": "2.0", "band_dir": "ram", "ooc_ram_gb": "8.0", "ooc_dir": "/scratch"}
+        assert recorded["settings"] == {
+            "band_ram_gb": "2.0",
+            "band_dir": "ram",
+            "ooc_ram_gb": "8.0",
+            "ooc_dir": "/scratch",
+        }
 
 
 # ============================================================================
@@ -617,6 +622,37 @@ class TestRunFeatures:
             assert result.success is True
             assert result.num_objects == 100
             assert result.num_features == 50
+
+    @pytest.mark.unit
+    def test_run_features_reports_no_table_when_the_pipeline_wrote_none(self, tmp_path):
+        """A run that measured nothing must not report a features.csv an earlier run left behind.
+
+        The batch runner took that file for this run's output and checkpointed the stage, and
+        the opt-in batch metadata was harvested from it.
+        """
+        masks_dir = tmp_path / "masks"
+        masks_dir.mkdir()
+        raw_dir = tmp_path / "preprocessed"
+        raw_dir.mkdir()
+        earlier = tmp_path / "features" / "features.csv"
+        earlier.parent.mkdir()
+        earlier.write_text("object_id\n1\n", encoding="utf-8")
+        request = FeatureRequest(
+            masks_dir=masks_dir,
+            raw_dir=raw_dir,
+            output_dir=tmp_path,
+            channels=["DAPI"],
+            use_gpu=False,
+            write_batch_metadata=True,
+        )
+
+        with patch("bfs2.features.batch_processor.run_feature_extraction_pipeline") as mock_feat:
+            mock_feat.return_value = {"num_objects": 0, "num_features": 0, "feature_names": [], "output_path": None}
+            result = run_features(request)
+
+        assert result.success is True
+        assert result.features_path == tmp_path / "features"
+        assert not (tmp_path / "features" / "batch_metadata.csv").exists()
 
     @pytest.mark.unit
     def test_run_features_missing_input(self, tmp_path):

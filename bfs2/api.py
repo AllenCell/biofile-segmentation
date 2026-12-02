@@ -189,6 +189,11 @@ def _auto_register_features(
     try:
         if not getattr(result, "success", False):
             return None
+        if getattr(result, "num_objects", None) == 0:
+            # A run that wrote no rows has no table of its own; a table an earlier run left in
+            # the features folder must not be registered under this run's id.
+            log.debug("Skipping auto-register: this run wrote no feature rows")
+            return None
 
         from .analytics.catalog import HAS_DUCKDB, FeatureCatalog
 
@@ -2960,6 +2965,10 @@ def run_features(
                         csv_path.unlink()
                     else:
                         features_path = csv_path
+                elif isinstance(feat_result, dict):
+                    # The pipeline ran and reported no table (it measured nothing): a
+                    # features.csv an earlier run left here is not this run's output.
+                    features_path = features_dir
                 else:
                     features_path = features_dir / "features.csv"
 
