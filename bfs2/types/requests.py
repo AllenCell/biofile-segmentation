@@ -935,6 +935,11 @@ class LabelFreeTrainingRequest(BaseRequest):
     roi_size: tuple[int, ...] = ()
     overlap: float = 0.25
     sw_batch_size: int = 4
+    # Brightfield frames on each side of t the model takes as extra input channels (t-k..t+k of
+    # the same scene, edge frame repeated). Every stem needs its neighbouring timepoints in its
+    # brightfield folder; a single-frame --init checkpoint is inflated (neighbour weights zero).
+    # Prediction must run with the same lf_temporal_context. 0 = the frame alone.
+    temporal_context: int = 0
 
     # Training hyperparameters.
     n_epochs: int = 30
@@ -1150,6 +1155,13 @@ class LabelFreeTrainingRequest(BaseRequest):
             raise ValueError(
                 f"eval_every_n_epochs must be >= 1 (1 = evaluate every epoch), got {self.eval_every_n_epochs}."
             )
+        tc = self.temporal_context
+        if isinstance(tc, bool) or not isinstance(tc, (int, float)) or not math.isfinite(tc) or tc != int(tc) or tc < 0:
+            raise ValueError(
+                f"temporal_context must be a whole number >= 0 (brightfield frames on each side of t; "
+                f"0 = the frame alone), got {tc!r}."
+            )
+        self.temporal_context = int(tc)
 
         if not (self.project_dirs or self.training_csv or self.dataset_dirs):
             raise ValueError(

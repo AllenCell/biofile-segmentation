@@ -737,6 +737,8 @@ def _identity_predictor(backend: str, z_resample_factor: float | None, seen: lis
     predictor.inference_args = {"roi_size": [4, 8, 8], "overlap": 0.25, "sw_batch_size": 1}
     predictor._trt_build_pending = False
     predictor.z_resample_factor = z_resample_factor
+    predictor.temporal_context = 0
+    predictor.in_channels = 1
 
     def engine(x):
         seen.append(tuple(x.shape))

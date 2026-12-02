@@ -1572,6 +1572,41 @@ def staged_timepoint_window(
     return (min(staged_t), max(staged_t)) if staged_t else window
 
 
+def source_timepoint_count(raw_path: str | Path, params: dict[str, Any], scene_idx: int | None) -> int | None:
+    """How many timepoints one scene of a raw source has, before ``tp_range`` windows its staged copy.
+
+    A staged folder holding one timepoint is either a scene of one timepoint or a one-timepoint
+    window of a longer scene; only the source tells them apart. A TIFF folder is counted as staging
+    reads it: by the ``T`` its file names carry, or, for one file whose name carries none, by the
+    time axis inside it. Any other file is counted by its metadata. ``None`` when it cannot be told.
+    """
+    from bfs2.io.remote_file_utils import redact_url, url_for_display
+
+    src = Path(str(raw_path))
+    try:
+        if _is_tiff_folder_source(src):
+            from bfs2.io.tiff_folder import read_tiff_axis_sizes
+
+            _layout, df = _scan_staging_source(src, params)
+            if scene_idx is not None:
+                df = df[df["scene_idx"] == scene_idx]
+            if len(df) == 1 and df["t"].isna().all():
+                return int(read_tiff_axis_sizes(Path(df.iloc[0]["file_path"])).get("T", 1))
+            return len({int(v) for v in df["t"].dropna()}) or None
+        from bfs2.io.metadata_extractor import extract_metadata
+
+        return int(extract_metadata(str(raw_path), scene=scene_idx).n_timepoints or 0) or None
+    except Exception as exc:  # noqa: BLE001 - None keeps the caller's refusal; the reason is logged here
+        shown = url_for_display(str(raw_path))
+        logger.warning(
+            "Could not count the timepoints of %s scene %s: %s",
+            shown,
+            scene_idx,
+            redact_url(str(exc), str(raw_path), shown),
+        )
+        return None
+
+
 def stage_tiff_folder_to_canonical(
     raw_path: str,
     output_dir: Path,

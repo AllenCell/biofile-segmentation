@@ -303,6 +303,12 @@ bfs train_sweep \
 `--init scratch` starts the default DynUNet from random weights. The output model directory
 (`<model_name>_epoch<NNN>.ckpt` plus `config.yaml`) is what label-free preprocessing loads.
 
+`--temporal-context k` trains a model that predicts timepoint t from the brightfield frames t-k..t+k
+of the same scene (the edge frame repeats at the first and last timepoint). Every stem needs its
+neighbouring timepoints in its brightfield folder, and a single-frame `--init` checkpoint is widened
+with zero weights on the new frames, so training starts from exactly the single-frame model. The
+checkpoint records k, and preprocessing refuses to run it unless `lf_temporal_context` is the same k.
+
 `bfs train_labelfree_select` fine-tunes each checkpoint in `--ckpts` (plus a from-scratch model unless
 `--include-scratch=False`) on the same data and split, spreads the runs over `--gpu-devices`, and ranks
 them by held-out quality (`--criterion`, default `pearson`) in

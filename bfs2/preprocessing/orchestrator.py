@@ -19,7 +19,7 @@ import logging
 import os
 import re
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +27,13 @@ import pandas as pd
 
 from bfs2.io.metadata_extractor import get_zarr_parent_if_resolution_level, is_zarr_directory
 from bfs2.preprocessing.black_reference import plan_inner_workers
+from bfs2.preprocessing.label_free_temporal import (
+    context_metadata,
+    outputs_are_current,
+    read_brightfield_input,
+    temporal_context_paths,
+    warn_window_edges,
+)
 from bfs2.preprocessing.label_free_z_resample import (
     lf_z_resampling_requested,
     params_with_rows_voxel_z_um,
@@ -210,6 +217,50 @@ def _filter_scene_subdirs(raw_input_dir: Path, selected_names: set[str]) -> list
     if selected_names:
         return sorted(d for d in raw_input_dir.iterdir() if d.is_dir() and d.name in selected_names)
     return sorted(d for d in raw_input_dir.iterdir() if d.is_dir())
+
+
+#: Params key a CSV row sets after staging a raw TIFF folder: ``{"path": <the folder>, <its layout keys>}``.
+#: The row's later stages read the staged copy, which holds only the tp_range window, so they ask
+#: this source how many timepoints a scene has.
+STAGED_SOURCE_KEY = "_staged_source"
+
+
+def _lf_source_timepoints(source: str | Path | None, params: dict[str, Any]) -> Callable[[Path], int | None] | None:
+    """``temporal_context_paths(source_timepoints=...)`` for scene folders (``..._S<n>``) staged from ``source``.
+
+    A staged copy made by a CSV row (``STAGED_SOURCE_KEY``) is counted from the folder it was staged from.
+    """
+    staged = (params or {}).get(STAGED_SOURCE_KEY)
+    if staged:
+        source, params = staged["path"], {**params, **staged}
+    if source is None:
+        return None
+    from .raw_extraction import source_timepoint_count
+
+    def count(folder: Path) -> int | None:
+        m = re.search(r"_S(\d+)$", folder.name)
+        return source_timepoint_count(source, params, int(m.group(1)) if m else None)
+
+    return count
+
+
+def row_tp_range(row: Mapping[str, Any]) -> str | None:
+    """``tp_range`` from a file-list row's ``tp_start`` and ``tp_end``, 1-based; ``None`` unless both are set.
+
+    It replaces the project's ``tp_range`` for that row's run. A 0-based start is converted with a
+    warning (``0``-``4`` becomes ``1-5``).
+    """
+    tp_start, tp_end = row.get("tp_start", ""), row.get("tp_end", "")
+    if any(pd.isna(v) or not str(v).strip() for v in (tp_start, tp_end)):
+        return None
+    start, end = int(tp_start), int(tp_end)
+    if start == 0:
+        logger.warning(
+            f"tp_start=0 detected - converting to 1-based indexing (tp_start=1, tp_end={end + 1}). "
+            f"Timepoints should be 1-based (1 = first timepoint)."
+        )
+        start, end = 1, end + 1
+    return f"{start}-{end}"
 
 
 def _build_preprocess_stage_list(
@@ -1562,27 +1613,9 @@ def _process_csv_row(
     elif "scenes" in row.index and bool(pd.notna(row.get("scenes"))):
         file_scene = str(row["scenes"])  # Could be "all" or "0,1,2"
 
-    # Build tp_range from tp_start/tp_end columns if present
-    file_tp_range = None
-    if "tp_start" in row.index and "tp_end" in row.index:
-        tp_start = row.get("tp_start")
-        tp_end = row.get("tp_end")
-        # Check for non-empty, non-NaN values
-        tp_start_valid = bool(pd.notna(tp_start)) and str(tp_start).strip() != ""
-        tp_end_valid = bool(pd.notna(tp_end)) and str(tp_end).strip() != ""
-        if tp_start_valid and tp_end_valid:
-            tp_start_int = int(tp_start)
-            tp_end_int = int(tp_end)
-            # Auto-convert 0-based to 1-based with warning
-            if tp_start_int == 0:
-                logger.warning(
-                    f"tp_start=0 detected - converting to 1-based indexing (tp_start=1, tp_end={tp_end_int + 1}). "
-                    f"Timepoints should be 1-based (1 = first timepoint)."
-                )
-                tp_start_int = 1
-                tp_end_int = tp_end_int + 1
-            file_tp_range = f"{tp_start_int}-{tp_end_int}"
-            logger.info(f"Per-file timepoint range: {file_tp_range}")
+    file_tp_range = row_tp_range(row)
+    if file_tp_range:
+        logger.info(f"Per-file timepoint range: {file_tp_range}")
 
     # Get per-file channel selection if present
     file_channels = None
@@ -1733,6 +1766,10 @@ def _process_csv_row(
             file_params = _params_for_staged_input(
                 file_params, staged_timepoint_window(tiff_path, staging_params, file_scene)
             )
+            file_params[STAGED_SOURCE_KEY] = {
+                "path": str(tiff_path),
+                **{k: staging_params[k] for k in ("tiff_scene_layout", "tiff_filename_regex") if staging_params.get(k)},
+            }
             # Pick the staged directory for this scene (or all-scene parent).
             stem = tiff_stem
             if file_scene and str(file_scene).strip().lower() not in ("", "all"):
@@ -1879,26 +1916,7 @@ def _process_single_stage(
     elif "scene" in row.index and bool(pd.notna(row.get("scene"))):
         file_scene = str(row["scene"])
 
-    # Build tp_range from tp_start/tp_end columns if present
-    file_tp_range = None
-    if "tp_start" in row.index and "tp_end" in row.index:
-        tp_start = row.get("tp_start")
-        tp_end = row.get("tp_end")
-        # Check for non-empty, non-NaN values
-        tp_start_valid = bool(pd.notna(tp_start)) and str(tp_start).strip() != ""
-        tp_end_valid = bool(pd.notna(tp_end)) and str(tp_end).strip() != ""
-        if tp_start_valid and tp_end_valid:
-            tp_start_int = int(tp_start)
-            tp_end_int = int(tp_end)
-            # Auto-convert 0-based to 1-based with warning
-            if tp_start_int == 0:
-                logger.warning(
-                    f"tp_start=0 detected - converting to 1-based indexing (tp_start=1, tp_end={tp_end_int + 1}). "
-                    f"Timepoints should be 1-based (1 = first timepoint)."
-                )
-                tp_start_int = 1
-                tp_end_int = tp_end_int + 1
-            file_tp_range = f"{tp_start_int}-{tp_end_int}"
+    file_tp_range = row_tp_range(row)
 
     # Get per-file channel selection if present
     file_channels = None
@@ -3066,6 +3084,7 @@ def _process_csv_batch(
                 sw_batch_size=lf_tuning.sw_batch_size,
                 overlap=lf_tuning.overlap,
                 z_resample_factor=lf_tuning.z_resample_factor,
+                temporal_context=lf_tuning.temporal_context,
             )
 
             lf_models = lf_discover_models(Path(label_free_model_dir), variant=label_free_model_variant)
@@ -3174,6 +3193,12 @@ def _process_csv_batch(
                     return lf_tp_min <= tp <= (lf_tp_max if lf_tp_max is not None else tp)
 
                 lf_work_items: list[tuple[Path, Path, Path]] = []
+                # Brightfield file -> the frames t-k..t+k it is predicted from (temporal context k > 0).
+                lf_context: dict[Path, list[Path]] = {}
+                from bfs2.utils.path_utils import scene_stem
+
+                # Scene-folder stem -> its source, which says how many timepoints a windowed scene has.
+                lf_sources = {scene_stem(str(p)): str(p) for p in df[path_col].dropna().unique()}
                 for scene_dir in scene_subdirs:
                     scene_out = lf_output / scene_dir.name
                     scene_out.mkdir(parents=True, exist_ok=True)
@@ -3182,12 +3207,26 @@ def _process_csv_batch(
                     bf_tiffs = sorted(f for f in scene_dir.glob("*.tif") if bf_pattern in f.name)
                     if not bf_tiffs:
                         bf_tiffs = sorted(scene_dir.glob(f"*C{bf_channel_idx}*.tif"))
+                    scene_frames = bf_tiffs  # the whole series: whether it has one timepoint, and the frames to read
 
                     # Filter by timepoint range
                     if lf_tp_min is not None:
                         bf_tiffs = [f for f in bf_tiffs if _lf_tp_in_range(f)]
 
                     if bf_tiffs:
+                        if lf_settings.temporal_context:
+                            lf_context.update(
+                                temporal_context_paths(
+                                    bf_tiffs,
+                                    lf_settings.temporal_context,
+                                    scene_frames,
+                                    window=None if lf_tp_min is None else (lf_tp_min, lf_tp_max or lf_tp_min),
+                                    source_timepoints=_lf_source_timepoints(
+                                        lf_sources.get(_SCENE_DIR_RE.sub("", scene_dir.name)), params
+                                    ),
+                                )
+                            )
+                            warn_window_edges(lf_tp_range, lf_settings.temporal_context)
                         for bf_tiff in bf_tiffs:
                             lf_work_items.append((scene_dir, scene_out, bf_tiff))
                     else:
@@ -3209,17 +3248,18 @@ def _process_csv_batch(
                         # Skip if all expected outputs already exist
                         tp_match_pre = _lf_re.search(r"_T(\d+)", bf_tiff.name)
                         tp_str_pre = tp_match_pre.group(0) if tp_match_pre else "_T0001"
-                        if all(
+                        if outputs_are_current(
                             (
                                 scene_out
                                 / f"{scene_dir.name}_C{n_real_channels + LF_MODEL_INDEX.get(mn, 0)}{tp_str_pre}.tif"
-                            ).exists()
-                            for mn in lf_models
+                                for mn in lf_models
+                            ),
+                            lf_context.get(bf_tiff, ()),
                         ):
                             logger.info(f"Label-free outputs already exist for {bf_tiff.name}, skipping.")
                             return (bf_tiff.name, True, "")
 
-                        bf_stack = tifffile.imread(str(bf_tiff))
+                        bf_stack = read_brightfield_input(bf_tiff, lf_context, tifffile.imread)
                         logger.info(f"Label-free prediction on {bf_tiff.name}, shape={bf_stack.shape}")
 
                         tp_match = _lf_re.search(r"_T(\d+)", bf_tiff.name)
@@ -3256,7 +3296,7 @@ def _process_csv_batch(
                                     bigtiff=True,
                                     compression="zstd",
                                     compressionargs={"level": 3},
-                                    metadata={"axes": "ZYX"},
+                                    metadata={"axes": "ZYX", **context_metadata(lf_context.get(bf_tiff, ()))},
                                 )
                                 partials.append((partial_path, final_path))
                                 logger.info(
@@ -4155,6 +4195,7 @@ def _process_single_raw_file(
             sw_batch_size=lf_tuning.sw_batch_size,
             overlap=lf_tuning.overlap,
             z_resample_factor=lf_tuning.z_resample_factor,
+            temporal_context=lf_tuning.temporal_context,
         )
 
         lf_models = lf_discover_models(Path(label_free_model_dir), variant=label_free_model_variant)
@@ -4272,6 +4313,8 @@ def _process_single_raw_file(
 
             # Flatten all (scene_dir, bf_tiff) pairs into work items
             lf_work_items: list[tuple[Path, Path, Path]] = []  # (scene_dir, scene_out, bf_tiff)
+            # Brightfield file -> the frames t-k..t+k it is predicted from (temporal context k > 0).
+            lf_context: dict[Path, list[Path]] = {}
             for scene_dir in scene_subdirs:
                 scene_out = lf_output / scene_dir.name
                 scene_out.mkdir(parents=True, exist_ok=True)
@@ -4280,12 +4323,24 @@ def _process_single_raw_file(
                 bf_tiffs = sorted(f for f in scene_dir.glob("*.tif") if bf_pattern in f.name)
                 if not bf_tiffs:
                     bf_tiffs = sorted(scene_dir.glob(f"*C{bf_channel_idx}*.tif"))
+                scene_frames = bf_tiffs  # the whole series: whether it has one timepoint, and the frames to read
 
                 # Filter by timepoint range
                 if lf_tp_min is not None:
                     bf_tiffs = [f for f in bf_tiffs if _lf_tp_in_range(f)]
 
                 if bf_tiffs:
+                    if lf_settings.temporal_context:
+                        lf_context.update(
+                            temporal_context_paths(
+                                bf_tiffs,
+                                lf_settings.temporal_context,
+                                scene_frames,
+                                window=None if lf_tp_min is None else (lf_tp_min, lf_tp_max or lf_tp_min),
+                                source_timepoints=_lf_source_timepoints(raw_path, params),
+                            )
+                        )
+                        warn_window_edges(lf_tp_range, lf_settings.temporal_context)
                     for bf_tiff in bf_tiffs:
                         lf_work_items.append((scene_dir, scene_out, bf_tiff))
                 else:
@@ -4302,19 +4357,17 @@ def _process_single_raw_file(
                     tp_match = _re.search(r"_T(\d+)", bf_tiff.name)
                     tp_str = tp_match.group(0) if tp_match else "_T0001"
 
-                    # Skip if all model outputs already exist
-                    all_exist = True
-                    for model_name in lf_models:
-                        lf_offset = LF_MODEL_INDEX.get(model_name, 0)
-                        virtual_ch = n_real_channels + lf_offset
-                        out_name = f"{scene_dir.name}_C{virtual_ch}{tp_str}.tif"
-                        if not (scene_out / out_name).exists():
-                            all_exist = False
-                            break
-                    if all_exist:
+                    # Skip if all model outputs already exist (and, with temporal context, are newer than its frames)
+                    if outputs_are_current(
+                        (
+                            scene_out / f"{scene_dir.name}_C{n_real_channels + LF_MODEL_INDEX.get(mn, 0)}{tp_str}.tif"
+                            for mn in lf_models
+                        ),
+                        lf_context.get(bf_tiff, ()),
+                    ):
                         return (bf_tiff.name, True, "skipped")
 
-                    bf_stack = tifffile.imread(str(bf_tiff))
+                    bf_stack = read_brightfield_input(bf_tiff, lf_context, tifffile.imread)
                     logger.info(f"Label-free prediction on {bf_tiff.name}, shape={bf_stack.shape}")
 
                     use_float = lf_rescale_mode == "constant"
@@ -4342,14 +4395,18 @@ def _process_single_raw_file(
                             virtual_ch = n_real_channels + lf_offset
                             out_name = f"{scene_dir.name}_C{virtual_ch}{tp_str}.tif"
                             out_path = scene_out / out_name
+                            # Written aside and renamed: a failed write must not leave a truncated file at the
+                            # final name, which the next run would reuse.
+                            partial_path = out_path.with_suffix(".partial.tif")
                             tifffile.imwrite(
-                                win_safe_path(out_path),
+                                win_safe_path(partial_path),
                                 vol,
                                 bigtiff=True,
                                 compression="zstd",
                                 compressionargs={"level": 3},
-                                metadata={"axes": "ZYX"},
+                                metadata={"axes": "ZYX", **context_metadata(lf_context.get(bf_tiff, ()))},
                             )
+                            os.replace(win_safe_path(partial_path), win_safe_path(out_path))
                             logger.info(f"Saved synthetic {model_name} (C{virtual_ch}): {out_path}")
 
                     if len(lf_models) > 1 and n_gpus > 1:
@@ -5184,6 +5241,7 @@ def _process_tiff_directory(
                 sw_batch_size=lf_tuning.sw_batch_size,
                 overlap=lf_tuning.overlap,
                 z_resample_factor=lf_tuning.z_resample_factor,
+                temporal_context=lf_tuning.temporal_context,
             )
             lf_models = lf_discover_models(Path(label_free_model_dir), variant=label_free_model_variant)
             lf_selection = str(params.get("lf_models_to_run", "both")).strip().lower()  # pragma: no cover
@@ -5268,6 +5326,7 @@ def _process_tiff_directory(
                 bf_items = discover_brightfield_items(lf_raw_input, bf_channel_idx, lf_output)
                 bf_tiffs = [f for f, _ in bf_items]
                 bf_out_dirs = dict(bf_items)
+                all_bf_tiffs = bf_tiffs  # the whole series: whether it has one timepoint, and the frames to read
 
                 # Filter by timepoint range
                 if lf_tp_min is not None:
@@ -5279,10 +5338,24 @@ def _process_tiff_directory(
                     ]
 
                 if bf_tiffs:
+                    # Brightfield file -> the frames t-k..t+k it is predicted from (temporal context k > 0).
+                    lf_context = (
+                        temporal_context_paths(
+                            bf_tiffs,
+                            lf_settings.temporal_context,
+                            all_bf_tiffs,
+                            window=None if lf_tp_min is None else (lf_tp_min, lf_tp_max or lf_tp_min),
+                            source_timepoints=_lf_source_timepoints(tiff_dir, params),
+                        )
+                        if lf_settings.temporal_context
+                        else {}
+                    )
+                    if lf_context:
+                        warn_window_edges(lf_tp_range, lf_settings.temporal_context)
 
                     def _process_lf_tiff(bf_tiff: Path) -> tuple[str, bool, str]:
                         try:
-                            bf_stack = tifffile.imread(str(bf_tiff))
+                            bf_stack = read_brightfield_input(bf_tiff, lf_context, tifffile.imread)
                             logger.info(f"Label-free prediction on {bf_tiff.name}, shape={bf_stack.shape}")
                             tp_match = _re.search(r"_T(\d+)", bf_tiff.name)
                             tp_str = tp_match.group(0) if tp_match else "_T0001"
@@ -5317,7 +5390,7 @@ def _process_tiff_directory(
                                         bigtiff=True,
                                         compression="zstd",
                                         compressionargs={"level": 3},
-                                        metadata={"axes": "ZYX"},
+                                        metadata={"axes": "ZYX", **context_metadata(lf_context.get(bf_tiff, ()))},
                                     )
                                     logger.info(f"Saved synthetic {model_name} (C{virtual_ch}): {out_path}")
                             return (bf_tiff.name, True, "")
