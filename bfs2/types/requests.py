@@ -1357,6 +1357,11 @@ class TrackingRequest(BaseRequest):
     gpu_devices: list[int] | None = None
     gpu_slots_per_device: int | None = None
     gpu_auto_tune: bool = True
+    #: Out-of-core tracking (``track_ooc``): frames held as object tables and read a z-slab at a time
+    #: (tracking.ooc_frames), so host memory follows the object count instead of the voxel count.
+    #: The tracking result is the same; ``ooc_ram_gb`` (``track_ooc_ram_gb``) bounds the slabs in flight.
+    ooc: bool = False
+    ooc_ram_gb: float = 8.0
     use_ortools: bool = False
     num_workers: int = 8
     chunk_frames: int = 100

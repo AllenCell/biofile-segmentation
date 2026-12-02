@@ -24,6 +24,7 @@ from typing import Any
 
 import numpy as np
 
+from .ooc_frames import LazyLabels
 from .sparse_labels import copy_labels, widened_for
 
 logger = logging.getLogger(__name__)
@@ -348,6 +349,21 @@ def _refit_pieces(object_box: np.ndarray, pieces: np.ndarray, count: int, *, ite
     return out
 
 
+def _label_box(mask, label: int) -> tuple[slice, ...] | None:
+    """``label``'s bounding box grown by one voxel (clipped at 0), or None when it is absent from ``mask``.
+
+    An out-of-core frame (``LazyLabels``) reads the extent off its tables; a dense one scans for it.
+    """
+    if isinstance(mask, LazyLabels):
+        if not mask.area(label):
+            return None
+        return tuple(slice(max(0, s.start - 1), s.stop + 1) for s in mask.find_objects()[label - 1])
+    where = np.nonzero(mask == label)
+    if where[0].size == 0:
+        return None
+    return tuple(slice(max(0, int(a.min()) - 1), int(a.max()) + 2) for a in where)
+
+
 def split_label_by_seeds(
     mask: np.ndarray,
     label: int,
@@ -392,8 +408,8 @@ def split_label_by_seeds(
     if mask.shape != previous_mask.shape:
         raise ValueError(f"mask shape {mask.shape} != previous mask shape {previous_mask.shape}")
 
-    where = np.nonzero(mask == int(label))
-    if where[0].size == 0:
+    box = _label_box(mask, int(label))
+    if box is None:
         # The plan is keyed on PASS-1 label ids, but by the time it is applied the bead
         # filter, the rejoiner and earlier splits have all rewritten this frame's labels.
         # A planned label that no longer exists used to vanish here without a word.
@@ -404,7 +420,6 @@ def split_label_by_seeds(
             int(label),
         )
         return mask, []
-    box = tuple(slice(max(0, int(a.min()) - 1), int(a.max()) + 2) for a in where)
     object_box = mask[box] == int(label)
     previous_box = previous_mask[box]
 
@@ -413,8 +428,14 @@ def split_label_by_seeds(
     # floor is measured against THIS, not only against the population: see below.
     seed_voxels: list[int] = []
     coverage: list[str] = []
+
+    def voxels_of(seed: int) -> int:
+        if isinstance(previous_mask, LazyLabels):
+            return previous_mask.area(seed)
+        return int((previous_mask == seed).sum())
+
     for seed_label in seed_labels:
-        own_total = int((previous_mask == int(seed_label)).sum())
+        own_total = voxels_of(int(seed_label))
         if own_total <= 0:
             coverage.append(f"{seed_label}: absent from the previous mask")
             continue
@@ -446,7 +467,7 @@ def split_label_by_seeds(
             extra = int(candidate)
             if extra == 0 or extra in planned:
                 continue
-            own_total = int((previous_mask == extra).sum())
+            own_total = voxels_of(extra)
             if own_total < min_seed_voxels:
                 continue  # a fragment or a speck, not a nucleus
             inside = (previous_box == extra) & object_box
@@ -583,8 +604,13 @@ def split_label_by_seeds(
         pieces[unassigned] = pieces[tuple(axis[unassigned] for axis in nearest)]
 
     # The new ids may not fit the mask's dtype (a uint16 frame whose ids reach 65,535): widen it first.
-    out = widened_for(copy_labels(mask), int(next_id) + len(seeds) - 1)
-    out_box = out[box]  # a view: writing through it updates ``out``
+    if isinstance(mask, LazyLabels):
+        out: Any = mask.copy()
+        out.widen(int(next_id) + len(seeds) - 1)
+        out_box = out[box]  # a copy, written back below
+    else:
+        out = widened_for(copy_labels(mask), int(next_id) + len(seeds) - 1)
+        out_box = out[box]  # a view: writing through it updates ``out``
     new_ids: list[int] = []
     for index, _ in enumerate(seeds, start=1):
         piece = pieces == index
@@ -593,6 +619,8 @@ def split_label_by_seeds(
         new_id = int(next_id + len(new_ids))
         out_box[piece] = new_id
         new_ids.append(new_id)
+    if isinstance(out, LazyLabels):
+        out.write_box(box, out_box)
     if len(new_ids) == 2:
         roughness = _interface_roughness(pieces == 1, pieces == 2)
         if roughness is not None:

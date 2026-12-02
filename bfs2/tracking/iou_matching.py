@@ -11,6 +11,7 @@ Lines: 861-983, 1761-2093
 """
 
 import logging
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 
@@ -24,9 +25,18 @@ from bfs2.tracking.cost_functions import (
     candidate_pairs,
     release_prior_claim,
 )
-from bfs2.tracking.sparse_labels import SparseLabels, as_sparse, overlap_pairs
+from bfs2.tracking.sparse_labels import (
+    SparseLabels,
+    as_sparse,
+    blocked_label_counts,
+    blocked_pair_counts,
+    overlap_pairs,
+)
 from bfs2.utils.xp import HAS_CUPY as USE_GPU
 from bfs2.utils.xp import to_device_pinned
+
+if TYPE_CHECKING:
+    from bfs2.tracking.ooc_frames import FrameTables
 
 logger = logging.getLogger(__name__)
 
@@ -329,9 +339,27 @@ def compute_areas_gpu(mask: np.ndarray) -> np.ndarray:
     return np.bincount(mask.ravel())
 
 
+def _device_overlap_counts(prev_mask, curr_mask):  # pragma: no cover - GPU only
+    """``(areas_prev, areas_curr, prev labels, curr labels, shared voxels)`` of two frames, on the device.
+
+    ``SparseLabels.areas`` on the device: the background's count at index 0, as the dense bincount gave
+    (a host bincount of each frame's labels cost 0.1 s a lattice frame). A block of the foreground at a
+    time (sparse_labels.FOREGROUND_BLOCK_VOXELS), so device memory is bounded by the block, not by the
+    frame. The pairs are those that actually share a voxel, in (prev, curr) sorted order -- the order the
+    dense nonzero() produced (see _pair_overlap_counts).
+    """
+    prev_sp, curr_sp = as_sparse(prev_mask), as_sparse(curr_mask)
+    areas_prev = blocked_label_counts(prev_sp.labels, cp, to_device_pinned)
+    areas_prev[0] = prev_sp.size - prev_sp.labels.size
+    areas_curr = blocked_label_counts(curr_sp.labels, cp, to_device_pinned)
+    areas_curr[0] = curr_sp.size - curr_sp.labels.size
+    p_labels, c_labels, inter_counts = blocked_pair_counts(prev_sp, curr_sp, cp, to_device_pinned)
+    return areas_prev, areas_curr, p_labels, c_labels, inter_counts
+
+
 def gpu_overlap_hungarian(
-    prev_mask: "np.ndarray | SparseLabels",
-    curr_mask: "np.ndarray | SparseLabels",
+    prev_mask: "np.ndarray | SparseLabels | FrameTables",
+    curr_mask: "np.ndarray | SparseLabels | FrameTables",
     prev_nuclei: list,
     curr_nuclei: list,
     search_radius: float,
@@ -350,6 +378,7 @@ def gpu_overlap_hungarian(
     prev_offsets: np.ndarray | None = None,
     observe_costs=None,
     overlaps_out: dict[tuple[int, int], int] | None = None,
+    pair_table: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None,
 ) -> tuple[set[int], set[int], np.ndarray | None, dict[int, int]]:
     """Fully GPU-accelerated overlap-based Hungarian matching.
 
@@ -404,6 +433,9 @@ def gpu_overlap_hungarian(
         Called with the matrix before the solve, as in ``cost_functions.solve_assignment``.
     overlaps_out : dict, optional
         Filled with ``(prev label, curr label) -> shared voxels`` for every overlapping pair.
+    pair_table : tuple, optional
+        For out-of-core frames (``ooc_frames.FrameTables``, which hold no voxels): the pair's
+        ``(prev label, curr label, shared voxels)`` triplet, sorted by the pair, in place of counting it.
 
     Returns
     -------
@@ -413,202 +445,178 @@ def gpu_overlap_hungarian(
     if not (USE_GPU and GPU_HUNGARIAN_AVAILABLE):
         return set(), set(), None, {}
 
-    try:
-        # The link costs are kept as their candidate pairs (cost_functions.SparseCost): overlapping
-        # pairs, then pairs within search_radius. A dense (n_prev, n_curr) matrix, with its
-        # per-axis distance temporaries, was ~6 x 4.4 GB of device memory at 33,000 nuclei.
-        n_prev_all, n_curr_all = len(prev_nuclei), len(curr_nuclei)
-        ov_rows = ov_cols = np.zeros(0, dtype=np.int64)
-        ov_vals = np.zeros(0, dtype=np.float32)
+    # The link costs are kept as their candidate pairs (cost_functions.SparseCost): overlapping
+    # pairs, then pairs within search_radius. A dense (n_prev, n_curr) matrix, with its
+    # per-axis distance temporaries, was ~6 x 4.4 GB of device memory at 33,000 nuclei.
+    n_prev_all, n_curr_all = len(prev_nuclei), len(curr_nuclei)
+    ov_rows = ov_cols = np.zeros(0, dtype=np.int64)
+    ov_vals = np.zeros(0, dtype=np.float32)
 
-        # Pre-compute centroids on GPU (used by both overlap and fallback paths)
-        cent_prev = cp.asarray([n.centroid for n in prev_nuclei], dtype=cp.float32)
-        if prev_offsets is not None and len(prev_nuclei):
-            cent_prev = cent_prev + cp.asarray(prev_offsets, dtype=cp.float32)
-        cent_curr = cp.asarray([n.centroid for n in curr_nuclei], dtype=cp.float32)
+    # Pre-compute centroids on GPU (used by both overlap and fallback paths)
+    cent_prev = cp.asarray([n.centroid for n in prev_nuclei], dtype=cp.float32)
+    if prev_offsets is not None and len(prev_nuclei):
+        cent_prev = cent_prev + cp.asarray(prev_offsets, dtype=cp.float32)
+    cent_curr = cp.asarray([n.centroid for n in curr_nuclei], dtype=cp.float32)
 
-        # --- Overlap-based costs (conditional, no early returns) ---
-        # Only the foreground goes to the device (see sparse_labels): two int32 copies of a
-        # dense 1.79 Gvoxel Fluo-N3DL-TRIF frame pair were 14 GB of device memory for 22,625
-        # labelled voxels a frame. Through page-locked staging, widened on the device; the
-        # voxel counts and the overlapping pairs are the same integers the dense masks gave.
-        prev_sp, curr_sp = as_sparse(prev_mask), as_sparse(curr_mask)
-        prev_lab = to_device_pinned(prev_sp.labels).astype(cp.int32)
-        curr_lab = to_device_pinned(curr_sp.labels).astype(cp.int32)
-        # SparseLabels.areas on the device: the background's count at index 0, as the dense
-        # bincount gave (a host bincount of each frame's labels cost 0.1 s a lattice frame).
-        areas_prev = cp.bincount(prev_lab, minlength=1)
-        areas_prev[0] = prev_sp.size - prev_sp.labels.size
-        areas_curr = cp.bincount(curr_lab, minlength=1)
-        areas_curr[0] = curr_sp.size - curr_sp.labels.size
+    # --- Overlap-based costs (conditional, no early returns) ---
+    # Only the foreground goes to the device (see sparse_labels): two int32 copies of a
+    # dense 1.79 Gvoxel Fluo-N3DL-TRIF frame pair were 14 GB of device memory for 22,625
+    # labelled voxels a frame. Through page-locked staging, widened on the device; the
+    # voxel counts and the overlapping pairs are the same integers the dense masks gave.
+    if pair_table is not None:  # pragma: no cover - GPU only
+        tables = cast("tuple[FrameTables, FrameTables]", (prev_mask, curr_mask))
+        areas_prev, areas_curr = cp.asarray(tables[0].areas()), cp.asarray(tables[1].areas())
+        p_labels, c_labels, inter_counts = (cp.asarray(a) for a in pair_table)
+    else:
+        areas_prev, areas_curr, p_labels, c_labels, inter_counts = _device_overlap_counts(prev_mask, curr_mask)
 
-        # Only the curr max is needed now: it is the pair-encoding base. The
-        # prev max was the other dimension of the dense matrix that
-        # _pair_overlap_counts replaced.
-        max_curr_label = curr_sp.max()
-
-        pid, cid = overlap_pairs(to_device_pinned(prev_sp.idx), prev_lab, to_device_pinned(curr_sp.idx), curr_lab, cp)
-        del prev_lab, curr_lab
-
-        if pid.size:
-            base = int(max_curr_label + 1)
-            pairs = pid.astype(cp.int64) * base + cid.astype(cp.int64)
-            # Sparse pair counts — see _pair_overlap_counts. Only label pairs
-            # that actually share a voxel exist here, in the same (prev, curr)
-            # sorted order the dense nonzero() produced.
-            p_labels, c_labels, inter_counts = _pair_overlap_counts(pairs, base)
-            if overlaps_out is not None:  # pragma: no cover - GPU only
-                overlaps_out.update(
-                    zip(
-                        zip(cp.asnumpy(p_labels).tolist(), cp.asnumpy(c_labels).tolist(), strict=True),
-                        cp.asnumpy(inter_counts).tolist(),
-                        strict=True,
-                    )
+    if p_labels.size:
+        if overlaps_out is not None:  # pragma: no cover - GPU only
+            overlaps_out.update(
+                zip(
+                    zip(cp.asnumpy(p_labels).tolist(), cp.asnumpy(c_labels).tolist(), strict=True),
+                    cp.asnumpy(inter_counts).tolist(),
+                    strict=True,
                 )
+            )
 
-            prev_label_to_idx = {n.label_id: i for i, n in enumerate(prev_nuclei)}
-            curr_label_to_idx = {n.label_id: i for i, n in enumerate(curr_nuclei)}
+        prev_label_to_idx = {n.label_id: i for i, n in enumerate(prev_nuclei)}
+        curr_label_to_idx = {n.label_id: i for i, n in enumerate(curr_nuclei)}
 
-            if p_labels.size > 0:
-                p_np = cp.asnumpy(p_labels)
-                c_np = cp.asnumpy(c_labels)
-                keep = [pl in prev_label_to_idx and cl in curr_label_to_idx for pl, cl in zip(p_np, c_np, strict=False)]
+        if p_labels.size > 0:
+            p_np = cp.asnumpy(p_labels)
+            c_np = cp.asnumpy(c_labels)
+            keep = [pl in prev_label_to_idx and cl in curr_label_to_idx for pl, cl in zip(p_np, c_np, strict=False)]
 
-                if any(keep):
-                    keep_idx = cp.asarray(np.nonzero(keep)[0])
-                    p_labels = p_labels[keep_idx]
-                    c_labels = c_labels[keep_idx]
+            if any(keep):
+                keep_idx = cp.asarray(np.nonzero(keep)[0])
+                p_labels = p_labels[keep_idx]
+                c_labels = c_labels[keep_idx]
 
-                    inter_vals = inter_counts[keep_idx].astype(cp.float32)
-                    overlap_prev = inter_vals / cp.maximum(areas_prev[p_labels], 1)
-                    overlap_curr = inter_vals / cp.maximum(areas_curr[c_labels], 1)
-                    good = (overlap_prev >= min_overlap_fraction) & (overlap_curr >= min_overlap_fraction)
+                inter_vals = inter_counts[keep_idx].astype(cp.float32)
+                overlap_prev = inter_vals / cp.maximum(areas_prev[p_labels], 1)
+                overlap_curr = inter_vals / cp.maximum(areas_curr[c_labels], 1)
+                good = (overlap_prev >= min_overlap_fraction) & (overlap_curr >= min_overlap_fraction)
 
-                    if bool(good.any()):
-                        p_labels = p_labels[good]
-                        c_labels = c_labels[good]
-                        inter_vals = inter_vals[good]
+                if bool(good.any()):
+                    p_labels = p_labels[good]
+                    c_labels = c_labels[good]
+                    inter_vals = inter_vals[good]
 
-                        p_idx = cp.asarray([prev_label_to_idx[int(pl)] for pl in cp.asnumpy(p_labels)], dtype=cp.int32)
-                        c_idx = cp.asarray([curr_label_to_idx[int(cl)] for cl in cp.asnumpy(c_labels)], dtype=cp.int32)
+                    p_idx = cp.asarray([prev_label_to_idx[int(pl)] for pl in cp.asnumpy(p_labels)], dtype=cp.int32)
+                    c_idx = cp.asarray([curr_label_to_idx[int(cl)] for cl in cp.asnumpy(c_labels)], dtype=cp.int32)
 
-                        diffs = cent_prev[p_idx] - cent_curr[c_idx]
-                        diffs[:, 0] *= z_scale
-                        dists = cp.sqrt(cp.sum(diffs * diffs, axis=1))
+                    diffs = cent_prev[p_idx] - cent_curr[c_idx]
+                    diffs[:, 0] *= z_scale
+                    dists = cp.sqrt(cp.sum(diffs * diffs, axis=1))
 
-                        overlap_frac = inter_vals / (areas_prev[p_labels] + areas_curr[c_labels] - inter_vals)
-                        costs_sel = (dists / max(search_radius, 1e-6)) + dist_weight * (1.0 - overlap_frac)
+                    overlap_frac = inter_vals / (areas_prev[p_labels] + areas_curr[c_labels] - inter_vals)
+                    costs_sel = (dists / max(search_radius, 1e-6)) + dist_weight * (1.0 - overlap_frac)
 
-                        if size_weight > 0:
-                            a_prev = areas_prev[p_labels].astype(cp.float32)
-                            a_curr = areas_curr[c_labels].astype(cp.float32)
-                            size_diff = cp.abs(a_prev - a_curr) / cp.maximum(a_prev, a_curr)
-                            costs_sel = costs_sel + size_weight * size_diff
+                    if size_weight > 0:
+                        a_prev = areas_prev[p_labels].astype(cp.float32)
+                        a_curr = areas_curr[c_labels].astype(cp.float32)
+                        size_diff = cp.abs(a_prev - a_curr) / cp.maximum(a_prev, a_curr)
+                        costs_sel = costs_sel + size_weight * size_diff
 
-                        if motion_weight > 0 and predicted_positions is not None:
-                            p_np_labels = cp.asnumpy(p_labels)
-                            c_idx_np = cp.asnumpy(c_idx)
-                            motion_costs_np = np.zeros(len(p_np_labels), dtype=np.float32)
-                            for k in range(len(p_np_labels)):
-                                pred = predicted_positions.get(int(p_np_labels[k]))
-                                if pred is not None:
-                                    ci = int(c_idx_np[k])
-                                    curr_cent = curr_nuclei[ci].centroid
-                                    diff = np.array(pred, dtype=np.float32) - np.array(curr_cent, dtype=np.float32)
-                                    diff[0] *= z_scale
-                                    motion_costs_np[k] = np.sqrt(np.sum(diff**2)) / max(search_radius, 1e-6)
-                            costs_sel = costs_sel + motion_weight * cp.asarray(motion_costs_np)
+                    if motion_weight > 0 and predicted_positions is not None:
+                        p_np_labels = cp.asnumpy(p_labels)
+                        c_idx_np = cp.asnumpy(c_idx)
+                        motion_costs_np = np.zeros(len(p_np_labels), dtype=np.float32)
+                        for k in range(len(p_np_labels)):
+                            pred = predicted_positions.get(int(p_np_labels[k]))
+                            if pred is not None:
+                                ci = int(c_idx_np[k])
+                                curr_cent = curr_nuclei[ci].centroid
+                                diff = np.array(pred, dtype=np.float32) - np.array(curr_cent, dtype=np.float32)
+                                diff[0] *= z_scale
+                                motion_costs_np[k] = np.sqrt(np.sum(diff**2)) / max(search_radius, 1e-6)
+                        costs_sel = costs_sel + motion_weight * cp.asarray(motion_costs_np)
 
-                        ov_rows = cp.asnumpy(p_idx).astype(np.int64)
-                        ov_cols = cp.asnumpy(c_idx).astype(np.int64)
-                        ov_vals = cp.asnumpy(costs_sel.astype(cp.float32))
+                    ov_rows = cp.asnumpy(p_idx).astype(np.int64)
+                    ov_cols = cp.asnumpy(c_idx).astype(np.int64)
+                    ov_vals = cp.asnumpy(costs_sel.astype(cp.float32))
 
-        # --- Distance-based fallback for zero-overlap pairs ---
-        # Only pairs within search_radius can take one: a KD-tree superset, then the same
-        # float32 distance the dense matrix took on the device, in the same z+y+x order.
-        fb_rows = fb_cols = np.zeros(0, dtype=np.int64)
-        fb_vals = np.zeros(0, dtype=np.float32)
-        if n_prev_all > 0 and n_curr_all > 0:
-            cent_prev_s = cent_prev.copy()
-            cent_prev_s[:, 0] *= z_scale
-            cent_curr_s = cent_curr.copy()
-            cent_curr_s[:, 0] *= z_scale
-            fi, fj = candidate_pairs(cp.asnumpy(cent_prev_s), cp.asnumpy(cent_curr_s), search_radius)
-            fi_g, fj_g = cp.asarray(fi), cp.asarray(fj)
-            dz = cent_prev_s[fi_g, 0] - cent_curr_s[fj_g, 0]
-            dy = cent_prev_s[fi_g, 1] - cent_curr_s[fj_g, 1]
-            dx = cent_prev_s[fi_g, 2] - cent_curr_s[fj_g, 2]
-            dist = cp.sqrt(dz**2 + dy**2 + dx**2)
-            current = cp.asarray(_entries_at(ov_rows, ov_cols, ov_vals, fi, fj, n_curr_all, dummy_cost))
-            fallback_mask = (current >= dummy_cost - 1e-6) & (dist < search_radius)
+    # --- Distance-based fallback for zero-overlap pairs ---
+    # Only pairs within search_radius can take one: a KD-tree superset, then the same
+    # float32 distance the dense matrix took on the device, in the same z+y+x order.
+    fb_rows = fb_cols = np.zeros(0, dtype=np.int64)
+    fb_vals = np.zeros(0, dtype=np.float32)
+    if n_prev_all > 0 and n_curr_all > 0:
+        cent_prev_s = cent_prev.copy()
+        cent_prev_s[:, 0] *= z_scale
+        cent_curr_s = cent_curr.copy()
+        cent_curr_s[:, 0] *= z_scale
+        fi, fj = candidate_pairs(cp.asnumpy(cent_prev_s), cp.asnumpy(cent_curr_s), search_radius)
+        fi_g, fj_g = cp.asarray(fi), cp.asarray(fj)
+        dz = cent_prev_s[fi_g, 0] - cent_curr_s[fj_g, 0]
+        dy = cent_prev_s[fi_g, 1] - cent_curr_s[fj_g, 1]
+        dx = cent_prev_s[fi_g, 2] - cent_curr_s[fj_g, 2]
+        dist = cp.sqrt(dz**2 + dy**2 + dx**2)
+        current = cp.asarray(_entries_at(ov_rows, ov_cols, ov_vals, fi, fj, n_curr_all, dummy_cost))
+        fallback_mask = (current >= dummy_cost - 1e-6) & (dist < search_radius)
 
-            if bool(cp.any(fallback_mask)):
-                d_norm = dist[fallback_mask] / max(search_radius, 1e-6)
-                fb_costs = d_norm + dist_weight  # unified: same formula with IoU=0
-                keep = cp.asnumpy(fallback_mask)
-                fi_np, fj_np = fi[keep], fj[keep]
+        if bool(cp.any(fallback_mask)):
+            d_norm = dist[fallback_mask] / max(search_radius, 1e-6)
+            fb_costs = d_norm + dist_weight  # unified: same formula with IoU=0
+            keep = cp.asnumpy(fallback_mask)
+            fi_np, fj_np = fi[keep], fj[keep]
 
-                if size_weight > 0:
-                    a_p = cp.asarray([prev_nuclei[i].area for i in fi_np], dtype=cp.float32)
-                    a_c = cp.asarray([curr_nuclei[j].area for j in fj_np], dtype=cp.float32)
-                    fb_costs = fb_costs + size_weight * cp.abs(a_p - a_c) / cp.maximum(a_p, a_c)
+            if size_weight > 0:
+                a_p = cp.asarray([prev_nuclei[i].area for i in fi_np], dtype=cp.float32)
+                a_c = cp.asarray([curr_nuclei[j].area for j in fj_np], dtype=cp.float32)
+                fb_costs = fb_costs + size_weight * cp.abs(a_p - a_c) / cp.maximum(a_p, a_c)
 
-                fb_rows, fb_cols, fb_vals = fi_np, fj_np, cp.asnumpy(fb_costs.astype(cp.float32))
+            fb_rows, fb_cols, fb_vals = fi_np, fj_np, cp.asnumpy(fb_costs.astype(cp.float32))
 
-        # Apply assignments with plausibility checks, on the host, as the dense matrix was (N10).
-        cost_np = add_appearance_cost(
-            _merge_costs((n_prev_all, n_curr_all), ov_rows, ov_cols, ov_vals, fb_rows, fb_cols, fb_vals, dummy_cost),
-            appearance_costs,
-            dummy_cost,
-        )
-        # Same solve as the CPU path, so a nucleus that ends is not forced onto a neighbour.
-        if observe_costs is not None:
-            observe_costs(cost_np)
-        rows, cols = assign_with_no_link_option(cost_np, 1.0)
+    # Apply assignments with plausibility checks, on the host, as the dense matrix was (N10).
+    cost_np = add_appearance_cost(
+        _merge_costs((n_prev_all, n_curr_all), ov_rows, ov_cols, ov_vals, fb_rows, fb_cols, fb_vals, dummy_cost),
+        appearance_costs,
+        dummy_cost,
+    )
+    # Same solve as the CPU path, so a nucleus that ends is not forced onto a neighbour.
+    if observe_costs is not None:
+        observe_costs(cost_np)
+    rows, cols = assign_with_no_link_option(cost_np, 1.0, points=(cp.asnumpy(cent_prev), cp.asnumpy(cent_curr)))
 
-        matched_prev = set()
-        matched_curr = set()
-        next_track_id = next_track_id_container[0]
+    matched_prev = set()
+    matched_curr = set()
+    next_track_id = next_track_id_container[0]
 
-        for r, c in zip(rows, cols, strict=False):
-            # cost_np, hoisted above the loop by #619 (N10): indexing cost_gpu
-            # here syncs the device once per assignment.
-            if float(cost_np[int(r), int(c)]) >= 1.0:
-                continue
+    for r, c in zip(rows, cols, strict=False):
+        # cost_np, hoisted above the loop by #619 (N10): indexing cost_gpu
+        # here syncs the device once per assignment.
+        if float(cost_np[int(r), int(c)]) >= 1.0:
+            continue
 
-            prev_n = prev_nuclei[r]
-            curr_n = curr_nuclei[c]
+        prev_n = prev_nuclei[r]
+        curr_n = curr_nuclei[c]
 
-            if not plausibility_check_fn(prev_n, curr_n):
-                continue
+        if not plausibility_check_fn(prev_n, curr_n):
+            continue
 
-            # Assign track ID
-            if prev_n.track_id not in tracks_dict:
-                prev_n.track_id = next_track_id
-                tracks_dict[next_track_id] = [prev_n]
-                track_history_dict[next_track_id] = [prev_n.timepoint]
-                next_track_id += 1
+        # Assign track ID
+        if prev_n.track_id not in tracks_dict:
+            prev_n.track_id = next_track_id
+            tracks_dict[next_track_id] = [prev_n]
+            track_history_dict[next_track_id] = [prev_n.timepoint]
+            next_track_id += 1
 
-            release_prior_claim(prev_n, curr_n, tracks_dict)
-            curr_n.track_id = prev_n.track_id
-            curr_n.track_length = prev_n.track_length + 1
-            # Record parent linkage for CellProfiler compatibility
-            curr_n.parent_object_number = prev_n.label_id
-            curr_n.parent_image_number = prev_n.timepoint
-            tracks_dict[prev_n.track_id].append(curr_n)
+        release_prior_claim(prev_n, curr_n, tracks_dict)
+        curr_n.track_id = prev_n.track_id
+        curr_n.track_length = prev_n.track_length + 1
+        # Record parent linkage for CellProfiler compatibility
+        curr_n.parent_object_number = prev_n.label_id
+        curr_n.parent_image_number = prev_n.timepoint
+        tracks_dict[prev_n.track_id].append(curr_n)
 
-            matched_prev.add(int(r))
-            matched_curr.add(int(c))
+        matched_prev.add(int(r))
+        matched_curr.add(int(c))
 
-        next_track_id_container[0] = next_track_id
+    next_track_id_container[0] = next_track_id
 
-        # Build row_to_curr mapping and convert cost matrix for swap_if_better
-        row_to_curr = {int(r): int(c) for r, c in zip(rows, cols, strict=False) if int(r) in matched_prev}
+    # Build row_to_curr mapping and convert cost matrix for swap_if_better
+    row_to_curr = {int(r): int(c) for r, c in zip(rows, cols, strict=False) if int(r) in matched_prev}
 
-        return matched_prev, matched_curr, cost_np, row_to_curr
-
-    except Exception as e:
-        import traceback as _tb
-
-        logger.warning(f"GPU overlap Hungarian failed: {type(e).__name__}: {e}\n{_tb.format_exc()}")
-        return set(), set(), None, {}
+    return matched_prev, matched_curr, cost_np, row_to_curr

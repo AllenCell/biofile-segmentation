@@ -683,22 +683,71 @@ DIVISION_IMAGE_MIN_LINKS = 20
 DAUGHTER_ENTERING_OVERLAP_MAX = 0.05
 
 
-def daughter_enters_field(mother: Nucleus, daughter: Nucleus, prev_mask, curr_mask) -> bool:
+class LateralBorderVoxels:
+    """The voxels of every label of a frame that touches its x/y border, found once for the frame.
+
+    ``daughter_enters_field`` needs a border-cut daughter's voxels, and selecting them out of the
+    whole frame's foreground for each candidate daughter made the division checks grow with
+    candidates x foreground. Built on first use; ``voxels(label)`` is ``idx[labels == label]``
+    (ascending) for a label with a voxel on the x/y border, None for any other.
+    """
+
+    def __init__(self, mask) -> None:
+        self.mask = as_sparse(mask)
+        self._labels: np.ndarray | None = None
+        self._groups: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
+
+    def _build(self) -> None:
+        sp = self.mask
+        ny, nx = sp.shape[-2], sp.shape[-1]
+        idx = sp.idx.astype(np.int64, copy=False)
+        y, x = (idx // nx) % ny, idx % nx
+        on_border = (y == 0) | (y == ny - 1) | (x == 0) | (x == nx - 1)
+        self._labels = np.unique(sp.labels[on_border])
+        keep = np.isin(sp.labels, self._labels)
+        labels, own = sp.labels[keep], sp.idx[keep]
+        order = np.argsort(labels, kind="stable")  # stable: each label's voxels stay ascending
+        labels, own = labels[order], own[order]
+        firsts = np.searchsorted(labels, self._labels, side="left")
+        lasts = np.searchsorted(labels, self._labels, side="right")
+        self._groups = (own, firsts, lasts)
+
+    def voxels(self, label: int) -> np.ndarray | None:
+        if self._groups is None:
+            self._build()
+        assert self._labels is not None and self._groups is not None
+        k = int(np.searchsorted(self._labels, label))
+        if k == self._labels.size or self._labels[k] != label:
+            return None
+        own, firsts, lasts = self._groups
+        return own[firsts[k] : lasts[k]]
+
+
+def daughter_enters_field(
+    mother: Nucleus, daughter: Nucleus, prev_mask, curr_mask, lateral: LateralBorderVoxels | None = None
+) -> bool:
     """True when ``daughter`` is cut by the x/y image border and covers none of ``mother``'s previous footprint.
 
     See DAUGHTER_ENTERING_OVERLAP_MAX. ``prev_mask``/``curr_mask`` are the label images of the
-    mother's frame and the daughter's, dense or as ``SparseLabels``.
+    mother's frame and the daughter's, dense or as ``SparseLabels``; ``lateral``, when given, is
+    ``LateralBorderVoxels(curr_mask)``, shared by every candidate of the frame.
     """
     if not getattr(daughter, "touches_border", False):
         return False
     prev, curr = as_sparse(prev_mask), as_sparse(curr_mask)
-    own = curr.idx[curr.labels == daughter.label_id]
-    size = int(own.size)
-    if not size:
-        return False
-    y, x = np.unravel_index(own, curr.shape)[-2:]
-    if not ((y == 0) | (y == curr.shape[-2] - 1) | (x == 0) | (x == curr.shape[-1] - 1)).any():
-        return False
+    if lateral is not None:
+        own = lateral.voxels(daughter.label_id)
+        if own is None:
+            return False  # no voxel on the x/y border (or none at all)
+        size = int(own.size)
+    else:
+        own = curr.idx[curr.labels == daughter.label_id]
+        size = int(own.size)
+        if not size:
+            return False
+        y, x = np.unravel_index(own, curr.shape)[-2:]
+        if not ((y == 0) | (y == curr.shape[-2] - 1) | (x == 0) | (x == curr.shape[-1] - 1)).any():
+            return False
     under, _ = overlap_pairs(prev.idx, prev.labels, own, own, np)
     inside = int(np.count_nonzero(under == mother.label_id))
     return inside < DAUGHTER_ENTERING_OVERLAP_MAX * size
@@ -748,7 +797,9 @@ def footprint_correlations_from_values(prev_mask, prev_values: np.ndarray, curr_
 _EXACT_FLOAT64_INT = 2**53
 
 
-def footprint_correlations_on_device(labels, a, b, xp) -> dict[int, float] | None:
+def footprint_correlations_on_device(
+    labels, a, b, xp, *, upload=None, block: int | None = None
+) -> dict[int, float] | None:
     """``footprint_correlations`` from device arrays of the footprint voxels, or None when not exact.
 
     ``labels``, ``a``, ``b``: the earlier frame's label, and both frames' intensity, of every
@@ -757,25 +808,40 @@ def footprint_correlations_on_device(labels, a, b, xp) -> dict[int, float] | Non
     whose largest possible partial sum -- a label's voxel count times the largest squared
     magnitude -- is below 2**53. Otherwise (float images, or sums that large) returns None
     and the caller computes on the CPU.
+
+    With ``upload`` (host to ``xp``) the three arrays are host arrays and go to the device
+    ``block`` voxels at a time; exact integer sums of the blocks add up to the whole one.
     """
     if not labels.size:
         return {}
     if a.dtype.kind not in "ui" or b.dtype.kind not in "ui":
         return None
-    labels = labels.astype(xp.int64)
+    if upload is None:
+        upload, block = (lambda x: x), labels.size
+    block = max(1, block or labels.size)
+    spans = [(i, min(i + block, labels.size)) for i in range(0, labels.size, block)]
     size = int(labels.max()) + 1
-    counts = xp.bincount(labels, minlength=size)
-    peak = max(int(xp.abs(a.astype(xp.int64)).max()), int(xp.abs(b.astype(xp.int64)).max()))
+    counts = xp.zeros(size, dtype=xp.int64)
+    peak = 0
+    for i, j in spans:
+        counts += xp.bincount(upload(labels[i:j]).astype(xp.int64), minlength=size)
+        for x in (a, b):
+            peak = max(peak, int(xp.abs(upload(x[i:j]).astype(xp.int64)).max()))
     if int(counts.max()) * peak * peak >= _EXACT_FLOAT64_INT:
         return None
-    a64, b64 = a.astype(xp.float64), b.astype(xp.float64)
-    # One product at a time: building the three squares/cross products up front held three more
-    # float64 copies of the footprint (the image evidence's device peak, 3.7 GB on a lattice frame).
-    sums = [xp.bincount(labels, a64, size), xp.bincount(labels, b64, size)]
-    for x, y in ((a64, a64), (b64, b64), (a64, b64)):
-        product = x * y
-        sums.append(xp.bincount(labels, product, size))
-        del product
+    sums = [xp.zeros(size, dtype=xp.float64) for _ in range(5)]
+    for i, j in spans:
+        lab = upload(labels[i:j]).astype(xp.int64)
+        a64, b64 = upload(a[i:j]).astype(xp.float64), upload(b[i:j]).astype(xp.float64)
+        sums[0] += xp.bincount(lab, a64, size)
+        sums[1] += xp.bincount(lab, b64, size)
+        # One product at a time: building the three squares/cross products up front held three more
+        # float64 copies of the footprint (the image evidence's device peak, 3.7 GB on a lattice frame).
+        for k, (x, y) in enumerate(((a64, a64), (b64, b64), (a64, b64)), start=2):
+            product = x * y
+            sums[k] += xp.bincount(lab, product, size)
+            del product
+        del lab, a64, b64
 
     def host(x):
         return x.get() if hasattr(x, "get") else np.asarray(x)
@@ -800,12 +866,17 @@ def image_refutes_division(
     parent_r: dict[int, float],
     link_r: list[float],
     condensation_window: int = DIVISION_CONDENSATION_WINDOW,
+    *,
+    link_threshold: float | None = None,
 ) -> bool:
     """True when the image says ``parent`` continued rather than divided; see DIVISION_WEAK_DROP.
 
     ``parent_r`` maps the parent frame's labels to their footprint correlation with the next
     frame (``footprint_correlations``), ``link_r`` holds the same correlation for the series'
     continuation links so far. Without enough of either there is no image evidence: False.
+    ``link_threshold``: ``link_r``'s DIVISION_IMAGE_LINK_PERCENTILE when the caller already has
+    it -- every candidate division of a frame tests against the same links, and taking the
+    percentile of the whole series' links once per candidate grew with nuclei x links.
     """
     r = parent_r.get(parent.label_id)
     if r is None or len(link_r) < DIVISION_IMAGE_MIN_LINKS:
@@ -818,7 +889,9 @@ def image_refutes_division(
     peak = max([parent.area, *(n.area for n in history)])
     if not peak or 1.0 - max(d.area for d in daughters) / peak >= DIVISION_WEAK_DROP:
         return False
-    return r >= float(np.percentile(link_r, DIVISION_IMAGE_LINK_PERCENTILE))
+    if link_threshold is None:
+        link_threshold = float(np.percentile(link_r, DIVISION_IMAGE_LINK_PERCENTILE))
+    return r >= link_threshold
 
 
 def _signal_above_background(n: Nucleus) -> float | None:
@@ -2087,6 +2160,8 @@ SISTER_IMPROVEMENT_UM = 1.5
 SISTER_MAX_DIST_UM = 12.0
 SISTER_CONSERVATION = (0.6, 1.4)
 SISTER_MAX_DROP = 0.8
+# Added to the KD-tree radii of repair_crossed_sisters so rounding never drops a candidate.
+_SISTER_SLACK_UM = 1e-6
 
 
 def repair_crossed_sisters(
@@ -2132,6 +2207,51 @@ def repair_crossed_sisters(
     orphans = {
         tid for tid, ns in ordered.items() if int(ns[0].timepoint) > first_tp and not getattr(ns[0], "parent_id", None)
     }
+    # Each division used to test every orphan of the movie, and every orphan that passed the
+    # gates every track of the frame before: divisions x orphans grows with the square of the
+    # nuclei per frame. Both tests are distance tests, so KD-trees give the few candidates that
+    # can pass and the exact tests below decide, as before (a small slack keeps the trees'
+    # rounding from dropping a pair the exact test would accept).
+    orphan_heads: dict[int, list[int]] = {}
+    for o in orphans:
+        orphan_heads.setdefault(int(ordered[o][0].timepoint), []).append(o)
+    orphan_trees: dict[int, tuple[list[int], cKDTree]] = {}
+
+    def orphans_near(t: int, at_um: np.ndarray) -> list[int]:
+        if t not in orphan_heads:
+            return []
+        if t not in orphan_trees:
+            ids = orphan_heads[t]
+            orphan_trees[t] = (ids, cKDTree(np.array([pos(ordered[o][0]) for o in ids]).reshape(-1, 3)))
+        ids, tree = orphan_trees[t]
+        return [ids[k] for k in tree.query_ball_point(at_um, SISTER_MAX_DIST_UM + _SISTER_SLACK_UM)]
+
+    claimer_trees: dict[int, tuple[list[int], cKDTree | None]] = {}
+
+    def claimers_of(t: int, p: int, x: Nucleus) -> list[int]:
+        # Q's midpoint with X lies within SISTER_MIDPOINT_UM of Q's previous position exactly
+        # when X lies within twice that of 2 * before - now.
+        if t not in claimer_trees:
+            prev_at, now_at = at.get(t - 1, {}), at.get(t, {})
+            ids = [q for q in prev_at if q in now_at]
+            mirror = [2 * pos(prev_at[q]) - pos(now_at[q]) for q in ids]
+            claimer_trees[t] = (ids, cKDTree(np.array(mirror).reshape(-1, 3)) if ids else None)
+        ids, tree = claimer_trees[t]
+        if tree is None:
+            return []
+        near = sorted(tree.query_ball_point(pos(x), 2 * SISTER_MIDPOINT_UM + _SISTER_SLACK_UM))
+        claimers = []
+        for q in (ids[k] for k in near):
+            before, now = at[t - 1][q], at[t][q]
+            if q == p or vol(before) <= 0:
+                continue
+            if vol(now) / vol(before) > SISTER_MAX_DROP:
+                continue
+            if not SISTER_CONSERVATION[0] <= (vol(now) + vol(x)) / vol(before) <= SISTER_CONSERVATION[1]:
+                continue
+            if np.linalg.norm((pos(now) + pos(x)) / 2 - pos(before)) <= SISTER_MIDPOINT_UM:
+                claimers.append(q)
+        return claimers
 
     plans = []
     for p, ns in ordered.items():
@@ -2147,26 +2267,18 @@ def repair_crossed_sisters(
         found = []
         for keep, stolen in ((kids[0], kids[1]), (kids[1], kids[0])):
             a, x = heads[keep], heads[stolen]
-            for o in orphans:
+            claimers: list[int] | None = None
+            for o in orphans_near(t, pos(parent)):
                 head = ordered[o][0]
-                if int(head.timepoint) != t or np.linalg.norm(pos(head) - pos(parent)) > SISTER_MAX_DIST_UM:
+                if np.linalg.norm(pos(head) - pos(parent)) > SISTER_MAX_DIST_UM:
                     continue
                 mid = float(np.linalg.norm((pos(a) + pos(head)) / 2 - pos(parent)))
                 if mid > SISTER_MIDPOINT_UM or mid > crossed - SISTER_IMPROVEMENT_UM:
                     continue
                 if not SISTER_CONSERVATION[0] <= (vol(a) + vol(head)) / vol(parent) <= SISTER_CONSERVATION[1]:
                     continue
-                claimers = []
-                for q, before in at.get(t - 1, {}).items():
-                    now = at.get(t, {}).get(q)
-                    if q == p or now is None or vol(before) <= 0:
-                        continue
-                    if vol(now) / vol(before) > SISTER_MAX_DROP:
-                        continue
-                    if not SISTER_CONSERVATION[0] <= (vol(now) + vol(x)) / vol(before) <= SISTER_CONSERVATION[1]:
-                        continue
-                    if np.linalg.norm((pos(now) + pos(x)) / 2 - pos(before)) <= SISTER_MIDPOINT_UM:
-                        claimers.append(q)
+                if claimers is None:  # the same for every orphan of this (keep, stolen)
+                    claimers = claimers_of(t, p, x)
                 if len(claimers) == 1:
                     found.append((mid, (t, p, keep, stolen, o, claimers[0])))
         if len(found) == 1:

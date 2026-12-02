@@ -355,6 +355,10 @@ def merge_fragment_labels(
     wanted = {int(t) for t in target_labels}
     if not wanted:
         return mask, 0, 0
+    from bfs2.tracking.ooc_frames import LazyLabels
+
+    if isinstance(mask, LazyLabels):
+        return _merge_fragment_labels_lazy(mask, wanted, union_max_voxels)
 
     if getattr(xp, "__name__", "") == "cupy":
         from bfs2.utils.xp import to_device_pinned
@@ -426,6 +430,45 @@ def merge_fragment_labels(
         grown[parent] += own
         merged += 1
     return lut[m], merged, skipped
+
+
+def _merge_fragment_labels_lazy(mask, wanted: set[int], union_max_voxels: int) -> tuple[Any, int, int]:
+    """``merge_fragment_labels`` of an out-of-core frame (``ooc_frames.LazyLabels``): the same merges.
+
+    Its sizes, first voxels and face contacts come from the frame's tables and one slab-streamed
+    count of the contacts that involve a target, which are the only ones the merges read.
+    """
+    n_lab = mask.max() + 1
+    neighbours: dict[int, list[tuple[int, int]]] = {}
+    for (a_, b_), count in sorted(mask.adjacency(wanted).items()):
+        neighbours.setdefault(a_, []).append((int(count), b_))
+        neighbours.setdefault(b_, []).append((int(count), a_))
+    size_host = mask.areas[:n_lab]
+    grown = {int(i): int(v) for i, v in enumerate(size_host) if v}
+    place = mask.first_voxels(wanted)
+    mapping: dict[int, int] = {}
+    merged = skipped = 0
+    for label in sorted(wanted, key=lambda lab: place.get(lab, -1)):
+        if label >= n_lab or size_host[label] == 0:
+            continue
+        own = int(size_host[label])
+        candidates = [
+            (contact, other)
+            for contact, other in neighbours.get(label, [])
+            if other not in wanted and size_host[other] > own and grown[other] + own <= union_max_voxels
+        ]
+        if not candidates:
+            skipped += 1
+            continue
+        best = max(contact for contact, _ in candidates)
+        tied = [other for contact, other in candidates if contact == best]
+        parent = tied[0] if len(tied) == 1 else min(tied, key=mask.first_voxels(tied).__getitem__)
+        mapping[label] = parent
+        grown[parent] += own
+        merged += 1
+    out = mask.copy()
+    out.relabel(mapping)
+    return out, merged, skipped
 
 
 def run_fragment_correction(

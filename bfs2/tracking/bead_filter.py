@@ -30,6 +30,7 @@ from typing import Any
 
 import numpy as np
 
+from .ooc_frames import LazyLabels
 from .sparse_labels import copy_labels
 
 logger = logging.getLogger(__name__)
@@ -408,6 +409,13 @@ def drop_labels(mask: np.ndarray, labels: set[int], boxes: list | None = None) -
     wanted_ids = sorted(x for x in (int(v) for v in labels) if info.min <= x <= info.max)
     if not wanted_ids:
         return mask, 0
+    if isinstance(mask, LazyLabels):  # out of core: erased through the frame's LUT
+        present = [x for x in wanted_ids if x > 0 and mask.area(x)]
+        if not present:
+            return mask, 0
+        out = mask.copy()
+        out.relabel(dict.fromkeys(present, 0))
+        return out, len(present)
     if boxes is not None and wanted_ids[0] > 0:
         out, removed = mask, 0
         for label in wanted_ids:
@@ -451,7 +459,10 @@ class BeadRemover:
             from scipy import ndimage as ndi
 
             if index.get("mask") is not mask:
-                index["mask"], index["boxes"] = mask, ndi.find_objects(mask)
+                index["mask"], index["boxes"] = (
+                    mask,
+                    ndi.find_objects(mask) if not isinstance(mask, LazyLabels) else (mask.find_objects()),
+                )
             boxes = index["boxes"]
         before = mask
         mask, removed = drop_labels(mask, wanted, boxes=boxes)

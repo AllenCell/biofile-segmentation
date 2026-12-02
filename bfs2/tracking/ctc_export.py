@@ -20,6 +20,7 @@ import numpy as np
 import tifffile
 
 from bfs2.tracking.frame_stream import SparsePlanes, present_labels, write_tiff
+from bfs2.tracking.ooc_frames import VolumeSource
 from bfs2.tracking.sparse_labels import SparseLabels
 
 logger = logging.getLogger(__name__)
@@ -51,6 +52,55 @@ def _relabel_frame(mask: np.ndarray, lut: np.ndarray) -> tuple[np.ndarray, set[i
         np.take(lut, block, out=relabelled)
         counts += np.bincount(relabelled, minlength=counts.size)[: counts.size]
     return out.reshape(mask.shape), {int(v) for v in np.flatnonzero(counts)} - {0}
+
+
+class _StreamedRelabel:
+    """``lut[mask]`` of a mask file read a slab at a time, listing the values it writes.
+
+    The frame's largest label is not known before it is read, so the LUT grows with zeros when a
+    block holds a label past its end: a label without a CTC track is background either way, so the
+    planes are those ``SparsePlanes(mask, lut)`` gives for the frame's foreground.
+    """
+
+    def __init__(self, source: VolumeSource, lut: np.ndarray) -> None:
+        import threading
+
+        self.source, self.lut = source, lut
+        self.shape, self.dtype = tuple(source.shape), lut.dtype
+        self.present: set[int] = set()
+        self._lock = threading.Lock()
+        self._whole: np.ndarray | None = None  # a file that is not a strip stack is read once
+
+    def _read(self, z0: int, z1: int, y0: int, y1: int) -> np.ndarray:
+        if self.source.stack is not None:
+            return self.source.read_box(z0, z1, y0, y1, 0, self.source.view3[2], cache=False)
+        with self._lock:
+            if self._whole is None:
+                self._whole = self.source.read(0, self.source.view3[0])
+        return self._whole[z0:z1, y0:y1]
+
+    def _relabel(self, block: np.ndarray) -> np.ndarray:
+        top = int(block.max()) if block.size else 0
+        lut = self.lut
+        if top >= lut.size:
+            lut = np.concatenate([lut, np.zeros(top + 1 - lut.size, dtype=lut.dtype)])
+            with self._lock:
+                if lut.size > self.lut.size:
+                    self.lut = lut
+        out = lut[block]
+        values = present_labels(out.reshape(-1))
+        with self._lock:
+            self.present.update(int(v) for v in values)
+        return out
+
+    def block(self, first: int, last: int) -> np.ndarray:
+        return self._relabel(self._read(first, last, 0, self.source.view3[1]))
+
+    def rows(self, z: int, y0: int, y1: int) -> np.ndarray:
+        return self._relabel(self._read(z, z + 1, y0, y1)[0])
+
+    def dense(self) -> np.ndarray:
+        return self._relabel(self._read(0, self.source.view3[0], 0, self.source.view3[1])).reshape(self.shape)
 
 
 def build_ctc_lineage(tracks: dict[int, list]) -> tuple[dict[NodeKey, int], list[CTCTrack]]:
@@ -169,7 +219,8 @@ def write_ctc_results(
         ``NucleusTracker.tracks``.
     load_mask : callable
         ``load_mask(t)`` returns the input label mask of frame ``t`` whose labels
-        match ``Nucleus.label_id``, dense or as its foreground (``SparseLabels``).
+        match ``Nucleus.label_id``, dense or as its foreground (``SparseLabels``), or its
+        file (``ooc_frames.VolumeSource``), relabelled and written a slab at a time.
         Its shape is written unchanged, so pass masks in the same shape as the CTC
         ground truth.
     n_frames : int
@@ -205,11 +256,20 @@ def write_ctc_results(
     present_by_frame: list[set[int]] = []
     for t in range(n_frames):
         mask = load_mask(t)
+        path = output_dir / f"mask{t:0{digits}d}.tif"
+        if isinstance(mask, VolumeSource):
+            # Out of core: the file is read and written a slab at a time, the present labels listed as it goes.
+            known = [label_id for label_id, _ in labels_by_frame.get(t, [])]
+            streamed = _StreamedRelabel(mask, np.zeros(max(known, default=0) + 1, dtype=dtype))
+            for label_id, ctc_label in labels_by_frame.get(t, []):
+                streamed.lut[label_id] = ctc_label
+            write_tiff(path, streamed, compression="zlib")
+            present_by_frame.append(streamed.present)
+            continue
         lut = np.zeros(int(mask.max()) + 1, dtype=dtype)
         for label_id, ctc_label in labels_by_frame.get(t, []):
             if label_id < lut.size:
                 lut[label_id] = ctc_label
-        path = output_dir / f"mask{t:0{digits}d}.tif"
         if isinstance(mask, SparseLabels):
             # The frame's foreground only: its labels are listed from it, and the file is written
             # a plane at a time -- the same bytes as the dense ``lut[mask]``.

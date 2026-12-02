@@ -28,8 +28,7 @@ from typing import Any, cast
 
 import numpy as np
 
-from .label_order import first_voxel
-from .sparse_labels import copy_labels
+from .ooc_frames import LazyLabels, copy_of, find_objects_of, first_voxel_of, merge_label_in_box
 
 logger = logging.getLogger(__name__)
 
@@ -196,8 +195,8 @@ def rejoin_fragments(
     # measured 2.64 s per lattice frame -- four times find_objects -- and it is paid on every
     # planned frame, of which only 6 of 142 merged anything in the validation run. A label
     # lies entirely inside its own box, so counting there is exact and costs the box.
-    cur_boxes = ndi.find_objects(out) if boxes is None else boxes
-    prev_boxes = ndi.find_objects(previous_mask) if previous_boxes is None else previous_boxes
+    cur_boxes = find_objects_of(out) if boxes is None else boxes
+    prev_boxes = find_objects_of(previous_mask) if previous_boxes is None else previous_boxes
     pad = int(contact_dilation) + 1
 
     def _box_of(boxes: list, label: int):
@@ -227,7 +226,7 @@ def rejoin_fragments(
     # In the order the survivors lie in the frame, not by label: two survivors of one nucleus
     # compete for its shards, and the first to take them wins.
     survivors = [int(s) for s in survivor_labels if _box_of(cur_boxes, int(s)) is not None]
-    for survivor in sorted(survivors, key=lambda s: first_voxel(out, cur_boxes[s - 1], s)):
+    for survivor in sorted(survivors, key=lambda s: first_voxel_of(out, cur_boxes[s - 1], s)):
         survivor_box = _box_of(cur_boxes, survivor)
         survivor_volume = _voxels(survivor) * voxel_volume_um3
         if survivor_box is None or survivor_volume <= 0:
@@ -337,14 +336,12 @@ def rejoin_fragments(
                 f"a division, not a shatter",
             )
             continue
-        out = copy_labels(out) if out is mask else out
+        out = copy_of(out) if out is mask else out
         for shard, _ in shards:
-            shard_box = _box_of(cur_boxes, shard)
-            region = out[shard_box]
-            region[region == shard] = survivor
+            merge_label_in_box(out, _box_of(cur_boxes, shard), shard, survivor)
         # The survivor now reaches past the extent find_objects gave it and the shards are
         # gone, so a later survivor in this same call must not measure against stale boxes.
-        cur_boxes = ndi.find_objects(out)
+        cur_boxes = find_objects_of(out)
         merged += len(shards)
         # Name the frame. This logged a literal "T?" because the timepoint was never passed
         # in, which made every rejoin line unattributable: profiling the apply pass could
@@ -420,7 +417,7 @@ def absorb_specks(
         return mask, 0
     ceiling_voxels = max_fraction * median_volume_um3 / voxel_volume_um3
     nucleus_voxels = 0.5 * median_volume_um3 / voxel_volume_um3
-    boxes = ndi.find_objects(mask) if boxes is None else list(boxes)
+    boxes = find_objects_of(mask) if boxes is None else list(boxes)
     out = mask
     absorbed = 0
     pad = int(contact_dilation) + 1
@@ -434,7 +431,7 @@ def absorb_specks(
         for index, box in enumerate(boxes, start=1)
         if box is not None and math.prod(axis.stop - axis.start for axis in box) <= 8 * ceiling_voxels
     ]
-    for index in sorted(specks, key=lambda i: first_voxel(mask, boxes[i - 1], i)):
+    for index in sorted(specks, key=lambda i: first_voxel_of(mask, boxes[i - 1], i)):
         box = boxes[index - 1]
         speck = out[box] == index
         size = int(speck.sum())
@@ -519,9 +516,8 @@ def absorb_specks(
                 size,
             )
             continue
-        out = copy_labels(out) if out is mask else out
-        region = out[box]
-        region[region == index] = winner
+        out = copy_of(out) if out is mask else out
+        merge_label_in_box(out, box, index, winner)
         absorbed += 1
         # The speck's voxels now belong to the winner and can lie outside its recorded box.
         # A later speck measured against the stale box would miss them, count them as lost a
@@ -580,7 +576,6 @@ class FragmentRejoiner:
         before this one (the bead filter), used while it describes the mask this pass works on
         and left describing the mask it returns.
         """
-        from scipy import ndimage as ndi
 
         # Every step below indexes the frame with ndi.find_objects (0.7 s a lattice frame), and a
         # planned frame used to index it three times: the rejoin (this frame and the previous one)
@@ -595,14 +590,14 @@ class FragmentRejoiner:
         def frame_boxes(current: np.ndarray) -> list:
             nonlocal boxes, boxes_of
             if boxes_of is not current:
-                boxes, boxes_of = ndi.find_objects(current), current
+                boxes, boxes_of = find_objects_of(current), current
             return cast("list", boxes)
 
         # Split nuclei first (see plan_split_rejoins): the shard rejoin and speck pass below
         # should see the nucleus whole, as it was before the segmentation cut it.
         groups = self.unions.get(int(timepoint))
         if groups:
-            mask, joined = union_labels(np.asarray(mask), groups)
+            mask, joined = union_labels(mask if isinstance(mask, LazyLabels) else np.asarray(mask), groups)
             if joined:
                 self.split_rejoined += joined
                 logger.info("T%d: re-joined %d split nucleus(es) %s", timepoint, joined, groups)
@@ -610,7 +605,7 @@ class FragmentRejoiner:
         previous_ok = self._previous_mask is not None and self._previous_mask.shape == mask.shape
         if wanted and previous_ok:
             if self._previous_boxes is None:
-                self._previous_boxes = ndi.find_objects(self._previous_mask)
+                self._previous_boxes = find_objects_of(self._previous_mask)
             mask, merged, skipped = rejoin_fragments(
                 mask,
                 cast("np.ndarray", self._previous_mask),
@@ -807,6 +802,17 @@ def union_labels(mask: np.ndarray, groups: list[list[int]]) -> tuple[np.ndarray,
     if not groups:
         return mask, 0
     top = int(mask.max())
+    if isinstance(mask, LazyLabels):  # out of core: the same LUT, laid over the frame's own
+        mapping = {}
+        for group in groups:
+            ids = [int(x) for x in group if 0 < int(x) <= top]
+            if len(ids) >= 2:
+                mapping.update(dict.fromkeys(ids, ids[0]))
+        if not mapping:
+            return mask, 0
+        out = mask.copy()
+        out.relabel(mapping)
+        return out, sum(1 for group in groups if len([x for x in group if 0 < int(x) <= top]) >= 2)
     lut = np.arange(top + 1, dtype=mask.dtype)
     joined = 0
     for group in groups:

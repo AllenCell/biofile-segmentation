@@ -598,6 +598,9 @@ class TrackingParameters:
     max_workers: int = 4  # Parallel position processing
     async_io: bool = True
     io_workers: int = 2
+    # Out-of-core tracking: frames held as object tables, read a z-slab at a time (same result).
+    track_ooc: bool = False
+    track_ooc_ram_gb: float = 8.0  # host memory for the slabs in flight
 
     # ===== Output =====
     save_tracking_data: bool = True

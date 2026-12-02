@@ -2057,6 +2057,8 @@ def run_tracking(
                     "motion_weight": getattr(request, "motion_weight", 0.0),
                     "appearance_weight": getattr(request, "appearance_weight", 0.0),
                     "link_model": getattr(request, "link_model", "default"),
+                    "track_ooc": getattr(request, "ooc", False),
+                    "track_ooc_ram_gb": getattr(request, "ooc_ram_gb", 8.0),
                     "intensity_images": _intensity_images_for(
                         request, [fp for fl in file_groups.values() for fp, _ in fl]
                     ),
