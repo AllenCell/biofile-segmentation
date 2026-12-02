@@ -3103,7 +3103,13 @@ def run_classification(
                 # with predictions written block by block, so its length is not
                 # bounded by memory. The loader parses text columns it detects
                 # as numeric, for training and prediction alike.
-                loader = StreamingFeatureLoader(request.features_path)
+                # cls_feature_families narrows TRAINING to a union of column families (embeddings
+                # alone, say); an existing model selects its own columns by name, so prediction
+                # reads the whole table.
+                training = not (request.model_path and request.model_path.exists())
+                loader = StreamingFeatureLoader(
+                    request.features_path, feature_families=request.feature_families if training else None
+                )
                 predictions_path = request.output_predictions_path or (classification_dir / "predictions.csv")
 
                 # Run classification

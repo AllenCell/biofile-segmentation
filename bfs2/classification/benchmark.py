@@ -50,7 +50,7 @@ from sklearn.preprocessing import StandardScaler
 
 from bfs2.classification.annotations import AnnotationManager
 from bfs2.classification.classifier_trainer import ClassifierTrainer, inject_balanced_class_weight
-from bfs2.classification.feature_loader import FeatureLoader
+from bfs2.classification.feature_loader import FeatureLoader, feature_family_columns
 
 logger = logging.getLogger(__name__)
 
@@ -211,12 +211,12 @@ def resolve_feature_sets(
                     f"feature table, e.g. {missing[:3]}. Use the feature table the model was trained on."
                 )
             return list(gold_features)
-        if name in {"gpu", "cp", "emb"}:
-            return [c for c in columns if c.startswith(f"{name}_")]
-        if name.startswith("emb:"):
-            pattern = re.compile(rf"^emb_{re.escape(name[4:])}_\d+$")
-            return [c for c in columns if pattern.match(c)]
-        raise ValueError(f"Unknown feature set {name!r}. Use gpu, cp, emb, emb:<model>, all, gold, or a+b unions.")
+        try:
+            return feature_family_columns(columns, name)
+        except ValueError:
+            raise ValueError(
+                f"Unknown feature set {name!r}. Use gpu, cp, emb, emb:<model>, all, gold, or a+b unions."
+            ) from None
 
     resolved: dict[str, list[str]] = {}
     for name in names:

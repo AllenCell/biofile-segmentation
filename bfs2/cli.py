@@ -6557,6 +6557,7 @@ class BFS2CLI:
                         require_param("cls_model_type"),
                     ),
                     use_gpu=gpu and require_param_bool("classify_use_gpu"),
+                    feature_families=optional_param("cls_feature_families", default="", allow_empty=True) or "",
                 )
 
                 classification_result = run_classification(

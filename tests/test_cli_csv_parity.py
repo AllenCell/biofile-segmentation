@@ -867,3 +867,51 @@ def test_console_formats_delegates_to_base(monkeypatch):
     cli.formats()
 
     assert called == [True]
+
+
+# ---------------------------------------------------------------- cls_feature_families parity
+
+
+@pytest.mark.unit
+def test_direct_classify_feature_families_reach_the_csv_key(tmp_path):
+    """``bfs classify --feature-families emb`` lands on ``cls_feature_families``, the row the GUI picker writes."""
+    from bfs2.cli_entry import BFS2Console
+
+    cli = BFS2Console()
+    captured: dict = {}
+    cli._run_batch_pipeline = lambda **kwargs: captured.update(kwargs) or {"success": True}  # type: ignore[method-assign]
+
+    assert cli.classify(features_path=str(tmp_path / "features.parquet"), feature_families="emb:celldino3d_v1+gpu") == 0
+    assert captured["params"]["cls_feature_families"] == "emb:celldino3d_v1+gpu"
+
+
+@pytest.mark.unit
+def test_cls_feature_families_reaches_the_classification_request_from_every_builder(tmp_path):
+    """The adapter (REST), the batch classify stage (``bfs batch``) and the GUI all read one row."""
+    import ast
+    import inspect
+
+    from bfs2 import cli as cli_module
+    from bfs2.adapters import params_to_classification_request
+    from bfs2.types import ClassificationRequest
+
+    assert ClassificationRequest(features_path=tmp_path / "f.parquet", output_dir=tmp_path).feature_families == ""
+    request = params_to_classification_request({"cls_feature_families": "gpu,cp"}, tmp_path / "f.parquet", tmp_path)
+    assert request.feature_families == "gpu,cp"
+    assert params_to_classification_request({}, tmp_path / "f.parquet", tmp_path).feature_families == ""
+
+    # The batch stage builds its request inline; its ClassificationRequest(...) call must bind the field
+    # from the CSV row, not leave it at the dataclass default.
+    source = inspect.getsource(cli_module)
+    tree = ast.parse(source)
+    stage_calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "ClassificationRequest"
+        and any(k.arg == "use_gpu" and "classify_use_gpu" in ast.unparse(k.value) for k in node.keywords)
+    ]
+    assert len(stage_calls) == 1, "the bfs batch classify stage"
+    families = next(k for k in stage_calls[0].keywords if k.arg == "feature_families")
+    assert "cls_feature_families" in ast.unparse(families.value)

@@ -37,6 +37,7 @@ JOB_PAGES: dict[str, tuple[str, str]] = {
     "plugins": ("plugins", "Plugins"),
     "classifier_training": ("classification", "Classifier training"),
     "classifier_prediction": ("classification", "Classifier prediction"),
+    "classifier_benchmark": ("classification", "Classifier benchmark"),
     "profiling": ("profiling", "Profiling"),
     "zarr_conversion": ("postprocessing", "OME-Zarr conversion"),
     "network_copy": ("postprocessing", "Network copy"),

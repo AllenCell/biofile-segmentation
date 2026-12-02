@@ -9,9 +9,13 @@ Ported from legacy classification_page.py with all features intact.
 
 from __future__ import annotations
 
+import logging
+import re
 import subprocess
 import sys
+import threading
 import time
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -21,6 +25,7 @@ import streamlit as st
 
 from bfs2.classification.annotations import DEFAULT_MITOTIC_STAGES
 from bfs2.classification.class_palette import assign_distinct_colors, find_duplicate_colors
+from bfs2.classification.feature_loader import FEATURE_FAMILIES, embedding_model_families, parse_feature_families
 from bfs2.features.structure_features import STRUCTURE_MASK_SUFFIXES
 
 # ==================== AVAILABILITY CHECKS ====================
@@ -544,6 +549,19 @@ def _load_features_preview(path_str: str, mtime_ns: int) -> tuple[int, list[str]
     return table.num_rows, table.columns, head
 
 
+@st.cache_data(show_spinner=False)
+def _feature_table_columns(path_str: str, mtime_ns: int) -> list[str]:
+    """The features table's column names from its header alone (Parquet schema or the CSV's first line).
+
+    Keyed on path + mtime_ns like ``_load_features_preview`` but with no TTL: the family picker
+    draws on every rerun, and the preview's row count re-reads a whole CSV once a minute.
+    """
+    from bfs2.classification.feature_table import FeatureTable
+
+    del mtime_ns  # part of the cache key only
+    return list(FeatureTable.open(path_str).columns)
+
+
 @st.cache_data(ttl=60, show_spinner=False)
 def _read_model_bytes(path_str: str, mtime_ns: int) -> bytes:
     """Read a trained-model file into memory, keyed on path + mtime_ns.
@@ -646,6 +664,7 @@ def render_classification_page():
             "Pool Projects",
             "Predict",
             "Model Management",
+            "Benchmark",
         ],
         # Keyed, so the Claude assistant can open the tab of a button it presses.
         key="classification_tab",
@@ -679,6 +698,10 @@ def render_classification_page():
     # ==================== MODEL MANAGEMENT ====================
     with tabs[6]:
         render_model_management_tab(params, project_root)
+
+    # ==================== BENCHMARK ====================
+    with tabs[7]:
+        render_benchmark_tab(params, project_root, AVAILABLE_CLASSIFIERS)
 
 
 # ==================== TAB RENDERERS ====================
@@ -1774,6 +1797,22 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
             help="Scores leaf sizes 1-20 on held-out scenes and saves leaf_comparison.csv in the report "
             "folder. Adds roughly seven cross-validation runs to training time.",
         )
+    st.divider()
+    section("Feature Families")
+    st.caption(
+        "Train on a union of column families: `gpu` (BFS GPU basics, gpu_*), `cp` (CellProfiler, cp_*), `emb` "
+        "(every embedding model, emb_*) or one model's embeddings (`emb:<model>`). Empty = every feature column, "
+        "which sweeps embeddings in with the measurements."
+    )
+    sm.multiselect(
+        "Feature families",
+        "cls_feature_families",
+        options=feature_family_options(get_state("cls_features_path"), get_param(params, "cls_feature_families", "")),
+        default=[],
+        help="Several picks are ONE union (the CSV row joins them with commas: `gpu,cp`). The same row drives "
+        "`bfs batch` and `bfs classify --feature-families`, so a headless run trains on the same columns. "
+        "A family with no column in the features file is refused at training time.",
+    )
 
     # Show feature selection curve if requested
     model_type = sm.get("cls_model_type")
@@ -1784,9 +1823,12 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
     use_balanced_weights = sm.get("cls_use_balanced_weights")
     min_samples_leaf = int(sm.get("cls_min_samples_leaf") or 1)
     compare_leaf_sizes = bool(sm.get("cls_compare_leaf_sizes"))
+    feature_families = ",".join(parse_feature_families(sm.get("cls_feature_families")))
 
     if compute_curve_button:
-        compute_and_show_feature_curve(params, project_root, model_type, cv_folds, normalize_method)
+        compute_and_show_feature_curve(
+            params, project_root, model_type, cv_folds, normalize_method, feature_families=feature_families
+        )
 
     # Show model description
     st.divider()
@@ -1842,6 +1884,7 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
             use_balanced_weights,
             min_samples_leaf,
             compare_leaf_sizes,
+            feature_families=feature_families,
         )
 
     # Streamlit reruns the whole script on every widget interaction, so
@@ -2226,10 +2269,382 @@ def render_model_management_tab(params: dict, project_root: Path):
         st.success("Classification settings saved")
 
 
+def feature_family_options(features_path: str | None, stored: object = "") -> list[str]:
+    """Multiselect options for ``cls_feature_families``: the three base families, one ``emb:<model>``
+    per embedding model with columns in the features file, and whatever the CSV already names (so a
+    saved selection the current file lacks is shown rather than silently dropped)."""
+    options = list(FEATURE_FAMILIES)
+    if features_path and Path(features_path).exists():
+        try:
+            columns = _feature_table_columns(features_path, _file_mtime(features_path))
+        except Exception as exc:  # noqa: BLE001 -- an unreadable header must not take the Train tab down
+            logging.getLogger(__name__).warning("Could not read %s for its feature families: %s", features_path, exc)
+        else:
+            options += [f for f in embedding_model_families(columns) if f not in options]
+    options += [f for f in parse_feature_families(stored if isinstance(stored, str | list) else "") if f not in options]
+    return options
+
+
+# ==================== BENCHMARK TAB ====================
+
+
+@dataclass(frozen=True)
+class BenchmarkInputs:
+    """Everything ``run_classifier_benchmark`` needs, resolved from the Benchmark tab's params."""
+
+    annotations: Path
+    features: Path
+    feature_sets: tuple[str, ...]
+    extra_tables: tuple[Path, ...]
+    gold_model: Path | None
+    model_type: str
+    folds: int
+    repeats: int
+    seed: int
+    merge_classes: str | None
+    out_dir: Path
+
+
+def _project_path(value: str, project_root: Path) -> Path:
+    path = Path(value.strip()).expanduser()
+    return path if path.is_absolute() else project_root / path
+
+
+def benchmark_inputs(
+    params: dict, project_root: Path, features_path: str | None, annotations_path: str | None
+) -> BenchmarkInputs:
+    """Resolve the ``cls_bench_*`` rows (and the Training Data tab's files) into benchmark inputs.
+
+    Relative paths are under the project root. Raises ``ValueError`` naming what is missing, so the
+    page can refuse before a job starts instead of failing a minute into the folds.
+    """
+    if not features_path or not Path(features_path).exists():
+        raise ValueError("Pick a features file on the Training Data tab first.")
+    if not annotations_path or not Path(annotations_path).exists():
+        raise ValueError("Pick an annotations file on the Training Data tab first.")
+    if Path(annotations_path).suffix.lower() != ".json":
+        raise ValueError(
+            f"The benchmark reads the annotation JSON, not {Path(annotations_path).name}; pick the .json "
+            "saved next to it on the Training Data tab."
+        )
+    feature_sets = tuple(
+        s.strip() for s in str(get_param(params, "cls_bench_feature_sets", "gpu+cp,gpu,cp")).split(",") if s.strip()
+    )
+    if not feature_sets:
+        raise ValueError("Name at least one feature set (e.g. gpu+cp,gpu,cp).")
+    extra_raw = str(get_param(params, "cls_bench_extra_tables", "") or "")
+    # Commas as `bfs classifier-benchmark --extra_tables` takes them; semicolons too, for paths with commas.
+    extra_tables = tuple(_project_path(p, project_root) for p in re.split(r"[;,]", extra_raw) if p.strip())
+    missing = [str(p) for p in extra_tables if not p.exists()]
+    if missing:
+        raise ValueError(f"Extra table(s) not found: {missing}")
+    gold_raw = str(get_param(params, "cls_bench_gold_model", "") or "").strip()
+    gold_model = _project_path(gold_raw, project_root) if gold_raw else None
+    if gold_model is not None and not gold_model.exists():
+        raise ValueError(f"Gold model pickle not found: {gold_model}")
+    if "gold" in {part.strip() for s in feature_sets for part in s.split("+")} and gold_model is None:
+        raise ValueError("Feature set 'gold' needs a gold model pickle.")
+    merge_raw = str(get_param(params, "cls_bench_merge_classes", "") or "").strip()
+    out_root = _project_path(
+        str(get_param(params, "cls_bench_output_dir", "reports/classifier_benchmark")), project_root
+    )
+    return BenchmarkInputs(
+        annotations=Path(annotations_path),
+        features=Path(features_path),
+        feature_sets=feature_sets,
+        extra_tables=extra_tables,
+        gold_model=gold_model,
+        model_type=str(get_param(params, "cls_bench_model_type", "random_forest") or "random_forest"),
+        folds=int(float(get_param(params, "cls_bench_folds", 5.0))),
+        repeats=int(float(get_param(params, "cls_bench_repeats", 5.0))),
+        seed=int(float(get_param(params, "cls_bench_seed", 0.0))),
+        merge_classes=merge_raw or None,
+        # One folder per run, so a re-run never overwrites the tables a report cites.
+        out_dir=out_root / datetime.now().strftime("%Y%m%d_%H%M%S"),
+    )
+
+
+def _project_model_pickles(project_root: Path) -> list[str]:
+    """Classifier pickles under ``<project>/models``, as project-relative paths, newest first."""
+    models_dir = project_root / "models"
+    if not models_dir.exists():
+        return []
+    found = sorted(models_dir.rglob("*.pkl"), key=lambda p: p.stat().st_mtime, reverse=True)
+    return [p.relative_to(project_root).as_posix() for p in found]
+
+
+def render_benchmark_tab(params: dict, project_root: Path, available_classifiers: dict):
+    """Head-to-head feature-set benchmark (``bfs classifier-benchmark``) as a background job."""
+    section("Classifier Benchmark")
+    st.caption(
+        "Score feature sets against each other on identical scene-grouped folds: every set sees the same "
+        "folds and the same objects, so the paired differences in `pairwise.csv` are the real comparison. "
+        "Each set is scored by the primary model, a logistic-regression linear probe and a kNN (k=10, cosine). "
+        "Same engine as `bfs classifier-benchmark`."
+    )
+
+    features_path = get_state("cls_features_path")
+    annotations_path = get_state("cls_annotations_path")
+    if features_path and annotations_path:
+        st.caption(
+            f"Annotations `{Path(annotations_path).name}` and features `{Path(features_path).name}` "
+            "(from the Training Data tab)."
+        )
+    else:
+        st.info("Pick the annotations and features files on the Training Data tab first.")
+
+    families_present: list[str] = []
+    if features_path and Path(features_path).exists():
+        families_present = [f for f in feature_family_options(features_path) if f not in FEATURE_FAMILIES]
+
+    sm.text_input(
+        "Feature sets",
+        "cls_bench_feature_sets",
+        default="gpu+cp,gpu,cp",
+        help="Sets to compare, separated by commas; `+` joins families into ONE set (unlike the Train Model "
+        "picker, where a comma is a union). Families: gpu, cp, emb, emb:<model>, all, gold (the gold pickle's "
+        "own features). Example: gpu+cp,gpu,emb:celldino3d_mitotic_v1,gold."
+        + (f" Embedding models in the features file: {', '.join(families_present)}." if families_present else ""),
+    )
+    sm.text_input(
+        "Extra tables",
+        "cls_bench_extra_tables",
+        default="",
+        help="CSV/parquet tables keyed (scene_id, timepoint, object_id) joined onto the features before "
+        "scoring, e.g. an embeddings parquet cut to its emb_* columns; comma- or semicolon-separated, the "
+        "same list as `bfs classifier-benchmark --extra_tables`. Relative paths are under the project root.",
+    )
+
+    pickles = _project_model_pickles(project_root)
+    stored_gold = str(get_param(params, "cls_bench_gold_model", "") or "")
+    if pickles:
+        options = ["", *pickles]
+        if stored_gold and stored_gold not in options:
+            options.append(stored_gold)
+        sm.selectbox(
+            "Gold model pickle",
+            "cls_bench_gold_model",
+            options=options,
+            default="",
+            format_func=lambda v: v or "(none)",
+            help="Supplies the 'gold' feature set (exactly the model's feature_names) and, when its model type "
+            "matches the primary model, the hyperparameters. Pickles under the project's models/ folder.",
+        )
+    else:
+        sm.text_input(
+            "Gold model pickle",
+            "cls_bench_gold_model",
+            default="",
+            help="Path to a classifier pickle saved by the Train Model tab (empty = no gold set).",
+        )
+
+    col1, col2, col3, col4 = st.columns(4)
+    with col1:
+        model_options = [k for k in available_classifiers if k != "knn"] or ["random_forest"]
+        sm.selectbox(
+            "Primary model",
+            "cls_bench_model_type",
+            options=model_options,
+            default="random_forest" if "random_forest" in model_options else model_options[0],
+            help="Scored for every set next to the linear probe and kNN; kNN itself is the probe.",
+        )
+    with col2:
+        sm.number_input("Folds", "cls_bench_folds", default=5, min_value=2, max_value=20, step=1)
+    with col3:
+        sm.number_input(
+            "Repeats",
+            "cls_bench_repeats",
+            default=5,
+            min_value=1,
+            max_value=50,
+            step=1,
+            help="Folds are redrawn per repeat with seed + repeat; the CIs account for the re-splits.",
+        )
+    with col4:
+        sm.number_input("Seed", "cls_bench_seed", default=0, min_value=0, max_value=1_000_000, step=1)
+
+    col5, col6 = st.columns(2)
+    with col5:
+        sm.text_input(
+            "Merge classes",
+            "cls_bench_merge_classes",
+            default="",
+            help="Empty scores the annotated classes as they are; `default` folds the mitotic stages into "
+            "interphase / mitotic / apoptotic; or `class=coarse,...` for your own scheme.",
+        )
+    with col6:
+        sm.text_input(
+            "Output folder",
+            "cls_bench_output_dir",
+            default="reports/classifier_benchmark",
+            help="Each run writes its tables, plots and report.md into a timestamped subfolder here "
+            "(relative = under the project root).",
+        )
+
+    bar = run_bar("cls_bench_run", run_label="Run Benchmark")
+    render_job_panel("classifier_benchmark", project_root, label="classifier benchmark", stoppable=False)
+    if bar.run and active_job("classifier_benchmark", project_root) is not None:
+        st.warning("A classifier benchmark is already running for this project; its progress is shown above.")
+    elif bar.run:
+        try:
+            inputs = benchmark_inputs(get_params(), project_root, features_path, annotations_path)
+        except ValueError as exc:
+            st.error(str(exc))
+        else:
+            run_benchmark(project_root, inputs)
+
+
+def run_benchmark(project_root: Path, inputs: BenchmarkInputs) -> None:
+    """Start the benchmark as the project's ``classifier_benchmark`` job."""
+
+    def _benchmark_worker(job: JobState) -> dict:
+        return _run_benchmark(job, inputs)
+
+    start_or_attach(
+        "classifier_benchmark",
+        Path(project_root),
+        _benchmark_worker,
+        on_complete=None,
+        render_summary=_render_benchmark_summary,
+        label="classifier benchmark",
+    )
+
+
+class _JobLogHandler(logging.Handler):
+    """Forwards the benchmark module's log lines to the job, so the page shows the set being scored.
+
+    The benchmark logger is shared, and two projects can benchmark at once, so each handler keeps
+    to the records emitted on its own job thread.
+    """
+
+    def __init__(self, job: JobState) -> None:
+        super().__init__(logging.INFO)
+        self.job = job
+        self.thread_id = threading.get_ident()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if record.thread != self.thread_id:
+            return
+        self.job.log("warning" if record.levelno >= logging.WARNING else "info", record.getMessage())
+
+
+def _run_benchmark(job: JobState, inputs: BenchmarkInputs) -> dict:
+    """Run the benchmark. Runs on the job thread: no Streamlit calls in here."""
+    from bfs2.classification.benchmark import run_classifier_benchmark
+
+    n_fits = len(inputs.feature_sets) * inputs.folds * inputs.repeats * 3
+    job.update(
+        total=1,
+        completed=0,
+        current=f"Benchmarking {len(inputs.feature_sets)} feature set(s): {inputs.folds} folds x "
+        f"{inputs.repeats} repeats, {n_fits} model fits...",
+    )
+    bench_log = logging.getLogger("bfs2.classification.benchmark")
+    handler = _JobLogHandler(job)
+    bench_log.addHandler(handler)
+    try:
+        result = run_classifier_benchmark(
+            inputs.annotations,
+            inputs.features,
+            feature_sets=list(inputs.feature_sets),
+            model_type=inputs.model_type,
+            folds=inputs.folds,
+            repeats=inputs.repeats,
+            seed=inputs.seed,
+            extra_tables=list(inputs.extra_tables),
+            merge_classes=inputs.merge_classes,
+            out_dir=inputs.out_dir,
+            gold_model=inputs.gold_model,
+        )
+    finally:
+        bench_log.removeHandler(handler)
+    job.update(completed=1, current=f"Benchmark written to {result.out_dir}")
+    return {
+        "ok": True,
+        "out_dir": str(result.out_dir),
+        "files": [str(p) for p in result.files],
+        "n_objects": result.n_objects,
+        "n_scenes": result.n_scenes,
+        "n_unmatched_annotations": result.n_unmatched_annotations,
+        "feature_sets": {name: len(cols) for name, cols in result.feature_sets.items()},
+        "class_names": list(result.class_names),
+        "model_type": inputs.model_type,
+    }
+
+
+def benchmark_headline(summary: pd.DataFrame, metric: str = "balanced_accuracy") -> pd.DataFrame:
+    """``summary.csv`` pivoted to one row per feature set and one ``mean ± sd [ci]`` cell per model."""
+    rows = summary[summary["metric"] == metric]
+    table = rows.pivot(index="feature_set", columns="model", values=["mean", "sd", "ci_low", "ci_high"])
+    out = pd.DataFrame(index=table.index)
+    for model in rows["model"].unique():
+        out[model] = [
+            f"{m:.3f} ± {s:.3f} [{lo:.3f}, {hi:.3f}]"
+            for m, s, lo, hi in zip(
+                table[("mean", model)],
+                table[("sd", model)],
+                table[("ci_low", model)],
+                table[("ci_high", model)],
+                strict=True,
+            )
+        ]
+    # Keep the sets in the order they were benchmarked, not alphabetical.
+    return out.reindex(list(dict.fromkeys(rows["feature_set"])))
+
+
+def _render_benchmark_summary(job: JobState) -> None:
+    r = job.result
+    if job.status != "completed" or not r.get("ok"):
+        st.error(r.get("error") or job.error or "Benchmark failed")
+        return
+    out_dir = Path(r["out_dir"])
+    sets = ", ".join(f"{name} ({n})" for name, n in r.get("feature_sets", {}).items())
+    st.success(
+        f"Benchmarked {r['n_objects']} objects over {r['n_scenes']} scenes "
+        f"({r['n_unmatched_annotations']} annotations had no feature row). Sets (columns): {sets}."
+    )
+    summary_path, pairwise_path = out_dir / "summary.csv", out_dir / "pairwise.csv"
+    if summary_path.exists():
+        summary = pd.read_csv(summary_path)
+        subsection("Balanced accuracy")
+        st.caption("Mean ± sd over folds [95% CI of the mean, corrected resampled t]; the same folds for every set.")
+        st.dataframe(benchmark_headline(summary, "balanced_accuracy"), width="stretch")
+        for metric in ("accuracy", "macro_f1"):
+            with st.expander(metric.replace("_", " ").capitalize()):
+                st.dataframe(benchmark_headline(summary, metric), width="stretch")
+        with st.expander("summary.csv (every metric, every fold count)"):
+            st.dataframe(summary, hide_index=True, width="stretch")
+    if pairwise_path.exists():
+        pairwise = pd.read_csv(pairwise_path)
+        if not pairwise.empty:
+            subsection("Pairwise differences (a - b)")
+            st.caption("Paired per-fold differences with corrected resampled-t CIs and p; McNemar on repeat 0.")
+            shown = pairwise[pairwise["metric"] == "balanced_accuracy"][
+                ["model", "set_a", "set_b", "mean_diff", "ci_low", "ci_high", "p_corrected_t", "mcnemar_p"]
+            ]
+            st.dataframe(shown, hide_index=True, width="stretch")
+            with st.expander("pairwise.csv (every metric)"):
+                st.dataframe(pairwise, hide_index=True, width="stretch")
+    pngs = sorted(out_dir.glob("confusion_*.png"))
+    if pngs:
+        subsection("Confusion matrices")
+        columns = st.columns(min(2, len(pngs)))
+        for index, png in enumerate(pngs):
+            with columns[index % len(columns)]:
+                st.image(str(png), caption=png.stem.removeprefix("confusion_"), width="stretch")
+    report = out_dir / "report.md"
+    if report.exists():
+        with st.expander("report.md"):
+            st.markdown(report.read_text(encoding="utf-8"))
+    st.success(f"Benchmark written to: {out_dir}")
+
+
 # ==================== ACTION FUNCTIONS ====================
 
 
-def compute_and_show_feature_curve(params, project_root, model_type, cv_folds, normalize_method):
+def compute_and_show_feature_curve(
+    params, project_root, model_type, cv_folds, normalize_method, feature_families: str = ""
+):
     """Compute and display the feature selection curve (CV accuracy vs number of features)."""
     features_path = get_state("cls_features_path")
     annotations_path = get_state("cls_annotations_path")
@@ -2251,7 +2666,7 @@ def compute_and_show_feature_curve(params, project_root, model_type, cv_folds, n
             from bfs2.classification.feature_loader import StreamingFeatureLoader
 
             # Streamed: the table is read in row blocks, never whole.
-            loader = StreamingFeatureLoader(features_path)
+            loader = StreamingFeatureLoader(features_path, feature_families=feature_families or None)
 
             # Apply normalization
             if normalize_method != "none":
@@ -2434,6 +2849,7 @@ def run_training(
     use_balanced_weights=False,
     min_samples_leaf=1,
     compare_leaf_sizes=False,
+    feature_families: str = "",
 ):
     """Execute model training (with optional feature selection) as a background job."""
     features_path = get_state("cls_features_path")
@@ -2466,6 +2882,7 @@ def run_training(
             use_balanced_weights=use_balanced_weights,
             min_samples_leaf=min_samples_leaf,
             compare_leaf_sizes=compare_leaf_sizes,
+            feature_families=feature_families,
         )
 
     def _on_complete(job: JobState) -> None:
@@ -2511,6 +2928,7 @@ def _train_classifier(
     use_balanced_weights: bool,
     min_samples_leaf: int = 1,
     compare_leaf_sizes: bool = False,
+    feature_families: str = "",
 ) -> dict:
     """Load, train, save. Runs on the job thread: no Streamlit calls in here.
 
@@ -2532,9 +2950,13 @@ def _train_classifier(
     job.update(total=4, completed=0, current="Loading features...")
 
     # Streamed: the table is read in row blocks and only the labelled rows are
-    # kept, so a table of any length trains in bounded memory.
-    loader = StreamingFeatureLoader(features_path)
-    notes.append(f"Loaded {len(loader)} samples with {len(loader.feature_columns)} features")
+    # kept, so a table of any length trains in bounded memory. cls_feature_families
+    # narrows the columns to a union of families (embeddings alone, say).
+    loader = StreamingFeatureLoader(features_path, feature_families=feature_families or None)
+    notes.append(
+        f"Loaded {len(loader)} samples with {len(loader.feature_columns)} features"
+        + (f" (families: {feature_families})" if feature_families else "")
+    )
 
     # Apply normalization
     if normalize_method != "none":

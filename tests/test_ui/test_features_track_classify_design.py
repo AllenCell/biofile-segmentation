@@ -32,7 +32,7 @@ EXPECTED = {
     "classification.py": (
         "render_classification_page",
         "Classify",
-        {"cls_pool_run", "launch_napari_annotator", "cls_train_button", "cls_predict_button"},
+        {"cls_pool_run", "launch_napari_annotator", "cls_train_button", "cls_predict_button", "cls_bench_run"},
     ),
 }
 

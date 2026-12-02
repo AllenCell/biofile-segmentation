@@ -835,6 +835,19 @@ class ClassificationParameters:
     cls_min_samples_leaf: int = 1
     cls_compare_leaf_sizes: bool = False
     cls_min_confidence: float = 0.5
+    # Union of gpu / cp / emb / emb:<model> a classifier trains on; blank = every feature column.
+    cls_feature_families: str = ""
+
+    # Classifier benchmark (Classify page, Benchmark tab)
+    cls_bench_feature_sets: str = "gpu+cp,gpu,cp"
+    cls_bench_extra_tables: str = ""
+    cls_bench_gold_model: str = ""
+    cls_bench_model_type: str = "random_forest"
+    cls_bench_folds: int = 5
+    cls_bench_repeats: int = 5
+    cls_bench_seed: int = 0
+    cls_bench_merge_classes: str = ""
+    cls_bench_output_dir: str = "reports/classifier_benchmark"
 
     # Annotation settings
     cls_template_source: str = "Mitotic Stages (Default)"

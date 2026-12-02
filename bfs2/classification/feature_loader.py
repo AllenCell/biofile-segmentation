@@ -19,7 +19,18 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from bfs2.utils import feature_families as _families
+
 logger = logging.getLogger(__name__)
+
+# The family grammar lives in bfs2.utils (bfs2.types validates requests with it); bound here because
+# this module is where the classifier's callers look for it.
+FEATURE_FAMILIES = _families.FEATURE_FAMILIES
+parse_feature_families = _families.parse_feature_families
+feature_family_columns = _families.feature_family_columns
+validate_feature_families = _families.validate_feature_families
+select_feature_families = _families.select_feature_families
+embedding_model_families = _families.embedding_model_families
 
 # Check for sklearn availability
 try:
@@ -235,6 +246,7 @@ class FeatureLoader:
         data: pd.DataFrame,
         feature_columns: list[str] | None = None,
         id_columns: list[str] | None = None,
+        feature_families: str | Sequence[str] | None = None,
     ):
         """
         Initialize feature loader.
@@ -247,6 +259,9 @@ class FeatureLoader:
             Columns to use as features. If None, auto-detected.
         id_columns : list[str], optional
             Columns containing identifiers (track_id, timepoint, etc.)
+        feature_families : str or list of str, optional
+            Restrict the (detected or given) feature columns to these families
+            (see :func:`select_feature_families`); blank keeps them all.
         """
         self.data = data.copy()
         self.scaler: Any | None = None
@@ -269,6 +284,7 @@ class FeatureLoader:
             self.feature_columns = self._detect_feature_columns()
         else:
             self.feature_columns = [c for c in feature_columns if c in self.data.columns]
+        self.feature_columns = select_feature_families(self.feature_columns, feature_families)
 
         logger.info(f"Loaded {len(self.data)} samples with {len(self.feature_columns)} features")
 
@@ -1215,7 +1231,13 @@ class StreamingFeatureLoader:
     table read whole (``tests/test_classification/test_streaming_feature_loader.py``).
     """
 
-    def __init__(self, table, feature_columns: list[str] | None = None, id_columns: list[str] | None = None):
+    def __init__(
+        self,
+        table,
+        feature_columns: list[str] | None = None,
+        id_columns: list[str] | None = None,
+        feature_families: str | Sequence[str] | None = None,
+    ):
         from bfs2.classification.feature_table import FeatureTable
 
         self.table = table if isinstance(table, FeatureTable) else FeatureTable.open(table)
@@ -1225,13 +1247,20 @@ class StreamingFeatureLoader:
         self._coerced: list[str] = []
         self.id_columns = detect_id_columns(self.table.columns) if id_columns is None else id_columns
         if feature_columns is None:
-            self.feature_columns = self._detect_feature_columns()
+            # Detection streams every eligible text column once; with a family filter only the
+            # requested families' columns are candidates, so an embeddings-only loader never
+            # scans the cp_* text columns it is about to drop.
+            self.feature_columns = self._detect_feature_columns(
+                select_feature_families(list(self.table.columns), feature_families)
+            )
         else:
             self.feature_columns = [c for c in feature_columns if c in self.table.columns]
+        self.feature_columns = select_feature_families(self.feature_columns, feature_families)
         logger.info(f"Loaded {len(self)} samples with {len(self.feature_columns)} features")
 
-    def _detect_feature_columns(self) -> list[str]:
+    def _detect_feature_columns(self, candidates: Sequence[str] | None = None) -> list[str]:
         """FeatureLoader's detection, with the text columns' parse counts taken in one pass."""
+        columns = list(self.table.columns) if candidates is None else list(candidates)
         dtypes = self.table.dtypes()
 
         def is_numeric(column: str) -> bool:
@@ -1239,7 +1268,7 @@ class StreamingFeatureLoader:
 
         text = [
             c
-            for c in self.table.columns
+            for c in columns
             if c not in self.id_columns
             and not any(re.match(p, c, re.IGNORECASE) for p in DEFAULT_EXCLUDE_PATTERNS)
             and not is_numeric(c)
@@ -1254,7 +1283,7 @@ class StreamingFeatureLoader:
                         valid + int(_coerce_numeric(frame[column]).notna().sum()),
                     )
         feature_cols, self._coerced = plan_feature_columns(
-            self.table.columns, self.id_columns, is_numeric, lambda column: tallies[column]
+            columns, self.id_columns, is_numeric, lambda column: tallies[column]
         )
         return feature_cols
 
