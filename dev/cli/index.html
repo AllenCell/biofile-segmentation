@@ -1299,6 +1299,8 @@
     </li>
         </ul>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="#cross-project-denoise-normalisation">Cross-project denoise normalisation</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="#troubleshooting">Troubleshooting</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="#i-do-not-know-the-parameter-name">I do not know the parameter name</a>
@@ -4164,12 +4166,45 @@ opens anywhere, including on an acquisition workstation.</p>
   have found the stamps.</li>
 </ul>
 <hr />
+<h2 id="cross-project-denoise-normalisation">Cross-project denoise normalisation<a class="headerlink" href="#cross-project-denoise-normalisation" title="Permanent link">&para;</a></h2>
+<p>Self-calibrated denoising (<code>denoise_method=selfcal</code>) fits a recast per scene, so two plates imaged on
+different scopes, or on different days, come out on different intensity scales. <code>bfs denoise_profile</code>
+puts them on one scale:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-48-1" name="__codelineno-48-1" href="#__codelineno-48-1"></a><span class="c1"># Every scene in this project's file list, first timepoint (the denoise_profile_* rows supply the defaults)</span>
+<a id="__codelineno-48-2" name="__codelineno-48-2" href="#__codelineno-48-2"></a>bfs<span class="w"> </span>denoise_profile<span class="w"> </span>/data/plates/P1
+<a id="__codelineno-48-3" name="__codelineno-48-3" href="#__codelineno-48-3"></a>
+<a id="__codelineno-48-4" name="__codelineno-48-4" href="#__codelineno-48-4"></a><span class="c1"># One plate per project, 3 timepoints spread across each time-lapse, matched to the median plate</span>
+<a id="__codelineno-48-5" name="__codelineno-48-5" href="#__codelineno-48-5"></a>bfs<span class="w"> </span>denoise_profile<span class="w"> </span>/data/plates/P1<span class="w"> </span>--scope<span class="w"> </span>projects<span class="w"> </span>--project-roots<span class="w"> </span><span class="s2">"/data/plates/P1;/data/plates/P2"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-48-6" name="__codelineno-48-6" href="#__codelineno-48-6"></a><span class="w">    </span>--timepoints<span class="w"> </span><span class="m">3</span><span class="w"> </span>--reference<span class="w"> </span>median
+<a id="__codelineno-48-7" name="__codelineno-48-7" href="#__codelineno-48-7"></a>
+<a id="__codelineno-48-8" name="__codelineno-48-8" href="#__codelineno-48-8"></a><span class="c1"># Profile and write the report, but leave every processing CSV unchanged</span>
+<a id="__codelineno-48-9" name="__codelineno-48-9" href="#__codelineno-48-9"></a>bfs<span class="w"> </span>denoise_profile<span class="w"> </span>/data/plates/P1<span class="w"> </span>--dry-run
+</code></pre></div>
+<p>Each plate's sampled volumes are denoised with Cellpose 3. The command measures the selfcal background
+(mode + k·σ) and a bright-foreground anchor (a percentile of the debris-masked foreground, or of
+<code>denoise_profile_control_scenes</code> with <code>--anchor control</code>). It then writes
+<code>const_ch{N}_raw_max/out_min/out_max</code> into every plate's <code>configs/processing_parameters.csv</code>, so each
+plate's background maps to 0 and its anchor to the same output level as the reference plate's.</p>
+<p>Run denoising in <code>constant</code> mode to use those rows. <code>dynamic</code> mode with <code>denoise_dynamic_baseline=constant</code>
+starts from them and follows drift within each time-lapse, bounded by <code>denoise_dynamic_max_adjust</code> and
+smoothed by <code>denoise_dynamic_smoothing</code>. Each adjustment is logged in the scene's
+<code>dynamic_adjustments.json</code>.</p>
+<p>One shared JSON (<code>--shared-json</code>, default <code>configs/denoise_profile.json</code> in the first project) records:
+- every plate's statistics, the reference and the sampled scenes and timepoints;
+- the code version;
+- per plate, the fraction of foreground voxels that its matched constants push above 65535.</p>
+<p>The command warns about:
+- any plate whose clipped fraction is above 0.1%;
+- a designated reference whose anchor leaves under 20% headroom (it suggests <code>--reference median</code>);
+- outlier plates, robust z &gt; 3.5 on raw_max or signal span.</p>
+<p>The same run is available as <code>run_denoise_profile</code> in <code>bfs2.api</code>, as <code>POST /api/v1/denoise/profile</code>, and
+on the Preprocess page under <strong>Cross-project normalisation</strong>.</p>
 <h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">&para;</a></h2>
 <h3 id="i-do-not-know-the-parameter-name">I do not know the parameter name<a class="headerlink" href="#i-do-not-know-the-parameter-name" title="Permanent link">&para;</a></h3>
 <p>Use the parameter lister:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-48-1" name="__codelineno-48-1" href="#__codelineno-48-1"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>segment
-<a id="__codelineno-48-2" name="__codelineno-48-2" href="#__codelineno-48-2"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>model
-<a id="__codelineno-48-3" name="__codelineno-48-3" href="#__codelineno-48-3"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>cellpose
+<div class="highlight"><pre><span></span><code><a id="__codelineno-49-1" name="__codelineno-49-1" href="#__codelineno-49-1"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>segment
+<a id="__codelineno-49-2" name="__codelineno-49-2" href="#__codelineno-49-2"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>model
+<a id="__codelineno-49-3" name="__codelineno-49-3" href="#__codelineno-49-3"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>cellpose
 </code></pre></div>
 <h3 id="direct-cli-is-not-applying-a-parameter">Direct CLI is not applying a parameter<a class="headerlink" href="#direct-cli-is-not-applying-a-parameter" title="Permanent link">&para;</a></h3>
 <p>Use the canonical CSV parameter key as the flag name, for example <code>--seg-roi-enable true</code> or <code>--track-search-radius auto</code>. Then use <code>--save-params-csv</code> to inspect the final effective parameter set.</p>
@@ -4181,8 +4216,8 @@ opens anywhere, including on an acquisition workstation.</p>
 <p>Prefer absolute <code>--output-dir</code> paths. CSV-backed mode defaults to <code>project_root</code> from the saved CSV when <code>--output-dir</code> is left as <code>project</code>.</p>
 <h3 id="my-file-list-is-ignored">My file list is ignored<a class="headerlink" href="#my-file-list-is-ignored" title="Permanent link">&para;</a></h3>
 <p>Check that either:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-49-1" name="__codelineno-49-1" href="#__codelineno-49-1"></a>file_list_csv=/path/to/file_list.csv
-<a id="__codelineno-49-2" name="__codelineno-49-2" href="#__codelineno-49-2"></a>input_mode=CSV File of Paths
+<div class="highlight"><pre><span></span><code><a id="__codelineno-50-1" name="__codelineno-50-1" href="#__codelineno-50-1"></a>file_list_csv=/path/to/file_list.csv
+<a id="__codelineno-50-2" name="__codelineno-50-2" href="#__codelineno-50-2"></a>input_mode=CSV File of Paths
 </code></pre></div>
 <p>is saved in <code>processing_parameters.csv</code>, or pass the file list positionally to <code>bfs batch</code>.</p>
 <h3 id="which-command-should-i-use">Which command should I use?<a class="headerlink" href="#which-command-should-i-use" title="Permanent link">&para;</a></h3>

@@ -1299,6 +1299,8 @@
     </li>
         </ul>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#cross-project-denoise-normalisation">Cross-project denoise normalisation</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#troubleshooting">Troubleshooting</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../cli/#i-do-not-know-the-parameter-name">I do not know the parameter name</a>
@@ -3246,7 +3248,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 <p>Parameters are grouped by pipeline stage in the tables below.</p>
 <!-- BEGIN GENERATED PARAMS -->
 
-<p><em>Total parameters: <strong>787</strong> — io: 22, preprocessing: 93, denoise: 58, segment: 216, track: 100, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1</em></p>
+<p><em>Total parameters: <strong>806</strong> — io: 22, preprocessing: 93, denoise: 70, segment: 221, track: 102, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1</em></p>
 <h2 id="io-input-selection">I/O &amp; Input Selection<a class="headerlink" href="#io-input-selection" title="Permanent link">&para;</a></h2>
 <p><em>22 parameter(s) in stage <code>io</code>.</em></p>
 <table>
@@ -3849,7 +3851,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="denoising-cellpose-3">Denoising (Cellpose 3)<a class="headerlink" href="#denoising-cellpose-3" title="Permanent link">&para;</a></h2>
-<p><em>58 parameter(s) in stage <code>denoise</code>.</em></p>
+<p><em>70 parameter(s) in stage <code>denoise</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -4065,6 +4067,66 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>Comma-separated black point k values: writes one extra uint16 stack per k for inspection</td>
 </tr>
 <tr>
+<td><code>denoise_profile_scope</code></td>
+<td><code>filelist</code></td>
+<td>Cross-project denoise profile scope: filelist (every scene row of this project), scenes (denoise_profile_scenes of this project) or projects (every project in denoise_profile_project_roots)</td>
+</tr>
+<tr>
+<td><code>denoise_profile_scenes</code></td>
+<td><code>_(empty)_</code></td>
+<td>Cross-project denoise profile: scene indices for scope=scenes, e.g. 0-11 or 0,3,5</td>
+</tr>
+<tr>
+<td><code>denoise_profile_project_roots</code></td>
+<td><code>_(empty)_</code></td>
+<td>Cross-project denoise profile: project roots for scope=projects, separated by ';' (plates from different scopes or days that feed one classifier)</td>
+</tr>
+<tr>
+<td><code>denoise_profile_reference</code></td>
+<td><code>_(empty)_</code></td>
+<td>Cross-project denoise profile reference: a project root (designated reference plate), 'median' (median of plates), or empty for this project</td>
+</tr>
+<tr>
+<td><code>denoise_profile_anchor</code></td>
+<td><code>percentile</code></td>
+<td>Cross-project denoise profile signal anchor: percentile (high percentile of foreground) or control (the same percentile over denoise_profile_control_scenes only)</td>
+</tr>
+<tr>
+<td><code>denoise_profile_anchor_pct</code></td>
+<td><code>99.0</code></td>
+<td>Cross-project denoise profile: percentile of the debris-masked foreground used as the signal anchor</td>
+</tr>
+<tr>
+<td><code>denoise_profile_control_scenes</code></td>
+<td><code>_(empty)_</code></td>
+<td>Cross-project denoise profile: this project's control scene indices (control wells) for anchor=control</td>
+</tr>
+<tr>
+<td><code>denoise_profile_timepoints</code></td>
+<td><code>first</code></td>
+<td>Cross-project denoise profile sample: first (first timepoint of each scene) or N (N timepoints spread across each time-lapse)</td>
+</tr>
+<tr>
+<td><code>denoise_profile_json</code></td>
+<td><code>_(empty)_</code></td>
+<td>Cross-project denoise profile: the shared JSON the last profile wrote (every plate's statistics, the reference, sampled scenes/timepoints, code version)</td>
+</tr>
+<tr>
+<td><code>denoise_dynamic_baseline</code></td>
+<td><code>none</code></td>
+<td>Dynamic denoise recast baseline: none (per-stack dynamic recast), selfcal (scene selfcal recast) or constant (the const_ch recast, e.g. from the cross-project profile); drift from the scene's first timepoint is bounded and smoothed</td>
+</tr>
+<tr>
+<td><code>denoise_dynamic_max_adjust</code></td>
+<td><code>0.1</code></td>
+<td>Dynamic baseline: largest per-timepoint drift correction, as a fraction of the baseline recast (scale and black point)</td>
+</tr>
+<tr>
+<td><code>denoise_dynamic_smoothing</code></td>
+<td><code>0.3</code></td>
+<td>Dynamic baseline: EMA weight of each new timepoint's drift (1 = no smoothing)</td>
+</tr>
+<tr>
 <td><code>denoise_recast_use_tile_levels</code></td>
 <td><code>False</code></td>
 <td>Optimize-contrast recast from sidecar tile-norm levels (floor/ceiling) instead of mode/P99.99</td>
@@ -4152,7 +4214,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="segmentation-cellpose-4">Segmentation (Cellpose 4)<a class="headerlink" href="#segmentation-cellpose-4" title="Permanent link">&para;</a></h2>
-<p><em>216 parameter(s) in stage <code>segment</code>.</em></p>
+<p><em>221 parameter(s) in stage <code>segment</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -4431,6 +4493,31 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td><code>seg_use_tensorrt</code></td>
 <td><code>True</code></td>
 <td>Use TensorRT optimization for faster Cellpose inference</td>
+</tr>
+<tr>
+<td><code>seg_memfix</code></td>
+<td><code>_(empty)_</code></td>
+<td>Opt-in bounded-memory segmentation, comma-separated (empty = off; masks are identical): pct, lean, input, read, alloc, upsample, band, block, block_cuda, ooc (see bfs2/segmentation/memfix.py). The BFS_SEG_MEMFIX environment variable overrides it</td>
+</tr>
+<tr>
+<td><code>seg_band_ram_gb</code></td>
+<td><code>_(empty)_</code></td>
+<td>seg_memfix band: host RAM budget in GiB for one block of the band-streamed Cellpose run_3D (empty = a quarter of the available RAM)</td>
+</tr>
+<tr>
+<td><code>seg_band_dir</code></td>
+<td><code>_(empty)_</code></td>
+<td>seg_memfix band: directory for the disk-backed network output, or 'ram' (empty = automatic: a local disk with room, else RAM)</td>
+</tr>
+<tr>
+<td><code>seg_ooc_ram_gb</code></td>
+<td><code>_(empty)_</code></td>
+<td>seg_memfix ooc: host RAM budget in GiB for the out-of-core segmentation's chunks and slabs (empty = 16); a smaller budget changes only buffer sizes, never the masks</td>
+</tr>
+<tr>
+<td><code>seg_ooc_dir</code></td>
+<td><code>_(empty)_</code></td>
+<td>seg_memfix ooc: scratch directory for the out-of-core segmentation (~21 bytes per downsampled voxel; empty = automatic: a local disk with room)</td>
 </tr>
 <tr>
 <td><code>seg_use_bfloat16</code></td>
@@ -5245,7 +5332,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="tracking">Tracking<a class="headerlink" href="#tracking" title="Permanent link">&para;</a></h2>
-<p><em>100 parameter(s) in stage <code>track</code>.</em></p>
+<p><em>102 parameter(s) in stage <code>track</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -5634,6 +5721,16 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td><code>track_debug</code></td>
 <td><code>False</code></td>
 <td>Debug mode for tracking</td>
+</tr>
+<tr>
+<td><code>track_ooc</code></td>
+<td><code>False</code></td>
+<td>Out-of-core tracking for frames too large for memory: each frame is read a z-slab at a time together with the frame before it, and the tracker keeps only per-object tables (sizes, centroids, overlaps between consecutive frames), so memory follows the number of objects rather than the number of voxels. Tracks, lineage and tracked masks are the same as without it. The corrective second passes (bead filter, fragment correction, rejoin, merge split) work on each object's bounding box, read from the file on demand.</td>
+</tr>
+<tr>
+<td><code>track_ooc_ram_gb</code></td>
+<td><code>8.0</code></td>
+<td>Host memory (GB) for the z-slabs an out-of-core tracking pass holds at once (track_ooc).</td>
 </tr>
 <tr>
 <td><code>track_dump_diagnostics</code></td>
