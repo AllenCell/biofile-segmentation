@@ -1405,6 +1405,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../cli/#record-the-discovery-context-too">Record the discovery context too</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#weights-from-a-url">Weights from a URL</a>
+    </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#fine-tuning-custom-models-with-bfs-train">Fine-tuning custom models with bfs train</a>
@@ -4082,7 +4084,11 @@ present in BFS2's environment, which the <code>claude</code> process inherits.</
 </tr>
 <tr>
 <td>Jobs and outputs</td>
-<td>Status and log tail of a job, stopping one, and a summary of what a run produced: images, masks with object counts, tracks and feature tables, with the same red flags as Check setup (<code>bfs_job_status</code>, <code>bfs_stop_job</code>, <code>bfs_summarize_outputs</code>)</td>
+<td>Status and log tail of a job, stopping one, and a summary of what a run produced: images, masks with object counts, tracks (per tracking run: tracks, frames, tracks present in every frame, daughters and dividing tracks), each plugin's result and summary with its tables' row counts and the split of short text columns such as <code>predicted_class</code>, and feature tables, with the same red flags as Check setup (<code>bfs_job_status</code>, <code>bfs_stop_job</code>, <code>bfs_summarize_outputs</code>)</td>
+</tr>
+<tr>
+<td>Read a table</td>
+<td>Reads one CSV, TSV or Parquet table in the project folder, such as a plugin's table or <code>tracking_statistics.csv</code>: total rows, columns, the first rows and the value counts of short text columns. A path outside the project folder is refused (<code>bfs_read_table</code>)</td>
 </tr>
 <tr>
 <td>Recipes</td>

@@ -1405,6 +1405,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#record-the-discovery-context-too">Record the discovery context too</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="#weights-from-a-url">Weights from a URL</a>
+    </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#fine-tuning-custom-models-with-bfs-train">Fine-tuning custom models with bfs train</a>
@@ -4130,6 +4132,8 @@ applied last. Two nuclei-channel spellings that name different channels are an e
 <a id="__codelineno-7-13" name="__codelineno-7-13" href="#__codelineno-7-13"></a><span class="w">  </span>--save-params-csv<span class="w"> </span>/analysis/experiment_001/configs/processing_parameters.csv
 </code></pre></div>
 <p>In Docker/Beaker, if <code>BFS2_MODELS_DIR</code> is set and a model directory starts with <code>models/</code>, the model-discovery helpers rebase relative <code>models/...</code> paths onto that mounted model root. For fully reproducible CLI scripts, absolute model-weight paths remain the least ambiguous option.</p>
+<h3 id="weights-from-a-url">Weights from a URL<a class="headerlink" href="#weights-from-a-url" title="Permanent link">&para;</a></h3>
+<p><code>seg_model_nuc</code> and <code>seg_model_cyto</code> also take an <code>https://</code>, <code>http://</code> or <code>s3://</code> URL of a weights file (a presigned https URL works too). This is how a shipped recipe names custom weights: <code>--seg-model-nuc "https://example-bucket.s3.amazonaws.com/models/H2B_3D_best#sha256=&lt;64 hex digits&gt;"</code>. On first use BFS2 downloads the file once into the Cellpose model cache (<code>$CELLPOSE_LOCAL_MODELS_PATH</code>, else <code>~/.cellpose/models</code>), under <code>bfs2_url_models/&lt;12 hex of the URL&gt;/&lt;file name&gt;</code>. It writes to a temporary name and renames the file only when the download is complete. Later runs reuse that copy without the network. The optional <code>#sha256=</code> fragment pins the file: if a download, or a cached copy whose size or modification time changed, does not match it, BFS2 refuses it and uses nothing. Without the fragment, the log records the sha256 of the file that was loaded. An <code>s3://</code> URL uses your AWS credentials when you have them and reads anonymously otherwise. The segmentation checks (and <code>bfs_check_setup</code>) refuse a malformed URL, or one that is neither cached nor reachable, before any work starts. <code>bfs train --base-model</code> does not download: pass it the cached file.</p>
 <hr />
 <h2 id="fine-tuning-custom-models-with-bfs-train">Fine-tuning custom models with bfs train<a class="headerlink" href="#fine-tuning-custom-models-with-bfs-train" title="Permanent link">&para;</a></h2>
 <p><code>bfs train</code> fine-tunes a Cellpose model from your own 3D masks; <code>bfs train_sweep</code> runs a learning-curve sweep across training-set sizes. See the <a href="../cellpose-finetuning/">Fine-Tuning Cellpose Models</a> guide for the full walkthrough — this is the flag reference.</p>

@@ -1405,6 +1405,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../cli/#record-the-discovery-context-too">Record the discovery context too</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#weights-from-a-url">Weights from a URL</a>
+    </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#fine-tuning-custom-models-with-bfs-train">Fine-tuning custom models with bfs train</a>
@@ -5327,7 +5329,7 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 <tr>
 <td><code>seg_model_nuc</code></td>
 <td><code>_(empty)_</code></td>
-<td>Cellpose nuclei model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), or empty for the built-in 'cpsam' default</td>
+<td>Cellpose nuclei model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), an https:// or s3:// URL of a weights file (downloaded once into the Cellpose model cache; append #sha256=<hex> to pin it), or empty for the built-in 'cpsam' default</td>
 </tr>
 <tr>
 <td><code>seg_nuclei_method</code></td>
@@ -5367,7 +5369,7 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 <tr>
 <td><code>seg_model_cyto</code></td>
 <td><code>_(empty)_</code></td>
-<td>Cellpose cell model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), or empty for the built-in 'cpsam' default</td>
+<td>Cellpose cell model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), an https:// or s3:// URL of a weights file (downloaded once into the Cellpose model cache; append #sha256=<hex> to pin it), or empty for the built-in 'cpsam' default</td>
 </tr>
 <tr>
 <td><code>seg_cell_method</code></td>
