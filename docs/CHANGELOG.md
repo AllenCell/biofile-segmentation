@@ -5,6 +5,48 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.40.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.39.0...v2.40.0) (2026-11-07)
+
+
+### Added
+
+* **classification:** CellDINO-3D embedding backend and classifier benchmark for the mitotic head-to-head ([#884](https://github.com/AllenCell/biofile-segmentation/issues/884)) ([0dcf8c1](https://github.com/AllenCell/biofile-segmentation/commit/0dcf8c1240482b6d5b05f511a840a9f0e0deb469))
+* **classification:** scene-grouped cross-validation and ranked importance CSV in the report ([#878](https://github.com/AllenCell/biofile-segmentation/issues/878)) ([1114865](https://github.com/AllenCell/biofile-segmentation/commit/1114865452d3ca4f6708d53d5b1058dac12a65a6))
+* **features:** Cell Painting plate schema, DINOv2 embedding features and profiling stage ([#877](https://github.com/AllenCell/biofile-segmentation/issues/877)) ([4019cf7](https://github.com/AllenCell/biofile-segmentation/commit/4019cf7cf87eef7fdaaebde9a04aac8323944b05))
+* **installer:** one cp314t wheel set - TensorRT 11.4, google-crc32c, duckdb 2.0, centrosome 1.3.4 ([#888](https://github.com/AllenCell/biofile-segmentation/issues/888)) ([1f6ba18](https://github.com/AllenCell/biofile-segmentation/commit/1f6ba18df53146273fb5912672abe20c786748fa))
+* **io:** S-BIAD2254 3-D spheroid Cell Painting mirror and z-stack plate loader ([#881](https://github.com/AllenCell/biofile-segmentation/issues/881)) ([4e6ae27](https://github.com/AllenCell/biofile-segmentation/commit/4e6ae274365e66a0f23742af80e8e863940edb85))
+* plate schema, Cell Painting loader, and 2-D images through every stage ([#879](https://github.com/AllenCell/biofile-segmentation/issues/879)) ([9836398](https://github.com/AllenCell/biofile-segmentation/commit/98363987758e943434cbf185d69f117710ffb6a4))
+* **ui:** embedding parameters, feature-family picker and classifier benchmark in the GUI ([#890](https://github.com/AllenCell/biofile-segmentation/issues/890)) ([a649176](https://github.com/AllenCell/biofile-segmentation/commit/a6491766d9cb9c0f9d1a6b13c80b810583fc004d))
+* **ui:** let the Claude assistant set page widgets and press most buttons ([#886](https://github.com/AllenCell/biofile-segmentation/issues/886)) ([7e7f7d5](https://github.com/AllenCell/biofile-segmentation/commit/7e7f7d5978c221bebc64f0b7ee60877a65913f7d))
+
+
+### Fixed
+
+* **deps:** hold pyside6 at 6.11.2 until cp314t 6.11.3 wheels exist ([#870](https://github.com/AllenCell/biofile-segmentation/issues/870)) ([1c7ce6f](https://github.com/AllenCell/biofile-segmentation/commit/1c7ce6f6cbdd1dfc4f33f37c6d16ad88bcbe742b))
+* **features:** exact 3D GPU ConvexArea, Solidity and FilledArea ([#893](https://github.com/AllenCell/biofile-segmentation/issues/893)) ([3982309](https://github.com/AllenCell/biofile-segmentation/commit/3982309893c853804236ccb380446f1a6ff12a40))
+* **installer:** Windows installer builds again, install.sh on 3.14/3.14t, TensorRT guard on 3.14t ([#894](https://github.com/AllenCell/biofile-segmentation/issues/894)) ([9785538](https://github.com/AllenCell/biofile-segmentation/commit/9785538734555098358e1cb0e4249ae64e5a8fc0))
+* **memory:** size every host-RAM budget from the container's memory limit ([#873](https://github.com/AllenCell/biofile-segmentation/issues/873)) ([a591df1](https://github.com/AllenCell/biofile-segmentation/commit/a591df14a498d737552a2c8b854998b732a59b9c))
+* **preprocessing:** compute a blank crop box for headless TIFF inputs ([#880](https://github.com/AllenCell/biofile-segmentation/issues/880)) ([b7631c8](https://github.com/AllenCell/biofile-segmentation/commit/b7631c8e31cce970ac84aa6f6f54df7eea7cfc71))
+* **preprocessing:** pin the CP3 denoise subprocess to the parent's physical GPU ([#872](https://github.com/AllenCell/biofile-segmentation/issues/872)) ([fe77caf](https://github.com/AllenCell/biofile-segmentation/commit/fe77caf1fcf47c2005d21f66e0f80d4c72a8f542))
+* **preprocessing:** retry the dynamic-adjustment record when os.replace is refused ([#892](https://github.com/AllenCell/biofile-segmentation/issues/892)) ([ee68bc4](https://github.com/AllenCell/biofile-segmentation/commit/ee68bc4ec4ca15ceed16b03e32794f9bbdfa3f3f))
+* **segmentation:** stitch threshold params reach Cellpose; S-BIAD2254 PB000137 run record ([#882](https://github.com/AllenCell/biofile-segmentation/issues/882)) ([b1f202f](https://github.com/AllenCell/biofile-segmentation/commit/b1f202f0a1ba18abf38e35c26283233064fae819))
+* **ui:** contact-sheet export no longer freezes napari or wastes ~10 s per volume ([#883](https://github.com/AllenCell/biofile-segmentation/issues/883)) ([d6b87c4](https://github.com/AllenCell/biofile-segmentation/commit/d6b87c4ca18a5e382025b0d6e7dc569cd79eed15))
+* **ui:** load the tracked layer whatever the mask pick order; survive unreadable links in Postprocess ([#885](https://github.com/AllenCell/biofile-segmentation/issues/885)) ([19775b6](https://github.com/AllenCell/biofile-segmentation/commit/19775b65afddcccb73e7ac976e0b01219815e5b2))
+* **ui:** View Predictions select-all and nuclei colouring by predicted class ([#876](https://github.com/AllenCell/biofile-segmentation/issues/876)) ([5e90101](https://github.com/AllenCell/biofile-segmentation/commit/5e90101a44196a97428b6057c7459c936be37457))
+
+
+### Documentation
+
+* **classification:** trained CellDINO-3D head-to-head results on the mitotic benchmark page ([#896](https://github.com/AllenCell/biofile-segmentation/issues/896)) ([3c69b4b](https://github.com/AllenCell/biofile-segmentation/commit/3c69b4bf09418248ac244d74be0994bb638e26c4))
+* link label-free fine-tuning pages from the User Guide ([#874](https://github.com/AllenCell/biofile-segmentation/issues/874)) ([f7b0965](https://github.com/AllenCell/biofile-segmentation/commit/f7b0965a364c74167c2028dd0fdd72effe5d7015))
+* **workflows:** regenerate HTML [skip ci] ([22a6bd3](https://github.com/AllenCell/biofile-segmentation/commit/22a6bd389e2fa4c28666eaa5872bdf1f46403d08))
+
+
+### Testing
+
+* isolate the embeddings-tab session state and fix the CZI reader-pool flake ([#895](https://github.com/AllenCell/biofile-segmentation/issues/895)) ([3bc235b](https://github.com/AllenCell/biofile-segmentation/commit/3bc235b574445006c22d3790b3ad85346ed0c2e7))
+* **tracking:** stop the frame_stream reference helper allocating a 32 GiB histogram ([#891](https://github.com/AllenCell/biofile-segmentation/issues/891)) ([cf26539](https://github.com/AllenCell/biofile-segmentation/commit/cf26539990456bc013b764c4222fa41fc0ccf2b7))
+
 ## [2.39.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.38.0...v2.39.0) (2026-10-30)
 
 
