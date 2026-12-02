@@ -7,27 +7,113 @@ explains every value it sets.
 
 ## Setup
 
-1. **Install Claude Code** on the machine that runs BFS2, following the instructions at
-   [claude.com/claude-code](https://claude.com/claude-code). BFS2 starts it as `claude`,
-   looked up on the `PATH` the BFS2 process started with; if you install it while BFS2
-   is running, restart BFS2. To start it another way (for example `npx claude`), set
-   `BFS_ASSISTANT_COMMAND` (see [Settings](#settings)).
-2. **Sign in**, in a terminal, with either:
-   - `claude auth login` (a Claude subscription), or `claude setup-token` with the
-     token it prints set as `CLAUDE_CODE_OAUTH_TOKEN`; or
-   - `ANTHROPIC_API_KEY` set in the environment BFS2 starts from. With a key set,
-     requests are billed to that key and Claude Code runs with `--bare`.
+You need three things: a Claude account, the **Claude Code** command-line program on the
+computer that runs BFS2, and one sign-in. It takes about five minutes and you only do it
+once per computer. You do **not** need WSL, Python or any programming experience.
 
-   BFS2 holds no key and makes no model call itself: each message starts your local
-   `claude` in print mode (`claude -p`).
-3. **Open a project.** Set a Project Root in the sidebar (*Change project*). Until
-   one is set, Home shows "Choose a project folder in the sidebar" instead of the
-   assistant.
-4. **Check the sign-in.** On **Home**, in the panel *Ask Claude to set up your
-   analysis*, the caption under the title says whether Claude Code was found and how it
-   is signed in. Press **Check sign-in**: it sends one trivial request and reports
-   whether it was accepted. **Send** and **Check sign-in** stay disabled while `claude`
-   cannot be found.
+**Account.** Claude Code works with a paid Claude plan (Pro, Max, Team or Enterprise) or
+an Anthropic Console account (pay per use). A free Claude account cannot sign in.
+
+**Already have the Claude desktop app?** Install Claude Code anyway. BFS2 starts the
+`claude` command-line program itself, and the desktop app is not documented to provide it.
+The two work side by side.
+
+### On Windows
+
+1. **Open PowerShell.** Click **Start**, type `PowerShell`, and click **Windows
+   PowerShell**. A window with a blue or black background and a blinking cursor opens.
+   You do not need "Run as administrator".
+2. **Install Claude Code.** Copy this line, paste it into the PowerShell window
+   (right-click pastes), and press **Enter**:
+
+   ```powershell
+   irm https://claude.ai/install.ps1 | iex
+   ```
+
+   It downloads and installs Claude Code for your Windows user only, into
+   `C:\Users\<you>\.local\bin\claude.exe`. Wait until the prompt (`PS C:\Users\<you>>`)
+   comes back.
+3. **Close the PowerShell window and open a new one** (step 1 again). A window that was
+   already open does not see newly installed programs.
+4. **Check the install.** In the new window, run these two lines one at a time:
+
+   ```powershell
+   claude --version
+   where.exe claude
+   ```
+
+   You should see a version number such as `2.1.281 (Claude Code)`, and a path ending in
+   `\.local\bin\claude.exe`.
+   - If you see `'claude' is not recognized` (or `The term 'claude' is not recognized`),
+     sign out of Windows and back in, then try again.
+   - If `where.exe` lists more than one line, the **first** one is used. If the first
+     line is not the `.local\bin\claude.exe` path (an older Claude desktop app can put
+     its own `Claude.exe` first), see [Troubleshooting](#troubleshooting-the-sign-in).
+5. **Sign in.** Run:
+
+   ```powershell
+   claude auth login
+   ```
+
+   Your web browser opens a Claude sign-in page. Sign in with your Claude account and
+   approve the request, then return to PowerShell; it reports that you are signed in.
+   For an Anthropic Console (pay-per-use) account, run `claude auth login --console`
+   instead. You can close PowerShell afterwards.
+6. **Restart BFS2.** BFS2 only looks for `claude` when it starts, so a BFS2 that was
+   already open will not find it. Close the BFS2 window **and** the minimized BFS2
+   console window in the taskbar, then start BFS2 again from **Start > BFS2**.
+7. **Open a project and check.** In BFS2, choose a project folder in the sidebar
+   (*Change project*); until you do, Home shows "Choose a project folder in the sidebar"
+   instead of the assistant. On **Home**, find the panel *Ask Claude to set up your
+   analysis*. The line under its title should read "Uses your local Claude Code, signed
+   in with ...". Press **Check sign-in**: it sends one small request and confirms that it
+   was accepted.
+
+### On macOS or Linux
+
+Open **Terminal** and run:
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+claude --version
+claude auth login
+```
+
+For an Anthropic Console (pay-per-use) account, run `claude auth login --console` instead
+of `claude auth login`. Open a new Terminal window if `claude` is not found right after
+installing. Then restart
+BFS2 and do step 7 above. Homebrew (`brew install --cask claude-code`) also works. The
+[Claude Code setup page](https://code.claude.com/docs/en/setup) lists every install option.
+
+### Troubleshooting the sign-in
+
+| What the panel says | What to do |
+|---|---|
+| `'claude' was not found` | Claude Code is not installed, or BFS2 was started before it was. Do steps 2-4, then restart BFS2 (step 6). Reloading the browser page is not enough. |
+| `Claude Code is installed but not signed in` | Run `claude auth login` in PowerShell or Terminal (step 5), then press **Check sign-in**. |
+| `Anthropic rejected Claude Code's sign-in` | The sign-in expired, or the account cannot use Claude Code: a Claude account needs a paid plan, and an Anthropic Console account needs the `Claude Code` or `Developer` role. Run `claude auth login` (or `claude auth login --console`) again, and check the account's plan or role. |
+| **Send** and **Check sign-in** are greyed out | Same as `'claude' was not found`. |
+
+If `where.exe claude` shows an older Claude desktop app's `Claude.exe` above the
+`.local\bin\claude.exe` line, `claude` starts the desktop app instead of Claude Code.
+Either update the Claude desktop app, or tell BFS2 exactly which program to run: set the
+environment variable `BFS_ASSISTANT_COMMAND` to the full path from `where.exe`, for
+example `C:\Users\<you>\.local\bin\claude.exe` (see [Settings](#settings)), and
+restart BFS2.
+
+### Other ways to sign in
+
+- **A long-lived token**, for a shared or unattended workstation: run
+  `claude setup-token`, then set the token it prints as the environment variable
+  `CLAUDE_CODE_OAUTH_TOKEN` for the user account that runs BFS2. This needs a Claude Pro,
+  Max, Team or Enterprise plan; with an Anthropic Console account, use
+  `claude auth login --console` or an API key instead.
+- **An API key**: set `ANTHROPIC_API_KEY` in the environment BFS2 starts from. Requests
+  are then billed to that key, and Claude Code runs with `--bare`.
+
+BFS2 does not store any key and makes no model call itself: each message you send starts
+your local `claude` in print mode (`claude -p`). If you set `ANTHROPIC_API_KEY`, it is
+present in BFS2's environment, which the `claude` process inherits.
 
 Where the controls are:
 
