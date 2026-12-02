@@ -1070,3 +1070,22 @@ def test_epoch_step_counts_keeps_micro_batches_and_optimizer_steps_apart():
     assert epoch_step_counts([300, 250, 250], 4) == (800, 200)
     assert epoch_step_counts([301, 250, 250], 4) == (801, 201)
     assert epoch_step_counts([], 4) == (1, 1)
+
+
+@pytest.mark.unit
+def test_split_pairs_holdout_matching_nothing_raises():
+    """A pinned holdout that pins nothing must refuse, not silently train on every stack."""
+    pairs = [LFSourcePair(stem=s, input_path=None, target_path=None) for s in ["fov01_t0", "fov02_t0", "fov03_t0"]]
+    with pytest.raises(ValueError, match="matched none of the 3 discovered pair"):
+        _split_pairs(pairs, test_split=0.2, seed=0, holdout_stems=["('fov01'", "'fov02')"])
+
+
+@pytest.mark.unit
+def test_split_pairs_holdout_partly_unmatched_warns(caplog):
+    """An entry that matches nothing is named in a warning while the matched ones still hold out."""
+    pairs = [LFSourcePair(stem=s, input_path=None, target_path=None) for s in ["fov01_t0", "fov02_t0", "fov03_t0"]]
+    with caplog.at_level("WARNING"):
+        train, test = _split_pairs(pairs, test_split=0.2, seed=0, holdout_stems=["fov01", "fov99"])
+    assert [p.stem for p in test] == ["fov01_t0"]
+    assert len(train) == 2
+    assert "fov99" in caplog.text

@@ -1045,7 +1045,7 @@ vispy==0.17.0
     #   napari
     #   napari-arboretum
     #   napari-svg
-watchdog==7.1.0
+watchdog==7.1.1
     # via streamlit
 wcwidth==0.9.4
     # via prompt-toolkit
