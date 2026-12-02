@@ -575,6 +575,24 @@ def test_mask_writers_pick_bigtiff_from_the_uncompressed_size(tmp_path, monkeypa
     assert (tmp_path / "ooc" / "n_cp_masks.tif").read_bytes() == (tmp_path / "ram" / "n_cp_masks.tif").read_bytes()
 
 
+def test_mask_writers_cut_pages_into_strips_of_mask_strip_bytes(tmp_path, monkeypatch):
+    """tifffile's ~256 KiB strips are one row each on a wide page (31,040 per page of a 48,672-px uint32 mask),
+    which wrote a teravoxel mask ~10x slower and twice as large. Both writers size strips from MASK_STRIP_BYTES;
+    four 17-px uint16 rows (136 bytes) stand in for the 4 MiB default."""
+    from bfs2.utils import tiff_writer
+
+    monkeypatch.setattr(tiff_writer, "MASK_STRIP_BYTES", 4 * 17 * 2)
+    m = _small_ooc_masks(4, lut=True)
+    ref = np.asarray(m)
+    orch.save_segmentation_results(ref, None, tmp_path / "ram", nuclei_filename="n")
+    orch.save_segmentation_results(m, None, tmp_path / "ooc", nuclei_filename="n")
+    for name in ("ram", "ooc"):
+        with tifffile.TiffFile(tmp_path / name / "n_cp_masks.tif") as tf:
+            assert (tf.pages[0].dtype, tf.pages[0].shape, tf.pages[0].rowsperstrip) == (np.uint16, (21, 17), 4)
+            assert np.array_equal(tf.asarray(), ref)
+    assert (tmp_path / "ooc" / "n_cp_masks.tif").read_bytes() == (tmp_path / "ram" / "n_cp_masks.tif").read_bytes()
+
+
 def test_ooc_write_tiff_raises_a_scratch_read_error_instead_of_rewriting_with_zlib(tmp_path):
     """A read error while streaming the pages (here a transient one) fails the save; it is not taken for a missing
     zstd codec and the file silently rewritten with zlib."""

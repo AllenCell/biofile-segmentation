@@ -373,10 +373,18 @@ class OocMasks:
                 plane = np.asarray(self.labels[zs - z0])
                 if self.lut is not None:
                     plane = self.lut[plane]
-                page = np.full((Y, X), zero, dtype)
-                up = plane if f == 1 else np.repeat(np.repeat(plane, f, axis=0), f, axis=1)
-                ys, xs = y0 * f, x0 * f
-                page[ys : min(Y, y1 * f), xs : min(X, x1 * f)] = up[: min(Y, y1 * f) - ys, : min(X, x1 * f) - xs]
+                ys, xs, ye, xe = y0 * f, x0 * f, min(Y, y1 * f), min(X, x1 * f)
+                page = np.empty((Y, X), dtype)
+                page[:ys] = zero
+                page[ye:] = zero
+                page[ys:ye, :xs] = zero
+                page[ys:ye, xe:] = zero
+                # One strided write per (dy, dx) offset: np.repeat built two upsampled copies first and filled
+                # the whole page before overwriting it, 5x slower on a 31040 x 48672 page.
+                for dy in range(f):
+                    for dx in range(f):
+                        dst = page[ys + dy : ye : f, xs + dx : xe : f]
+                        dst[...] = plane[: dst.shape[0], : dst.shape[1]]
                 cached = (zs, page)
             yield cached[1]
 
@@ -413,7 +421,7 @@ class OocMasks:
         import tifffile
 
         from bfs2.utils.path_utils import win_safe_path
-        from bfs2.utils.tiff_writer import needs_bigtiff
+        from bfs2.utils.tiff_writer import mask_rowsperstrip, needs_bigtiff
 
         dtype = self.narrowed_dtype()
         safe = win_safe_path(Path(path))
@@ -426,6 +434,7 @@ class OocMasks:
         # tifffile picks BigTIFF on its own only for uncompressed data, so a compressed volume whose file
         # passes 4 GiB raised struct.error part-way through the write.
         kw["bigtiff"] = needs_bigtiff(self.size * dtype.itemsize)
+        kw["rowsperstrip"] = mask_rowsperstrip(self.full_shape[2], dtype.itemsize)
         with open(safe, "wb") as fh:
             tifffile.imwrite(fh, self.pages(dtype), shape=self.full_shape, dtype=dtype, **kw)
 
