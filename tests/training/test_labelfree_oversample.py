@@ -85,7 +85,11 @@ def test_object_centroids_matches_bruteforce_reference():
 
     # Non-contiguous input (transpose) must still give correct centroids for its own shape.
     tm = np.ascontiguousarray(mask).transpose(1, 0, 2)
-    assert object_centroids(np.asfortranarray(tm)) == pytest.approx(brute(tm))
+    got_t = object_centroids(np.asfortranarray(tm))
+    ref_t = brute(tm)
+    assert set(got_t) == set(ref_t)
+    for label in ref_t:
+        assert got_t[label] == pytest.approx(ref_t[label])
 
 
 @pytest.mark.unit
