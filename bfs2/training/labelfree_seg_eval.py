@@ -979,10 +979,11 @@ def run_training_seg_eval(
         use_cell_composite = request.compartment == "cell" and bool(getattr(request, "seg_eval_cell_composite", True))
         trt_in_channels: int | None = None
         if cfg.use_tensorrt and request.use_gpu:
-            # Same engine cache the segment stage uses for a custom model (next to its weights),
+            # Same engine cache the segment stage uses for a custom model (next to its weights,
+            # or under $BFS2_TRT_CACHE_DIR),
             # so an engine built by either is reused by the other. compile_model_trt returns the
             # PyTorch model untouched when TensorRT is not installed or the build fails.
-            from bfs2.segmentation.orchestrator import _extract_model_name, _trt_in_channels
+            from bfs2.segmentation.orchestrator import _extract_model_name, _trt_cache_for, _trt_in_channels
             from bfs2.segmentation.trt_compile import TRTEngineModule, compile_model_trt
 
             cp_kwargs = cfg.cell_cellpose_kwargs if request.compartment == "cell" else cfg.nuclei_cellpose_kwargs
@@ -991,7 +992,7 @@ def run_training_seg_eval(
             )
             seg_model = compile_model_trt(
                 seg_model,
-                cache_dir=Path(seg_model_path).parent / ".trt_cache",
+                cache_dir=_trt_cache_for(str(seg_model_path), True, ""),
                 device_id=request.gpu_device,
                 use_bfloat16=cfg.use_bfloat16,
                 batch_size=int(cp_kwargs.get("batch_size", 32)),

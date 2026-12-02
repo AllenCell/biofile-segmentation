@@ -9,7 +9,7 @@ offline and avoids a slow first segmentation.
 
 Usage:
     python scripts/cache_cellpose_models.py                         # all built-ins → default cache
-    python scripts/cache_cellpose_models.py --cache-dir /app/models/cellpose_cache
+    python scripts/cache_cellpose_models.py --cache-dir /app/cellpose_cache
     python scripts/cache_cellpose_models.py --models cpsam cpdino   # subset
 """
 
@@ -57,24 +57,37 @@ def resolve_cache_dir(cli_dir: str | None) -> Path:
     return Path.home() / ".cellpose" / "models"
 
 
-def cache_models(names: list[str], cache_dir: Path, gpu: bool = False) -> list[Path]:  # pragma: no cover - network/GPU
-    """Download each named built-in model into ``cache_dir``.
+def missing_models(names: list[str], cache_dir: Path) -> list[str]:
+    """Names whose weights file is absent or empty in ``cache_dir``."""
+    return [name for name in names if not (cache_dir / name).is_file() or (cache_dir / name).stat().st_size == 0]
 
-    Points cellpose at ``cache_dir`` via ``CELLPOSE_LOCAL_MODELS_PATH`` (it must
-    be set before cellpose is imported), then instantiates each model so
-    cellpose fetches the weights from HuggingFace into the cache.
+
+def cache_models(names: list[str], cache_dir: Path) -> list[Path]:
+    """Download each named built-in model into ``cache_dir`` and verify it landed.
+
+    Uses cellpose's own ``cache_model_path``, which writes ``MODEL_DIR/<name>``.
+    ``MODEL_DIR`` is fixed when ``cellpose.models`` is first imported, so the
+    caller must set ``CELLPOSE_LOCAL_MODELS_PATH`` before anything imports it;
+    a mismatch raises instead of filling ``~/.cellpose/models``. (Instantiating
+    ``CellposeModel(model_type=name)`` instead, as this script used to, loads
+    cpsam_v2 for every name in Cellpose 4, and ``pretrained_model="cpdino"``
+    silently does the same when ``dinov3`` is not installed.)
     """
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    os.environ["CELLPOSE_LOCAL_MODELS_PATH"] = str(cache_dir)
-
     from cellpose import models
 
-    cached: list[Path] = []
+    model_dir = Path(models.MODEL_DIR)
+    if model_dir.resolve() != cache_dir.resolve():
+        raise RuntimeError(
+            f"cellpose.models.MODEL_DIR is {model_dir}, not {cache_dir}: cellpose was imported "
+            f"before CELLPOSE_LOCAL_MODELS_PATH was set, so the weights would not land in the cache."
+        )
     for name in names:
         logger.info("Caching cellpose model '%s' into %s", name, cache_dir)
-        models.CellposeModel(model_type=name, gpu=gpu)
-        cached.append(cache_dir / name)
-    return cached
+        models.cache_model_path(name)
+    missing = missing_models(names, cache_dir)
+    if missing:
+        raise RuntimeError(f"Cellpose model file(s) missing or empty after download in {cache_dir}: {missing}")
+    return [cache_dir / name for name in names]
 
 
 def main() -> int:
@@ -90,22 +103,18 @@ def main() -> int:
         default=None,
         help="Subset of built-in model names to cache (default: all).",
     )
-    parser.add_argument(
-        "--gpu",
-        dest="gpu",
-        action="store_true",
-        help="Load models on GPU while caching (default: CPU, download only).",
-    )
-    parser.add_argument("--no-gpu", dest="gpu", action="store_false")
-    parser.set_defaults(gpu=False)
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
-    names = model_names_to_cache(args.models)
+    # Point cellpose at the cache BEFORE model_names_to_cache: it imports
+    # cellpose.models, which reads CELLPOSE_LOCAL_MODELS_PATH once at import.
     cache_dir = resolve_cache_dir(args.cache_dir)
-    cache_models(names, cache_dir, gpu=args.gpu)  # pragma: no cover - network/GPU
-    logger.info("Cached %d model(s) into %s", len(names), cache_dir)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    os.environ["CELLPOSE_LOCAL_MODELS_PATH"] = str(cache_dir)
+    names = model_names_to_cache(args.models)
+    cache_models(names, cache_dir)
+    logger.info("Cached %d model(s) into %s: %s", len(names), cache_dir, ", ".join(names))
     return 0
 
 

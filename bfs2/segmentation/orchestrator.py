@@ -47,6 +47,7 @@ from bfs2.utils.order_stats import exact_percentiles
 from bfs2.utils.path_utils import safe_path_exists, win_safe_path
 from bfs2.utils.timer import performance_timer
 from bfs2.utils.torch_memory import ensure_expandable_segments
+from bfs2.utils.trt_cache import shared_trt_cache_dir
 from bfs2.utils.xp import free_gpu_memory
 
 from . import band_run3d, memfix, ooc
@@ -427,7 +428,12 @@ def _trt_cache_for(
     directories stay self-contained); built-in models cache under
     ``<project_root>/.trt_cache``. Per-model derivation prevents cache
     collisions when nuclei is built-in and cell is custom (or vice versa).
+    ``$BFS2_TRT_CACHE_DIR`` (set in the Docker image) replaces both, with a
+    folder per custom weights file.
     """
+    shared = shared_trt_cache_dir("segmentation", resolved_model if is_custom else None)
+    if shared is not None:
+        return shared
     if is_custom:
         return Path(resolved_model).parent / ".trt_cache"
     # Built-ins cache under the project. An empty/relative project_root would

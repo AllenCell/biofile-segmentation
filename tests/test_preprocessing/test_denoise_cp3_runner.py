@@ -1197,3 +1197,17 @@ def test_denoise_volume_gpu_tiled_puts_repo_root_on_sys_path_before_import(monke
     with pytest.raises(_ReachedNet):
         runner._denoise_volume_gpu_tiled(_Model(), np.zeros((1, 4, 4), dtype=np.float32), 1, 1)
     assert repo_root in sys.path
+
+
+@pytest.mark.unit
+def test_resolve_denoise_trt_cache_dir_prefers_bfs2_trt_cache_dir(monkeypatch, tmp_path):
+    """The container's models folder is mounted read-only, so the engine must go to the shared cache."""
+    fake_models = types.ModuleType("cellpose.models")
+    fake_models.MODEL_DIR = tmp_path / "read_only_models"
+    fake_cellpose = types.ModuleType("cellpose")
+    fake_cellpose.models = fake_models
+    monkeypatch.setitem(sys.modules, "cellpose", fake_cellpose)
+    monkeypatch.setitem(sys.modules, "cellpose.models", fake_models)
+    monkeypatch.setenv("BFS2_TRT_CACHE_DIR", str(tmp_path / "trt"))
+
+    assert runner._resolve_denoise_trt_cache_dir("denoise_cyto3") == tmp_path / "trt" / "denoise"

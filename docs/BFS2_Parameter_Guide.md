@@ -187,7 +187,7 @@ _70 parameter(s) in stage `denoise`._
 | `denoise_use_tensorrt` | `True` | Use ONNX->TensorRT engine for denoise net (cached .plan) |
 | `denoise_gpu_tiler` | `False` | Run Cellpose tiling/averaging on the GPU instead of per-plane in NumPy (same output; lifts the GIL ceiling on gpu_slots scaling) |
 | `denoise_trt_batch_size` | `36` | Tiles per forward pass for the GPU tiler; also the TensorRT engine's max batch |
-| `denoise_trt_cache_dir` | `_(empty)_` | Override TensorRT .plan cache location (default: Cellpose model dir, <cellpose_models>/<model>_trt; honors CELLPOSE_LOCAL_MODELS_PATH) |
+| `denoise_trt_cache_dir` | `_(empty)_` | Override TensorRT .plan cache location (default: $BFS2_TRT_CACHE_DIR/denoise when set, as in the Docker image, else the Cellpose model dir, <cellpose_models>/<model>_trt; honors CELLPOSE_LOCAL_MODELS_PATH) |
 | `denoise_max_runtime_s` | `0` | Denoise watchdog: kill a shard after this many seconds (0 = no limit) |
 | `denoise_stall_timeout_s` | `1800` | Denoise watchdog: kill a shard after this many seconds without output |
 | `denoise_vram_per_slot_gb` | `8.0` | Denoise sharding: VRAM budget per GPU slot in GB |

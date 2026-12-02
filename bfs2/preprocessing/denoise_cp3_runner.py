@@ -1297,9 +1297,22 @@ def _resolve_denoise_trt_cache_dir(model_name: str) -> Path | None:
     colliding with the ``<model_name>`` weights file in the same directory.
     Reading cellpose's own ``MODEL_DIR`` honors ``CELLPOSE_LOCAL_MODELS_PATH``.
 
+    ``$BFS2_TRT_CACHE_DIR`` (set in the Docker image, whose models folder is
+    usually mounted read-only) takes precedence: ``<it>/denoise``.
+
     Returns None if cellpose's model dir cannot be resolved (e.g. cellpose not
     importable), so the caller can decline TensorRT gracefully.
     """
+    # Run as a bare script in the CP3 env, so put the repo root on sys.path first
+    # (same as _apply_tensorrt below).
+    repo_root = str(Path(__file__).resolve().parents[2])
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    from bfs2.utils.trt_cache import shared_trt_cache_dir
+
+    shared = shared_trt_cache_dir("denoise")
+    if shared is not None:
+        return shared
     try:
         from cellpose.models import MODEL_DIR
 
@@ -1331,9 +1344,10 @@ def _apply_tensorrt(
     engine is cached as a ``.plan`` keyed by GPU arch + model + precision, so it
     builds once (~2 min) and loads instantly on every subsequent run.
 
-    When ``cache_dir`` is not provided, the cache defaults to the Cellpose model
-    directory (``<MODEL_DIR>/<model_name>_trt``) so the engine is reused across
-    datasets rather than rebuilt per output folder.
+    When ``cache_dir`` is not provided, the cache defaults to
+    ``$BFS2_TRT_CACHE_DIR/denoise``, else the Cellpose model directory
+    (``<MODEL_DIR>/<model_name>_trt``), so the engine is reused across datasets
+    rather than rebuilt per output folder.
 
     Returns True if ``model.net`` was replaced by a TRT engine, else False so
     the caller can fall back to torch.compile / eager.
@@ -1350,7 +1364,7 @@ def _apply_tensorrt(
         cache_dir = str(derived)
         print(
             f"[CP3 Runner] GPU {device_id} slot {slot}: no --trt_cache_dir provided; "
-            f"caching denoise TRT engine in Cellpose model dir: {cache_dir}",
+            f"caching denoise TRT engine in: {cache_dir}",
             flush=True,
         )
     try:
@@ -3275,8 +3289,9 @@ def main():
         "--trt_cache_dir",
         type=str,
         default=None,
-        help="Directory for cached TensorRT .plan engines (optional; defaults to the Cellpose "
-        "model dir, honoring CELLPOSE_LOCAL_MODELS_PATH, when omitted).",
+        help="Directory for cached TensorRT .plan engines (optional; defaults to "
+        "$BFS2_TRT_CACHE_DIR/denoise when set, else the Cellpose model dir, honoring "
+        "CELLPOSE_LOCAL_MODELS_PATH, when omitted).",
     )
     ap.add_argument(
         "--trt_batch_size",
