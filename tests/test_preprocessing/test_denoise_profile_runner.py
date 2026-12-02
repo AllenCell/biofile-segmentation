@@ -10,6 +10,8 @@ evals finish in. A per-plane fake model stands in for Cellpose (CI has none).
 from __future__ import annotations
 
 import json
+import os
+import re
 from pathlib import Path
 
 import numpy as np
@@ -238,3 +240,88 @@ def test_a_damaged_adjustment_record_restarts_the_drift_instead_of_failing(tmp_p
     finally:
         denoiser.shutdown()
     assert "Ignoring unreadable" in capsys.readouterr().out
+
+
+def _refuse_replace_of_adjustments(monkeypatch, refusals: int) -> list[int]:
+    """Make ``os.replace`` onto DYNAMIC_ADJUSTMENTS raise ``PermissionError`` for its first ``refusals`` calls.
+
+    Returns a one-element list holding the number of refused calls so far."""
+    real_replace = os.replace
+    refused = [0]
+
+    def replace(src, dst, *args, **kwargs):
+        if Path(dst).name == runner.DYNAMIC_ADJUSTMENTS and refused[0] < refusals:
+            refused[0] += 1
+            raise PermissionError(13, "Access is denied")
+        return real_replace(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", replace)
+    monkeypatch.setattr(runner, "DRIFT_RECORD_REPLACE_BACKOFF_S", 0.001)
+    return refused
+
+
+@pytest.mark.unit
+def test_a_refused_replace_does_not_lose_a_timepoints_adjustment_record(tmp_path, monkeypatch, capsys):
+    """Test every timepoint reaches DYNAMIC_ADJUSTMENTS, in an unbroken EMA chain, when os.replace is refused.
+
+    The first record's replace is refused past the retry budget (it stays pending and must ride along
+    with a later write); the next record's is refused twice and then goes through on a retry."""
+    refused = _refuse_replace_of_adjustments(monkeypatch, runner.DRIFT_RECORD_REPLACE_ATTEMPTS + 2)
+    gains = [1.0, 0.9, 0.8, 0.7, 0.6, 0.5]
+    dyn = _run_scene(tmp_path, "dyn", "dynamic", "selfcal", gains)
+    rows = json.loads((dyn / runner.DYNAMIC_ADJUSTMENTS).read_text())["0"]
+    assert [r["t"] for r in rows] == [1, 2, 3, 4, 5, 6]
+    assert refused[0] == runner.DRIFT_RECORD_REPLACE_ATTEMPTS + 2
+    prev = (1.0, 0.0)
+    for r in rows[1:]:
+        assert r["scale"] == pytest.approx(prev[0] + 0.5 * (r["bounded_scale"] - prev[0]))
+        assert r["offset"] == pytest.approx(prev[1] + 0.5 * (r["bounded_offset"] - prev[1]))
+        prev = (r["scale"], r["offset"])
+    out = capsys.readouterr().out
+    assert out.count("Could not record the dynamic adjustment") == 1
+    # The EMA posts in timepoint order, but the writers race to the record lock, so any one may be first.
+    assert re.search(r"\(ch0 T[1-6] stay pending until the scene's next write\)", out), out
+    assert not list(dyn.glob(f".{runner.DYNAMIC_ADJUSTMENTS}.*.tmp"))
+
+
+@pytest.mark.unit
+def test_recorded_drift_sees_a_pending_row_and_the_next_write_lands_it(tmp_path, monkeypatch):
+    """Test a record whose replace is refused is read back by _recorded_drift and written by the next record."""
+    monkeypatch.setattr(runner, "DRIFT_RECORD_REPLACE_BACKOFF_S", 0.001)
+    real_replace = os.replace
+
+    def refuse(src, dst, *args, **kwargs):
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(os, "replace", refuse)
+    # A malformed row already on disk must not hide the pending row from the reader.
+    (tmp_path / runner.DYNAMIC_ADJUSTMENTS).write_text('{"0": [{"t": "x", "scale": 0.5}]}', encoding="utf-8")
+    denoiser = runner.ThreadedDenoiser(model=_PlaneModel(), max_workers=1, use_gpu=False)
+    try:
+        denoiser._record_dynamic_adjustment(tmp_path, 0, {"t": 2, "scale": 0.95, "offset": 0.01})
+        assert json.loads((tmp_path / runner.DYNAMIC_ADJUSTMENTS).read_text()) == {"0": [{"t": "x", "scale": 0.5}]}
+        assert denoiser._recorded_drift(tmp_path, 0, 3) == (0.95, 0.01)
+        assert denoiser._drift_scene_lock(tmp_path) is not denoiser._drift_scene_lock(tmp_path / "other")
+        monkeypatch.setattr(os, "replace", real_replace)
+        denoiser._record_dynamic_adjustment(tmp_path, 1, {"t": 2, "scale": 0.9, "offset": 0.0})
+    finally:
+        denoiser.shutdown()
+    data = json.loads((tmp_path / runner.DYNAMIC_ADJUSTMENTS).read_text())
+    assert data == {"0": [{"t": 2, "scale": 0.95, "offset": 0.01}], "1": [{"t": 2, "scale": 0.9, "offset": 0.0}]}
+    assert denoiser._drift_pending == {}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "text", ["[]", "null", '{"0": [{"scale": 1.0}, 7, {"t": "1"}]}', '{"0": {"t": 1}}', "{not json"]
+)
+def test_a_damaged_adjustment_record_is_rebuilt_by_the_next_write_instead_of_failing(tmp_path, text):
+    """Test _record_dynamic_adjustment replaces a malformed DYNAMIC_ADJUSTMENTS with the rows it holds."""
+    (tmp_path / runner.DYNAMIC_ADJUSTMENTS).write_text(text, encoding="utf-8")
+    denoiser = runner.ThreadedDenoiser(model=_PlaneModel(), max_workers=1, use_gpu=False)
+    try:
+        denoiser._record_dynamic_adjustment(tmp_path, 0, {"t": 2, "scale": 0.9, "offset": 0.0})
+    finally:
+        denoiser.shutdown()
+    data = json.loads((tmp_path / runner.DYNAMIC_ADJUSTMENTS).read_text())
+    assert data == {"0": [{"t": 2, "scale": 0.9, "offset": 0.0}]}

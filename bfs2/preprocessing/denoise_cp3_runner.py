@@ -531,6 +531,31 @@ def _files_by_timepoint(tiff_files: list[Path]) -> list[tuple[int, Path]]:
 SELFCAL_SIDECAR = "selfcal_recast.json"
 #: Per scene output folder: every timepoint's dynamic-baseline adjustment (raw, bounded, smoothed).
 DYNAMIC_ADJUSTMENTS = "dynamic_adjustments.json"
+# os.replace onto DYNAMIC_ADJUSTMENTS is retried this many times, this far apart, while another
+# handle holds the file open (Windows: Defender's real-time scan, a concurrent reader).
+DRIFT_RECORD_REPLACE_ATTEMPTS = 10
+DRIFT_RECORD_REPLACE_BACKOFF_S = 0.2
+
+
+def _replace_refused(exc: OSError) -> bool:
+    """Whether ``os.replace`` was refused because another handle holds the destination (retryable).
+
+    Windows reports it as ERROR_ACCESS_DENIED (5) or ERROR_SHARING_VIOLATION (32); POSIX has no
+    sharing violations, so a PermissionError is the same case there.
+    """
+    return isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in (5, 32)
+
+
+def _replace_with_retry(src: Path, dst: Path) -> None:
+    """``os.replace(src, dst)``, retried over ~2 s while the destination is held open by another handle."""
+    for attempt in range(1, DRIFT_RECORD_REPLACE_ATTEMPTS + 1):
+        try:
+            os.replace(src, dst)
+            return
+        except OSError as exc:
+            if attempt == DRIFT_RECORD_REPLACE_ATTEMPTS or not _replace_refused(exc):
+                raise
+            time.sleep(DRIFT_RECORD_REPLACE_BACKOFF_S)
 
 
 def _load_selfcal_recast(path: Path, ch: int, settings: dict) -> dict:
@@ -1751,7 +1776,14 @@ class ThreadedDenoiser:
         self.dynamic_smoothing: float = 0.3
         self.profile_anchor_pct: float = 99.0
         self._drift_posted: dict[tuple[str, int], dict[int, tuple[float, float]]] = {}
+        # One lock per scene dir serialises that scene's DYNAMIC_ADJUSTMENTS reads, writes and pending
+        # rows, so a refused replace retrying in one scene does not stall the others; _drift_log_lock
+        # only guards the creation of those locks.
         self._drift_log_lock = threading.Lock()
+        self._drift_scene_locks: dict[str, threading.Lock] = {}
+        # Per scene dir, then channel key: DYNAMIC_ADJUSTMENTS rows not yet on disk (the replace was
+        # refused); merged into the next write of that scene. Guarded by the scene's lock.
+        self._drift_pending: dict[str, dict[str, dict[int, dict]]] = {}
 
         # Streaming a timepoint in z-slabs (see _process_streamed). "auto" streams a TIFF input whose
         # in-RAM working set does not fit this task's share of host_ram_budget (bytes; 0 = a fraction
@@ -2235,16 +2267,30 @@ class ThreadedDenoiser:
         self._record_dynamic_adjustment(Path(task.output_path).parent, ch, record)
         return out_min, out_max
 
+    def _drift_scene_lock(self, scene_dir: Path) -> threading.Lock:
+        """The lock serialising ``scene_dir``'s DYNAMIC_ADJUSTMENTS reads, writes and pending rows."""
+        with self._drift_log_lock:
+            return self._drift_scene_locks.setdefault(str(scene_dir), threading.Lock())
+
     def _recorded_drift(self, scene_dir: Path, ch: int, t_idx: int) -> tuple[float, float] | None:
         """The applied (scale, offset) DYNAMIC_ADJUSTMENTS records for the last timepoint before ``t_idx``."""
         import json
 
         path = scene_dir / DYNAMIC_ADJUSTMENTS
-        if not path.exists():
-            return None
         try:
-            with self._drift_log_lock:
-                rows = json.loads(path.read_text(encoding="utf-8")).get(str(ch), [])
+            with self._drift_scene_lock(scene_dir):
+                pending = self._drift_pending.get(str(scene_dir), {}).get(str(ch), {})
+                if not path.exists() and not pending:
+                    return None
+                on_disk = json.loads(path.read_text(encoding="utf-8")).get(str(ch), []) if path.exists() else []
+                rows = [r for r in on_disk if isinstance(r, dict) and isinstance(r.get("t"), int)]
+                if len(rows) != len(on_disk):
+                    # Rows without an integer t are skipped; the pending rows and the rest still count.
+                    print(
+                        f"[CP3 Runner] Ignoring unreadable rows in {path} ({len(on_disk) - len(rows)} without an integer t)",
+                        flush=True,
+                    )
+                rows = [r for r in rows if r["t"] not in pending] + list(pending.values())
             before = [r for r in rows if int(r["t"]) < int(t_idx)]
             if not before:
                 return None
@@ -2256,25 +2302,47 @@ class ThreadedDenoiser:
             return None
 
     def _record_dynamic_adjustment(self, scene_dir: Path, ch: int, record: dict) -> None:
-        """Append one timepoint's adjustment to the scene's DYNAMIC_ADJUSTMENTS (atomic replace)."""
+        """Append one timepoint's adjustment to the scene's DYNAMIC_ADJUSTMENTS (atomic replace).
+
+        A row whose replace is refused (Windows: another handle holds the file, typically Defender's
+        real-time scan) stays pending in memory and rides along with the scene's next successful
+        write, so a transient refusal cannot drop one timepoint while the later ones land.
+        """
         import json
 
         path = scene_dir / DYNAMIC_ADJUSTMENTS
-        with self._drift_log_lock:
+        with self._drift_scene_lock(scene_dir):
+            pending = self._drift_pending.setdefault(str(scene_dir), {})
+            pending.setdefault(str(ch), {})[int(record["t"])] = record
             try:
                 data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
             except (OSError, ValueError):
                 data = {}
-            rows = [r for r in data.get(str(ch), []) if r.get("t") != record["t"]]
-            data[str(ch)] = sorted([*rows, record], key=lambda r: r["t"])
+            if not isinstance(data, dict):
+                data = {}  # a damaged record is rebuilt from the rows still in memory
+            for ch_key, by_t in pending.items():
+                existing = data.get(ch_key, [])
+                rows = (
+                    [r for r in existing if isinstance(r, dict) and isinstance(r.get("t"), int) and r["t"] not in by_t]
+                    if isinstance(existing, list)
+                    else []
+                )
+                data[ch_key] = sorted([*rows, *by_t.values()], key=lambda r: r["t"])
             tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
             try:
                 scene_dir.mkdir(parents=True, exist_ok=True)
                 tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
-                os.replace(tmp, path)
+                _replace_with_retry(tmp, path)
             except OSError as exc:
-                print(f"[CP3 Runner] Could not record the dynamic adjustment in {path}: {exc}", flush=True)
+                held = ", ".join(f"ch{c} T{t}" for c, by_t in pending.items() for t in sorted(by_t))
+                print(
+                    f"[CP3 Runner] Could not record the dynamic adjustment in {path} "
+                    f"({held} stay pending until the scene's next write): {exc}",
+                    flush=True,
+                )
                 tmp.unlink(missing_ok=True)
+                return
+            del self._drift_pending[str(scene_dir)]
 
     def register_selfcal_timepoint(self, scene_key: str, ch: int, t_idx: int) -> None:
         """Record a selfcal task before it is submitted, so its position's reference is known.
