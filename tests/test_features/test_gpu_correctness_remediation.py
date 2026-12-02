@@ -3,8 +3,8 @@ Regression tests for Phase 2 / 2C GPU-correctness remediation.
 
 Covers code-review findings:
 - F19/F20: the 3D full-GPU size/shape path computes the TRUE euler_number fully
-  vectorized (matching skimage connectivity=3), while convex_area / solidity use
-  the fast bbox proxy (no batched/GPU 3D convex hull exists).
+  vectorized (matching skimage connectivity=3). Its convex_area / solidity /
+  filled_area are skimage's exact values too (``test_convex_filled_3d*.py``).
 - F21: standard contingency-based Rand/Adjusted-Rand index (no random
   subsampling, no non-standard formula).
 - F25: per-process serialization of CuPy work across channel threads.
@@ -113,10 +113,9 @@ class TestF19F20Metrics:
     backend-agnostic ``_euler_number_3d_vectorized`` helper. We test that helper
     on numpy (the GPU branch calls the *same* code with ``xp=cupy`` so the GPU
     result is identical by construction) and assert exact parity with
-    ``skimage.measure.euler_number(connectivity=3)``. convex_area / solidity are
-    fast bbox proxies computed inline in the cupy-only path (no batched/GPU 3D
-    convex hull exists), so they are not separately unit-testable here; the CPU
-    fallback still emits the real columns (see ``test_cpu_path_keeps_real_columns``).
+    ``skimage.measure.euler_number(connectivity=3)``. convex_area / solidity /
+    filled_area are tested against skimage in ``test_convex_filled_3d.py`` (numpy
+    backend) and ``test_convex_filled_3d_gpu.py`` (the full GPU path).
     """
 
     SHAPES = {
