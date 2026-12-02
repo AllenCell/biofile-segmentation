@@ -20,7 +20,7 @@ Parameters are grouped by pipeline stage in the tables below.
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **799** — io: 22, preprocessing: 93, denoise: 70, segment: 216, track: 100, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
+_Total parameters: **806** — io: 22, preprocessing: 93, denoise: 70, segment: 221, track: 102, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
 
 ## I/O & Input Selection
 
@@ -230,7 +230,7 @@ _70 parameter(s) in stage `denoise`._
 
 ## Segmentation (Cellpose 4)
 
-_216 parameter(s) in stage `segment`._
+_221 parameter(s) in stage `segment`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -288,6 +288,11 @@ _216 parameter(s) in stage `segment`._
 | `seg_gpu_slots_per_device` | `1` | Max concurrent segmentation tasks per GPU |
 | `seg_gpu_auto_tune` | `True` | Auto-tune segmentation GPU slots |
 | `seg_use_tensorrt` | `True` | Use TensorRT optimization for faster Cellpose inference |
+| `seg_memfix` | `_(empty)_` | Opt-in bounded-memory segmentation, comma-separated (empty = off; masks are identical): pct, lean, input, read, alloc, upsample, band, block, block_cuda, ooc (see bfs2/segmentation/memfix.py). The BFS_SEG_MEMFIX environment variable overrides it |
+| `seg_band_ram_gb` | `_(empty)_` | seg_memfix band: host RAM budget in GiB for one block of the band-streamed Cellpose run_3D (empty = a quarter of the available RAM) |
+| `seg_band_dir` | `_(empty)_` | seg_memfix band: directory for the disk-backed network output, or 'ram' (empty = automatic: a local disk with room, else RAM) |
+| `seg_ooc_ram_gb` | `_(empty)_` | seg_memfix ooc: host RAM budget in GiB for the out-of-core segmentation's chunks and slabs (empty = 16); a smaller budget changes only buffer sizes, never the masks |
+| `seg_ooc_dir` | `_(empty)_` | seg_memfix ooc: scratch directory for the out-of-core segmentation (~21 bytes per downsampled voxel; empty = automatic: a local disk with room) |
 | `seg_use_bfloat16` | `True` | Use bfloat16 precision for Cellpose model weights (matches the Cellpose 4 default; ~5x higher TFLOPS than fp32 on Blackwell and ~50% less VRAM) |
 | `seg_generate_performance_report` | `False` | Generate performance report CSV after segmentation |
 | `seg_obj_filtering` | `False` | Enable object filtering |
@@ -453,7 +458,7 @@ _216 parameter(s) in stage `segment`._
 
 ## Tracking
 
-_100 parameter(s) in stage `track`._
+_102 parameter(s) in stage `track`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -533,6 +538,8 @@ _100 parameter(s) in stage `track`._
 | `track_output_format` | `csv` | Output format: parquet, csv, hdf5 |
 | `track_skip_existing` | `False` | Skip if tracking output exists |
 | `track_debug` | `False` | Debug mode for tracking |
+| `track_ooc` | `False` | Out-of-core tracking for frames too large for memory: each frame is read a z-slab at a time together with the frame before it, and the tracker keeps only per-object tables (sizes, centroids, overlaps between consecutive frames), so memory follows the number of objects rather than the number of voxels. Tracks, lineage and tracked masks are the same as without it. The corrective second passes (bead filter, fragment correction, rejoin, merge split) work on each object's bounding box, read from the file on demand. |
+| `track_ooc_ram_gb` | `8.0` | Host memory (GB) for the z-slabs an out-of-core tracking pass holds at once (track_ooc). |
 | `track_dump_diagnostics` | `False` | Write per-link track_link_diagnostics.parquet (cost matrix + chosen links) for the lineage-QC export; no effect on tracking results |
 | `track_compact_ids` | `_(empty)_` | Renumber tracks to a contiguous 1..N after every deletion (mitosis rewiring, fragment correction, continuation merge, quality filters). Without it the tracked masks carry a sparse label space -- one real series produced 388 tracks numbered 1..565 with 177 holes. Off by default because it shifts the label space, which would invalidate annotations saved against an earlier run. |
 | `track_merge_continuations` | `False` | Post-tracking cleanup: merge single-child continuation-relabel tracks (fragmentation) into one track. Only clean relabels merge; ratio~0.5 half-divisions are left alone |

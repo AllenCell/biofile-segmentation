@@ -421,6 +421,47 @@ class TestRunSegmentation:
         assert seg_params["seg_nellie_network_min_radius_um"] == 0.35
         assert seg_params["seg_nellie_network_max_radius_um"] == 1.7
 
+    @pytest.mark.unit
+    @pytest.mark.parametrize("extra", [{}, {"seg_memfix": "block"}], ids=["no-csv-row", "csv-row-differs"])
+    def test_run_segmentation_forwards_seg_memfix_and_records_it(self, tmp_path, extra):
+        """The request's seg_memfix fields override the CSV's (extra_params), and the result records them."""
+        input_dir = tmp_path / "preprocessed"
+        input_dir.mkdir()
+        (input_dir / "image_t000.tif").touch()
+        request = SegmentationRequest(
+            input_path=input_dir,
+            output_dir=tmp_path,
+            channel="DAPI",
+            use_gpu=False,
+            memfix="pct,band",
+            band_ram_gb=2.0,
+            band_dir="ram",
+            ooc_ram_gb=8.0,
+            ooc_dir="/scratch",
+            extra_params=extra,
+        )
+
+        def _pipeline(**kwargs):
+            from bfs2.segmentation import memfix
+
+            memfix.configure(kwargs["params"])  # what the orchestrator's entry points do
+            return {"total_objects": 1, "num_timepoints": 1, "objects_per_timepoint": {0: 1}}
+
+        with patch("bfs2.segmentation.orchestrator.run_segmentation_pipeline", side_effect=_pipeline) as mock_seg:
+            result = run_segmentation(request)
+
+        assert result.success is True
+        seg_params = mock_seg.call_args.kwargs["params"]
+        assert (seg_params["seg_memfix"], seg_params["seg_band_ram_gb"], seg_params["seg_band_dir"]) == (
+            "pct,band",
+            "2.0",
+            "ram",
+        )
+        recorded = result.summary_metrics["seg_memfix"]
+        assert recorded["tokens"] == ["band", "lean", "pct"] and recorded["source"] == "seg_memfix"
+        assert (seg_params["seg_ooc_ram_gb"], seg_params["seg_ooc_dir"]) == ("8.0", "/scratch")
+        assert recorded["settings"] == {"band_ram_gb": "2.0", "band_dir": "ram", "ooc_ram_gb": "8.0", "ooc_dir": "/scratch"}
+
 
 # ============================================================================
 # run_tracking Tests

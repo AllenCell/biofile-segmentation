@@ -5667,6 +5667,11 @@ class BFS2CLI:
                         generate_performance_report=optional_param_bool(
                             "seg_generate_performance_report", default=False
                         ),
+                        memfix=optional_param("seg_memfix", default="") or "",
+                        band_ram_gb=optional_param_float("seg_band_ram_gb"),
+                        band_dir=optional_param("seg_band_dir", default="") or "",
+                        ooc_ram_gb=optional_param_float("seg_ooc_ram_gb"),
+                        ooc_dir=optional_param("seg_ooc_dir", default="") or "",
                         skip_existing=seg_skip_existing,
                         extra_params=params,
                     )
@@ -5793,6 +5798,11 @@ class BFS2CLI:
                     use_3d=nuclei_method == "3d_flows",
                     use_tensorrt=optional_param_bool("seg_use_tensorrt", default=False),
                     generate_performance_report=optional_param_bool("seg_generate_performance_report", default=False),
+                    memfix=optional_param("seg_memfix", default="") or "",
+                    band_ram_gb=optional_param_float("seg_band_ram_gb"),
+                    band_dir=optional_param("seg_band_dir", default="") or "",
+                    ooc_ram_gb=optional_param_float("seg_ooc_ram_gb"),
+                    ooc_dir=optional_param("seg_ooc_dir", default="") or "",
                     skip_existing=seg_skip_existing,
                     extra_params=params,
                 )
@@ -7276,6 +7286,29 @@ def _needs_cublas_warmup(argv: list[str]) -> bool:
     return any(arg in _CUBLAS_WARMUP_SUBCOMMANDS for arg in argv)
 
 
+# Subcommands that run Cellpose segmentation in this process.
+_SEGMENTATION_SUBCOMMANDS = ("batch", "pipeline", "segment")
+
+
+def _launches_segmentation(argv: list[str]) -> bool:
+    """True when ``argv`` names a subcommand that segments (see ``_SEGMENTATION_SUBCOMMANDS``)."""
+    return any(arg in _SEGMENTATION_SUBCOMMANDS for arg in argv)
+
+
+def _batch_params_csv(argv: list[str]) -> str | None:
+    """The params CSV of a ``bfs batch`` command line (its first argument, or ``--params_csv`` / ``--params-csv``)."""
+    if "batch" not in argv:
+        return None
+    rest = argv[argv.index("batch") + 1 :]
+    for i, arg in enumerate(rest):
+        for flag in ("--params_csv", "--params-csv"):
+            if arg == flag and i + 1 < len(rest):
+                return rest[i + 1]
+            if arg.startswith(flag + "="):
+                return arg.split("=", 1)[1]
+    return rest[0] if rest and not rest[0].startswith("-") else None
+
+
 def main():
     """CLI entrypoint.
 
@@ -7284,6 +7317,19 @@ def main():
     Console guards and signal handlers are installed here so they apply
     regardless of which subcommand the parity console dispatches to.
     """
+    # PyTorch reads its allocator settings once, at CUDA initialisation, and the cuBLAS
+    # warmup below initialises CUDA -- so expandable segments (seg_memfix "alloc", from
+    # BFS_SEG_MEMFIX or, for `bfs batch`, the params CSV's seg_memfix row) go in before it.
+    if _launches_segmentation(sys.argv[1:]):
+        from .segmentation import memfix
+
+        params_csv = _batch_params_csv(sys.argv[1:])
+        if params_csv and Path(params_csv).is_file():
+            memfix.configure(load_params_csv(Path(params_csv)))
+        if memfix.enabled("alloc"):
+            from .utils.torch_memory import ensure_expandable_segments
+
+            ensure_expandable_segments()
     # Windows + Blackwell cuBLAS fix: initialize PyTorch's cuBLAS handles (matmul +
     # bmm) on every visible GPU BEFORE the CuPy import below, so PyTorch wins the
     # cuBLAS DLL race. Scoped so lightweight commands don't pay an eager torch import.

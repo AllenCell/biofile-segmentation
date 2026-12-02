@@ -15,6 +15,7 @@ import math
 from pathlib import Path
 from typing import Any
 
+from bfs2.segmentation.memfix import parse_ram_gb
 from bfs2.types import (
     ClassificationRequest,
     FeatureRequest,
@@ -427,6 +428,11 @@ def params_to_segmentation_request(
         use_tensorrt=_get_param(params, "seg_use_tensorrt", False),
         use_bfloat16=_get_param(params, "seg_use_bfloat16", False),
         generate_performance_report=_get_param(params, "seg_generate_performance_report", False),
+        memfix=str(params.get("seg_memfix") or ""),
+        band_ram_gb=parse_ram_gb(params.get("seg_band_ram_gb")),
+        band_dir=str(params.get("seg_band_dir") or ""),
+        ooc_ram_gb=parse_ram_gb(params.get("seg_ooc_ram_gb"), "seg_ooc_ram_gb"),
+        ooc_dir=str(params.get("seg_ooc_dir") or ""),
     )
 
 

@@ -13,14 +13,8 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-from pathlib import Path
 
-
-def is_wsl() -> bool:
-    try:
-        return "microsoft" in Path("/proc/version").read_text().lower()
-    except OSError:
-        return False
+from bfs2.utils.wsl import is_wsl
 
 
 def is_windows_python(python: str) -> bool:

@@ -13,6 +13,8 @@ import logging
 import numpy as np
 
 from bfs2.preprocessing.intensity_analysis import tile_norm_levels
+from bfs2.segmentation import memfix
+from bfs2.utils.order_stats import exact_percentiles
 from bfs2.utils.xp import (
     get_array_module_from_array,
     xp_clip,
@@ -21,6 +23,20 @@ from bfs2.utils.xp import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _percentile_values(volume, p_low: float, p_high: float) -> tuple[float, float]:
+    """``float(percentile(volume, p))`` for both ends of the stretch.
+
+    With seg_memfix ``pct`` a host array goes through :func:`exact_percentiles` (np.percentile's
+    values without its copy of the volume per call); otherwise, and for a device array, the
+    array's own backend.
+    """
+    if isinstance(volume, np.ndarray) and memfix.enabled("pct"):
+        low, high = exact_percentiles(volume, (p_low, p_high))
+    else:
+        low, high = xp_percentile(volume, p_low), xp_percentile(volume, p_high)
+    return float(low), float(high)
 
 
 def _resolve_torch_device(gpu_device: int | None = None):
@@ -418,8 +434,7 @@ def normalize_then_filter(
         if percentile_values is not None:
             pix_low, pix_high = percentile_values
         else:
-            pix_low = float(xp_percentile(volume, p_low))
-            pix_high = float(xp_percentile(volume, p_high))
+            pix_low, pix_high = _percentile_values(volume, p_low, p_high)
         logger.info(f"Contrast stretch: percentile=[{p_low}, {p_high}] -> pixel_values=[{pix_low:.1f}, {pix_high:.1f}]")
 
         # Step 1: normalize FIRST (percentile stretch)
@@ -576,8 +591,7 @@ def preprocess_flow_volume(
             pix_low, pix_high = percentile_values
             logger.info(f"Using pre-computed percentile values from ROI: [{pix_low:.1f}, {pix_high:.1f}]")
         else:
-            pix_low = float(xp_percentile(volume, p_low))
-            pix_high = float(xp_percentile(volume, p_high))
+            pix_low, pix_high = _percentile_values(volume, p_low, p_high)
 
         # Apply auto noise floor clamping if enabled
         volume_to_process = volume
@@ -738,8 +752,7 @@ def preprocess_stitched_volume(
             pix_low, pix_high = percentile_values
             logger.info(f"Using pre-computed percentile values from ROI: [{pix_low:.1f}, {pix_high:.1f}]")
         else:
-            pix_low = float(xp_percentile(volume, p_low))
-            pix_high = float(xp_percentile(volume, p_high))
+            pix_low, pix_high = _percentile_values(volume, p_low, p_high)
 
         # Apply auto noise floor clamping if enabled
         volume_to_process = volume

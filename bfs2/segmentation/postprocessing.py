@@ -10,6 +10,8 @@ import logging
 
 import numpy as np
 
+from bfs2.segmentation import memfix
+
 logger = logging.getLogger(__name__)
 
 
@@ -114,14 +116,27 @@ def filter_small_objects_gpu(
 
     # Try GPU acceleration first
     if use_gpu:
+        filtered = None
         try:
             import cupy  # noqa: F401
 
-            return _filter_small_objects_gpu_impl(masks, min_z_slices, min_volume)
+            filtered = _filter_small_objects_gpu_impl(masks, min_z_slices, min_volume)
         except ImportError:
             logger.info("CuPy not available, using CPU filtering")
         except Exception as e:
             logger.warning(f"GPU filtering failed: {e}, falling back to CPU")
+        if memfix.enabled("alloc"):
+            # The GPU pass's device arrays, and a failure's traceback, are released by now, so
+            # this returns their blocks to the driver (free_all_blocks() skips referenced ones).
+            # Best-effort: on a broken runtime it must not replace the CPU fallback (issue #235).
+            from bfs2.utils.xp import free_gpu_memory
+
+            try:
+                free_gpu_memory(full=True)
+            except Exception:
+                logger.debug("CuPy memory-pool free skipped (runtime unavailable)")
+        if filtered is not None:
+            return filtered
 
     # CPU fallback
     return _filter_small_objects_cpu_impl(masks, min_z_slices, min_volume)
@@ -212,11 +227,13 @@ def _filter_small_objects_gpu_impl(masks: np.ndarray, min_z_slices: int, min_vol
 
     filtered_masks = cp.asnumpy(filtered_masks_gpu)
 
-    # Clean up GPU memory
-    try:
-        cp.get_default_memory_pool().free_all_blocks()
-    except Exception:
-        pass
+    if not memfix.enabled("alloc"):
+        # Clean up GPU memory (the device arrays above are still referenced here; seg_memfix
+        # "alloc" frees the pool after they are released instead)
+        try:
+            cp.get_default_memory_pool().free_all_blocks()
+        except Exception:
+            pass
 
     kept_count = int(keep.sum().get())
     removed_count = int(counts[1:].size - kept_count)

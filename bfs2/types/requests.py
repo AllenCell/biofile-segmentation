@@ -518,6 +518,13 @@ class SegmentationRequest(BaseRequest):
     # absent or an engine build fails, so enabling it by default is safe.
     use_tensorrt: bool = True  # TensorRT optimization for Cellpose inference
     generate_performance_report: bool = False  # Save timing CSV after segmentation
+    # Opt-in bounded-memory segmentation (seg_memfix tokens, see bfs2/segmentation/memfix.py);
+    # empty = off. The band settings only matter with the "band" token, the ooc ones with "ooc".
+    memfix: str = ""
+    band_ram_gb: float | None = None
+    band_dir: str = ""
+    ooc_ram_gb: float | None = None
+    ooc_dir: str = ""
 
     # Input overrides (bypass auto-selection)
     nuclei_input_override: Path | None = None
@@ -567,6 +574,11 @@ class SegmentationRequest(BaseRequest):
         self.use_3d = self.nuclei_method == "3d_flows"
         # Sync legacy seg_method with nuclei_method
         self.seg_method = self.nuclei_method
+        from bfs2.segmentation import memfix
+
+        memfix.parse(self.memfix)  # an unknown token raises here, not after a long run
+        self.band_ram_gb = memfix.parse_ram_gb(self.band_ram_gb)
+        self.ooc_ram_gb = memfix.parse_ram_gb(self.ooc_ram_gb, "seg_ooc_ram_gb")
 
 
 @dataclass

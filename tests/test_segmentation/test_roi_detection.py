@@ -1210,7 +1210,7 @@ def test_load_volume_3d_tiff_shaped_json_description(tmp_path):
 
 @pytest.mark.unit
 def test_load_volume_3d_forces_tifffile_reader(tmp_path):
-    """.tif paths bypass bioio plugin discovery by passing the tifffile reader."""
+    """.tif paths bypass bioio plugin discovery by passing the tifffile reader (seg_memfix read off)."""
     pytest.importorskip("bioio")
 
     from unittest.mock import patch
@@ -1233,6 +1233,35 @@ def test_load_volume_3d_forces_tifffile_reader(tmp_path):
     import bioio_tifffile
 
     assert captured["reader"] is bioio_tifffile.Reader
+    assert loaded.shape == (2, 4, 4)
+
+
+@pytest.mark.unit
+def test_load_volume_3d_reads_tiffs_without_bioio_plugin_discovery(tmp_path, monkeypatch):
+    """seg_memfix read: .tif paths go to read_tiff_volume, so bioio never probes bioio-ome-tiff for them."""
+    from unittest.mock import patch
+
+    monkeypatch.setenv("BFS_SEG_MEMFIX", "read")
+
+    from bfs2.segmentation import orchestrator
+    from bfs2.tracking import file_utils
+
+    path = tmp_path / "sample_S0_C1_T0001.tif"
+    path.write_bytes(b"stub")  # not read: read_tiff_volume is stubbed below
+
+    captured: dict = {}
+
+    def _fake_read(p):
+        captured["path"] = p
+        return np.zeros((2, 4, 4), dtype=np.uint16)
+
+    def _no_bioimage(*_a, **_k):
+        raise AssertionError("BioImage must not be used for a TIFF")
+
+    with patch.object(file_utils, "read_tiff_volume", _fake_read), patch.object(orchestrator, "BioImage", _no_bioimage):
+        loaded = orchestrator._load_volume_3d(path)
+
+    assert captured["path"] == path
     assert loaded.shape == (2, 4, 4)
 
 

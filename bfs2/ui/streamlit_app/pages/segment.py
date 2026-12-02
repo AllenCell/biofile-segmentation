@@ -2374,6 +2374,7 @@ def run_structure_segmentation_action(params: dict):
 def run_segmentation_action(params: dict):
     """Run segmentation with current parameters."""
     from bfs2.api import run_segmentation
+    from bfs2.segmentation.memfix import parse_ram_gb
     from bfs2.types import SegmentationRequest, as_literal
 
     from ..params import batch_update_params, reload_params_from_csv
@@ -3117,6 +3118,11 @@ def run_segmentation_action(params: dict):
                 # Model compilation / TRT
                 use_tensorrt=get_param(params, "seg_use_tensorrt", False),
                 generate_performance_report=get_param(params, "seg_generate_performance_report", False),
+                memfix=str(params.get("seg_memfix") or ""),
+                band_ram_gb=parse_ram_gb(params.get("seg_band_ram_gb")),
+                band_dir=str(params.get("seg_band_dir") or ""),
+                ooc_ram_gb=parse_ram_gb(params.get("seg_ooc_ram_gb"), "seg_ooc_ram_gb"),
+                ooc_dir=str(params.get("seg_ooc_dir") or ""),
                 extra_params=params,
             )
 

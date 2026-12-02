@@ -513,6 +513,13 @@ class SegmentationParameters:
     seg_use_tensorrt: bool = True  # TensorRT optimization (~1.5-2x speedup, requires torch-tensorrt)
     seg_generate_performance_report: bool = False  # Generate timing report CSV after segmentation
 
+    # ===== Bounded-memory segmentation (opt-in, exact; bfs2/segmentation/memfix.py) =====
+    seg_memfix: str = ""  # comma-separated: pct, lean, input, read, alloc, upsample, band, block, block_cuda, ooc
+    seg_band_ram_gb: float | None = None  # band: GiB per block; None = a quarter of the available RAM
+    seg_band_dir: str = ""  # band: where a disk-backed yf lives ("" = automatic, "ram" = in RAM)
+    seg_ooc_ram_gb: float | None = None  # ooc: GiB for the out-of-core path's buffers; None = 16
+    seg_ooc_dir: str = ""  # ooc: scratch directory ("" = automatic: a local disk with room)
+
     # ===== Cytoplasm Segmentation (Optional) =====
     cyto_seg_enable: bool = False
     cyto_channels: str = "0,1"  # Two channels for cyto (nuc, membrane)

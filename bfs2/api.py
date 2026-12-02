@@ -470,6 +470,7 @@ def run_segmentation(
     Returns:
         SegmentationResult with mask paths and metrics
     """
+    from .segmentation import memfix
     from .utils.context import context_scope
     from .utils.run_logger import get_run_logger
     from .utils.timer import performance_timer
@@ -495,6 +496,7 @@ def run_segmentation(
         run_id=request.run_id,
         analysis_id=request.analysis_id,
         stage="segmentation",
+        output_dir=str(request.output_dir),  # where band-streamed Cellpose puts a disk-backed yf (Windows)
     ):
         log.info(
             f"Starting segmentation: input={request.input_path}, "
@@ -712,6 +714,12 @@ def run_segmentation(
                         "seg_use_bfloat16": str(getattr(request, "use_bfloat16", False)).lower(),
                         # Model compilation
                         "seg_use_tensorrt": str(getattr(request, "use_tensorrt", False)).lower(),
+                        # Opt-in bounded-memory segmentation (empty = off)
+                        "seg_memfix": request.memfix,
+                        "seg_band_ram_gb": "" if request.band_ram_gb is None else str(request.band_ram_gb),
+                        "seg_band_dir": request.band_dir,
+                        "seg_ooc_ram_gb": "" if request.ooc_ram_gb is None else str(request.ooc_ram_gb),
+                        "seg_ooc_dir": request.ooc_dir,
                         "seg_generate_performance_report": str(
                             getattr(request, "generate_performance_report", False)
                         ).lower(),
@@ -837,6 +845,8 @@ def run_segmentation(
                         "use_gpu": request.use_gpu,
                         "use_3d": request.use_3d,
                         "num_files": len(image_files),
+                        # what was in force, incl. a BFS_SEG_MEMFIX override of request.memfix
+                        "seg_memfix": memfix.describe(),
                     },
                     started_at=started_at,
                     completed_at=datetime.now().isoformat(),
