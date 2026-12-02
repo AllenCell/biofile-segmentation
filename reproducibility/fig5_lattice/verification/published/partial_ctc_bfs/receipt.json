@@ -1,0 +1,659 @@
+{
+ "source": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0",
+ "gt": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial",
+ "official_metrics": [
+  {
+   "tolerance": 0,
+   "tp": 37,
+   "fp": 69,
+   "fn": 2
+  },
+  {
+   "tolerance": 1,
+   "tp": 37,
+   "fp": 69,
+   "fn": 2
+  },
+  {
+   "tolerance": 2,
+   "tp": 37,
+   "fp": 69,
+   "fn": 2
+  },
+  {
+   "tolerance": 3,
+   "tp": 37,
+   "fp": 69,
+   "fn": 2
+  }
+ ],
+ "excluded_fiducial_tracks": [
+  1,
+  2,
+  3,
+  4,
+  20
+ ],
+ "inputs": [
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track008.tif",
+   "sha256": "03648a21da728831af8f5c43aaf282bcf69cb9fab26a2d95455bd22f9bc9c63f"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0108_tracked.tif",
+   "sha256": "32c111fa0396693d8f09bc5d0f423227c65eb71fea9a481ad0a15535548c72cf"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track009.tif",
+   "sha256": "ca9eac033d5b70eba6e09a815679de323cf9333bfb5656f5e40fb5e6bde00275"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0109_tracked.tif",
+   "sha256": "937050064fe81eafd3b0bcef78cd65ff4c2813d2cd7f4a921f2358826aadabe4"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track010.tif",
+   "sha256": "11301680d5ce0d0b46a08dd8af904620f16236d04446705c082f3cd0e857db25"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0110_tracked.tif",
+   "sha256": "f029b9b588aa0b2393da82802978d126a0c1dfc33919798aa0974ac35166f09f"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track011.tif",
+   "sha256": "16e6a5ca1eafba0193199ec7b95b683948955b032f05ea13483614c883503418"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0111_tracked.tif",
+   "sha256": "d837882cf782414b95724d5bf9cb0ef8944ecfd804274f84785ade7a6efc335d"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track030.tif",
+   "sha256": "74c505977bc6d6a371005466e83acc46546189bd850d903c7ea94c9506697a01"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0130_tracked.tif",
+   "sha256": "8b7225ef8d92c79186f07187a68b1c000be1cd6267bc5a73c0834acf68759cc5"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track031.tif",
+   "sha256": "f62c7c56519dc49c6705eb8b3081a41c8e8dda067c201e92544a3487c9cd6872"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0131_tracked.tif",
+   "sha256": "cdcf1ef64fc8aad46a42547e69124014708d928cdda2df1e41f9fdfef1509363"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track038.tif",
+   "sha256": "03d7611a9e91f14d7d21ee4ac253368af27c6564012e254c10ac7192fad3c4cf"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0138_tracked.tif",
+   "sha256": "5b40535bb3815e9df2e151ddf49ca18234706941ae795e6fc90ec5df3e5da7eb"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track039.tif",
+   "sha256": "b5bc12962c4a8519e176503e86992919c5febbbeead8dcad22a08287696751fe"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0139_tracked.tif",
+   "sha256": "2f63847719e1a9f2493c5695b2238b72ef9338091d500aca367bd1fc89575d7a"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track042.tif",
+   "sha256": "76d8721328ed521b5e3e34891174f66fda036dc5f58d0e028ac0286929dce706"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0142_tracked.tif",
+   "sha256": "9cde11da313a02ba69bf2cf80500f1ab9b25260b3f865fb16891275ab3ad1006"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track043.tif",
+   "sha256": "412634226fca8fdec1a6ac595845a073288031aed22d4354d5345ef899383222"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0143_tracked.tif",
+   "sha256": "d1d2183165a102bd9136359e197940bc3293793eb391f4f339e27cc461901532"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track047.tif",
+   "sha256": "687067b479d2a9b489c8eac0db80af6f8ec7c26dc6cee53dec73cd212585e260"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0147_tracked.tif",
+   "sha256": "c15d881a1b3fa3f5a1b507c32409817a21548a5ae7d2447c95cd21986d0b831c"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track048.tif",
+   "sha256": "19837ce0dd194478c5305f7b0500bce7d124df794abdf9e80e155624c9cc9896"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0148_tracked.tif",
+   "sha256": "fc5536b3fce04b5e478ed2640ecaf86b9a593c293f75cafa7fc32864f3cc0ad4"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track049.tif",
+   "sha256": "f806bbdf3bcc479cd5a9ac2055238b21df38517d2c2d85fe8c030ba531d8fd41"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0149_tracked.tif",
+   "sha256": "dca1dde791df8608e49f84de2d3d7dda63a33edf6d20a1d721b1c7672da5ba45"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track060.tif",
+   "sha256": "db37e71237e03bcd2a2cf685d9e9cd135d5e760948d7152314c63e6c96b53e48"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0160_tracked.tif",
+   "sha256": "e67eebcdd1c6bd65127a978cbee0dac8f2a02131454b430b2ade9a4fcf50eba8"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track061.tif",
+   "sha256": "cb0b9cdde60ed639f10cde1757ef21f17a5847d1371682e71341e2c5fc79f7b0"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0161_tracked.tif",
+   "sha256": "889e666c9590669aceb92358235b34936b695f65e9466d0a69b1bb27b873b979"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track066.tif",
+   "sha256": "534b5b6e66b63b0aeb71b1abfc180db7afd29f4d59237413f98a12c032c4c897"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0166_tracked.tif",
+   "sha256": "03c1003715a6c07fdc8b309d928b6ee64eaf0500bb242eed413092b23bbedd66"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track067.tif",
+   "sha256": "5ac7d2e04f3b78b6ee0e5a7d08c8fe3e52c3a3a6b6f0fdb9166abb96ad98161b"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0167_tracked.tif",
+   "sha256": "d440ae817560d94c80214e92cf55e319072054b3d28d76b772c6b3ffa256605e"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track068.tif",
+   "sha256": "bb97e4ad32726fba412e415b1849f0d68ace6b03a7e7c4238fcf0268c6c82aa7"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0168_tracked.tif",
+   "sha256": "ccc04b93bc0bc6db2b869e8918cd73c4c74e5dff85d87ba843f22f9a13abef1b"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track069.tif",
+   "sha256": "fc84b3f0c11151e1b820513243f7b9dd6944f95a07fedbfa611c8c0489a15ef1"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0169_tracked.tif",
+   "sha256": "641b49710212b4fff209c8b2f7ab0cfc97a5020a396782c199001179bb2756ef"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track071.tif",
+   "sha256": "3d68e4d58a921a9253ee42a596a23ffd607be9816b89c9d0dfa0586222068c38"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0171_tracked.tif",
+   "sha256": "19edcdfc86903cfc3b5c03cac5e55d7ec31f5220ac6c0abfdfdb21cd40394626"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track072.tif",
+   "sha256": "1101e2a141cd93f182e31430f073b224687c45a584436ec441ffb12884c8e5f8"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0172_tracked.tif",
+   "sha256": "2d3ee05e1967bc7cb2331716d01050d43c67be9d7cf9c3bed22580923e7c8684"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track081.tif",
+   "sha256": "4072514cd4ea94627797fb1a5d17645c471bf3828ded7dc51ffb3d44158142a6"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0181_tracked.tif",
+   "sha256": "7521cea4a707a4367964131cb468bcd2d36da0fca894dac4f80642038636cf26"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track082.tif",
+   "sha256": "e5a47ec028fa90b730d0bef1fe979e19e2ea764b9d24e397d4f41d482b0527e8"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0182_tracked.tif",
+   "sha256": "17e563b1049d3bf984e7f90cbdee5b5a66b56c42266dcb89e51687f154548049"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track087.tif",
+   "sha256": "94a4a12471f29afbdc3c9a2a805a902132af76d489eefbb5b2a1955281eb95e2"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0187_tracked.tif",
+   "sha256": "05361ce092f430ac24042b34cb4c10d22adaaa20e870a816aec0402e6e7845ad"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track088.tif",
+   "sha256": "facb5ebcadb7211b7a9ae13a46df1ca5d8fae9768739ce4e70fa10194bf6b6f8"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0188_tracked.tif",
+   "sha256": "89f8aefaec46c6aec9203873753ff182b89136fd7d4bdadfb5ca82302f8aeecf"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track092.tif",
+   "sha256": "cc17cb88a4212e825ac77c080c0471617d4b46ecab109c7648ac9f400abc60bf"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0192_tracked.tif",
+   "sha256": "f5937da3aab48910dc8cc8da88976e43cab70be52fd0050c5c9f6883e04dcd0f"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track093.tif",
+   "sha256": "1ecc1cfdbfa69416e0772ffbf28985b48b1198a7aac725ce24b90b970440f2c9"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0193_tracked.tif",
+   "sha256": "a07c6d41912d33dd3ea4f0677daf1110a4abb8155629fd9462f6c3bd3231c242"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track094.tif",
+   "sha256": "ddf5c8707f2fcc8e2cd9981bca73d78e0c64b94d3368d1b14922f22f71879749"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0194_tracked.tif",
+   "sha256": "15eb3262bbe568866c00735452a68dc7a9df9bc92fc210ecbfd264df9affa5f4"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track097.tif",
+   "sha256": "720ad990513cbe421bf5985146689f9a94a4246ff3acb94c114462dee819b72f"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0197_tracked.tif",
+   "sha256": "945c101891c059805a3910c9ae849097230212a8a218e80039cfcc48af875b2b"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track098.tif",
+   "sha256": "bf78ec339573d21f597dec859a834779f59d00e81b4bb9eb41f29891fb760889"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0198_tracked.tif",
+   "sha256": "2a14e3164d674901b2689c9c0983babfbd6127df394fc64e276e48d0d7279d07"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track099.tif",
+   "sha256": "6eae7d0e7ad775844e6342758626201c7e59f523472e5140e9e3347483be4987"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0199_tracked.tif",
+   "sha256": "e389e0f8351a4416bad1412271a2fcd7f82994d341d5ee1a05aa84a4a46b825a"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track100.tif",
+   "sha256": "7727a3cebcfc80445476a06756fda0ea4595f2f578f3faccae9aa7fa528b143f"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0200_tracked.tif",
+   "sha256": "4d246d661f785431f3b496189f31937727cc664bcc5e35fb2f2c1064b290e5fe"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track101.tif",
+   "sha256": "6e86d76b13a6b7e98b57b7f6b6abb540ed2c96b10932cfe8c844f6eb570b9999"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0201_tracked.tif",
+   "sha256": "62ba8135d96b26d0e8d7a66ebf56ea0f7438333853c3378b1a1a5fe7967b293c"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track102.tif",
+   "sha256": "3f0e5c78d175bbc736f0a3a1736648a0239c5aaf020f1f5d42a80be6547207ef"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0202_tracked.tif",
+   "sha256": "ba503c814bbc2bf28879e6264c263a5014f78bea9c0ce96756b3391c855268e6"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track105.tif",
+   "sha256": "49a6df0423a23e7316da2a5bdf0a17f00158519462c2308f436173d6fd56cf56"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0205_tracked.tif",
+   "sha256": "42222a3f12c07a09dddc8fb47446852c6f9e367aab845f6a540f55f35763a232"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track106.tif",
+   "sha256": "931801d3f813dbedce9b105a32da581768b594737dd4b5e3ddff388d13850eb2"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0206_tracked.tif",
+   "sha256": "ab0ab5ec6a4e0a9247b85abf8313e176cdc20b0cfd006039385e7e287e16f472"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track107.tif",
+   "sha256": "9ef1a94ea346936233d8d9ccc0524902ef992cf2746be589ef61c4ae807b55a7"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0207_tracked.tif",
+   "sha256": "38c41d03daff7ecc966d686491bfe112790cc40077f0d7d902b06a8472a8bfca"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track122.tif",
+   "sha256": "de72f5aa9dd9433c0107449e6a8f0ac76014616d850f4b6a1f7c6ff14808f898"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0222_tracked.tif",
+   "sha256": "2b3489df0dd6562c6b66deffaf390bbfda4d772debe59db96513e5332c470ed2"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track123.tif",
+   "sha256": "b5c579415df15f3ef3cfe2ccdd125c297f08a9c98bf3ebee10cf46b2f64200d6"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0223_tracked.tif",
+   "sha256": "f430f28ff322ea257100f4628b66864a8d6d464becbe751ba901b056478ba1db"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track124.tif",
+   "sha256": "57223db3796658bca3fcf298271a2c81e1d977c38e7d718f4672f69e4ecc220d"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0224_tracked.tif",
+   "sha256": "5edb59f875d5d65d768e39caa0372e91bdae07bec865bb40a2f145f011857038"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track125.tif",
+   "sha256": "40cd5d701a65b2b700bdfc9c23dfca3ad557cf8dca15d2bcabfc7806bcd62097"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0225_tracked.tif",
+   "sha256": "2dafaa14aa86090d3899f73bef1337c2cb0038f4c957023d12d94d6449acf323"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track126.tif",
+   "sha256": "ad551654d1e01502c280818f83e47dd662bcb536e322c5937e46371fc840bf57"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0226_tracked.tif",
+   "sha256": "2c02be5d0ed107afd7b89d2ad89791657940c5fb6ee4f27e92ca590dd18e7f1e"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track127.tif",
+   "sha256": "e47d4c8778d19dbd4a324ed4fe120f5b48eb53b0c3c126f698845247c844479f"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0227_tracked.tif",
+   "sha256": "057dbe628b9d058858032a219df1624ccd51bcd3c03e509d6c64fb809376bc66"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track128.tif",
+   "sha256": "aa6aa11eb448ccd68b35a0fd68d55e6522296e2bc14bfcebfa12210ef7d90016"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0228_tracked.tif",
+   "sha256": "e19d20232b9fc066239c6513d0e79bf1d088b68a4e3f45855cfdac85a9e04c92"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track129.tif",
+   "sha256": "82ecde8b632b847d99be7ee2e9cbb2bff983c41d5a0d1c63c84b14685b5f119b"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0229_tracked.tif",
+   "sha256": "c5d004770ac6d2c2cd0bc27d49f908c74ae315d04d33d9d05be286998af68977"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track130.tif",
+   "sha256": "4f14f43937c55db9c8397ec9352f81319aaf767bc022e2e6d4fafeb4f046374a"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0230_tracked.tif",
+   "sha256": "2eba1aac314dbb922e4a3afc54b5a46fd131921f1f355bb9e9c45ae082b0db85"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track131.tif",
+   "sha256": "d9de53f1098cb3a8a89c35511ed1546f66b9b0c78e686a796f81c518cd7fc07d"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0231_tracked.tif",
+   "sha256": "53499dfd3dc6363171ea01c9688534c1d95620a3f3e86044fb85267e281dd7a1"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track132.tif",
+   "sha256": "8b68319b758549947e8028d4f5eb0244232ad56c81bceb00730eec94f54d51a1"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0232_tracked.tif",
+   "sha256": "49aa5d9d46b4cfeae209e8967c2a50b09cc27bd2b148320e3191e0a229623a58"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track135.tif",
+   "sha256": "d657fc029920d4ebec36006aa677c62ee2e93a17e66e75b35724e3be22ef3ba5"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0235_tracked.tif",
+   "sha256": "0d928166c378d055b15b432c31f7549e611639579974b814875e41a11066e202"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track136.tif",
+   "sha256": "039d1a5961dd09cd8036e844a353a015a15123d40c03a7dc671008fb271aba12"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0236_tracked.tif",
+   "sha256": "0fd2c787369433492dca1530f402482b7b4a1f15a1c1c9d04ab0f82aa00385c1"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track169.tif",
+   "sha256": "83d72cf214bd766034bdbe00925ee58ab4a65424e9f4dab0adbd199e2557ecdf"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0269_tracked.tif",
+   "sha256": "03bb8ab122ebe7c76546cb963bcbdf7290bf16a5ff312b695b1557bdade1e301"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track170.tif",
+   "sha256": "b1575092da97b468d429a663fdb1cb51c11a8f3a3cefd38c2d9aeb2fa108c447"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0270_tracked.tif",
+   "sha256": "ebb625d99c92a3c2fb6127fa4c1a09920d8f0c1473022a3c3fcfffc211c9ea0b"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track175.tif",
+   "sha256": "b6bba1c75435ff9d11c4bb54c2b696d16c4a7c6919a5e278c61d53411b00d0f8"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0275_tracked.tif",
+   "sha256": "06fefa71275e1340233e3baa86916b101dd6c4aaf9d44c8b474dfb8aa61eeaa5"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track176.tif",
+   "sha256": "c06d017e134c02e72301204c8197d44ca7c161274f3b939a5a34e3f10cefe9c1"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0276_tracked.tif",
+   "sha256": "4cfa0b971ef86887b141723888a55c381a9632f23c62fcc1be09b6c477ece227"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track184.tif",
+   "sha256": "f3b467ec9bbb1cda5d6ea7ac58b2a7ae53d673901ad4d4835ffbef6c10d6b0e4"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0284_tracked.tif",
+   "sha256": "60e8857c31b257c43448278f76f4205f7d0ec23e953bd74537cba032a460ec6a"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track185.tif",
+   "sha256": "91a7f254bce8e7b31a7f79f729f539318591b9506370a8ed78578080c575dc2d"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0285_tracked.tif",
+   "sha256": "1136ae64d8f4c8fb4500ec6fbd971d071d55fcf4e39a15e878c16f07fab6f872"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track186.tif",
+   "sha256": "4312113ea3faa54febb06b3d4abcb6ceca3cdbb86d4410026f03633370061204"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0286_tracked.tif",
+   "sha256": "3239f0bb62fdfdb1c51c8477cd04ef81b5fca8ebbed96608d636b84f41966fe1"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track188.tif",
+   "sha256": "9c9c221e1a8692a42dc955a225bfc17db79b61227c19bf71817e3e998f587501"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0288_tracked.tif",
+   "sha256": "635e3ef493887fc3081f1e41ec5255357feeceec3c3ff7374edc61978f3b3d2f"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track189.tif",
+   "sha256": "165ba6aa7fc58aa5e6b6cac319d8d38e7f287714bf6549ee84ef0e75140becbf"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0289_tracked.tif",
+   "sha256": "23bb020ba47da4ae9bca07231490d6042043d98cca6051e35dd6fe34fb445f09"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track190.tif",
+   "sha256": "afe12c9da998cfbe7ac8227122d9bfe7d1e35e0b986d55f5786d291d5ffe16a0"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0290_tracked.tif",
+   "sha256": "e7bce89c534ae88e31c056a3fa49e63239e7f36c7e4b9bcc0447b6e93e7c6800"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track197.tif",
+   "sha256": "269bd033a3a7b4723877bb9aa8030f42ed39672895b5e4814df12243b5d32180"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0297_tracked.tif",
+   "sha256": "6c137e830078f6fae827975f80154bac74810e8ff3207fbfc6d267aa52fc1b6f"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track198.tif",
+   "sha256": "386dc06ef1c70e4e4417acd244da1e0adf9f47dcd8f895d3296c3ea33a81a220"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0298_tracked.tif",
+   "sha256": "72f6f916fc29dd8256d184c9cef29a110ba42587ee91fab6e842113cabbed92c"
+  }
+ ]
+}

@@ -1,0 +1,65 @@
+regen.py plan-all against the VAST mount (dry run: nothing uploaded, submitted or delivered), 2026-11-16/17
+================================================================================================
+
+Where   : the author's workstation (WSL2), \\allen\aics\bfs mounted at /allen/aics/bfs. BFS worktree = PR #841 with
+          the 2026-11-16 changes; FIGREPO = the clean figures repository at FIGREPO_COMMIT; BFS_REPRO_ENV_BASE =
+          the workstation's base conda Python (beaker-py); fresh, empty --state-dir folders, so no route has a
+          delivered {local:<route>} copy. Release resolved: v2.41.0 (image derekt/bfs2-gpu-v2-41-0).
+Runs    : A = `regen.py --state-dir <scratch>/regen_state plan-all` (all routes, from 22:48); B, C, D =
+          `plan-all --only <routes>` in their own state folders (from 23:33), started because each plan sizes its
+          uploads over the 9p mount (fig6_ft_dn: about 30 min for one plan). A line below comes from the first run
+          that reached the route.
+Result  : 35 of 39 routes plan with no problem.
+Ends    : A (all routes): stopped by hand at 00:17 on 2026-11-17, after B, C and D had planned every route it had not reached; B (fig2_4): 12/12 routes pass; route file errors: ['fig1_5_s7.yaml route 2: fig1_5_s7.yaml route 2: unknown variable ${DATA_ROOT}']; C (fig1_5_s7 + fig7_s1): 6/8 routes pass; route file errors: ['fig1_5_s7.yaml route 2: fig1_5_s7.yaml route 2: unknown variable ${DATA_ROOT}']; D (rest of validation + fig6_s10_s11): 9/10 routes pass; route file errors: ['fig1_5_s7.yaml route 2: fig1_5_s7.yaml route 2: unknown variable ${DATA_ROOT}']
+Route-file errors: 'fig1_5_s7.yaml route 2: fig1_5_s7.yaml route 2: unknown variable ${DATA_ROOT}'
+
+Per route
+---------
+fig1_panel_b               OK; uploads 105.46 GB, out est 45 GB, job guard 200 GB free; collect cleans the run folder   [run A]
+fig2_F2L_pre               OK; uploads 105.46 GB, out est 45 GB, job guard 200 GB free; collect cleans the run folder   [run A]
+fig2_cpsam_raw             OK; uploads 4.17 GB, out est 16 GB, job guard 70 GB free; collect cleans the run folder   [run A]
+fig3_F3L_pre               OK; uploads 261.00 GB, out est 125 GB, job guard 436 GB free; collect cleans the run folder   [run A]
+fig3_cpsam_raw             OK; uploads 24.44 GB, out est 46 GB, job guard 120 GB free; collect cleans the run folder   [run A]
+fig4_F3L_cpsam_br_atten    OK; uploads 21.21 GB, out est 24 GB, job guard 95 GB free; collect cleans the run folder   [run A]
+fig6_window                OK; uploads 1.81 GB, out est 4 GB, job guard 56 GB free; collect cleans the run folder   [run A]
+fig6_ft_dn                 OK; uploads 19.18 GB, out est 60 GB, job guard 129 GB free; collect cleans the run folder   [run A]
+s1_run1                    OK; uploads 80.48 GB, out est 60 GB, job guard 190 GB free; collect --keep-storage (same run continues)   [run A]
+s1_run3                    OK; uploads 0.00 GB, out est 10 GB, job guard 60 GB free; collect --keep-storage (same run continues)   [run A]
+s1_segment                 OK; uploads 0.00 GB, out est 10 GB, job guard 60 GB free; collect cleans the run folder   [run A]
+s10a_F                     OK; uploads 0.12 GB, out est 2 GB, job guard 52 GB free; collect cleans the run folder   [run A]
+tableS3_rejoin_fix         OK; uploads 51.34 GB, out est 12 GB, job guard 113 GB free; collect cleans the run folder   [run A]
+tableS3_cases              1 problems: ['upload not found here: /allen/aics/bfs/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/Lattice_20260626_AICS61_H2B_2.34_3.13/testing/ruleE_bridgefix_merged']; uploads 51.36 GB, out est 9 GB, job guard 110 GB free; collect cleans the run folder   [run A]
+s7_ctc                     NOT PLANNED: route file error, ${DATA_ROOT} (the public CTC training data) is not set
+fig1c_segment              OK; uploads 0.69 GB, out est 1 GB, job guard 52 GB free; collect --keep-storage (same run continues)   [run A]
+fig1c_classify             OK; uploads 0.00 GB, out est 1 GB, job guard 51 GB free; collect cleans the run folder   [run A]
+fig2_rep_H_sam             OK; uploads 19.31 GB, out est 1 GB, job guard 70 GB free; collect --keep-storage (same run continues)   [run A]
+fig2_rep_L_sam             OK; uploads 8.87 GB, out est 1 GB, job guard 60 GB free; collect --keep-storage (same run continues)   [run A]
+fig2_rep_dino              OK; uploads 1.56 GB, out est 2 GB, job guard 54 GB free; collect cleans the run folder   [run A]
+fig3_rep_H                 OK; uploads 22.82 GB, out est 2 GB, job guard 75 GB free; collect --keep-storage (same run continues)   [run A]
+fig3_rep_L_cpsam           OK; uploads 42.49 GB, out est 3 GB, job guard 95 GB free; collect --keep-storage (same run continues)   [run A]
+fig3_rep_L_cpsam_v2        OK; uploads 0.00 GB, out est 4 GB, job guard 54 GB free; collect --keep-storage (same run continues)   [run A]
+fig3_rep_L_dino            OK; uploads 0.00 GB, out est 5 GB, job guard 55 GB free; collect --keep-storage (same run continues)   [run A]
+fig3_rep_s5                OK; uploads 0.00 GB, out est 5 GB, job guard 55 GB free; collect cleans the run folder   [run A]
+fig4_rep_F2                OK; uploads 24.65 GB, out est 1 GB, job guard 76 GB free; collect --keep-storage (same run continues)   [run A]
+fig4_rep_F3_dino           OK; uploads 64.60 GB, out est 2 GB, job guard 117 GB free; collect --keep-storage (same run continues)   [run A]
+fig4_rep_F3_sam_br         OK; uploads 1.22 GB, out est 3 GB, job guard 54 GB free; collect --keep-storage (same run continues)   [run A]
+fig4_rep_F3_sam_atten      OK; uploads 0.00 GB, out est 3 GB, job guard 53 GB free; collect cleans the run folder   [run A]
+fig6_ft_raw                OK; uploads 19.18 GB, out est 15 GB, job guard 84 GB free; collect cleans the run folder   [run D]
+fig6_hoct                  FAILED: {local:fig6_ft_dn}: that route has no delivered local copy yet   [run D]
+s10ab_sweep                OK; uploads 10.04 GB, out est 5 GB, job guard 65 GB free; collect cleans the run folder   [run D]
+s10c_denoise               OK; uploads 0.04 GB, out est 1 GB, job guard 51 GB free; collect cleans the run folder   [run D]
+s10c_segment               OK; uploads 0.07 GB, out est 1 GB, job guard 51 GB free; collect cleans the run folder   [run D]
+fig7_feat_raw              OK; uploads 159.87 GB, out est 2 GB, job guard 212 GB free; collect cleans the run folder   [run C]
+fig7_feat_br               OK; uploads 158.46 GB, out est 2 GB, job guard 210 GB free; collect cleans the run folder   [run C]
+fig7_feat_zatt             OK; uploads 151.29 GB, out est 2 GB, job guard 203 GB free; collect cleans the run folder   [run C]
+fig7_feat_den              OK; uploads 103.11 GB, out est 3 GB, job guard 156 GB free; collect cleans the run folder   [run C]
+s1_megaseg                 FAILED: {local:s1_segment}: that route has no delivered local copy yet   [run C]
+
+The four routes that do not plan
+--------------------------------
+tableS3_cases   its upload F:\Lattice_20260626_AICS61_H2B_2.34_3.13\testing\ruleE_bridgefix_merged (the published
+                lattice masks, 800 MB) is not in the VAST archive on 2026-11-16.
+s7_ctc          needs DATA_ROOT, a local download of the 18 public CTC training datasets, which the archive does not
+                hold (its route file names ${DATA_ROOT}); set it and the route plans.
+fig6_hoct       reads {local:fig6_ft_dn}, the delivered local copy of an earlier route; a fresh --state-dir has none.
+s1_megaseg      reads {local:s1_segment}, likewise; both plan in a queue that has delivered those routes.

@@ -1,0 +1,2 @@
+priority	case_id	model	input	est_minutes	est_gpu_gb	done_file	command
+9	F3-H-S00__cpsam__restored#retry	cpsam	restored	5	10	/mnt/d/BFS_repro_main_20261027/republish_v5/fig3/F3-H-S00__cpsam__restored/DONE	[ -e /mnt/d/BFS_repro_main_20261027/republish_v5/fig3/F3-H-S00__cpsam__restored/DONE ] || bash /mnt/d/BFS_repro_main_20261027/republish_v5/fig3/tools/run_case.sh F3-H-S00__cpsam__restored

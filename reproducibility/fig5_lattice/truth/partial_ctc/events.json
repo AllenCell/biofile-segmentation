@@ -1,0 +1,1866 @@
+{
+ "events": [
+  {
+   "kind": "identity",
+   "run": "VALIDATE_2PASS_GUARDED",
+   "mother": 340,
+   "t": 229,
+   "daughters": [
+    425
+   ],
+   "src": "v4 continuation_merge_applied yes",
+   "mc": [
+    85.6804544945707,
+    693.33885592746,
+    542.5461211239225
+   ],
+   "dcs": [
+    [
+     98.2610186834426,
+     697.6849016561185,
+     535.924186152272
+    ]
+   ],
+   "dist_um": [
+    2.2
+   ],
+   "seg_mother": 25,
+   "seg_daughters": [
+    21
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    92
+   ]
+  },
+  {
+   "kind": "identity",
+   "run": "VALIDATE_2PASS_GUARDED",
+   "mother": 426,
+   "t": 269,
+   "daughters": [
+    478
+   ],
+   "src": "v4 continuation_merge_applied yes",
+   "mc": [
+    624.1205907434685,
+    515.4924025118227,
+    545.3432436622994
+   ],
+   "dcs": [
+    [
+     606.2019112287969,
+     510.1389901161419,
+     556.1195370054794
+    ]
+   ],
+   "dist_um": [
+    3.1
+   ],
+   "seg_mother": 234,
+   "seg_daughters": [
+    229
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    99
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "CORRECT_FULL",
+   "mother": 50,
+   "t": 166,
+   "daughters": [
+    235,
+    237
+   ],
+   "src": "REVIEW_CORRECT yes",
+   "mc": [
+    301.4695438084569,
+    666.1658416486465,
+    720.8745929187401
+   ],
+   "dcs": [
+    [
+     329.45568691941867,
+     650.2005200231122,
+     713.978199031068
+    ],
+    [
+     287.7238668205044,
+     667.967018295698,
+     733.0324542607549
+    ]
+   ],
+   "dist_um": [
+    4.8,
+    2.7
+   ],
+   "also": [
+    "VALIDATE_COMPOSED2:50 (UNEXPLAINED_37 cell division)"
+   ],
+   "seg_mother": 81,
+   "seg_daughters": [
+    102,
+    83
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    25,
+    26,
+    27
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "CORRECT_FULL",
+   "mother": 48,
+   "t": 138,
+   "daughters": [
+    185,
+    189
+   ],
+   "src": "REVIEW_CORRECT yes",
+   "mc": [
+    254.0805581906236,
+    390.1910479804284,
+    717.2527585001748
+   ],
+   "dcs": [
+    [
+     273.4372278279341,
+     369.9015932023367,
+     715.1637280934679
+    ],
+    [
+     236.47031321519648,
+     401.0166416007324,
+     729.2322304322239
+    ]
+   ],
+   "dist_um": [
+    4.1,
+    3.5
+   ],
+   "also": [
+    "VALIDATE_COMPOSED2:48 (UNEXPLAINED_37 cell division)"
+   ],
+   "seg_mother": 77,
+   "seg_daughters": [
+    79,
+    67
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    10,
+    11,
+    12
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "FOLLOWUP3_FULL",
+   "mother": 18,
+   "t": 297,
+   "daughters": [
+    513,
+    515
+   ],
+   "src": "FOLLOWUP3 division_at_series_end yes",
+   "mc": [
+    105.33483691880639,
+    619.165787647467,
+    624.9318528799445
+   ],
+   "dcs": [
+    [
+     98.16247734138973,
+     598.2651963746224,
+     592.1362537764351
+    ],
+    [
+     102.06410888040399,
+     646.4889148909964,
+     641.2013178962926
+    ]
+   ],
+   "dist_um": [
+    5.7,
+    4.6
+   ],
+   "seg_mother": 26,
+   "seg_daughters": [
+    32,
+    33
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    118,
+    119,
+    120
+   ]
+  },
+  {
+   "kind": "identity",
+   "run": "VALIDATE_2PASS_GUARDED",
+   "mother": 156,
+   "t": 187,
+   "daughters": [
+    279
+   ],
+   "src": "v4 fragmentation_unlinked yes",
+   "mc": [
+    290.55348901182873,
+    299.62913775712934,
+    642.9950942934865
+   ],
+   "dcs": [
+    [
+     224.83423521557327,
+     329.5429038265575,
+     669.736445412699
+    ]
+   ],
+   "dist_um": [
+    11.2
+   ],
+   "also": [
+    "VALIDATE_COMPOSED2:156 (UNEXPLAINED_37 fragmented track)"
+   ],
+   "seg_mother": 88,
+   "seg_daughters": [
+    66
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    46
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_2PASS_GUARDED",
+   "mother": 225,
+   "t": 168,
+   "daughters": [
+    236,
+    238
+   ],
+   "src": "v4 division_lost_by_continuation yes",
+   "mc": [
+    317.53565656912974,
+    507.05606367981295,
+    241.35390090430835
+   ],
+   "dcs": [
+    [
+     364.00296243245003,
+     502.4071554137639,
+     231.3766195715867
+    ],
+    [
+     282.3087149187592,
+     500.31203840472676,
+     251.89881831610043
+    ]
+   ],
+   "dist_um": [
+    6.9,
+    5.4
+   ],
+   "seg_mother": 91,
+   "seg_daughters": [
+    115,
+    88
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    31,
+    32,
+    33
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_COMPOSED2",
+   "mother": 71,
+   "t": 181,
+   "daughters": [
+    267,
+    269
+   ],
+   "src": "UNEXPLAINED_37 cell division",
+   "mc": [
+    416.6268603586805,
+    453.19044309590805,
+    748.8187442790793
+   ],
+   "dcs": [
+    [
+     452.8904454486766,
+     452.7557779212395,
+     783.1730794060684
+    ],
+    [
+     385.1848262822028,
+     481.403568896242,
+     729.0401796265659
+    ]
+   ],
+   "dist_um": [
+    7.2,
+    6.8
+   ],
+   "also": [
+    "FOLLOWUP3_FULL:71 (FOLLOWUP3 crossed_sisters_repaired yes)"
+   ],
+   "seg_mother": 131,
+   "seg_daughters": [
+    149,
+    124
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    37,
+    38,
+    39
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_2PASS_GUARDED",
+   "mother": 138,
+   "t": 285,
+   "daughters": [
+    505,
+    506
+   ],
+   "src": "DIVISION_RECOVERY confirmed",
+   "mc": [
+    505.553378762067,
+    704.879140639788,
+    628.2291784970661
+   ],
+   "dcs": [
+    [
+     485.48465615846004,
+     672.9997907657972,
+     656.9207002371321
+    ],
+    [
+     514.9277291012288,
+     741.5994654763873,
+     595.4102330963796
+    ]
+   ],
+   "dist_um": [
+    6.9,
+    7.3
+   ],
+   "seg_mother": 189,
+   "seg_daughters": [
+    193,
+    207
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    106,
+    107,
+    108
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_2PASS_GUARDED",
+   "mother": 389,
+   "t": 226,
+   "daughters": [
+    412,
+    414
+   ],
+   "src": "DIVISION_RECOVERY confirmed (v4 note names 396/397 -- geometry decides)",
+   "mc": [
+    447.67552923084315,
+    257.4254391234351,
+    597.8724679818343
+   ],
+   "dcs": [
+    [
+     406.2078500336751,
+     272.7535358826611,
+     589.9284217615805
+    ],
+    [
+     487.27977928088285,
+     255.6003203987184,
+     634.2153435386258
+    ]
+   ],
+   "dist_um": [
+    6.5,
+    7.8
+   ],
+   "seg_mother": 161,
+   "seg_daughters": [
+    146,
+    182
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    86,
+    87,
+    88
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_2PASS_GUARDED",
+   "mother": 56,
+   "t": 110,
+   "daughters": [
+    159,
+    160
+   ],
+   "src": "DIVISION_RECOVERY confirmed",
+   "mc": [
+    252.0766149650588,
+    469.94649248825147,
+    265.0714772699603
+   ],
+   "dcs": [
+    [
+     219.91196603699072,
+     501.33656947278354,
+     247.03748436780097
+    ],
+    [
+     281.4051942849513,
+     436.396381359327,
+     291.475430631593
+    ]
+   ],
+   "dist_um": [
+    7.0,
+    7.5
+   ],
+   "seg_mother": 74,
+   "seg_daughters": [
+    69,
+    88
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_2PASS_GUARDED",
+   "mother": 73,
+   "t": 167,
+   "daughters": [
+    229,
+    230
+   ],
+   "src": "DIVISION_RECOVERY confirmed",
+   "mc": [
+    429.0304934767572,
+    480.2427433396141,
+    279.7978748777637
+   ],
+   "dcs": [
+    [
+     429.59507987220445,
+     429.1038338658147,
+     292.0391693290735
+    ],
+    [
+     429.3705767708143,
+     517.4160119373896,
+     245.40224739630915
+    ]
+   ],
+   "dist_um": [
+    7.6,
+    7.3
+   ],
+   "seg_mother": 128,
+   "seg_daughters": [
+    129,
+    134
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    28,
+    29,
+    30
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_2PASS_GUARDED",
+   "mother": 39,
+   "t": 205,
+   "daughters": [
+    340,
+    342
+   ],
+   "src": "DIVISION_RECOVERY confirmed / v4 yes",
+   "mc": [
+    186.6711894938695,
+    718.8595211807775,
+    628.996368179441
+   ],
+   "dcs": [
+    [
+     140.14287971683206,
+     715.8885342266608,
+     604.3345237342772
+    ],
+    [
+     232.3203542896839,
+     704.8196943383119,
+     648.2053143452588
+    ]
+   ],
+   "dist_um": [
+    7.6,
+    7.5
+   ],
+   "seg_mother": 65,
+   "seg_daughters": [
+    47,
+    84
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    71,
+    72,
+    73
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_2PASS_GUARDED",
+   "mother": 67,
+   "t": 235,
+   "daughters": [
+    440,
+    441
+   ],
+   "src": "DIVISION_RECOVERY confirmed / v4 yes",
+   "mc": [
+    521.5715958044577,
+    376.79083161640756,
+    393.11935755759504
+   ],
+   "dcs": [
+    [
+     511.0527214050766,
+     392.8502761745175,
+     449.20998572581146
+    ],
+    [
+     526.30854743083,
+     385.7623517786561,
+     348.07645750988144
+    ]
+   ],
+   "dist_um": [
+    8.6,
+    6.7
+   ],
+   "seg_mother": 198,
+   "seg_daughters": [
+    199,
+    204
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    96,
+    97,
+    98
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_COMPOSED2",
+   "mother": 147,
+   "t": 289,
+   "daughters": [
+    147,
+    511
+   ],
+   "src": "UNEXPLAINED_37 cell division",
+   "mc": [
+    181.03484265076287,
+    326.38286384296924,
+    635.9142034104398
+   ],
+   "dcs": [
+    [
+     191.59392335650068,
+     284.48673723139706,
+     609.6740100746031
+    ],
+    [
+     151.73510489510488,
+     373.2006993006993,
+     636.4865734265734
+    ]
+   ],
+   "dist_um": [
+    7.3,
+    8.0
+   ],
+   "seg_mother": 56,
+   "seg_daughters": [
+    70,
+    54
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    112,
+    113,
+    114
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_2PASS_GUARDED",
+   "mother": 21,
+   "t": 201,
+   "daughters": [
+    331,
+    332
+   ],
+   "src": "DIVISION_RECOVERY confirmed / v4 yes",
+   "mc": [
+    169.7983342753599,
+    430.8730425241879,
+    313.13736409881307
+   ],
+   "dcs": [
+    [
+     157.77718155576937,
+     487.2645622085708,
+     301.6057656724151
+    ],
+    [
+     186.23963150032012,
+     386.2871523084584,
+     315.7743828697446
+    ]
+   ],
+   "dist_um": [
+    8.5,
+    6.9
+   ],
+   "seg_mother": 52,
+   "seg_daughters": [
+    51,
+    62
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    68,
+    69,
+    70
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_TWOPASS",
+   "mother": 119,
+   "t": 206,
+   "daughters": [
+    344,
+    345
+   ],
+   "src": "RECOVERY_FINAL yes",
+   "mc": [
+    221.452192705039,
+    743.107210626186,
+    412.76697238035
+   ],
+   "dcs": [
+    [
+     221.56852960745175,
+     728.5771789753826,
+     365.75099800399204
+    ],
+    [
+     229.1351967573045,
+     750.1311433879413,
+     469.5364803242696
+    ]
+   ],
+   "dist_um": [
+    7.1,
+    8.4
+   ],
+   "seg_mother": 76,
+   "seg_daughters": [
+    78,
+    81
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    74,
+    75,
+    76
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_2PASS_GUARDED",
+   "mother": 47,
+   "t": 181,
+   "daughters": [
+    263,
+    264
+   ],
+   "src": "DIVISION_RECOVERY confirmed / v4 yes",
+   "mc": [
+    142.7304657159723,
+    517.0120079535216,
+    696.7681828067232
+   ],
+   "dcs": [
+    [
+     143.676428054953,
+     468.10867678958783,
+     696.9348517715113
+    ],
+    [
+     159.43222337842525,
+     566.0653139091224,
+     725.7202566770725
+    ]
+   ],
+   "dist_um": [
+    7.1,
+    8.6
+   ],
+   "seg_mother": 35,
+   "seg_daughters": [
+    40,
+    47
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    40,
+    41,
+    42
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_TWOPASS",
+   "mother": 97,
+   "t": 198,
+   "daughters": [
+    322,
+    323
+   ],
+   "src": "RECOVERY_FINAL yes",
+   "mc": [
+    297.0945333424902,
+    317.15071080282945,
+    272.2824325252387
+   ],
+   "dcs": [
+    [
+     245.26042661572748,
+     308.5588984399873,
+     269.0012734797835
+    ],
+    [
+     348.6669622152503,
+     338.21681898785977,
+     277.8208293547947
+    ]
+   ],
+   "dist_um": [
+    7.6,
+    8.1
+   ],
+   "seg_mother": 105,
+   "seg_daughters": [
+    93,
+    124
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    56,
+    57,
+    58
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_TWOPASS",
+   "mother": 11,
+   "t": 147,
+   "daughters": [
+    194,
+    195
+   ],
+   "src": "RECOVERY_FINAL yes",
+   "mc": [
+    124.53895044524505,
+    387.549486778601,
+    485.4237985181157
+   ],
+   "dcs": [
+    [
+     126.5757218621096,
+     376.1012080141426,
+     435.7994991160872
+    ],
+    [
+     134.23423578976448,
+     409.85354651564336,
+     538.4624283444989
+    ]
+   ],
+   "dist_um": [
+    7.4,
+    8.5
+   ],
+   "seg_mother": 25,
+   "seg_daughters": [
+    31,
+    34
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    16,
+    17,
+    18
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_TWOPASS",
+   "mother": 127,
+   "t": 148,
+   "daughters": [
+    200,
+    201
+   ],
+   "src": "RECOVERY_FINAL yes",
+   "mc": [
+    461.7823217524766,
+    684.4353704478862,
+    519.4704478861448
+   ],
+   "dcs": [
+    [
+     441.59763987061217,
+     700.6835389960465,
+     474.60183299389
+    ],
+    [
+     483.5321822007674,
+     676.563002846887,
+     572.7767669265999
+    ]
+   ],
+   "dist_um": [
+    7.5,
+    8.4
+   ],
+   "seg_mother": 131,
+   "seg_daughters": [
+    134,
+    150
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    19,
+    20,
+    21
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_2PASS_GUARDED",
+   "mother": 145,
+   "t": 108,
+   "daughters": [
+    154,
+    155
+   ],
+   "src": "DIVISION_RECOVERY confirmed",
+   "mc": [
+    130.67036810129167,
+    639.3389237759739,
+    375.0835503139838
+   ],
+   "dcs": [
+    [
+     134.28295349003358,
+     577.3799028363221,
+     362.36382796313495
+    ],
+    [
+     144.14273964408554,
+     683.3138178555406,
+     383.78084342754596
+    ]
+   ],
+   "dist_um": [
+    9.2,
+    6.8
+   ],
+   "seg_mother": 32,
+   "seg_daughters": [
+    36,
+    43
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_2PASS_GUARDED",
+   "mother": 37,
+   "t": 197,
+   "daughters": [
+    318,
+    319
+   ],
+   "src": "DIVISION_RECOVERY confirmed / v4 yes",
+   "mc": [
+    189.04155554743727,
+    311.4541519015088,
+    641.4162313228363
+   ],
+   "dcs": [
+    [
+     152.586536381337,
+     355.54362875892406,
+     629.3782000432682
+    ],
+    [
+     205.2177310697925,
+     263.00808407437347,
+     648.7628671517111
+    ]
+   ],
+   "dist_um": [
+    8.5,
+    7.5
+   ],
+   "seg_mother": 58,
+   "seg_daughters": [
+    49,
+    69
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    53,
+    54,
+    55
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_2PASS_GUARDED",
+   "mother": 45,
+   "t": 222,
+   "daughters": [
+    390,
+    392
+   ],
+   "src": "DIVISION_RECOVERY confirmed",
+   "mc": [
+    217.91657365379368,
+    696.4347173648833,
+    321.431120867128
+   ],
+   "dcs": [
+    [
+     177.37972854090737,
+     676.64817142139,
+     312.96550207364584
+    ],
+    [
+     281.32823981869376,
+     706.3218528947187,
+     321.7011537669116
+    ]
+   ],
+   "dist_um": [
+    6.7,
+    9.3
+   ],
+   "seg_mother": 70,
+   "seg_daughters": [
+    62,
+    107
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    77,
+    78,
+    79
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_2PASS_GUARDED",
+   "mother": 256,
+   "t": 225,
+   "daughters": [
+    405,
+    406
+   ],
+   "src": "DIVISION_RECOVERY confirmed / v4 yes",
+   "mc": [
+    472.4809635722679,
+    543.9326204465335,
+    696.6685076380728
+   ],
+   "dcs": [
+    [
+     440.99657894736845,
+     506.60723684210524,
+     671.3228947368422
+    ],
+    [
+     501.61382280557837,
+     566.9416529942575,
+     738.589212469237
+    ]
+   ],
+   "dist_um": [
+    8.0,
+    8.1
+   ],
+   "seg_mother": 171,
+   "seg_daughters": [
+    156,
+    185
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    83,
+    84,
+    85
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_TWOPASS",
+   "mother": 64,
+   "t": 142,
+   "daughters": [
+    188,
+    189
+   ],
+   "src": "RECOVERY_FINAL yes",
+   "mc": [
+    255.48949121267356,
+    492.6599495938252,
+    737.1674317603906
+   ],
+   "dcs": [
+    [
+     239.3656647753412,
+     537.1075755252261,
+     709.4510811225272
+    ],
+    [
+     244.15472222222223,
+     449.64375,
+     772.1829166666666
+    ]
+   ],
+   "dist_um": [
+    7.9,
+    8.2
+   ],
+   "seg_mother": 72,
+   "seg_daughters": [
+    71,
+    73
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    13,
+    14,
+    15
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_COMPOSED2",
+   "mother": 135,
+   "t": 192,
+   "daughters": [
+    135,
+    299
+   ],
+   "src": "UNEXPLAINED_37 cell division",
+   "mc": [
+    477.1168896832302,
+    701.0509959316134,
+    464.4439832561202
+   ],
+   "dcs": [
+    [
+     473.0511179862185,
+     693.3378568415131,
+     414.96603853185206
+    ],
+    [
+     458.40601545872073,
+     739.7284081998432,
+     508.4296516186849
+    ]
+   ],
+   "dist_um": [
+    7.3,
+    8.9
+   ],
+   "seg_mother": 159,
+   "seg_daughters": [
+    163,
+    158
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    47,
+    48,
+    49
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_TWOPASS",
+   "mother": 26,
+   "t": 284,
+   "daughters": [
+    496,
+    497
+   ],
+   "src": "RECOVERY_FINAL yes",
+   "mc": [
+    159.64652292315898,
+    678.8616047615037,
+    625.4783542491367
+   ],
+   "dcs": [
+    [
+     103.39759286775632,
+     687.3217533432393,
+     605.0227934621099
+    ],
+    [
+     195.20274095390857,
+     667.5814737934613,
+     661.5010850592065
+    ]
+   ],
+   "dist_um": [
+    8.8,
+    7.5
+   ],
+   "seg_mother": 53,
+   "seg_daughters": [
+    33,
+    71
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    103,
+    104,
+    105
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "FOLLOWUP3_FULL",
+   "mother": 88,
+   "t": 181,
+   "daughters": [
+    268,
+    521
+   ],
+   "src": "FOLLOWUP3 crossed_sisters_repaired yes",
+   "mc": [
+    365.9438940340297,
+    370.2234546629334,
+    708.3477816067198
+   ],
+   "dcs": [
+    [
+     403.13840839436915,
+     387.5462833099579,
+     749.8709417692587
+    ],
+    [
+     367.1965424984565,
+     387.9755093640667,
+     657.3640666803869
+    ]
+   ],
+   "dist_um": [
+    8.5,
+    7.8
+   ],
+   "seg_mother": 112,
+   "seg_daughters": [
+    133,
+    118
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    43,
+    44,
+    45
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_2PASS_GUARDED",
+   "mother": 12,
+   "t": 223,
+   "daughters": [
+    396,
+    397
+   ],
+   "src": "DIVISION_RECOVERY confirmed (v4 note names 412/414 -- geometry decides)",
+   "mc": [
+    157.65513686321245,
+    474.6947297731873,
+    329.29200953407866
+   ],
+   "dcs": [
+    [
+     124.63053083380673,
+     429.966893896358,
+     353.1753771381683
+    ],
+    [
+     181.6206021745191,
+     520.9364650125453,
+     317.4018120992473
+    ]
+   ],
+   "dist_um": [
+    8.8,
+    7.7
+   ],
+   "seg_mother": 42,
+   "seg_daughters": [
+    33,
+    55
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    80,
+    81,
+    82
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_2PASS_GUARDED",
+   "mother": 6,
+   "t": 171,
+   "daughters": [
+    244,
+    245
+   ],
+   "src": "DIVISION_RECOVERY confirmed",
+   "mc": [
+    183.5200915701589,
+    464.039078911931,
+    308.3173983301912
+   ],
+   "dcs": [
+    [
+     137.484126984127,
+     438.6454901075754,
+     338.637666440984
+    ],
+    [
+     218.40368312317446,
+     486.77057063475104,
+     274.1214290802878
+    ]
+   ],
+   "dist_um": [
+    8.8,
+    7.8
+   ],
+   "seg_mother": 48,
+   "seg_daughters": [
+    34,
+    62
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    34,
+    35,
+    36
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_2PASS_GUARDED",
+   "mother": 408,
+   "t": 231,
+   "daughters": [
+    430,
+    431
+   ],
+   "src": "DIVISION_RECOVERY confirmed / v4 yes",
+   "mc": [
+    362.03806039643473,
+    520.3517493680989,
+    218.5369828388985
+   ],
+   "dcs": [
+    [
+     351.5218814885801,
+     469.04677101634456,
+     208.94231485918118
+    ],
+    [
+     364.1369161868202,
+     580.2817231819151,
+     201.0505438259757
+    ]
+   ],
+   "dist_um": [
+    7.7,
+    9.1
+   ],
+   "seg_mother": 130,
+   "seg_daughters": [
+    133,
+    137
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    93,
+    94,
+    95
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_COMPOSED2",
+   "mother": 34,
+   "t": 198,
+   "daughters": [
+    34,
+    321
+   ],
+   "src": "UNEXPLAINED_37 cell division",
+   "mc": [
+    117.68840430990251,
+    646.9448948178554,
+    599.4982042072858
+   ],
+   "dcs": [
+    [
+     72.82488994731905,
+     635.9197878328642,
+     597.6288157609872
+    ],
+    [
+     171.832054217986,
+     630.1564956365662,
+     639.4083369437395
+    ]
+   ],
+   "dist_um": [
+    6.7,
+    10.1
+   ],
+   "seg_mother": 32,
+   "seg_daughters": [
+    13,
+    60
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    59,
+    60,
+    61
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_COMPOSED2",
+   "mother": 137,
+   "t": 199,
+   "daughters": [
+    328,
+    253
+   ],
+   "src": "UNEXPLAINED_37 cell division",
+   "mc": [
+    483.8491931369653,
+    685.4119566092957,
+    371.70371613457564
+   ],
+   "dcs": [
+    [
+     440.3534477585069,
+     710.1495228950369,
+     332.09683130288664
+    ],
+    [
+     504.54667609618105,
+     641.9620462046205,
+     390.70497406883544
+    ]
+   ],
+   "dist_um": [
+    9.3,
+    7.5
+   ],
+   "seg_mother": 175,
+   "seg_daughters": [
+    159,
+    191
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    62,
+    63,
+    64
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_COMPOSED2",
+   "mother": 35,
+   "t": 289,
+   "daughters": [
+    35,
+    512
+   ],
+   "src": "UNEXPLAINED_37 cell division",
+   "mc": [
+    218.48711740926657,
+    213.35011772022565,
+    379.34820754297897
+   ],
+   "dcs": [
+    [
+     246.8197437390798,
+     215.9656377402446,
+     333.57935352358766
+    ],
+    [
+     184.94812065236454,
+     229.29815280294616,
+     429.2755889401999
+    ]
+   ],
+   "dist_um": [
+    7.8,
+    9.0
+   ],
+   "seg_mother": 79,
+   "seg_daughters": [
+    93,
+    65
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    115,
+    116,
+    117
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_TWOPASS",
+   "mother": 44,
+   "t": 130,
+   "daughters": [
+    173,
+    174
+   ],
+   "src": "RECOVERY_FINAL yes",
+   "mc": [
+    162.13210702341138,
+    357.5670135017961,
+    298.0998389694042
+   ],
+   "dcs": [
+    [
+     140.48749605304704,
+     372.52172402904955,
+     357.36251973476476
+    ],
+    [
+     201.17366647222764,
+     330.89004472098,
+     275.4206040572947
+    ]
+   ],
+   "dist_um": [
+    9.4,
+    7.6
+   ],
+   "seg_mother": 41,
+   "seg_daughters": [
+    34,
+    54
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_2PASS_GUARDED",
+   "mother": 38,
+   "t": 275,
+   "daughters": [
+    482,
+    483
+   ],
+   "src": "DIVISION_RECOVERY confirmed / v4 yes",
+   "mc": [
+    145.4032154855223,
+    319.4305391137418,
+    426.8996800511918
+   ],
+   "dcs": [
+    [
+     136.52071602363574,
+     338.64487313173447,
+     368.708133472367
+    ],
+    [
+     158.4700230021518,
+     290.1353787935,
+     472.9956592713512
+    ]
+   ],
+   "dist_um": [
+    9.0,
+    8.1
+   ],
+   "seg_mother": 46,
+   "seg_daughters": [
+    46,
+    54
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    100,
+    101,
+    102
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_2PASS_GUARDED",
+   "mother": 206,
+   "t": 160,
+   "daughters": [
+    215,
+    216
+   ],
+   "src": "DIVISION_RECOVERY confirmed / v4 yes",
+   "mc": [
+    526.8083634550667,
+    507.21120528480617,
+    377.6534694895034
+   ],
+   "dcs": [
+    [
+     514.3957877000843,
+     569.1249368155013,
+     354.6447346251053
+    ],
+    [
+     530.7091365196726,
+     475.1207703044249,
+     418.14178203628956
+    ]
+   ],
+   "dist_um": [
+    9.7,
+    7.5
+   ],
+   "seg_mother": 164,
+   "seg_daughters": [
+    161,
+    164
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    22,
+    23,
+    24
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_2PASS_GUARDED",
+   "mother": 311,
+   "t": 199,
+   "daughters": [
+    326,
+    327
+   ],
+   "src": "DIVISION_RECOVERY confirmed",
+   "mc": [
+    347.0327385377943,
+    766.8632218091698,
+    539.9002478314746
+   ],
+   "dcs": [
+    [
+     300.93739224826,
+     790.7329353170296,
+     562.8796692420663
+    ],
+    [
+     404.5157524878555,
+     741.9107437626751,
+     540.3336084516342
+    ]
+   ],
+   "dist_um": [
+    8.2,
+    9.1
+   ],
+   "seg_mother": 119,
+   "seg_daughters": [
+    111,
+    149
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    65,
+    66,
+    67
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_2PASS_GUARDED",
+   "mother": 63,
+   "t": 288,
+   "daughters": [
+    512,
+    513
+   ],
+   "src": "DIVISION_RECOVERY confirmed",
+   "mc": [
+    522.1051021736301,
+    353.63204477417673,
+    619.7796759078485
+   ],
+   "dcs": [
+    [
+     515.912599210153,
+     321.18041869560216,
+     575.8150569380008
+    ],
+    [
+     528.0700435213513,
+     392.1249407506356,
+     672.1345930107295
+    ]
+   ],
+   "dist_um": [
+    8.0,
+    9.5
+   ],
+   "seg_mother": 198,
+   "seg_daughters": [
+    194,
+    201
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    109,
+    110,
+    111
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_2PASS_GUARDED",
+   "mother": 66,
+   "t": 193,
+   "daughters": [
+    303,
+    304
+   ],
+   "src": "DIVISION_RECOVERY confirmed",
+   "mc": [
+    263.0545332136445,
+    287.48150807899464,
+    672.0675942549371
+   ],
+   "dcs": [
+    [
+     205.35737927773508,
+     314.45224304036884,
+     697.4845735563567
+    ],
+    [
+     288.19605825550104,
+     250.31383568149437,
+     635.0656165901536
+    ]
+   ],
+   "dist_um": [
+    9.9,
+    8.4
+   ],
+   "seg_mother": 85,
+   "seg_daughters": [
+    73,
+    98
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    50,
+    51,
+    52
+   ]
+  },
+  {
+   "kind": "division",
+   "run": "VALIDATE_TWOPASS",
+   "mother": 61,
+   "t": 228,
+   "daughters": [
+    418,
+    419
+   ],
+   "src": "RECOVERY_FINAL yes",
+   "mc": [
+    358.27066965955856,
+    546.6603067714179,
+    792.4170096021948
+   ],
+   "dcs": [
+    [
+     334.1991538702601,
+     512.666562206205,
+     831.0330617361328
+    ],
+    [
+     403.57411587659897,
+     593.6541259092049,
+     758.5223225482819
+    ]
+   ],
+   "dist_um": [
+    8.2,
+    10.7
+   ],
+   "seg_mother": 125,
+   "seg_daughters": [
+    125,
+    146
+   ],
+   "daughters_same_input_object": false,
+   "gt_labels": [
+    89,
+    90,
+    91
+   ]
+  }
+ ],
+ "dropped": [
+  [
+   "VALIDATE_2PASS_GUARDED",
+   "12",
+   "226",
+   "[412, 414]",
+   "v4 note: mitotic 12 split into 412 414",
+   "mother has no detection at T"
+  ],
+  [
+   "VALIDATE_2PASS_GUARDED",
+   "389",
+   "223",
+   "[396, 397]",
+   "v4 note: mitotic 389 split into 396 397",
+   "daughter 67.9 um from mother"
+  ],
+  [
+   "VALIDATE_2PASS_GUARDED",
+   "18",
+   "297",
+   "[522, 524]",
+   "v4 dangling_child_ref yes",
+   "daughters not both present at T+1"
+  ],
+  [
+   "VALIDATE_COMPOSED2",
+   "124",
+   "100",
+   "[139, 140]",
+   "UNEXPLAINED_37 cell division",
+   "mother id not in run"
+  ],
+  [
+   "VALIDATE_COMPOSED2",
+   "77",
+   "101",
+   "[141, 142]",
+   "UNEXPLAINED_37 cell division",
+   "mother id not in run"
+  ],
+  [
+   "VALIDATE_COMPOSED2",
+   "57",
+   "156",
+   "[207, 208]",
+   "UNEXPLAINED_37 cell division",
+   "daughters not both present at T+1"
+  ],
+  [
+   "VALIDATE_COMPOSED2",
+   "16",
+   "189",
+   "[284, 285]",
+   "UNEXPLAINED_37 cell division",
+   "daughters not both present at T+1"
+  ],
+  [
+   "VALIDATE_COMPOSED2",
+   "117",
+   "204",
+   "[337, 338]",
+   "UNEXPLAINED_37 cell division",
+   "daughters not both present at T+1"
+  ],
+  [
+   "VALIDATE_COMPOSED2",
+   "30",
+   "226",
+   "[409, 410]",
+   "UNEXPLAINED_37 cell division",
+   "daughters not both present at T+1"
+  ]
+ ]
+}

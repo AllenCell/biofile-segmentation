@@ -1,0 +1,13 @@
+3.13.13 numpy 2.4.6 pandas 2.3.3 scipy 1.18.0 tifffile 2026.8.16 skimage 0.26.0
+2026.8.16
+bfs_figures from $WORKSPACE/rescore/src/bfs_figures/__init__.py
+F2-L-S08 18.7 s
+   F2-L-S08 stack_scores.csv rerun 2a4e403aaadbd2ff archived 2a4e403aaadbd2ff IDENTICAL
+   F2-L-S08 ap.csv rerun f6e15345188e8d8f archived f6e15345188e8d8f IDENTICAL
+   F2-L-S08 objects.csv.gz rerun cc45c5f1f793d46c archived 606203735cf98f07 DIFFERENT
+F2-H-S21 138.3 s
+   F2-H-S21 stack_scores.csv rerun c9738895bccd960f archived c9738895bccd960f IDENTICAL
+   F2-H-S21 ap.csv rerun 3cc0881eed87cfda archived 3cc0881eed87cfda IDENTICAL
+   F2-H-S21 objects.csv.gz rerun a0fa64e57633fbd5 archived 0595df023234e84b DIFFERENT
+F2-L-S08 objects.csv decompressed rerun=f112bb7b8b49e192 archived=f112bb7b8b49e192 IDENTICAL
+F2-H-S21 objects.csv decompressed rerun=fe1dfce207404293 archived=fe1dfce207404293 IDENTICAL

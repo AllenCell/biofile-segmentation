@@ -1,0 +1,998 @@
+{
+ "/mnt/d/BFS_tracking_figure/paper_params/fig4/F4_CAAX_cpdino_cellpose.csv": {
+  "figure": "fig4",
+  "source": "/mnt/f/BFS_figure4_ablation_20260923/jobs/F3_cpdino_br_00/runs/cpdino/F3-H-S00/a3.09_p-6_normal/processing_parameters.csv",
+  "source_sha256": "4ea3ea643ea86ef0800eb1658f5744b1fc54b2a3c9ee64dc5274721d90d08436",
+  "seg_tile_grid": "cellpose",
+  "note": "Figure 4 matched ablation, CAAX cells, fine-tuned cpdino. Used unchanged for all four stages (raw, br, br_atten, restored): the 188 published job CSVs of this configuration (47 records x 4 stages) are identical except project_root / seg_gpu_device(s). The stage is NOT selected by this CSV (seg_nuclei_input_source names the denoised chain in every arm): the worker passes the stage image explicitly (run_overrides). raw/restored masks are the reused Fig 3 matched-benchmark masks under /mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_<raw|restored>_*/; br/br_atten masks are under /mnt/f/BFS_figure4_ablation_20260923/jobs/F3_cpdino_<br|br_atten>_*/runs/<model>/<record>/a3.09_p-6_normal/cell.tif (the scored mask; nuclei.tif and *_before_harmonization.tif alongside). source_sha256 is of the CRLF->LF text, as for the Fig 2/3 entries.",
+  "seg_tile_grid_halo": false,
+  "run_overrides": {
+   "nuclei_input_override": "the stage image <root>/preprocessed/<Raw_Crop|BROffsetCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Denoised_Crop>/<scene>/<scene>_C1_T0001.tif (F2-H raw/restored read the byte-identical copies in Training/Raw_Crop_nuclei_train and Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_train). Path + sha256 per record: provenance/stage_inputs.json (br, br_atten); each reused result.json input_path/input_sha256 (raw, restored)",
+   "cyto_input_override": "the same-stage CAAX image <scene>_C0_T0001.tif (same sources)",
+   "nuclei_cp_model/cyto_cp_model": "CellposeModel pre-loaded from the CSV weights path and compiled by bfs2.segmentation.trt_compile.compile_model_trt(cache_dir=/mnt/f/BFS_final_figures_20260921/engines/cpdino_nuclei and cpdino_cell, batch_size=seg_batch_size, use_bfloat16=seg_use_bfloat16): the FP16 .plan engines built 2026-09-21 and reused unchanged; the worker refused any non-TRT fallback",
+   "mask_dynamics": "publication CachedModel wrapper on both nets: model.eval(compute_masks=False), then model._compute_masks with the flow_threshold / cellprob_threshold / min_size BFS passed (cell 0.0 / -6 / 2000; guiding nuclei 0.0 / -3 / 200) and niter = the BFS niter, or 200 when BFS passed 0 (cell 200, nuclei 1000), do_3D=True; recorded per case in result.json eval_calls. regen_test/tools/regen.py --wrapper cached re-applies it",
+   "output": "output_dir_override=<job>/runs/...; masks re-saved losslessly by caax_parameter_sweep.compressed_mask with the record voxel spacing",
+   "bfs2_source": "/mnt/c/dev/BFS_cell_fragment_harmonization/BFS @ ef0a2c2b37f9 (branch feat/cell-fragment-harmonization, v2.33.0-40-gef0a2c2; not contained in origin/main or any remote-tracking ref of that clone); interpreter C:/dev/BFS2_2.34.0_3.13/BFS/.venv, native Windows"
+  },
+  "run_overrides_source": "/mnt/f/BFS_figure4_ablation_20260923/publication_caax_worker.py",
+  "run_overrides_source_sha256": "7b37b7eaddbfc30677baa669b31fa20df4392620321e3d5a3fa63b3910f06007",
+  "note_run_overrides": "Every parameter override the worker applied (seg_use_tensorrt, seg_downsample=2, anisotropy 3.09, thresholds, GPU placement, and the per-record seg_roi_enable / seg_flow_enable_percentile_stretch) is already in the job CSV, which the worker writes after applying them. run_overrides lists call arguments outside the CSV. Scheduler: run_final_benchmark.py supervise. sha256 of the three workers: /mnt/f/BFS_figure4_ablation_20260923/provenance/runtime_hashes.json. raw/restored masks were made by the Fig 2/3 benchmark workers in /mnt/f/BFS_final_figures_20260921 (same BFS source hashes: provenance/source_hashes.json).",
+  "applies_to": {
+   "records": [
+    "F3-H-S00",
+    "F3-H-S01",
+    "F3-H-S02",
+    "F3-H-S03",
+    "F3-H-S04",
+    "F3-H-S05",
+    "F3-H-S06",
+    "F3-H-S07",
+    "F3-H-S08",
+    "F3-H-S09",
+    "F3-H-S11",
+    "F3-H-S12",
+    "F3-H-S13",
+    "F3-H-S14",
+    "F3-H-S15",
+    "F3-H-S16",
+    "F3-H-S17",
+    "F3-H-S18",
+    "F3-H-S19",
+    "F3-H-S20",
+    "F3-H-S21",
+    "F3-H-S22",
+    "F3-H-S23",
+    "F3-H-S24",
+    "F3-L-S00",
+    "F3-L-S01",
+    "F3-L-S02",
+    "F3-L-S03",
+    "F3-L-S04",
+    "F3-L-S05",
+    "F3-L-S06",
+    "F3-L-S07",
+    "F3-L-S08",
+    "F3-L-S09",
+    "F3-L-S10",
+    "F3-L-S11",
+    "F3-L-S12",
+    "F3-L-S13",
+    "F3-L-S15",
+    "F3-L-S16",
+    "F3-L-S17",
+    "F3-L-S18",
+    "F3-L-S19",
+    "F3-L-S20",
+    "F3-L-S21",
+    "F3-L-S22",
+    "F3-L-S23"
+   ],
+   "stages": [
+    "br",
+    "br_atten",
+    "raw",
+    "restored"
+   ],
+   "n_job_csvs": 188
+  },
+  "use": "REPRODUCTION of the published masks' configuration (cellpose grid, as the published run). Figure 4 masks were never regenerated to check bit-exactness; regen_test covered only Fig 2/3 cpdino restored on 5 stacks."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig4/F4_CAAX_cpdino_anchored.csv": {
+  "figure": "fig4",
+  "source": "/mnt/f/BFS_figure4_ablation_20260923/jobs/F3_cpdino_br_00/runs/cpdino/F3-H-S00/a3.09_p-6_normal/processing_parameters.csv",
+  "source_sha256": "4ea3ea643ea86ef0800eb1658f5744b1fc54b2a3c9ee64dc5274721d90d08436",
+  "seg_tile_grid": "anchored",
+  "note": "Figure 4 matched ablation, CAAX cells, fine-tuned cpdino. Used unchanged for all four stages (raw, br, br_atten, restored): the 188 published job CSVs of this configuration (47 records x 4 stages) are identical except project_root / seg_gpu_device(s). The stage is NOT selected by this CSV (seg_nuclei_input_source names the denoised chain in every arm): the worker passes the stage image explicitly (run_overrides). raw/restored masks are the reused Fig 3 matched-benchmark masks under /mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_<raw|restored>_*/; br/br_atten masks are under /mnt/f/BFS_figure4_ablation_20260923/jobs/F3_cpdino_<br|br_atten>_*/runs/<model>/<record>/a3.09_p-6_normal/cell.tif (the scored mask; nuclei.tif and *_before_harmonization.tif alongside). source_sha256 is of the CRLF->LF text, as for the Fig 2/3 entries.",
+  "seg_tile_grid_halo": false,
+  "run_overrides": {
+   "nuclei_input_override": "the stage image <root>/preprocessed/<Raw_Crop|BROffsetCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Denoised_Crop>/<scene>/<scene>_C1_T0001.tif (F2-H raw/restored read the byte-identical copies in Training/Raw_Crop_nuclei_train and Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_train). Path + sha256 per record: provenance/stage_inputs.json (br, br_atten); each reused result.json input_path/input_sha256 (raw, restored)",
+   "cyto_input_override": "the same-stage CAAX image <scene>_C0_T0001.tif (same sources)",
+   "nuclei_cp_model/cyto_cp_model": "CellposeModel pre-loaded from the CSV weights path and compiled by bfs2.segmentation.trt_compile.compile_model_trt(cache_dir=/mnt/f/BFS_final_figures_20260921/engines/cpdino_nuclei and cpdino_cell, batch_size=seg_batch_size, use_bfloat16=seg_use_bfloat16): the FP16 .plan engines built 2026-09-21 and reused unchanged; the worker refused any non-TRT fallback",
+   "mask_dynamics": "publication CachedModel wrapper on both nets: model.eval(compute_masks=False), then model._compute_masks with the flow_threshold / cellprob_threshold / min_size BFS passed (cell 0.0 / -6 / 2000; guiding nuclei 0.0 / -3 / 200) and niter = the BFS niter, or 200 when BFS passed 0 (cell 200, nuclei 1000), do_3D=True; recorded per case in result.json eval_calls. regen_test/tools/regen.py --wrapper cached re-applies it",
+   "output": "output_dir_override=<job>/runs/...; masks re-saved losslessly by caax_parameter_sweep.compressed_mask with the record voxel spacing",
+   "bfs2_source": "/mnt/c/dev/BFS_cell_fragment_harmonization/BFS @ ef0a2c2b37f9 (branch feat/cell-fragment-harmonization, v2.33.0-40-gef0a2c2; not contained in origin/main or any remote-tracking ref of that clone); interpreter C:/dev/BFS2_2.34.0_3.13/BFS/.venv, native Windows"
+  },
+  "run_overrides_source": "/mnt/f/BFS_figure4_ablation_20260923/publication_caax_worker.py",
+  "run_overrides_source_sha256": "7b37b7eaddbfc30677baa669b31fa20df4392620321e3d5a3fa63b3910f06007",
+  "note_run_overrides": "Every parameter override the worker applied (seg_use_tensorrt, seg_downsample=2, anisotropy 3.09, thresholds, GPU placement, and the per-record seg_roi_enable / seg_flow_enable_percentile_stretch) is already in the job CSV, which the worker writes after applying them. run_overrides lists call arguments outside the CSV. Scheduler: run_final_benchmark.py supervise. sha256 of the three workers: /mnt/f/BFS_figure4_ablation_20260923/provenance/runtime_hashes.json. raw/restored masks were made by the Fig 2/3 benchmark workers in /mnt/f/BFS_final_figures_20260921 (same BFS source hashes: provenance/source_hashes.json).",
+  "applies_to": {
+   "records": [
+    "F3-H-S00",
+    "F3-H-S01",
+    "F3-H-S02",
+    "F3-H-S03",
+    "F3-H-S04",
+    "F3-H-S05",
+    "F3-H-S06",
+    "F3-H-S07",
+    "F3-H-S08",
+    "F3-H-S09",
+    "F3-H-S11",
+    "F3-H-S12",
+    "F3-H-S13",
+    "F3-H-S14",
+    "F3-H-S15",
+    "F3-H-S16",
+    "F3-H-S17",
+    "F3-H-S18",
+    "F3-H-S19",
+    "F3-H-S20",
+    "F3-H-S21",
+    "F3-H-S22",
+    "F3-H-S23",
+    "F3-H-S24",
+    "F3-L-S00",
+    "F3-L-S01",
+    "F3-L-S02",
+    "F3-L-S03",
+    "F3-L-S04",
+    "F3-L-S05",
+    "F3-L-S06",
+    "F3-L-S07",
+    "F3-L-S08",
+    "F3-L-S09",
+    "F3-L-S10",
+    "F3-L-S11",
+    "F3-L-S12",
+    "F3-L-S13",
+    "F3-L-S15",
+    "F3-L-S16",
+    "F3-L-S17",
+    "F3-L-S18",
+    "F3-L-S19",
+    "F3-L-S20",
+    "F3-L-S21",
+    "F3-L-S22",
+    "F3-L-S23"
+   ],
+   "stages": [
+    "br",
+    "br_atten",
+    "raw",
+    "restored"
+   ],
+   "n_job_csvs": 188
+  },
+  "use": "FOR NEW WORK only (anchored, the new default): not for regenerating the paper figures, whose masks are kept as published."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig4/F4_CAAX_cpdino_noROI_cellpose.csv": {
+  "figure": "fig4",
+  "source": "/mnt/f/BFS_figure4_ablation_20260923/jobs/F3_cpdino_br_30/runs/cpdino/F3-L-S14/a3.09_p-6_normal/processing_parameters.csv",
+  "source_sha256": "358edee88d287d460e5603f7c96b6a29b17e01c2ee604457079b2f28daaa356c",
+  "seg_tile_grid": "cellpose",
+  "note": "Figure 4 matched ablation, CAAX cells, fine-tuned cpdino. Used unchanged for all four stages (raw, br, br_atten, restored): the 12 published job CSVs of this configuration (3 records x 4 stages) are identical except project_root / seg_gpu_device(s) and the casing of seg_roi_enable (False/false). The stage is NOT selected by this CSV (seg_nuclei_input_source names the denoised chain in every arm): the worker passes the stage image explicitly (run_overrides). raw/restored masks are the reused Fig 3 matched-benchmark masks under /mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_<raw|restored>_*/; br/br_atten masks are under /mnt/f/BFS_figure4_ablation_20260923/jobs/F3_cpdino_<br|br_atten>_*/runs/<model>/<record>/a3.09_p-6_normal/cell.tif (the scored mask; nuclei.tif and *_before_harmonization.tif alongside). source_sha256 is of the CRLF->LF text, as for the Fig 2/3 entries. F3-H-S10: all four stages come from the full-field (seg_roi_enable=false) correction jobs (repairs/F3-H-S10_full_field/R_* and diagnostics/roi_control_F3-H-S10/D_*), scored against the unchanged original reference.",
+  "seg_tile_grid_halo": false,
+  "run_overrides": {
+   "nuclei_input_override": "the stage image <root>/preprocessed/<Raw_Crop|BROffsetCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Denoised_Crop>/<scene>/<scene>_C1_T0001.tif (F2-H raw/restored read the byte-identical copies in Training/Raw_Crop_nuclei_train and Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_train). Path + sha256 per record: provenance/stage_inputs.json (br, br_atten); each reused result.json input_path/input_sha256 (raw, restored)",
+   "cyto_input_override": "the same-stage CAAX image <scene>_C0_T0001.tif (same sources)",
+   "nuclei_cp_model/cyto_cp_model": "CellposeModel pre-loaded from the CSV weights path and compiled by bfs2.segmentation.trt_compile.compile_model_trt(cache_dir=/mnt/f/BFS_final_figures_20260921/engines/cpdino_nuclei and cpdino_cell, batch_size=seg_batch_size, use_bfloat16=seg_use_bfloat16): the FP16 .plan engines built 2026-09-21 and reused unchanged; the worker refused any non-TRT fallback",
+   "mask_dynamics": "publication CachedModel wrapper on both nets: model.eval(compute_masks=False), then model._compute_masks with the flow_threshold / cellprob_threshold / min_size BFS passed (cell 0.0 / -6 / 2000; guiding nuclei 0.0 / -3 / 200) and niter = the BFS niter, or 200 when BFS passed 0 (cell 200, nuclei 1000), do_3D=True; recorded per case in result.json eval_calls. regen_test/tools/regen.py --wrapper cached re-applies it",
+   "output": "output_dir_override=<job>/runs/...; masks re-saved losslessly by caax_parameter_sweep.compressed_mask with the record voxel spacing",
+   "bfs2_source": "/mnt/c/dev/BFS_cell_fragment_harmonization/BFS @ ef0a2c2b37f9 (branch feat/cell-fragment-harmonization, v2.33.0-40-gef0a2c2; not contained in origin/main or any remote-tracking ref of that clone); interpreter C:/dev/BFS2_2.34.0_3.13/BFS/.venv, native Windows"
+  },
+  "run_overrides_source": "/mnt/f/BFS_figure4_ablation_20260923/publication_caax_worker.py",
+  "run_overrides_source_sha256": "7b37b7eaddbfc30677baa669b31fa20df4392620321e3d5a3fa63b3910f06007",
+  "note_run_overrides": "Every parameter override the worker applied (seg_use_tensorrt, seg_downsample=2, anisotropy 3.09, thresholds, GPU placement, and the per-record seg_roi_enable / seg_flow_enable_percentile_stretch) is already in the job CSV, which the worker writes after applying them. run_overrides lists call arguments outside the CSV. Scheduler: run_final_benchmark.py supervise. sha256 of the three workers: /mnt/f/BFS_figure4_ablation_20260923/provenance/runtime_hashes.json. raw/restored masks were made by the Fig 2/3 benchmark workers in /mnt/f/BFS_final_figures_20260921 (same BFS source hashes: provenance/source_hashes.json).",
+  "applies_to": {
+   "records": [
+    "F3-H-S10",
+    "F3-L-S14",
+    "F3-L-S24"
+   ],
+   "stages": [
+    "br",
+    "br_atten",
+    "raw",
+    "restored"
+   ],
+   "n_job_csvs": 12
+  },
+  "use": "REPRODUCTION of the published masks' configuration (cellpose grid, as the published run). Figure 4 masks were never regenerated to check bit-exactness; regen_test covered only Fig 2/3 cpdino restored on 5 stacks."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig4/F4_CAAX_cpdino_noROI_anchored.csv": {
+  "figure": "fig4",
+  "source": "/mnt/f/BFS_figure4_ablation_20260923/jobs/F3_cpdino_br_30/runs/cpdino/F3-L-S14/a3.09_p-6_normal/processing_parameters.csv",
+  "source_sha256": "358edee88d287d460e5603f7c96b6a29b17e01c2ee604457079b2f28daaa356c",
+  "seg_tile_grid": "anchored",
+  "note": "Figure 4 matched ablation, CAAX cells, fine-tuned cpdino. Used unchanged for all four stages (raw, br, br_atten, restored): the 12 published job CSVs of this configuration (3 records x 4 stages) are identical except project_root / seg_gpu_device(s) and the casing of seg_roi_enable (False/false). The stage is NOT selected by this CSV (seg_nuclei_input_source names the denoised chain in every arm): the worker passes the stage image explicitly (run_overrides). raw/restored masks are the reused Fig 3 matched-benchmark masks under /mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_<raw|restored>_*/; br/br_atten masks are under /mnt/f/BFS_figure4_ablation_20260923/jobs/F3_cpdino_<br|br_atten>_*/runs/<model>/<record>/a3.09_p-6_normal/cell.tif (the scored mask; nuclei.tif and *_before_harmonization.tif alongside). source_sha256 is of the CRLF->LF text, as for the Fig 2/3 entries. F3-H-S10: all four stages come from the full-field (seg_roi_enable=false) correction jobs (repairs/F3-H-S10_full_field/R_* and diagnostics/roi_control_F3-H-S10/D_*), scored against the unchanged original reference.",
+  "seg_tile_grid_halo": false,
+  "run_overrides": {
+   "nuclei_input_override": "the stage image <root>/preprocessed/<Raw_Crop|BROffsetCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Denoised_Crop>/<scene>/<scene>_C1_T0001.tif (F2-H raw/restored read the byte-identical copies in Training/Raw_Crop_nuclei_train and Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_train). Path + sha256 per record: provenance/stage_inputs.json (br, br_atten); each reused result.json input_path/input_sha256 (raw, restored)",
+   "cyto_input_override": "the same-stage CAAX image <scene>_C0_T0001.tif (same sources)",
+   "nuclei_cp_model/cyto_cp_model": "CellposeModel pre-loaded from the CSV weights path and compiled by bfs2.segmentation.trt_compile.compile_model_trt(cache_dir=/mnt/f/BFS_final_figures_20260921/engines/cpdino_nuclei and cpdino_cell, batch_size=seg_batch_size, use_bfloat16=seg_use_bfloat16): the FP16 .plan engines built 2026-09-21 and reused unchanged; the worker refused any non-TRT fallback",
+   "mask_dynamics": "publication CachedModel wrapper on both nets: model.eval(compute_masks=False), then model._compute_masks with the flow_threshold / cellprob_threshold / min_size BFS passed (cell 0.0 / -6 / 2000; guiding nuclei 0.0 / -3 / 200) and niter = the BFS niter, or 200 when BFS passed 0 (cell 200, nuclei 1000), do_3D=True; recorded per case in result.json eval_calls. regen_test/tools/regen.py --wrapper cached re-applies it",
+   "output": "output_dir_override=<job>/runs/...; masks re-saved losslessly by caax_parameter_sweep.compressed_mask with the record voxel spacing",
+   "bfs2_source": "/mnt/c/dev/BFS_cell_fragment_harmonization/BFS @ ef0a2c2b37f9 (branch feat/cell-fragment-harmonization, v2.33.0-40-gef0a2c2; not contained in origin/main or any remote-tracking ref of that clone); interpreter C:/dev/BFS2_2.34.0_3.13/BFS/.venv, native Windows"
+  },
+  "run_overrides_source": "/mnt/f/BFS_figure4_ablation_20260923/publication_caax_worker.py",
+  "run_overrides_source_sha256": "7b37b7eaddbfc30677baa669b31fa20df4392620321e3d5a3fa63b3910f06007",
+  "note_run_overrides": "Every parameter override the worker applied (seg_use_tensorrt, seg_downsample=2, anisotropy 3.09, thresholds, GPU placement, and the per-record seg_roi_enable / seg_flow_enable_percentile_stretch) is already in the job CSV, which the worker writes after applying them. run_overrides lists call arguments outside the CSV. Scheduler: run_final_benchmark.py supervise. sha256 of the three workers: /mnt/f/BFS_figure4_ablation_20260923/provenance/runtime_hashes.json. raw/restored masks were made by the Fig 2/3 benchmark workers in /mnt/f/BFS_final_figures_20260921 (same BFS source hashes: provenance/source_hashes.json).",
+  "applies_to": {
+   "records": [
+    "F3-H-S10",
+    "F3-L-S14",
+    "F3-L-S24"
+   ],
+   "stages": [
+    "br",
+    "br_atten",
+    "raw",
+    "restored"
+   ],
+   "n_job_csvs": 12
+  },
+  "use": "FOR NEW WORK only (anchored, the new default): not for regenerating the paper figures, whose masks are kept as published."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig4/F4_CAAX_cpsam_cellpose.csv": {
+  "figure": "fig4",
+  "source": "/mnt/f/BFS_figure4_ablation_20260923/jobs/F3_cpsam_br_00/runs/cpsam/F3-H-S00/a3.09_p-6_normal/processing_parameters.csv",
+  "source_sha256": "f513a207d9c160b79f75327974ec6452c1ce0b9f2241ef909a45526711e3669c",
+  "seg_tile_grid": "cellpose",
+  "note": "Figure 4 matched ablation, CAAX cells, fine-tuned cpsam. Used unchanged for all four stages (raw, br, br_atten, restored): the 188 published job CSVs of this configuration (47 records x 4 stages) are identical except project_root / seg_gpu_device(s). The stage is NOT selected by this CSV (seg_nuclei_input_source names the denoised chain in every arm): the worker passes the stage image explicitly (run_overrides). raw/restored masks are the reused Fig 3 matched-benchmark masks under /mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_<raw|restored>_*/; br/br_atten masks are under /mnt/f/BFS_figure4_ablation_20260923/jobs/F3_cpsam_<br|br_atten>_*/runs/<model>/<record>/a3.09_p-6_normal/cell.tif (the scored mask; nuclei.tif and *_before_harmonization.tif alongside). source_sha256 is of the CRLF->LF text, as for the Fig 2/3 entries.",
+  "seg_tile_grid_halo": false,
+  "run_overrides": {
+   "nuclei_input_override": "the stage image <root>/preprocessed/<Raw_Crop|BROffsetCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Denoised_Crop>/<scene>/<scene>_C1_T0001.tif (F2-H raw/restored read the byte-identical copies in Training/Raw_Crop_nuclei_train and Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_train). Path + sha256 per record: provenance/stage_inputs.json (br, br_atten); each reused result.json input_path/input_sha256 (raw, restored)",
+   "cyto_input_override": "the same-stage CAAX image <scene>_C0_T0001.tif (same sources)",
+   "nuclei_cp_model/cyto_cp_model": "CellposeModel pre-loaded from the CSV weights path and compiled by bfs2.segmentation.trt_compile.compile_model_trt(cache_dir=/mnt/f/BFS_final_figures_20260921/engines/cpsam_nuclei and cpsam_cell, batch_size=seg_batch_size, use_bfloat16=seg_use_bfloat16): the FP16 .plan engines built 2026-09-21 and reused unchanged; the worker refused any non-TRT fallback",
+   "mask_dynamics": "publication CachedModel wrapper on both nets: model.eval(compute_masks=False), then model._compute_masks with the flow_threshold / cellprob_threshold / min_size BFS passed (cell 0.0 / -6 / 2000; guiding nuclei 0.0 / -3 / 200) and niter = the BFS niter, or 200 when BFS passed 0 (cell 200, nuclei 1000), do_3D=True; recorded per case in result.json eval_calls. regen_test/tools/regen.py --wrapper cached re-applies it",
+   "output": "output_dir_override=<job>/runs/...; masks re-saved losslessly by caax_parameter_sweep.compressed_mask with the record voxel spacing",
+   "bfs2_source": "/mnt/c/dev/BFS_cell_fragment_harmonization/BFS @ ef0a2c2b37f9 (branch feat/cell-fragment-harmonization, v2.33.0-40-gef0a2c2; not contained in origin/main or any remote-tracking ref of that clone); interpreter C:/dev/BFS2_2.34.0_3.13/BFS/.venv, native Windows"
+  },
+  "run_overrides_source": "/mnt/f/BFS_figure4_ablation_20260923/publication_caax_worker.py",
+  "run_overrides_source_sha256": "7b37b7eaddbfc30677baa669b31fa20df4392620321e3d5a3fa63b3910f06007",
+  "note_run_overrides": "Every parameter override the worker applied (seg_use_tensorrt, seg_downsample=2, anisotropy 3.09, thresholds, GPU placement, and the per-record seg_roi_enable / seg_flow_enable_percentile_stretch) is already in the job CSV, which the worker writes after applying them. run_overrides lists call arguments outside the CSV. Scheduler: run_final_benchmark.py supervise. sha256 of the three workers: /mnt/f/BFS_figure4_ablation_20260923/provenance/runtime_hashes.json. raw/restored masks were made by the Fig 2/3 benchmark workers in /mnt/f/BFS_final_figures_20260921 (same BFS source hashes: provenance/source_hashes.json).",
+  "applies_to": {
+   "records": [
+    "F3-H-S00",
+    "F3-H-S01",
+    "F3-H-S02",
+    "F3-H-S03",
+    "F3-H-S04",
+    "F3-H-S05",
+    "F3-H-S06",
+    "F3-H-S07",
+    "F3-H-S08",
+    "F3-H-S09",
+    "F3-H-S11",
+    "F3-H-S12",
+    "F3-H-S13",
+    "F3-H-S14",
+    "F3-H-S15",
+    "F3-H-S16",
+    "F3-H-S17",
+    "F3-H-S18",
+    "F3-H-S19",
+    "F3-H-S20",
+    "F3-H-S21",
+    "F3-H-S22",
+    "F3-H-S23",
+    "F3-H-S24",
+    "F3-L-S00",
+    "F3-L-S01",
+    "F3-L-S02",
+    "F3-L-S03",
+    "F3-L-S04",
+    "F3-L-S05",
+    "F3-L-S06",
+    "F3-L-S07",
+    "F3-L-S08",
+    "F3-L-S09",
+    "F3-L-S10",
+    "F3-L-S11",
+    "F3-L-S12",
+    "F3-L-S13",
+    "F3-L-S15",
+    "F3-L-S16",
+    "F3-L-S17",
+    "F3-L-S18",
+    "F3-L-S19",
+    "F3-L-S20",
+    "F3-L-S21",
+    "F3-L-S22",
+    "F3-L-S23"
+   ],
+   "stages": [
+    "br",
+    "br_atten",
+    "raw",
+    "restored"
+   ],
+   "n_job_csvs": 188
+  },
+  "use": "REPRODUCTION of the published masks' configuration (cellpose grid, as the published run). Figure 4 masks were never regenerated to check bit-exactness; regen_test covered only Fig 2/3 cpdino restored on 5 stacks."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig4/F4_CAAX_cpsam_anchored.csv": {
+  "figure": "fig4",
+  "source": "/mnt/f/BFS_figure4_ablation_20260923/jobs/F3_cpsam_br_00/runs/cpsam/F3-H-S00/a3.09_p-6_normal/processing_parameters.csv",
+  "source_sha256": "f513a207d9c160b79f75327974ec6452c1ce0b9f2241ef909a45526711e3669c",
+  "seg_tile_grid": "anchored",
+  "note": "Figure 4 matched ablation, CAAX cells, fine-tuned cpsam. Used unchanged for all four stages (raw, br, br_atten, restored): the 188 published job CSVs of this configuration (47 records x 4 stages) are identical except project_root / seg_gpu_device(s). The stage is NOT selected by this CSV (seg_nuclei_input_source names the denoised chain in every arm): the worker passes the stage image explicitly (run_overrides). raw/restored masks are the reused Fig 3 matched-benchmark masks under /mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_<raw|restored>_*/; br/br_atten masks are under /mnt/f/BFS_figure4_ablation_20260923/jobs/F3_cpsam_<br|br_atten>_*/runs/<model>/<record>/a3.09_p-6_normal/cell.tif (the scored mask; nuclei.tif and *_before_harmonization.tif alongside). source_sha256 is of the CRLF->LF text, as for the Fig 2/3 entries.",
+  "seg_tile_grid_halo": false,
+  "run_overrides": {
+   "nuclei_input_override": "the stage image <root>/preprocessed/<Raw_Crop|BROffsetCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Denoised_Crop>/<scene>/<scene>_C1_T0001.tif (F2-H raw/restored read the byte-identical copies in Training/Raw_Crop_nuclei_train and Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_train). Path + sha256 per record: provenance/stage_inputs.json (br, br_atten); each reused result.json input_path/input_sha256 (raw, restored)",
+   "cyto_input_override": "the same-stage CAAX image <scene>_C0_T0001.tif (same sources)",
+   "nuclei_cp_model/cyto_cp_model": "CellposeModel pre-loaded from the CSV weights path and compiled by bfs2.segmentation.trt_compile.compile_model_trt(cache_dir=/mnt/f/BFS_final_figures_20260921/engines/cpsam_nuclei and cpsam_cell, batch_size=seg_batch_size, use_bfloat16=seg_use_bfloat16): the FP16 .plan engines built 2026-09-21 and reused unchanged; the worker refused any non-TRT fallback",
+   "mask_dynamics": "publication CachedModel wrapper on both nets: model.eval(compute_masks=False), then model._compute_masks with the flow_threshold / cellprob_threshold / min_size BFS passed (cell 0.0 / -6 / 2000; guiding nuclei 0.0 / -3 / 200) and niter = the BFS niter, or 200 when BFS passed 0 (cell 200, nuclei 1000), do_3D=True; recorded per case in result.json eval_calls. regen_test/tools/regen.py --wrapper cached re-applies it",
+   "output": "output_dir_override=<job>/runs/...; masks re-saved losslessly by caax_parameter_sweep.compressed_mask with the record voxel spacing",
+   "bfs2_source": "/mnt/c/dev/BFS_cell_fragment_harmonization/BFS @ ef0a2c2b37f9 (branch feat/cell-fragment-harmonization, v2.33.0-40-gef0a2c2; not contained in origin/main or any remote-tracking ref of that clone); interpreter C:/dev/BFS2_2.34.0_3.13/BFS/.venv, native Windows"
+  },
+  "run_overrides_source": "/mnt/f/BFS_figure4_ablation_20260923/publication_caax_worker.py",
+  "run_overrides_source_sha256": "7b37b7eaddbfc30677baa669b31fa20df4392620321e3d5a3fa63b3910f06007",
+  "note_run_overrides": "Every parameter override the worker applied (seg_use_tensorrt, seg_downsample=2, anisotropy 3.09, thresholds, GPU placement, and the per-record seg_roi_enable / seg_flow_enable_percentile_stretch) is already in the job CSV, which the worker writes after applying them. run_overrides lists call arguments outside the CSV. Scheduler: run_final_benchmark.py supervise. sha256 of the three workers: /mnt/f/BFS_figure4_ablation_20260923/provenance/runtime_hashes.json. raw/restored masks were made by the Fig 2/3 benchmark workers in /mnt/f/BFS_final_figures_20260921 (same BFS source hashes: provenance/source_hashes.json).",
+  "applies_to": {
+   "records": [
+    "F3-H-S00",
+    "F3-H-S01",
+    "F3-H-S02",
+    "F3-H-S03",
+    "F3-H-S04",
+    "F3-H-S05",
+    "F3-H-S06",
+    "F3-H-S07",
+    "F3-H-S08",
+    "F3-H-S09",
+    "F3-H-S11",
+    "F3-H-S12",
+    "F3-H-S13",
+    "F3-H-S14",
+    "F3-H-S15",
+    "F3-H-S16",
+    "F3-H-S17",
+    "F3-H-S18",
+    "F3-H-S19",
+    "F3-H-S20",
+    "F3-H-S21",
+    "F3-H-S22",
+    "F3-H-S23",
+    "F3-H-S24",
+    "F3-L-S00",
+    "F3-L-S01",
+    "F3-L-S02",
+    "F3-L-S03",
+    "F3-L-S04",
+    "F3-L-S05",
+    "F3-L-S06",
+    "F3-L-S07",
+    "F3-L-S08",
+    "F3-L-S09",
+    "F3-L-S10",
+    "F3-L-S11",
+    "F3-L-S12",
+    "F3-L-S13",
+    "F3-L-S15",
+    "F3-L-S16",
+    "F3-L-S17",
+    "F3-L-S18",
+    "F3-L-S19",
+    "F3-L-S20",
+    "F3-L-S21",
+    "F3-L-S22",
+    "F3-L-S23"
+   ],
+   "stages": [
+    "br",
+    "br_atten",
+    "raw",
+    "restored"
+   ],
+   "n_job_csvs": 188
+  },
+  "use": "FOR NEW WORK only (anchored, the new default): not for regenerating the paper figures, whose masks are kept as published."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig4/F4_CAAX_cpsam_noROI_cellpose.csv": {
+  "figure": "fig4",
+  "source": "/mnt/f/BFS_figure4_ablation_20260923/jobs/F3_cpsam_br_30/runs/cpsam/F3-L-S14/a3.09_p-6_normal/processing_parameters.csv",
+  "source_sha256": "2c4a344dc77289b65898002b76253f8c9900cb8880e4810714c6dbad2bcda4db",
+  "seg_tile_grid": "cellpose",
+  "note": "Figure 4 matched ablation, CAAX cells, fine-tuned cpsam. Used unchanged for all four stages (raw, br, br_atten, restored): the 12 published job CSVs of this configuration (3 records x 4 stages) are identical except project_root / seg_gpu_device(s) and the casing of seg_roi_enable (False/false). The stage is NOT selected by this CSV (seg_nuclei_input_source names the denoised chain in every arm): the worker passes the stage image explicitly (run_overrides). raw/restored masks are the reused Fig 3 matched-benchmark masks under /mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_<raw|restored>_*/; br/br_atten masks are under /mnt/f/BFS_figure4_ablation_20260923/jobs/F3_cpsam_<br|br_atten>_*/runs/<model>/<record>/a3.09_p-6_normal/cell.tif (the scored mask; nuclei.tif and *_before_harmonization.tif alongside). source_sha256 is of the CRLF->LF text, as for the Fig 2/3 entries. F3-H-S10: all four stages come from the full-field (seg_roi_enable=false) correction jobs (repairs/F3-H-S10_full_field/R_* and diagnostics/roi_control_F3-H-S10/D_*), scored against the unchanged original reference.",
+  "seg_tile_grid_halo": false,
+  "run_overrides": {
+   "nuclei_input_override": "the stage image <root>/preprocessed/<Raw_Crop|BROffsetCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Denoised_Crop>/<scene>/<scene>_C1_T0001.tif (F2-H raw/restored read the byte-identical copies in Training/Raw_Crop_nuclei_train and Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_train). Path + sha256 per record: provenance/stage_inputs.json (br, br_atten); each reused result.json input_path/input_sha256 (raw, restored)",
+   "cyto_input_override": "the same-stage CAAX image <scene>_C0_T0001.tif (same sources)",
+   "nuclei_cp_model/cyto_cp_model": "CellposeModel pre-loaded from the CSV weights path and compiled by bfs2.segmentation.trt_compile.compile_model_trt(cache_dir=/mnt/f/BFS_final_figures_20260921/engines/cpsam_nuclei and cpsam_cell, batch_size=seg_batch_size, use_bfloat16=seg_use_bfloat16): the FP16 .plan engines built 2026-09-21 and reused unchanged; the worker refused any non-TRT fallback",
+   "mask_dynamics": "publication CachedModel wrapper on both nets: model.eval(compute_masks=False), then model._compute_masks with the flow_threshold / cellprob_threshold / min_size BFS passed (cell 0.0 / -6 / 2000; guiding nuclei 0.0 / -3 / 200) and niter = the BFS niter, or 200 when BFS passed 0 (cell 200, nuclei 1000), do_3D=True; recorded per case in result.json eval_calls. regen_test/tools/regen.py --wrapper cached re-applies it",
+   "output": "output_dir_override=<job>/runs/...; masks re-saved losslessly by caax_parameter_sweep.compressed_mask with the record voxel spacing",
+   "bfs2_source": "/mnt/c/dev/BFS_cell_fragment_harmonization/BFS @ ef0a2c2b37f9 (branch feat/cell-fragment-harmonization, v2.33.0-40-gef0a2c2; not contained in origin/main or any remote-tracking ref of that clone); interpreter C:/dev/BFS2_2.34.0_3.13/BFS/.venv, native Windows"
+  },
+  "run_overrides_source": "/mnt/f/BFS_figure4_ablation_20260923/publication_caax_worker.py",
+  "run_overrides_source_sha256": "7b37b7eaddbfc30677baa669b31fa20df4392620321e3d5a3fa63b3910f06007",
+  "note_run_overrides": "Every parameter override the worker applied (seg_use_tensorrt, seg_downsample=2, anisotropy 3.09, thresholds, GPU placement, and the per-record seg_roi_enable / seg_flow_enable_percentile_stretch) is already in the job CSV, which the worker writes after applying them. run_overrides lists call arguments outside the CSV. Scheduler: run_final_benchmark.py supervise. sha256 of the three workers: /mnt/f/BFS_figure4_ablation_20260923/provenance/runtime_hashes.json. raw/restored masks were made by the Fig 2/3 benchmark workers in /mnt/f/BFS_final_figures_20260921 (same BFS source hashes: provenance/source_hashes.json).",
+  "applies_to": {
+   "records": [
+    "F3-H-S10",
+    "F3-L-S14",
+    "F3-L-S24"
+   ],
+   "stages": [
+    "br",
+    "br_atten",
+    "raw",
+    "restored"
+   ],
+   "n_job_csvs": 12
+  },
+  "use": "REPRODUCTION of the published masks' configuration (cellpose grid, as the published run). Figure 4 masks were never regenerated to check bit-exactness; regen_test covered only Fig 2/3 cpdino restored on 5 stacks."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig4/F4_CAAX_cpsam_noROI_anchored.csv": {
+  "figure": "fig4",
+  "source": "/mnt/f/BFS_figure4_ablation_20260923/jobs/F3_cpsam_br_30/runs/cpsam/F3-L-S14/a3.09_p-6_normal/processing_parameters.csv",
+  "source_sha256": "2c4a344dc77289b65898002b76253f8c9900cb8880e4810714c6dbad2bcda4db",
+  "seg_tile_grid": "anchored",
+  "note": "Figure 4 matched ablation, CAAX cells, fine-tuned cpsam. Used unchanged for all four stages (raw, br, br_atten, restored): the 12 published job CSVs of this configuration (3 records x 4 stages) are identical except project_root / seg_gpu_device(s) and the casing of seg_roi_enable (False/false). The stage is NOT selected by this CSV (seg_nuclei_input_source names the denoised chain in every arm): the worker passes the stage image explicitly (run_overrides). raw/restored masks are the reused Fig 3 matched-benchmark masks under /mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_<raw|restored>_*/; br/br_atten masks are under /mnt/f/BFS_figure4_ablation_20260923/jobs/F3_cpsam_<br|br_atten>_*/runs/<model>/<record>/a3.09_p-6_normal/cell.tif (the scored mask; nuclei.tif and *_before_harmonization.tif alongside). source_sha256 is of the CRLF->LF text, as for the Fig 2/3 entries. F3-H-S10: all four stages come from the full-field (seg_roi_enable=false) correction jobs (repairs/F3-H-S10_full_field/R_* and diagnostics/roi_control_F3-H-S10/D_*), scored against the unchanged original reference.",
+  "seg_tile_grid_halo": false,
+  "run_overrides": {
+   "nuclei_input_override": "the stage image <root>/preprocessed/<Raw_Crop|BROffsetCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Denoised_Crop>/<scene>/<scene>_C1_T0001.tif (F2-H raw/restored read the byte-identical copies in Training/Raw_Crop_nuclei_train and Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_train). Path + sha256 per record: provenance/stage_inputs.json (br, br_atten); each reused result.json input_path/input_sha256 (raw, restored)",
+   "cyto_input_override": "the same-stage CAAX image <scene>_C0_T0001.tif (same sources)",
+   "nuclei_cp_model/cyto_cp_model": "CellposeModel pre-loaded from the CSV weights path and compiled by bfs2.segmentation.trt_compile.compile_model_trt(cache_dir=/mnt/f/BFS_final_figures_20260921/engines/cpsam_nuclei and cpsam_cell, batch_size=seg_batch_size, use_bfloat16=seg_use_bfloat16): the FP16 .plan engines built 2026-09-21 and reused unchanged; the worker refused any non-TRT fallback",
+   "mask_dynamics": "publication CachedModel wrapper on both nets: model.eval(compute_masks=False), then model._compute_masks with the flow_threshold / cellprob_threshold / min_size BFS passed (cell 0.0 / -6 / 2000; guiding nuclei 0.0 / -3 / 200) and niter = the BFS niter, or 200 when BFS passed 0 (cell 200, nuclei 1000), do_3D=True; recorded per case in result.json eval_calls. regen_test/tools/regen.py --wrapper cached re-applies it",
+   "output": "output_dir_override=<job>/runs/...; masks re-saved losslessly by caax_parameter_sweep.compressed_mask with the record voxel spacing",
+   "bfs2_source": "/mnt/c/dev/BFS_cell_fragment_harmonization/BFS @ ef0a2c2b37f9 (branch feat/cell-fragment-harmonization, v2.33.0-40-gef0a2c2; not contained in origin/main or any remote-tracking ref of that clone); interpreter C:/dev/BFS2_2.34.0_3.13/BFS/.venv, native Windows"
+  },
+  "run_overrides_source": "/mnt/f/BFS_figure4_ablation_20260923/publication_caax_worker.py",
+  "run_overrides_source_sha256": "7b37b7eaddbfc30677baa669b31fa20df4392620321e3d5a3fa63b3910f06007",
+  "note_run_overrides": "Every parameter override the worker applied (seg_use_tensorrt, seg_downsample=2, anisotropy 3.09, thresholds, GPU placement, and the per-record seg_roi_enable / seg_flow_enable_percentile_stretch) is already in the job CSV, which the worker writes after applying them. run_overrides lists call arguments outside the CSV. Scheduler: run_final_benchmark.py supervise. sha256 of the three workers: /mnt/f/BFS_figure4_ablation_20260923/provenance/runtime_hashes.json. raw/restored masks were made by the Fig 2/3 benchmark workers in /mnt/f/BFS_final_figures_20260921 (same BFS source hashes: provenance/source_hashes.json).",
+  "applies_to": {
+   "records": [
+    "F3-H-S10",
+    "F3-L-S14",
+    "F3-L-S24"
+   ],
+   "stages": [
+    "br",
+    "br_atten",
+    "raw",
+    "restored"
+   ],
+   "n_job_csvs": 12
+  },
+  "use": "FOR NEW WORK only (anchored, the new default): not for regenerating the paper figures, whose masks are kept as published."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig4/F4_H2B_cpdino_cellpose.csv": {
+  "figure": "fig4",
+  "source": "/mnt/f/BFS_figure4_ablation_20260923/jobs/F2_cpdino_br_00/runs/F2-H-S00/processing_parameters.csv",
+  "source_sha256": "fa224dea01c625ee1b2053f1e92a5c3b97fe05c5c4cb8f304b09fcc5ecc36efa",
+  "seg_tile_grid": "cellpose",
+  "note": "Figure 4 matched ablation, H2B nuclei, fine-tuned cpdino. Used unchanged for all four stages (raw, br, br_atten, restored): the 180 published job CSVs of this configuration (45 records x 4 stages) are identical except project_root / seg_gpu_device(s). The stage is NOT selected by this CSV (seg_nuclei_input_source names the denoised chain in every arm): the worker passes the stage image explicitly (run_overrides). raw/restored masks are the reused Fig 2 matched-benchmark masks under /mnt/f/BFS_final_figures_20260921/jobs/F2_cpdino_<raw|restored>_*/; br/br_atten masks are under /mnt/f/BFS_figure4_ablation_20260923/jobs/F2_cpdino_<br|br_atten>_*/runs/<record>/nuclei.tif. source_sha256 is of the CRLF->LF text, as for the Fig 2/3 entries.",
+  "seg_tile_grid_halo": false,
+  "run_overrides": {
+   "nuclei_input_override": "the stage image <root>/preprocessed/<Raw_Crop|BROffsetCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Denoised_Crop>/<scene>/<scene>_C1_T0001.tif (F2-H raw/restored read the byte-identical copies in Training/Raw_Crop_nuclei_train and Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_train). Path + sha256 per record: provenance/stage_inputs.json (br, br_atten); each reused result.json input_path/input_sha256 (raw, restored)",
+   "nuclei_cp_model": "CellposeModel pre-loaded from the CSV weights path and compiled by bfs2.segmentation.trt_compile.compile_model_trt(cache_dir=/mnt/f/BFS_final_figures_20260921/engines/H2B_cpdino, batch_size=seg_batch_size, use_bfloat16=seg_use_bfloat16): the FP16 .plan engines built 2026-09-21 and reused unchanged; the worker refused any non-TRT fallback",
+   "output": "output_dir_override=<job>/runs/...; masks re-saved losslessly by caax_parameter_sweep.compressed_mask with the record voxel spacing",
+   "bfs2_source": "/mnt/c/dev/BFS_cell_fragment_harmonization/BFS @ ef0a2c2b37f9 (branch feat/cell-fragment-harmonization, v2.33.0-40-gef0a2c2; not contained in origin/main or any remote-tracking ref of that clone); interpreter C:/dev/BFS2_2.34.0_3.13/BFS/.venv, native Windows"
+  },
+  "run_overrides_source": "/mnt/f/BFS_figure4_ablation_20260923/run_nuclear_benchmark.py",
+  "run_overrides_source_sha256": "d039905bd528a327ca0295d42073d1882dac5f88294fecf0ed5a749d5503a9df",
+  "note_run_overrides": "Every parameter override the worker applied (seg_use_tensorrt, seg_downsample=2, anisotropy 3.09, thresholds, GPU placement, and the per-record seg_roi_enable / seg_flow_enable_percentile_stretch) is already in the job CSV, which the worker writes after applying them. run_overrides lists call arguments outside the CSV. Scheduler: run_final_benchmark.py supervise. sha256 of the three workers: /mnt/f/BFS_figure4_ablation_20260923/provenance/runtime_hashes.json. raw/restored masks were made by the Fig 2/3 benchmark workers in /mnt/f/BFS_final_figures_20260921 (same BFS source hashes: provenance/source_hashes.json).",
+  "applies_to": {
+   "records": [
+    "F2-H-S00",
+    "F2-H-S01",
+    "F2-H-S02",
+    "F2-H-S03",
+    "F2-H-S04",
+    "F2-H-S05",
+    "F2-H-S06",
+    "F2-H-S07",
+    "F2-H-S08",
+    "F2-H-S09",
+    "F2-H-S10",
+    "F2-H-S13",
+    "F2-H-S14",
+    "F2-H-S16",
+    "F2-H-S17",
+    "F2-H-S18",
+    "F2-H-S19",
+    "F2-H-S20",
+    "F2-H-S22",
+    "F2-H-S23",
+    "F2-H-S24",
+    "F2-L-S00",
+    "F2-L-S01",
+    "F2-L-S02",
+    "F2-L-S03",
+    "F2-L-S04",
+    "F2-L-S05",
+    "F2-L-S06",
+    "F2-L-S07",
+    "F2-L-S08",
+    "F2-L-S09",
+    "F2-L-S10",
+    "F2-L-S11",
+    "F2-L-S12",
+    "F2-L-S13",
+    "F2-L-S14",
+    "F2-L-S15",
+    "F2-L-S16",
+    "F2-L-S17",
+    "F2-L-S18",
+    "F2-L-S19",
+    "F2-L-S20",
+    "F2-L-S21",
+    "F2-L-S22",
+    "F2-L-S24"
+   ],
+   "stages": [
+    "br",
+    "br_atten",
+    "raw",
+    "restored"
+   ],
+   "n_job_csvs": 180
+  },
+  "use": "REPRODUCTION of the published masks' configuration (cellpose grid, as the published run). Figure 4 masks were never regenerated to check bit-exactness; regen_test covered only Fig 2/3 cpdino restored on 5 stacks."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig4/F4_H2B_cpdino_anchored.csv": {
+  "figure": "fig4",
+  "source": "/mnt/f/BFS_figure4_ablation_20260923/jobs/F2_cpdino_br_00/runs/F2-H-S00/processing_parameters.csv",
+  "source_sha256": "fa224dea01c625ee1b2053f1e92a5c3b97fe05c5c4cb8f304b09fcc5ecc36efa",
+  "seg_tile_grid": "anchored",
+  "note": "Figure 4 matched ablation, H2B nuclei, fine-tuned cpdino. Used unchanged for all four stages (raw, br, br_atten, restored): the 180 published job CSVs of this configuration (45 records x 4 stages) are identical except project_root / seg_gpu_device(s). The stage is NOT selected by this CSV (seg_nuclei_input_source names the denoised chain in every arm): the worker passes the stage image explicitly (run_overrides). raw/restored masks are the reused Fig 2 matched-benchmark masks under /mnt/f/BFS_final_figures_20260921/jobs/F2_cpdino_<raw|restored>_*/; br/br_atten masks are under /mnt/f/BFS_figure4_ablation_20260923/jobs/F2_cpdino_<br|br_atten>_*/runs/<record>/nuclei.tif. source_sha256 is of the CRLF->LF text, as for the Fig 2/3 entries.",
+  "seg_tile_grid_halo": false,
+  "run_overrides": {
+   "nuclei_input_override": "the stage image <root>/preprocessed/<Raw_Crop|BROffsetCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Denoised_Crop>/<scene>/<scene>_C1_T0001.tif (F2-H raw/restored read the byte-identical copies in Training/Raw_Crop_nuclei_train and Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_train). Path + sha256 per record: provenance/stage_inputs.json (br, br_atten); each reused result.json input_path/input_sha256 (raw, restored)",
+   "nuclei_cp_model": "CellposeModel pre-loaded from the CSV weights path and compiled by bfs2.segmentation.trt_compile.compile_model_trt(cache_dir=/mnt/f/BFS_final_figures_20260921/engines/H2B_cpdino, batch_size=seg_batch_size, use_bfloat16=seg_use_bfloat16): the FP16 .plan engines built 2026-09-21 and reused unchanged; the worker refused any non-TRT fallback",
+   "output": "output_dir_override=<job>/runs/...; masks re-saved losslessly by caax_parameter_sweep.compressed_mask with the record voxel spacing",
+   "bfs2_source": "/mnt/c/dev/BFS_cell_fragment_harmonization/BFS @ ef0a2c2b37f9 (branch feat/cell-fragment-harmonization, v2.33.0-40-gef0a2c2; not contained in origin/main or any remote-tracking ref of that clone); interpreter C:/dev/BFS2_2.34.0_3.13/BFS/.venv, native Windows"
+  },
+  "run_overrides_source": "/mnt/f/BFS_figure4_ablation_20260923/run_nuclear_benchmark.py",
+  "run_overrides_source_sha256": "d039905bd528a327ca0295d42073d1882dac5f88294fecf0ed5a749d5503a9df",
+  "note_run_overrides": "Every parameter override the worker applied (seg_use_tensorrt, seg_downsample=2, anisotropy 3.09, thresholds, GPU placement, and the per-record seg_roi_enable / seg_flow_enable_percentile_stretch) is already in the job CSV, which the worker writes after applying them. run_overrides lists call arguments outside the CSV. Scheduler: run_final_benchmark.py supervise. sha256 of the three workers: /mnt/f/BFS_figure4_ablation_20260923/provenance/runtime_hashes.json. raw/restored masks were made by the Fig 2/3 benchmark workers in /mnt/f/BFS_final_figures_20260921 (same BFS source hashes: provenance/source_hashes.json).",
+  "applies_to": {
+   "records": [
+    "F2-H-S00",
+    "F2-H-S01",
+    "F2-H-S02",
+    "F2-H-S03",
+    "F2-H-S04",
+    "F2-H-S05",
+    "F2-H-S06",
+    "F2-H-S07",
+    "F2-H-S08",
+    "F2-H-S09",
+    "F2-H-S10",
+    "F2-H-S13",
+    "F2-H-S14",
+    "F2-H-S16",
+    "F2-H-S17",
+    "F2-H-S18",
+    "F2-H-S19",
+    "F2-H-S20",
+    "F2-H-S22",
+    "F2-H-S23",
+    "F2-H-S24",
+    "F2-L-S00",
+    "F2-L-S01",
+    "F2-L-S02",
+    "F2-L-S03",
+    "F2-L-S04",
+    "F2-L-S05",
+    "F2-L-S06",
+    "F2-L-S07",
+    "F2-L-S08",
+    "F2-L-S09",
+    "F2-L-S10",
+    "F2-L-S11",
+    "F2-L-S12",
+    "F2-L-S13",
+    "F2-L-S14",
+    "F2-L-S15",
+    "F2-L-S16",
+    "F2-L-S17",
+    "F2-L-S18",
+    "F2-L-S19",
+    "F2-L-S20",
+    "F2-L-S21",
+    "F2-L-S22",
+    "F2-L-S24"
+   ],
+   "stages": [
+    "br",
+    "br_atten",
+    "raw",
+    "restored"
+   ],
+   "n_job_csvs": 180
+  },
+  "use": "FOR NEW WORK only (anchored, the new default): not for regenerating the paper figures, whose masks are kept as published."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig4/F4_H2B_cpdino_noROI_noStretch_cellpose.csv": {
+  "figure": "fig4",
+  "source": "/mnt/f/BFS_figure4_ablation_20260923/jobs/F2_cpdino_br_10/runs/F2-H-S11/processing_parameters.csv",
+  "source_sha256": "06ec767f9e11dbda42cbbdcddfa8053f7a3080abd02663620ef7ee37661117c0",
+  "seg_tile_grid": "cellpose",
+  "note": "Figure 4 matched ablation, H2B nuclei, fine-tuned cpdino. Used unchanged for all four stages (raw, br, br_atten, restored): the 16 published job CSVs of this configuration (4 records x 4 stages) are identical except project_root / seg_gpu_device(s). The stage is NOT selected by this CSV (seg_nuclei_input_source names the denoised chain in every arm): the worker passes the stage image explicitly (run_overrides). raw/restored masks are the reused Fig 2 matched-benchmark masks under /mnt/f/BFS_final_figures_20260921/jobs/F2_cpdino_<raw|restored>_*/; br/br_atten masks are under /mnt/f/BFS_figure4_ablation_20260923/jobs/F2_cpdino_<br|br_atten>_*/runs/<record>/nuclei.tif. source_sha256 is of the CRLF->LF text, as for the Fig 2/3 entries.",
+  "seg_tile_grid_halo": false,
+  "run_overrides": {
+   "nuclei_input_override": "the stage image <root>/preprocessed/<Raw_Crop|BROffsetCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Denoised_Crop>/<scene>/<scene>_C1_T0001.tif (F2-H raw/restored read the byte-identical copies in Training/Raw_Crop_nuclei_train and Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_train). Path + sha256 per record: provenance/stage_inputs.json (br, br_atten); each reused result.json input_path/input_sha256 (raw, restored)",
+   "nuclei_cp_model": "CellposeModel pre-loaded from the CSV weights path and compiled by bfs2.segmentation.trt_compile.compile_model_trt(cache_dir=/mnt/f/BFS_final_figures_20260921/engines/H2B_cpdino, batch_size=seg_batch_size, use_bfloat16=seg_use_bfloat16): the FP16 .plan engines built 2026-09-21 and reused unchanged; the worker refused any non-TRT fallback",
+   "output": "output_dir_override=<job>/runs/...; masks re-saved losslessly by caax_parameter_sweep.compressed_mask with the record voxel spacing",
+   "bfs2_source": "/mnt/c/dev/BFS_cell_fragment_harmonization/BFS @ ef0a2c2b37f9 (branch feat/cell-fragment-harmonization, v2.33.0-40-gef0a2c2; not contained in origin/main or any remote-tracking ref of that clone); interpreter C:/dev/BFS2_2.34.0_3.13/BFS/.venv, native Windows"
+  },
+  "run_overrides_source": "/mnt/f/BFS_figure4_ablation_20260923/run_nuclear_benchmark.py",
+  "run_overrides_source_sha256": "d039905bd528a327ca0295d42073d1882dac5f88294fecf0ed5a749d5503a9df",
+  "note_run_overrides": "Every parameter override the worker applied (seg_use_tensorrt, seg_downsample=2, anisotropy 3.09, thresholds, GPU placement, and the per-record seg_roi_enable / seg_flow_enable_percentile_stretch) is already in the job CSV, which the worker writes after applying them. run_overrides lists call arguments outside the CSV. Scheduler: run_final_benchmark.py supervise. sha256 of the three workers: /mnt/f/BFS_figure4_ablation_20260923/provenance/runtime_hashes.json. raw/restored masks were made by the Fig 2/3 benchmark workers in /mnt/f/BFS_final_figures_20260921 (same BFS source hashes: provenance/source_hashes.json).",
+  "applies_to": {
+   "records": [
+    "F2-H-S11",
+    "F2-H-S12",
+    "F2-H-S15",
+    "F2-H-S21"
+   ],
+   "stages": [
+    "br",
+    "br_atten",
+    "raw",
+    "restored"
+   ],
+   "n_job_csvs": 16
+  },
+  "use": "REPRODUCTION of the published masks' configuration (cellpose grid, as the published run). Figure 4 masks were never regenerated to check bit-exactness; regen_test covered only Fig 2/3 cpdino restored on 5 stacks."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig4/F4_H2B_cpdino_noROI_noStretch_anchored.csv": {
+  "figure": "fig4",
+  "source": "/mnt/f/BFS_figure4_ablation_20260923/jobs/F2_cpdino_br_10/runs/F2-H-S11/processing_parameters.csv",
+  "source_sha256": "06ec767f9e11dbda42cbbdcddfa8053f7a3080abd02663620ef7ee37661117c0",
+  "seg_tile_grid": "anchored",
+  "note": "Figure 4 matched ablation, H2B nuclei, fine-tuned cpdino. Used unchanged for all four stages (raw, br, br_atten, restored): the 16 published job CSVs of this configuration (4 records x 4 stages) are identical except project_root / seg_gpu_device(s). The stage is NOT selected by this CSV (seg_nuclei_input_source names the denoised chain in every arm): the worker passes the stage image explicitly (run_overrides). raw/restored masks are the reused Fig 2 matched-benchmark masks under /mnt/f/BFS_final_figures_20260921/jobs/F2_cpdino_<raw|restored>_*/; br/br_atten masks are under /mnt/f/BFS_figure4_ablation_20260923/jobs/F2_cpdino_<br|br_atten>_*/runs/<record>/nuclei.tif. source_sha256 is of the CRLF->LF text, as for the Fig 2/3 entries.",
+  "seg_tile_grid_halo": false,
+  "run_overrides": {
+   "nuclei_input_override": "the stage image <root>/preprocessed/<Raw_Crop|BROffsetCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Denoised_Crop>/<scene>/<scene>_C1_T0001.tif (F2-H raw/restored read the byte-identical copies in Training/Raw_Crop_nuclei_train and Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_train). Path + sha256 per record: provenance/stage_inputs.json (br, br_atten); each reused result.json input_path/input_sha256 (raw, restored)",
+   "nuclei_cp_model": "CellposeModel pre-loaded from the CSV weights path and compiled by bfs2.segmentation.trt_compile.compile_model_trt(cache_dir=/mnt/f/BFS_final_figures_20260921/engines/H2B_cpdino, batch_size=seg_batch_size, use_bfloat16=seg_use_bfloat16): the FP16 .plan engines built 2026-09-21 and reused unchanged; the worker refused any non-TRT fallback",
+   "output": "output_dir_override=<job>/runs/...; masks re-saved losslessly by caax_parameter_sweep.compressed_mask with the record voxel spacing",
+   "bfs2_source": "/mnt/c/dev/BFS_cell_fragment_harmonization/BFS @ ef0a2c2b37f9 (branch feat/cell-fragment-harmonization, v2.33.0-40-gef0a2c2; not contained in origin/main or any remote-tracking ref of that clone); interpreter C:/dev/BFS2_2.34.0_3.13/BFS/.venv, native Windows"
+  },
+  "run_overrides_source": "/mnt/f/BFS_figure4_ablation_20260923/run_nuclear_benchmark.py",
+  "run_overrides_source_sha256": "d039905bd528a327ca0295d42073d1882dac5f88294fecf0ed5a749d5503a9df",
+  "note_run_overrides": "Every parameter override the worker applied (seg_use_tensorrt, seg_downsample=2, anisotropy 3.09, thresholds, GPU placement, and the per-record seg_roi_enable / seg_flow_enable_percentile_stretch) is already in the job CSV, which the worker writes after applying them. run_overrides lists call arguments outside the CSV. Scheduler: run_final_benchmark.py supervise. sha256 of the three workers: /mnt/f/BFS_figure4_ablation_20260923/provenance/runtime_hashes.json. raw/restored masks were made by the Fig 2/3 benchmark workers in /mnt/f/BFS_final_figures_20260921 (same BFS source hashes: provenance/source_hashes.json).",
+  "applies_to": {
+   "records": [
+    "F2-H-S11",
+    "F2-H-S12",
+    "F2-H-S15",
+    "F2-H-S21"
+   ],
+   "stages": [
+    "br",
+    "br_atten",
+    "raw",
+    "restored"
+   ],
+   "n_job_csvs": 16
+  },
+  "use": "FOR NEW WORK only (anchored, the new default): not for regenerating the paper figures, whose masks are kept as published."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig4/F4_H2B_cpdino_noStretch_cellpose.csv": {
+  "figure": "fig4",
+  "source": "/mnt/f/BFS_figure4_ablation_20260923/jobs/F2_cpdino_br_40/runs/F2-L-S23/processing_parameters.csv",
+  "source_sha256": "2c66861d62917dd5070a96ad42f612d42ae98aeae89bc2d093c015d4a92c5eb6",
+  "seg_tile_grid": "cellpose",
+  "note": "Figure 4 matched ablation, H2B nuclei, fine-tuned cpdino. Used unchanged for all four stages (raw, br, br_atten, restored): the 4 published job CSVs of this configuration (1 records x 4 stages) are identical except project_root / seg_gpu_device(s). The stage is NOT selected by this CSV (seg_nuclei_input_source names the denoised chain in every arm): the worker passes the stage image explicitly (run_overrides). raw/restored masks are the reused Fig 2 matched-benchmark masks under /mnt/f/BFS_final_figures_20260921/jobs/F2_cpdino_<raw|restored>_*/; br/br_atten masks are under /mnt/f/BFS_figure4_ablation_20260923/jobs/F2_cpdino_<br|br_atten>_*/runs/<record>/nuclei.tif. source_sha256 is of the CRLF->LF text, as for the Fig 2/3 entries.",
+  "seg_tile_grid_halo": false,
+  "run_overrides": {
+   "nuclei_input_override": "the stage image <root>/preprocessed/<Raw_Crop|BROffsetCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Denoised_Crop>/<scene>/<scene>_C1_T0001.tif (F2-H raw/restored read the byte-identical copies in Training/Raw_Crop_nuclei_train and Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_train). Path + sha256 per record: provenance/stage_inputs.json (br, br_atten); each reused result.json input_path/input_sha256 (raw, restored)",
+   "nuclei_cp_model": "CellposeModel pre-loaded from the CSV weights path and compiled by bfs2.segmentation.trt_compile.compile_model_trt(cache_dir=/mnt/f/BFS_final_figures_20260921/engines/H2B_cpdino, batch_size=seg_batch_size, use_bfloat16=seg_use_bfloat16): the FP16 .plan engines built 2026-09-21 and reused unchanged; the worker refused any non-TRT fallback",
+   "output": "output_dir_override=<job>/runs/...; masks re-saved losslessly by caax_parameter_sweep.compressed_mask with the record voxel spacing",
+   "bfs2_source": "/mnt/c/dev/BFS_cell_fragment_harmonization/BFS @ ef0a2c2b37f9 (branch feat/cell-fragment-harmonization, v2.33.0-40-gef0a2c2; not contained in origin/main or any remote-tracking ref of that clone); interpreter C:/dev/BFS2_2.34.0_3.13/BFS/.venv, native Windows"
+  },
+  "run_overrides_source": "/mnt/f/BFS_figure4_ablation_20260923/run_nuclear_benchmark.py",
+  "run_overrides_source_sha256": "d039905bd528a327ca0295d42073d1882dac5f88294fecf0ed5a749d5503a9df",
+  "note_run_overrides": "Every parameter override the worker applied (seg_use_tensorrt, seg_downsample=2, anisotropy 3.09, thresholds, GPU placement, and the per-record seg_roi_enable / seg_flow_enable_percentile_stretch) is already in the job CSV, which the worker writes after applying them. run_overrides lists call arguments outside the CSV. Scheduler: run_final_benchmark.py supervise. sha256 of the three workers: /mnt/f/BFS_figure4_ablation_20260923/provenance/runtime_hashes.json. raw/restored masks were made by the Fig 2/3 benchmark workers in /mnt/f/BFS_final_figures_20260921 (same BFS source hashes: provenance/source_hashes.json).",
+  "applies_to": {
+   "records": [
+    "F2-L-S23"
+   ],
+   "stages": [
+    "br",
+    "br_atten",
+    "raw",
+    "restored"
+   ],
+   "n_job_csvs": 4
+  },
+  "use": "REPRODUCTION of the published masks' configuration (cellpose grid, as the published run). Figure 4 masks were never regenerated to check bit-exactness; regen_test covered only Fig 2/3 cpdino restored on 5 stacks."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig4/F4_H2B_cpdino_noStretch_anchored.csv": {
+  "figure": "fig4",
+  "source": "/mnt/f/BFS_figure4_ablation_20260923/jobs/F2_cpdino_br_40/runs/F2-L-S23/processing_parameters.csv",
+  "source_sha256": "2c66861d62917dd5070a96ad42f612d42ae98aeae89bc2d093c015d4a92c5eb6",
+  "seg_tile_grid": "anchored",
+  "note": "Figure 4 matched ablation, H2B nuclei, fine-tuned cpdino. Used unchanged for all four stages (raw, br, br_atten, restored): the 4 published job CSVs of this configuration (1 records x 4 stages) are identical except project_root / seg_gpu_device(s). The stage is NOT selected by this CSV (seg_nuclei_input_source names the denoised chain in every arm): the worker passes the stage image explicitly (run_overrides). raw/restored masks are the reused Fig 2 matched-benchmark masks under /mnt/f/BFS_final_figures_20260921/jobs/F2_cpdino_<raw|restored>_*/; br/br_atten masks are under /mnt/f/BFS_figure4_ablation_20260923/jobs/F2_cpdino_<br|br_atten>_*/runs/<record>/nuclei.tif. source_sha256 is of the CRLF->LF text, as for the Fig 2/3 entries.",
+  "seg_tile_grid_halo": false,
+  "run_overrides": {
+   "nuclei_input_override": "the stage image <root>/preprocessed/<Raw_Crop|BROffsetCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Denoised_Crop>/<scene>/<scene>_C1_T0001.tif (F2-H raw/restored read the byte-identical copies in Training/Raw_Crop_nuclei_train and Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_train). Path + sha256 per record: provenance/stage_inputs.json (br, br_atten); each reused result.json input_path/input_sha256 (raw, restored)",
+   "nuclei_cp_model": "CellposeModel pre-loaded from the CSV weights path and compiled by bfs2.segmentation.trt_compile.compile_model_trt(cache_dir=/mnt/f/BFS_final_figures_20260921/engines/H2B_cpdino, batch_size=seg_batch_size, use_bfloat16=seg_use_bfloat16): the FP16 .plan engines built 2026-09-21 and reused unchanged; the worker refused any non-TRT fallback",
+   "output": "output_dir_override=<job>/runs/...; masks re-saved losslessly by caax_parameter_sweep.compressed_mask with the record voxel spacing",
+   "bfs2_source": "/mnt/c/dev/BFS_cell_fragment_harmonization/BFS @ ef0a2c2b37f9 (branch feat/cell-fragment-harmonization, v2.33.0-40-gef0a2c2; not contained in origin/main or any remote-tracking ref of that clone); interpreter C:/dev/BFS2_2.34.0_3.13/BFS/.venv, native Windows"
+  },
+  "run_overrides_source": "/mnt/f/BFS_figure4_ablation_20260923/run_nuclear_benchmark.py",
+  "run_overrides_source_sha256": "d039905bd528a327ca0295d42073d1882dac5f88294fecf0ed5a749d5503a9df",
+  "note_run_overrides": "Every parameter override the worker applied (seg_use_tensorrt, seg_downsample=2, anisotropy 3.09, thresholds, GPU placement, and the per-record seg_roi_enable / seg_flow_enable_percentile_stretch) is already in the job CSV, which the worker writes after applying them. run_overrides lists call arguments outside the CSV. Scheduler: run_final_benchmark.py supervise. sha256 of the three workers: /mnt/f/BFS_figure4_ablation_20260923/provenance/runtime_hashes.json. raw/restored masks were made by the Fig 2/3 benchmark workers in /mnt/f/BFS_final_figures_20260921 (same BFS source hashes: provenance/source_hashes.json).",
+  "applies_to": {
+   "records": [
+    "F2-L-S23"
+   ],
+   "stages": [
+    "br",
+    "br_atten",
+    "raw",
+    "restored"
+   ],
+   "n_job_csvs": 4
+  },
+  "use": "FOR NEW WORK only (anchored, the new default): not for regenerating the paper figures, whose masks are kept as published."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig4/F4_H2B_cpsam_cellpose.csv": {
+  "figure": "fig4",
+  "source": "/mnt/f/BFS_figure4_ablation_20260923/jobs/F2_cpsam_br_00/runs/F2-H-S00/processing_parameters.csv",
+  "source_sha256": "a64a36968243146e43e7b568616c9d8d7451db6771b91ac3f036e9937f8aa094",
+  "seg_tile_grid": "cellpose",
+  "note": "Figure 4 matched ablation, H2B nuclei, fine-tuned cpsam. Used unchanged for all four stages (raw, br, br_atten, restored): the 180 published job CSVs of this configuration (45 records x 4 stages) are identical except project_root / seg_gpu_device(s). The stage is NOT selected by this CSV (seg_nuclei_input_source names the denoised chain in every arm): the worker passes the stage image explicitly (run_overrides). raw/restored masks are the reused Fig 2 matched-benchmark masks under /mnt/f/BFS_final_figures_20260921/jobs/F2_cpsam_<raw|restored>_*/; br/br_atten masks are under /mnt/f/BFS_figure4_ablation_20260923/jobs/F2_cpsam_<br|br_atten>_*/runs/<record>/nuclei.tif. source_sha256 is of the CRLF->LF text, as for the Fig 2/3 entries.",
+  "seg_tile_grid_halo": false,
+  "run_overrides": {
+   "nuclei_input_override": "the stage image <root>/preprocessed/<Raw_Crop|BROffsetCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Denoised_Crop>/<scene>/<scene>_C1_T0001.tif (F2-H raw/restored read the byte-identical copies in Training/Raw_Crop_nuclei_train and Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_train). Path + sha256 per record: provenance/stage_inputs.json (br, br_atten); each reused result.json input_path/input_sha256 (raw, restored)",
+   "nuclei_cp_model": "CellposeModel pre-loaded from the CSV weights path and compiled by bfs2.segmentation.trt_compile.compile_model_trt(cache_dir=/mnt/f/BFS_final_figures_20260921/engines/H2B_cpsam, batch_size=seg_batch_size, use_bfloat16=seg_use_bfloat16): the FP16 .plan engines built 2026-09-21 and reused unchanged; the worker refused any non-TRT fallback",
+   "output": "output_dir_override=<job>/runs/...; masks re-saved losslessly by caax_parameter_sweep.compressed_mask with the record voxel spacing",
+   "bfs2_source": "/mnt/c/dev/BFS_cell_fragment_harmonization/BFS @ ef0a2c2b37f9 (branch feat/cell-fragment-harmonization, v2.33.0-40-gef0a2c2; not contained in origin/main or any remote-tracking ref of that clone); interpreter C:/dev/BFS2_2.34.0_3.13/BFS/.venv, native Windows"
+  },
+  "run_overrides_source": "/mnt/f/BFS_figure4_ablation_20260923/run_nuclear_benchmark.py",
+  "run_overrides_source_sha256": "d039905bd528a327ca0295d42073d1882dac5f88294fecf0ed5a749d5503a9df",
+  "note_run_overrides": "Every parameter override the worker applied (seg_use_tensorrt, seg_downsample=2, anisotropy 3.09, thresholds, GPU placement, and the per-record seg_roi_enable / seg_flow_enable_percentile_stretch) is already in the job CSV, which the worker writes after applying them. run_overrides lists call arguments outside the CSV. Scheduler: run_final_benchmark.py supervise. sha256 of the three workers: /mnt/f/BFS_figure4_ablation_20260923/provenance/runtime_hashes.json. raw/restored masks were made by the Fig 2/3 benchmark workers in /mnt/f/BFS_final_figures_20260921 (same BFS source hashes: provenance/source_hashes.json).",
+  "applies_to": {
+   "records": [
+    "F2-H-S00",
+    "F2-H-S01",
+    "F2-H-S02",
+    "F2-H-S03",
+    "F2-H-S04",
+    "F2-H-S05",
+    "F2-H-S06",
+    "F2-H-S07",
+    "F2-H-S08",
+    "F2-H-S09",
+    "F2-H-S10",
+    "F2-H-S13",
+    "F2-H-S14",
+    "F2-H-S16",
+    "F2-H-S17",
+    "F2-H-S18",
+    "F2-H-S19",
+    "F2-H-S20",
+    "F2-H-S22",
+    "F2-H-S23",
+    "F2-H-S24",
+    "F2-L-S00",
+    "F2-L-S01",
+    "F2-L-S02",
+    "F2-L-S03",
+    "F2-L-S04",
+    "F2-L-S05",
+    "F2-L-S06",
+    "F2-L-S07",
+    "F2-L-S08",
+    "F2-L-S09",
+    "F2-L-S10",
+    "F2-L-S11",
+    "F2-L-S12",
+    "F2-L-S13",
+    "F2-L-S14",
+    "F2-L-S15",
+    "F2-L-S16",
+    "F2-L-S17",
+    "F2-L-S18",
+    "F2-L-S19",
+    "F2-L-S20",
+    "F2-L-S21",
+    "F2-L-S22",
+    "F2-L-S24"
+   ],
+   "stages": [
+    "br",
+    "br_atten",
+    "raw",
+    "restored"
+   ],
+   "n_job_csvs": 180
+  },
+  "use": "REPRODUCTION of the published masks' configuration (cellpose grid, as the published run). Figure 4 masks were never regenerated to check bit-exactness; regen_test covered only Fig 2/3 cpdino restored on 5 stacks."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig4/F4_H2B_cpsam_anchored.csv": {
+  "figure": "fig4",
+  "source": "/mnt/f/BFS_figure4_ablation_20260923/jobs/F2_cpsam_br_00/runs/F2-H-S00/processing_parameters.csv",
+  "source_sha256": "a64a36968243146e43e7b568616c9d8d7451db6771b91ac3f036e9937f8aa094",
+  "seg_tile_grid": "anchored",
+  "note": "Figure 4 matched ablation, H2B nuclei, fine-tuned cpsam. Used unchanged for all four stages (raw, br, br_atten, restored): the 180 published job CSVs of this configuration (45 records x 4 stages) are identical except project_root / seg_gpu_device(s). The stage is NOT selected by this CSV (seg_nuclei_input_source names the denoised chain in every arm): the worker passes the stage image explicitly (run_overrides). raw/restored masks are the reused Fig 2 matched-benchmark masks under /mnt/f/BFS_final_figures_20260921/jobs/F2_cpsam_<raw|restored>_*/; br/br_atten masks are under /mnt/f/BFS_figure4_ablation_20260923/jobs/F2_cpsam_<br|br_atten>_*/runs/<record>/nuclei.tif. source_sha256 is of the CRLF->LF text, as for the Fig 2/3 entries.",
+  "seg_tile_grid_halo": false,
+  "run_overrides": {
+   "nuclei_input_override": "the stage image <root>/preprocessed/<Raw_Crop|BROffsetCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Denoised_Crop>/<scene>/<scene>_C1_T0001.tif (F2-H raw/restored read the byte-identical copies in Training/Raw_Crop_nuclei_train and Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_train). Path + sha256 per record: provenance/stage_inputs.json (br, br_atten); each reused result.json input_path/input_sha256 (raw, restored)",
+   "nuclei_cp_model": "CellposeModel pre-loaded from the CSV weights path and compiled by bfs2.segmentation.trt_compile.compile_model_trt(cache_dir=/mnt/f/BFS_final_figures_20260921/engines/H2B_cpsam, batch_size=seg_batch_size, use_bfloat16=seg_use_bfloat16): the FP16 .plan engines built 2026-09-21 and reused unchanged; the worker refused any non-TRT fallback",
+   "output": "output_dir_override=<job>/runs/...; masks re-saved losslessly by caax_parameter_sweep.compressed_mask with the record voxel spacing",
+   "bfs2_source": "/mnt/c/dev/BFS_cell_fragment_harmonization/BFS @ ef0a2c2b37f9 (branch feat/cell-fragment-harmonization, v2.33.0-40-gef0a2c2; not contained in origin/main or any remote-tracking ref of that clone); interpreter C:/dev/BFS2_2.34.0_3.13/BFS/.venv, native Windows"
+  },
+  "run_overrides_source": "/mnt/f/BFS_figure4_ablation_20260923/run_nuclear_benchmark.py",
+  "run_overrides_source_sha256": "d039905bd528a327ca0295d42073d1882dac5f88294fecf0ed5a749d5503a9df",
+  "note_run_overrides": "Every parameter override the worker applied (seg_use_tensorrt, seg_downsample=2, anisotropy 3.09, thresholds, GPU placement, and the per-record seg_roi_enable / seg_flow_enable_percentile_stretch) is already in the job CSV, which the worker writes after applying them. run_overrides lists call arguments outside the CSV. Scheduler: run_final_benchmark.py supervise. sha256 of the three workers: /mnt/f/BFS_figure4_ablation_20260923/provenance/runtime_hashes.json. raw/restored masks were made by the Fig 2/3 benchmark workers in /mnt/f/BFS_final_figures_20260921 (same BFS source hashes: provenance/source_hashes.json).",
+  "applies_to": {
+   "records": [
+    "F2-H-S00",
+    "F2-H-S01",
+    "F2-H-S02",
+    "F2-H-S03",
+    "F2-H-S04",
+    "F2-H-S05",
+    "F2-H-S06",
+    "F2-H-S07",
+    "F2-H-S08",
+    "F2-H-S09",
+    "F2-H-S10",
+    "F2-H-S13",
+    "F2-H-S14",
+    "F2-H-S16",
+    "F2-H-S17",
+    "F2-H-S18",
+    "F2-H-S19",
+    "F2-H-S20",
+    "F2-H-S22",
+    "F2-H-S23",
+    "F2-H-S24",
+    "F2-L-S00",
+    "F2-L-S01",
+    "F2-L-S02",
+    "F2-L-S03",
+    "F2-L-S04",
+    "F2-L-S05",
+    "F2-L-S06",
+    "F2-L-S07",
+    "F2-L-S08",
+    "F2-L-S09",
+    "F2-L-S10",
+    "F2-L-S11",
+    "F2-L-S12",
+    "F2-L-S13",
+    "F2-L-S14",
+    "F2-L-S15",
+    "F2-L-S16",
+    "F2-L-S17",
+    "F2-L-S18",
+    "F2-L-S19",
+    "F2-L-S20",
+    "F2-L-S21",
+    "F2-L-S22",
+    "F2-L-S24"
+   ],
+   "stages": [
+    "br",
+    "br_atten",
+    "raw",
+    "restored"
+   ],
+   "n_job_csvs": 180
+  },
+  "use": "FOR NEW WORK only (anchored, the new default): not for regenerating the paper figures, whose masks are kept as published."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig4/F4_H2B_cpsam_noROI_noStretch_cellpose.csv": {
+  "figure": "fig4",
+  "source": "/mnt/f/BFS_figure4_ablation_20260923/jobs/F2_cpsam_br_10/runs/F2-H-S11/processing_parameters.csv",
+  "source_sha256": "f50550728a8a1ce27b376deb54bd567152c1f6b5b32975ceebac89fc8e503101",
+  "seg_tile_grid": "cellpose",
+  "note": "Figure 4 matched ablation, H2B nuclei, fine-tuned cpsam. Used unchanged for all four stages (raw, br, br_atten, restored): the 16 published job CSVs of this configuration (4 records x 4 stages) are identical except project_root / seg_gpu_device(s). The stage is NOT selected by this CSV (seg_nuclei_input_source names the denoised chain in every arm): the worker passes the stage image explicitly (run_overrides). raw/restored masks are the reused Fig 2 matched-benchmark masks under /mnt/f/BFS_final_figures_20260921/jobs/F2_cpsam_<raw|restored>_*/; br/br_atten masks are under /mnt/f/BFS_figure4_ablation_20260923/jobs/F2_cpsam_<br|br_atten>_*/runs/<record>/nuclei.tif. source_sha256 is of the CRLF->LF text, as for the Fig 2/3 entries.",
+  "seg_tile_grid_halo": false,
+  "run_overrides": {
+   "nuclei_input_override": "the stage image <root>/preprocessed/<Raw_Crop|BROffsetCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Denoised_Crop>/<scene>/<scene>_C1_T0001.tif (F2-H raw/restored read the byte-identical copies in Training/Raw_Crop_nuclei_train and Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_train). Path + sha256 per record: provenance/stage_inputs.json (br, br_atten); each reused result.json input_path/input_sha256 (raw, restored)",
+   "nuclei_cp_model": "CellposeModel pre-loaded from the CSV weights path and compiled by bfs2.segmentation.trt_compile.compile_model_trt(cache_dir=/mnt/f/BFS_final_figures_20260921/engines/H2B_cpsam, batch_size=seg_batch_size, use_bfloat16=seg_use_bfloat16): the FP16 .plan engines built 2026-09-21 and reused unchanged; the worker refused any non-TRT fallback",
+   "output": "output_dir_override=<job>/runs/...; masks re-saved losslessly by caax_parameter_sweep.compressed_mask with the record voxel spacing",
+   "bfs2_source": "/mnt/c/dev/BFS_cell_fragment_harmonization/BFS @ ef0a2c2b37f9 (branch feat/cell-fragment-harmonization, v2.33.0-40-gef0a2c2; not contained in origin/main or any remote-tracking ref of that clone); interpreter C:/dev/BFS2_2.34.0_3.13/BFS/.venv, native Windows"
+  },
+  "run_overrides_source": "/mnt/f/BFS_figure4_ablation_20260923/run_nuclear_benchmark.py",
+  "run_overrides_source_sha256": "d039905bd528a327ca0295d42073d1882dac5f88294fecf0ed5a749d5503a9df",
+  "note_run_overrides": "Every parameter override the worker applied (seg_use_tensorrt, seg_downsample=2, anisotropy 3.09, thresholds, GPU placement, and the per-record seg_roi_enable / seg_flow_enable_percentile_stretch) is already in the job CSV, which the worker writes after applying them. run_overrides lists call arguments outside the CSV. Scheduler: run_final_benchmark.py supervise. sha256 of the three workers: /mnt/f/BFS_figure4_ablation_20260923/provenance/runtime_hashes.json. raw/restored masks were made by the Fig 2/3 benchmark workers in /mnt/f/BFS_final_figures_20260921 (same BFS source hashes: provenance/source_hashes.json).",
+  "applies_to": {
+   "records": [
+    "F2-H-S11",
+    "F2-H-S12",
+    "F2-H-S15",
+    "F2-H-S21"
+   ],
+   "stages": [
+    "br",
+    "br_atten",
+    "raw",
+    "restored"
+   ],
+   "n_job_csvs": 16
+  },
+  "use": "REPRODUCTION of the published masks' configuration (cellpose grid, as the published run). Figure 4 masks were never regenerated to check bit-exactness; regen_test covered only Fig 2/3 cpdino restored on 5 stacks."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig4/F4_H2B_cpsam_noROI_noStretch_anchored.csv": {
+  "figure": "fig4",
+  "source": "/mnt/f/BFS_figure4_ablation_20260923/jobs/F2_cpsam_br_10/runs/F2-H-S11/processing_parameters.csv",
+  "source_sha256": "f50550728a8a1ce27b376deb54bd567152c1f6b5b32975ceebac89fc8e503101",
+  "seg_tile_grid": "anchored",
+  "note": "Figure 4 matched ablation, H2B nuclei, fine-tuned cpsam. Used unchanged for all four stages (raw, br, br_atten, restored): the 16 published job CSVs of this configuration (4 records x 4 stages) are identical except project_root / seg_gpu_device(s). The stage is NOT selected by this CSV (seg_nuclei_input_source names the denoised chain in every arm): the worker passes the stage image explicitly (run_overrides). raw/restored masks are the reused Fig 2 matched-benchmark masks under /mnt/f/BFS_final_figures_20260921/jobs/F2_cpsam_<raw|restored>_*/; br/br_atten masks are under /mnt/f/BFS_figure4_ablation_20260923/jobs/F2_cpsam_<br|br_atten>_*/runs/<record>/nuclei.tif. source_sha256 is of the CRLF->LF text, as for the Fig 2/3 entries.",
+  "seg_tile_grid_halo": false,
+  "run_overrides": {
+   "nuclei_input_override": "the stage image <root>/preprocessed/<Raw_Crop|BROffsetCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Denoised_Crop>/<scene>/<scene>_C1_T0001.tif (F2-H raw/restored read the byte-identical copies in Training/Raw_Crop_nuclei_train and Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_train). Path + sha256 per record: provenance/stage_inputs.json (br, br_atten); each reused result.json input_path/input_sha256 (raw, restored)",
+   "nuclei_cp_model": "CellposeModel pre-loaded from the CSV weights path and compiled by bfs2.segmentation.trt_compile.compile_model_trt(cache_dir=/mnt/f/BFS_final_figures_20260921/engines/H2B_cpsam, batch_size=seg_batch_size, use_bfloat16=seg_use_bfloat16): the FP16 .plan engines built 2026-09-21 and reused unchanged; the worker refused any non-TRT fallback",
+   "output": "output_dir_override=<job>/runs/...; masks re-saved losslessly by caax_parameter_sweep.compressed_mask with the record voxel spacing",
+   "bfs2_source": "/mnt/c/dev/BFS_cell_fragment_harmonization/BFS @ ef0a2c2b37f9 (branch feat/cell-fragment-harmonization, v2.33.0-40-gef0a2c2; not contained in origin/main or any remote-tracking ref of that clone); interpreter C:/dev/BFS2_2.34.0_3.13/BFS/.venv, native Windows"
+  },
+  "run_overrides_source": "/mnt/f/BFS_figure4_ablation_20260923/run_nuclear_benchmark.py",
+  "run_overrides_source_sha256": "d039905bd528a327ca0295d42073d1882dac5f88294fecf0ed5a749d5503a9df",
+  "note_run_overrides": "Every parameter override the worker applied (seg_use_tensorrt, seg_downsample=2, anisotropy 3.09, thresholds, GPU placement, and the per-record seg_roi_enable / seg_flow_enable_percentile_stretch) is already in the job CSV, which the worker writes after applying them. run_overrides lists call arguments outside the CSV. Scheduler: run_final_benchmark.py supervise. sha256 of the three workers: /mnt/f/BFS_figure4_ablation_20260923/provenance/runtime_hashes.json. raw/restored masks were made by the Fig 2/3 benchmark workers in /mnt/f/BFS_final_figures_20260921 (same BFS source hashes: provenance/source_hashes.json).",
+  "applies_to": {
+   "records": [
+    "F2-H-S11",
+    "F2-H-S12",
+    "F2-H-S15",
+    "F2-H-S21"
+   ],
+   "stages": [
+    "br",
+    "br_atten",
+    "raw",
+    "restored"
+   ],
+   "n_job_csvs": 16
+  },
+  "use": "FOR NEW WORK only (anchored, the new default): not for regenerating the paper figures, whose masks are kept as published."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig4/F4_H2B_cpsam_noStretch_cellpose.csv": {
+  "figure": "fig4",
+  "source": "/mnt/f/BFS_figure4_ablation_20260923/jobs/F2_cpsam_br_40/runs/F2-L-S23/processing_parameters.csv",
+  "source_sha256": "ca6e4a80ff5e6ce8cb3859b765d1f7c102930ce4b1e571479f89ef6b1a60f999",
+  "seg_tile_grid": "cellpose",
+  "note": "Figure 4 matched ablation, H2B nuclei, fine-tuned cpsam. Used unchanged for all four stages (raw, br, br_atten, restored): the 4 published job CSVs of this configuration (1 records x 4 stages) are identical except project_root / seg_gpu_device(s). The stage is NOT selected by this CSV (seg_nuclei_input_source names the denoised chain in every arm): the worker passes the stage image explicitly (run_overrides). raw/restored masks are the reused Fig 2 matched-benchmark masks under /mnt/f/BFS_final_figures_20260921/jobs/F2_cpsam_<raw|restored>_*/; br/br_atten masks are under /mnt/f/BFS_figure4_ablation_20260923/jobs/F2_cpsam_<br|br_atten>_*/runs/<record>/nuclei.tif. source_sha256 is of the CRLF->LF text, as for the Fig 2/3 entries.",
+  "seg_tile_grid_halo": false,
+  "run_overrides": {
+   "nuclei_input_override": "the stage image <root>/preprocessed/<Raw_Crop|BROffsetCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Denoised_Crop>/<scene>/<scene>_C1_T0001.tif (F2-H raw/restored read the byte-identical copies in Training/Raw_Crop_nuclei_train and Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_train). Path + sha256 per record: provenance/stage_inputs.json (br, br_atten); each reused result.json input_path/input_sha256 (raw, restored)",
+   "nuclei_cp_model": "CellposeModel pre-loaded from the CSV weights path and compiled by bfs2.segmentation.trt_compile.compile_model_trt(cache_dir=/mnt/f/BFS_final_figures_20260921/engines/H2B_cpsam, batch_size=seg_batch_size, use_bfloat16=seg_use_bfloat16): the FP16 .plan engines built 2026-09-21 and reused unchanged; the worker refused any non-TRT fallback",
+   "output": "output_dir_override=<job>/runs/...; masks re-saved losslessly by caax_parameter_sweep.compressed_mask with the record voxel spacing",
+   "bfs2_source": "/mnt/c/dev/BFS_cell_fragment_harmonization/BFS @ ef0a2c2b37f9 (branch feat/cell-fragment-harmonization, v2.33.0-40-gef0a2c2; not contained in origin/main or any remote-tracking ref of that clone); interpreter C:/dev/BFS2_2.34.0_3.13/BFS/.venv, native Windows"
+  },
+  "run_overrides_source": "/mnt/f/BFS_figure4_ablation_20260923/run_nuclear_benchmark.py",
+  "run_overrides_source_sha256": "d039905bd528a327ca0295d42073d1882dac5f88294fecf0ed5a749d5503a9df",
+  "note_run_overrides": "Every parameter override the worker applied (seg_use_tensorrt, seg_downsample=2, anisotropy 3.09, thresholds, GPU placement, and the per-record seg_roi_enable / seg_flow_enable_percentile_stretch) is already in the job CSV, which the worker writes after applying them. run_overrides lists call arguments outside the CSV. Scheduler: run_final_benchmark.py supervise. sha256 of the three workers: /mnt/f/BFS_figure4_ablation_20260923/provenance/runtime_hashes.json. raw/restored masks were made by the Fig 2/3 benchmark workers in /mnt/f/BFS_final_figures_20260921 (same BFS source hashes: provenance/source_hashes.json).",
+  "applies_to": {
+   "records": [
+    "F2-L-S23"
+   ],
+   "stages": [
+    "br",
+    "br_atten",
+    "raw",
+    "restored"
+   ],
+   "n_job_csvs": 4
+  },
+  "use": "REPRODUCTION of the published masks' configuration (cellpose grid, as the published run). Figure 4 masks were never regenerated to check bit-exactness; regen_test covered only Fig 2/3 cpdino restored on 5 stacks."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig4/F4_H2B_cpsam_noStretch_anchored.csv": {
+  "figure": "fig4",
+  "source": "/mnt/f/BFS_figure4_ablation_20260923/jobs/F2_cpsam_br_40/runs/F2-L-S23/processing_parameters.csv",
+  "source_sha256": "ca6e4a80ff5e6ce8cb3859b765d1f7c102930ce4b1e571479f89ef6b1a60f999",
+  "seg_tile_grid": "anchored",
+  "note": "Figure 4 matched ablation, H2B nuclei, fine-tuned cpsam. Used unchanged for all four stages (raw, br, br_atten, restored): the 4 published job CSVs of this configuration (1 records x 4 stages) are identical except project_root / seg_gpu_device(s). The stage is NOT selected by this CSV (seg_nuclei_input_source names the denoised chain in every arm): the worker passes the stage image explicitly (run_overrides). raw/restored masks are the reused Fig 2 matched-benchmark masks under /mnt/f/BFS_final_figures_20260921/jobs/F2_cpsam_<raw|restored>_*/; br/br_atten masks are under /mnt/f/BFS_figure4_ablation_20260923/jobs/F2_cpsam_<br|br_atten>_*/runs/<record>/nuclei.tif. source_sha256 is of the CRLF->LF text, as for the Fig 2/3 entries.",
+  "seg_tile_grid_halo": false,
+  "run_overrides": {
+   "nuclei_input_override": "the stage image <root>/preprocessed/<Raw_Crop|BROffsetCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Crop|BROffsetCorrected_AttenuationCorrected_Denoised_Crop>/<scene>/<scene>_C1_T0001.tif (F2-H raw/restored read the byte-identical copies in Training/Raw_Crop_nuclei_train and Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_train). Path + sha256 per record: provenance/stage_inputs.json (br, br_atten); each reused result.json input_path/input_sha256 (raw, restored)",
+   "nuclei_cp_model": "CellposeModel pre-loaded from the CSV weights path and compiled by bfs2.segmentation.trt_compile.compile_model_trt(cache_dir=/mnt/f/BFS_final_figures_20260921/engines/H2B_cpsam, batch_size=seg_batch_size, use_bfloat16=seg_use_bfloat16): the FP16 .plan engines built 2026-09-21 and reused unchanged; the worker refused any non-TRT fallback",
+   "output": "output_dir_override=<job>/runs/...; masks re-saved losslessly by caax_parameter_sweep.compressed_mask with the record voxel spacing",
+   "bfs2_source": "/mnt/c/dev/BFS_cell_fragment_harmonization/BFS @ ef0a2c2b37f9 (branch feat/cell-fragment-harmonization, v2.33.0-40-gef0a2c2; not contained in origin/main or any remote-tracking ref of that clone); interpreter C:/dev/BFS2_2.34.0_3.13/BFS/.venv, native Windows"
+  },
+  "run_overrides_source": "/mnt/f/BFS_figure4_ablation_20260923/run_nuclear_benchmark.py",
+  "run_overrides_source_sha256": "d039905bd528a327ca0295d42073d1882dac5f88294fecf0ed5a749d5503a9df",
+  "note_run_overrides": "Every parameter override the worker applied (seg_use_tensorrt, seg_downsample=2, anisotropy 3.09, thresholds, GPU placement, and the per-record seg_roi_enable / seg_flow_enable_percentile_stretch) is already in the job CSV, which the worker writes after applying them. run_overrides lists call arguments outside the CSV. Scheduler: run_final_benchmark.py supervise. sha256 of the three workers: /mnt/f/BFS_figure4_ablation_20260923/provenance/runtime_hashes.json. raw/restored masks were made by the Fig 2/3 benchmark workers in /mnt/f/BFS_final_figures_20260921 (same BFS source hashes: provenance/source_hashes.json).",
+  "applies_to": {
+   "records": [
+    "F2-L-S23"
+   ],
+   "stages": [
+    "br",
+    "br_atten",
+    "raw",
+    "restored"
+   ],
+   "n_job_csvs": 4
+  },
+  "use": "FOR NEW WORK only (anchored, the new default): not for regenerating the paper figures, whose masks are kept as published."
+ }
+}

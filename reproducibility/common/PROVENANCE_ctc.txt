@@ -1,0 +1,10 @@
+# Byte-identical copies of the helpers the published CTC benchmark ran. sha256  copy  <-  original
+6460357629ee454f3beb1be44e67c5c8ff6142fa2936485a84e879184706d0de  hoct_cuda_first.py  <-  /mnt/f/BFS_tracking_figure/tools/hoct_cuda_first.py
+ee3fe32bde8d8cdc583fed8b36a855a63c1f0aa84057db7cedcc10f442636e28  compact_ctc.py  <-  /mnt/d/BFS_tracking_figure/work/compact_ctc.py
+ea205c295c44ecae9214fed32f3bc02aacdbad84bb6d97874fb3d99503257b66  validate_compact.py  <-  /mnt/d/BFS_tracking_figure/work/validate_compact.py
+# compact_ctc.py is also snapshotted (same sha256) in ctc_review_v2_2026-09-29/inputs/trif/compact_ctc.py.
+# validate_compact.py has the 2026-09 result paths hard-coded; its logs (work/validate_compact*.log) end ALL_IDENTICAL.
+# 2026-10-22: two copies were edited after the copy, so the sha256 above is the ORIGINAL's, not the copy's.
+#   validate_compact.py now exits 1 on a mismatch (the original printed MISMATCH and exited 0).
+#   compact_ctc.py: one docstring line only (it named a --check option that never existed); the code is unchanged.
+#   The byte-identical copies are in git: git show 5c7cca89c:reproducibility/common/<file>

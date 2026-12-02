@@ -1,0 +1,15 @@
+chain	route	case_lists
+fig2_rep	fig2_rep_H_sam	fig2_rep_H_sam
+fig2_rep	fig2_rep_L_sam	fig2_rep_L_sam
+fig2_rep	fig2_rep_dino	fig2_rep_dino,fig2_rep_dino_s3
+fig3_rep	fig3_rep_H	fig3_rep_H
+fig3_rep	fig3_rep_L_cpsam	fig3_rep_L_cpsam
+fig3_rep	fig3_rep_L_cpsam_v2	fig3_rep_L_cpsam_v2
+fig3_rep	fig3_rep_L_dino	fig3_rep_L_dino
+fig3_rep	fig3_rep_s5	fig3_rep_s5
+fig4_rep	fig4_rep_F2	fig4_rep_F2
+fig4_rep	fig4_rep_F3_dino	fig4_rep_F3_dino
+fig4_rep	fig4_rep_F3_sam_br	fig4_rep_F3_sam_br
+fig4_rep	fig4_rep_F3_sam_atten	fig4_rep_F3_sam_atten
+s3_f2h05	s3_f2h05_h200	s3_f2h05_h200
+s5_s18	s5_s18_h200	s5_s18_h200

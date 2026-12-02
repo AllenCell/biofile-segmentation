@@ -1,0 +1,146 @@
+[
+ {
+  "stack": "F3-H-S00",
+  "group": "F3-H",
+  "channel": "membrane",
+  "raw": "/mnt/f/CAAX_FineTuning/preprocessed/Raw_Crop/3500008161_20251118_Nikon1_25.23_40.6_S0/3500008161_20251118_Nikon1_25.23_40.6_S0_C0_T0001.tif",
+  "restored": "/mnt/f/CAAX_FineTuning/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S0/3500008161_20251118_Nikon1_25.23_40.6_S0_C0_T0001.tif",
+  "reference": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_restored_00/runs/cpdino/F3-H-S00/a3.09_p-6_normal/cell.tif",
+  "predictions": {
+   "cpsam_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_raw_00/runs/cpsam/F3-H-S00/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpsam_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_restored_00/runs/cpsam/F3-H-S00/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpsam_v2_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_v2_raw_00/runs/cpsam_v2/F3-H-S00/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpsam_v2_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_v2_restored_00/runs/cpsam_v2/F3-H-S00/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_raw_00/runs/cpdino/F3-H-S00/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_restored_00/runs/cpdino/F3-H-S00/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino-vitb_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino-vitb_raw_00/runs/cpdino-vitb/F3-H-S00/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino-vitb_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino-vitb_restored_00/runs/cpdino-vitb/F3-H-S00/a3.09_p-6_normal/cell_before_harmonization.tif"
+  }
+ },
+ {
+  "stack": "F3-H-S17",
+  "group": "F3-H",
+  "channel": "membrane",
+  "raw": "/mnt/f/CAAX_FineTuning/preprocessed/Raw_Crop/3500008161_20251118_Nikon1_25.23_40.6_S17/3500008161_20251118_Nikon1_25.23_40.6_S17_C0_T0001.tif",
+  "restored": "/mnt/f/CAAX_FineTuning/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S17/3500008161_20251118_Nikon1_25.23_40.6_S17_C0_T0001.tif",
+  "reference": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_restored_20/runs/cpdino/F3-H-S17/a3.09_p-6_normal/cell.tif",
+  "predictions": {
+   "cpsam_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_raw_20/runs/cpsam/F3-H-S17/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpsam_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_restored_20/runs/cpsam/F3-H-S17/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpsam_v2_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_v2_raw_20/runs/cpsam_v2/F3-H-S17/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpsam_v2_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_v2_restored_20/runs/cpsam_v2/F3-H-S17/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_raw_20/runs/cpdino/F3-H-S17/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_restored_20/runs/cpdino/F3-H-S17/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino-vitb_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino-vitb_raw_20/runs/cpdino-vitb/F3-H-S17/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino-vitb_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino-vitb_restored_20/runs/cpdino-vitb/F3-H-S17/a3.09_p-6_normal/cell_before_harmonization.tif"
+  }
+ },
+ {
+  "stack": "F3-H-S13",
+  "group": "F3-H",
+  "channel": "membrane",
+  "raw": "/mnt/f/CAAX_FineTuning/preprocessed/Raw_Crop/3500008161_20251118_Nikon1_25.23_40.6_S13/3500008161_20251118_Nikon1_25.23_40.6_S13_C0_T0001.tif",
+  "restored": "/mnt/f/CAAX_FineTuning/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S13/3500008161_20251118_Nikon1_25.23_40.6_S13_C0_T0001.tif",
+  "reference": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_restored_15/runs/cpdino/F3-H-S13/a3.09_p-6_normal/cell.tif",
+  "predictions": {
+   "cpsam_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_raw_15/runs/cpsam/F3-H-S13/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpsam_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_restored_15/runs/cpsam/F3-H-S13/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpsam_v2_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_v2_raw_15/runs/cpsam_v2/F3-H-S13/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpsam_v2_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_v2_restored_15/runs/cpsam_v2/F3-H-S13/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_raw_15/runs/cpdino/F3-H-S13/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_restored_15/runs/cpdino/F3-H-S13/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino-vitb_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino-vitb_raw_15/runs/cpdino-vitb/F3-H-S13/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino-vitb_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino-vitb_restored_15/runs/cpdino-vitb/F3-H-S13/a3.09_p-6_normal/cell_before_harmonization.tif"
+  }
+ },
+ {
+  "stack": "F3-H-S07",
+  "group": "F3-H",
+  "channel": "membrane",
+  "raw": "/mnt/f/CAAX_FineTuning/preprocessed/Raw_Crop/3500008161_20251118_Nikon1_25.23_40.6_S7/3500008161_20251118_Nikon1_25.23_40.6_S7_C0_T0001.tif",
+  "restored": "/mnt/f/CAAX_FineTuning/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S7/3500008161_20251118_Nikon1_25.23_40.6_S7_C0_T0001.tif",
+  "reference": "/mnt/f/BFS_CAAX_z_smoothing_20260919/restored/runs/cpdino/F3-H-S07/a3.09_p-6_normal_z2_xy0/cell.tif",
+  "predictions": {
+   "cpsam_raw": "/mnt/f/BFS_CAAX_z_smoothing_20260919/raw/runs/cpsam/F3-H-S07/a3.09_p-6_normal_z2_xy0/cell_before_harmonization.tif",
+   "cpsam_restored": "/mnt/f/BFS_CAAX_z_smoothing_20260919/restored/runs/cpsam/F3-H-S07/a3.09_p-6_normal_z2_xy0/cell_before_harmonization.tif",
+   "cpsam_v2_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_v2_raw_00/runs/cpsam_v2/F3-H-S07/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpsam_v2_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_v2_restored_00/runs/cpsam_v2/F3-H-S07/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino_raw": "/mnt/f/BFS_CAAX_z_smoothing_20260919/raw/runs/cpdino/F3-H-S07/a3.09_p-6_normal_z2_xy0/cell_before_harmonization.tif",
+   "cpdino_restored": "/mnt/f/BFS_CAAX_z_smoothing_20260919/restored/runs/cpdino/F3-H-S07/a3.09_p-6_normal_z2_xy0/cell_before_harmonization.tif",
+   "cpdino-vitb_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino-vitb_raw_00/runs/cpdino-vitb/F3-H-S07/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino-vitb_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino-vitb_restored_00/runs/cpdino-vitb/F3-H-S07/a3.09_p-6_normal/cell_before_harmonization.tif"
+  }
+ },
+ {
+  "stack": "F3-L-S00",
+  "group": "F3-L",
+  "channel": "membrane",
+  "raw": "/mnt/f/Project_3.13_single tp_3.15%_488_40.7%_640/preprocessed/Raw_Crop/3500008161_20251118_Nikon1_3.15_40.6_S0/3500008161_20251118_Nikon1_3.15_40.6_S0_C0_T0001.tif",
+  "restored": "/mnt/f/Project_3.13_single tp_3.15%_488_40.7%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_3.15_40.6_S0/3500008161_20251118_Nikon1_3.15_40.6_S0_C0_T0001.tif",
+  "reference": "/mnt/f/BFS_CAAX_z_smoothing_20260919/restored/runs/cpdino/F3-L-S00/a3.09_p-6_normal_z2_xy0/cell.tif",
+  "predictions": {
+   "cpsam_raw": "/mnt/f/BFS_CAAX_z_smoothing_20260919/raw/runs/cpsam/F3-L-S00/a3.09_p-6_normal_z2_xy0/cell_before_harmonization.tif",
+   "cpsam_restored": "/mnt/f/BFS_CAAX_z_smoothing_20260919/restored/runs/cpsam/F3-L-S00/a3.09_p-6_normal_z2_xy0/cell_before_harmonization.tif",
+   "cpsam_v2_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_v2_raw_00/runs/cpsam_v2/F3-L-S00/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpsam_v2_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_v2_restored_00/runs/cpsam_v2/F3-L-S00/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino_raw": "/mnt/f/BFS_CAAX_z_smoothing_20260919/raw/runs/cpdino/F3-L-S00/a3.09_p-6_normal_z2_xy0/cell_before_harmonization.tif",
+   "cpdino_restored": "/mnt/f/BFS_CAAX_z_smoothing_20260919/restored/runs/cpdino/F3-L-S00/a3.09_p-6_normal_z2_xy0/cell_before_harmonization.tif",
+   "cpdino-vitb_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino-vitb_raw_00/runs/cpdino-vitb/F3-L-S00/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino-vitb_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino-vitb_restored_00/runs/cpdino-vitb/F3-L-S00/a3.09_p-6_normal/cell_before_harmonization.tif"
+  }
+ },
+ {
+  "stack": "F3-L-S08",
+  "group": "F3-L",
+  "channel": "membrane",
+  "raw": "/mnt/f/Project_3.13_single tp_3.15%_488_40.7%_640/preprocessed/Raw_Crop/3500008161_20251118_Nikon1_3.15_40.6_S8/3500008161_20251118_Nikon1_3.15_40.6_S8_C0_T0001.tif",
+  "restored": "/mnt/f/Project_3.13_single tp_3.15%_488_40.7%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_3.15_40.6_S8/3500008161_20251118_Nikon1_3.15_40.6_S8_C0_T0001.tif",
+  "reference": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_restored_30/runs/cpdino/F3-L-S08/a3.09_p-6_normal/cell.tif",
+  "predictions": {
+   "cpsam_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_raw_30/runs/cpsam/F3-L-S08/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpsam_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_restored_30/runs/cpsam/F3-L-S08/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpsam_v2_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_v2_raw_30/runs/cpsam_v2/F3-L-S08/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpsam_v2_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_v2_restored_30/runs/cpsam_v2/F3-L-S08/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_raw_30/runs/cpdino/F3-L-S08/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_restored_30/runs/cpdino/F3-L-S08/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino-vitb_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino-vitb_raw_30/runs/cpdino-vitb/F3-L-S08/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino-vitb_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino-vitb_restored_30/runs/cpdino-vitb/F3-L-S08/a3.09_p-6_normal/cell_before_harmonization.tif"
+  }
+ },
+ {
+  "stack": "F3-L-S12",
+  "group": "F3-L",
+  "channel": "membrane",
+  "raw": "/mnt/f/Project_3.13_single tp_3.15%_488_40.7%_640/preprocessed/Raw_Crop/3500008161_20251118_Nikon1_3.15_40.6_S12/3500008161_20251118_Nikon1_3.15_40.6_S12_C0_T0001.tif",
+  "restored": "/mnt/f/Project_3.13_single tp_3.15%_488_40.7%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_3.15_40.6_S12/3500008161_20251118_Nikon1_3.15_40.6_S12_C0_T0001.tif",
+  "reference": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_restored_35/runs/cpdino/F3-L-S12/a3.09_p-6_normal/cell.tif",
+  "predictions": {
+   "cpsam_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_raw_35/runs/cpsam/F3-L-S12/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpsam_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_restored_35/runs/cpsam/F3-L-S12/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpsam_v2_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_v2_raw_35/runs/cpsam_v2/F3-L-S12/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpsam_v2_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_v2_restored_35/runs/cpsam_v2/F3-L-S12/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_raw_35/runs/cpdino/F3-L-S12/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_restored_35/runs/cpdino/F3-L-S12/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino-vitb_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino-vitb_raw_35/runs/cpdino-vitb/F3-L-S12/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino-vitb_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino-vitb_restored_35/runs/cpdino-vitb/F3-L-S12/a3.09_p-6_normal/cell_before_harmonization.tif"
+  }
+ },
+ {
+  "stack": "F3-L-S18",
+  "group": "F3-L",
+  "channel": "membrane",
+  "raw": "/mnt/f/Project_3.13_single tp_3.15%_488_40.7%_640/preprocessed/Raw_Crop/3500008161_20251118_Nikon1_3.15_40.6_S18/3500008161_20251118_Nikon1_3.15_40.6_S18_C0_T0001.tif",
+  "restored": "/mnt/f/Project_3.13_single tp_3.15%_488_40.7%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_3.15_40.6_S18/3500008161_20251118_Nikon1_3.15_40.6_S18_C0_T0001.tif",
+  "reference": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_restored_40/runs/cpdino/F3-L-S18/a3.09_p-6_normal/cell.tif",
+  "predictions": {
+   "cpsam_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_raw_40/runs/cpsam/F3-L-S18/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpsam_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_restored_40/runs/cpsam/F3-L-S18/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpsam_v2_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_v2_raw_40/runs/cpsam_v2/F3-L-S18/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpsam_v2_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_v2_restored_40/runs/cpsam_v2/F3-L-S18/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_raw_40/runs/cpdino/F3-L-S18/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_restored_40/runs/cpdino/F3-L-S18/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino-vitb_raw": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino-vitb_raw_40/runs/cpdino-vitb/F3-L-S18/a3.09_p-6_normal/cell_before_harmonization.tif",
+   "cpdino-vitb_restored": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino-vitb_restored_40/runs/cpdino-vitb/F3-L-S18/a3.09_p-6_normal/cell_before_harmonization.tif"
+  }
+ }
+]

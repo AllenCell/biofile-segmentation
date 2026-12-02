@@ -1,0 +1,151 @@
+case_id,disposition,hoct_verdict,source_evidence,hoct_track_id,bfs_track_id,timepoint,distance_um,next_nearest_gap_um,bfs_next_nearest_gap_um,biological_class,bfs_case_id
+T106:unlinked152,already_reviewed_in_HOCT,bad,Preserved HOCT working CSV,,,,,,,,
+T106:unlinked153,already_reviewed_in_HOCT,bad,Preserved HOCT working CSV,,,,,,,,
+T107:unlinked155,already_reviewed_in_HOCT,bad,Preserved HOCT working CSV,,,,,,,,
+T110:unlinked162,already_reviewed_in_HOCT,bad,Preserved HOCT working CSV,,,,,,,,
+T113:unlinked169,already_reviewed_in_HOCT,bad,Preserved HOCT working CSV,,,,,,,,
+T116:unlinked171,already_reviewed_in_HOCT,bad,Preserved HOCT working CSV,,,,,,,,
+T116:unlinked172,already_reviewed_in_HOCT,bad,Preserved HOCT working CSV,,,,,,,,
+T127:unlinked184,already_reviewed_in_HOCT,bad,Preserved HOCT working CSV,,,,,,,,
+T129:unlinked187,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T131:unlinked193,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T134:unlinked194,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T135:unlinked195,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T136:unlinked196,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T136:unlinked197,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T137:unlinked198,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T139:unlinked202,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T146:unlinked218,already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,218.0,193.0,146.0,0.0,7.97174689961471,7.97174689961471,real_division,"T146:parent95:children193,194"
+T149:unlinked228,already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,228.0,202.0,149.0,0.0,10.365111609654882,10.365111609654882,real_division,"T149:parent127:children201,202"
+T158:unlinked248,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T163:unlinked253,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T167:unlinked267,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T167:unlinked268,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T169:unlinked272,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T170:unlinked276,already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,276.0,241.0,170.0,0.0,11.130969670271497,11.130969670271497,real_division,"T170:parent120:children241,242"
+T173:unlinked286,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T175:unlinked289,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T175:unlinked296,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T182:unlinked313,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T195:unlinked364,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T196:unlinked369,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T198:unlinked373,already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,373.0,316.0,198.0,0.0,10.043881095945057,10.043881095945057,real_division,"T198:parent37:children315,316"
+T202:unlinked385,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T202:unlinked386,already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,386.0,330.0,202.0,0.0,10.502795723253096,10.502795723253096,real_division,"T202:parent21:children328,330"
+T204:unlinked389,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T205:unlinked392,already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,392.0,335.0,205.0,0.0,8.536375996133522,8.536375996133522,real_division,"T205:parent117:children334,335"
+T206:unlinked396,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T207:unlinked402,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T209:unlinked405,already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,405.0,345.0,209.0,0.0,10.546056788721245,10.546056788721245,real_division,"T209:parent81:children345,346"
+T213:unlinked416,already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,completed BFS start review,416.0,336.0,213.0,0.0,10.310487801083152,10.310487801083152,apoptotic_debris,T205:unlinked336
+T221:unlinked442,already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,442.0,374.0,221.0,0.0,12.359729528852727,12.359729528852727,real_division,"T221:parent46:children373,374"
+T222:unlinked446,already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,446.0,376.0,222.0,0.0,11.664482348273403,11.664482348273403,real_division,"T222:parent5:children376,380"
+T222:unlinked447,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T223:unlinked454,already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,454.0,384.0,223.0,0.0,11.694362976624415,11.694362976624415,real_division,"T223:parent45:children382,384"
+T227:unlinked477,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T231:unlinked494,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T231:unlinked495,already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,completed BFS start review,495.0,414.0,231.0,0.0,7.036209603916207,24.03958145189747,bead,T231:unlinked414
+T233:unlinked503,already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,completed BFS start review,503.0,419.0,233.0,0.0,8.950024244662364,8.950024244662364,bead,T233:unlinked419
+T238:unlinked515,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T240:unlinked519,already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,completed BFS start review,519.0,419.0,240.0,0.0,8.933728165402497,8.933728165402497,bead,T233:unlinked419
+T247:unlinked532,already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,532.0,438.0,247.0,0.0,11.163828499614196,11.163828499614196,real_division,"T247:parent74:children438,439"
+T251:unlinked536,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T254:unlinked547,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T254:unlinked548,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T254:unlinked550,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T263:unlinked563,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T264:unlinked564,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T269:unlinked568,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T270:unlinked570,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T273:unlinked576,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T275:unlinked577,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T276:unlinked580,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T277:unlinked586,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T279:unlinked592,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T279:unlinked595,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T287:unlinked621,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T289:unlinked624,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T289:unlinked626,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T292:unlinked636,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T294:unlinked637,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T297:unlinked642,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+T298:unlinked649,unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T104:parent25:children145,146",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T119:parent84:children175,176",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T120:parent110:children177,178",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T126:parent138:children181,182",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T127:parent46:children183,185",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T139:parent135:children205,206",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T143:parent48:children209,210",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T148:parent54:children223,224",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,54.0,52.0,145.0,0.0,11.36201775661325,11.36201775661325,real_division,"T148:parent52:children197,199"
+"T151:parent201:children229,230",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T157:parent67:children244,245",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,67.0,65.0,154.0,0.0,12.307502205349486,12.307502205349486,real_division,"T157:parent65:children210,212"
+"T169:parent102:children274,275",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,102.0,100.0,166.0,0.0,13.479318554203752,13.479318554203752,real_division,"T169:parent100:children238,239"
+"T171:parent23:children277,278",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,23.0,22.0,168.0,0.0,11.762252831264238,11.762252831264238,real_division,"T171:parent22:children243,245"
+"T172:parent132:children284,285",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T180:parent202:children300,301",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T181:parent114:children302,303",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T182:parent230:children306,307",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T183:parent231:children314,315",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T186:parent105:children324,325",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T186:parent301:children322,323",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T186:parent307:children320,321",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T188:parent101:children328,329",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,101.0,99.0,185.0,0.0,12.29617473094336,12.29617473094336,real_division,"T188:parent99:children278,279"
+"T189:parent288:children332,333",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,332.0,282.0,189.0,0.0,9.600305208035723,9.600305208035723,real_division,"T189:parent111:children282,283"
+"T189:parent85:children330,331",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,85.0,83.0,186.0,0.0,12.326278741587258,12.326278741587258,real_division,"T189:parent83:children281,284"
+"T191:parent262:children341,342",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T192:parent10:children344,345",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,10.0,9.0,189.0,0.0,11.94912729850137,11.94912729850137,real_division,"T192:parent9:children292,296"
+"T192:parent324:children347,348",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,324.0,103.0,189.0,0.0,10.155735453594826,10.155735453594826,real_division,"T192:parent103:children293,295"
+"T194:parent107:children360,361",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,107.0,105.0,191.0,0.0,11.834933864296273,11.834933864296273,real_division,"T194:parent105:children306,309"
+"T194:parent20:children352,353",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,20.0,19.0,191.0,0.0,10.685411468153104,10.685411468153104,real_division,"T194:parent19:children301,308"
+"T194:parent251:children362,363",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T194:parent318:children358,359",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T197:parent257:children370,371",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T200:parent347:children382,383",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,382.0,324.0,200.0,0.0,9.348741052617447,9.348741052617447,real_division,"T200:parent93:children323,324"
+"T205:parent314:children390,391",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T210:parent111:children407,408",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,408.0,347.0,212.0,0.0,8.76450064997516,11.981694516070705,real_division,"T210:parent136:children347,351"
+"T210:parent378:children406,409",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,378.0,136.0,207.0,0.0,8.150708100595882,11.060036734165156,real_division,"T210:parent136:children347,351"
+"T213:parent321:children412,413",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T213:parent78:children414,415",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,78.0,76.0,210.0,0.0,11.620616484089,11.620616484089,real_division,"T213:parent76:children353,354"
+"T215:parent358:children418,419",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T218:parent123:children429,430",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,123.0,121.0,215.0,0.0,12.540321234319514,12.540321234319514,real_division,"T218:parent121:children362,364"
+"T219:parent323:children431,436",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T222:parent104:children449,450",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T222:parent419:children448,451",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T223:parent209:children452,453",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,209.0,46.0,220.0,0.0,10.856086933801974,10.856086933801974,real_division,"T221:parent46:children373,374"
+"T223:parent331:children455,456",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,456.0,385.0,223.0,0.0,9.57187780740866,9.57187780740866,real_division,"T223:parent129:children385,387"
+"T225:parent33:children462,463",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T225:parent431:children464,465",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T225:parent64:children466,467",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T227:parent338:children478,479",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,338.0,125.0,224.0,0.0,11.11628808585675,11.11628808585675,real_division,"T227:parent125:children401,404"
+"T228:parent453:children483,484",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T229:parent118:children491,492",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T229:parent191:children485,486",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,485.0,405.0,229.0,0.0,10.691115592359473,10.691115592359473,real_division,"T229:parent31:children405,411"
+"T229:parent247:children489,490",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,247.0,123.0,226.0,0.0,11.415076856588145,11.415076856588145,real_division,"T229:parent123:children407,409"
+"T229:parent266:children487,488",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,487.0,406.0,229.0,0.0,8.40499920622101,8.40499920622101,real_division,"T229:parent61:children406,410"
+"T235:parent134:children508,509",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,134.0,132.0,232.0,0.0,12.935306033266045,12.935306033266045,real_division,"T235:parent132:children423,424"
+"T237:parent501:children513,514",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,501.0,86.0,234.0,0.0,11.873583832576935,11.873583832576935,real_division,"T237:parent86:children427,429"
+"T243:parent199:children523,524",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T245:parent14:children525,526",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,14.0,13.0,242.0,0.0,11.154029542337398,11.154029542337398,real_division,"T245:parent13:children433,435"
+"T245:parent407:children527,528",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T246:parent437:children530,531",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T252:parent176:children541,542",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T252:parent524:children539,540",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T254:parent96:children546,549",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T257:parent541:children553,554",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,541.0,445.0,254.0,0.0,11.594148452982257,11.594148452982257,real_division,"T257:parent445:children450,451"
+"T260:parent547:children560,561",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,547.0,134.0,257.0,0.0,13.09773653468976,13.09773653468976,real_division,"T260:parent134:children454,455"
+"T276:parent207:children578,579",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,579.0,463.0,276.0,0.0,11.895944320573735,11.895944320573735,real_division,"T276:parent38:children463,464"
+"T276:parent569:children581,582",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T277:parent448:children584,585",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T278:parent408:children588,589",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,408.0,347.0,275.0,0.0,7.556239326104438,7.556239326104438,segmentation_fragment,"T278:parent347:children468,469"
+"T280:parent582:children600,601",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T280:parent87:children596,597",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,87.0,85.0,277.0,0.0,13.238799043383004,13.238799043383004,real_division,"T280:parent85:children473,475"
+"T283:parent65:children605,606",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T285:parent108:children610,611",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T286:parent37:children616,617",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T289:parent584:children628,629",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T289:parent70:children625,627",already_biologically_reviewed_in_BFS,Not inferred; biological review reuse only,BFS division biological review,70.0,68.0,286.0,0.0,12.061340053028607,12.061340053028607,real_division,"T289:parent68:children489,493"
+"T291:parent490:children634,635",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T295:parent391:children638,639",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T298:parent483:children646,647",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,
+"T299:parent639:children650,651",unreviewed_or_ambiguous,,No confident shared-object review,,,,,,,,

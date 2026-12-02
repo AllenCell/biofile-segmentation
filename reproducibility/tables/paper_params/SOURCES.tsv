@@ -1,0 +1,5 @@
+# copy	source	mode (bytes = byte copy; lf = CRLF converted to LF)
+tracking/rerun_2.37.2_dualgpu_processing_parameters.csv	/mnt/d/BFS_tracking_figure/exp/rerun_2.37.2_dualgpu/configs/processing_parameters.csv	bytes
+tracking/merge_fix_20261021_processing_parameters.csv	/mnt/d/BFS_tracking_figure/exp/rerun_terminal_merge_fix_20261021/configs/processing_parameters.csv	lf
+tracking/rejoin_fix_20261022_v2_processing_parameters.csv	/mnt/d/BFS_tracking_figure/exp/rerun_rejoin_lineage_fix_20261022_v2/configs/processing_parameters.csv	lf
+file_lists/lattice_filelist_full.csv	/mnt/d/BFS_tracking_figure/exp/rerun_2.37.2_dualgpu/paths_csv/lattice_filelist_full.csv	lf

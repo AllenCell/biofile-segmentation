@@ -1,0 +1,572 @@
+Parameter,Value,Stage,Description
+raw,F:\Project_3.13_WinInstaller_allscenes_gui\paths_csv\file_paths_20260328_214841.csv,io,Path to raw image file or directory
+input_mode,CSV File of Paths,io,Input mode: Single Path or CSV File of Paths
+project_root,F:\Project_3.13_WinInstaller_allscenes_gui,io,Root folder for outputs
+scene,,io,"Scene selection (name, index, range, or 'all')"
+tp_range,,io,"Timepoint range (e.g., '1-10' or '5')"
+nuclei_channel_index,1,io,Nuclei channel index (set in Load Data)
+cyto_channel_index,0,io,Cytoplasm channel index (set in Load Data)
+bf_channel_index,3,io,Brightfield channel index for label-free prediction (set in Load Data)
+debug_mode,false,general,Enable verbose debug logging
+debug_auto_reload,False,debug,Auto-reload previous settings on startup
+debug_params_csv_path,,debug,Path to processing_parameters.csv to auto-load
+debug_filelist_csv_path,,debug,Path to filelist CSV to auto-load
+channel_count,4,io,Number of channels in raw data
+br_path,,io,Path to black reference file
+file_list_csv,F:\Project_3.13_WinInstaller_allscenes_gui\paths_csv\file_paths_20260328_214841.csv,io,Path to file list CSV for multi-file mode
+crop_enabled,true,load_data,Enable 3D bounding box cropping
+crop_use_label_free,false,load_data,Use label-free prediction for crop ROI detection
+crop_save_outputs,true,load_data,Save ROI visualization and histogram stats to LoadData folder
+crop_percentage,115,load_data,Crop percentage (10-50%)
+crop_xy_only,false,load_data,Crop XY only
+crop_remove_zero_padding,false,load_data,Remove zero-padded borders
+crop_use_specific_timepoint,false,load_data,Use specific timepoint for crop
+crop_timepoint,0,load_data,Timepoint for crop calculation
+crop_roi_channel,0,load_data,Channel for ROI detection
+crop_z_detect_channels,0,load_data,Comma-separated channel indices for Z-extent detection
+crop_use_gpu,true,load_data,Use GPU for crop calculation
+crop_mode,auto,load_data,"Crop mode: auto, manual, none"
+crop_apply_br,true,load_data,Apply BR subtraction before ROI detection
+crop_min_component_pct,30.0,load_data,Minimum component percentage for crop ROI
+crop_threshold_mode,percentile,load_data,"Crop threshold mode: percentile, manual"
+crop_threshold_percentile,95.0,load_data,Percentile threshold for crop ROI detection
+crop_threshold_manual,100,load_data,Manual threshold for crop ROI detection
+crop_z_min,,load_data,Crop Z minimum
+crop_z_max,,load_data,Crop Z maximum
+crop_y_min,,load_data,Crop Y minimum
+crop_y_max,,load_data,Crop Y maximum
+crop_x_min,,load_data,Crop X minimum
+crop_x_max,,load_data,Crop X maximum
+ch0_name,488,io,Channel 0 name
+ch1_name,640,io,Channel 1 name
+ch2_name,Dummy,io,Channel 2 name
+ch3_name,TL,io,Channel 3 name
+channels_to_process,all,io,Channels to process (comma-separated or 'all')
+debug_mode_preproc,true,preprocessing,Enable debug mode for preprocessing
+blackref_enabled,true,preprocessing,Enable black reference correction
+blackref_mode,image,preprocessing,Mode: offset or image
+blackref_channels,"0,1",preprocessing,Channels to correct (comma-separated or 'all')
+blackref_pixel_offset,100,preprocessing,Fixed pixel offset value
+blackref_auto_detect,true,preprocessing,Auto-detect BR files
+blackref_nd2_pattern,*_BR*,preprocessing,BR file glob pattern
+blackref_save_projections,false,preprocessing,Save median-projected BR images
+blackref_skip_if_exists,true,preprocessing,Skip if output exists
+zatt_enabled,true,preprocessing,Enable z-attenuation correction
+zatt_use_gpu,true,preprocessing,Use GPU acceleration
+zatt_z_model,exp,preprocessing,"Z model: exp, ma, none"
+zatt_z_fit_auto,max_hi,preprocessing,"Z fit detection: none, max_hi, max_stat"
+zatt_time_model,auto,preprocessing,"Time model: auto, exp, ma, none"
+zatt_time_window,7,preprocessing,Moving average window
+zatt_max_gain,50.0,preprocessing,Maximum allowed gain factor
+zatt_boost_only,true,preprocessing,Only boost (never attenuate)
+zatt_save_plots,false,preprocessing,Save diagnostic plots
+zatt_save_fits,true,preprocessing,Save fit data
+zatt_skip_if_exists,true,preprocessing,Skip if output exists
+zatt_regenerate_plots_only,false,preprocessing,Only regenerate diagnostic plots without reprocessing
+zatt_channels,"0,1",preprocessing,Channels to correct (comma-separated or 'all')
+zatt_apply_gain,true,preprocessing,Apply gain correction
+zatt_z_boost_min_auto,fit_start,preprocessing,"Z boost min detection: none, max_hi, max_stat, fit_start"
+zatt_time_edge_trim,3,preprocessing,Trim edge timepoints
+zatt_time_auto_exp_margin,0.98,preprocessing,Auto-exposure margin (0.98 = exp must be 2% better)
+zatt_boost_only_z,true,preprocessing,Boost only Z (not time)
+zatt_boost_only_t,true,preprocessing,Boost only time (not Z)
+zatt_target_percentile,99.0,preprocessing,Target percentile for normalization
+zatt_z_chunk,32,preprocessing,Z chunking for processing
+zatt_prepass_fast,true,preprocessing,Fast prepass mode
+zatt_xy_stride,16,preprocessing,XY stride for sampling
+zatt_save_z_fits,true,preprocessing,Save Z fit data separately
+zatt_nz_samples,5,preprocessing,Number of Z samples for prepass
+zatt_full_xy_stride,2,preprocessing,XY stride for full pass stats
+zatt_z_apply_chunk,16,preprocessing,Z chunk size for apply step
+zatt_safety_headroom,0.98,preprocessing,Anti-clip safety headroom
+zatt_snr_lo_q,16.0,preprocessing,SNR low quantile
+zatt_snr_hi_q,84.0,preprocessing,SNR high quantile
+zatt_stream_write,true,preprocessing,Stream write output
+zatt_read_memmap,true,preprocessing,Use memory mapping for reads
+zatt_tiff_compress,true,preprocessing,Compress output TIFFs
+label_free_enabled,false,preprocessing,Enable label-free prediction from brightfield
+label_free_backend,pytorch,preprocessing,Label-free inference backend (pytorch or tensorrt)
+label_free_model_dir,models/labelfree,preprocessing,Directory containing label-free model subdirectories
+lf_roi_size,,preprocessing,"Label-free inference patch size (e.g., 32,256,256). Empty = use model config default."
+lf_sw_batch_size,4,preprocessing,"Sliding window batch size for label-free inference (higher = faster TRT, more VRAM)"
+lf_overlap,0.25,preprocessing,"Sliding window overlap ratio (0.0-0.5, higher = better stitching, slower)"
+lf_model_variant,,preprocessing,"Label-free model variant name (e.g., Nikon_40x_WI_case0)"
+lf_model_variant_path,,preprocessing,Full resolved path to label-free model variant directory (for provenance)
+lf_nuclei_ckpt_path,,preprocessing,Full path to nuclei label-free model checkpoint (for provenance)
+lf_cell_ckpt_path,,preprocessing,Full path to cell label-free model checkpoint (for provenance)
+lf_nuclei_channel_index,,preprocessing,Virtual channel index for label-free nuclei (auto-set)
+lf_cell_channel_index,,preprocessing,Virtual channel index for label-free cell (auto-set)
+lf_rescale_mode,dynamic,preprocessing,Label-free rescaling method: dynamic (percentile) or constant (user-set thresholds)
+lf_ch0_out_min,0.0,preprocessing,Label-free nuclei (ch0) output float min threshold
+lf_ch0_out_max,1.0,preprocessing,Label-free nuclei (ch0) output float max threshold
+lf_ch1_out_min,0.0,preprocessing,Label-free cell (ch1) output float min threshold
+lf_ch1_out_max,1.0,preprocessing,Label-free cell (ch1) output float max threshold
+denoise_enabled,true,denoise,Run CP3 denoising
+denoise_model,denoise_cyto3,denoise,Denoise model name
+denoise_method,constant,denoise,Rescaling method: dynamic or constant
+denoise_eval_mode,3d,denoise,Evaluation mode: slice or 3d
+denoise_norm,percentile,denoise,"Normalization: none, minmax, percentile"
+denoise_p_low,1.0,denoise,Lower percentile
+denoise_p_high,99.0,denoise,Upper percentile
+denoise_channels,"0,1",denoise,Channels to denoise
+denoise_skip_if_exists,true,denoise,Skip if output exists
+denoise_use_gpu,true,denoise,Use GPU for denoising
+denoise_input_source,br_attenuationcorrected,denoise,"Input source: raw, blackref_corrected, zatt_corrected, custom"
+denoise_input_path,,denoise,Custom input path (used when input_source=custom)
+denoise_black_offset,0,denoise,Black offset value
+denoise_save_raw,false,denoise,Save raw alongside denoised
+cp3_python,,denoise,Cellpose 3 Python executable path (takes priority)
+cp3_env_name,cp3_3.13,denoise,Environment name for CP3
+cp3_env_type,conda,denoise,"Environment type: conda, uv, or venv"
+cp3_env_path,,denoise,Path to venv/uv environment (if not using conda)
+const_ch0_raw_max,810,denoise,"Ch0 input raw max for [0,1] scaling"
+const_ch0_out_min,0.055,denoise,Ch0 float threshold: values below become 0
+const_ch0_out_max,1.0,denoise,Ch0 float threshold: maps to 65535
+const_ch1_raw_max,526,denoise,"Ch1 input raw max for [0,1] scaling"
+const_ch1_out_min,0.055,denoise,Ch1 float threshold: values below become 0
+const_ch1_out_max,1.0,denoise,Ch1 float threshold: maps to 65535
+const_ch2_raw_max,2000,denoise,"Ch2 input raw max for [0,1] scaling"
+const_ch2_out_min,0.0,denoise,Ch2 float threshold: values below become 0
+const_ch2_out_max,1.0,denoise,Ch2 float threshold: maps to 65535
+const_ch3_raw_max,2000,denoise,"Ch3 input raw max for [0,1] scaling"
+const_ch3_out_min,0.0,denoise,Ch3 float threshold: values below become 0
+const_ch3_out_max,1.0,denoise,Ch3 float threshold: maps to 65535
+save_raw,true,preprocessing,Save raw TIFFs
+raw_skip_if_exists,True,preprocessing,Skip raw extraction if exists
+io_workers,4,preprocessing,I/O workers for downloads/file operations (optimal: 4 for ND2)
+cpu_workers,32,preprocessing,CPU workers for black ref/z-attenuation
+gpu_workers,8,preprocessing,GPU workers for denoising
+gpu_device,0,preprocessing,Primary GPU device ID
+gpu_devices,"0,1",preprocessing,GPU device IDs (comma-separated)
+gpu_slots_per_device,4,preprocessing,Max concurrent GPU tasks per device
+gpu_auto_tune,true,preprocessing,Auto-tune GPU slots per device
+parallel_scenes,4,preprocessing,Scenes to process in parallel per stage (higher = more memory)
+intensity_sample_count,1,preprocessing,Timepoints to sample for intensity analysis
+voxel_xy_um,0.1625,metadata,XY pixel size in micrometers
+voxel_z_um,0.5,metadata,Z step size in micrometers
+pixel_size_xy,,metadata,XY pixel size in micrometers (alias for voxel_xy_um)
+anisotropy_ratio,3.0769230769230766,metadata,Z/XY anisotropy ratio
+seg_nuclei_input_source,Black Ref + Attenuation + Denoised,segment,Input source for nuclei segmentation (denoised for fluorescent)
+seg_cell_input_source,Black Ref + Attenuation + Denoised,segment,Input source for cell segmentation (non-denoised for brightfield)
+seg_structure_enable,false,segment,Enable structure segmentation (Nellie)
+seg_structure_input_source,Raw (no preprocessing),segment,Input source for structure segmentation
+seg_structure_channel_index,0,segment,Channel index for structure segmentation input
+seg_nellie_label_level,organelle,segment,"Nellie label level: organelle, branch"
+seg_nellie_device,auto,segment,"Nellie execution backend: auto, cpu, gpu"
+seg_nellie_low_memory,false,segment,Use Nellie low-memory execution paths
+seg_nellie_max_chunk_voxels,1000000,segment,Maximum voxels per Nellie low-memory chunk
+seg_nellie_filter_remove_edges,false,segment,Aggressively zero edge responses in Nellie filter
+seg_nellie_filter_min_radius_um,0.25,segment,Minimum Frangi structure radius in micrometers
+seg_nellie_filter_max_radius_um,1.0,segment,Maximum Frangi structure radius in micrometers
+seg_nellie_filter_alpha_sq,0.5,segment,Nellie Frangi alpha_sq parameter
+seg_nellie_filter_beta_sq,0.5,segment,Nellie Frangi beta_sq parameter
+seg_nellie_filter_frob_thresh,,segment,Optional fixed Nellie Frangi Frobenius threshold
+seg_nellie_filter_frob_thresh_division,2.0,segment,Division factor for Nellie auto Frobenius threshold
+seg_nellie_filter_max_threshold_samples,1000000,segment,Maximum samples for Nellie filter threshold estimation
+seg_nellie_label_threshold,,segment,Optional fixed threshold for Nellie labelling
+seg_nellie_label_otsu_thresh_intensity,false,segment,Use Otsu intensity thresholding in Nellie labelling
+seg_nellie_label_chunk_z,,segment,Optional Z chunk size for Nellie labelling
+seg_nellie_label_flush_interval,1,segment,How often Nellie flushes label memmaps to disk
+seg_nellie_label_min_radius_um,0.25,segment,Minimum object radius kept after Nellie labelling
+seg_nellie_label_threshold_sampling_pixels,1000000,segment,Maximum sampled pixels for Nellie label threshold estimation
+seg_nellie_label_histogram_nbins,256,segment,Histogram bins for Nellie label threshold estimation
+seg_nellie_network_min_radius_um,0.2,segment,Minimum radius for Nellie network analysis
+seg_nellie_network_max_radius_um,1.0,segment,Maximum radius for Nellie network analysis
+seg_run_nuclei,true,segment,Run nuclei segmentation
+seg_run_cyto,true,segment,Run cell segmentation
+seg_lf_nuclei,False,segment,Segment label-free nuclei channel
+seg_lf_cell,False,segment,Segment label-free cell channel
+seg_downsample,2,segment,Downsample factor
+seg_batch_size,32,segment,Batch size for inference
+seg_batch_workers,1,segment,Parallel workers for batch processing
+seg_roi_enable,true,segment,Enable ROI detection
+seg_use_gpu,true,segment,Use GPU for Cellpose segmentation
+seg_gpu_device,auto,segment,Primary GPU device ID
+seg_gpu_devices,"0,1",segment,"GPU device IDs (comma-separated, or 'auto' for all)"
+seg_gpu_slots_per_device,2,segment,Max concurrent segmentation tasks per GPU
+seg_gpu_auto_tune,true,segment,Auto-tune segmentation GPU slots
+seg_use_tensorrt,true,segment,Use TensorRT optimization for faster Cellpose inference
+seg_compile_model,true,segment,Use torch.compile with max-autotune (ignored if TRT enabled)
+seg_use_bfloat16,true,segment,Use bfloat16 precision for TRT engine (vs fp16)
+seg_generate_performance_report,true,segment,Generate performance report CSV after segmentation
+seg_obj_filtering,false,segment,Enable object filtering
+seg_min_z_slices,4,segment,Minimum Z slices per object
+seg_min_object_volume,5000,segment,Minimum object volume
+seg_relabel_mode,nuclei_by_cell_expand,segment,"Mask relabeling: cell_by_nuclei, nuclei_by_cell, none"
+seg_boundary_mode,none,segment,"Nuclei boundary handling: shave, reassign, none"
+seg_keep_unmatched,false,segment,Keep cells without nuclei overlap (assign new IDs)
+seg_ensure_sequential,false,segment,Relabel masks to sequential IDs for CellProfiler
+seg_filter_cyto_by_nuclei,false,segment,Filter cell masks by nuclei overlap
+seg_anisotropy_override,true,segment,Override auto-calculated anisotropy ratio
+seg_anisotropy_override_value,1.0,segment,Explicit anisotropy ratio value when override enabled
+seg_model_nuc,C:\dev\bfs2_refactor-state-management-I4Dt5\BFS\models\segmentation_models\cpsam_20250926_160202,segment,Nuclei Cellpose model path
+seg_nuclei_method,3d_flows,segment,"Nuclei segmentation method: 2d_stitched, 3d_flows"
+seg_nuclei_flow_threshold,0.0,segment,Nuclei flow threshold
+seg_nuclei_cellprob_threshold,0.0,segment,Nuclei cell probability threshold
+seg_nuclei_flow3d_smooth_z,2.0,segment,Nuclei 3D flow smoothing Z-axis
+seg_nuclei_flow3d_smooth_xy,0.0,segment,Nuclei 3D flow smoothing XY-axis
+seg_nuclei_min_size,1000,segment,Nuclei minimum size (voxels)
+seg_nuclei_stitch_threshold,0.0,segment,Nuclei stitch threshold for 2D stitching
+seg_model_cyto,C:\dev\bfs2_refactor-state-management-I4Dt5\BFS\models\segmentation_models\cpsam_20250930_083829,segment,Cell Cellpose model path
+seg_cell_method,3d_flows,segment,"Cell segmentation method: 2d_stitched, 3d_flows"
+seg_cell_flow_threshold,0.0,segment,Cell flow threshold
+seg_cell_cellprob_threshold,-6.0,segment,Cell probability threshold
+seg_cell_flow3d_smooth_z,2.0,segment,Cell 3D flow smoothing Z-axis
+seg_cell_flow3d_smooth_xy,0.0,segment,Cell 3D flow smoothing XY-axis
+seg_cell_min_size,2000,segment,Cell minimum size (voxels)
+seg_cell_stitch_threshold,0.0,segment,Cell stitch threshold for 2D stitching
+seg_nuclei_2d_stretch_method,Percentile Stretch,segment,Nuclei 2D contrast stretch method
+seg_nuclei_2d_enable_percentile_stretch,true,segment,Nuclei 2D enable percentile stretch
+seg_nuclei_2d_percentile_low,1.0,segment,Nuclei 2D percentile low
+seg_nuclei_2d_percentile_high,90.0,segment,Nuclei 2D percentile high
+seg_nuclei_2d_norm3d,true,segment,Nuclei 2D normalize across 3D volume
+seg_nuclei_2d_invert,false,segment,Nuclei 2D invert intensity
+seg_nuclei_3d_stretch_method,Percentile Stretch,segment,Nuclei 3D contrast stretch method
+seg_nuclei_3d_enable_percentile_stretch,true,segment,Nuclei 3D enable percentile stretch
+seg_nuclei_3d_percentile_low,1.0,segment,Nuclei 3D percentile low
+seg_nuclei_3d_percentile_high,90.0,segment,Nuclei 3D percentile high
+seg_nuclei_3d_norm3d,true,segment,Nuclei 3D normalize across volume
+seg_nuclei_3d_invert,false,segment,Nuclei 3D invert intensity
+seg_cell_2d_stretch_method,Percentile Stretch,segment,Cell 2D contrast stretch method
+seg_cell_2d_enable_percentile_stretch,true,segment,Cell 2D enable percentile stretch
+seg_cell_2d_percentile_low,1.0,segment,Cell 2D percentile low
+seg_cell_2d_percentile_high,90.0,segment,Cell 2D percentile high
+seg_cell_2d_norm3d,true,segment,Cell 2D normalize across 3D volume
+seg_cell_2d_invert,false,segment,Cell 2D invert intensity
+seg_cell_3d_stretch_method,Percentile Stretch,segment,Cell 3D contrast stretch method
+seg_cell_3d_enable_percentile_stretch,true,segment,Cell 3D enable percentile stretch
+seg_cell_3d_percentile_low,1.0,segment,Cell 3D percentile low
+seg_cell_3d_percentile_high,90.0,segment,Cell 3D percentile high
+seg_cell_3d_norm3d,true,segment,Cell 3D normalize across volume
+seg_cell_3d_invert,false,segment,Cell 3D invert intensity
+seg_roi_source,channel,segment,"ROI source: auto, nuclei, cyto, channel"
+seg_roi_source_channel_index,0,segment,Channel index for ROI detection
+seg_roi_threshold_method,robust,segment,"ROI threshold method: robust, otsu, percentile, manual"
+seg_roi_percentile_value,50.0,segment,ROI percentile threshold value
+seg_roi_padding,"5,8,8",segment,"ROI padding (z,y,x pixels)"
+seg_roi_min_size,1000,segment,Minimum ROI size (voxels)
+seg_roi_timeout,300,segment,ROI detection timeout (seconds)
+seg_roi_top_z_include_margin,5,segment,Include margin at top Z
+seg_skip_roi_if_slow,true,segment,Skip ROI if too slow
+seg_gpu_roi,true,segment,Use GPU for ROI detection
+seg_save_roi_visualization,false,segment,Save ROI visualization images
+seg_save_roi_binary_mask,false,segment,Save ROI binary masks
+seg_roi_viz_every_n,10,segment,ROI viz frequency (every N slices)
+seg_multi_roi_enable,false,segment,Enable multi-ROI (multiple disconnected regions)
+seg_multi_roi_max_components,5,segment,Maximum ROI components
+seg_multi_roi_min_gap_vox,50,segment,Minimum gap between ROIs (voxels)
+seg_multi_roi_open_radius,3,segment,Morphological opening radius
+seg_roi_temporal_smoothing,false,segment,Smooth ROI across time
+seg_roi_smoothing_window,3,segment,Temporal smoothing window size
+seg_stitch_percentile_low,1.0,segment,Stitched method percentile low
+seg_stitch_percentile_high,90.0,segment,Stitched method percentile high
+seg_stitch_norm3d,true,segment,Stitched method normalize 3D
+seg_stitch_invert,false,segment,Stitched method invert intensity
+seg_stitch_stretch_method,Percentile Stretch,segment,Stitched method stretch type
+seg_stitch_enable_percentile_stretch,true,segment,Stitched method enable stretch
+seg_stitch_noise_floor_enable,false,segment,Stitched method noise floor
+seg_stitch_noise_floor_value,0.0,segment,Stitched method noise floor value
+seg_flow_percentile_low,1.0,segment,3D flows percentile low
+seg_flow_percentile_high,90.0,segment,3D flows percentile high
+seg_flow_norm3d,true,segment,3D flows normalize 3D
+seg_flow_invert,false,segment,3D flows invert intensity
+seg_flow_stretch_method,Percentile Stretch,segment,3D flows stretch type
+seg_flow_enable_percentile_stretch,true,segment,3D flows enable stretch
+seg_flow_noise_floor_enable,false,segment,3D flows noise floor
+seg_flow_noise_floor_value,0.0,segment,3D flows noise floor value
+seg_flow3d_smooth,2.0,segment,3D flow smoothing factor
+seg_enable_merged,false,segment,Enable merged cell detection
+seg_merged_threshold,2.0,segment,Merged detection volume threshold
+seg_merged_min_volume,5000,segment,Minimum volume for merge check
+seg_merged_max_volume,100000,segment,Maximum volume for merge check
+seg_merged_reseg_method,watershed,segment,"Re-segmentation method: watershed, cellpose"
+seg_merged_volume_threshold,2.0,segment,Volume threshold ratio for merge detection
+seg_merged_z_peak_threshold,2,segment,Z-axis peak threshold for merge detection
+seg_merged_score_threshold,0.4,segment,Detection score threshold
+seg_merged_smoothing_sigma,1.0,segment,Smoothing sigma for intensity profile
+seg_merged_peak_height_ratio,0.15,segment,Minimum peak height ratio
+seg_merged_peak_prominence_ratio,0.1,segment,Minimum peak prominence ratio
+seg_merged_peak_distance,4,segment,Minimum peak distance in Z
+seg_merged_padding,"1,1,1",segment,"ROI padding for re-segmentation (z,y,x)"
+seg_merged_min_overlap_ratio,0.5,segment,Minimum overlap ratio for merge assignment
+seg_reseg_batch_size,16,segment,Batch size for re-segmentation
+seg_nuclei_normalize,true,segment,Normalize 3D volume for nuclei
+seg_nuclei_niter,0,segment,Cellpose iterations for nuclei (0=auto)
+seg_cell_normalize,false,segment,Normalize 3D volume for cells
+seg_cell_niter,0,segment,Cellpose iterations for cells (0=auto)
+seg_enable_crop_preprocessing,true,segment,Enable crop preprocessing for re-segmentation
+seg_crop_percentile_low,1.0,segment,Crop percentile low for contrast stretch
+seg_crop_percentile_high,90.0,segment,Crop percentile high for contrast stretch
+seg_crop_normalize,true,segment,Normalize crop for re-segmentation
+seg_crop_norm3d,true,segment,Normalize crop across 3D volume
+seg_crop_invert,false,segment,Invert crop intensity for re-segmentation
+seg_crop_sharpen_radius,0,segment,Sharpen radius for crop preprocessing
+seg_crop_smooth_radius,0,segment,Smooth radius for crop preprocessing
+seg_crop_tile_norm_blocksize,0,segment,Tile normalization block size for crop preprocessing
+seg_save_merged_analysis,true,segment,Save merged cell analysis data
+seg_save_merged_crops,true,segment,Save merged cell crop images
+seg_use_cropped,true,segment,Use cropped data for segmentation
+seg_workers,4,segment,Parallel workers for segmentation
+seg_io_max_workers,4,segment,I/O worker threads
+seg_write_async,true,segment,Async mask writing
+seg_save_individual_slices,false,segment,Save individual 2D slices
+seg_save_3d_masks,true,segment,Save 3D mask volumes
+seg_use_gpu_filtering,true,segment,Use GPU for mask filtering
+seg_resize_method,nearest,segment,"Mask resize method: nearest, linear"
+seg_skip_if_exists,true,segment,Skip if output exists
+seg_verbose_logging,false,segment,Verbose logging
+seg_debug_mode,true,segment,Debug mode
+seg_save_preprocess_crops,true,segment,Save preprocessed crops
+seg_save_preprocess_seg_crops,true,segment,Save segmentation masks at preprocessed crop resolution
+seg_output_folder,BROffsetCorrected_AttenuationCorrected_Denoised_3d_flows,segment,Custom output folder
+feat_gpu_basic_enabled,true,features,Enable GPU basic measurements (fast intensity stats)
+feat_basic_metrics,"voxels,int_mean,int_std",features,GPU intensity statistics to compute
+feat_position_metrics,"centroid,bbox",features,"Position metrics: centroid, bbox"
+feat_gpu_metrics,"gpu_volume,int_mean",features,GPU metrics to compute (legacy)
+feat_channels,0,features,Channels to measure
+feat_all_timepoints,true,features,Process all timepoints
+feat_start_tp,0,features,Start timepoint
+feat_end_tp,-1,features,End timepoint (-1=all)
+feat_tp_step,1,features,Timepoint step interval
+feat_workers,2,features,CPU worker processes
+feat_gpu_slots,2,features,Concurrent GPU slots
+feat_gpu_auto_tune,True,features,Auto-tune feature GPU slot count
+feat_input_source,preprocessed/Raw,features,Input source directory for feature extraction
+feat_masks_selected,Nuclei Segmentation - 3D [BROffsetCorrected AttenuationCorrected Denoised],features,Selected mask directories (comma-separated)
+feat_all_channels,true,features,Extract features from all channels
+feat_selected_channels,,features,Selected channel names (comma-separated)
+feat_selected_channel_indices,,features,Selected channel indices (comma-separated)
+feat_normalize_channel,true,features,Normalize intensity values per channel
+feat_channel_prefix,true,features,Prefix feature names with channel name
+feat_cp_enabled,true,features,Enable CellProfiler measurements
+cp_use_gpu,true,features,Use GPU for CellProfiler measurements
+cp_enable_intensity,true,features,"CP: Intensity statistics (mean, std, quartiles)"
+cp_enable_sizeshape,true,features,CP: Size and shape morphology
+cp_enable_texture,false,features,CP: Haralick texture (GLCM) - slow
+cp_enable_granularity,false,features,CP: Granularity spectrum
+cp_enable_radial_distribution,false,features,CP: Radial intensity distribution
+cp_enable_radial_zernikes,false,features,CP: Radial Zernike descriptors
+cp_enable_zernike,false,features,CP: Zernike shape moments
+cp_enable_ferret,false,features,CP: Feret diameter (caliper)
+cp_enable_neighbors,true,features,CP: Neighbor relationships (touching)
+cp_enable_overlap,false,features,CP: Object overlap metrics
+cp_enable_pearson,false,features,CP: Pearson correlation (colocalization)
+cp_enable_manders,false,features,CP: Manders coefficients (colocalization)
+cp_enable_costes,false,features,CP: Costes correlation (colocalization)
+cp_enable_rwc,false,features,CP: Rank-weighted colocalization
+cp_texture_scales,3,features,CP: Texture distance scales
+cp_texture_gray_levels,256,features,CP: Texture gray level quantization
+cp_granularity_subsample,0.25,features,CP: Granularity subsampling factor
+cp_granularity_element_size,10,features,CP: Granularity structuring element size
+cp_granularity_spectrum_length,16,features,CP: Granularity spectrum bins
+cp_zernike_degree,9,features,CP: Maximum Zernike polynomial degree
+cp_radial_bin_count,4,features,CP: Number of radial bins
+cp_radial_scaled,True,features,CP: Scale radial bins to object size
+cp_sizeshape_advanced,true,features,CP: Calculate advanced moments (Hu)
+cp_sizeshape_new_features,true,features,CP: Include features not in CellProfiler 4
+cp_coloc_threshold,15,features,CP: Colocalization threshold percentile
+cp_neighbor_mask,Cell,features,Mask for neighbor detection
+cp_neighbor_distance_method,Adjacent (touching),features,Neighbor detection method
+cp_neighbor_expand_distance,5,features,Neighbor expansion distance (pixels)
+cp_neighbor_mask_path,segmented/BROffsetCorrected_AttenuationCorrected_Denoised_3d_flows,features,Relative path to neighbor detection mask directory
+cp_neighbor_mask_pattern,*_C0_*_cp_masks*.tif,features,Glob pattern for neighbor mask files
+feat_mask_type,nuclei,features,"Mask compartment type: nuclei, cytoplasm, cell"
+feat_compartment_encoding,"Column prefix (nuclei_Area, cyto_Area)",features,Multi-compartment column encoding
+feature_output_format,parquet,features,"Output format: parquet, csv, hdf5"
+feat_output_add_timestamp,false,features,Add timestamp to output filename
+feat_split_tp,false,features,Split output by timepoint
+feat_split_scene,false,features,Split output by scene
+feat_include_meta,true,features,Include metadata columns
+feat_physical_units,true,features,Convert to physical units (um)
+feature_use_gpu,true,features,Use GPU acceleration
+feat_gpu_device,"0,1",features,"GPU device IDs (comma-separated, or 'auto' for all)"
+feat_gpu_batch,10000,features,Objects per GPU batch
+feat_clear_cache,true,features,Clear GPU cache per timepoint
+feat_io_workers,4,features,I/O workers
+feat_compute_workers,8,features,Compute workers
+feat_prefetch,16,features,Prefetch queue size
+track_method,hybrid,track,"Method: overlap, hungarian, hybrid"
+track_search_radius,auto,track,Search radius (auto or pixels)
+track_search_radius_um,25.0,track,Search radius in micrometers (physical units)
+track_max_gap_dist,100.0,track,Max gap closing distance (pixels)
+track_max_gap_dist_um,50.0,track,Max gap closing distance in micrometers (physical units)
+track_physical_units,true,track,Use physical units (µm) instead of pixels
+track_masks_folder,segmented/BROffsetCorrected_AttenuationCorrected_Denoised_3d_flows,track,Input mask folder for tracking
+track_mask_channel_index,0,track,Channel index filter for selected tracking mask source
+track_max_tracking_distance,50.0,track,Max tracking distance
+track_mitosis_detection,True,track,Enable mitosis detection
+track_gap_closing,True,track,Enable gap closing
+track_max_gap,3,track,Maximum gap length
+track_gap_frames,2,track,Max frames to skip when linking
+track_anisotropy,True,track,Enable anisotropy correction
+track_size_weight,0.0,track,Weight for size similarity in cost function
+track_motion_weight,0.0,track,Weight for motion prediction in cost function
+track_global_window,5,track,Global tracking window size
+track_max_jump_factor,1.8,track,Max jump multiplier for search radius
+track_max_z_step,5,track,Max Z slice jump per frame
+track_dist_weight_in_cost,0.03,track,Distance weight in cost function
+track_min_overlap_fraction,0.05,track,Minimum overlap fraction for linking
+track_split_on_outlier_step,True,track,Split tracks on outlier steps
+track_outlier_k_sigma,3.0,track,Outlier detection threshold (sigma)
+track_allow_division,True,track,Enable tracking of dividing cells
+track_min_length,3,track,Minimum track length (frames)
+track_max_length,0,track,Maximum track length (0=unlimited)
+track_min_displacement,0.0,track,Minimum total displacement (pixels)
+track_max_displacement,0.0,track,Maximum total displacement (0=unlimited)
+track_start_before,0,track,Must start before this frame (0=disabled)
+track_end_after,0,track,Must end after this frame (0=disabled)
+track_max_gap_frac,0.2,track,Max fraction of track that can be gaps
+track_remove_edge,True,track,Remove tracks touching image edges
+track_remove_incomplete,False,track,Remove tracks not spanning full series
+track_remove_div_artifacts,True,track,Remove short daughter tracks
+track_use_gpu,True,track,GPU acceleration for tracking
+track_gpu_device,auto,track,GPU device ID
+track_gpu_devices,auto,track,"GPU device IDs (comma-separated, or 'auto' for all)"
+track_gpu_slots_per_device,1,track,Max concurrent tracking tasks per GPU
+track_gpu_auto_tune,True,track,Auto-tune tracking GPU slots
+track_workers,8,track,Worker threads for tracking
+track_output_format,parquet,track,"Output format: parquet, csv, hdf5"
+track_skip_existing,False,track,Skip if tracking output exists
+track_debug,False,track,Debug mode for tracking
+track_save_visualization,True,track,Save tracking visualizations
+track_save_data,True,track,Save tracking data files
+track_save_csv,True,track,Save tracking CSV output
+track_verbose_logging,False,track,Verbose logging
+track_debug_mode,False,track,Debug mode
+track_async_io,True,track,Async I/O operations
+track_io_workers,4,track,I/O worker threads
+classify_type,random_forest,classification,Classifier type
+classify_n_estimators,100,classification,Number of estimators
+cls_model_type,random_forest,classification,Classifier model type
+cls_cv_folds,5,classification,Cross-validation folds
+cls_normalize,standard,classification,"Feature normalization: standard, minmax, none"
+cls_template_type,default,classification,Classification template type
+cls_custom_classes,"interphase,prophase,prometaphase,metaphase,anaphase,telophase,cytokinesis,apoptosis,artifact",classification,Custom class labels (comma-separated)
+cls_use_top_features,False,classification,Use top features only
+cls_n_top_features,50,classification,Number of top features to use
+cls_min_confidence,0.5,classification,Minimum classification confidence
+viz_colormap,gray,visualization,Image colormap
+viz_auto_contrast,True,visualization,Auto contrast adjustment
+viz_3d,False,visualization,Enable 3D rendering mode
+viz_label_colormap,default,visualization,Labels colormap
+viz_tracks_display,both,visualization,Track display mode
+viz_outlines,False,visualization,Show label outlines only
+preview_source,,visualization,Preview data source
+preview_z,50,visualization,Preview Z slice
+preview_channel,0,visualization,Preview channel
+preview_timepoint,0,visualization,Preview timepoint
+preview_colorbar,True,visualization,Show colorbar
+preview_log,False,visualization,Log scale display
+export_type,Max Projection,visualization,Export type
+export_format,PNG,visualization,Export format
+export_scale,1x,visualization,Export scale factor
+export_scalebar,True,visualization,Add scale bar
+export_timestamp,False,visualization,Add timestamp
+export_path,,visualization,Export directory
+export_name,,visualization,Export file name
+figure_type,Cell Count Over Time,visualization,Figure type
+fig_width,8.0,visualization,Figure width (inches)
+fig_height,6.0,visualization,Figure height (inches)
+fig_dpi,300,visualization,Figure DPI
+fig_style,default,visualization,Figure style
+fig_fontsize,12,visualization,Figure font size
+proj_type,max,visualization,Projection type
+proj_z_range,,visualization,Z range for projection
+proj_overlay_masks,False,visualization,Overlay masks
+proj_opacity,0.3,visualization,Overlay opacity
+zstack_fps,10,visualization,Z-stack movie FPS
+zstack_bounce,False,visualization,Z-stack bounce
+zstack_loops,0,visualization,Z-stack loops
+track_fps,10,visualization,Track video FPS
+track_tail,10,visualization,Track tail length
+track_color_by,track_id,visualization,Track coloring
+track_show_ids,False,visualization,Show track IDs
+heatmap_feature,int_mean,visualization,Heatmap feature
+heatmap_cmap,viridis,visualization,Heatmap colormap
+heatmap_normalize,True,visualization,Normalize heatmap
+montage_cols,4,visualization,Montage columns
+montage_spacing,5,visualization,Montage spacing
+montage_type,timepoints,visualization,Montage type
+series_step,1,visualization,Series step
+series_num,0,visualization,Number of frames
+count_group,none,visualization,Cell count grouping
+count_error,True,visualization,Show error bars
+dist_plot_type,histogram,visualization,Distribution plot type
+class_plot_type,pie,visualization,Classification plot type
+spatial_projection,xy,visualization,Spatial projection
+spatial_color,density,visualization,Spatial color by
+cls_template_source,Mitotic Stages (Default),classification,Annotation template source
+cls_annotation_image_source,,classification,Annotation image source
+cls_annotation_mask_source,,classification,Annotation mask source
+cls_annotation_save_name,annotations,classification,Annotation file name
+cls_ann_add_timestamp,True,classification,Add timestamp to annotation file
+post_manifest,True,postprocess,Generate manifest file
+post_manifest_params,True,postprocess,Include processing parameters in manifest
+post_manifest_metadata,True,postprocess,Include file metadata in manifest
+post_manifest_provenance,True,postprocess,Include provenance info in manifest
+post_manifest_checksums,False,postprocess,Calculate file checksums (MD5)
+post_manifest_format,yaml,postprocess,"Manifest format: json, yaml, csv"
+post_zarr_export,True,postprocess,Enable OME-Zarr export
+post_zarr_chunk,auto,postprocess,"Zarr chunk size: auto, 64, 128, 256, 512"
+post_zarr_compression,blosc,postprocess,"Zarr compression: blosc, zlib, none"
+post_zarr_pyramid,4,postprocess,Pyramid levels for multi-scale viewing
+post_export_raw,True,postprocess,Export raw images to Zarr
+post_export_preprocessed,True,postprocess,Export preprocessed images to Zarr
+post_export_masks,True,postprocess,Export segmentation masks to Zarr
+pipeline_run_preprocess,True,pipeline,Run preprocessing
+pipeline_run_segment,True,pipeline,Run segmentation
+pipeline_run_features,True,pipeline,Run feature extraction
+pipeline_run_classify,False,pipeline,Run classification
+pipeline_run_track,True,pipeline,Run tracking
+pipeline_run_postprocess,False,pipeline,Run postprocessing
+pipeline_dry_run,False,pipeline,Validate configuration without running
+pipeline_force_rerun,False,pipeline,Force rerun ignoring existing outputs
+pipeline_continue_from,beginning,pipeline,"Resume from stage: beginning, last_completed, or stage name"
+pipeline_checkpoints,True,pipeline,Save state after each stage
+stages_completed,"preprocessing,load_data,segmentation,features",state,Comma-separated list of completed pipeline stages
+post_chunk_mode,auto,postprocess,"Chunking mode: auto, fixed, or nvme"
+post_xy_chunk,1024,postprocess,XY chunk size for zarr
+post_z_chunk,64,postprocess,Z chunk size for zarr
+post_full_xy_chunk,False,postprocess,Use full XY extent as chunk size
+post_full_z_chunk,False,postprocess,Use full Z extent as chunk size
+post_clevel,1,postprocess,Compression level (0-5)
+post_compression_backend,blosc,postprocess,Compression backend
+post_threads,8,postprocess,Threads per worker
+post_workers,4,postprocess,Parallel workers
+post_prefetch_readers,2,postprocess,Prefetch reader count
+post_zarr_format,2,postprocess,Zarr format version (2 or 3)
+post_output_dir_name,ZarrOut,postprocess,Output subdirectory for zarr files
+post_nvcomp_devices,0,postprocess,GPU devices for nvCOMP compression
+post_selected_tiff_targets,,postprocess,Pipe-delimited selected folder targets for conversion
+post_selected_channel_indices,"0,1,3",postprocess,Comma-delimited selected channel indices
+post_layer_name_components,,postprocess,Pipe-delimited layer name components: Folder|Subfolder|Position
+post_network_base,,postprocess,Network base path for copy
+post_copy_workers,8,postprocess,Threads for network copy
+post_overwrite,False,postprocess,Overwrite existing files
+post_manifest_output,,postprocess,Manifest output directory
+post_manifest_name,,postprocess,Short manifest name
+post_include_image_folders,True,postprocess,Include image folders in conversion
+post_include_mask_folders,True,postprocess,Include mask folders in conversion
+post_include_image_zarrs,True,postprocess,Include image zarrs for copy/manifest
+post_include_mask_zarrs,True,postprocess,Include mask zarrs for copy/manifest
+post_selected_zarr_dirs,,postprocess,Pipe-delimited selected zarr dirs for copy
+post_selected_artifact_items,,postprocess,Pipe-delimited selected artifact items for packaging
+post_include_feature_artifacts,True,postprocess,Include feature artifacts
+post_include_classification_artifacts,True,postprocess,Include classification artifacts
+post_include_tracking_artifacts,True,postprocess,Include tracking artifacts
+cls_model_file,,classification,Path to trained model file
+cls_features_file,,classification,Path to features file for classification
+cls_annotations_file,,classification,Path to annotations file for training
+cls_annotation_image_sources,,classification,Image sources for annotation (comma-separated)
+cls_annotation_mask_sources,,classification,Mask sources for annotation (comma-separated)
+num_timepoints,1,general,Auto-updated: num_timepoints
+zatt_input_source,auto,general,Auto-updated: zatt_input_source
+preproc_output_folder,BROffsetCorrected_AttenuationCorrected_Denoised_Crop,general,Auto-updated: preproc_output_folder
+channel_name_map,"{""C0"": ""488"", ""C1"": ""640"", ""C2"": ""Dummy"", ""C3"": ""TL""}",general,Auto-updated: channel_name_map
+zatt_z_fit_end_auto,none,preprocessing,"How to find z_fit_end, the object z-extent above which the exp fit stops and the gain is pinned to 1 (so the out-of-focus slices above the objects are not boosted, which amplifies the noise floor). 'occupancy' (recommended) = deepest slice with enough above-noise pixels; 'snr' = SNR floor; 'frac' = fraction-of-peak signal; 'none' = disable."
+zatt_gain_taper,False,preprocessing,Positional boundary taper: ease the z-gain to 1 over the last zatt_gain_taper_width slices below z_fit_end so there is no hard seam. Unlike a signal-level taper it never reduces gain inside the object range — dim object slices keep full normalization.
+zatt_debris_mask,False,preprocessing,"Mask compact bright apoptotic/mitotic objects from the per-slice signal used for the z-attenuation exp fit. Apoptotic bodies / mitotic figures are small, very-bright condensed blobs that inflate a slice's p99.5 signal where they sit, tilting the gain fit (deep slices, where interphase signal is dim, are hit hardest -> the fit tail flattens -> deep gain drops -> the top of the stack is under-boosted/too dim). They overlap bright interphase nuclei in intensity but are morphologically compact. When True, per slice: threshold bright pixels at bg + zatt_debris_bright_k*(p90-bg), label connected components, drop those with area <= zatt_debris_area_max (compact), and compute the signal on the rest. Nuclei-specific (membrane channels have no such outliers)."
+zatt_debris_clamp_fit_end,False,preprocessing,"Clamp z_fit_end to the deepest slice that still carries non-debris signal. A manual/LLS nuclei range and zatt_trust_crop_extent both bypass the object-extent detector; when the crop's own object counter counted debris (beads pass its area window), the trusted extent runs past the last nucleus and the exp fit extrapolates a large gain onto bead-and-noise planes. Applies only to those authoritative extents (nuclei range, manual or trusted-crop z_fit_end), never to the auto-detected one. A no-op when the trusted extent was correct."
+zatt_trust_crop_extent,False,preprocessing,"When the input's Z was object-count 3D-bbox cropped (crop_enabled=True, not crop_xy_only, crop_z_obj_count=True), the cropped Z already IS the object extent (the crop trims to the last slice with a compact object + crop_z_obj_pad). Trust it: fit and boost the z-gain across the FULL cropped stack instead of re-detecting z_fit_end via occupancy. The two detectors disagree — a few dim nuclei near the top cover <1% of the frame area, so occupancy (an areal fraction) truncates z_fit_end early even though the crop's compact-object count kept those slices — which left the dim top uncorrected and inflated the target over the truncated bright band (~1.5x over-boost of the lower band). Only affects object-count Z-cropped, non-LLS inputs without a manual z_fit_end/nuclei-range override; set False to always re-detect z_fit_end."
+denoise_use_tensorrt,False,denoise,Use ONNX->TensorRT engine for denoise net (cached .plan)
+denoise_cudnn_benchmark,false,denoise,"Enable cuDNN benchmark autotune (one-time cost, faster subsequent inference)"

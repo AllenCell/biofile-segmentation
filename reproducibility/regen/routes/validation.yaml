@@ -1,0 +1,231 @@
+# The Beaker routes already tested on 2026-10-31/11-01 (../../regen_main/beaker/README.md) and planned on v2.40.0 by
+# common/beaker_dryrun_all.sh (all of its plans except fig5_from_raw, which is not run on Beaker; that script, which
+# named the workstation's disks, is kept with the guide's records on VAST:
+# BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/), as the guides print them. Read by ../regen.py (README.md there). Changes from beaker_dryrun_all.sh, each from the
+# guide's current command or the tested record:
+#   - F2-L and F3-L preprocessing use the final main pins (regen_main/preprocessing/pins/*_main.csv): the paper pins do
+#     not reproduce the published z-attenuation on main (regen_main/beaker/README.md, guide problem 9). F3-L_main.csv
+#     is ONE pass in place of the paper's two pins (regen_main/preprocessing/RESULTS.md §B, fig3_caax/README.md), so
+#     the two fig3_F3L pin plans of the dry run are one route here. Figure 1 panel B's pin is the F2-L pin, so it gets
+#     F2-L_main.csv too (its own file list; the same content as Figure 2's).
+#   - The Figure 2/3/4 segmentation pins are the four-column copies the tested runs used
+#     (regen_main/beaker/<route>/params/*_4col.csv, four_columns.py + seg_roi_extend_dim_edges=False): bfs batch
+#     refuses the two-column pins (guide problem 1).
+#   - S10 A: --set label_free_model_dir=models/labelfree (an empty row breaks main, guide problem 2), and the tested
+#     rows seg_tile_grid=anchored, seg_roi_extend_dim_edges=True (regen_main/beaker/s10a_F/commands.sh).
+#   - S1: the compat CSVs of the headless rerun (regen_main/s1/params/compat, what the guide asks for on main); the raw
+#     ND2 is streamed from its FMS URL into the run folder (--upload-url; the cluster gets HTTP 403 for it); run 3 moves
+#     run 1's label-free C2/C3 aside first (--script scripts/s1_run3.sh, the spec edit of the tested run).
+# Dependencies are data dependencies: the S1 runs share one run folder in order, and fig6_ft_dn (8.7 h) waits for the
+# window run, its smoke test. The Figure 2/3/4 segmentation routes read the ARCHIVED stage images (the published
+# Raw_Crop and BR + attenuation folders), not the preprocessing routes' outputs, so they do not wait for them;
+# the queue still runs routes in this file's order.
+# Inputs: every file is read from the paper's VAST archive (${VAST_ARCHIVE} = $BFS_REPRO_VAST_MOUNT/BFS_paper_2026,
+# ../../common/repro_settings.env), and every raw acquisition is streamed from its public FMS URL (--upload-url;
+# ../../raw_data_manifest.csv), so any machine with the share mounted runs these routes. The recorded CSVs and file
+# lists still spell the workstation paths of the runs; beaker_run.py resolves each to its archive copy
+# (../../common/vast_paths.tsv), and --alias points the \\allen spellings of the raw files at their URLs.
+group: validation
+vars:
+  R: reproducibility
+  BAKED: /app/models/segmentation_models
+  # the archive's figure groups
+  G15: ${VAST_ARCHIVE}/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking
+  G24: ${VAST_ARCHIVE}/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks
+  G6: ${VAST_ARCHIVE}/Fig6_S1_S8-S11_TableS4_organoid_and_scaling
+  # raw acquisitions: the \\allen path the recorded file lists and CSVs name, and the public FMS copy streamed instead
+  F2L_ND2: '\\allen\aics\lumenoid\assay_optimization\data\3500008568_Nikon1_20260501\3500008568_20260501_25_5.nd2'
+  F2L_URL: ${RAW:nikon_3500008568_20260501_lo}
+  BR0428: '\\allen\aics\microscopy\PRODUCTION\OpticalControl\BlackReference\Nikon1\br_20260428\br_20260428.nd2'
+  BR0428_URL: ${RAW:br_nikon1_20260428}
+  F3L_ND2: '\\allen\programs\allencell\data\proj0\886\6e2\b76\915\116\2eb\d4f\b9c\1e4\967\0f\3500008161_20251118_Nikon1_3.15_40.6.nd2'
+  F3L_URL: ${RAW:nikon_3500008161_20251118_lo}
+  BR1119: '\\allen\aics\microscopy\PRODUCTION\OpticalControl\BlackReference\Nikon1\br_20251119\br_20251119_Nikon1.nd2'
+  BR1119_URL: ${RAW:br_nikon1_20251119}
+  BR0622_URL: ${RAW:br_nikon0_20260622}
+  # the S1 CSVs and file list name the workstation copy of br_20260622.nd2 (an alias key only: nothing reads it)
+  S1BR: /mnt/d/BFS_repro_main_20261027/republish_v5/s1/inputs/br_20260622.nd2
+  P313: '${G24}/inputs/Project_3.13_single tp_3.15%_488_40.7%_640/preprocessed'
+  # The Figure 6 arms' inputs. Their own folders (D:\BFS2_Projects\...\sweeps\finetune\regen\<arm>) are not in the
+  # archive; byte-identical copies are (sha256 checked against 00_index/SHA256SUMS on 2026-11-16): the denoised arm's
+  # CSV (3ae638e6..., also the window run's) and file list (9809983d...) of the timing_idle rerun, and the fine-tuned
+  # weights (776da4af...) of republish_v5/s11, which --set seg_model_nuc points at. The window run's file list (the
+  # full list with tp 95-115) is jobs/fig6_s10_s11/params/window_file_list.csv.
+  F6: ${G6}/inputs/BFS2_Projects/Project_Liberali_Organoid/sweeps/finetune/regen
+  F6DN_CSV: ${F6}/timing_idle/fig6_ft_dn/configs/processing_parameters.csv
+  F6DN_LIST: ${F6}/timing_idle/fig6_ft_dn/paths_csv/file_list.csv
+  F6M: ${G6}/models/BFS_repro_main_20261027/republish_v5/s11/models/liberali_cpsam_v5_epoch_0070
+  ZARR: ${G6}/inputs/liberali_datasets/W1-P11/roi00/fused.ome.zarr
+  LFI: ${G15}/inputs/Lattice_20260626_AICS61_H2B_2.34_3.13/preprocessed/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop/stitched_with_metadata_S0
+  M5: FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows
+  S1C: reproducibility/regen_main/s1/params/compat
+  S1ND2: ${RAW:nikon_3500008832_20260623_tom20}
+  CMPPY: env CUDA_VISIBLE_DEVICES= ${BFS_REPRO_ENV_BFS2_TRT11}/bin/python -I
+routes:
+  - name: fig1_panel_b
+    figures: [Fig 1B]
+    plan: [--run, fig1_panel_b, --stages, preprocess,
+           --upload-url, '${F2L_URL}', --alias, '${F2L_ND2}=${F2L_URL}',
+           --upload-url, '${BR0428_URL}', --alias, '${BR0428}=${BR0428_URL}',
+           --params, '${R}/regen_main/preprocessing/pins/F2-L_main.csv',
+           --filelist, '${R}/fig1_platform/paper_params/panel_b/file_list_20260624_163324.csv']
+    upload: F2-L ND2 (103.1 GB) + br_20260428.nd2 (2.3 GB), streamed from their FMS URLs; same run as fig2_F2L_pre
+    out_gb_est: 45
+    gpu_hours_est: 0.5
+
+  - name: fig2_F2L_pre
+    figures: [Fig 2 F2-L preprocessing, Fig 1B]
+    plan: [--run, fig2_F2L, --stages, preprocess,
+           --upload-url, '${F2L_URL}', --alias, '${F2L_ND2}=${F2L_URL}',
+           --upload-url, '${BR0428_URL}', --alias, '${BR0428}=${BR0428_URL}',
+           --params, '${R}/regen_main/preprocessing/pins/F2-L_main.csv',
+           --filelist, '${R}/fig2_h2b/paper_params/file_lists/F2-L_file_list_20260624_163324.csv']
+    upload: F2-L ND2 (103.1 GB) + br_20260428.nd2 (2.3 GB) = 105.46 GB, streamed from their FMS URLs; outputs
+      44.35 GB (fig2_F2L_main, 11-07)
+    out_gb_est: 45
+    gpu_hours_est: 0.5
+
+  - name: fig2_cpsam_raw
+    figures: [Fig 2]
+    plan: [--run, fig2_cpsam_raw, --stages, segment, --allow-local,
+           --params, '${R}/regen_main/beaker/fig2_cpsam_raw/params/F2_cpsam_raw_cellpose_4col.csv',
+           --filelist, '${R}/fig2_h2b/paper_params/file_lists/F2-L_file_list_20260624_163324.csv',
+           --project-dir, '${G24}/inputs/single_tp_3500008568_20260501_25_5/preprocessed/Raw_Crop=preprocessed/Raw_Crop',
+           --set, 'seg_nuclei_input_source=Raw (no preprocessing)', --upload-row, seg_model_nuc,
+           --set, 'seg_model_cyto=${BAKED}/cell/cpsam_20250930_083829', --set, 'br_path=']
+    upload: the archived F2-L Raw_Crop (14.5 GB on F:; the archive holds its C1 stacks, 25 of the 75 files) + the
+      fine-tuned nuclear weights
+    out_gb_est: 16
+    gpu_hours_est: 0.7
+
+  - name: fig3_F3L_pre
+    figures: [Fig 3 F3-L preprocessing, Fig 4 input]
+    plan: [--run, fig3_F3L, --stages, preprocess,
+           --upload-url, '${F3L_URL}', --alias, '${F3L_ND2}=${F3L_URL}',
+           --upload-url, '${BR1119_URL}', --alias, '${BR1119}=${BR1119_URL}',
+           --params, '${R}/regen_main/preprocessing/pins/F3-L_main.csv',
+           --filelist, '${R}/fig3_caax/paper_params/file_lists/F3-L_file_list_20260419_055854.csv']
+    upload: F3-L ND2 (255.9 GB) + br_20251119_Nikon1.nd2 (5.1 GB) = 261.00 GB, streamed from their FMS URLs; outputs
+      ~120 GB. The 11-07 run of this
+      pin (fig3_F3L_main) failed at 15/25 scenes when other users filled the shared storage; the queue's storage check
+      and the job's --min-data-free-gb guard are for this route above all
+    out_gb_est: 125
+    gpu_hours_est: 1.6
+
+  - name: fig3_cpsam_raw
+    figures: [Fig 3]
+    plan: [--run, fig3_cpsam_raw, --stages, segment, --allow-local,
+           --params, '${R}/regen_main/beaker/fig3_cpsam_raw/params/F3_cpsam_raw_cellpose_4col.csv',
+           --filelist, '${R}/fig3_caax/paper_params/file_lists/F3-L_file_list_20260419_055854.csv',
+           --project-dir, '${P313}/Raw_Crop=preprocessed/Raw_Crop',
+           --set, 'seg_nuclei_input_source=Raw (no preprocessing)', --set, 'seg_cell_input_source=Raw (no preprocessing)',
+           --set, 'seg_model_nuc=${BAKED}/nuclei/H2B_3D_compare_cpdino', --upload-row, seg_model_cyto,
+           --set, 'br_path=', --set, 'bead_path=', --set, 'cls_model_file=']
+    upload: the archived F3-L Raw_Crop (43 GB) + the CAAX cell weights
+    out_gb_est: 46
+    gpu_hours_est: 3.0
+
+  - name: fig4_F3L_cpsam_br_atten
+    figures: [Fig 4]
+    plan: [--run, fig4_F3L_cpsam_br_atten, --stages, segment, --allow-local,
+           --params, '${R}/regen_main/beaker/fig4_F3L_cpsam_br_atten/params/F4_CAAX_cpsam_cellpose_4col.csv',
+           --filelist, '${R}/fig4_ablation/paper_params/file_lists/F3-L_file_list_20260419_055854.csv',
+           --project-dir, '${P313}/BROffsetCorrected_AttenuationCorrected_Crop=preprocessed/BROffsetCorrected_AttenuationCorrected_Crop',
+           --set, 'seg_nuclei_input_source=Black Ref + Attenuation Corrected',
+           --set, 'seg_cell_input_source=Black Ref + Attenuation Corrected',
+           --set, 'seg_model_nuc=${BAKED}/nuclei/H2B_3D_compare_cpdino', --upload-row, seg_model_cyto,
+           --set, 'br_path=', --set, 'bead_path=', --set, 'cls_model_file=']
+    upload: the archived F3-L BR + attenuation stage (21 GB) + the CAAX cell weights
+    out_gb_est: 24
+    gpu_hours_est: 3.8
+
+  - name: fig6_window
+    figures: [Fig 6 (window T95-T115, smoke test)]
+    plan: [--run, fig6_window, --stages, 'preprocess,segment', --stages, track,
+           --params, '${F6DN_CSV}',
+           --filelist, '${R}/regen/jobs/fig6_s10_s11/params/window_file_list.csv',
+           --upload, '${ZARR}', --zarr-timepoints, 95-115,
+           --upload, '${F6M}', --set, 'seg_model_nuc=${F6M}']
+    upload: 21 frames of the W1-P11 OME-Zarr + the fine-tuned cpsam weights (1.81 GB)
+    out_gb_est: 4
+    gpu_hours_est: 0.3
+    # the workstation window run it compares with (D:\...\finetune\regen\window_headless) is not in the archive yet
+    post: ['${CMPPY} ${R}/fig6_liberali/run/cmp_runs.py ${F6}/window_headless {local}']
+
+  - name: fig6_ft_dn
+    figures: [Fig 6, S11]
+    after: [fig6_window]
+    plan: [--run, fig6_ft_dn, --stages, 'preprocess,segment', --stages, track,
+           --params, '${F6DN_CSV}', --filelist, '${F6DN_LIST}',
+           --upload, '${ZARR}', --zarr-timepoints, 1-600,
+           --upload, '${F6M}', --set, 'seg_model_nuc=${F6M}']
+    upload: 600 frames of the W1-P11 OME-Zarr + the weights (19.2 GB)
+    out_gb_est: 60
+    gpu_hours_est: 8.7
+
+  - name: s1_run1
+    figures: [S1]
+    plan: [--run, s1_tom20, --stages, preprocess,
+           --params, '${S1C}/s1_processing_parameters_20260922_151550.csv',
+           --filelist, '${R}/regen_main/s1/params/file_list_s1.csv',
+           --upload-url, '${BR0622_URL}', --alias, '${S1BR}=${BR0622_URL}',
+           --upload, '${G6}/models/BFS_repro_main_20261027/republish_v5/s1/models/labelfree',
+           --upload-url, '${S1ND2}']
+    upload: the raw ND2 (75.1 GB) and br_20260622.nd2 (5.1 GB) streamed from their FMS URLs into the run folder (no
+      local copy), and the label-free models (0.26 GB, republish_v5/s1); the run folder is kept for s1_run3
+    out_gb_est: 60
+    gpu_hours_est: 0.6
+
+  - name: s1_run3
+    figures: [S1]
+    after: [s1_run1]
+    same_run_as: s1_run1
+    plan: [--run, s1_tom20, --stages, preprocess, --batch-arg=--force,
+           --params, '${S1C}/s1_processing_parameters_20260922_155909.csv',
+           --filelist, '{stage:s1_run1}/project/paths_csv/file_list.csv',
+           --set, br_path=/data/s1_tom20/inputs/br_20260622.nd2,
+           --set, label_free_model_dir=/data/s1_tom20/inputs/labelfree,
+           --script, reproducibility/regen/scripts/s1_run3.sh]
+    upload: none (run 1's inputs and outputs stay in the run folder)
+    out_gb_est: 10
+    gpu_hours_est: 0.2
+
+  - name: s1_segment
+    figures: [S1]
+    after: [s1_run3]
+    same_run_as: s1_run1
+    plan: [--run, s1_tom20, --stages, segment,
+           --params, '${S1C}/s1_processing_parameters_20260924_132637.csv',
+           --filelist, '{stage:s1_run1}/project/paths_csv/file_list.csv',
+           --set, br_path=/data/s1_tom20/inputs/br_20260622.nd2,
+           --set, label_free_model_dir=/data/s1_tom20/inputs/labelfree]
+    upload: none; reads run 3's stage images in the same run folder, and cleans the run folder once delivered
+    out_gb_est: 10
+    gpu_hours_est: 0.9
+
+  - name: s10a_F
+    slots: 1   # one GPU slot (12 CPUs / 90 GiB); runs beside another one-slot route
+    figures: [S10 A, Fig 1D]
+    plan: [--run, s10a_F, --stages, segment, --batch-arg=--gpu, --allow-local,
+           --params, '${R}/performance/paper_params/s10/seg_F_trt_roi_ds2.csv',
+           --filelist, '${R}/performance/paper_params/s10/file_list_20260825_115904.csv',
+           --project-dir, '${G15}/published_run_records/bfs_3.14t_ProcessingTest/preprocessed/LabelFree_Crop/3500008816_20260624_B2_1_S0=preprocessed/LabelFree_Crop/3500008816_20260624_B2_1_S0',
+           --set, 'seg_model_nuc=${BAKED}/nuclei/H2B_3D_compare_cpdino', --add, seg_tile_grid=anchored,
+           --add, seg_roi_extend_dim_edges=True, --set, 'br_path=', --set, label_free_model_dir=models/labelfree]
+    upload: the S10 label-free stage folder of one scene (small)
+    out_gb_est: 2
+    gpu_hours_est: 0.1
+
+  - name: tableS3_rejoin_fix
+    figures: [Table S3, Fig 5 tracking]
+    plan: [--run, tableS3_rejoin_fix, --stages, track, --allow-local,
+           --params, '${R}/tables/paper_params/tracking/rejoin_fix_20261022_v2_processing_parameters.csv',
+           --filelist, '${R}/tables/paper_params/file_lists/lattice_filelist_full.csv',
+           --project-dir, '${G15}/published_run_records/BFS_tracking_figure/exp/rerun_2.37.2_dualgpu/segmented/${M5}=segmented/${M5}',
+           --upload, '${LFI}',
+           --set, 'track_bead_image_folder=${LFI}', --set, 'track_intensity_image_folder=${LFI}',
+           --set, 'track_masks_folder=segmented/${M5}']
+    upload: the Figure 5 denoised stage (52 GB) + the 2.37.2 rerun masks
+    out_gb_est: 12
+    gpu_hours_est: 1.1
+    post: ['${CMPPY} ${R}/regen_main/beaker/tools/track_compare.py ${G15}/regen_run_outputs/BFS_repro_main_20261027/republish_v5/tables3/T3_1_rejoin_fix_main {local}']

@@ -1,0 +1,12 @@
+# Read-only copies of the scripts that produced the published S3/S5 edge metrics. sha256  copy  <-  original path
+414be59f9d328e1f51437ce06ac694ab5f08fe0e88f6b46da691ef38cecb9b3d  boundary_alignment_metric.py  <-  /mnt/f/seg_boundary_alignment_score/optimized/boundary_alignment_metric.py
+457a1a7f2b7486490ed9c00549324441fbeb2335f3f207c47a694d0829651424  boundary_alignment_metric.diff  <-  /mnt/f/seg_boundary_alignment_score/optimized/boundary_alignment_metric.diff
+e5be6d84c3547e51a16123e21fe93e33099ee190e45dd85a2e97036e92b72d9c  run_matched_benchmark.py  <-  /mnt/f/seg_boundary_alignment_score/optimized/run_matched_benchmark.py
+85cca782a3574febf7231d79e3267036ee2611d9c262d6d31a8e0efe3b48811e  run_jobs_v3.sh  <-  /mnt/f/seg_boundary_alignment_score/optimized/run_jobs_v3.sh
+6bdb5d34c2b6605d8fcc8ea65c043519fe1a84d8cb53aa651b4516ae0d36fc26  run_offsets_v4.sh  <-  /mnt/f/seg_boundary_alignment_score/optimized/run_offsets_v4.sh
+40c9a4ed0ba87af5ca804108d2295bf6aca21fb324589281924b94e750b721a9  rerun_offsets_after.sh  <-  /mnt/f/seg_boundary_alignment_score/optimized/rerun_offsets_after.sh
+2e106489628b047b501ca411284dea5f89357bb2abdf25f743f10924d1a3a816  run_workers.sh  <-  /mnt/f/seg_boundary_alignment_score/optimized/run_workers.sh
+903c54999629577e31bf490ef2e742830cee03fe0a0234b7338f5961985d6cea  test_normal_offset_synthetic.py  <-  /mnt/f/seg_boundary_alignment_score/optimized/test_normal_offset_synthetic.py
+fe9cf615172c0766653ff9aa6d887bd1d90fd2d86a74b8592ad450e380567132  test_window_invariance.py  <-  /mnt/f/seg_boundary_alignment_score/optimized/test_window_invariance.py
+9fc12705579122fad9c6dc46b042630be464c6cc790b0665ecb0c0cdb4dd77f9  manifest.json  <-  /mnt/f/seg_boundary_alignment_score/optimized/manifest.json
+01912c8df167e8ef34f7232d2558b7b8f6bb0d4c92dfe4e362b3730f1c763a31  manifest_preharmonization.json  <-  /mnt/f/seg_boundary_alignment_score/optimized/manifest_preharmonization.json

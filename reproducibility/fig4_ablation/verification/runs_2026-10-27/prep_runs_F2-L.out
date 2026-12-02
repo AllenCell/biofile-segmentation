@@ -1,0 +1,12 @@
+preprocessing runs 1
+RUN run_20260624_163345_98844736 success True scenes 25 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-06-24 16:33:45 -> 16:44:27
+SETTINGS shared by 1 runs: {"bfs2_version": "2.22.3", "black_reference_mode": "image", "black_reference_offset": 100, "black_reference_path": "\\\\allen\\aics\\microscopy\\PRODUCTION\\OpticalControl\\BlackReference\\Nikon1\\br_20260428\\br_20260428.nd2", "channels": [], "crop_percentage": 115, "denoise_model": "denoise_cyto3", "git_commit": "c5351fe126d9e748de60fb053134feb07fb8c4c5", "gpu": "NVIDIA RTX PRO 5000 Blackwell", "hostname": "DT100426", "input": "F:\\single_tp_3500008568_20260501_25_5\\paths_csv\\file_list_20260624_163324.csv", "platform": "Windows-11-10.0.22631-SP0", "python": "3.13.12", "z_attenuation_method": "exp"}
+MATCH br run_20260624_163345_98844736 25
+MATCH br_atten run_20260624_163345_98844736 25
+MATCH raw run_20260624_163345_98844736 25
+MATCH restored run_20260624_163345_98844736 25
+stage images matched to exactly one run window: 100/100
+preprocessing logs 1 extra-parameter counts [639]
+keys that vary between logs: {}
+candidate processing_parameters_20260624_163345.csv rows 639 shared with log 639 only in log [] only in csv []
+differing shared keys 0

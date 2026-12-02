@@ -1,0 +1,1686 @@
+diff --git a/mnt/f/seg_boundary_alignment_score/fig2/fig2/boundary_alignment_metric.py b/mnt/f/seg_boundary_alignment_score/optimized/boundary_alignment_metric.py
+index 03d552a..f5c7112 100755
+--- a/mnt/f/seg_boundary_alignment_score/fig2/fig2/boundary_alignment_metric.py
++++ b/mnt/f/seg_boundary_alignment_score/optimized/boundary_alignment_metric.py
+@@ -444,6 +444,208 @@ def get_gpu_memory_info() -> Optional[Dict[str, int]]:
+         return None
+ 
+ 
++# ---------------------------------------------------------------------------
++# Per-object bounding boxes
++# ---------------------------------------------------------------------------
++# Every per-object metric used to evaluate ``mask == label_id`` over the whole
++# volume, i.e. O(n_objects x n_voxels) per metric. These helpers find every
++# object's bounding box in one pass so each metric works on a crop. Where a
++# morphological neighbourhood is evaluated the crop is grown by 1 voxel; at the
++# volume edge the crop edge IS the volume edge, so the border handling of the
++# previous full-volume call is reproduced exactly.
++
++def object_slices(mask: NDArray) -> Dict[int, Tuple[slice, ...]]:
++    """Map label -> bounding-box slices (single pass over the volume)."""
++    return {
++        i + 1: sl for i, sl in enumerate(ndimage.find_objects(mask)) if sl is not None
++    }
++
++
++def expand_slices(sl: Tuple[slice, ...], shape: Tuple[int, ...], margin: int) -> Tuple[slice, ...]:
++    """Grow a bounding box by ``margin`` voxels, clipped to the volume."""
++    return tuple(
++        slice(max(0, s.start - margin), min(n, s.stop + margin)) for s, n in zip(sl, shape)
++    )
++
++
++def present_labels(mask: NDArray) -> NDArray:
++    """Sorted non-zero labels in ``mask`` (np.unique minus 0, without the sort)."""
++    labels = np.flatnonzero(np.bincount(mask.ravel()))
++    return labels[labels != 0].astype(mask.dtype)
++
++
++def label_value_map(mask: NDArray, label_ids, values, dtype=np.float32) -> NDArray:
++    """Paint each object with its value; NaN values and unlisted labels stay 0."""
++    label_ids = np.asarray(label_ids, dtype=np.int64)
++    values = np.asarray(values, dtype=np.float64)
++    size = int(max(mask.max(), label_ids.max() if label_ids.size else 0)) + 1
++    lut = np.zeros(size, dtype=dtype)
++    keep = ~np.isnan(values)
++    lut[label_ids[keep]] = values[keep]
++    lut[0] = 0
++    return lut[mask]
++
++
++_BBOX_CACHE: Dict[str, Any] = {}
++
++
++def bbox_extent_coords(mask: NDArray, label_id: int):
++    """Stand-in for ``np.where(mask == label_id)`` where only min()/max() are used.
++
++    Returns per-axis arrays [first, last] of the object's bounding box (empty
++    arrays when the label is absent). Bounding boxes are cached per mask array.
++    """
++    import weakref
++
++    ref = _BBOX_CACHE.get("ref")
++    if ref is None or ref() is not mask:
++        _BBOX_CACHE["ref"] = weakref.ref(mask)
++        _BBOX_CACHE["slices"] = object_slices(mask)
++    sl = _BBOX_CACHE["slices"].get(int(label_id))
++    if sl is None:
++        return tuple(np.array([], dtype=np.int64) for _ in range(mask.ndim))
++    return tuple(np.array([s.start, s.stop - 1], dtype=np.int64) for s in sl)
++
++
++def count_less_than(data_flat, values: NDArray, xp=np, chunk: int = 64_000_000) -> NDArray:
++    """For each v in ``values``: #{x in data_flat : x < v}.
++
++    Equal to ``searchsorted(sort(data_flat), v)`` (side='left'), which the
++    previous version computed by sorting every gradient voxel; this is
++    O(n log k) with no full-volume sort.
++    """
++    values = np.asarray(values, dtype=np.float64)
++    order = np.argsort(values, kind="stable")
++    v_sorted = xp.asarray(values[order])
++    hist = xp.zeros(len(values) + 1, dtype=xp.int64)
++    for start in range(0, data_flat.size, chunk):
++        j = xp.searchsorted(v_sorted, data_flat[start:start + chunk], side="right")
++        hist += xp.bincount(j, minlength=len(values) + 1)
++    counts_sorted = to_cpu(xp.cumsum(hist))[: len(values)]
++    out = np.empty(len(values), dtype=np.int64)
++    out[order] = counts_sorted
++    return out
++
++
++# ---------------------------------------------------------------------------
++# GPU Meijering ridge filter
++# ---------------------------------------------------------------------------
++# Port of skimage.filters.meijering (skimage 0.26, black_ridges=False):
++# _hessian_matrix_with_gaussian (sigma/sqrt(2) applied twice; truncate 8 when
++# sigma > 1, else 100), eigenvalues in decreasing order, circulant alpha
++# mixing, largest-|.| selection, clip at 0, per-sigma max normalisation and a
++# pixel-wise max over sigmas. On the fig2 membrane stack it matches skimage to
++# 1e-15 (float64). The 3x3 eigenvalues use a closed form instead of LAPACK
++# (batched eigvalsh was >90% of the runtime).
++
++if CUPY_AVAILABLE:
++    _EIG3_SRC = """
++    // Closed-form eigenvalues of [[a,d,f],[d,b,e],[f,e,c]] (Smith 1961), decreasing.
++    double p1 = d*d + f*f + e*e;
++    double q = (a + b + c) / 3.0;
++    double aq = a - q, bq = b - q, cq = c - q;
++    double p = sqrt((aq*aq + bq*bq + cq*cq + 2.0 * p1) / 6.0);
++    if (p1 == 0.0 || !(p > 0.0) || !isfinite(1.0 / p)) {
++        double x = a, y = b, z = c, t;
++        if (x < y) { t = x; x = y; y = t; }
++        if (y < z) { t = y; y = z; z = t; }
++        if (x < y) { t = x; x = y; y = t; }
++        l0 = x; l1 = y; l2 = z;
++    } else {
++        double B00 = aq / p, B11 = bq / p, B22 = cq / p;
++        double B01 = d / p, B02 = f / p, B12 = e / p;
++        double r = 0.5 * (B00 * (B11*B22 - B12*B12) - B01 * (B01*B22 - B12*B02)
++                          + B02 * (B01*B12 - B11*B02));
++        double phi;
++        if (r <= -1.0) phi = M_PI / 3.0;
++        else if (r >= 1.0) phi = 0.0;
++        else phi = acos(r) / 3.0;
++        l0 = q + 2.0 * p * cos(phi);
++        l2 = q + 2.0 * p * cos(phi + 2.0 * M_PI / 3.0);
++        l1 = 3.0 * q - l0 - l2;
++    }
++    """
++    _EIG3_F64 = cp.ElementwiseKernel(
++        "float64 a, float64 d, float64 f, float64 b, float64 e, float64 c",
++        "float64 l0, float64 l1, float64 l2", _EIG3_SRC, "bam_eig3_f64")
++    _EIG3_F32 = cp.ElementwiseKernel(
++        "float32 a_, float32 d_, float32 f_, float32 b_, float32 e_, float32 c_",
++        "float32 l0, float32 l1, float32 l2",
++        "double a=a_, d=d_, f=f_, b=b_, e=e_, c=c_;\n" + _EIG3_SRC, "bam_eig3_f32")
++
++
++def _meijering_sigma_block(block, sigma: float, mtx, mode: str):
++    """Un-normalised Meijering response of one sigma for a (sub)volume on GPU."""
++    import math
++    from itertools import combinations_with_replacement
++
++    ndim = block.ndim
++    truncate = 8 if sigma > 1 else 100
++    kw = dict(sigma=(sigma / math.sqrt(2),) * ndim, mode=mode, truncate=truncate)
++    orders = tuple(tuple([0] * d + [1] + [0] * (ndim - d - 1)) for d in range(ndim))
++    grads = [cp_ndimage.gaussian_filter(block, order=orders[d], **kw) for d in range(ndim)]
++    h = [cp_ndimage.gaussian_filter(grads[a0], order=orders[a1], **kw)
++         for a0, a1 in combinations_with_replacement(range(ndim), 2)]
++    del grads
++    eig = cp.empty((3,) + block.shape, dtype=block.dtype)
++    kernel = _EIG3_F32 if block.dtype == cp.float32 else _EIG3_F64
++    kernel(h[0], h[1], h[2], h[3], h[4], h[5], eig[0], eig[1], eig[2])  # H00 H01 H02 H11 H12 H22
++    del h
++    vals = cp.tensordot(mtx, eig, 1)
++    del eig
++    vals = cp.take_along_axis(vals, cp.abs(vals).argmax(0)[None], 0).squeeze(0)
++    return cp.maximum(vals, 0)
++
++
++def meijering_gpu(image, sigmas=range(1, 4), mode: str = "reflect", dtype=np.float64,
++                  max_block_voxels: Optional[int] = None):
++    """skimage.filters.meijering(image, sigmas, black_ridges=False, mode) on GPU.
++
++    Volumes too large for GPU memory are processed in Y-slabs whose halo covers
++    both Gaussian passes, so each output voxel sees exactly the input it would
++    in one full-volume call; the per-sigma max normalisation stays global.
++    """
++    import math
++
++    image = -cp.asarray(image, dtype=dtype)  # black_ridges=False
++    alpha = 1 / (image.ndim + 1)
++    mtx = cp.asarray([[1, alpha, alpha], [alpha, 1, alpha], [alpha, alpha, 1]], dtype=image.dtype)
++    if max_block_voxels is None:
++        free_gpu_memory()
++        free, _ = cp.cuda.Device().mem_info
++        # image + filtered_max + vals are full size; a block needs ~14 temporaries
++        free -= 3 * image.nbytes
++        max_block_voxels = max(1, int(0.8 * free / (14 * image.itemsize)))
++    nz, ny, nx = image.shape
++    filtered_max = cp.zeros_like(image)
++    for sigma in sigmas:
++        truncate = 8 if sigma > 1 else 100
++        halo = 2 * int(truncate * sigma / math.sqrt(2) + 0.5)
++        if image.size <= max_block_voxels:
++            vals = _meijering_sigma_block(image, sigma, mtx, mode)
++        else:
++            core = max_block_voxels // (nz * nx) - 2 * halo
++            if core < 16:
++                raise MemoryError(
++                    f"GPU Meijering: not enough free GPU memory for a Y-slab with a {halo}-voxel "
++                    "halo. Free GPU memory, use --gradient-dtype float32, or run without --gpu.")
++            vals = cp.empty_like(image)
++            for y0 in range(0, ny, core):
++                y1 = min(ny, y0 + core)
++                a, b = max(0, y0 - halo), min(ny, y1 + halo)
++                blk = _meijering_sigma_block(image[:, a:b], sigma, mtx, mode)
++                vals[:, y0:y1] = blk[:, y0 - a:y1 - a]
++                del blk
++                free_gpu_memory()
++        mx = vals.max()
++        if float(mx) > 0:
++            vals /= mx
++        cp.maximum(filtered_max, vals, out=filtered_max)
++        del vals
++        free_gpu_memory()
++    return filtered_max
++
++
+ def classify_cell_state(
+     volumes: NDArray,
+     intensities: NDArray,
+@@ -955,7 +1157,11 @@ class BoundaryAlignmentResult:
+         if self.normalization_gradient_mean is not None:
+             data['normalization_gradient_mean'] = [self.normalization_gradient_mean] * len(self.label_ids)
+             
+-        return pd.DataFrame(data)
++        df = pd.DataFrame(data)
++        extra = getattr(self, 'extra_columns', None)
++        if extra is not None and len(extra):
++            df = df.merge(extra, on='label_id', how='left')
++        return df
+     
+     def summary(self) -> str:
+         """Generate human-readable summary."""
+@@ -1585,6 +1791,8 @@ def compute_curvature_analysis(
+     curvature_threshold: float = 2.5,
+     min_object_voxels: int = 100,
+     use_gpu: bool = False,
++    all_boundaries: Optional[NDArray[np.bool_]] = None,
++    objects: Optional[Dict[int, Tuple[slice, ...]]] = None,
+ ) -> Dict[int, Dict[str, float]]:
+     """
+     Compute local surface curvature statistics for each labeled object.
+@@ -1623,14 +1831,16 @@ def compute_curvature_analysis(
+     Optimized version: computes boundary and Laplacian once for all objects.
+     """
+     results = {}
+-    labels = np.unique(mask)
+-    labels = labels[labels != 0]
+-    
++    if objects is None:
++        objects = object_slices(mask)
++    labels = np.array(sorted(objects), dtype=mask.dtype)
++
+     if len(labels) == 0:
+         return results
+-    
++
+     # Optimized: compute boundaries for all objects at once
+-    all_boundaries = find_boundaries(mask, mode='inner')
++    if all_boundaries is None:
++        all_boundaries = find_boundaries(mask, mode='inner')
+     
+     # Compute global distance transform from background (faster than per-object)
+     # For curvature, we use a different approach: gradient-based curvature estimation
+@@ -1646,15 +1856,12 @@ def compute_curvature_analysis(
+         
+         # Compute gradient-based curvature estimation on GPU
+         # Using Sobel filters for gradient computation
+-        gz = cp_ndimage.sobel(mask_gpu, axis=0) / spacing[0]
+-        gy = cp_ndimage.sobel(mask_gpu, axis=1) / spacing[1]
+-        gx = cp_ndimage.sobel(mask_gpu, axis=2) / spacing[2]
+         
+         # Laplacian approximation (sum of second derivatives)
+         laplacian = cp_ndimage.laplace(mask_gpu)
+         laplacian_cpu = cp.asnumpy(laplacian)
+         
+-        del mask_gpu, gz, gy, gx, laplacian
++        del mask_gpu, laplacian
+         free_gpu_memory()
+     else:
+         # CPU version - compute Laplacian of binary mask edges
+@@ -1666,7 +1873,8 @@ def compute_curvature_analysis(
+     for i, label_id in enumerate(labels):
+         if (i + 1) % 20 == 0 or i == 0:
+             print(f"      Curvature: processing object {i+1}/{total_labels}   ", end='\r', flush=True)
+-        binary_mask = (mask == label_id)
++        sl = objects[int(label_id)]
++        binary_mask = (mask[sl] == label_id)
+         
+         # Skip small objects
+         obj_size = np.sum(binary_mask)
+@@ -1675,13 +1883,13 @@ def compute_curvature_analysis(
+         
+         try:
+             # Get boundary for this object from pre-computed boundaries
+-            boundary = all_boundaries & binary_mask
++            boundary = all_boundaries[sl] & binary_mask
+             
+             if np.sum(boundary) < 10:
+                 continue
+             
+             # Sample curvature at boundary using Laplacian magnitude
+-            boundary_curvature = np.abs(laplacian_cpu[boundary])
++            boundary_curvature = np.abs(laplacian_cpu[sl][boundary])
+             
+             # Compute statistics
+             mean_curv = float(np.mean(boundary_curvature))
+@@ -1839,8 +2047,11 @@ def compute_convex_hull_volume(
+     float
+         Convex hull volume in physical units cubed (e.g., um^3).
+     """
+-    # Get coordinates of all object voxels
+-    coords = np.array(np.where(binary_mask)).T  # Shape: (N, 3)
++    # Hull vertices are always surface voxels (a voxel whose 6 neighbours are all
++    # inside is the midpoint of two object voxels), so the hull of the surface
++    # voxels is the hull of the object, from far fewer points.
++    surface = binary_mask & ~ndimage.binary_erosion(binary_mask)
++    coords = np.array(np.where(surface)).T  # Shape: (N, 3)
+     
+     if len(coords) < 4:
+         # Need at least 4 points for 3D convex hull
+@@ -1858,16 +2069,18 @@ def compute_convex_hull_volume(
+ 
+ 
+ def _process_single_object_shape(
+-    prop,
+-    mask: NDArray[np.int32],
++    label_id: int,
++    volume_voxels: int,
++    binary_crop: NDArray[np.bool_],
+     spacing: Tuple[float, float, float],
+     voxel_volume: float,
+ ) -> Optional[Tuple[int, float, float, float, float, float]]:
+     """
+     Process a single object to compute shape metrics.
+-    
+-    Used for parallel processing with joblib.
+-    
++
++    Used for parallel processing with joblib. ``binary_crop`` is the object's
++    bounding box grown by 2 voxels (clipped to the volume), as before.
++
+     Returns
+     -------
+     Tuple or None
+@@ -1875,43 +2088,26 @@ def _process_single_object_shape(
+         or None if computation fails.
+     """
+     try:
+-        label_id = prop.label
+-        volume_voxels = prop.area  # Already computed by regionprops
+-        
+-        # Extract bounding box with padding for marching cubes
+-        bbox = prop.bbox  # (z_min, y_min, x_min, z_max, y_max, x_max)
+-        pad = 2  # Padding for marching cubes
+-        z_min = max(0, bbox[0] - pad)
+-        y_min = max(0, bbox[1] - pad)
+-        x_min = max(0, bbox[2] - pad)
+-        z_max = min(mask.shape[0], bbox[3] + pad)
+-        y_max = min(mask.shape[1], bbox[4] + pad)
+-        x_max = min(mask.shape[2], bbox[5] + pad)
+-        
+-        # Extract cropped region (much smaller than full volume)
+-        cropped_mask = mask[z_min:z_max, y_min:y_max, x_min:x_max]
+-        binary_crop = (cropped_mask == label_id)
+-        
+         # Volume in physical units
+         volume = float(volume_voxels) * voxel_volume
+-        
++
+         # Surface area via marching cubes on cropped region
+         surface_area = compute_surface_area_marching_cubes(binary_crop, spacing)
+-        
++
+         # Sphericity: ψ = π^(1/3) * (6V)^(2/3) / A
+         sphericity = (np.pi ** (1/3)) * ((6 * volume) ** (2/3)) / surface_area
+         sphericity = min(sphericity, 1.0)  # Cap at 1.0
+-        
++
+         # Solidity: V / V_convex (on cropped region)
+         convex_volume = compute_convex_hull_volume(binary_crop, spacing)
+         solidity = volume / convex_volume if convex_volume > 0 else 1.0
+         solidity = min(solidity, 1.0)  # Cap at 1.0
+-        
++
+         # SA/V ratio (normalized for scale independence)
+         sa_v_ratio = surface_area / (volume ** (2/3))
+-        
++
+         return (label_id, volume_voxels, surface_area, sphericity, solidity, sa_v_ratio)
+-        
++
+     except Exception:
+         return None
+ 
+@@ -1922,6 +2118,7 @@ def compute_shape_metrics(
+     min_object_voxels: int = 100,
+     use_gpu: bool = False,
+     n_jobs: int = -1,
++    objects: Optional[Dict[int, Tuple[slice, ...]]] = None,
+ ) -> ShapeMetricsResult:
+     """
+     Compute shape-based surface metrics for all labeled objects.
+@@ -1974,13 +2171,15 @@ def compute_shape_metrics(
+     """
+     start_time = time.time()
+     
+-    # Use regionprops to get all object properties in one pass
++    # Bounding boxes and voxel counts in one pass each
+     print(f"    Computing region properties...")
+-    props = regionprops(mask)
+-    
++    if objects is None:
++        objects = object_slices(mask)
++    counts = np.bincount(mask.ravel())
++
+     # Filter by minimum size
+-    valid_props = [p for p in props if p.area >= min_object_voxels]
+-    total_objects = len(valid_props)
++    valid_objects = [(lid, sl) for lid, sl in sorted(objects.items()) if counts[lid] >= min_object_voxels]
++    total_objects = len(valid_objects)
+     
+     if total_objects == 0:
+         print(f"    No objects with >= {min_object_voxels} voxels found")
+@@ -2002,9 +2201,12 @@ def compute_shape_metrics(
+     print(f"    Computing shape metrics for {total_objects} objects (parallel, n_jobs={n_jobs})...")
+     
+     # Parallel processing using joblib with bounding box optimization
++    # Workers get the object's own crop (bbox + 2 voxels, as before), never the full mask
+     results = Parallel(n_jobs=n_jobs, verbose=0)(
+-        delayed(_process_single_object_shape)(prop, mask, spacing, voxel_volume)
+-        for prop in valid_props
++        delayed(_process_single_object_shape)(
++            lid, int(counts[lid]), mask[expand_slices(sl, mask.shape, 2)] == lid, spacing, voxel_volume
++        )
++        for lid, sl in valid_objects
+     )
+     
+     # Filter out failed results and unpack
+@@ -2097,6 +2299,8 @@ def compute_intensity_profile_analysis(
+     extension_fraction: float = 0.3,
+     min_object_voxels: int = 100,
+     use_gpu: bool = False,
++    all_boundaries: Optional[NDArray[np.bool_]] = None,
++    objects: Optional[Dict[int, Tuple[slice, ...]]] = None,
+ ) -> Dict[int, Dict[str, float]]:
+     """
+     Analyze radial intensity profiles from object centroid to boundary.
+@@ -2150,8 +2354,9 @@ def compute_intensity_profile_analysis(
+     else:
+         image_cpu = np.asarray(image)
+     
+-    labels = np.unique(mask_cpu)
+-    labels = labels[labels != 0]
++    if objects is None:
++        objects = object_slices(mask_cpu)
++    labels = np.array(sorted(objects), dtype=mask_cpu.dtype)
+     
+     if len(labels) == 0:
+         return results
+@@ -2160,7 +2365,8 @@ def compute_intensity_profile_analysis(
+     image_float = image_cpu.astype(np.float64)
+     
+     # Pre-compute all boundaries at once for efficiency
+-    all_boundaries = find_boundaries(mask_cpu, mode='inner')
++    if all_boundaries is None:
++        all_boundaries = find_boundaries(mask_cpu, mode='inner')
+     
+     # Use regionprops for efficient centroid computation
+     from skimage.measure import regionprops
+@@ -2174,7 +2380,8 @@ def compute_intensity_profile_analysis(
+         if label_id not in centroids:
+             continue
+             
+-        binary_mask = (mask_cpu == label_id)
++        sl = objects[int(label_id)]
++        binary_mask = (mask_cpu[sl] == label_id)
+         
+         # Skip small objects
+         obj_size = np.sum(binary_mask)
+@@ -2187,8 +2394,8 @@ def compute_intensity_profile_analysis(
+                 continue
+             
+             # Get boundary voxels for this object
+-            boundary = all_boundaries & binary_mask
+-            boundary_coords = np.array(np.where(boundary)).T
++            boundary = all_boundaries[sl] & binary_mask
++            boundary_coords = np.array(np.where(boundary)).T + np.array([s.start for s in sl])
+             
+             if len(boundary_coords) < 10:
+                 continue
+@@ -2204,7 +2411,7 @@ def compute_intensity_profile_analysis(
+             # Compute dynamic truncation threshold based on interior statistics
+             # This adapts to preprocessed images with lower/uniform intensity
+             interior_mask = binary_mask & ~boundary
+-            interior_values = image_float[interior_mask]
++            interior_values = image_float[sl][interior_mask]
+             if len(interior_values) > 10:
+                 interior_mean = np.mean(interior_values)
+                 interior_std = np.std(interior_values)
+@@ -2433,44 +2640,43 @@ def compute_boundary_reproducibility(
+         match_threshold = 20.0
+         voxel_volume_um3 = None
+     
+-    # Compute centroids for matching
+-    centroids1 = {}
+-    for label_id in labels1:
+-        binary = (mask1 == label_id)
+-        if np.sum(binary) >= min_object_voxels:
+-            centroids1[label_id] = center_of_mass(binary)
+-    
+-    centroids2 = {}
+-    for label_id in labels2:
+-        binary = (mask2 == label_id)
+-        if np.sum(binary) >= min_object_voxels:
+-            centroids2[label_id] = center_of_mass(binary)
+-    
+-    # Match objects by closest centroids
++    # Compute centroids for matching (per-object crops)
++    objects1 = object_slices(mask1)
++    objects2 = object_slices(mask2)
++    counts1_all = np.bincount(mask1.ravel())
++    counts2_all = np.bincount(mask2.ravel())
++
++    def _centroids(mask, objects, counts):
++        out = {}
++        for label_id, sl in sorted(objects.items()):
++            if counts[label_id] >= min_object_voxels:
++                local = center_of_mass(mask[sl] == label_id)
++                out[label_id] = tuple(c + s.start for c, s in zip(local, sl))
++        return out
++
++    centroids1 = _centroids(mask1, objects1, counts1_all)
++    centroids2 = _centroids(mask2, objects2, counts2_all)
++
++    # Match objects by closest centroids: greedy in label order, each label2
++    # used once, first minimum wins (same result as the previous nested loop)
+     matched_pairs = []
+     used_labels2 = set()
+-    
+-    for label1, centroid1 in centroids1.items():
+-        best_match = None
+-        best_distance = float('inf')
+-        
+-        for label2, centroid2 in centroids2.items():
+-            if label2 in used_labels2:
+-                continue
+-            centroid1_arr = np.array(centroid1, dtype=np.float64)
+-            centroid2_arr = np.array(centroid2, dtype=np.float64)
+-            if spacing_arr is not None:
+-                centroid1_arr = centroid1_arr * spacing_arr
+-                centroid2_arr = centroid2_arr * spacing_arr
+-            dist = np.linalg.norm(centroid1_arr - centroid2_arr)
+-            if dist < best_distance:
+-                best_distance = dist
+-                best_match = label2
+-        
+-        # Accept match if centroids are reasonably close
+-        if best_match is not None and best_distance < match_threshold:
+-            matched_pairs.append((label1, best_match))
+-            used_labels2.add(best_match)
++    keys2 = list(centroids2.keys())
++    if centroids1 and keys2:
++        c1 = np.array(list(centroids1.values()), dtype=np.float64)
++        c2 = np.array([centroids2[k] for k in keys2], dtype=np.float64)
++        if spacing_arr is not None:
++            c1 = c1 * spacing_arr
++            c2 = c2 * spacing_arr
++        dist = np.linalg.norm(c1[:, None, :] - c2[None, :, :], axis=2)
++        used = np.zeros(len(keys2), dtype=bool)
++        for i, label1 in enumerate(centroids1):
++            row = np.where(used, np.inf, dist[i])
++            j = int(np.argmin(row))
++            if row[j] < match_threshold:
++                matched_pairs.append((label1, keys2[j]))
++                used_labels2.add(keys2[j])
++                used[j] = True
+     
+     # Compute metrics for matched pairs
+     label_ids1 = []
+@@ -2480,9 +2686,15 @@ def compute_boundary_reproducibility(
+     
+     for label1, label2 in matched_pairs:
+         try:
+-            # Extract boundaries
+-            binary1 = (mask1 == label1)
+-            binary2 = (mask2 == label2)
++            # Extract boundaries on the union of both bounding boxes (+1 voxel)
++            box = tuple(
++                slice(min(a.start, b.start), max(a.stop, b.stop))
++                for a, b in zip(objects1[label1], objects2[label2])
++            )
++            box = expand_slices(box, mask1.shape, 1)
++            offset = np.array([s.start for s in box], dtype=np.float64)
++            binary1 = (mask1[box] == label1)
++            binary2 = (mask2[box] == label2)
+             
+             eroded1 = binary_erosion(binary1, ball(1))
+             eroded2 = binary_erosion(binary2, ball(1))
+@@ -2490,8 +2702,8 @@ def compute_boundary_reproducibility(
+             boundary1 = binary1 ^ eroded1
+             boundary2 = binary2 ^ eroded2
+             
+-            coords1 = np.array(np.where(boundary1)).T.astype(np.float64)
+-            coords2 = np.array(np.where(boundary2)).T.astype(np.float64)
++            coords1 = np.array(np.where(boundary1)).T.astype(np.float64) + offset
++            coords2 = np.array(np.where(boundary2)).T.astype(np.float64) + offset
+ 
+             if len(coords1) < 5 or len(coords2) < 5:
+                 continue
+@@ -2556,8 +2768,8 @@ def compute_boundary_reproducibility(
+             return 0.0, 0.0, 0.0
+         return float(np.mean(volumes)), float(np.median(volumes)), float(np.sum(volumes))
+ 
+-    counts1 = np.bincount(mask1.ravel())
+-    counts2 = np.bincount(mask2.ravel())
++    counts1 = counts1_all
++    counts2 = counts2_all
+     unmatched_mask1_volumes = counts1[unmatched_labels1] if unmatched_labels1 else np.array([], dtype=np.int64)
+     unmatched_mask2_volumes = counts2[unmatched_labels2] if unmatched_labels2 else np.array([], dtype=np.int64)
+     unmatched_mask1_volumes = unmatched_mask1_volumes.astype(np.float64, copy=False)
+@@ -3108,9 +3320,7 @@ def plot_slice_overlay(
+         
+         # 4. Segmentation colored by alignment score
+         ax4 = axes[row, 3]
+-        score_image = np.zeros(mask_slice.shape, dtype=np.float64)
+-        for i, label_id in enumerate(result.label_ids):
+-            score_image[mask_slice == label_id] = result.alignment_score[i]
++        score_image = label_value_map(mask_slice, result.label_ids, result.alignment_score, dtype=np.float64)
+         score_image_masked = np.ma.masked_where(mask_slice == 0, score_image)
+         
+         im4 = ax4.imshow(score_image_masked, cmap=cmap_score, norm=norm_score)
+@@ -3199,7 +3409,7 @@ def plot_worst_best_objects(
+     
+     def get_object_crop(label_id, padding=5):
+         """Extract cropped region around object."""
+-        coords = np.where(mask == label_id)
++        coords = bbox_extent_coords(mask, label_id)
+         
+         # Get actual object bounds (before padding)
+         obj_z_min, obj_z_max = coords[0].min(), coords[0].max()
+@@ -3342,7 +3552,7 @@ def plot_quartile_examples(
+     
+     def get_object_crop(label_id, padding=5):
+         """Extract cropped region around object."""
+-        coords = np.where(mask == label_id)
++        coords = bbox_extent_coords(mask, label_id)
+         if len(coords[0]) == 0:
+             return None, None, None
+         
+@@ -3433,6 +3643,7 @@ def save_individual_panels(
+     output_dir: Path,
+     padding: int = 10,
+     voxel_spacing: Tuple[float, float, float] = (1.0, 0.1625, 0.1625),
++    n_jobs: int = -1,
+ ) -> None:
+     """
+     Save individual panels for all objects, ranked from worst to best alignment score.
+@@ -3494,7 +3705,7 @@ def save_individual_panels(
+     
+     def get_object_crop(label_id):
+         """Extract cropped region around object."""
+-        coords = np.where(mask == label_id)
++        coords = bbox_extent_coords(mask, label_id)
+         if len(coords[0]) == 0:
+             return None, None, None, None
+         
+@@ -3521,133 +3732,148 @@ def save_individual_panels(
+             z_mid,
+         )
+     
++    # Build one small task per object (2-D crops + title text), then render the
++    # figures in worker processes; matplotlib text layout dominated this step.
++    tasks = []
+     for rank, idx in enumerate(sort_idx):
+         label_id = result.label_ids[idx]
+         score = result.alignment_score[idx]
+-        
+-        try:
+-            img_crop, mask_crop, grad_crop, z_mid = get_object_crop(label_id)
+-            if img_crop is None:
+-                continue
+-            
+-            boundary = find_boundaries(mask_crop.astype(int), mode='inner')
+-            
+-            # Create figure for this object: 4 panels (Raw, Raw+boundary, Grad+boundary, Gradient)
+-            fig, axes = plt.subplots(1, 4, figsize=(13, 3.5))
+-            
+-            # 1. Raw image crop
+-            ax1 = axes[0]
+-            ax1.imshow(img_crop, cmap='gray')
+-            ax1.set_title('Raw Image')
+-            ax1.axis('off')
+-            
+-            # 2. Raw with mask boundary overlay
+-            ax2 = axes[1]
+-            ax2.imshow(img_crop, cmap='gray')
+-            raw_boundary_overlay = np.zeros((*img_crop.shape, 4))
+-            raw_boundary_overlay[boundary] = [0, 1, 1, 1]
+-            ax2.imshow(raw_boundary_overlay)
+-            ax2.set_title('Boundary on Raw')
+-            ax2.axis('off')
+-            
+-            # 3. Gradient with boundary overlay
+-            ax3 = axes[2]
+-            ax3.imshow(grad_crop, cmap='magma')
+-            boundary_overlay = np.zeros((*grad_crop.shape, 4))
+-            boundary_overlay[boundary] = [0, 1, 1, 1]
+-            ax3.imshow(boundary_overlay)
+-            ax3.set_title('Boundary on Gradient')
+-            ax3.axis('off')
+-            
+-            # 4. Gradient magnitude
+-            ax4 = axes[3]
+-            ax4.imshow(grad_crop, cmap='magma')
+-            ax4.set_title('Gradient Magnitude')
+-            ax4.axis('off')
+-            
+-            # Determine quality color (thresholds for dilated normalization)
+-            if score <= 0.5:
+-                quality_color = 'red'
+-                quality = 'Poor'
+-            elif score <= 1.0:
+-                quality_color = 'orange'
+-                quality = 'Acceptable'
+-            elif score <= 1.5:
+-                quality_color = 'yellowgreen'
+-                quality = 'Good'
+-            else:
+-                quality_color = 'green'
+-                quality = 'Excellent'
+-            
+-            # Build title with classification info if available
+-            title_line1 = f'Rank {rank+1}/{n_objects} | ID: {label_id} | Z: {z_mid} | Score: {score:.2f} ({quality})'
+-            
+-            if has_classification:
+-                # Get classification info for this object
+-                obj_volume_vox = result.object_volume[idx]
+-                obj_volume_um3 = obj_volume_vox * voxel_volume_um3
+-                obj_intensity = result.object_mean_intensity[idx] if result.object_mean_intensity is not None else None
+-                obj_class = class_labels[idx]
+-                obj_prob = outlier_probs[idx]
+-                
+-                # Convert probability to confidence display
+-                # Interphase: prob=0 means 100% confidence it's interphase
+-                # Apoptotic/Mitotic: prob=X means X*100% confidence it's that class
+-                if obj_class == "interphase":
+-                    conf_str = "conf=100%"
+-                else:
+-                    conf_pct = obj_prob * 100
+-                    conf_str = f"conf={conf_pct:.0f}%"
+-                
+-                # Build title line 2 with volume and classification
+-                if obj_intensity is not None:
+-                    title_line2 = f'Vol: {obj_volume_um3:.0f} um\u00b3 | Int: {obj_intensity:.0f} | Class: {obj_class.upper()} ({conf_str})'
+-                else:
+-                    title_line2 = f'Vol: {obj_volume_um3:.0f} um\u00b3 | Class: {obj_class.upper()} ({conf_str})'
+-                
+-                # Add shape metrics if available (sphericity and solidity)
+-                if result.sphericity is not None and not np.isnan(result.sphericity[idx]):
+-                    sphericity = result.sphericity[idx]
+-                    title_line2 += f' | Sph: {sphericity:.2f}'
+-                if result.solidity is not None and not np.isnan(result.solidity[idx]):
+-                    solidity = result.solidity[idx]
+-                    title_line2 += f' | Sol: {solidity:.2f}'
+-                
+-                fig.suptitle(f'{title_line1}\n{title_line2}', 
+-                            fontsize=10, fontweight='bold', color=quality_color)
++        img_crop, mask_crop, grad_crop, z_mid = get_object_crop(label_id)
++        if img_crop is None:
++            continue
++
++        # Determine quality color (thresholds for dilated normalization)
++        if score <= 0.5:
++            quality_color = 'red'
++            quality = 'Poor'
++        elif score <= 1.0:
++            quality_color = 'orange'
++            quality = 'Acceptable'
++        elif score <= 1.5:
++            quality_color = 'yellowgreen'
++            quality = 'Good'
++        else:
++            quality_color = 'green'
++            quality = 'Excellent'
++
++        # Build title with classification info if available
++        title_line1 = f'Rank {rank+1}/{n_objects} | ID: {label_id} | Z: {z_mid} | Score: {score:.2f} ({quality})'
++        title_line2 = None
++
++        if has_classification:
++            # Get classification info for this object
++            obj_volume_vox = result.object_volume[idx]
++            obj_volume_um3 = obj_volume_vox * voxel_volume_um3
++            obj_intensity = result.object_mean_intensity[idx] if result.object_mean_intensity is not None else None
++            obj_class = class_labels[idx]
++            obj_prob = outlier_probs[idx]
++
++            # Convert probability to confidence display
++            # Interphase: prob=0 means 100% confidence it's interphase
++            # Apoptotic/Mitotic: prob=X means X*100% confidence it's that class
++            if obj_class == "interphase":
++                conf_str = "conf=100%"
+             else:
+-                fig.suptitle(title_line1, fontsize=11, fontweight='bold', color=quality_color)
+-            
+-            plt.tight_layout()
+-            
+-            # Save with rank in filename for sorting
+-            # Include class in filename if available
+-            if has_classification:
+-                obj_class = class_labels[idx]
+-                filename = f"r{rank+1:04d}_s{score:.2f}_{obj_class}_id{label_id}.png"
++                conf_pct = obj_prob * 100
++                conf_str = f"conf={conf_pct:.0f}%"
++
++            # Build title line 2 with volume and classification
++            if obj_intensity is not None:
++                title_line2 = f'Vol: {obj_volume_um3:.0f} um³ | Int: {obj_intensity:.0f} | Class: {obj_class.upper()} ({conf_str})'
+             else:
+-                filename = f"r{rank+1:04d}_s{score:.2f}_id{label_id}.png"
+-            save_path = output_dir / filename
+-            
+-            # Ensure path uses extended format on Windows for long paths
+-            if platform.system() == 'Windows':
+-                save_path_str = str(save_path.resolve())
+-                if len(save_path_str) > 250 and not save_path_str.startswith('\\\\?\\'):
+-                    save_path = Path('\\\\?\\' + save_path_str)
+-            
+-            fig.savefig(save_path, dpi=100, bbox_inches='tight')
+-            plt.close(fig)
+-            
+-            if (rank + 1) % 20 == 0:
+-                print(f"  Saved {rank+1}/{n_objects} panels...")
+-                
+-        except Exception as e:
+-            print(f"  Warning: Failed to save panel for label {label_id}: {e}")
+-            continue
+-    
++                title_line2 = f'Vol: {obj_volume_um3:.0f} um³ | Class: {obj_class.upper()} ({conf_str})'
++
++            # Add shape metrics if available (sphericity and solidity)
++            if result.sphericity is not None and not np.isnan(result.sphericity[idx]):
++                sphericity = result.sphericity[idx]
++                title_line2 += f' | Sph: {sphericity:.2f}'
++            if result.solidity is not None and not np.isnan(result.solidity[idx]):
++                solidity = result.solidity[idx]
++                title_line2 += f' | Sol: {solidity:.2f}'
++
++            filename = f"r{rank+1:04d}_s{score:.2f}_{obj_class}_id{label_id}.png"
++        else:
++            filename = f"r{rank+1:04d}_s{score:.2f}_id{label_id}.png"
++        save_path = output_dir / filename
++
++        # Ensure path uses extended format on Windows for long paths
++        if platform.system() == 'Windows':
++            save_path_str = str(save_path.resolve())
++            if len(save_path_str) > 250 and not save_path_str.startswith('\\\\?\\'):
++                save_path = Path('\\\\?\\' + save_path_str)
++
++        tasks.append((img_crop, mask_crop, grad_crop, title_line1, title_line2,
++                      quality_color, str(save_path), int(label_id)))
++
++    if n_jobs == 1 or len(tasks) < 8:
++        outcomes = [_render_object_panel(*t) for t in tasks]
++    else:
++        outcomes = Parallel(n_jobs=n_jobs, verbose=0)(delayed(_render_object_panel)(*t) for t in tasks)
++    for msg in outcomes:
++        if msg:
++            print(msg)
++
+     print(f"  Completed: saved {n_objects} panels to {output_dir}")
+ 
+ 
++def _render_object_panel(img_crop, mask_crop, grad_crop, title_line1, title_line2,
++                         quality_color, save_path, label_id) -> Optional[str]:
++    """Draw and save one 4-panel object figure (runs in a worker process)."""
++    import matplotlib
++    matplotlib.use('Agg')
++    import matplotlib.pyplot as plt
++    from skimage.segmentation import find_boundaries
++
++    try:
++        boundary = find_boundaries(mask_crop.astype(int), mode='inner')
++
++        # Create figure for this object: 4 panels (Raw, Raw+boundary, Grad+boundary, Gradient)
++        fig, axes = plt.subplots(1, 4, figsize=(13, 3.5))
++
++        # 1. Raw image crop
++        ax1 = axes[0]
++        ax1.imshow(img_crop, cmap='gray')
++        ax1.set_title('Raw Image')
++        ax1.axis('off')
++
++        # 2. Raw with mask boundary overlay
++        ax2 = axes[1]
++        ax2.imshow(img_crop, cmap='gray')
++        raw_boundary_overlay = np.zeros((*img_crop.shape, 4))
++        raw_boundary_overlay[boundary] = [0, 1, 1, 1]
++        ax2.imshow(raw_boundary_overlay)
++        ax2.set_title('Boundary on Raw')
++        ax2.axis('off')
++
++        # 3. Gradient with boundary overlay
++        ax3 = axes[2]
++        ax3.imshow(grad_crop, cmap='magma')
++        boundary_overlay = np.zeros((*grad_crop.shape, 4))
++        boundary_overlay[boundary] = [0, 1, 1, 1]
++        ax3.imshow(boundary_overlay)
++        ax3.set_title('Boundary on Gradient')
++        ax3.axis('off')
++
++        # 4. Gradient magnitude
++        ax4 = axes[3]
++        ax4.imshow(grad_crop, cmap='magma')
++        ax4.set_title('Gradient Magnitude')
++        ax4.axis('off')
++
++        if title_line2 is not None:
++            fig.suptitle(f'{title_line1}\n{title_line2}',
++                        fontsize=10, fontweight='bold', color=quality_color)
++        else:
++            fig.suptitle(title_line1, fontsize=11, fontweight='bold', color=quality_color)
++
++        plt.tight_layout()
++        fig.savefig(save_path, dpi=100, bbox_inches='tight')
++        plt.close(fig)
++        return None
++    except Exception as e:
++        return f"  Warning: Failed to save panel for label {label_id}: {e}"
++
++
+ def save_score_map(
+     mask: NDArray[np.int32],
+     result: BoundaryAlignmentResult,
+@@ -3671,12 +3897,8 @@ def save_score_map(
+     """
+     import tifffile
+     
+-    # Create score map (float32 for continuous values)
+-    score_map = np.zeros(mask.shape, dtype=np.float32)
+-    
+-    # Map each label to its alignment score
+-    for label_id, score in zip(result.label_ids, result.alignment_score):
+-        score_map[mask == label_id] = float(score)
++    # Score map (float32): each label painted with its alignment score
++    score_map = label_value_map(mask, result.label_ids, result.alignment_score)
+     
+     # Save as 32-bit float TIFF with compression
+     output_path = Path(output_path)
+@@ -3712,13 +3934,8 @@ def save_metric_map(
+     """
+     import tifffile
+     
+-    # Create metric map (float32 for continuous values)
+-    metric_map = np.zeros(mask.shape, dtype=np.float32)
+-    
+-    # Map each label to its metric value
+-    for label_id, value in zip(label_ids, values):
+-        if not np.isnan(value):
+-            metric_map[mask == label_id] = float(value)
++    # Metric map (float32): each label painted with its value (NaN -> 0)
++    metric_map = label_value_map(mask, label_ids, values)
+     
+     # Save as 32-bit float TIFF with compression
+     output_path = Path(output_path)
+@@ -4898,6 +5115,7 @@ def compute_local_snr_per_object(
+     label_ids: NDArray[np.int32],
+     object_z_centroids: NDArray[np.float64],
+     use_gpu: bool = False,
++    objects: Optional[Dict[int, Tuple[slice, ...]]] = None,
+ ) -> Dict[str, NDArray[np.float64]]:
+     """
+     Compute local SNR and CNR for each object based on z-plane background.
+@@ -4963,6 +5181,9 @@ def compute_local_snr_per_object(
+         image_arr = image.astype(np.float64)
+         mask_arr = mask
+     
++    if objects is None:
++        objects = object_slices(np.asarray(mask))
++
+     # Get unique z-slices that contain object centroids
+     z_indices = np.round(object_z_centroids).astype(np.int32)
+     z_indices = np.clip(z_indices, 0, image.shape[0] - 1)
+@@ -5015,19 +5236,13 @@ def compute_local_snr_per_object(
+     background_std_at_z = np.zeros(n_objects, dtype=np.float64)
+     
+     for i, (label_id, z_idx) in enumerate(zip(label_ids, z_indices)):
+-        # Get object pixels
+-        if gpu_mode:
+-            object_pixels = image_arr[mask_arr == label_id]
+-            if len(object_pixels) > 0:
+-                obj_mean = float(cp.mean(object_pixels))
+-            else:
+-                obj_mean = 0.0
++        # Get object pixels from the object's bounding box
++        sl = objects.get(int(label_id))
++        if sl is not None:
++            object_pixels = np.asarray(image[sl][np.asarray(mask[sl]) == label_id], dtype=np.float64)
++            obj_mean = float(np.mean(object_pixels)) if len(object_pixels) > 0 else 0.0
+         else:
+-            object_pixels = image_arr[mask_arr == label_id]
+-            if len(object_pixels) > 0:
+-                obj_mean = float(np.mean(object_pixels))
+-            else:
+-                obj_mean = 0.0
++            obj_mean = 0.0
+         
+         # Get cached background stats for this z-slice
+         stats = z_stats_cache.get(z_idx, {
+@@ -5213,6 +5428,7 @@ def compute_3d_gradient_magnitude(
+     spacing: tuple[float, float, float] = (1.0, 1.0, 1.0),
+     method: str = "sobel",
+     use_gpu: bool = False,
++    dtype=np.float64,
+ ):
+     """
+     Compute 3D gradient/edge magnitude using various filter methods.
+@@ -5286,13 +5502,14 @@ def compute_3d_gradient_magnitude(
+             gx = ndimage.sobel(image_arr, axis=2) / spacing[2]
+             gradient_magnitude = np.sqrt(gz**2 + gy**2 + gx**2)
+         
++    elif method == "meijering" and gpu_mode:
++        # GPU port of skimage's meijering (see meijering_gpu); dtype float32 is
++        # optional, float64 reproduces skimage to ~1e-15.
++        gradient_magnitude = meijering_gpu(image_arr, sigmas=range(1, 4), mode='reflect', dtype=dtype)
++
+     elif method == "meijering":
+-        # Meijering neuriteness/ridge filter - CPU only (no CuPy equivalent)
+-        # Transfer to CPU if needed
+-        if gpu_mode:
+-            image_cpu = image_arr.get()
+-        else:
+-            image_cpu = image_arr
++        # Meijering neuriteness/ridge filter on CPU (skimage)
++        image_cpu = image_arr.astype(dtype, copy=False)
+         
+         gradient_magnitude_cpu = meijering(
+             image_cpu, 
+@@ -5417,6 +5634,7 @@ def compute_intensity_offset_per_object(
+     mask: NDArray[np.int32],
+     label_ids: NDArray[np.int32],
+     spacing: Tuple[float, float, float] = (1.0, 1.0, 1.0),
++    objects: Optional[Dict[int, Tuple[slice, ...]]] = None,
+ ) -> NDArray[np.float64]:
+     """
+     Compute intensity offset magnitude per object (centroid_seg - centroid_int).
+@@ -5447,13 +5665,19 @@ def compute_intensity_offset_per_object(
+         Intensity offset magnitude in um, one value per label_id. NaN when
+         sum(I)==0 inside mask.
+     """
+-    image = np.asarray(image, dtype=np.float64)
+     spacing_arr = np.array(spacing, dtype=np.float64)
++    if objects is None:
++        objects = object_slices(mask)
+     out = []
+     for label_id in label_ids:
+-        binary = mask == label_id
+-        coords = np.where(binary)  # (z, y, x)
+-        intensities = image[binary]
++        sl = objects.get(int(label_id))
++        if sl is None:
++            out.append(np.nan)
++            continue
++        binary = mask[sl] == label_id
++        # global (z, y, x) coordinates, identical to np.where on the full volume
++        coords = tuple(c + s.start for c, s in zip(np.where(binary), sl))
++        intensities = np.asarray(image[sl][binary], dtype=np.float64)
+         n = intensities.size
+         if n == 0:
+             out.append(np.nan)
+@@ -5492,6 +5716,8 @@ def compute_boundary_alignment(
+     source_mask: Optional[str] = None,
+     gradient_method: str = "sobel",
+     normalization_region: str = "dilated",
++    gradient_mag: Optional[NDArray] = None,
++    gradient_dtype=np.float64,
+ ) -> BoundaryAlignmentResult:
+     """
+     Compute gradient-based boundary alignment metric for all objects.
+@@ -5550,18 +5776,23 @@ def compute_boundary_alignment(
+     if gpu_mode:
+         xp = cp
+         # Transfer data to GPU once at start (lazy transfer pattern)
+-        image_arr = cp.asarray(image, dtype=cp.float64)
++        # float64 image only needed when the gradient is computed here
++        image_arr = cp.asarray(image, dtype=cp.float64) if gradient_mag is None else None
+         mask_arr = cp.asarray(mask)
+         print("  Using GPU acceleration for boundary alignment computation")
+     else:
+         xp = np
+-        image_arr = image.astype(np.float64)
++        image_arr = image.astype(np.float64) if gradient_mag is None else None
+         mask_arr = mask
+     
+-    # Compute gradient magnitude (GPU-accelerated if enabled)
+-    gradient_mag = compute_3d_gradient_magnitude(
+-        image_arr, spacing, method=gradient_method, use_gpu=gpu_mode
+-    )
++    # Compute gradient magnitude (GPU-accelerated if enabled) unless the caller
++    # already has it (process_single_pair reuses it for the plots)
++    if gradient_mag is None:
++        gradient_mag = compute_3d_gradient_magnitude(
++            image_arr, spacing, method=gradient_method, use_gpu=gpu_mode, dtype=gradient_dtype
++        )
++    else:
++        gradient_mag = xp.asarray(gradient_mag)
+     
+     # Region-based gradient normalization (GPU-accelerated if enabled)
+     if normalization_region == "all":
+@@ -5601,17 +5832,16 @@ def compute_boundary_alignment(
+     image_gradient_mean = float(xp.mean(gradient_mag))
+     image_gradient_std = float(xp.std(gradient_mag))
+     
+-    # Flatten gradient for percentile computation (keep on GPU if available)
+-    gradient_flat = gradient_mag.ravel()
+-    gradient_sorted = xp.sort(gradient_flat)
+-    
+-    # Get unique labels (excluding background) - always on CPU for iteration
+-    if gpu_mode:
+-        labels = cp.unique(mask_arr).get()
+-    else:
+-        labels = np.unique(mask_arr)
+-    labels = labels[labels != 0]
+-    
++    # Per-object boundary statistics on bounding-box crops (CPU). Erosion border
++    # handling follows the previous code path: cupyx binary_erosion (GPU path)
++    # uses border_value=0, skimage binary_erosion (CPU path) border_value=True.
++    # They only differ for objects touching the volume edge.
++    border_value = 0 if gpu_mode else 1
++    mask_cpu = np.asarray(mask)
++    gradient_cpu = to_cpu(gradient_mag)
++    objects = object_slices(mask_cpu)
++    labels = np.array(sorted(objects), dtype=mask_cpu.dtype)
++
+     # Storage for per-object metrics (CPU lists, will convert at end)
+     results = {
+         'label_ids': [],
+@@ -5624,102 +5854,81 @@ def compute_boundary_alignment(
+         'object_z_centroid': [],  # Z-depth for attenuation analysis
+         'object_volume': [],  # Total voxels per object (for outlier detection)
+     }
+-    
++
+     # Collect all boundary gradients for global statistics
+     all_boundary_gradients = []
+-    
+-    # Pre-compute structuring element for boundary extraction
+-    selem_cpu = ball(1)
+-    if gpu_mode:
+-        selem_boundary_gpu = cp.asarray(selem_cpu)
+-    
++    selem = ball(1)
++
+     for label_id in labels:
+-        # Extract boundary (GPU-accelerated if enabled)
+-        if gpu_mode:
+-            binary_mask = mask_arr == label_id
+-            eroded = cp_binary_erosion(binary_mask, structure=selem_boundary_gpu)
+-            boundary = binary_mask ^ eroded
+-            n_boundary = int(cp.sum(boundary))
+-        else:
+-            boundary = extract_boundary_voxels(mask_arr, label_id, use_gpu=False)
+-            n_boundary = int(np.sum(boundary))
+-        
++        sl = expand_slices(objects[int(label_id)], mask_cpu.shape, 1)
++        binary_mask = mask_cpu[sl] == label_id
++        eroded = ndimage.binary_erosion(binary_mask, structure=selem, border_value=border_value)
++        boundary = binary_mask ^ eroded
++        n_boundary = int(np.sum(boundary))
++
+         # Skip small objects
+         if n_boundary < min_boundary_voxels:
+             continue
+-        
+-        # Sample gradient at boundary (stays on GPU if available)
+-        boundary_gradients = gradient_mag[boundary]
+-        
+-        # Collect for global stats (extend with values)
+-        if gpu_mode:
+-            all_boundary_gradients.extend(boundary_gradients.get().tolist())
+-        else:
+-            all_boundary_gradients.extend(boundary_gradients.tolist())
+-        
+-        # Compute statistics (GPU-accelerated)
+-        mean_grad = float(xp.mean(boundary_gradients))
+-        median_grad = float(xp.median(boundary_gradients))
+-        std_grad = float(xp.std(boundary_gradients))
+-        
++
++        boundary_gradients = gradient_cpu[sl][boundary]
++        all_boundary_gradients.append(boundary_gradients)
++
++        mean_grad = float(np.mean(boundary_gradients))
++        median_grad = float(np.median(boundary_gradients))
++        std_grad = float(np.std(boundary_gradients))
++
+         # Alignment score (normalized by region-based gradient mean)
+         alignment = mean_grad / normalization_gradient_mean if normalization_gradient_mean > 0 else 0.0
+-        
+-        # Percentile rank (GPU-accelerated searchsorted)
+-        # Note: CuPy searchsorted requires ndarray, not Python float
+-        if gpu_mode:
+-            mean_grad_arr = cp.array([mean_grad])
+-            percentile = 100.0 * float(cp.searchsorted(gradient_sorted, mean_grad_arr)[0]) / len(gradient_sorted)
+-        else:
+-            percentile = 100.0 * float(np.searchsorted(gradient_sorted, mean_grad)) / len(gradient_sorted)
+-        
+-        # Compute Z-centroid and volume for this object
+-        if gpu_mode:
+-            object_coords = cp.where(mask_arr == label_id)
+-            z_centroid = float(cp.mean(object_coords[0])) if len(object_coords[0]) > 0 else 0.0
+-            object_vol = int(len(object_coords[0]))  # Total voxels in object
+-        else:
+-            object_coords = np.where(mask_arr == label_id)
+-            z_centroid = float(np.mean(object_coords[0])) if len(object_coords[0]) > 0 else 0.0
+-            object_vol = int(len(object_coords[0]))  # Total voxels in object
+-        
+-        # Store results (as Python floats/ints for CPU storage)
++
++        # Z-centroid and volume (global z coordinates of the object's voxels)
++        z_coords = np.nonzero(binary_mask)[0] + sl[0].start
++        z_centroid = float(np.mean(z_coords)) if len(z_coords) > 0 else 0.0
++        object_vol = int(len(z_coords))
++
+         results['label_ids'].append(int(label_id))
+         results['boundary_gradient_mean'].append(mean_grad)
+         results['boundary_gradient_median'].append(median_grad)
+         results['boundary_gradient_std'].append(std_grad)
+         results['boundary_voxel_count'].append(n_boundary)
+         results['alignment_score'].append(alignment)
+-        results['percentile_rank'].append(percentile)
+         results['object_z_centroid'].append(z_centroid)
+         results['object_volume'].append(object_vol)
+-    
++
+     # Convert to numpy arrays (always CPU for final results)
+     for key in results:
+         results[key] = np.array(results[key])
+-    
+-    # Global metrics (ensure we're on CPU)
+-    all_boundary_gradients = np.array(all_boundary_gradients)
++
++    # Global metrics
++    all_boundary_gradients = (
++        np.concatenate(all_boundary_gradients) if all_boundary_gradients else np.array([])
++    )
+     global_mean = float(np.mean(all_boundary_gradients)) if len(all_boundary_gradients) > 0 else 0.0
+     global_alignment = global_mean / normalization_gradient_mean if normalization_gradient_mean > 0 else 0.0
+-    
+-    # Percentile computation (transfer gradient_sorted to CPU if needed)
+-    if gpu_mode:
+-        gradient_sorted_cpu = gradient_sorted.get()
+-    else:
+-        gradient_sorted_cpu = gradient_sorted
+-    global_percentile = 100.0 * float(np.searchsorted(gradient_sorted_cpu, global_mean)) / len(gradient_sorted_cpu)
+-    
++
++    # Percentile rank = 100 * #{gradient voxels < mean} / #voxels, for every
++    # object and the global mean in one pass (no full-volume sort)
++    gradient_flat = gradient_mag.ravel()
++    n_total = gradient_flat.size
++    below = count_less_than(
++        gradient_flat, np.append(results['boundary_gradient_mean'].astype(np.float64), global_mean), xp=xp
++    )
++    results['percentile_rank'] = 100.0 * below[:-1].astype(np.float64) / n_total
++    global_percentile = 100.0 * float(below[-1]) / n_total
++
+     # Free GPU memory before extended analysis
+     if gpu_mode:
+-        del image_arr, mask_arr, gradient_mag, gradient_flat, gradient_sorted
++        del image_arr, mask_arr, gradient_mag, gradient_flat
+         free_gpu_memory()
++    del gradient_cpu
++
++    # Inner boundaries of all objects, shared by curvature and profile analysis
++    all_boundaries = find_boundaries(mask_cpu, mode='inner') if extended and len(results['label_ids']) > 0 else None
+     
+     # Intensity offset (centroid_seg - centroid_int magnitude in um)
+     intensity_offset_um = None
+     if len(results['label_ids']) > 0:
+         intensity_offset_um = compute_intensity_offset_per_object(
+-            image, mask, results['label_ids'], spacing
++            image, mask, results['label_ids'], spacing, objects=objects
+         )
+     
+     # Extended metrics (curvature and intensity profiles)
+@@ -5733,11 +5942,15 @@ def compute_boundary_alignment(
+     if extended and len(results['label_ids']) > 0:
+         n_objects = len(results['label_ids'])
+         print(f"  Computing curvature analysis for {n_objects} objects...")
+-        curvature_results = compute_curvature_analysis(mask, spacing, use_gpu=use_gpu)
++        curvature_results = compute_curvature_analysis(
++            mask, spacing, use_gpu=use_gpu, all_boundaries=all_boundaries, objects=objects
++        )
+         print(f"    Done: {len(curvature_results)} objects analyzed")
+         
+         print(f"  Computing intensity profile analysis for {n_objects} objects...")
+-        profile_results = compute_intensity_profile_analysis(image, mask, use_gpu=use_gpu)
++        profile_results = compute_intensity_profile_analysis(
++            image, mask, use_gpu=use_gpu, all_boundaries=all_boundaries, objects=objects
++        )
+         print(f"    Done: {len(profile_results)} objects analyzed")
+         
+         # Map extended results to label order
+@@ -5805,7 +6018,10 @@ def compute_boundary_alignment(
+             mask=mask,
+             label_ids=results['label_ids'],
+             object_z_centroids=results['object_z_centroid'],
+-            use_gpu=use_gpu,
++            # CPU: per-slice background stats are cheap; uploading a float64
++            # copy of the image cost 5-10x more than the GPU saved
++            use_gpu=False,
++            objects=objects,
+         )
+         local_snr = snr_results['local_snr']
+         local_cnr = snr_results['local_cnr']
+@@ -5826,7 +6042,7 @@ def compute_boundary_alignment(
+     fov_metrics = compute_fov_snr_cnr(
+         image=image,
+         mask=mask,
+-        use_gpu=use_gpu,
++        use_gpu=False,  # CPU is faster here (see local SNR above)
+     )
+     fov_snr = fov_metrics['fov_snr']
+     fov_cnr = fov_metrics['fov_cnr']
+@@ -5843,7 +6059,7 @@ def compute_boundary_alignment(
+     
+     if extended and len(results['label_ids']) > 0:
+         print(f"  Computing shape metrics for {len(results['label_ids'])} objects...")
+-        shape_results = compute_shape_metrics(mask, spacing, use_gpu=use_gpu)
++        shape_results = compute_shape_metrics(mask, spacing, use_gpu=use_gpu, objects=objects)
+         
+         # Map shape results to label order (matching the label_ids order)
+         label_to_idx = {lid: i for i, lid in enumerate(shape_results.label_ids)}
+@@ -5922,6 +6138,225 @@ def compute_boundary_alignment(
+     )
+ 
+ 
++
++# ---------------------------------------------------------------------------
++# Normal-offset boundary localisation (contrast-independent)
++# ---------------------------------------------------------------------------
++# The alignment score divides boundary gradient by a field-of-view mean, so a
++# correctly placed boundary on a dim, deep object scores low: it mixes WHERE
++# the boundary is with HOW STRONG the edge is. The metrics below only ask
++# where the nearest edge is. For each sampled boundary voxel the gradient is
++# profiled along the outward surface normal (physical units, so anisotropy is
++# handled) and the mask surface (0.5 crossing of the interpolated mask) is
++# compared with the gradient peak:
++#   offset_um      = t_edge - t_surface  (> 0: image edge lies outside the mask)
++#   ridge_fraction = gradient at the surface / peak gradient on the profile
++# A sample is RESOLVABLE when the peak rises >= k_sigma x the local gradient
++# noise above the profile minimum and does not sit at the end of the search
++# window; elsewhere the data cannot localise an edge, so it is not scored.
++# For small offsets IoU against the edge-defined object is ~ 1 - (A/V) E|offset|
++# (A from the smoothed mask surface),
++# reported as iou_ceiling (the best IoU any mask this far from the edges could
++# reach against a boundary on those edges).
++
++def estimate_gradient_noise_per_z(
++    gradient: NDArray,
++    mask: NDArray,
++    spacing: Tuple[float, float, float],
++    exclusion_um: float = 2.0,
++    min_voxels: int = 1000,
++) -> NDArray[np.float64]:
++    """Robust gradient noise (1.4826 x MAD) per z-plane, from background voxels
++    outside a box of half-width ``exclusion_um`` around every object voxel.
++    Planes with too few such voxels use the value pooled over the whole stack.
++    (A separable max filter: an exact distance transform took >7 min on 0.85 G voxels.)"""
++    half = [max(1, int(round(exclusion_um / s))) for s in spacing]
++    near = ndimage.maximum_filter(mask > 0, size=[2 * h + 1 for h in half])
++    far = ~near
++    sig = np.full(gradient.shape[0], np.nan)
++    pooled = []
++    for z in range(gradient.shape[0]):
++        v = gradient[z][far[z]]
++        if v.size >= min_voxels:
++            v = v.astype(np.float64)
++            sig[z] = 1.4826 * np.median(np.abs(v - np.median(v)))
++            pooled.append(v[:: max(1, v.size // 20000)])
++    if pooled:
++        v = np.concatenate(pooled)
++        fallback = 1.4826 * np.median(np.abs(v - np.median(v)))
++    else:
++        g = gradient.ravel()[:: max(1, gradient.size // 2_000_000)].astype(np.float64)
++        fallback = 1.4826 * np.median(np.abs(g - np.median(g)))
++    sig[np.isnan(sig)] = fallback
++    return sig
++
++
++def _first_crossing_near_zero(values: NDArray, t: NDArray, level: float) -> NDArray:
++    """Per row: position of the ``level`` crossing closest to t=0 (NaN if none)."""
++    s = values - level
++    change = (s[:, :-1] >= 0) != (s[:, 1:] >= 0)
++    frac = s[:, :-1] / np.where(change, s[:, :-1] - s[:, 1:], 1.0)
++    pos = t[:-1][None, :] + frac * (t[1] - t[0])
++    pos = np.where(change, pos, np.nan)
++    with np.errstate(invalid="ignore"):
++        best = np.nanargmin(np.where(np.isnan(pos), np.inf, np.abs(pos)), axis=1)
++    out = pos[np.arange(len(pos)), best]
++    out[~change.any(axis=1)] = np.nan
++    return out
++
++
++def compute_normal_offset_metrics(
++    gradient: NDArray,
++    mask: NDArray,
++    spacing: Tuple[float, float, float],
++    noise_sigma_z: Optional[NDArray] = None,
++    search_um: float = 1.5,
++    step_um: float = 0.05,
++    k_sigma: float = 3.0,
++    max_samples: int = 2000,
++    min_boundary_voxels: int = 10,
++    seed: int = 0,
++    objects: Optional[Dict[int, Tuple[slice, ...]]] = None,
++    return_samples: bool = False,
++):
++    """Per-object boundary offset to the nearest image edge along the surface normal.
++
++    Parameters
++    ----------
++    gradient : 3-D gradient / ridge response (the same map the alignment score uses).
++    mask : 3-D label image.
++    spacing : (z, y, x) voxel size in um.
++    noise_sigma_z : gradient noise per z-plane (see estimate_gradient_noise_per_z);
++        estimated from ``mask`` when omitted.
++    search_um, step_um : half-length and step of the normal profile (um).
++    k_sigma : resolvability threshold in units of local gradient noise.
++    max_samples : boundary voxels sampled per object (seeded, uniform).
++
++    Returns
++    -------
++    pandas.DataFrame, one row per object (and the per-sample table when
++    ``return_samples``).
++    """
++    from scipy.ndimage import map_coordinates
++
++    spacing_arr = np.asarray(spacing, dtype=np.float64)
++    if objects is None:
++        objects = object_slices(mask)
++    if noise_sigma_z is None:
++        noise_sigma_z = estimate_gradient_noise_per_z(gradient, mask, spacing)
++    margins = np.ceil(search_um / spacing_arr).astype(int) + 4
++    t = np.arange(-search_um, search_um + step_um / 2, step_um)
++    rng = np.random.default_rng(seed)
++    selem = ball(1)
++    rows, sample_tables = [], []
++
++    for label_id, bb in sorted(objects.items()):
++        sl = tuple(
++            slice(max(0, s.start - m), min(n, s.stop + m)) for s, m, n in zip(bb, margins, mask.shape)
++        )
++        labels_crop = mask[sl]
++        binary = labels_crop == label_id
++        boundary = binary & ~ndimage.binary_erosion(binary, structure=selem, border_value=0)
++        idx = np.argwhere(boundary)
++        if len(idx) < min_boundary_voxels:
++            continue
++        if len(idx) > max_samples:
++            idx = idx[np.sort(rng.choice(len(idx), max_samples, replace=False))]
++
++        # outward unit normal (physical) from the smoothed indicator
++        smooth = ndimage.gaussian_filter(binary.astype(np.float32), sigma=1.0)
++        gz, gy, gx = np.gradient(smooth, *spacing_arr)
++        n = -np.stack([gz[tuple(idx.T)], gy[tuple(idx.T)], gx[tuple(idx.T)]], axis=1)
++        norm = np.linalg.norm(n, axis=1)
++        ok = norm > 0
++        idx, n = idx[ok], n[ok] / norm[ok, None]
++        if len(idx) < min_boundary_voxels:
++            continue
++
++        # sample points: voxel centre + t * n (physical -> voxel units)
++        pts = idx[:, None, :] + t[None, :, None] * (n / spacing_arr)[:, None, :]
++        flat = pts.reshape(-1, 3).T
++        g = map_coordinates(np.asarray(gradient[sl], dtype=np.float64), flat, order=1, mode="nearest")
++        g = g.reshape(len(idx), len(t))
++        m = map_coordinates(binary.astype(np.float32), flat, order=1, mode="nearest").reshape(len(idx), len(t))
++
++        t_surface = _first_crossing_near_zero(m, t, 0.5)
++        z_global = idx[:, 0] + sl[0].start
++        sigma = noise_sigma_z[np.clip(z_global, 0, len(noise_sigma_z) - 1)]
++        # The boundary's own edge is the NEAREST significant local maximum of the
++        # profile to the mask surface: an interior local maximum rising >= k_sigma x
++        # the local gradient noise above the profile minimum. (Taking the strongest
++        # peak in the window instead picks neighbouring membranes, chromatin or the
++        # next nucleus, and made the offset depend on the window length.)
++        ridx = np.arange(len(g))
++        is_max = np.zeros_like(g, dtype=bool)
++        is_max[:, 1:-1] = (g[:, 1:-1] >= g[:, :-2]) & (g[:, 1:-1] > g[:, 2:])
++        # significant = rises k_sigma x local gradient noise above the profile minimum
++        significant = is_max & ((g - g.min(axis=1)[:, None]) >= (k_sigma * sigma)[:, None])
++        dist = np.where(significant, np.abs(t[None, :] - t_surface[:, None]), np.inf)
++        j = np.argmin(dist, axis=1)
++        t_edge = t[j]
++        g_peak = g[ridx, j]
++        g_surface = np.array([np.interp(ts, t, row) if np.isfinite(ts) else np.nan for ts, row in zip(t_surface, g)])
++        resolvable = np.isfinite(dist[ridx, j]) & np.isfinite(t_surface)
++        offset = t_edge - t_surface
++        ridge = np.where(g_peak > 0, g_surface / g_peak, np.nan)
++        axial = np.abs(n[:, 0])
++        # what lies across the boundary 0.4 um outward: another object (shared wall) or background
++        across_pt = np.clip(np.rint(idx + 0.4 * n / spacing_arr), 0, np.array(binary.shape) - 1).astype(int)
++        across = labels_crop[tuple(across_pt.T)]
++        shared = (across != label_id) & (across > 0)
++        exterior = across == 0
++
++        r = resolvable
++        a = np.abs(offset[r])
++        volume_um3 = float(binary.sum()) * float(np.prod(spacing_arr))
++        # area of the smoothed surface: marching cubes on the raw voxel staircase
++        # over-estimates area (~1.5x on a 4 um sphere at 0.5/0.16 um voxels)
++        try:
++            verts, faces, _, _ = marching_cubes(np.pad(smooth, 1), level=0.5, spacing=tuple(spacing_arr))
++            area_um2 = float(mesh_surface_area(verts, faces))
++        except Exception:
++            area_um2 = compute_surface_area_marching_cubes(binary, tuple(spacing_arr))
++        mean_abs = float(np.mean(a)) if a.size else np.nan
++        rows.append({
++            "label_id": int(label_id),
++            "no_samples": int(len(idx)),
++            "no_resolvable_fraction": float(np.mean(r)),
++            "no_offset_median_um": float(np.median(offset[r])) if r.any() else np.nan,
++            "no_abs_offset_median_um": float(np.median(a)) if a.size else np.nan,
++            "no_abs_offset_mean_um": mean_abs,
++            "no_abs_offset_p90_um": float(np.percentile(a, 90)) if a.size else np.nan,
++            "no_abs_offset_lateral_median_um": (
++                float(np.median(np.abs(offset[r & (axial < 0.5)]))) if (r & (axial < 0.5)).any() else np.nan),
++            "no_abs_offset_axial_median_um": (
++                float(np.median(np.abs(offset[r & (axial > 0.866)]))) if (r & (axial > 0.866)).any() else np.nan),
++            "no_ridge_fraction_median": float(np.median(ridge[r])) if r.any() else np.nan,
++            "no_within_1px_fraction": float(np.mean(a <= spacing_arr[1])) if a.size else np.nan,
++            "no_shared_fraction": float(np.mean(shared[r])) if r.any() else np.nan,
++            "no_abs_offset_shared_median_um": (
++                float(np.median(np.abs(offset[r & shared]))) if (r & shared).any() else np.nan),
++            "no_offset_shared_median_um": float(np.median(offset[r & shared])) if (r & shared).any() else np.nan,
++            "no_abs_offset_exterior_median_um": (
++                float(np.median(np.abs(offset[r & exterior]))) if (r & exterior).any() else np.nan),
++            "no_offset_exterior_median_um": (
++                float(np.median(offset[r & exterior])) if (r & exterior).any() else np.nan),
++            "no_iou_ceiling": (
++                float(max(0.0, 1.0 - area_um2 / volume_um3 * mean_abs)) if a.size and volume_um3 > 0 else np.nan),
++        })
++        if return_samples:
++            sample_tables.append(pd.DataFrame({
++                "label_id": int(label_id), "z": z_global, "offset_um": offset,
++                "ridge_fraction": ridge, "resolvable": resolvable, "axial_cos": axial,
++                "across_label": across,
++            }))
++
++    table = pd.DataFrame(rows)
++    if return_samples:
++        return table, (pd.concat(sample_tables, ignore_index=True) if sample_tables else pd.DataFrame())
++    return table
++
++
+ def load_image(path: Path) -> NDArray:
+     """Load 3D image from file."""
+     image = skio.imread(path)
+@@ -5947,6 +6382,9 @@ def process_single_pair(
+     z_um_per_slice: float = 1.0,
+     normalization_region: str = "dilated",
+     plot_limits: Optional[PlotLimits] = None,
++    gradient_dtype=np.float64,
++    panel_jobs: int = -1,
++    normal_offset: bool = False,
+ ) -> BoundaryAlignmentResult:
+     """Process a single image-mask pair."""
+     print(f"\n{'='*60}")
+@@ -5961,7 +6399,7 @@ def process_single_pair(
+     print(f"Loading mask: {mask_path}")
+     mask = load_image(mask_path).astype(np.int32)
+     print(f"  Shape: {mask.shape}, dtype: {mask.dtype}")
+-    print(f"  Labels: {np.unique(mask).size - 1} objects (excluding background)")
++    print(f"  Labels: {len(present_labels(mask))} objects (excluding background)")
+     
+     # Validate shape match
+     if image.shape != mask.shape:
+@@ -5972,6 +6410,14 @@ def process_single_pair(
+     if extended:
+         print("Extended analysis enabled (curvature + intensity profiles)")
+     
++    # Gradient once (GPU when enabled); the same array feeds the metric and the plots
++    t_grad = time.time()
++    gradient_mag = to_cpu(compute_3d_gradient_magnitude(
++        image, spacing, method=gradient_method, use_gpu=use_gpu, dtype=gradient_dtype
++    ))
++    free_gpu_memory()
++    print(f"  Gradient ({gradient_method}) computed in {time.time() - t_grad:.1f}s")
++
+     result = compute_boundary_alignment(
+         image=image,
+         mask=mask,
+@@ -5983,8 +6429,14 @@ def process_single_pair(
+         source_mask=str(mask_path.name),
+         gradient_method=gradient_method,
+         normalization_region=normalization_region,
++        gradient_mag=gradient_mag,
+     )
+     
++    if normal_offset:
++        t_no = time.time()
++        result.extra_columns = compute_normal_offset_metrics(gradient_mag, mask, spacing)
++        print(f"  Normal-offset metrics for {len(result.extra_columns)} objects in {time.time() - t_no:.1f}s")
++
+     # Print summary
+     print(result.summary())
+     
+@@ -5994,11 +6446,6 @@ def process_single_pair(
+         
+         # Compute gradient for visualization
+         print("\nGenerating visualizations...")
+-        gradient_mag = compute_3d_gradient_magnitude(
+-            image.astype(np.float64), 
+-            spacing,
+-            method=gradient_method
+-        )
+         
+         # Summary plot
+         plot_alignment_summary(
+@@ -6092,6 +6539,7 @@ def process_single_pair(
+                 gradient_mag=gradient_mag,
+                 result=result,
+                 output_dir=panels_dir,
++                n_jobs=panel_jobs,
+             )
+         
+         # Save score map TIFF (label IDs replaced with alignment scores)
+@@ -6676,6 +7124,33 @@ Examples:
+              "'dilated': mean within dilated mask region (recommended, removes background bias). "
+              "Default: dilated.",
+     )
++    parser.add_argument(
++        "--gradient-dtype",
++        choices=["float64", "float32"],
++        default="float64",
++        help="Float precision of the gradient/ridge filter. float64 (default) reproduces "
++             "earlier results; float32 halves memory and is ~3x faster for GPU Meijering.",
++    )
++    parser.add_argument(
++        "--panel-jobs",
++        type=int,
++        default=-1,
++        help="Worker processes for --save-individual-panels (-1 = all CPUs, 1 = serial).",
++    )
++    parser.add_argument(
++        "--normal-offset",
++        action="store_true",
++        help="Also compute contrast-independent boundary localisation along surface "
++             "normals (no_* columns: offset to nearest edge in um, ridge fraction, "
++             "resolvable fraction, implied IoU ceiling).",
++    )
++    parser.add_argument(
++        "--seed",
++        type=int,
++        default=None,
++        help="Seed numpy's RNG (intensity-profile rays are randomly sampled). "
++             "Default: unseeded, as before.",
++    )
+     parser.add_argument(
+         "--reference-csv",
+         type=Path,
+@@ -6686,6 +7161,8 @@ Examples:
+     )
+     
+     args = parser.parse_args()
++    if args.seed is not None:
++        np.random.seed(args.seed)
+     
+     # Validate reference CSV if provided and compute plot limits once
+     plot_limits: Optional[PlotLimits] = None
+@@ -6819,6 +7296,9 @@ Examples:
+                     z_um_per_slice=args.z_um_per_slice,
+                     normalization_region=args.normalization_region,
+                     plot_limits=plot_limits,
++                    gradient_dtype=np.dtype(args.gradient_dtype),
++                    panel_jobs=args.panel_jobs,
++                    normal_offset=args.normal_offset,
+                 )
+                 all_results.append(result)
+                 
+@@ -6918,6 +7398,9 @@ Examples:
+             z_um_per_slice=args.z_um_per_slice,
+             normalization_region=args.normalization_region,
+             plot_limits=plot_limits,
++            gradient_dtype=np.dtype(args.gradient_dtype),
++            panel_jobs=args.panel_jobs,
++            normal_offset=args.normal_offset,
+         )
+         
+         # Save CSV results (always save with auto-generated name if not specified)

@@ -1,0 +1,5 @@
+{
+ "note": "sha256 of the tracking_data.json each tracker's review rows are keyed to. compute_fig5_numbers.py refuses a review whose run hash differs from the run it scores; map_review.py rewrites this file for the new run.",
+ "BFS": {"tracking_data_sha256": "e89811f92742d5f8d7756526a423181e4a064eec8d6e645ac59dd804abe0aa67", "run": "/mnt/d/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/tracking_data.json (code 96dde40f8)"},
+ "HOCT": {"tracking_data_sha256": "6a761e3c5f1e204f854863603c9262861bd2cdcc4644d391278742c5fb19674a", "run": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/stitched_with_metadata_S0/tracking_data.json (hoct 0.2.0, bead-filtered)"}
+}

@@ -1,0 +1,201 @@
+arm,mode,panel,tracker,quantity,value
+published,common,original,BFS,Reviewed division checks passed,52.0
+published,common,original,BFS,Reviewed division checks total,52.0
+published,common,original,BFS,Tracking follow-up checks passed,17.0
+published,common,original,BFS,Tracking follow-up checks total,17.0
+published,common,original,BFS,False-division checks passed,13.0
+published,common,original,BFS,False-division checks total,13.0
+published,common,original,HOCT,Reviewed division checks passed,34.0
+published,common,original,HOCT,Reviewed division checks total,52.0
+published,common,original,HOCT,Tracking follow-up checks passed,7.0
+published,common,original,HOCT,Tracking follow-up checks total,17.0
+published,common,original,HOCT,False-division checks passed,7.0
+published,common,original,HOCT,False-division checks total,13.0
+published,common,original,BFS,beads_tracked,10.0
+published,common,original,BFS,relabels,2.0
+published,common,summary,BFS,tracks,372.0
+published,common,summary,BFS,detections,38132.0
+published,common,summary,BFS,divisions,106.0
+published,common,summary,BFS,parentless_born,18.0
+published,common,summary,BFS,gate_violations,0.0
+published,common,original,HOCT,beads_tracked,4.0
+published,common,original,HOCT,relabels,3.0
+published,common,summary,HOCT,tracks,516.0
+published,common,summary,HOCT,detections,37476.0
+published,common,summary,HOCT,divisions,157.0
+published,common,summary,HOCT,parentless_born,71.0
+published,common,summary,HOCT,gate_violations,9.0
+published,common,C-legend,BFS,39-event CTC strict division recall passed,37.0
+published,common,C-legend,BFS,39-event CTC strict division recall total,39.0
+published,common,C-legend,BFS,39-event event-window recall passed,39.0
+published,common,C-legend,BFS,39-event event-window recall total,39.0
+published,common,C-legend,HOCT,39-event CTC strict division recall passed,24.0
+published,common,C-legend,HOCT,39-event CTC strict division recall total,39.0
+published,common,C-legend,HOCT,39-event event-window recall passed,27.0
+published,common,C-legend,HOCT,39-event event-window recall total,39.0
+published,figure,A,budget,N0 starting cells,131.0
+published,figure,A,budget,D(t_f) confirmed divisions,106.0
+published,figure,A,budget,A(t_f) confirmed apoptotic cells,2.0
+published,figure,A,budget,expected IDs N0+2D,343.0
+published,figure,A,budget,expected cells N0+D,237.0
+published,figure,A,budget,expected viable cells N0+D-A,235.0
+published,figure,A,BFS,final cumulative IDs,351.0
+published,figure,A,BFS,final cells,233.0
+published,figure,A,BFS,difference vs viable budget (%),-0.851063829787234
+published,figure,A,HOCT,final cumulative IDs,477.0
+published,figure,A,HOCT,final cells,234.0
+published,figure,A,HOCT,difference vs viable budget (%),-0.425531914893617
+published,figure,D,BFS,origin initial,131.0
+published,figure,D,BFS,origin division_daughters,212.0
+published,figure,D,BFS,origin continuation_children,6.0
+published,figure,D,BFS,origin parentless_later,2.0
+published,figure,D,HOCT,origin initial,131.0
+published,figure,D,HOCT,origin division_daughters,314.0
+published,figure,D,HOCT,origin continuation_children,0.0
+published,figure,D,HOCT,origin parentless_later,32.0
+published,figure,D,expected,origin initial,131.0
+published,figure,D,expected,origin division_daughters,212.0
+published,figure,F,BFS,initial_cells,131.0
+published,figure,F,BFS,predicted_divisions,106.0
+published,figure,F,BFS,later_starts_without_parent,2.0
+published,figure,F,BFS,ends_without_children,6.0
+published,figure,F,BFS,final_cells,233.0
+published,figure,F,HOCT,initial_cells,131.0
+published,figure,F,HOCT,predicted_divisions,157.0
+published,figure,F,HOCT,later_starts_without_parent,32.0
+published,figure,F,HOCT,ends_without_children,86.0
+published,figure,F,HOCT,final_cells,234.0
+published,figure,B,BFS,Reviewed division checks passed,105.0
+published,figure,B,BFS,Reviewed division checks total,106.0
+published,figure,B,BFS,Tracking follow-up checks passed,17.0
+published,figure,B,BFS,Tracking follow-up checks total,17.0
+published,figure,B,BFS,False-division checks passed,88.0
+published,figure,B,BFS,False-division checks total,89.0
+published,figure,B,HOCT,Reviewed division checks passed,75.0
+published,figure,B,HOCT,Reviewed division checks total,106.0
+published,figure,B,HOCT,Tracking follow-up checks passed,7.0
+published,figure,B,HOCT,Tracking follow-up checks total,17.0
+published,figure,B,HOCT,False-division checks passed,7.0
+published,figure,B,HOCT,False-division checks total,89.0
+published,figure,C,BFS,matched confirmed events,105.0
+published,figure,C,BFS,confirmed events,106.0
+published,figure,C,BFS,recall (%),99.05660377358491
+published,figure,C,HOCT,matched confirmed events,75.0
+published,figure,C,HOCT,confirmed events,106.0
+published,figure,C,HOCT,recall (%),70.75471698113208
+published,figure,C,BFS,recorded binary division calls,106.0
+published,figure,C,HOCT,recorded binary division calls,157.0
+published,figure,E,BFS,true_positive_checks,105.0
+published,figure,E,BFS,false_negative_checks,1.0
+published,figure,E,BFS,false_positive_checks,1.0
+published,figure,E,BFS,true_negative_checks,88.0
+published,figure,E,BFS,precision,0.9905660377358491
+published,figure,E,BFS,recall,0.9905660377358491
+published,figure,E,BFS,f1,0.9905660377358491
+published,figure,E,HOCT,true_positive_checks,75.0
+published,figure,E,HOCT,false_negative_checks,31.0
+published,figure,E,HOCT,false_positive_checks,82.0
+published,figure,E,HOCT,true_negative_checks,7.0
+published,figure,E,HOCT,precision,0.47770700636942676
+published,figure,E,HOCT,recall,0.7075471698113207
+published,figure,E,HOCT,f1,0.5703422053231939
+published,figure,A,BFS,tracker output IDs,372.0
+published,figure,A,BFS,fiducial IDs excluded,5.0
+published,figure,A,BFS,reviewed noncell IDs excluded,16.0
+published,figure,A,BFS,reviewed noncell excluded: bead,11.0
+published,figure,A,HOCT,reviewed noncell excluded: bead,20.0
+published,figure,A,BFS,reviewed noncell excluded: apoptotic_debris,5.0
+published,figure,A,HOCT,reviewed noncell excluded: apoptotic_debris,19.0
+published,figure,A,HOCT,tracker output IDs,516.0
+published,figure,A,HOCT,reviewed noncell IDs excluded,39.0
+published,figure,A,HOCT,noncell candidates retained (descendants/mixed),3.0
+published,figure,C,BFS,author-rejected recorded calls,1.0
+published,figure,E,HOCT,prediction audit: author_rejected_event,75.0
+published,figure,E,HOCT,prediction audit: matched_confirmed_event,74.0
+published,figure,E,HOCT,prediction audit: matched_reviewed_non_division,7.0
+published,figure,E,HOCT,prediction audit: confirmed_event,1.0
+published,frozen,B,BFS,Reviewed division checks passed,105.0
+published,frozen,B,BFS,Reviewed division checks total,106.0
+published,frozen,B,BFS,Tracking follow-up checks passed,17.0
+published,frozen,B,BFS,Tracking follow-up checks total,17.0
+published,frozen,B,BFS,False-division checks passed,88.0
+published,frozen,B,BFS,False-division checks total,89.0
+published,frozen,B,HOCT,Reviewed division checks passed,75.0
+published,frozen,B,HOCT,Reviewed division checks total,106.0
+published,frozen,B,HOCT,Tracking follow-up checks passed,7.0
+published,frozen,B,HOCT,Tracking follow-up checks total,17.0
+published,frozen,B,HOCT,False-division checks passed,7.0
+published,frozen,B,HOCT,False-division checks total,89.0
+published,frozen,C,BFS,matched confirmed events,105.0
+published,frozen,C,BFS,confirmed events,106.0
+published,frozen,C,BFS,recall (%),99.05660377358491
+published,frozen,C,HOCT,matched confirmed events,75.0
+published,frozen,C,HOCT,confirmed events,106.0
+published,frozen,C,HOCT,recall (%),70.75471698113208
+published,frozen,C,BFS,recorded binary division calls,106.0
+published,frozen,C,HOCT,recorded binary division calls,157.0
+published,frozen,E,BFS,true_positive_checks,105.0
+published,frozen,E,BFS,false_negative_checks,1.0
+published,frozen,E,BFS,false_positive_checks,1.0
+published,frozen,E,BFS,true_negative_checks,88.0
+published,frozen,E,BFS,precision,0.9905660377358491
+published,frozen,E,BFS,recall,0.9905660377358491
+published,frozen,E,BFS,f1,0.9905660377358491
+published,frozen,E,HOCT,true_positive_checks,75.0
+published,frozen,E,HOCT,false_negative_checks,31.0
+published,frozen,E,HOCT,false_positive_checks,82.0
+published,frozen,E,HOCT,true_negative_checks,7.0
+published,frozen,E,HOCT,precision,0.47770700636942676
+published,frozen,E,HOCT,recall,0.7075471698113207
+published,frozen,E,HOCT,f1,0.5703422053231939
+published,frozen,E,BFS,predictions in no reviewed window (need review),0.0
+published,frozen,E,HOCT,predictions in no reviewed window (need review),0.0
+published,frozen,A,budget,N0 starting cells,131.0
+published,frozen,A,budget,D(t_f) confirmed divisions,106.0
+published,frozen,A,budget,A(t_f) confirmed apoptotic cells,2.0
+published,frozen,A,budget,expected IDs N0+2D,343.0
+published,frozen,A,budget,expected cells N0+D,237.0
+published,frozen,A,budget,expected viable cells N0+D-A,235.0
+published,frozen,A,BFS,final cumulative IDs,351.0
+published,frozen,A,BFS,final cells,233.0
+published,frozen,A,BFS,difference vs viable budget (%),-0.851063829787234
+published,frozen,A,HOCT,final cumulative IDs,477.0
+published,frozen,A,HOCT,final cells,234.0
+published,frozen,A,HOCT,difference vs viable budget (%),-0.425531914893617
+published,frozen,D,BFS,origin initial,131.0
+published,frozen,D,BFS,origin division_daughters,212.0
+published,frozen,D,BFS,origin continuation_children,6.0
+published,frozen,D,BFS,origin parentless_later,2.0
+published,frozen,D,HOCT,origin initial,131.0
+published,frozen,D,HOCT,origin division_daughters,314.0
+published,frozen,D,HOCT,origin continuation_children,0.0
+published,frozen,D,HOCT,origin parentless_later,32.0
+published,frozen,D,expected,origin initial,131.0
+published,frozen,D,expected,origin division_daughters,212.0
+published,frozen,F,BFS,initial_cells,131.0
+published,frozen,F,BFS,predicted_divisions,106.0
+published,frozen,F,BFS,later_starts_without_parent,2.0
+published,frozen,F,BFS,ends_without_children,6.0
+published,frozen,F,BFS,final_cells,233.0
+published,frozen,F,HOCT,initial_cells,131.0
+published,frozen,F,HOCT,predicted_divisions,157.0
+published,frozen,F,HOCT,later_starts_without_parent,32.0
+published,frozen,F,HOCT,ends_without_children,86.0
+published,frozen,F,HOCT,final_cells,234.0
+published,frozen,A,BFS,tracker output IDs,372.0
+published,frozen,A,BFS,fiducial IDs excluded,5.0
+published,frozen,A,BFS,reviewed noncell IDs excluded,16.0
+published,frozen,A,HOCT,tracker output IDs,516.0
+published,frozen,A,HOCT,reviewed noncell IDs excluded,39.0
+published,frozen,A,BFS,reviewed noncell excluded: bead,11.0
+published,frozen,A,HOCT,reviewed noncell excluded: bead,20.0
+published,frozen,A,BFS,reviewed noncell excluded: apoptotic_debris,5.0
+published,frozen,A,HOCT,reviewed noncell excluded: apoptotic_debris,19.0
+published,frozen,A,HOCT,noncell candidates retained (descendants/mixed),3.0
+published,frozen,C,BFS,author-rejected recorded calls,1.0
+published,frozen,E,HOCT,prediction audit: confirmed_event,1.0
+published,frozen,E,HOCT,prediction audit: matched_confirmed_event,74.0
+published,frozen,E,HOCT,prediction audit: author_rejected_event,75.0
+published,frozen,E,HOCT,prediction audit: matched_reviewed_non_division,7.0
+published,frozen,review,BFS,cases needing human review,0.0
+published,frozen,review,HOCT,cases needing human review,0.0

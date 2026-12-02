@@ -1,0 +1,8 @@
+log /mnt/f/CAAX_FineTuning/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_25.23_40.6/preprocessing_20260809T154154985193_ee56c9.log params 693 sha256 9daff41d0ec10e93c7e90239e9aebb40d933150588e751a0d4f6e0a2ad3ca514
+   4 differing, 3 only in log, 0 only in csv: /mnt/f/CAAX_FineTuning/processing_parameters_20260809_150911.csv  ['br_path', 'file_list_csv', 'raw', 'scene']
+   4 differing, 3 only in log, 0 only in csv: /mnt/f/CAAX_FineTuning/processing_parameters_backup_pre_models_163710.csv  ['br_path', 'file_list_csv', 'raw', 'scene']
+   6 differing, 3 only in log, 0 only in csv: /mnt/f/CAAX_FineTuning/processing_parameters_backup_pre_segmeasure_175354.csv  ['br_path', 'file_list_csv', 'raw', 'scene', 'seg_model_cyto', 'seg_model_nuc']
+   6 differing, 3 only in log, 0 only in csv: /mnt/f/CAAX_FineTuning/processing_parameters_prefeatfix_20260825_072622.csv  ['br_path', 'file_list_csv', 'raw', 'scene', 'seg_model_cyto', 'seg_model_nuc']
+   6 differing, 4 only in log, 0 only in csv: /mnt/f/CAAX_FineTuning/processing_parameters_backup_pre_run_20260809_150845.csv  ['blackref_save_projections', 'br_path', 'file_list_csv', 'project_root', 'raw', 'scene']
+   7 differing, 51 only in log, 91 only in csv: /mnt/f/CAAX_FineTuning/processing_parameters.csv  ['br_path', 'feat_mask_sets', 'file_list_csv', 'raw', 'scene', 'seg_model_cyto', 'seg_model_nuc']
+   7 differing, 51 only in log, 91 only in csv: /mnt/f/CAAX_FineTuning/processing_parameters_20260825_073725.csv  ['br_path', 'feat_mask_sets', 'file_list_csv', 'raw', 'scene', 'seg_model_cyto', 'seg_model_nuc']

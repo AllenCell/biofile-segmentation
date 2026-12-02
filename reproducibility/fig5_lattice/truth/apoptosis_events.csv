@@ -1,0 +1,3 @@
+reviewed_case_id,reviewed_track_id,annotation_class,last_observed_timepoint,absent_from_timepoint,notes
+T175:terminal218,218,apoptotic_debris,175,176,218 daugter track becomes apoptotic after division
+T178:terminal219,219,apoptotic_debris,178,179,219 daugter track becomes apoptotic after division

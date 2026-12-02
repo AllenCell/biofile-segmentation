@@ -1,0 +1,6 @@
+# copy	source	mode (bytes = byte copy; lf = CRLF converted to LF)
+processing_parameters_20260922_151550.csv	/mnt/f/Tom20_str/configs/processing_parameters_20260922_151550.csv	bytes
+processing_parameters_20260922_155909.csv	/mnt/f/Tom20_str/configs/processing_parameters_20260922_155909.csv	bytes
+processing_parameters_20260924_132637.csv	/mnt/f/Tom20_str/configs/processing_parameters_20260924_132637.csv	bytes
+file_lists/file_list_20260922_150745.csv	/mnt/f/Tom20_str/paths_csv/file_list_20260922_150745.csv	lf
+megaseg_source_processing_parameters_20260922.csv	/mnt/f/Tom20_str/segmented/structure_megaseg_denoised/3500008832_20260623_F7_10_S0/source_processing_parameters.csv	bytes

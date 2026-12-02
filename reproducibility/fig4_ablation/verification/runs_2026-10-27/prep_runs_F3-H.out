@@ -1,0 +1,136 @@
+preprocessing runs 25
+RUN run_20260809_154152_229cd176 success True scenes 1 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-08-09 15:41:55 -> 16:00:11
+RUN run_20260809_154152_24d2a886 success True scenes 1 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-08-09 15:41:55 -> 16:00:04
+RUN run_20260809_154152_38465d9b success True scenes 1 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-08-09 15:41:55 -> 15:59:24
+RUN run_20260809_154152_566fe136 success True scenes 1 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-08-09 15:41:55 -> 15:59:59
+RUN run_20260809_154152_6f5c9639 success True scenes 1 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-08-09 15:41:54 -> 16:00:13
+RUN run_20260809_154152_7ee88828 success True scenes 1 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-08-09 15:41:55 -> 15:59:55
+RUN run_20260809_154152_912dc120 success True scenes 1 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-08-09 15:41:55 -> 16:00:02
+RUN run_20260809_154152_eb70fcec success True scenes 1 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-08-09 15:41:55 -> 16:00:18
+RUN run_20260809_155924_d2e904f4 success True scenes 1 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-08-09 15:59:24 -> 16:11:09
+RUN run_20260809_155955_9252c8f7 success True scenes 1 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-08-09 15:59:55 -> 16:14:39
+RUN run_20260809_155959_13352ecc success True scenes 1 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-08-09 15:59:59 -> 16:14:37
+RUN run_20260809_160002_63d6d16d success True scenes 1 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-08-09 16:00:02 -> 16:13:36
+RUN run_20260809_160004_271c2650 success True scenes 1 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-08-09 16:00:04 -> 16:14:23
+RUN run_20260809_160011_7fb46e0b success True scenes 1 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-08-09 16:00:11 -> 16:14:38
+RUN run_20260809_160013_087f9e1f success True scenes 1 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-08-09 16:00:13 -> 16:13:59
+RUN run_20260809_160019_c8ab18ea success True scenes 1 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-08-09 16:00:19 -> 16:14:24
+RUN run_20260809_161110_ea2566d0 success True scenes 1 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-08-09 16:11:10 -> 16:20:48
+RUN run_20260809_161336_1c8061b2 success True scenes 1 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-08-09 16:13:36 -> 16:27:59
+RUN run_20260809_161359_4898344c success True scenes 1 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-08-09 16:13:59 -> 16:28:03
+RUN run_20260809_161424_3b536db4 success True scenes 1 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-08-09 16:14:24 -> 16:27:14
+RUN run_20260809_161424_c8caf9d9 success True scenes 1 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-08-09 16:14:24 -> 16:27:44
+RUN run_20260809_161437_8323b963 success True scenes 1 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-08-09 16:14:37 -> 16:26:58
+RUN run_20260809_161438_bd3e2f02 success True scenes 1 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-08-09 16:14:38 -> 16:27:56
+RUN run_20260809_161439_1bcb089e success True scenes 1 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-08-09 16:14:39 -> 16:27:59
+RUN run_20260809_162049_06673d32 success True scenes 1 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-08-09 16:20:49 -> 16:28:11
+SETTINGS shared by 25 runs: {"bfs2_version": "2.30.1", "black_reference_mode": "image", "black_reference_offset": 100, "black_reference_path": "\\\\allen\\aics\\microscopy\\PRODUCTION\\OpticalControl\\BlackReference\\Nikon1\\br_20251118\\br_20251118_Nikon1.nd2", "channels": ["0", "1", "3"], "crop_percentage": 115, "denoise_model": "denoise_cyto3", "git_commit": null, "gpu": "NVIDIA RTX PRO 5000 Blackwell", "hostname": "DT100426", "input": "https://s3.us-west-2.amazonaws.com/production.files.allencell.org/643/9cb/7ac/168/b52/9f8/64e/c91/a26/bb3/f9/3500008161_20251118_Nikon1_25.23_40.6.nd2", "platform": "Windows-11-10.0.22631-SP0", "python": "3.13.13", "z_attenuation_method": "exp"}
+MATCH br run_20260809_154152_229cd176 1
+MATCH br run_20260809_154152_24d2a886 1
+MATCH br run_20260809_154152_38465d9b 1
+MATCH br run_20260809_154152_566fe136 1
+MATCH br run_20260809_154152_6f5c9639 1
+MATCH br run_20260809_154152_7ee88828 1
+MATCH br run_20260809_154152_912dc120 1
+MATCH br run_20260809_154152_eb70fcec 1
+MATCH br run_20260809_155924_d2e904f4 1
+MATCH br run_20260809_155955_9252c8f7 1
+MATCH br run_20260809_155959_13352ecc 1
+MATCH br run_20260809_160002_63d6d16d 1
+MATCH br run_20260809_160004_271c2650 1
+MATCH br run_20260809_160011_7fb46e0b 1
+MATCH br run_20260809_160013_087f9e1f 1
+MATCH br run_20260809_160019_c8ab18ea 1
+MATCH br run_20260809_161110_ea2566d0 1
+MATCH br run_20260809_161336_1c8061b2 1
+MATCH br run_20260809_161359_4898344c 1
+MATCH br run_20260809_161424_3b536db4 1
+MATCH br run_20260809_161424_c8caf9d9 1
+MATCH br run_20260809_161437_8323b963 1
+MATCH br run_20260809_161438_bd3e2f02 1
+MATCH br run_20260809_161439_1bcb089e 1
+MATCH br run_20260809_162049_06673d32 1
+MATCH br_atten run_20260809_154152_229cd176 1
+MATCH br_atten run_20260809_154152_24d2a886 1
+MATCH br_atten run_20260809_154152_38465d9b 1
+MATCH br_atten run_20260809_154152_566fe136 1
+MATCH br_atten run_20260809_154152_6f5c9639 1
+MATCH br_atten run_20260809_154152_7ee88828 1
+MATCH br_atten run_20260809_154152_912dc120 1
+MATCH br_atten run_20260809_154152_eb70fcec 1
+MATCH br_atten run_20260809_155924_d2e904f4 1
+MATCH br_atten run_20260809_155955_9252c8f7 1
+MATCH br_atten run_20260809_155959_13352ecc 1
+MATCH br_atten run_20260809_160002_63d6d16d 1
+MATCH br_atten run_20260809_160004_271c2650 1
+MATCH br_atten run_20260809_160011_7fb46e0b 1
+MATCH br_atten run_20260809_160013_087f9e1f 1
+MATCH br_atten run_20260809_160019_c8ab18ea 1
+MATCH br_atten run_20260809_161110_ea2566d0 1
+MATCH br_atten run_20260809_161336_1c8061b2 1
+MATCH br_atten run_20260809_161359_4898344c 1
+MATCH br_atten run_20260809_161424_3b536db4 1
+MATCH br_atten run_20260809_161424_c8caf9d9 1
+MATCH br_atten run_20260809_161437_8323b963 1
+MATCH br_atten run_20260809_161438_bd3e2f02 1
+MATCH br_atten run_20260809_161439_1bcb089e 1
+MATCH br_atten run_20260809_162049_06673d32 1
+MATCH raw run_20260809_154152_229cd176 1
+MATCH raw run_20260809_154152_24d2a886 1
+MATCH raw run_20260809_154152_38465d9b 1
+MATCH raw run_20260809_154152_566fe136 1
+MATCH raw run_20260809_154152_6f5c9639 1
+MATCH raw run_20260809_154152_7ee88828 1
+MATCH raw run_20260809_154152_912dc120 1
+MATCH raw run_20260809_154152_eb70fcec 1
+MATCH raw run_20260809_155924_d2e904f4 1
+MATCH raw run_20260809_155955_9252c8f7 1
+MATCH raw run_20260809_155959_13352ecc 1
+MATCH raw run_20260809_160002_63d6d16d 1
+MATCH raw run_20260809_160004_271c2650 1
+MATCH raw run_20260809_160011_7fb46e0b 1
+MATCH raw run_20260809_160013_087f9e1f 1
+MATCH raw run_20260809_160019_c8ab18ea 1
+MATCH raw run_20260809_161110_ea2566d0 1
+MATCH raw run_20260809_161336_1c8061b2 1
+MATCH raw run_20260809_161359_4898344c 1
+MATCH raw run_20260809_161424_3b536db4 1
+MATCH raw run_20260809_161424_c8caf9d9 1
+MATCH raw run_20260809_161437_8323b963 1
+MATCH raw run_20260809_161438_bd3e2f02 1
+MATCH raw run_20260809_161439_1bcb089e 1
+MATCH raw run_20260809_162049_06673d32 1
+MATCH restored run_20260809_154152_229cd176 1
+MATCH restored run_20260809_154152_24d2a886 1
+MATCH restored run_20260809_154152_38465d9b 1
+MATCH restored run_20260809_154152_566fe136 1
+MATCH restored run_20260809_154152_6f5c9639 1
+MATCH restored run_20260809_154152_7ee88828 1
+MATCH restored run_20260809_154152_912dc120 1
+MATCH restored run_20260809_154152_eb70fcec 1
+MATCH restored run_20260809_155924_d2e904f4 1
+MATCH restored run_20260809_155955_9252c8f7 1
+MATCH restored run_20260809_155959_13352ecc 1
+MATCH restored run_20260809_160002_63d6d16d 1
+MATCH restored run_20260809_160004_271c2650 1
+MATCH restored run_20260809_160011_7fb46e0b 1
+MATCH restored run_20260809_160013_087f9e1f 1
+MATCH restored run_20260809_160019_c8ab18ea 1
+MATCH restored run_20260809_161110_ea2566d0 1
+MATCH restored run_20260809_161336_1c8061b2 1
+MATCH restored run_20260809_161359_4898344c 1
+MATCH restored run_20260809_161424_3b536db4 1
+MATCH restored run_20260809_161424_c8caf9d9 1
+MATCH restored run_20260809_161437_8323b963 1
+MATCH restored run_20260809_161438_bd3e2f02 1
+MATCH restored run_20260809_161439_1bcb089e 1
+MATCH restored run_20260809_162049_06673d32 1
+stage images matched to exactly one run window: 100/100
+preprocessing logs 25 extra-parameter counts [693]
+keys that vary between logs: {'scene': '25 values'}
+candidate processing_parameters_20260809_150911.csv rows 690 shared with log 690 only in log ['channels', 'tp_end', 'tp_start'] only in csv []
+differing shared keys 4
+   DIFF br_path ('\\\\allen\\aics\\microscopy\\PRODUCTION\\OpticalControl\\BlackReference\\Nikon1\\br_20251118\\br_20251118_Nikon1.nd2', '\\\\allen\\programs\\allencell\\data\\proj0\\28e\\25e\\983\\159\\08c\\488\\045\\965\\dde\\313\\4d\\br_20260622.nd2')
+   DIFF file_list_csv ('F:\\CAAX_FineTuning\\file_list_20260325_181524_cloud_nd2path.csv', 'F:\\Labelfree_8816_3D_BoundingBox\\paths_csv\\file_list_20260808_213231.csv')
+   DIFF raw ('F:\\CAAX_FineTuning\\file_list_20260325_181524_cloud_nd2path.csv', 'F:\\Labelfree_8816_3D_BoundingBox\\paths_csv\\file_list_20260808_213231.csv')
+   DIFF scene ('6', '')

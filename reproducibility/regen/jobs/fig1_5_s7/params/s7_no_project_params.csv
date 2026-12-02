@@ -1,0 +1,2 @@
+Parameter,Value,Stage,Description
+run_note,"no bfs batch project: the job runs reproducibility/ctc/run_bfs.sh ctc with the app default parameters (scripts/benchmark_ctc_tracking.py); see s7_ctc.sh",note,"record only; beaker_run.py plan needs a CSV"

@@ -1,0 +1,2 @@
+Parameter,Value
+route_note,"The Figure 2-4 republish routes run the vendored harness (--script job.sh), not bfs batch; this CSV is a placeholder for beaker_run.py plan"

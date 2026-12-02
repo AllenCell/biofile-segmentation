@@ -1,0 +1,35 @@
+predictions checked 400 mismatch 0 | references 50 mismatch 0
+engines Counter({'TRTEngineModule': 400})
+checkpoint sha match Counter({('cpsam', True): 100, ('cpsam_v2', True): 100, ('cpdino', True): 100, ('cpdino-vitb', True): 100})
+input path matches record layer Counter({('raw', True): 200, ('restored', True): 200})
+distinct eval kwargs sets 1
+400 {"anisotropy": 3.09, "batch_size": 32, "cellprob_threshold": 0.0, "channel_axis": null, "do_3D": true, "flow3D_smooth": [2.0, 0.0, 0.0], "flow_threshold": 0.0, "min_size": 1000, "niter": 0, "normalize": true, "z_axis": 0}
+protocols 7
+360 {"anisotropy": 3.09, "downsample": 2, "harmonization": "none; nucleus-only benchmark", "normalization_percentiles": [1, 90], "nuclear_cellprob": 0, "nuclear_flow_smoothing_zyx": [2, 0, 0], "nuclear_min_size_downsampled_voxels": 1000, "same_restored_trained_checkpoint_for_all_inputs": true, "source_parameter_csv": "/mnt/f/Project_3.13_single tp_25%_488_40.6%_640/configs/processing_parameters.csv", 
+2 {"anisotropy": 3.09, "controlled_changes": {"seg_flow_enable_percentile_stretch": {"baseline": "true", "diagnostic": "false"}, "seg_roi_enable": {"baseline": "True", "diagnostic": "false"}}, "diagnostic_only": true, "downsample": 2, "harmonization": "none; nucleus-only benchmark", "normalization_note": "Cellpose normalization only. Additional BFS 1-90 percentile stretch disabled; raw/restored sour
+6 {"anisotropy": 3.09, "controlled_changes": {"seg_flow_enable_percentile_stretch": {"baseline": "true", "diagnostic": "false"}, "seg_roi_enable": {"baseline": "True", "diagnostic": "false"}}, "diagnostic_only": true, "downsample": 2, "harmonization": "none; nucleus-only benchmark", "normalization_note": "Cellpose normalization only; full stack retained.", "normalization_percentiles": [1, 99], "nucl
+16 {"anisotropy": 3.09, "controlled_changes": {"seg_flow_enable_percentile_stretch": {"baseline": "true", "diagnostic": "false"}, "seg_roi_enable": {"baseline": "True", "diagnostic": "false"}}, "diagnostic_only": true, "downsample": 2, "harmonization": "none; nucleus-only benchmark", "input_failure_evidence": {"F2-H-S11": "/mnt/f/BFS_final_figures_20260921/diagnostics/nuclear_input_repairs/F2-H-S11_e
+8 {"anisotropy": 3.09, "controlled_changes": {"seg_flow_enable_percentile_stretch": {"baseline": "true", "diagnostic": "false"}, "seg_roi_enable": {"baseline": "True", "diagnostic": "false"}}, "diagnostic_only": true, "downsample": 2, "harmonization": "none; nucleus-only benchmark", "input_failure_evidence": {"F2-H-S15": "/mnt/f/BFS_final_figures_20260921/diagnostics/nuclear_input_repairs/F2-H-S15_e
+2 {"anisotropy": 3.09, "controlled_changes": {"seg_flow_enable_percentile_stretch": {"baseline": "true", "diagnostic": "false"}}, "diagnostic_only": true, "downsample": 2, "harmonization": "none; nucleus-only benchmark", "input_failure_evidence": {"F2-L-S23": "/mnt/f/BFS_final_figures_20260921/diagnostics/nuclear_normalization_s23/failure_evidence.json"}, "normalization_note": "Cellpose normalizatio
+6 {"anisotropy": 3.09, "controlled_changes": {"seg_flow_enable_percentile_stretch": {"baseline": "true", "diagnostic": "false"}}, "diagnostic_only": true, "downsample": 2, "harmonization": "none; nucleus-only benchmark", "input_failure_evidence": {"F2-L-S23": "/mnt/f/BFS_final_figures_20260921/diagnostics/nuclear_normalization_s23/paired_scope.json"}, "normalization_note": "Cellpose normalization on
+total inference seconds 27141 h 7.54
+('high', 'cpdino', 'raw') n 25 median s 54.0 sum 2066
+('high', 'cpdino', 'restored') n 25 median s 53.1 sum 1987
+('high', 'cpdino-vitb', 'raw') n 25 median s 27.9 sum 1024
+('high', 'cpdino-vitb', 'restored') n 25 median s 27.6 sum 974
+('high', 'cpsam', 'raw') n 25 median s 100.5 sum 3433
+('high', 'cpsam', 'restored') n 25 median s 100.7 sum 3296
+('high', 'cpsam_v2', 'raw') n 25 median s 107.7 sum 3454
+('high', 'cpsam_v2', 'restored') n 25 median s 100.5 sum 3267
+('low', 'cpdino', 'raw') n 25 median s 20.9 sum 802
+('low', 'cpdino', 'restored') n 25 median s 18.7 sum 703
+('low', 'cpdino-vitb', 'raw') n 25 median s 15.6 sum 421
+('low', 'cpdino-vitb', 'restored') n 25 median s 10.5 sum 352
+('low', 'cpsam', 'raw') n 25 median s 47.6 sum 1408
+('low', 'cpsam', 'restored') n 25 median s 45.7 sum 1252
+('low', 'cpsam_v2', 'raw') n 25 median s 48.1 sum 1454
+('low', 'cpsam_v2', 'restored') n 25 median s 45.4 sum 1249
+ckpt cpsam True 1218644887
+ckpt cpsam_v2 True 1218646019
+ckpt cpdino True 1213989071
+ckpt cpdino-vitb True 343602050

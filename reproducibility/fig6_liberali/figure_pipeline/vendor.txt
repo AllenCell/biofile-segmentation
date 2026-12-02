@@ -1,0 +1,10 @@
+# vendor/ of the v9 build (the same as v8's) (PYTHONPATH for tests and CTC scoring). Not copied here: the exact tree is in
+# bfs-paper-figures data/liberali_organoid_draft/analysis_source.zip (vendor/...), which receipt.json checksums.
+# Recreate: pip install --no-deps --target vendor <the six pins below>, then copy py-ctcmetrics at the commit below.
+iniconfig==2.3.1  # MIT
+pluggy==1.6.0  # MIT
+pylapy==1.1.0  # MIT
+pytest==9.1.1  # MIT
+skan==0.13.1  # BSD 3-Clause
+traccuracy==0.4.3  # BSD 3-Clause License
+ctc_metrics/ and ctc_reference/: https://github.com/CellTrackingChallenge/py-ctcmetrics commit 59481c48a62d4376fe34bed3e3606b4ec4d60972 (BSD 3-Clause, Timo Kaiser): Unmodified CT, TF, BC and CCA routines and representations helper; downloaded 2026-10-13.

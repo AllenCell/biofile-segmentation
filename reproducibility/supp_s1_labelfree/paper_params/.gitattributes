@@ -1,0 +1,3 @@
+# Byte copies (CRLF) of BFS project snapshots. Their sha256 is recorded in SHA256SUMS and SOURCES.tsv,
+# so store them byte-exact: without this, * text=auto eol=lf would rewrite them to LF.
+*.csv -text

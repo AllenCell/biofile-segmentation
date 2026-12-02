@@ -1,0 +1,15 @@
+ef0a2c2b37f9a4fd5e45344a0dc69d41eb3f4b7e 2026-09-19 16:28:25 -0700 fix(evaluation): reuse verified cross-platform code provenance
+status-lines: 0
+feat/cell-fragment-harmonization
+scripts/caax_parameter_sweep.py HEAD:75fd5f6abc5bf280
+bfs2/segmentation/orchestrator.py HEAD:1aa951f5a179ff4c
+bfs2/segmentation/trt_compile.py HEAD:548fc7cc91b32cf5
+v2.33.0-40-gef0a2c2b
+commit
+not ancestor (rc=1)
+b223645cc ANCESTOR of d41
+b223645ccb48eb1048f9033caf1f934725662c62 2026-10-06 21:59:08 -0700 fix(segmentation): blank ROI-viz cadence, memfix alloc for segment/pipeline, and denoise profile input/GPU pinning (#805)
+44
+ bfs2/segmentation/roi_detection.py      | 230 +++++++++++--
+ bfs2/segmentation/trt_compile.py        | 525 +++++++++++++++-------------
+ 12 files changed, 1893 insertions(+), 353 deletions(-)

@@ -1,0 +1,15 @@
+# Byte-exact copies of the run tools, job lists and comparison outputs under /mnt/d/BFS_repro_main_20261027/republish_v5 (D:\BFS_repro_main_20261027\republish_v5). sha256  copy  <-  original path
+40d085260006f05de19fe134dbcf4d3ad8352aa0337302f0a10c05978f4e1ba7  prepare_s3s5.py  <-  /mnt/d/BFS_repro_main_20261027/republish_v5/s3s5/prepare_s3s5.py
+7575a93f69f61fcb3ffd37c4cdead5cb880509a9562199570dc0255aa79f1d10  cpu_steps.sh  <-  /mnt/d/BFS_repro_main_20261027/republish_v5/s3s5/cpu_steps.sh
+a2e07efb3e4b3bb3c3b8c34af9df88376f2a2d503969671e451f1c3cc38f4fab  shift_one.py  <-  /mnt/d/BFS_repro_main_20261027/republish_v5/s3s5/shift_one.py
+b7db7e08fb3d290d9e52e47111f26ffd96393dcde171ab35a254813b113dcbbb  reduce.py  <-  /mnt/d/BFS_repro_main_20261027/republish_v5/s3s5/reduce.py
+21bdc93a12f2320542aeb2ab3330c49b9671d83ac329361c662ba6d5318e6346  remap_s5_exclusions.py  <-  /mnt/d/BFS_repro_main_20261027/republish_v5/s3s5/remap_s5_exclusions.py
+20649e19f0573cc211941b6d502b3b598454782fc668bc76bdc7ad049d19ae88  legend_numbers.py  <-  /mnt/d/BFS_repro_main_20261027/republish_v5/s3s5/legend_numbers.py
+18632d14df5e15fc9cb98dbef9ed7da994d8543affdf57bc6868a169b8bf93b1  legend_numbers_s5.py  <-  /mnt/d/BFS_repro_main_20261027/republish_v5/s3s5/legend_numbers_s5.py
+89dd06d39b52e99dd73bc4821776b18f1f19528bb6671d7cbe7bc8a70c9daf35  exclusion_remap_candidates.csv  <-  /mnt/d/BFS_repro_main_20261027/republish_v5/s3s5/exclusion_remap_candidates.csv
+977d7b5dfce47f9d51b35bb7f971d4af56494dc7a504ef10dbf9a767f5fb9555  excluded_objects_new_labels.csv  <-  /mnt/d/BFS_repro_main_20261027/republish_v5/s3s5/excluded_objects_new_labels.csv
+c1f9702a9cf224896646c81a77bf0e186e766cc1d7176dd57abf0c1c89168778  optimized/manifest.json  <-  /mnt/d/BFS_repro_main_20261027/republish_v5/s3s5/optimized/manifest.json
+5a018e507197ee5ce58abfe05e9eb7f7ef01f06c9caf7ac828984f34127b2538  optimized/manifest_preharmonization.json  <-  /mnt/d/BFS_repro_main_20261027/republish_v5/s3s5/optimized/manifest_preharmonization.json
+f0503b152b09ae3041ce24900c317c67dfd18d1e0cbedcc708167b8055dc3ffd  jobs/s3smoke.jobs  <-  /mnt/d/BFS_repro_main_20261027/republish_v5/jobs/s3smoke.jobs
+4b075b3b8fa1cc7269f89e1d8457b2f21fbb25630e6eb858f8368bd867d546a9  jobs/s3s5.jobs  <-  /mnt/d/BFS_repro_main_20261027/republish_v5/jobs/s3s5.jobs
+a348574f441330f9cc90089f3c73d169c34d1b9e3b817b26674d0a2ae2895f80  jobs/s5retry.jobs  <-  /mnt/d/BFS_repro_main_20261027/republish_v5/jobs/s5retry.jobs

@@ -1,0 +1,857 @@
+Guide tier-1 scripts against the clean figures repository (2026-11-17)
+=====================================================================
+
+This record replaces the 2026-11-16 run, which was taken at the build commit the 2026-11-17 regeneration replaced.
+
+What ran : every per-guide tier-1 script of reproducibility/ (BFS worktree at 123e0b9e3 plus the uncommitted P3 pin
+           changes, i.e. the commit that adds this record), against a fresh `git clone --no-local` of the clean
+           figures repository (the two-commit main that is pushed to AllenCell/bfs2-paper-figures) at the build
+           commit 8f7b9936f0ac0a0a590185dcfbbcfed9178132cd (FIGREPO_COMMIT; root
+           6ecee6540bef611c496cc23df5cb119e4e1c86b0). PUBLISHED = <FIGREPO>/figures. BFS_REPO unset.
+Where    : the author's workstation (WSL2, 32 cores, uv 0.12.1, Python 3.13.12, Windows Arial 7.05 from
+           /mnt/c/Windows/Fonts), 2026-11-17 04:44-04:56 PST, CPU only. Other jobs were running (a
+           rebuild_from_vast.py run in a second clone), so the wall times are not benchmarks. The README
+           rebuild below ran 05:00-05:15.
+Driver   : one bash script ran, in this order, with FIGREPO=<FIGREPO>:
+             uv sync --frozen --extra images --extra membrane-review
+             bash fig4_ablation/verification/tier1/run.sh
+             bash fig7_mitotic/verification/tier1/run.sh
+             bash tables/verification/tier1.sh
+             bash supp_s1_labelfree/verification/tier1.sh
+             bash fig5_lattice/verification/pr8/tier1.sh <FIGREPO> <FIGREPO>/figures
+             bash ctc/verification/s7/tier1.sh <FIGREPO> <FIGREPO>/figures
+             bash fig2_h2b/verification/tier1/run.sh
+             bash fig3_caax/verification/tier1/build.sh
+             PUBLISHED=<FIGREPO>/figures bash supp_s5_cell_boundary/verification/tier1.sh
+             PUBLISHED=<FIGREPO>/figures OUT=<scratch>/fig1_out bash fig1_platform/verification/tier1/run.sh
+             PUBLISHED=<FIGREPO>/figures OUT=<scratch>/ga_out bash graphical_abstract/verification/run_tier1.sh
+             (cd <FIGREPO> && sha256sum -c reproducibility/common/figrepo_published.sha256)   [the 105-entry list]
+           then the performance bundle (performance/verification/run_all.sh, recorded beside it), then the
+           README tier 1 in the same clone (scripts/rebuild.py), then the published-bytes check again, against the
+           list as committed with this record.
+
+Result: every script exited 0. Every PDF, AI, TIF, CSV, supplementary_tables.md, SVG and supplementary_tables.xlsx a
+script rebuilt is byte-identical to the build commit's figures/ (since this build the SVGs and the XLSX rebuild byte for
+byte; the scripts' normalised SVG and cell-level XLSX comparisons agree). Figure 7: 19/19 lines of expected.sha256
+BYTE-IDENTICAL. Figure 4: 3/3 BYTE-IDENTICAL against its expected set (unchanged by the regeneration). Figure 1 and the
+abstract: also the figures repository's isolated check (verify_crm_reproduction.py) PASS. The 105-entry
+figrepo_published.sha256 (the previous list with the three new S8 page 1 / S9 hashes): 105/105 OK.
+Performance bundle (run_all.sh, its records beside it): S8, S9, S10 PDF/AI/SVG, table_S4.csv, supplementary_tables.md
+and .xlsx IDENTICAL; after the reexport.py fix (see "performance bundle" below) the three stager re-exports are
+byte-identical (84/84, 1/1, 1/1); legend_numbers and rederive_s10 equal to their records; verify_sources and
+existing_checks fail as recorded (files the clean repository dropped); exit 1 as expected.
+README tier 1 in the same clone: scripts/rebuild.py exit 0 in 924 s; git status empty afterwards, all 176 files under
+figures/ rewritten with the build commit's bytes; the 146-entry figrepo_published.sha256 committed with this record
+(the 105 plus the 40 SVGs and supplementary_tables.xlsx): 146/146 OK.
+
+Per-script wall time and exit status
+------------------------------------
+  fig4 exit=0 56 s
+  fig7 exit=0 216 s
+  tables exit=0 1 s
+  s1 exit=0 24 s
+  fig5 exit=0 15 s
+  s7 exit=0 10 s
+  fig2 exit=0 64 s
+  fig3 exit=0 134 s
+  s5 exit=0 36 s
+  fig1 exit=0 117 s
+  ga exit=0 4 s
+
+=== fig4: output
+figure repo 8f7b9936f0ac0a0a590185dcfbbcfed9178132cd  uv.lock fa624b0053ad6047f652483932b0d08b221974321f67b6abd94f122b3b94d902
+Uninstalled 5 packages in 16ms
+ - cloudpickle==3.1.2
+ - joblib==1.6.0
+ - narwhals==2.27.1
+ - scikit-learn==1.9.1
+ - threadpoolctl==3.7.0
+figure_4.pdf rebuilt=706be4a052313f6d8ed16e3720ab337a58640f2dccd2a3ad61f0460b9537c1f7 published=706be4a052313f6d8ed16e3720ab337a58640f2dccd2a3ad61f0460b9537c1f7 expected=706be4a052313f6d8ed16e3720ab337a58640f2dccd2a3ad61f0460b9537c1f7 ai=706be4a052313f6d8ed16e3720ab337a58640f2dccd2a3ad61f0460b9537c1f7 BYTE-IDENTICAL (17 s)
+figure_4.svg raw sha256 rebuilt=031ad1aa045fb84aa953580ea7668c05a64eee070ab0d4383bc854e8af7a801a; after removing dc:date and random ids: normalized sha256 A=4b0935db78e25852367f4f5dd2b1687c9ddfc1d65b7155c6fcb24dfad449bdb2 B=4b0935db78e25852367f4f5dd2b1687c9ddfc1d65b7155c6fcb24dfad449bdb2 IDENTICAL
+figure_4_montage.pdf rebuilt=5699871d0af9024df5c2ca30df5f5e1e25be494920fe104a626814c216e368ae published=5699871d0af9024df5c2ca30df5f5e1e25be494920fe104a626814c216e368ae expected=5699871d0af9024df5c2ca30df5f5e1e25be494920fe104a626814c216e368ae ai=5699871d0af9024df5c2ca30df5f5e1e25be494920fe104a626814c216e368ae BYTE-IDENTICAL (16 s)
+figure_4_montage.svg raw sha256 rebuilt=1afa23861310d5f9101d12df7e63d06c2a205c5e4a1fe0282231f8f0775edfd6; after removing dc:date and random ids: normalized sha256 A=7a4a468c9b51dff368c23200bf346c7ace7165cc47b68047d076e90c9352bab6 B=7a4a468c9b51dff368c23200bf346c7ace7165cc47b68047d076e90c9352bab6 IDENTICAL
+supp_figure_6.pdf rebuilt=b3283672531d667672a163ac7f8ed0f91e64584a9ccd4e83df07aa882a4ddfcc published=b3283672531d667672a163ac7f8ed0f91e64584a9ccd4e83df07aa882a4ddfcc expected=b3283672531d667672a163ac7f8ed0f91e64584a9ccd4e83df07aa882a4ddfcc ai=b3283672531d667672a163ac7f8ed0f91e64584a9ccd4e83df07aa882a4ddfcc BYTE-IDENTICAL (16 s)
+supp_figure_6.svg raw sha256 rebuilt=6db1a96c1b94a743cc20ec48967ac72c4bc1a47750813ac79d67349c8b868009; after removing dc:date and random ids: normalized sha256 A=4c9d2e014da02ecbe6b0c48eb068d209b17aab64f422757ceb9ccd64af96cdec B=4c9d2e014da02ecbe6b0c48eb068d209b17aab64f422757ceb9ccd64af96cdec IDENTICAL
+
+=== fig7: output
+figure repo 8f7b9936f0ac0a0a590185dcfbbcfed9178132cd  uv.lock fa624b0053ad6047f652483932b0d08b221974321f67b6abd94f122b3b94d902
+Checked 48 packages in 0.43ms
+build seconds: 216  output: results/2026-11-17/figure_7
+leaf1_boosted rebuilt=373575da8dbdfee0875a8764026bc92bc2151c03031c2787f568cd7e5d89a42a expected=373575da8dbdfee0875a8764026bc92bc2151c03031c2787f568cd7e5d89a42a ai=373575da8dbdfee0875a8764026bc92bc2151c03031c2787f568cd7e5d89a42a BYTE-IDENTICAL
+leaf1_features_rerun rebuilt=9a70d3293b65894fe92b1473d2b0ad304351c048828fd84bca266255f12ee197 expected=9a70d3293b65894fe92b1473d2b0ad304351c048828fd84bca266255f12ee197 ai=9a70d3293b65894fe92b1473d2b0ad304351c048828fd84bca266255f12ee197 BYTE-IDENTICAL
+leaf1_gold rebuilt=dfc999b393807a8f05bf0eb6b65b5c88433c669830d299d6b36cc913b8ebc41d expected=dfc999b393807a8f05bf0eb6b65b5c88433c669830d299d6b36cc913b8ebc41d ai=dfc999b393807a8f05bf0eb6b65b5c88433c669830d299d6b36cc913b8ebc41d BYTE-IDENTICAL
+leaf1_rerun_july_denoise rebuilt=6f173ec93e236f9bf02b05f040797dce36576128b509d618eb82ff2c8e8a0dda expected=6f173ec93e236f9bf02b05f040797dce36576128b509d618eb82ff2c8e8a0dda ai=6f173ec93e236f9bf02b05f040797dce36576128b509d618eb82ff2c8e8a0dda BYTE-IDENTICAL
+leaf1_reviewed rebuilt=980f00399b5f9acac28728fa618255bfab4e55c49e166f05d402871423acb25d expected=980f00399b5f9acac28728fa618255bfab4e55c49e166f05d402871423acb25d ai=980f00399b5f9acac28728fa618255bfab4e55c49e166f05d402871423acb25d BYTE-IDENTICAL
+leaf1_scored_with_predicted rebuilt=bcfdc7d9c9c4c46a967a0dbce27d7947c9cc05ca7ee0c839b978b49afaff8c79 expected=bcfdc7d9c9c4c46a967a0dbce27d7947c9cc05ca7ee0c839b978b49afaff8c79 ai=bcfdc7d9c9c4c46a967a0dbce27d7947c9cc05ca7ee0c839b978b49afaff8c79 BYTE-IDENTICAL
+leaf1_second_pass rebuilt=23e47c261487bf84766b74df4a3d02e2b4b8f46147e71a229cf5bfbf58073b7a expected=23e47c261487bf84766b74df4a3d02e2b4b8f46147e71a229cf5bfbf58073b7a ai=23e47c261487bf84766b74df4a3d02e2b4b8f46147e71a229cf5bfbf58073b7a BYTE-IDENTICAL
+leaf1_sisters rebuilt=cf6cf0b9fa36fab7fc93a84bf695cfc1fdb9cc91eb95da5a975f11614cd43418 expected=cf6cf0b9fa36fab7fc93a84bf695cfc1fdb9cc91eb95da5a975f11614cd43418 ai=cf6cf0b9fa36fab7fc93a84bf695cfc1fdb9cc91eb95da5a975f11614cd43418 BYTE-IDENTICAL
+leaf3_boosted rebuilt=5288855912a317a93211c3c36e4efe532f154349341140ec3cbadb944df59a58 expected=5288855912a317a93211c3c36e4efe532f154349341140ec3cbadb944df59a58 ai=5288855912a317a93211c3c36e4efe532f154349341140ec3cbadb944df59a58 BYTE-IDENTICAL
+leaf3_features_rerun rebuilt=e0e893753cc4e00e2e46c77a67791213aa9f88abbdf5c2ef0ac426a115c4cf0c expected=e0e893753cc4e00e2e46c77a67791213aa9f88abbdf5c2ef0ac426a115c4cf0c ai=e0e893753cc4e00e2e46c77a67791213aa9f88abbdf5c2ef0ac426a115c4cf0c BYTE-IDENTICAL
+leaf3_gold rebuilt=55041439526823cd7f841b27fd514dc43b896a36fc69cda3d9e7a34042440f8e expected=55041439526823cd7f841b27fd514dc43b896a36fc69cda3d9e7a34042440f8e ai=55041439526823cd7f841b27fd514dc43b896a36fc69cda3d9e7a34042440f8e BYTE-IDENTICAL
+leaf3_rerun_july_denoise rebuilt=9e4560ff401df32cb84c35ae8ab08ff530f996815cda934abcaf68235d370d77 expected=9e4560ff401df32cb84c35ae8ab08ff530f996815cda934abcaf68235d370d77 ai=9e4560ff401df32cb84c35ae8ab08ff530f996815cda934abcaf68235d370d77 BYTE-IDENTICAL
+leaf3_reviewed rebuilt=54830dfac5d111269c3605ad41574155f275d99e6d3b75a944b9698ae6ccfab9 expected=54830dfac5d111269c3605ad41574155f275d99e6d3b75a944b9698ae6ccfab9 ai=54830dfac5d111269c3605ad41574155f275d99e6d3b75a944b9698ae6ccfab9 BYTE-IDENTICAL
+leaf3_scored_with_predicted rebuilt=155c7e48fa67ce7ddec8db7b53f07c33a9e8eebb2d58894d3564ac361ba4128f expected=155c7e48fa67ce7ddec8db7b53f07c33a9e8eebb2d58894d3564ac361ba4128f ai=155c7e48fa67ce7ddec8db7b53f07c33a9e8eebb2d58894d3564ac361ba4128f BYTE-IDENTICAL
+leaf3_second_pass rebuilt=c9f8e8dc1c805c20f3923dea6ac935863a41a9f65d83c3672c92a1e6f56a5a53 expected=c9f8e8dc1c805c20f3923dea6ac935863a41a9f65d83c3672c92a1e6f56a5a53 ai=c9f8e8dc1c805c20f3923dea6ac935863a41a9f65d83c3672c92a1e6f56a5a53 BYTE-IDENTICAL
+leaf3_sisters rebuilt=ff58555e158cbed2fdc5f2b4a0205c17f48271c48236a14199598733a3c12408 expected=ff58555e158cbed2fdc5f2b4a0205c17f48271c48236a14199598733a3c12408 ai=ff58555e158cbed2fdc5f2b4a0205c17f48271c48236a14199598733a3c12408 BYTE-IDENTICAL
+leaf1_sisters_reviewed rebuilt=3e572111b2cd52b1ad3a149290132013d1e3f517f5620d9d3a8067a3a47fd932 expected=3e572111b2cd52b1ad3a149290132013d1e3f517f5620d9d3a8067a3a47fd932 ai=3e572111b2cd52b1ad3a149290132013d1e3f517f5620d9d3a8067a3a47fd932 BYTE-IDENTICAL
+leaf3_sisters_reviewed rebuilt=c21613f13c841375e531ecb4906e6c24ffc6f5cc3e5f108a08fa99d56d12c3ce expected=c21613f13c841375e531ecb4906e6c24ffc6f5cc3e5f108a08fa99d56d12c3ce ai=c21613f13c841375e531ecb4906e6c24ffc6f5cc3e5f108a08fa99d56d12c3ce BYTE-IDENTICAL
+headline rebuilt=c21613f13c841375e531ecb4906e6c24ffc6f5cc3e5f108a08fa99d56d12c3ce expected=c21613f13c841375e531ecb4906e6c24ffc6f5cc3e5f108a08fa99d56d12c3ce ai=c21613f13c841375e531ecb4906e6c24ffc6f5cc3e5f108a08fa99d56d12c3ce BYTE-IDENTICAL
+
+=== tables: output
+figures repo: 8f7b9936f0ac0a0a590185dcfbbcfed9178132cd  dirty files: 0
+python 3.13.12 | pandas 2.3.3 | openpyxl 3.1.5 | tabulate 0.10.0
+wrote S1 (8 rows), S2 (1600 rows), S3 (5 rows), S4 (238 rows), S5 (24 rows) to supplementary_tables.md and supplementary_tables.xlsx in <FIGREPO>/results/supp_tables
+table_S1.csv rebuilt 5000b05e17ecd7a3d5ff8ac3cd68bf3fe6c46bb12d79594f166ecec8c31c9e6b published 5000b05e17ecd7a3d5ff8ac3cd68bf3fe6c46bb12d79594f166ecec8c31c9e6b BYTE-IDENTICAL
+table_S2.csv rebuilt 6119bebede06323246939597e475f4e8ab1d04295d373275fd0e430da62d03bf published 6119bebede06323246939597e475f4e8ab1d04295d373275fd0e430da62d03bf BYTE-IDENTICAL
+table_S3.csv rebuilt 82f09b98507cc0b7eb3d3f18c1f39110dbd09899bda5cf89b063b5e0d40eed68 published 82f09b98507cc0b7eb3d3f18c1f39110dbd09899bda5cf89b063b5e0d40eed68 BYTE-IDENTICAL
+table_S4.csv rebuilt 0da2eb1297402a09eb65cc1501e516b8a60331e70cdc802b489091a2555a1c12 published 0da2eb1297402a09eb65cc1501e516b8a60331e70cdc802b489091a2555a1c12 BYTE-IDENTICAL
+table_S5.csv rebuilt 09a16a217b35dcdb7a04a85bd07655c6437d329bc4ed6119f01d946993843582 published 09a16a217b35dcdb7a04a85bd07655c6437d329bc4ed6119f01d946993843582 BYTE-IDENTICAL
+supplementary_tables.md rebuilt 0265a50ce55e3cf7c60034a080581affb1e01f193558b473a1399db9417a7b3e published 0265a50ce55e3cf7c60034a080581affb1e01f193558b473a1399db9417a7b3e BYTE-IDENTICAL
+supplementary_tables.xlsx rebuilt 761b4b8282b6ad7f4e0801890fa2afd48947683fdef5ebe9bf8c65a0c5f837a8 published 761b4b8282b6ad7f4e0801890fa2afd48947683fdef5ebe9bf8c65a0c5f837a8 BYTE-IDENTICAL
+identical  [Content_Types].xml
+identical  _rels/.rels
+identical  docProps/app.xml
+identical  docProps/core.xml
+identical  xl/_rels/workbook.xml.rels
+identical  xl/styles.xml
+identical  xl/theme/theme1.xml
+identical  xl/workbook.xml
+identical  xl/worksheets/sheet1.xml
+identical  xl/worksheets/sheet2.xml
+identical  xl/worksheets/sheet3.xml
+identical  xl/worksheets/sheet4.xml
+identical  xl/worksheets/sheet5.xml
+RESULT: workbook content identical
+
+=== s1: output
+figures repo: 8f7b9936f0ac0a0a590185dcfbbcfed9178132cd  dirty files: 0
+python 3.13.12 | matplotlib 3.11.1 | numpy 2.5.2 | pillow 12.3.0
+uv.lock fa624b0053ad6047f652483932b0d08b221974321f67b6abd94f122b3b94d902
+build seconds: 24
+supp_figure_1.pdf rebuilt 59064c66e46a87320f7643eb75402c03869dbb391848d827738085dcf582f695 published 59064c66e46a87320f7643eb75402c03869dbb391848d827738085dcf582f695 BYTE-IDENTICAL
+supp_figure_1.ai rebuilt 59064c66e46a87320f7643eb75402c03869dbb391848d827738085dcf582f695 published 59064c66e46a87320f7643eb75402c03869dbb391848d827738085dcf582f695 BYTE-IDENTICAL
+supp_figure_1.svg rebuilt 02696d04a2ba919d9c98e3233d063b1abf8ba4dcfc09bc430b9f0eb72edf9827 published 02696d04a2ba919d9c98e3233d063b1abf8ba4dcfc09bc430b9f0eb72edf9827 BYTE-IDENTICAL
+skeleton (date, image payloads and random ids masked) identical: True
+embedded PNG count: 15 vs 15
+images byte-identical: 15/15; pixel-identical: 15/15
+RESULT: drawn content identical
+
+=== fig5: output
+figrepo 8f7b9936f0ac0a0a590185dcfbbcfed9178132cd dirty=0
+Figure 5 and verified plotting tables written to <figrepo>/results/2026-11-17/figure_5; formats svg, ai, pdf
+figure_5.pdf BYTE-IDENTICAL 6ffbf9fbdf95ec8e56350d1f08a81289ccee582b6d711543ac51428ccc39be33
+figure_5.ai BYTE-IDENTICAL 6ffbf9fbdf95ec8e56350d1f08a81289ccee582b6d711543ac51428ccc39be33
+raw differing lines: 0; ids renamed: 112 / 112; identical after normalization: True
+predictions covered by reviewed windows: BFS 107, HOCT 157
+44/44 PR #8 Figure 5 numbers reproduced from results/2026-11-17/figure_5
+
+=== s7: output
+figrepo 8f7b9936f0ac0a0a590185dcfbbcfed9178132cd dirty=0
+{'svg': PosixPath('<figrepo>/results/2026-11-17/supp_figure_7/supp_figure_7.svg'), 'ai': PosixPath('<figrepo>/results/2026-11-17/supp_figure_7/supp_figure_7.ai'), 'pdf': PosixPath('<figrepo>/results/2026-11-17/supp_figure_7/supp_figure_7.pdf')}
+supp_figure_7.pdf BYTE-IDENTICAL dca4a4783286f9dbe04ed72c04fa3ec94987d5c8b47970bebb964ca07182758b
+supp_figure_7.ai BYTE-IDENTICAL dca4a4783286f9dbe04ed72c04fa3ec94987d5c8b47970bebb964ca07182758b
+raw differing lines: 0; ids renamed: 281 / 281; identical after normalization: True
+
+=== fig2: output
+figrepo 8f7b9936f0ac0a0a590185dcfbbcfed9178132cd dirty-lines 0
+uv.lock fa624b0053ad6047
+python 3.13.12 matplotlib 3.11.1 numpy 2.5.2 pandas 2.3.3 scipy 1.18.1 skimage 0.26.0 tifffile 2026.8.23 pypdf 6.16.2
+crm font family Arial
+  font file /mnt/c/Windows/Fonts/arial.ttf 5f9f2d8104ad5e69
+  font file /mnt/c/Windows/Fonts/arialbd.ttf 3680a1bbffab914f
+  font file /mnt/c/Windows/Fonts/arialbi.ttf 77a0b63c5f73eb85
+  font file /mnt/c/Windows/Fonts/ariali.ttf c30c71d614e143c0
+figure-2 built in 16 s
+supp-figure-2 built in 32 s
+supp-figure-3 built in 13 s
+figure_2.pdf IDENTICAL e0bb4edbff35a8b1372f4e7cfc5ad70843f53a509661bd240fbfb480d7270d1a
+figure_2.ai IDENTICAL e0bb4edbff35a8b1372f4e7cfc5ad70843f53a509661bd240fbfb480d7270d1a
+supp_figure_2.pdf IDENTICAL ec38d2e37c0eb54921e14f7b9c6c0421792c8c1f80a6cbd4ae41cc2ca418a59f
+supp_figure_2.ai IDENTICAL ec38d2e37c0eb54921e14f7b9c6c0421792c8c1f80a6cbd4ae41cc2ca418a59f
+supp_figure_2_page1.pdf IDENTICAL 7ff4e7f577b1119322bfd5c168df4ecb50769e0b24fd4bd0958925c4e779816b
+supp_figure_2_page2.pdf IDENTICAL b21e3a7d9dc3408e31ff28287ba3e5f427723ad0540f2624b4586377e137d4f5
+supp_figure_2_page3.pdf IDENTICAL 460c021945ad6d603fa1ddb37853a59d5eba17d8b885219b7ff1b8b190150f8f
+supp_figure_2_page4.pdf IDENTICAL 102dc1dd0fe2eb81b9367aa303c5ad4f592616729fefd7d64fb648f3b34f3c0e
+supp_figure_3.pdf IDENTICAL 849a29feafa1fbcabaf47cbb86e3815bc5f6a3d4e40fdcc601b28ee51f951cd5
+supp_figure_3.ai IDENTICAL 849a29feafa1fbcabaf47cbb86e3815bc5f6a3d4e40fdcc601b28ee51f951cd5
+supp_figure_3_page1.pdf IDENTICAL 23ff6a66756a4775a8d5e2a2b148aa0997c86e51724a68c2084858138c6f35ec
+supp_figure_3_page2.pdf IDENTICAL 38ea37b79126d559237729f884030bab8ef6d32435ad2544df8d72b67d489d85
+figure_2.svg: raw IDENTICAL, normalized IDENTICAL (normalized sha256 71d66a2f729091ba vs 71d66a2f729091ba; 459 ids)
+supp_figure_2.svg: raw IDENTICAL, normalized IDENTICAL (normalized sha256 156f86801a9e28dc vs 156f86801a9e28dc; 151 ids)
+supp_figure_2_page2.svg: raw IDENTICAL, normalized IDENTICAL (normalized sha256 18752abe64dbbd9a vs 18752abe64dbbd9a; 151 ids)
+supp_figure_2_page3.svg: raw IDENTICAL, normalized IDENTICAL (normalized sha256 088e5934a6068704 vs 088e5934a6068704; 151 ids)
+supp_figure_2_page4.svg: raw IDENTICAL, normalized IDENTICAL (normalized sha256 c64e71e04c553b71 vs c64e71e04c553b71; 151 ids)
+supp_figure_3.svg: raw IDENTICAL, normalized IDENTICAL (normalized sha256 54f53673a8bee423 vs 54f53673a8bee423; 338 ids)
+supp_figure_3_page2.svg: raw IDENTICAL, normalized IDENTICAL (normalized sha256 144f566341814b48 vs 144f566341814b48; 487 ids)
+tier1 status 0
+
+=== fig3: output
+figure repo HEAD 8f7b9936f0ac0a0a590185dcfbbcfed9178132cd
+python 3.13.12 matplotlib 3.11.1 numpy 2.5.2
+figure-3 built in 18 s
+figure-3-montage built in 27 s
+supp-figure-4 built in 87 s
+IDENTICAL figure_3.pdf aab6d9f608f3597e7207864fe3ad4f2bf57c7254ee397758ebb2830055892729
+IDENTICAL figure_3.ai aab6d9f608f3597e7207864fe3ad4f2bf57c7254ee397758ebb2830055892729
+IDENTICAL figure_3.svg 65c46b132c4651a0e249914258d70b7f1c9a76bc4e550559a5f94d37571c3b37
+IDENTICAL figure_3_montage.pdf da069bc2f7f34076d328d64018489d5235d99aea9f9b1dbdee22f18498f495df
+IDENTICAL figure_3_montage.ai da069bc2f7f34076d328d64018489d5235d99aea9f9b1dbdee22f18498f495df
+IDENTICAL figure_3_montage.svg 7d11ec54cd116e96b07cef3d7221be21a7c1f87fece67be828bf42434e45d6bf
+IDENTICAL supp_figure_4.pdf f0efe371234b20bf08563c877834f265926ebbca04816098b97d87c63da872e1
+IDENTICAL supp_figure_4.ai f0efe371234b20bf08563c877834f265926ebbca04816098b97d87c63da872e1
+IDENTICAL supp_figure_4.svg 5e916c3f5e09e056d343566362078b01b38bc8b5e8b71bf0ea588efd44f03b9b
+IDENTICAL supp_figure_4_page1.pdf 544ef09cb9c8d9d54534204c0174bc96359a601c0375195efd41b86fe73ec3e2
+IDENTICAL supp_figure_4_page2.pdf a23320ca2bfaff868d840ae4a03d008c9933df5b982d07ce2c3e8dd3952052af
+IDENTICAL supp_figure_4_page2.svg 5fd27691e64378d24974a21b82ef15ef3b0d6d674d15bdb321d0723223af2ddf
+IDENTICAL supp_figure_4_page3.pdf cb160ee9d6c3b8b9c029b19b49b40b0dd3902358b6ed67fb0fb7e5347c7352e2
+IDENTICAL supp_figure_4_page3.svg 9af447db858b10b6c53fd15bb9c1e3ad83e540cdb5bb3ada3fa35b636593ec21
+IDENTICAL supp_figure_4_page4.pdf 49722ed7048a341f739a1793f0e9627b8d65bfda2dc2a081c4f8382981550072
+IDENTICAL supp_figure_4_page4.svg 2d21e21e05cfb30fcd49bf2cf0d39a205285014b39e18144fad3d747101e1253
+
+=== s5: output
+figrepo 8f7b9936f0ac0a0a590185dcfbbcfed9178132cd
+Checked 48 packages in 0.43ms
+python 3.13.12 mpl 3.11.1 numpy 2.5.2 pandas 2.3.3 skimage 0.26.0 pypdf 6.16.2
+font Arial /mnt/c/Windows/Fonts/arial.ttf 5f9f2d8104ad5e69e1be8107224063dc8c36f9e24680b2f9be324244c0b424a1
+supp-figure-5 built in 22 s
+membrane-perimeter-review built in 13 s
+IDENTICAL supp_figure_5.pdf 380a8ac99980338fadbef225edf0bae941bef47c2b21358c8f25bac85bb0b455
+IDENTICAL supp_figure_5.ai 380a8ac99980338fadbef225edf0bae941bef47c2b21358c8f25bac85bb0b455
+IDENTICAL supp_figure_5_page1.pdf 9a33afa10c905c2987a47fff1c7dd3311da0cee044849c86cc7d15df3efe5dc8
+IDENTICAL supp_figure_5_page2.pdf 2571f32df11992b774bb8b9f0db37ab13cd34affa92894465250e7f0da8ff7fe
+IDENTICAL supp_figure_5_page3.pdf 18863de9294f2fef0172313f49cf70bb46b26477093c66c19dc515bf6b5b1842
+svg-bytes IDENTICAL supp_figure_5.svg published=5e992072e136f2a55d683b7574509f585e1825f2dc46869c7936cbde6eb9a74a rebuilt=5e992072e136f2a55d683b7574509f585e1825f2dc46869c7936cbde6eb9a74a
+svg-bytes IDENTICAL supp_figure_5_page2.svg published=4bc742e0e6a4fc8c2ad0f01ab192c30368cb08b85c07fdb0c85d5583b85616b5 rebuilt=4bc742e0e6a4fc8c2ad0f01ab192c30368cb08b85c07fdb0c85d5583b85616b5
+svg-bytes IDENTICAL supp_figure_5_page3.svg published=4a7ff1691ff1fdefbbbe74d395b902d6f5dc874864fbfcb4faa6b17c03731a69 rebuilt=4a7ff1691ff1fdefbbbe74d395b902d6f5dc874864fbfcb4faa6b17c03731a69
+EQUAL normalised_sha256=26b696e9370cd775 <FIGREPO>/figures/supp_figure_5.svg
+EQUAL normalised_sha256=db5aea6a5b7986dd <FIGREPO>/figures/supp_figure_5_page2.svg
+EQUAL normalised_sha256=99ce5b0e4d70047a <FIGREPO>/figures/supp_figure_5_page3.svg
+IDENTICAL membrane_perimeter_review.pdf 6ea4c9dd6d8a500a69e6f7b23bc4329a85fe2ba00d463b982a6db6c0ecbbe8e6
+IDENTICAL membrane_perimeter_review.ai 6ea4c9dd6d8a500a69e6f7b23bc4329a85fe2ba00d463b982a6db6c0ecbbe8e6
+IDENTICAL membrane_perimeter_review_page1.pdf 42ab2bc7b62ab544b82af5ced74b3f9ca5a06d80b40098f4d0b9e7e7844ee2ec
+IDENTICAL membrane_perimeter_review_page2.pdf e2cb18d468fa7b6630f045381062f78362d9a753061743e98177833abcf76f4e
+IDENTICAL membrane_perimeter_review_page3.pdf ce7aa4990861980cc70003eaaa506cf3cb0393c84008f0239d6807e521fba304
+svg-bytes IDENTICAL membrane_perimeter_review.svg published=78a1d550d97c86b27e689bf0c71666fd996d59aa1842a2128c7a48992bc7d7a5 rebuilt=78a1d550d97c86b27e689bf0c71666fd996d59aa1842a2128c7a48992bc7d7a5
+svg-bytes IDENTICAL membrane_perimeter_review_page2.svg published=13d098398c8c8ced329b77733828332ec854e0c31f830764d9c59b6337890e5c rebuilt=13d098398c8c8ced329b77733828332ec854e0c31f830764d9c59b6337890e5c
+svg-bytes IDENTICAL membrane_perimeter_review_page3.svg published=0ae5f1da813ab1b2e7d5f12f7c1b23ae6eb93b15e27873b49462fd2e738821ce rebuilt=0ae5f1da813ab1b2e7d5f12f7c1b23ae6eb93b15e27873b49462fd2e738821ce
+EQUAL normalised_sha256=7eb1252c98396aca <FIGREPO>/figures/membrane_perimeter_review.svg
+EQUAL normalised_sha256=a1915be2971cda20 <FIGREPO>/figures/membrane_perimeter_review_page2.svg
+EQUAL normalised_sha256=c0ec70a1d085b66a <FIGREPO>/figures/membrane_perimeter_review_page3.svg
+
+=== fig1: output
+figures repo 8f7b9936f0ac0a0a590185dcfbbcfed9178132cd 2026-11-17T04:16:20-08:00
+uv 0.12.1 (x86_64-unknown-linux-gnu)
+Checked 48 packages in 0.49ms
+python 3.13.12 matplotlib 3.11.1 numpy 2.5.2 pandas 2.3.3 scipy 1.18.1 scikit-image 0.26.0 tifffile 2026.8.23 pypdf 6.16.2 pypdfium2 5.13.0 pillow 12.3.0
+fa624b0053ad6047f652483932b0d08b221974321f67b6abd94f122b3b94d902  uv.lock
+wrote ai figure_1.ai, pdf figure_1.pdf, svg figure_1.svg into <FIGREPO>/results/2026-11-17/figure_1
+figure-1 elapsed=54.53 s maxrss=3740852 KB
+wrote <FIGREPO>/results/2026-11-17/graphical_abstract/graphical_abstract.pdf and 1200 × 1200 RGB TIFF/PNG at 300 dpi
+graphical-abstract elapsed=3.37 s maxrss=332760 KB
+{
+  "figure_1": {
+    ".pdf": {
+      "published_sha256": "908e571c6b0aacab509c721691612d62fbbd756322bb5e6268e1af138697cabb",
+      "rebuilt_sha256": "908e571c6b0aacab509c721691612d62fbbd756322bb5e6268e1af138697cabb",
+      "byte_identical": true,
+      "bytes_differing": 0,
+      "identical_after_masking_CreationDate": true,
+      "pages_pixel_identical_scale2": true,
+      "pixels_compared_scale2": 1561434,
+      "pages_pixel_identical_scale4": true,
+      "pixels_compared_scale4": 6242572
+    },
+    ".ai": {
+      "published_sha256": "908e571c6b0aacab509c721691612d62fbbd756322bb5e6268e1af138697cabb",
+      "rebuilt_sha256": "908e571c6b0aacab509c721691612d62fbbd756322bb5e6268e1af138697cabb",
+      "byte_identical": true,
+      "bytes_differing": 0,
+      "identical_after_masking_CreationDate": true,
+      "pages_pixel_identical_scale2": true,
+      "pixels_compared_scale2": 1561434,
+      "pages_pixel_identical_scale4": true,
+      "pixels_compared_scale4": 6242572
+    },
+    ".svg": {
+      "published_sha256": "4b16140b13d3d19ed55a9841c83cf53f3803108ba1b6a191e5586c9765f31f15",
+      "rebuilt_sha256": "4b16140b13d3d19ed55a9841c83cf53f3803108ba1b6a191e5586c9765f31f15",
+      "byte_identical": true,
+      "identical_after_date_and_clip_id_normalisation": true
+    },
+    "preview_png": {
+      "published_sha256": "38f2f1ff0898a888d6f77675c9506baf7164321c840a196b26969ace028e7e7f",
+      "rendered_from_rebuilt_pdf_pixel_identical": true,
+      "size_px": [
+        1400,
+        2245
+      ]
+    },
+    "rebuilt_provenance_outputs": {
+      "ai": {
+        "name": "figure_1.ai",
+        "sha256": "908e571c6b0aacab"
+      },
+      "pdf": {
+        "name": "figure_1.pdf",
+        "sha256": "908e571c6b0aacab"
+      },
+      "svg": {
+        "name": "figure_1.svg",
+        "sha256": "4b16140b13d3d19e"
+      }
+    }
+  },
+  "graphical_abstract": {
+    ".pdf": {
+      "published_sha256": "d8990d8e6675ef5e71ccb519bad13f720e9a28b7b918196633f43b87059b1d29",
+      "rebuilt_sha256": "d8990d8e6675ef5e71ccb519bad13f720e9a28b7b918196633f43b87059b1d29",
+      "byte_identical": true,
+      "bytes_differing": 0,
+      "identical_after_masking_CreationDate": true,
+      "pages_pixel_identical_scale2": true,
+      "pixels_compared_scale2": 331776,
+      "pages_pixel_identical_scale4": true,
+      "pixels_compared_scale4": 1327104
+    },
+    ".tif": {
+      "published_sha256": "9e2082e16eb6960131fd6ae8e5f4a1fc2487495a414d2d2c5986e6ef90b979dd",
+      "rebuilt_sha256": "9e2082e16eb6960131fd6ae8e5f4a1fc2487495a414d2d2c5986e6ef90b979dd",
+      "byte_identical": true,
+      "size_px": [
+        1200,
+        1200
+      ],
+      "mode": "RGB",
+      "dpi": [
+        300.0,
+        300.0
+      ],
+      "pixels_identical": true
+    },
+    "preview_png": {
+      "published_sha256": "83c867fcdabdd253287ca1c6a2e16aa94ef81a89e261f57d666e68d82d361858",
+      "rendered_from_rebuilt_pdf_pixel_identical": true,
+      "size_px": [
+        1400,
+        1400
+      ]
+    },
+    "rebuilt_provenance_outputs": {
+      ".pdf": {
+        "name": "graphical_abstract.pdf",
+        "sha256": "d8990d8e6675ef5e"
+      },
+      ".png": {
+        "name": "graphical_abstract.png",
+        "sha256": "c005ea482e902037"
+      },
+      ".tif": {
+        "name": "graphical_abstract.tif",
+        "sha256": "9e2082e16eb69601"
+      }
+    }
+  }
+}
+CONTENT IDENTICAL
+wrote ai figure_1.ai, pdf figure_1.pdf, svg figure_1.svg into <isolated tmp copy>/results/2026-11-17/figure_1
+wrote <isolated tmp copy>/results/2026-11-17/graphical_abstract/graphical_abstract.pdf and 1200 × 1200 RGB TIFF/PNG at 300 dpi
+PASS: isolated builds match current standard-build pixels: figure_1, graphical_abstract
+
+=== ga: output
+Checked 48 packages in 0.44ms
+wrote <FIGREPO>/results/2026-11-17/graphical_abstract/graphical_abstract.pdf and 1200 × 1200 RGB TIFF/PNG at 300 dpi
+graphical-abstract elapsed=2.77 s maxrss=330912 KB
+{
+  "graphical_abstract": {
+    ".pdf": {
+      "published_sha256": "d8990d8e6675ef5e71ccb519bad13f720e9a28b7b918196633f43b87059b1d29",
+      "rebuilt_sha256": "d8990d8e6675ef5e71ccb519bad13f720e9a28b7b918196633f43b87059b1d29",
+      "byte_identical": true,
+      "bytes_differing": 0,
+      "identical_after_masking_CreationDate": true,
+      "pages_pixel_identical_scale2": true,
+      "pixels_compared_scale2": 331776,
+      "pages_pixel_identical_scale4": true,
+      "pixels_compared_scale4": 1327104
+    },
+    ".tif": {
+      "published_sha256": "9e2082e16eb6960131fd6ae8e5f4a1fc2487495a414d2d2c5986e6ef90b979dd",
+      "rebuilt_sha256": "9e2082e16eb6960131fd6ae8e5f4a1fc2487495a414d2d2c5986e6ef90b979dd",
+      "byte_identical": true,
+      "size_px": [
+        1200,
+        1200
+      ],
+      "mode": "RGB",
+      "dpi": [
+        300.0,
+        300.0
+      ],
+      "pixels_identical": true
+    },
+    "preview_png": {
+      "published_sha256": "83c867fcdabdd253287ca1c6a2e16aa94ef81a89e261f57d666e68d82d361858",
+      "rendered_from_rebuilt_pdf_pixel_identical": true,
+      "size_px": [
+        1400,
+        1400
+      ]
+    },
+    "rebuilt_provenance_outputs": {
+      ".pdf": {
+        "name": "graphical_abstract.pdf",
+        "sha256": "d8990d8e6675ef5e"
+      },
+      ".png": {
+        "name": "graphical_abstract.png",
+        "sha256": "c005ea482e902037"
+      },
+      ".tif": {
+        "name": "graphical_abstract.tif",
+        "sha256": "9e2082e16eb69601"
+      }
+    }
+  }
+}
+CONTENT IDENTICAL
+
+=== fig1_out/build.log
+wrote ai figure_1.ai, pdf figure_1.pdf, svg figure_1.svg into <FIGREPO>/results/2026-11-17/figure_1
+figure-1 elapsed=54.53 s maxrss=3740852 KB
+wrote <FIGREPO>/results/2026-11-17/graphical_abstract/graphical_abstract.pdf and 1200 × 1200 RGB TIFF/PNG at 300 dpi
+graphical-abstract elapsed=3.37 s maxrss=332760 KB
+
+=== fig1_out/compare.out
+{
+  "figure_1": {
+    ".pdf": {
+      "published_sha256": "908e571c6b0aacab509c721691612d62fbbd756322bb5e6268e1af138697cabb",
+      "rebuilt_sha256": "908e571c6b0aacab509c721691612d62fbbd756322bb5e6268e1af138697cabb",
+      "byte_identical": true,
+      "bytes_differing": 0,
+      "identical_after_masking_CreationDate": true,
+      "pages_pixel_identical_scale2": true,
+      "pixels_compared_scale2": 1561434,
+      "pages_pixel_identical_scale4": true,
+      "pixels_compared_scale4": 6242572
+    },
+    ".ai": {
+      "published_sha256": "908e571c6b0aacab509c721691612d62fbbd756322bb5e6268e1af138697cabb",
+      "rebuilt_sha256": "908e571c6b0aacab509c721691612d62fbbd756322bb5e6268e1af138697cabb",
+      "byte_identical": true,
+      "bytes_differing": 0,
+      "identical_after_masking_CreationDate": true,
+      "pages_pixel_identical_scale2": true,
+      "pixels_compared_scale2": 1561434,
+      "pages_pixel_identical_scale4": true,
+      "pixels_compared_scale4": 6242572
+    },
+    ".svg": {
+      "published_sha256": "4b16140b13d3d19ed55a9841c83cf53f3803108ba1b6a191e5586c9765f31f15",
+      "rebuilt_sha256": "4b16140b13d3d19ed55a9841c83cf53f3803108ba1b6a191e5586c9765f31f15",
+      "byte_identical": true,
+      "identical_after_date_and_clip_id_normalisation": true
+    },
+    "preview_png": {
+      "published_sha256": "38f2f1ff0898a888d6f77675c9506baf7164321c840a196b26969ace028e7e7f",
+      "rendered_from_rebuilt_pdf_pixel_identical": true,
+      "size_px": [
+        1400,
+        2245
+      ]
+    },
+    "rebuilt_provenance_outputs": {
+      "ai": {
+        "name": "figure_1.ai",
+        "sha256": "908e571c6b0aacab"
+      },
+      "pdf": {
+        "name": "figure_1.pdf",
+        "sha256": "908e571c6b0aacab"
+      },
+      "svg": {
+        "name": "figure_1.svg",
+        "sha256": "4b16140b13d3d19e"
+      }
+    }
+  },
+  "graphical_abstract": {
+    ".pdf": {
+      "published_sha256": "d8990d8e6675ef5e71ccb519bad13f720e9a28b7b918196633f43b87059b1d29",
+      "rebuilt_sha256": "d8990d8e6675ef5e71ccb519bad13f720e9a28b7b918196633f43b87059b1d29",
+      "byte_identical": true,
+      "bytes_differing": 0,
+      "identical_after_masking_CreationDate": true,
+      "pages_pixel_identical_scale2": true,
+      "pixels_compared_scale2": 331776,
+      "pages_pixel_identical_scale4": true,
+      "pixels_compared_scale4": 1327104
+    },
+    ".tif": {
+      "published_sha256": "9e2082e16eb6960131fd6ae8e5f4a1fc2487495a414d2d2c5986e6ef90b979dd",
+      "rebuilt_sha256": "9e2082e16eb6960131fd6ae8e5f4a1fc2487495a414d2d2c5986e6ef90b979dd",
+      "byte_identical": true,
+      "size_px": [
+        1200,
+        1200
+      ],
+      "mode": "RGB",
+      "dpi": [
+        300.0,
+        300.0
+      ],
+      "pixels_identical": true
+    },
+    "preview_png": {
+      "published_sha256": "83c867fcdabdd253287ca1c6a2e16aa94ef81a89e261f57d666e68d82d361858",
+      "rendered_from_rebuilt_pdf_pixel_identical": true,
+      "size_px": [
+        1400,
+        1400
+      ]
+    },
+    "rebuilt_provenance_outputs": {
+      ".pdf": {
+        "name": "graphical_abstract.pdf",
+        "sha256": "d8990d8e6675ef5e"
+      },
+      ".png": {
+        "name": "graphical_abstract.png",
+        "sha256": "c005ea482e902037"
+      },
+      ".tif": {
+        "name": "graphical_abstract.tif",
+        "sha256": "9e2082e16eb69601"
+      }
+    }
+  }
+}
+CONTENT IDENTICAL
+
+=== fig1_out/crm_report.json
+{
+  "figure_repo_commit": "6ecee6540bef611c496cc23df5cb119e4e1c86b0",
+  "acquisition_drive_reads_forbidden": true,
+  "review_artwork_or_scripts_available_to_build": false,
+  "new_inference": false,
+  "figures": {
+    "figure_1": {
+      "command": "uv run bfs-figures figure-1",
+      "baseline": "results/2026-11-17/figure_1/figure_1.pdf",
+      "baseline_sha256": "908e571c6b0aacab509c721691612d62fbbd756322bb5e6268e1af138697cabb",
+      "rebuilt_sha256": "908e571c6b0aacab509c721691612d62fbbd756322bb5e6268e1af138697cabb",
+      "byte_identical": true,
+      "pixel_identical_at_144_dpi": true,
+      "artwork_check_errors": [],
+      "inputs": [
+        {
+          "path": "data/lattice_tracking_2026-10-06/rejoin_fix_full_2026-10-22/candidate_tracking_data.json.gz",
+          "sha256": "920d2ed8025da80c",
+          "bytes": 3779068
+        },
+        {
+          "path": "data/lattice_tracking_2026-10-06/rejoin_fix_full_2026-10-22/exclusion_transfer.csv",
+          "sha256": "dc5ded7692da7ed2",
+          "bytes": 90394
+        },
+        {
+          "path": "data/performance/october_2026/results/comparisons.csv",
+          "sha256": "16ec0d1e49ea2b35",
+          "bytes": 4001
+        },
+        {
+          "path": "data/performance/results.csv",
+          "sha256": "4282e4f69560f149",
+          "bytes": 3237
+        },
+        {
+          "path": "data/platform_examples/metadata.json",
+          "sha256": "c97a864e2b56195e",
+          "bytes": 60290
+        },
+        {
+          "path": "data/platform_examples/nikon_caax_volume.npz",
+          "sha256": "5c1458903e2addcf",
+          "bytes": 27231936
+        },
+        {
+          "path": "data/platform_examples/nikon_cells_3d.npz",
+          "sha256": "e8c92d86feb6f572",
+          "bytes": 28427889
+        },
+        {
+          "path": "data/platform_examples/nikon_classifier.json",
+          "sha256": "689f566155cb2e62",
+          "bytes": 3853
+        },
+        {
+          "path": "data/platform_examples/nikon_classifier_h2b_volume.npz",
+          "sha256": "e1eb9ebec92ec996",
+          "bytes": 20955118
+        },
+        {
+          "path": "data/platform_examples/nikon_classifier_nuclei_3d.npz",
+          "sha256": "2961a5e9464cb3df",
+          "bytes": 11875360
+        },
+        {
+          "path": "data/platform_examples/nikon_classifier_phenotypes.csv",
+          "sha256": "744cc486ef174760",
+          "bytes": 34332
+        },
+        {
+          "path": "data/platform_examples/nikon_classifier_xy.npz",
+          "sha256": "35c2e3a4094bf0a2",
+          "bytes": 674147
+        },
+        {
+          "path": "data/platform_examples/nikon_h2b_volume.npz",
+          "sha256": "3285c098a6fc125f",
+          "bytes": 25941752
+        },
+        {
+          "path": "data/platform_examples/nikon_nuclei_3d.npz",
+          "sha256": "d77b0834d7bc9475",
+          "bytes": 10408993
+        },
+        {
+          "path": "data/platform_examples/nikon_platform.json",
+          "sha256": "08fd5329a585cdc4",
+          "bytes": 6245
+        },
+        {
+          "path": "data/platform_examples/nikon_platform_xy.npz",
+          "sha256": "2c3c92e75a5cc7e0",
+          "bytes": 1237399
+        },
+        {
+          "path": "data/platform_examples/platform_division.json",
+          "sha256": "8812ec8af0bdfcdb",
+          "bytes": 3461
+        },
+        {
+          "path": "data/platform_examples/platform_division.npz",
+          "sha256": "6630dffa81d22129",
+          "bytes": 315765
+        },
+        {
+          "path": "data/platform_examples/restoration_blackref_volume.npz",
+          "sha256": "df44d5337d1a218c",
+          "bytes": 14483798
+        },
+        {
+          "path": "data/platform_examples/restoration_caax_blackref_volume.npz",
+          "sha256": "3b36cc4e8c6b9b96",
+          "bytes": 19467450
+        },
+        {
+          "path": "data/platform_examples/restoration_caax_denoised_volume.npz",
+          "sha256": "b0bbc86e76d75b6f",
+          "bytes": 35064570
+        },
+        {
+          "path": "data/platform_examples/restoration_caax_depth_volume.npz",
+          "sha256": "d1a1e07b221a90f8",
+          "bytes": 19514884
+        },
+        {
+          "path": "data/platform_examples/restoration_caax_raw_volume.npz",
+          "sha256": "5a3db34f8e57e9b0",
+          "bytes": 21238344
+        },
+        {
+          "path": "data/platform_examples/restoration_denoised_volume.npz",
+          "sha256": "29e870403ffcac27",
+          "bytes": 33605794
+        },
+        {
+          "path": "data/platform_examples/restoration_depth_volume.npz",
+          "sha256": "52ab8297e1bfa167",
+          "bytes": 14495523
+        },
+        {
+          "path": "data/platform_examples/restoration_raw_volume.npz",
+          "sha256": "667ba0c37d3ed583",
+          "bytes": 17040054
+        }
+      ]
+    },
+    "graphical_abstract": {
+      "command": "uv run bfs-figures graphical-abstract",
+      "baseline": "results/2026-11-17/graphical_abstract/graphical_abstract.pdf",
+      "baseline_sha256": "d8990d8e6675ef5e71ccb519bad13f720e9a28b7b918196633f43b87059b1d29",
+      "rebuilt_sha256": "d8990d8e6675ef5e71ccb519bad13f720e9a28b7b918196633f43b87059b1d29",
+      "byte_identical": true,
+      "pixel_identical_at_144_dpi": true,
+      "artwork_check_errors": [],
+      "inputs": [
+        {
+          "path": "data/abstract_modalities/metadata.json",
+          "sha256": "145d69486bac3705",
+          "bytes": 2944
+        },
+        {
+          "path": "data/abstract_modalities/tiles.npz",
+          "sha256": "195804179dba99ac",
+          "bytes": 3601493
+        }
+      ]
+    }
+  },
+  "runtime": {
+    "python": "3.13.12",
+    "platform": "Linux-6.18.54.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+    "packages": {
+      "numpy": "2.5.2",
+      "matplotlib": "3.11.1",
+      "pandas": "2.3.3",
+      "scipy": "1.18.1",
+      "scikit-image": "0.26.0",
+      "pypdf": "6.16.2",
+      "pypdfium2": "5.13.0",
+      "pillow": "12.3.0"
+    },
+    "uv_lock_sha256": "fa624b0053ad6047f652483932b0d08b221974321f67b6abd94f122b3b94d902",
+    "fonts": [
+      {
+        "family": "Arial",
+        "weight": "normal",
+        "style": "normal",
+        "filename": "arial.ttf",
+        "sha256": "5f9f2d8104ad5e69e1be8107224063dc8c36f9e24680b2f9be324244c0b424a1"
+      },
+      {
+        "family": "Arial",
+        "weight": "bold",
+        "style": "normal",
+        "filename": "arialbd.ttf",
+        "sha256": "3680a1bbffab914f36b27d5fd97b193de5bccfab882c41b41b5f8f99457b4820"
+      },
+      {
+        "family": "Arial",
+        "weight": "normal",
+        "style": "italic",
+        "filename": "ariali.ttf",
+        "sha256": "c30c71d614e143c0d4e42aaf04d9a1f50f90b365a2654eb3f2c6598e5655af08"
+      },
+      {
+        "family": "Arial",
+        "weight": "bold",
+        "style": "italic",
+        "filename": "arialbi.ttf",
+        "sha256": "77a0b63c5f73eb85923f10359e68b8fc768487ae88ad902a1ea21276954e205b"
+      }
+    ]
+  },
+  "scope": "Current standard-build pages, not archived pre-CRM review layouts."
+}
+
+=== fig1_out/crm_verify.out
+wrote ai figure_1.ai, pdf figure_1.pdf, svg figure_1.svg into <isolated tmp copy>/results/2026-11-17/figure_1
+wrote <isolated tmp copy>/results/2026-11-17/graphical_abstract/graphical_abstract.pdf and 1200 × 1200 RGB TIFF/PNG at 300 dpi
+PASS: isolated builds match current standard-build pixels: figure_1, graphical_abstract
+
+=== fig1_out/env.txt
+figures repo 8f7b9936f0ac0a0a590185dcfbbcfed9178132cd 2026-11-17T04:16:20-08:00
+uv 0.12.1 (x86_64-unknown-linux-gnu)
+python 3.13.12 matplotlib 3.11.1 numpy 2.5.2 pandas 2.3.3 scipy 1.18.1 scikit-image 0.26.0 tifffile 2026.8.23 pypdf 6.16.2 pypdfium2 5.13.0 pillow 12.3.0
+fa624b0053ad6047f652483932b0d08b221974321f67b6abd94f122b3b94d902  uv.lock
+
+=== ga_out/build.log
+wrote <FIGREPO>/results/2026-11-17/graphical_abstract/graphical_abstract.pdf and 1200 × 1200 RGB TIFF/PNG at 300 dpi
+graphical-abstract elapsed=2.77 s maxrss=330912 KB
+
+=== ga_out/compare.out
+{
+  "graphical_abstract": {
+    ".pdf": {
+      "published_sha256": "d8990d8e6675ef5e71ccb519bad13f720e9a28b7b918196633f43b87059b1d29",
+      "rebuilt_sha256": "d8990d8e6675ef5e71ccb519bad13f720e9a28b7b918196633f43b87059b1d29",
+      "byte_identical": true,
+      "bytes_differing": 0,
+      "identical_after_masking_CreationDate": true,
+      "pages_pixel_identical_scale2": true,
+      "pixels_compared_scale2": 331776,
+      "pages_pixel_identical_scale4": true,
+      "pixels_compared_scale4": 1327104
+    },
+    ".tif": {
+      "published_sha256": "9e2082e16eb6960131fd6ae8e5f4a1fc2487495a414d2d2c5986e6ef90b979dd",
+      "rebuilt_sha256": "9e2082e16eb6960131fd6ae8e5f4a1fc2487495a414d2d2c5986e6ef90b979dd",
+      "byte_identical": true,
+      "size_px": [
+        1200,
+        1200
+      ],
+      "mode": "RGB",
+      "dpi": [
+        300.0,
+        300.0
+      ],
+      "pixels_identical": true
+    },
+    "preview_png": {
+      "published_sha256": "83c867fcdabdd253287ca1c6a2e16aa94ef81a89e261f57d666e68d82d361858",
+      "rendered_from_rebuilt_pdf_pixel_identical": true,
+      "size_px": [
+        1400,
+        1400
+      ]
+    },
+    "rebuilt_provenance_outputs": {
+      ".pdf": {
+        "name": "graphical_abstract.pdf",
+        "sha256": "d8990d8e6675ef5e"
+      },
+      ".png": {
+        "name": "graphical_abstract.png",
+        "sha256": "c005ea482e902037"
+      },
+      ".tif": {
+        "name": "graphical_abstract.tif",
+        "sha256": "9e2082e16eb69601"
+      }
+    }
+  }
+}
+CONTENT IDENTICAL
+
+=== sha256sum -c reproducibility/common/figrepo_published.sha256 in <FIGREPO> after the guide scripts
+105 OK, 0 other lines
+
+=== performance bundle: performance/verification/run_all.sh (FIGREPO=<FIGREPO>, SCRATCH=<SCRATCH>)
+First run (04:55-04:57): the re-export of trt_reproducibility stopped with argparse's
+  reexport.py: error: unrecognized arguments: <FIGREPO> stage_trt_reproducibility trt_reproducibility_2026-10-22 <SCRATCH>
+because the clean repository's stage_trt_reproducibility.py main() parses sys.argv. reexport.py now runs main() with an
+empty argument list (DEST and AUDIT as its defaults) and sends each stager's audit to <SCRATCH>/<folder>_audit.
+Second run, after that fix, with a new SCRATCH; its summary:
+docs/segmentation-scaling-reproduction.json: CHANGED by the run; restore it with git
+Outputs in <SCRATCH>/out. Compared with the recorded files beside this script:
+  tier1_build.out: 11 lines differ (see <SCRATCH>/out/tier1_build.diff)
+  tier1_compare.out: 18 lines differ (see <SCRATCH>/out/tier1_compare.diff)
+  legend_numbers.out: equal
+  verify_sources.out: 31 lines differ (see <SCRATCH>/out/verify_sources.diff)
+  reexport.out: 37 lines differ (see <SCRATCH>/out/reexport.diff)
+  rederive_s10.out: equal
+  existing_checks.out: 32 lines differ (see <SCRATCH>/out/existing_checks.diff)
+exit 1 (1 is expected: legend_numbers.out has 6 FAIL lines for the S8 division-rate wording and one for
+the S9 attempt count; at FIGREPO_COMMIT verify_sources.out and existing_checks.out differ from their records,
+which were made against the earlier figures repository's layout: see ../EVIDENCE.md)
+perf run_all (rerun after reexport.py fix) exit=1 117 s
+("docs/segmentation-scaling-reproduction.json: CHANGED" is printed because the clean repository has no such file,
+so the before/after comparison finds nothing to compare; nothing in <FIGREPO> changed: git status empty.)
+Its tier1_build.out, tier1_compare.out and reexport.out replaced the records beside run_all.sh.
+
+=== README tier 1 in the same clone: scripts/rebuild.py, then the published-bytes check
+# start 2026-11-17T05:00:07-08:00  HEAD 8f7b9936f0ac0a0a590185dcfbbcfed9178132cd
+# status before (after the guide scripts and the performance bundle):
+Checked 48 packages in 0.47ms
++ uv run --frozen python scripts/rebuild.py   (BFS_REPO unset)
+# rebuild.py exit=0  924 s
+# status after rebuild.py (empty = every tracked file rewritten byte-identical):
+# git diff --stat:
+# figures/ files: 176
+# end 2026-11-17T05:15:33-08:00
+# after scripts/rebuild.py: (cd <FIGREPO> && sha256sum -c reproducibility/common/figrepo_published.sha256), the 146-entry list committed with this record
+#   146 OK, 0 other lines
+# and every one of the 176 files under figures/ has the build commit's sha256 after the rebuild (each was rewritten; git status empty)

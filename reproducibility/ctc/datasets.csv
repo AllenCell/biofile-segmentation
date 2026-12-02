@@ -1,0 +1,41 @@
+dataset,seq,dim,split_folder,split_role,in_38_table,ctc_root_published,detections,voxel_scale_um,scale_arg,bfs_link_model,bfs_link_model_sha256,hoct_training_dataset
+Fluo-C3DH-A549,01,3D,training,already_used_for_development,true,/mnt/f/BFS_tracking_figure/CTC/training,st,1.0 0.126 0.126,,default,7c8158a6aea9c17c52d857f48a99c65ba3165e86f8b17e08bab897e925ea6ac6,true
+Fluo-C3DH-A549,02,3D,training,already_used_for_development,true,/mnt/f/BFS_tracking_figure/CTC/training,st,1.0 0.126 0.126,,default,7c8158a6aea9c17c52d857f48a99c65ba3165e86f8b17e08bab897e925ea6ac6,true
+Fluo-N3DH-CHO,01,3D,training,already_used_for_development,true,/mnt/f/BFS_tracking_figure/CTC/training,st,1.0 0.202 0.202,,default,7c8158a6aea9c17c52d857f48a99c65ba3165e86f8b17e08bab897e925ea6ac6,true
+Fluo-N3DH-CHO,02,3D,training,already_used_for_development,true,/mnt/f/BFS_tracking_figure/CTC/training,st,1.0 0.202 0.202,,default,7c8158a6aea9c17c52d857f48a99c65ba3165e86f8b17e08bab897e925ea6ac6,true
+Fluo-C3DL-MDA231,01,3D,training,already_used_for_development,true,/mnt/f/BFS_tracking_figure/CTC/training,st,6.0 1.242 1.242,,lodo_Fluo-C3DL-MDA231.json,eb45c12877ac7713a8894420cfc5713c07a191094b3a3a8eea143fd019bebaac,true
+Fluo-C3DL-MDA231,02,3D,training,already_used_for_development,true,/mnt/f/BFS_tracking_figure/CTC/training,st,6.0 1.242 1.242,,lodo_Fluo-C3DL-MDA231.json,eb45c12877ac7713a8894420cfc5713c07a191094b3a3a8eea143fd019bebaac,true
+Fluo-N3DH-SIM+,01,3D,training,already_used_for_development,true,/mnt/f/BFS_tracking_figure/CTC/training,tra,0.2 0.125 0.125,,lodo_Fluo-N3DH-SIM+.json,27d7dff4d89f5c30857fbbba573ce1bbc3c754a12a18d1cf78b51bf09f6a458c,true
+Fluo-N3DH-SIM+,02,3D,training,already_used_for_development,true,/mnt/f/BFS_tracking_figure/CTC/training,tra,0.2 0.125 0.125,,lodo_Fluo-N3DH-SIM+.json,27d7dff4d89f5c30857fbbba573ce1bbc3c754a12a18d1cf78b51bf09f6a458c,true
+Fluo-N3DH-CE,01,3D,training,already_used_for_development,true,/mnt/f/BFS_tracking_figure/CTC/training,st,1.0 0.09 0.09,,lodo_Fluo-N3DH-CE.json,781a1794baefc2f07066608716a965380759b737cd7ed40116e1307361652976,true
+Fluo-N3DH-CE,02,3D,training,already_used_for_development,true,/mnt/f/BFS_tracking_figure/CTC/training,st,1.0 0.09 0.09,,lodo_Fluo-N3DH-CE.json,781a1794baefc2f07066608716a965380759b737cd7ed40116e1307361652976,true
+BF-C2DL-HSC,01,2D,dev,development,true,/mnt/f/BFS_tracking_figure/CTC/dev,st,0.645 0.645,,lodo_BF-C2DL-HSC.json,03db07824b390ebe78aa3868987c18ba9e78855d64d9c900454fd130e6ccf4d0,true
+BF-C2DL-HSC,02,2D,dev,development,true,/mnt/f/BFS_tracking_figure/CTC/dev,st,0.645 0.645,,lodo_BF-C2DL-HSC.json,03db07824b390ebe78aa3868987c18ba9e78855d64d9c900454fd130e6ccf4d0,true
+Fluo-N2DH-SIM+,01,2D,dev,development,true,/mnt/f/BFS_tracking_figure/CTC/dev,tra,0.125 0.125,,lodo_Fluo-N2DH-SIM+.json,d78ddc970f4ab62e30bb225af88491c7a8654634e4b4a7ac411fe7ba9bbd6649,true
+Fluo-N2DH-SIM+,02,2D,dev,development,true,/mnt/f/BFS_tracking_figure/CTC/dev,tra,0.125 0.125,,lodo_Fluo-N2DH-SIM+.json,d78ddc970f4ab62e30bb225af88491c7a8654634e4b4a7ac411fe7ba9bbd6649,true
+Fluo-N2DL-HeLa,01,2D,dev,development,true,/mnt/f/BFS_tracking_figure/CTC/dev,st,0.645 0.645,,lodo_Fluo-N2DL-HeLa.json,c60183d749604777ee6a6f215f6e74ed2f0781b17c7e2874b39121b45c31d713,true
+Fluo-N2DL-HeLa,02,2D,dev,development,true,/mnt/f/BFS_tracking_figure/CTC/dev,st,0.645 0.645,,lodo_Fluo-N2DL-HeLa.json,c60183d749604777ee6a6f215f6e74ed2f0781b17c7e2874b39121b45c31d713,true
+PhC-C2DH-U373,01,2D,dev,development,true,/mnt/f/BFS_tracking_figure/CTC/dev,st,0.65 0.65,,default,7c8158a6aea9c17c52d857f48a99c65ba3165e86f8b17e08bab897e925ea6ac6,true
+PhC-C2DH-U373,02,2D,dev,development,true,/mnt/f/BFS_tracking_figure/CTC/dev,st,0.65 0.65,,default,7c8158a6aea9c17c52d857f48a99c65ba3165e86f8b17e08bab897e925ea6ac6,true
+PhC-C2DL-PSC,01,2D,dev,development,true,/mnt/f/BFS_tracking_figure/CTC/dev,st,1.6 1.6,,lodo_PhC-C2DL-PSC.json,f3b5241e8fc29f57e46c51d886cf73c5c1cfdf80e660aa5a090cdeb30f4f7f4a,true
+PhC-C2DL-PSC,02,2D,dev,development,true,/mnt/f/BFS_tracking_figure/CTC/dev,st,1.6 1.6,,lodo_PhC-C2DL-PSC.json,f3b5241e8fc29f57e46c51d886cf73c5c1cfdf80e660aa5a090cdeb30f4f7f4a,true
+Fluo-C3DH-A549-SIM,01,3D,heldout,heldout,true,/mnt/f/BFS_tracking_figure/CTC/heldout,tra,1.0 0.126 0.126,,default,7c8158a6aea9c17c52d857f48a99c65ba3165e86f8b17e08bab897e925ea6ac6,true
+Fluo-C3DH-A549-SIM,02,3D,heldout,heldout,true,/mnt/f/BFS_tracking_figure/CTC/heldout,tra,1.0 0.126 0.126,,default,7c8158a6aea9c17c52d857f48a99c65ba3165e86f8b17e08bab897e925ea6ac6,true
+Fluo-C3DH-H157,01,3D,heldout,heldout,true,/mnt/f/BFS_tracking_figure/CTC/heldout,st,0.5 0.126 0.126,,lodo_Fluo-C3DH-H157.json,f6041ee2561925aab47ace61d29d3572b632784ed20516ee869c60f167920496,true
+Fluo-C3DH-H157,02,3D,heldout,heldout,true,/mnt/f/BFS_tracking_figure/CTC/heldout,st,0.5 0.126 0.126,,lodo_Fluo-C3DH-H157.json,f6041ee2561925aab47ace61d29d3572b632784ed20516ee869c60f167920496,true
+Fluo-N3DL-DRO,01,3D,heldout,heldout,true,/mnt/f/BFS_tracking_figure/CTC/heldout,tra,2.03 0.406 0.406,,default,7c8158a6aea9c17c52d857f48a99c65ba3165e86f8b17e08bab897e925ea6ac6,false
+Fluo-N3DL-DRO,02,3D,heldout,heldout,true,/mnt/f/BFS_tracking_figure/CTC/heldout,tra,2.03 0.406 0.406,,default,7c8158a6aea9c17c52d857f48a99c65ba3165e86f8b17e08bab897e925ea6ac6,false
+BF-C2DL-MuSC,01,2D,heldout,heldout,true,/mnt/f/BFS_tracking_figure/CTC/heldout,st,0.645 0.645,,lodo_BF-C2DL-MuSC.json,443773cbcacc8aa5d01fca2da1b6bfa6bfddff48352cb8b72828774e22a307b8,true
+BF-C2DL-MuSC,02,2D,heldout,heldout,true,/mnt/f/BFS_tracking_figure/CTC/heldout,st,0.645 0.645,,lodo_BF-C2DL-MuSC.json,443773cbcacc8aa5d01fca2da1b6bfa6bfddff48352cb8b72828774e22a307b8,true
+DIC-C2DH-HeLa,01,2D,heldout,heldout,true,/mnt/f/BFS_tracking_figure/CTC/heldout,st,0.19 0.19,,lodo_DIC-C2DH-HeLa.json,d3c5940739ad4f6105c7e021bf2504faa47888488bd5720ab49006e19d82bc4e,true
+DIC-C2DH-HeLa,02,2D,heldout,heldout,true,/mnt/f/BFS_tracking_figure/CTC/heldout,st,0.19 0.19,,lodo_DIC-C2DH-HeLa.json,d3c5940739ad4f6105c7e021bf2504faa47888488bd5720ab49006e19d82bc4e,true
+Fluo-C2DL-Huh7,01,2D,heldout,heldout,true,/mnt/f/BFS_tracking_figure/CTC/heldout,tra,0.65 0.65,,default,7c8158a6aea9c17c52d857f48a99c65ba3165e86f8b17e08bab897e925ea6ac6,false
+Fluo-C2DL-Huh7,02,2D,heldout,heldout,true,/mnt/f/BFS_tracking_figure/CTC/heldout,tra,0.65 0.65,,default,7c8158a6aea9c17c52d857f48a99c65ba3165e86f8b17e08bab897e925ea6ac6,false
+Fluo-C2DL-MSC,01,2D,heldout,heldout,true,/mnt/f/BFS_tracking_figure/CTC/heldout,st,0.3 0.3,,default,7c8158a6aea9c17c52d857f48a99c65ba3165e86f8b17e08bab897e925ea6ac6,true
+Fluo-C2DL-MSC,02,2D,heldout,heldout,true,/mnt/f/BFS_tracking_figure/CTC/heldout,st,0.3977 0.3977,,default,7c8158a6aea9c17c52d857f48a99c65ba3165e86f8b17e08bab897e925ea6ac6,true
+Fluo-N2DH-GOWT1,01,2D,heldout,heldout,true,/mnt/f/BFS_tracking_figure/CTC/heldout,st,0.24 0.24,,default,7c8158a6aea9c17c52d857f48a99c65ba3165e86f8b17e08bab897e925ea6ac6,true
+Fluo-N2DH-GOWT1,02,2D,heldout,heldout,true,/mnt/f/BFS_tracking_figure/CTC/heldout,st,0.24 0.24,,default,7c8158a6aea9c17c52d857f48a99c65ba3165e86f8b17e08bab897e925ea6ac6,true
+Fluo-N3DL-TRIC,01,3D,heldout,heldout,true,/mnt/d/BFS_tracking_figure/CTC/heldout,tra,1.0 1.0 1.0,1 1 1,default,7c8158a6aea9c17c52d857f48a99c65ba3165e86f8b17e08bab897e925ea6ac6,false
+Fluo-N3DL-TRIC,02,3D,heldout,heldout,true,/mnt/d/BFS_tracking_figure/CTC/heldout,tra,1.0 1.0 1.0,1 1 1,default,7c8158a6aea9c17c52d857f48a99c65ba3165e86f8b17e08bab897e925ea6ac6,false
+Fluo-N3DL-TRIF,01,3D,dev,heldout_final,false,/mnt/d/BFS_tracking_figure/CTC/dev,tra,0.38 0.38 0.38,0.38 0.38 0.38,default,7c8158a6aea9c17c52d857f48a99c65ba3165e86f8b17e08bab897e925ea6ac6,false
+Fluo-N3DL-TRIF,02,3D,dev,heldout_final,false,/mnt/d/BFS_tracking_figure/CTC/dev,tra,0.38 0.38 0.38,0.38 0.38 0.38,default,7c8158a6aea9c17c52d857f48a99c65ba3165e86f8b17e08bab897e925ea6ac6,false

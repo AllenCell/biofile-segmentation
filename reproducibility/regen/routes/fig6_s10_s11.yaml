@@ -1,0 +1,126 @@
+# Figure 6 / S11 (Liberali organoid) and Figure S10 A/B/C on Beaker, release-latest image, one job at a time.
+# fig6_s10_s11.md (next to this file) explains each route, what it reproduces, the estimates and what is not covered.
+# Already in validation.yaml and not repeated here: fig6_window (the smoke test), fig6_ft_dn (the denoised BFS arm)
+# and s10a_F (S10 A variant F). This file adds the raw BFS arm, HOCT on both regenerated arms, the S11 comparison and
+# v9 figure re-run, the whole S10 A/B sweep and the S10 C TensorRT-rebuild arms.
+#   - {local:<route>} is a route's kept local copy of its delivered outputs (regen.py); the S11DN/S11RAW/S10C_DN vars
+#     hold such references so that `plan-all` can point them at local stand-ins with --var (fig6_s10_s11.md).
+#   - Group job scripts and post helpers are in ../jobs/fig6_s10_s11/. Post commands write through post_to_run.sh:
+#     a new folder delivered into the route's own VAST run folder as one subfolder (with its own SHA256SUMS).
+#   - Inputs are read from the VAST archive (${VAST_ARCHIVE} = $BFS_REPRO_VAST_MOUNT/BFS_paper_2026); HOCT's model
+#     from its public release URL. The arms' own folders on D: are not archived; validation.yaml says which
+#     byte-identical archive copies stand in for their CSVs, file lists and weights.
+group: fig6_s10_s11
+vars:
+  R: reproducibility
+  J: reproducibility/regen/jobs/fig6_s10_s11
+  BAKED: /app/models/segmentation_models
+  G15: ${VAST_ARCHIVE}/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking
+  G6: ${VAST_ARCHIVE}/Fig6_S1_S8-S11_TableS4_organoid_and_scaling
+  F6: ${G6}/inputs/BFS2_Projects/Project_Liberali_Organoid/sweeps/finetune/regen
+  F6DN_CSV: ${F6}/timing_idle/fig6_ft_dn/configs/processing_parameters.csv
+  F6DN_LIST: ${F6}/timing_idle/fig6_ft_dn/paths_csv/file_list.csv
+  F6RAW_CSV: ${F6}/timing_idle/fig6_ft_raw/configs/processing_parameters.csv
+  F6RAW_LIST: ${F6}/timing_idle/fig6_ft_raw/paths_csv/file_list.csv
+  F6M: ${G6}/models/BFS_repro_main_20261027/republish_v5/s11/models/liberali_cpsam_v5_epoch_0070
+  ZARR: ${G6}/inputs/liberali_datasets/W1-P11/roi00/fused.ome.zarr
+  # made by ../jobs/fig6_s10_s11/make_hoct_env_tar.sh from $BFS_REPRO_ENV_HOCT (the image has no HOCT)
+  HOCT_TAR: ${G6}/scripts_and_settings/hoct_env/hoct_env.tar
+  # HOCT's default model, from the URL its registry names (hoct/_models.py; hoct_arms.sh checks the registry's sha256)
+  HOCT_MODEL: https://github.com/royerlab/hoct/releases/download/weights-v1/general_v1.pt
+  S11DN: '{local:fig6_ft_dn}'
+  S11RAW: '{local:fig6_ft_raw}'
+  S10C_DN: '{local:s10c_denoise}'
+  OCT: ${G15}/published_run_records/BFS2_perf_benchmark_20261022/project
+  # the raw and black-reference ND2s of S10, as archived with republish_v5/s10 (opened for metadata only)
+  S10ND2: ${G15}/regen_run_outputs/BFS_repro_main_20261027/republish_v5/s10/inputs/nd2
+  S10C_IN: ${G6}/inputs/BFS2_Projects/Project_Liberali_Organoid/sweeps/dncyto4_b1/preprocessed/FixedOffsetCorrected_Denoised_Crop/fused.ome_S0
+  SEGIN: preprocessed/FixedOffsetCorrected_Crop/fused.ome_S0
+  CMPPY: env CUDA_VISIBLE_DEVICES= ${BFS_REPRO_ENV_BFS2_TRT11}/bin/python -I
+  POST: bash reproducibility/regen/jobs/fig6_s10_s11/post_to_run.sh
+routes:
+  - name: fig6_ft_raw
+    figures: [Fig 6, S11 (raw BFS arm)]
+    after: [fig6_window]
+    plan: [--run, fig6_ft_raw, --stages, 'preprocess,segment', --stages, track,
+           --params, '${F6RAW_CSV}', --filelist, '${F6RAW_LIST}',
+           --upload, '${ZARR}', --zarr-timepoints, 1-600,
+           --upload, '${F6M}', --set, 'seg_model_nuc=${F6M}']
+    upload: 600 frames of the W1-P11 OME-Zarr + the fine-tuned cpsam weights (19.2 GB, as fig6_ft_dn); the published
+      raw arm's own CSV (differs from the denoised arm's in denoise_enabled and seg_roi_manual_threshold only)
+    out_gb_est: 15
+    gpu_hours_est: 10.5
+    post: ['${POST} {local} vs_local_and_published bash ${J}/fig6_arm_compare.sh raw {local}']
+
+  - name: fig6_hoct
+    figures: [Fig 6, S11 (HOCT arms; the comparison and the v9 figure re-run)]
+    after: [fig6_ft_dn, fig6_ft_raw]
+    plan: [--run, fig6_hoct, --stages, hoct, --allow-local,
+           --params, '${F6DN_CSV}', --filelist, '${F6DN_LIST}',
+           --set, 'seg_model_nuc=',
+           --upload, '${S11DN}/preprocessed/FixedOffsetCorrected_Denoised_Crop',
+           --upload, '${S11DN}/segmented/FixedOffsetCorrected_Denoised_Crop_3d_flows',
+           --upload, '${S11RAW}/preprocessed/FixedOffsetCorrected_Crop',
+           --upload, '${S11RAW}/segmented/FixedOffsetCorrected_Crop_3d_flows',
+           --upload, '${HOCT_TAR}', --upload, '${R}/common/hoct_cuda_first.py', --upload-url, '${HOCT_MODEL}',
+           --script, '${J}/hoct_arms.sh']
+    upload: both delivered BFS arms' images and masks from their local copies (denoised crop 16 GB, raw crop 9.9 GB,
+      masks 0.5 GB) + the HOCT env tar (8.7 GB) + hoct_cuda_first.py + HOCT's general_v1.pt (25 MB); no bfs batch call (the CSV and file list are the
+      denoised arm's, for the record; seg_model_nuc is blanked, nothing reads it)
+    out_gb_est: 2
+    gpu_hours_est: 0.6
+    post: ['${POST} {local} s11_compare bash ${J}/fig6_compare.sh ${S11DN} ${S11RAW} {local}',
+           '${POST} {local} fig6_ft_dn_vs_local_and_published bash ${J}/fig6_arm_compare.sh dn ${S11DN}']
+
+  - name: s10ab_sweep
+    slots: 1   # one GPU slot (12 CPUs / 90 GiB); runs beside another one-slot route
+    figures: [S10 A, S10 B, Table S4 (single-stack throughput), Fig 1D]
+    after: [s10a_F]
+    plan: [--run, s10ab_sweep, --stages, benchmark, --allow-local,
+           --params, '${OCT}/configs/base.csv',
+           --filelist, '${OCT}/paths_csv/file_list_20260825_115904.csv',
+           --upload-from-filelist,
+           --alias, '\\allen\programs\allencell\data\proj0\306\8e6\8b2\cc5\646\8e9\447\16d\69f\876\65=${S10ND2}',
+           --alias, '\\allen\programs\allencell\data\proj0\28e\25e\983\159\08c\488\045\965\dde\313\4d=${S10ND2}',
+           --project-dir, '${OCT}/preprocessed/Raw_Crop=preprocessed/Raw_Crop',
+           --project-dir, '${OCT}/preprocessed/BROffsetCorrected_Crop=preprocessed/BROffsetCorrected_Crop',
+           --project-dir, '${OCT}/preprocessed/BROffsetCorrected_AttenuationCorrected_Crop=preprocessed/BROffsetCorrected_AttenuationCorrected_Crop',
+           --project-dir, '${OCT}/preprocessed/LabelFree_Crop=preprocessed/LabelFree_Crop',
+           --set, 'seg_model_nuc=${BAKED}/nuclei/H2B_3D_compare_cpdino', --set, label_free_model_dir=models/labelfree,
+           --upload, scripts/benchmark_performance.py, --upload, '${J}/bench_cli.py',
+           --script, '${J}/s10ab_sweep.sh']
+    upload: the October 22 project's four preprocessed inputs (1.4 GB) + the raw and black-reference ND2s from the
+      republish_v5/s10 copies (8.6 GB, opened for metadata only) + benchmark_performance.py and bench_cli.py
+    out_gb_est: 5
+    gpu_hours_est: 3.0
+    post: ['${POST} {local} compare ${CMPPY} ${R}/regen_main/s10/compare.py --rerun-dir {local}/results --out-dir @OUT@']
+
+  - name: s10c_denoise
+    slots: 1   # one GPU slot (12 CPUs / 90 GiB); runs beside another one-slot route
+    figures: [S10 C (denoise arms), Table S4]
+    plan: [--run, s10c_denoise, --stages, preprocess,
+           --params, '${R}/performance/paper_params/s10c/dntest_a_processing_parameters.csv',
+           --filelist, '${R}/performance/paper_params/s10c/dntest_a_file_list.csv',
+           --upload, '${ZARR}', --zarr-timepoints, 1-3,
+           --script, '${J}/s10c_trt.sh']
+    upload: frames T1-T3 of the W1-P11 OME-Zarr (~0.1 GB)
+    out_gb_est: 1
+    gpu_hours_est: 0.4
+
+  - name: s10c_segment
+    slots: 1   # one GPU slot (12 CPUs / 90 GiB); runs beside another one-slot route
+    figures: [S10 C (segmentation arms), Table S4]
+    after: [s10c_denoise]
+    plan: [--run, s10c_segment, --stages, segment,
+           --params, '${R}/performance/paper_params/s10c/segtest_s1_processing_parameters.csv',
+           --filelist, '${R}/performance/paper_params/s10c/segtest_s1_file_list.csv',
+           --upload, '${ZARR}', --zarr-timepoints, 1-3,
+           --project-dir, '${S10C_IN}/fused.ome_S0_C0_T0001.tif=${SEGIN}/fused.ome_S0_C0_T0001.tif',
+           --project-dir, '${S10C_IN}/fused.ome_S0_C0_T0002.tif=${SEGIN}/fused.ome_S0_C0_T0002.tif',
+           --project-dir, '${S10C_IN}/fused.ome_S0_C0_T0003.tif=${SEGIN}/fused.ome_S0_C0_T0003.tif',
+           --script, '${J}/s10c_trt.sh']
+    upload: frames T1-T3 of the OME-Zarr + the published segmentation arms' three input frames (27 MB; the 10-13 arms
+      linked them from dncyto4_b1's denoised crop)
+    out_gb_est: 1
+    gpu_hours_est: 0.3
+    post: ['${POST} {local} s10c_compare ${CMPPY} ${J}/s10c_compare.py --dntest ${S10C_DN}/s10c/repro_dntest --segtest {local}/s10c/repro_segtest --out @OUT@']

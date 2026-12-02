@@ -1,0 +1,68 @@
+regen.py plan-all against the VAST mount (dry run: nothing uploaded, submitted or delivered), 2026-11-17
+================================================================================================
+
+Where   : the author's workstation (WSL2), \\allen\aics\bfs mounted at /allen/aics/bfs. BFS worktree = PR #841 with
+          the 2026-11-17 changes (vast_paths.tsv rebuilt from 00_index after the third VAST pass, 186,935 files;
+          tableS3_cases repointed); FIGREPO = `git archive` of the clean figures repository at f9b3e4d
+          (data/lattice_tracking_2026-10-06 only, the one folder a plan reads); BFS_REPRO_ENV_BASE = the
+          workstation's base conda Python (beaker-py); fresh, empty --state-dir folders. Release resolved: v2.41.0
+          (image derekt/bfs2-gpu-v2-41-0).
+Runs    : six `regen.py --state-dir <scratch>/state_<g> --var ... plan-all --only <routes>` groups in parallel,
+          01:48-02:04 PST (fig6_ft_dn and fig6_ft_raw alone, about 16 min each). Every group got the same --var
+          stand-ins, which only the routes named below read:
+            DATA_ROOT=/mnt/f/BFS_tracking_figure/CTC     the public CTC training data (s7_ctc; not on VAST by design)
+            S11DN, S11RAW = the published Figure 6 arms on VAST,
+              $BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/inputs/BFS2_Projects/
+              Project_Liberali_Organoid/sweeps/finetune/regen/fig6_ft_{dn,raw} (complete on VAST since 2026-11-17),
+              for {local:fig6_ft_dn} and {local:fig6_ft_raw} (fig6_hoct), as fig6_s10_s11.md describes
+            S1RUN = $BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/regen_run_outputs/
+              BFS_repro_main_20261027/republish_v5/s1/project, for {local:s1_segment} (s1_megaseg), as fig7_s1.md does
+          Post-step interpreters (BFS_REPRO_ENV_BFS2_T114, BFS_REPRO_ENV_ABLATION, ...) were set to placeholders: a
+          plan only substitutes them into the post commands, it does not run them.
+Result  : 39 of 39 routes plan with no problem. Against 2026-11-16 (35 of 39): tableS3_cases now reads the rule E
+          masks from the archived T3_4 case (repointed); s7_ctc plans once DATA_ROOT is given; fig6_hoct and
+          s1_megaseg plan with the documented stand-ins for an earlier route's delivered copy, which a fresh state
+          folder does not have. The --allow-local warnings are file-list cells naming raw acquisitions (\\allen,
+          FMS) or the raw lattice/OME-Zarr folders that BFS only uses as names, as before.
+
+Per route
+---------
+fig1_panel_b               OK; uploads 105.46 GB, out est 45 GB, job guard 200 GB free; collect cleans the run folder   [group e1]
+fig2_F2L_pre               OK; uploads 105.46 GB, out est 45 GB, job guard 200 GB free; collect cleans the run folder   [group e1]
+fig2_cpsam_raw             OK; uploads 14.51 GB, out est 16 GB, job guard 81 GB free; collect cleans the run folder   [group e1]
+fig3_F3L_pre               OK; uploads 261.00 GB, out est 125 GB, job guard 436 GB free; collect cleans the run folder   [group e1]
+fig3_cpsam_raw             OK; uploads 24.44 GB, out est 46 GB, job guard 120 GB free; collect cleans the run folder   [group e1]
+fig4_F3L_cpsam_br_atten    OK; uploads 21.21 GB, out est 24 GB, job guard 95 GB free; collect cleans the run folder   [group e1]
+fig6_window                OK; uploads 1.81 GB, out est 4 GB, job guard 56 GB free; collect cleans the run folder   [group e1]
+s1_run1                    OK; uploads 80.48 GB, out est 60 GB, job guard 190 GB free; collect --keep-storage (same run continues)   [group e2]
+s1_run3                    OK; uploads 0.00 GB, out est 10 GB, job guard 60 GB free; collect --keep-storage (same run continues)   [group e2]
+s1_segment                 OK; uploads 0.00 GB, out est 10 GB, job guard 60 GB free; collect cleans the run folder   [group e2]
+s10a_F                     OK; uploads 0.12 GB, out est 2 GB, job guard 52 GB free; collect cleans the run folder   [group e2]
+tableS3_rejoin_fix         OK; uploads 52.11 GB, out est 12 GB, job guard 114 GB free; collect cleans the run folder   [group e2]
+fig6_hoct                  OK; uploads 36.78 GB, out est 2 GB, job guard 89 GB free; collect cleans the run folder   [group e2]
+s10ab_sweep                OK; uploads 10.04 GB, out est 5 GB, job guard 65 GB free; collect cleans the run folder   [group e2]
+s10c_denoise               OK; uploads 0.04 GB, out est 1 GB, job guard 51 GB free; collect cleans the run folder   [group e2]
+s10c_segment               OK; uploads 0.07 GB, out est 1 GB, job guard 51 GB free; collect cleans the run folder   [group e2]
+fig2_rep_H_sam             OK; uploads 19.31 GB, out est 1 GB, job guard 70 GB free; collect --keep-storage (same run continues)   [group a]
+fig2_rep_L_sam             OK; uploads 8.87 GB, out est 1 GB, job guard 60 GB free; collect --keep-storage (same run continues)   [group a]
+fig2_rep_dino              OK; uploads 1.56 GB, out est 2 GB, job guard 54 GB free; collect cleans the run folder   [group a]
+fig3_rep_H                 OK; uploads 22.82 GB, out est 2 GB, job guard 75 GB free; collect --keep-storage (same run continues)   [group a]
+fig3_rep_L_cpsam           OK; uploads 42.49 GB, out est 3 GB, job guard 95 GB free; collect --keep-storage (same run continues)   [group a]
+fig3_rep_L_cpsam_v2        OK; uploads 0.00 GB, out est 4 GB, job guard 54 GB free; collect --keep-storage (same run continues)   [group a]
+fig3_rep_L_dino            OK; uploads 0.00 GB, out est 5 GB, job guard 55 GB free; collect --keep-storage (same run continues)   [group a]
+fig3_rep_s5                OK; uploads 0.00 GB, out est 5 GB, job guard 55 GB free; collect cleans the run folder   [group a]
+fig4_rep_F2                OK; uploads 24.65 GB, out est 1 GB, job guard 76 GB free; collect --keep-storage (same run continues)   [group a]
+fig4_rep_F3_dino           OK; uploads 64.60 GB, out est 2 GB, job guard 117 GB free; collect --keep-storage (same run continues)   [group a]
+fig4_rep_F3_sam_br         OK; uploads 1.22 GB, out est 3 GB, job guard 54 GB free; collect --keep-storage (same run continues)   [group a]
+fig4_rep_F3_sam_atten      OK; uploads 0.00 GB, out est 3 GB, job guard 53 GB free; collect cleans the run folder   [group a]
+tableS3_cases              OK; uploads 52.97 GB, out est 9 GB, job guard 112 GB free; collect cleans the run folder   [group b]
+s7_ctc                     OK; uploads 52.67 GB, out est 2 GB, job guard 105 GB free; collect cleans the run folder   [group b]
+fig1c_segment              OK; uploads 0.69 GB, out est 1 GB, job guard 52 GB free; collect --keep-storage (same run continues)   [group b]
+fig1c_classify             OK; uploads 0.00 GB, out est 1 GB, job guard 51 GB free; collect cleans the run folder   [group b]
+fig7_feat_raw              OK; uploads 159.87 GB, out est 2 GB, job guard 212 GB free; collect cleans the run folder   [group b]
+fig7_feat_br               OK; uploads 158.46 GB, out est 2 GB, job guard 210 GB free; collect cleans the run folder   [group b]
+fig7_feat_zatt             OK; uploads 151.29 GB, out est 2 GB, job guard 203 GB free; collect cleans the run folder   [group b]
+fig7_feat_den              OK; uploads 103.11 GB, out est 3 GB, job guard 156 GB free; collect cleans the run folder   [group b]
+s1_megaseg                 OK; uploads 0.36 GB, out est 1 GB, job guard 51 GB free; collect cleans the run folder   [group b]
+fig6_ft_dn                 OK; uploads 19.18 GB, out est 60 GB, job guard 129 GB free; collect cleans the run folder   [group c]
+fig6_ft_raw                OK; uploads 19.18 GB, out est 15 GB, job guard 84 GB free; collect cleans the run folder   [group d]

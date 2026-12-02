@@ -1,0 +1,32 @@
+F2_cpdino-vitb_raw_cellpose.csv idx 7574726886e06428 raw 57f58961ddc4ae62 LF 7574726886e06428 pinned 819c0e7f1addff93 -> jobs/F2_cpdino-vitb_raw_00/runs/F2-L-S24/processing_parameters.csv (LF-normalized)
+   keys: ['figure', 'note', 'seg_tile_grid', 'seg_tile_grid_halo', 'source', 'source_sha256', 'use']
+F2_cpdino-vitb_raw_anchored.csv idx 7574726886e06428 raw 57f58961ddc4ae62 LF 7574726886e06428 pinned 8204b6c58d65ab17 -> jobs/F2_cpdino-vitb_raw_00/runs/F2-L-S24/processing_parameters.csv (LF-normalized)
+   keys: ['figure', 'note', 'seg_tile_grid', 'seg_tile_grid_halo', 'source', 'source_sha256', 'use']
+F2_cpdino-vitb_restored_cellpose.csv idx 4d46adac17a2f401 raw b426b3cacea14d08 LF 4d46adac17a2f401 pinned fedd0a5ab85ea1f2 -> jobs/F2_cpdino-vitb_restored_00/runs/F2-L-S24/processing_parameters.csv (LF-normalized)
+   keys: ['figure', 'note', 'seg_tile_grid', 'seg_tile_grid_halo', 'source', 'source_sha256', 'use']
+F2_cpdino-vitb_restored_anchored.csv idx 4d46adac17a2f401 raw b426b3cacea14d08 LF 4d46adac17a2f401 pinned 1b024221763631a2 -> jobs/F2_cpdino-vitb_restored_00/runs/F2-L-S24/processing_parameters.csv (LF-normalized)
+   keys: ['figure', 'note', 'seg_tile_grid', 'seg_tile_grid_halo', 'source', 'source_sha256', 'use']
+F2_cpdino_raw_cellpose.csv idx c9053b8c24c7b949 raw fd895d7d8b415378 LF c9053b8c24c7b949 pinned adaf8698b8bcc318 -> jobs/F2_cpdino_raw_00/runs/F2-L-S24/processing_parameters.csv (LF-normalized)
+   keys: ['figure', 'note', 'seg_tile_grid', 'seg_tile_grid_halo', 'source', 'source_sha256', 'use']
+F2_cpdino_raw_anchored.csv idx c9053b8c24c7b949 raw fd895d7d8b415378 LF c9053b8c24c7b949 pinned 706d94025cd05ddf -> jobs/F2_cpdino_raw_00/runs/F2-L-S24/processing_parameters.csv (LF-normalized)
+   keys: ['figure', 'note', 'seg_tile_grid', 'seg_tile_grid_halo', 'source', 'source_sha256', 'use']
+F2_cpdino_restored_cellpose.csv idx 67e5b5fb447bd257 raw c2911e949001c5c7 LF 67e5b5fb447bd257 pinned 04809af8bac31564 -> jobs/F2_cpdino_restored_00/runs/F2-L-S24/processing_parameters.csv (LF-normalized)
+   keys: ['figure', 'note', 'seg_tile_grid', 'seg_tile_grid_halo', 'source', 'source_sha256', 'use']
+F2_cpdino_restored_anchored.csv idx 67e5b5fb447bd257 raw c2911e949001c5c7 LF 67e5b5fb447bd257 pinned fba9fafb8e97d357 -> jobs/F2_cpdino_restored_00/runs/F2-L-S24/processing_parameters.csv (LF-normalized)
+   keys: ['figure', 'note', 'seg_tile_grid', 'seg_tile_grid_halo', 'source', 'source_sha256', 'use']
+F2_cpsam_raw_cellpose.csv idx 885a98772c888eda raw 57cadaf1b0248115 LF 885a98772c888eda pinned 62106fdada15aaef -> jobs/F2_cpsam_raw_00/runs/F2-L-S24/processing_parameters.csv (LF-normalized)
+   keys: ['figure', 'note', 'seg_tile_grid', 'seg_tile_grid_halo', 'source', 'source_sha256', 'use']
+F2_cpsam_raw_anchored.csv idx 885a98772c888eda raw 57cadaf1b0248115 LF 885a98772c888eda pinned 779104b595478a79 -> jobs/F2_cpsam_raw_00/runs/F2-L-S24/processing_parameters.csv (LF-normalized)
+   keys: ['figure', 'note', 'seg_tile_grid', 'seg_tile_grid_halo', 'source', 'source_sha256', 'use']
+F2_cpsam_restored_cellpose.csv idx e0d51e90cbc40d37 raw ba9de2a38e5251b6 LF e0d51e90cbc40d37 pinned 4596d5232e6cbd3c -> jobs/F2_cpsam_restored_00/runs/F2-L-S24/processing_parameters.csv (LF-normalized)
+   keys: ['figure', 'note', 'seg_tile_grid', 'seg_tile_grid_halo', 'source', 'source_sha256', 'use']
+F2_cpsam_restored_anchored.csv idx e0d51e90cbc40d37 raw ba9de2a38e5251b6 LF e0d51e90cbc40d37 pinned cffe2dbe0a405c09 -> jobs/F2_cpsam_restored_00/runs/F2-L-S24/processing_parameters.csv (LF-normalized)
+   keys: ['figure', 'note', 'seg_tile_grid', 'seg_tile_grid_halo', 'source', 'source_sha256', 'use']
+F2_cpsam_v2_raw_cellpose.csv idx 93da71be77fd1e4f raw e662c3144339df88 LF 93da71be77fd1e4f pinned 91334b69e4e9492f -> jobs/F2_cpsam_v2_raw_00/runs/F2-L-S24/processing_parameters.csv (LF-normalized)
+   keys: ['figure', 'note', 'seg_tile_grid', 'seg_tile_grid_halo', 'source', 'source_sha256', 'use']
+F2_cpsam_v2_raw_anchored.csv idx 93da71be77fd1e4f raw e662c3144339df88 LF 93da71be77fd1e4f pinned 29de3079b8288b92 -> jobs/F2_cpsam_v2_raw_00/runs/F2-L-S24/processing_parameters.csv (LF-normalized)
+   keys: ['figure', 'note', 'seg_tile_grid', 'seg_tile_grid_halo', 'source', 'source_sha256', 'use']
+F2_cpsam_v2_restored_cellpose.csv idx 9d5278079b921c4a raw a5154a8c1c154dfa LF 9d5278079b921c4a pinned 37c3cb91e3430fa7 -> jobs/F2_cpsam_v2_restored_00/runs/F2-L-S24/processing_parameters.csv (LF-normalized)
+   keys: ['figure', 'note', 'seg_tile_grid', 'seg_tile_grid_halo', 'source', 'source_sha256', 'use']
+F2_cpsam_v2_restored_anchored.csv idx 9d5278079b921c4a raw a5154a8c1c154dfa LF 9d5278079b921c4a pinned 49d84a49d5508f25 -> jobs/F2_cpsam_v2_restored_00/runs/F2-L-S24/processing_parameters.csv (LF-normalized)
+   keys: ['figure', 'note', 'seg_tile_grid', 'seg_tile_grid_halo', 'source', 'source_sha256', 'use']

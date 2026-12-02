@@ -1,0 +1,52 @@
+{
+ "case_id": "fig4_F3_cpsam_br_30",
+ "published_job": "F3_cpsam_br_30",
+ "kind": "caax",
+ "model": "cpsam",
+ "stage": "br",
+ "sources": [
+  "/mnt/f/BFS_figure4_ablation_20260923/jobs/F3_cpsam_br_30"
+ ],
+ "records": [
+  [
+   0,
+   "F3-L-S05"
+  ],
+  [
+   0,
+   "F3-L-S06"
+  ],
+  [
+   0,
+   "F3-L-S07"
+  ],
+  [
+   0,
+   "F3-L-S08"
+  ],
+  [
+   0,
+   "F3-L-S09"
+  ],
+  [
+   0,
+   "F3-L-S10"
+  ],
+  [
+   0,
+   "F3-L-S11"
+  ],
+  [
+   0,
+   "F3-L-S12"
+  ],
+  [
+   0,
+   "F3-L-S13"
+  ],
+  [
+   0,
+   "F3-L-S14"
+  ]
+ ]
+}

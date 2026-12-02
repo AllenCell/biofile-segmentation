@@ -1,0 +1,8 @@
+figures repo: 8f7b9936f0ac0a0a590185dcfbbcfed9178132cd build: publish every display item from 6ecee65
+uv: uv 0.12.1 (x86_64-unknown-linux-gnu)
+Checked 48 packages in 0.49ms
+python 3.13.12 matplotlib 3.11.1 numpy 2.5.2 pandas 2.3.3 scipy 1.18.1
+bfs-figures supp-figure-8: exit 0 in 29 s
+bfs-figures supp-figure-9: exit 0 in 18 s
+bfs-figures supp-figure-10: exit 0 in 7 s
+bfs-figures build-supp-tables: exit 0 in 1 s

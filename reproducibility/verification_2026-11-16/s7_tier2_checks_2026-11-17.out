@@ -1,0 +1,75 @@
+# PY=<bfs2 env> bash reproducibility/ctc/verification/s7/tier2_checks.sh <figrepo at f9b3e4d: data/ctc_review_2026-10-22_current, data/related_supplements> <scratch>
+# 2026-11-17 02:21-02:22 PST, BFS_REPRO_VAST_MOUNT=/allen/aics/bfs, F_TRACKING_FIGURE unset (default /mnt/f/BFS_tracking_figure, read for CTC/ only)
+
+== 1. source score hashes (figures repo copy, D: run folder, source_audit.json)
+OK   scores_dev.csv d8b46bf66cdd9375e74a0896b8f358a515adcb81b19b7e651b45fd1dbea5c970
+OK   scores_heldout.csv 2be583da84f27c460688567725d49dae35d0482af82f04195c2ab16febf4a9af
+OK   scores_training.csv faa912e76a7504c598156448cc9941373b3822af903e3ae9791934337daf6c3b
+OK   scores_tric.csv 57ac81ab2023e4770804f8f20fdefa342853fdd204dc6c9ed054cdaf80339858
+
+== 2. build_tables.py on the S7 scores vs the S7 tables
+All n=38  CLB BFS 0.9357  HOCT 0.9320  W/T/L 19/13/6  BFS>=HOCT 32 (full precision 32)
+ 3D n=18  CLB BFS 0.9516  HOCT 0.9448  W/T/L 10/7/1  BFS>=HOCT 17 (full precision 17)
+ 2D n=20  CLB BFS 0.9214  HOCT 0.9205  W/T/L 9/6/5  BFS>=HOCT 15 (full precision 15)
+tables written to <scratch>/s7t2/s7_rebuild
+paired_scores: 38 rows x 23 shared columns, 0 mismatches, max float diff 0
+metric_summary: 27 rows x 7 shared columns, 0 mismatches, max float diff 3.83e-16
+exit 0 (as expected)
+-- negative control: published 175cfb187 BFS scores
+metric_summary: 27 rows x 7 shared columns, 36 mismatches, max float diff 0.000323
+exit 1 (as expected)
+
+== 3. fresh py-ctcmetrics score of PhC-C2DL-PSC 01
+result files: 301 in receipt, 0 hash mismatches
+OK   BC(0)        fresh=0.871304347826087 archived=0.871304347826087
+OK   BIO(0)       fresh=0.8591251009627865 archived=0.8591251009627865
+OK   CCA          fresh=0.9503974562798092 archived=0.9503974562798092
+OK   CT           fresh=0.6725844998292932 archived=0.6725844998292932
+OK   DET          fresh=0.9952943153649008 archived=0.9952943153649008
+OK   LNK          fresh=0.9852062002874492 archived=0.9852062002874492
+OK   OP_CLB(0)    fresh=0.9221656506251178 archived=0.9221656506251178
+OK   TF           fresh=0.9422140999159564 archived=0.9422140999159564
+OK   TRA          fresh=0.9939817124464644 archived=0.9939817124464644
+RESULT: IDENTICAL
+exit 0 (as expected)
+
+== 4. published hidden-test context (panels C, D)
+48 panel rows ({'Trackastra': 16, 'ByoTrack': 16, 'HOCT': 16}), 0 problems
+exit 0 (as expected)
+published_panel_scores.csv repo=4b43b011557c79a7790cb3ef2a79d23cd1fc031bca3a624a900750ecba1d588f review bundle=4b43b011557c79a7790cb3ef2a79d23cd1fc031bca3a624a900750ecba1d588f IDENTICAL
+
+== 5a. check_dryrun.sh (archived inputs, then a copy with one changed driver flag)
+BFS CTC: 38 commands IDENTICAL
+HOCT: 40 CLI calls IDENTICAL to the published logs
+exit 0 (as expected)
+<scratch>/s7t2/broken/ctc/verification/check_dryrun.sh: line 12: <scratch>/s7t2/broken/ctc/../common/repro_settings.sh: No such file or directory
+exit 1 (as expected)
+
+== 5b. build_tables.py --reference on the published runs, and its two failure paths
+ctc_paired_scores.csv: 0 differing cells; byte-identical: True
+ctc_metric_summary.csv: 0 differing cells; byte-identical: True
+trif_heldout_scores.csv: 0 differing cells; byte-identical: True
+REFERENCE: IDENTICAL
+exit 0 (as expected)
+REFERENCE: 3 cells differ (a missing or reshaped table counts as one)
+exit 1 (as expected)
+/allen/aics/bfs/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/trif_compact/out/hoct/scores.csv: expected method 'bfs' on every row, got ['hoct']
+exit 1 (as expected)
+
+== 5c. models/SHA256SUMS
+lodo/lodo_BF-C2DL-HSC.json: OK
+lodo/lodo_BF-C2DL-MuSC.json: OK
+lodo/lodo_DIC-C2DH-HeLa.json: OK
+lodo/lodo_Fluo-C3DH-H157.json: OK
+lodo/lodo_Fluo-C3DL-MDA231.json: OK
+lodo/lodo_Fluo-N2DH-SIM+.json: OK
+lodo/lodo_Fluo-N2DL-HeLa.json: OK
+lodo/lodo_Fluo-N3DH-CE.json: OK
+lodo/lodo_Fluo-N3DH-SIM+.json: OK
+lodo/lodo_PhC-C2DL-PSC.json: OK
+lodo/lodo_division.csv: OK
+div.parquet: OK
+lodo_eval.log: OK
+exit 0 (as expected)
+
+ALL: PASS

@@ -1,0 +1,15 @@
+# copy	source	mode (bytes = byte copy; lf = CRLF converted to LF)
+segmentation/F2_cpdino-vitb_raw_cellpose.csv	/mnt/d/BFS_tracking_figure/paper_params/fig2/F2_cpdino-vitb_raw_cellpose.csv	bytes
+segmentation/F2_cpdino-vitb_restored_cellpose.csv	/mnt/d/BFS_tracking_figure/paper_params/fig2/F2_cpdino-vitb_restored_cellpose.csv	bytes
+segmentation/F2_cpdino_raw_cellpose.csv	/mnt/d/BFS_tracking_figure/paper_params/fig2/F2_cpdino_raw_cellpose.csv	bytes
+segmentation/F2_cpdino_restored_cellpose.csv	/mnt/d/BFS_tracking_figure/paper_params/fig2/F2_cpdino_restored_cellpose.csv	bytes
+segmentation/F2_cpsam_raw_cellpose.csv	/mnt/d/BFS_tracking_figure/paper_params/fig2/F2_cpsam_raw_cellpose.csv	bytes
+segmentation/F2_cpsam_restored_cellpose.csv	/mnt/d/BFS_tracking_figure/paper_params/fig2/F2_cpsam_restored_cellpose.csv	bytes
+segmentation/F2_cpsam_v2_raw_cellpose.csv	/mnt/d/BFS_tracking_figure/paper_params/fig2/F2_cpsam_v2_raw_cellpose.csv	bytes
+segmentation/F2_cpsam_v2_restored_cellpose.csv	/mnt/d/BFS_tracking_figure/paper_params/fig2/F2_cpsam_v2_restored_cellpose.csv	bytes
+preprocessing/F2-H_raw_run_20260328_232002.csv	/mnt/f/Project_3.13_WinInstaller_allscenes_gui/configs/processing_parameters_20260328_232002.csv	bytes
+preprocessing/F2-H_br_br_atten_run_20260329_094350.csv	/mnt/f/Project_3.13_WinInstaller_allscenes_gui/configs/processing_parameters_20260329_094350.csv	bytes
+preprocessing/F2-H_restored_run_20260329_114406.csv	/mnt/f/Project_3.13_WinInstaller_allscenes_gui/configs/processing_parameters_20260329_114406.csv	bytes
+preprocessing/F2-L_all_stages_run_20260624_163345.csv	/mnt/f/single_tp_3500008568_20260501_25_5/configs/processing_parameters_20260624_163345.csv	bytes
+file_lists/F2-H_file_list_20260325_181524.csv	/mnt/f/Project_3.13_WinInstaller_allscenes_gui/paths_csv/file_list_20260325_181524.csv	lf
+file_lists/F2-L_file_list_20260624_163324.csv	/mnt/f/single_tp_3500008568_20260501_25_5/paths_csv/file_list_20260624_163324.csv	lf

@@ -1,0 +1,7 @@
+# s5_s18_h200 (chain s5_s18): files its items read that no earlier route of the chain uploads, as
+# paths inside the VAST archive (BFS_paper_2026). Written by make_lists.py; uploaded with
+# beaker_run.py plan --upload-tree to inputs/vast/<path>, linked back by job.sh (harness_paths.tsv).
+Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/inputs/Project_3.13_single tp_3.15%_488_40.7%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_3.15_40.6_S18/3500008161_20251118_Nikon1_3.15_40.6_S18_C0_T0001.tif
+Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/inputs/Project_3.13_single tp_3.15%_488_40.7%_640/preprocessed/Raw_Crop/3500008161_20251118_Nikon1_3.15_40.6_S18/3500008161_20251118_Nikon1_3.15_40.6_S18_C0_T0001.tif
+Fig6_S1_S8-S11_TableS4_organoid_and_scaling/published_run_records/seg_boundary_alignment_score/optimized/boundary_alignment_metric.py
+Fig6_S1_S8-S11_TableS4_organoid_and_scaling/published_run_records/seg_boundary_alignment_score/optimized/run_matched_benchmark.py

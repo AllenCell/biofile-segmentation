@@ -1,0 +1,16 @@
+{
+ "case_id": "fig4_D_F3_HS10_cpdino_br_atten_no_roi",
+ "published_job": "D_F3_HS10_cpdino_br_atten_no_roi",
+ "kind": "caax",
+ "model": "cpdino",
+ "stage": "br_atten",
+ "sources": [
+  "/mnt/f/BFS_figure4_ablation_20260923/diagnostics/roi_control_F3-H-S10/D_F3_HS10_cpdino_br_atten_no_roi"
+ ],
+ "records": [
+  [
+   0,
+   "F3-H-S10"
+  ]
+ ]
+}

@@ -1,0 +1,27 @@
+ds=BF-C2DL-HSC threshold=0.300 candidates=185 accepted_true=161 accepted_false=4 auc=0.878 auc_accepted=0.781 vetoed_false=1 vetoed_true=2 precision_before=0.976 precision_after=0.981
+ds=BF-C2DL-MuSC threshold=0.100 candidates=58 accepted_true=40 accepted_false=12 auc=0.967 auc_accepted=0.958 vetoed_false=3 vetoed_true=0 precision_before=0.769 precision_after=0.816
+ds=DIC-C2DH-HeLa threshold=0.300 candidates=15 accepted_true=12 accepted_false=3 auc=0.500 auc_accepted=0.500 vetoed_false=0 vetoed_true=0 precision_before=0.800 precision_after=0.800
+ds=Fluo-C3DH-H157 threshold=0.250 candidates=1 accepted_true=0 accepted_false=1 auc=nan auc_accepted=nan vetoed_false=0 vetoed_true=0 precision_before=0.000 precision_after=0.000
+ds=Fluo-C3DL-MDA231 threshold=0.300 candidates=3 accepted_true=0 accepted_false=2 auc=nan auc_accepted=nan vetoed_false=0 vetoed_true=0 precision_before=0.000 precision_after=0.000
+ds=Fluo-N2DH-SIM+ threshold=0.100 candidates=66 accepted_true=66 accepted_false=0 auc=nan auc_accepted=nan vetoed_false=0 vetoed_true=0 precision_before=1.000 precision_after=1.000
+ds=Fluo-N2DL-HeLa threshold=0.150 candidates=320 accepted_true=282 accepted_false=25 auc=0.751 auc_accepted=0.741 vetoed_false=2 vetoed_true=0 precision_before=0.919 precision_after=0.925
+ds=Fluo-N3DH-CE threshold=0.250 candidates=776 accepted_true=657 accepted_false=24 auc=0.948 auc_accepted=0.867 vetoed_false=3 vetoed_true=1 precision_before=0.965 precision_after=0.969
+ds=Fluo-N3DH-SIM+ threshold=0.150 candidates=77 accepted_true=77 accepted_false=0 auc=nan auc_accepted=nan vetoed_false=0 vetoed_true=0 precision_before=1.000 precision_after=1.000
+ds=PhC-C2DL-PSC threshold=0.150 candidates=1069 accepted_true=872 accepted_false=129 auc=0.807 auc_accepted=0.778 vetoed_false=9 vetoed_true=1 precision_before=0.871 precision_after=0.879
+ds=BF-C2DL-HSC near_tie_candidates=111795 auc=0.999 cost_auc=0.993 wrong_links_cost=47 wrong_links_model=103
+ds=BF-C2DL-MuSC near_tie_candidates=4387 auc=0.943 cost_auc=0.758 wrong_links_cost=154 wrong_links_model=174
+ds=DIC-C2DH-HeLa near_tie_candidates=1130 auc=0.999 cost_auc=0.987 wrong_links_cost=11 wrong_links_model=12
+ds=Fluo-C2DL-Huh7 near_tie_candidates=297 auc=1.000 cost_auc=0.977 wrong_links_cost=0 wrong_links_model=0
+ds=Fluo-C2DL-MSC near_tie_candidates=71 auc=1.000 cost_auc=0.895 wrong_links_cost=0 wrong_links_model=0
+ds=Fluo-C3DH-H157 near_tie_candidates=10 auc=0.857 cost_auc=0.810 wrong_links_cost=2 wrong_links_model=2
+ds=Fluo-C3DL-MDA231 near_tie_candidates=174 auc=0.969 cost_auc=0.862 wrong_links_cost=7 wrong_links_model=7
+ds=Fluo-N2DH-GOWT1 near_tie_candidates=29 auc=0.870 cost_auc=0.877 wrong_links_cost=4 wrong_links_model=4
+ds=Fluo-N2DH-SIM+ near_tie_candidates=464 auc=0.998 cost_auc=0.878 wrong_links_cost=1 wrong_links_model=1
+ds=Fluo-N2DL-HeLa near_tie_candidates=5423 auc=0.991 cost_auc=0.888 wrong_links_cost=79 wrong_links_model=76
+ds=Fluo-N3DH-CE near_tie_candidates=120254 auc=1.000 cost_auc=0.967 wrong_links_cost=172 wrong_links_model=161
+ds=Fluo-N3DH-CHO near_tie_candidates=75 auc=1.000 cost_auc=1.000 wrong_links_cost=1 wrong_links_model=1
+ds=Fluo-N3DH-SIM+ near_tie_candidates=440 auc=1.000 cost_auc=0.988 wrong_links_cost=0 wrong_links_model=0
+ds=Fluo-N3DL-DRO near_tie_candidates=709 auc=1.000 cost_auc=0.964 wrong_links_cost=0 wrong_links_model=0
+ds=Fluo-N3DL-TRIC near_tie_candidates=2698 auc=1.000 cost_auc=0.992 wrong_links_cost=0 wrong_links_model=0
+ds=PhC-C2DH-U373 near_tie_candidates=49 auc=0.928 cost_auc=0.796 wrong_links_cost=9 wrong_links_model=9
+ds=PhC-C2DL-PSC near_tie_candidates=40546 auc=0.997 cost_auc=0.952 wrong_links_cost=242 wrong_links_model=234

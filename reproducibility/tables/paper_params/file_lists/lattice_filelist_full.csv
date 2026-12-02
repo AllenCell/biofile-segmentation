@@ -1,0 +1,2 @@
+path,br_path,bead_path,scene_index,valid,selected,scenes,tp_start,tp_end,channels,crop_z_min,crop_z_max,crop_y_min,crop_y_max,crop_x_min,crop_x_max
+F:\Lattice_20260626_AICS61_H2B_2.34_3.13\stitched_with_metadata,,,0,True,True,Scene_0,100,299,1,8,710,210,1180,279,1293

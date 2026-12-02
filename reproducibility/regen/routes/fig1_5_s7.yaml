@@ -1,0 +1,144 @@
+# Figure 1 (C), Figure 5 (published-masks arm, scored), Table S3 (T3_1..T3_5) and Supplementary Figure S7 (CTC) on
+# Beaker, ported from the workstation regeneration republish_v5/{tables3,s7} (jobs/tables3.jobs, s7/run_s7.py) and
+# the Figure 1 guide (fig1_platform/README.md, panel C). Every route and what it does not cover: fig1_5_s7.md here.
+# Already in validation.yaml and not repeated: fig1_panel_b (Fig 1B), tableS3_rejoin_fix (Table S3 rejoin fix by
+# `bfs batch`), s10a_F (S10 A variant F, one of Fig 1D's eight rows; the other S10 A variants are the S10 group's).
+#
+# Job bodies the plain `bfs batch` calls cannot express run through `plan --script` (BEAKER.md "Steps"):
+#   jobs/fig1_5_s7/tables3_cases.sh  the five Table S3 cases of republish_v5/tables3, one after another
+#                                    (tables3_cases.py = regen_main/tables3/bin/track_worker.py with job paths)
+#   jobs/fig1_5_s7/s7_ctc.sh         reproducibility/ctc/run_bfs.sh ctc on the image (CPU), then the results only
+# Workstation post steps run through jobs/fig1_5_s7/post_into.py, which delivers what each writes into a new
+# subfolder <run folder>/post_<name>/ (own SHA256SUMS, sha256 re-read on VAST); the route's own local copy is only
+# read, so `repro_out.py remove-local` still checks out.
+# Inputs are read from the VAST archive (${VAST_ARCHIVE} = $BFS_REPRO_VAST_MOUNT/BFS_paper_2026), the figures
+# repository's receipts from $FIGREPO (a clone at FIGREPO_COMMIT), and the 18 public CTC training datasets from
+# $DATA_ROOT (ctc/run_bfs.sh's name: the CTC download laid out as training/ dev/ heldout/; the archive holds only
+# the held-out Fluo-N3DL-TRIC of the 19); see ../../common/repro_settings.env.
+group: fig1_5_s7
+vars:
+  R: reproducibility
+  J: reproducibility/regen/jobs/fig1_5_s7
+  BAKED: /app/models/segmentation_models
+  M5: FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows
+  G15: ${VAST_ARCHIVE}/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking
+  G24: ${VAST_ARCHIVE}/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks
+  # the published rule E masks (F:\Lattice_20260626_AICS61_H2B_2.34_3.13\testing\ruleE_bridgefix_merged, not archived
+  # under that name): the archive holds the same 200 files, same names and sha256, as the masks of the workstation
+  # republish's T3_4 case; its segmented/ folder holds only them, and is uploaded as inputs/segmented
+  T34: ${G15}/regen_run_outputs/BFS_repro_main_20261027/republish_v5/tables3/T3_4_original_pubmasks_main
+  LFI: ${G15}/inputs/Lattice_20260626_AICS61_H2B_2.34_3.13/preprocessed/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop/stitched_with_metadata_S0
+  RERUN: ${G15}/published_run_records/BFS_tracking_figure/exp/rerun_2.37.2_dualgpu
+  FIGDATA: ${FIGREPO}/data/lattice_tracking_2026-10-06
+  # the bfs2 tree at 8ec5ffe75 the T3_5 control tracks with: the archived copy of the 2026-11-11 run, identical to the
+  # run of record's republish_v5/tables3/tree_8ec5ffe75 (diff -r, 2026-11-16) but for the empty bfs2/scripts/__init__.py
+  # the archive does not hold
+  TREE8: ${G15}/published_run_records/BFS_repro_main_20261111/fig5/tree_8ec5ffe75
+  CTCF: ${DATA_ROOT}
+  CTCD: ${VAST_ARCHIVE}/CTC_Tracking_Data/BFS_tracking_figure/CTC/heldout
+  CAAXD: ${G24}/inputs/CAAX_FineTuning/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop
+  CROPS: preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop
+  SC: 3500008161_20251118_Nikon1_25.23_40.6
+  RF: ${G15}/models/CAAX_FineTuning/models/random_forest_classifier_20260814_084058.pkl
+  POST: ${BFS_REPRO_ENV_BASE}/bin/python -I reproducibility/regen/jobs/fig1_5_s7/post_into.py
+  FIGPY: ${FIGREPO}/.venv/bin/python -B
+  CPUPY: ${BFS_REPRO_ENV_BFS2_TRT11}/bin/python -I
+routes:
+  # Table S3 rows "BFS rejoin fix" (T3_1, + the T3_5 control), "BFS merge fix" (T3_2), "BFS rerun" (T3_3, tracking
+  # half) and "BFS original" (T3_4 = the Figure 5 guide's published-masks comparison arm); Figure 5's BFS arm (T3_1)
+  # and Figure 1 panel C's tracking inputs (compare.py stages them from T3_1). One upload of the 51 GB image stage
+  # serves all five. Post: compare.py (Table S3, the 44 Figure 5 legend numbers, object diffs, determinism, control)
+  # and the Figure 5 published-masks scoring chain (partial CTC, mapped review, the 92 published numbers) on T3_4.
+  - name: tableS3_cases
+    figures: [Table S3, Fig 5 BFS arm, Fig 5 published-masks arm, Fig 1C tracking]
+    plan: [--run, tableS3_cases, --stages, track, --allow-local,
+           --params, '${R}/tables/paper_params/tracking/rerun_2.37.2_dualgpu_processing_parameters.csv',
+           --filelist, '${R}/tables/paper_params/file_lists/lattice_filelist_full.csv',
+           --upload, '${LFI}', --upload, '${RERUN}/segmented/${M5}', --upload, '${T34}/segmented',
+           --upload, '${FIGDATA}/rejoin_fix_full_2026-10-22', --upload, '${FIGDATA}/merge_fix_full_2026-10-21',
+           --upload, '${TREE8}',
+           --upload, '${R}/tables/paper_params/tracking/rerun_2.37.2_dualgpu_processing_parameters.csv',
+           --upload, '${R}/tables/paper_params/file_lists/lattice_filelist_full.csv',
+           --upload, '${R}/fig5_lattice/paper_params/training/lattice_training_cellpose.csv',
+           --upload, '${R}/fig5_lattice/paper_params/training/lattice_filelist_full.csv',
+           --upload, '${J}/tables3_cases.py',
+           --set, 'track_bead_image_folder=${LFI}', --set, 'track_intensity_image_folder=${LFI}',
+           --set, 'track_masks_folder=segmented/${M5}',
+           --script, '${J}/tables3_cases.sh']
+    upload: the Figure 5 denoised stage (51.23 GB, 200 C1 images) + the 2.37.2 rerun masks (0.87 GB) + the rule E
+      published masks (0.84 GB) + the two archived receipts' folders (8 MB, $FIGREPO) + the 8ec5ffe75 bfs2 tree
+      (15 MB) + 4 pinned CSVs + the job script = 52.98 GB; outputs 5 cases x ~1.64 GB
+    out_gb_est: 9
+    gpu_hours_est: 5.5
+    post: ['${POST} --run-dir {out} --local {local} --sub post_tables3_compare -- ${FIGPY} ${J}/tables3_compare.py {local} {post_out}',
+           '${POST} --run-dir {out} --local {local} --sub post_fig5_pubmasks -- bash ${J}/fig5_pubmasks_score.sh {local}/tables3/T3_4_original_pubmasks_main pubmasks_beaker {post_out} {post_scratch}']
+
+  # Supplementary Figure S7: BFS tracking of the 38 CTC sequences (19 public datasets), the package's run_bfs.sh on
+  # the image's bfs2, CPU only (as S7 and the workstation rerun). The job holds the GPU slot without using the GPU.
+  # Post: scoring with py-ctcmetrics 1.3.3 (not in the image) and the rerun-vs-published report, regen_main/s7/compare.py.
+  - name: s7_ctc
+    figures: [S7, CTC benchmark tables]
+    plan: [--run, s7_ctc, --stages, track,
+           --params, '${J}/params/s7_no_project_params.csv', --filelist, '${J}/params/s7_no_files.csv',
+           --upload, '${CTCF}/training/Fluo-C3DH-A549', --upload, '${CTCF}/training/Fluo-C3DL-MDA231',
+           --upload, '${CTCF}/training/Fluo-N3DH-CE', --upload, '${CTCF}/training/Fluo-N3DH-CHO',
+           --upload, '${CTCF}/training/Fluo-N3DH-SIM+',
+           --upload, '${CTCF}/dev/BF-C2DL-HSC', --upload, '${CTCF}/dev/Fluo-N2DH-SIM+', --upload, '${CTCF}/dev/Fluo-N2DL-HeLa',
+           --upload, '${CTCF}/dev/PhC-C2DH-U373', --upload, '${CTCF}/dev/PhC-C2DL-PSC',
+           --upload, '${CTCF}/heldout/BF-C2DL-MuSC', --upload, '${CTCF}/heldout/DIC-C2DH-HeLa',
+           --upload, '${CTCF}/heldout/Fluo-C2DL-Huh7', --upload, '${CTCF}/heldout/Fluo-C2DL-MSC',
+           --upload, '${CTCF}/heldout/Fluo-C3DH-A549-SIM', --upload, '${CTCF}/heldout/Fluo-C3DH-H157',
+           --upload, '${CTCF}/heldout/Fluo-N2DH-GOWT1', --upload, '${CTCF}/heldout/Fluo-N3DL-DRO',
+           --upload, '${CTCD}/Fluo-N3DL-TRIC',
+           --upload, '${R}/ctc/run_bfs.sh', --upload, '${R}/ctc/datasets.csv', --upload, '${R}/ctc/data_manifest.sha256',
+           --upload, '${R}/ctc/models/lodo', --upload, scripts/benchmark_ctc_tracking.py, --upload, '${J}/s7_ctc.py',
+           --script, '${J}/s7_ctc.sh']
+    upload: the 19 public CTC training datasets of the 38 sequences (52.66 GB; 23.56 GB of it Fluo-N3DL-TRIC from the
+      archive, the rest from $DATA_ROOT) + the package's driver, datasets.csv, manifest and LODO link models + the
+      harness; outputs
+      ~0.8 GB (the staged copies of the inputs stay on the node's disk)
+    out_gb_est: 2
+    gpu_hours_est: 0.8
+    post: ['${POST} --run-dir {out} --local {local} --sub post_s7_score -- bash ${J}/s7_score.sh {local} {post_out} {post_scratch}']
+
+  # Figure 1 panel C (fluorescence and classification): segmentation of the two scenes the figure draws (S0, S8) from
+  # the published denoised crops of the high-irradiance acquisition, with the panel's pinned CSV (the closest backup,
+  # fig1_platform README) and the two checkpoints baked into the image (614022963be8 nuclei, f9807c3daf11 cells),
+  # then features + classification with the panel's feature CSV and the random-forest classifier the published run
+  # applied. Two routes of one run folder: the second starts from the first's masks.
+  - name: fig1c_segment
+    slots: 1   # one GPU slot (12 CPUs / 90 GiB); runs beside another one-slot route
+    figures: [Fig 1C fluorescence, Fig 1C classification]
+    plan: [--run, fig1c, --stages, segment, --allow-local,
+           --params, '${R}/fig1_platform/paper_params/panel_c/processing_parameters_backup_pre_segmeasure_175354.csv',
+           --filelist, '${J}/params/fig1c_file_list_S0_S8.csv',
+           --project-dir, '${CAAXD}/${SC}_S0=${CROPS}/${SC}_S0', --project-dir, '${CAAXD}/${SC}_S8=${CROPS}/${SC}_S8',
+           --set, 'seg_model_nuc=${BAKED}/nuclei/H2B_3D_compare_cpdino',
+           --set, 'seg_model_cyto=${BAKED}/cell/cpsam_20250930_083829',
+           --add, seg_tile_grid=cellpose, --set, br_path=, --set, bead_path=, --set, cls_model_file=]
+    upload: the S0 and S8 denoised crops (C0 CAAX, C1 H2B; 0.66 GB) from the archive (F:\CAAX_FineTuning)
+    out_gb_est: 1
+    gpu_hours_est: 0.3
+
+  - name: fig1c_classify
+    slots: 1   # one GPU slot (12 CPUs / 90 GiB); runs beside another one-slot route
+    figures: [Fig 1C classification]
+    after: [fig1c_segment]
+    same_run_as: fig1c_segment
+    plan: [--run, fig1c, --stages, 'features,classify', --allow-local,
+           --params, '${R}/fig1_platform/paper_params/panel_c/processing_parameters_20260825_073725.csv',
+           --filelist, '${J}/params/fig1c_file_list_S0_S8.csv',
+           --upload, '${RF}', --set, 'cls_model_file=${RF}', --add, seg_tile_grid=cellpose,
+           --set, 'seg_model_nuc=${BAKED}/nuclei/H2B_3D_compare_cpdino',
+           --set, 'seg_model_cyto=${BAKED}/cell/cpsam_20250930_083829',
+           --set, br_path=, --set, bead_path=, --set, cls_features_file=]
+    # cls_features_file: the panel's CSV names the table bare (BROffsetCorrected_..._features.csv), which the GUI
+    # finds under features/ but `bfs batch` opens relative to its working folder (/app), so classify failed on
+    # 2026-11-10 with "Features not found". Blank, `bfs batch` classifies the table this run's features stage wrote.
+    # The retry runs on the v2.40.0-cpfix image (see fig7_s1.yaml): the classifier reads 300 features, 291 of them cp_.
+    image: derekt/bfs2-gpu-v2-40-0-cpfix   # v2.40.0 + mahotas/tests kept, so CellProfiler features compute (see fig7_s1.yaml)
+    image_label: v2.40.0-cpfix
+    upload: the random-forest classifier (1.3 MB); reads the first route's crops and masks in the same run folder
+    out_gb_est: 1
+    gpu_hours_est: 0.2
+    post: ['${POST} --run-dir {out} --local {local} --sub post_fig1c_compare -- ${CPUPY} ${J}/fig1c_compare.py {local} {post_out}']

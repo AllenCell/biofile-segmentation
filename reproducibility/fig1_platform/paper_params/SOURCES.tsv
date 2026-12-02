@@ -1,0 +1,6 @@
+# Figure 1 parameter CSVs and file lists, pinned with ../../common/pin_params.py (CR removed; source hashes in SOURCES.out)
+panel_b/processing_parameters_20260624_163345.csv	/mnt/f/single_tp_3500008568_20260501_25_5/configs/processing_parameters_20260624_163345.csv
+panel_b/file_list_20260624_163324.csv	/mnt/f/single_tp_3500008568_20260501_25_5/paths_csv/file_list_20260624_163324.csv
+panel_c/processing_parameters_backup_pre_segmeasure_175354.csv	/mnt/f/CAAX_FineTuning/processing_parameters_backup_pre_segmeasure_175354.csv
+panel_c/processing_parameters_20260825_073725.csv	/mnt/f/CAAX_FineTuning/processing_parameters_20260825_073725.csv
+panel_c/file_list_20260325_181524_cloud_nd2path.csv	/mnt/f/CAAX_FineTuning/file_list_20260325_181524_cloud_nd2path.csv

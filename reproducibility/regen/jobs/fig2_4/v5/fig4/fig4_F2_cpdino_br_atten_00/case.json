@@ -1,0 +1,52 @@
+{
+ "case_id": "fig4_F2_cpdino_br_atten_00",
+ "published_job": "F2_cpdino_br_atten_00",
+ "kind": "nuclei",
+ "model": "cpdino",
+ "stage": "br_atten",
+ "sources": [
+  "/mnt/f/BFS_figure4_ablation_20260923/jobs/F2_cpdino_br_atten_00"
+ ],
+ "records": [
+  [
+   0,
+   "F2-H-S00"
+  ],
+  [
+   0,
+   "F2-H-S01"
+  ],
+  [
+   0,
+   "F2-H-S02"
+  ],
+  [
+   0,
+   "F2-H-S03"
+  ],
+  [
+   0,
+   "F2-H-S04"
+  ],
+  [
+   0,
+   "F2-H-S05"
+  ],
+  [
+   0,
+   "F2-H-S06"
+  ],
+  [
+   0,
+   "F2-H-S07"
+  ],
+  [
+   0,
+   "F2-H-S08"
+  ],
+  [
+   0,
+   "F2-H-S09"
+  ]
+ ]
+}

@@ -1,0 +1,1077 @@
+bfs2-paper-figures: tier-2 verification record (rebuilding from processed data on VAST)
+=========================================================================================
+
+Repository : build commit f9b3e4db27bf5890d2c9acd2d961ba8fafa36fb8, in fresh `git clone --no-local`
+             scratch clones ($W4/t2/repo for the scorers, $W4/t2/repo_stage for the run-folder routes)
+Archive    : \\allen\aics\bfs mounted at /allen/aics (9p drvfs), BFS_REPRO_VAST_MOUNT=/allen/aics/bfs
+Mount      : at 20:41 PST /allen did not exist. /allen was created at 21:04 (directory mtime) by a
+             mount made outside this worker, and it was mounted at the checks at 21:46 and 22:18.
+Date       : 2026-11-16, 21:50 to 22:31 PST. The S1 run copy ran from 22:00 to 22:13. Before the recorded
+             runs, `--help` was passed to each script to read its options. Four scripts have no
+             argparse, so --help ran them instead (stage_trt_reproducibility, stage_ooc_tracking_scaling,
+             stage_fresh_queue_tracking, stage_tom20_label_free). They ran in a separate scratch
+             clone ($W4/t2/clone) with the same blocker, and the outcomes were the same as below.
+Blocker    : the same drive blocker as tier 1, plus a read-only exception for
+             /allen/aics/bfs/BFS_paper_2026. Reads pass there; writes and mutations are refused.
+             It still refuses /mnt/*, /home/derekt and every other /allen path. ffmpeg was allowed
+             to read archive movies.
+VAST       : nothing was written. Every write or mutation the blocker saw under /allen was one
+             refused os.mkdir(exist_ok) of an existing folder, by rescore_perimeter_human_masks.py
+             (see R-5).
+
+Summary
+-------
+The README's run-folder route cannot be followed from VAST for any figure. Several of the scripts
+whose defaults read VAST reproduce their committed tables byte for byte. The display items rebuilt
+from those tables match the build commit.
+
+A. README "Rebuild from processed data on VAST", run-folder route (stage_from_run.py,
+   rebuild_from_run.py)
+FAIL  None of the 50 delivered runs in BFS_paper_2026/reproduction_runs/ has figures_stage/ (or
+      stage/) or a handoff.csv. So the README's first command,
+      `rebuild_from_run.py "$RUN" --out ...`, refuses every delivered run (shown with --dry-run on
+      2026-11-08_s1_megaseg_v2.40.0: "has no figures_stage or stage/ folder"). Its second command,
+      `stage_from_run.py`, needs a handoff.csv that none of them has. Three run folders elsewhere
+      on VAST do carry a handoff.csv; each one fails:
+  S1   Fig6_S1_S8-S11_TableS4_organoid_and_scaling/regen_run_outputs/BFS_repro_main_20261111/s1
+       Copied locally as the README says: 14 GB in 810 s (about 17 MB/s over 9p).
+       `stage_from_run.py <copy> --figure supp_figure_1` fails:
+       BfsRunError "project: missing image
+       preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/<scene>/<scene>_C1_T0001.tif".
+       The archived run kept only float_stats*.json in its preprocessed chains. Its TIFFs were
+       left out as duplicates of files already on VAST, so the run folder is not self-contained.
+  Fig5 Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/fig5
+       This copy holds the run records only (465 files, 18 MB). The projects named in handoff.csv,
+       T3_1_rejoin_fix_main and T3_2_merge_fix_main, hold no configs/, paths_csv/, segmented/ or
+       tracked/. The stager fails with "T3_2_merge_fix_main: no paths_csv/file_list.csv". The
+       segmented and tracked outputs are archived separately at
+       .../regen_run_outputs/BFS_repro_main_20261027/republish_v5/tables3/T3_*, and those folders
+       have no paths_csv/ either.
+  S7   .../published_run_records/BFS_repro_main_20261111/s7, staged with --out to a local folder.
+       Inputs: BFS_REPO = a shared bare clone of the local BFS checkout, py-ctcmetrics 1.3.3, and
+       BFS_FIGURES_CTC_GT = the archive's CTC dev:heldout:test folders. It fails with "link model
+       ~/bfs_wt/reprodoc/reproducibility/ctc/models/lodo/lodo_BF-C2DL-HSC.json (bfs_params.json) is
+       not readable": each sequence's bfs_params.json records a workstation path. It would then
+       also need the CTC *training* ground truth, which is not on VAST. The archive holds GT only
+       for dev (Fluo-N3DL-TRIF) and heldout (Fluo-N3DL-TRIC), and the test sets carry no GT.
+  -    figure_2, figure_3, figure_4, figure_6, figure_7, supp_figure_5, supp_figure_8 and
+       supp_figure_10: no run folder with a handoff.csv on VAST. The Beaker deliveries for these
+       figures exist in reproduction_runs/, but feeding them to a stager means writing a
+       handoff.csv by hand. The README does not describe that step; it was not attempted.
+
+B. README "The scripts that produced each committed table ... Their defaults read the archived
+   copies under $BFS_REPRO_VAST_MOUNT/BFS_paper_2026": run with their defaults, outputs compared
+   with the committed data/
+PASS  stage_trt_reproducibility.py (S10 C): data/trt_reproducibility_2026-10-22 has every
+      committed file byte-identical. The script also writes 1 file that the clean repository no
+      longer carries.
+PASS  stage_ooc_tracking_scaling.py (S8): data/tracking_ooc_2026-10-22 has every committed file
+      byte-identical. It also writes 29 receipt JSONs that the clean repository dropped
+      (*_runtime.json, *_tiles.json, provenance_run_*.json, source_audit.json).
+PASS* stage_fresh_queue_tracking.py (S8/S14): data/tracking_fresh_2026-10-24 has every file
+      byte-identical except source_audit.json. That file differs only in the recorded source paths:
+      /mnt/d/BFS_tracking_figure/... became
+      /allen/aics/bfs/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/..., with all 80 sha256
+      values unchanged.
+FAIL  stage_current_ctc_review.py: FileNotFoundError data/related_supplements/ctc_paired_scores.csv.
+      Its default --previous is a file the clean repository dropped.
+FAIL  stage_tom20_label_free.py (Fig 1/S1): the VAST copy of F:\Tom20_str lacks
+      preprocessed/Raw_Crop/3500008832_20260623_F7_10_S0/..._C0_T0001.tif. The copy has only the
+      Denoised_Crop and LabelFree_Crop chains, but release/manifests/files.csv lists the Raw_Crop
+      file.
+FAIL  stage_figure4_overlays.py (Fig 4G/H, S6): reads a mask through the path recorded in the
+      committed tables, /mnt/d/BFS_repro_main_20261027/republish_v5/fig2/F2-H-S24_cpdino_restored/
+      nuclei.tif. That path is not mapped to VAST, so the blocker refused it.
+FAIL  bfs-figures boundary-alignment-shape (S3/S5): the same failure, on
+      /mnt/d/BFS_repro_main_20261027/republish_v5/fig2/F2-H-S24_cpsam_raw/nuclei.tif.
+FAIL  bfs-figures boundary-alignment: "results/boundary_alignment_tables/figure2_shape.csv.gz is
+      missing; run `bfs-figures boundary-alignment-shape` first". It depends on the step above.
+NOTE  stage_perimeter_human_review.py with its default arguments produces different tables: 11
+      files in data/perimeter_human_2026-10-23, for example cells.csv with 102 -> 100 rows. The
+      defaults read the original 2026-10-23 review, not the defadd9e6 rescore that the manifest's
+      produced_by names.
+PASS  stage_perimeter_human_review.py as the manifest and
+      reviews/perimeter-rescore-defadd9e6-2026-10-30/README.md say: --round1/--round2 =
+      reviews/perimeter-rescore-defadd9e6-2026-10-30/round{1,2}, and --crops = the VAST copy of
+      D:/BFS_repro_main_20261027/republish_v5/s5_perimeter/v5_round1. All 11 files of
+      data/perimeter_human_2026-10-23 come out byte-identical.
+FAIL  rescore_perimeter_human_masks.py --round 1|2 (the same README's Reproduce step, with --crops
+      on VAST): it reads the masks through paths recorded in the committed stack_scores.csv
+      (/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_restored_00/...), which are not mapped to
+      VAST.
+      R-5: it also calls (crops / "crops").mkdir() on its --crops folder, so --crops is a folder it
+      writes into. Pointed at the archive, which is the only copy of those crops, it would write to
+      VAST. The blocker refused the mkdir; VAST is unchanged.
+PASS* bfs-figures extract-abstract-tiles, as its docstring documents it
+      (BFS_ABSTRACT_RENDERS=$BFS_REPRO_VAST_MOUNT/.../published_run_records/bfs_movies):
+        * ffmpeg is not installed here, and the README's requirements do not name it. The first
+          attempt therefore failed.
+        * with a static ffmpeg 9.0.2 (from imageio-ffmpeg 0.8.1) on PATH, all 10 tiles are
+          pixel-identical to the committed tiles.npz (array_equal for each).
+        * tiles.npz differs in its zip container bytes. metadata.json differs only in the
+          asset_sha256 it records for tiles.npz.
+-     not run: stage_figure1_examples.py, prepare_figure4_ablation.py and score_figure4_ablation.py.
+      Their sources are required arguments, because they are split across figure folders or not
+      archived (README). score_figure4_ablation.py also hard-codes an unarchived /mnt/f path
+      (see the tier-1 record).
+
+C. Display items rebuilt from the tables staged in B, compared with the build commit
+PASS  S8, S9, S10, S14, S5, the membrane perimeter review, the graphical abstract and Tables S1-S5
+      were rebuilt in $W4/t2/repo with the outputs of B in data/, then published for those items:
+        * every PDF, AI, TIF, PNG and CSV in figures/ is byte-identical to f9b3e4d: 49 PDF,
+          24 AI, 1 TIF, 25 PNG and 5 CSV, plus the XLSX, which is unchanged because it was not
+          republished;
+        * 12 republished SVGs are identical after id/date normalisation;
+        * only 6 provenance records and PROVENANCE.md differ (a new version: svg hashes, figure
+          repo commit, bfs = null).
+      The graphical abstract kept provenance v1. Its pages are identical, so no version was cut,
+      but its v1 still records the committed tiles.npz sha256.
+
+
+
+======================================================================
+PER-COMMAND WALL TIME AND EXIT STATUS
+======================================================================
+(steps before the pipefail fix report the exit of the trailing `tail`, not of the script; read the transcript for the real outcome: S04, S05, S07, S08, S09, S10 failed)
+Parts 1 and 3 (scratch clone $W4/t2/repo)
+  S00_uv_sync                                  exit  0       0.2 s  uv sync --frozen --extra images --extra membrane-review 2>&1 | tail -1
+  S01_stage_trt_reproducibility                exit  0      52.1 s  uv run --frozen python scripts/stage_trt_reproducibility.py | tail -3
+  S01_stage_trt_reproducibility_diff           exit  0       0.9 s  uv run --frozen python $W4/tools/data_diff.py $W4/t2/repo
+  S02_stage_ooc_tracking_scaling               exit  0       5.1 s  uv run --frozen python scripts/stage_ooc_tracking_scaling.py | tail -3
+  S02_stage_ooc_tracking_scaling_diff          exit  0       0.1 s  uv run --frozen python $W4/tools/data_diff.py $W4/t2/repo
+  S03_stage_fresh_queue_tracking               exit  0       9.5 s  uv run --frozen python scripts/stage_fresh_queue_tracking.py | tail -3
+  S03_stage_fresh_queue_tracking_diff          exit  0       0.1 s  uv run --frozen python $W4/tools/data_diff.py $W4/t2/repo
+  S04_stage_current_ctc_review                 exit  0       1.2 s  uv run --frozen python scripts/stage_current_ctc_review.py 2>&1 | tail -15
+  S04_stage_current_ctc_review_diff            exit  0       0.1 s  uv run --frozen python $W4/tools/data_diff.py $W4/t2/repo
+  S05_stage_tom20_label_free                   exit  0       0.8 s  uv run --frozen python scripts/stage_tom20_label_free.py 2>&1 | tail -3
+  S05_stage_tom20_label_free_diff              exit  0       0.1 s  uv run --frozen python $W4/tools/data_diff.py $W4/t2/repo
+  S06_stage_perimeter_human_review             exit  0       7.8 s  uv run --frozen python scripts/stage_perimeter_human_review.py 2>&1 | tail -15
+  S06_stage_perimeter_human_review_diff        exit  0       0.5 s  uv run --frozen python $W4/tools/data_diff.py $W4/t2/repo
+  S07_stage_figure4_overlays                   exit  0       1.3 s  uv run --frozen python scripts/stage_figure4_overlays.py 2>&1 | tail -15
+  S07_stage_figure4_overlays_diff              exit  0       0.5 s  uv run --frozen python $W4/tools/data_diff.py $W4/t2/repo
+  S08_boundary_alignment                       exit  0      28.4 s  uv run --frozen bfs-figures boundary-alignment 2>&1 | tail -25
+  S08_boundary_alignment_diff                  exit  0       0.5 s  uv run --frozen python $W4/tools/data_diff.py $W4/t2/repo
+  S09_boundary_alignment_shape                 exit  0       0.7 s  uv run --frozen bfs-figures boundary-alignment-shape 2>&1 | tail -25
+  S09_boundary_alignment_shape_diff            exit  0       0.5 s  uv run --frozen python $W4/tools/data_diff.py $W4/t2/repo
+  S10_extract_abstract_tiles                   exit  0       0.3 s  BFS_ABSTRACT_RENDERS=/allen/aics/bfs/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/published_run_recor
+  S10_extract_abstract_tiles_diff              exit  0       0.5 s  uv run --frozen python $W4/tools/data_diff.py $W4/t2/repo
+  P1_rescore_perimeter_round1                  exit  1       0.7 s  uv run --frozen --extra images python scripts/rescore_perimeter_human_masks.py --round 1 --scores data/figure3_reference
+  P1_rescore_perimeter_round2                  exit  1       0.7 s  uv run --frozen --extra images python scripts/rescore_perimeter_human_masks.py --round 2 --scores data/figure3_reference
+  P1_rescore_perimeter_diff                    exit  0       0.5 s  uv run --frozen python $W4/tools/data_diff.py $W4/t2/repo
+  P2_stage_perimeter_human_review_documented   exit  0       8.1 s  uv run --frozen --extra images python scripts/stage_perimeter_human_review.py --round1 reviews/perimeter-rescore-defadd9
+  P2_stage_perimeter_human_review_documented_diff exit  0       0.1 s  uv run --frozen python $W4/tools/data_diff.py $W4/t2/repo
+  P3_extract_abstract_tiles_with_ffmpeg        exit  0       2.9 s  PATH=$W4/t2/bin:$PATH BFS_ABSTRACT_RENDERS=/allen/aics/bfs/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmar
+  P3_extract_abstract_tiles_with_ffmpeg_diff   exit  0       0.1 s  uv run --frozen python $W4/tools/data_diff.py $W4/t2/repo
+  P4_build_supp-figure-10                      exit  0       6.1 s  uv run --frozen bfs-figures supp-figure-10 2>&1 | tail -3
+  P4_build_supp-figure-8                       exit  0      25.2 s  uv run --frozen bfs-figures supp-figure-8 2>&1 | tail -3
+  P4_build_supp-figure-9                       exit  0      15.1 s  uv run --frozen bfs-figures supp-figure-9 2>&1 | tail -3
+  P4_build_supp-figure-14                      exit  0       5.3 s  uv run --frozen bfs-figures supp-figure-14 2>&1 | tail -3
+  P4_build_supp-figure-5                       exit  0      22.1 s  uv run --frozen bfs-figures supp-figure-5 2>&1 | tail -3
+  P4_build_membrane-perimeter-review           exit  0      13.1 s  uv run --frozen bfs-figures membrane-perimeter-review 2>&1 | tail -3
+  P4_build_graphical-abstract                  exit  0       2.7 s  uv run --frozen bfs-figures graphical-abstract 2>&1 | tail -3
+  P4_build_build-supp-tables                   exit  0       1.1 s  uv run --frozen bfs-figures build-supp-tables 2>&1 | tail -3
+  P5_publish                                   exit  0       6.3 s  uv run --frozen bfs-figures publish-figures supp-figure-10 supp-figure-8 supp-figure-9 supp-figure-14 supp-figure-5 memb
+  P6_compare_figures                           exit  0       2.5 s  uv run --frozen python $W4/tools/compare_published.py $W4/t2/repo HEAD $W4/compare_T2.json --diffdir $W4/diff_T2 | grep 
+
+Part 2 (scratch clone $W4/t2/repo_stage)
+  R00_uv_sync                                  exit  0       0.2 s  uv sync --frozen --extra images --extra membrane-review 2>&1 | tail -1
+  R01_survey_reproduction_runs                 exit  0       2.1 s  uv run --frozen python - <<'EOF'
+  R02_rebuild_from_run_dry_run_delivered       exit  1       0.6 s  uv run --frozen python scripts/rebuild_from_run.py '/allen/aics/bfs/BFS_paper_2026/reproduction_runs/2026-11-08_s1_megas
+  R03a_stage_supp_figure_1                     exit  1       0.3 s  uv run --frozen --extra images --extra membrane-review python scripts/stage_from_run.py $W4/t2/runs/s1 --figure supp_fig
+  R03b_rebuild_supp_figure_1                   exit  0       5.3 s  uv run --frozen python scripts/rebuild_from_run.py $W4/t2/runs/s1 --out $W4/t2/rebuild_s1 2>&1 | tail -30
+  R04_stage_figure_5                           exit  1       0.3 s  uv run --frozen --extra images python scripts/stage_from_run.py $W4/t2/runs/fig5_record --figure figure_5 2>&1 | tail -1
+  R05_stage_supp_figure_7                      exit  1      31.8 s  BFS_FIGURES_CTC_GT=/allen/aics/bfs/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/CTC/dev:/allen/aics/bfs/BFS_pape
+
+
+======================================================================
+FULL TRANSCRIPT, PARTS 1 AND 3
+======================================================================
+# W4 tier-2 verification: processed-outputs routes read from the VAST archive
+# started 2026-11-16T22:18:14-0800
+# mount: \134\134allen\134aics /allen/aics 9p  (mountpoint -q /allen/aics: yes)
+# first check at 2026-11-16T20:41-0800: /allen did not exist (not mounted); mounted at 21:04 per /allen mtime; second check 21:46: mounted
+
+################ PART 1: scripts whose defaults read the VAST archive (README: 'Their defaults
+#   read the archived copies under $BFS_REPRO_VAST_MOUNT/BFS_paper_2026'), in a fresh scratch clone
+#   BFS_REPRO_VAST_MOUNT=/allen/aics/bfs; the blocker allows reads (never writes) under
+#   /allen/aics/bfs/BFS_paper_2026 and still refuses /mnt/*, ~ and every other /allen path
+=== HEAD f9b3e4db27bf5890d2c9acd2d961ba8fafa36fb8
+
+=== [S00_uv_sync] $ uv sync --frozen --extra images --extra membrane-review 2>&1 | tail -1
+    cwd=$W4/t2/repo  start=2026-11-16T22:18:26-0800  load=6.76 5.65 4.29
+     + virtualenv==21.7.7
+=== [S00_uv_sync] exit=0 wall=0.2s
+
+=== [S01_stage_trt_reproducibility] $ uv run --frozen python scripts/stage_trt_reproducibility.py | tail -3
+    cwd=$W4/t2/repo  start=2026-11-16T22:18:26-0800  load=6.76 5.65 4.29
+    segmentation comparison  s4       s2 Strict cache replay          1          NaN      1.0             0.0 13647872.0         0.000000                 NaN                        0.0               1.0
+    segmentation comparison  s4       s2 Strict cache replay          2          NaN      1.0             0.0 13647872.0         0.000000                 NaN                        0.0               1.0
+    segmentation comparison  s4       s2 Strict cache replay          3          NaN      3.0             0.0 13647872.0         0.000000                 NaN                        0.0               3.0
+=== [S01_stage_trt_reproducibility] exit=0 wall=52.1s
+
+=== [S01_stage_trt_reproducibility_diff] $ uv run --frozen python $W4/tools/data_diff.py $W4/t2/repo
+    cwd=$W4/t2/repo  start=2026-11-16T22:19:18-0800  load=6.39 5.72 4.39
+    tracked files changed: 0; deleted: 0; new untracked: 1
+      new untracked:     1 files in data/trt_reproducibility_2026-10-22/
+=== [S01_stage_trt_reproducibility_diff] exit=0 wall=0.9s
+
+=== [S02_stage_ooc_tracking_scaling] $ uv run --frozen python scripts/stage_ooc_tracking_scaling.py | tail -3
+    cwd=$W4/t2/repo  start=2026-11-16T22:19:19-0800  load=6.39 5.72 4.39
+       zoom4_ooc fixed_objects     OOC       5    5.752783         2400         2464    81.3      54.9     1.89    2528            316.0                   16.0 3ec5138dcfd3262df97b183d786f5d9412b45cb6 2026-10-06T11:56:32.282479
+       zoom6_ooc fixed_objects     OOC       5   19.415642         2400         2464   281.5     189.2     1.91    2528            316.0                   16.0 d961bb597fb9cd7872ae8745e8dc10828fcae67c 2026-10-06T12:43:47.773569
+       zoom8_ooc fixed_objects     OOC       5   46.022263         2400         2464   671.9     420.4     2.52    2528            316.0                   16.0 d961bb597fb9cd7872ae8745e8dc10828fcae67c 2026-10-06T12:58:10.220317
+=== [S02_stage_ooc_tracking_scaling] exit=0 wall=5.1s
+
+=== [S02_stage_ooc_tracking_scaling_diff] $ uv run --frozen python $W4/tools/data_diff.py $W4/t2/repo
+    cwd=$W4/t2/repo  start=2026-11-16T22:19:24-0800  load=6.28 5.71 4.39
+    tracked files changed: 0; deleted: 0; new untracked: 30
+      new untracked:    29 files in data/tracking_ooc_2026-10-22/
+      new untracked:     1 files in data/trt_reproducibility_2026-10-22/
+=== [S02_stage_ooc_tracking_scaling_diff] exit=0 wall=0.1s
+
+=== [S03_stage_fresh_queue_tracking] $ uv run --frozen python scripts/stage_fresh_queue_tracking.py | tail -3
+    cwd=$W4/t2/repo  start=2026-11-16T22:19:24-0800  load=6.28 5.71 4.39
+       3    trif_t64_on     trif_real                  TRIF 02 real masks, tiled 4x4x4     OOC                        GPU 0               8       6  113.600000                          6712.75              8.89          8.87         825.0         371.0                    272.0                    0.0                        True    bytes: 14/14 identical dff9f7f9ded6183f02f6c3d8090ee814405fd572 2026-10-24 16:58:58
+       6      zoom4_ram fixed_objects        synthetic nuclei tile, zoom 4 (ladder z4)  In RAM               CPU, 4 threads                       5    5.752783        2400        2464   580.70     59.6    47.85         47.85         118.0         118.0    2528            316.0                   16.0                        True           12/12 identical 2f8bea617d60d9cad425818932c9198cdb52d9f1 2026-10-23 04:30:10
+       6      zoom4_ooc fixed_objects        synthetic nuclei tile, zoom 4 (ladder z4)     OOC               CPU, 4 threads               2       5    5.752783        2400        2464    99.30     55.4     5.76          5.72         118.0         118.0    2528            316.0                   16.0                        True           12/12 identical 2f8bea617d60d9cad425818932c9198cdb52d9f1 2026-10-23 04:33:49
+=== [S03_stage_fresh_queue_tracking] exit=0 wall=9.5s
+
+=== [S03_stage_fresh_queue_tracking_diff] $ uv run --frozen python $W4/tools/data_diff.py $W4/t2/repo
+    cwd=$W4/t2/repo  start=2026-11-16T22:19:34-0800  load=6.46 5.77 4.43
+    tracked files changed: 1; deleted: 0; new untracked: 30
+      differs only in recorded source paths    data/tracking_fresh_2026-10-24/source_audit.json
+      new untracked:    29 files in data/tracking_ooc_2026-10-22/
+      new untracked:     1 files in data/trt_reproducibility_2026-10-22/
+=== [S03_stage_fresh_queue_tracking_diff] exit=0 wall=0.1s
+
+=== [S04_stage_current_ctc_review] $ uv run --frozen python scripts/stage_current_ctc_review.py 2>&1 | tail -15
+    cwd=$W4/t2/repo  start=2026-11-16T22:19:34-0800  load=6.46 5.77 4.43
+                       ~~~~~~~~~~^
+            f,
+            ^^
+        ...<6 lines>...
+            storage_options=self.options.get("storage_options", None),
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        )
+        ^
+      File "$CLONE/.venv/lib/python3.13/site-packages/pandas/io/common.py", line 873, in get_handle
+        handle = open(
+            handle,
+        ...<3 lines>...
+            newline="",
+        )
+    FileNotFoundError: [Errno 2] No such file or directory: '$CLONE/data/related_supplements/ctc_paired_scores.csv'
+=== [S04_stage_current_ctc_review] exit=0 wall=1.2s
+
+=== [S04_stage_current_ctc_review_diff] $ uv run --frozen python $W4/tools/data_diff.py $W4/t2/repo
+    cwd=$W4/t2/repo  start=2026-11-16T22:19:35-0800  load=6.50 5.79 4.44
+    tracked files changed: 1; deleted: 0; new untracked: 30
+      differs only in recorded source paths    data/tracking_fresh_2026-10-24/source_audit.json
+      new untracked:    29 files in data/tracking_ooc_2026-10-22/
+      new untracked:     1 files in data/trt_reproducibility_2026-10-22/
+=== [S04_stage_current_ctc_review_diff] exit=0 wall=0.1s
+
+=== [S05_stage_tom20_label_free] $ uv run --frozen python scripts/stage_tom20_label_free.py 2>&1 | tail -3
+    cwd=$W4/t2/repo  start=2026-11-16T22:19:35-0800  load=6.50 5.79 4.44
+        )
+        ^
+    FileNotFoundError: [Errno 2] No such file or directory: '/allen/aics/bfs/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/Tom20_str/preprocessed/Raw_Crop/3500008832_20260623_F7_10_S0/3500008832_20260623_F7_10_S0_C0_T0001.tif'
+=== [S05_stage_tom20_label_free] exit=0 wall=0.8s
+
+=== [S05_stage_tom20_label_free_diff] $ uv run --frozen python $W4/tools/data_diff.py $W4/t2/repo
+    cwd=$W4/t2/repo  start=2026-11-16T22:19:36-0800  load=6.50 5.79 4.44
+    tracked files changed: 1; deleted: 0; new untracked: 30
+      differs only in recorded source paths    data/tracking_fresh_2026-10-24/source_audit.json
+      new untracked:    29 files in data/tracking_ooc_2026-10-22/
+      new untracked:     1 files in data/trt_reproducibility_2026-10-22/
+=== [S05_stage_tom20_label_free_diff] exit=0 wall=0.1s
+
+=== [S06_stage_perimeter_human_review] $ uv run --frozen python scripts/stage_perimeter_human_review.py 2>&1 | tail -15
+    cwd=$W4/t2/repo  start=2026-11-16T22:19:36-0800  load=6.50 5.79 4.44
+                  cells  edges
+    power model               
+    H     cpdino     28    641
+          cpsam      28    639
+    L     cpdino     23    514
+          cpsam      21    474
+=== [S06_stage_perimeter_human_review] exit=0 wall=7.8s
+
+=== [S06_stage_perimeter_human_review_diff] $ uv run --frozen python $W4/tools/data_diff.py $W4/t2/repo
+    cwd=$W4/t2/repo  start=2026-11-16T22:19:44-0800  load=6.54 5.81 4.46
+    tracked files changed: 12; deleted: 0; new untracked: 30
+      differs                                  data/perimeter_human_2026-10-23/all_edges.csv (1187 diff lines after path masking); same shape (5376, 28); cells differing per column: {'mask_status': 63, 'signed_offset_um': 332, 'crossing_count': 65, 'owns_centre': 120, 'strict_mask_status': 76, 'strict_offset_um': 327}
+            @@ -194,2 +194,2 @@
+            -MB05R_F3-H-S00_ref198_A000,MB05R_F3-H-S00_ref198,F3-H-S00,72.61,0.0,located,,no_positive_band_contrast,-0.0782891060106762,167.875,169.5,171.0,168.0,20.7564,16.0,32.0,32.0,cpsam,raw,measured,0.3028436139688368,1.0,True,
+            -MB05R_F3-H-S00_ref198_A000,MB05R_F3-H-S00_ref198,F3-H-S00,72.61,0.0,located,,no_positive_band_contrast,-0.0782891060106762,167.875,169.5,171.0,168.0,20.7564,16.0,32.0,32.0,cpsam,restored,measured,0.6266196139688365,1.0,
+            +MB05R_F3-H-S00_ref198_A000,MB05R_F3-H-S00_ref198,F3-H-S00,72.61,0.0,located,,no_positive_band_contrast,-0.0782891060106762,167.875,169.5,171.0,168.0,20.7564,16.0,32.0,32.0,cpsam,raw,measured,0.6266196139688365,1.0,True,
+            +MB05R_F3-H-S00_ref198_A000,MB05R_F3-H-S00_ref198,F3-H-S00,72.61,0.0,located,,no_positive_band_contrast,-0.0782891060106762,167.875,169.5,171.0,168.0,20.7564,16.0,32.0,32.0,cpsam,restored,measured,0.950395613968837,1.0,T
+            @@ -198,2 +198,2 @@
+      differs                                  data/perimeter_human_2026-10-23/boundary_cells.csv (119 diff lines after path masking); shape (100, 10) -> (98, 10); columns +[] -[]
+            @@ -5 +5 @@
+            -MB02_F3-L-S00_ref225,F3-L-S00,L,cpsam,25.92,23,0.8203064042189143,0.7242326484431475,5.048039410577934,4.456816298111677
+            +MB02_F3-L-S00_ref225,F3-L-S00,L,cpsam,25.92,23,0.7902792303058707,0.7242326484431475,4.863256801882281,4.456816298111677
+            @@ -9,3 +9,3 @@
+            -MB04_F3-L-S00_ref284,F3-L-S00,L,cpsam,36.22,23,0.9643401458481745,0.9721683864324315,5.934400897527227,5.982574685738039
+            -MB05R_F3-H-S00_ref198,F3-H-S00,H,cpdino,72.61,24,0.289289738507375,0.35386466911672154,1.7869745657947158,2.1858610219208434
+      differs                                  data/perimeter_human_2026-10-23/boundary_cnr_bins.csv (35 diff lines after path masking); same shape (22, 13); cells differing per column: {'cnr': 6, 'raw_um': 12, 'restored_um': 9, 'cells': 3, 'edges': 4, 'raw_min': 7, 'raw_max': 7, 'restored_min': 5, 'restored_max': 6}
+            @@ -3,2 +3,2 @@
+            -H,cpdino,1,0.7828986851996258,0.6044314405097625,0.5814499632668976,4,18,74,0.4982578905914673,0.6801286097162987,0.4368811676984999,0.7190378244124114
+            -H,cpdino,2,1.4635577485008557,0.6739451510873925,0.6195334404533547,4,26,138,0.48665019097095064,0.8906554610326534,0.42101523424019627,0.7410776943659865
+            +H,cpdino,1,0.7828986851996258,0.6036870698544109,0.5814499632668976,4,18,74,0.4982578905914673,0.6801286097162987,0.4368811676984999,0.7190378244124114
+            +H,cpdino,2,1.4635577485008557,0.6739451510873925,0.6166877529533547,4,26,138,0.48665019097095064,0.8906554610326534,0.42101523424019627,0.7410776943659865
+            @@ -6 +6 @@
+      differs                                  data/perimeter_human_2026-10-23/cells.csv (119 diff lines after path masking); shape (102, 10) -> (100, 10); columns +[] -[]
+            @@ -5 +5 @@
+            -MB02_F3-L-S00_ref225,F3-L-S00,L,cpsam,25.92,23,0.8203064042189143,0.7242326484431475,5.048039410577934,4.456816298111677
+            +MB02_F3-L-S00_ref225,F3-L-S00,L,cpsam,25.92,23,0.7902792303058707,0.7242326484431475,4.863256801882281,4.456816298111677
+            @@ -9,3 +9,3 @@
+            -MB04_F3-L-S00_ref284,F3-L-S00,L,cpsam,36.22,23,0.9643401458481745,0.9721683864324315,5.934400897527227,5.982574685738039
+            -MB05R_F3-H-S00_ref198,F3-H-S00,H,cpdino,72.61,24,0.289289738507375,0.35386466911672154,1.7869745657947158,2.1858610219208434
+      differs                                  data/perimeter_human_2026-10-23/cnr_bins.csv (35 diff lines after path masking); same shape (22, 13); cells differing per column: {'cnr': 6, 'raw_um': 12, 'restored_um': 9, 'cells': 3, 'edges': 4, 'raw_min': 8, 'raw_max': 7, 'restored_min': 5, 'restored_max': 6}
+            @@ -3,2 +3,2 @@
+            -H,cpdino,1,0.7828986851996258,0.6044314405097625,0.5814499632668976,4,18,74,0.4982578905914673,0.6801286097162987,0.4368811676984999,0.7190378244124114
+            -H,cpdino,2,1.4635577485008557,0.6739451510873925,0.6195334404533547,4,26,138,0.48665019097095064,0.8906554610326534,0.42101523424019627,0.7410776943659865
+            +H,cpdino,1,0.7828986851996258,0.6036870698544109,0.5814499632668976,4,18,74,0.4982578905914673,0.6801286097162987,0.4368811676984999,0.7190378244124114
+            +H,cpdino,2,1.4635577485008557,0.6739451510873925,0.6166877529533547,4,26,138,0.48665019097095064,0.8906554610326534,0.42101523424019627,0.7410776943659865
+            @@ -6 +6 @@
+      differs                                  data/perimeter_human_2026-10-23/cnr_cells.csv (175 diff lines after path masking); shape (357, 9) -> (352, 9); columns +[] -[]
+            @@ -65 +65 @@
+            -H,cpdino,F3-H-S13,MB11_F3-H-S13_ref110,4,6.40951914793232,0.1828763161710413,0.12439170656223202,10
+            +H,cpdino,F3-H-S13,MB11_F3-H-S13_ref110,4,6.40951914793232,0.15049871617104124,0.12439170656223202,10
+            @@ -85 +85 @@
+            -H,cpdino,F3-H-S13,P2_F3-H-S13_60-70_ref306,2,1.2258679193434838,0.8588941908471104,0.8588941908471104,4
+            +H,cpdino,F3-H-S13,P2_F3-H-S13_60-70_ref306,2,1.2258679193434838,0.8588941908471104,0.7678321908471103,4
+      differs                                  data/perimeter_human_2026-10-23/cnr_stacks.csv (85 diff lines after path masking); same shape (84, 9); cells differing per column: {'cnr': 11, 'raw_um': 33, 'restored_um': 21, 'cells': 5, 'edges': 11}
+            @@ -16 +16 @@
+            -H,cpdino,F3-H-S13,2,1.524104920710172,0.5708590361979082,0.5896892810702219,8,38
+            +H,cpdino,F3-H-S13,2,1.524104920710172,0.5708590361979082,0.5783065310702219,8,38
+            @@ -18 +18 @@
+            -H,cpdino,F3-H-S13,4,5.396092987231915,0.42942577711397395,0.37310292094981623,7,45
+            +H,cpdino,F3-H-S13,4,5.396092987231915,0.4248004056854025,0.37310292094981623,7,45
+      differs                                  data/perimeter_human_2026-10-23/examples.json (26 diff lines after path masking)
+            @@ -21 +21 @@
+            -    "asset_sha256": "e6ef7fa49e6151dfaa53523d839d160b6fc1f66d13334fe60dea719acc1c69a4"
+            +    "asset_sha256": "215a2ac2cb00d9739d3e324ad0c1511ef63427c7a09f9860461e33a5b974b37b"
+            @@ -42 +42 @@
+            -    "asset_sha256": "2e9020f1fe2c97c11e291580d77bca6ff15b42c86bf29e68aa05e1ce778fd86c"
+            +    "asset_sha256": "ec99ebdaecce1ef8e0c61f9b014d4bf2a33489f1d7079f2b4a3e3e58716ce664"
+      differs                                  data/perimeter_human_2026-10-23/examples.npz
+      differs                                  data/perimeter_human_2026-10-23/paired_edges.csv (715 diff lines after path masking); shape (2306, 17) -> (2268, 17); columns +[] -[]
+            @@ -67 +67 @@
+            -MB02_F3-L-S00_ref225_A150,MB02_F3-L-S00_ref225,F3-L-S00,L,shallow,25.92,cpsam,1.1469384737419528,1.1469384737419528,3.858821283808275,measured,0.1625,1.1469384737419528,7.058082915335094,1.1469384737419528,7.05808291533
+            +MB02_F3-L-S00_ref225_A150,MB02_F3-L-S00_ref225,F3-L-S00,L,shallow,25.92,cpsam,0.7813134737419531,1.1469384737419528,3.858821283808275,measured,0.1625,0.7813134737419531,4.808082915335096,1.1469384737419528,7.05808291533
+            @@ -71 +71 @@
+            -MB02_F3-L-S00_ref225_A180,MB02_F3-L-S00_ref225,F3-L-S00,L,shallow,25.92,cpsam,-2.077128335168553,-1.1021283351685511,0.6455840126418848,measured,0.1625,2.077128335168553,12.782328216421865,1.1021283351685511,6.782328216
+            +MB02_F3-L-S00_ref225_A180,MB02_F3-L-S00_ref225,F3-L-S00,L,shallow,25.92,cpsam,-1.7521283351685517,-1.1021283351685511,0.6455840126418848,measured,0.1625,1.7521283351685517,10.782328216421856,1.1021283351685511,6.7823282
+      differs                                  data/perimeter_human_2026-10-23/provenance.json (25 diff lines after path masking)
+            @@ -4,2 +4,2 @@
+            -    "reviews/perimeter-rescore-defadd9e6-2026-10-30/round1/manifest.json": "18797007af6728a11a03db5e47b3efebcda90b18e1d950e85c1eb7452bbf2320",
+            -    "reviews/perimeter-rescore-defadd9e6-2026-10-30/round1/mask_measurements_with_coverage.csv": "ef18ffdfd4d20bc70e41b68c656995d934887ca3d417d63bff8b80266ccf5919",
+            +    "reviews/perimeter-validation-2026-10-23/manifest.json": "584eb8fde5446cc2c6091f6198ba0f7090a7dbc541c39e9a624365a3fa46274e",
+            +    "reviews/perimeter-validation-2026-10-23/mask_measurements_with_coverage.csv": "3f6170b7cc9c0e4e96c60c9e693315515734714c342f5ae00d9a0fcbae49479f",
+            @@ -10,4 +10,4 @@
+      differs only in recorded source paths    data/tracking_fresh_2026-10-24/source_audit.json
+      new untracked:    29 files in data/tracking_ooc_2026-10-22/
+      new untracked:     1 files in data/trt_reproducibility_2026-10-22/
+=== [S06_stage_perimeter_human_review_diff] exit=0 wall=0.5s
+
+=== [S07_stage_figure4_overlays] $ uv run --frozen python scripts/stage_figure4_overlays.py 2>&1 | tail -15
+    cwd=$W4/t2/repo  start=2026-11-16T22:19:45-0800  load=6.54 5.81 4.46
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        )
+        ^
+      File "$CLONE/scripts/stage_figure4_overlays.py", line 71, in stage_examples
+        assert digest(refpath) == reference.reference_sha256
+               ~~~~~~^^^^^^^^^
+      File "$CLONE/scripts/score_matched_benchmark.py", line 35, in digest
+        with local(p).open("rb") as f:
+             ~~~~~~~~~~~~~^^^^^^
+      File "~/miniforge3/lib/python3.13/pathlib/_local.py", line 537, in open
+        return io.open(self, mode, buffering, encoding, errors, newline)
+               ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+      File "$W4/hook/sitecustomize.py", line 130, in _hook
+        raise PermissionError(13, "trace deny", path)
+    PermissionError: [Errno 13] trace deny: '/mnt/d/BFS_repro_main_20261027/republish_v5/fig2/F2-H-S24_cpdino_restored/nuclei.tif'
+=== [S07_stage_figure4_overlays] exit=0 wall=1.3s
+
+=== [S07_stage_figure4_overlays_diff] $ uv run --frozen python $W4/tools/data_diff.py $W4/t2/repo
+    cwd=$W4/t2/repo  start=2026-11-16T22:19:46-0800  load=7.30 5.98 4.52
+    tracked files changed: 12; deleted: 0; new untracked: 30
+      differs                                  data/perimeter_human_2026-10-23/all_edges.csv (1187 diff lines after path masking); same shape (5376, 28); cells differing per column: {'mask_status': 63, 'signed_offset_um': 332, 'crossing_count': 65, 'owns_centre': 120, 'strict_mask_status': 76, 'strict_offset_um': 327}
+            @@ -194,2 +194,2 @@
+            -MB05R_F3-H-S00_ref198_A000,MB05R_F3-H-S00_ref198,F3-H-S00,72.61,0.0,located,,no_positive_band_contrast,-0.0782891060106762,167.875,169.5,171.0,168.0,20.7564,16.0,32.0,32.0,cpsam,raw,measured,0.3028436139688368,1.0,True,
+            -MB05R_F3-H-S00_ref198_A000,MB05R_F3-H-S00_ref198,F3-H-S00,72.61,0.0,located,,no_positive_band_contrast,-0.0782891060106762,167.875,169.5,171.0,168.0,20.7564,16.0,32.0,32.0,cpsam,restored,measured,0.6266196139688365,1.0,
+            +MB05R_F3-H-S00_ref198_A000,MB05R_F3-H-S00_ref198,F3-H-S00,72.61,0.0,located,,no_positive_band_contrast,-0.0782891060106762,167.875,169.5,171.0,168.0,20.7564,16.0,32.0,32.0,cpsam,raw,measured,0.6266196139688365,1.0,True,
+            +MB05R_F3-H-S00_ref198_A000,MB05R_F3-H-S00_ref198,F3-H-S00,72.61,0.0,located,,no_positive_band_contrast,-0.0782891060106762,167.875,169.5,171.0,168.0,20.7564,16.0,32.0,32.0,cpsam,restored,measured,0.950395613968837,1.0,T
+            @@ -198,2 +198,2 @@
+      differs                                  data/perimeter_human_2026-10-23/boundary_cells.csv (119 diff lines after path masking); shape (100, 10) -> (98, 10); columns +[] -[]
+            @@ -5 +5 @@
+            -MB02_F3-L-S00_ref225,F3-L-S00,L,cpsam,25.92,23,0.8203064042189143,0.7242326484431475,5.048039410577934,4.456816298111677
+            +MB02_F3-L-S00_ref225,F3-L-S00,L,cpsam,25.92,23,0.7902792303058707,0.7242326484431475,4.863256801882281,4.456816298111677
+            @@ -9,3 +9,3 @@
+            -MB04_F3-L-S00_ref284,F3-L-S00,L,cpsam,36.22,23,0.9643401458481745,0.9721683864324315,5.934400897527227,5.982574685738039
+            -MB05R_F3-H-S00_ref198,F3-H-S00,H,cpdino,72.61,24,0.289289738507375,0.35386466911672154,1.7869745657947158,2.1858610219208434
+      differs                                  data/perimeter_human_2026-10-23/boundary_cnr_bins.csv (35 diff lines after path masking); same shape (22, 13); cells differing per column: {'cnr': 6, 'raw_um': 12, 'restored_um': 9, 'cells': 3, 'edges': 4, 'raw_min': 7, 'raw_max': 7, 'restored_min': 5, 'restored_max': 6}
+            @@ -3,2 +3,2 @@
+            -H,cpdino,1,0.7828986851996258,0.6044314405097625,0.5814499632668976,4,18,74,0.4982578905914673,0.6801286097162987,0.4368811676984999,0.7190378244124114
+            -H,cpdino,2,1.4635577485008557,0.6739451510873925,0.6195334404533547,4,26,138,0.48665019097095064,0.8906554610326534,0.42101523424019627,0.7410776943659865
+            +H,cpdino,1,0.7828986851996258,0.6036870698544109,0.5814499632668976,4,18,74,0.4982578905914673,0.6801286097162987,0.4368811676984999,0.7190378244124114
+            +H,cpdino,2,1.4635577485008557,0.6739451510873925,0.6166877529533547,4,26,138,0.48665019097095064,0.8906554610326534,0.42101523424019627,0.7410776943659865
+            @@ -6 +6 @@
+      differs                                  data/perimeter_human_2026-10-23/cells.csv (119 diff lines after path masking); shape (102, 10) -> (100, 10); columns +[] -[]
+            @@ -5 +5 @@
+            -MB02_F3-L-S00_ref225,F3-L-S00,L,cpsam,25.92,23,0.8203064042189143,0.7242326484431475,5.048039410577934,4.456816298111677
+            +MB02_F3-L-S00_ref225,F3-L-S00,L,cpsam,25.92,23,0.7902792303058707,0.7242326484431475,4.863256801882281,4.456816298111677
+            @@ -9,3 +9,3 @@
+            -MB04_F3-L-S00_ref284,F3-L-S00,L,cpsam,36.22,23,0.9643401458481745,0.9721683864324315,5.934400897527227,5.982574685738039
+            -MB05R_F3-H-S00_ref198,F3-H-S00,H,cpdino,72.61,24,0.289289738507375,0.35386466911672154,1.7869745657947158,2.1858610219208434
+      differs                                  data/perimeter_human_2026-10-23/cnr_bins.csv (35 diff lines after path masking); same shape (22, 13); cells differing per column: {'cnr': 6, 'raw_um': 12, 'restored_um': 9, 'cells': 3, 'edges': 4, 'raw_min': 8, 'raw_max': 7, 'restored_min': 5, 'restored_max': 6}
+            @@ -3,2 +3,2 @@
+            -H,cpdino,1,0.7828986851996258,0.6044314405097625,0.5814499632668976,4,18,74,0.4982578905914673,0.6801286097162987,0.4368811676984999,0.7190378244124114
+            -H,cpdino,2,1.4635577485008557,0.6739451510873925,0.6195334404533547,4,26,138,0.48665019097095064,0.8906554610326534,0.42101523424019627,0.7410776943659865
+            +H,cpdino,1,0.7828986851996258,0.6036870698544109,0.5814499632668976,4,18,74,0.4982578905914673,0.6801286097162987,0.4368811676984999,0.7190378244124114
+            +H,cpdino,2,1.4635577485008557,0.6739451510873925,0.6166877529533547,4,26,138,0.48665019097095064,0.8906554610326534,0.42101523424019627,0.7410776943659865
+            @@ -6 +6 @@
+      differs                                  data/perimeter_human_2026-10-23/cnr_cells.csv (175 diff lines after path masking); shape (357, 9) -> (352, 9); columns +[] -[]
+            @@ -65 +65 @@
+            -H,cpdino,F3-H-S13,MB11_F3-H-S13_ref110,4,6.40951914793232,0.1828763161710413,0.12439170656223202,10
+            +H,cpdino,F3-H-S13,MB11_F3-H-S13_ref110,4,6.40951914793232,0.15049871617104124,0.12439170656223202,10
+            @@ -85 +85 @@
+            -H,cpdino,F3-H-S13,P2_F3-H-S13_60-70_ref306,2,1.2258679193434838,0.8588941908471104,0.8588941908471104,4
+            +H,cpdino,F3-H-S13,P2_F3-H-S13_60-70_ref306,2,1.2258679193434838,0.8588941908471104,0.7678321908471103,4
+      differs                                  data/perimeter_human_2026-10-23/cnr_stacks.csv (85 diff lines after path masking); same shape (84, 9); cells differing per column: {'cnr': 11, 'raw_um': 33, 'restored_um': 21, 'cells': 5, 'edges': 11}
+            @@ -16 +16 @@
+            -H,cpdino,F3-H-S13,2,1.524104920710172,0.5708590361979082,0.5896892810702219,8,38
+            +H,cpdino,F3-H-S13,2,1.524104920710172,0.5708590361979082,0.5783065310702219,8,38
+            @@ -18 +18 @@
+            -H,cpdino,F3-H-S13,4,5.396092987231915,0.42942577711397395,0.37310292094981623,7,45
+            +H,cpdino,F3-H-S13,4,5.396092987231915,0.4248004056854025,0.37310292094981623,7,45
+      differs                                  data/perimeter_human_2026-10-23/examples.json (26 diff lines after path masking)
+            @@ -21 +21 @@
+            -    "asset_sha256": "e6ef7fa49e6151dfaa53523d839d160b6fc1f66d13334fe60dea719acc1c69a4"
+            +    "asset_sha256": "215a2ac2cb00d9739d3e324ad0c1511ef63427c7a09f9860461e33a5b974b37b"
+            @@ -42 +42 @@
+            -    "asset_sha256": "2e9020f1fe2c97c11e291580d77bca6ff15b42c86bf29e68aa05e1ce778fd86c"
+            +    "asset_sha256": "ec99ebdaecce1ef8e0c61f9b014d4bf2a33489f1d7079f2b4a3e3e58716ce664"
+      differs                                  data/perimeter_human_2026-10-23/examples.npz
+      differs                                  data/perimeter_human_2026-10-23/paired_edges.csv (715 diff lines after path masking); shape (2306, 17) -> (2268, 17); columns +[] -[]
+            @@ -67 +67 @@
+            -MB02_F3-L-S00_ref225_A150,MB02_F3-L-S00_ref225,F3-L-S00,L,shallow,25.92,cpsam,1.1469384737419528,1.1469384737419528,3.858821283808275,measured,0.1625,1.1469384737419528,7.058082915335094,1.1469384737419528,7.05808291533
+            +MB02_F3-L-S00_ref225_A150,MB02_F3-L-S00_ref225,F3-L-S00,L,shallow,25.92,cpsam,0.7813134737419531,1.1469384737419528,3.858821283808275,measured,0.1625,0.7813134737419531,4.808082915335096,1.1469384737419528,7.05808291533
+            @@ -71 +71 @@
+            -MB02_F3-L-S00_ref225_A180,MB02_F3-L-S00_ref225,F3-L-S00,L,shallow,25.92,cpsam,-2.077128335168553,-1.1021283351685511,0.6455840126418848,measured,0.1625,2.077128335168553,12.782328216421865,1.1021283351685511,6.782328216
+            +MB02_F3-L-S00_ref225_A180,MB02_F3-L-S00_ref225,F3-L-S00,L,shallow,25.92,cpsam,-1.7521283351685517,-1.1021283351685511,0.6455840126418848,measured,0.1625,1.7521283351685517,10.782328216421856,1.1021283351685511,6.7823282
+      differs                                  data/perimeter_human_2026-10-23/provenance.json (25 diff lines after path masking)
+            @@ -4,2 +4,2 @@
+            -    "reviews/perimeter-rescore-defadd9e6-2026-10-30/round1/manifest.json": "18797007af6728a11a03db5e47b3efebcda90b18e1d950e85c1eb7452bbf2320",
+            -    "reviews/perimeter-rescore-defadd9e6-2026-10-30/round1/mask_measurements_with_coverage.csv": "ef18ffdfd4d20bc70e41b68c656995d934887ca3d417d63bff8b80266ccf5919",
+            +    "reviews/perimeter-validation-2026-10-23/manifest.json": "584eb8fde5446cc2c6091f6198ba0f7090a7dbc541c39e9a624365a3fa46274e",
+            +    "reviews/perimeter-validation-2026-10-23/mask_measurements_with_coverage.csv": "3f6170b7cc9c0e4e96c60c9e693315515734714c342f5ae00d9a0fcbae49479f",
+            @@ -10,4 +10,4 @@
+      differs only in recorded source paths    data/tracking_fresh_2026-10-24/source_audit.json
+      new untracked:    29 files in data/tracking_ooc_2026-10-22/
+      new untracked:     1 files in data/trt_reproducibility_2026-10-22/
+=== [S07_stage_figure4_overlays_diff] exit=0 wall=0.5s
+
+=== [S08_boundary_alignment] $ uv run --frozen bfs-figures boundary-alignment 2>&1 | tail -25
+    cwd=$W4/t2/repo  start=2026-11-16T22:19:46-0800  load=7.30 5.98 4.52
+    $CLONE/results/boundary_alignment_tables/figure2_shape.csv.gz is missing; run `bfs-figures boundary-alignment-shape` first
+=== [S08_boundary_alignment] exit=0 wall=28.4s
+
+=== [S08_boundary_alignment_diff] $ uv run --frozen python $W4/tools/data_diff.py $W4/t2/repo
+    cwd=$W4/t2/repo  start=2026-11-16T22:20:15-0800  load=7.66 6.17 4.62
+    tracked files changed: 12; deleted: 0; new untracked: 30
+      differs                                  data/perimeter_human_2026-10-23/all_edges.csv (1187 diff lines after path masking); same shape (5376, 28); cells differing per column: {'mask_status': 63, 'signed_offset_um': 332, 'crossing_count': 65, 'owns_centre': 120, 'strict_mask_status': 76, 'strict_offset_um': 327}
+            @@ -194,2 +194,2 @@
+            -MB05R_F3-H-S00_ref198_A000,MB05R_F3-H-S00_ref198,F3-H-S00,72.61,0.0,located,,no_positive_band_contrast,-0.0782891060106762,167.875,169.5,171.0,168.0,20.7564,16.0,32.0,32.0,cpsam,raw,measured,0.3028436139688368,1.0,True,
+            -MB05R_F3-H-S00_ref198_A000,MB05R_F3-H-S00_ref198,F3-H-S00,72.61,0.0,located,,no_positive_band_contrast,-0.0782891060106762,167.875,169.5,171.0,168.0,20.7564,16.0,32.0,32.0,cpsam,restored,measured,0.6266196139688365,1.0,
+            +MB05R_F3-H-S00_ref198_A000,MB05R_F3-H-S00_ref198,F3-H-S00,72.61,0.0,located,,no_positive_band_contrast,-0.0782891060106762,167.875,169.5,171.0,168.0,20.7564,16.0,32.0,32.0,cpsam,raw,measured,0.6266196139688365,1.0,True,
+            +MB05R_F3-H-S00_ref198_A000,MB05R_F3-H-S00_ref198,F3-H-S00,72.61,0.0,located,,no_positive_band_contrast,-0.0782891060106762,167.875,169.5,171.0,168.0,20.7564,16.0,32.0,32.0,cpsam,restored,measured,0.950395613968837,1.0,T
+            @@ -198,2 +198,2 @@
+      differs                                  data/perimeter_human_2026-10-23/boundary_cells.csv (119 diff lines after path masking); shape (100, 10) -> (98, 10); columns +[] -[]
+            @@ -5 +5 @@
+            -MB02_F3-L-S00_ref225,F3-L-S00,L,cpsam,25.92,23,0.8203064042189143,0.7242326484431475,5.048039410577934,4.456816298111677
+            +MB02_F3-L-S00_ref225,F3-L-S00,L,cpsam,25.92,23,0.7902792303058707,0.7242326484431475,4.863256801882281,4.456816298111677
+            @@ -9,3 +9,3 @@
+            -MB04_F3-L-S00_ref284,F3-L-S00,L,cpsam,36.22,23,0.9643401458481745,0.9721683864324315,5.934400897527227,5.982574685738039
+            -MB05R_F3-H-S00_ref198,F3-H-S00,H,cpdino,72.61,24,0.289289738507375,0.35386466911672154,1.7869745657947158,2.1858610219208434
+      differs                                  data/perimeter_human_2026-10-23/boundary_cnr_bins.csv (35 diff lines after path masking); same shape (22, 13); cells differing per column: {'cnr': 6, 'raw_um': 12, 'restored_um': 9, 'cells': 3, 'edges': 4, 'raw_min': 7, 'raw_max': 7, 'restored_min': 5, 'restored_max': 6}
+            @@ -3,2 +3,2 @@
+            -H,cpdino,1,0.7828986851996258,0.6044314405097625,0.5814499632668976,4,18,74,0.4982578905914673,0.6801286097162987,0.4368811676984999,0.7190378244124114
+            -H,cpdino,2,1.4635577485008557,0.6739451510873925,0.6195334404533547,4,26,138,0.48665019097095064,0.8906554610326534,0.42101523424019627,0.7410776943659865
+            +H,cpdino,1,0.7828986851996258,0.6036870698544109,0.5814499632668976,4,18,74,0.4982578905914673,0.6801286097162987,0.4368811676984999,0.7190378244124114
+            +H,cpdino,2,1.4635577485008557,0.6739451510873925,0.6166877529533547,4,26,138,0.48665019097095064,0.8906554610326534,0.42101523424019627,0.7410776943659865
+            @@ -6 +6 @@
+      differs                                  data/perimeter_human_2026-10-23/cells.csv (119 diff lines after path masking); shape (102, 10) -> (100, 10); columns +[] -[]
+            @@ -5 +5 @@
+            -MB02_F3-L-S00_ref225,F3-L-S00,L,cpsam,25.92,23,0.8203064042189143,0.7242326484431475,5.048039410577934,4.456816298111677
+            +MB02_F3-L-S00_ref225,F3-L-S00,L,cpsam,25.92,23,0.7902792303058707,0.7242326484431475,4.863256801882281,4.456816298111677
+            @@ -9,3 +9,3 @@
+            -MB04_F3-L-S00_ref284,F3-L-S00,L,cpsam,36.22,23,0.9643401458481745,0.9721683864324315,5.934400897527227,5.982574685738039
+            -MB05R_F3-H-S00_ref198,F3-H-S00,H,cpdino,72.61,24,0.289289738507375,0.35386466911672154,1.7869745657947158,2.1858610219208434
+      differs                                  data/perimeter_human_2026-10-23/cnr_bins.csv (35 diff lines after path masking); same shape (22, 13); cells differing per column: {'cnr': 6, 'raw_um': 12, 'restored_um': 9, 'cells': 3, 'edges': 4, 'raw_min': 8, 'raw_max': 7, 'restored_min': 5, 'restored_max': 6}
+            @@ -3,2 +3,2 @@
+            -H,cpdino,1,0.7828986851996258,0.6044314405097625,0.5814499632668976,4,18,74,0.4982578905914673,0.6801286097162987,0.4368811676984999,0.7190378244124114
+            -H,cpdino,2,1.4635577485008557,0.6739451510873925,0.6195334404533547,4,26,138,0.48665019097095064,0.8906554610326534,0.42101523424019627,0.7410776943659865
+            +H,cpdino,1,0.7828986851996258,0.6036870698544109,0.5814499632668976,4,18,74,0.4982578905914673,0.6801286097162987,0.4368811676984999,0.7190378244124114
+            +H,cpdino,2,1.4635577485008557,0.6739451510873925,0.6166877529533547,4,26,138,0.48665019097095064,0.8906554610326534,0.42101523424019627,0.7410776943659865
+            @@ -6 +6 @@
+      differs                                  data/perimeter_human_2026-10-23/cnr_cells.csv (175 diff lines after path masking); shape (357, 9) -> (352, 9); columns +[] -[]
+            @@ -65 +65 @@
+            -H,cpdino,F3-H-S13,MB11_F3-H-S13_ref110,4,6.40951914793232,0.1828763161710413,0.12439170656223202,10
+            +H,cpdino,F3-H-S13,MB11_F3-H-S13_ref110,4,6.40951914793232,0.15049871617104124,0.12439170656223202,10
+            @@ -85 +85 @@
+            -H,cpdino,F3-H-S13,P2_F3-H-S13_60-70_ref306,2,1.2258679193434838,0.8588941908471104,0.8588941908471104,4
+            +H,cpdino,F3-H-S13,P2_F3-H-S13_60-70_ref306,2,1.2258679193434838,0.8588941908471104,0.7678321908471103,4
+      differs                                  data/perimeter_human_2026-10-23/cnr_stacks.csv (85 diff lines after path masking); same shape (84, 9); cells differing per column: {'cnr': 11, 'raw_um': 33, 'restored_um': 21, 'cells': 5, 'edges': 11}
+            @@ -16 +16 @@
+            -H,cpdino,F3-H-S13,2,1.524104920710172,0.5708590361979082,0.5896892810702219,8,38
+            +H,cpdino,F3-H-S13,2,1.524104920710172,0.5708590361979082,0.5783065310702219,8,38
+            @@ -18 +18 @@
+            -H,cpdino,F3-H-S13,4,5.396092987231915,0.42942577711397395,0.37310292094981623,7,45
+            +H,cpdino,F3-H-S13,4,5.396092987231915,0.4248004056854025,0.37310292094981623,7,45
+      differs                                  data/perimeter_human_2026-10-23/examples.json (26 diff lines after path masking)
+            @@ -21 +21 @@
+            -    "asset_sha256": "e6ef7fa49e6151dfaa53523d839d160b6fc1f66d13334fe60dea719acc1c69a4"
+            +    "asset_sha256": "215a2ac2cb00d9739d3e324ad0c1511ef63427c7a09f9860461e33a5b974b37b"
+            @@ -42 +42 @@
+            -    "asset_sha256": "2e9020f1fe2c97c11e291580d77bca6ff15b42c86bf29e68aa05e1ce778fd86c"
+            +    "asset_sha256": "ec99ebdaecce1ef8e0c61f9b014d4bf2a33489f1d7079f2b4a3e3e58716ce664"
+      differs                                  data/perimeter_human_2026-10-23/examples.npz
+      differs                                  data/perimeter_human_2026-10-23/paired_edges.csv (715 diff lines after path masking); shape (2306, 17) -> (2268, 17); columns +[] -[]
+            @@ -67 +67 @@
+            -MB02_F3-L-S00_ref225_A150,MB02_F3-L-S00_ref225,F3-L-S00,L,shallow,25.92,cpsam,1.1469384737419528,1.1469384737419528,3.858821283808275,measured,0.1625,1.1469384737419528,7.058082915335094,1.1469384737419528,7.05808291533
+            +MB02_F3-L-S00_ref225_A150,MB02_F3-L-S00_ref225,F3-L-S00,L,shallow,25.92,cpsam,0.7813134737419531,1.1469384737419528,3.858821283808275,measured,0.1625,0.7813134737419531,4.808082915335096,1.1469384737419528,7.05808291533
+            @@ -71 +71 @@
+            -MB02_F3-L-S00_ref225_A180,MB02_F3-L-S00_ref225,F3-L-S00,L,shallow,25.92,cpsam,-2.077128335168553,-1.1021283351685511,0.6455840126418848,measured,0.1625,2.077128335168553,12.782328216421865,1.1021283351685511,6.782328216
+            +MB02_F3-L-S00_ref225_A180,MB02_F3-L-S00_ref225,F3-L-S00,L,shallow,25.92,cpsam,-1.7521283351685517,-1.1021283351685511,0.6455840126418848,measured,0.1625,1.7521283351685517,10.782328216421856,1.1021283351685511,6.7823282
+      differs                                  data/perimeter_human_2026-10-23/provenance.json (25 diff lines after path masking)
+            @@ -4,2 +4,2 @@
+            -    "reviews/perimeter-rescore-defadd9e6-2026-10-30/round1/manifest.json": "18797007af6728a11a03db5e47b3efebcda90b18e1d950e85c1eb7452bbf2320",
+            -    "reviews/perimeter-rescore-defadd9e6-2026-10-30/round1/mask_measurements_with_coverage.csv": "ef18ffdfd4d20bc70e41b68c656995d934887ca3d417d63bff8b80266ccf5919",
+            +    "reviews/perimeter-validation-2026-10-23/manifest.json": "584eb8fde5446cc2c6091f6198ba0f7090a7dbc541c39e9a624365a3fa46274e",
+            +    "reviews/perimeter-validation-2026-10-23/mask_measurements_with_coverage.csv": "3f6170b7cc9c0e4e96c60c9e693315515734714c342f5ae00d9a0fcbae49479f",
+            @@ -10,4 +10,4 @@
+      differs only in recorded source paths    data/tracking_fresh_2026-10-24/source_audit.json
+      new untracked:    29 files in data/tracking_ooc_2026-10-22/
+      new untracked:     1 files in data/trt_reproducibility_2026-10-22/
+=== [S08_boundary_alignment_diff] exit=0 wall=0.5s
+
+=== [S09_boundary_alignment_shape] $ uv run --frozen bfs-figures boundary-alignment-shape 2>&1 | tail -25
+    cwd=$W4/t2/repo  start=2026-11-16T22:20:15-0800  load=10.41 6.77 4.82
+    Traceback (most recent call last):
+      File "$CLONE/.venv/bin/bfs-figures", line 12, in <module>
+        sys.exit(main())
+                 ~~~~^^
+      File "$CLONE/src/bfs_figures/cli.py", line 219, in main
+        result = module.main(**{k: v for k, v in kwargs.items() if k in accepted})
+      File "$CLONE/src/bfs_figures/workflows/production/boundary_alignment_shape.py", line 151, in main
+        frames = list(
+            pool.map(mask_shapes, [j[4] for j in jobs], [j[5] for j in jobs], chunksize=1)
+        )
+      File "~/miniforge3/lib/python3.13/concurrent/futures/process.py", line 617, in _chain_from_iterable_of_lists
+        for element in iterable:
+                       ^^^^^^^^
+      File "~/miniforge3/lib/python3.13/concurrent/futures/_base.py", line 619, in result_iterator
+        yield _result_or_cancel(fs.pop())
+              ~~~~~~~~~~~~~~~~~^^^^^^^^^^
+      File "~/miniforge3/lib/python3.13/concurrent/futures/_base.py", line 317, in _result_or_cancel
+        return fut.result(timeout)
+               ~~~~~~~~~~^^^^^^^^^
+      File "~/miniforge3/lib/python3.13/concurrent/futures/_base.py", line 456, in result
+        return self.__get_result()
+               ~~~~~~~~~~~~~~~~~^^
+      File "~/miniforge3/lib/python3.13/concurrent/futures/_base.py", line 401, in __get_result
+        raise self._exception
+    PermissionError: [Errno 13] trace deny: '/mnt/d/BFS_repro_main_20261027/republish_v5/fig2/F2-H-S24_cpsam_raw/nuclei.tif'
+=== [S09_boundary_alignment_shape] exit=0 wall=0.7s
+
+=== [S09_boundary_alignment_shape_diff] $ uv run --frozen python $W4/tools/data_diff.py $W4/t2/repo
+    cwd=$W4/t2/repo  start=2026-11-16T22:20:16-0800  load=10.41 6.77 4.82
+    tracked files changed: 12; deleted: 0; new untracked: 30
+      differs                                  data/perimeter_human_2026-10-23/all_edges.csv (1187 diff lines after path masking); same shape (5376, 28); cells differing per column: {'mask_status': 63, 'signed_offset_um': 332, 'crossing_count': 65, 'owns_centre': 120, 'strict_mask_status': 76, 'strict_offset_um': 327}
+            @@ -194,2 +194,2 @@
+            -MB05R_F3-H-S00_ref198_A000,MB05R_F3-H-S00_ref198,F3-H-S00,72.61,0.0,located,,no_positive_band_contrast,-0.0782891060106762,167.875,169.5,171.0,168.0,20.7564,16.0,32.0,32.0,cpsam,raw,measured,0.3028436139688368,1.0,True,
+            -MB05R_F3-H-S00_ref198_A000,MB05R_F3-H-S00_ref198,F3-H-S00,72.61,0.0,located,,no_positive_band_contrast,-0.0782891060106762,167.875,169.5,171.0,168.0,20.7564,16.0,32.0,32.0,cpsam,restored,measured,0.6266196139688365,1.0,
+            +MB05R_F3-H-S00_ref198_A000,MB05R_F3-H-S00_ref198,F3-H-S00,72.61,0.0,located,,no_positive_band_contrast,-0.0782891060106762,167.875,169.5,171.0,168.0,20.7564,16.0,32.0,32.0,cpsam,raw,measured,0.6266196139688365,1.0,True,
+            +MB05R_F3-H-S00_ref198_A000,MB05R_F3-H-S00_ref198,F3-H-S00,72.61,0.0,located,,no_positive_band_contrast,-0.0782891060106762,167.875,169.5,171.0,168.0,20.7564,16.0,32.0,32.0,cpsam,restored,measured,0.950395613968837,1.0,T
+            @@ -198,2 +198,2 @@
+      differs                                  data/perimeter_human_2026-10-23/boundary_cells.csv (119 diff lines after path masking); shape (100, 10) -> (98, 10); columns +[] -[]
+            @@ -5 +5 @@
+            -MB02_F3-L-S00_ref225,F3-L-S00,L,cpsam,25.92,23,0.8203064042189143,0.7242326484431475,5.048039410577934,4.456816298111677
+            +MB02_F3-L-S00_ref225,F3-L-S00,L,cpsam,25.92,23,0.7902792303058707,0.7242326484431475,4.863256801882281,4.456816298111677
+            @@ -9,3 +9,3 @@
+            -MB04_F3-L-S00_ref284,F3-L-S00,L,cpsam,36.22,23,0.9643401458481745,0.9721683864324315,5.934400897527227,5.982574685738039
+            -MB05R_F3-H-S00_ref198,F3-H-S00,H,cpdino,72.61,24,0.289289738507375,0.35386466911672154,1.7869745657947158,2.1858610219208434
+      differs                                  data/perimeter_human_2026-10-23/boundary_cnr_bins.csv (35 diff lines after path masking); same shape (22, 13); cells differing per column: {'cnr': 6, 'raw_um': 12, 'restored_um': 9, 'cells': 3, 'edges': 4, 'raw_min': 7, 'raw_max': 7, 'restored_min': 5, 'restored_max': 6}
+            @@ -3,2 +3,2 @@
+            -H,cpdino,1,0.7828986851996258,0.6044314405097625,0.5814499632668976,4,18,74,0.4982578905914673,0.6801286097162987,0.4368811676984999,0.7190378244124114
+            -H,cpdino,2,1.4635577485008557,0.6739451510873925,0.6195334404533547,4,26,138,0.48665019097095064,0.8906554610326534,0.42101523424019627,0.7410776943659865
+            +H,cpdino,1,0.7828986851996258,0.6036870698544109,0.5814499632668976,4,18,74,0.4982578905914673,0.6801286097162987,0.4368811676984999,0.7190378244124114
+            +H,cpdino,2,1.4635577485008557,0.6739451510873925,0.6166877529533547,4,26,138,0.48665019097095064,0.8906554610326534,0.42101523424019627,0.7410776943659865
+            @@ -6 +6 @@
+      differs                                  data/perimeter_human_2026-10-23/cells.csv (119 diff lines after path masking); shape (102, 10) -> (100, 10); columns +[] -[]
+            @@ -5 +5 @@
+            -MB02_F3-L-S00_ref225,F3-L-S00,L,cpsam,25.92,23,0.8203064042189143,0.7242326484431475,5.048039410577934,4.456816298111677
+            +MB02_F3-L-S00_ref225,F3-L-S00,L,cpsam,25.92,23,0.7902792303058707,0.7242326484431475,4.863256801882281,4.456816298111677
+            @@ -9,3 +9,3 @@
+            -MB04_F3-L-S00_ref284,F3-L-S00,L,cpsam,36.22,23,0.9643401458481745,0.9721683864324315,5.934400897527227,5.982574685738039
+            -MB05R_F3-H-S00_ref198,F3-H-S00,H,cpdino,72.61,24,0.289289738507375,0.35386466911672154,1.7869745657947158,2.1858610219208434
+      differs                                  data/perimeter_human_2026-10-23/cnr_bins.csv (35 diff lines after path masking); same shape (22, 13); cells differing per column: {'cnr': 6, 'raw_um': 12, 'restored_um': 9, 'cells': 3, 'edges': 4, 'raw_min': 8, 'raw_max': 7, 'restored_min': 5, 'restored_max': 6}
+            @@ -3,2 +3,2 @@
+            -H,cpdino,1,0.7828986851996258,0.6044314405097625,0.5814499632668976,4,18,74,0.4982578905914673,0.6801286097162987,0.4368811676984999,0.7190378244124114
+            -H,cpdino,2,1.4635577485008557,0.6739451510873925,0.6195334404533547,4,26,138,0.48665019097095064,0.8906554610326534,0.42101523424019627,0.7410776943659865
+            +H,cpdino,1,0.7828986851996258,0.6036870698544109,0.5814499632668976,4,18,74,0.4982578905914673,0.6801286097162987,0.4368811676984999,0.7190378244124114
+            +H,cpdino,2,1.4635577485008557,0.6739451510873925,0.6166877529533547,4,26,138,0.48665019097095064,0.8906554610326534,0.42101523424019627,0.7410776943659865
+            @@ -6 +6 @@
+      differs                                  data/perimeter_human_2026-10-23/cnr_cells.csv (175 diff lines after path masking); shape (357, 9) -> (352, 9); columns +[] -[]
+            @@ -65 +65 @@
+            -H,cpdino,F3-H-S13,MB11_F3-H-S13_ref110,4,6.40951914793232,0.1828763161710413,0.12439170656223202,10
+            +H,cpdino,F3-H-S13,MB11_F3-H-S13_ref110,4,6.40951914793232,0.15049871617104124,0.12439170656223202,10
+            @@ -85 +85 @@
+            -H,cpdino,F3-H-S13,P2_F3-H-S13_60-70_ref306,2,1.2258679193434838,0.8588941908471104,0.8588941908471104,4
+            +H,cpdino,F3-H-S13,P2_F3-H-S13_60-70_ref306,2,1.2258679193434838,0.8588941908471104,0.7678321908471103,4
+      differs                                  data/perimeter_human_2026-10-23/cnr_stacks.csv (85 diff lines after path masking); same shape (84, 9); cells differing per column: {'cnr': 11, 'raw_um': 33, 'restored_um': 21, 'cells': 5, 'edges': 11}
+            @@ -16 +16 @@
+            -H,cpdino,F3-H-S13,2,1.524104920710172,0.5708590361979082,0.5896892810702219,8,38
+            +H,cpdino,F3-H-S13,2,1.524104920710172,0.5708590361979082,0.5783065310702219,8,38
+            @@ -18 +18 @@
+            -H,cpdino,F3-H-S13,4,5.396092987231915,0.42942577711397395,0.37310292094981623,7,45
+            +H,cpdino,F3-H-S13,4,5.396092987231915,0.4248004056854025,0.37310292094981623,7,45
+      differs                                  data/perimeter_human_2026-10-23/examples.json (26 diff lines after path masking)
+            @@ -21 +21 @@
+            -    "asset_sha256": "e6ef7fa49e6151dfaa53523d839d160b6fc1f66d13334fe60dea719acc1c69a4"
+            +    "asset_sha256": "215a2ac2cb00d9739d3e324ad0c1511ef63427c7a09f9860461e33a5b974b37b"
+            @@ -42 +42 @@
+            -    "asset_sha256": "2e9020f1fe2c97c11e291580d77bca6ff15b42c86bf29e68aa05e1ce778fd86c"
+            +    "asset_sha256": "ec99ebdaecce1ef8e0c61f9b014d4bf2a33489f1d7079f2b4a3e3e58716ce664"
+      differs                                  data/perimeter_human_2026-10-23/examples.npz
+      differs                                  data/perimeter_human_2026-10-23/paired_edges.csv (715 diff lines after path masking); shape (2306, 17) -> (2268, 17); columns +[] -[]
+            @@ -67 +67 @@
+            -MB02_F3-L-S00_ref225_A150,MB02_F3-L-S00_ref225,F3-L-S00,L,shallow,25.92,cpsam,1.1469384737419528,1.1469384737419528,3.858821283808275,measured,0.1625,1.1469384737419528,7.058082915335094,1.1469384737419528,7.05808291533
+            +MB02_F3-L-S00_ref225_A150,MB02_F3-L-S00_ref225,F3-L-S00,L,shallow,25.92,cpsam,0.7813134737419531,1.1469384737419528,3.858821283808275,measured,0.1625,0.7813134737419531,4.808082915335096,1.1469384737419528,7.05808291533
+            @@ -71 +71 @@
+            -MB02_F3-L-S00_ref225_A180,MB02_F3-L-S00_ref225,F3-L-S00,L,shallow,25.92,cpsam,-2.077128335168553,-1.1021283351685511,0.6455840126418848,measured,0.1625,2.077128335168553,12.782328216421865,1.1021283351685511,6.782328216
+            +MB02_F3-L-S00_ref225_A180,MB02_F3-L-S00_ref225,F3-L-S00,L,shallow,25.92,cpsam,-1.7521283351685517,-1.1021283351685511,0.6455840126418848,measured,0.1625,1.7521283351685517,10.782328216421856,1.1021283351685511,6.7823282
+      differs                                  data/perimeter_human_2026-10-23/provenance.json (25 diff lines after path masking)
+            @@ -4,2 +4,2 @@
+            -    "reviews/perimeter-rescore-defadd9e6-2026-10-30/round1/manifest.json": "18797007af6728a11a03db5e47b3efebcda90b18e1d950e85c1eb7452bbf2320",
+            -    "reviews/perimeter-rescore-defadd9e6-2026-10-30/round1/mask_measurements_with_coverage.csv": "ef18ffdfd4d20bc70e41b68c656995d934887ca3d417d63bff8b80266ccf5919",
+            +    "reviews/perimeter-validation-2026-10-23/manifest.json": "584eb8fde5446cc2c6091f6198ba0f7090a7dbc541c39e9a624365a3fa46274e",
+            +    "reviews/perimeter-validation-2026-10-23/mask_measurements_with_coverage.csv": "3f6170b7cc9c0e4e96c60c9e693315515734714c342f5ae00d9a0fcbae49479f",
+            @@ -10,4 +10,4 @@
+      differs only in recorded source paths    data/tracking_fresh_2026-10-24/source_audit.json
+      new untracked:    29 files in data/tracking_ooc_2026-10-22/
+      new untracked:     1 files in data/trt_reproducibility_2026-10-22/
+=== [S09_boundary_alignment_shape_diff] exit=0 wall=0.5s
+
+=== [S10_extract_abstract_tiles] $ BFS_ABSTRACT_RENDERS=/allen/aics/bfs/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/published_run_records/bfs_movies uv run --frozen bfs-figures extract-abstract-tiles 2>&1 | tail -15
+    cwd=$W4/t2/repo  start=2026-11-16T22:20:17-0800  load=10.41 6.77 4.82
+        self._execute_child(args, executable, preexec_fn, close_fds,
+        ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                            pass_fds, cwd, env,
+                            ^^^^^^^^^^^^^^^^^^^
+        ...<5 lines>...
+                            gid, gids, uid, umask,
+                            ^^^^^^^^^^^^^^^^^^^^^^
+                            start_new_session, process_group)
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+      File "~/miniforge3/lib/python3.13/subprocess.py", line 1859, in _execute_child
+        sys.audit("subprocess.Popen", executable, args, cwd, env)
+        ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+      File "$W4/hook/sitecustomize.py", line 156, in _hook
+        raise PermissionError(13, "trace deny", cmd)
+    PermissionError: [Errno 13] trace deny: 'ffmpeg -v error -ss 1.4 -i /allen/aics/bfs/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/published_run_records/bfs_movies/ref_lumenoid_S21_16x9.mp4 -frames:v 1 -y /tmp/tmp8kp7yx_4/frame.png'
+=== [S10_extract_abstract_tiles] exit=0 wall=0.3s
+
+=== [S10_extract_abstract_tiles_diff] $ uv run --frozen python $W4/tools/data_diff.py $W4/t2/repo
+    cwd=$W4/t2/repo  start=2026-11-16T22:20:17-0800  load=10.41 6.77 4.82
+    tracked files changed: 12; deleted: 0; new untracked: 30
+      differs                                  data/perimeter_human_2026-10-23/all_edges.csv (1187 diff lines after path masking); same shape (5376, 28); cells differing per column: {'mask_status': 63, 'signed_offset_um': 332, 'crossing_count': 65, 'owns_centre': 120, 'strict_mask_status': 76, 'strict_offset_um': 327}
+            @@ -194,2 +194,2 @@
+            -MB05R_F3-H-S00_ref198_A000,MB05R_F3-H-S00_ref198,F3-H-S00,72.61,0.0,located,,no_positive_band_contrast,-0.0782891060106762,167.875,169.5,171.0,168.0,20.7564,16.0,32.0,32.0,cpsam,raw,measured,0.3028436139688368,1.0,True,
+            -MB05R_F3-H-S00_ref198_A000,MB05R_F3-H-S00_ref198,F3-H-S00,72.61,0.0,located,,no_positive_band_contrast,-0.0782891060106762,167.875,169.5,171.0,168.0,20.7564,16.0,32.0,32.0,cpsam,restored,measured,0.6266196139688365,1.0,
+            +MB05R_F3-H-S00_ref198_A000,MB05R_F3-H-S00_ref198,F3-H-S00,72.61,0.0,located,,no_positive_band_contrast,-0.0782891060106762,167.875,169.5,171.0,168.0,20.7564,16.0,32.0,32.0,cpsam,raw,measured,0.6266196139688365,1.0,True,
+            +MB05R_F3-H-S00_ref198_A000,MB05R_F3-H-S00_ref198,F3-H-S00,72.61,0.0,located,,no_positive_band_contrast,-0.0782891060106762,167.875,169.5,171.0,168.0,20.7564,16.0,32.0,32.0,cpsam,restored,measured,0.950395613968837,1.0,T
+            @@ -198,2 +198,2 @@
+      differs                                  data/perimeter_human_2026-10-23/boundary_cells.csv (119 diff lines after path masking); shape (100, 10) -> (98, 10); columns +[] -[]
+            @@ -5 +5 @@
+            -MB02_F3-L-S00_ref225,F3-L-S00,L,cpsam,25.92,23,0.8203064042189143,0.7242326484431475,5.048039410577934,4.456816298111677
+            +MB02_F3-L-S00_ref225,F3-L-S00,L,cpsam,25.92,23,0.7902792303058707,0.7242326484431475,4.863256801882281,4.456816298111677
+            @@ -9,3 +9,3 @@
+            -MB04_F3-L-S00_ref284,F3-L-S00,L,cpsam,36.22,23,0.9643401458481745,0.9721683864324315,5.934400897527227,5.982574685738039
+            -MB05R_F3-H-S00_ref198,F3-H-S00,H,cpdino,72.61,24,0.289289738507375,0.35386466911672154,1.7869745657947158,2.1858610219208434
+      differs                                  data/perimeter_human_2026-10-23/boundary_cnr_bins.csv (35 diff lines after path masking); same shape (22, 13); cells differing per column: {'cnr': 6, 'raw_um': 12, 'restored_um': 9, 'cells': 3, 'edges': 4, 'raw_min': 7, 'raw_max': 7, 'restored_min': 5, 'restored_max': 6}
+            @@ -3,2 +3,2 @@
+            -H,cpdino,1,0.7828986851996258,0.6044314405097625,0.5814499632668976,4,18,74,0.4982578905914673,0.6801286097162987,0.4368811676984999,0.7190378244124114
+            -H,cpdino,2,1.4635577485008557,0.6739451510873925,0.6195334404533547,4,26,138,0.48665019097095064,0.8906554610326534,0.42101523424019627,0.7410776943659865
+            +H,cpdino,1,0.7828986851996258,0.6036870698544109,0.5814499632668976,4,18,74,0.4982578905914673,0.6801286097162987,0.4368811676984999,0.7190378244124114
+            +H,cpdino,2,1.4635577485008557,0.6739451510873925,0.6166877529533547,4,26,138,0.48665019097095064,0.8906554610326534,0.42101523424019627,0.7410776943659865
+            @@ -6 +6 @@
+      differs                                  data/perimeter_human_2026-10-23/cells.csv (119 diff lines after path masking); shape (102, 10) -> (100, 10); columns +[] -[]
+            @@ -5 +5 @@
+            -MB02_F3-L-S00_ref225,F3-L-S00,L,cpsam,25.92,23,0.8203064042189143,0.7242326484431475,5.048039410577934,4.456816298111677
+            +MB02_F3-L-S00_ref225,F3-L-S00,L,cpsam,25.92,23,0.7902792303058707,0.7242326484431475,4.863256801882281,4.456816298111677
+            @@ -9,3 +9,3 @@
+            -MB04_F3-L-S00_ref284,F3-L-S00,L,cpsam,36.22,23,0.9643401458481745,0.9721683864324315,5.934400897527227,5.982574685738039
+            -MB05R_F3-H-S00_ref198,F3-H-S00,H,cpdino,72.61,24,0.289289738507375,0.35386466911672154,1.7869745657947158,2.1858610219208434
+      differs                                  data/perimeter_human_2026-10-23/cnr_bins.csv (35 diff lines after path masking); same shape (22, 13); cells differing per column: {'cnr': 6, 'raw_um': 12, 'restored_um': 9, 'cells': 3, 'edges': 4, 'raw_min': 8, 'raw_max': 7, 'restored_min': 5, 'restored_max': 6}
+            @@ -3,2 +3,2 @@
+            -H,cpdino,1,0.7828986851996258,0.6044314405097625,0.5814499632668976,4,18,74,0.4982578905914673,0.6801286097162987,0.4368811676984999,0.7190378244124114
+            -H,cpdino,2,1.4635577485008557,0.6739451510873925,0.6195334404533547,4,26,138,0.48665019097095064,0.8906554610326534,0.42101523424019627,0.7410776943659865
+            +H,cpdino,1,0.7828986851996258,0.6036870698544109,0.5814499632668976,4,18,74,0.4982578905914673,0.6801286097162987,0.4368811676984999,0.7190378244124114
+            +H,cpdino,2,1.4635577485008557,0.6739451510873925,0.6166877529533547,4,26,138,0.48665019097095064,0.8906554610326534,0.42101523424019627,0.7410776943659865
+            @@ -6 +6 @@
+      differs                                  data/perimeter_human_2026-10-23/cnr_cells.csv (175 diff lines after path masking); shape (357, 9) -> (352, 9); columns +[] -[]
+            @@ -65 +65 @@
+            -H,cpdino,F3-H-S13,MB11_F3-H-S13_ref110,4,6.40951914793232,0.1828763161710413,0.12439170656223202,10
+            +H,cpdino,F3-H-S13,MB11_F3-H-S13_ref110,4,6.40951914793232,0.15049871617104124,0.12439170656223202,10
+            @@ -85 +85 @@
+            -H,cpdino,F3-H-S13,P2_F3-H-S13_60-70_ref306,2,1.2258679193434838,0.8588941908471104,0.8588941908471104,4
+            +H,cpdino,F3-H-S13,P2_F3-H-S13_60-70_ref306,2,1.2258679193434838,0.8588941908471104,0.7678321908471103,4
+      differs                                  data/perimeter_human_2026-10-23/cnr_stacks.csv (85 diff lines after path masking); same shape (84, 9); cells differing per column: {'cnr': 11, 'raw_um': 33, 'restored_um': 21, 'cells': 5, 'edges': 11}
+            @@ -16 +16 @@
+            -H,cpdino,F3-H-S13,2,1.524104920710172,0.5708590361979082,0.5896892810702219,8,38
+            +H,cpdino,F3-H-S13,2,1.524104920710172,0.5708590361979082,0.5783065310702219,8,38
+            @@ -18 +18 @@
+            -H,cpdino,F3-H-S13,4,5.396092987231915,0.42942577711397395,0.37310292094981623,7,45
+            +H,cpdino,F3-H-S13,4,5.396092987231915,0.4248004056854025,0.37310292094981623,7,45
+      differs                                  data/perimeter_human_2026-10-23/examples.json (26 diff lines after path masking)
+            @@ -21 +21 @@
+            -    "asset_sha256": "e6ef7fa49e6151dfaa53523d839d160b6fc1f66d13334fe60dea719acc1c69a4"
+            +    "asset_sha256": "215a2ac2cb00d9739d3e324ad0c1511ef63427c7a09f9860461e33a5b974b37b"
+            @@ -42 +42 @@
+            -    "asset_sha256": "2e9020f1fe2c97c11e291580d77bca6ff15b42c86bf29e68aa05e1ce778fd86c"
+            +    "asset_sha256": "ec99ebdaecce1ef8e0c61f9b014d4bf2a33489f1d7079f2b4a3e3e58716ce664"
+      differs                                  data/perimeter_human_2026-10-23/examples.npz
+      differs                                  data/perimeter_human_2026-10-23/paired_edges.csv (715 diff lines after path masking); shape (2306, 17) -> (2268, 17); columns +[] -[]
+            @@ -67 +67 @@
+            -MB02_F3-L-S00_ref225_A150,MB02_F3-L-S00_ref225,F3-L-S00,L,shallow,25.92,cpsam,1.1469384737419528,1.1469384737419528,3.858821283808275,measured,0.1625,1.1469384737419528,7.058082915335094,1.1469384737419528,7.05808291533
+            +MB02_F3-L-S00_ref225_A150,MB02_F3-L-S00_ref225,F3-L-S00,L,shallow,25.92,cpsam,0.7813134737419531,1.1469384737419528,3.858821283808275,measured,0.1625,0.7813134737419531,4.808082915335096,1.1469384737419528,7.05808291533
+            @@ -71 +71 @@
+            -MB02_F3-L-S00_ref225_A180,MB02_F3-L-S00_ref225,F3-L-S00,L,shallow,25.92,cpsam,-2.077128335168553,-1.1021283351685511,0.6455840126418848,measured,0.1625,2.077128335168553,12.782328216421865,1.1021283351685511,6.782328216
+            +MB02_F3-L-S00_ref225_A180,MB02_F3-L-S00_ref225,F3-L-S00,L,shallow,25.92,cpsam,-1.7521283351685517,-1.1021283351685511,0.6455840126418848,measured,0.1625,1.7521283351685517,10.782328216421856,1.1021283351685511,6.7823282
+      differs                                  data/perimeter_human_2026-10-23/provenance.json (25 diff lines after path masking)
+            @@ -4,2 +4,2 @@
+            -    "reviews/perimeter-rescore-defadd9e6-2026-10-30/round1/manifest.json": "18797007af6728a11a03db5e47b3efebcda90b18e1d950e85c1eb7452bbf2320",
+            -    "reviews/perimeter-rescore-defadd9e6-2026-10-30/round1/mask_measurements_with_coverage.csv": "ef18ffdfd4d20bc70e41b68c656995d934887ca3d417d63bff8b80266ccf5919",
+            +    "reviews/perimeter-validation-2026-10-23/manifest.json": "584eb8fde5446cc2c6091f6198ba0f7090a7dbc541c39e9a624365a3fa46274e",
+            +    "reviews/perimeter-validation-2026-10-23/mask_measurements_with_coverage.csv": "3f6170b7cc9c0e4e96c60c9e693315515734714c342f5ae00d9a0fcbae49479f",
+            @@ -10,4 +10,4 @@
+      differs only in recorded source paths    data/tracking_fresh_2026-10-24/source_audit.json
+      new untracked:    29 files in data/tracking_ooc_2026-10-22/
+      new untracked:     1 files in data/trt_reproducibility_2026-10-22/
+=== [S10_extract_abstract_tiles_diff] exit=0 wall=0.5s
+
+################ END PART 1 2026-11-16T22:20:17-0800
+
+################ PART 3: invocations the repository documents with arguments, VAST spellings of
+#   the workstation paths they name (reviews/perimeter-rescore-defadd9e6-2026-10-30/README.md 'Reproduce';
+#   extract_abstract_tiles docstring), then a rebuild of the display items those tables feed
+
+=== [P1_rescore_perimeter_round1] $ uv run --frozen --extra images python scripts/rescore_perimeter_human_masks.py --round 1 --scores data/figure3_reference_options_2026-09-23/matched_cpdino/stack_scores.csv --table data/boundary_alignment_2026-10-15/figure3/reference_objects.csv.gz --crops /allen/aics/bfs/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/regen_run_outputs/BFS_repro_main_20261027/republish_v5/s5_perimeter/v5_round1 --out reviews/perimeter-rescore-defadd9e6-2026-10-30/round1 2>&1 | tail -12
+    cwd=$W4/t2/repo  start=2026-11-16T22:29:24-0800  load=4.97 5.23 4.91
+        self.open()
+        ~~~~~~~~~^^
+      File "$CLONE/.venv/lib/python3.13/site-packages/tifffile/tifffile.py", line 13083, in open
+        self._fh = open(  # noqa: SIM115
+                   ~~~~^^^^^^^^^^^^^^^^^
+            self._file, self._mode, encoding=None
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        )
+        ^
+      File "$W4/hook/sitecustomize.py", line 134, in _hook
+        raise PermissionError(13, "trace deny", path)
+    PermissionError: [Errno 13] trace deny: '/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_restored_00/runs/cpdino/F3-H-S00/a3.09_p-6_normal/cell.tif'
+=== [P1_rescore_perimeter_round1] exit=1 wall=0.7s
+
+=== [P1_rescore_perimeter_round2] $ uv run --frozen --extra images python scripts/rescore_perimeter_human_masks.py --round 2 --scores data/figure3_reference_options_2026-09-23/matched_cpdino/stack_scores.csv --table data/boundary_alignment_2026-10-15/figure3/reference_objects.csv.gz --crops /allen/aics/bfs/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/regen_run_outputs/BFS_repro_main_20261027/republish_v5/s5_perimeter/v5_round2 --out reviews/perimeter-rescore-defadd9e6-2026-10-30/round2 2>&1 | tail -12
+    cwd=$W4/t2/repo  start=2026-11-16T22:29:25-0800  load=4.97 5.23 4.91
+        self.open()
+        ~~~~~~~~~^^
+      File "$CLONE/.venv/lib/python3.13/site-packages/tifffile/tifffile.py", line 13083, in open
+        self._fh = open(  # noqa: SIM115
+                   ~~~~^^^^^^^^^^^^^^^^^
+            self._file, self._mode, encoding=None
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        )
+        ^
+      File "$W4/hook/sitecustomize.py", line 134, in _hook
+        raise PermissionError(13, "trace deny", path)
+    PermissionError: [Errno 13] trace deny: '/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_restored_00/runs/cpdino/F3-H-S00/a3.09_p-6_normal/cell.tif'
+=== [P1_rescore_perimeter_round2] exit=1 wall=0.7s
+
+=== [P1_rescore_perimeter_diff] $ uv run --frozen python $W4/tools/data_diff.py $W4/t2/repo
+    cwd=$W4/t2/repo  start=2026-11-16T22:29:25-0800  load=4.97 5.23 4.91
+    tracked files changed: 12; deleted: 0; new untracked: 30
+      differs                                  data/perimeter_human_2026-10-23/all_edges.csv (1187 diff lines after path masking); same shape (5376, 28); cells differing per column: {'mask_status': 63, 'signed_offset_um': 332, 'crossing_count': 65, 'owns_centre': 120, 'strict_mask_status': 76, 'strict_offset_um': 327}
+            @@ -194,2 +194,2 @@
+            -MB05R_F3-H-S00_ref198_A000,MB05R_F3-H-S00_ref198,F3-H-S00,72.61,0.0,located,,no_positive_band_contrast,-0.0782891060106762,167.875,169.5,171.0,168.0,20.7564,16.0,32.0,32.0,cpsam,raw,measured,0.3028436139688368,1.0,True,
+            -MB05R_F3-H-S00_ref198_A000,MB05R_F3-H-S00_ref198,F3-H-S00,72.61,0.0,located,,no_positive_band_contrast,-0.0782891060106762,167.875,169.5,171.0,168.0,20.7564,16.0,32.0,32.0,cpsam,restored,measured,0.6266196139688365,1.0,
+            +MB05R_F3-H-S00_ref198_A000,MB05R_F3-H-S00_ref198,F3-H-S00,72.61,0.0,located,,no_positive_band_contrast,-0.0782891060106762,167.875,169.5,171.0,168.0,20.7564,16.0,32.0,32.0,cpsam,raw,measured,0.6266196139688365,1.0,True,
+            +MB05R_F3-H-S00_ref198_A000,MB05R_F3-H-S00_ref198,F3-H-S00,72.61,0.0,located,,no_positive_band_contrast,-0.0782891060106762,167.875,169.5,171.0,168.0,20.7564,16.0,32.0,32.0,cpsam,restored,measured,0.950395613968837,1.0,T
+            @@ -198,2 +198,2 @@
+      differs                                  data/perimeter_human_2026-10-23/boundary_cells.csv (119 diff lines after path masking); shape (100, 10) -> (98, 10); columns +[] -[]
+            @@ -5 +5 @@
+            -MB02_F3-L-S00_ref225,F3-L-S00,L,cpsam,25.92,23,0.8203064042189143,0.7242326484431475,5.048039410577934,4.456816298111677
+            +MB02_F3-L-S00_ref225,F3-L-S00,L,cpsam,25.92,23,0.7902792303058707,0.7242326484431475,4.863256801882281,4.456816298111677
+            @@ -9,3 +9,3 @@
+            -MB04_F3-L-S00_ref284,F3-L-S00,L,cpsam,36.22,23,0.9643401458481745,0.9721683864324315,5.934400897527227,5.982574685738039
+            -MB05R_F3-H-S00_ref198,F3-H-S00,H,cpdino,72.61,24,0.289289738507375,0.35386466911672154,1.7869745657947158,2.1858610219208434
+      differs                                  data/perimeter_human_2026-10-23/boundary_cnr_bins.csv (35 diff lines after path masking); same shape (22, 13); cells differing per column: {'cnr': 6, 'raw_um': 12, 'restored_um': 9, 'cells': 3, 'edges': 4, 'raw_min': 7, 'raw_max': 7, 'restored_min': 5, 'restored_max': 6}
+            @@ -3,2 +3,2 @@
+            -H,cpdino,1,0.7828986851996258,0.6044314405097625,0.5814499632668976,4,18,74,0.4982578905914673,0.6801286097162987,0.4368811676984999,0.7190378244124114
+            -H,cpdino,2,1.4635577485008557,0.6739451510873925,0.6195334404533547,4,26,138,0.48665019097095064,0.8906554610326534,0.42101523424019627,0.7410776943659865
+            +H,cpdino,1,0.7828986851996258,0.6036870698544109,0.5814499632668976,4,18,74,0.4982578905914673,0.6801286097162987,0.4368811676984999,0.7190378244124114
+            +H,cpdino,2,1.4635577485008557,0.6739451510873925,0.6166877529533547,4,26,138,0.48665019097095064,0.8906554610326534,0.42101523424019627,0.7410776943659865
+            @@ -6 +6 @@
+      differs                                  data/perimeter_human_2026-10-23/cells.csv (119 diff lines after path masking); shape (102, 10) -> (100, 10); columns +[] -[]
+            @@ -5 +5 @@
+            -MB02_F3-L-S00_ref225,F3-L-S00,L,cpsam,25.92,23,0.8203064042189143,0.7242326484431475,5.048039410577934,4.456816298111677
+            +MB02_F3-L-S00_ref225,F3-L-S00,L,cpsam,25.92,23,0.7902792303058707,0.7242326484431475,4.863256801882281,4.456816298111677
+            @@ -9,3 +9,3 @@
+            -MB04_F3-L-S00_ref284,F3-L-S00,L,cpsam,36.22,23,0.9643401458481745,0.9721683864324315,5.934400897527227,5.982574685738039
+            -MB05R_F3-H-S00_ref198,F3-H-S00,H,cpdino,72.61,24,0.289289738507375,0.35386466911672154,1.7869745657947158,2.1858610219208434
+      differs                                  data/perimeter_human_2026-10-23/cnr_bins.csv (35 diff lines after path masking); same shape (22, 13); cells differing per column: {'cnr': 6, 'raw_um': 12, 'restored_um': 9, 'cells': 3, 'edges': 4, 'raw_min': 8, 'raw_max': 7, 'restored_min': 5, 'restored_max': 6}
+            @@ -3,2 +3,2 @@
+            -H,cpdino,1,0.7828986851996258,0.6044314405097625,0.5814499632668976,4,18,74,0.4982578905914673,0.6801286097162987,0.4368811676984999,0.7190378244124114
+            -H,cpdino,2,1.4635577485008557,0.6739451510873925,0.6195334404533547,4,26,138,0.48665019097095064,0.8906554610326534,0.42101523424019627,0.7410776943659865
+            +H,cpdino,1,0.7828986851996258,0.6036870698544109,0.5814499632668976,4,18,74,0.4982578905914673,0.6801286097162987,0.4368811676984999,0.7190378244124114
+            +H,cpdino,2,1.4635577485008557,0.6739451510873925,0.6166877529533547,4,26,138,0.48665019097095064,0.8906554610326534,0.42101523424019627,0.7410776943659865
+            @@ -6 +6 @@
+      differs                                  data/perimeter_human_2026-10-23/cnr_cells.csv (175 diff lines after path masking); shape (357, 9) -> (352, 9); columns +[] -[]
+            @@ -65 +65 @@
+            -H,cpdino,F3-H-S13,MB11_F3-H-S13_ref110,4,6.40951914793232,0.1828763161710413,0.12439170656223202,10
+            +H,cpdino,F3-H-S13,MB11_F3-H-S13_ref110,4,6.40951914793232,0.15049871617104124,0.12439170656223202,10
+            @@ -85 +85 @@
+            -H,cpdino,F3-H-S13,P2_F3-H-S13_60-70_ref306,2,1.2258679193434838,0.8588941908471104,0.8588941908471104,4
+            +H,cpdino,F3-H-S13,P2_F3-H-S13_60-70_ref306,2,1.2258679193434838,0.8588941908471104,0.7678321908471103,4
+      differs                                  data/perimeter_human_2026-10-23/cnr_stacks.csv (85 diff lines after path masking); same shape (84, 9); cells differing per column: {'cnr': 11, 'raw_um': 33, 'restored_um': 21, 'cells': 5, 'edges': 11}
+            @@ -16 +16 @@
+            -H,cpdino,F3-H-S13,2,1.524104920710172,0.5708590361979082,0.5896892810702219,8,38
+            +H,cpdino,F3-H-S13,2,1.524104920710172,0.5708590361979082,0.5783065310702219,8,38
+            @@ -18 +18 @@
+            -H,cpdino,F3-H-S13,4,5.396092987231915,0.42942577711397395,0.37310292094981623,7,45
+            +H,cpdino,F3-H-S13,4,5.396092987231915,0.4248004056854025,0.37310292094981623,7,45
+      differs                                  data/perimeter_human_2026-10-23/examples.json (26 diff lines after path masking)
+            @@ -21 +21 @@
+            -    "asset_sha256": "e6ef7fa49e6151dfaa53523d839d160b6fc1f66d13334fe60dea719acc1c69a4"
+            +    "asset_sha256": "215a2ac2cb00d9739d3e324ad0c1511ef63427c7a09f9860461e33a5b974b37b"
+            @@ -42 +42 @@
+            -    "asset_sha256": "2e9020f1fe2c97c11e291580d77bca6ff15b42c86bf29e68aa05e1ce778fd86c"
+            +    "asset_sha256": "ec99ebdaecce1ef8e0c61f9b014d4bf2a33489f1d7079f2b4a3e3e58716ce664"
+      differs                                  data/perimeter_human_2026-10-23/examples.npz
+      differs                                  data/perimeter_human_2026-10-23/paired_edges.csv (715 diff lines after path masking); shape (2306, 17) -> (2268, 17); columns +[] -[]
+            @@ -67 +67 @@
+            -MB02_F3-L-S00_ref225_A150,MB02_F3-L-S00_ref225,F3-L-S00,L,shallow,25.92,cpsam,1.1469384737419528,1.1469384737419528,3.858821283808275,measured,0.1625,1.1469384737419528,7.058082915335094,1.1469384737419528,7.05808291533
+            +MB02_F3-L-S00_ref225_A150,MB02_F3-L-S00_ref225,F3-L-S00,L,shallow,25.92,cpsam,0.7813134737419531,1.1469384737419528,3.858821283808275,measured,0.1625,0.7813134737419531,4.808082915335096,1.1469384737419528,7.05808291533
+            @@ -71 +71 @@
+            -MB02_F3-L-S00_ref225_A180,MB02_F3-L-S00_ref225,F3-L-S00,L,shallow,25.92,cpsam,-2.077128335168553,-1.1021283351685511,0.6455840126418848,measured,0.1625,2.077128335168553,12.782328216421865,1.1021283351685511,6.782328216
+            +MB02_F3-L-S00_ref225_A180,MB02_F3-L-S00_ref225,F3-L-S00,L,shallow,25.92,cpsam,-1.7521283351685517,-1.1021283351685511,0.6455840126418848,measured,0.1625,1.7521283351685517,10.782328216421856,1.1021283351685511,6.7823282
+      differs                                  data/perimeter_human_2026-10-23/provenance.json (25 diff lines after path masking)
+            @@ -4,2 +4,2 @@
+            -    "reviews/perimeter-rescore-defadd9e6-2026-10-30/round1/manifest.json": "18797007af6728a11a03db5e47b3efebcda90b18e1d950e85c1eb7452bbf2320",
+            -    "reviews/perimeter-rescore-defadd9e6-2026-10-30/round1/mask_measurements_with_coverage.csv": "ef18ffdfd4d20bc70e41b68c656995d934887ca3d417d63bff8b80266ccf5919",
+            +    "reviews/perimeter-validation-2026-10-23/manifest.json": "584eb8fde5446cc2c6091f6198ba0f7090a7dbc541c39e9a624365a3fa46274e",
+            +    "reviews/perimeter-validation-2026-10-23/mask_measurements_with_coverage.csv": "3f6170b7cc9c0e4e96c60c9e693315515734714c342f5ae00d9a0fcbae49479f",
+            @@ -10,4 +10,4 @@
+      differs only in recorded source paths    data/tracking_fresh_2026-10-24/source_audit.json
+      new untracked:    29 files in data/tracking_ooc_2026-10-22/
+      new untracked:     1 files in data/trt_reproducibility_2026-10-22/
+=== [P1_rescore_perimeter_diff] exit=0 wall=0.5s
+
+=== [P2_stage_perimeter_human_review_documented] $ uv run --frozen --extra images python scripts/stage_perimeter_human_review.py --round1 reviews/perimeter-rescore-defadd9e6-2026-10-30/round1 --round2 reviews/perimeter-rescore-defadd9e6-2026-10-30/round2 --crops /allen/aics/bfs/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/regen_run_outputs/BFS_repro_main_20261027/republish_v5/s5_perimeter/v5_round1 2>&1 | tail -10
+    cwd=$W4/t2/repo  start=2026-11-16T22:29:26-0800  load=4.81 5.20 4.90
+                  cells  edges
+    power model               
+    H     cpdino     28    641
+          cpsam      28    638
+    L     cpdino     23    515
+          cpsam      23    512
+=== [P2_stage_perimeter_human_review_documented] exit=0 wall=8.1s
+
+=== [P2_stage_perimeter_human_review_documented_diff] $ uv run --frozen python $W4/tools/data_diff.py $W4/t2/repo
+    cwd=$W4/t2/repo  start=2026-11-16T22:29:34-0800  load=4.83 5.19 4.90
+    tracked files changed: 1; deleted: 0; new untracked: 30
+      differs only in recorded source paths    data/tracking_fresh_2026-10-24/source_audit.json
+      new untracked:    29 files in data/tracking_ooc_2026-10-22/
+      new untracked:     1 files in data/trt_reproducibility_2026-10-22/
+=== [P2_stage_perimeter_human_review_documented_diff] exit=0 wall=0.1s
+
+=== [P3_extract_abstract_tiles_with_ffmpeg] $ PATH=$W4/t2/bin:$PATH BFS_ABSTRACT_RENDERS=/allen/aics/bfs/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/published_run_records/bfs_movies uv run --frozen bfs-figures extract-abstract-tiles 2>&1 | tail -10
+    cwd=$W4/t2/repo  start=2026-11-16T22:29:34-0800  load=4.83 5.19 4.90
+    wrote 10 tiles to data/abstract_modalities/tiles.npz
+=== [P3_extract_abstract_tiles_with_ffmpeg] exit=0 wall=2.9s
+
+=== [P3_extract_abstract_tiles_with_ffmpeg_diff] $ uv run --frozen python $W4/tools/data_diff.py $W4/t2/repo
+    cwd=$W4/t2/repo  start=2026-11-16T22:29:37-0800  load=4.84 5.19 4.90
+    tracked files changed: 3; deleted: 0; new untracked: 30
+      differs                                  data/abstract_modalities/metadata.json (5 diff lines after path masking)
+            @@ -3 +3 @@
+            -  "asset_sha256": "195804179dba99ac37e3b692720f54dc898ea7ed39000ee86f43e7cfb129551b",
+            +  "asset_sha256": "b653102985bcb9c2993885378184905d6f3d2231d727dcba3ac96301fffac1c6",
+      differs                                  data/abstract_modalities/tiles.npz
+      differs only in recorded source paths    data/tracking_fresh_2026-10-24/source_audit.json
+      new untracked:    29 files in data/tracking_ooc_2026-10-22/
+      new untracked:     1 files in data/trt_reproducibility_2026-10-22/
+=== [P3_extract_abstract_tiles_with_ffmpeg_diff] exit=0 wall=0.1s
+
+#   rebuild the display items fed by trt_reproducibility, tracking_ooc, tracking_fresh,
+#   perimeter_human and abstract_modalities (S10, S8, S14, membrane perimeter review, S5, abstract)
+
+=== [P4_build_supp-figure-10] $ uv run --frozen bfs-figures supp-figure-10 2>&1 | tail -3
+    cwd=$W4/t2/repo  start=2026-11-16T22:29:37-0800  load=4.84 5.19 4.90
+    wrote ai, pdf, svg into $CLONE/results/2026-11-16/supp_figure_10
+=== [P4_build_supp-figure-10] exit=0 wall=6.1s
+
+=== [P4_build_supp-figure-8] $ uv run --frozen bfs-figures supp-figure-8 2>&1 | tail -3
+    cwd=$W4/t2/repo  start=2026-11-16T22:29:43-0800  load=4.93 5.20 4.91
+    {'pdf': PosixPath('$CLONE/results/2026-11-16/supp_figure_8/supp_figure_8.pdf'), 'ai': PosixPath('$CLONE/results/2026-11-16/supp_figure_8/supp_figure_8.ai'), 'svg': PosixPath('$CLONE/results/2026-11-16/supp_figure_8/supp_figure_8.svg'), 'page1.pdf': PosixPath('$CLONE/results/2026-11-16/supp_figure_8/supp_figure_8_page1.pdf'), 'page2.pdf': PosixPath('$CLONE/results/2026-11-16/supp_figure_8/supp_figure_8_page2.pdf'), 'page2.svg': PosixPath('$CLONE/results/2026-11-16/supp_figure_8/supp_figure_8_page2.svg'), 'page3.pdf': PosixPath('$CLONE/results/2026-11-16/supp_figure_8/supp_figure_8_page3.pdf'), 'page3.svg': PosixPath('$CLONE/results/2026-11-16/supp_figure_8/supp_figure_8_page3.svg')}
+=== [P4_build_supp-figure-8] exit=0 wall=25.2s
+
+=== [P4_build_supp-figure-9] $ uv run --frozen bfs-figures supp-figure-9 2>&1 | tail -3
+    cwd=$W4/t2/repo  start=2026-11-16T22:30:09-0800  load=5.09 5.22 4.92
+    {'.pdf': PosixPath('$CLONE/results/2026-11-16/supp_figure_9/supp_figure_9.pdf'), '.svg': PosixPath('$CLONE/results/2026-11-16/supp_figure_9/supp_figure_9.svg'), '.png': PosixPath('$CLONE/results/2026-11-16/supp_figure_9/supp_figure_9.png'), '.ai': PosixPath('$CLONE/results/2026-11-16/supp_figure_9/supp_figure_9.ai')}
+=== [P4_build_supp-figure-9] exit=0 wall=15.1s
+
+=== [P4_build_supp-figure-14] $ uv run --frozen bfs-figures supp-figure-14 2>&1 | tail -3
+    cwd=$W4/t2/repo  start=2026-11-16T22:30:24-0800  load=5.21 5.24 4.93
+    wrote ai, pdf, svg into $CLONE/results/2026-11-16/supp_figure_14
+=== [P4_build_supp-figure-14] exit=0 wall=5.3s
+
+=== [P4_build_supp-figure-5] $ uv run --frozen bfs-figures supp-figure-5 2>&1 | tail -3
+    cwd=$W4/t2/repo  start=2026-11-16T22:30:29-0800  load=5.44 5.29 4.95
+    {'.pdf': PosixPath('$CLONE/results/2026-11-16/supp_figure_5/supp_figure_5.pdf'), '.ai': PosixPath('$CLONE/results/2026-11-16/supp_figure_5/supp_figure_5.ai'), '.svg': PosixPath('$CLONE/results/2026-11-16/supp_figure_5/supp_figure_5.svg'), '_page2.svg': PosixPath('$CLONE/results/2026-11-16/supp_figure_5/supp_figure_5_page2.svg'), '_page1.pdf': PosixPath('$CLONE/results/2026-11-16/supp_figure_5/supp_figure_5_page1.pdf'), '_page2.pdf': PosixPath('$CLONE/results/2026-11-16/supp_figure_5/supp_figure_5_page2.pdf'), '_page3.pdf': PosixPath('$CLONE/results/2026-11-16/supp_figure_5/supp_figure_5_page3.pdf'), '_page3.svg': PosixPath('$CLONE/results/2026-11-16/supp_figure_5/supp_figure_5_page3.svg')}
+=== [P4_build_supp-figure-5] exit=0 wall=22.1s
+
+=== [P4_build_membrane-perimeter-review] $ uv run --frozen bfs-figures membrane-perimeter-review 2>&1 | tail -3
+    cwd=$W4/t2/repo  start=2026-11-16T22:30:51-0800  load=5.45 5.30 4.96
+    {'.pdf': PosixPath('$CLONE/results/2026-11-16/membrane_perimeter_review/membrane_perimeter_review.pdf'), '.ai': PosixPath('$CLONE/results/2026-11-16/membrane_perimeter_review/membrane_perimeter_review.ai'), '.svg': PosixPath('$CLONE/results/2026-11-16/membrane_perimeter_review/membrane_perimeter_review.svg'), '_page1.pdf': PosixPath('$CLONE/results/2026-11-16/membrane_perimeter_review/membrane_perimeter_review_page1.pdf'), '_page1.svg': PosixPath('$CLONE/results/2026-11-16/membrane_perimeter_review/membrane_perimeter_review_page1.svg'), '_page2.pdf': PosixPath('$CLONE/results/2026-11-16/membrane_perimeter_review/membrane_perimeter_review_page2.pdf'), '_page2.svg': PosixPath('$CLONE/results/2026-11-16/membrane_perimeter_review/membrane_perimeter_review_page2.svg'), '_page3.pdf': PosixPath('$CLONE/results/2026-11-16/membrane_perimeter_review/membrane_perimeter_review_page3.pdf'), '_page3.svg': PosixPath('$CLONE/results/2026-11-16/membrane_perimeter_review/membrane_perimeter_review_page3.svg')}
+=== [P4_build_membrane-perimeter-review] exit=0 wall=13.1s
+
+=== [P4_build_graphical-abstract] $ uv run --frozen bfs-figures graphical-abstract 2>&1 | tail -3
+    cwd=$W4/t2/repo  start=2026-11-16T22:31:04-0800  load=5.52 5.32 4.97
+    wrote $CLONE/results/2026-11-16/graphical_abstract/graphical_abstract.pdf and 1200 × 1200 RGB TIFF/PNG at 300 dpi
+=== [P4_build_graphical-abstract] exit=0 wall=2.7s
+
+=== [P4_build_build-supp-tables] $ uv run --frozen bfs-figures build-supp-tables 2>&1 | tail -3
+    cwd=$W4/t2/repo  start=2026-11-16T22:31:07-0800  load=5.40 5.30 4.97
+    wrote S1 (8 rows), S2 (1600 rows), S3 (5 rows), S4 (238 rows), S5 (24 rows) to supplementary_tables.md and supplementary_tables.xlsx in $CLONE/results/supp_tables
+=== [P4_build_build-supp-tables] exit=0 wall=1.1s
+
+=== [P5_publish] $ uv run --frozen bfs-figures publish-figures supp-figure-10 supp-figure-8 supp-figure-9 supp-figure-14 supp-figure-5 membrane-perimeter-review graphical-abstract 2>&1 | tail -3
+    cwd=$W4/t2/repo  start=2026-11-16T22:31:08-0800  load=5.40 5.30 4.97
+    warning: graphical_abstract, membrane_perimeter_review, supp_figure_10, supp_figure_14, supp_figure_5, supp_figure_8, supp_figure_9 were built from an uncommitted tree, so the commit recorded for them does not fully describe the code that drew them. Commit and republish before relying on these records.
+    published 42 files (468.3 MB) from 2026-11-16 into figures/; 7 figure(s) carry a provenance version, highest v2
+=== [P5_publish] exit=0 wall=6.3s
+
+=== [P6_compare_figures] $ uv run --frozen python $W4/tools/compare_published.py $W4/t2/repo HEAD $W4/compare_T2.json --diffdir $W4/diff_T2 | grep -v '^byte-identical\|^svg identical'
+    cwd=$W4/t2/repo  start=2026-11-16T22:31:14-0800  load=5.45 5.31 4.97
+    text differs                                            figures/PROVENANCE.md  (19 diff lines)
+    text differs                                            figures/provenance/membrane_perimeter_review.json  (113 diff lines)
+    text differs                                            figures/provenance/supp_figure_10.json  (53 diff lines)
+    text differs                                            figures/provenance/supp_figure_14.json  (510 diff lines)
+    text differs                                            figures/provenance/supp_figure_5.json  (126 diff lines)
+    text differs                                            figures/provenance/supp_figure_8.json  (308 diff lines)
+    text differs                                            figures/provenance/supp_figure_9.json  (462 diff lines)
+    
+    SUMMARY {
+     "byte-identical": 157,
+     "text differs": 7,
+     "svg identical after id/date normalisation": 12
+    }
+=== [P6_compare_figures] exit=0 wall=2.5s
+
+################ END PART 3 2026-11-16T22:31:17-0800
+
+
+
+======================================================================
+FULL TRANSCRIPT, PART 2
+======================================================================
+
+################ PART 2: README 'Rebuild from processed data on VAST' run-folder routes
+=== HEAD f9b3e4db27bf5890d2c9acd2d961ba8fafa36fb8
+
+=== [R00_uv_sync] $ uv sync --frozen --extra images --extra membrane-review 2>&1 | tail -1
+    cwd=$W4/t2/repo_stage  start=2026-11-16T22:24:42-0800  load=4.90 5.81 4.92
+     + virtualenv==21.7.7
+=== [R00_uv_sync] exit=0 wall=0.2s
+
+=== [R01_survey_reproduction_runs] $ uv run --frozen python - <<'EOF'
+import os
+root = '/allen/aics/bfs/BFS_paper_2026/reproduction_runs'
+runs = sorted(d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d)))
+stage = [d for d in runs if any(os.path.isdir(os.path.join(root, d, s)) for s in ('figures_stage', 'stage'))]
+hand = [d for d in runs if os.path.isfile(os.path.join(root, d, 'handoff.csv'))]
+print(f'{len(runs)} run folders; with figures_stage/ or stage/: {len(stage)} {stage}; with handoff.csv: {len(hand)} {hand}')
+EOF
+    cwd=$W4/t2/repo_stage  start=2026-11-16T22:24:42-0800  load=4.90 5.81 4.92
+    50 run folders; with figures_stage/ or stage/: 0 []; with handoff.csv: 0 []
+=== [R01_survey_reproduction_runs] exit=0 wall=2.1s
+
+=== [R02_rebuild_from_run_dry_run_delivered] $ uv run --frozen python scripts/rebuild_from_run.py '/allen/aics/bfs/BFS_paper_2026/reproduction_runs/2026-11-08_s1_megaseg_v2.40.0' --dry-run 2>&1 | tail -8
+    cwd=$W4/t2/repo_stage  start=2026-11-16T22:24:44-0800  load=4.90 5.81 4.92
+    /allen/aics/bfs/BFS_paper_2026/reproduction_runs/2026-11-08_s1_megaseg_v2.40.0 has no figures_stage or stage/ folder: run the figure's assemble/stage step on this run first (it writes figures_stage/<dataset>/ shaped like data/<dataset>/)
+=== [R02_rebuild_from_run_dry_run_delivered] exit=1 wall=0.6s
+
+=== [R03a_stage_supp_figure_1] $ uv run --frozen --extra images --extra membrane-review python scripts/stage_from_run.py $W4/t2/runs/s1 --figure supp_figure_1 2>&1 | tail -25
+    cwd=$W4/t2/repo_stage  start=2026-11-16T22:24:45-0800  load=4.90 5.81 4.92
+    Traceback (most recent call last):
+      File "$CLONE/scripts/stage_from_run.py", line 150, in <module>
+        raise SystemExit(main())
+                         ~~~~^^
+      File "$CLONE/scripts/stage_from_run.py", line 108, in main
+        result = stager.stage(rows, out, work / name, a.workers, run_info)
+      File "$CLONE/scripts/stage_s1_from_run.py", line 130, in stage
+        denoised = pre.image(DENOISED, scene, 1)
+      File "$CLONE/src/bfs_figures/library/bfs_run.py", line 123, in image
+        raise BfsRunError(f"{self.path}: missing image {p.relative_to(self.path)}")
+    bfs_figures.library.bfs_run.BfsRunError: $W4/t2/runs/s1/project: missing image preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008832_20260623_F7_10_S0/3500008832_20260623_F7_10_S0_C1_T0001.tif
+=== [R03a_stage_supp_figure_1] exit=1 wall=0.3s
+
+=== [R03b_rebuild_supp_figure_1] $ uv run --frozen python scripts/rebuild_from_run.py $W4/t2/runs/s1 --out $W4/t2/rebuild_s1 2>&1 | tail -30
+    cwd=$W4/t2/repo_stage  start=2026-11-16T22:24:45-0800  load=4.99 5.81 4.92
+    run s1: workstation; stage figures_stage/ with datasets ; 0 files verified against nothing, 0 without a checksum
+    figures: none
+    output: $W4/t2/rebuild_s1
+    building 0 figures in $CLONE/regen/_work/20261116_222445_szp9ey0l/tree (4 at a time)
+    report: $W4/t2/rebuild_s1/FIGURE_REBUILD_REPORT.md
+    verdicts: none
+=== [R03b_rebuild_supp_figure_1] exit=0 wall=5.3s
+    (copied published_run_records/BFS_repro_main_20261111/fig5 -> $W4/t2/runs/fig5_record: 465 files)
+
+=== [R04_stage_figure_5] $ uv run --frozen --extra images python scripts/stage_from_run.py $W4/t2/runs/fig5_record --figure figure_5 2>&1 | tail -12
+    cwd=$W4/t2/repo_stage  start=2026-11-16T22:26:01-0800  load=4.86 5.61 4.92
+        found = arm_project(rows, model)
+      File "$CLONE/scripts/stage_fig5_from_run.py", line 63, in arm_project
+        projects = resolve(rows, "track", COHORT, model)
+      File "$CLONE/src/bfs_figures/library/bfs_run.py", line 225, in resolve
+        {i: bases[0].project for i in bases[0].project.scenes()} if bases else {}
+                                      ~~~~~~~~~~~~~~~~~~~~~~~^^
+      File "$CLONE/src/bfs_figures/library/bfs_run.py", line 104, in scenes
+        with open(self.file_list, encoding="utf-8-sig", newline="") as f:
+                  ^^^^^^^^^^^^^^
+      File "$CLONE/src/bfs_figures/library/bfs_run.py", line 100, in file_list
+        raise BfsRunError(f"{self.path}: no paths_csv/file_list.csv or file_list.processed.csv")
+    bfs_figures.library.bfs_run.BfsRunError: $W4/t2/runs/fig5_record/T3_2_merge_fix_main: no paths_csv/file_list.csv or file_list.processed.csv
+=== [R04_stage_figure_5] exit=1 wall=0.3s
+
+=== [R05_stage_supp_figure_7] $ BFS_FIGURES_CTC_GT=/allen/aics/bfs/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/CTC/dev:/allen/aics/bfs/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/CTC/heldout:/allen/aics/bfs/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/CTC/test BFS_REPO=$W4/t2/bfs.git uv run --frozen --extra images --with py-ctcmetrics==1.3.3 python scripts/stage_from_run.py '/allen/aics/bfs/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/s7' --figure supp_figure_7 --out $W4/t2/runs/s7_stage 2>&1 | tail -12
+    cwd=$W4/t2/repo_stage  start=2026-11-16T22:26:02-0800  load=4.86 5.61 4.92
+    Traceback (most recent call last):
+      File "$CLONE/scripts/stage_from_run.py", line 150, in <module>
+        raise SystemExit(main())
+                         ~~~~^^
+      File "$CLONE/scripts/stage_from_run.py", line 108, in main
+        result = stager.stage(rows, out, work / name, a.workers, run_info)
+      File "$CLONE/scripts/stage_s7_from_run.py", line 478, in stage
+        checks[key] = validate(key, app, res, reference[key], validated[key], receipts[key])
+                      ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+      File "$CLONE/scripts/stage_s7_from_run.py", line 348, in validate
+        raise BfsRunError(f"{res}: link model {model} (bfs_params.json) is not readable here")
+    bfs_figures.library.bfs_run.BfsRunError: /allen/aics/bfs/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/s7/bfs_ctc/bfs/BF-C2DL-HSC/01_RES: link model ~/bfs_wt/reprodoc/reproducibility/ctc/models/lodo/lodo_BF-C2DL-HSC.json (bfs_params.json) is not readable here
+=== [R05_stage_supp_figure_7] exit=1 wall=31.8s
+
+################ END PART 2 2026-11-16T22:26:34-0800
+

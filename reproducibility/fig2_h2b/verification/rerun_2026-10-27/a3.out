@@ -1,0 +1,78 @@
+F2-H-S21/cpsam/raw diagnostics/D_F2_cpsam_raw_cellpose_normalization/runs/F2-H-S21/result.json 0 []
+F2-H-S21/cpsam/restored diagnostics/D_F2_cpsam_restored_cellpose_normalization/runs/F2-H-S21/result.json 0 []
+F2-H-S21/cpsam_v2/raw diagnostics/D_F2_cpsam_v2_raw_cellpose_normalization/runs/F2-H-S21/result.json 0 []
+F2-H-S21/cpsam_v2/restored diagnostics/D_F2_cpsam_v2_restored_cellpose_normalization/runs/F2-H-S21/result.json 0 []
+F2-H-S21/cpdino/raw diagnostics/D_F2_cpdino_raw_cellpose_normalization/runs/F2-H-S21/result.json 0 []
+F2-H-S21/cpdino/restored diagnostics/D_F2_cpdino_restored_cellpose_normalization/runs/F2-H-S21/result.json 0 []
+F2-H-S21/cpdino-vitb/raw diagnostics/D_F2_cpdino-vitb_raw_cellpose_normalization/runs/F2-H-S21/result.json 0 []
+F2-H-S21/cpdino-vitb/restored diagnostics/D_F2_cpdino-vitb_restored_cellpose_normalization/runs/F2-H-S21/result.json 0 []
+F2-H-S11/cpsam/restored diagnostics/D_F2_S11_S12_cpsam_restored_input_repair/runs/F2-H-S11/result.json 0 ['failure_evidence', 'failure_evidence_sha256', 'repair_scope']
+F2-H-S12/cpsam/restored diagnostics/D_F2_S11_S12_cpsam_restored_input_repair/runs/F2-H-S12/result.json 0 ['failure_evidence', 'failure_evidence_sha256', 'repair_scope']
+F2-H-S11/cpsam/raw diagnostics/D_F2_S11_S12_cpsam_raw_input_repair/runs/F2-H-S11/result.json 2 ['failure_evidence', 'failure_evidence_sha256', 'repair_scope']
+F2-H-S12/cpsam/raw diagnostics/D_F2_S11_S12_cpsam_raw_input_repair/runs/F2-H-S12/result.json 81 ['failure_evidence', 'failure_evidence_sha256', 'repair_scope']
+F2-H-S11/cpsam_v2/restored diagnostics/D_F2_S11_S12_cpsam_v2_restored_input_repair/runs/F2-H-S11/result.json 0 ['failure_evidence', 'failure_evidence_sha256', 'repair_scope']
+F2-H-S12/cpsam_v2/restored diagnostics/D_F2_S11_S12_cpsam_v2_restored_input_repair/runs/F2-H-S12/result.json 0 ['failure_evidence', 'failure_evidence_sha256', 'repair_scope']
+F2-H-S11/cpdino/restored diagnostics/D_F2_S11_S12_cpdino_restored_input_repair/runs/F2-H-S11/result.json 0 ['failure_evidence', 'failure_evidence_sha256', 'repair_scope']
+F2-H-S12/cpdino/restored diagnostics/D_F2_S11_S12_cpdino_restored_input_repair/runs/F2-H-S12/result.json 0 ['failure_evidence', 'failure_evidence_sha256', 'repair_scope']
+F2-H-S11/cpdino/raw diagnostics/D_F2_S11_S12_cpdino_raw_input_repair/runs/F2-H-S11/result.json 8 ['failure_evidence', 'failure_evidence_sha256', 'repair_scope']
+F2-H-S12/cpdino/raw diagnostics/D_F2_S11_S12_cpdino_raw_input_repair/runs/F2-H-S12/result.json 96 ['failure_evidence', 'failure_evidence_sha256', 'repair_scope']
+F2-H-S11/cpsam_v2/raw diagnostics/D_F2_S11_S12_cpsam_v2_raw_input_repair/runs/F2-H-S11/result.json 18 ['failure_evidence', 'failure_evidence_sha256', 'repair_scope']
+F2-H-S12/cpsam_v2/raw diagnostics/D_F2_S11_S12_cpsam_v2_raw_input_repair/runs/F2-H-S12/result.json 99 ['failure_evidence', 'failure_evidence_sha256', 'repair_scope']
+F2-H-S11/cpdino-vitb/restored diagnostics/D_F2_S11_S12_cpdino-vitb_restored_input_repair/runs/F2-H-S11/result.json 0 ['failure_evidence', 'failure_evidence_sha256', 'repair_scope']
+F2-H-S12/cpdino-vitb/restored diagnostics/D_F2_S11_S12_cpdino-vitb_restored_input_repair/runs/F2-H-S12/result.json 0 ['failure_evidence', 'failure_evidence_sha256', 'repair_scope']
+F2-H-S11/cpdino-vitb/raw diagnostics/D_F2_S11_S12_cpdino-vitb_raw_input_repair/runs/F2-H-S11/result.json 18 ['failure_evidence', 'failure_evidence_sha256', 'repair_scope']
+F2-H-S12/cpdino-vitb/raw diagnostics/D_F2_S11_S12_cpdino-vitb_raw_input_repair/runs/F2-H-S12/result.json 101 ['failure_evidence', 'failure_evidence_sha256', 'repair_scope']
+F2-H-S15/cpsam/restored diagnostics/D_F2_S15_cpsam_restored_input_repair/runs/F2-H-S15/result.json 8 ['failure_evidence', 'failure_evidence_sha256', 'repair_scope']
+F2-H-S15/cpsam/raw diagnostics/D_F2_S15_cpsam_raw_input_repair/runs/F2-H-S15/result.json 166 ['failure_evidence', 'failure_evidence_sha256', 'repair_scope']
+F2-H-S15/cpsam_v2/restored diagnostics/D_F2_S15_cpsam_v2_restored_input_repair/runs/F2-H-S15/result.json 11 ['failure_evidence', 'failure_evidence_sha256', 'repair_scope']
+F2-H-S15/cpsam_v2/raw diagnostics/D_F2_S15_cpsam_v2_raw_input_repair/runs/F2-H-S15/result.json 175 ['failure_evidence', 'failure_evidence_sha256', 'repair_scope']
+F2-H-S15/cpdino/restored diagnostics/D_F2_S15_cpdino_restored_input_repair/runs/F2-H-S15/result.json 7 ['failure_evidence', 'failure_evidence_sha256', 'repair_scope']
+F2-H-S15/cpdino/raw diagnostics/D_F2_S15_cpdino_raw_input_repair/runs/F2-H-S15/result.json 179 ['failure_evidence', 'failure_evidence_sha256', 'repair_scope']
+F2-H-S15/cpdino-vitb/restored diagnostics/D_F2_S15_cpdino-vitb_restored_input_repair/runs/F2-H-S15/result.json 10 ['failure_evidence', 'failure_evidence_sha256', 'repair_scope']
+F2-H-S15/cpdino-vitb/raw diagnostics/D_F2_S15_cpdino-vitb_raw_input_repair/runs/F2-H-S15/result.json 180 ['failure_evidence', 'failure_evidence_sha256', 'repair_scope']
+F2-L-S23/cpsam/restored diagnostics/D_F2_LS23_cpsam_restored_no_extra_stretch/runs/F2-L-S23/result.json 0 ['failure_evidence', 'failure_evidence_sha256', 'repair_kind', 'repair_scope']
+F2-L-S23/cpsam/raw diagnostics/D_F2_LS23_cpsam_raw_no_extra_stretch/runs/F2-L-S23/result.json 0 ['failure_evidence', 'failure_evidence_sha256', 'repair_kind', 'repair_scope']
+F2-L-S23/cpsam_v2/raw diagnostics/D_F2_LS23_cpsam_v2_raw_no_extra_stretch/runs/F2-L-S23/result.json 22 ['failure_evidence', 'failure_evidence_sha256', 'repair_kind', 'repair_scope']
+F2-L-S23/cpsam_v2/restored diagnostics/D_F2_LS23_cpsam_v2_restored_no_extra_stretch/runs/F2-L-S23/result.json 7 ['failure_evidence', 'failure_evidence_sha256', 'repair_kind', 'repair_scope']
+F2-L-S23/cpdino/raw diagnostics/D_F2_LS23_cpdino_raw_no_extra_stretch/runs/F2-L-S23/result.json 0 ['failure_evidence', 'failure_evidence_sha256', 'repair_kind', 'repair_scope']
+F2-L-S23/cpdino/restored diagnostics/D_F2_LS23_cpdino_restored_no_extra_stretch/runs/F2-L-S23/result.json 21 ['failure_evidence', 'failure_evidence_sha256', 'repair_kind', 'repair_scope']
+F2-L-S23/cpdino-vitb/raw diagnostics/D_F2_LS23_cpdino-vitb_raw_no_extra_stretch/runs/F2-L-S23/result.json 9 ['failure_evidence', 'failure_evidence_sha256', 'repair_kind', 'repair_scope']
+F2-L-S23/cpdino-vitb/restored diagnostics/D_F2_LS23_cpdino-vitb_restored_no_extra_stretch/runs/F2-L-S23/result.json 24 ['failure_evidence', 'failure_evidence_sha256', 'repair_kind', 'repair_scope']
+
+REASON: Repair an empty-prediction input failure: retain full volume and use Cellpose-only normalization. Apply the same correction to all four models and both inputs; references and scoring filters remain fixed. 
+   ['F2-H-S21'] 8
+
+REASON: The restored ROI excludes at least 95% of retained reference centroids and yields zero eligible predictions. Apply the established full-volume, Cellpose-normalized input repair to every model and both inputs for this scene, irrespective of AP. 
+   ['F2-H-S11', 'F2-H-S12'] 16
+
+REASON: The restored ROI excludes at least 90% of retained reference centroids and eligible predictions number at most 10% of references. Apply the established full-volume, Cellpose-normalized input repair to every model and both inputs for this scene, irrespective of AP. This nonempty failure class is recorded separately from the earlier zero-output rule. 
+   ['F2-H-S15'] 8
+
+REASON: Paired normalization-only controls recover nonempty masks from the S23 zero-output failure while retaining identical ROIs. Apply the same one-parameter correction to every model and both inputs, irrespective of AP; preserve all references and initial masks/scores. 
+   ['F2-L-S23'] 8
+400
+F2-H-S21 cpsam raw diagnostics/D_F2_cpsam_raw_cellpose_normalization/runs/F2-H-S21/nuclei.tif diagnostics/D_F2_cpdino_restored_cellpose_normalization/runs/F2-H-S21/nuclei.tif
+F2-H-S21 cpsam restored diagnostics/D_F2_cpsam_restored_cellpose_normalization/runs/F2-H-S21/nuclei.tif diagnostics/D_F2_cpdino_restored_cellpose_normalization/runs/F2-H-S21/nuclei.tif
+F2-H-S21 cpsam_v2 raw diagnostics/D_F2_cpsam_v2_raw_cellpose_normalization/runs/F2-H-S21/nuclei.tif diagnostics/D_F2_cpdino_restored_cellpose_normalization/runs/F2-H-S21/nuclei.tif
+F2-H-S21 cpsam_v2 restored diagnostics/D_F2_cpsam_v2_restored_cellpose_normalization/runs/F2-H-S21/nuclei.tif diagnostics/D_F2_cpdino_restored_cellpose_normalization/runs/F2-H-S21/nuclei.tif
+F2-H-S21 cpdino raw diagnostics/D_F2_cpdino_raw_cellpose_normalization/runs/F2-H-S21/nuclei.tif diagnostics/D_F2_cpdino_restored_cellpose_normalization/runs/F2-H-S21/nuclei.tif
+F2-H-S21 cpdino restored diagnostics/D_F2_cpdino_restored_cellpose_normalization/runs/F2-H-S21/nuclei.tif diagnostics/D_F2_cpdino_restored_cellpose_normalization/runs/F2-H-S21/nuclei.tif
+F2-H-S21 cpdino-vitb raw diagnostics/D_F2_cpdino-vitb_raw_cellpose_normalization/runs/F2-H-S21/nuclei.tif diagnostics/D_F2_cpdino_restored_cellpose_normalization/runs/F2-H-S21/nuclei.tif
+F2-H-S21 cpdino-vitb restored diagnostics/D_F2_cpdino-vitb_restored_cellpose_normalization/runs/F2-H-S21/nuclei.tif diagnostics/D_F2_cpdino_restored_cellpose_normalization/runs/F2-H-S21/nuclei.tif
+F2-H-S11 cpsam raw diagnostics/D_F2_S11_S12_cpsam_raw_input_repair/runs/F2-H-S11/nuclei.tif diagnostics/D_F2_S11_S12_cpdino_restored_input_repair/runs/F2-H-S11/nuclei.tif
+F2-H-S11 cpsam restored diagnostics/D_F2_S11_S12_cpsam_restored_input_repair/runs/F2-H-S11/nuclei.tif diagnostics/D_F2_S11_S12_cpdino_restored_input_repair/runs/F2-H-S11/nuclei.tif
+F2-H-S11 cpsam_v2 raw diagnostics/D_F2_S11_S12_cpsam_v2_raw_input_repair/runs/F2-H-S11/nuclei.tif diagnostics/D_F2_S11_S12_cpdino_restored_input_repair/runs/F2-H-S11/nuclei.tif
+F2-H-S11 cpsam_v2 restored diagnostics/D_F2_S11_S12_cpsam_v2_restored_input_repair/runs/F2-H-S11/nuclei.tif diagnostics/D_F2_S11_S12_cpdino_restored_input_repair/runs/F2-H-S11/nuclei.tif
+F2-H-S11 cpdino raw diagnostics/D_F2_S11_S12_cpdino_raw_input_repair/runs/F2-H-S11/nuclei.tif diagnostics/D_F2_S11_S12_cpdino_restored_input_repair/runs/F2-H-S11/nuclei.tif
+F2-H-S11 cpdino restored diagnostics/D_F2_S11_S12_cpdino_restored_input_repair/runs/F2-H-S11/nuclei.tif diagnostics/D_F2_S11_S12_cpdino_restored_input_repair/runs/F2-H-S11/nuclei.tif
+F2-H-S11 cpdino-vitb raw diagnostics/D_F2_S11_S12_cpdino-vitb_raw_input_repair/runs/F2-H-S11/nuclei.tif diagnostics/D_F2_S11_S12_cpdino_restored_input_repair/runs/F2-H-S11/nuclei.tif
+F2-H-S11 cpdino-vitb restored diagnostics/D_F2_S11_S12_cpdino-vitb_restored_input_repair/runs/F2-H-S11/nuclei.tif diagnostics/D_F2_S11_S12_cpdino_restored_input_repair/runs/F2-H-S11/nuclei.tif
+F2-L-S23 cpsam raw diagnostics/D_F2_LS23_cpsam_raw_no_extra_stretch/runs/F2-L-S23/nuclei.tif diagnostics/D_F2_LS23_cpdino_restored_no_extra_stretch/runs/F2-L-S23/nuclei.tif
+F2-L-S23 cpsam restored diagnostics/D_F2_LS23_cpsam_restored_no_extra_stretch/runs/F2-L-S23/nuclei.tif diagnostics/D_F2_LS23_cpdino_restored_no_extra_stretch/runs/F2-L-S23/nuclei.tif
+F2-L-S23 cpsam_v2 raw diagnostics/D_F2_LS23_cpsam_v2_raw_no_extra_stretch/runs/F2-L-S23/nuclei.tif diagnostics/D_F2_LS23_cpdino_restored_no_extra_stretch/runs/F2-L-S23/nuclei.tif
+F2-L-S23 cpsam_v2 restored diagnostics/D_F2_LS23_cpsam_v2_restored_no_extra_stretch/runs/F2-L-S23/nuclei.tif diagnostics/D_F2_LS23_cpdino_restored_no_extra_stretch/runs/F2-L-S23/nuclei.tif
+F2-L-S23 cpdino raw diagnostics/D_F2_LS23_cpdino_raw_no_extra_stretch/runs/F2-L-S23/nuclei.tif diagnostics/D_F2_LS23_cpdino_restored_no_extra_stretch/runs/F2-L-S23/nuclei.tif
+F2-L-S23 cpdino restored diagnostics/D_F2_LS23_cpdino_restored_no_extra_stretch/runs/F2-L-S23/nuclei.tif diagnostics/D_F2_LS23_cpdino_restored_no_extra_stretch/runs/F2-L-S23/nuclei.tif
+F2-L-S23 cpdino-vitb raw diagnostics/D_F2_LS23_cpdino-vitb_raw_no_extra_stretch/runs/F2-L-S23/nuclei.tif diagnostics/D_F2_LS23_cpdino_restored_no_extra_stretch/runs/F2-L-S23/nuclei.tif
+F2-L-S23 cpdino-vitb restored diagnostics/D_F2_LS23_cpdino-vitb_restored_no_extra_stretch/runs/F2-L-S23/nuclei.tif diagnostics/D_F2_LS23_cpdino_restored_no_extra_stretch/runs/F2-L-S23/nuclei.tif
+Counter({'jobs': 360, 'diagnostics': 40})

@@ -1,0 +1,6 @@
+host	copy_roots	bytes_plain_copy	bytes_hardlinks_once	roots_without_inode_data
+C: (local drive)	10	4749131964	4749131964	3
+D: (local drive)	62	9158655431575	2633612197390	37
+E: (local drive)	1	130140751079	130140751079	1
+F: (local drive)	24	4235404289708	3920225847238	21
+WSL /home (Ubuntu ext4 virtual disk)	1	10478610452	10478610452	1

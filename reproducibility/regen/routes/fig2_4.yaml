@@ -1,0 +1,176 @@
+# Figures 2-4, S2-S6, Tables S1-S2, the graphical abstract and the membrane perimeter review: the republish run of
+# record (D:\BFS_repro_main_20261027\republish_v5, jobs fig2/fig3/fig3build/fig4/s3s5/s5retry/retry/seed) ported
+# to Beaker. Every route runs the run of record's own harness, vendored byte for byte in jobs/fig2_4/v5/, inside the
+# release image (jobs/fig2_4/job.sh, through beaker_run.py plan --script). Read fig2_4.md beside this file first.
+#
+# Three chains, one workspace run folder each (same_run_as): fig2_rep (400 nuclear masks + the S3 GPU metrics),
+# fig3_rep (400 cell mask sets + the S5 GPU metrics), fig4_rep (48 ablation lines, 404 masks). A chain's inputs stay
+# in its run folder until its last route is delivered and verified; each route's job starts from the chain's outputs
+# so far and its TensorRT plans (kept in the run folder, never delivered), so every case of a chain loads the same
+# plan. Each route delivers the chain's project so far: the LAST route of a chain holds the complete figure.
+# The CPU steps (assembly, rescoring, staging, change reports, S3/S5 reductions, the perimeter rescore, Tables S1/S2
+# and the graphical abstract) are `post` commands on the workstation, writing to <delivered name>__assembly on VAST.
+# Inputs: every file a route reads is listed in jobs/fig2_4/lists/<route>.txt as a path inside the VAST archive and
+# uploaded from $BFS_REPRO_VAST_MOUNT/BFS_paper_2026 (--upload-tree); job.sh links each one at the path the vendored
+# harness names it by and stops on a missing one. The post steps run the figures repository at FIGREPO_COMMIT.
+#
+# Not duplicated here: fig2_F2L_pre, fig2_cpsam_raw, fig3_F3L_pre, fig3_cpsam_raw and fig4_F3L_cpsam_br_atten in
+# validation.yaml (the guides' single `bfs batch` commands). The routes below are the republish's own harness runs,
+# whose receipts the assemblies check; they read the archived (frozen) stage images, not the preprocessing routes'.
+group: fig2_4
+vars:
+  J: reproducibility/regen/jobs/fig2_4
+  # the regen state folder the post steps find the chains' deliveries in (the driver's --state-dir)
+  STATE: ${REGEN_STATE_DIR}
+  POST: ${BFS_REPRO_ENV_BASE}/bin/python -I reproducibility/regen/jobs/fig2_4/post.py
+routes:
+  # ------------------------------------------------------------------ Figure 2, S2, S3 (chain fig2_rep)
+  - name: fig2_rep_H_sam
+    slots: 1   # one GPU slot (12 CPUs / 90 GiB); runs beside another one-slot route
+    figures: [Fig 2, S2, S3, Fig 4 (reused masks), Tables S1-S2]
+    plan: [--run, fig2_rep, --stages, 'fig2:fig2_rep_H_sam', --script, '${J}/job.sh',
+           --params, '${J}/route_params.csv', --filelist, '${J}/route_filelist.csv',
+           --upload, '${J}', --upload-tree, '${J}/lists/fig2_rep_H_sam.txt']
+    upload: F2-H frozen inputs (Training/Raw_Crop_nuclei_train and _Denoised_Crop_nuclei_train, 50 TIFFs), the H2B
+      cpsam and cpsam_v2 checkpoints, 100 published params CSVs and receipts = 19.3 GB, 252 files
+    out_gb_est: 1
+    gpu_hours_est: 8.6
+
+  - name: fig2_rep_L_sam
+    slots: 1   # one GPU slot (12 CPUs / 90 GiB); runs beside another one-slot route
+    figures: [Fig 2, S2, S3, Fig 4 (reused masks), Tables S1-S2]
+    same_run_as: fig2_rep_H_sam
+    plan: [--run, fig2_rep, --stages, 'fig2:fig2_rep_L_sam', --script, '${J}/job.sh',
+           --params, '${J}/route_params.csv', --filelist, '${J}/route_filelist.csv',
+           --upload, '${J}', --upload-tree, '${J}/lists/fig2_rep_L_sam.txt']
+    upload: F2-L frozen inputs (single_tp_3500008568 Raw_Crop and Denoised_Crop, 50 TIFFs) and 100 published params
+      CSVs and receipts = 8.9 GB, 250 files
+    out_gb_est: 1
+    gpu_hours_est: 3.6
+
+  - name: fig2_rep_dino
+    figures: [Fig 2, S2, S3, Fig 4 (reused masks), Tables S1-S2]
+    same_run_as: fig2_rep_H_sam
+    plan: [--run, fig2_rep, --stages, 'fig2:fig2_rep_dino', --stages, 's3s5:fig2_rep_dino_s3', --script, '${J}/job.sh',
+           --params, '${J}/route_params.csv', --filelist, '${J}/route_filelist.csv',
+           --upload, '${J}', --upload-tree, '${J}/lists/fig2_rep_dino.txt']
+    upload: the H2B cpdino and cpdino-vitb checkpoints, 200 published params CSVs and receipts, the two edge-metric
+      scripts = 1.6 GB, 404 files; then 16 S3 GPU edge-metric runs (A restored image, B raw image) on its 8 stacks
+    out_gb_est: 2
+    gpu_hours_est: 5.2
+    post: ['${POST} fig2 --local {local} --out {out} --state ${STATE}']
+
+  # ------------------------------------------------------------------ Figure 3, 3E/F, S4, S5, perimeter review, GA (chain fig3_rep)
+  - name: fig3_rep_H
+    slots: 1   # one GPU slot (12 CPUs / 90 GiB); runs beside another one-slot route
+    figures: [Fig 3, Fig 3E/F, S4, S5, Membrane perimeter review, Graphical abstract, Fig 4 (reused masks), Tables S1-S2]
+    plan: [--run, fig3_rep, --stages, 'fig3:fig3_rep_H', --script, '${J}/job.sh',
+           --params, '${J}/route_params.csv', --filelist, '${J}/route_filelist.csv',
+           --upload, '${J}', --upload-tree, '${J}/lists/fig3_rep_H.txt']
+    upload: F3-H frozen inputs (CAAX_FineTuning Raw_Crop and Denoised_Crop, 100 TIFFs), the 4 CAAX cell and the H2B
+      cpdino nuclear checkpoints, the 8 pinned paper_params CSVs, study.json and 200 published receipts = 22.8 GB;
+      builds the five TensorRT engines once for the chain
+    out_gb_est: 2
+    gpu_hours_est: 8.2
+
+  - name: fig3_rep_L_cpsam
+    slots: 1   # one GPU slot (12 CPUs / 90 GiB); runs beside another one-slot route
+    figures: [Fig 3, Fig 3E/F, S4, S5, Membrane perimeter review, Graphical abstract, Fig 4 (reused masks), Tables S1-S2]
+    same_run_as: fig3_rep_H
+    plan: [--run, fig3_rep, --stages, 'fig3:fig3_rep_L_cpsam', --script, '${J}/job.sh',
+           --params, '${J}/route_params.csv', --filelist, '${J}/route_filelist.csv',
+           --upload, '${J}', --upload-tree, '${J}/lists/fig3_rep_L_cpsam.txt']
+    upload: F3-L frozen inputs (Project_3.13 3.15% Raw_Crop and Denoised_Crop, 100 TIFFs) and 50 receipts = 42.5 GB
+    out_gb_est: 3
+    gpu_hours_est: 6.5
+
+  - name: fig3_rep_L_cpsam_v2
+    slots: 1   # one GPU slot (12 CPUs / 90 GiB); runs beside another one-slot route
+    figures: [Fig 3, Fig 3E/F, S4, S5, Membrane perimeter review, Graphical abstract, Fig 4 (reused masks), Tables S1-S2]
+    same_run_as: fig3_rep_H
+    plan: [--run, fig3_rep, --stages, 'fig3:fig3_rep_L_cpsam_v2', --script, '${J}/job.sh',
+           --params, '${J}/route_params.csv', --filelist, '${J}/route_filelist.csv',
+           --upload, '${J}', --upload-tree, '${J}/lists/fig3_rep_L_cpsam_v2.txt']
+    upload: 50 published receipts (the inputs are in the run folder already)
+    out_gb_est: 4
+    gpu_hours_est: 6.4
+
+  - name: fig3_rep_L_dino
+    slots: 1   # one GPU slot (12 CPUs / 90 GiB); runs beside another one-slot route
+    figures: [Fig 3, Fig 3E/F, S4, S5, Membrane perimeter review, Graphical abstract, Fig 4 (reused masks), Tables S1-S2]
+    same_run_as: fig3_rep_H
+    plan: [--run, fig3_rep, --stages, 'fig3:fig3_rep_L_dino', --script, '${J}/job.sh',
+           --params, '${J}/route_params.csv', --filelist, '${J}/route_filelist.csv',
+           --upload, '${J}', --upload-tree, '${J}/lists/fig3_rep_L_dino.txt']
+    upload: 100 published receipts
+    out_gb_est: 5
+    gpu_hours_est: 7.4
+
+  - name: fig3_rep_s5
+    figures: [S5, Membrane perimeter review]
+    same_run_as: fig3_rep_H
+    after: [fig3_rep_L_cpsam, fig3_rep_L_cpsam_v2, fig3_rep_L_dino]   # the chain in order; its last delivery is complete
+    plan: [--run, fig3_rep, --stages, 's3s5:fig3_rep_s5', --script, '${J}/job.sh',
+           --params, '${J}/route_params.csv', --filelist, '${J}/route_filelist.csv',
+           --upload, '${J}', --upload-tree, '${J}/lists/fig3_rep_s5.txt']
+    upload: the two edge-metric scripts; 33 S5 GPU runs on the chain's own masks (A, B, C on 8 stacks; the edge
+      ceiling on 8 stacks, F3-L-S18 split in two with BA_GPU_CAP_GB=32 as the published #retry2 lines)
+    out_gb_est: 5
+    gpu_hours_est: 5.0
+    # no post here: its S3/S5 reduction (post.py fig3) needs the two H200 follow-ups and runs as s5_s18_h200's post
+    # (followups.yaml), on this route's local copy
+
+  # ------------------------------------------------------------------ Figure 4, 4G/H, S6 (chain fig4_rep)
+  - name: fig4_rep_F2
+    slots: 1   # one GPU slot (12 CPUs / 90 GiB); runs beside another one-slot route
+    figures: [Fig 4, Fig 4G/H, S6, Table S2]
+    after: [fig2_rep_dino, fig3_rep_s5, s5_s18_h200]   # the chain starts only when Figures 2 and 3 are delivered (post reads them)
+    plan: [--run, fig4_rep, --stages, 'fig4:fig4_rep_F2', --script, '${J}/job.sh',
+           --params, '${J}/route_params.csv', --filelist, '${J}/route_filelist.csv',
+           --upload, '${J}', --upload-tree, '${J}/lists/fig4_rep_F2.txt']
+    upload: F2-H/F2-L black-reference and BR + z-attenuation stages (100 TIFFs), the H2B cpdino and cpsam
+      checkpoints, 20 published project.json = 24.7 GB
+    out_gb_est: 1
+    gpu_hours_est: 7.4
+
+  - name: fig4_rep_F3_dino
+    slots: 1   # one GPU slot (12 CPUs / 90 GiB); runs beside another one-slot route
+    figures: [Fig 4, Fig 4G/H, S6, Table S2]
+    same_run_as: fig4_rep_F2
+    after: [fig4_rep_F2]   # the chain in order; its last delivery, which the posts assemble, is complete
+    plan: [--run, fig4_rep, --stages, 'fig4:fig4_rep_F3_dino', --script, '${J}/job.sh',
+           --params, '${J}/route_params.csv', --filelist, '${J}/route_filelist.csv',
+           --upload, '${J}', --upload-tree, '${J}/lists/fig4_rep_F3_dino.txt']
+    upload: F3-H/F3-L black-reference and BR + z-attenuation stages (200 TIFFs), the F3-H-S10 raw/denoised stacks,
+      the published nuclei and reference masks the worker reads, the CAAX cpdino and H2B cpdino checkpoints and
+      the project.json files = 64.6 GB, 320 files
+    out_gb_est: 2
+    gpu_hours_est: 7.3
+
+  - name: fig4_rep_F3_sam_br
+    slots: 1   # one GPU slot (12 CPUs / 90 GiB); runs beside another one-slot route
+    figures: [Fig 4, Fig 4G/H, S6, Table S2]
+    same_run_as: fig4_rep_F2
+    after: [fig4_rep_F3_dino]   # the chain in order; its last delivery, which the posts assemble, is complete
+    plan: [--run, fig4_rep, --stages, 'fig4:fig4_rep_F3_sam_br', --script, '${J}/job.sh',
+           --params, '${J}/route_params.csv', --filelist, '${J}/route_filelist.csv',
+           --upload, '${J}', --upload-tree, '${J}/lists/fig4_rep_F3_sam_br.txt']
+    upload: the CAAX cpsam checkpoint and 5 project.json = 1.2 GB
+    out_gb_est: 3
+    gpu_hours_est: 4.4
+
+  - name: fig4_rep_F3_sam_atten
+    slots: 1   # one GPU slot (12 CPUs / 90 GiB); runs beside another one-slot route
+    figures: [Fig 4, Fig 4G/H, S6, Table S2, Table S1, Graphical abstract]
+    same_run_as: fig4_rep_F2
+    after: [fig4_rep_F3_sam_br]   # the chain in order; its last delivery, which the posts assemble, is complete
+    plan: [--run, fig4_rep, --stages, 'fig4:fig4_rep_F3_sam_atten', --script, '${J}/job.sh',
+           --params, '${J}/route_params.csv', --filelist, '${J}/route_filelist.csv',
+           --upload, '${J}', --upload-tree, '${J}/lists/fig4_rep_F3_sam_atten.txt']
+    upload: 9 project.json (the rest is in the run folder)
+    out_gb_est: 3
+    gpu_hours_est: 5.5
+    reads_local: [fig2_rep_dino, fig3_rep_s5]   # post.py reads their local copies through regen_state.json
+    # both follow-ups again (followups.yaml): the posts share one work folder, whose S3/S5 links each post rebuilds
+    post: ['${POST} fig4 --local {local} --out {out} --state ${STATE} --followup {local:s3_f2h05_h200} --followup {local:s5_s18_h200}',
+           '${POST} final --local {local} --out {out} --state ${STATE} --followup {local:s3_f2h05_h200} --followup {local:s5_s18_h200}']

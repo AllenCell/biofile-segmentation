@@ -1,0 +1,24 @@
+{
+  "source_csv": "/mnt/c/Users/derekt/Documents/GitHub/bfs-paper-figures/reviews/lattice-annotations-2026-10-06/user_annotations/ANNOTATE_HOCT_DIVISIONS_AND_PARENTLESS.csv",
+  "source_sha256": "5fdd6142733509a3ddd7bd945474deda763d50f5369f74b2cd9300cfc25af8ea",
+  "completed_bfs_sha256": "73bcfdfb52372b0396245d59e039b80166434d2503760c041d36f9ca4def253b",
+  "input_cases": 150,
+  "remaining_cases": 96,
+  "dispositions": {
+    "unreviewed_or_ambiguous": 96,
+    "already_biologically_reviewed_in_BFS": 46,
+    "already_reviewed_in_HOCT": 8
+  },
+  "radius_um": 2.0,
+  "nearest_gap_um": 2.0,
+  "reciprocal_matching": true,
+  "no_hoct_link_verdict_transferred": true,
+  "original_working_csv_unchanged": true,
+  "additional_input_sha256": {
+    "data/lattice_tracking_2026-10-06/tracking_data.json.gz": "20656842a8b08561354db41295d8122fe9f62c7d4fdee0e4172a14c45d4a28c1",
+    "data/lattice_tracking_2026-10-06/hoct_tracking_data.json.gz": "6fb8ea66a9ed99a5be1ae31ac53a95a4ce815f650ee087b3e2e4bb870291d11c",
+    "data/lattice_tracking_2026-10-06/fiducials.csv": "999974c833184c3897e4a04e1248205d0283124dcb2e2dcda29548614484b64b",
+    "data/lattice_tracking_2026-10-06/completed_bfs_review/coverage_audit.csv": "614ed6939ec14984b87ea00422f55353876f219fb5de74aa94d61ffe934e1052",
+    "reviews/lattice-annotations-2026-10-06/prior_annotations.csv": "0df9b4896a2fabd6459b2b684d7663e1f95dfe5b79f551a4301b221c335c80eb"
+  }
+}
