@@ -5,6 +5,39 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.37.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.36.0...v2.37.0) (2026-10-09)
+
+
+### Added
+
+* Claude assistant drives the app, learns and gets runs right the first time; genuine cp314t wheels for 3.14t ([#817](https://github.com/AllenCell/biofile-segmentation/issues/817)) ([29749c1](https://github.com/AllenCell/biofile-segmentation/commit/29749c11029137898dd499c9101349f61dc50d56))
+* **docker:** TensorRT in both image environments, a persistent engine cache, and a 19 GB image ([#818](https://github.com/AllenCell/biofile-segmentation/issues/818)) ([5cf0b66](https://github.com/AllenCell/biofile-segmentation/commit/5cf0b665e36c87ec2de8377f55bc13b576d5f7b2))
+
+
+### Fixed
+
+* **api:** make use_3d select 3-D segmentation, honour nuclei_method in REST, report the real version, and correct the CZI docs ([#816](https://github.com/AllenCell/biofile-segmentation/issues/816)) ([3c234d5](https://github.com/AllenCell/biofile-segmentation/commit/3c234d5d860e439208949e3f6cd3d47b40254e75))
+* **cli:** honour ignored CLI flags, TensorRT by default, lattice tracking profile, and one source of truth for tracking defaults ([#815](https://github.com/AllenCell/biofile-segmentation/issues/815)) ([4cafb14](https://github.com/AllenCell/biofile-segmentation/commit/4cafb14f7f735cdeb6fb9aaf7acde11488eba8f1))
+* fit label-free, segmentation and denoise TensorRT engine builds to 8 GB GPUs ([#820](https://github.com/AllenCell/biofile-segmentation/issues/820)) ([4d95d0a](https://github.com/AllenCell/biofile-segmentation/commit/4d95d0afc0076a2531e881fa0bc086071a29fa9f))
+* **installer:** larger controls, open maximized, and confirm a 3.14t choice ([#813](https://github.com/AllenCell/biofile-segmentation/issues/813)) ([d3d8c4a](https://github.com/AllenCell/biofile-segmentation/commit/d3d8c4af2ebb917cde0d4ed859db7f2ce27ecb35))
+
+
+### Documentation
+
+* bring the README, roadmap and docs site up to date with v2.36 ([#810](https://github.com/AllenCell/biofile-segmentation/issues/810)) ([58aa1c0](https://github.com/AllenCell/biofile-segmentation/commit/58aa1c0cf43ff13992b63269735ab31b7fc4232e))
+* step-by-step Claude assistant setup, plain nuclei_method guidance, and the use_3d fix plan ([#812](https://github.com/AllenCell/biofile-segmentation/issues/812)) ([14c0f27](https://github.com/AllenCell/biofile-segmentation/commit/14c0f270896aa4d44e8291e88760fd4e4846c4d0))
+* update CLAUDE.md - CI-like env before pushing, relayed-message guard for workers ([#819](https://github.com/AllenCell/biofile-segmentation/issues/819)) ([998566a](https://github.com/AllenCell/biofile-segmentation/commit/998566a67357e4f730b8cccbf23e134d7aeb3de3))
+* **workflows:** regenerate HTML [skip ci] ([239975e](https://github.com/AllenCell/biofile-segmentation/commit/239975ea4abea8ddbb824aaad52bcbffa575d27e))
+* **workflows:** regenerate HTML [skip ci] ([4b47578](https://github.com/AllenCell/biofile-segmentation/commit/4b475788d10f5d0b2da7c3fa7fe60300e2b98870))
+* **workflows:** regenerate HTML [skip ci] ([2547868](https://github.com/AllenCell/biofile-segmentation/commit/2547868281e8ebeebeef69a39159d1f01ac4f3fd))
+* **workflows:** regenerate HTML [skip ci] ([ab9b2fe](https://github.com/AllenCell/biofile-segmentation/commit/ab9b2fef4f2b1c10ef1281584ea0abd74d193d43))
+* **workflows:** regenerate HTML [skip ci] ([dc2f0bb](https://github.com/AllenCell/biofile-segmentation/commit/dc2f0bbd6d4884c19f6a951f9a1ecfb83c8e3eac))
+
+
+### CI/CD
+
+* scan for committed secrets with gitleaks ([#814](https://github.com/AllenCell/biofile-segmentation/issues/814)) ([eba5667](https://github.com/AllenCell/biofile-segmentation/commit/eba5667a90ff318e5bf0866864cd138666f6fcf7))
+
 ## [2.36.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.35.0...v2.36.0) (2026-10-08)
 
 
