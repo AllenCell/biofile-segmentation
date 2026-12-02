@@ -1821,8 +1821,10 @@ def render_z_attenuation_tab(params: dict):
                     "Stop the fit at the deepest slice that still has non-debris signal. "
                     "A trusted crop extent or a manual nuclei range otherwise bypasses the "
                     "object-extent detector, and if the crop's object counter counted beads "
-                    "the fit extrapolates a large gain onto bead-and-noise planes. A no-op "
-                    "when the extent was already correct."
+                    "the fit extrapolates a large gain onto bead-and-noise planes. It cuts "
+                    "only where the debris-masked signal falls below zatt_debris_clamp_frac "
+                    "of its peak, so on a strongly attenuated stack it can also trim the "
+                    "dimmest deep nuclei; untick to keep the full trusted extent."
                 ),
             )
 
