@@ -5,6 +5,27 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.41.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.40.0...v2.41.0) (2026-11-11)
+
+
+### Added
+
+* **classification:** train-fraction subsampling for the classifier benchmark (label-efficiency curves) ([#897](https://github.com/AllenCell/biofile-segmentation/issues/897)) ([3de5d04](https://github.com/AllenCell/biofile-segmentation/commit/3de5d04b214c5c7837e1aba05d9f1d000c41f7e9))
+* **preprocessing:** add selfcal_reference_tp to pin the timepoint the selfcal recast is measured on ([#902](https://github.com/AllenCell/biofile-segmentation/issues/902)) ([c19af91](https://github.com/AllenCell/biofile-segmentation/commit/c19af91cdf5d1d10cbf2433ac41bfaf10cab4a72))
+
+
+### Fixed
+
+* **docker:** keep mahotas/tests so cp_measure imports in the image ([#904](https://github.com/AllenCell/biofile-segmentation/issues/904)) ([9bd6ef4](https://github.com/AllenCell/biofile-segmentation/commit/9bd6ef4cc1326c10382e0b0a6b4d2e038e610c0b))
+* **preprocessing:** stop the occupancy floor cancelling the z-attenuation debris clamp ([#900](https://github.com/AllenCell/biofile-segmentation/issues/900)) ([1002190](https://github.com/AllenCell/biofile-segmentation/commit/10021906b9f59170371f07b26f9dbe8bb62abe05))
+* **tracking:** return stolen daughters when the mother's drop is a frame off the birth ([#903](https://github.com/AllenCell/biofile-segmentation/issues/903)) ([f75a19f](https://github.com/AllenCell/biofile-segmentation/commit/f75a19f2c0047dc8cc40d746e092d5792407740a))
+
+
+### Documentation
+
+* update CLAUDE.md torch index note to cu134 and add WSL GPU smoke-test notes ([#898](https://github.com/AllenCell/biofile-segmentation/issues/898)) ([83c75d0](https://github.com/AllenCell/biofile-segmentation/commit/83c75d0de032ce03ceeab817855bad6a20b6aa5e))
+* **workflows:** regenerate HTML [skip ci] ([014b744](https://github.com/AllenCell/biofile-segmentation/commit/014b7447867d6ff6f1268e3e28c3f15ceea30628))
+
 ## [2.40.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.39.0...v2.40.0) (2026-11-07)
 
 
