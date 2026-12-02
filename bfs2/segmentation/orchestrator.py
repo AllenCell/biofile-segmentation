@@ -32,6 +32,7 @@ from bfs2.utils.gpu_scheduler import (
     set_gpu_device,
     warmup_torch_device,
 )
+from bfs2.utils.tiff_writer import narrow_label_dtype
 
 from ..utils.debug_utils import PerformanceTimer, log_array_operation, log_step
 
@@ -4015,7 +4016,7 @@ def run_segmentation(
             if save_preprocess_seg_crops:
                 submit_async_postprocess(
                     save_preprocess_crop,
-                    _narrow_label_dtype(nuclei_masks),
+                    narrow_label_dtype(nuclei_masks),
                     output_dir,
                     base_name,
                     f"_nuclei{method_suffix}_masks",
@@ -4319,7 +4320,7 @@ def run_segmentation(
                 if save_preprocess_seg_crops:
                     submit_async_postprocess(
                         save_preprocess_crop,
-                        _narrow_label_dtype(cyto_masks),
+                        narrow_label_dtype(cyto_masks),
                         output_dir,
                         base_name,
                         f"_cyto{method_suffix}_masks",
@@ -5223,34 +5224,6 @@ def run_segmentation_batch(
     return processed_count
 
 
-def _narrow_label_dtype(masks: np.ndarray) -> np.ndarray:
-    """Downcast oversized integer label masks to the smallest unsigned dtype
-    that still represents every label without truncation.
-
-    Cellpose 4 sometimes returns label arrays as int32/uint32 even when the
-    final labels fit in 16 bits. Storing them at the wider dtype inflates
-    on-disk size and can trip downstream readers (zarr 3.1 + numpy 2.4 in
-    particular). This helper picks the smallest safe unsigned width based on
-    the actual max label and is a no-op for already-narrow dtypes.
-
-    Negative values cause the array to be returned unchanged so we never
-    silently wrap a signed mask into an unsigned one.
-    """
-    if masks is None or masks.dtype.itemsize <= 2:
-        return masks
-    if masks.size == 0:
-        return masks
-    max_id = int(masks.max())
-    min_id = int(masks.min())
-    if min_id < 0:
-        return masks
-    if max_id < 2**16:
-        return masks.astype(np.uint16)
-    if max_id < 2**32 and masks.dtype != np.uint32:
-        return masks.astype(np.uint32)
-    return masks
-
-
 def _reject_hot_specks(masks, params: dict, label: str, intensity_path):
     """Erase fiducial beads before anything downstream can inherit them.
 
@@ -5427,7 +5400,7 @@ def save_segmentation_results(
 
     def _save_mask(masks, stem, label):
         """Save a single mask file with zstd compression (zlib fallback)."""
-        masks = _narrow_label_dtype(masks)
+        masks = narrow_label_dtype(masks)
 
         out_file = output_dir / f"{stem}_cp_masks.tif"
         safe_path = win_safe_path(out_file)
@@ -6338,7 +6311,7 @@ def run_segmentation_pipeline(
         # Structure segmentation (Nellie / MegaSeg) now runs as a per-scene BATCH
         # step from the segment-stage callers (CLI/UI) via
         # bfs2.segmentation.structure_segmentation.run_structure_segmentation_batch.
-        # That co-locates structure masks with the nuclei/cell masks, supports
+        # That writes structure masks to segmented/<input folder>_<engine>/, supports
         # multiple FL channels, and uses round-robin multi-GPU scheduling — so it
         # is intentionally NOT invoked here in the per-timepoint Cellpose path.
 

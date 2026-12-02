@@ -20,7 +20,7 @@ Parameters are grouped by pipeline stage in the tables below.
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **775** — io: 22, preprocessing: 93, denoise: 58, segment: 207, track: 98, features: 90, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
+_Total parameters: **786** — io: 22, preprocessing: 93, denoise: 58, segment: 216, track: 100, features: 90, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
 
 ## I/O & Input Selection
 
@@ -218,7 +218,7 @@ _58 parameter(s) in stage `denoise`._
 
 ## Segmentation (Cellpose 4)
 
-_207 parameter(s) in stage `segment`._
+_216 parameter(s) in stage `segment`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -228,28 +228,37 @@ _207 parameter(s) in stage `segment`._
 | `seg_structure_input_source` | `Raw (no preprocessing)` | Input source for structure segmentation |
 | `seg_structure_channel_index` | `0` | Channel index for structure segmentation input (legacy single-channel) |
 | `seg_structure_channels` | `_(empty)_` | Selected FL channels for structure segmentation (comma list, one mask per channel) |
+| `seg_structure_debris_filter` | `cell` | Drop structure objects (MegaSeg and Nellie) that touch no object of this compartment's Cellpose masks before the masks are saved: none, nuclei (for nuclei-only datasets) or cell. Objects partly inside are kept. Needs exactly one segmentation folder holding that compartment's masks for the scene, and is skipped with a warning otherwise. On Tom20, cell drops ~8% of Nellie organelles, 3.5% of the volume. |
 | `seg_structure_model` | `nellie` | Structure segmentation engine: nellie or megaseg |
 | `megaseg_model_path` | `models/megaseg` | Path to MegaSeg CytoDL checkpoint dir (or .ckpt file) |
 | `megaseg_threshold` | `0.5` | MegaSeg sigmoid probability threshold for the binary structure mask |
+| `megaseg_min_volume_um3` | `0.1` | Drop MegaSeg objects (3-D connected components) smaller than this volume in um3 before the mask is saved; 0 keeps every speck. Needs voxel_xy_um / voxel_z_um. On Tom20, 0.1 removes 23-54% of objects and <0.25% of the volume (docs/nellie_structure_tuning.md). |
 | `megaseg_overlap` | `0.25` | MegaSeg sliding-window overlap ratio (0.0-0.5) |
 | `megaseg_sw_batch_size` | `1` | MegaSeg sliding-window batch size (tiles per forward pass) |
 | `megaseg_roi_size` | `_(empty)_` | Optional MegaSeg patch size override 'Z,Y,X' (blank uses checkpoint value) |
-| `seg_nellie_label_level` | `organelle` | Nellie label level: organelle, branch |
+| `seg_nellie_track` | `False` | Track Nellie organelles and branches over time (BFS2 overlap tracker on the per-timepoint masks; writes `tracked/<masks>_tracked/<scene>_C<ch>/` like nuclei tracking: `*_tracked.tif`, `object_id_to_track_id.csv`, `track_events.csv` with motility in um/min) |
+| `seg_nellie_track_min_volume_um3` | `0.1` | Nellie tracking: objects smaller than this (um3) are not tracked (per-frame segmentation flickers at that size, and each speck would start a track) |
+| `seg_nellie_track_max_speed_um_min` | `15.0` | Nellie tracking: max speed (um/min) for linking an object that overlaps nothing; times frame_interval_min gives the allowed distance per frame (x frames skipped for a gap) |
+| `seg_nellie_track_max_gap` | `1` | Nellie tracking: frames an object may vanish for and still keep its track (0 = no gap closing) |
+| `seg_nellie_track_min_overlap_frac` | `0.0` | Nellie tracking: an overlap links two objects only if it covers at least this fraction of the smaller one (0-1; 0 = any contact) |
+| `seg_nellie_features` | `False` | Export Nellie's own organelle/branch/image features per timepoint (~9 s per timepoint); collected into features_nellie_<level>.csv |
 | `seg_nellie_device` | `auto` | Nellie execution backend: auto, cpu, gpu |
+| `seg_nellie_workers` | `1` | Timepoints Nellie segments at once, each in its own process: a number, or auto (by CPU cores and ~8 GB of RAM per worker). 1 by default: on a GPU the remaining Nellie steps queue on the device, and 8 workers ran no faster than 1 on Tom20. Worth raising for seg_nellie_device=cpu. |
 | `seg_nellie_low_memory` | `False` | Use Nellie low-memory execution paths |
 | `seg_nellie_max_chunk_voxels` | `1000000` | Maximum voxels per Nellie low-memory chunk |
 | `seg_nellie_filter_remove_edges` | `False` | Aggressively zero edge responses in Nellie filter |
 | `seg_nellie_filter_min_radius_um` | `0.25` | Minimum Frangi structure radius in micrometers |
-| `seg_nellie_filter_max_radius_um` | `1.0` | Maximum Frangi structure radius in micrometers |
+| `seg_nellie_filter_max_radius_um` | `1.75` | Maximum Frangi structure radius in micrometers (1.75 tuned on Tom20 mitochondria; the Nellie plugin default 1.0 splits dim mitochondria, see docs/nellie_structure_tuning.md) |
 | `seg_nellie_filter_alpha_sq` | `0.5` | Nellie Frangi alpha_sq parameter |
 | `seg_nellie_filter_beta_sq` | `0.5` | Nellie Frangi beta_sq parameter |
 | `seg_nellie_filter_frob_thresh` | `_(empty)_` | Optional fixed Nellie Frangi Frobenius threshold |
-| `seg_nellie_filter_frob_thresh_division` | `2.0` | Division factor for Nellie auto Frobenius threshold |
+| `seg_nellie_filter_frob_thresh_division` | `4.0` | Division factor for Nellie's auto Frobenius threshold: higher keeps dimmer structure, 0 turns the threshold off (4 tuned on Tom20; the Nellie plugin default is 2) |
 | `seg_nellie_filter_max_threshold_samples` | `1000000` | Maximum samples for Nellie filter threshold estimation |
 | `seg_nellie_label_threshold` | `_(empty)_` | Optional fixed threshold for Nellie labelling |
 | `seg_nellie_label_otsu_thresh_intensity` | `False` | Use Otsu intensity thresholding in Nellie labelling |
 | `seg_nellie_label_chunk_z` | `_(empty)_` | Optional Z chunk size for Nellie labelling |
 | `seg_nellie_label_flush_interval` | `1` | How often Nellie flushes label memmaps to disk |
+| `seg_nellie_min_volume_um3` | `0.1` | Drop Nellie organelle and branch objects smaller than this volume in um3 before the masks are saved (3-D images only; a 2-D image has no volume to filter); 0 keeps every speck. seg_nellie_label_min_radius_um does not do this: it runs before Nellie's final smoothing, which shrinks objects. On Tom20, 0.1 removes 10-13% of organelles and ~0.1% of the volume. Nellie's own feature tables (seg_nellie_features) drop the same objects. |
 | `seg_nellie_label_min_radius_um` | `0.25` | Minimum object radius kept after Nellie labelling |
 | `seg_nellie_label_threshold_sampling_pixels` | `1000000` | Maximum sampled pixels for Nellie label threshold estimation |
 | `seg_nellie_label_histogram_nbins` | `256` | Histogram bins for Nellie label threshold estimation |
@@ -432,12 +441,15 @@ _207 parameter(s) in stage `segment`._
 
 ## Tracking
 
-_98 parameter(s) in stage `track`._
+_100 parameter(s) in stage `track`._
 
 | Parameter | Default | Description |
 |---|---|---|
 | `track_fragment_correction` | `false` | After tracking, merge over-segmented pieces back into their parent and TRACK AGAIN. Uses the one signal a per-frame merger cannot have: how long the object survived. Volume alone cannot separate a piece from a real mitotic nucleus (both are 150-600 um^3), but duration can -- at a ~5 min cadence a real mitotic figure lasts ~9-12 frames. Costs a second tracking pass. |
 | `track_fragment_rejoin` | `false` | After tracking, rejoin the pieces a prophase nucleus was segmented into, then TRACK AGAIN. A nucleus that loses a real share of its volume in one frame, while a small piece sits inside the footprint it occupied last frame and touches it more than anything else, gets that piece back. Refuses a real division, whose two daughters conserve the parent's volume. Costs a second tracking pass. |
+| `track_appearance_weight` | `0.03` | Weight of the intensity appearance term: the change in a nucleus's mean and std intensity between frames, in units of the frame's spread of those values across nuclei, capped at 1. Breaks near-ties the masks cannot (at 0.03 it can only change a link whose geometric cost margin is under 0.03); larger weights broke more links than they fixed on the CTC training data. Acts only when intensity images are found; 0 disables it. |
+| `track_link_model` | `default` | Learned scorer that may veto a division the tracking gates admitted: a small gradient-boosted tree model over the candidate's geometry, sizes, signal, border contact, track history, appearance, link costs and local density, trained on the Cell Tracking Challenge ground truth (scripts/train_tracking_scorer.py). It only refuses candidates the gates already admit, so it never creates a division. 'default' uses the model shipped with BFS2, a path uses that model JSON, 'none' switches it off. |
+| `track_intensity_image_folder` | `_(empty)_` | Folder of the intensity volumes the masks were segmented from, matched to the masks by name (<stem>_cp_masks.tif <- <stem>.tif), for the appearance term. Empty uses the project's preprocessed folder for these masks (segmented/<P>_<method> -> preprocessed/<P>). |
 | `track_bead_filter` | `false` | After tracking, remove fiducial beads -- keeping the best track_bead_keep_fiducials of them as stage-drift references -- and TRACK AGAIN. A detection is removed only when its whole TRACK is bright and small: at least track_bead_min_run consecutive frames above track_bead_min_intensity and under track_bead_max_um3, and at least 80% of that track's own detections bead-like. One frame cannot separate a bead from an anaphase daughter -- both measure p99 48-55k at 326-548 um3 -- and neither can the run length alone; the track must also live track_bead_min_track_frames and move under track_bead_max_motion_um. Needs track_bead_image_folder. Measures intensity only for candidate labels the tracks already allow, plus a second tracking pass. |
 | `track_bead_image_folder` | `_(empty)_` | Folder of intensity volumes matching the masks by timepoint, required by track_bead_filter. Tracking otherwise reads only masks, and the bead test needs the raw brightness. Empty disables the filter rather than guessing a folder. |
 | `track_bead_min_intensity` | `0` | Absolute p99 intensity at or above which an object may be a bead. Absolute, NOT a ratio to the frame median: the ratio form missed 17% of bead detections on a real series, because a frame crowded with mitotic chromatin lifts the median. Must be set per acquisition; 0 disables the filter. |
@@ -504,9 +516,6 @@ _98 parameter(s) in stage `track`._
 | `track_gpu_slots_per_device` | `1` | Max concurrent tracking tasks per GPU |
 | `track_gpu_auto_tune` | `True` | Auto-tune tracking GPU slots |
 | `track_workers` | `8` | Worker threads for tracking |
-| `track_appearance_weight` | `0.03` | Weight of the intensity appearance term: the change in a nucleus's mean and std intensity between frames, in units of the frame's spread of those values across nuclei, capped at 1. Breaks near-ties the masks cannot (at 0.03 it can only change a link whose geometric cost margin is under 0.03); larger weights broke more links than they fixed on the CTC training data. Acts only when intensity images are found; 0 disables it. |
-| `track_link_model` | `default` | Learned scorer that may veto a division the tracking gates admitted: a small gradient-boosted tree model over the candidate's geometry, sizes, signal, border contact, track history, appearance, link costs and local density, trained on the Cell Tracking Challenge ground truth (scripts/train_tracking_scorer.py). It only refuses candidates the gates already admit, so it never creates a division. 'default' uses the model shipped with BFS2, a path uses that model JSON, 'none' switches it off. |
-| `track_intensity_image_folder` | `_(empty)_` | Folder of the intensity volumes the masks were segmented from, matched to the masks by name (<stem>_cp_masks.tif <- <stem>.tif), for the appearance term. Empty uses the project's preprocessed folder for these masks (segmented/<P>_<method> -> preprocessed/<P>). |
 | `track_min_division_separation` | `5` | Minimum frames between successive divisions of one track |
 | `track_output_folder` | `_(empty)_` | Explicit tracking output folder override (empty = auto) |
 | `track_output_format` | `csv` | Output format: parquet, csv, hdf5 |
@@ -545,7 +554,7 @@ _90 parameter(s) in stage `features`._
 |---|---|---|
 | `feat_struct_volume` | `True` | Measure structure volume (voxels, um3, fraction) per compartment from *_megaseg/nellie_masks |
 | `feat_struct_intensity` | `True` | Measure structure-channel intensity stats within structure-compartment overlap |
-| `feat_struct_instances` | `True` | Count structure instances per compartment + per-object size stats (3D connected components) |
+| `feat_struct_instances` | `True` | Per-structure-object tables (<features>_structure_<engine>_C<ch>.csv: shape, intensity, parent nucleus/cell ids) + per-compartment counts and aggregates |
 | `feat_gpu_basic_enabled` | `True` | Enable GPU basic measurements (fast intensity stats) |
 | `feat_basic_metrics` | `voxels,int_mean,int_std` | GPU intensity statistics to compute |
 | `feat_position_metrics` | `centroid,bbox` | Position metrics: centroid, bbox |

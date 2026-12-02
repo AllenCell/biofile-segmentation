@@ -29,6 +29,8 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 logger = logging.getLogger(__name__)
 
 try:
@@ -62,6 +64,34 @@ def _write_whole(path: str | Path, data, **kwargs: Any) -> None:
     # finaliser raise BufferError, which pytest then reports against unrelated tests.
     with buf.getbuffer() as view:
         Path(path).write_bytes(view)
+
+
+def narrow_label_dtype(masks: np.ndarray) -> np.ndarray:
+    """Downcast oversized integer label masks to the smallest unsigned dtype
+    that still represents every label without truncation.
+
+    Cellpose 4 sometimes returns label arrays as int32/uint32 even when the
+    final labels fit in 16 bits. Storing them at the wider dtype inflates
+    on-disk size and can trip downstream readers (zarr 3.1 + numpy 2.4 in
+    particular). This helper picks the smallest safe unsigned width based on
+    the actual max label and is a no-op for already-narrow dtypes.
+
+    Negative values cause the array to be returned unchanged so we never
+    silently wrap a signed mask into an unsigned one.
+    """
+    if masks is None or masks.dtype.itemsize <= 2:
+        return masks
+    if masks.size == 0:
+        return masks
+    max_id = int(masks.max())
+    min_id = int(masks.min())
+    if min_id < 0:
+        return masks
+    if max_id < 2**16:
+        return masks.astype(np.uint16)
+    if max_id < 2**32 and masks.dtype != np.uint32:
+        return masks.astype(np.uint32)
+    return masks
 
 
 def imwrite(

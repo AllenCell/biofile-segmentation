@@ -21,6 +21,7 @@ import streamlit as st
 
 from bfs2.classification.annotations import DEFAULT_MITOTIC_STAGES
 from bfs2.classification.class_palette import assign_distinct_colors, find_duplicate_colors
+from bfs2.features.structure_features import STRUCTURE_MASK_SUFFIXES
 
 # ==================== AVAILABILITY CHECKS ====================
 # ==================== ANALYTICS CATALOG HELPERS ====================
@@ -370,6 +371,10 @@ def scan_mask_directories(project_root: Path) -> list[tuple[str, str]]:
             if subdir.is_dir():
                 if any(subdir.rglob("*_cp_masks*.tif")):
                     available.append((f"Segmentation - {subdir.name}", f"segmented/{subdir.name}"))
+                elif any(any(subdir.rglob(f"*{suffix}.tif")) for suffix in STRUCTURE_MASK_SUFFIXES.values()):
+                    # Structure instance masks: their labels are the object_id of the
+                    # matching <features>_structure_<engine>_C<ch> table.
+                    available.append((f"Structure - {subdir.name}", f"segmented/{subdir.name}"))
 
     # Check for generic Masks directory (legacy)
     masks_path = project_root / "Masks"

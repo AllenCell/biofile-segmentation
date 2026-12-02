@@ -639,3 +639,53 @@ def test_resolve_preprocessing_paths_output_with_scene_subdirs(tmp_path: Path):
     result = resolve_preprocessing_paths(tmp_path, params, "black_reference")
 
     assert result["output_exists"] is True
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("source", "folder"),
+    [
+        ("Raw (no preprocessing)", "Raw"),
+        ("Raw + Attenuation + Denoised", "Raw_AttenuationCorrected_Denoised"),
+        ("Fixed Offset + Attenuation Corrected", "FixedOffsetCorrected_AttenuationCorrected"),
+        ("Black Ref + Attenuation + Denoised", "BROffsetCorrected_AttenuationCorrected_Denoised"),
+        ("Label-Free", "LabelFree"),
+        ("Label Free", "LabelFree"),
+    ],
+)
+def test_preproc_source_folders_maps_every_input_source(source, folder):
+    from bfs2.utils.folder_naming import PREPROC_SOURCE_FOLDERS
+
+    assert PREPROC_SOURCE_FOLDERS[source] == folder
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("name", "main"),
+    [
+        ("BROffsetCorrected_Crop_features.parquet", True),
+        ("features.csv", True),
+        ("Raw_features_20260924_101500.csv", True),
+        ("cp_features.csv", False),
+        ("Raw_features_structure_megaseg_C1.csv", False),
+        ("Raw_features_nellie_organelles.csv", False),
+        ("Raw_features_nuclei.csv", False),
+        ("Raw_features_S0.csv", False),
+    ],
+)
+def test_is_main_features_table_excludes_the_tables_written_beside_it(name, main):
+    """A newest-file fallback must not pick a structure/Nellie/compartment table written after the main one."""
+    from bfs2.utils.folder_naming import is_main_features_table
+
+    assert is_main_features_table(name) is main
+
+
+@pytest.mark.unit
+def test_prefer_main_features_tables_falls_back_to_any_file():
+    from pathlib import Path
+
+    from bfs2.utils.folder_naming import prefer_main_features_tables
+
+    tables = [Path("X_features.csv"), Path("X_features_structure_megaseg_C1.csv")]
+    assert prefer_main_features_tables(tables) == [Path("X_features.csv")]
+    assert prefer_main_features_tables([Path("f.parquet")]) == [Path("f.parquet")], "a renamed table still works"

@@ -45,6 +45,9 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from bfs2.segmentation.structure_segmentation import is_structure_tracked_path
+from bfs2.utils.folder_naming import prefer_main_features_tables
+
 from .query import _validate_column_names
 
 # PERF: cap on the per-store query result cache (cleared wholesale when full). The
@@ -382,11 +385,17 @@ def _resolve_features(project_root: Path) -> tuple[str, bool, list[Path]]:
         return csv.as_posix(), False, [csv]
 
     if fdir.exists():
-        pq = [p for p in fdir.glob("*features*.parquet") if not p.name.startswith("cp_features")]
+        # Prefer the main table: the structure / Nellie / compartment tables written after it
+        # also contain "features" and would win on mtime.
+        pq = prefer_main_features_tables(
+            [p for p in fdir.glob("*features*.parquet") if not p.name.startswith("cp_features")]
+        )
         if pq:
             newest = max(pq, key=lambda p: p.stat().st_mtime)
             return newest.as_posix(), True, [newest]
-        cs = [p for p in fdir.glob("*features*.csv") if not p.name.startswith("cp_features")]
+        cs = prefer_main_features_tables(
+            [p for p in fdir.glob("*features*.csv") if not p.name.startswith("cp_features")]
+        )
         if cs:
             newest = max(cs, key=lambda p: p.stat().st_mtime)
             return newest.as_posix(), False, [newest]
@@ -506,8 +515,19 @@ def discover_sources(
     # rglob) covers both layouts so neither artifact is silently missed (F22).
     tracked_dir = root / "tracked"
     tracked_exists = tracked_dir.exists()
-    lut_files = sorted(tracked_dir.rglob("object_id_to_track_id.csv")) if tracked_exists else []
-    trk_stat_files = sorted(tracked_dir.rglob("tracking_statistics.csv")) if tracked_exists else []
+    # Structure (organelle) tracking writes the same LUT file under tracked/ with the same
+    # (scene_id, timepoint, object_id) keys; unioned in, it would give nuclei rows
+    # organelle track ids.
+    lut_files = (
+        sorted(p for p in tracked_dir.rglob("object_id_to_track_id.csv") if not is_structure_tracked_path(p))
+        if tracked_exists
+        else []
+    )
+    trk_stat_files = (
+        sorted(p for p in tracked_dir.rglob("tracking_statistics.csv") if not is_structure_tracked_path(p))
+        if tracked_exists
+        else []
+    )
     pred_files, primary_name = _resolve_predictions(root, predictions_name)
 
     extra = _resolve_extra_predictions(root, primary_name, extra_predictions_names)

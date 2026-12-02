@@ -473,3 +473,29 @@ class TestFeatureLoader:
 
         assert "dataset_id' column" not in str(excinfo.value)
         assert "Drop or correct the conflicting annotations" in str(excinfo.value)
+
+
+@pytest.mark.unit
+def test_structure_table_parent_ids_are_identifiers_not_features():
+    """A structure table's parent_<compartment>_id links rows to the enclosing nucleus/cell; it is not a feature.
+
+    Matched as a prefix: an "apparent_" feature must stay a feature.
+    """
+    df = pd.DataFrame(
+        {
+            "scene_id": ["S0", "S0"],
+            "timepoint": [1, 1],
+            "object_id": [1, 2],
+            "volume_um3": [0.5, 0.7],
+            "apparent_length_um": [1.0, 2.0],
+            "parent_nuclei_id": [3, 3],
+            "parent_cell_id": [8, 9],
+            "lineage_id": [4, 4],  # joined from the structure tracking lookup table
+        }
+    )
+
+    loader = FeatureLoader(df)
+
+    assert {"parent_nuclei_id", "parent_cell_id", "lineage_id"} <= set(loader.id_columns)
+    assert set(loader.feature_columns) == {"volume_um3", "apparent_length_um"}
+    assert loader.get_primary_id_column() == "object_id"

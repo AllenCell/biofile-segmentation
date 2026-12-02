@@ -56,8 +56,32 @@ PREPROC_DISPLAY_NAMES = {
     "LabelFree_Crop": "Label-Free (Cropped)",
 }
 
+# Input-source selectbox value -> preprocessing folder. "Label Free" is the legacy CSV spelling.
+PREPROC_SOURCE_FOLDERS = {display: folder for folder, display in PREPROC_DISPLAY_NAMES.items()}
+PREPROC_SOURCE_FOLDERS["Label Free"] = "LabelFree"
+
 # Segmentation methods
 SEG_METHODS = ["2d_stitched", "3d_flow"]
+
+
+_MAIN_FEATURES_RE = re.compile(r"^(?:.+_)?features(?:_\d{8}_\d{6})?$")
+
+
+def is_main_features_table(path: str | Path) -> bool:
+    """True for the main per-object features table, ``[<source>_]features[_<YYYYMMDD_HHMMSS>].<ext>``.
+
+    The features step writes several tables beside it after it: per-compartment
+    sidecars, per-scene splits, ``*_structure_<engine>_C<ch>.csv`` and
+    ``*_nellie_<level>.csv``. A "newest file in features/" fallback must not pick those.
+    """
+    stem = Path(path).stem
+    return bool(_MAIN_FEATURES_RE.match(stem)) and not stem.startswith("cp_features")
+
+
+def prefer_main_features_tables(paths: list[Path]) -> list[Path]:
+    """The main features tables among ``paths`` when there are any, else ``paths`` unchanged."""
+    main = [p for p in paths if is_main_features_table(p)]
+    return main or list(paths)
 
 
 def get_preproc_folder_name(

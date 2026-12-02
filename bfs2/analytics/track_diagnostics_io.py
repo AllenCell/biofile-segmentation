@@ -184,9 +184,11 @@ def _scene_tracked_dir(project_root: Path, scene: str | None) -> Path | None:
     token = _scene_token(scene)
     candidates: list[tuple[int, bool, Path]] = []
     seen: set[Path] = set()
+    from bfs2.segmentation.structure_segmentation import is_structure_tracked_path
+
     for tif in tracked.rglob("*_tracked.tif*"):
         d = tif.parent
-        if d in seen:
+        if d in seen or is_structure_tracked_path(d):  # organelle tracks are not nuclei tracks
             continue
         seen.add(d)
         n = sum(1 for _ in d.glob("*_tracked.tif*"))
