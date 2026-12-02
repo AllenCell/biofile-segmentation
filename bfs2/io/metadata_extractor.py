@@ -415,7 +415,7 @@ def extract_metadata(
         _apply_scene(bio, scene)
 
     # Extract physical pixel sizes
-    voxel_sizes = _extract_voxel_sizes(bio, file_type)
+    voxel_sizes = _extract_voxel_sizes(bio, file_type, require_z=_z_size(bio) != 1)
 
     # Extract dimension info
     dims_info = _extract_dimensions(bio, scene)
@@ -576,7 +576,11 @@ def _extract_metadata_remote_nd2(url: str, scene: int | None = None) -> ImageMet
         # to 1.0 µm, which corrupts Cellpose anisotropy and tracking z_scale while
         # making the pipeline appear to succeed. Callers must supply explicit
         # voxel_xy_um / voxel_z_um overrides in that case.
-        missing = [axis for axis, val in (("X", voxel_x), ("Y", voxel_y), ("Z", voxel_z)) if not val]
+        # A single plane has no Z spacing to measure, so only a z-stack must carry
+        # one (the CZI path follows the same rule). Z is then reported as unknown,
+        # never defaulted: a stored 1.0 would reach later 3-D files in the project.
+        required = (("X", voxel_x), ("Y", voxel_y), ("Z", voxel_z)) if num_z > 1 else (("X", voxel_x), ("Y", voxel_y))
+        missing = [axis for axis, val in required if not val]
         if missing:
             raise ValueError(
                 f"The remote ND2 file is missing physical voxel size for axes: {', '.join(missing)}. "
@@ -590,7 +594,7 @@ def _extract_metadata_remote_nd2(url: str, scene: int | None = None) -> ImageMet
         return ImageMetadata(
             voxel_size_x_um=voxel_x,
             voxel_size_y_um=voxel_y,
-            voxel_size_z_um=voxel_z,
+            voxel_size_z_um=voxel_z or None,
             shape=shape,
             dims="TCZYX",
             n_timepoints=num_timepoints,
@@ -711,7 +715,19 @@ def _extract_metadata_czi(path: str, scene: int | None = None) -> ImageMetadata:
     )
 
 
-def _extract_voxel_sizes(bio: BioImage, file_type: str) -> dict[str, float]:
+def _z_size(bio: BioImage) -> int | None:
+    """Z planes in the selected scene, or None when that cannot be read.
+
+    None keeps the Z-spacing requirement: an unreadable dimension must not be
+    the thing that relaxes a sampling check.
+    """
+    try:
+        return int(bio.dims.Z)
+    except Exception:  # noqa: BLE001 - any reader failure means "unknown", handled strictly
+        return None
+
+
+def _extract_voxel_sizes(bio: BioImage, file_type: str, *, require_z: bool = True) -> dict[str, float | None]:
     """
     Extract physical pixel sizes in micrometers.
 
@@ -746,8 +762,11 @@ def _extract_voxel_sizes(bio: BioImage, file_type: str) -> dict[str, float]:
             "(or on the GUI Load Data page) to proceed."
         )
 
-    if pps.X is None or pps.Y is None or pps.Z is None:
-        missing = [axis for axis, val in (("X", pps.X), ("Y", pps.Y), ("Z", pps.Z)) if val is None]
+    # A single plane has no Z spacing to measure (require_z=False): Z is then
+    # optional and reported as unknown rather than defaulted, as for CZI and ND2.
+    required = (("X", pps.X), ("Y", pps.Y), ("Z", pps.Z)) if require_z else (("X", pps.X), ("Y", pps.Y))
+    missing = [axis for axis, val in required if val is None]
+    if missing:
         raise ValueError(
             f"The {file_type} file is missing physical pixel size for axes: {', '.join(missing)}. "
             "Provide voxel_xy_um and voxel_z_um in processing_parameters.csv "
@@ -756,10 +775,12 @@ def _extract_voxel_sizes(bio: BioImage, file_type: str) -> dict[str, float]:
 
     x = float(pps.X)
     y = float(pps.Y)
-    z = float(pps.Z)
+    z = float(pps.Z) if pps.Z is not None else None
+    if not require_z and z is not None and not (0.01 < z < 100):
+        z = None  # a single plane's Z value measures nothing; do not refuse the file over it
 
     # Sanity check (0.01 to 100 µm is reasonable for microscopy)
-    for axis, value in (("X", x), ("Y", y), ("Z", z)):
+    for axis, value in (("X", x), ("Y", y)) + ((("Z", z),) if z is not None else ()):
         if not (0.01 < value < 100):
             raise ValueError(
                 f"The {file_type} file reports an out-of-range {axis} pixel size: "
