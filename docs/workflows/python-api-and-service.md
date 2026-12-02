@@ -66,7 +66,7 @@ print(f"Segmented {result.num_objects} objects in {result.duration_seconds:.1f}s
 print(f"Manifest: {result.manifest_path}")
 ```
 
-`input_path` is a folder holding the TIFFs directly (one scene); masks are written straight into `output_dir`. Use the per-compartment fields (`model_nuc`, `nuclei_method`, `nuclei_flow_threshold`, ... and their `cell_*` twins with `run_cyto=True`). The older flat fields (`model_type`, `flow_threshold`, `min_size`, `use_3d`) are kept only for backward compatibility, and `use_3d` is overwritten from `nuclei_method` when the request is built, so `use_3d=True` on its own still runs `2d_stitched`.
+`input_path` is a folder holding the TIFFs directly (one scene); masks are written straight into `output_dir`. Choose 2-D or 3-D segmentation with `nuclei_method`: `"2d_stitched"` (the default) or `"3d_flows"`. Settings are per compartment: `model_nuc`, `nuclei_method`, `nuclei_flow_threshold` and the other `nuclei_*` fields for nuclei, and their `cell_*` twins for whole cells (with `run_cyto=True`). The single-compartment fields (`model_type`, `flow_threshold`, `min_size`, `use_3d`) are still accepted, but use the per-compartment fields: in particular `use_3d=True` on its own does not select 3-D segmentation, so an older script that sets only `use_3d` must also set `nuclei_method="3d_flows"`.
 
 ### Full-pipeline example
 

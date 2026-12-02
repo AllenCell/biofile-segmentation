@@ -196,8 +196,9 @@ if result.success:
     print(f"Segmented {result.num_objects} objects")
 ```
 
-Use the per-compartment fields (`model_nuc`, `nuclei_method`, ...). The older flat
-`use_3d` is overwritten from `nuclei_method`, so `use_3d=True` alone still runs 2-D.
+Choose 2-D or 3-D segmentation with `nuclei_method`: `"2d_stitched"` (the default) or
+`"3d_flows"`. Settings are per compartment: `model_nuc`, `nuclei_method` and the other
+`nuclei_*` fields for nuclei, and their `cell_*` twins for whole cells (with `run_cyto=True`).
 More examples, including tracking and the REST service:
 [Python API and FastAPI Service](docs/workflows/python-api-and-service.md).
 
@@ -430,20 +431,29 @@ each page, tests settings on a small subset and, when you ask, runs the pipeline
 every widget it changes, with the old value, the new value, the reason and the evidence,
 and can undo any of them.
 
-**Setup:**
+**Setup** (once per computer, about five minutes, no WSL or programming needed; you need a
+paid Claude plan or an Anthropic Console account). On Windows:
 
-1. Install [Claude Code](https://claude.com/claude-code) on the machine that runs BFS2.
-2. Sign in once with `claude auth login` (a Claude subscription), or run `claude setup-token`
-   and set `CLAUDE_CODE_OAUTH_TOKEN`, or set `ANTHROPIC_API_KEY` in the environment BFS2
-   starts from. BFS2 holds no key itself: each message runs your local `claude` CLI, so
-   restart BFS2 after installing Claude Code so it is found on the PATH.
-3. Start BFS2 and open a project folder. On **Home**, press **Check sign-in**, pick a
-   **Model** and **Effort**, and press **Open Claude window**.
+1. Click **Start**, type `PowerShell`, open **Windows PowerShell**, paste this line and
+   press **Enter**. It installs Claude Code, the `claude` command BFS2 runs. Install it
+   even if you already use the Claude desktop app.
+   ```powershell
+   irm https://claude.ai/install.ps1 | iex
+   ```
+2. Close PowerShell, open a new one, and check the install with `claude --version`.
+3. Sign in with `claude auth login`: your browser opens a Claude sign-in page.
+4. Restart BFS2 (close its window and its minimized console), open a project folder, and
+   on **Home** press **Check sign-in**. Then pick a **Model** and **Effort** and press
+   **Open Claude window**.
+
+On macOS or Linux, step 1 is `curl -fsSL https://claude.ai/install.sh | bash` in
+Terminal. Step-by-step instructions, what you should see at each step, other sign-in
+options and troubleshooting:
+**[Ask Claude to set up your analysis](docs/claude-assistant.md#setup)**.
 
 Claude can use BFS2's own tools only. It cannot run shell commands, read other files or
 browse the web. `bfs assistant_mcp` serves the same tools over stdio, so a Claude Code
-session on the workstation can use them too. Full guide:
-**[Ask Claude to set up your analysis](docs/claude-assistant.md)**.
+session on the workstation can use them too.
 
 ### Python API
 

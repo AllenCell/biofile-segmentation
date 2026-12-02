@@ -124,7 +124,7 @@
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Segmented </span><span class="si">{</span><span class="n">result</span><span class="o">.</span><span class="n">num_objects</span><span class="si">}</span><span class="s2"> objects in </span><span class="si">{</span><span class="n">result</span><span class="o">.</span><span class="n">duration_seconds</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">s"</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Manifest: </span><span class="si">{</span><span class="n">result</span><span class="o">.</span><span class="n">manifest_path</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </code></pre></div>
-<p><code>input_path</code> is a folder holding the TIFFs directly (one scene); masks are written straight into <code>output_dir</code>. Use the per-compartment fields (<code>model_nuc</code>, <code>nuclei_method</code>, <code>nuclei_flow_threshold</code>, ... and their <code>cell_*</code> twins with <code>run_cyto=True</code>). The older flat fields (<code>model_type</code>, <code>flow_threshold</code>, <code>min_size</code>, <code>use_3d</code>) are kept only for backward compatibility, and <code>use_3d</code> is overwritten from <code>nuclei_method</code> when the request is built, so <code>use_3d=True</code> on its own still runs <code>2d_stitched</code>.</p>
+<p><code>input_path</code> is a folder holding the TIFFs directly (one scene); masks are written straight into <code>output_dir</code>. Choose 2-D or 3-D segmentation with <code>nuclei_method</code>: <code>"2d_stitched"</code> (the default) or <code>"3d_flows"</code>. Settings are per compartment: <code>model_nuc</code>, <code>nuclei_method</code>, <code>nuclei_flow_threshold</code> and the other <code>nuclei_*</code> fields for nuclei, and their <code>cell_*</code> twins for whole cells (with <code>run_cyto=True</code>). The single-compartment fields (<code>model_type</code>, <code>flow_threshold</code>, <code>min_size</code>, <code>use_3d</code>) are still accepted, but use the per-compartment fields: in particular <code>use_3d=True</code> on its own does not select 3-D segmentation, so an older script that sets only <code>use_3d</code> must also set <code>nuclei_method="3d_flows"</code>.</p>
 <h3 id="full-pipeline-example">Full-pipeline example</h3>
 <p><code>PipelineRequest</code> composes nested per-stage requests. Set a stage's request to <code>None</code> (or omit it from <code>stages</code>) to skip it. Valid stage names are <code>preprocess</code>, <code>segment</code>, <code>track</code>, <code>features</code>, <code>classify</code> and <code>plugins</code>; stages run in the order listed. <code>run_pipeline</code> overwrites every nested request's <code>output_dir</code> with the pipeline's own, and segmentation writes its masks straight into that directory, so tracking and features read their masks from <code>output_dir</code>.</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
@@ -463,6 +463,18 @@ curl<span class="w"> </span>-s<span class="w"> </span>-X<span class="w"> </span>
         <tbody>
 
           <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/b3f39b07155ef0289f9a2e34793b96beb75e2a0a">b3f39b0</a></td>
+            <td class="when">2026-10-08</td>
+            <td>docs(workflows): say that use_3d alone does not select 3-D segmentation</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/69d21fc81d6f716e6be336e1c6538ebc2174a3e1">69d21fc</a></td>
+            <td class="when">2026-10-08</td>
+            <td>docs: say plainly how to choose 2-D or 3-D segmentation, and plan the use_3d fix</td>
+          </tr>
+
+          <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/58aa1c0cf43ff13992b63269735ab31b7fc4232e">58aa1c0</a></td>
             <td class="when">2026-10-08</td>
             <td>docs: bring the README, roadmap and docs site up to date with v2.36 (#810)</td>
@@ -514,11 +526,11 @@ curl<span class="w"> </span>-s<span class="w"> </span>-X<span class="w"> </span>
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
 
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/python-api-and-service%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/python-api-and-service.html&commit=58aa1c0cf43ff13992b63269735ab31b7fc4232e" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/python-api-and-service%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/python-api-and-service.html&commit=b3f39b07155ef0289f9a2e34793b96beb75e2a0a" target="_blank" rel="noopener">Suggest changes</a>
 
       </div>
 
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/58aa1c0cf43ff13992b63269735ab31b7fc4232e"><code>58aa1c0</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/b3f39b07155ef0289f9a2e34793b96beb75e2a0a"><code>b3f39b0</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
 
     </section>
 
