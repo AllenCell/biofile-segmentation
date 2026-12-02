@@ -653,6 +653,20 @@ class TestRescaleFloatToUint16Transfers:
             LabelFreePredictor.rescale_float_to_uint16(v, 0.0, 1.0, transfer="log", log_k=0.0)
 
     @pytest.mark.unit
+    def test_non_finite_voxels_map_to_defined_values(self):
+        """NaN becomes 0 and +/-inf clip to the window ends instead of an undefined uint16 cast."""
+        import warnings
+
+        from bfs2.preprocessing.label_free_prediction import LabelFreePredictor
+
+        v = np.array([np.nan, np.inf, -np.inf, 0.5], dtype=np.float32)
+        # numpy warns "invalid value encountered in cast" when NaN reaches the uint16 cast.
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            out = LabelFreePredictor.rescale_float_to_uint16(v, 0.0, 1.0)
+        assert out.tolist() == [0, 65535, 0, 32767]
+
+    @pytest.mark.unit
     def test_degenerate_window_returns_zeros_under_every_transfer(self):
         """Test that out_max == out_min yields zeros rather than dividing by ~0."""
         from bfs2.preprocessing.label_free_prediction import LabelFreePredictor
@@ -661,3 +675,46 @@ class TestRescaleFloatToUint16Transfers:
         for kwargs in ({}, {"transfer": "gamma", "gamma": 0.5}, {"transfer": "log"}):
             out = LabelFreePredictor.rescale_float_to_uint16(v, 1.0, 1.0, **kwargs)
             assert out.dtype == np.uint16 and not out.any(), kwargs
+
+
+@pytest.mark.unit
+def test_parse_lf_tuning_params_reads_patch_batch_and_overlap():
+    """Stats generation and the preprocessing run share one parser for the tuning params."""
+    from bfs2.preprocessing.label_free_prediction import LabelFreeTuning, parse_lf_tuning_params
+
+    got = parse_lf_tuning_params({"lf_roi_size": "16, 512,512", "lf_sw_batch_size": "8", "lf_overlap": "0.1"})
+    assert got == LabelFreeTuning(roi_size_override=[16, 512, 512], sw_batch_size=8, overlap=0.1)
+
+
+@pytest.mark.unit
+def test_parse_lf_tuning_params_blank_values_keep_defaults(caplog):
+    """Blank patch size means 'use the model config'; blanks are not warned about."""
+    from bfs2.preprocessing.label_free_prediction import LabelFreeTuning, parse_lf_tuning_params
+
+    assert parse_lf_tuning_params({}) == LabelFreeTuning()
+    assert parse_lf_tuning_params({"lf_roi_size": "", "lf_sw_batch_size": "", "lf_overlap": None}) == LabelFreeTuning()
+    assert "Ignoring" not in caplog.text
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("params", "name"),
+    [
+        ({"lf_roi_size": "a,b,c"}, "lf_roi_size"),
+        ({"lf_roi_size": "32,256"}, "lf_roi_size"),
+        ({"lf_roi_size": "0,256,256"}, "lf_roi_size"),
+        ({"lf_sw_batch_size": "x"}, "lf_sw_batch_size"),
+        ({"lf_sw_batch_size": "inf"}, "lf_sw_batch_size"),
+        ({"lf_sw_batch_size": "0"}, "lf_sw_batch_size"),
+        ({"lf_overlap": "y"}, "lf_overlap"),
+        ({"lf_overlap": "nan"}, "lf_overlap"),
+        ({"lf_overlap": "1"}, "lf_overlap"),
+        ({"lf_overlap": "-0.1"}, "lf_overlap"),
+    ],
+)
+def test_parse_lf_tuning_params_invalid_value_warns_and_keeps_default(params, name, caplog):
+    """An invalid value never reaches sliding-window inference: the default is kept and named in a warning."""
+    from bfs2.preprocessing.label_free_prediction import LabelFreeTuning, parse_lf_tuning_params
+
+    assert parse_lf_tuning_params(params) == LabelFreeTuning()
+    assert f"Ignoring {name}=" in caplog.text

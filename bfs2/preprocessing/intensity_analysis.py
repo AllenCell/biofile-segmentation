@@ -720,6 +720,19 @@ def create_float_histogram_figure(
             pixel_stats["above_max"] = int(np.sum(counts[above_mask]))
             pixel_stats["in_range"] = int(np.sum(counts[in_range_mask]))
 
+        # Voxels trimmed from the histogram tails still get recast, so count them:
+        # everything below trim_lo is below out_min whenever trim_lo <= out_min,
+        # everything above trim_hi is above out_max whenever trim_hi >= out_max.
+        lo_extra = int(stats.get("trimmed_lo_count", 0))
+        hi_extra = int(stats.get("trimmed_hi_count", 0))
+        if lo_extra:
+            key = "below_min" if stats.get("trim_lo", current_out_min) <= current_out_min else "in_range"
+            pixel_stats[key] += lo_extra
+        if hi_extra:
+            key = "above_max" if stats.get("trim_hi", current_out_max) >= current_out_max else "in_range"
+            pixel_stats[key] += hi_extra
+        pixel_stats["total"] += lo_extra + hi_extra
+
         total = pixel_stats["total"]
         if total > 0:
             pixel_stats["below_min_pct"] = pixel_stats["below_min"] / total * 100
@@ -773,7 +786,7 @@ def create_float_histogram_figure(
     # Label-free model heads can produce signed floats; let the left edge
     # follow the actual minimum (or out_min) so users can see the negative
     # tail and verify their thresholds visually.
-    x_left_candidates = [0.0, float(min_val)]
+    x_left_candidates = [0.0, float(stats.get("trim_lo", min_val))]
     if current_out_min is not None:
         x_left_candidates.append(float(current_out_min) * 1.1)
     x_left_limit = min(x_left_candidates)
@@ -801,15 +814,30 @@ def compute_float_stats(volume: np.ndarray) -> dict[str, Any]:
         Keys: min, max, mean, p99, p99.9, mode, histogram {counts, bin_edges, bin_centers}.
     """
     flat = volume.ravel()
+    # fp16 inference can emit a few inf/NaN voxels; one NaN turns every
+    # percentile below into NaN and an inf breaks np.histogram's auto-range.
+    finite = np.isfinite(flat)
+    if not finite.all():
+        flat = flat[finite]
+    if flat.size == 0:
+        return {"error": "Prediction contains no finite values (all NaN/inf); cannot compute float stats."}
 
     min_val = float(np.min(flat))
     max_val = float(np.max(flat))
     mean_val = float(np.mean(flat))
 
-    # Trim top outliers (hot pixels) before percentiles and histogram so
-    # the displayed distribution and the recommended threshold values
-    # reflect the real signal, not isolated bright defects.
+    # Trim outliers on BOTH tails before percentiles and histogram so the
+    # displayed distribution and the recommended thresholds reflect the real
+    # signal. Label-free output is signed, and a handful of extreme negative
+    # voxels (e.g. from fp16 inference) would otherwise stretch the 400 bins
+    # so far that the whole modal peak collapses into one or two bins.
     trimmed, trim_hi = _trim_high_outliers(flat)
+    trimmed_hi_count = flat.size - trimmed.size
+    trim_lo = float(np.percentile(trimmed, 100.0 - OUTLIER_TRIM_HI_PERCENTILE))
+    n_before_lo = trimmed.size
+    if trim_lo > float(trimmed.min()):
+        trimmed = trimmed[trimmed >= trim_lo]
+    trimmed_lo_count = n_before_lo - trimmed.size
     p99 = float(np.percentile(trimmed, 99))
     p999 = float(np.percentile(trimmed, 99.9))
 
@@ -831,6 +859,9 @@ def compute_float_stats(volume: np.ndarray) -> dict[str, Any]:
         "tile_high": tile_high,
         "trim_hi": float(trim_hi),
         "trim_hi_percentile": float(OUTLIER_TRIM_HI_PERCENTILE),
+        "trim_lo": trim_lo,
+        "trimmed_lo_count": int(trimmed_lo_count),
+        "trimmed_hi_count": int(trimmed_hi_count),
         "histogram": {
             "counts": hist_counts.tolist(),
             "bin_edges": hist_edges.tolist(),

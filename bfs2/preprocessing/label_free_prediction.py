@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import itertools
 import logging
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -675,6 +676,9 @@ class LabelFreePredictor:
             return np.zeros_like(volume, dtype=np.uint16)
         clipped = np.clip(volume, out_min, out_max)
         t = (clipped - out_min) / (out_max - out_min)
+        # clip() maps +/-inf into range but passes NaN through, and a NaN cast to
+        # uint16 is undefined (platform-dependent garbage), so pin it to 0.
+        np.nan_to_num(t, copy=False, nan=0.0)
         if transfer == "linear":
             curved = t
         elif transfer == "gamma":
@@ -1103,6 +1107,76 @@ def discover_models(model_dir: Path, variant: str = "") -> dict[str, LabelFreeCo
         for name, cfg in fallback_models.items():
             logger.info(f"Discovered model '{name}' (CytoDL layout): config={cfg.config_path}, ckpt={cfg.ckpt_path}")
     return fallback_models
+
+
+@dataclass
+class LabelFreeTuning:
+    """Validated patch size / sliding-window batch / overlap from the params CSV.
+
+    Shared by the preprocessing run and "Generate Float Stats" so both run the
+    model with the same settings. Defaults match ``LabelFreeSettings``.
+    """
+
+    roi_size_override: list[int] | None = None
+    sw_batch_size: int = 4
+    overlap: float = 0.25
+
+
+def _is_blank(value: Any) -> bool:
+    return value is None or str(value).strip() == ""
+
+
+def parse_lf_tuning_params(params: dict) -> LabelFreeTuning:
+    """Parse ``lf_roi_size``, ``lf_sw_batch_size`` and ``lf_overlap``.
+
+    A blank value keeps the default; an invalid one keeps the default and logs
+    a warning naming the parameter, so a typo cannot reach sliding-window
+    inference (a NaN overlap breaks tiling, an overlap of 1 steps one voxel).
+    """
+    tuning = LabelFreeTuning()
+
+    roi_str = "" if _is_blank(params.get("lf_roi_size")) else str(params.get("lf_roi_size")).strip()
+    if roi_str:
+        try:
+            roi = [int(x.strip()) for x in roi_str.split(",")]
+        except ValueError:
+            roi = []
+        if len(roi) == 3 and all(r > 0 for r in roi):
+            tuning.roi_size_override = roi
+        else:
+            logger.warning(
+                f"Ignoring lf_roi_size={roi_str!r}: expected three positive integers 'Z,Y,X' "
+                f"(e.g. 32,256,256). Using the model config's patch size."
+            )
+
+    raw_batch = params.get("lf_sw_batch_size")
+    if not _is_blank(raw_batch):
+        try:
+            batch = int(float(raw_batch))
+        except (ValueError, TypeError, OverflowError):
+            batch = 0
+        if batch >= 1:
+            tuning.sw_batch_size = batch
+        else:
+            logger.warning(
+                f"Ignoring lf_sw_batch_size={raw_batch!r}: expected an integer >= 1. Using {tuning.sw_batch_size}."
+            )
+
+    raw_overlap = params.get("lf_overlap")
+    if not _is_blank(raw_overlap):
+        try:
+            overlap = float(raw_overlap)
+        except (ValueError, TypeError):
+            overlap = float("nan")
+        if math.isfinite(overlap) and 0.0 <= overlap < 1.0:
+            tuning.overlap = overlap
+        else:
+            logger.warning(
+                f"Ignoring lf_overlap={raw_overlap!r}: expected a number in [0, 1) (typically 0-0.5). "
+                f"Using {tuning.overlap}."
+            )
+
+    return tuning
 
 
 def load_predictors(

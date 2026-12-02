@@ -19,11 +19,11 @@ numpy==2.5.3
 pandas==3.0.5
 scipy==1.18.1
 scikit-image==0.26.0
-scikit-learn==1.9.0
+scikit-learn==1.9.1
 
 # Image I/O
 opencv-python-headless==5.0.0.93
-bioio==3.5.0
+bioio==3.5.1
 bioio-base==3.5.0
 bioio-nd2==2.4.0
 bioio-ome-tiff==1.4.0
@@ -57,11 +57,11 @@ xarray==2026.7.0
 pyarrow==25.0.1
 
 # Visualization (minimal - no PyQt for headless CI)
-matplotlib==3.11.1
+matplotlib==3.11.2
 
 # CLI and utilities
 click==8.5.0
-tqdm==4.70.0
+tqdm==4.70.1
 psutil==7.2.2
 pyyaml==6.0.3
 requests==2.34.2
@@ -75,7 +75,7 @@ fire==0.7.1
 
 # Service + analytics runtime deps for critical endpoint tests
 fastapi==0.141.1
-uvicorn==0.52.4
+uvicorn==0.53.0
 duckdb==1.5.5
 
 # Interactive Data Viewer (Dash dashboard) - pywebview omitted (GUI-only, not

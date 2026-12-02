@@ -18,7 +18,7 @@ aioitertools==0.13.0
     # via aiobotocore
 aiosignal==1.4.0
     # via aiohttp
-altair==6.2.2
+altair==6.3.0
     # via streamlit
 annotated-doc==0.0.5
     # via
@@ -47,7 +47,7 @@ attrs==26.1.0
     #   aiohttp
     #   jsonschema
     #   referencing
-bioio==3.5.0
+bioio==3.5.1
     # via bfs2 (pyproject.toml)
 bioio-base==3.5.0
     # via
@@ -73,7 +73,7 @@ botocore==1.43.75
     # via aiobotocore
 bottle==0.13.4
     # via pywebview
-build==1.6.0
+build==1.6.1
     # via npe2
 cachey==0.2.1
     # via napari
@@ -119,7 +119,7 @@ comm==0.2.3
     # via
     #   dash
     #   ipykernel
-contourpy==1.3.3
+contourpy==1.4.0
     # via matplotlib
 cp-measure==0.2.0
     # via bfs2 (pyproject.toml)
@@ -194,7 +194,7 @@ flexcache==0.3
     # via pint
 flexparser==0.4
     # via pint
-fonttools==4.64.0
+fonttools==4.65.0
     # via matplotlib
 freetype-py==2.5.1
     # via vispy
@@ -231,7 +231,7 @@ hsluv==5.0.4
     # via vispy
 httptools==0.8.0
     # via streamlit
-hydra-core==1.3.6
+hydra-core==1.3.7
     # via bfs2 (pyproject.toml)
 idna==3.19
     # via
@@ -345,7 +345,7 @@ markupsafe==3.0.3
     #   flask
     #   jinja2
     #   werkzeug
-matplotlib==3.11.1
+matplotlib==3.11.2
     # via
     #   napari-arboretum
     #   napari-matplotlib
@@ -550,7 +550,7 @@ pillow==12.3.0
     #   scikit-image
     #   streamlit
     #   torchvision
-pint==0.25.3
+pint==0.26.1
     # via
     #   bioio-base
     #   napari
@@ -590,13 +590,13 @@ psutil==7.2.2
     #   ipykernel
     #   ipython
     #   napari
-psygnal==0.15.1
+psygnal==0.16.1
     # via
     #   app-model
     #   magicgui
     #   napari
     #   npe2
-pure-eval==0.2.3
+pure-eval==0.2.4
     # via stack-data
 pyarrow==25.0.1
     # via
@@ -751,7 +751,7 @@ scikit-image==0.26.0
     #   napari-arboretum
     #   nellie
     #   ome-zarr
-scikit-learn==1.9.0
+scikit-learn==1.9.1
     # via bfs2 (pyproject.toml)
 scipy==1.18.1
     # via
@@ -765,7 +765,7 @@ scipy==1.18.1
     #   scikit-learn
 segment-anything==1.0
     # via cellpose
-semver==3.0.4
+semver==3.1.0
     # via bioio
 setuptools==81.0.0
     # via
@@ -805,7 +805,7 @@ tblib==3.2.2
     # via distributed
 termcolor==3.3.0
     # via fire
-threadpoolctl==3.6.0
+threadpoolctl==3.7.0
     # via scikit-learn
 tifffile==2026.9.9
     # via
@@ -838,12 +838,12 @@ torchvision==0.27.1+cu132
     # via
     #   bfs2 (pyproject.toml)
     #   cellpose
-tornado==6.5.8
+tornado==6.5.10
     # via
     #   distributed
     #   ipykernel
     #   jupyter-client
-tqdm==4.70.0
+tqdm==4.70.1
     # via
     #   bfs2 (pyproject.toml)
     #   cellpose
@@ -894,7 +894,7 @@ typing-inspection==0.4.4
     #   fastapi
     #   pydantic
     #   pydantic-settings
-tzdata==2026.3
+tzdata==2026.4
     # via pandas
 ujson==6.0.0
     # via kerchunk
@@ -902,7 +902,7 @@ urllib3==2.7.0
     # via
     #   botocore
     #   requests
-uvicorn==0.52.4
+uvicorn==0.53.0
     # via
     #   bfs2 (pyproject.toml)
     #   streamlit
@@ -926,7 +926,7 @@ werkzeug==3.1.8
     # via
     #   dash
     #   flask
-wrapt==2.4.0
+wrapt==2.4.1
     # via
     #   aiobotocore
     #   deprecated
