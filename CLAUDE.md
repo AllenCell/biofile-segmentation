@@ -489,12 +489,63 @@ as a *warning*: output stays correct, it just silently runs on the CPU.
   INVISIBLE: every chunk was written unbuffered in full, then again through the cache, the file
   was byte-exact, the round-trip test passed, and the "faster" writer measured 25% slower. A
   fallback that doubles I/O logs at WARNING, and the test calls the unbuffered function directly.
-- **Pass-through is the next step, not GPU decode.** Preprocessed TIFFs are zstd per strip
-  (996 pages x 7 strips), no predictor, native byte order, and `_normalize_tiff_volume` is the
-  identity for 3-D -- the concatenated strips decode via `numcodecs.Zstd` to the exact volume,
-  i.e. they ARE the OME-Zarr chunk. Copying strips file-to-file needs no decode, no GPU and no
-  encode (read 1.22 GB + write 1.22 GB per stack); GPU zstd decode of those frames also works
-  (12.85 GB/s, exact) and is the fallback when a re-encode is needed. Follow-up PR.
+- **A zstd TIFF's strips ARE the chunk -- pass them through (`_tiff_zstd_strips`).** Preprocessed
+  TIFFs are zstd per strip (996 pages x 7 strips), no predictor, native byte order, and
+  `_normalize_tiff_volume` is the identity for 3-D, so the strips concatenated in file order
+  decode via `numcodecs.Zstd` to the exact volume: no decode, no GPU, no encode. When the dtype
+  must change (uint32 mask -> uint16) `decode_zstd_strips_on_gpu` uploads the compressed bytes,
+  decodes on the device (12.85 GB/s) and encodes from there. Two tifffile traps: (1) after the
+  first page `series.pages` yields `TiffFrame`s, which carry `dataoffsets`/`databytecounts` but
+  NOT `compression`/`predictor`/`is_tiled` -- read layout from `frame.keyframe`; (2) a stack whose
+  leading dim is <= 4 is written as ONE RGBA-style page (`samplesperpixel=4`, `ndim=3`) unless
+  `photometric="minisblack"` is given -- correctly rejected, but a test fixture without it never
+  exercises the pass-through. Validate every page and the first frame's magic; anything else
+  falls back to `imread`.
+- **Read the strips as contiguous RUNS into the payload, never strip by strip from threads.**
+  The first pass-through read 6,972 strips per file through tifffile's buffered handle. Alone it
+  took 0.44 s per 1.22 GB file; from the converter's eight reader threads the same 16 files took
+  30 s where one thread took 6 s, and the whole "zero-encode" conversion ran 63-80 s against
+  25 s for decode+GPU-compress. The disk was not it: unbuffered 176 KiB reads of the same files
+  from eight threads finish in 1 s. It is the ~111,000 small reads each releasing and re-taking
+  the GIL while other threads parse IFDs (the convoy). tifffile writes a page's strips back to
+  back with only the next IFD between pages, so coalesce `(dataoffsets, databytecounts)` into
+  ~305 runs and `readinto` each run straight into the aligned payload through a raw
+  `open(path, "rb", buffering=0)`: 1.8 s from eight threads, zero copies. Same 16 stacks
+  end-to-end, native Windows: **2.6-4.2 s** pass-through vs 20.6 s (main, GPU zstd-1), store
+  size identical (19.5 GB). Two per-device processes add ~3 s of startup and no GPU work here,
+  so a pass-through run is faster on one device; on hundreds of timepoints that is noise.
+  Profile the reader stage under the REAL thread count -- single-threaded timings of a
+  many-small-calls loop say nothing about it in a pool.
+- **The pass-through's ceiling was the Windows cache manager, then the IFD walk, then the GIL
+  round-trips per read -- three fixes, each measured on a 300-stack run.** Baseline: 366 GB of
+  zstd TIFFs at 2.8-2.9 GB/s with the readers 97% busy and every stack sample inside
+  `readinto`, the same at 4, 8 and 16 threads and with a 2-, 4- or 16-deep queue. Not the GIL
+  (98-157% of one core), not mixed read/write (unbuffered reads + writes on F: ran at
+  10.5 + 21 GB/s together). (1) Buffered cold reads of ~4 MB runs from eight threads measured
+  **2.4 GB/s** against **8.5 GB/s** with `FILE_FLAG_NO_BUFFERING`; (2) walking 996 IFDs through
+  the cache on a cold file cost 0.27 s per file, more than the data, against 0.02 s parsing the
+  same IFDs from memory; (3) 1,200 one-MiB `ReadFile` calls per file each re-take the GIL next
+  to threads parsing and compacting, and the waits dominated: 1 MiB blocks 4.0 GB/s, 16 MiB
+  7.8, 64 MiB 8.1. `_tiff_zstd_strips` now checks page 0 from disk, reads the whole file once
+  (unbuffered on Windows, 64 MiB blocks, buffered raw fallback that warns once), parses every
+  IFD from that buffer through `_MemFile`, and shifts the strip runs left over the IFD gaps in
+  place (numpy overlapping slice assignment, 43 ms per 1.22 GB; `ctypes.memmove` 176 ms).
+  Result on the real 1.22 GB stacks: **8.1 GB/s of file bytes (12 GB/s of pixels), 8 readers /
+  4 writers**; 16 readers 8.3, two per-device processes (16 readers, two GILs) 7.9, so neither
+  threads nor the GIL is the wall. The array reads 17-18 GB/s unbuffered on its own (4 to 32
+  streams alike) and writes 25-27 GB/s on its own, but a conversion does both on the same array
+  and sustains ~8 GB/s each way; it cannot write at the write-only rate while its source is
+  read from the same disk. Writers sit at 49% busy; the default thread count stands. Measurement traps behind the wrong first diagnoses:
+  (a) "cold" files were not -- the reader benchmark that said 9.8 GB/s ran on stacks a previous
+  session had cached (274 GB of RAM holds most of a 366 GB dataset); probe with one buffered
+  single-thread read (cached ~4 GB/s, disk <1) before calling anything cold, and note an
+  unbuffered read goes to the disk either way; (b) `convert_folder(times=...)` was silently
+  ignored for TIFF position folders, so every "32-stack" run converted all 300 and the per-run
+  GB/s was wrong by 9x -- check the file count in the converter's own log line; (c) a
+  NO_BUFFERING read at end of file returns short and the next call at the now-unaligned offset
+  fails with error 87 -- the first A/B "showed no gain" because every file fell back to the
+  buffered path and the harness had WARNING filtered out; (d) `typeperf`'s header line
+  contains `(PDH-CSV 4.0)`, so a `"PDH" not in line` filter drops it.
 - **Check `nvidia-smi` BEFORE EVERY multi-GPU measurement, not once per session.** A
   `bfs train_labelfree --gpu-device 1` job sat at 98% util and its 300 W cap on GPU 1 for most
   of a session in which every dual-GPU number was taken; two early spot checks had caught it
