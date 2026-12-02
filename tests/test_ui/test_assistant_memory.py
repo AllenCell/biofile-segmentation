@@ -28,8 +28,9 @@ from bfs2.ui.assistant import tools as tools_mod
 from bfs2.ui.assistant.session import AssistantSession
 from bfs2.ui.assistant.tools import JOB_STAGES, AssistantTools
 from bfs2.ui.streamlit_app import background_jobs
+from tests.test_ui.conftest import JOB_WAIT_SECONDS
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("no_host_probes")]
 
 TOL = memory.DEFAULT_CONFIG["match_tolerance"]
 
@@ -304,7 +305,7 @@ def fake_batch(monkeypatch, tmp_path):
 
 
 def _run_trial(tools, name="t"):
-    out = tools.bfs_run_pipeline(["segment"], max_files=1, trial_name=name, wait_seconds=60)
+    out = tools.bfs_run_pipeline(["segment"], max_files=1, trial_name=name, wait_seconds=JOB_WAIT_SECONDS)
     assert out["status"] == "completed", out
     return out["result"]
 

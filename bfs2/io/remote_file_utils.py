@@ -684,6 +684,22 @@ class _DropSigningDebug(logging.Filter):
 _SIGNING_LOG_FILTER = _DropSigningDebug()
 
 
+class _DropSignedUrlRecords(logging.Filter):
+    """Drop log records that quote a presigned URL.
+
+    urllib3 logs every request line, query string included, at DEBUG, so the
+    expiry probe in :func:`presigned_url_expired` would otherwise write the
+    signature to any log running at DEBUG.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        return "X-Amz-Signature" not in message and "X-Amz-Credential" not in message
+
+
+_SIGNED_URL_LOG_FILTER = _DropSignedUrlRecords()
+
+
 def _split_s3_url(url: str) -> tuple[str, str]:
     """``s3://bucket/key`` -> ``("bucket", "key")``; raises ``ValueError`` if either is missing."""
     bucket, _, key = url[len("s3://") :].partition("/")
@@ -786,6 +802,52 @@ def presign_s3_url(url: str) -> str:
         f"valid {_PRESIGN_TTL_S // 3600} h)"
     )
     return signed
+
+
+def forget_presigned_url(url: str) -> None:
+    """Drop the cached presigned URL for ``s3://`` ``url`` so the next presign mints a new one."""
+    with _presign_lock:
+        _presigned_urls.pop(url, None)
+
+
+# S3 error codes that mean "this presigned URL can no longer be used": its
+# X-Amz-Expires has passed (403 AccessDenied, "Request has expired"), or the STS
+# session that signed it has ended (400 ExpiredToken). Both are cured by signing
+# again; nothing else S3 answers with is.
+_EXPIRED_SIGNATURE_CODES = ("ExpiredToken", "TokenRefreshRequired")
+
+
+def presigned_url_expired(url: str) -> bool:
+    """True when S3 refuses ``url`` because its signature or session has expired.
+
+    libCZI's curl stream does not check the HTTP status: an expired URL's 403
+    body is read as file bytes and surfaces as a short read (``Not enough data
+    read at offset ...``) or a garbled-segment error, which cannot be told from
+    any other failure. So a failed read is diagnosed by asking S3 directly with
+    a one-byte ranged GET. An unsigned URL (anonymous read) cannot expire and is
+    not probed. Never logs ``url``.
+    """
+    from urllib.parse import parse_qs, urlsplit
+
+    if "X-Amz-Signature" not in parse_qs(urlsplit(url).query):
+        return False
+    urllib3_logger = logging.getLogger("urllib3.connectionpool")
+    if _SIGNED_URL_LOG_FILTER not in urllib3_logger.filters:
+        urllib3_logger.addFilter(_SIGNED_URL_LOG_FILTER)
+    try:
+        resp = requests.get(url, headers={"Range": "bytes=0-0"}, timeout=10)
+    except requests.RequestException as exc:
+        logger.debug(f"Could not probe a presigned URL for expiry: {type(exc).__name__}")
+        return False
+    if resp.status_code not in (400, 403):
+        return False
+    code = re.search(r"<Code>([^<]*)</Code>", resp.text)
+    message = re.search(r"<Message>([^<]*)</Message>", resp.text)
+    if code is None:
+        return False
+    if code.group(1) in _EXPIRED_SIGNATURE_CODES:
+        return True
+    return code.group(1) == "AccessDenied" and message is not None and "expired" in message.group(1).lower()
 
 
 def czi_stream_url(path: str) -> str:

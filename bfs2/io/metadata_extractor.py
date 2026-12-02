@@ -163,8 +163,10 @@ class ImageMetadata:
         X pixel size in micrometers
     voxel_size_y_um : float
         Y pixel size in micrometers
-    voxel_size_z_um : float
-        Z step size in micrometers
+    voxel_size_z_um : float or None
+        Z step size in micrometers. ``None`` for a single-plane file that
+        records no Z spacing: one plane has no step, and inventing one would be
+        indistinguishable from a measurement.
     shape : Tuple[int, ...]
         Full image shape (order depends on file type)
     dims : str
@@ -194,7 +196,7 @@ class ImageMetadata:
     # Physical dimensions
     voxel_size_x_um: float
     voxel_size_y_um: float
-    voxel_size_z_um: float
+    voxel_size_z_um: float | None
 
     # Image dimensions
     shape: tuple[int, ...]
@@ -237,7 +239,9 @@ class ImageMetadata:
             "Image Metadata:",
             f"  File type: {self.file_type}",
             f"  Dimensions: {self.dims} = {self.shape}",
-            f"  Voxel size: {self.voxel_size_x_um:.3f} x {self.voxel_size_y_um:.3f} x {self.voxel_size_z_um:.3f} um (XxYxZ)",
+            f"  Voxel size: {self.voxel_size_x_um:.3f} x {self.voxel_size_y_um:.3f} x "
+            + (f"{self.voxel_size_z_um:.3f}" if self.voxel_size_z_um is not None else "unknown")
+            + " um (XxYxZ)",
             f"  Timepoints: {self.n_timepoints}",
             f"  Channels: {self.n_channels}",
             f"  Scenes: {self.n_scenes}",
@@ -668,7 +672,12 @@ def _extract_metadata_czi(path: str, scene: int | None = None) -> ImageMetadata:
     # Fail loudly when voxel sizes are absent rather than silently defaulting to
     # 1.0 µm, which corrupts Cellpose anisotropy and tracking z_scale while
     # making the pipeline appear to succeed. Matches the ND2 and BioImage paths.
-    missing = [axis for axis, val in (("X", voxel_x), ("Y", voxel_y), ("Z", voxel_z)) if not val]
+    # A single-plane file (a 2-D overview has no Z dimension at all) has no Z
+    # step to record, so its Z spacing is reported as unknown (None) rather than
+    # refused or invented; any stage that needs it still fails loudly through
+    # resolve_voxel_sampling unless voxel_z_um is set explicitly.
+    required = (("X", voxel_x), ("Y", voxel_y), ("Z", voxel_z)) if num_z > 1 else (("X", voxel_x), ("Y", voxel_y))
+    missing = [axis for axis, val in required if not val]
     if missing:
         raise ValueError(
             f"The CZI file is missing physical voxel size for axes: {', '.join(missing)}. "
@@ -688,7 +697,7 @@ def _extract_metadata_czi(path: str, scene: int | None = None) -> ImageMetadata:
     return ImageMetadata(
         voxel_size_x_um=voxel_x,
         voxel_size_y_um=voxel_y,
-        voxel_size_z_um=voxel_z,
+        voxel_size_z_um=voxel_z or None,
         shape=(num_timepoints, num_channels, num_z, height, width),
         dims="TCZYX",
         n_timepoints=num_timepoints,

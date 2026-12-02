@@ -1889,6 +1889,7 @@ class TestCZIReaderStreamClass:
         # __del__ -> close() touches these, so a bypassed __init__ must set them.
         reader._pool_readers = []
         reader._pool_lock = threading.Lock()
+        reader._reader_urls = {}
         reader._reader = None
         reader._open_reader()
         return calls

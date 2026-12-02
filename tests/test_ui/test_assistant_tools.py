@@ -26,8 +26,9 @@ from bfs2.ui.assistant.tools import (
     param_kind,
 )
 from bfs2.ui.streamlit_app import background_jobs, stage_jobs
+from tests.test_ui.conftest import JOB_WAIT_SECONDS
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("no_host_probes")]
 
 
 @pytest.fixture
@@ -53,11 +54,17 @@ def _change(name, value, reason="Because.", evidence="bfs_inspect_data: field"):
     return ParamChange(name=name, value=value, reason=reason, evidence=evidence)
 
 
-def _wait(job, seconds=30):
+def _wait(job, seconds=JOB_WAIT_SECONDS):
     deadline = time.monotonic() + seconds
     while job.is_active and time.monotonic() < deadline:
         time.sleep(0.05)
-    assert not job.is_active
+    assert not job.is_active, f"{job.stage} job still {job.status} after {seconds}s: {job.current}"
+
+
+def _finished(report):
+    """A tool's report once its job has finished; a job still running fails here, not on a missing key."""
+    assert report.get("status") not in (None, "running"), report
+    return report
 
 
 # ---------------------------------------------------------------- validation
@@ -485,7 +492,7 @@ def test_run_pipeline_trial_runs_batch_into_a_trial_folder(tools, fake_batch):
     update_params_in_csv(tools.session.params_csv, {"raw": "D:/data/a.nd2"})
     tools.bfs_propose_params([_change("voxel_xy_um", 0.2)])
     out = tools.bfs_run_pipeline(
-        ["segment", "preprocess"], max_files=1, timepoints="1-2", trial_name="first try", wait_seconds=30
+        ["segment", "preprocess"], max_files=1, timepoints="1-2", trial_name="first try", wait_seconds=JOB_WAIT_SECONDS
     )
     assert out["ok"] and out["trial"] and out["status"] == "completed", out
     assert out["stages"] == ["preprocess", "segment"]
@@ -501,12 +508,14 @@ def test_run_pipeline_trial_runs_batch_into_a_trial_folder(tools, fake_batch):
 
 def test_a_trial_adds_the_stages_it_needs_and_never_reuses_a_folder(tools, fake_batch):
     update_params_in_csv(tools.session.params_csv, {"raw": "D:/data/a.nd2"})
-    first = tools.bfs_run_pipeline(["track"], timepoints="1-2", trial_name="t", wait_seconds=30)
+    first = _finished(
+        tools.bfs_run_pipeline(["track"], timepoints="1-2", trial_name="t", wait_seconds=JOB_WAIT_SECONDS)
+    )
     assert first["stages"] == ["preprocess", "segment", "track"]
     assert first["added_stages"] == ["preprocess", "segment"]
-    again = tools.bfs_run_pipeline(["segment"], trial_name="t", wait_seconds=30)
+    again = _finished(tools.bfs_run_pipeline(["segment"], trial_name="t", wait_seconds=JOB_WAIT_SECONDS))
     assert again["output_dir"] != first["output_dir"] and Path(again["output_dir"]).name.startswith("t_")
-    full = tools.bfs_run_pipeline(["track"], wait_seconds=30)
+    full = _finished(tools.bfs_run_pipeline(["track"], wait_seconds=JOB_WAIT_SECONDS))
     assert full["stages"] == ["track"] and "added_stages" not in full
 
 
@@ -518,7 +527,7 @@ def test_the_batch_command_goes_through_the_cuda_warmup_entry_point():
 def test_run_pipeline_full_run_goes_into_the_project_and_reports_failure(tools, fake_batch, monkeypatch):
     monkeypatch.setenv("FAKE_BFS_EXIT", "1")
     update_params_in_csv(tools.session.params_csv, {"raw": "D:/data/a.nd2"})
-    out = tools.bfs_run_pipeline(["track"], force=True, gpu=False, wait_seconds=30)
+    out = _finished(tools.bfs_run_pipeline(["track"], force=True, gpu=False, wait_seconds=JOB_WAIT_SECONDS))
     assert out["output_dir"] == str(tools.project_root) and not out["trial"]
     assert out["result"]["ok"] is False and out["result"]["returncode"] == 1
     assert "--force" in (tools.session.state_dir / Path(out["result"]["log"]).name).read_text(encoding="utf-8")
@@ -546,7 +555,7 @@ def test_run_pipeline_refuses_while_other_work_runs_and_can_be_stopped(tools, fa
 def test_a_trial_name_with_no_usable_characters_gets_a_timestamped_folder(tools, fake_batch):
     """ "!!!" sanitized to "", which named the assistant_trials folder itself as the trial's output."""
     update_params_in_csv(tools.session.params_csv, {"raw": "D:/data/a.nd2"})
-    out = tools.bfs_run_pipeline(["segment"], trial_name="!!!", wait_seconds=30)
+    out = _finished(tools.bfs_run_pipeline(["segment"], trial_name="!!!", wait_seconds=JOB_WAIT_SECONDS))
     folder = Path(out["output_dir"])
     assert folder.parent == tools.project_root / "assistant_trials" and folder.name.startswith("trial_")
 
@@ -604,7 +613,7 @@ def test_tune_grid_preprocesses_the_subset_once_and_ranks_the_sweep(tools, monke
     update_params_in_csv(tools.session.params_csv, {"raw": "D:/data/a.nd2"})
     calls: list = []
     monkeypatch.setattr(runner, "_default_stage_runner", _fake_segment_runner(calls))
-    out = tools.bfs_tune_grid("seg_nuclei_min_size=20,50", timepoints="1-2", wait_seconds=30)
+    out = tools.bfs_tune_grid("seg_nuclei_min_size=20,50", timepoints="1-2", wait_seconds=JOB_WAIT_SECONDS)
     assert out["status"] == "completed", out
     ranking = out["result"]["ranking"]
     assert [row["param.seg_nuclei_min_size"] for row in ranking] == ["50", "20"]
@@ -631,7 +640,7 @@ def test_tune_grid_reports_a_failed_subset_and_stops_between_combinations(tools,
 
     update_params_in_csv(tools.session.params_csv, {"raw": "D:/data/a.nd2"})
     monkeypatch.setenv("FAKE_BFS_EXIT", "1")
-    failed = tools.bfs_tune_grid("seg_nuclei_min_size=20", wait_seconds=30)
+    failed = _finished(tools.bfs_tune_grid("seg_nuclei_min_size=20", wait_seconds=JOB_WAIT_SECONDS))
     assert failed["result"]["ok"] is False and "subset failed" in failed["result"]["error"]
     monkeypatch.delenv("FAKE_BFS_EXIT")
 
@@ -644,7 +653,7 @@ def test_tune_grid_reports_a_failed_subset_and_stops_between_combinations(tools,
         return result
 
     monkeypatch.setattr(runner, "_default_stage_runner", stop_after_first)
-    out = tools.bfs_tune_grid("seg_nuclei_min_size=20,30,40", wait_seconds=30)
+    out = tools.bfs_tune_grid("seg_nuclei_min_size=20,30,40", wait_seconds=JOB_WAIT_SECONDS)
     assert out["status"] == "stopped", out
     assert len(calls) == 1
     assert tools.bfs_stop_job("autotune")["status"] == "not running"
@@ -672,7 +681,7 @@ def test_auto_tune_tracking_returns_estimates_with_unit_companions(tools, monkey
         )
 
     monkeypatch.setattr(auto_tuner, "run_auto_tuning", fake_run)
-    out = tools.bfs_auto_tune_tracking(wait_seconds=30)
+    out = tools.bfs_auto_tune_tracking(wait_seconds=JOB_WAIT_SECONDS)
     assert out["status"] == "completed", out
     result = out["result"]
     assert seen == {"mask_dir": tools.project_root / "segmented", "anisotropy": 4.0}
@@ -740,7 +749,7 @@ def test_optimize_preprocessing_sweeps_the_subset_and_reports_contrast(tools, fa
     monkeypatch.setattr(
         tools_mod, "batch_norm_recast", lambda root, roles: {"const_ch0_out_max": "0.9"} if roles else {}
     )
-    out = tools.bfs_optimize_preprocessing(grid="selfcal_black_k=2,4", timepoints="1-2", wait_seconds=30)
+    out = tools.bfs_optimize_preprocessing(grid="selfcal_black_k=2,4", timepoints="1-2", wait_seconds=JOB_WAIT_SECONDS)
     assert out["status"] == "completed", out
     result = out["result"]
     assert [c["overrides"] for c in result["combinations"]] == [{"selfcal_black_k": "2"}, {"selfcal_black_k": "4"}]
@@ -750,7 +759,7 @@ def test_optimize_preprocessing_sweeps_the_subset_and_reports_contrast(tools, fa
     derived = pd.read_csv(scratch / "combo_001" / "params.csv", header=None).set_index(0)
     assert derived.loc["selfcal_black_k", 1] == "4"
     assert "--stages preprocess" in (scratch / "combo_000" / "preprocess.log").read_text(encoding="utf-8")
-    baseline = tools.bfs_optimize_preprocessing(wait_seconds=30)
+    baseline = _finished(tools.bfs_optimize_preprocessing(wait_seconds=JOB_WAIT_SECONDS))
     assert [c["overrides"] for c in baseline["result"]["combinations"]] == [{}]
     too_big = tools.bfs_optimize_preprocessing(grid="selfcal_black_k=1,2,3", max_combos=2)
     assert not too_big["ok"] and "3 combinations" in too_big["error"]
@@ -759,7 +768,7 @@ def test_optimize_preprocessing_sweeps_the_subset_and_reports_contrast(tools, fa
 def test_optimize_preprocessing_reports_a_failed_combination(tools, fake_batch, monkeypatch):
     update_params_in_csv(tools.session.params_csv, {"raw": "D:/data/a.nd2"})
     monkeypatch.setenv("FAKE_BFS_EXIT", "1")
-    out = tools.bfs_optimize_preprocessing(wait_seconds=30)
+    out = _finished(tools.bfs_optimize_preprocessing(wait_seconds=JOB_WAIT_SECONDS))
     [combo] = out["result"]["combinations"]
     assert out["result"]["ok"] is False and combo["ok"] is False and combo["log"].endswith("preprocess.log")
 
