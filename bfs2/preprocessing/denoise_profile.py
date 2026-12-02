@@ -333,6 +333,7 @@ def run_runner_profile(tasks: list[dict], work_dir: Path, params: dict[str, str]
     import os
     import subprocess
 
+    from bfs2.preprocessing.denoise import resolve_denoise_model
     from bfs2.preprocessing.denoise_parallel import resolve_device_isolation
 
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -345,7 +346,7 @@ def run_runner_profile(tasks: list[dict], work_dir: Path, params: dict[str, str]
         "--profile_tasks", str(tasks_json), "--profile_out", str(out_json),
         "--profile_anchor_pct", str(float(params.get("denoise_profile_anchor_pct", 99.0))),
         "--eval_mode", str(params.get("denoise_eval_mode", "3d")).lower(),
-        "--denoise_model", str(params.get("denoise_model", "denoise_cyto3") or "denoise_cyto3"),
+        "--denoise_model", resolve_denoise_model(params),
         "--selfcal_headroom", str(s["headroom"]), "--selfcal_black_point_frac", str(s["black_point_frac"]),
         "--selfcal_bright_k", str(s["bright_k"]), "--selfcal_area_max", str(s["area_max"]),
         "--selfcal_black_k", str(s["black_k"]),

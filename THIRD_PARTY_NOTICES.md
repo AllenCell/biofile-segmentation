@@ -1,11 +1,11 @@
-# Third-party software notices — BFS2 2.37.0
+# Third-party software notices — BFS2 2.37.2
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
-Generated: 2026-10-09  
+Generated: 2026-10-10  
 Third-party packages: **259**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=259 sha256=540756ed96799baead58c5c8f602deb9398efd230c1fb337d628fc08eef59929 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=259 sha256=1fd3f7c4737f57ae43b2e15dcf3bb921386d6a2615aafdded213258a25c0639c options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -169,7 +169,7 @@ release, it will be provided on request.
 - httpcore2 2.13.1 — <https://github.com/pydantic/httpx2>
 - httpx2 2.13.1 — <https://github.com/pydantic/httpx2>
 - idna 3.20 — <https://github.com/kjd/idna>
-- imagecodecs 2026.8.16 — <https://github.com/cgohlke/imagecodecs/issues>
+- imagecodecs 2026.10.10 — <https://github.com/cgohlke/imagecodecs/issues>
 - in-n-out 0.2.1 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/in-n-out>
 - ipykernel 6.31.0 — <https://ipython.org>
 - ipython 9.17.1 — <https://ipython.org>
@@ -287,15 +287,15 @@ release, it will be provided on request.
 - donfig 0.8.1.post1 — <https://github.com/pytroll/donfig>
 - duckdb 1.5.6 — declared as "MIT License" — <https://github.com/duckdb/duckdb-python>
 - elementpath 5.1.4 — <https://github.com/sissaschool/elementpath>
-- executing 2.2.1 — <https://github.com/alexmojaki/executing>
+- executing 2.3.0 — <https://github.com/alexmojaki/executing>
 - fastapi 0.143.0 — <https://github.com/fastapi/fastapi>
-- filelock 4.0.12 — <https://github.com/tox-dev/py-filelock>
+- filelock 4.1.0 — <https://github.com/tox-dev/py-filelock>
 - fonttools 4.66.1 — <http://github.com/fonttools/fonttools>
 - geff 1.3.1.1.3 — <https://github.com/live-image-tracking-tools/geff>
 - geff-spec 1.3.0 — <https://github.com/live-image-tracking-tools/geff>
 - h11 0.16.0 — <https://github.com/python-hyper/h11>
 - hsluv 5.0.4 — <https://github.com/hsluv/hsluv-python/issues>
-- httptools 0.8.0 — <https://github.com/MagicStack/httptools>
+- httptools 0.9.0 — <https://github.com/MagicStack/httptools>
 - hydra-core 1.3.7 — <https://github.com/facebookresearch/hydra>
 - jedi 0.20.0 — <https://jedi.readthedocs.io/en/latest/>
 - jmespath 1.1.0 — <https://github.com/jmespath/jmespath.py>
@@ -310,7 +310,7 @@ release, it will be provided on request.
 - mcp-types 2.3.0 — <https://modelcontextprotocol.io>
 - mdurl 0.1.2 — declared as "MIT License" — <https://github.com/executablebooks/mdurl>
 - napari-plugin-engine 0.2.1 — <https://github.com/napari/napari-plugin-engine>
-- narwhals 2.26.0 — <https://github.com/narwhals-dev/narwhals>
+- narwhals 2.27.1 — <https://github.com/narwhals-dev/narwhals>
 - natsort 8.4.0 — <https://github.com/SethMMorton/natsort>
 - numcodecs 0.17.0 — <https://github.com/zarr-developers/numcodecs>
 - ome-types 0.6.3 — <https://github.com/tlambert03/ome-types>
@@ -4146,7 +4146,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### executing 2.2.1 — LICENSE.txt
+### executing 2.3.0 — licenses/LICENSE.txt
 
 ```text
 MIT License
@@ -4374,7 +4374,7 @@ permanent authorization for you to choose that version for the
 Library.
 ```
 
-### filelock 4.0.12 — licenses/LICENSE
+### filelock 4.1.0 — licenses/LICENSE
 
 ```text
 MIT License
@@ -6351,7 +6351,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### httptools 0.8.0 — licenses/LICENSE
+### httptools 0.9.0 — licenses/LICENSE
 
 ```text
 The MIT License
@@ -6377,7 +6377,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### httptools 0.8.0 — licenses/vendor/http-parser/LICENSE-MIT
+### httptools 0.9.0 — licenses/vendor/http-parser/LICENSE-MIT
 
 ```text
 Copyright Joyent, Inc. and other Node contributors.
@@ -6401,7 +6401,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 IN THE SOFTWARE.
 ```
 
-### httptools 0.8.0 — licenses/vendor/llhttp/LICENSE
+### httptools 0.9.0 — licenses/vendor/llhttp/LICENSE
 
 ```text
 MIT License
@@ -6508,7 +6508,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### imagecodecs 2026.8.16 — licenses/LICENSE
+### imagecodecs 2026.10.10 — licenses/LICENSE
 
 ```text
 BSD-3-Clause license
@@ -10050,7 +10050,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### narwhals 2.26.0 — licenses/LICENSE.md
+### narwhals 2.27.1 — licenses/LICENSE.md
 
 ```text
 MIT License

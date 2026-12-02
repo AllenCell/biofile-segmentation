@@ -3248,7 +3248,7 @@ def main():
         "--denoise_model",
         type=str,
         default="denoise_cyto3",
-        help="Cellpose 3 denoise model name (denoise_cyto, denoise_cyto2, denoise_cyto3, denoise_nuclei, etc.)",
+        help="Cellpose 3 restoration model name (a name in cellpose.denoise.MODEL_NAMES, e.g. denoise_cyto3, deblur_nuclei)",
     )
     ap.add_argument(
         "--save_queue_depth",

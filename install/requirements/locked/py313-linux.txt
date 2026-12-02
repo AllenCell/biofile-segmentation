@@ -176,7 +176,7 @@ duckdb==1.5.6
     # via bfs2 (pyproject.toml)
 elementpath==5.1.4
     # via xmlschema
-executing==2.2.1
+executing==2.3.0
     # via stack-data
 fastapi==0.143.0
     # via bfs2 (pyproject.toml)
@@ -184,7 +184,7 @@ fastremap==1.20.0
     # via
     #   cellpose
     #   fill-voids
-filelock==4.0.12
+filelock==4.1.0
     # via torch
 fill-voids==2.1.2
     # via cellpose
@@ -235,7 +235,7 @@ hsluv==5.0.4
     # via vispy
 httpcore2==2.13.1
     # via httpx2
-httptools==0.8.0
+httptools==0.9.0
     # via streamlit
 httpx2==2.13.1
     # via mcp
@@ -247,7 +247,7 @@ idna==3.20
     #   httpx2
     #   requests
     #   yarl
-imagecodecs==2026.8.16
+imagecodecs==2026.10.10
     # via
     #   bfs2 (pyproject.toml)
     #   bioio-ome-tiff
@@ -411,7 +411,7 @@ napari-resources==1.0.1
     # via napari
 napari-svg==0.2.1
     # via napari
-narwhals==2.26.0
+narwhals==2.27.1
     # via
     #   altair
     #   plotly

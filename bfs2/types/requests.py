@@ -92,6 +92,46 @@ PROJECTION_TYPES = ("max", "mean", "sum", "std")
 TrackingMethod = Literal["overlap", "hungarian", "hybrid"]
 TRACKING_METHODS: tuple[TrackingMethod, ...] = get_args(TrackingMethod)
 
+#: Cellpose 3 restoration models the denoise runner loads (``denoise_model``), each a name in
+#: ``cellpose.denoise.MODEL_NAMES``: every denoise, deblur and one-click model (one-click models are
+#: trained on noise, blur and downsampling together), for the cyto3, cyto2 and nuclei families and the
+#: cyto2/nuclei loss variants (per = perceptual, seg = segmentation, rec = reconstruction). Of the upsampling models only the two this list carried
+#: before are kept; the others, and the aniso models, resample the image to a different size than the
+#: input, so they are not offered. Validated because Cellpose falls back to its default for a name it
+#: does not know, so a typo would run another model while the CSV named this one.
+DenoiseModel = Literal[
+    "denoise_cyto3",
+    "denoise_cyto2",
+    "denoise_per_cyto2",
+    "denoise_seg_cyto2",
+    "denoise_rec_cyto2",
+    "denoise_nuclei",
+    "denoise_per_nuclei",
+    "denoise_seg_nuclei",
+    "denoise_rec_nuclei",
+    "deblur_cyto3",
+    "deblur_cyto2",
+    "deblur_per_cyto2",
+    "deblur_seg_cyto2",
+    "deblur_rec_cyto2",
+    "deblur_nuclei",
+    "deblur_per_nuclei",
+    "deblur_seg_nuclei",
+    "deblur_rec_nuclei",
+    "oneclick_cyto3",
+    "oneclick_cyto2",
+    "oneclick_per_cyto2",
+    "oneclick_seg_cyto2",
+    "oneclick_rec_cyto2",
+    "oneclick_nuclei",
+    "oneclick_per_nuclei",
+    "oneclick_seg_nuclei",
+    "oneclick_rec_nuclei",
+    "upsample_cyto3",
+    "upsample_nuclei",
+]
+DENOISE_MODELS: tuple[DenoiseModel, ...] = get_args(DenoiseModel)
+
 #: Track-overlay coloring modes with an actual data source in the exporter.
 TRACK_COLOR_MODES = ("track_id", "velocity")
 
@@ -312,7 +352,7 @@ class PreprocessRequest(BaseRequest):
 
     # Denoising
     denoise: bool = True
-    denoise_model: Literal["denoise_cyto3", "deblur_cyto3", "upsample_cyto3"] = "denoise_cyto3"
+    denoise_model: DenoiseModel = "denoise_cyto3"
 
     # Black reference
     black_reference: bool = True
@@ -358,6 +398,7 @@ class PreprocessRequest(BaseRequest):
             self.input_path = Path(self.input_path)
         if isinstance(self.black_reference_path, str):
             self.black_reference_path = Path(self.black_reference_path)
+        self.denoise_model = as_literal(self.denoise_model, DENOISE_MODELS, field="denoise_model")
 
 
 @dataclass

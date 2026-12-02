@@ -1856,3 +1856,91 @@ def test_an_nd2_batch_with_a_range_forwards_that_window(tmp_path, monkeypatch):
     exit_code, calls = _manifest_run(tmp_path, monkeypatch, {"a.nd2": [1, 2, 3], "b.nd2": [1, 2, 3]}, "2-3")
     assert exit_code == 0 and len(calls) == 1
     assert (calls[0]["tp_start"], calls[0]["tp_end"], calls[0]["forward_tp_range"]) == (2, 3, True)
+
+
+@pytest.mark.unit
+def test_denoise_all_channels_task_forwards_the_denoise_model(tmp_path, monkeypatch):
+    """Without --denoise_model the runner loads its own default (denoise_cyto3) whatever the CSV says."""
+    argv = _run_all_channels_task_argv(tmp_path, monkeypatch, tp_start=1, tp_end=1, denoise_model="denoise_nuclei")
+    assert argv[argv.index("--denoise_model") + 1] == "denoise_nuclei"
+
+
+@pytest.mark.unit
+def test_denoise_cp3_parallel_forwards_the_denoise_model_to_every_gpu_shard(tmp_path, monkeypatch):
+    """The sharded multi-GPU path launched one runner per GPU, none of them told which model to load."""
+    import threading
+
+    input_dir = tmp_path / "input"
+    input_dir.mkdir()
+    for t in range(1, 5):
+        _finished_tiff(input_dir / f"sample_C0_T{t:04d}.tif")
+    launched: list[list[str]] = []
+    lock = threading.Lock()
+
+    class _FakeStdout:
+        def __init__(self) -> None:
+            self._done = False
+
+        def readline(self) -> str:
+            if self._done:
+                return ""
+            self._done = True
+            return "ok\n"
+
+        def close(self) -> None:
+            return None
+
+    class _FakeProc:
+        def __init__(self, **popen_kwargs) -> None:
+            with lock:
+                launched.append(list(popen_kwargs.get("args")))
+            self.stdout = _FakeStdout()
+            self.returncode = 0
+
+        def poll(self):
+            return 0 if self.stdout._done else None
+
+    monkeypatch.setattr(subprocess, "Popen", lambda **popen_kwargs: _FakeProc(**popen_kwargs))
+    params = {
+        "cp3_python": sys.executable,
+        "cp3_env_type": "venv",
+        "denoise_model": "denoise_nuclei",
+        "denoise_method": "constant",
+        "denoise_channels": "0",
+        "denoise_skip_if_exists": "False",
+        "denoise_force_device_sharding": "true",
+        "denoise_shard_min_tp": 1,
+        "denoise_use_tensorrt": "false",
+    }
+    # The fake runner writes no outputs, so the run reports failure; only the launches matter here.
+    denoise_parallel.denoise_cp3_parallel(
+        raw_path=str(input_dir), output_dir=str(tmp_path / "out"), params=params, gpu_devices=[0, 1]
+    )
+    assert len(launched) == 2, launched
+    for argv in launched:
+        assert argv[argv.index("--denoise_model") + 1] == "denoise_nuclei"
+
+
+@pytest.mark.unit
+def test_denoise_cp3_parallel_rejects_an_unknown_denoise_model_before_launching(tmp_path, monkeypatch):
+    """A direct caller's typo must raise, not reach the runner and run Cellpose's default model."""
+
+    def fail_launch(**kwargs):
+        raise AssertionError("runner launched with an unvalidated model")
+
+    monkeypatch.setattr(denoise_parallel, "denoise_all_channels_task", fail_launch)
+    with pytest.raises(ValueError, match="denoise_model='denoise_nucleus'"):
+        denoise_parallel.denoise_cp3_parallel(
+            raw_path=str(tmp_path), output_dir=str(tmp_path / "out"), params={"denoise_model": "denoise_nucleus"}
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("value", "expected"), [("", "denoise_cyto3"), (None, "denoise_cyto3"), (" deblur_nuclei ", "deblur_nuclei")]
+)
+def test_resolve_denoise_model_defaults_blank_and_strips(value, expected):
+    from bfs2.preprocessing.denoise import resolve_denoise_model
+
+    assert resolve_denoise_model({"denoise_model": value}) == expected
+    assert resolve_denoise_model({}) == "denoise_cyto3"
