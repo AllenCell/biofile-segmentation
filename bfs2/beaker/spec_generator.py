@@ -111,7 +111,7 @@ class BeakerJobConfig:
     command_args: list[str] = field(default_factory=list)
     # Arbitrary extra data mounts, keyed by **container mount_path -> source**
     # (mount paths are unique, so two mounts can share one source without
-    # colliding). Sources follow the same host_path/weka/beaker heuristics as the
+    # colliding). Sources follow the same hostPath/weka/beaker heuristics as the
     # other *_source fields. Use for training project dirs and the model zoo.
     extra_data_mounts: dict[str, str] = field(default_factory=dict)
 
@@ -132,7 +132,7 @@ def _make_data_source(source: str) -> dict[str, str]:
     """Convert a source string to a Beaker DataSource dict.
 
     Heuristics:
-    - Starts with "/" -> host_path
+    - Starts with "/" -> hostPath
     - Contains "/" but no ":" -> beaker dataset
     - Starts with "weka://" -> weka bucket
     - Otherwise -> beaker dataset
@@ -140,7 +140,10 @@ def _make_data_source(source: str) -> dict[str, str]:
     if source.startswith("weka://"):
         return {"weka": source.removeprefix("weka://")}
     if source.startswith("/"):
-        return {"host_path": source}
+        # DataMount.source is sent to Beaker as a raw dict, so it needs the
+        # server's camelCase key; ``host_path`` fails with
+        # ``json: unknown field "host_path"`` at submit time.
+        return {"hostPath": source}
     return {"beaker": source}
 
 
@@ -224,9 +227,10 @@ def generate_beaker_spec(config: BeakerJobConfig) -> dict[str, Any]:
     if dupes:
         raise ValueError(f"Duplicate dataset mount_path(s): {', '.join(dupes)}.")
 
-    # Environment variables
+    # Environment variables. NVIDIA_VISIBLE_DEVICES must not be set here: Beaker
+    # assigns GPUs from ``gpu_count`` and refuses the container with "forbidden
+    # environment variable".
     env_vars: list[dict[str, str]] = [
-        {"name": "NVIDIA_VISIBLE_DEVICES", "value": "all"},
         {"name": "BFS_LOG_LEVEL", "value": "INFO"},
     ]
     if config.models_source:

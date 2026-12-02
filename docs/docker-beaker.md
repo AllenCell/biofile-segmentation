@@ -154,7 +154,7 @@ nvidia-smi.exe --query-gpu=driver_version --format=csv,noheader
 #### Verify connectivity first
 
 Before launching a real pipeline, run the zero-cost hello-world smoke test. It
-submits a tiny `petew/hello-world` experiment via the Python client and streams
+submits a tiny public `hello-world` experiment via the Python client and streams
 its logs, confirming your token, workspace, and cluster access all work:
 
 ```bash
@@ -330,37 +330,49 @@ the copies are stored once. Measured with the same models bundle as the 2.36.0 r
 | + identical venv files hardlinked, venvs copied in one `COPY` (23.0 -> 12.6 GB) | ~21.7 GB |
 | + duplicate weights in the models bundle hardlinked (5.8 -> 3.2 GB) | ~19.1 GB |
 | + `cuda:13.2.1-base` instead of `cudnn-runtime` as the runtime base (-2.3 GB) | 16.8 GB |
-| + Cellpose `cpsam`, `cpsam_v2` and `denoise_cyto3` baked in (+2.5 GB) | **19.3 GB** |
+| + Cellpose `cpsam`, `cpsam_v2` and `denoise_cyto3` baked in (+2.5 GB) | 19.3 GB |
+| + `cpdino`, `cpdino-vitb` and `dinov3`, with the 2.37.2 models bundle and classifiers | **22.7 GB** |
 
 The 21.7 and 19.1 GB rows are computed from layer sizes; 16.8 GB is a measured test image
-with the first three changes, and 19.3 GB is the built image.
+with the first three changes, 19.3 GB was the 2.36-era built image, and 22.7 GB is the current
+2.37.2 image. The last row also carries a newer models bundle, so its growth is not all Cellpose
+weights.
 
 ### Models: bake into image vs. mount at runtime
 
 The models bundle (typically >2 GB: Cellpose variants, label-free
 checkpoints, classification `.pkl` files) is baked into the published
-`bfs2-gpu` image at `/app/models` (`docker.yml` always passes it as
-`MODELS_SRC`); a local `docker build .` without `MODELS_SRC` leaves it empty.
-Two supported options:
+`bfs2-gpu` image at `/app/models`, every time: `docker.yml` passes its synced
+bundle as `MODELS_SRC`, and a build with no bundle fails (see below).
+That makes the image self-contained, and it is the one image to use locally and on Beaker.
 
-**Mount at runtime (recommended for CI and most deploys).** The default
-`.dockerignore` excludes `models/` from the build context, and
-`docker-compose.yml` auto-mounts `./models` read-only at `/app/models`.
-Override the source path with `BFS_MODELS_DIR=./my-models`. On Beaker, pass
-`--models-source <dataset-id>` to `bfs beaker spec` and the generated spec
-will add the corresponding `DataMount` and export `BFS2_MODELS_DIR`.
-
-**Bake into the image (for fully self-contained deploys).** Edit your local
-`.dockerignore` to re-include `models/`, then:
+**Bake into the image (every build).** Point the build script at
+your models root, the folder holding `segmentation_models/`, `labelfree/` and
+`classifiers/`:
 
 ```bash
-docker build --build-arg MODELS_SRC=./models -t bfs2-gpu-full .
+scripts/docker_build.sh --models-dir /mnt/c/dev/models
 ```
 
-The builder stage will `COPY` whatever you point `MODELS_SRC` at into
-`/app/models`. If `MODELS_SRC` is unset the Dockerfile falls back to the
-`install/.empty-models/` sentinel directory so the build still succeeds
-with an empty `/app/models`.
+It copies the tree into `.models-bake` inside the build context (gitignored;
+`COPY` cannot reach a folder outside the context, which is also why `docker.yml`
+stages its bundle the same way) and passes `--build-arg MODELS_SRC=.models-bake`.
+The builder stage `COPY`s `MODELS_SRC` into `/app/models` and then fails if
+`segmentation_models/` or `labelfree/` holds no files, so an unset `MODELS_SRC`
+(the empty `install/.empty-models/` sentinel) is an error, not a silently empty
+image. `docker_build.sh` always bakes a bundle; to build without one on purpose, call
+the builder directly:
+
+```bash
+docker build --build-arg ALLOW_EMPTY_MODELS=1 -t bfs2-gpu:no-models .
+```
+
+**Mount a different bundle at runtime (optional).** A mount at `/app/models` hides the
+baked bundle, which is useful for trying new weights without a rebuild. The default
+`.dockerignore` excludes `models/` from the build context, and `docker-compose.yml`
+mounts `./models` read-only at `/app/models` (override the source with
+`BFS_MODELS_DIR=./my-models`). On Beaker, `--models-source <dataset-id>` on
+`bfs beaker spec` adds the mount and exports `BFS2_MODELS_DIR`.
 
 ### Cellpose built-in models (cpsam, cpsam_v2, cpdino, cpdino-vitb)
 
@@ -370,14 +382,17 @@ download from HuggingFace on first use into `CELLPOSE_LOCAL_MODELS_PATH`
 bundle under `/app/models/segmentation_models` and are selectable in the
 Segment page model dropdowns.
 
-The Dockerfile bakes `cpsam` (BFS2's default), `cpsam_v2` and the CP3 `denoise_cyto3` model
+The Dockerfile bakes all four Cellpose 4 built-ins and the CP3 `denoise_cyto3` model
 into `/app/cellpose_cache` (controlled by the `CACHE_CELLPOSE_MODELS` build arg, default `1`)
 and sets `ENV CELLPOSE_LOCAL_MODELS_PATH=/app/cellpose_cache`, so segmentation and the default
-denoise model run with no network access. This adds 2.5 GB to the image (two 1.23 GB Cellpose 4 models and the 27 MB denoise model). The
+denoise model run with no network access. This adds about 3.9 GB to the image (`cpsam`,
+`cpsam_v2` and `cpdino` at 1.2 GB each, `cpdino-vitb` at 328 MB, `denoise_cyto3` at 26 MB). The
 folder is deliberately outside `/app/models`, so the read-only models mount used by
 `docker-compose.yml` and the examples on this page does not hide it. `cpdino` and `cpdino-vitb`
-are not baked: they need Meta's `dinov3` package, which the image does not install, and BFS2
-refuses to run them without it. Pass `--build-arg CACHE_CELLPOSE_MODELS=0` for a smaller image
+load through Meta's `dinov3` package, which the image installs from the same pinned archive as
+`install.sh`, `install.ps1` and the bundled installer; earlier images left it out, so
+those two models failed in a container while the same project ran on a desktop install.
+Pass `--build-arg CACHE_CELLPOSE_MODELS=0` for a smaller image
 that downloads the models at runtime.
 
 Images up to 2.36.0 set `CELLPOSE_LOCAL_MODELS_PATH=/app/models/cellpose_cache` but left that
@@ -391,47 +406,39 @@ mount), run:
 python scripts/cache_cellpose_models.py --cache-dir /path/to/cellpose_cache
 ```
 
-### Using the pre-baked full image (models already inside)
+### Running the image with its baked models
 
-The **`bfs2-gpu-full`** image ships the Cellpose + label-free (+ optional
-classification) bundle baked at `/app/models`, so it needs **no models
-mount at all** — a single `pull` gives you code + weights. The base image
-already sets `ENV BFS2_MODELS_DIR=/app/models`, and the runtime discovery
-helpers resolve the default config paths (`models/segmentation_models`,
-`models/labelfree`, `models/classification`) against that root, so the
-bundled models are found with zero extra configuration.
+`bfs2-gpu` needs **no models mount**: one `pull` gives you code and weights. The image
+sets `ENV BFS2_MODELS_DIR=/app/models`, and the discovery helpers resolve the default
+config paths (`models/segmentation_models`, `models/labelfree`, `models/classification`,
+which also matches a `classifiers/` folder) against that root, so the baked models are
+found with no extra configuration. It replaces the separate `bfs2-gpu-full` image,
+which only existed to add the bundle.
 
 ```bash
-# Pull the self-contained image (code + models)
-docker pull ghcr.io/allencell/bfs2-gpu-full:v3
-
-# Run a batch job — note: NO -v ...:/app/models mount needed
+# Run a batch job with the baked models (no -v ...:/app/models)
 docker run --rm --gpus all \
     -v ./data:/data:ro \
     -v ./project:/output \
     -v ./processing_parameters.csv:/config/params.csv:ro \
     -v ./dataset.csv:/config/dataset.csv:ro \
-    ghcr.io/allencell/bfs2-gpu-full:v3 \
+    ghcr.io/allencell/bfs2-gpu:latest \
     batch /config/params.csv /config/dataset.csv \
         --stages preprocess,segment --output-dir /output
 
-# Confirm the baked bundle resolves (canonical folder names)
+# Confirm the baked bundle resolves
 docker run --rm --entrypoint /app/.venv/bin/python \
-    ghcr.io/allencell/bfs2-gpu-full:v3 -c "\
-from bfs2.ui.streamlit_app.model_discovery import discover_cellpose_variants
-print('cellpose variants:', discover_cellpose_variants('models/segmentation_models'))"
+    ghcr.io/allencell/bfs2-gpu:latest -c "\
+from bfs2.ui.streamlit_app.model_discovery import discover_cellpose_variants, list_classification_models
+print('cellpose variants:', discover_cellpose_variants('models/segmentation_models'))
+print('classifiers:', len(list_classification_models('models/classification')) - 1)"
 ```
 
-On **Beaker**, just use the `bfs2-gpu-full` image and omit
-`--models-source` — there is no `DataMount` to add because the weights are
-in the image. (Use the slim `bfs2-gpu` image + `--models-source` when you
-prefer to mount the bundle at runtime instead — see
-[Passing models to a Beaker job](#passing-models-to-a-beaker-job).)
+On **Beaker**, upload this image (see [Private images on Beaker](#private-images-on-beaker))
+and omit `--models-source`; there is nothing to mount because the weights are in the image.
 
 > **Canonical folder name.** The Cellpose tree must live under
 > `segmentation_models/` (renamed from the legacy `cellpose/`). The
-> [`build_models_image.sh`](#c--build-locally-and-push-skip-ci-for-full-images)
-> helper canonicalizes a legacy `cellpose/` folder automatically. The
 > Streamlit UI tolerates the old name via a back-compat alias (with a
 > warning), but **headless / Beaker** runs resolve the stored model path
 > verbatim, so a baked bundle must use `segmentation_models/`.
@@ -453,10 +460,17 @@ models/
 │   └── {variant}/
 │       ├── nuclei/{config.yaml,model.ckpt}
 │       └── cell/{config.yaml,model.ckpt}
-└── classification/
+└── classification/                     ← or classifiers/
     ├── <name>.pkl
-    └── <name>/classifier.pkl
+    ├── <name>/classifier.pkl
+    └── <project>/random_forest_classifier_<timestamp>.pkl
 ```
+
+The classifier folder may be named `classification/` (the
+`classification_model_dir` default) or `classifiers/`; when both exist,
+`classification/` is used. A project folder holding several saved classifiers
+lists each one as `<project>/<file stem>` in the Classification page's
+model selector.
 
 ### Testing the models mount / bake end-to-end
 
@@ -1095,7 +1109,6 @@ tasks:
   - source: {beaker: my-workspace/my-exp-config}
     mount_path: /config
   env_vars:
-  - {name: NVIDIA_VISIBLE_DEVICES, value: all}
   - {name: BFS_LOG_LEVEL, value: INFO}
 ```
 

@@ -432,6 +432,82 @@ def test_list_classification_models_flat_pkl_and_nested_classifier(tmp_path: Pat
 
 
 @pytest.mark.unit
+def test_list_classification_models_finds_timestamped_pkls_in_a_classifiers_bundle(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A bundle's classifiers/<project>/random_forest_classifier_<ts>.pkl files are all listed."""
+    project = tmp_path / "classifiers" / "F_Lattice_AICS61"
+    project.mkdir(parents=True)
+    for stem in ("random_forest_classifier_20260614_073428", "random_forest_classifier_20260613_203240"):
+        (project / f"{stem}.pkl").write_bytes(b"p")
+    (project / "notes.txt").write_bytes(b"no")
+    monkeypatch.setenv("BFS2_MODELS_DIR", str(tmp_path))
+
+    options = list_classification_models("models/classification")
+
+    assert options == [
+        ("(no bundled classifier)", ""),
+        (
+            "F_Lattice_AICS61/random_forest_classifier_20260613_203240",
+            str((project / "random_forest_classifier_20260613_203240.pkl").resolve()),
+        ),
+        (
+            "F_Lattice_AICS61/random_forest_classifier_20260614_073428",
+            str((project / "random_forest_classifier_20260614_073428.pkl").resolve()),
+        ),
+    ]
+
+
+@pytest.mark.unit
+def test_list_classification_models_lists_other_pkls_beside_classifier_pkl(tmp_path: Path) -> None:
+    """A folder holding classifier.pkl still lists its other saved classifiers, once each."""
+    (tmp_path / "proj").mkdir()
+    (tmp_path / "proj" / "classifier.pkl").write_bytes(b"p")
+    (tmp_path / "proj" / "random_forest_classifier_20260614_073428.pkl").write_bytes(b"p")
+
+    labels = [label for label, _ in list_classification_models(str(tmp_path))]
+
+    assert labels == [
+        "(no bundled classifier)",
+        "proj",
+        "proj/random_forest_classifier_20260614_073428",
+    ]
+
+
+@pytest.mark.unit
+def test_classification_folder_wins_over_the_classifiers_alias(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When both folders exist, the configured classification/ is the one discovered."""
+    (tmp_path / "classification").mkdir()
+    (tmp_path / "classification" / "canonical.pkl").write_bytes(b"p")
+    (tmp_path / "classifiers").mkdir()
+    (tmp_path / "classifiers" / "alias.pkl").write_bytes(b"p")
+    monkeypatch.setenv("BFS2_MODELS_DIR", str(tmp_path))
+
+    labels = [label for label, _ in list_classification_models("models/classification")]
+
+    assert labels == ["(no bundled classifier)", "canonical"]
+
+
+@pytest.mark.unit
+def test_resolve_classification_model_bare_name_in_classifiers_alias(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The headless resolver looks in classifiers/ when classification/ is absent."""
+    (tmp_path / "classifiers").mkdir()
+    (tmp_path / "classifiers" / "cell_type_v1.pkl").write_bytes(b"p")
+    monkeypatch.setenv("BFS2_MODELS_DIR", str(tmp_path))
+
+    resolved = resolve_classification_model("cell_type_v1", "models\\classification")
+
+    assert resolved == (tmp_path / "classifiers" / "cell_type_v1.pkl").resolve()
+
+
+@pytest.mark.unit
 def test_resolve_classification_model_bare_name(tmp_path: Path) -> None:
     """Bare name resolves to <dir>/<name>.pkl when that file exists."""
     (tmp_path / "cell_type_v1.pkl").write_bytes(b"p")

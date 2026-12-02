@@ -385,6 +385,19 @@ def test_script_installers_install_the_pinned_dinov3_backbone(script):
     assert f'uv pip install "{inst_mod.DINOV3_ARCHIVE_URL}"' in text
 
 
+@pytest.mark.unit
+def test_dockerfile_installs_the_pinned_dinov3_backbone_and_bakes_all_four_models():
+    """The Docker image left out dinov3, so every cpdino / cpdino-vitb run in a container failed
+    while the same project ran on a script or bundled install. sync_deps never reads the
+    Dockerfile, so this test is what keeps its dinov3 pin equal to the installers'."""
+    text = (Path(__file__).resolve().parents[1] / "Dockerfile").read_text(encoding="utf-8")
+
+    assert f'uv pip install --python /app/.venv/bin/python "{inst_mod.DINOV3_ARCHIVE_URL}"' in text
+    assert "import dinov3" in text
+    bake = next(line for line in text.splitlines() if "--cache-dir" in line and "--models" in line)
+    assert {"cpsam", "cpsam_v2", "cpdino", "cpdino-vitb"} <= set(bake.split("--models", 1)[1].split()), bake
+
+
 def _install_ps1_python_c_arguments(ps1: str) -> dict[str, str]:
     """Map each `-c` argument passed to a native Python in install.ps1 to its Python source."""
     args: dict[str, str] = {}

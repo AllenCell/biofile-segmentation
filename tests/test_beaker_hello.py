@@ -66,6 +66,20 @@ class TestResolvePriority:
 
 @pytest.mark.unit
 class TestBuildHelloSpec:
+    def test_defaults_to_a_public_docker_image(self, fake_beaker):
+        build_hello_spec()
+
+        kwargs = fake_beaker._new_calls[-1]
+        assert kwargs["docker_image"] == "hello-world"
+        assert "beaker_image" not in kwargs
+
+    def test_beaker_image_replaces_the_docker_default(self, fake_beaker):
+        build_hello_spec(beaker_image="user/img")
+
+        kwargs = fake_beaker._new_calls[-1]
+        assert kwargs["beaker_image"] == "user/img"
+        assert "docker_image" not in kwargs
+
     def test_passes_expected_kwargs(self, fake_beaker):
         spec = build_hello_spec(
             beaker_image="user/img",
@@ -157,19 +171,11 @@ class TestRunHelloExperiment:
         assert wid == "01ZZZ"
         beaker.experiment.create.assert_called_once_with(spec="SPEC")
 
-    def test_from_env_sets_workspace_during_call_and_restores_after(self, monkeypatch, fake_beaker):
+    def test_from_env_receives_workspace_as_default_workspace(self, monkeypatch, fake_beaker):
         monkeypatch.setattr("bfs2.beaker.hello.build_hello_spec", lambda **_k: "SPEC")
-        monkeypatch.delenv("BEAKER_WORKSPACE", raising=False)
-
-        seen: dict[str, str | None] = {}
-
-        def capture_workspace(spec):
-            # Record the env var while the client is "in use" to prove it was set.
-            seen["workspace"] = os.environ.get("BEAKER_WORKSPACE")
-            return MagicMock(id="01Q")
 
         client = MagicMock()
-        client.experiment.create.side_effect = capture_workspace
+        client.experiment.create.return_value = MagicMock(id="01Q")
         client.workload.get_latest_job.return_value = MagicMock()
         client.job.logs.return_value = []
 
@@ -180,29 +186,7 @@ class TestRunHelloExperiment:
 
         run_hello_experiment(workspace="ai1/my-ws", follow_logs=False, emit=lambda _m: None)
 
-        # Set during the call...
-        assert seen["workspace"] == "ai1/my-ws"
-        # ...and restored (removed) afterward since it was unset before.
-        assert "BEAKER_WORKSPACE" not in os.environ
-
-    def test_from_env_restores_prior_workspace_value(self, monkeypatch, fake_beaker):
-        monkeypatch.setattr("bfs2.beaker.hello.build_hello_spec", lambda **_k: "SPEC")
-        monkeypatch.setenv("BEAKER_WORKSPACE", "ai1/original-ws")
-
-        client = MagicMock()
-        client.experiment.create.return_value = MagicMock(id="01R")
-        client.workload.get_latest_job.return_value = MagicMock()
-        client.job.logs.return_value = []
-
-        cm = MagicMock()
-        cm.__enter__.return_value = client
-        cm.__exit__.return_value = False
-        fake_beaker.Beaker.from_env.return_value = cm
-
-        run_hello_experiment(workspace="ai1/override-ws", follow_logs=False, emit=lambda _m: None)
-
-        # A pre-existing value is restored (not popped) after the call.
-        assert os.environ["BEAKER_WORKSPACE"] == "ai1/original-ws"
+        fake_beaker.Beaker.from_env.assert_called_once_with(default_workspace="ai1/my-ws", default_org="ai1")
 
 
 @pytest.mark.unit

@@ -1,13 +1,11 @@
 """Shared beaker-py v2 client helper.
 
-Centralizes opening a client via ``Beaker.from_env()`` and the
-``BEAKER_WORKSPACE`` save/restore so ``hello``, ``submit``, and ``status`` all
-behave identically (and don't leak process-global env state).
+Centralizes opening a client via ``Beaker.from_env()`` and the default
+workspace so ``hello``, ``submit``, and ``status`` all behave identically.
 """
 
 from __future__ import annotations
 
-import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -18,22 +16,33 @@ def beaker_client(workspace: str = "") -> Iterator[Any]:
     """Yield an entered beaker-py client from ``Beaker.from_env()``.
 
     Honors ``BEAKER_TOKEN`` and the Beaker config file. When ``workspace`` is
-    given it is exported as ``BEAKER_WORKSPACE`` for the duration (beaker-py
-    reads the default workspace from there, which avoids guessing the
-    ``from_env()`` kwarg name across versions) and the prior value is restored
-    afterward so later Beaker calls in the same process aren't misrouted.
+    given it overrides the config file's ``default_workspace`` and, from its
+    ``<org>/`` prefix, ``default_org``. beaker-py never reads a
+    ``BEAKER_WORKSPACE`` environment variable, so without either one
+    ``experiment.create`` raises ``BeakerWorkspaceNotSet``; and job queries go to
+    the config's default org (``ai2``), which a non-member is refused with
+    ``"<user>" is not a member of the organization "ai2"``.
     """
     from beaker import Beaker
 
-    prev_workspace = os.environ.get("BEAKER_WORKSPACE")
+    overrides: dict[str, str] = {}
     if workspace:
-        os.environ["BEAKER_WORKSPACE"] = workspace
-    try:
-        with Beaker.from_env() as client:
-            yield client
-    finally:
-        if workspace:
-            if prev_workspace is None:
-                os.environ.pop("BEAKER_WORKSPACE", None)
-            else:
-                os.environ["BEAKER_WORKSPACE"] = prev_workspace
+        overrides["default_workspace"] = workspace
+        org, sep, _ = workspace.partition("/")
+        if sep:
+            overrides["default_org"] = org
+    with Beaker.from_env(**overrides) as client:
+        yield client
+
+
+def workload_id(workload: Any) -> str:
+    """Return a created workload's id.
+
+    beaker-py returns a ``Workload`` protobuf with no top-level ``id``; the id
+    lives on ``workload.experiment.id``.
+    """
+    for obj in (getattr(workload, "experiment", None), workload):
+        wid = getattr(obj, "id", None)
+        if isinstance(wid, str) and wid:
+            return wid
+    return str(workload)

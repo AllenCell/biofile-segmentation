@@ -7,8 +7,28 @@ way.
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+
+def resolve_classification_root(classification_model_dir: str | Path) -> Path:
+    """Resolve the classifier bundle folder, accepting ``classifiers/`` for ``classification/``.
+
+    ``classification_model_dir`` defaults to ``models/classification``, but a models
+    bundle assembled by hand (and baked into the Docker image as-is) names it
+    ``classifiers/``. The canonical name wins when both exist.
+    """
+    root = _resolve_root(classification_model_dir)
+    if root.name != "classification" or root.exists():
+        return root
+    alias = root.with_name("classifiers")
+    if alias.is_dir():
+        logger.info("Classifier models not found at %s, using %s", root, alias)
+        return alias
+    return root
 
 
 def _resolve_root(classification_model_dir: str | Path) -> Path:
@@ -20,10 +40,10 @@ def _resolve_root(classification_model_dir: str | Path) -> Path:
     caller having to thread an absolute path through every config.
     """
     raw = str(classification_model_dir) if classification_model_dir else ""
-    path = Path(raw) if raw else Path()
+    normalized = raw.replace("\\", "/")
+    path = Path(normalized) if normalized else Path()
 
     env_root = os.environ.get("BFS2_MODELS_DIR", "").strip()
-    normalized = raw.replace("\\", "/")
     if env_root and not path.is_absolute() and normalized.lower().startswith("models/"):
         remainder = normalized[len("models/") :]
         return Path(env_root) / remainder if remainder else Path(env_root)
@@ -57,7 +77,7 @@ def resolve_classification_model(
     if path.is_absolute() or has_sep or path.suffix.lower() == ".pkl":
         return path
 
-    root = _resolve_root(classification_model_dir)
+    root = resolve_classification_root(classification_model_dir)
     candidates = [root / f"{raw}.pkl", root / raw / "classifier.pkl"]
     for candidate in candidates:
         if candidate.is_file():

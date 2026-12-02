@@ -7038,7 +7038,7 @@ class BeakerCommands:
         cluster: str = "",
         budget: str = "",
         workspace: str = "",
-        beaker_image: str = "petew/hello-world",
+        beaker_image: str = "",
         priority: str = "low",
         preemptible: bool = True,
         follow_logs: bool = True,
@@ -7054,9 +7054,10 @@ class BeakerCommands:
             cluster: Beaker cluster to target (e.g. "ai1/octo-hub-aws-l40s").
                 Leave empty to let Beaker pick any eligible cluster.
             budget: Beaker budget account (e.g. "ai1/your-budget").
-            workspace: Beaker workspace (sets BEAKER_WORKSPACE). Falls back to
-                your Beaker config / BEAKER_WORKSPACE env var when empty.
-            beaker_image: Beaker image to run (default: petew/hello-world).
+            workspace: Beaker workspace ("<org>/<name>"). Falls back to the
+                Beaker config file's default workspace when empty.
+            beaker_image: Beaker-hosted image to run. Empty (default) runs the
+                public Docker Hub ``hello-world`` image.
             priority: Task priority: low, normal, high, or urgent.
             preemptible: Whether the job may be preempted (rescheduled on
                 interruption). The server still accepts this in the spec.

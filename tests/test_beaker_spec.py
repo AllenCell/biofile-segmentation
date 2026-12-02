@@ -127,9 +127,9 @@ class TestGenerateBeakerSpec:
         spec = generate_beaker_spec(config)
         datasets = spec["tasks"][0]["datasets"]
 
-        host_mount = [d for d in datasets if "host_path" in d["source"]]
+        host_mount = [d for d in datasets if "hostPath" in d["source"]]
         assert len(host_mount) == 1
-        assert host_mount[0]["source"]["host_path"] == "/mnt/data/images"
+        assert host_mount[0]["source"]["hostPath"] == "/mnt/data/images"
 
     def test_same_config_dataset_merged(self):
         """When params and dataset CSV are from the same source, mount once."""
@@ -168,6 +168,11 @@ class TestGenerateBeakerSpec:
 
         stages_idx = args.index("--stages")
         assert args[stages_idx + 1] == "preprocess,segment,track"
+
+    def test_never_sets_nvidia_visible_devices(self):
+        """Beaker rejects the container when the spec sets NVIDIA_VISIBLE_DEVICES."""
+        names = {e["name"] for e in generate_beaker_spec(BeakerJobConfig())["tasks"][0]["env_vars"]}
+        assert "NVIDIA_VISIBLE_DEVICES" not in names
 
     def test_env_vars(self):
         config = BeakerJobConfig(env_vars={"MY_VAR": "my_value"})
@@ -282,7 +287,7 @@ class TestGenerateBeakerSpec:
         spec = generate_beaker_spec(config)
         task = spec["tasks"][0]
         models_mount = [m for m in task["datasets"] if m["mount_path"] == "/opt/models"][0]
-        assert models_mount["source"] == {"host_path": "/mnt/nfs/bfs2_models"}
+        assert models_mount["source"] == {"hostPath": "/mnt/nfs/bfs2_models"}
         env_map = {e["name"]: e["value"] for e in task["env_vars"]}
         assert env_map["BFS2_MODELS_DIR"] == "/opt/models"
 
@@ -348,7 +353,7 @@ class TestCommandOverride:
         )
         spec = generate_beaker_spec(config)
         by_mount = {d["mount_path"]: d["source"] for d in spec["tasks"][0]["datasets"]}
-        assert by_mount["/projects"] == {"host_path": "/data/projects"}
+        assert by_mount["/projects"] == {"hostPath": "/data/projects"}
         assert by_mount["/zoo"] == {"weka": "ns/zoo"}
 
     def test_extra_data_mounts_same_source_two_mounts(self):
