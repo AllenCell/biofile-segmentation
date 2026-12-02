@@ -303,6 +303,7 @@ def collect_segment_widgets() -> dict[str, str]:
         "seg_roi_source_channel_index",
         "seg_roi_threshold_method",
         "seg_roi_percentile_value",
+        "seg_roi_manual_threshold",
         "seg_roi_padding",
         "seg_roi_min_size",
         "seg_roi_top_z_include_margin",

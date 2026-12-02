@@ -72,7 +72,7 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **809** — io: 22, preprocessing: 93, denoise: 70, segment: 223, track: 103, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
+_Total parameters: **810** — io: 22, preprocessing: 93, denoise: 70, segment: 224, track: 103, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
 
 ## I/O & Input Selection
 
@@ -282,7 +282,7 @@ _70 parameter(s) in stage `denoise`._
 
 ## Segmentation (Cellpose 4)
 
-_223 parameter(s) in stage `segment`._
+_224 parameter(s) in stage `segment`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -381,6 +381,7 @@ _223 parameter(s) in stage `segment`._
 | `seg_roi_source_channel_index` | `0` | Channel index for ROI detection |
 | `seg_roi_threshold_method` | `robust` | ROI threshold method: robust, otsu, percentile, manual |
 | `seg_roi_percentile_value` | `85.0` | ROI percentile threshold value |
+| `seg_roi_manual_threshold` | `_(empty)_` | ROI intensity threshold for seg_roi_threshold_method=manual, in the segmentation input's units (required by manual; ignored otherwise) |
 | `seg_roi_padding` | `5,8,8` | ROI padding (z,y,x pixels) |
 | `seg_roi_min_size` | `1000` | Minimum ROI size (voxels) |
 | `seg_roi_top_z_include_margin` | `5` | Include margin at top Z |

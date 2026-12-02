@@ -1835,6 +1835,15 @@ DEFAULT_PARAMS = [
         "Description": "ROI percentile threshold value",
     },
     {
+        "Parameter": "seg_roi_manual_threshold",
+        "Value": "",
+        "Stage": "segment",
+        "Description": (
+            "ROI intensity threshold for seg_roi_threshold_method=manual, in the segmentation input's units "
+            "(required by manual; ignored otherwise)"
+        ),
+    },
+    {
         "Parameter": "seg_roi_padding",
         "Value": "5,8,8",
         "Stage": "segment",

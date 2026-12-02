@@ -19,6 +19,7 @@ values (bool->'true'/'false', ints as str), then reloaded and read via get_param
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 
 import pytest
@@ -32,6 +33,7 @@ from bfs2.config.params_io import (
 )
 from bfs2.segmentation.orchestrator import (
     _union_roi,
+    roi_manual_threshold_from_params,
     select_compartment_preproc_prefix,
 )
 
@@ -168,3 +170,74 @@ class TestH5MultiRoiUnion:
         # Empty-safe: a blank toggle must not disable; get_param returns default.
         assert get_param({"seg_multi_roi_enable": ""}, "seg_multi_roi_enable", False) is False
         assert get_param({"seg_multi_roi_max_components": ""}, "seg_multi_roi_max_components", 4) == 4
+
+
+@pytest.mark.unit
+class TestManualRoiThreshold:
+    """seg_roi_threshold_method=manual applies seg_roi_manual_threshold instead of falling through."""
+
+    def test_manual_method_returns_the_threshold(self) -> None:
+        params = {"seg_roi_manual_threshold": "50"}
+        assert roi_manual_threshold_from_params(params, "manual") == 50.0
+        assert roi_manual_threshold_from_params(params, " Manual ") == 50.0
+
+    def test_other_methods_ignore_the_threshold(self) -> None:
+        for method in ("robust", "otsu", "percentile"):
+            assert roi_manual_threshold_from_params({"seg_roi_manual_threshold": "50"}, method) is None
+
+    @pytest.mark.parametrize("raw", ["", "0", "-5", "abc", "inf", "nan", None])
+    def test_manual_without_a_positive_threshold_raises(self, raw) -> None:
+        params = {} if raw is None else {"seg_roi_manual_threshold": raw}
+        with pytest.raises(ValueError, match="seg_roi_manual_threshold"):
+            roi_manual_threshold_from_params(params, "manual")
+
+    def test_manual_threshold_round_trips(self, tmp_path: Path) -> None:
+        csv_path = _fresh_csv(tmp_path)
+        update_params_in_csv(csv_path, {"seg_roi_threshold_method": "manual", "seg_roi_manual_threshold": "1500"})
+        reloaded = load_params_csv(csv_path)
+        assert roi_manual_threshold_from_params(reloaded, get_param(reloaded, "seg_roi_threshold_method", "")) == 1500.0
+
+    def test_both_roi_detectors_receive_the_manual_threshold(self) -> None:
+        import bfs2.segmentation.orchestrator as orch
+
+        tree = ast.parse(Path(orch.__file__).read_text(encoding="utf-8"))
+        calls = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in ("detect_roi_smart", "detect_multi_roi_smart")
+        ]
+        assert {c.func.id for c in calls} == {"detect_roi_smart", "detect_multi_roi_smart"}
+        for call in calls:
+            kw = {k.arg: k.value for k in call.keywords}
+            assert isinstance(kw.get("threshold"), ast.Name) and kw["threshold"].id == "roi_manual_threshold", (
+                call.func.id
+            )
+
+    def test_the_threshold_is_validated_only_where_an_roi_is_detected(self) -> None:
+        """Inside ``if roi_enable:`` (an unused setting cannot stop a run) and outside its ``try``
+        (whose except would otherwise turn a missing threshold into a whole-volume run)."""
+        import bfs2.segmentation.orchestrator as orch
+
+        tree = ast.parse(Path(orch.__file__).read_text(encoding="utf-8"))
+        homes = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.If)
+            and isinstance(node.test, ast.Name)
+            and node.test.id == "roi_enable"
+            and any(
+                isinstance(stmt, ast.Assign)
+                and isinstance(stmt.value, ast.Call)
+                and getattr(stmt.value.func, "id", None) == "roi_manual_threshold_from_params"
+                for stmt in node.body
+            )
+        ]
+        assert len(homes) == 1
+        calls = [
+            n
+            for n in ast.walk(tree)
+            if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "roi_manual_threshold_from_params"
+        ]
+        assert len(calls) == 1

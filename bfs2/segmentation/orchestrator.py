@@ -185,6 +185,28 @@ def _union_roi(
     return (z_min, z_max, y_min, y_max, x_min, x_max)
 
 
+def roi_manual_threshold_from_params(params: dict[str, Any], roi_method: str) -> float | None:
+    """The fixed ROI intensity threshold for ``seg_roi_threshold_method=manual``, else None.
+
+    Without it "manual" had no threshold to apply and fell through to an automatic one, so choosing it
+    changed nothing. Blank, non-positive or non-finite under "manual" raises instead of guessing.
+    """
+    if str(roi_method).strip().lower() != "manual":
+        return None
+    raw = str(params.get("seg_roi_manual_threshold", "") or "").strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        value = 0.0
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError(
+            f"seg_roi_threshold_method=manual needs seg_roi_manual_threshold, a positive intensity in the "
+            f"segmentation input's units (got {raw!r}). Voxels above it count as tissue; e.g. 50 for a "
+            f"black-reference-corrected stack whose background is ~0. Or choose robust, otsu or percentile."
+        )
+    return value
+
+
 def _resolve_optional_positive_float(
     params: dict[str, Any],
     *keys: str,
@@ -3709,6 +3731,9 @@ def run_segmentation(
 
     if roi_enable:
         log_step(f"ROI detection using method={roi_method}", debug_mode)
+        # Validated here, outside the try: only a run that detects an ROI needs it, and the except
+        # below would turn a missing threshold into a silent whole-volume run.
+        roi_manual_threshold = roi_manual_threshold_from_params(params, roi_method)
         try:
             with performance_timer("roi_detection", scene=_perf_scene, timepoint=_perf_tp, method=roi_method):
                 # Select the correct volume for ROI detection based on GUI setting.
@@ -3806,6 +3831,7 @@ def run_segmentation(
                     # falls back to whole-subvolume percentiles when roi_mask_2d is None.
                     multi_rois = detect_multi_roi_smart(
                         roi_vol,
+                        threshold=roi_manual_threshold,
                         method=roi_method,
                         roi_percentile_value=roi_percentile,
                         padding=roi_padding,
@@ -3824,6 +3850,7 @@ def run_segmentation(
                 else:
                     roi, roi_mask_2d = detect_roi_smart(
                         roi_vol,
+                        threshold=roi_manual_threshold,
                         method=roi_method,
                         roi_percentile_value=roi_percentile,
                         padding=roi_padding,
