@@ -1501,11 +1501,22 @@ def run_full_pipeline(
                 aborted_stage,
                 aborted_stage,
             )
+        elif detached_job is not None:
+            # Opening another page stops this script exactly as a dropped connection does. The
+            # stage is safe on its job thread, so this is not an abort.
+            logger.warning(
+                "[pipeline] the Pipeline page stopped drawing during %s (another page was opened, the page "
+                "was reloaded, or the browser disconnected); %s keeps running and the remaining stages "
+                "resume from the Run tab.",
+                aborted_stage,
+                aborted_stage,
+            )
         else:
             logger.error(
-                "[pipeline] aborted during %s: the Streamlit session ended (browser disconnected). "
-                "Completed stages are recorded — resume with continue_from=%s. For unattended runs "
-                "longer than server.disconnectedSessionTTL, use `bfs batch` instead of the UI.",
+                "[pipeline] aborted during %s: the page stopped drawing (another page was opened, the page "
+                "was reloaded, or the browser disconnected). Completed stages are recorded — resume with "
+                "continue_from=%s. For unattended runs longer than server.disconnectedSessionTTL, use "
+                "`bfs batch` instead of the UI.",
                 aborted_stage,
                 aborted_stage,
             )

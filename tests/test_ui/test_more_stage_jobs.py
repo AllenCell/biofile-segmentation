@@ -381,6 +381,7 @@ class TestReviewFollowUps:
                 completed=0,
                 total=1,
                 elapsed=lambda: 0.0,
+                seconds_since_progress=lambda: 0.0,
                 progress=lambda: 0.0,
                 current="",
                 messages=list,

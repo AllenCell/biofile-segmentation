@@ -63,6 +63,9 @@ class JobState:
     project_root: Path
     started_at: float = field(default_factory=time.time)
     finished_at: float | None = None
+    #: When the worker last reported anything (``update`` or ``log``): how a stalled job is told
+    #: from a slow one.
+    last_progress_at: float = field(default_factory=time.time)
     status: str = "running"  # running | completed | failed | stopped
     total: int = 0
     completed: int = 0
@@ -100,6 +103,7 @@ class JobState:
 
     def update(self, *, completed: int | None = None, total: int | None = None, current: str | None = None) -> None:
         with self._lock:
+            self.last_progress_at = time.time()
             if total is not None:
                 self.total = total
             if completed is not None:
@@ -113,6 +117,7 @@ class JobState:
 
     def log(self, level: str, text: str) -> None:
         with self._lock:
+            self.last_progress_at = time.time()
             self._seq += 1
             self._messages.append(JobMessage(level=level, text=text, seq=self._seq))
 
@@ -124,6 +129,10 @@ class JobState:
         """Messages newer than ``seq`` (a ``JobMessage.seq``), oldest first."""
         with self._lock:
             return [m for m in self._messages if m.seq > seq]
+
+    def seconds_since_progress(self) -> float:
+        with self._lock:
+            return time.time() - self.last_progress_at
 
     def request_stop(self) -> None:
         with self._lock:

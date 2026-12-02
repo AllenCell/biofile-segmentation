@@ -200,7 +200,14 @@ def test_job_panel_header_counts_refresh_with_the_fragment(tmp_path, monkeypatch
     rec = _RecordingSt()
     monkeypatch.setattr(stage_jobs, "st", rec)
     fake = SimpleNamespace(
-        is_active=True, completed=1, total=25, elapsed=lambda: 60.0, progress=lambda: 0.04, current="", messages=list
+        is_active=True,
+        completed=1,
+        total=25,
+        elapsed=lambda: 60.0,
+        seconds_since_progress=lambda: 0.0,
+        progress=lambda: 0.04,
+        current="",
+        messages=list,
     )
     monkeypatch.setattr(stage_jobs, "get_job", lambda *_a: fake)
     stage_jobs.render_job_panel("segmentation", tmp_path, label="segmentation")

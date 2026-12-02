@@ -3001,40 +3001,11 @@ def run_segmentation_action(params: dict):
         else:
             st.warning(f"Structure input folder not found: {structure_folder_name}")
 
-    # Pre-load Cellpose models so they're reused across all scenes
-    from bfs2.segmentation.orchestrator import ModelDependencyError, preload_segmentation_models
-
+    # The Cellpose model pools are loaded by the background job (_segmentation_worker), not here:
+    # loading can include a TensorRT engine build of a minute or more per model, and this script
+    # run stops the moment the user opens another page, which used to lose the build and leave
+    # the job never started. _process_single_file reads model_cache when it runs.
     model_cache = None
-    try:
-        nuclei_pool, cyto_pool = preload_segmentation_models(
-            params=params,
-            devices=gpu_devices_resolved,
-            use_gpu=use_gpu,
-            slots_per_device=slots_per_device,
-        )
-        model_cache = (nuclei_pool, cyto_pool)
-        import logging as _logging
-
-        _log = _logging.getLogger(__name__)
-        _log.info(
-            f"Model cache ready: nuclei_pool keys={list(nuclei_pool.keys())}, cyto_pool keys={list(cyto_pool.keys())}"
-        )
-    except ModelDependencyError as dep_err:
-        # A hard stop: the explicitly selected model's dependency is missing, and
-        # Cellpose would otherwise silently substitute a different model. Do NOT
-        # fall back to per-call loading (which would re-trigger the substitution).
-        import logging as _logging
-
-        _logging.getLogger(__name__).error(str(dep_err))
-        st.error(str(dep_err))
-        return
-    except Exception as pool_err:
-        import logging
-
-        logging.getLogger(__name__).warning(f"Model pool pre-load failed, will load per-call: {pool_err}")
-        import traceback
-
-        logging.getLogger(__name__).warning(traceback.format_exc())
 
     # Compute preprocessing parameter prefixes once (constant across scenes)
     nuc_method_suffix = "stitch" if nuclei_method == "2d_stitched" else "flow"
@@ -3438,6 +3409,9 @@ def run_segmentation_action(params: dict):
     n_gpus = len(gpu_devices_resolved) if use_gpu else 1
     total_gpu_slots = slots_per_device * n_gpus if use_gpu else 1
     n_workers = min(batch_workers, total_gpu_slots) if len(all_work_items) > 1 else 1
+    # The split flag was stamped from the requested worker count before the item count was known.
+    # With a single work item only one worker runs, so the second GPU is free for the compartment split.
+    params[SPLIT_FLAG] = compartment_split_policy(n_workers=n_workers)
 
     _perf_enabled = str(get_param(params, "seg_generate_performance_report", False)).lower() == "true"
     num_scenes = len(paths_to_process)
@@ -3447,15 +3421,29 @@ def run_segmentation_action(params: dict):
         """The scene loop, on the background thread. No Streamlit calls in here.
 
         Everything the page used to draw goes through ``job``; whatever the
-        page needs after the fact comes back in the result dict.
+        page needs after the fact comes back in the result dict. While it runs,
+        segmentation milestones from the log are shown on the job panel.
         """
-        import logging as _logging
+        phase_mirror = _SegmentationPhaseMirror(job)
+        segmentation_logger = logging.getLogger("bfs2.segmentation")
+        segmentation_logger.addHandler(phase_mirror)
+        try:
+            return _segmentation_worker_body(job)
+        finally:
+            segmentation_logger.removeHandler(phase_mirror)
 
-        _wlog = _logging.getLogger(__name__)
+    def _segmentation_worker_body(job: JobState) -> dict:
+        nonlocal model_cache
+        _wlog = logging.getLogger(__name__)
         batch_start_perf = time.perf_counter()
         batch_start_time = datetime.now().isoformat()
-
-        job.update(total=num_files, completed=0, current="Starting segmentation...")
+        job.update(
+            total=num_files,
+            completed=0,
+            current="Loading segmentation models",
+        )
+        model_cache = _preload_model_cache(params, gpu_devices_resolved, use_gpu, slots_per_device)
+        job.update(current="Starting segmentation...")
         job.log(
             "info",
             f"Processing {num_files} file(s) across {num_scenes} scene(s) "
@@ -3557,6 +3545,74 @@ def run_segmentation_action(params: dict):
         render_summary=_render_segmentation_summary,
         label="segmentation",
     )
+
+
+# Segmentation milestones the job panel shows next to the file being processed. A 3D Cellpose
+# pass logs nothing for minutes, so with only "Segmenting <file>" on screen a working job looked
+# hung. Matched against the start of a log message from bfs2.segmentation.
+_SEGMENTATION_PHASES: tuple[tuple[str, str], ...] = (
+    ("Pre-loading nuclei model pool", "loading the nuclei model"),
+    ("Pre-loading cell model pool", "loading the cell model"),
+    ("No cached engine found", "building a TensorRT engine (first run of this model, about a minute)"),
+    ("Running nuclei segmentation", "nuclei: Cellpose 3D inference"),
+    ("Running cytoplasm segmentation", "cells: Cellpose 3D inference"),
+    ("Computing overlap matrix", "matching nuclei to cells"),
+)
+_PHASE_SEPARATOR = " — "
+
+
+class _SegmentationPhaseMirror(logging.Handler):
+    """Copies segmentation milestones from the log into ``job.current`` while the job runs."""
+
+    def __init__(self, job: JobState) -> None:
+        super().__init__(logging.INFO)
+        self.job = job
+
+    def emit(self, record: logging.LogRecord) -> None:
+        # A record names no job, and the inference threads that log these milestones are shared, so
+        # with two segmentation jobs running (two projects) neither can tell whose milestone it is.
+        if sum(isinstance(h, _SegmentationPhaseMirror) for h in logging.getLogger("bfs2.segmentation").handlers) > 1:
+            return
+        try:
+            message = record.getMessage()
+        except Exception:  # noqa: BLE001 - a malformed record must not break the job
+            return
+        for prefix, label in _SEGMENTATION_PHASES:
+            if message.startswith(prefix):
+                base = (self.job.current or "").split(_PHASE_SEPARATOR)[0]
+                self.job.update(current=f"{base}{_PHASE_SEPARATOR}{label}" if base else label)
+                return
+
+
+def _preload_model_cache(params: dict, devices: list, use_gpu: bool, slots_per_device: int):
+    """Load the nuclei and cell Cellpose model pools once for every scene, on the job thread.
+
+    Returns ``(nuclei_pool, cyto_pool)``, or None to let each file load its own model when the
+    pre-load fails for a reason other than a missing model dependency. A missing dependency
+    raises: Cellpose would otherwise substitute a different model without saying so, so per-call
+    loading must not be tried (it would re-trigger the substitution).
+    """
+    import traceback
+
+    from bfs2.segmentation.orchestrator import ModelDependencyError, preload_segmentation_models
+
+    log = logging.getLogger(__name__)
+    try:
+        nuclei_pool, cyto_pool = preload_segmentation_models(
+            params=params,
+            devices=devices,
+            use_gpu=use_gpu,
+            slots_per_device=slots_per_device,
+        )
+    except ModelDependencyError as dep_err:
+        log.error(str(dep_err))
+        raise
+    except Exception as pool_err:  # noqa: BLE001 - per-call loading is the fallback
+        log.warning(f"Model pool pre-load failed, will load per-call: {pool_err}")
+        log.warning(traceback.format_exc())
+        return None
+    log.info(f"Model cache ready: nuclei_pool keys={list(nuclei_pool.keys())}, cyto_pool keys={list(cyto_pool.keys())}")
+    return nuclei_pool, cyto_pool
 
 
 def _run_segmentation_work_items(

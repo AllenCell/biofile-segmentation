@@ -1888,6 +1888,117 @@ def _extend_z_bounds_for_dim_slices(
     return new_z0, new_z1
 
 
+# The XY corners outside the box measure the background: a specimen seldom fills them. A corner
+# rectangle needs at least this many pixels per plane to count.
+_EDGE_MIN_CORNER_PIXELS = 64
+# A plane beyond the box is tissue when its share of pixels above the low threshold is at least
+# this fraction of the box's own share ...
+_EDGE_REL_OCCUPANCY = 0.10
+# ... and at least this many times the corners' share (the background's rate) ...
+_EDGE_NOISE_MULT = 4.0
+# ... and never below this share.
+_EDGE_ABS_FLOOR = 0.001
+# When the corners clear the low threshold at this share of the box's rate or more, background
+# and tissue cannot be told apart at that threshold, and the box is left as detected.
+_EDGE_MAX_NOISE_SHARE = 0.25
+
+
+def _extend_bounds_for_dim_edges(
+    volume, z0: int, z1: int, y0: int, y1: int, x0: int, x1: int
+) -> tuple[int, int, int, int, int, int]:
+    """Grow every face of the box through dim but real tissue.
+
+    The box comes from a threshold set by the brightest structures (Otsu over a sparse
+    membrane label lands far above dim tissue), so dim edges of a specimen fall outside it.
+    On a CAAX spheroid the box stopped at Z 130 of 153 and 40-85 px short of the tissue in
+    X while every plane down to the last still had 48% of its area in dim tissue: the
+    Z-only extension stopped after its 10-slice cap and never looked at X or Y. A box that
+    is too large costs time; one that is too small silently drops cells.
+
+    Each face moves outward one plane at a time while that plane's share of pixels above
+    the low threshold (background median + 2 MAD, as in the Z-only extension) stays at
+    least ``_EDGE_REL_OCCUPANCY`` of the box's share and ``_EDGE_NOISE_MULT`` times the
+    background's share, measured in the XY corners. That needs a background that clears
+    the threshold far less often than tissue does; when the corners are inside the box or
+    too busy (``_EDGE_MAX_NOISE_SHARE``), the box is returned unchanged. Faces only move
+    outward, so the result is never smaller than the detector's own box.
+    """
+
+    def _unchanged() -> tuple[int, int, int, int, int, int]:
+        return z0, z1, y0, y1, x0, x1
+
+    if isinstance(volume, roi_streaming.DeviceView) or z1 <= z0 or y1 <= y0 or x1 <= x0:
+        return _unchanged()
+    xp = get_array_module_from_array(volume)
+    Z, Y, X = (int(n) for n in volume.shape)
+    zs = max(1, (z1 - z0) // 16)
+    sample = volume[z0:z1:zs, y0:y1:8, x0:x1:8].ravel()
+    if sample.size == 0:
+        return _unchanged()
+    bg_median = float(xp_median(sample))
+    mad = float(xp_median(xp.abs(sample.astype(xp.float64) - bg_median)))
+    low = bg_median + 10.0 if mad < 1.0 else bg_median + 2.0 * mad
+
+    def share(key) -> float:
+        part = volume[key]
+        return float(xp_sum(part > low)) / max(1, int(part.size))
+
+    box_share = share((slice(z0, z1, zs), slice(y0, y1, 4), slice(x0, x1, 4)))
+    # The four rectangles between the frame's corners and the box's: outside the box by construction,
+    # and empty of a rounded specimen. Each must hold a usable sample.
+    corners = [
+        (ys, xsl)
+        for ys in (slice(0, y0), slice(y1, Y))
+        for xsl in (slice(0, x0), slice(x1, X))
+        if (ys.stop - ys.start) * (xsl.stop - xsl.start) >= _EDGE_MIN_CORNER_PIXELS
+    ]
+    if not corners or box_share <= 0:
+        logger.info("Dim-edge extension: no background corner outside the box to measure; box unchanged")
+        return _unchanged()
+    # Over the box's own Z range and at its XY stride: a bright plane elsewhere in the stack says nothing
+    # about this box, and a full-stack corner of a large streamed volume would not fit in memory.
+    noise = float(
+        np.median(
+            [
+                share((slice(z0, z1, zs), slice(ys.start, ys.stop, 4), slice(xsl.start, xsl.stop, 4)))
+                for ys, xsl in corners
+            ]
+        )
+    )
+    if noise >= _EDGE_MAX_NOISE_SHARE * box_share:
+        logger.info(
+            f"Dim-edge extension: background clears the low threshold ({noise:.2%}) too often next to "
+            f"the box ({box_share:.2%}) to tell tissue from it; box unchanged"
+        )
+        return _unchanged()
+    floor = max(_EDGE_ABS_FLOOR, _EDGE_NOISE_MULT * noise, _EDGE_REL_OCCUPANCY * box_share)
+
+    b = [z0, z1, y0, y1, x0, x1]
+    for _ in range(8):  # a moved face changes the extent the others are measured over
+        before = list(b)
+        while b[1] < Z and share((b[1], slice(b[2], b[3]), slice(b[4], b[5]))) >= floor:
+            b[1] += 1
+        while b[0] > 0 and share((b[0] - 1, slice(b[2], b[3]), slice(b[4], b[5]))) >= floor:
+            b[0] -= 1
+        while b[3] < Y and share((slice(b[0], b[1]), b[3], slice(b[4], b[5]))) >= floor:
+            b[3] += 1
+        while b[2] > 0 and share((slice(b[0], b[1]), b[2] - 1, slice(b[4], b[5]))) >= floor:
+            b[2] -= 1
+        while b[5] < X and share((slice(b[0], b[1]), slice(b[2], b[3]), b[5])) >= floor:
+            b[5] += 1
+        while b[4] > 0 and share((slice(b[0], b[1]), slice(b[2], b[3]), b[4] - 1)) >= floor:
+            b[4] -= 1
+        if b == before:
+            break
+    if b != [z0, z1, y0, y1, x0, x1]:
+        logger.info(
+            f"Dim-edge extension: Z[{z0}:{z1}] Y[{y0}:{y1}] X[{x0}:{x1}] -> "
+            f"Z[{b[0]}:{b[1]}] Y[{b[2]}:{b[3]}] X[{b[4]}:{b[5]}] (low_threshold={low:.1f}, "
+            f"plane share >= {floor:.2%}; box {box_share:.1%}, background {noise:.3%})"
+        )
+    return b[0], b[1], b[2], b[3], b[4], b[5]
+
+
 # =============================================================================
 # Object-count Z-extent (robust to autofluorescence / out-of-focus haze)
 # =============================================================================
@@ -3385,42 +3496,7 @@ def detect_multi_roi_connected_components(
 # these overloads every call site sees the whole union and both unpacks are
 # errors -- which is what steps.py, orchestrator.py and this module's own
 # caller were reporting.
-@overload
-def detect_roi_smart(
-    volume: np.ndarray,
-    threshold: float | None = None,
-    padding: tuple[int, int, int] = (5, 8, 8),
-    min_size: int = 100,
-    method: str = "robust",
-    gpu_roi_detection: bool = True,
-    roi_percentile_value: float = 95.0,
-    roi_top_z_include_margin: int = 2,
-    roi_min_component_size: int = 5000,
-    z_extra_volumes: list[np.ndarray] | None = None,
-    br_subtracted: bool = False,
-    return_mask: Literal[False] = False,
-) -> RoiBounds | None: ...
-
-
-@overload
-def detect_roi_smart(
-    volume: np.ndarray,
-    threshold: float | None = None,
-    padding: tuple[int, int, int] = (5, 8, 8),
-    min_size: int = 100,
-    method: str = "robust",
-    gpu_roi_detection: bool = True,
-    roi_percentile_value: float = 95.0,
-    roi_top_z_include_margin: int = 2,
-    roi_min_component_size: int = 5000,
-    z_extra_volumes: list[np.ndarray] | None = None,
-    br_subtracted: bool = False,
-    *,
-    return_mask: Literal[True],
-) -> tuple[RoiBounds | None, np.ndarray | None]: ...
-
-
-def detect_roi_smart(
+def _detect_roi_smart_unextended(
     volume: np.ndarray,
     threshold: float | None = None,
     padding: tuple[int, int, int] = (5, 8, 8),
@@ -3554,6 +3630,88 @@ def detect_roi_smart(
             return _cpu_ret()
     else:
         return _cpu_ret()
+
+
+@overload
+def detect_roi_smart(
+    volume: np.ndarray,
+    threshold: float | None = None,
+    padding: tuple[int, int, int] = (5, 8, 8),
+    min_size: int = 100,
+    method: str = "robust",
+    gpu_roi_detection: bool = True,
+    roi_percentile_value: float = 95.0,
+    roi_top_z_include_margin: int = 2,
+    roi_min_component_size: int = 5000,
+    z_extra_volumes: list[np.ndarray] | None = None,
+    br_subtracted: bool = False,
+    return_mask: Literal[False] = False,
+) -> RoiBounds | None: ...
+
+
+@overload
+def detect_roi_smart(
+    volume: np.ndarray,
+    threshold: float | None = None,
+    padding: tuple[int, int, int] = (5, 8, 8),
+    min_size: int = 100,
+    method: str = "robust",
+    gpu_roi_detection: bool = True,
+    roi_percentile_value: float = 95.0,
+    roi_top_z_include_margin: int = 2,
+    roi_min_component_size: int = 5000,
+    z_extra_volumes: list[np.ndarray] | None = None,
+    br_subtracted: bool = False,
+    *,
+    return_mask: Literal[True],
+) -> tuple[RoiBounds | None, np.ndarray | None]: ...
+
+
+def detect_roi_smart(
+    volume: np.ndarray,
+    threshold: float | None = None,
+    padding: tuple[int, int, int] = (5, 8, 8),
+    min_size: int = 100,
+    method: str = "robust",
+    gpu_roi_detection: bool = True,
+    roi_percentile_value: float = 95.0,
+    roi_top_z_include_margin: int = 2,
+    roi_min_component_size: int = 5000,
+    z_extra_volumes: list[np.ndarray] | None = None,
+    br_subtracted: bool = False,
+    return_mask: bool = False,
+) -> RoiSmartResult:
+    """Smart ROI detection (see :func:`_detect_roi_smart_unextended`), then dim-edge growth.
+
+    The finished box is grown through dim but real tissue by
+    :func:`_extend_bounds_for_dim_edges`, once, after the GPU/CPU choice and its fallbacks have
+    run unchanged: growing inside the GPU detector pushed a box past its ">85% of the volume"
+    check, which then swapped in the CPU detector's different bounds. Skipped for
+    BR-subtracted data (the low threshold is meaningless there) and for a volume streamed
+    from disk.
+    """
+    result = _detect_roi_smart_unextended(
+        volume,
+        threshold=threshold,
+        padding=padding,
+        min_size=min_size,
+        method=method,
+        gpu_roi_detection=gpu_roi_detection,
+        roi_percentile_value=roi_percentile_value,
+        roi_top_z_include_margin=roi_top_z_include_margin,
+        roi_min_component_size=roi_min_component_size,
+        z_extra_volumes=z_extra_volumes,
+        br_subtracted=br_subtracted,
+        return_mask=return_mask,
+    )
+    roi: Any
+    mask: Any
+    roi, mask = result if return_mask else (result, None)  # type: ignore[misc]
+    if roi is None or br_subtracted or not isinstance(volume, np.ndarray):
+        return result
+    z0, z1, y0, y1, x0, x1 = (int(v) for v in roi)
+    grown = _extend_bounds_for_dim_edges(volume, z0, z1, y0, y1, x0, x1)
+    return (grown, mask) if return_mask else grown
 
 
 def detect_multi_roi_smart(
