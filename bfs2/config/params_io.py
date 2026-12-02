@@ -695,15 +695,54 @@ def parse_z_range(z_range: str) -> tuple[int, int] | None:
     return (int(match.group(1)), int(match.group(2)))
 
 
-def dual_nuclei_configured(params: dict[str, str]) -> bool:
-    """True when dual nuclei mode is enabled with two distinct nuclei channels."""
+def parse_channel_filter(value: object) -> set[int] | None:
+    """Parse a channel selection such as ``channels_to_process`` into a set of channel indices.
+
+    The rule raw extraction and TIFF staging apply, shared by the skip checks, the
+    dual nuclei injection and the preflight so they cannot disagree:
+      * Returns ``None`` for empty-string or "all" — no channel filter (process all
+        channels). This preserves the CLI/CSV contract where a missing value means "all".
+      * Returns an empty ``set()`` ONLY for the explicit ``"none"`` sentinel (emitted by
+        the UI when the user clears the selection) — process no channels.
+      * Returns the comma-separated indices otherwise (``[0, 3]`` brackets allowed);
+        falls back to ``None`` on unparseable input such as ``C3`` or ``0;3``.
+    """
+    text = str(value).strip().strip("[]")
+    if text.lower() == "none":
+        return set()
+    if not text or text.lower() == "all":
+        return None
+    try:
+        return {int(c.strip()) for c in text.split(",") if c.strip()}
+    except ValueError:
+        return None
+
+
+def _channel_index(value: object) -> int | None:
+    """A channel index from a CSV cell, accepting a spreadsheet's ``1.0``; None for anything else.
+
+    Unlike ``get_param``'s ``int(float(...))``, a non-integer such as ``0.5`` is no channel, not C0.
+    """
+    try:
+        number = float(str(value).strip())
+    except ValueError:
+        return None
+    return int(number) if number.is_integer() else None
+
+
+def dual_nuclei_channels(params: dict[str, str]) -> tuple[int, int] | None:
+    """``(primary, secondary)`` when dual nuclei mode is enabled with two distinct nuclei channels, else None.
+
+    The one reading of the two channels shared by the channel-list injection, the merge, the merged
+    index and the preflight, so they reach the same decision for every value.
+    """
     if not get_param(params, "nuclei_merge_enabled", False):
-        return False
-    primary = get_param(params, "nuclei_channel_index", -1)
-    secondary = get_param(params, "nuclei_channel_index_secondary", -1)
-    if not isinstance(primary, int) or primary < 0:
-        return False
-    return isinstance(secondary, int) and secondary >= 0 and secondary != primary
+        return None
+    primary = _channel_index(params.get("nuclei_channel_index"))
+    secondary = _channel_index(params.get("nuclei_channel_index_secondary"))
+    if primary is None or secondary is None or primary < 0 or secondary < 0 or primary == secondary:
+        return None
+    return primary, secondary
 
 
 def resolve_merged_nuclei_channel_index(params: dict[str, str]) -> int | None:
@@ -734,10 +773,10 @@ def resolve_merged_nuclei_channel_index(params: dict[str, str]) -> int | None:
     would make the merge treat that channel's existing TIFFs as already-merged
     output and segment unrelated signal as nuclei.
     """
-    if not dual_nuclei_configured(params):
+    channels = dual_nuclei_channels(params)
+    if channels is None:
         return None
-    primary = get_param(params, "nuclei_channel_index", -1)
-    secondary = get_param(params, "nuclei_channel_index_secondary", -1)
+    primary, secondary = channels
     channel_count = get_param(params, "channel_count", 0)
     merged = max(
         channel_count + (2 if get_param(params, "label_free_enabled", False) else 0),

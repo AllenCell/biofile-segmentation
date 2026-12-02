@@ -100,7 +100,108 @@ def test_planned_label_free_output_holds_the_virtual_channels():
     assert planned_preprocess_outputs({**params, "channels_to_process": "0,2"})[0].channels == (0, 2)
 
 
+def test_planned_channels_are_the_ones_extraction_keeps():
+    """Extraction drops a channel the data does not have, and extracts every channel when none is left."""
+    from bfs2.preprocessing.raw_extraction import _resolve_channels_to_process
+
+    for selection in ("[9]", "2,9", "-1,1", "none"):
+        params = {**DEFAULTS, "channel_count": "4", "channels_to_process": selection}
+        assert planned_preprocess_outputs(params)[0].channels == tuple(_resolve_channels_to_process(selection, 4))
+    # Without a channel count there is nothing to check the list against.
+    assert planned_preprocess_outputs({**DEFAULTS, "channels_to_process": "9"})[0].channels == (9,)
+
+
+#: A dual nuclei project (Test_CellSorting): two H2B channels of a 4-channel ND2 merged into C4, which
+#: preprocessing writes into the denoised folder and segmentation reads.
+DUAL_NUCLEI = {
+    "channel_count": "4",
+    "nuclei_channel_index": "0",
+    "nuclei_channel_index_secondary": "1",
+    "nuclei_merge_enabled": "True",
+    "nuclei_merge_method": "sum",
+    "channels_to_process": "0,1,3",
+    "crop_enabled": "true",
+    "save_raw": "true",
+    "blackref_enabled": "true",
+    "blackref_mode": "offset",
+    "blackref_channels": "0,1",
+    "zatt_enabled": "true",
+    "zatt_channels": "0,1",
+    "denoise_enabled": "true",
+    "denoise_channels": "0,1",
+    "denoise_input_source": "fixedoffset_attenuationcorrected",
+    "seg_nuclei_input_source": "Fixed Offset + Attenuation + Denoised",
+}
+
+
+def test_planned_dual_nuclei_merge_lands_in_the_last_folder_at_preprocessings_index():
+    def held(**params):
+        return [p.channels for p in planned_preprocess_outputs({**DEFAULTS, **DUAL_NUCLEI, **params})]
+
+    assert held() == [(0, 1, 3)] * 3 + [(0, 1, 3, 4)]
+    # Preprocessing adds a nuclei channel the list leaves out, so the merge has both.
+    assert held(channels_to_process="0,3")[-1] == (0, 1, 3, 4)
+    # Label-free claims C4 and C5, so the merge takes C6; a recorded index above that wins.
+    assert held(label_free_enabled="True")[-2:] == [(0, 1, 3, 6), (4, 5)]
+    assert held(merged_nuclei_channel_index="7")[-1] == (0, 1, 3, 7)
+    assert held(nuclei_merge_enabled="False")[-1] == (0, 1, 3)
+
+
 # ---------------------------------------------------------------- the checks
+def test_a_dual_nuclei_project_segments_the_merged_channel_preprocessing_writes(raw):
+    """Seen live: the preflight refused a correctly configured dual nuclei project ('reads nuclei from C4 ...
+    which will hold C0, C1, C3 only') and so blocked the assistant: the plan left out the merged channel."""
+    report = preflight(_ready({"raw": raw, **DUAL_NUCLEI}), ["preprocess", "segment", "track"], required=NO_REQUIRED)
+    assert report.ok, report.to_dict()
+    denoised = report.chain[3]
+    assert denoised.folder == "preprocessed/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop"
+    assert denoised.channels == (0, 1, 3, 4)
+    segment = next(p for p in report.chain if p.stage == "segment")
+    assert (segment.channels, segment.note) == ((4,), "nuclei from merged")
+
+
+def test_a_dual_nuclei_merge_that_cannot_run_or_is_not_read_is_caught(raw):
+    def errors(**params):
+        report = preflight(_ready({"raw": raw, **DUAL_NUCLEI, **params}), ["preprocess", "segment"], required={})
+        return [i for i in report.issues if i.severity == "error"]
+
+    (unset,) = errors(nuclei_channel_index_secondary="-1")
+    assert "the merge needs two different nuclei channels" in unset.message
+    assert "nuclei_channel_index_secondary=-1" in unset.message
+    (same,) = errors(nuclei_channel_index_secondary="0")
+    assert "nuclei_channel_index=0, nuclei_channel_index_secondary=0" in same.message
+    # Extraction writes no C5 from a list naming it either, so both forms also fail segmentation's read of C6.
+    for selection in ("0,1,3", "all"):
+        absent = [i.message for i in errors(nuclei_channel_index_secondary="5", channels_to_process=selection)]
+        assert any("the data has 4 channel(s) (C0-C3), so preprocessing writes no C5" in m for m in absent), selection
+        assert any("reads nuclei from C6" in m for m in absent), selection
+
+    (elsewhere,) = errors(seg_nuclei_input_source="Fixed Offset Corrected")
+    assert (
+        "C4, which preprocessing writes only to preprocessed/FixedOffsetCorrected_AttenuationCorrected_Denoised;"
+        in (elsewhere.message)
+    )
+    (fix,) = elsewhere.fixes
+    assert (fix.key, fix.value) == ("seg_nuclei_input_source", "Fixed Offset + Attenuation + Denoised")
+
+
+def test_a_denoise_selection_that_leaves_the_merge_without_its_inputs_is_caught(raw):
+    """The merge combines the nuclei channels in the denoised folder, which holds what denoise_channels selects.
+    Preprocessing adds both nuclei channels to a list of indices; denoise fails on 'none' or 'C0' and denoises
+    at most C0 for an empty value, so the merged channel is never written there."""
+
+    def run(value):
+        params = _ready({"raw": raw, **DUAL_NUCLEI, "denoise_channels": value})
+        return preflight(params, ["preprocess", "segment"], required={})
+
+    for value in ("none", "C0", ""):
+        report = run(value)
+        assert 4 not in report.chain[3].channels, value
+        assert any("leaves the dual nuclei merge without its inputs" in m for m in _errors(report, "preprocess")), value
+    for value in ("all", "0", "[0]", "3"):
+        assert run(value).ok, value
+
+
 def test_label_free_segmentation_from_defaults_is_flagged_with_its_fixes(raw, tmp_path):
     """The real-session failure: label-free + segmentation configured without the GUI pages."""
     models = tmp_path / "models" / "nuclei"
@@ -248,6 +349,51 @@ def test_the_input_must_exist_and_a_single_tiff_is_read_as_its_folder(tmp_path):
     assert [(f.key, f.value) for f in issue.fixes] == [("raw", str(tiff.parent))]
     file_list = preflight({**DEFAULTS, "input_mode": "CSV File of Paths"}, ["preprocess"], required={})
     assert any("file_list_csv is empty" in m for m in _errors(file_list))
+
+
+def test_a_selection_of_absent_channels_stages_nothing_from_a_tiff_folder(raw, tmp_path):
+    """ND2/CZI extraction extracts every channel when no selected channel is in range, but TIFF staging
+    (stage_tiff_folder_to_canonical) stages none, so preprocessing would write no images."""
+
+    def folder(name, pattern):
+        path = tmp_path / name
+        path.mkdir()
+        for c in range(4):
+            (path / pattern.format(c=c)).write_bytes(b"x")
+        return str(path)
+
+    tiffs = folder("plate", "T001_C{c}.tif")
+    selection = {"channel_count": "4", "nuclei_channel_index": "0", "channels_to_process": "[9]"}
+
+    def run(source, **params):
+        params = _ready({"raw": source, "nuclei_merge_enabled": "False", **selection, **params})
+        return preflight(params, ["preprocess"], required=NO_REQUIRED)
+
+    tiff = run(tiffs)
+    assert [p.channels for p in tiff.chain] == [()]
+    (error,) = _errors(tiff, "preprocess")
+    assert f"channels_to_process=[9] keeps none of the channels the TIFF folder {tiffs} holds (C0-C3)" in error
+    nd2 = run(raw)
+    assert nd2.ok, nd2.to_dict()
+    assert [p.channels for p in nd2.chain] == [(0, 1, 2, 3)]
+    # The dual nuclei injection still comes first, so staging keeps both nuclei channels for the merge.
+    dual = run(tiffs, nuclei_merge_enabled="True", nuclei_channel_index_secondary="1")
+    assert dual.ok, dual.to_dict()
+    assert [p.channels for p in dual.chain] == [(0, 1, 4)]
+    # Label-free adds its brightfield channel before staging, but only to a bare list: '9' stages C2 alone
+    # and '[9]' still stages nothing, unless the dual nuclei injection, which runs first, wrote the list bare.
+    lf = {"label_free_enabled": "True", "bf_channel_index": "2"}
+
+    def staged(**params):
+        return planned_preprocess_outputs({**DEFAULTS, "raw": tiffs, **selection, **lf, **params})[0].channels
+
+    assert staged(channels_to_process="9") == (2,)
+    assert staged() == ()
+    assert any("channels_to_process=[9] keeps none" in m for m in _errors(run(tiffs, **lf), "preprocess"))
+    assert staged(nuclei_merge_enabled="True", nuclei_channel_index_secondary="1") == (0, 1, 2, 6)
+    # A canonical folder is not staged at all.
+    canonical = {**DEFAULTS, **selection, "raw": folder("staged", "acq_S0_C{c}_T0001.tif")}
+    assert planned_preprocess_outputs(canonical)[0].channels == (0, 1, 2, 3)
 
 
 def test_label_free_models_must_be_where_bfs_batch_looks(raw, tmp_path, monkeypatch):

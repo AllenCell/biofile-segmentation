@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -220,6 +221,33 @@ def test_check_setup_without_applying_leaves_the_settings_and_lists_the_fixes(de
     default_tools.session.set_auto_apply(False)
     waiting = default_tools.bfs_check_setup(["preprocess", "segment"])
     assert waiting["applied_status"] == "awaiting user approval on the Home page" and not waiting["ready"]
+
+
+def test_a_dual_nuclei_project_passes_the_gate(default_tools, image, monkeypatch):
+    """The preflight refused the merged channel C4 a dual nuclei project segments, and so blocked every run."""
+    from bfs2.io import metadata_extractor
+
+    four = SimpleNamespace(**{**vars(META), "channel_names": ["EGFP", "miRFP", "mCherry", "TL"], "n_channels": 4})
+    monkeypatch.setattr(metadata_extractor, "extract_metadata", lambda path, **_: four)
+    update_params_in_csv(
+        default_tools.session.params_csv,
+        {
+            "raw": str(image),
+            "nuclei_channel_index": "0",
+            "nuclei_channel_index_secondary": "1",
+            "nuclei_merge_enabled": "True",
+            "channels_to_process": "0,1,3",
+            "blackref_enabled": "True",
+            "zatt_enabled": "True",
+            "denoise_enabled": "True",
+            "cp3_python": sys.executable,
+            "seg_nuclei_input_source": "Fixed Offset + Attenuation + Denoised",
+        },
+    )
+    default_tools.bfs_set_project()
+    out = default_tools.bfs_check_setup(["preprocess", "segment"])
+    assert out["ready"], out
+    assert default_tools.preflight_gate(["preprocess", "segment"]) is None
 
 
 def test_check_setup_defaults_to_the_pipeline_pages_stages(default_tools):

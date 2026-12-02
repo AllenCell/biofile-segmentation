@@ -157,24 +157,69 @@ def _channel_count(params: dict[str, Any]) -> int:
         return 0
 
 
+def _dual_nuclei_merge(params: dict[str, Any]) -> tuple[int, int, int] | None:
+    """``(primary, secondary, merged)`` channels when dual nuclei mode merges, else None.
+
+    The merged index comes from the rule preprocessing merges by and segmentation reads by.
+    """
+    from bfs2.config.params_io import dual_nuclei_channels, resolve_merged_nuclei_channel_index
+
+    channels = dual_nuclei_channels(params)
+    merged = resolve_merged_nuclei_channel_index(params)
+    if channels is None or merged is None:
+        return None
+    return (channels[0], channels[1], merged)
+
+
 def _acquired_channels(params: dict[str, Any]) -> tuple[int, ...]:
+    from bfs2.config.params_io import parse_channel_filter
+
     count = _channel_count(params)
-    chosen = (_text(params, "channels_to_process") or "all").lower()
-    if chosen == "all":
+    # Extraction's rule: a selection it cannot parse (e.g. 'C3', '0;3') extracts every channel.
+    picked = parse_channel_filter(_text(params, "channels_to_process") or "all")
+    if picked and (dual := _dual_nuclei_merge(params)):
+        # Preprocessing adds both nuclei channels to an explicit list, so the merge has
+        # both to combine (orchestrator._ensure_dual_nuclei_stage_channels).
+        picked |= set(dual[:2])
+    if picked and _flag(params, "label_free_enabled") and _raw_is_staged_tiff_input(params):
+        # The TIFF route then adds the brightfield channel, which its injection puts in a bare list only
+        # ('9', not '[9]'); run the route's own injections in its order (orchestrator._process_tiff_directory).
+        from bfs2.preprocessing.orchestrator import _ensure_dual_nuclei_stage_channels, _ensure_label_free_bf_channel
+
+        route = dict(params)
+        _ensure_dual_nuclei_stage_channels(route)
+        _ensure_label_free_bf_channel(route, True)
+        picked = parse_channel_filter(route["channels_to_process"])
+    if picked and count:
+        # Extraction then keeps the channels the data has, and extracts every channel when
+        # none of them is in range (raw_extraction._resolve_channels_to_process).
+        picked = {c for c in picked if 0 <= c < count} or None
+        # TIFF staging has no such fallback and stages nothing (stage_tiff_folder_to_canonical).
+        if picked is None and _raw_is_staged_tiff_input(params):
+            return ()
+    if picked is None:
         return tuple(range(count))
-    picked = []
-    for token in chosen.replace(";", ",").split(","):
-        token = token.strip().removeprefix("c")
-        if token.isdigit():
-            picked.append(int(token))
-    return tuple(sorted(set(picked)))
+    return tuple(sorted(picked))
+
+
+def _denoise_writes_nuclei_pair(params: dict[str, Any]) -> bool:
+    """Whether ``denoise_channels`` gives the denoised folder both channels the dual nuclei merge combines.
+
+    Preprocessing adds both nuclei channels to a list of channel indices, and 'all' holds them
+    already. Denoise reads any other value as written and denoises at most C0: it fails on
+    'none' or 'C0', and an empty value is not expanded.
+    """
+    from bfs2.config.params_io import parse_channel_filter
+
+    text = _text(params, "denoise_channels")
+    return text is not None and (text.lower() == "all" or bool(parse_channel_filter(text)))
 
 
 def planned_preprocess_outputs(params: dict[str, Any]) -> list[PlannedOutput]:
     """The ``preprocessed/`` folders the enabled preprocessing steps write, and their channels.
 
     Mirrors the orchestrator's stage list (save_raw / extraction or black reference,
-    z-attenuation, denoise, label-free) and its folder names.
+    z-attenuation, denoise, label-free, then the dual nuclei merge) and its folder names.
     """
     suffix = "_Crop" if _flag(params, "crop_enabled") else ""
     channels = _acquired_channels(params)
@@ -202,6 +247,20 @@ def planned_preprocess_outputs(params: dict[str, Any]) -> list[PlannedOutput]:
         source = override if override in bases else last
         bases.append(f"{source}_Denoised")
     planned = [PlannedOutput("preprocess", f"preprocessed/{name}{suffix}", channels) for name in bases]
+    dual = _dual_nuclei_merge(params)
+    # A denoised last folder holds only the channels denoise_channels lets denoise write.
+    denoised_inputs = not _flag(params, "denoise_enabled") or _denoise_writes_nuclei_pair(params)
+    if dual and {dual[0], dual[1]} <= set(channels) and denoised_inputs:
+        # The merge runs after every other step and writes its channel into the last step's
+        # folder only (orchestrator._run_dual_nuclei_merge).
+        primary, secondary, merged = dual
+        final = planned[-1]
+        planned[-1] = PlannedOutput(
+            final.stage,
+            final.folder,
+            tuple(sorted({*final.channels, merged})),
+            f"C{merged} is the dual nuclei merge of C{primary} and C{secondary}",
+        )
     if _flag(params, "label_free_enabled"):
         nuclei, cell = label_free_channel_indices(_channel_count(params))
         which = (_text(params, "lf_models_to_run") or "both").lower()
@@ -256,6 +315,8 @@ def _fixes_for(derived: dict[str, DerivedParam], keys: Iterable[str]) -> tuple[D
 
 # ---------------------------------------------------------------- the checks
 def _check_input(params: dict[str, Any], issues: list[PreflightIssue]) -> None:
+    from bfs2.config.params_io import parse_channel_filter
+
     if (_text(params, "input_mode") or "Single Path") == "CSV File of Paths":
         listing = _text(params, "file_list_csv") or _text(params, "raw")
         if not listing or not Path(listing).is_file():
@@ -264,6 +325,7 @@ def _check_input(params: dict[str, Any], issues: list[PreflightIssue]) -> None:
             )
         return
     raw = _text(params, "raw")
+    selection = _text(params, "channels_to_process") or "all"
     if raw is None:
         issues.append(
             PreflightIssue("error", "preprocess", "No input: raw is empty. Set it to the image file or folder.")
@@ -282,6 +344,19 @@ def _check_input(params: dict[str, Any], issues: list[PreflightIssue]) -> None:
                 f"every TIFF in {folder}) and names the outputs after the folder, so the later stages would not "
                 "find this file's scene.",
                 (DerivedParam("raw", folder, "TIFF inputs are read as their folder."),),
+            )
+        )
+    elif parse_channel_filter(selection) and not _acquired_channels(params):
+        # Only TIFF staging plans no channel for an explicit list; extraction falls back to every channel.
+        count = _channel_count(params)
+        issues.append(
+            PreflightIssue(
+                "error",
+                "preprocess",
+                f"channels_to_process={selection} keeps none of the channels the TIFF folder {raw} holds "
+                f"(C0-C{count - 1}). TIFF staging, unlike ND2/CZI extraction, then stages no channel instead of "
+                f"every channel, so preprocessing writes no images. Set channels_to_process to all, or to indices "
+                f"from 0 to {count - 1}.",
             )
         )
 
@@ -304,6 +379,51 @@ def _check_denoise_environment(params: dict[str, Any], issues: list[PreflightIss
             "and read a non-denoised input source.",
         )
     )
+
+
+def _check_dual_nuclei(params: dict[str, Any], issues: list[PreflightIssue]) -> None:
+    """The dual nuclei merge needs two different nuclei channels the data has; without them it is skipped."""
+    if not _flag(params, "nuclei_merge_enabled"):
+        return
+    dual = _dual_nuclei_merge(params)
+    if dual is None:
+        issues.append(
+            PreflightIssue(
+                "error",
+                "preprocess",
+                "nuclei_merge_enabled is on, but the merge needs two different nuclei channels "
+                f"(nuclei_channel_index={_text(params, 'nuclei_channel_index') or 'empty'}, "
+                f"nuclei_channel_index_secondary={_text(params, 'nuclei_channel_index_secondary') or 'empty'}), "
+                "so preprocessing would skip it and segmentation would read one nuclei channel. Set "
+                "nuclei_channel_index_secondary to the second nuclei channel, or turn nuclei_merge_enabled off.",
+            )
+        )
+        return
+    primary, secondary, merged = dual
+    count = _channel_count(params)
+    absent = [c for c in (primary, secondary) if count and c >= count]
+    if absent:
+        issues.append(
+            PreflightIssue(
+                "error",
+                "preprocess",
+                f"The dual nuclei merge combines C{primary} and C{secondary}, but the data has {count} channel(s) "
+                f"(C0-C{count - 1}), so preprocessing writes no C{', C'.join(map(str, absent))} and cannot write "
+                f"the merged channel C{merged} that segmentation reads. Set nuclei_channel_index and "
+                "nuclei_channel_index_secondary to the two nuclei channels.",
+            )
+        )
+    if _flag(params, "denoise_enabled") and not _denoise_writes_nuclei_pair(params):
+        issues.append(
+            PreflightIssue(
+                "error",
+                "preprocess",
+                f"denoise_channels={_text(params, 'denoise_channels') or 'empty'} leaves the dual nuclei merge "
+                f"without its inputs: the merge combines C{primary} and C{secondary} in the denoised folder, and "
+                "denoise writes both only for 'all' or a list of channel indices, to which preprocessing adds them. "
+                f"Set denoise_channels to all, or to a list such as {primary},{secondary}.",
+            )
+        )
 
 
 def _has_models(folder: Path) -> bool:
@@ -383,6 +503,21 @@ def _raw_is_canonical(params: dict[str, Any]) -> bool:
     return bool(raw) and Path(raw).is_dir() and any(Path(raw).glob("*_C*_T*.tif"))
 
 
+def _raw_is_staged_tiff_input(params: dict[str, Any]) -> bool:
+    """Whether preprocessing stages ``raw`` with TIFF staging rather than ND2/CZI extraction.
+
+    The TIFF route's own rule (orchestrator._ensure_canonical_tiff_input): a TIFF folder or file
+    not yet in the canonical layout. A file list's rows are not known here.
+    """
+    from bfs2.preprocessing.orchestrator import _is_canonical_tiff_layout
+    from bfs2.preprocessing.raw_extraction import _is_tiff_folder_source
+
+    raw = _text(params, "raw")
+    if raw is None or (_text(params, "input_mode") or "Single Path") == "CSV File of Paths":
+        return False
+    return _is_tiff_folder_source(Path(raw)) and not _is_canonical_tiff_layout(Path(raw))
+
+
 def _check_segment(
     params: dict[str, Any],
     folders: dict[str, tuple[int, ...]],
@@ -439,7 +574,26 @@ def _check_segment(
             issues.append(PreflightIssue("error", "segment", f"The nuclei channel is not a number: {exc}"))
         else:
             available = folders.get(target)
-            if available and index not in available:
+            # The folder the dual nuclei merge writes its channel into (the last step's only).
+            holder = next((n for n, held in folders.items() if index in held), None) if route == "merged" else None
+            if available and index not in available and holder in PREPROC_DISPLAY_NAMES:
+                issues.append(
+                    PreflightIssue(
+                        "error",
+                        "segment",
+                        f"Dual nuclei mode segments the merged nuclei channel C{index}, which preprocessing writes "
+                        f"only to preprocessed/{holder}; seg_nuclei_input_source '{source}' reads "
+                        f"preprocessed/{target}.",
+                        (
+                            DerivedParam(
+                                "seg_nuclei_input_source",
+                                PREPROC_DISPLAY_NAMES[holder],
+                                f"The merged nuclei channel C{index} is written to preprocessed/{holder} only.",
+                            ),
+                        ),
+                    )
+                )
+            elif available and index not in available:
                 fixes = _fixes_for(derived, ("lf_nuclei_channel_index",)) if route == "label_free" else ()
                 issues.append(
                     PreflightIssue(
@@ -595,6 +749,7 @@ def preflight(
             _check_label_free_models(params, root, report.issues)
         if _flag(params, "denoise_enabled"):
             _check_denoise_environment(params, report.issues)
+        _check_dual_nuclei(params, report.issues)
     folders = _available_folders(report.chain if "preprocess" in ordered else [], root)
     reads_raw = "segment" in ordered and not folders and _raw_is_canonical(params)
     if "segment" in ordered and not folders and not reads_raw:

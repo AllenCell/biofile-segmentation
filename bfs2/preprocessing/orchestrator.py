@@ -892,27 +892,10 @@ def _run_align_stage(
 
 
 def _parse_channel_filter(params: dict[str, Any]) -> set[int] | None:
-    """Parse the `channels_to_process` param into a set of channel indices.
+    """The `channels_to_process` param as a set of channel indices, ``None`` for all (see parse_channel_filter)."""
+    from bfs2.config.params_io import parse_channel_filter
 
-    Disambiguates an explicit empty UI selection from a missing config value:
-      * Returns ``None`` when unset, empty-string, or "all" — no channel filter
-        (process all channels). This preserves the CLI/CSV contract where a
-        missing value means "all".
-      * Returns an empty ``set()`` ONLY for the explicit ``"none"`` sentinel
-        (emitted by the UI when the user clears the selection) — process no
-        channels.
-      * Returns the parsed indices otherwise; falls back to ``None`` on
-        unparseable input.
-    """
-    ch_str = str(params.get("channels_to_process", "all")).strip().strip("[]")
-    if ch_str.lower() == "none":
-        return set()
-    if not ch_str or ch_str.lower() == "all":
-        return None
-    try:
-        return {int(c.strip()) for c in ch_str.split(",") if c.strip()}
-    except ValueError:
-        return None
+    return parse_channel_filter(params.get("channels_to_process", "all"))
 
 
 def _parse_tp_count(params: dict[str, Any]) -> int:
@@ -3653,43 +3636,38 @@ def _ensure_dual_nuclei_stage_channels(params: dict) -> None:
     nothing to combine) as well as the per-stage lists. Must therefore run AFTER
     any per-row override of ``channels_to_process``, not only once per batch.
 
-    Operates in place on ``params``. No-op if the feature is disabled, the
-    secondary channel is unset, or the list is empty / ``all`` / unparseable
-    (notably the ``none`` sentinel, which means "process no channels").
+    Operates in place on ``params``. No-op unless ``dual_nuclei_channels`` reads
+    two nuclei channels (the reading the merge and the preflight share), or when
+    the list is empty / ``all`` / unparseable (notably the ``none`` sentinel,
+    which means "process no channels"). Lists are read with extraction's rule
+    (``parse_channel_filter``), which the preflight shares, so ``[0, 3]`` is
+    expanded like ``0,3``.
     """
-    merge_enabled = str(params.get("nuclei_merge_enabled", "False")).lower() in (
-        "true",
-        "1",
-        "yes",
-    )
-    if not merge_enabled:
-        return
-    try:
-        primary = int(params.get("nuclei_channel_index", 0) or 0)
-        secondary = int(params.get("nuclei_channel_index_secondary", -1) or -1)
-    except (TypeError, ValueError):
-        return
-    if secondary < 0 or secondary == primary:
+    from bfs2.config.params_io import dual_nuclei_channels, parse_channel_filter
+
+    channels = dual_nuclei_channels(params)
+    if channels is None:
         return
 
-    required = {primary, secondary}
+    required = set(channels)
     for key in ("channels_to_process", "blackref_channels", "zatt_channels", "denoise_channels"):
         current = str(params.get(key, "")).strip()
-        if not current or current.lower() == "all":
+        existing = parse_channel_filter(current)
+        # None is empty / all / unparseable (user edited manually), set() the "none" sentinel.
+        if not existing:
             continue
-        try:
-            existing = {int(x.strip()) for x in current.split(",") if x.strip()}
-        except ValueError:
-            # Unparseable — leave untouched, user edited manually.
-            continue
-        if required.issubset(existing):
+        # A bracketed list is rewritten even when it holds both: the preflight reads "[0, 1]" as a
+        # list, and the denoise parsers read only the bare form ("0,1").
+        bracketed = "[" in current or "]" in current
+        if required.issubset(existing) and not bracketed:
             continue
         merged = sorted(existing | required)
         params[key] = ",".join(str(i) for i in merged)
-        logger.info(
-            f"[dual-nuclei] Auto-included nuclei channels {sorted(required)} "
-            f"in {key} (was: {current}, now: {params[key]})"
-        )
+        if not required.issubset(existing):
+            logger.info(
+                f"[dual-nuclei] Auto-included nuclei channels {sorted(required)} "
+                f"in {key} (was: {current}, now: {params[key]})"
+            )
 
 
 def _run_dual_nuclei_merge(
@@ -3706,24 +3684,21 @@ def _run_dual_nuclei_merge(
     Returns ``(merged_channel_index, method)``, or ``(None, None)`` when the
     feature is disabled, misconfigured, or nothing could be merged.
     """
-    from bfs2.config.params_io import resolve_merged_nuclei_channel_index
+    from bfs2.config.params_io import dual_nuclei_channels, get_param, resolve_merged_nuclei_channel_index
 
-    if str(params.get("nuclei_merge_enabled", "False")).lower() not in ("true", "1", "yes"):
+    if not get_param(params, "nuclei_merge_enabled", False):
         return None, None
 
-    try:
-        primary_nuc = int(params.get("nuclei_channel_index", 0) or 0)
-        secondary_nuc = int(params.get("nuclei_channel_index_secondary", -1) or -1)
-    except (TypeError, ValueError):
-        primary_nuc, secondary_nuc = 0, -1
-
+    channels = dual_nuclei_channels(params)
     merged_idx = resolve_merged_nuclei_channel_index(params)
-    if merged_idx is None:
+    if channels is None or merged_idx is None:
         logger.info(
-            "[dual-nuclei] nuclei_merge_enabled but the two nuclei channels are not both set "
-            f"(primary={primary_nuc}, secondary={secondary_nuc}); skipping merge."
+            "[dual-nuclei] nuclei_merge_enabled but the nuclei channels are not two different channel indices "
+            f"(primary={params.get('nuclei_channel_index')!r}, "
+            f"secondary={params.get('nuclei_channel_index_secondary')!r}); skipping merge."
         )
         return None, None
+    primary_nuc, secondary_nuc = channels
 
     from bfs2.preprocessing.channel_merger import (
         MergeMethod,
