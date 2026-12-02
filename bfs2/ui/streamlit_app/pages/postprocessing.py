@@ -180,6 +180,43 @@ def _param_as_bool(params: dict[str, str], key: str, default: bool = False) -> b
 # =============================================================================
 
 
+def _is_readable_file(path: Path) -> bool:
+    """``path.is_file()``, but False for a path the OS cannot stat.
+
+    A symlink created from WSL/Cygwin is a reparse point Windows cannot follow,
+    so ``is_file()``/``is_dir()`` raise ``OSError`` (WinError 1920) instead of
+    returning False -- one such link anywhere in the project took the whole
+    page down.
+    """
+    try:
+        return path.is_file()
+    except OSError as exc:
+        logger.debug("Skipping unreadable path %s: %s", path, exc)
+        return False
+
+
+def _is_readable_dir(path: Path) -> bool:
+    """``path.is_dir()``, but False for a path the OS cannot stat (see _is_readable_file)."""
+    try:
+        return path.is_dir()
+    except OSError as exc:
+        logger.debug("Skipping unreadable path %s: %s", path, exc)
+        return False
+
+
+def _count_readable_tiffs(folder: Path) -> int:
+    """Count TIFF files under ``folder``, skipping any the OS cannot stat."""
+    tiffs = [f for f in folder.rglob("*") if f.suffix.lower() in (".tif", ".tiff")]
+    count = sum(1 for f in tiffs if _is_readable_file(f))
+    if count < len(tiffs):
+        logger.warning(
+            "Skipped %d unreadable TIFF(s) under %s (e.g. WSL/Cygwin symlinks Windows cannot follow)",
+            len(tiffs) - count,
+            folder,
+        )
+    return count
+
+
 @st.cache_data(ttl=30, show_spinner=False)
 def _discover_tiff_folders(project_root: Path) -> list[TiffFolder]:
     """Scan project_root for subdirectories containing TIFF files.
@@ -191,7 +228,7 @@ def _discover_tiff_folders(project_root: Path) -> list[TiffFolder]:
         return folders
 
     for child in sorted(project_root.iterdir()):
-        if not child.is_dir():
+        if not _is_readable_dir(child):
             continue
         # Skip hidden dirs, output dirs, config dirs
         if child.name.startswith((".", "_")) or child.name in (
@@ -231,7 +268,7 @@ def _discover_tiff_folders(project_root: Path) -> list[TiffFolder]:
             continue
 
         # Count TIFF files (including in position subfolders)
-        tif_count = sum(1 for f in child.rglob("*") if f.is_file() and f.suffix.lower() in (".tif", ".tiff"))
+        tif_count = _count_readable_tiffs(child)
         if tif_count == 0:
             continue
 
@@ -411,7 +448,7 @@ def _discover_channel_indices(
     for target in tiff_targets:
         target_path = Path(target["target_path"])
         for f in target_path.rglob("*"):
-            if not f.is_file() or f.suffix.lower() not in (".tif", ".tiff"):
+            if f.suffix.lower() not in (".tif", ".tiff") or not _is_readable_file(f):
                 continue
             channel_idx = parse_channel_index(f.name)
             if channel_idx is not None:
@@ -753,7 +790,7 @@ def _discover_packaging_artifacts(project_root: Path) -> list[PackageItem]:
     seen_paths: set[Path] = set()
 
     def add_file(file_path: Path, group: str) -> None:
-        if not file_path.is_file() or file_path in seen_paths:
+        if not _is_readable_file(file_path) or file_path in seen_paths:
             return
         if any(part.endswith(".zarr") for part in file_path.parts):
             return
@@ -782,10 +819,10 @@ def _discover_packaging_artifacts(project_root: Path) -> list[PackageItem]:
         ("classifier_predictions", "classification"),
     ):
         root = project_root / dirname
-        if not root.exists():
+        if not _is_readable_dir(root):
             continue
         for file_path in sorted(root.rglob("*")):
-            if file_path.is_file():
+            if _is_readable_file(file_path):
                 add_file(file_path, group)
 
     # Walk project tree for tracking CSVs but skip the zarr chunk forest. With
@@ -797,11 +834,11 @@ def _discover_packaging_artifacts(project_root: Path) -> list[PackageItem]:
         except OSError:
             return
         for entry in entries:
-            if entry.is_dir():
+            if _is_readable_dir(entry):
                 if entry.suffix == ".zarr":
                     continue
                 yield from _walk_skipping_zarrs(entry)
-            elif entry.is_file() and entry.suffix == ".csv":
+            elif entry.suffix == ".csv" and _is_readable_file(entry):
                 yield entry
 
     for file_path in sorted(_walk_skipping_zarrs(project_root)):
@@ -814,16 +851,16 @@ def _discover_packaging_artifacts(project_root: Path) -> list[PackageItem]:
 
     # Performance reports
     perf_root = project_root / "performance_reports"
-    if perf_root.exists():
+    if _is_readable_dir(perf_root):
         for file_path in sorted(perf_root.rglob("*")):
-            if file_path.is_file():
+            if _is_readable_file(file_path):
                 add_file(file_path, "performance_reports")
 
     # Config files
     config_root = project_root / "configs"
-    if config_root.exists():
+    if _is_readable_dir(config_root):
         for file_path in sorted(config_root.rglob("*")):
-            if file_path.is_file():
+            if _is_readable_file(file_path):
                 add_file(file_path, "config")
 
     return artifacts

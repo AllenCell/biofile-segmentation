@@ -242,3 +242,50 @@ def test_generated_script_maximizes_the_window(tmp_path):
     # The warning message must survive as a literal: it sits inside an
     # rf-string, so a single brace would be eaten by the outer interpolation.
     assert "{_max_err}" in script
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("selected", "expected_first"),
+    [
+        (["segmented/stitched_with_metadata_S0", "tracked/Denoised_Crop"], "tracked/Denoised_Crop"),
+        (["segmented/A", "segmented/B_tracked"], "segmented/B_tracked"),
+        (["segmented/A", "ZarrOut/tracked/child"], "ZarrOut/tracked/child"),
+        (["ZarrOut/segmented", "ZarrOut/TRACK_zarr"], "ZarrOut/TRACK_zarr"),
+        (["SEG_zarr", "TRACK_zarr"], "TRACK_zarr"),
+        (["segmented/A", "segmented/B"], "segmented/A"),
+    ],
+)
+def test_tracked_mask_dir_first_makes_a_tracked_folder_primary(selected, expected_first):
+    ordered = viz.tracked_mask_dir_first([Path(p) for p in selected])
+
+    assert ordered[0] == Path(expected_first)
+    assert sorted(ordered) == sorted(Path(p) for p in selected)
+
+
+@pytest.mark.unit
+def test_launch_makes_the_tracked_source_primary_whatever_the_selection_order(tmp_path):
+    """Only the primary mask source gets the Tracks layer; a segmentation folder
+    picked first used to take that slot and the tracks silently never loaded."""
+    seg = tmp_path / "segmented" / "stitched_with_metadata_S0"
+    tracked = tmp_path / "tracked" / "FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop"
+    captured: dict[str, Any] = {}
+
+    class _FakeProc:
+        def poll(self):
+            return 0
+
+    def _fake_popen(args, *a, **k):
+        captured["script"] = args[args.index("-c") + 1]
+        return _FakeProc()
+
+    with (
+        mock.patch.object(viz, "st", mock.MagicMock()),
+        mock.patch("subprocess.Popen", side_effect=_fake_popen),
+        mock.patch("time.sleep", lambda *_a, **_k: None),
+    ):
+        viz.launch_napari_subprocess(selected_layers=[], params={}, project_root=tmp_path, mask_dirs=[seg, tracked])
+
+    script = captured["script"]
+    assert f'mask_dir = r"{tracked.as_posix()}"' in script
+    assert f"additional_mask_dirs = {[seg.as_posix()]}" in script
