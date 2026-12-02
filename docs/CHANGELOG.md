@@ -5,6 +5,18 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.42.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.42.0...v2.42.1) (2026-11-21)
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([bb671f2](https://github.com/AllenCell/biofile-segmentation/commit/bb671f2ee693da693a34c0cc8f82be1369a7069e))
+
+
+### CI/CD
+
+* prune untagged build layers in the docker runner cleanup ([#936](https://github.com/AllenCell/biofile-segmentation/issues/936)) ([bdaa5f7](https://github.com/AllenCell/biofile-segmentation/commit/bdaa5f73ac67ece44816e2e32eca09547abbd8f0))
+
 ## [2.42.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.41.0...v2.42.0) (2026-11-19)
 
 
