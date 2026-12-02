@@ -357,7 +357,7 @@ def test_a_missing_channel_does_not_shift_the_others(monkeypatch):
         lambda **kw: {c: (c, volume) for c in (0, 1, 2)},
     )
     provider = app.make_volume_provider(_State())
-    intensity, _mask, _overlay = provider("S1", 1)
+    intensity, _mask, _overlay, *_channels = provider("S1", 1)
 
     assert intensity is not None
     assert intensity.shape[0] == 3, "a missing channel collapsed the stack"
@@ -402,7 +402,7 @@ def test_a_gap_in_the_channel_numbers_does_not_shift_the_tints(monkeypatch):
         lambda **kw: {c: (c, volume) for c in (0, 2)},
     )
     provider = app.make_volume_provider(_State())
-    intensity, _mask, _overlay = provider("S1", 1)
+    intensity, _mask, _overlay, *_channels = provider("S1", 1)
 
     assert intensity is not None
     assert intensity.shape[0] == 3, "channel 2 must sit at index 2, not be renumbered to 1"
@@ -437,7 +437,7 @@ def test_the_channels_of_one_timepoint_are_read_concurrently(monkeypatch):
     channel_data = {c: (_SlowChannel(c, barrier), None) for c in (0, 1, 2)}
     vis_state = _vis_state_loading(monkeypatch, channel_data)
 
-    intensity, _mask, _overlay = app.make_volume_provider(vis_state)("Pos0", 1)
+    intensity, _mask, _overlay, *_channels = app.make_volume_provider(vis_state)("Pos0", 1)
 
     # Channel index is the stack index, which is what picks the tint.
     assert intensity is not None
@@ -459,7 +459,9 @@ def test_one_unreadable_channel_does_not_lose_the_others(monkeypatch):
         1: (_Broken(), None),
         2: (_ArrayChannel(7.0), None),
     }
-    intensity, _mask, _overlay = app.make_volume_provider(_vis_state_loading(monkeypatch, channel_data))("Pos0", 1)
+    intensity, _mask, _overlay, *_channels = app.make_volume_provider(_vis_state_loading(monkeypatch, channel_data))(
+        "Pos0", 1
+    )
 
     assert intensity is not None
     # Channel 1 is zeros, and channel 2 is still at index 2 rather than
@@ -496,3 +498,41 @@ def _vis_state_loading(monkeypatch, channel_data):
         mask_channels=None,
         voxel_size=(0.5, 0.16, 0.16),
     )
+
+
+@pytest.mark.unit
+def test_the_provider_reports_which_channel_each_mask_came_from(monkeypatch):
+    """The channel a mask was segmented from is the one its CNR is measured against."""
+    mask = np.zeros((1, 1, 2, 2), dtype=np.int32)
+    channel_data = {
+        0: (_ArrayChannel(1.0), None),
+        2: (_ArrayChannel(2.0), mask),
+        3: (_ArrayChannel(3.0), mask),
+    }
+    *_volumes, mask_channel, overlay_channel = app.make_volume_provider(_vis_state_loading(monkeypatch, channel_data))(
+        "Pos0", 1
+    )
+    assert (mask_channel, overlay_channel) == (2, 3)
+
+
+@pytest.mark.unit
+def test_the_provider_can_be_called_from_several_threads(monkeypatch):
+    """The export reads volumes concurrently; a scene is still set up once."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    import bfs2.visualization.napari_viewer as napari_viewer
+
+    vis_state = _vis_state_loading(monkeypatch, {0: (_ArrayChannel(1.0), np.zeros((4, 1, 2, 2), np.int32))})
+    loads = []
+    real = napari_viewer.load_position_data_auto
+
+    def counting(**kwargs):
+        loads.append(kwargs["position"])
+        return real(**kwargs)
+
+    monkeypatch.setattr(napari_viewer, "load_position_data_auto", counting)
+    provider = app.make_volume_provider(vis_state)
+    with ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(lambda t: provider("Pos0", t), [1, 2, 3, 4]))
+    assert loads == ["Pos0"]
+    assert all(r[1] is not None for r in results)

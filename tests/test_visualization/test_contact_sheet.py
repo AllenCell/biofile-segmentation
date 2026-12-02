@@ -567,19 +567,19 @@ class TestExportVolumeCaching:
             thumb=16,
             draw_text=False,
             png_writer=lambda p, i: True,
-            prefetch=0,
+            volume_workers=1,
         )
         assert summary["n_objects"] == 5
         # Before the fix every fetched volume stayed in an un-evicted dict.
         assert leaks == []
 
-    def test_read_ahead_never_exceeds_its_memory_bound(self, tmp_path):
-        """Reading ahead costs memory, so the cost has to stay bounded.
+    def test_concurrent_volumes_never_exceed_the_worker_bound(self, tmp_path):
+        """Reading volumes at once costs memory, so the cost has to stay bounded.
 
-        The semaphore admits ``1 + prefetch`` pairs, so when the reader starts a
-        fetch at most ``prefetch`` earlier pairs can still be alive. Each pair
-        is two arrays. An unbounded read-ahead would climb to every pair in the
-        export, which is the N24 failure this bound replaces.
+        Each worker holds one volume and releases it when it returns, so when a
+        worker starts a fetch at most ``volume_workers - 1`` other volumes can
+        still be alive. Each is two arrays. An unbounded export would climb to
+        every volume in it, which is the N24 failure this bound replaces.
         """
         provider, leaks, _fetches = self._tracking_provider()
         summary = cs.export_contact_sheets(
@@ -590,10 +590,11 @@ class TestExportVolumeCaching:
             thumb=16,
             draw_text=False,
             png_writer=lambda p, i: True,
+            volume_workers=3,
         )
         assert summary["n_objects"] == 5
         worst = max((alive for _scene, _tp, alive in leaks), default=0)
-        assert worst <= 2 * cs.DEFAULT_PREFETCH_VOLUMES
+        assert worst <= 2 * (3 - 1)
 
     def test_each_scene_timepoint_is_fetched_exactly_once(self, tmp_path):
         provider, _leaks, fetches = self._tracking_provider()
@@ -1241,57 +1242,254 @@ class TestRelativeNucleusVolume:
 
 
 @pytest.mark.unit
-class TestPrefetchVolumes:
-    """Reading ahead must not reorder, drop, or duplicate a volume."""
+class TestFetchVolumePair:
+    """Every provider shape the export accepts, and every way a read can fail."""
 
-    def _provider(self, fail_on=()):
-        seen: list[tuple[str, int]] = []
+    def test_a_two_element_provider_has_no_overlay_and_no_channels(self):
+        out = cs._fetch_volume_pair(lambda s, t: (np.zeros((1, 2, 2)), np.zeros((1, 2, 2), np.int32)), ("P", 1))
+        assert out[2:] == (None, None, None)
+
+    def test_a_provider_may_name_the_channel_of_each_mask(self):
+        mask = np.zeros((1, 2, 2), np.int32)
+        out = cs._fetch_volume_pair(lambda s, t: (np.zeros((2, 1, 2, 2)), mask, mask, 0, 1), ("P", 1))
+        assert out[3:] == (0, 1)
+
+    def test_a_raising_provider_costs_only_its_volume(self):
+        def provider(scene, tp):
+            raise RuntimeError("no such volume")
+
+        assert cs._fetch_volume_pair(provider, ("P", 1)) == (None, None, None, None, None)
+
+    def test_an_unusable_result_costs_only_its_volume(self):
+        assert cs._fetch_volume_pair(lambda s, t: None, ("P", 1)) == (None, None, None, None, None)
+
+
+@pytest.mark.unit
+class TestVolumesToStart:
+    """How many volumes may be in flight, from the worker cap and free RAM."""
+
+    GIB = 2**30
+
+    def test_the_first_volume_runs_alone_to_size_the_rest(self):
+        assert cs.volumes_to_start(0, 3, None, 100 * self.GIB, 0) == 1
+        assert cs.volumes_to_start(1, 3, None, 100 * self.GIB, 0) == 0
+
+    def test_ample_ram_fills_up_to_the_cap(self):
+        assert cs.volumes_to_start(0, 3, self.GIB, 100 * self.GIB, 0) == 3
+        assert cs.volumes_to_start(2, 3, self.GIB, 100 * self.GIB, 0) == 1
+        assert cs.volumes_to_start(3, 3, self.GIB, 100 * self.GIB, 0) == 0
+
+    def test_free_ram_beyond_the_reserve_limits_how_many_start(self):
+        # 10 GiB free, 6 reserved: room for two 2 GiB volumes, not three.
+        assert cs.volumes_to_start(0, 3, 2 * self.GIB, 10 * self.GIB, 6 * self.GIB) == 2
+
+    def test_with_nothing_running_one_volume_always_starts(self):
+        """Out of RAM must slow the export to one at a time, never stall it."""
+        assert cs.volumes_to_start(0, 3, 8 * self.GIB, self.GIB, 4 * self.GIB) == 1
+
+    def test_with_volumes_running_and_no_ram_nothing_more_starts(self):
+        assert cs.volumes_to_start(1, 3, 8 * self.GIB, self.GIB, 4 * self.GIB) == 0
+
+
+@pytest.mark.unit
+class TestDefaultVolumeWorkers:
+    def test_it_scales_with_the_cores_up_to_the_cap(self):
+        assert cs.default_volume_workers(4) < cs.default_volume_workers(8) <= cs.VOLUME_WORKER_CAP
+        assert cs.default_volume_workers(256) == cs.VOLUME_WORKER_CAP
+
+    def test_never_less_than_one(self):
+        assert cs.default_volume_workers(1) == 1
+        assert cs.default_volume_workers(0) == 1
+
+
+@pytest.mark.unit
+class TestVolumesRenderConcurrently:
+    """Volumes are read side by side, but only while there is RAM for them."""
+
+    def _records(self, n):
+        return [cs.ObjectRecord(scene_id=f"P{i}", object_id=1, timepoint=1, annotation_class="a") for i in range(n)]
+
+    def _volume(self):
+        mask = np.zeros((2, 8, 8), dtype=np.int32)
+        mask[0, 2:5, 2:5] = 1
+        return np.ones(mask.shape, dtype=np.float32), mask
+
+    def _export(self, tmp_path, provider, n, workers):
+        return cs.export_contact_sheets(
+            self._records(n),
+            provider,
+            output_dir=tmp_path,
+            version_name="v",
+            thumb=16,
+            draw_text=False,
+            png_writer=lambda p, i: True,
+            volume_workers=workers,
+        )
+
+    def test_volumes_after_the_first_are_read_at_the_same_time(self, tmp_path, monkeypatch):
+        """The barrier is the assertion: read one at a time, the two volumes
+        behind it could never meet, the wait times out, and both are skipped."""
+        # Ample RAM whatever the host has free, so this tests the concurrency
+        # and not the machine it runs on.
+        monkeypatch.setattr(cs, "_available_memory", lambda: (100 * 2**30, 100 * 2**30))
+        intensity, mask = self._volume()
+        barrier = threading.Barrier(2, timeout=10)
+
+        def provider(scene, tp):
+            if scene in ("P1", "P2"):
+                barrier.wait()
+            return intensity, mask
+
+        summary = self._export(tmp_path, provider, 3, workers=3)
+        assert summary["n_skipped"] == 0
+        assert summary["n_objects"] == 3
+
+    def test_without_free_ram_they_are_read_one_at_a_time(self, tmp_path, monkeypatch):
+        intensity, mask = self._volume()
         lock = threading.Lock()
+        active = [0]
+        peak = [0]
 
-        def provider(scene_id, timepoint):
+        def provider(scene, tp):
             with lock:
-                seen.append((scene_id, timepoint))
-            if (scene_id, timepoint) in fail_on:
-                raise RuntimeError("no such volume")
-            return np.full((1, 2, 2), timepoint, dtype=np.float32), np.zeros((1, 2, 2), dtype=np.int32)
+                active[0] += 1
+                peak[0] = max(peak[0], active[0])
+            try:
+                return intensity, mask
+            finally:
+                with lock:
+                    active[0] -= 1
 
-        return provider, seen
+        monkeypatch.setattr(cs, "_available_memory", lambda: (0, 100 * 2**30))
+        summary = self._export(tmp_path, provider, 6, workers=3)
+        assert summary["n_objects"] == 6
+        assert peak[0] == 1
 
-    @pytest.mark.parametrize("prefetch", [0, 1, 2, 8])
-    def test_results_arrive_in_key_order(self, prefetch):
-        """Zipping results back onto the keys is only valid if order holds."""
-        keys = [("Pos0", t) for t in range(1, 13)]
-        provider, _seen = self._provider()
-        out = list(cs._prefetch_volumes(keys, provider, prefetch=prefetch))
-        assert len(out) == len(keys)
-        assert [int(intensity[0, 0, 0]) for intensity, _m, _o in out] == [t for _s, t in keys]
+    def test_the_output_does_not_depend_on_the_worker_count(self, tmp_path):
+        intensity, mask = self._volume()
+        serial = self._export(tmp_path / "one", lambda s, t: (intensity, mask), 7, workers=1)
+        parallel = self._export(tmp_path / "three", lambda s, t: (intensity, mask), 7, workers=3)
+        one = pd.read_csv(serial["csv_path"])
+        three = pd.read_csv(parallel["csv_path"])
+        pd.testing.assert_frame_equal(one, three)
 
-    def test_every_key_is_read_exactly_once(self):
-        keys = [("Pos0", t) for t in range(1, 8)]
-        provider, seen = self._provider()
-        list(cs._prefetch_volumes(keys, provider, prefetch=2))
-        assert seen == keys
 
-    def test_a_failing_volume_costs_only_itself(self):
-        """One unreadable volume must not end the export at that point."""
-        keys = [("Pos0", 1), ("Pos0", 2), ("Pos0", 3)]
-        provider, _seen = self._provider(fail_on={("Pos0", 2)})
-        out = list(cs._prefetch_volumes(keys, provider, prefetch=2))
-        assert [m is None for _i, m, _o in out] == [False, True, False]
+@pytest.mark.unit
+class TestCnrIntensity:
+    def _mask(self):
+        return np.zeros((2, 4, 4), dtype=np.int32)
 
-    def test_a_two_element_provider_yields_no_overlay(self):
-        provider, _seen = self._provider()
-        ((_intensity, _mask, overlay),) = cs._prefetch_volumes([("Pos0", 1)], provider, prefetch=0)
-        assert overlay is None
+    def test_a_single_channel_is_used_for_every_mask(self):
+        intensity = np.ones((2, 4, 4))
+        assert cs.cnr_intensity(intensity, self._mask(), channel=3) is intensity
 
-    def test_abandoning_the_stream_does_not_wedge_the_reader(self):
-        """The generator is closed early whenever the consumer raises."""
-        keys = [("Pos0", t) for t in range(1, 200)]
-        provider, _seen = self._provider()
-        stream = cs._prefetch_volumes(keys, provider, prefetch=2)
-        next(stream)
-        stream.close()  # blocks forever if the reader is parked on acquire()
-        assert not any(t.name == "contact-sheet-volume-reader" and t.is_alive() for t in threading.enumerate())
+    def test_a_stacked_intensity_gives_each_mask_its_own_channel(self):
+        stacked = np.stack([np.zeros((2, 4, 4)), np.ones((2, 4, 4))])
+        assert cs.cnr_intensity(stacked, self._mask(), channel=1).max() == 1
+
+    def test_a_stacked_intensity_without_a_channel_is_not_measured(self):
+        stacked = np.zeros((2, 2, 4, 4))
+        assert cs.cnr_intensity(stacked, self._mask()) is None
+        assert cs.cnr_intensity(stacked, self._mask(), channel=5) is None
+
+    def test_nothing_to_measure_is_none(self):
+        assert cs.cnr_intensity(None, self._mask(), 0) is None
+        assert cs.cnr_intensity(np.zeros((2, 4, 4)), None, 0) is None
+        assert cs.cnr_intensity(np.zeros((2, 2, 5, 5)), self._mask(), 0) is None
+
+
+@pytest.mark.unit
+class TestMultichannelCnr:
+    """Each compartment is measured against the channel its mask came from.
+
+    Before, a stacked intensity left both CNR columns blank on every tile of a
+    two-channel session, so the low-CNR QC flag in sheet review never fired.
+    """
+
+    def _session(self):
+        rng = np.random.default_rng(1)
+        shape = (4, 200, 200)
+        cells = np.zeros(shape, dtype=np.int32)
+        nuclei = np.zeros(shape, dtype=np.int32)
+        cells[1:3, 20:80, 20:80] = 1
+        nuclei[1:3, 40:60, 40:60] = 1
+        cells[1:3, 120:180, 120:180] = 2  # a cell with no nucleus mask
+        membrane = rng.normal(100.0, 5.0, shape).astype(np.float32)
+        membrane[cells > 0] += 40.0
+        nuclear = rng.normal(100.0, 5.0, shape).astype(np.float32)
+        nuclear[nuclei > 0] += 400.0
+        return np.stack([membrane, nuclear]), cells, nuclei
+
+    def _export(self, tmp_path, provider, ids=(1,)):
+        records = [cs.ObjectRecord(scene_id="P", object_id=i, timepoint=1, annotation_class="a") for i in ids]
+        cs.export_contact_sheets(
+            records,
+            provider,
+            output_dir=tmp_path,
+            version_name="v",
+            thumb=16,
+            draw_text=False,
+            png_writer=lambda p, i: True,
+            volume_workers=1,
+        )
+        return records
+
+    def test_each_mask_is_measured_against_its_own_channel(self, tmp_path):
+        stacked, cells, nuclei = self._session()
+        (record,) = self._export(tmp_path, lambda s, t: (stacked, cells, nuclei, 0, 1))
+        assert record.cell_cnr == pytest.approx(cs.local_cnr(stacked[0], cells, 1))
+        assert record.nucleus_cnr == pytest.approx(cs.local_cnr(stacked[1], nuclei, 1))
+        # Against the membrane the nucleus would barely stand out.
+        assert record.nucleus_cnr > 2 * cs.local_cnr(stacked[0], nuclei, 1)
+
+    def test_an_object_missing_from_the_second_mask_has_no_second_cnr(self, tmp_path):
+        stacked, cells, nuclei = self._session()
+        (record,) = self._export(tmp_path, lambda s, t: (stacked, cells, nuclei, 0, 1), ids=(2,))
+        assert record.cell_cnr is not None
+        assert record.nucleus_cnr is None
+
+
+@pytest.mark.unit
+class TestObjectBackgroundStats:
+    """Statistics for just the objects' planes must give exactly the full CNR."""
+
+    def _volume(self, plane=200):
+        rng = np.random.default_rng(2)
+        labels = np.zeros((12, plane, plane), dtype=np.int32)
+        labels[4:7, 10:20, 10:20] = 1
+        intensity = rng.normal(100.0, 5.0, labels.shape)
+        intensity[labels == 1] += 50.0
+        return intensity, labels
+
+    def test_only_the_objects_planes_are_computed(self):
+        intensity, labels = self._volume()
+        box = cs.object_bounding_boxes(labels)[1]
+        counts, _sums, _squares = cs.object_background_stats(intensity, labels, [box])
+        assert counts[4:7].all()
+        assert not counts[:4].any() and not counts[7:].any()
+
+    def test_the_cnr_matches_every_plane(self):
+        intensity, labels = self._volume()
+        box = cs.object_bounding_boxes(labels)[1]
+        partial = cs.object_background_stats(intensity, labels, [box])
+        full = cs.plane_background_stats(intensity, labels)
+        assert cs.local_cnr(intensity, labels, 1, partial, bbox=box) == pytest.approx(
+            cs.local_cnr(intensity, labels, 1, full, bbox=box), rel=1e-12
+        )
+
+    def test_planes_too_sparse_to_measure_fall_back_to_every_plane(self):
+        """The CNR then widens past the object's planes, which must exist."""
+        intensity, labels = self._volume(plane=40)
+        box = cs.object_bounding_boxes(labels)[1]
+        partial = cs.object_background_stats(intensity, labels, [box])
+        full = cs.plane_background_stats(intensity, labels)
+        for got, want in zip(partial, full, strict=True):
+            np.testing.assert_array_equal(got, want)
+
+    def test_plane_background_stats_can_be_limited_to_some_planes(self):
+        intensity, labels = self._volume(plane=40)
+        counts, _sums, _squares = cs.plane_background_stats(intensity, labels, planes=[2, 9])
+        assert list(np.flatnonzero(counts)) == [2, 9]
 
 
 @pytest.mark.unit
@@ -1521,7 +1719,9 @@ class TestLocalCnr:
 
         import numpy as np
 
-        shape = (24, 400, 400)
+        # Tall enough that the planes in flight -- one per thread, a float64
+        # copy of each -- stay a small fraction of the whole volume.
+        shape = (96, 400, 400)
         intensity = np.zeros(shape, dtype=np.uint16)
         labels = np.zeros(shape, dtype=np.int32)
         volume_bytes = intensity.size * 8  # one float64 copy
@@ -1535,6 +1735,76 @@ class TestLocalCnr:
             f"peak {peak / 1e6:.1f}MB approaches a whole-volume float64 copy "
             f"({volume_bytes / 1e6:.1f}MB); the reduction is materialising the volume again"
         )
+
+
+@pytest.mark.unit
+class TestBackgroundStatsOnlyWhenTheyCanBeUsed:
+    """local_cnr returns None unless the intensity has the mask's shape, so on a
+    stacked (C, Z, Y, X) intensity the per-volume background stats were never
+    read -- yet computing them squared a whole channel into float64 per channel,
+    ~10 s per volume on a 305x1400x1400 cell+nuclei session. A 189-scene export
+    spent half an hour on numbers it threw away.
+    """
+
+    def _export(self, tmp_path, monkeypatch, intensity, mask, overlay=None):
+        calls = []
+        real = cs.plane_background_stats
+
+        def counting(values, labels, planes=None):
+            calls.append(np.shape(values))
+            return real(values, labels, planes=planes)
+
+        monkeypatch.setattr(cs, "plane_background_stats", counting)
+        records = [cs.ObjectRecord(scene_id="P1", object_id=1, timepoint=1, annotation_class="a")]
+        cs.export_contact_sheets(
+            records,
+            lambda scene, tp: (intensity, mask, overlay),
+            output_dir=tmp_path,
+            version_name="v",
+            thumb=16,
+            draw_text=False,
+            png_writer=lambda p, i: True,
+            volume_workers=1,
+            panel_workers=1,
+        )
+        return calls, records[0]
+
+    def _volume(self):
+        mask = np.zeros((6, 40, 40), dtype=np.int32)
+        mask[2:4, 10:20, 10:20] = 1
+        rng = np.random.default_rng(0)
+        intensity = rng.normal(100.0, 5.0, mask.shape).astype(np.float32)
+        intensity[mask == 1] += 300.0
+        return intensity, mask
+
+    def test_a_multichannel_intensity_without_channels_skips_the_stats(self, tmp_path, monkeypatch):
+        """No channel per mask: there is no defensible intensity to measure against."""
+        intensity, mask = self._volume()
+        stacked = np.stack([intensity, intensity])
+        calls, record = self._export(tmp_path, monkeypatch, stacked, mask, overlay=mask.copy())
+        assert calls == []
+        assert record.nucleus_cnr is None and record.cell_cnr is None
+        assert record.n_voxels  # the tile itself still renders
+
+    def test_a_single_channel_intensity_still_measures_cnr(self, tmp_path, monkeypatch):
+        intensity, mask = self._volume()
+        calls, record = self._export(tmp_path, monkeypatch, intensity, mask, overlay=mask.copy())
+        # Primary and overlay, each against the one displayed channel.
+        assert calls and set(calls) == {mask.shape}
+        assert record.nucleus_cnr is not None
+
+
+@pytest.mark.unit
+class TestConsoleProgress:
+    def test_it_reports_every_n_objects_and_the_end(self, capsys):
+        from bfs2.visualization.contact_sheet_app import console_progress
+
+        report = console_progress("Sheets", every=2)
+        for done in range(5):
+            report(done, 5)
+        report(5, 5)
+        lines = capsys.readouterr().out.splitlines()
+        assert lines == ["[INFO] Sheets: 2/5 objects", "[INFO] Sheets: 4/5 objects", "[INFO] Sheets: 5/5 objects"]
 
 
 @pytest.mark.unit
