@@ -48,6 +48,7 @@ from bfs2.utils.order_stats import exact_percentiles
 from bfs2.utils.path_utils import safe_path_exists, win_safe_path
 from bfs2.utils.timer import performance_timer
 from bfs2.utils.torch_memory import ensure_expandable_segments
+from bfs2.utils.trt_build_policy import SEG_BATCH_ATTR, fit_seg_batch_size
 from bfs2.utils.trt_cache import shared_trt_cache_dir
 from bfs2.utils.xp import free_gpu_memory
 
@@ -558,10 +559,20 @@ def _maybe_compile_model(
     """
     use_tensorrt = str(params.get("seg_use_tensorrt", "True")).lower() == "true"
     use_bfloat16 = str(params.get("seg_use_bfloat16", "False")).lower() == "true"
+    device_type = getattr(getattr(model, "device", None), "type", None)
+    in_channels = _trt_in_channels(
+        compartment,
+        getattr(model, "backbone", None),
+        select_compartment_preproc_prefix(params, "nuclei" if compartment != "cyto" else "cell")[0],
+    )
+    batch_size = int(params.get("seg_batch_size", "64"))
+    if device_type == "cuda":
+        # Every load passes here, so the engine and every eval of this model use the fitted batch.
+        batch_size = _fit_batch_to_device(model, batch_size, in_channels, model_name, engine=use_tensorrt)
+        setattr(model, SEG_BATCH_ATTR, batch_size)
 
     if not use_tensorrt:
         return model
-    device_type = getattr(getattr(model, "device", None), "type", None)
     if device_type is not None and device_type != "cuda":
         # TensorRT is on by default. A CPU run on a machine that also has a GPU would
         # otherwise build a CUDA engine for a model whose inputs stay on the CPU.
@@ -582,7 +593,6 @@ def _maybe_compile_model(
             cache_dir,
         )
     trt_cache = cache_dir
-    batch_size = int(params.get("seg_batch_size", "64"))
     with performance_timer("model_compilation", model=model_name, backend="tensorrt"):
         return compile_model_trt(
             model,
@@ -591,12 +601,79 @@ def _maybe_compile_model(
             use_bfloat16=use_bfloat16,
             batch_size=batch_size,
             model_name=model_name,
-            in_channels=_trt_in_channels(
-                compartment,
-                getattr(model, "backbone", None),
-                select_compartment_preproc_prefix(params, "nuclei" if compartment != "cyto" else "cell")[0],
-            ),
+            in_channels=in_channels,
         )
+
+
+#: How much faster a TensorRT segmentation's GPU peak grows per tile than the eager forward's (whole-run
+#: monitor, batch 8 vs 32 on 48 GB cards: cpsam 187 vs 116 MB per tile, cpdino 125 vs 81).
+TRT_TILE_COST_FACTOR = 1.6
+
+
+def _fit_batch_to_device(
+    model: Any, requested: int, in_channels: int | None, model_name: str, *, engine: bool
+) -> int:  # pragma: no cover - needs a CUDA device
+    """``seg_batch_size``, lowered to what ``model``'s GPU holds (:func:`fit_seg_batch_size`).
+
+    Measures the eager forward's peak at batch 2 and 4 on zero tiles: the difference is one tile's
+    cost (batch 1 to 2 undercounts it; 2 to 4 held to batch 32: cpsam 116 MB, cpdino 81 MB per
+    tile). Through TensorRT the whole segmentation grows ``TRT_TILE_COST_FACTOR`` times faster
+    per tile, and the engine adds its own copy of the weights, which ``engine`` reserves.
+    """
+    net = getattr(model, "net", None)
+    if requested <= 1 or net is None:
+        return requested
+    import torch
+
+    from bfs2.segmentation.trt_compile import _trt_shapes_for_backbone
+
+    device = model.device
+    bsize, auto_channels = _trt_shapes_for_backbone(getattr(model, "backbone", None))
+    params_list = list(net.parameters())
+    dtype = params_list[0].dtype if params_list else torch.float32
+
+    def forward_peak_mb(n: int) -> float:
+        x = torch.zeros((n, in_channels or auto_channels, bsize, bsize), device=device, dtype=dtype)
+        torch.cuda.synchronize(device)
+        base = torch.cuda.memory_allocated(device)
+        torch.cuda.reset_peak_memory_stats(device)
+        with torch.no_grad():
+            net(x)
+        torch.cuda.synchronize(device)
+        return (torch.cuda.max_memory_allocated(device) - base) / 2**20
+
+    try:
+        two, four = forward_peak_mb(2), forward_peak_mb(4)
+    except torch.cuda.OutOfMemoryError:
+        torch.cuda.empty_cache()
+        logger.warning(f"{model_name}: a 4-tile forward ran out of GPU memory on {device}; running batch 1.")
+        return 1
+    except Exception as exc:  # noqa: BLE001 - the measurement must never block a model load
+        torch.cuda.empty_cache()
+        logger.warning(
+            f"{model_name}: could not measure the per-tile GPU cost on {device} ({type(exc).__name__}: {exc}); "
+            f"keeping seg_batch_size={requested}."
+        )
+        return requested
+    torch.cuda.empty_cache()
+    per_tile = (four - two) / 2
+    fixed = max(0.0, two - 2 * per_tile)
+    if engine:
+        per_tile *= TRT_TILE_COST_FACTOR
+        fixed += sum(p.numel() * p.element_size() for p in params_list) / 2**20
+    free, _total = torch.cuda.mem_get_info(device)
+    usable = (free + torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device)) / 2**20
+    batch = fit_seg_batch_size(requested, per_tile, fixed, usable)
+    detail = f"{usable:.0f} MB usable, {per_tile:.0f} MB per {bsize}x{bsize} tile, {fixed:.0f} MB fixed"
+    if batch < requested:
+        logger.warning(
+            f"{model_name}: seg_batch_size={requested} does not fit {device} ({detail}); running batch {batch}. "
+            f"The batch changes the network's rounding, so masks differ slightly from a batch-{requested} run; "
+            f"set seg_batch_size={batch} on every machine for identical results."
+        )
+    else:
+        logger.info(f"{model_name}: seg_batch_size={requested} fits {device} ({detail})")
+    return batch
 
 
 # ============================================================================

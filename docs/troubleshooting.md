@@ -379,6 +379,12 @@ RuntimeError: CUDA out of memory. Tried to allocate 2.00 GiB
 
 `seg_batch_size` (default 32) is the segmentation memory dial; 8 fits a 12 GB card
 (see [Performance Benchmark](performance-benchmark.md#batch-size-seg_batch_size-the-memory-dial)).
+When a model loads, BFS2 measures what one tile costs on that GPU and, if the batch does not fit,
+runs the largest power of two that does, logging `seg_batch_size=32 does not fit cuda:0 (...);
+running batch 16`. Measured network peaks on a 702x970x1014 lattice volume: cpsam 3.9 GB at
+batch 8, 5.6 GB at 16, 8.4 GB at 32; cpdino 3.3 GB at 8, 6.3 GB at 32. The batch changes the
+network's rounding slightly, so set one batch that fits every machine when masks must match
+across machines.
 
 **2. Reduce Concurrent GPU Tasks**
 

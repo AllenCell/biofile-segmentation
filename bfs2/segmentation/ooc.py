@@ -39,6 +39,7 @@ from typing import Any
 import numpy as np
 
 from bfs2.segmentation import band_run3d, blockwise_dynamics, ooc_input, ooc_masks, ooc_net, ooc_roi, ooc_store
+from bfs2.utils.trt_build_policy import fitted_batch_size
 
 logger = logging.getLogger(__name__)
 
@@ -671,6 +672,7 @@ def _segment(
     """
     import torch
 
+    batch_size = fitted_batch_size(model, batch_size)
     if anchor is not None:
         return _segment_anchored(
             model, inputs, comp, anchor=anchor, anisotropy=anisotropy, batch_size=batch_size, scratch=scratch,

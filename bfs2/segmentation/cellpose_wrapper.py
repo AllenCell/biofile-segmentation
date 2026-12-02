@@ -18,6 +18,7 @@ from bfs2.segmentation.band_run3d import Anchor
 from bfs2.segmentation.cellpose_eval import lean_eval_supported, run_cellpose_eval
 from bfs2.utils.gpu_scheduler import bind_gpu_device
 from bfs2.utils.torch_memory import release_torch_cuda_cache
+from bfs2.utils.trt_build_policy import fitted_batch_size
 
 logger = logging.getLogger(__name__)
 
@@ -260,6 +261,7 @@ def eval_3d_flows(
     >>> masks.shape
     (50, 512, 512)
     """
+    batch_size = fitted_batch_size(model, batch_size)
     if anisotropy is None:
         raise ValueError(
             "eval_3d_flows requires an explicit `anisotropy` value (= voxel_z_um / voxel_xy_um). "
@@ -451,6 +453,7 @@ def eval_2d_stitched(
     >>> masks.shape
     (50, 512, 512)
     """
+    batch_size = fitted_batch_size(model, batch_size)
     if anisotropy is None:
         raise ValueError(
             "eval_2d_stitched requires an explicit `anisotropy` value (= voxel_z_um / voxel_xy_um). "
@@ -610,6 +613,7 @@ def eval_3d_flows_for_resegmentation(
     >>> masks.shape
     (20, 100, 100)
     """
+    batch_size = fitted_batch_size(model, batch_size)
     if anisotropy is None:
         raise ValueError(
             "eval_3d_flows_for_resegmentation requires an explicit `anisotropy` value "

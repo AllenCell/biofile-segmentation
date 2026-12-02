@@ -1528,7 +1528,14 @@ DEFAULT_PARAMS = [
     {"Parameter": "seg_run_nuclei", "Value": "True", "Stage": "segment", "Description": "Run nuclei segmentation"},
     {"Parameter": "seg_run_cyto", "Value": "False", "Stage": "segment", "Description": "Run cell segmentation"},
     {"Parameter": "seg_downsample", "Value": "2", "Stage": "segment", "Description": "Downsample factor"},
-    {"Parameter": "seg_batch_size", "Value": "32", "Stage": "segment", "Description": "Batch size for inference"},
+    {
+        "Parameter": "seg_batch_size",
+        "Value": "32",
+        "Stage": "segment",
+        "Description": "Cellpose network batch (tiles per forward), the segmentation GPU memory dial. A GPU "
+        "that cannot hold it runs the largest power of two that fits instead, with a warning; the batch "
+        "changes the network's rounding slightly, so set one that fits every machine for identical masks",
+    },
     {
         "Parameter": "seg_batch_workers",
         "Value": "1",

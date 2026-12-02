@@ -191,6 +191,63 @@ def test_maybe_compile_model_passes_derived_channels_to_trt(monkeypatch):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("use_tensorrt", ["True", "False"])
+def test_a_cuda_model_builds_and_evaluates_at_the_batch_its_gpu_fits(monkeypatch, use_tensorrt):
+    """The fitted batch sizes the engine AND is stored on the model, where every eval caps its batch.
+
+    An engine's profile is [1, batch], so an eval at the CSV's larger batch would be rejected by it;
+    the eager path (TensorRT off or failed) needs the cap just as much on a small card.
+    """
+    import sys
+    import types
+
+    import bfs2.segmentation.orchestrator as mod
+    from bfs2.utils.trt_build_policy import fitted_batch_size
+
+    seen = {}
+
+    def _fake_compile(model, **kwargs):
+        seen.update(kwargs)
+        return model
+
+    fake = types.ModuleType("bfs2.segmentation.trt_compile")
+    fake.compile_model_trt = _fake_compile
+    monkeypatch.setitem(sys.modules, "bfs2.segmentation.trt_compile", fake)
+    fits = []
+    monkeypatch.setattr(
+        mod, "_fit_batch_to_device", lambda model, requested, *a, engine: fits.append((requested, engine)) or 8
+    )
+
+    class _Model:
+        backbone = "sam_vitl"
+        device = types.SimpleNamespace(type="cuda")
+
+    model = _Model()
+    out = mod._maybe_compile_model(model, {"seg_use_tensorrt": use_tensorrt, "seg_batch_size": "32"}, device_id=0)
+    assert out is model
+    assert fits == [(32, use_tensorrt == "True")]
+    assert fitted_batch_size(model, 32) == 8
+    assert seen.get("batch_size") == (8 if use_tensorrt == "True" else None)
+
+
+@pytest.mark.unit
+def test_a_cpu_model_is_not_fitted(monkeypatch):
+    import types
+
+    import bfs2.segmentation.orchestrator as mod
+    from bfs2.utils.trt_build_policy import SEG_BATCH_ATTR
+
+    monkeypatch.setattr(mod, "_fit_batch_to_device", lambda *a, **k: pytest.fail("fitted a CPU model"))
+
+    class _Model:
+        device = types.SimpleNamespace(type="cpu")
+
+    model = _Model()
+    assert mod._maybe_compile_model(model, {"seg_use_tensorrt": "True", "seg_batch_size": "32"}) is model
+    assert not hasattr(model, SEG_BATCH_ATTR)
+
+
+@pytest.mark.unit
 def test_critical_task_failure_raises_at_the_drain():
     """A failed task that produces required output must fail the run.
 
