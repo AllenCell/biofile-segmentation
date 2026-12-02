@@ -277,7 +277,9 @@ class TestClassShortcutsInTheViewer:
         inspector = self._viewer()
         inspector.set_class_shortcuts({"w": "prophase", "h": "metaphase"}, assigned.append)
 
-        inspector._viewer.bound["w"](inspector._viewer)
+        # Bindings are single-shot generators (napari 0.10 repeats plain callbacks):
+        # napari calls them and advances once on press.
+        next(inspector._viewer.bound["w"](inspector._viewer))
         assert assigned == ["prophase"]
 
     def test_every_template_key_is_bound(self):
@@ -295,7 +297,7 @@ class TestClassShortcutsInTheViewer:
             raise RuntimeError("session gone")
 
         inspector.set_class_shortcuts({"w": "prophase"}, explode)
-        inspector._viewer.bound["w"](inspector._viewer)  # must not propagate
+        next(inspector._viewer.bound["w"](inspector._viewer))  # must not propagate
 
     def test_shortcuts_are_rebound_when_the_viewer_is_rebuilt(self):
         """A closed-and-reopened window must not silently lose its keys."""

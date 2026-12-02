@@ -591,7 +591,7 @@ dependencies:
       - streamlit>=1.62
       # The pyside6 extra selects napari's LGPL Qt binding; plain `napari`
       # ships none, and napari[all]/napari[pyqt] would pull GPL-3.0 PyQt6.
-      - napari[pyside6]>=0.9,<0.10
+      - napari[pyside6]>=0.10,<0.11
       - PySide6>=6.10,!=6.11.0,!=6.11.1,<=6.12.0
 ```
 
@@ -612,7 +612,7 @@ dependencies:
       - cupy-cuda13x>=14.2,<15     # GPU acceleration (CUDA 13.x)
       - cellpose>=4.2.1.1,<5
       - streamlit>=1.62
-      - napari[pyside6]>=0.9,<0.10
+      - napari[pyside6]>=0.10,<0.11
       - PySide6>=6.10,!=6.11.0,!=6.11.1,<=6.12.0
 ```
 

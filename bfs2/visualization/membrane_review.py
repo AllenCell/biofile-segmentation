@@ -6,6 +6,7 @@ from pathlib import Path
 
 from bfs2.utils.xp import get_array_module
 from bfs2.visualization.membrane_review_data import STATES, ReviewTable, load_manifest
+from bfs2.visualization.napari_keys import single_shot
 
 xp = get_array_module("numpy")
 
@@ -161,9 +162,9 @@ class MembraneReviewer:
             return run
 
         for key, callback in self.bindings.items():
-            self.viewer.bind_key(key, handler(callback), overwrite=True)
+            self.viewer.bind_key(key, single_shot(handler(callback)), overwrite=True)
             for layer in self.viewer.layers:
-                layer.bind_key(key, handler(callback), overwrite=True)
+                layer.bind_key(key, single_shot(handler(callback)), overwrite=True)
 
     def error(self, exc):
         self.feedback.setText(f"NOT SAVED: {exc}")
