@@ -90,6 +90,7 @@ def _pytorch_predictor(device: str = "cuda:0", batch: int = 4):
     predictor.inference_args = {"roi_size": ROI, "sw_batch_size": batch, "overlap": 0.25}
     predictor._pytorch_patch_mb = None
     predictor._pytorch_batch_logged = None
+    predictor.in_channels = 1
     return predictor
 
 

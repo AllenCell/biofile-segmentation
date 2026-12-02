@@ -72,7 +72,7 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **895** — io: 22, preprocessing: 94, denoise: 71, segment: 231, track: 116, features: 102, analytics: 3, visualization: 69, classification: 34, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 15, plugins: 1, postprocess: 50, profiling: 18, qc: 21, state: 1_
+_Total parameters: **896** — io: 22, preprocessing: 95, denoise: 71, segment: 231, track: 116, features: 102, analytics: 3, visualization: 69, classification: 34, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 15, plugins: 1, postprocess: 50, profiling: 18, qc: 21, state: 1_
 
 ## I/O & Input Selection
 
@@ -105,7 +105,7 @@ _22 parameter(s) in stage `io`._
 
 ## Preprocessing
 
-_94 parameter(s) in stage `preprocessing`._
+_95 parameter(s) in stage `preprocessing`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -177,6 +177,7 @@ _94 parameter(s) in stage `preprocessing`._
 | `label_free_backend` | `tensorrt` | Label-free inference backend (pytorch or tensorrt). tensorrt uses an engine only after it matches PyTorch in a post-build check, and runs on PyTorch when TensorRT, CUDA or a verified engine is unavailable |
 | `label_free_model_dir` | `models/labelfree` | Directory containing label-free model subdirectories |
 | `lf_model_voxel_z_um` | `_(empty)_` | Z spacing (um) the label-free model was trained at (e.g. 0.5). When it differs from voxel_z_um, the brightfield stack is resampled along z (linear) to this spacing before prediction and the prediction is resampled back to the stack's planes. Empty = predict at the stack's own z spacing |
+| `lf_temporal_context` | `0` | Brightfield frames the label-free model takes on each side of a timepoint (k): the model sees t-k..t+k of the same scene as input channels, the edge frame repeated at the first and last timepoint. Must equal the checkpoint's (bfs train_labelfree --temporal-context); a mismatch is refused. 0 = the frame alone |
 | `lf_roi_size` | `_(empty)_` | Label-free inference patch size (e.g., 32,256,256). Empty = use model config default. |
 | `lf_sw_batch_size` | `4` | Sliding window batch size for label-free inference (higher = faster TRT, more VRAM) |
 | `lf_overlap` | `0.25` | Sliding window overlap ratio (0.0-0.5, higher = better stitching, slower) |

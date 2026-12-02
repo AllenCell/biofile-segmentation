@@ -22,6 +22,7 @@ drop-in for the inference path (:class:`LabelFreePredictor`).
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -59,6 +60,8 @@ class CheckpointArch:
     backbone_cfg: dict
     inference_args: dict = field(default_factory=dict)
     task_heads_cfg: dict = field(default_factory=dict)
+    # Brightfield frames on each side of t the model takes (hyper_parameters.temporal_context).
+    temporal_context: int = 0
 
 
 def _register_resolvers() -> None:
@@ -101,6 +104,7 @@ def read_checkpoint_arch(ckpt_path: str | Path) -> CheckpointArch:
         backbone_cfg=backbone_cfg,
         inference_args=_to_container(hp.get("inference_args", {})) or {},
         task_heads_cfg=_to_container(hp.get("task_heads", {})) or {},
+        temporal_context=int(hp.get("temporal_context") or 0),
     )
 
 
@@ -138,27 +142,31 @@ def emit_inference_config(
     overlap: float,
     sw_batch_size: int,
     mode: str = "gaussian",
+    temporal_context: int = 0,
 ) -> Path:
     """Write a hydra-style ``config.yaml`` reconstructing the trained model for inference.
 
     Reuses the backbone config from the source checkpoint and uses a ``torch.nn.Identity``
     task head (the label-free head has no learnable params), so ``LabelFreePredictor`` can
     load the model with only ``monai`` + ``torch`` (or ``cyto_dl`` for custom backbones).
+    ``temporal_context`` k > 0 is written as ``model.temporal_context``, which is what an epoch
+    snapshot (weights only) loaded beside this config is checked against.
     """
     from omegaconf import OmegaConf
 
-    cfg = {
-        "model": {
-            "backbone": dict(backbone_cfg),
-            "task_heads": {HEAD_NAME: {"_target_": "torch.nn.Identity"}},
-            "inference_args": {
-                "roi_size": list(roi_size),
-                "overlap": overlap,
-                "sw_batch_size": sw_batch_size,
-                "mode": mode,
-            },
-        }
+    model: dict = {
+        "backbone": dict(backbone_cfg),
+        "task_heads": {HEAD_NAME: {"_target_": "torch.nn.Identity"}},
+        "inference_args": {
+            "roi_size": list(roi_size),
+            "overlap": overlap,
+            "sw_batch_size": sw_batch_size,
+            "mode": mode,
+        },
     }
+    if temporal_context:
+        model["temporal_context"] = int(temporal_context)
+    cfg = {"model": model}
     output_path.parent.mkdir(parents=True, exist_ok=True)
     OmegaConf.save(OmegaConf.create(cfg), str(output_path))
     return output_path
@@ -204,3 +212,59 @@ def resolve_roi_size(backbone_cfg: dict, inference_args: dict, override: tuple[i
                 f"{tuple(factors)}; each dim (Z, Y, X) must be a multiple of its factor."
             )
     return roi
+
+
+def plan_input_inflation(
+    have: Mapping[str, Sequence[int]], want: Mapping[str, Sequence[int]], n_frames: int
+) -> list[str]:
+    """Weights of a single-frame checkpoint that read the input and must widen to ``n_frames`` channels.
+
+    ``have`` and ``want`` map state-dict keys to shapes: the checkpoint's and the ``n_frames``-input
+    model's. A key needs inflating when its shape is ``(out, 1, ...)`` and the model's is
+    ``(out, n_frames, ...)`` -- for a residual DynUNet the input block's first convolution and its
+    1x1 residual projection; every other weight sees features, not frames, and keeps its shape.
+
+    Raises:
+        ValueError: When a weight differs in any other way, or no weight reads the input: the
+            checkpoint is not a single-frame model of the same architecture.
+    """
+    keys: list[str] = []
+    for key, shape in have.items():
+        target = want.get(key)
+        if target is None or tuple(target) == tuple(shape):
+            continue
+        if (
+            len(shape) == len(target) >= 2
+            and shape[1] == 1
+            and target[1] == n_frames
+            and shape[0] == target[0]
+            and tuple(shape[2:]) == tuple(target[2:])
+        ):
+            keys.append(key)
+            continue
+        raise ValueError(
+            f"Cannot initialize a {n_frames}-frame label-free model from this checkpoint: weight {key} has shape "
+            f"{tuple(shape)}, the model needs {tuple(target)}. Initialize from a single-frame checkpoint of the "
+            f"same architecture, or from one trained with the same --temporal-context."
+        )
+    if not keys:
+        raise ValueError(
+            f"Cannot initialize a {n_frames}-frame label-free model from this checkpoint: none of its weights "
+            f"reads a single input channel. Initialize from a single-frame checkpoint of the same architecture."
+        )
+    return keys
+
+
+def inflate_input_weights(state: dict, keys: Sequence[str], temporal_context: int) -> None:  # pragma: no cover - torch
+    """Widen ``keys`` in place to ``2k+1`` input channels: the weights in the centre (frame t), zeros elsewhere.
+
+    The inflated model's output equals the single-frame model's at initialization: the frames
+    around t start with zero weight, and training learns to use them.
+    """
+    for key in keys:
+        weight = state[key]
+        shape = list(weight.shape)
+        shape[1] = 2 * temporal_context + 1
+        inflated = weight.new_zeros(shape)
+        inflated[:, temporal_context] = weight[:, 0]
+        state[key] = inflated

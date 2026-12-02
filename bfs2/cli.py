@@ -1802,6 +1802,7 @@ class BFS2CLI:
         roi_size: str = "",
         overlap: float = 0.25,
         sw_batch_size: int = 4,
+        temporal_context: int = 0,
         patch_sampling: str = "tile",
         tile_overlap: float = 0.5,
         gpu_resident_stacks: bool = True,
@@ -1921,6 +1922,12 @@ class BFS2CLI:
             roi_size: Comma-separated 3D patch size "Z,Y,X" (empty = checkpoint/default roi).
             overlap: Sliding-window overlap for held-out inference.
             sw_batch_size: Sliding-window batch size for held-out inference.
+            temporal_context: Brightfield frames on each side of a timepoint the model takes as
+                extra input channels (t-k..t+k of the same scene; the edge frame repeats at the
+                first/last timepoint). Every stem needs its neighbouring timepoints in its
+                brightfield folder, else training is refused. A single-frame --init is inflated
+                (neighbour weights start at zero). Predict with lf_temporal_context set to the
+                same k. 0 = the frame alone.
             patch_sampling: "tile" (GPU-resident full-coverage z-stack tiling) or "random"
                 (legacy per-epoch random crops, for A/B comparison).
             tile_overlap: Tile-start overlap fraction in [0, 1) for patch_sampling="tile".
@@ -2132,6 +2139,7 @@ class BFS2CLI:
             roi_size=roi_tuple,
             overlap=overlap,
             sw_batch_size=sw_batch_size,
+            temporal_context=temporal_context,
             patch_sampling=as_literal(
                 patch_sampling,
                 (
@@ -2331,6 +2339,7 @@ class BFS2CLI:
         seg_eval_out_min_mode_offset_bins: int = 0,
         overlap: float = 0.25,
         sw_batch_size: int = 4,
+        temporal_context: int = 0,
         msssim_weight: float = 0.1,
         msssim_warmup_epochs: float = 0.0,
         grad_weight: float = 0.5,
@@ -2387,6 +2396,8 @@ class BFS2CLI:
             output_dir: Output directory (default: project).
             model_name: Base name for the selection run.
             roi_size: Comma-separated 3D patch size "Z,Y,X" (empty = checkpoint/default).
+            temporal_context: Brightfield frames on each side of t every candidate takes (as for
+                train_labelfree; single-frame checkpoints are inflated). 0 = the frame alone.
             patch_sampling/tile_overlap/gpu_resident_stacks/prefetch: Tiled-training data path
                 applied to every candidate (see `bfs train_labelfree`).
             augment/aug_gamma/aug_flip/aug_rot90/aug_noise_std: On-GPU augmentation applied to
@@ -2592,6 +2603,7 @@ class BFS2CLI:
             seg_eval_out_min_mode_offset_bins=seg_eval_out_min_mode_offset_bins,
             overlap=overlap,
             sw_batch_size=sw_batch_size,
+            temporal_context=temporal_context,
             msssim_weight=msssim_weight,
             msssim_warmup_epochs=msssim_warmup_epochs,
             grad_weight=grad_weight,

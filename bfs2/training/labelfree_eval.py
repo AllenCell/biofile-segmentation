@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from bfs2.training.labelfree_trainer import LFSourcePair, _load_volume, zscore
+from bfs2.training.labelfree_trainer import LFSourcePair, _load_volume, load_lf_input, zscore
 from bfs2.utils.logging_setup import get_logger
 
 logger = get_logger(__name__)
@@ -227,9 +227,9 @@ def evaluate_labelfree(
     per_volume: list[dict[str, float]] = []
     z_rows: list[tuple] = []
     for pair in test_pairs:
-        x = zscore(_load_volume(pair.input_path))
+        x = load_lf_input(pair)  # (Z, Y, X), or (C, Z, Y, X) with temporal context
         y = zscore(_load_volume(pair.target_path))
-        tensor = torch.from_numpy(x)[None, None].to(device)  # (1, 1, Z, Y, X)
+        tensor = torch.from_numpy(x if x.ndim == 4 else x[None])[None].to(device)  # (1, C, Z, Y, X)
         with torch.no_grad():
             with torch.amp.autocast("cuda", enabled=use_amp and device.type == "cuda"):
                 out = _sliding_window_inference(

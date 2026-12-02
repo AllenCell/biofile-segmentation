@@ -1079,6 +1079,44 @@ _lf_prediction_cache: dict[str, dict] = {}
 _lf_prediction_lock = threading.Lock()
 
 
+def load_lf_preview_input(
+    file_path: str,
+    timepoint: int,
+    bf_channel: int,
+    scene: int,
+    temporal_context: int,
+    zstack_loader,
+    window: tuple[int, int] | None = None,
+) -> np.ndarray | None:
+    """Brightfield input for a label-free preview: frame ``timepoint`` (0-based), or t-k..t+k stacked.
+
+    With temporal context k the frames come from the same file and scene, the edge frame repeated
+    at the file's first and last timepoint, or at ``window``'s (0-based, inclusive: a run's
+    tp_range) as the preprocessing run does. ``None`` when a frame cannot be read, or the file's
+    metadata does not give its timepoint count.
+    """
+    from bfs2.preprocessing.label_free_temporal import load_context_frames
+
+    if not temporal_context:
+        return zstack_loader(file_path, timepoint, bf_channel, scene)
+    # Keyed like every other metadata lookup, so a changed TIFF-folder layout cannot reuse an old timepoint count.
+    try:
+        nd2_mode = get_state("nd2_reader_mode") or "nd2_direct"
+    except Exception:  # noqa: BLE001 - no Streamlit session in a background crop thread
+        nd2_mode = "nd2_direct"
+    meta = get_cached_metadata(file_path, nd2_mode, _current_tiff_layout_sig(file_path)) or {}
+    n_timepoints = int(meta.get("num_timepoints") or 0)
+    if n_timepoints < 1:
+        print(f"[CROP LF] lf_temporal_context={temporal_context} needs the timepoint count of {file_path}; none found")
+        return None
+    first, last = 0, n_timepoints - 1
+    if window is not None:
+        first, last = max(first, window[0]), min(last, window[1])
+    return load_context_frames(
+        lambda t: zstack_loader(file_path, t, bf_channel, scene), timepoint, temporal_context, first, last
+    )
+
+
 def _run_lf_prediction_cached(
     file_path: str,
     timepoint: int,
@@ -1094,16 +1132,23 @@ def _run_lf_prediction_cached(
 
     Returns dict mapping model name -> predicted volume, or None on error.
     """
+    from bfs2.preprocessing.label_free_temporal import resolve_lf_temporal_context
     from bfs2.preprocessing.label_free_z_resample import resolve_lf_z_resample_factor
 
     try:
         z_resample_factor = resolve_lf_z_resample_factor(params)
+        temporal_context = resolve_lf_temporal_context(params)
     except ValueError as e:
         print(f"[CROP LF] {e}")
         return None
 
     # Check module-level cache first (thread-safe; session_state inaccessible from threads)
     cache_key = f"_lf_crop_cache_{file_path}_{timepoint}_{scene}_{z_resample_factor}"
+    if temporal_context:
+        cache_key += f"_tc{temporal_context}"
+    lf_selection = str(get_param(params, "lf_models_to_run", "both")).strip().lower()
+    if lf_selection not in ("both", "all"):
+        cache_key += f"_{lf_selection}"
     with _lf_prediction_lock:
         cached = _lf_prediction_cache.get(cache_key)
     if cached is not None:
@@ -1113,6 +1158,7 @@ def _run_lf_prediction_cached(
     from bfs2.preprocessing.label_free_prediction import (
         LabelFreePredictor,
         discover_models,
+        select_models_to_run,
     )
 
     bf_ch = int(get_param(params, "bf_channel_index", -1))
@@ -1126,7 +1172,7 @@ def _run_lf_prediction_cached(
     # Load brightfield volume
     print(f"[CROP LF] Loading brightfield C={bf_ch}, T={timepoint}, S={scene}")
     loader = zstack_loader if zstack_loader is not None else get_cached_zstack_for_crop
-    bf_vol = loader(file_path, timepoint, bf_ch, scene)
+    bf_vol = load_lf_preview_input(file_path, timepoint, bf_ch, scene, temporal_context, loader)
     if bf_vol is None:
         print("[CROP LF] Failed to load brightfield volume")
         return None
@@ -1153,7 +1199,10 @@ def _run_lf_prediction_cached(
         gpu_devices = list(range(n_gpus)) if n_gpus > 0 else []
 
         # Cache loaded predictors in module-level dict (thread-safe) to avoid reloading from disk
-        _predictor_cache_key = f"_lf_predictors_{model_path}_{variant}_{backend}_{n_gpus}_{z_resample_factor}"
+        _predictor_cache_key = (
+            f"_lf_predictors_{model_path}_{variant}_{backend}_{n_gpus}_{z_resample_factor}_tc{temporal_context}"
+            f"_{lf_selection}"
+        )
         with _lf_predictor_lock:
             predictors = _lf_predictor_cache.get(_predictor_cache_key)
         if predictors is None:
@@ -1170,6 +1219,9 @@ def _run_lf_prediction_cached(
                     variant = detected[0]
                     print(f"[CROP LF] Auto-detected variant: {variant}")
                     configs = discover_models(model_path, variant=variant)
+            # Only the compartments the run predicts: a model trained with another temporal context
+            # refuses to load, and one the run does not use must not take the preview down with it.
+            configs = select_models_to_run(configs, lf_selection)
             if not configs:
                 print(f"[CROP LF] No models found in {model_path}")
                 return None
@@ -1187,6 +1239,7 @@ def _run_lf_prediction_cached(
                     overlap=0.25,
                     sw_batch_size=4,
                     z_resample_factor=z_resample_factor,
+                    temporal_context=temporal_context,
                 )
             with _lf_predictor_lock:
                 lru_put(_lf_predictor_cache, _predictor_cache_key, predictors, _LF_PREDICTOR_CACHE_MAX)

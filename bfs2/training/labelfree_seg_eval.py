@@ -524,6 +524,7 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
     nuclei_channel_index: int = 1,
     downsample: int = 1,
     cellpose_kwargs: dict[str, Any] | None = None,
+    temporal_context: int = 0,
 ) -> LFSegEvalOutcome:
     """Synthesize nuclei from brightfield, segment, and benchmark vs ground-truth masks.
 
@@ -548,6 +549,7 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
     from cellpose import metrics
 
     from bfs2.preprocessing.label_free_prediction import LabelFreePredictor, _find_checkpoint_file
+    from bfs2.preprocessing.label_free_temporal import stack_frames
     from bfs2.training.labelfree_trainer import _load_volume
 
     if not test_pairs:
@@ -581,6 +583,7 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
         overlap=overlap,
         sw_batch_size=sw_batch_size,
         use_amp=use_amp,
+        temporal_context=temporal_context,
     )
 
     gt_list: list[np.ndarray] = []
@@ -602,8 +605,13 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
                 logger.warning("No ground-truth mask found for %s; skipping in seg eval.", pair.stem)
                 continue
 
-            # Brightfield -> predicted nuclei (float32) via the production label-free path.
-            brightfield = _load_volume(pair.input_path)
+            # Brightfield -> predicted nuclei (float32) via the production label-free path; with
+            # temporal context the frames t-k..t+k, oldest first.
+            brightfield = (
+                stack_frames([_load_volume(p) for p in pair.context_paths], [p.name for p in pair.context_paths])
+                if pair.context_paths
+                else _load_volume(pair.input_path)
+            )
             pred_float = predictor.predict(brightfield, return_float=True)
 
             # Fix the contrast stretch on the first volume, then reuse (constant for dataset).
@@ -1083,6 +1091,7 @@ def run_training_seg_eval(
             nuclei_channel_index=cfg.nuclei_channel_index,
             downsample=cfg.downsample,
             cellpose_kwargs=cfg.cell_cellpose_kwargs if request.compartment == "cell" else cfg.nuclei_cellpose_kwargs,
+            temporal_context=int(getattr(request, "temporal_context", 0)),
         )
         for key, path in (
             ("accuracy_vs_iou", outcome.accuracy_vs_iou_csv),

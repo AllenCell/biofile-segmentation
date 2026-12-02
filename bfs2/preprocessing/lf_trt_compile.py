@@ -133,10 +133,13 @@ def _gpu_cache_subdir(device_id: int = 0) -> str:
         return "trt_engines_unknown"
 
 
-def _plan_filename(roi_size: list[int], precision: str, model_name: str, max_batch_size: int) -> str:
-    """Build a unique .plan filename encoding roi_size and precision."""
+def _plan_filename(
+    roi_size: list[int], precision: str, model_name: str, max_batch_size: int, in_channels: int = 1
+) -> str:
+    """Build a unique .plan filename encoding roi_size, precision and (past one) the input channels."""
     roi_str = "x".join(str(s) for s in roi_size)
-    return f"lf_{model_name}_{roi_str}_{precision}_b{max_batch_size}_v{LF_TRT_ENGINE_VERSION}.plan"
+    channels = f"_c{in_channels}" if in_channels != 1 else ""
+    return f"lf_{model_name}_{roi_str}{channels}_{precision}_b{max_batch_size}_v{LF_TRT_ENGINE_VERSION}.plan"
 
 
 class _DynUNetWrapper(nn.Module):
@@ -263,8 +266,11 @@ def _torchtrt_module_path(
     precision: str,
     model_name: str,
     max_batch_size: int,
+    in_channels: int = 1,
 ) -> Path:
-    stem = _plan_filename(roi_size, precision, f"{model_name}_torchtrt", max_batch_size).replace(".plan", "")
+    stem = _plan_filename(roi_size, precision, f"{model_name}_torchtrt", max_batch_size, in_channels).replace(
+        ".plan", ""
+    )
     return cache_dir / f"{stem}.pt2"
 
 
@@ -306,6 +312,7 @@ def _compile_with_torch_tensorrt(
     device: torch.device,
     model_name: str,
     max_batch_size: int,
+    in_channels: int = 1,
 ) -> nn.Module | None:
     """Compile with Torch-TensorRT Dynamo and cache the exported program."""
     if not _should_use_torch_tensorrt():
@@ -323,7 +330,7 @@ def _compile_with_torch_tensorrt(
 
     torch.cuda.set_device(device)
     input_dtype = torch.float16 if precision == "fp16" else torch.float32
-    module_path = _torchtrt_module_path(cache_dir, roi_size, precision, model_name, max_batch_size)
+    module_path = _torchtrt_module_path(cache_dir, roi_size, precision, model_name, max_batch_size, in_channels)
     cached_module = _load_cached_torchtrt_module(module_path, device=device, input_dtype=input_dtype)
     if cached_module is not None:
         return cached_module
@@ -334,9 +341,9 @@ def _compile_with_torch_tensorrt(
     wrapper = _DynUNetWrapper(copy.deepcopy(model)).to(device=device, dtype=input_dtype).eval()
     input_spec = [
         torch_tensorrt.Input(
-            min_shape=(1, 1, *roi_size),
-            opt_shape=(max_batch_size, 1, *roi_size),
-            max_shape=(max_batch_size, 1, *roi_size),
+            min_shape=(1, in_channels, *roi_size),
+            opt_shape=(max_batch_size, in_channels, *roi_size),
+            max_shape=(max_batch_size, in_channels, *roi_size),
             dtype=input_dtype,
         )
     ]
@@ -354,7 +361,7 @@ def _compile_with_torch_tensorrt(
         truncate_double=True,
         immutable_weights=True,
     )
-    dummy_input = torch.randn(1, 1, *roi_size, device=device, dtype=input_dtype)
+    dummy_input = torch.randn(1, in_channels, *roi_size, device=device, dtype=input_dtype)
     try:
         module_path.parent.mkdir(parents=True, exist_ok=True)
         torch_tensorrt.save(
@@ -527,6 +534,7 @@ def _export_onnx_3d(
     roi_size: list[int],
     device: torch.device,
     precision: str,
+    in_channels: int = 1,
 ) -> None:
     """Export label-free model to ONNX in the engine precision, dynamic spatial axes.
 
@@ -542,7 +550,7 @@ def _export_onnx_3d(
         raise ValueError(f"Unsupported TensorRT precision: {precision}. Use one of {sorted(_EXPORT_DTYPES)}")
     # Cast a copy: the caller reuses `model` for the next (fp32) candidate.
     wrapper = _DynUNetWrapper(copy.deepcopy(model)).to(device=device, dtype=dtype).eval()
-    dummy = torch.randn(1, 1, *roi_size, device=device, dtype=dtype)
+    dummy = torch.randn(1, in_channels, *roi_size, device=device, dtype=dtype)
 
     onnx_path.parent.mkdir(parents=True, exist_ok=True)
     with torch.no_grad(), KeepOpsInFp32(_fp32_export_funcs()):
@@ -737,6 +745,7 @@ def _verify_trt_engine_3d(
     precision: str,
     overlap: float,
     sw_batch_size: int,
+    in_channels: int = 1,
 ) -> tuple[bool, dict[str, float]]:
     """Compare TRT and PyTorch on both a single patch and a stitched volume.
 
@@ -748,9 +757,9 @@ def _verify_trt_engine_3d(
     wrapper = _DynUNetWrapper(reference_model).to(device=device, dtype=torch.float32).eval()
     torch.manual_seed(0)
 
-    patch_input = torch.randn(1, 1, *roi_size, device=device, dtype=torch.float32)
+    patch_input = torch.randn(1, in_channels, *roi_size, device=device, dtype=torch.float32)
     volume_shape = [r + max(4, r // 2) for r in roi_size]
-    volume_input = torch.randn(1, 1, *volume_shape, device=device, dtype=torch.float32)
+    volume_input = torch.randn(1, in_channels, *volume_shape, device=device, dtype=torch.float32)
 
     with torch.no_grad():
         pytorch_patch, patch_peak_mb = _peak_mb(lambda: wrapper(patch_input), device)
@@ -802,12 +811,14 @@ def _save_metadata(
     roi_size: list[int],
     precision: str,
     device_id: int = 0,
+    in_channels: int = 1,
 ) -> None:
     """Save metadata JSON alongside the .plan file for cache-first loading."""
     meta = {
         "inference_args": inference_args,
         "head_names": head_names,
         "roi_size": roi_size,
+        "in_channels": in_channels,
         "precision": precision,
         "engine_version": LF_TRT_ENGINE_VERSION,
         "gpu": _gpu_cache_subdir(device_id),
@@ -832,6 +843,7 @@ def compile_lf_model_trt(
     precision: str = "fp16",
     model_name: str = "dynunet",
     allow_build: bool = True,
+    in_channels: int = 1,
 ) -> nn.Module | None:
     """Build or load a cached TRT engine for a label-free DynUNet model.
 
@@ -861,6 +873,8 @@ def compile_lf_model_trt(
         (returns None, so the caller can use PyTorch). ``LabelFreePredictor`` loads
         with False and calls again with True on the first prediction, so loading a
         model never blocks on a multi-minute build.
+    in_channels : int
+        Input channels of the model: 2k+1 brightfield frames for temporal context k.
     """
     from bfs2.segmentation.trt_compile import warn_trt_unavailable_once
 
@@ -895,6 +909,7 @@ def compile_lf_model_trt(
                 candidate_precision,
                 model_name,
                 max_batch_size,
+                in_channels,
             )
             if not allow_build and not plan_path.exists():
                 logger.info(
@@ -912,6 +927,7 @@ def compile_lf_model_trt(
                 device=device,
                 model_name=model_name,
                 max_batch_size=max_batch_size,
+                in_channels=in_channels,
             )
             if torchtrt_module is not None:
                 ok, stats = _verify_trt_engine_3d(
@@ -922,6 +938,7 @@ def compile_lf_model_trt(
                     precision=candidate_precision,
                     overlap=overlap,
                     sw_batch_size=sw_batch_size,
+                    in_channels=in_channels,
                 )
                 logger.info(
                     "Torch-TensorRT verification (%s): patch_max=%.4f patch_mean=%.6f volume_max=%.4f volume_mean=%.6f",
@@ -944,6 +961,7 @@ def compile_lf_model_trt(
                     candidate_precision,
                     model_name,
                     max_batch_size,
+                    in_channels,
                 )
                 _remove_cached_torchtrt_module(module_path)
 
@@ -972,7 +990,7 @@ def compile_lf_model_trt(
                         )
                         onnx_path = engine_dir / plan_path.name.replace(".plan", ".onnx")
                         try:
-                            _export_onnx_3d(export_model, onnx_path, roi_size, device, candidate_precision)
+                            _export_onnx_3d(export_model, onnx_path, roi_size, device, candidate_precision, in_channels)
                             # Return the ONNX-export copy's cached blocks to the driver
                             # so the builder can use them.
                             gc.collect()
@@ -996,6 +1014,7 @@ def compile_lf_model_trt(
                 precision=candidate_precision,
                 overlap=overlap,
                 sw_batch_size=sw_batch_size,
+                in_channels=in_channels,
             )
             logger.info(
                 "LF TRT verification (%s): patch_max=%.4f patch_mean=%.6f volume_max=%.4f volume_mean=%.6f",
@@ -1008,7 +1027,9 @@ def compile_lf_model_trt(
             if ok:
                 if built_this_run:
                     try:
-                        _save_metadata(plan_path, inference_args, head_names, roi_size, candidate_precision, device_id)
+                        _save_metadata(
+                            plan_path, inference_args, head_names, roi_size, candidate_precision, device_id, in_channels
+                        )
                     except Exception as meta_err:
                         logger.warning("TRT engine verified but metadata write failed: %s", meta_err)
                 return trt_module

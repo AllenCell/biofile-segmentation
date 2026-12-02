@@ -16,6 +16,7 @@ from bfs2.adapters import params_to_preprocess_request
 from bfs2.adapters.params_adapter import preprocessing_steps_enabled
 from bfs2.config.param_resolution import label_free_channel_indices
 from bfs2.preprocessing.channel_alignment import generate_channel_alignment, resolve_alignment_channels
+from bfs2.preprocessing.label_free_temporal import resolve_lf_temporal_context
 from bfs2.preprocessing.label_free_z_resample import params_with_rows_voxel_z_um, resolve_lf_z_resample_factor
 from bfs2.utils.folder_naming import (
     get_input_source_display_name,
@@ -76,16 +77,40 @@ def _cached_detect_gpus():
 def _float_stats_params(params: dict, row: Mapping | None) -> dict | None:
     """Params for Generate Float Stats with the selected row's z spacing, or ``None`` after showing why not.
 
-    An invalid ``lf_model_voxel_z_um`` (or a row layout it cannot use) raises ``ValueError``; shown here
-    with ``st.error`` so the page keeps rendering instead of dying on the button press.
+    An invalid ``lf_model_voxel_z_um`` or ``lf_temporal_context`` (or a row layout it cannot use) raises
+    ``ValueError``; shown here with ``st.error`` so the page keeps rendering instead of dying on the
+    button press.
     """
     try:
         scene_params = params_with_rows_voxel_z_um(params, [row] if row is not None else [])
         resolve_lf_z_resample_factor(scene_params)
+        resolve_lf_temporal_context(scene_params)
     except ValueError as e:
         st.error(f"Cannot generate float stats: {e}")
         return None
     return scene_params
+
+
+def _stats_timepoints(params: dict, row: Mapping | None) -> tuple[int, tuple[int, int] | None]:
+    """The first timepoint and 1-based ``tp_range`` window Generate Float Stats reads for the selected row.
+
+    A row's ``tp_start``/``tp_end`` replace the project ``tp_range`` in its run (``row_tp_range``), so the
+    stats take the row's range too: with temporal context the window's edge timepoints repeat their own
+    frame, and a wider window would give them neighbours the run never sees. ``(0, None)`` without a range.
+    """
+    from bfs2.preprocessing.orchestrator import row_tp_range
+
+    tp_range = (row_tp_range(row) if row is not None else None) or str(get_param(params, "tp_range", "")).strip()
+    try:
+        first_tp = int(tp_range.split("-")[0])
+    except ValueError:
+        return 0, None
+    if not first_tp:
+        return 0, None
+    try:
+        return first_tp, (first_tp, int(tp_range.split("-")[-1]))
+    except ValueError:
+        return first_tp, None  # an unparseable end: clamp to the file's own timepoints
 
 
 def build_label_free_request_kwargs(params: dict) -> dict:
@@ -190,6 +215,7 @@ _PREPROCESSING_PARAM_WIDGET_KEYS = [
     "lf_model_variant",
     "label_free_backend",
     "lf_model_voxel_z_um",
+    "lf_temporal_context",
     "lf_roi_size",
     "lf_sw_batch_size",
     "lf_overlap",
@@ -2907,6 +2933,19 @@ def render_label_free_tab(params: dict):
         "own z spacing.",
     )
 
+    sm.number_input(
+        "Temporal context (frames each side)",
+        "lf_temporal_context",
+        default=0,
+        min_value=0,
+        max_value=5,
+        step=1,
+        help="Brightfield frames the model takes on each side of a timepoint: k = 1 predicts from "
+        "t-1, t and t+1 of the same scene, the edge frame repeated at the first and last timepoint. "
+        "Must equal the checkpoint's (bfs train_labelfree --temporal-context); a mismatch is refused. "
+        "0 = the frame alone.",
+    )
+
     # ---- Performance Tuning ----
     with st.expander("Performance Tuning", expanded=False):
         st.caption(
@@ -3013,15 +3052,6 @@ def render_label_free_tab(params: dict):
     if not scene_options:
         scene_options = [0]
 
-    # First timepoint from tp_range (same logic as orchestrator)
-    tp_range_str = str(get_param(params, "tp_range", "")).strip()
-    first_tp = 0
-    if tp_range_str:
-        try:
-            first_tp = int(tp_range_str.split("-")[0])
-        except (ValueError, IndexError):
-            pass
-
     # Look for existing stats in LabelFree output (for Load button).
     # Mirror the orchestrator, which writes to LabelFree{crop_suffix}; fall back
     # to the plain folder so older non-crop output still loads.
@@ -3108,7 +3138,9 @@ def render_label_free_tab(params: dict):
             parse_lf_tuning_params,
             select_models_to_run,
         )
-        from bfs2.ui.streamlit_app.pages.load_data import get_cached_zstack_for_crop
+        from bfs2.preprocessing.label_free_temporal import read_brightfield_input, temporal_context_paths
+        from bfs2.preprocessing.orchestrator import _lf_source_timepoints
+        from bfs2.ui.streamlit_app.pages.load_data import get_cached_zstack_for_crop, load_lf_preview_input
 
         model_dir = Path(get_param(params, "label_free_model_dir", "models/labelfree"))
         if not model_dir.is_absolute() and not model_dir.exists():
@@ -3133,6 +3165,7 @@ def render_label_free_tab(params: dict):
             st.error("No label-free models found")
         elif (lf_params := _float_stats_params(params, rows_by_scene.get(selected_scene))) is not None:
             bf_load_path = resolved_paths_by_scene.get(selected_scene, raw_path)
+            first_tp, tp_window = _stats_timepoints(params, rows_by_scene.get(selected_scene))
             raw_stem = Path(bf_load_path).stem
             # Mirror the orchestrator's Raw-folder resolution (Raw{suffix} →
             # Raw_Crop → Raw) and glob for the brightfield TIF, so cropped
@@ -3146,13 +3179,28 @@ def render_label_free_tab(params: dict):
                 bf_ch,
                 first_tp,
             )
+            # Patch size, batch, overlap and temporal context must match the preprocessing run: the
+            # model normalizes per patch, so stats from a different patch size (or from other
+            # input frames) describe a different output distribution than the one being rescaled.
+            # lf_params carries the selected row's TIFF-layout z spacing, as the run uses.
+            lf_tuning = parse_lf_tuning_params(lf_params)
             with st.spinner(f"Loading BF (C{bf_ch}, T{first_tp}, S{selected_scene}) and running prediction..."):
                 bf_vol = None
                 if local_raw_tif is not None:
                     try:
                         import tifffile
 
-                        bf_vol = tifffile.imread(str(local_raw_tif))
+                        context = (
+                            temporal_context_paths(
+                                [local_raw_tif],
+                                lf_tuning.temporal_context,
+                                window=tp_window,
+                                source_timepoints=_lf_source_timepoints(bf_load_path, lf_params),
+                            )
+                            if lf_tuning.temporal_context
+                            else {}
+                        )
+                        bf_vol = read_brightfield_input(local_raw_tif, context, tifffile.imread)
                         st.caption(f"Loaded BF from local Raw: {local_raw_tif.name}")
                     except Exception as _e:
                         st.warning(f"Local Raw read failed ({_e}); falling back to source file")
@@ -3160,18 +3208,21 @@ def render_label_free_tab(params: dict):
                 if bf_vol is None:
                     # get_cached_zstack_for_crop indexes timepoints 0-based, but
                     # first_tp is the 1-based tp_range start.
-                    bf_vol = get_cached_zstack_for_crop(bf_load_path, max(first_tp - 1, 0), bf_ch, selected_scene)
+                    bf_vol = load_lf_preview_input(
+                        bf_load_path,
+                        max(first_tp - 1, 0),
+                        bf_ch,
+                        selected_scene,
+                        lf_tuning.temporal_context,
+                        get_cached_zstack_for_crop,
+                        window=None if tp_window is None else (tp_window[0] - 1, tp_window[1] - 1),
+                    )
                 if bf_vol is None:
                     st.error(
                         f"Failed to load brightfield (C{bf_ch}, T{first_tp}, S{selected_scene}) from {bf_load_path}"
                     )
                 else:
                     lf_backend = get_param(params, "label_free_backend", "tensorrt")
-                    # Patch size, batch and overlap must match the preprocessing run: the
-                    # model normalizes per patch, so stats from a different patch size
-                    # describe a different output distribution than the one being rescaled.
-                    # lf_params carries the selected row's TIFF-layout z spacing, as the run uses.
-                    lf_tuning = parse_lf_tuning_params(lf_params)
                     all_stats: dict[int, dict] = {}
 
                     # Reuse predictor cache (same pattern as _run_lf_prediction_cached in load_data).
@@ -3196,6 +3247,7 @@ def render_label_free_tab(params: dict):
                                 overlap=lf_tuning.overlap,
                                 sw_batch_size=lf_tuning.sw_batch_size,
                                 z_resample_factor=lf_tuning.z_resample_factor,
+                                temporal_context=lf_tuning.temporal_context,
                             )
                         set_state(_pred_cache_key, predictors)
                     else:

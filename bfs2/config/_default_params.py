@@ -640,6 +640,17 @@ DEFAULT_PARAMS = [
         ),
     },
     {
+        "Parameter": "lf_temporal_context",
+        "Value": "0",
+        "Stage": "preprocessing",
+        "Description": (
+            "Brightfield frames the label-free model takes on each side of a timepoint (k): the model sees "
+            "t-k..t+k of the same scene as input channels, the edge frame repeated at the first and last "
+            "timepoint. Must equal the checkpoint's (bfs train_labelfree --temporal-context); a mismatch is "
+            "refused. 0 = the frame alone"
+        ),
+    },
+    {
         "Parameter": "lf_roi_size",
         "Value": "",
         "Stage": "preprocessing",

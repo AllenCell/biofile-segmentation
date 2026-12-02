@@ -83,6 +83,9 @@ def build_train_labelfree_command(request: LabelFreeTrainingRequest) -> str:
         parts += ["--roi-size", _q(",".join(str(v) for v in request.roi_size))]
     parts += ["--overlap", str(request.overlap)]
     parts += ["--sw-batch-size", str(request.sw_batch_size)]
+    # The model's input frame count: replaying without it trains a different (single-frame) model.
+    if request.temporal_context:
+        parts += ["--temporal-context", str(request.temporal_context)]
 
     # --- High-performance tiled training. ---
     parts += ["--patch-sampling", _q(request.patch_sampling)]
@@ -319,6 +322,8 @@ def export_training_recipe(
         ("batch_size", str(request.batch_size)),
         ("patch_sampling", request.patch_sampling),
     ]
+    if request.temporal_context:
+        rows.append(("temporal_context (frames each side of t)", str(request.temporal_context)))
     # Show only the sampler that is actually in effect: full-coverage tiling uses
     # tile_overlap; random sampling uses patches_per_volume (the other is ignored).
     if request.patch_sampling == "tile":

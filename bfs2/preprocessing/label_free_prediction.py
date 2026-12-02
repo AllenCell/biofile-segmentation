@@ -57,6 +57,12 @@ from .label_free_selection import (  # pragma: no cover
     _embedded_dynunet_config,
     select_models_to_run,
 )
+from .label_free_temporal import (
+    TemporalContextMismatchError,
+    check_temporal_context,
+    n_input_frames,
+    resolve_lf_temporal_context,
+)
 from .label_free_z_resample import pad_z_to, resample_z, resolve_lf_z_resample_factor, to_model_z_grid
 
 logger = logging.getLogger(__name__)
@@ -105,6 +111,8 @@ class LabelFreeSettings:
     model_variant: str = ""
     # voxel_z_um / lf_model_voxel_z_um; None runs the model at the stack's own z spacing
     z_resample_factor: float | None = None
+    # lf_temporal_context: brightfield frames on each side of t the model takes (0 = the frame alone)
+    temporal_context: int = 0
 
 
 def engine_only_model_error(
@@ -134,6 +142,14 @@ def engine_only_model_error(
         f"Label-free model folder {ckpt_path} holds only a TensorRT engine and no checkpoint: {need}. "
         f"Put the model's .ckpt (and config.yaml) in {ckpt_path}, {fix}."
     )
+
+
+def _trained_temporal_context(ckpt: dict[str, Any], model_cfg: Any = None) -> int:
+    """The temporal context a checkpoint was trained with: its hyper_parameters, else its config's, else 0."""
+    value = (ckpt.get("hyper_parameters") or {}).get("temporal_context")
+    if value is None and model_cfg is not None:
+        value = model_cfg.get("temporal_context")
+    return int(value or 0)
 
 
 # ---------------------------------------------------------------------------
@@ -192,9 +208,13 @@ class LabelFreePredictor:
         sw_batch_size: int = 4,
         use_amp: bool = True,
         z_resample_factor: float | None = None,
+        temporal_context: int = 0,
     ):
         self.device = torch.device(device)
         self.z_resample_factor = z_resample_factor
+        # The checkpoint must have been trained with this many frames on each side of t.
+        self.temporal_context = temporal_context
+        self.in_channels = n_input_frames(temporal_context)
         engine_only_problem = engine_only_model_error(config_path, ckpt_path, self.device, backend)
         if engine_only_problem:
             raise FileNotFoundError(engine_only_problem)
@@ -235,11 +255,16 @@ class LabelFreePredictor:
             device_id = self.device.index or 0
             cache_dir = label_free_trt_cache_dir(ckpt_path) / _gpu_cache_subdir(device_id)
             meta_files = sorted(cache_dir.glob("*_meta.json"), reverse=True)
+            other_frame_counts: set[int] = set()
             for meta_path in meta_files:
                 meta = _load_metadata(meta_path)
                 if meta.get("engine_version") != LF_TRT_ENGINE_VERSION:
                     continue
                 if meta.get("precision") != trt_precision:
+                    continue
+                engine_channels = int(meta.get("in_channels", 1))
+                if engine_channels != self.in_channels:
+                    other_frame_counts.add(engine_channels)
                     continue
                 plan_path = cache_dir / f"{meta_path.stem.replace('_meta', '')}.plan"
                 if not plan_path.exists():
@@ -249,6 +274,8 @@ class LabelFreePredictor:
                 self.head_names = meta.get("head_names", [])
                 logger.info(f"Label-free model loaded from TRT cache: {plan_path}")
                 return
+            if other_frame_counts:
+                check_temporal_context((min(other_frame_counts) - 1) // 2, temporal_context, ckpt_path)
             raise FileNotFoundError(
                 f"Label-free model folder {ckpt_path} has no checkpoint and no usable TensorRT "
                 f"engine: none in {cache_dir} matches precision={trt_precision} and engine "
@@ -362,6 +389,8 @@ class LabelFreePredictor:
         logger.info(f"Loading checkpoint: {ckpt_path}")
         ckpt = torch.load(str(ckpt_path), map_location="cpu", weights_only=False)
         state_dict = ckpt["state_dict"]
+        # An epoch snapshot carries no hyper_parameters; the config.yaml written beside it does.
+        check_temporal_context(_trained_temporal_context(ckpt, model_cfg), temporal_context, ckpt_path)
 
         # State dict keys from MultiTaskIm2Im are "backbone.*" and
         # "task_heads.{name}.*" directly (no extra model. prefix), because
@@ -435,6 +464,7 @@ class LabelFreePredictor:
             precision=self._trt_precision,
             model_name=Path(self._trt_ckpt_path).parent.name,
             allow_build=allow_build,
+            in_channels=self.in_channels,
         )
 
     def _init_trt_engine(self, ckpt_path: str | Path, trt_precision: str) -> None:
@@ -479,6 +509,7 @@ class LabelFreePredictor:
         """
         ckpt = torch.load(str(ckpt_path), map_location="cpu", weights_only=False)
         state_dict = ckpt["state_dict"]
+        check_temporal_context(_trained_temporal_context(ckpt), self.temporal_context, ckpt_path)
 
         task_head_keys = [k for k in state_dict if k.startswith("task_heads.")]
         if task_head_keys:
@@ -585,7 +616,7 @@ class LabelFreePredictor:
         roi = self.inference_args.get("roi_size", [32, 128, 128])
         roi = [roi] * 3 if isinstance(roi, int) else list(roi)
         try:
-            probe = torch.zeros(1, 1, *roi).to(self.device)  # moved like predict()'s own input
+            probe = torch.zeros(1, self.in_channels, *roi).to(self.device)  # moved like predict()'s own input
             with torch.no_grad(), self._autocast():
                 _, per_patch_mb = _peak_mb(
                     lambda: self._forward_for_sliding_window(probe, self.head_names), self.device
@@ -641,8 +672,9 @@ class LabelFreePredictor:
         Parameters
         ----------
         brightfield : np.ndarray
-            Raw brightfield z-stack, shape (Z, Y, X). No preprocessing needed -
-            this method handles z-score normalization internally to match the
+            Raw brightfield z-stack, shape (Z, Y, X); with ``temporal_context`` k > 0 the frames
+            t-k..t+k stacked oldest first, shape (2k+1, Z, Y, X). No preprocessing needed -
+            this method z-scores each frame on its own to match the
             NormalizeIntensityd(channel_wise=True) transform from CytoDL's
             data config (labelfree.yaml predict transforms).
         return_float : bool
@@ -656,30 +688,41 @@ class LabelFreePredictor:
             when ``z_resample_factor`` runs the model on a resampled z grid.
             float32 if return_float=True, else uint16.
         """
+        frames = brightfield[None] if brightfield.ndim == 3 else brightfield
+        if frames.ndim != 4 or frames.shape[0] != self.in_channels:
+            raise ValueError(
+                f"This label-free model takes {self.in_channels} brightfield frame(s) (temporal context "
+                f"{self.temporal_context}), got an input of shape {brightfield.shape}. Pass one (Z, Y, X) stack, "
+                f"or with temporal context k the frames t-k..t+k stacked oldest first as (2k+1, Z, Y, X)."
+            )
         # Build the TensorRT engine now, before this volume occupies GPU memory.
         if self._trt_build_pending:
             self._build_trt_engine_on_demand()
 
-        n_z = brightfield.shape[0]
-        x = brightfield.astype(np.float32)
-        if self.z_resample_factor is not None:
-            x = to_model_z_grid(x, self.z_resample_factor)
-
-        # Z-score normalize (matches NormalizeIntensityd channel_wise=True)
-        mean = x.mean()
-        std = x.std()
-        if std < 1e-8:
-            logger.warning("Input brightfield has near-zero std, skipping normalization")
-            std = 1.0
-        x = (x - mean) / std
+        n_z = frames.shape[1]
+        channels = []
         own_planes = slice(None)
-        if self.z_resample_factor is not None:
-            # A coarser model grid can leave the stack shallower than the patch; the window does not pad.
-            roi = self.inference_args.get("roi_size", 1)
-            x, own_planes = pad_z_to(x, roi if isinstance(roi, int) else int(roi[0]))
+        for frame in frames:
+            x = frame.astype(np.float32)
+            if self.z_resample_factor is not None:
+                x = to_model_z_grid(x, self.z_resample_factor)
 
-        # Shape: (1, 1, Z, Y, X) - batch dim + channel dim
-        tensor = torch.from_numpy(x).unsqueeze(0).unsqueeze(0).to(self.device)
+            # Z-score normalize (matches NormalizeIntensityd channel_wise=True)
+            mean = x.mean()
+            std = x.std()
+            if std < 1e-8:
+                logger.warning("Input brightfield has near-zero std, skipping normalization")
+                std = 1.0
+            x = (x - mean) / std
+            if self.z_resample_factor is not None:
+                # A coarser model grid can leave the stack shallower than the patch; the window does not pad.
+                roi = self.inference_args.get("roi_size", 1)
+                x, own_planes = pad_z_to(x, roi if isinstance(roi, int) else int(roi[0]))
+            channels.append(x)
+        x = channels[0][None] if len(channels) == 1 else np.stack(channels)
+
+        # Shape: (1, C, Z, Y, X) - batch dim + one channel per brightfield frame
+        tensor = torch.from_numpy(x).unsqueeze(0).to(self.device)
 
         if self.backend == "tensorrt" and self.trt_engine is not None:
             try:
@@ -1228,7 +1271,7 @@ def discover_models(model_dir: Path, variant: str = "") -> dict[str, LabelFreeCo
 
 @dataclass
 class LabelFreeTuning:
-    """Validated patch size / sliding-window batch / overlap / z resampling from the params CSV.
+    """Validated patch size / sliding-window batch / overlap / z resampling / temporal context from the params CSV.
 
     Shared by the preprocessing run and "Generate Float Stats" so both run the
     model with the same settings. Defaults match ``LabelFreeSettings``.
@@ -1238,6 +1281,7 @@ class LabelFreeTuning:
     sw_batch_size: int = 4
     overlap: float = 0.25
     z_resample_factor: float | None = None
+    temporal_context: int = 0
 
 
 def _is_blank(value: Any) -> bool:
@@ -1245,15 +1289,19 @@ def _is_blank(value: Any) -> bool:
 
 
 def parse_lf_tuning_params(params: dict) -> LabelFreeTuning:
-    """Parse ``lf_roi_size``, ``lf_sw_batch_size``, ``lf_overlap`` and ``lf_model_voxel_z_um``.
+    """Parse ``lf_roi_size``, ``lf_sw_batch_size``, ``lf_overlap``, ``lf_model_voxel_z_um`` and ``lf_temporal_context``.
 
     A blank value keeps the default; an invalid one keeps the default and logs
     a warning naming the parameter, so a typo cannot reach sliding-window
     inference (a NaN overlap breaks tiling, an overlap of 1 steps one voxel).
-    ``lf_model_voxel_z_um`` instead raises ``ValueError`` when invalid: silently running
-    at the native z spacing would change every prediction.
+    ``lf_model_voxel_z_um`` and ``lf_temporal_context`` instead raise ``ValueError`` when
+    invalid: silently running at the native z spacing or with another frame count would
+    change every prediction.
     """
-    tuning = LabelFreeTuning(z_resample_factor=resolve_lf_z_resample_factor(params))
+    tuning = LabelFreeTuning(
+        z_resample_factor=resolve_lf_z_resample_factor(params),
+        temporal_context=resolve_lf_temporal_context(params),
+    )
 
     roi_str = "" if _is_blank(params.get("lf_roi_size")) else str(params.get("lf_roi_size")).strip()
     if roi_str:
@@ -1318,6 +1366,7 @@ def load_predictors(
             sw_batch_size=settings.sw_batch_size,
             use_amp=settings.use_amp,
             z_resample_factor=settings.z_resample_factor,
+            temporal_context=settings.temporal_context,
         )
     return predictors
 
@@ -1379,6 +1428,7 @@ def preload_lf_models(
             sw_batch_size=settings.sw_batch_size,
             use_amp=settings.use_amp,
             z_resample_factor=settings.z_resample_factor,
+            temporal_context=settings.temporal_context,
         )
 
     # Initialize empty queues
@@ -1397,6 +1447,10 @@ def preload_lf_models(
         try:
             predictor = _build_predictor(name, cfg, first_dev)
             model_pool[name][key].put(predictor)
+        except TemporalContextMismatchError:
+            # Not a build failure: every instance of this model would refuse the same way.
+            close_lf_model_pool(model_pool)
+            raise
         except Exception as e:
             logger.error(f"Failed to build LF model '{name}' on device {first_dev}: {e}")
 

@@ -25,6 +25,8 @@ import tifffile
 from bfs2.training.labelfree_arch import (
     BACKBONE_PREFIX,
     emit_inference_config,
+    inflate_input_weights,
+    plan_input_inflation,
     read_checkpoint_arch,
     reconstruct_backbone,
     resolve_roi_size,
@@ -61,6 +63,9 @@ class LFSourcePair:
     input_path: Path
     target_path: Path
     dataset_dir: Path | None = None
+    # Temporal context k > 0: the brightfield frames t-k..t+k (input_path in the middle), oldest
+    # first, which become the model's input channels. Empty = input_path alone.
+    context_paths: tuple[Path, ...] = ()
 
 
 @dataclass
@@ -318,16 +323,64 @@ def _save_npy_atomic(path: Path, arr: np.ndarray) -> None:
 
 
 def write_training_set_csv(pairs: list[LFSourcePair], path: Path, split: str) -> Path:
-    """Record the staged source volumes (provenance, single source of truth)."""
+    """Record the staged source volumes (provenance, single source of truth).
+
+    With temporal context a ``context_paths`` column lists each pair's input frames, oldest first.
+    """
     import csv
 
+    with_context = any(p.context_paths for p in pairs)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="") as f:
         writer = csv.writer(f, lineterminator="\n")  # LF-only per repo policy
-        writer.writerow(["split", "dataset_dir", "stem", "input_path", "target_path"])
+        header = ["split", "dataset_dir", "stem", "input_path", "target_path"]
+        writer.writerow([*header, "context_paths"] if with_context else header)
         for p in pairs:
-            writer.writerow([split, str(p.dataset_dir or ""), p.stem, str(p.input_path), str(p.target_path)])
+            row = [split, str(p.dataset_dir or ""), p.stem, str(p.input_path), str(p.target_path)]
+            writer.writerow([*row, ";".join(str(c) for c in p.context_paths)] if with_context else row)
     return path
+
+
+def attach_temporal_context(pairs: list[LFSourcePair], temporal_context: int) -> list[LFSourcePair]:
+    """Give each pair its brightfield frames t-k..t+k from the folder its input lives in.
+
+    Frames are found among every file of the input's series in its folder (not only the paired
+    ones), the edge frame repeated at the series' first and last timepoint, exactly as prediction
+    does. ``temporal_context`` 0 returns ``pairs`` unchanged.
+
+    Raises:
+        ValueError: Naming each stem whose input has no ``_T<timepoint>`` or whose series has a gap.
+    """
+    from dataclasses import replace
+
+    from bfs2.preprocessing.label_free_temporal import temporal_context_paths
+
+    if not temporal_context:
+        return pairs
+    fix = "exclude those stems (--include-stems), or train with --temporal-context 0"
+    context = temporal_context_paths([p.input_path for p in pairs], temporal_context, fix=fix)
+    # Checked from the headers here, before training: a mismatch found while loading would stop the run mid-epoch.
+    mismatched = [
+        f"{p.stem}: {c.name} is {_volume_shape(c)}, {p.input_path.name} is {_volume_shape(p.input_path)}"
+        for p in pairs
+        for c in dict.fromkeys(context[p.input_path])
+        if _volume_shape(c) != _volume_shape(p.input_path)
+    ]
+    if mismatched:
+        raise ValueError(
+            f"Temporal context frames differ in shape from their stem's input: {'; '.join(mismatched[:5])}. "
+            f"Every timepoint of a scene must share one (Z, Y, X) crop; {fix}."
+        )
+    return [replace(p, context_paths=tuple(context[p.input_path])) for p in pairs]
+
+
+def load_lf_input(pair: LFSourcePair) -> np.ndarray:
+    """A pair's model input, each frame z-scored on its own: ``(Z, Y, X)``, or ``(C, Z, Y, X)`` with context."""
+    from bfs2.preprocessing.label_free_temporal import stack_frames
+
+    if not pair.context_paths:
+        return zscore(_load_volume(pair.input_path))
+    return stack_frames([zscore(_load_volume(p)) for p in pair.context_paths], [p.name for p in pair.context_paths])
 
 
 def build_checkpoint_payload(
@@ -338,6 +391,7 @@ def build_checkpoint_payload(
     overlap: float,
     sw_batch_size: int,
     mode: str,
+    temporal_context: int = 0,
 ) -> dict:
     """Build the checkpoint dict written at the end of a label-free training run.
 
@@ -351,19 +405,22 @@ def build_checkpoint_payload(
     ``backbone_cfg`` must be the pristine INFERENCE config (no deep-supervision heads), matching
     the ``backbone_state`` the caller stripped them from, and must hold only primitives:
     ``read_checkpoint_arch`` loads with ``weights_only=True`` and would refuse an OmegaConf node.
+
+    ``temporal_context`` k > 0 is recorded as ``hyper_parameters.temporal_context``: the model
+    takes 2k+1 brightfield frames, and prediction refuses to run it with any other count.
     """
-    return {
-        "state_dict": backbone_state,
-        "hyper_parameters": {
-            "backbone": backbone_cfg,
-            "inference_args": {
-                "roi_size": list(roi),
-                "overlap": overlap,
-                "sw_batch_size": sw_batch_size,
-                "mode": mode,
-            },
+    hyper_parameters: dict = {
+        "backbone": backbone_cfg,
+        "inference_args": {
+            "roi_size": list(roi),
+            "overlap": overlap,
+            "sw_batch_size": sw_batch_size,
+            "mode": mode,
         },
     }
+    if temporal_context:
+        hyper_parameters["temporal_context"] = int(temporal_context)
+    return {"state_dict": backbone_state, "hyper_parameters": hyper_parameters}
 
 
 def prepare_lf_staging(request, output_root: Path) -> LFStagingInfo:
@@ -415,6 +472,9 @@ def prepare_lf_staging(request, output_root: Path) -> LFStagingInfo:
                 f"check the stems (substring match against each pair's stem)."
             )
         pairs = kept
+
+    # Temporal context: every kept stem needs its neighbouring brightfield frames (refused otherwise).
+    pairs = attach_temporal_context(pairs, int(getattr(request, "temporal_context", 0)))
 
     # Low-CNR crop rejection: drop crops whose high-z slices attenuate below the CNR floor so the
     # model does not learn the fluorescence z-attenuation of faded top slices. Runs after the
@@ -503,12 +563,16 @@ def _plot_loss_curve(train_losses: list[float], test_losses: list[float], out_pa
         return None
 
 
-def load_base_weights(model, base_ckpt: Path) -> None:  # pragma: no cover - requires torch + ckpt
+def load_base_weights(model, base_ckpt: Path, inflate_to: int = 0) -> None:  # pragma: no cover - requires torch + ckpt
     """Load a released checkpoint's backbone weights into a bare backbone module.
 
     The released checkpoints store weights under ``backbone.*`` (from MultiTaskIm2Im);
     the BFS training model is the bare backbone, so the prefix is stripped. Non-backbone
     keys (task-head/optimizer/metric state) are ignored.
+
+    ``inflate_to`` k > 0 loads a single-frame checkpoint into a temporal-context-k model: the
+    weights that read the input are widened to 2k+1 frames, the checkpoint's in the centre and
+    zeros around it, so the model starts out computing exactly what the checkpoint did.
     """
     import torch
 
@@ -521,6 +585,19 @@ def load_base_weights(model, base_ckpt: Path) -> None:  # pragma: no cover - req
         raise ValueError(
             f"No 'backbone.*' weights found in {base_ckpt}. Is this a label-free checkpoint "
             f"(acm_v2/anm)? Found top-level state_dict keys like: {list(state_dict)[:5]}."
+        )
+    if inflate_to:
+        n_frames = 2 * inflate_to + 1
+        keys = plan_input_inflation(
+            {k: tuple(v.shape) for k, v in backbone_state.items()},
+            {k: tuple(v.shape) for k, v in model.state_dict().items()},
+            n_frames,
+        )
+        inflate_input_weights(backbone_state, keys, inflate_to)
+        logger.info(
+            "Inflated %s from 1 to %d input frames: frame t keeps the checkpoint's weights, the others start at zero.",
+            keys,
+            n_frames,
         )
     missing, unexpected = model.load_state_dict(backbone_state, strict=False)
     if missing:
@@ -1179,6 +1256,31 @@ def finetune_labelfree(
         arch = read_checkpoint_arch(request.base_ckpt)
         backbone_cfg, inf_args = arch.backbone_cfg, arch.inference_args
 
+    # Temporal context k: the model takes 2k+1 brightfield frames. A single-frame --init checkpoint is
+    # inflated (see load_base_weights), so fine-tuning starts exactly at the single-frame model.
+    temporal_context = int(getattr(request, "temporal_context", 0))
+    if temporal_context and "in_channels" not in backbone_cfg:
+        raise ValueError(
+            f"--temporal-context {temporal_context} widens the backbone's input to {2 * temporal_context + 1} "
+            f"channels, but {backbone_cfg.get('_target_')} has no in_channels parameter. Temporal context "
+            f"supports DynUNet-style backbones; train this one with --temporal-context 0."
+        )
+    inflate_to = 0
+    if request.from_scratch:
+        # Also k = 0: a scratch model may borrow the architecture of a checkpoint trained with context.
+        if temporal_context or "in_channels" in backbone_cfg:
+            backbone_cfg = {**backbone_cfg, "in_channels": 2 * temporal_context + 1}
+    elif arch.temporal_context != temporal_context:
+        if arch.temporal_context or int(backbone_cfg.get("in_channels", 1)) != 1:
+            raise ValueError(
+                f"--init {Path(request.base_ckpt).name} was trained with temporal context {arch.temporal_context} "
+                f"({backbone_cfg.get('in_channels')} input channels) and cannot start a temporal-context "
+                f"{temporal_context} model. Initialize from a single-frame checkpoint (it is inflated) or from "
+                f"one trained with --temporal-context {temporal_context}."
+            )
+        backbone_cfg = {**backbone_cfg, "in_channels": 2 * temporal_context + 1}
+        inflate_to = temporal_context
+
     roi = resolve_roi_size(backbone_cfg, inf_args, request.roi_size)
     mode = inf_args.get("mode", "gaussian")
     device = torch.device(f"cuda:{request.gpu_device}" if request.use_gpu and torch.cuda.is_available() else "cpu")
@@ -1211,7 +1313,7 @@ def finetune_labelfree(
 
     backbone = reconstruct_backbone(train_backbone_cfg).to(device)
     if not request.from_scratch:
-        load_base_weights(backbone, Path(request.base_ckpt))
+        load_base_weights(backbone, Path(request.base_ckpt), inflate_to=inflate_to)
         logger.info("Fine-tuning from %s", Path(request.base_ckpt).name)
     else:
         logger.info("Training from scratch (random init), backbone=%s", backbone_cfg.get("_target_"))
@@ -1354,8 +1456,23 @@ def finetune_labelfree(
         del host
         return t
 
+    def _input_to_device(pair: LFSourcePair) -> torch.Tensor:
+        """The pair's input frames -> ``(C, Z, Y, X)`` GPU tensor, each frame z-scored on its own."""
+        if not pair.context_paths:
+            return _stack_to_device(pair.input_path)
+        from bfs2.preprocessing.label_free_temporal import stack_frames
+
+        loaded = {path: _load_normalized(path) for path in dict.fromkeys(pair.context_paths)}  # an edge frame repeats
+        host = torch.from_numpy(
+            stack_frames([loaded[p] for p in pair.context_paths], [p.name for p in pair.context_paths])
+        )
+        del loaded
+        if device.type == "cuda":
+            host = host.pin_memory()
+        return host.to(device, non_blocking=True)
+
     def _stack_pair_to_device(pair: LFSourcePair) -> tuple[torch.Tensor, torch.Tensor]:
-        return _stack_to_device(pair.input_path), _stack_to_device(pair.target_path)
+        return _input_to_device(pair), _stack_to_device(pair.target_path)
 
     _mit_cents: list[tuple[float, float, float]] = []
     _shal_cents: list[tuple[float, float, float]] = []
@@ -1743,8 +1860,12 @@ def finetune_labelfree(
                 self._thread.start()
 
         def _worker(self):
-            for pair in self._pairs:
-                self._q.put((pair, _stack_pair_to_device(pair)))
+            try:
+                for pair in self._pairs:
+                    self._q.put((pair, _stack_pair_to_device(pair)))
+            except BaseException as e:  # the training thread would otherwise wait on the queue forever
+                self._q.put(e)
+                return
             self._q.put(None)
 
         def __iter__(self):
@@ -1753,6 +1874,8 @@ def finetune_labelfree(
                     item = self._q.get()
                     if item is None:
                         break
+                    if isinstance(item, BaseException):
+                        raise item
                     pair, (stack_in, stack_tgt) = item
                     yield pair, stack_in, stack_tgt
             else:
@@ -2313,6 +2436,7 @@ def finetune_labelfree(
             overlap=request.overlap,
             sw_batch_size=request.sw_batch_size,
             mode=mode,
+            temporal_context=temporal_context,
         ),
         str(ckpt_path),
     )
@@ -2323,6 +2447,7 @@ def finetune_labelfree(
         overlap=request.overlap,
         sw_batch_size=request.sw_batch_size,
         mode=mode,
+        temporal_context=temporal_context,
     )
 
     loss_curve_path = _plot_loss_curve(train_losses, test_losses, output_root / "loss_curve.png")
