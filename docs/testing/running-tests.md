@@ -6,37 +6,27 @@ Complete guide to executing tests in the BFS2 project.
 
 ### Run All Tests
 
+`pytest.ini` already sets `addopts = -v --strict-markers --tb=short
+--strict-config -ra --color=yes --showlocals`, so a bare `pytest` is already
+verbose with short tracebacks and locals shown. Adding `-v`, `-l` or
+`--tb=short` on the command line changes nothing.
+
 ```bash
-# Simple run
+# Simple run (verbose, per pytest.ini)
 pytest
 
-# With verbose output
-pytest -v
-
-# Extra verbose (show individual assertions)
+# Extra verbose (show full assertion diffs)
 pytest -vv
+
+# Quiet, overriding the configured -v
+pytest -q
 ```
 
-**Expected output:**
-```
-============================= test session starts ==============================
-platform linux -- Python 3.13.0, pytest-9.0.0, pluggy-1.5.0
-rootdir: /path/to/bfs
-plugins: cov-7.0.0, xdist-3.8.0, timeout-2.4.0
-collected 2992 items
+Collection alone is a quick sanity check that the environment is complete:
 
-tests/test_preprocessing/ ................................................ [  3%]
-tests/test_segmentation/ ................................................. [ 10%]
-tests/test_tracking/ ..................................................... [ 18%]
-tests/test_features/ ..................................................... [ 31%]
-tests/test_integration/ .................................................. [ 33%]
-tests/test_io/ ........................................................... [ 44%]
-tests/test_postprocessing/ ............................................... [ 50%]
-tests/test_ui/ ........................................................... [ 58%]
-tests/test_utils/ ........................................................ [ 75%]
-tests/ .................................................................. [100%]
-
-============================ 1452 passed in 45.12s =============================
+```bash
+$ pytest --collect-only -q | tail -1
+11605 tests collected in 22.16s
 ```
 
 ### Run Specific Tests
@@ -76,15 +66,22 @@ pytest -k "not slow"
 
 ### Available Markers
 
+Counts measured 2026-09-25 with `pytest --co -q -m <marker>`; re-measure rather
+than trusting them.
+
 | Marker | Purpose | Count | Skip Condition |
 |--------|---------|-------|----------------|
-| `unit` | Fast, isolated tests | 83 | - |
-| `integration` | Multi-component tests | 43 | - |
-| `gui` | GUI/browser tests | 20 | - |
-| `gpu` | GPU-required tests | 5 | No CuPy/GPU |
-| `slow` | Tests >5 seconds | 15 | - |
-| `requires_cellpose` | Needs Cellpose models | 8 | No models |
-| `requires_data` | Needs external data | 3 | No data |
+| `unit` | Fast, isolated tests | 11,048 | - |
+| `integration` | Multi-component tests | 104 | - |
+| `gui` | Streamlit / napari GUI components | 75 | Excluded by CI's marker filter |
+| `gpu` | GPU-required tests | 50 | The `skip_if_no_gpu` fixture, when CuPy is unavailable |
+| `personal_repo_only` | Reads a NEVER_SYNC path | 16 | Auto-skipped on the AllenCell mirror |
+| `slow` | Tests >5 seconds | 3 | - |
+| `requires_cellpose` | Needs Cellpose models | 0 | - |
+| `requires_data` | Needs external data | 0 | - |
+
+`requires_cellpose` and `requires_data` are registered in `pytest.ini` but no
+test currently carries either one.
 
 ### Using Markers
 
@@ -130,8 +127,8 @@ pytest -m "not gpu and not slow"
 
 **Full local test:**
 ```bash
-# Everything including slow tests
-pytest -m "not requires_data"
+# Everything, including slow and GPU tests
+pytest
 ```
 
 ## Coverage Options
@@ -175,10 +172,10 @@ pytest --cov=bfs2 --cov-report=xml
 
 # Multiple formats
 pytest --cov=bfs2 --cov-report=term --cov-report=html --cov-report=xml
-
-# No terminal output (only files)
-pytest --cov=bfs2 --cov-report=html --cov-report=term:skip
 ```
+
+Passing `--cov-report=html` alone already suppresses the terminal report.
+There is no `term:skip` specifier — pytest-cov rejects it.
 
 ### Viewing HTML Reports
 
@@ -194,7 +191,7 @@ xdg-open htmlcov/index.html
 # Windows
 start htmlcov/index.html
 
-# Or just navigate to: file:///path/to/bfs2_refactor/htmlcov/index.html
+# Or just navigate to: file:///path/to/BFS/htmlcov/index.html
 ```
 
 ### Coverage for Specific Modules
@@ -212,15 +209,18 @@ pytest --cov=bfs2 --cov-config=pyproject.toml
 
 ## Parallel Execution
 
-### Auto-Detect CPU Cores
+### Detect CPU Cores
 
 ```bash
-# Automatically use all available cores
-pytest -n auto
-
-# Faster execution for large test suites
-# 3,000+ tests parallelize well across 4-8 cores
+# One worker per logical CPU (what CI uses)
+pytest -n logical
 ```
+
+Prefer `-n logical` over `-n auto`. `psutil` is installed, and xdist's `auto`
+then resolves to `psutil.cpu_count(logical=False)` — *physical* cores. A hosted
+2-vCPU runner reports 1 physical core, so `auto` spawns a single worker: all of
+xdist's IPC overhead with none of the parallelism. `.github/workflows/test.yml`
+says so in a comment and deliberately does not use `auto`.
 
 ### Specify Worker Count
 
@@ -242,37 +242,27 @@ pytest -n 0
 
 ```bash
 # Combine parallel execution with coverage
-pytest -n auto --cov=bfs2 --cov-report=html
+pytest -n logical --cov=bfs2 --cov-report=html
 ```
 
-**Performance Comparison:**
-
-| Workers | Time | Speedup |
-|---------|------|---------|
-| 1 | 75s | 1.0x |
-| 2 | 42s | 1.8x |
-| 4 | 24s | 3.1x |
-| auto (8) | 18s | 4.2x |
+`--dist loadfile` (what CI pairs with `-n logical`) keeps every test from one
+file on one worker, so module-level state and monkeypatched globals behave as
+they do serially.
 
 ## Output Control
 
 ### Verbosity
 
+`pytest.ini`'s `addopts` already supplies `-v`, `--tb=short` and
+`--showlocals`, so those three flags are no-ops on the command line. What still
+changes the output:
+
 ```bash
-# Normal output
-pytest
-
-# Verbose (show test names)
-pytest -v
-
-# Extra verbose (show parameters, fixtures)
+# Extra verbose (full assertion diffs)
 pytest -vv
 
-# Quiet (minimal output)
+# Quiet (overrides the configured -v)
 pytest -q
-
-# Show local variables on failure
-pytest -l
 
 # Show captured stdout/stderr
 pytest -s
@@ -280,12 +270,11 @@ pytest -s
 
 ### Progress Display
 
-```bash
-# Percentage progress
-pytest --tb=short
+`--tb=short` is the configured default; pass one of these to override it.
 
-# Show dots for each test
-pytest -v --tb=line
+```bash
+# One line per failure
+pytest --tb=line
 
 # Show full tracebacks
 pytest --tb=long
@@ -372,12 +361,12 @@ pytest --fixtures
 ### By Status
 
 ```bash
-# Only run tests marked as @pytest.mark.skip
+# Report xfail results as if the tests were not marked xfail
 pytest --runxfail
-
-# Don't skip any tests
-pytest --no-skip
 ```
+
+There is no `--no-skip` option; pytest rejects it. A test skipped by
+`pytest.skip()` or `skipif` can only be forced to run by changing its condition.
 
 ## Practical Examples
 
@@ -398,14 +387,14 @@ pytest -m "not slow" --cov=bfs2 --cov-report=term-missing
 
 ```bash
 # Fast, comprehensive check
-pytest -n auto -m "not gpu and not slow" --cov=bfs2 --cov-report=term
+pytest -n logical -m "not gpu and not slow" --cov=bfs2 --cov-report=term
 ```
 
 ### Full Test Suite
 
 ```bash
 # Everything, with coverage, parallel
-pytest -n auto --cov=bfs2 --cov-report=html --cov-report=term-missing
+pytest -n logical --cov=bfs2 --cov-report=html --cov-report=term-missing
 
 # View results
 open htmlcov/index.html
@@ -413,12 +402,21 @@ open htmlcov/index.html
 
 ### CI/CD Simulation
 
-```bash
-# Simulate Ubuntu CI
-pytest -n auto -m "not requires_data" --cov=bfs2 --cov-report=xml
+The CPU job in `.github/workflows/test.yml` runs exactly this:
 
-# Simulate Windows CI  (without GPU)
-pytest -m "not gpu and not requires_data" --cov=bfs2 --cov-report=xml
+```bash
+pytest tests/ -m "not slow and not gpu and not requires_cellpose and not gui" \
+  -n logical --dist loadfile \
+  --cov=bfs2 --cov-report=xml --cov-report=term \
+  --junitxml=junit.xml \
+  --ignore=tests/test_segmentation/test_cellpose_wrapper.py \
+  --maxfail=5
+```
+
+The GPU tests live in a separate workflow, `.github/workflows/gpu-tests.yml`:
+
+```bash
+pytest tests/ -m "(gpu or requires_cellpose) and not gui"
 ```
 
 ### Debugging Specific Failure
@@ -438,24 +436,42 @@ pytest  # Uses verbose mode and short tracebacks
 # Disable pytest plugins
 export PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
 
-# Set coverage options
-export COV_CORE_SOURCE=bfs2
 ```
 
 ## Configuration Files
 
 ### pytest.ini
 
-Located at project root:
+Located at the project root. It registers all eight markers, and its `addopts`
+is why a bare `pytest` is already verbose:
+
 ```ini
 [pytest]
 testpaths = tests
 python_files = test_*.py
+
+addopts =
+    -v
+    --strict-markers
+    --tb=short
+    --strict-config
+    -ra
+    --color=yes
+    --showlocals
+
 markers =
-    unit: Unit tests
-    integration: Integration tests
-    gpu: GPU tests
+    unit: Unit tests (fast, no external dependencies)
+    integration: Integration tests (may require files or external processes)
+    gpu: Tests requiring GPU/CuPy (skipped if GPU not available)
+    slow: Tests taking > 5 seconds to run
+    gui: Tests for Napari/Streamlit GUI components
+    requires_cellpose: Tests that need Cellpose models downloaded
+    requires_data: Tests that need sample data files
+    personal_repo_only: Reads a NEVER_SYNC path; skipped on the AllenCell mirror
 ```
+
+`--strict-markers` means an unregistered marker is an error, so a new marker has
+to be added here first.
 
 ### pyproject.toml
 
@@ -463,35 +479,46 @@ Coverage configuration:
 ```toml
 [tool.coverage.run]
 source = ["bfs2"]
-omit = ["*/tests/*"]
+omit = [
+    "*/tests/*",
+    "*/test_*.py",
+    "*/__pycache__/*",
+    "*/site-packages/*",
+]
 
 [tool.coverage.report]
 precision = 2
 show_missing = true
+skip_covered = false
 ```
+
+The Codecov gates live in `.codecov.yml`: patch target 50%, project target
+`auto` with a 2% threshold, plus an `ignore` list that excludes `bfs2/ui/`,
+`bfs2/visualization/` and the GPU-only modules.
 
 ## Tips and Tricks
 
 ### Speed Up Test Runs
 
-1. **Use parallel execution:** `pytest -n auto`
+1. **Use parallel execution:** `pytest -n logical`
 2. **Skip slow tests during development:** `pytest -m "not slow"`
 3. **Use `--lf` to re-run only failed tests**
 4. **Cache fixtures:** Use `scope="session"` for expensive fixtures
 
 ### Better Output
 
-1. **Use `-v` for test names:** `pytest -v`
-2. **Use `-s` to see print statements:** `pytest -s`
-3. **Use `-l` to show local variables on failure:** `pytest -l`
-4. **Use `--tb=short` for concise tracebacks**
+1. **Use `-s` to see print statements:** `pytest -s`
+2. **Use `-vv` for full assertion diffs:** `pytest -vv`
+3. **Use `--tb=long` when `--tb=short` hides the frame you need**
+
+(`-v`, `-l` and `--tb=short` are already in `pytest.ini`'s `addopts`.)
 
 ### Coverage Tips
 
 1. **Focus on changed modules:** `pytest --cov=bfs2.preprocessing tests/test_preprocessing/`
 2. **Check missing lines:** `--cov-report=term-missing`
 3. **Interactive exploration:** Use HTML report
-4. **Set thresholds:** Configure in `pyproject.toml`
+4. **Thresholds:** the pass/fail gates are in `.codecov.yml`, not `pyproject.toml`
 
 ## Common Command Combinations
 
@@ -500,16 +527,16 @@ show_missing = true
 pytest -m unit -x -v
 
 # Pre-commit: Quick validation
-pytest -n auto -m "not slow and not gpu" --cov=bfs2 --cov-report=term
+pytest -n logical -m "not slow and not gpu" --cov=bfs2 --cov-report=term
 
 # Full local test: Everything
-pytest -n auto --cov=bfs2 --cov-report=html
+pytest -n logical --cov=bfs2 --cov-report=html
 
 # Debug single test: Maximum detail
 pytest path/to/test::test_function -vv -s --pdb
 
-# CI simulation: What CI will run
-pytest -n auto -m "not requires_data" --cov=bfs2 --cov-report=xml --cov-report=term
+# CI simulation: what the CPU job runs (see "CI/CD Simulation" above)
+pytest tests/ -m "not slow and not gpu and not requires_cellpose and not gui" -n logical --dist loadfile
 
 # Re-run failed: After fixing bugs
 pytest --lf -v

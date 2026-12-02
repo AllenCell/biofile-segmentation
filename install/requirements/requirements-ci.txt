@@ -16,7 +16,7 @@
 
 # Core scientific computing
 numpy==2.5.3
-pandas==3.0.5
+pandas==3.0.6
 scipy==1.18.1
 scikit-image==0.26.0
 scikit-learn==1.9.1
@@ -25,22 +25,22 @@ scikit-learn==1.9.1
 opencv-python-headless==5.0.0.93
 bioio==3.5.1
 bioio-base==3.5.0
-bioio-nd2==2.4.0
+bioio-nd2==2.5.0
 bioio-ome-tiff==1.4.0
 bioio-dv==1.2.0
 mrc==0.4.0
 bioio-ome-zarr==3.8.1
-bioio-tifffile==1.3.0
-tifffile==2026.9.9
+bioio-tifffile==1.3.1
+tifffile==2026.9.20
 imagecodecs==2026.8.16
 ImageIO==2.37.4
 nd2==0.11.3
 pylibCZIrw==6.1.0
-roifile==2026.7.30
+roifile==2026.9.22
 
 # Zarr and OME support
-zarr==3.3.0
-numcodecs==0.16.5
+zarr==3.4.0
+numcodecs==0.17.0
 ome-types==0.6.3
 ome-zarr==0.19.2
 
@@ -75,12 +75,12 @@ fire==0.7.1
 
 # Service + analytics runtime deps for critical endpoint tests
 fastapi==0.141.1
-uvicorn==0.53.0
+uvicorn==0.54.0
 duckdb==1.5.5
 
 # Interactive Data Viewer (Dash dashboard) - pywebview omitted (GUI-only, not
 # importable headless; gated behind lazy import in dashboard/launch.py).
-plotly==7.0.0
+plotly==7.1.0
 dash==4.4.1
 # Polished Data Viewer UI deps (DMC 2.x / Mantine 8, icons, ag-grid table,
 # draggable/resizable panel grid). Pure-Python, importable headless so CI can
@@ -94,8 +94,8 @@ dash-dynamic-grid-layout==0.1.3
 # Networking / async
 aiobotocore==3.9.1
 aiohttp==3.14.3
-fsspec==2026.7.0
-s3fs==2026.7.0
+fsspec==2026.9.0
+s3fs==2026.9.0
 
 # Numba for JIT compilation (CPU only). Not in the lockfile — no LOCK_EXTRAS
 # path reaches it — so sync_deps.py leaves these two alone and they are pinned
@@ -107,7 +107,7 @@ numba==0.67.0
 llvmlite==0.49.0
 
 # Other utilities
-networkx==3.6.1
+networkx==3.7
 natsort==8.4.0
 pillow==12.3.0
 packaging==26.3
@@ -120,7 +120,7 @@ cp_measure==0.2.0
 
 # Streamlit for GUI tests (lightweight, no GPU deps)
 # Must match requirements.txt version for BFS.py import compatibility
-streamlit==1.63.0
+streamlit==1.64.0
 
 # MagicGUI for widget tests
 magicgui==0.10.2

@@ -24,7 +24,7 @@ Guidelines for contributing tests to BFS2.
 
 ```bash
 # Install development dependencies
-conda activate BFS
+conda activate bfs2
 pip install uv  # Fast package installer
 uv pip install --system -r install/requirements/requirements-dev.txt
 
@@ -48,11 +48,11 @@ git checkout -b feature/your-feature
 pytest -m "unit and not slow" -v
 
 # 4. Check coverage
-pytest --cov=BFS --cov-report=html
+pytest --cov=bfs2 --cov-report=html
 
 # 5. Format and lint
-black BFS/ tests/
-ruff check --fix BFS/ tests/
+ruff format bfs2/ tests/
+ruff check --fix bfs2/ tests/
 
 # 6. Commit and push
 git add .
@@ -66,52 +66,50 @@ git push origin feature/your-feature
 
 ### Directory Layout
 
+`tests/` mixes per-package subdirectories with a large number of top-level
+`test_*.py` modules (CLI, installer, plugins, I/O readers, workflow hygiene).
+The subdirectories are where new stage tests normally go:
+
 ```
 tests/
-├── conftest.py                    # Shared fixtures
+├── conftest.py                    # Shared fixtures (see test-fixtures.md)
 ├── __init__.py
+├── fixtures/generate_test_data.py # Helper for generating synthetic inputs
 │
-├── test_preprocessing/            # Preprocessing tests
-│   ├── __init__.py
-│   ├── test_crop.py              # Unit + integration tests for crop
-│   ├── test_denoise.py           # Denoise tests
-│   ├── test_black_reference.py   # Black reference tests
-│   └── test_z_attenuation.py     # Z-attenuation tests
+├── test_preprocessing/            # Crop, denoise, black reference, alignment
+│   ├── conftest.py
+│   ├── test_crop.py
+│   ├── test_denoise.py
+│   └── test_black_reference.py
 │
-├── test_segmentation/             # Segmentation tests
-│   ├── __init__.py
-│   └── test_segment.py
+├── test_segmentation/             # Cellpose wrapper, orchestrator, merge logic
+├── test_tracking/                 # Cost functions, matching, mitosis, GEFF export
+├── test_features/                 # Measurement pipeline, cp_measure wrapper
+├── test_classification/           # Annotation + classifier tests
+├── test_postprocessing/           # OME-Zarr conversion, nvCOMP codec
+├── test_visualization/            # Napari / Qt widget tests
+├── test_ui/                       # Streamlit UI tests (see gui-testing.md)
+├── test_io_modules/               # Readers and metadata extraction
+├── test_config/  test_types/  test_utils/  test_tools/
 │
-├── test_tracking/                 # Tracking tests
-│   ├── __init__.py
-│   └── test_track.py
-│
-├── test_features/                 # Feature extraction tests
-│   ├── __init__.py
-│   └── test_extract.py
-│
-├── test_integration/              # Integration tests
-│   ├── __init__.py
-│   ├── test_pipeline_e2e.py      # End-to-end pipeline tests
-│   └── test_streamlit_logic.py   # Streamlit logic tests
-│
-├── test_gui/                      # GUI tests
-│   ├── __init__.py
-│   ├── test_widgets_apptest.py   # AppTest widget tests
-│   └── test_workflow_selenium.py # Selenium workflow tests
-│
-└── data/                          # Test data
-    ├── small_3d.tif
-    └── small_4d.tif
+└── test_integration/              # Multi-stage workflows
+    ├── test_pipeline_e2e.py
+    └── test_end_to_end_workflows.py
 ```
+
+Some of these packages carry an `__init__.py` and some do not — both are
+collected. If you add one, follow whatever the directory already does.
+
+There is no `tests/data/` directory: tests generate their inputs from the
+synthetic fixtures in `tests/conftest.py` instead of reading checked-in images.
 
 ### File Organization
 
 Each test file should mirror the source code structure:
 
 ```
-BFS/preprocessing/crop.py  →  tests/test_preprocessing/test_crop.py
-BFS/segmentation/segment.py  →  tests/test_segmentation/test_segment.py
+bfs2/preprocessing/crop.py       →  tests/test_preprocessing/test_crop.py
+bfs2/segmentation/orchestrator.py →  tests/test_segmentation/test_seg_orchestrator.py
 ```
 
 ---
@@ -142,14 +140,14 @@ def test_<function_name>_<scenario>():
 **Examples:**
 ```python
 # Good
-def test_parse_timepoint_range_single_returns_list():
-    """Test parsing single timepoint returns list."""
+def test_parse_timepoint_range_single_returns_tuple():
+    """Test parsing single timepoint returns (tp, tp)."""
 
-def test_calculate_crop_coords_invalid_mode_raises_error():
-    """Test invalid crop mode raises ValueError."""
+def test_parse_timepoint_range_zero_based_raises_error():
+    """Test a 0-based range raises ValueError."""
 
-def test_run_segmentation_with_gpu_uses_cuda():
-    """Test segmentation uses CUDA when GPU available."""
+def test_apply_crop_to_volume_preserves_dtype():
+    """Test cropping does not change the volume dtype."""
 
 # Bad
 def test_function1():  # Too generic
@@ -184,10 +182,14 @@ class TestCropCoordinates:
 
 ### Basic Structure
 
+The skeleton below is a template -- `your_module` and `function_to_test` are
+placeholders, not real imports. Every other Python example on this page is real
+code you can run.
+
 ```python
 import pytest
 import numpy as np
-from BFS.module import function_to_test
+from bfs2.your_module import function_to_test  # placeholder: the code under test
 
 @pytest.mark.unit
 def test_function_basic_case():
@@ -209,6 +211,8 @@ def test_function_basic_case():
 @pytest.mark.unit
 def test_parse_channel_string():
     """Test channel string parsing."""
+    from bfs2.features.batch_processor import parse_channels
+
     # Arrange - Set up test data
     channel_string = "0,2,4"
     expected = [0, 2, 4]
@@ -223,41 +227,45 @@ def test_parse_channel_string():
 
 ### Testing Edge Cases
 
+`bfs2.preprocessing.denoise.parse_timepoint_range` takes a single argument and
+returns a **1-based inclusive** `(start, end)` tuple, `None` for an empty
+selection, or raises `ValueError`. It is a good shape to copy for edge-case
+coverage (the real tests live in `tests/test_preprocessing/test_denoise.py`):
+
 ```python
+from bfs2.preprocessing.denoise import parse_timepoint_range
+
 @pytest.mark.unit
-class TestTimepo intParsing:
+class TestTimepointRangeParsing:
     """Tests for timepoint range parsing."""
 
     def test_single_timepoint(self):
-        """Test single timepoint."""
-        assert parse_timepoint_range("5", 100) == [5]
+        """Test a single timepoint becomes a degenerate range."""
+        assert parse_timepoint_range("5") == (5, 5)
 
     def test_range(self):
-        """Test range of timepoints."""
-        assert parse_timepoint_range("0-4", 100) == [0, 1, 2, 3, 4]
+        """Test a hyphenated range."""
+        assert parse_timepoint_range("1-10") == (1, 10)
 
-    def test_comma_separated(self):
-        """Test comma-separated timepoints."""
-        assert parse_timepoint_range("1,3,5", 100) == [1, 3, 5]
+    def test_contiguous_list(self):
+        """Test a contiguous list collapses to its endpoints."""
+        assert parse_timepoint_range([1, 2]) == (1, 2)
+        assert parse_timepoint_range("[6, 7]") == (6, 7)
 
-    def test_mixed_format(self):
-        """Test mixed format."""
-        assert parse_timepoint_range("0-2,5,8-9", 100) == [0, 1, 2, 5, 8, 9]
+    def test_empty_selection(self):
+        """Test empty inputs return None rather than raising."""
+        assert parse_timepoint_range("") is None
+        assert parse_timepoint_range(None) is None
 
-    def test_empty_string(self):
-        """Test empty string raises error."""
-        with pytest.raises(ValueError, match="Empty timepoint string"):
-            parse_timepoint_range("", 100)
+    def test_zero_based_range_raises(self):
+        """Test a 0-based range is rejected."""
+        with pytest.raises(ValueError, match="1-based"):
+            parse_timepoint_range("0-4")
 
-    def test_negative_timepoint(self):
-        """Test negative timepoint raises error."""
-        with pytest.raises(ValueError, match="Negative timepoint"):
-            parse_timepoint_range("-1", 100)
-
-    def test_out_of_range(self):
-        """Test out-of-range timepoint raises error."""
-        with pytest.raises(ValueError, match="exceeds maximum"):
-            parse_timepoint_range("150", 100)
+    def test_non_contiguous_list_raises(self):
+        """Test a gap in a list selection is rejected."""
+        with pytest.raises(ValueError, match="Non-contiguous"):
+            parse_timepoint_range([1, 3])
 ```
 
 ### Parametrized Tests
@@ -266,17 +274,17 @@ Use `@pytest.mark.parametrize` for testing multiple inputs:
 
 ```python
 @pytest.mark.unit
-@pytest.mark.parametrize("input_str,max_t,expected", [
-    ("5", 100, [5]),
-    ("0-4", 100, [0, 1, 2, 3, 4]),
-    ("2,5,8", 100, [2, 5, 8]),
-    ("0-2,5", 100, [0, 1, 2, 5]),
-    ("all", 10, list(range(10))),
+@pytest.mark.parametrize("value,expected", [
+    ("5", (5, 5)),
+    ("1-10", (1, 10)),
+    ((3, 4, 5), (3, 5)),
+    ("[6, 7]", (6, 7)),
+    ("", None),
+    (None, None),
 ])
-def test_parse_timepoint_range_valid_inputs(input_str, max_t, expected):
+def test_parse_timepoint_range_valid_inputs(value, expected):
     """Test various valid input formats."""
-    result = parse_timepoint_range(input_str, max_t)
-    assert result == expected
+    assert parse_timepoint_range(value) == expected
 ```
 
 ### Testing Exceptions
@@ -330,95 +338,76 @@ def test_array_processing():
 ### File I/O Tests
 
 ```python
+import numpy as np
 import pytest
-from pathlib import Path
-from BFS.preprocessing.crop import run_crop
+import tifffile
+
+from bfs2.preprocessing.black_reference import subtract_black_reference
 
 @pytest.mark.integration
-def test_crop_reads_and_writes_file(tmp_path, synthetic_4d_volume):
-    """Test crop reads input and writes output."""
-    # Setup
-    input_file = tmp_path / "input.tif"
-    output_dir = tmp_path / "output"
-    output_dir.mkdir()
+def test_black_reference_round_trips_through_a_tiff(temp_output_dir):
+    """Test the corrected stack survives a write/read round trip."""
+    raw_stack = np.full((10, 100, 100), 1000, dtype=np.uint16)
+    br_image = np.full((100, 100), 100, dtype=np.uint16)
 
-    # Write test input
-    import tifffile
-    tifffile.imwrite(input_file, synthetic_4d_volume)
+    corrected = subtract_black_reference(raw_stack, br_image)
 
-    # Run crop
-    params = {
-        "raw_path": str(input_file),
-        "project_path": str(output_dir),
-        "crop_enabled": "True",
-        "crop_xy_only": "True",
-    }
-    run_crop(params)
+    output_file = temp_output_dir / "br_subtracted.tif"
+    tifffile.imwrite(str(output_file), corrected)
 
-    # Verify output exists
-    output_files = list((output_dir / "Cropped").glob("*.tif"))
-    assert len(output_files) == 1
-
-    # Verify output is valid
-    output_data = tifffile.imread(output_files[0])
-    assert output_data.shape[0] == synthetic_4d_volume.shape[0]  # T preserved
-    assert output_data.shape[1] == synthetic_4d_volume.shape[1]  # Z preserved
-    assert output_data.shape[2] < synthetic_4d_volume.shape[2]   # Y cropped
-    assert output_data.shape[3] < synthetic_4d_volume.shape[3]   # X cropped
+    loaded = tifffile.imread(str(output_file))
+    np.testing.assert_array_equal(loaded, corrected)
+    assert loaded.dtype == raw_stack.dtype
 ```
 
-### Pipeline Tests
+### Chained-Stage Tests
+
+Chain the real stage functions rather than a single "run everything" entry
+point — that is how `tests/test_integration/test_pipeline_e2e.py` is written:
 
 ```python
+from unittest.mock import patch
 @pytest.mark.integration
-@pytest.mark.slow
-def test_pipeline_multiple_steps(tmp_path, synthetic_4d_volume):
-    """Test pipeline with multiple processing steps."""
-    # Setup
-    input_path = tmp_path / "input.tif"
-    tifffile.imwrite(input_path, synthetic_4d_volume)
+def test_preprocessing_chain_crop(synthetic_3d_volume):
+    """Test crop coordinate detection feeds the crop application."""
+    from bfs2.preprocessing.crop import apply_crop_to_volume, calculate_test_crop_coords
 
-    # Parameters for multi-step pipeline
-    params = {
-        "raw_path": str(input_path),
-        "project_path": str(tmp_path),
-        "crop_enabled": "True",
-        "crop_xy_only": "True",
-        "seg_enabled": "True",
-        "seg_method": "2d",
-        "seg_channels": "0",
-        "track_enabled": "True",
-    }
+    z, y, x = synthetic_3d_volume.shape[-3:]
+    mock_roi = (int(z * 0.1), int(z * 0.9), int(y * 0.1), int(y * 0.9), int(x * 0.1), int(x * 0.9))
+    # Pin ROI detection, exactly as tests/test_preprocessing/test_crop.py does.
+    # Do NOT wrap this in try/except: a detector failure is a real failure.
+    with patch("bfs2.segmentation.roi_detection.detect_roi_gpu", return_value=mock_roi):
+        result = calculate_test_crop_coords(
+        volume=synthetic_3d_volume, crop_percentage=25, crop_xy_only=True
+    )
 
-    # Run pipeline
-    from BFS.workflows.run_pipeline import run_pipeline
-    run_pipeline(params)
+    crop_coords, _orig_dims, _crop_dims = result
+    assert len(crop_coords) == 6
 
-    # Verify each step's output
-    assert (tmp_path / "Cropped").exists()
-    assert len(list((tmp_path / "Cropped").glob("*.tif"))) > 0
-
-    assert (tmp_path / "SEG").exists()
-    assert len(list((tmp_path / "SEG").glob("*.tif"))) > 0
-
-    assert (tmp_path / "TRACK").exists()
-    assert len(list((tmp_path / "TRACK").glob("*.tif"))) > 0
+    cropped = apply_crop_to_volume(synthetic_3d_volume, crop_coords)
+    assert cropped.shape[1] < synthetic_3d_volume.shape[1]  # Y shrank
+    assert cropped.shape[2] < synthetic_3d_volume.shape[2]  # X shrank
+    assert cropped.dtype == synthetic_3d_volume.dtype
 ```
+
+The typed whole-pipeline entry point is `bfs2.api.run_pipeline(request)`, which
+takes a `PipelineRequest` (not a params dict) and returns a `PipelineResult`.
+It runs real segmentation, so it is not a unit-test target — exercise the stage
+functions directly and reserve `run_pipeline` for manual/GPU runs.
 
 ### Testing Error Propagation
 
-```python
-@pytest.mark.integration
-def test_pipeline_fails_with_missing_input(tmp_path):
-    """Test pipeline fails gracefully with missing input."""
-    params = {
-        "raw_path": str(tmp_path / "nonexistent.tif"),
-        "project_path": str(tmp_path),
-        "seg_enabled": "True",
-    }
+Assert that a bad input *raises* rather than being swallowed into a default —
+a silently-degraded run is far harder to notice than a failed one:
 
-    with pytest.raises(FileNotFoundError):
-        run_pipeline(params)
+```python
+@pytest.mark.unit
+def test_unparseable_timepoint_selection_raises():
+    """Test an unparseable selection raises instead of returning None."""
+    from bfs2.preprocessing.denoise import parse_timepoint_range
+
+    with pytest.raises(ValueError):
+        parse_timepoint_range("abc")
 ```
 
 ---
@@ -427,76 +416,53 @@ def test_pipeline_fails_with_missing_input(tmp_path):
 
 ### Streamlit AppTest
 
+Drive a **single page render function** with `AppTest.from_string`, seeding
+`session_state` yourself. Do not load `BFS.py`: it is the multi-page launcher,
+so its home page carries almost none of the widgets you want to assert on.
+
 ```python
 import pytest
+
+pytest.importorskip("streamlit")
 from streamlit.testing.v1 import AppTest
 
-@pytest.mark.gui
-def test_parameter_form_submission():
-    """Test parameter form submission updates session state."""
-    # Load app
-    at = AppTest.from_file("BFS.py")
+@pytest.mark.integration
+def test_examples_page_renders_every_guide(tmp_path):
+    """Test the Learn & Examples page lists its guides without errors."""
+    at = AppTest.from_string(
+        "from bfs2.ui.streamlit_app.examples import render_examples_page\n"
+        "render_examples_page()"
+    )
+    at.session_state["params"] = {"voxel_xy_um": "0.1625"}
+    at.session_state["project_root"] = str(tmp_path)
     at.run()
 
-    # Interact with widgets
-    at.text_input("raw_path").set_value("/path/to/data.nd2")
-    at.number_input("seg_diameter").set_value(30.0)
-    at.checkbox("seg_enabled").check()
-
-    # Submit form
-    at.button("Save Parameters").click()
-    at.run()
-
-    # Verify session state
-    assert at.session_state.raw_path == "/path/to/data.nd2"
-    assert at.session_state.seg_diameter == 30.0
-    assert at.session_state.seg_enabled is True
-
-    # Verify no errors
     assert not at.exception
-    assert len(at.error) == 0
+    assert at.subheader  # one per guide card
 ```
 
-### Selenium Tests
+### Unit-Testing UI Helpers
+
+Most UI tests in `tests/test_ui/` never start Streamlit at all — they import
+the helper directly and patch what it reads:
 
 ```python
 import pytest
-from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import WebDriverWait
-from selenium.webdriver.support import expected_conditions as EC
 
-@pytest.mark.gui
-@pytest.mark.slow
-def test_parameter_workflow_selenium(streamlit_server, browser):
-    """Test complete parameter workflow in browser."""
-    # Navigate to app
-    browser.get(streamlit_server)
+pytest.importorskip("streamlit")
+from bfs2.ui.streamlit_app import stage_jobs
 
-    # Wait for page load
-    WebDriverWait(browser, 10).until(
-        EC.presence_of_element_located((By.TAG_NAME, "input"))
-    )
-
-    # Fill form
-    raw_path_input = browser.find_element(
-        By.CSS_SELECTOR,
-        "input[aria-label='raw_path']"
-    )
-    raw_path_input.clear()
-    raw_path_input.send_keys("/path/to/data.nd2")
-
-    # Click button
-    save_button = browser.find_element(
-        By.XPATH,
-        "//button[contains(text(), 'Save Parameters')]"
-    )
-    save_button.click()
-
-    # Wait for success message
-    WebDriverWait(browser, 10).until(
-        EC.presence_of_element_located((By.CLASS_NAME, "success"))
-    )
+@pytest.mark.unit
+def test_completion_hook_runs_once(tmp_path):
+    """Test a finished job's completion hook is applied exactly once."""
+    job = make_finished_job(tmp_path, stage="tracking")
+    assert stage_jobs.apply_completion(job) is True
+    assert stage_jobs.apply_completion(job) is False
 ```
+
+`pytest.importorskip("streamlit")` is required at module scope: the UI page
+modules import Streamlit at import time, and CI installs it but other
+environments may not.
 
 See [gui-testing.md](gui-testing.md) for more details.
 
@@ -506,26 +472,22 @@ See [gui-testing.md](gui-testing.md) for more details.
 
 ### Shared Fixtures (conftest.py)
 
-```python
-# tests/conftest.py
-import pytest
-import numpy as np
-from pathlib import Path
+`tests/conftest.py` provides the shared synthetic data and directory fixtures.
+Two of them, as actually defined:
 
-@pytest.fixture
-def synthetic_3d_volume():
-    """Create synthetic 3D volume for testing."""
-    return np.random.randint(0, 255, size=(10, 128, 128), dtype=np.uint8)
+These already exist in `tests/conftest.py` -- request them by name, do not
+redefine them. Signatures and what they hand you:
 
-@pytest.fixture
-def tmp_output_dir(tmp_path):
-    """Create temporary output directory structure."""
-    output_dir = tmp_path / "output"
-    output_dir.mkdir()
-    (output_dir / "Cropped").mkdir()
-    (output_dir / "SEG").mkdir()
-    return output_dir
+```text
+synthetic_3d_volume() -> np.ndarray
+    (Z, Y, X) = (20, 100, 100), uint16, seeded, with a bright central blob.
+
+temp_output_dir() -> Path
+    An empty tempfile.TemporaryDirectory. Takes no arguments and creates no
+    subdirectories; it is removed when the test ends.
 ```
+
+See [test-fixtures.md](test-fixtures.md) for the full catalogue with bodies.
 
 ### Using Fixtures in Tests
 
@@ -533,18 +495,22 @@ def tmp_output_dir(tmp_path):
 @pytest.mark.unit
 def test_with_synthetic_data(synthetic_3d_volume):
     """Test using shared fixture."""
-    assert synthetic_3d_volume.shape == (10, 128, 128)
-    result = process_volume(synthetic_3d_volume)
-    assert result.shape == synthetic_3d_volume.shape
+    assert synthetic_3d_volume.shape == (20, 100, 100)
+    assert synthetic_3d_volume.dtype == np.uint16
 
 @pytest.mark.integration
-def test_with_temp_directory(tmp_output_dir):
+def test_with_temp_directory(temp_output_dir):
     """Test using shared fixture."""
-    assert tmp_output_dir.exists()
-    assert (tmp_output_dir / "Cropped").exists()
+    assert temp_output_dir.exists()
+    # temp_output_dir starts EMPTY -- create any layout the test needs.
+    (temp_output_dir / "preprocessed").mkdir()
 ```
 
 ### Custom Fixtures
+
+`bfs2/segmentation/orchestrator.py` constructs models as
+`models.CellposeModel(...)`, so patching the attribute on `cellpose.models`
+reaches it. Cellpose 4 has no `Cellpose` class — only `CellposeModel`:
 
 ```python
 # In test file
@@ -552,20 +518,13 @@ def test_with_temp_directory(tmp_output_dir):
 def mock_cellpose_model(monkeypatch):
     """Mock Cellpose model for testing."""
     class MockModel:
+        pretrained_model = "cpsam"
+
         def eval(self, *args, **kwargs):
             # Return fake segmentation
-            return np.ones((10, 128, 128), dtype=np.uint16), None, None
+            return np.ones((20, 100, 100), dtype=np.uint16), None, None
 
-    def mock_cellpose(*args, **kwargs):
-        return MockModel()
-
-    monkeypatch.setattr("cellpose.models.Cellpose", mock_cellpose)
-
-@pytest.mark.unit
-def test_with_mock_model(mock_cellpose_model, synthetic_3d_volume):
-    """Test using mocked Cellpose model."""
-    from BFS.segmentation.segment import run_segmentation
-    # Test without actual Cellpose execution
+    monkeypatch.setattr("cellpose.models.CellposeModel", lambda *a, **k: MockModel())
 ```
 
 See [test-fixtures.md](test-fixtures.md) for complete fixture reference.
@@ -676,7 +635,7 @@ def test_with_mock():
 
 ```python
 @pytest.mark.unit
-@patch('BFS.preprocessing.denoise.subprocess.run')
+@patch('bfs2.preprocessing.denoise.subprocess.run')
 def test_denoise_command_execution(mock_subprocess):
     """Test denoise executes correct command."""
     # Configure mock
@@ -702,10 +661,10 @@ def test_with_monkeypatch(monkeypatch):
     # Patch environment variable
     monkeypatch.setenv("BFS2_DATA_PATH", "/test/path")
 
-    # Patch function
+    # Patch an attribute where the CONSUMER looks it up, not where it is defined
     monkeypatch.setattr(
-        "BFS.utils.io.load_image",
-        lambda path: np.zeros((10, 128, 128))
+        "bfs2.preprocessing.denoise.subprocess.run",
+        lambda *a, **k: Mock(returncode=0)
     )
 
     # Run test
@@ -796,7 +755,7 @@ Before submitting tests for review:
 - [ ] Related issues referenced
 
 ### Coverage
-- [ ] New code has >80% coverage
+- [ ] New code is covered (Codecov's patch target is 50%; the project status tracks the base commit with a 2% threshold -- see `.codecov.yml`)
 - [ ] Coverage report reviewed
 
 ### Performance

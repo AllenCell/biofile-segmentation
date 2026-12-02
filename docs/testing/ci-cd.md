@@ -115,14 +115,27 @@ test-windows:
 
 - name: Install dependencies
   run: |
-    pip install uv
-    uv pip install --system -r install/requirements/requirements.txt
-    uv pip install --system -r install/requirements/requirements-dev.txt
+- name: Install CI dependencies (lightweight, no GPU packages)
+  run: |
+    uv pip install -r install/requirements/requirements-ci.txt
+    uv pip install -r install/requirements/requirements-dev.txt
+
+- name: Install package in development mode
+  run: uv pip install -e . --no-deps
 
 - name: Run tests
   run: |
-    pytest -m "not gpu and not slow" --cov=BFS --cov-report=xml -v
+    pytest tests/ -m "not slow and not gpu and not requires_cellpose and not gui" \
+      -n logical --dist loadfile \
+      --cov=bfs2 --cov-report=xml --cov-report=term \
+      --junitxml=junit.xml \
+      --ignore=tests/test_segmentation/test_cellpose_wrapper.py \
+      --maxfail=5
 ```
+
+Note `requirements-ci.txt`, not `requirements.txt`: the CI job deliberately
+installs a lightweight set without torch, cupy or napari, then installs the
+package itself with `--no-deps`.
 
 **Duration:** ~3-5 minutes
 
@@ -237,10 +250,16 @@ the end of their own run.
 
 ```bash
 # Activate environment
-conda activate BFS
+conda activate bfs2
 
-# Run exact tests CI runs
-pytest -m "not gpu and not slow" --cov=BFS --cov-report=xml -v
+# Run the tests CI runs (see .github/workflows/test.yml)
+pytest tests/ -m "not slow and not gpu and not requires_cellpose and not gui" \
+  -n logical --dist loadfile --cov=bfs2 --cov-report=xml --cov-report=term \
+  --ignore=tests/test_segmentation/test_cellpose_wrapper.py
+
+# The --ignore is not redundant: those tests are marked `unit`, so no marker
+# filter excludes them. CI installs no cellpose, so collecting them fails there.
+# Locally, with cellpose installed, you can drop it.
 
 # Check linting
 ruff check bfs2/ tests/
@@ -312,7 +331,7 @@ vim tests/test_preprocessing/test_new_feature.py
 pytest -m "unit and not slow" -v
 
 # Full check (before push)
-pytest -m "not gpu" --cov=BFS --cov-report=html
+pytest -m "not gpu" --cov=bfs2 --cov-report=html
 ```
 
 ### 4. Format and Lint
@@ -501,14 +520,14 @@ ruff format --check bfs2/ tests/
 **Fix:**
 ```bash
 # Check what's not covered
-pytest --cov=BFS --cov-report=html
+pytest --cov=bfs2 --cov-report=html
 open htmlcov/index.html
 
 # Add tests for uncovered lines
 # ...
 
 # Verify coverage improved
-pytest --cov=BFS --cov-report=term
+pytest --cov=bfs2 --cov-report=term
 ```
 
 ### Documentation Build Failure
@@ -728,7 +747,7 @@ View CI performance:
 
 1. **Parallelize tests:**
    ```yaml
-   pytest -n auto  # Use all CPU cores
+   pytest -n logical  # One worker per logical core (`auto` counts physical cores)
    ```
 
 2. **Cache dependencies:**

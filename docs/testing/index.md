@@ -4,18 +4,31 @@ Welcome to the BFS2 testing documentation. This guide covers everything you need
 
 ## Quick Start
 
+`requirements-dev.txt` holds only the test tooling (pytest and friends, ruff,
+mypy) — it does not install `bfs2` or its runtime dependencies, so collection
+fails on its own. Install the package too.
+
 ```bash
 # Install uv for fast package management
 pip install uv
 
-# Install dependencies
-uv pip install --system -r install/requirements/requirements-dev.txt
+# Full local install (GPU stack included)
+uv pip install --system -e ".[dev]"
 
-# Run all tests
-pytest
+# Run the tests CI runs
+pytest -m "not slow and not gpu and not requires_cellpose and not gui"
 
 # Run with coverage
 pytest --cov=bfs2 --cov-report=html
+```
+
+To reproduce CI's lightweight environment instead (no torch, cupy or napari),
+mirror what `.github/workflows/test.yml` does:
+
+```bash
+uv pip install -r install/requirements/requirements-ci.txt
+uv pip install -r install/requirements/requirements-dev.txt
+uv pip install -e . --no-deps
 ```
 
 ## Test Infrastructure Overview
@@ -27,9 +40,9 @@ graph TB
     A[BFS2 Codebase] --> B[Unit / Integration]
     A --> C[GPU]
     A --> D[GUI]
-    B --> E[3,000+ tests]
+    B --> E[11,600+ tests]
     C --> F[skipped without CuPy]
-    D --> G[Streamlit AppTest + Selenium]
+    D --> G[Streamlit AppTest / napari widgets]
     E --> H[Coverage Report]
     H --> I[Codecov]
 
@@ -40,11 +53,13 @@ graph TB
 
 ### Test Statistics
 
+Measured 2026-09-25 with `pytest --co -q` and `find tests -name 'test_*.py' | wc -l`:
+
 | Metric | Value |
 |--------|-------|
-| **Total Tests** | 3,000+ across 147 files |
-| **CI/CD Time** | ~30-45 minutes (parallel jobs) |
-| **Supported Python** | 3.13 - 3.14 |
+| **Total collected tests** | 11,605 across 483 files |
+| **Selected by the CI marker filter** | 11,463 |
+| **Minimum Python** | 3.13 (`requires-python = ">=3.13"`) |
 | **CI Python** | 3.13 |
 | **Supported OS (CI)** | Ubuntu, Windows |
 
@@ -52,15 +67,21 @@ graph TB
 
 Markers come from `pytest.ini` (which takes precedence over `pyproject.toml`). CI excludes `slow`, `gpu`, `requires_cellpose`, and `gui`.
 
-| Marker | Purpose |
-|--------|---------|
-| `unit` | Fast, no external deps |
-| `integration` | Multi-component workflows |
-| `gpu` | Requires CuPy/GPU |
-| `slow` | > 5 seconds |
-| `gui` | Streamlit / Selenium / napari |
-| `requires_cellpose` | Needs Cellpose model weights |
-| `requires_data` | Needs external sample data |
+Counts measured 2026-09-25 with `pytest --co -q -m <marker>`.
+
+| Marker | Purpose | Count |
+|--------|---------|-------|
+| `unit` | Fast, no external deps | 11,048 |
+| `integration` | Multi-component workflows | 104 |
+| `gui` | Streamlit / napari GUI components | 75 |
+| `gpu` | Requires CuPy/GPU | 50 |
+| `personal_repo_only` | Reads a NEVER_SYNC path; skipped on the AllenCell mirror | 16 |
+| `slow` | > 5 seconds | 3 |
+| `requires_cellpose` | Needs Cellpose model weights | 0 |
+| `requires_data` | Needs external sample data | 0 |
+
+`requires_cellpose` and `requires_data` are registered in `pytest.ini` but are
+currently applied to no test.
 
 ## Documentation Structure
 
@@ -74,10 +95,11 @@ This testing documentation is organized into focused guides:
 
 ###  GUI Testing
 
-- **[GUI Testing Guide](gui-testing.md)** - Hybrid AppTest + Selenium approach
-  - Streamlit AppTest for widget logic
-  - Selenium for browser automation
-  - When to use each tool
+- **[GUI Testing Guide](gui-testing.md)** - Testing Streamlit pages and napari widgets
+
+  The suite drives Streamlit with `streamlit.testing.v1.AppTest`
+  (`tests/test_ui/test_home_examples.py`). No test imports Selenium; it exists
+  only as an unused optional `[gui]` extra in `pyproject.toml`.
 
 ###  Contributing
 
@@ -112,8 +134,11 @@ open htmlcov/index.html
 ### Run in Parallel
 
 ```bash
-pytest -n auto
+pytest -n logical
 ```
+
+CI uses `-n logical`, not `-n auto`: with `psutil` installed, xdist's `auto`
+resolves to *physical* cores, which is 1 on a 2-vCPU runner.
 
 ## Status Badges
 
@@ -126,13 +151,14 @@ pytest -n auto
 - Check the [Troubleshooting Guide](troubleshooting.md)
 - See [Examples](examples.md) for code templates
 - Review [Test Fixtures](test-fixtures.md) for available test helpers
-- Read the root [TESTING.md](https://github.com/AllenCell/biofile-segmentation/blob/main/TESTING.md) for comprehensive guide
+- Read the [Testing Reference](../TESTING.md) for the condensed guide
 
 ## Contributing
 
 All contributions require tests:
 
-- New features: 80%+ coverage required
+- New code: Codecov's patch gate targets **50%** (`.codecov.yml`); the project
+  gate is `auto` with a 2% drop allowed
 - Bug fixes: Regression test required
 - Documentation: Usage examples appreciated
 
