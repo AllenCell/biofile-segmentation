@@ -42,7 +42,7 @@ roifile==2026.9.22
 zarr==3.4.0
 numcodecs==0.17.0
 ome-types==0.6.3
-ome-zarr==0.20.1
+ome-zarr==0.21.0
 
 # Dask for parallel processing. distributed must match dask; both now come from
 # the lockfile, so the old hand-maintained note about ome-zarr 0.14.0 capping
@@ -74,7 +74,7 @@ pydantic_core==2.41.5
 fire==0.7.1
 
 # Service + analytics runtime deps for critical endpoint tests
-fastapi==0.142.2
+fastapi==0.142.4
 uvicorn==0.54.0
 duckdb==1.5.6
 
@@ -112,7 +112,7 @@ natsort==8.4.0
 pillow==12.3.0
 packaging==26.3
 rich==15.0.0
-typer==0.27.2
+typer==0.27.3
 joblib==1.6.0
 
 # Feature extraction
