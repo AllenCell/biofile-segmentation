@@ -386,9 +386,18 @@ embeddings = [
 # Wheel availability (checked PyPI, 2026-10-29): `onnx` and
 # `tensorrt-cu13-bindings` 11.4 ship cp313 and cp314 wheels upstream; only
 # cp314t (free-threaded) has none, so 3.14t alone pulls a BFS-built bindings
-# wheel (install/wheel_builds/). The range resolves to 11.4.0.106. TensorRT 11
-# builds strongly typed networks only — precision comes from the ONNX dtypes,
-# see bfs2/segmentation/trt_compile.py.
+# wheel (install/wheel_builds/). NVIDIA tags its bindings `cp314-none-*`, which
+# a resolver accepts on 3.14t too, and that GIL-ABI binary segfaults at import
+# there -- so 3.14t must never resolve `tensorrt` from these indices.
+#
+# Pinned EXACTLY to the version the cp314t wheel is built at
+# (TENSORRT_CP314_VERSION in install/bfs2_installer.py): every interpreter then
+# gets the same tensorrt-cu13-libs (libnvinfer, builder resources, Myelin), so
+# engines and segmentation outputs match across 3.13, 3.14 and 3.14t. Bump it
+# together with that constant and the wheel build defaults
+# (tests/test_wheel_build_scripts.py enforces it). TensorRT 11 builds strongly
+# typed networks only — precision comes from the ONNX dtypes, see
+# bfs2/segmentation/trt_compile.py.
 #
 # torch-tensorrt is NOT installed for now: no release supports torch 2.15 +
 # TensorRT 11.4 (2.14.0 needs torch<2.15 and tensorrt<11.2; the 2.15.0 test
@@ -398,7 +407,7 @@ embeddings = [
 # TensorRT 11.4) is released.
 tensorrt = [
     "onnx>=1.17",
-    "tensorrt>=11.4,<11.5",
+    "tensorrt==11.4.0.106",
 ]
 
 # Triton kernel backend for torch.compile / TensorRT inductor on WINDOWS.

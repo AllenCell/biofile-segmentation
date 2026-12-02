@@ -7,10 +7,10 @@ name: Build tensorrt Wheels
 # printed SHA256s in TENSORRT_CP314T_SHA256 in install/bfs2_installer.py.
 #
 # The build compiles NVIDIA's own pybind11 sources (NVIDIA/TensorRT tag v11.4,
-# python/, old CMake flow: TRT_BUILD_ENABLE_NEW_PYTHON_FLOW=OFF,
-# TENSORRT_MODULE=tensorrt) against the public TensorRT 11.4 Enterprise GA
-# package and packages a bindings-only wheel that declares tensorrt-cu13-libs
-# as its runtime dep, then imports it under 3.14t as the gate. No GPU needed.
+# top-level CMake build with BUILD_PYTHON=ON, only the `tensorrt` binding
+# target) against the public TensorRT 11.4 Enterprise GA package and packages a
+# bindings-only wheel that declares tensorrt-cu13-libs==<version> as its runtime
+# dep, then imports it under 3.14t as the gate (tensorrt_smoke.py). No GPU needed.
 #
 # All build logic lives in install/wheel_builds/ (tensorrt_linux.sh,
 # tensorrt_windows.ps1, make_wheel.*), so a local build runs the same code as
@@ -122,7 +122,9 @@ jobs:
           python-version: "3.14t"
 
       # GitHub-hosted only: a self-hosted machine must already have the CUDA
-      # 13.2 toolkit installed (CUDA_PATH set), like a local workstation.
+      # 13.2 toolkit installed (CUDA_PATH set), like a local workstation. The
+      # v11.4 build enables the CUDA language, so it needs nvcc and the
+      # toolkit's Visual Studio integration: sub-packages '[]' installs all.
       - name: Install CUDA toolkit (GitHub-hosted only)
         if: ${{ !inputs.self_hosted }}
         uses: Jimver/cuda-toolkit@v0.2.36

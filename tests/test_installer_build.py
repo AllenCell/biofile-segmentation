@@ -1891,7 +1891,7 @@ class TestInstallTensorrtStack:
         assert "unsafe-best-match" in install
         # falls back to pinned specs when BFS2_OPTIONAL_DEPS is unpopulated (dev run)
         assert not any("torch-tensorrt" in c for c in install)
-        assert any(c.startswith("tensorrt>=11.4") for c in install)
+        assert f"tensorrt=={inst_mod.TENSORRT_CP314_VERSION}" in install
 
     def test_install_tensorrt_stack_py313_failure_non_fatal(self, tmp_path):
         """A failed TRT install logs a warning and does NOT raise (graceful fallback)."""
@@ -2303,12 +2303,26 @@ class TestTensorrtWheelBundlingCoverage:
     def test_every_freethreaded_wheel_has_a_staging_entry(self):
         """FREETHREADED_WHEELS_RELEASE is on the same unreachable host."""
         step = self._staging_step()
-        globs = re.findall(r"\|([a-z_]+-\*-cp314-cp314t-[^|]*\.whl)\|", step)
+        globs = re.findall(r"\|([a-z0-9_]+-[^-|]+-cp314-cp314t-[^|]*\.whl)\|", step)
         for pkg, cfg in inst_mod.FREETHREADED_WHEELS.items():
             dist = pkg.replace("-", "_")
             for platform_tag in cfg["sha256"]:
                 filename = f"{dist}-{cfg['version']}-cp314-cp314t-{platform_tag}.whl"
                 assert any(fnmatch.fnmatch(filename, g) for g in globs), f"no staging glob matches {filename}"
+
+    def test_freethreaded_staging_globs_match_only_the_pinned_version(self):
+        """freethreaded-wheels-v1 keeps old versions; a version wildcard stages both and the SHA gate fails."""
+        step = self._staging_step()
+        for pkg, cfg in inst_mod.FREETHREADED_WHEELS.items():
+            if cfg.get("release"):
+                continue  # its own per-version release tag (centrosome)
+            dist = pkg.replace("-", "_")
+            entries = re.findall(rf"\|freethreaded-wheels-v1\|({dist}-[^|]*\.whl)\|", step)
+            assert entries, f"no staging entry for {pkg}"
+            for glob in entries:
+                stale = f"{dist}-0.0.0-cp314-cp314t-win_amd64.whl"
+                assert glob.startswith(f"{dist}-{cfg['version']}-"), f"{glob} does not pin {pkg} {cfg['version']}"
+                assert not fnmatch.fnmatch(stale, glob), f"{glob} also matches other versions"
 
     def test_every_centrosome_staging_entry_uses_the_pinned_release_tag(self):
         """Stage centrosome from the release the installer SHA-verifies against.
@@ -2437,7 +2451,7 @@ class TestBaseInstallExtras:
 @pytest.mark.unit
 class TestPreinstallFreethreaded:
     """Prebuilt cp314t wheels for compiled deps PyPI lacks (zstandard, duckdb,
-    numcodecs, centrosome)."""
+    centrosome, google-crc32c)."""
 
     def _make(self):
         installer = _make_installer()
@@ -2446,8 +2460,18 @@ class TestPreinstallFreethreaded:
         installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
         return installer
 
-    def test_freethreaded_config_covers_the_four_audited_gaps(self):
-        assert set(inst_mod.FREETHREADED_WHEELS) == {"zstandard", "duckdb", "numcodecs", "centrosome"}
+    def test_install_ps1_preinstalls_every_freethreaded_wheel_at_its_pin(self):
+        """install.ps1 keeps its own list; a package missing there is source-built on Windows 3.14t."""
+        ps1 = (Path(__file__).resolve().parent.parent / "install" / "install.ps1").read_text(encoding="utf-8")
+        listed = {
+            m.group(1): (m.group(2), m.group(3))
+            for m in re.finditer(r'@\{ Name = "([^"]+)"; Version = "([^"]+)"; Sha = "([0-9a-f]*)"', ps1)
+        }
+        for pkg, cfg in inst_mod.FREETHREADED_WHEELS.items():
+            assert listed.get(pkg) == (cfg["version"], cfg["sha256"]["win_amd64"]), f"install.ps1 out of step for {pkg}"
+
+    def test_freethreaded_config_covers_the_audited_gaps(self):
+        assert set(inst_mod.FREETHREADED_WHEELS) == {"zstandard", "duckdb", "centrosome", "google-crc32c"}
         for cfg in inst_mod.FREETHREADED_WHEELS.values():
             # Each package declares its own Linux platform tag + version, and its
             # SHA dict is keyed by exactly that linux_tag and win_amd64.

@@ -375,8 +375,8 @@ def test_script_installers_drop_torch_tensorrt_and_remove_a_stale_copy(script):
     )
     installs = [line for line in lines if "uv pip install" in line]
     assert not any("torch-tensorrt" in line or "torch_tensorrt" in line for line in installs)
-    trt = next(line for line in installs if '"tensorrt>=' in line and ".venv-cp3" not in line)
-    assert '"tensorrt>=11.4,<11.5"' in trt
+    trt = next(line for line in installs if '"tensorrt==' in line and ".venv-cp3" not in line)
+    assert '"tensorrt==11.4.0.106"' in trt
     assert "whl/cu13" not in trt, "the TensorRT stack does not depend on torch"
 
 
@@ -388,8 +388,8 @@ def test_script_installers_put_tensorrt_in_the_cp3_env(script):
     denoise_use_tensorrt silently ran on plain PyTorch."""
     text = (Path(__file__).resolve().parents[1] / "install" / script).read_text(encoding="utf-8-sig")
 
-    trt_install = next(line for line in text.splitlines() if "--python .venv-cp3" in line and "tensorrt>=" in line)
-    assert '"tensorrt>=11.4,<11.5"' in trt_install
+    trt_install = next(line for line in text.splitlines() if "--python .venv-cp3" in line and "tensorrt==" in line)
+    assert '"tensorrt==11.4.0.106"' in trt_install
     assert '"onnx>=1.17"' in trt_install
     assert "https://pypi.nvidia.com" in trt_install
     assert "torch-tensorrt" not in trt_install

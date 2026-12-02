@@ -23,8 +23,8 @@ scikit-learn==1.9.1
 
 # Image I/O
 opencv-python-headless==5.0.0.93
-bioio==3.6.0
-bioio-base==3.5.0
+bioio==3.7.0
+bioio-base==3.6.0
 bioio-nd2==2.6.0
 bioio-ome-tiff==1.4.1
 bioio-dv==1.2.0

@@ -6,7 +6,7 @@ downloads them from the public release repo `derekthirstrup/bfs2-wheels`:
 
 | Wheel | Script(s) | Release tag | Installer pin (`install/bfs2_installer.py`) |
 |---|---|---|---|
-| `tensorrt-11.4.0.106-cp314-cp314t-{linux_x86_64,win_amd64}.whl` | `tensorrt_linux.sh`, `tensorrt_windows.ps1` (see the TensorRT 11.4 note below) | `tensorrt-wheels-v11.4.0.106` | `TENSORRT_CP314T_SHA256["linux_x86_64" / "win_amd64"]` |
+| `tensorrt-11.4.0.106-cp314-cp314t-{linux_x86_64,win_amd64}.whl` | `tensorrt_linux.sh`, `tensorrt_windows.ps1` (+ `make_wheel.{sh,ps1}`, `tensorrt_smoke.py`; see the TensorRT note below) | `tensorrt-wheels-v11.4.0.106` | `TENSORRT_CP314T_SHA256["linux_x86_64" / "win_amd64"]` |
 | `torch_tensorrt-<ver>-cp314-cp314t-{manylinux_2_39_x86_64,win_amd64}.whl` (not installed for now, see below) | `torch_tensorrt_linux.sh`, `torch_tensorrt_windows.sh` | `torch-tensorrt-wheels-v<ver>` | none until torch-tensorrt returns |
 | `triton_windows-3.9.0.post30-cp314-cp314t-win_amd64.whl` | `triton_windows.ps1` | `freethreaded-wheels-v1` | `TRITON_CP314T_SHA256["win_amd64"]` |
 | `pywin32-312-cp314-cp314t-win_amd64.whl` | none (inline in the `build-pywin32` job; hosted CI only) | `freethreaded-wheels-v1` | `PYWIN32_CP314T_SHA256["win_amd64"]` |
@@ -25,15 +25,37 @@ and are kept for when torch-tensorrt 2.15 (targeting TensorRT 11.4) is released:
 their defaults, rebuild, and restore the `TORCH_TENSORRT_*` pins and the
 `_preinstall_torchtensorrt_py314` step in `install/bfs2_installer.py`.
 
-**TensorRT 11.4 removed the standalone python build flow these scripts use.**
-`tensorrt_linux.sh` and `tensorrt_windows.ps1` configure `python/CMakeLists.txt` with
-`-DTRT_BUILD_ENABLE_NEW_PYTHON_FLOW=OFF`; from tag `v11.4` that file contains only the
-new flow, which expects the top-level TensorRT CMake build (`-DBUILD_PYTHON=ON`). The
-2026-10-29 CI build of 11.4.0.106 failed at configure with
-`Could NOT find Python3 (missing: Python3_EXECUTABLE Interpreter)`. Until the scripts
-are ported, `TENSORRT_CP314T_SHA256` stays empty and 3.14t installs skip the bindings
-with a warning. Wheels land in `<repo>/dist/` (override with `DIST_DIR` / `-DistDir`).
-None of the builds needs a GPU.
+**TensorRT: one version on every interpreter.** The cp314t wheel holds only NVIDIA's
+pybind11 binding module plus NVIDIA's own `tensorrt/` Python files (byte-identical to
+the `tensorrt-cu13-bindings` cp314 wheel), and declares
+`Requires-Dist: tensorrt-cu13-libs==<version>`. libnvinfer, the builder resources and
+Myelin therefore come from the same PyPI wheel on 3.13, 3.14 and 3.14t, which is why
+pyproject's `[tensorrt]` extra pins `tensorrt==<version>` exactly instead of a range;
+`tests/test_wheel_build_scripts.py` fails if that pin, `TENSORRT_CP314_VERSION`, these
+scripts' defaults or the workflow's dispatch defaults disagree. Bump them together.
+
+From tag `v11.4` the bindings build only through NVIDIA's top-level CMake build
+(`-DBUILD_PYTHON=ON`; `python/CMakeLists.txt` is a subdirectory of it, and the old
+standalone `TRT_BUILD_ENABLE_NEW_PYTHON_FLOW=OFF` flow is gone). The scripts configure it
+with plugins, parsers and samples OFF, import the GA package through its CMake config
+(`CMAKE_PREFIX_PATH`), and build only the `tensorrt_bindings_tensorrt_3.14` target, which
+`make_wheel.{sh,ps1}` packages. Three things that build needs and the old one did not:
+
+- **The whole GA package.** Its CMake config fails the configure if any file it imports
+  is missing, including the per-arch builder-resource libraries and `trtexec`, so
+  nothing is excluded on extraction any more. NVIDIA's 11.4 Windows zip itself omits
+  `bin\tensorrt_player.exe`, which its config imports; `tensorrt_windows.ps1` writes an
+  empty placeholder (nothing in the bindings build uses it).
+- **A CUDA compiler.** The top-level project enables the CUDA language. The Linux image
+  has nvcc; on Windows CMake is pointed at `CUDA_PATH` (`-T cuda=...`), which must hold
+  the toolkit's Visual Studio integration (`extras\visual_studio_integration`).
+- **`-DTRT_BUILD_PLATFORM=x86_64` on Windows.** The bindings CMake accepts only
+  `x86_64`/`aarch64`, and its default, `CMAKE_SYSTEM_PROCESSOR`, is `AMD64` there.
+
+The binding module does not declare `Py_MOD_GIL_NOT_USED`, so importing it re-enables
+the GIL on 3.14t (NVIDIA's sources; the smoke test reports it). Wheels land in
+`<repo>/dist/` (override with `DIST_DIR` / `-DistDir`). None of the builds needs a GPU;
+`tensorrt_smoke.py` also builds a one-layer engine when a CUDA device is visible.
 
 ## Local, Linux or WSL2 (docker or podman)
 

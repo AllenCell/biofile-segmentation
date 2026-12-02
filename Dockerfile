@@ -194,7 +194,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
         --extra-index-url https://pypi.nvidia.com \
         --index-strategy unsafe-best-match \
         "cellpose>=3.0,<4.0" numpy scipy packaging requests \
-        "onnx>=1.17,<1.19" "tensorrt>=11.4,<11.5" && \
+        "onnx>=1.17,<1.19" "tensorrt==11.4.0.106" && \
     /app/.venv-cp3/bin/python -c "import cellpose; from cellpose import denoise; assert cellpose.version.startswith('3'), f'FATAL: cp3 venv got cellpose {cellpose.version}, expected 3.x'; print(f'[OK] cp3 venv: cellpose {cellpose.version} (+denoise import)')" && \
     /app/.venv-cp3/bin/python -c "import tensorrt, onnx; print(f'[OK] cp3 venv: tensorrt {tensorrt.__version__}, onnx {onnx.__version__}')"
 

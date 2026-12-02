@@ -1216,17 +1216,17 @@ if ($archAMD64) {
 # source-builds where MSVC exists); non-fatal throughout. SHA (win_amd64) from
 # CENTROSOME_SHA256 in bfs2_installer.py.
 if ($archAMD64 -and (($actualPyMinor -eq "3.13") -or ($actualPyMinor -eq "3.14"))) {
-    $centrosomeVersion = "1.3.3"
+    $centrosomeVersion = "1.3.4"
     # 3.13 is pinned here TOO. Its upstream PyPI wheel exists but declares
     # pillow<12, which pins the environment to a Pillow carrying ~25 open
     # advisories, so it is served from the -pillow12 release with that bound
     # rewritten out of the METADATA (compiled extensions byte-identical).
     if ($actualPyMinor -eq "3.13") {
         $centrosomeAbi = "cp313"
-        $centrosomeSha = "3f5eb5a260c828a5a5f71175048d2ddff608ce4ad0de3b5bc8b84b3942fb6417"
+        $centrosomeSha = "69d5f794ecff72644f7121e1a26594338af19472d60ab960bcb47f99bd59c41f"
     } else {
         $centrosomeAbi = "cp314"
-        $centrosomeSha = "ca1851309fa0b30cef2d05297b8e8c4bb489aeee75a0b9ce413b20f3e9945379"
+        $centrosomeSha = "947db335388f4339bc81934eab99171d0c30b8cf6cc1e9722d78cfa91cc33b17"
     }
     if ([string]::IsNullOrWhiteSpace($centrosomeSha)) {
         Write-Host "  No prebuilt centrosome $centrosomeAbi wheel pinned for win_amd64; uv will source-build centrosome (needs Microsoft C++ Build Tools)." -ForegroundColor Yellow
@@ -1259,21 +1259,22 @@ if ($archAMD64 -and (($actualPyMinor -eq "3.13") -or ($actualPyMinor -eq "3.14")
     }
 }
 
-# Free-threaded (cp314t) set: zstandard / duckdb / numcodecs / centrosome have
-# no cp314t wheel on PyPI; pre-install prebuilt ones so 3.14t doesn't need a
+# Free-threaded (cp314t) set: zstandard / duckdb / centrosome / google-crc32c have
+# no usable cp314t wheel on PyPI (numcodecs does from 0.17.1); pre-install prebuilt ones so 3.14t doesn't need a
 # compiler. cp314t-only. BFS-repo release (sync -> AllenCell). Each empty SHA =>
 # skip-with-warning; each package non-fatal independently. SHAs (win_amd64) from
 # FREETHREADED_WHEELS in bfs2_installer.py.
 if (($actualPyMinor -eq "3.14t") -and $archAMD64) {
     $freethreadedWheels = @(
         @{ Name = "zstandard"; Version = "0.25.0"; Sha = "cb5073df627ad07b041c72829381fa4e24298da7217ac1e11beeae09c2efd16a" },
-        @{ Name = "duckdb"; Version = "1.5.3"; Sha = "2a3de392f5cc429f547a7d7ccfdbe20f0a08a986e065544d5147fa57d1b81972" },
-        @{ Name = "numcodecs"; Version = "0.16.5"; Sha = "9a852761e410035bd01d6f65c5f570263a7436725439b8fdc57dd3dfbb546e22" },
+        @{ Name = "duckdb"; Version = "2.0.0"; Sha = "632f62745e6bc6514e3fcefd03c5d0900442848255bbf4c1d88c291016ce417f" },
         # Release override: centrosome's cp314t wheels live under the -pillow12 tag
         # because upstream declares pillow<12, which would pin the environment to a
-        # Pillow carrying ~25 open advisories. The other three are unmodified and stay
+        # Pillow carrying ~25 open advisories. The others are unmodified and stay
         # on freethreaded-wheels-v1. Mirrors FREETHREADED_WHEELS["centrosome"]["release"].
-        @{ Name = "centrosome"; Version = "1.3.3"; Sha = "0415feb52c57b7f88f8acc7d3b0f2e7abf699f51578fa177282566f747c85569"; Release = "centrosome-wheels-v1.3.3-pillow12" }
+        @{ Name = "centrosome"; Version = "1.3.4"; Sha = "20d554650d3851e3cf984544e96ad3be6d54a542c334591868224e808ffc35db"; Release = "centrosome-wheels-v1.3.4-pillow12" },
+        # Built WITH its C extension: a source build silently falls back to pure Python.
+        @{ Name = "google-crc32c"; Version = "1.9.0"; Sha = "f828d91277d53c049b1dcf49243869151d85dee9611eecd2d133333c10bcd8a9" }
     )
     foreach ($ft in $freethreadedWheels) {
         $ftName = $ft.Name
@@ -1398,7 +1399,7 @@ if ($InstallGpu) {
 # ---------------------------------------------------------------------------
 # TensorRT optimization stack (onnx + tensorrt). GPU-only, post-resolve.
 # Mirrors _install_tensorrt_stack:
-#   - 3.13 / 3.14 (upstream wheels exist): resolve onnx>=1.17, tensorrt>=11.4,<11.5
+#   - 3.13 / 3.14 (upstream wheels exist): resolve onnx>=1.17, tensorrt==11.4.0.106
 #     from PyPI + pypi.nvidia.com.
 #   - 3.14t: onnx from PyPI, then the BFS-built cp314t tensorrt bindings wheel
 #     (_preinstall_tensorrt_py314).
@@ -1426,7 +1427,7 @@ if ($InstallGpu -and $archAMD64) {
         # platform tag. Keep the SHA in sync with TENSORRT_CP314T_SHA256 in
         # bfs2_installer.py.
         $trtAbi = "cp314t"
-        $trtSha = ""
+        $trtSha = "619b82af6a824df7364425a85632a128cb5da1d5f508cf6bf77aaed18753bc8b"
         $trtRelease = "https://github.com/derekthirstrup/bfs2-wheels/releases/download/tensorrt-wheels-v11.4.0.106"
         if ([string]::IsNullOrWhiteSpace($trtSha)) {
             Write-Host "  NOTE: no prebuilt tensorrt wheel for $trtAbi/win_amd64. TensorRT acceleration unavailable on Python $actualPyMinor (falls back to plain PyTorch)." -ForegroundColor Yellow
@@ -1461,7 +1462,7 @@ if ($InstallGpu -and $archAMD64) {
         # py3.13 / 3.14 (upstream wheels exist): resolve the stack from PyPI + the
         # NVIDIA index (tensorrt-cu13-libs/-bindings). Nothing here depends on torch.
         Write-Host "  Installing TensorRT stack (onnx, tensorrt)..." -ForegroundColor Cyan
-        & uv pip install "onnx>=1.17" "tensorrt>=11.4,<11.5" `
+        & uv pip install "onnx>=1.17" "tensorrt==11.4.0.106" `
             --extra-index-url "https://pypi.nvidia.com" `
             --index-strategy unsafe-best-match 2>&1 | Write-Host
         if ($LASTEXITCODE -ne 0) {
@@ -1615,7 +1616,7 @@ if ($InstallCp3) {
         # runner logs "TensorRT unavailable" and denoises on plain PyTorch.
         if ($InstallGpu -and $cp3InstallRC -eq 0 -and $cp3TorchRC -eq 0) {
             Write-Host "  Installing TensorRT stack (onnx, tensorrt) in CP3 environment..." -ForegroundColor Cyan
-            & uv pip install --python .venv-cp3 "onnx>=1.17" "tensorrt>=11.4,<11.5" --extra-index-url "https://pypi.nvidia.com" --index-strategy unsafe-best-match 2>&1 | Write-Host
+            & uv pip install --python .venv-cp3 "onnx>=1.17" "tensorrt==11.4.0.106" --extra-index-url "https://pypi.nvidia.com" --index-strategy unsafe-best-match 2>&1 | Write-Host
             if ($LASTEXITCODE -ne 0) {
                 Write-Host "  Warning: TensorRT install in .venv-cp3 failed - denoising will run on plain PyTorch (slower, still correct)." -ForegroundColor Yellow
             }

@@ -47,6 +47,12 @@ jobs:
     # toolchain.
     runs-on: windows-2022
     steps:
+      # The relax step runs scripts/relax_centrosome_pillow_cap.py from this repo.
+      - uses: actions/checkout@v7
+        with:
+          # pip wheel runs third-party build code; keep the token out of reach.
+          persist-credentials: false
+
       - uses: astral-sh/setup-uv@v7
 
       - name: Build cp314 (GIL) wheel from unmodified source
@@ -130,6 +136,12 @@ jobs:
   build-linux:
     runs-on: ubuntu-24.04
     steps:
+      # The relax step runs scripts/relax_centrosome_pillow_cap.py from this repo.
+      - uses: actions/checkout@v7
+        with:
+          # pip wheel runs third-party build code; keep the token out of reach.
+          persist-credentials: false
+
       - name: Install build tooling
         run: |
           set -eux

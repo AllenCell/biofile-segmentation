@@ -941,7 +941,7 @@ if [ "$INSTALL_GPU" = true ] && [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" =
     else
         # py3.13 / 3.14 path: upstream wheels exist for both packages.
         echo -e "${BLUE}  Installing TensorRT stack (onnx, tensorrt)...${NC}"
-        if ! uv pip install "onnx>=1.17" "tensorrt>=11.4,<11.5" \
+        if ! uv pip install "onnx>=1.17" "tensorrt==11.4.0.106" \
             --extra-index-url "$NVIDIA_PYPI_INDEX" \
             --index-strategy unsafe-best-match; then
             echo -e "${YELLOW}  WARNING: TensorRT stack install failed — continuing without it. Segmentation and label-free fall back to plain PyTorch (slower, still correct).${NC}"
@@ -1079,7 +1079,7 @@ if [ "$INSTALL_CP3" = true ]; then
         # TensorRT for denoise_use_tensorrt: the denoise engine is built INSIDE this env, so
         # tensorrt and onnx must be importable here. Non-fatal, as in bfs2_installer.py.
         echo -e "${BLUE}  Installing TensorRT stack (onnx, tensorrt) in CP3 environment...${NC}"
-        if ! uv pip install --python .venv-cp3 "onnx>=1.17" "tensorrt>=11.4,<11.5" --extra-index-url "https://pypi.nvidia.com" --index-strategy unsafe-best-match; then
+        if ! uv pip install --python .venv-cp3 "onnx>=1.17" "tensorrt==11.4.0.106" --extra-index-url "https://pypi.nvidia.com" --index-strategy unsafe-best-match; then
             echo -e "${YELLOW}  Warning: TensorRT install in .venv-cp3 failed - denoising will run on plain PyTorch.${NC}"
         fi
     else
