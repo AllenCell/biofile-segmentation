@@ -672,6 +672,16 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../workflows/cell-painting-plates/#pixel-size">Pixel size</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/cell-painting-plates/#3-d-example-s-biad2254-spheroids">3-D example: S-BIAD2254 spheroids</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/cell-painting-plates/#what-the-mirror-holds-2026-11-04">What the mirror holds (2026-11-04)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/cell-painting-plates/#where-the-archive-differs-from-the-paper-and-its-description">Where the archive differs from the paper and its description</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/cell-painting-plates/#running-pb000137-through-bfs-2026-11-04">Running PB000137 through BFS (2026-11-04)</a>
+    </li>
+        </ul>
+    </li>
     </ul>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../process-datasets/">Process Datasets from Issues</a>
@@ -4122,7 +4132,7 @@ installs.</p>
 <a id="__codelineno-31-13" name="__codelineno-31-13" href="#__codelineno-31-13"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">streamlit&gt;=1.62</span>
 <a id="__codelineno-31-14" name="__codelineno-31-14" href="#__codelineno-31-14"></a><span class="w">      </span><span class="c1"># The pyside6 extra selects napari's LGPL Qt binding; plain `napari`</span>
 <a id="__codelineno-31-15" name="__codelineno-31-15" href="#__codelineno-31-15"></a><span class="w">      </span><span class="c1"># ships none, and napari[all]/napari[pyqt] would pull GPL-3.0 PyQt6.</span>
-<a id="__codelineno-31-16" name="__codelineno-31-16" href="#__codelineno-31-16"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">napari[pyside6]&gt;=0.9,&lt;0.10</span>
+<a id="__codelineno-31-16" name="__codelineno-31-16" href="#__codelineno-31-16"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">napari[pyside6]&gt;=0.10,&lt;0.11</span>
 <a id="__codelineno-31-17" name="__codelineno-31-17" href="#__codelineno-31-17"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">PySide6&gt;=6.10,!=6.11.0,!=6.11.1,&lt;=6.12.0</span>
 </code></pre></div>
 <h3 id="installenvironmentsenvironment-bfs2-gpuyml">install/environments/environment-bfs2-gpu.yml<a class="headerlink" href="#installenvironmentsenvironment-bfs2-gpuyml" title="Permanent link">&para;</a></h3>
@@ -4140,7 +4150,7 @@ installs.</p>
 <a id="__codelineno-32-12" name="__codelineno-32-12" href="#__codelineno-32-12"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cupy-cuda13x&gt;=14.2,&lt;15</span><span class="w">     </span><span class="c1"># GPU acceleration (CUDA 13.x)</span>
 <a id="__codelineno-32-13" name="__codelineno-32-13" href="#__codelineno-32-13"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cellpose&gt;=4.2.1.1,&lt;5</span>
 <a id="__codelineno-32-14" name="__codelineno-32-14" href="#__codelineno-32-14"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">streamlit&gt;=1.62</span>
-<a id="__codelineno-32-15" name="__codelineno-32-15" href="#__codelineno-32-15"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">napari[pyside6]&gt;=0.9,&lt;0.10</span>
+<a id="__codelineno-32-15" name="__codelineno-32-15" href="#__codelineno-32-15"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">napari[pyside6]&gt;=0.10,&lt;0.11</span>
 <a id="__codelineno-32-16" name="__codelineno-32-16" href="#__codelineno-32-16"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">PySide6&gt;=6.10,!=6.11.0,!=6.11.1,&lt;=6.12.0</span>
 </code></pre></div>
 <hr />

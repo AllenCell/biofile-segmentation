@@ -672,6 +672,16 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#pixel-size">Pixel size</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="#3-d-example-s-biad2254-spheroids">3-D example: S-BIAD2254 spheroids</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#what-the-mirror-holds-2026-11-04">What the mirror holds (2026-11-04)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#where-the-archive-differs-from-the-paper-and-its-description">Where the archive differs from the paper and its description</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#running-pb000137-through-bfs-2026-11-04">Running PB000137 through BFS (2026-11-04)</a>
+    </li>
+        </ul>
+    </li>
     </ul>
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../process-datasets/">Process Datasets from Issues</a>
@@ -3737,8 +3747,12 @@ would rewrite the source images.</p>
 table: one row per site with <code>path</code> (<code>&lt;raw_dir&gt;/&lt;plate&gt;_&lt;well&gt;_site&lt;site&gt;</code>, the stem
 its scene folder is named from), <code>scene_index</code> 0, <code>selected</code>, <code>scene_id</code>, the plate
 columns and <code>channel_names</code>.</p>
-<p><code>load_site_image(sites, i)</code> returns one site as a <code>(C, 1, Y, X)</code> array: each
-channel is a single-plane volume, as every 2-D image is in BFS.</p>
+<p><code>load_site_image(sites, i)</code> returns one site as a <code>(C, Z, Y, X)</code> array: <code>Z</code> is 1 for a
+2-D plate (each channel a single-plane volume, as every 2-D image is in BFS) and the
+number of planes for a z-stack. A z-stack stored as one TIFF per plane lists its planes
+in z order inside the channel's <code>FileName_Orig&lt;Ch&gt;</code> cell, joined by <code>|</code>
+(<code>cellpainting_plates.PLANE_SEPARATOR</code>); <code>write_plate_scenes</code> then writes each
+multi-plane channel as one <code>(Z, Y, X)</code> TIFF instead of copying a file.</p>
 <h2 id="2-segment-and-measure">2. Segment and measure<a class="headerlink" href="#2-segment-and-measure" title="Permanent link">&para;</a></h2>
 <p>A 2-D image is a z-stack with one slice, and every stage treats it that way (see
 <a href="#2-d-images">2-D images</a>). Run the stages with <code>bfs batch</code>, the plate's filelist and
@@ -3844,6 +3858,407 @@ through the same stages as a z-stack:</p>
 <p>JUMP's TIFFs carry no pixel size (only a 96 dpi default tag). BFS refuses to guess
 one: pass <code>voxel_xy_um</code> from the microscope's records. When the pixel size is not
 known, run with <code>--feat_physical_units False</code> so the feature table stays in pixel units.</p>
+<h2 id="3-d-example-s-biad2254-spheroids">3-D example: S-BIAD2254 spheroids<a class="headerlink" href="#3-d-example-s-biad2254-spheroids" title="Permanent link">&para;</a></h2>
+<p>BioImage Archive <a href="https://www.ebi.ac.uk/biostudies/BioImages/studies/S-BIAD2254">S-BIAD2254</a> (Ringers
+et al., Nat Commun 2026, CC0) is the public raw 3-D Cell Painting set: HCT-116 and HT-29 colorectal
+spheroids, one site per well, a z-stack of five channels stored as one 1024x1024 uint16 OME-TIFF per
+plane and channel. Three scripts mirror it and put it on the plate schema:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>python<span class="w"> </span>scripts/fetch_sbiad2254.py<span class="w">                                  </span><span class="c1"># dry run: totals, free space</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>python<span class="w"> </span>scripts/fetch_sbiad2254.py<span class="w"> </span>--download<span class="w"> </span>--workers<span class="w"> </span><span class="m">128</span><span class="w">         </span><span class="c1"># mirror to E:\cellpainting\sbiad2254</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>python<span class="w"> </span>scripts/build_sbiad2254_metadata.py<span class="w">                         </span><span class="c1"># wells parquet + site table</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>python<span class="w"> </span>scripts/verify_sbiad2254_plate.py<span class="w"> </span>--plates<span class="w"> </span>PB000137<span class="w">         </span><span class="c1"># one plate end to end</span>
+</code></pre></div>
+<p><code>fetch_sbiad2254.py</code> reads the study's BioStudies file lists
+(<code>Files/spher_colo52-FileList.json</code>, <code>...-Annotations.json</code> under
+<code>https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/254/S-BIAD2254/</code>), is resumable and size-checks every file
+against the listing (the archive publishes no checksums). The local tree mirrors the archive:
+<code>spher-colo52/&lt;barcode&gt;_spher-colo52_&lt;cell line&gt;_&lt;layout&gt;/Well-&lt;well&gt;-z&lt;z&gt;-&lt;CHANNEL&gt;.ome.tiff</code>,
+<code>results/&lt;barcode&gt;/featICF_{cells,cytoplasm,nuclei}.parquet</code> (CellProfiler tables) and
+<code>results/&lt;barcode&gt;/segmentation/{cell,nuclei}_segmented_&lt;well&gt;_&lt;z&gt;.npy</code> (Cellpose masks). The 10 GB
+<code>detection_example_dataset/</code> is skipped unless <code>--what ...,detection_example</code>.</p>
+<p><code>build_sbiad2254_metadata.py</code> writes two tables to <code>E:\cellpainting\metadata\</code>:</p>
+<ul>
+<li><code>sbiad2254_wells.parquet</code>: one row per plate + well with <code>Metadata_Plate</code> (barcode), <code>Metadata_Well</code>,
+  <code>Metadata_cmpdname</code>, <code>Metadata_cmpd_conc_um</code>, <code>Metadata_target</code>, <code>Metadata_cell_line</code>,
+  <code>Metadata_solvent</code>, <code>Metadata_is_control</code> (the archive's <code>target == control</code>: DMSO and water
+  vehicle wells) and pathway / PubChem / InChIKey / Selleck ids. Pass it as <code>feat_plate_annotations</code>.</li>
+<li><code>sbiad2254_plate_sites.csv</code>: one row per site in the LoadData layout <code>read_load_data_csv</code> reads
+  (<code>Metadata_Source</code> = <code>sbiad2254</code>, <code>Metadata_Batch</code> = <code>&lt;cell line&gt;_&lt;layout&gt;</code>, <code>Metadata_Site</code> = <code>1</code>,
+  <code>FileName_Orig&lt;Ch&gt;</code> with the 16 planes joined by <code>|</code>, <code>PathName_Orig&lt;Ch&gt;</code>). The archive's channels map
+  HOECHST -&gt; DNA, CONC -&gt; ER, SYTO -&gt; RNA, PHAandWGA -&gt; AGP, MITO -&gt; Mito, so channel 0 is the nuclear stain.</li>
+</ul>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.io.cellpainting_plates</span><span class="w"> </span><span class="kn">import</span> <span class="n">read_load_data_csv</span><span class="p">,</span> <span class="n">write_plate_scenes</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="n">sites</span> <span class="o">=</span> <span class="n">read_load_data_csv</span><span class="p">(</span><span class="sa">r</span><span class="s2">"E:\cellpainting\metadata\sbiad2254_plate_sites.csv"</span><span class="p">,</span> <span class="n">verify</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="n">sites</span> <span class="o">=</span> <span class="n">sites</span><span class="o">.</span><span class="n">select</span><span class="p">(</span><span class="n">wells</span><span class="o">=</span><span class="p">[</span><span class="s2">"B02"</span><span class="p">,</span> <span class="s2">"B04"</span><span class="p">])</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="n">write_plate_scenes</span><span class="p">(</span><span class="n">sites</span><span class="p">,</span> <span class="sa">r</span><span class="s2">"E:\projects\sbiad2254\preprocessed\Raw"</span><span class="p">)</span>  <span class="c1"># (16, 1024, 1024) per channel</span>
+</code></pre></div>
+<h3 id="what-the-mirror-holds-2026-11-04">What the mirror holds (2026-11-04)<a class="headerlink" href="#what-the-mirror-holds-2026-11-04" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Plates</td>
+<td>6 (PB000137-PB000142): HCT-116 x2, HCT-116 + HT-29 x2, HT-29 x2</td>
+</tr>
+<tr>
+<td>Wells</td>
+<td>1,616 (287 / 287 / 264 / 264 / 254 / 260 per plate), 840 HCT-116 and 776 HT-29</td>
+</tr>
+<tr>
+<td>Sites per well</td>
+<td>1 (one z-stack)</td>
+</tr>
+<tr>
+<td>Images</td>
+<td>16 z-planes x 5 channels per well = 80 files, 129,280 in all, 302.8 GB; 1024x1024 uint16, one page each</td>
+</tr>
+<tr>
+<td>Pixel size</td>
+<td>0.225312 um in the OME header (20x, NA 0.8); the header carries no z step (<code>SizeZ=1</code> per file), so <code>voxel_z_um</code> must come from the paper's protocol</td>
+</tr>
+<tr>
+<td>Feature tables</td>
+<td>18 Parquet files (cells, cytoplasm, nuclei per plate), 16.6 GB, about 385k rows x 705 columns per table for PB000137</td>
+</tr>
+<tr>
+<td>Masks</td>
+<td>51,712 <code>.npy</code> (cell and nuclei, per well and plane), 54.2 GB</td>
+</tr>
+<tr>
+<td>Mirror</td>
+<td>181,053 files, 374.24 GB, on <code>E:\cellpainting\sbiad2254\</code></td>
+</tr>
+<tr>
+<td>Download</td>
+<td>145.9 min for the first pass at 41.9 MB/s average (128 workers), then 1,690 refused requests re-fetched in two short passes</td>
+</tr>
+</tbody>
+</table>
+<p>PB000137 verified end to end (<code>verify_sbiad2254_plate.py</code>): all 32,147 listed files present at the listed
+size, all 22,960 images decode as 1024x1024 uint16, every one of its 287 wells holds 16 planes x 5
+channels, and the site table resolves every plane file and loads a sampled site as <code>(5, 16, 1024, 1024)</code>.</p>
+<h3 id="where-the-archive-differs-from-the-paper-and-its-description">Where the archive differs from the paper and its description<a class="headerlink" href="#where-the-archive-differs-from-the-paper-and-its-description" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>1,616 wells, not 1,607</strong>, and <strong>56 compounds</strong> plus two vehicle controls (DMSO in 114 wells, water in 16),
+  not 52 drugs. Names carry CSV-style quotes (<code>"Olaparib (AZD2281, Ku-0059436)"</code>), which the builder strips.</li>
+<li><strong>16 z-planes per well</strong>, not 12 (the <code>12planes</code> profile slices in <code>processed_profiles/</code> are a subset).</li>
+<li><strong>1024x1024</strong> images, not 1048x1048.</li>
+<li><strong>Masks are binary</strong> (<code>bool</code>, foreground vs background), not label images: they cannot be used as instance
+  masks without re-labelling, and BFS's own segmentation is the way to get objects.</li>
+<li>Total is <strong>374 GB</strong> for what the fetch script selects (385 GB with the detection example), above the roughly 300 GB
+  estimated from the file count. The listing has no zipped copies of the plate folders; the two
+  <code>feature_extraction/CP_*</code> files have equal size but different content (<code>--dedupe-report</code>), so both are kept.</li>
+<li>With 128 workers the archive server refused new connections for about 1% of requests (WinError 10061, and
+  still while a second small run shared the machine); the same files fetched without trouble once the big run
+  ended. A refused file stays missing, so re-run the same command until it reports nothing left to fetch.</li>
+</ul>
+<h3 id="running-pb000137-through-bfs-2026-11-04">Running PB000137 through BFS (2026-11-04)<a class="headerlink" href="#running-pb000137-through-bfs-2026-11-04" title="Permanent link">&para;</a></h3>
+<p>The whole plate (287 wells, HCT-116) went through <code>write_plate_scenes</code> -&gt; <code>bfs batch --stages segment,features</code>
+-&gt; <code>bfs profile</code> under <code>E:\cellpainting\projects\sbiad2254_PB000137_full\</code>; the settings were chosen on
+eight wells first (<code>..._PB000137*</code> sibling projects hold every variant). Everything below the defaults in
+<code>processing_parameters.csv</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Parameter</th>
+<th>Value</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>voxel_xy_um</code> / <code>voxel_z_um</code></td>
+<td><code>0.225312</code> / <code>5.0</code></td>
+<td>OME header / the paper's protocol; anisotropy 22.2</td>
+</tr>
+<tr>
+<td><code>nuclei_channel_index</code></td>
+<td><code>0</code></td>
+<td>DNA = HOECHST (<code>FileName_OrigDNA</code> in the site table)</td>
+</tr>
+<tr>
+<td><code>seg_nuclei_input_source</code></td>
+<td><code>Raw (no preprocessing)</code></td>
+<td>the scenes are already laid out</td>
+</tr>
+<tr>
+<td><code>seg_model_nuc</code></td>
+<td><code>cpsam</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>seg_nuclei_method</code></td>
+<td><code>2d_stitched</code></td>
+<td>3-D flows fail on this data, see below</td>
+</tr>
+<tr>
+<td><code>seg_nuclei_stitch_threshold</code></td>
+<td><code>0.25</code></td>
+<td>5 um planes: consecutive sections of one nucleus overlap less than Cellpose's default 0.5</td>
+</tr>
+<tr>
+<td><code>seg_roi_enable</code></td>
+<td><code>False</code></td>
+<td>the ROI box clipped nuclei at the spheroid edge (E16: 366 -&gt; 614 objects, D12: 975 -&gt; 1059)</td>
+</tr>
+<tr>
+<td><code>seg_downsample</code></td>
+<td><code>1</code></td>
+<td>the default 2 also halves Z (16 -&gt; 8 planes of 10 um)</td>
+</tr>
+<tr>
+<td><code>seg_min_object_volume</code> / <code>seg_min_z_slices</code></td>
+<td><code>200</code> / <code>1</code></td>
+<td>not applied (<code>seg_obj_filtering</code> is off); the defaults 5000 voxels / 4 planes would remove every nucleus at 0.25 um3 per voxel</td>
+</tr>
+<tr>
+<td><code>feat_cp_enabled</code></td>
+<td><code>True</code></td>
+<td>CellProfiler intensity + size/shape on all five channels (channels come from the <code>C0..C4</code> filenames)</td>
+</tr>
+<tr>
+<td><code>feat_plate_metadata_csv</code> / <code>feat_plate_annotations</code></td>
+<td>the project's <code>plate_sites.csv</code> / <code>sbiad2254_wells.parquet</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>prof_*</code></td>
+<td><code>well</code>, <code>mad</code>, control <code>Metadata_is_control == True</code>, perturbation <code>Metadata_cmpdname</code>, annotation <code>Metadata_target</code>, tasks <code>PNSB,NSCB</code></td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p><strong>The data.</strong> Every plane's OME header names an <strong>air</strong> 20x/0.8 objective (<code>PLAN APO 20x OFN25 DIC N2</code>,
+<code>Immersion="Air"</code>, <code>RefractiveIndex="1"</code>) on a Nikon Ti2 with an X-Light spinning disk (50 um pinhole,
+1.5x zoom, Prime BSI camera). Imaging 80 um into an aqueous spheroid through air optics gives the
+spherical aberration visible in every XZ view: bright, sharp nuclei in the top three or four planes,
+then streaked, dim ones. Whatever segments the top of a spheroid will under-segment its bottom; the
+archive's own per-plane CellProfiler tables show the same fall-off (B06: 36 nuclei at plane 5, 3 at plane 15).</p>
+<p><strong>Segmentation (8 wells: DMSO B22 C05 D12 E16; Vorinostat B06, Nutlin-3 B14, 5-FU F05, Adavosertib J07).</strong>
+The archive's 2-D CellProfiler table holds 331 / 709 / 1464 / 2930 / 2862 / 2284 / 1559 / 390 per-plane
+nuclei for B06 / B14 / B22 / C05 / D12 / E16 / F05 / J07; a nucleus spans two to three 5 um planes, so
+about 40% of those numbers is what a 3-D count should come to. Objects per well, median volume in um3
+and the fraction of objects confined to one plane:</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>B06</th>
+<th>B14</th>
+<th>B22</th>
+<th>C05</th>
+<th>D12</th>
+<th>E16</th>
+<th>F05</th>
+<th>J07</th>
+<th>median um3 (D12)</th>
+<th>1-plane (D12)</th>
+<th>s / well</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>3d_flows</code>, cpsam, anisotropy 22.2</td>
+<td>69</td>
+<td>218</td>
+<td>286</td>
+<td>1098</td>
+<td>1949</td>
+<td>225</td>
+<td>472</td>
+<td>47</td>
+<td>89</td>
+<td>0.05</td>
+<td>183-338</td>
+</tr>
+<tr>
+<td><code>3d_flows</code>, <code>seg_anisotropy_override_value=1.0</code></td>
+<td>158</td>
+<td>303</td>
+<td>335</td>
+<td>701</td>
+<td>942</td>
+<td>318</td>
+<td>481</td>
+<td>165</td>
+<td>229</td>
+<td>0.18</td>
+<td>64-110</td>
+</tr>
+<tr>
+<td><code>2d_stitched</code>, stitch 0.5 (Cellpose default)</td>
+<td>364</td>
+<td>330</td>
+<td>529</td>
+<td>1351</td>
+<td>1849</td>
+<td>528</td>
+<td>765</td>
+<td>255</td>
+<td>565</td>
+<td>0.58</td>
+<td>3.5-6.6</td>
+</tr>
+<tr>
+<td><code>2d_stitched</code>, stitch 0.25</td>
+<td>309</td>
+<td>232</td>
+<td>372</td>
+<td>793</td>
+<td>975</td>
+<td>366</td>
+<td>529</td>
+<td>220</td>
+<td>805</td>
+<td>0.35</td>
+<td>3-7</td>
+</tr>
+<tr>
+<td><code>2d_stitched</code>, stitch 0.25, ROI off (<strong>used</strong>)</td>
+<td>400</td>
+<td>313</td>
+<td>439</td>
+<td>951</td>
+<td>1059</td>
+<td>614</td>
+<td>553</td>
+<td>205</td>
+<td>825</td>
+<td>0.37</td>
+<td>3-8</td>
+</tr>
+<tr>
+<td><code>2d_stitched</code>, stitch 0.10</td>
+<td>283</td>
+<td>204</td>
+<td>337</td>
+<td>674</td>
+<td>806</td>
+<td>327</td>
+<td>477</td>
+<td>207</td>
+<td>969</td>
+<td>0.30</td>
+<td>3-7</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>3-D flows at the true anisotropy segment only the top of the spheroid.</strong> Cellpose resamples the 16
+  planes to 355 before the three orthogonal passes; on B06 it found 69 objects, 45 of them in plane 2
+  and 8 in plane 8, where the image shows well over a hundred nuclei, and the median object was 89-111
+  um3 (a 10-12 um nucleus is 500-900). Three to six minutes per well. With the anisotropy forced to 1.0
+  it runs in about a minute and finds more, still fragments (median 229 um3 on D12). <code>seg_flow_norm3d=False</code>
+  changes nothing: Cellpose 4.2.1.1 normalises a 3-D array as one block whatever <code>norm3D</code> says, and the
+  orchestrator logs that warning.</li>
+<li><strong>2D+stitching works, and the stitch threshold is what matters.</strong> At Cellpose's default 0.5 more than
+  half the objects were single 5 um slabs (a nucleus cut into two or three objects of about 500 um3
+  each); at 0.25 the per-plane outlines are clean through plane 9, objects span two to three planes and
+  the D12 median is 805 um3, which is a sphere of 11.5 um. 0.10 starts to chain neighbours (p90 4272
+  um3). The deep planes stay under-segmented at every setting; that is the optics, not the method.</li>
+<li><strong><code>seg_nuclei_stitch_threshold</code> did not reach Cellpose until this run.</strong> The orchestrator hardcoded
+  <code>stitch_threshold=0.5</code> at all four <code>eval_2d_stitched</code> calls, so the registered row, the CLI's
+  <code>require_param_float("seg_nuclei_stitch_threshold")</code> and the Segment page widget all changed nothing:
+  the 0.25 run logged <code>stitch_threshold=0.5</code> and produced the default's masks to the object. Fixed in
+  <code>bfs2/segmentation/orchestrator.py</code> (nuclei and cell thresholds), pinned by
+  <code>tests/test_segmentation/test_stitch_threshold_param.py</code>, which fails on the old tree.</li>
+<li>The ROI box is a bounding box of the bright core, so it cut off nuclei at the spheroid edge and the
+  satellite cells next to it; with 2D+stitching the whole 16 x 1024 x 1024 stack costs the same few
+  seconds, so the ROI is off.</li>
+</ul>
+<p><strong>Features.</strong> <code>bfs batch --stages features</code> on the eight wells' stitch-0.5 masks (the <code>..._2dstitched</code> project,
+run before the threshold fix; the 5,971 objects are that row's total, not the 4,534 of the setting used for
+the plate): 5,971 objects x 309
+columns in 67 s (8 GPU <code>gpu_*</code> columns per channel plus 45 CellProfiler intensity / size-shape columns
+per channel, all five channels), every row carrying the five plate columns and the thirteen
+<code>Metadata_*</code> annotation columns (<code>Metadata_cmpdname</code>, <code>Metadata_cmpd_conc_um</code>, <code>Metadata_target</code>,
+<code>Metadata_cell_line</code>, <code>Metadata_is_control</code>, ...). <code>cp_Volume_um3</code> equals <code>gpu_volume_um3</code> equals
+voxels x 0.2538, <code>cp_Center_Z_um</code> runs 0-75 um, and no column is all-NaN. Two things to know when
+reading the table: <code>cp_EquivalentDiameter</code>, <code>cp_MajorAxisLength</code> and the other CellProfiler lengths are
+in <strong>voxels</strong> (CellProfiler's convention) and a voxel here is 0.225 x 0.225 x 5 um, so they are not
+physical lengths; and the CLI's <code>Features complete: N objects, 60 features</code> counts only the <code>gpu_*</code>
+columns (<code>batch_processor</code> builds <code>feature_names</code> from that prefix), not the 291 feature columns written.</p>
+<p><strong>Profiling</strong> ran on that eight-well stitch-0.5 table in 18 s (156 features, MAD, pycytominer feature selection, which
+keeps 8 of 156 with 8 profiles) and on the plate as below. With one plate, <code>prof_batch_column =
+Metadata_Plate</code> gives PNSB nothing to retrieve: positives must differ in the batch column, so every
+compound has zero positive pairs and the task is reported <code>not scored: no query profile has a positive
+pair</code> (the stage does not fail). On a single plate the batch column has to be something that separates
+replicate wells of one compound, which here is the well itself (<code>prof_batch_column=Metadata_Well</code>:
+PNSB then asks whether a compound's wells retrieve each other across its concentrations).</p>
+<p><strong>The whole plate.</strong> <code>write_plate_scenes</code> for 287 wells took 16 min (32 GB copied to the project); <code>bfs batch
+--stages segment,features</code> took 42 min on one RTX PRO 5000 (segmentation 33 min, 6.9 s per well; features 8.6 min),
+287 / 287 wells succeeded. 176,411 nuclei, 632 per well at the median (p10 327, p90 890; DMSO wells 669, compound
+wells 630), median volume 735 um3, 23% of objects under 150 um3. Two wells are near-empty in the raw data too: N23
+(0 objects; the archive's own table has no row for it either) and L02 (3). <code>features.parquet</code> is 250 MB, 309
+columns, every row annotated. <code>bfs profile</code> took 24 s per run on 286 well profiles (19 controls) and 156
+features, of which pycytominer's selection kept 15:</p>
+<table>
+<thead>
+<tr>
+<th><code>prof_batch_column</code></th>
+<th>task</th>
+<th>groups</th>
+<th>mAP</th>
+<th>mAP &gt;= 0.75</th>
+<th>mAP &gt;= 0.5</th>
+<th>retrieved (BH 0.05)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Metadata_Plate</code> (one batch)</td>
+<td>PNSB, NSCB</td>
+<td>-</td>
+<td>not scored: no positive pair</td>
+<td>-</td>
+<td>-</td>
+<td>-</td>
+</tr>
+<tr>
+<td><code>Metadata_Well</code></td>
+<td>PNSB = PNSBW</td>
+<td>38 compounds</td>
+<td>0.079</td>
+<td>0</td>
+<td>0</td>
+<td>1 (Gemcitabine, 0.37)</td>
+</tr>
+<tr>
+<td><code>Metadata_Well</code></td>
+<td>NSCB</td>
+<td>6 targets</td>
+<td>0.070</td>
+<td>0</td>
+<td>0</td>
+<td>0</td>
+</tr>
+</tbody>
+</table>
+<p>Next after Gemcitabine: PD0325901 0.23, BMS-754807 0.21, AZD8055 0.18, Vemurafenib 0.16. So the pipeline
+runs end to end, and the answer it gives is that with 15 surviving hand-crafted nuclear features a compound's
+wells, which span 0.003 to 10 uM, do not retrieve each other on this plate. Before reading that as a biology
+result: the positives mix every concentration, the features are nuclei-only morphology and intensity from
+the top half of each spheroid, and PB000137 carries 39 of the 56 compounds (38 with more than one well)
+and only 6 targets shared by two or more compounds. Outputs: <code>profiling/</code> (well batch) and <code>profiling_batch_plate/</code> (plate batch).</p>
+<p><strong>Known gaps after this run.</strong></p>
+<ul>
+<li>No setting recovers the nuclei below plane 9 or 10; a depth-dependent intensity correction
+  (<code>zatt_enabled</code>, which was not tried) or per-plane normalisation in Cellpose would be the next thing
+  to test, and 3-D flows would need both before they are worth another look.</li>
+<li>Objects are nuclei only; cell segmentation (<code>seg_run_cyto</code>, AGP channel 3) was not run on the
+  spheroids.</li>
+<li><code>seg_obj_filtering</code> stays off, so single-plane fragments (35% of objects at stitch 0.25) go into the
+  feature table. <code>cp_Volume_um3</code> below about 150 is a fragment or a nucleus cut by the top or bottom
+  plane; filter on it when profiling.</li>
+<li>The 2-D per-plane counts of the archive's CellProfiler run are the only reference; nobody has
+  annotated 3-D nuclei in this data, so the counts above are plausibility checks, not accuracy.</li>
+</ul>
               
             </div>
           </div><footer>
