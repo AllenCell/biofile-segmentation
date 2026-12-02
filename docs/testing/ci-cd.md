@@ -128,73 +128,48 @@ test-windows:
 
 ---
 
-### Job 2: GPU Tests (Ubuntu only)
+### GPU Tests (a separate workflow)
 
-**What it does:**
-- Runs GPU-specific tests
-- Uses self-hosted runner with NVIDIA GPU
-- Validates CUDA functionality
-
-**Configuration:**
-```yaml
-gpu-tests:
-  runs-on: [self-hosted, linux, gpu]
-  steps:
-    - name: Check GPU
-      run: nvidia-smi
-
-    - name: Run GPU tests
-      run: |
-        pytest -m gpu -v
-```
-
-**Duration:** ~5-8 minutes
-
-**Note:** Requires self-hosted runner with GPU. Skip this job if no GPU runner available.
+GPU tests are **not** part of `test.yml`. They live in
+[.github/workflows/gpu-tests.yml](https://github.com/AllenCell/biofile-segmentation/blob/main/.github/workflows/gpu-tests.yml),
+which defines two self-hosted jobs -- `gpu-linux` ("GPU Tests (WSL)") and
+`gpu-windows` ("GPU Tests (Windows)"). They report as separate checks on a PR and
+skip when no GPU runner is available.
 
 ---
 
-### Job 3: Linting
+### Job 2: Linting
 
 **What it does:**
-- Checks code style with Ruff
-- Formats code with Black
-- Ensures consistent code quality
+- Checks code style with ruff
+- Verifies the generated dependency files are in sync
+- Type-checks with mypy (blocking; it runs inside this job, not a separate one)
 
 **Steps:**
 ```yaml
-- name: Run Ruff
-  run: ruff check BFS/ tests/
+- name: Run ruff linter
+  run: ruff check bfs2/ --output-format=github
 
-- name: Check Black formatting
-  run: black --check BFS/ tests/
+- name: Verify dependency files are in sync
+  run: python scripts/sync_deps.py --check --skip-locks
+
+- name: Run mypy
+  run: mypy bfs2/ --ignore-missing-imports --no-strict-optional
 ```
+
+There is no separate formatting step: `ruff format` runs in pre-commit and in the
+PostToolUse hook, so CI checks lint and types rather than re-formatting.
 
 **Duration:** ~30 seconds
 
 **Fail Conditions:**
--  Ruff finds linting issues
--  Black finds formatting issues
+-  ruff finds linting issues
+-  `scripts/sync_deps.py --check` finds dependency drift
+-  mypy reports a type error
 
 ---
 
-### Job 4: Type Checking
-
-**What it does:**
-- Runs mypy for static type checking
-- Catches type-related bugs before runtime
-
-**Steps:**
-```yaml
-- name: Run mypy
-  run: mypy BFS/ --ignore-missing-imports
-```
-
-**Duration:** ~1 minute
-
----
-
-### Job 5: Documentation Build
+### Job 3: Documentation Build
 
 **What it does:**
 - Builds MkDocs documentation
@@ -214,19 +189,38 @@ gpu-tests:
 
 ---
 
-### Job 6: Coverage Report
+### Job 4: Dependency Audit
 
 **What it does:**
-- Uploads coverage to Codecov
-- Tracks coverage over time
-- Comments on PRs with coverage changes
+- Runs `pip-audit` over the pinned requirement sets for known CVEs
+
+**Duration:** ~1 minute
+
+---
+
+### Job 5: All Checks Passed
+
+**What it does:**
+- The aggregate gate branch protection requires (`needs: [lint, test-linux, test-windows, docs]`)
+- Treats `skipped` as acceptable -- the test jobs are conditional -- while `failure`
+  and `cancelled` fail the gate
+
+**Duration:** seconds
+
+---
+
+### Coverage upload (a step, not a job)
+
+Codecov is **not** a separate job: `test-linux` and `test-windows` each upload at
+the end of their own run.
 
 **Steps:**
 ```yaml
-- name: Upload coverage
-  uses: codecov/codecov-action@v3
+- name: Upload coverage to Codecov
+  uses: codecov/codecov-action@v7
   with:
-    file: ./coverage.xml
+    files: ./coverage.xml
+    name: codecov-linux
     fail_ci_if_error: false
 ```
 
@@ -249,13 +243,13 @@ conda activate BFS
 pytest -m "not gpu and not slow" --cov=BFS --cov-report=xml -v
 
 # Check linting
-ruff check BFS/ tests/
+ruff check bfs2/ tests/
 
 # Check formatting
-black --check BFS/ tests/
+ruff format --check bfs2/ tests/
 
 # Type check
-mypy BFS/ --ignore-missing-imports
+mypy bfs2/ --ignore-missing-imports --no-strict-optional
 
 # Build docs
 mkdocs build --strict
@@ -279,23 +273,18 @@ pre-commit run --all-files
 **`.pre-commit-config.yaml`:**
 ```yaml
 repos:
-  - repo: https://github.com/psf/black
-    rev: 23.7.0
-    hooks:
-      - id: black
-
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.0.286
+    rev: v0.15.0
     hooks:
       - id: ruff
-        args: [--fix]
-
-  - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v1.5.1
-    hooks:
-      - id: mypy
-        additional_dependencies: [numpy, pandas]
+        args: [--fix, --exit-non-zero-on-fix]
+      - id: ruff-format
 ```
+
+`ruff-format` is a **separate hook** from `ruff`; listing only `id: ruff` lints
+without formatting. See the repository's own `.pre-commit-config.yaml` for the
+authoritative list -- it also carries the parameter-guide drift check and a local
+mypy hook running the exact flags CI uses.
 
 ---
 
@@ -312,7 +301,7 @@ git checkout -b feature/your-feature
 Write code and tests:
 ```bash
 # Edit files
-vim BFS/preprocessing/new_feature.py
+vim bfs2/preprocessing/new_feature.py
 vim tests/test_preprocessing/test_new_feature.py
 ```
 
@@ -329,8 +318,8 @@ pytest -m "not gpu" --cov=BFS --cov-report=html
 ### 4. Format and Lint
 
 ```bash
-black BFS/ tests/
-ruff check --fix BFS/ tests/
+ruff format bfs2/ tests/
+ruff check --fix bfs2/ tests/
 ```
 
 ### 5. Commit and Push
@@ -352,7 +341,7 @@ git push origin feature/your-feature
 
 GitHub Actions will:
 1.  Run tests on all platforms
-2.  Check linting and formatting
+2.  Check linting (`ruff check`) -- formatting is enforced by pre-commit, not CI
 3.  Run type checking
 4.  Build documentation
 5.  Upload coverage report
@@ -486,23 +475,23 @@ Not currently in CI matrix, but supported locally on Apple Silicon and Intel —
 **Fix:**
 ```bash
 # Auto-fix issues
-ruff check --fix BFS/ tests/
+ruff check --fix bfs2/ tests/
 
 # Verify
-ruff check BFS/ tests/
+ruff check bfs2/ tests/
 ```
 
 ### Formatting Failures
 
-**Symptom:** Black reports formatting issues
+**Symptom:** `ruff format --check` reports formatting issues
 
 **Fix:**
 ```bash
 # Auto-format
-black BFS/ tests/
+ruff format bfs2/ tests/
 
 # Verify
-black --check BFS/ tests/
+ruff format --check bfs2/ tests/
 ```
 
 ### Coverage Decrease
