@@ -19,6 +19,8 @@ If you are looking for a single-page overview, start with [Quick Start](../quick
 | Re-run only one stage, debug an intermediate output, or resume after a failure | [Individual Stages and Resume](individual-stages-resume.md) |
 | Script a run from CI or a notebook with no interactive step | [Direct CLI (no CSV)](direct-cli.md) |
 | Embed BFS2 in another Python program or call it over HTTP | [Python API and FastAPI Service](python-api-and-service.md) |
+| Follow a worked scientific example (segment and track, label-free, classification, spheroids, ...) | [Training and example guides](training/index.md) |
+| Let Claude inspect your data and set up the GUI pages for you | [Ask Claude to set up your analysis](../claude-assistant.md) |
 
 Each workflow produces the same output layout under your project directory:
 
@@ -58,7 +60,7 @@ stage
 
 ## Prerequisites for every workflow
 
-- BFS2 installed — see [Installation](../installation.md).
+- BFS2 installed — see [Installation](../installation.md). The GUI tracks start it from the **BFS2** Start Menu shortcut (Windows installer), `bfs2-ui`, or `streamlit run BFS.py`; see [Quick Start](../quickstart.md#1-launch-the-gui).
 - A microscopy file in a supported format: ND2, CZI, OME-TIFF, or TIFF.
 - (Recommended) An NVIDIA GPU. CPU works for small volumes and tests.
 - Optional: a saved `processing_parameters.csv` from a prior GUI session. The GUI can produce one in five minutes; see [GUI to Headless Batch](gui-to-batch.md).
@@ -71,7 +73,9 @@ stage
 
 Each workflow doc ends with a "Try it with sample data" appendix. The bundled sample is a small synthetic 3D volume that exercises every stage end-to-end and finishes on a CPU in under a minute.
 
-> **Note:** No canonical sample dataset is published with the public release yet. The appendices use the placeholder path `/data/bfs_sample/sample.nd2` — replace it with any small ND2/CZI/OME-TIFF/TIFF file you have on hand and the steps run unchanged.
+> **Note:** No canonical sample dataset is published for these five workflows yet. The appendices use the placeholder path `/data/bfs_sample/sample.nd2` — replace it with any small ND2/CZI/OME-TIFF/TIFF file you have on hand and the steps run unchanged.
+
+The [training and example guides](training/index.md) do come with example packs. `bfs examples prepare <folder>` writes a small synthetic project for every guide (add `--recipe <guide>` for one), and `bfs examples dry-run <folder>` runs its CPU stages and checks the results. The packs do not run neural segmentation or label-free inference and say nothing about accuracy on your own microscope. The GUI's **Learn & Examples** page lists the same guides.
 
 ---
 

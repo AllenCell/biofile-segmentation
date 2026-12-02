@@ -177,7 +177,7 @@ Every BFS2 release automatically builds and pushes a Docker image to GitHub Cont
 docker pull ghcr.io/allencell/bfs2-gpu:latest
 
 # Specific version
-docker pull ghcr.io/allencell/bfs2-gpu:2.22.0
+docker pull ghcr.io/allencell/bfs2-gpu:2.36.0
 
 # Specific commit
 docker pull ghcr.io/allencell/bfs2-gpu:abc1234
@@ -227,6 +227,13 @@ The **cudnn** variants include NVIDIA cuDNN which is required by PyTorch and Cel
 **Dual Python environments:**
 - `.venv` — Main: Cellpose 4, CuPy, PyTorch, all pipeline stages
 - `.venv-cp3` — Denoising: Cellpose 3 (called as subprocess for denoise models)
+
+Both venvs use the image's `PYTHON_VERSION` (3.13 by default). `.venv` pins PyTorch 2.14.1+cu132
+through the `gpu` extra; `.venv-cp3` installs `cellpose>=3.0,<4.0` from the cu132 index without
+pinning torch, so it gets whichever torch version Cellpose 3 resolves to.
+The image installs `bfs2[headless,label-free]`, which does **not** include the
+TensorRT stack (`bfs2[tensorrt]`), so `seg_use_tensorrt` / `denoise_use_tensorrt` run
+on plain PyTorch inside the container.
 
 **Pre-created mount points:**
 | Path | Purpose |
@@ -799,7 +806,7 @@ BFS_OUTPUT_DIR=/mnt/nas/results
 BFS_PARAMS=./processing_parameters.csv
 BFS_DATASET=./file_list.csv
 BFS_STAGES=preprocess,segment,features,track
-BFS_IMAGE=ghcr.io/allencell/bfs2-gpu:2.22.0
+BFS_IMAGE=ghcr.io/allencell/bfs2-gpu:2.36.0
 ```
 
 ### S3 / Cloud Data
@@ -940,7 +947,7 @@ beaker dataset create --name my-exp-config ./config/
 
 ```bash
 bfs beaker spec my-workspace/my-exp-config my-workspace/my-exp-config \
-  --docker-image ghcr.io/allencell/bfs2-gpu:2.22.0 \
+  --docker-image ghcr.io/allencell/bfs2-gpu:2.36.0 \
   --cluster ai2/jupiter-cirrascale-2 \
   --gpu-count 8 \
   --gpu-type h100 \
@@ -959,7 +966,7 @@ budget: ai2/my-budget
 tasks:
 - name: bfs2-batch
   image:
-    docker: ghcr.io/allencell/bfs2-gpu:2.22.0
+    docker: ghcr.io/allencell/bfs2-gpu:2.36.0
   command: [bfs]
   arguments:
   - batch
@@ -1004,7 +1011,7 @@ For large datasets, split processing across multiple nodes. Each node automatica
 
 ```bash
 bfs beaker spec my-workspace/config my-workspace/config \
-  --docker-image ghcr.io/allencell/bfs2-gpu:2.22.0 \
+  --docker-image ghcr.io/allencell/bfs2-gpu:2.36.0 \
   --cluster ai2/jupiter-cirrascale-2 \
   --gpu-count 8 --gpu-type h100 \
   --num-nodes 4 \
@@ -1037,7 +1044,7 @@ Run at low priority to use idle cluster capacity. Jobs can be preempted (killed)
 
 ```bash
 bfs beaker spec my-workspace/config my-workspace/config \
-  --docker-image ghcr.io/allencell/bfs2-gpu:2.22.0 \
+  --docker-image ghcr.io/allencell/bfs2-gpu:2.36.0 \
   --cluster ai2/jupiter-cirrascale-2 \
   --gpu-count 8 --gpu-type h100 \
   --num-nodes 4 \
@@ -1287,7 +1294,7 @@ Push to main → Release Please → Creates release PR
 | Tag | When | Example |
 |-----|------|---------|
 | `latest` | Every release | `ghcr.io/allencell/bfs2-gpu:latest` |
-| `{version}` | Every release | `ghcr.io/allencell/bfs2-gpu:2.22.0` |
+| `{version}` | Every release | `ghcr.io/allencell/bfs2-gpu:2.36.0` |
 | `{major}.{minor}` | Every release | `ghcr.io/allencell/bfs2-gpu:2.1` |
 | `{sha}` | Every build | `ghcr.io/allencell/bfs2-gpu:abc1234` |
 

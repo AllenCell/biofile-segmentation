@@ -129,6 +129,12 @@ The installer provides a GUI where you choose:
 
 It automatically downloads `uv`, clones BFS2, creates both `.venv` (main) and `.venv-cp3` (denoising) environments, and creates launch scripts.
 
+On GPU installs it also adds the TensorRT stack after the main resolve: `onnx`,
+`tensorrt` 11.1 and `torch-tensorrt` 2.14 in `.venv` (PyTorch 2.14.1), and `onnx` +
+`tensorrt` in `.venv-cp3` for TensorRT denoising. On Windows it adds `triton-windows`
+3.8 for the main environment. These steps are non-fatal: if one fails, inference falls
+back to plain PyTorch at runtime.
+
 After installation, use the generated launchers:
 - **Windows**: **BFS2** in the Start Menu or on the Desktop (GUI, opens in its own Edge/Chrome app window), or **BFS2 Command Line** in the Start Menu (CLI). `bfs2-ui.bat` and `bfs2-cli.bat --help` still work. Remove BFS2 from **Settings > Apps > BFS2 > Uninstall**.
 - **Linux**: `./bfs2-ui.sh` (GUI) or `./bfs2-cli.sh --help` (CLI)
@@ -147,7 +153,7 @@ An `s3://` CZI is handed to libCZI as a presigned `https://` URL (see
 [Reading CZI from s3://](#reading-czi-from-s3) below).
 
 Converting a `.czi` to OME-Zarr (Postprocessing page, or `bfs postprocess`) needs
-nothing extra either: it reads through `pylibczirw` as well (#678).
+nothing extra either: it reads through `pylibczirw` as well.
 
 You only need the `czi` extra to read a CZI from a cloud scheme libCZI cannot
 stream, such as `gs://` or `az://`. Local paths, `http(s)://` and `s3://` do not
@@ -247,7 +253,8 @@ pip install ".[czi]"
 ~/BFS2/BFS/.venv/bin/python -m pip uninstall -y bioio-czi aicspylibczi
 ```
 
-Everything except OME-Zarr conversion of `.czi` keeps working afterwards.
+Every CZI path on local files, `http(s)://` and `s3://` keeps working afterwards,
+including OME-Zarr conversion; only `gs://`/`az://` CZI reads need the extra.
 
 ---
 
@@ -268,8 +275,9 @@ Two caveats on that list:
 
 - **CZI** is read by BFS2's own reader (`bfs2/io/czi_reader.py`, built on LGPL
   pylibczirw), which covers local paths, `http(s)` URLs and `s3://` URLs — that
-  is why no extra is needed for ordinary use. The opt-in `bfs2[czi]` extra is
-  required only for OME-Zarr conversion of a `.czi`.
+  is why no extra is needed. OME-Zarr conversion of a `.czi` reads through
+  pylibczirw too. The opt-in `bfs2[czi]` extra is needed only for a CZI on a
+  cloud scheme libCZI cannot stream (`gs://`, `az://`).
 - **Leica LIF** needs `bfs2[lif]` (see below). It is not in the default install.
 
 ## Optional: Leica LIF plugin support
@@ -390,6 +398,7 @@ The install scripts will:
 | CPU only | `.\install\install.ps1 -NoGpu` | `./install/install.sh --no-gpu` | Skip GPU support |
 | Non-interactive | `.\install\install.ps1 -NoPrompt` | `./install/install.sh --no-prompt` | Use defaults (CI/CD) |
 | With dev tools | `.\install\install.ps1 -Dev` | `./install/install.sh --dev` | Include testing tools |
+| No CP3 env | `.\install\install.ps1 -NoCp3` | `./install/install.sh --no-cp3` | Skip the Cellpose 3 denoising environment |
 
 #### Launching After Install Script
 
@@ -578,7 +587,7 @@ nvidia-smi
 # Create GPU environment (CUDA 13.2 default — needs driver R580+)
 conda env create -f install/environments/environment-bfs2-gpu.yml
 
-# OR for driver R570–R579 (CUDA 13.0 fallback, torch 2.11.0):
+# OR for driver R570–R579 (CUDA 13.0 fallback, same torch 2.14.1):
 # conda env create -f install/environments/environment-bfs2-gpu-cu130.yml
 
 # Activate (use the env name that matches the YAML you created)
@@ -625,9 +634,8 @@ pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pyto
 
 # OR GPU build (CUDA 13.2 — default, needs NVIDIA driver R580+)
 pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu132
-# Fallback (CUDA 13.0, R570–R579 drivers — torch one minor behind because
-# upstream does not ship cp313 wheels for torch 2.12+cu130):
-# pip3 install torch==2.11.0 torchvision==0.26.0 --index-url https://download.pytorch.org/whl/cu130
+# Fallback (CUDA 13.0, R570–R579 drivers — same torch version):
+# pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu130
 
 # Install uv for fast package management
 pip install uv
@@ -911,13 +919,9 @@ conda activate bfs2
 **Error:** CUDA out of memory during processing
 
 **Solution:**
-```python
-# Reduce batch size in parameters
-seg_workers = 2  # Instead of 6
-
-# Process smaller volumes
-# Or use CPU mode (slower but uses system RAM)
-```
+Lower `seg_batch_size` (default 32; 8 fits a 12 GB card) and keep
+`seg_gpu_slots_per_device=1`. For volumes too large for memory, see
+[troubleshooting.md](troubleshooting.md#system-runs-out-of-ram) (`seg_memfix`, `track_ooc`).
 
 For more troubleshooting, see [troubleshooting.md](troubleshooting.md).
 

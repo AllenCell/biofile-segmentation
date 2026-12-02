@@ -19,7 +19,7 @@ For the full, all‑plates version and the deeper "why", see the
 
 ---
 
-## Prefer clickable? Three `.bat` files
+## Prefer clickable? Numbered `.bat` files
 
 If you'd rather not touch PowerShell, double‑clickable batch files wrap this whole flow. They ship
 as package data, so a plain `pip install bfs2` has them too — run **`bfs tools-path`** to print the
@@ -32,6 +32,7 @@ against the raw files. Edit the paths at the top of each if your layout differs:
 
 | File | What it does |
 |---|---|
+| **`0_configure.bat`** | Run once per workstation (and again after installing a new BFS version): prompts for the BFS install folder and saves it as `BFS_INSTALL_PATH`, which every numbered script reads. |
 | **`1_install_aicsfiles.bat`** | One‑time: installs the internal `aicsfiles` FMS client into the 2.26.1 installer venv (Step 0). |
 | **`2_build_filelists_from_issues.bat`** | **Prompts** for: which issues (`69-76` range, `69,71,74` list, `69-76,!70` exclusions, a barcode, or blank = all `dataset` issues); the **tuned** base `processing_parameters.csv`; and **stacks per plate** (blank = all, or e.g. `5`). Queries FMS per barcode and writes each dataset as a **BFS‑GUI‑style project** under `<output-root>\<barcode>\` — `configs\processing_parameters.csv` + `paths_csv\file_list.csv` (plus `windows\`/`linux\`/`beaker\` path variants) — so it opens directly in the BFS app for tuning. Works with **any** output folder you choose (nothing is path‑specific; bats 3/4/5 default to wherever you last built). The base CSV supplies the non‑channel defaults; **channel names + indices are always looked up per barcode from FMS** (the plates' layouts differ), so a blank‑channel template works too. `channels_to_process` is set to `fl+bf` (all fluorescent + brightfield); the **black‑reference / z‑attenuation / denoise** steps are auto‑set to the **FL channels only** (their GUI checkboxes). Prompts for a GitHub SSO token if `GITHUB_TOKEN` isn't set, and offers to **save it to your Windows user environment** (`setx`) so you only enter it once. |
 | **`3_batch_process.bat`** | After you've tuned/checked each plate's params in the GUI: **prompts** for which plates (barcodes, or all) and stacks per plate, then runs headless `bfs batch` over each with its own tuned params + filelist. |
@@ -40,8 +41,10 @@ against the raw files. Edit the paths at the top of each if your layout differs:
 | **`6_cnr_report.bat`** | **Cross‑batch QC** (run after processing): compares **FL‑channel CNR** and **brightfield intensity percentile ranges** across the preprocessing steps (raw → black‑ref → attenuation → denoise) and across plates. Writes `cnr_report.csv` + `cnr_report_summary.csv` and **flags whether batch normalization is needed** — so you can apply a uniform denoise normalization and keep the intensity range into training consistent (avoids degrading the models). |
 | **`8_compare_gui_headless.bat`** | **Parity check** — point it at a GUI‑processed project root and this headless (bat 3/5) root; per step/scene/channel it reports image diffs (max/mean abs, MSE, Pearson) **and** compares the ProcessingLogs (normalized), confirming both modes produce identical outputs. (GUI and `bfs batch` share `bfs2.api`, so logs match except timestamps/ids/paths.) |
 | **`7_batch_norm.bat`** | **Per‑plate denoise batch normalization.** From each plate's denoise output it computes, per FL channel, `out_min = P1 above the mode`, `out_max = P99 × (1 + headroom)` (prompted; **20%** default — leaves range above P99 for mitotic DNA so its predicted probability stays above interphase), and `raw_max = P99.9` of the pre‑denoise step. Saves **both configs per plate for comparison** — `processing_parameters_no_batch_norm.csv` (the untouched baseline) and `processing_parameters_batch_norm.csv` (with the `const_ch{ch}_*` values + `denoise_method=Constant Rescaling`) — and points the canonical `processing_parameters.csv` at the batch‑norm version so a denoise **re‑run** lands every plate in a consistent range; brightfield is report‑only. Emits an auditable `batch_norm_report.csv` and a `batch_norm_zscore.csv` (cross‑plate CV — run before/after to confirm the variance dropped). Flow: process → 7 → re‑run denoise. |
+| **`9_align_channels.bat`** | **Camera/channel alignment** for label‑free training. Per barcode it registers every channel onto the reference camera from the bead calibration image (affine), saves `configs\channel_alignment.json`/`.csv` plus bead QC, and applies the transform to the denoised TIFFs. Run after processing (3/5) and before 4. |
+| **`clear_github_token.bat`** | Removes the `GITHUB_TOKEN` that bat 2 offered to save to your Windows user environment. |
 
-Order: run **1** once, **2** to build the per‑dataset files, **tune + check each plate in the GUI**,
+Order: run **0** and **1** once, **2** to build the per‑dataset files, **tune + check each plate in the GUI**,
 then either **3** (process) → **4** (train), or **5** to do both in one shot. The manual PowerShell
 steps below are the same thing spelled out, and are the better reference for a **single barcode**
 (issue #69).
@@ -68,7 +71,7 @@ $env:Path = "$BFS\.venv\Scripts;" + $env:Path    # so `bfs` on this session = th
 ```powershell
 & $PY -m pip install -e C:\dev\aicsfiles-python\aicsfiles-python
 & $PY -c "import aicsfiles; print('aicsfiles OK')"
-bfs --version
+bfs version
 ```
 
 (If `pip install` complains about a dependency, re‑run it with `--no-build-isolation`, or ask —

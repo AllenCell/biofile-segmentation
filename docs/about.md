@@ -10,13 +10,15 @@ BFS2 (Bioimage Feature Suite 2) is a comprehensive pipeline for processing 3D+ti
 - **Black Reference Subtraction**: Remove camera fixed pattern noise
 - **Z-Attenuation Correction**: Correct depth-dependent signal loss
 - **Photobleaching Correction**: Correct time-dependent signal decay
-- **Cellpose 3 Denoising**: Deep learning-based noise suppression (separate environment)
+- **Cellpose 3 Denoising**: Deep learning-based noise suppression (separate environment), with optional TensorRT, an optional GPU tiler, and cross-project normalisation so plates from different days share one intensity scale
 - **3D Bounding Box Cropping**: GPU-accelerated ROI detection for fast testing
 - **Label-Free Prediction**: Brightfield-to-fluorescence virtual staining using CytoDL DynUNet models
 
 ### Segmentation
 - **Cellpose 4**: State-of-the-art instance segmentation with CP-SAM generalist model
-- **Nellie Structure Segmentation**: Multi-scale Frangi filtering for organelle/branch-level labels
+- **Structure Segmentation**: Nellie (multi-scale Frangi filtering for organelle/branch-level labels, with optional organelle tracking) or MegaSeg, per input and channel, with per-object structure features
+- **Translation-equivariant tiling**: `seg_tile_grid=anchored` (default) gives the same masks for the same content wherever the ROI crop places it
+- **Out-of-core 3-D segmentation**: bounded host memory for volumes larger than RAM (`seg_memfix`)
 - **3D Methods**: 2D-stitched and true 3D flow-based segmentation
 - **ROI Detection**: Automatic tissue region detection with multi-ROI support
 - **Merged Detection**: Re-segment touching/dividing cells
@@ -29,6 +31,7 @@ BFS2 (Bioimage Feature Suite 2) is a comprehensive pipeline for processing 3D+ti
 - **Mitosis Detection**: Track cell divisions and lineages
 - **Physical Units**: Distance metrics in micrometers
 - **Post-filtering**: Outlier detection, track length filtering
+- **Out-of-core tracking**: frames larger than memory are read in z-slabs (`track_ooc`); intensity images, when supplied, must be 8- or 16-bit, and every axis must be under 2^24 voxels, or the out-of-core run fails
 
 ### Feature Extraction
 - **50+ Measurements**: Morphology, intensity, texture per nucleus
@@ -43,7 +46,7 @@ BFS2 (Bioimage Feature Suite 2) is a comprehensive pipeline for processing 3D+ti
 - **Template System**: Predefined classification templates (e.g., mitotic stages)
 
 ### Postprocessing
-- **OME-Zarr Conversion**: Auto-discovery and conversion of all output folders
+- **OME-Zarr Conversion**: Auto-discovery and conversion of all output folders, streamed in z-slabs, chunked for fast reading (~16 MB chunks by default)
 - **Manifest Generation**: YAML/CSV cataloguing of pipeline outputs
 - **Network Copy**: Parallel copy to shared storage
 - **Plugin System**: Custom postprocessing analyses with GUI and CLI integration
@@ -53,8 +56,10 @@ BFS2 (Bioimage Feature Suite 2) is a comprehensive pipeline for processing 3D+ti
 - **ND2** (Nikon NIS-Elements)
 - **CZI** (Zeiss)
 - **OME-TIFF** (Open Microscopy Environment)
-- **Multi-page TIFF**
+- **Multi-page TIFF** and folders of TIFFs
+- **Zeiss LSM**, **OME-Zarr/Zarr**, **DeltaVision** (`.dv`/`.r3d`)
 - **S3/HTTPS URLs** (cloud storage, streamed via byte-range requests)
+- More formats through optional bioio plugins; `bfs formats` lists what an install can read
 
 ## System Requirements
 
@@ -74,14 +79,26 @@ BFS2 (Bioimage Feature Suite 2) is a comprehensive pipeline for processing 3D+ti
 
 For the per-release changelog see [`docs/CHANGELOG.md`](CHANGELOG.md).
 
-### v2.31.x (Current)
+### v2.36.x (Current)
+- PyTorch 2.14.1 (CUDA 13.2, or 13.0 fallback), TensorRT 11.1, torch-tensorrt 2.14, napari 0.9
+- Translation-equivariant Cellpose segmentation, on by default (`seg_tile_grid=anchored`)
+- Out-of-core Cellpose 3-D segmentation and tracking for volumes and frames larger than memory;
+  streaming preprocessing, features, classification and OME-Zarr conversion for 100+ Gvox volumes
+- Cross-project denoise normalisation; optional GPU tiler for Cellpose 3 denoise
+- Structure masks per input and engine, per-object structure features, Nellie organelle tracking
+- `expand_cells` boundary mode
+- CZI from `s3://` without the GPL extra; 2-D CZI; single-plane ND2 without z spacing
+- Branded Windows installer: Start Menu and Desktop shortcuts, own app window, uninstall from Settings > Apps
+- btrack dropped; `seg_compile_model` removed
+- About 12,200 test functions across 648 files, CI on Ubuntu and Windows (Python 3.13)
+- Parameter guide auto-generated from `bfs2/config/_default_params.py` (808 parameters)
+
+### v2.31.x highlights
 - Blocking `mypy` gate in CI — 454 findings cleared, no per-module overrides
 - Reproducible GPU performance benchmark harness — see [Performance Benchmark](performance-benchmark.md)
 - Broadened microscope-format coverage via the bioio plugin ecosystem (`bfs formats`)
 - Measured timelapse intervals from ND2/CZI acquisition times (`bfs profile-timing`)
 - Parameter registry audit: every pipeline- and UI-read key registered, dead keys removed
-- 9,500+ tests across 464 files, CI on Ubuntu and Windows (Python 3.13)
-- Parameter guide auto-generated from `bfs2/config/_default_params.py` (724 parameters)
 
 ### v2.13.x highlights
 - Multi-minute stall fix in feature `Neighbors` at large "Expand by pixels" distances

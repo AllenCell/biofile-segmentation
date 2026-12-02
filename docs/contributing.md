@@ -128,7 +128,7 @@ pytest -m integration    # Integration tests
 pytest -m "not slow"     # Skip slow tests
 
 # Run with coverage
-pytest --cov=BFS --cov-report=html
+pytest --cov=bfs2 --cov-report=html
 ```
 
 ### Writing Tests
@@ -179,23 +179,27 @@ See [TESTING.md](TESTING.md) for comprehensive testing documentation.
 
 ### Python Style
 
-We use **Ruff** for linting and **Black** for formatting:
+We use **Ruff** for both linting and formatting, and **mypy** for type checking
+(blocking in CI):
 
 ```bash
 # Format code
-black BFS/ tests/
+ruff format bfs2/ tests/
 
 # Lint code
-ruff check BFS/ tests/
+ruff check bfs2/ tests/
 
 # Auto-fix issues
-ruff check --fix BFS/ tests/
+ruff check --fix bfs2/ tests/
+
+# Type check
+mypy bfs2/
 ```
 
 ### Style Guidelines
 
 - Follow PEP 8
-- Maximum line length: 100 characters
+- Maximum line length: 120 characters (`[tool.ruff] line-length`)
 - Use type hints for function signatures:
   ```python
   def process_volume(
@@ -354,7 +358,7 @@ What you expected to happen
 
 ## Environment
 - OS: [e.g., Windows 10, Ubuntu 22.04]
-- Python version: [e.g., 3.12.0]
+- Python version: [e.g., 3.13.7]
 - BFS2 version: [e.g., 2.0.0]
 - Cellpose version: [e.g., 4.0.7]
 - GPU: [Yes/No, model if applicable]
@@ -411,8 +415,8 @@ When adding features:
 ### Building Documentation Locally
 
 ```bash
-# Install MkDocs
-pip install mkdocs mkdocs-material pymdown-extensions
+# Install the docs toolchain
+pip install -r install/requirements/requirements-docs.txt
 
 # Serve locally
 mkdocs serve

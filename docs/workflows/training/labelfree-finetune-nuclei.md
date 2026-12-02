@@ -1433,7 +1433,7 @@ For the raw-vs-preprocessed choice: pick the source that wins on AP@0.5 **and** 
 ## Adapting this to your own microscope dataset
 
 1. **Set the channel indices** in `processing_parameters.csv`: `bf_channel_index` (input) and `nuclei_channel_index` (target). Swapping them trains the model backwards.
-2. **Set `voxel_z_um`** and the Cellpose `nuclei_model` path in the project config — `--seg-eval` reads these for anisotropy and segmentation.
+2. **Set `voxel_z_um`**, the anisotropy (`anisotropy_ratio`, or `seg_anisotropy_override_value` with `seg_anisotropy_override` on) and the Cellpose nuclei weights path in `seg_model_nuc` in the project config — `--seg-eval` reads these for z-centroids, anisotropy and segmentation.
 3. **Provide gold masks** under `segmented/<correction>_3d_flows/<scene>/<stem>_cp_masks.tif` if you want instance metrics, oversampling, `l1_boundary`/`l1grad_boundary` (both take their rim weights from the masks), or `--tversky-gate mask`. No masks → image metrics only.
 4. **Pin the holdout** with `--holdout-stems` before you run anything you intend to compare.
 5. **Get the right base checkpoint** — it outweighs every other choice here: pretraining is worth **3× mAP** and **9.6× AP@0.75**, and from-scratch finds only 48% of the nuclei. Then budget epochs over unique voxels (`--tile-overlap 0`, `--n-epochs 100`) rather than chasing overlap.

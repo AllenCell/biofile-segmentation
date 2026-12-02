@@ -29,10 +29,13 @@ Embed BFS2 in another Python program with the typed `bfs2.api` entry points, or 
 | `run_features(req)` | `FeatureRequest` | `FeatureResult` |
 | `run_classification(req)` | `ClassificationRequest` | `ClassificationResult` |
 | `run_tracking(req)` | `TrackingRequest` | `TrackingResult` |
-| `run_plugins(req)` | `PluginRequest` | `PluginResult` |
+| `run_plugins(req)` | `PluginsRequest` | `PluginsResult` |
 | `run_pipeline(req)` | `PipelineRequest` | `PipelineResult` |
+| `run_training(req)` | `TrainingRequest` | `TrainingResult` |
+| `run_labelfree_training(req)` | `LabelFreeTrainingRequest` | `LabelFreeTrainingResult` |
+| `run_denoise_profile(req)` | `DenoiseProfileRequest` | `DenoiseProfileResult` |
 
-All requests share the `BaseRequest` fields (`analysis_id`, `run_id`, `output_dir`, `config_hash`); all results share `BaseResult` (`success`, `error_message`, `duration_seconds`, `manifest_path`).
+All requests share the `BaseRequest` fields (`analysis_id`, `run_id`, `config_path`, `config_hash`, `output_dir`, `project_root`, `dry_run`); `output_dir` must be absolute unless an absolute `project_root` is given to anchor it. All results share `BaseResult` (`success`, `error_message`, `manifest_path`, `started_at`, `completed_at`, `duration_seconds`).
 
 ### Single-stage example: segmentation
 
@@ -46,13 +49,13 @@ request = SegmentationRequest(
     input_path=Path("/path/to/project/preprocessed/Raw_Crop/experiment_001_S0"),
     channel="H2B",
     output_dir=Path("/path/to/project"),
-    model_type="cpsam",
+    model_nuc="cpsam",
+    nuclei_method="3d_flows",
+    nuclei_flow_threshold=0.4,
+    nuclei_cellprob_threshold=0.0,
+    nuclei_min_size=100,
     diameter=None,
-    flow_threshold=0.4,
-    cellprob_threshold=0.0,
-    min_size=100,
     use_gpu=True,
-    use_3d=True,
 )
 
 result = run_segmentation(request)
@@ -63,9 +66,11 @@ print(f"Segmented {result.num_objects} objects in {result.duration_seconds:.1f}s
 print(f"Manifest: {result.manifest_path}")
 ```
 
+`input_path` is a folder holding the TIFFs directly (one scene); masks are written straight into `output_dir`. Use the per-compartment fields (`model_nuc`, `nuclei_method`, `nuclei_flow_threshold`, ... and their `cell_*` twins with `run_cyto=True`). The older flat fields (`model_type`, `flow_threshold`, `min_size`, `use_3d`) are kept only for backward compatibility, and `use_3d` is overwritten from `nuclei_method` when the request is built, so `use_3d=True` on its own still runs `2d_stitched`.
+
 ### Full-pipeline example
 
-`PipelineRequest` composes nested per-stage requests. Set a stage's request to `None` (or omit it from `stages`) to skip it.
+`PipelineRequest` composes nested per-stage requests. Set a stage's request to `None` (or omit it from `stages`) to skip it. Valid stage names are `preprocess`, `segment`, `track`, `features`, `classify` and `plugins`; stages run in the order listed. `run_pipeline` overwrites every nested request's `output_dir` with the pipeline's own, and segmentation writes its masks straight into that directory, so tracking and features read their masks from `output_dir`.
 
 ```python
 from pathlib import Path
@@ -92,20 +97,22 @@ request = PipelineRequest(
         channels=["H2B", "Membrane", "BF"],
     ),
     segmentation=SegmentationRequest(
-        input_path=output_dir / "preprocessed/Raw_Crop",
+        # A folder holding the preprocessed TIFFs directly.
+        input_path=output_dir / "preprocessed/Raw_Crop/experiment_001_S0",
         output_dir=output_dir,
         channel="H2B",
-        model_type="cpsam",
+        model_nuc="cpsam",
+        nuclei_method="3d_flows",
         use_gpu=True,
     ),
     features=FeatureRequest(
-        masks_dir=output_dir / "segmented/Raw_Crop_3d_flows",
-        raw_dir=output_dir / "preprocessed/Raw_Crop",
+        masks_dir=output_dir,
+        raw_dir=output_dir / "preprocessed/Raw_Crop/experiment_001_S0",
         output_dir=output_dir,
         channels=["H2B", "Membrane"],
     ),
     tracking=TrackingRequest(
-        masks_dir=output_dir / "segmented/Raw_Crop_3d_flows",
+        masks_dir=output_dir,
         output_dir=output_dir,
     ),
 )
@@ -116,19 +123,28 @@ print("ok" if result.success else result.error_message)
 
 ### Loading parameters from a saved CSV
 
-For GUI parity, load the saved `processing_parameters.csv` into a `BFS2Configuration` rather than constructing every request field by hand:
+For GUI parity, build the requests from the saved `processing_parameters.csv` with the same adapters `bfs batch` uses, rather than constructing every request field by hand:
 
 ```python
-from bfs2.config.parameter_manager import ParameterManager
+from pathlib import Path
 
-config = ParameterManager.load_csv("/path/to/project/configs/processing_parameters.csv")
-# `config` is a BFS2Configuration with one nested dataclass per stage.
-# Inspect or override fields, then construct the per-stage requests
-# (PreprocessRequest, SegmentationRequest, ...) from the matching
-# config sections and pass them into PipelineRequest as above.
+from bfs2.adapters import params_to_pipeline_request
+from bfs2.api import load_params_csv, run_pipeline
+
+params = load_params_csv("/path/to/project/configs/processing_parameters.csv")
+request = params_to_pipeline_request(
+    params,
+    input_path=Path("/data/experiment_001.nd2"),
+    output_dir=Path("/path/to/project"),
+)
+# Stages come from the CSV's pipeline_run_* rows; inspect or override the
+# nested requests (request.segmentation, request.tracking, ...) before running.
+result = run_pipeline(request)
 ```
 
-For most embedding scenarios the CLI form (`bfs pipeline --params-csv ...` via `subprocess`) is simpler than rebuilding the request graph in Python.
+The CSV must carry voxel sampling (`voxel_xy_um` and `voxel_z_um`, or `anisotropy_ratio`); building the segmentation request raises when it cannot resolve one. Per-stage adapters (`params_to_preprocess_request`, `params_to_segmentation_request`, `params_to_tracking_request`, `params_to_feature_request`, `params_to_classification_request`) are exported from `bfs2.adapters` as well. `bfs2.config.parameter_manager.ParameterManager.load_csv()` loads the same file into a `BFS2Configuration` when you want the typed configuration rather than requests.
+
+For most embedding scenarios the CLI form (`bfs batch <params_csv> <file_list_csv> --output-dir ...` via `subprocess`) is simpler than rebuilding the request graph in Python.
 
 ---
 
@@ -143,7 +159,10 @@ The FastAPI app lives at `bfs2/service/app.py`. It exposes pipeline operations a
 | `GET /health` | — | Liveness check. Returns `{"status": "healthy", "version": "..."}`. |
 | `POST /api/v1/segment` | `SegmentationRequestModel` | Start a segmentation job. Returns `JobInfo` with a `job_id`. |
 | `POST /api/v1/track` | `TrackingRequestModel` | Start a tracking job. |
+| `POST /api/v1/preprocess` | `PreprocessRequestModel` | Start a preprocessing job. `params` holds processing-CSV keys. |
+| `POST /api/v1/denoise/profile` | `DenoiseProfileRequestModel` | Profile denoise intensities across plates and write each plate's constant recast to its own processing CSV. |
 | `POST /api/v1/features` | `FeatureRequestModel` | Start a feature extraction job. |
+| `POST /api/v1/classify` | `ClassificationRequestModel` | Start a classification job. |
 | `POST /api/v1/pipeline` | `PipelineRequestModel` | Start a full pipeline job. |
 | `GET /api/v1/jobs` | — | List jobs. Optional `?status=` and `?job_type=` filters. |
 | `GET /api/v1/jobs/{job_id}` | — | Get job status, progress, and result. |
@@ -151,6 +170,15 @@ The FastAPI app lives at `bfs2/service/app.py`. It exposes pipeline operations a
 | `GET /api/v1/runs?project_dir=...` | — | List analysis runs in a project. Requires DuckDB. |
 | `GET /api/v1/runs/{run_id}/features?project_dir=...` | — | Query features for a run. Requires DuckDB. |
 | `GET /api/v1/runs/{run_id}/summary?project_dir=...` | — | Run summary statistics. Requires DuckDB. |
+| `GET /api/v1/catalog/runs` | — | List runs in the global catalog. Optional `?tag=` and `?catalog_dir=`. |
+| `GET /api/v1/catalog/runs/{run_id}` | — | One catalog run's metadata and summary statistics. |
+| `POST /api/v1/catalog/runs` | `RegisterRunModel` | Register a feature directory with the global catalog. |
+| `POST /api/v1/catalog/runs/{run_id}/tags` | `TagRunModel` | Add tags to a run (`"replace": true` replaces them). |
+| `DELETE /api/v1/catalog/runs/{run_id}/tags` | `TagRunModel` | Remove tags from a run. |
+| `GET /api/v1/catalog/tags` | — | List every tag and its run IDs. |
+| `POST /api/v1/catalog/training-sets/export` | `ExportTrainingSetModel` | Write a pooled training set; `output_path` must be inside the catalog directory. |
+
+Every catalog endpoint accepts an optional `?catalog_dir=`; without it the server-owned global catalog is used (see [Analytics](analytics.md)). The catalog endpoints also require DuckDB.
 
 The Pydantic request models are defined at the top of `bfs2/service/app.py`; their fields mirror the dataclasses in `bfs2/types/requests.py`.
 
@@ -194,8 +222,10 @@ For production, run behind nginx or a similar reverse proxy and replace the in-m
 
 ```bash
 curl -s http://localhost:8000/health
-# {"status": "healthy", "version": "2.13.0"}
+# {"status": "healthy", "version": "2.0.0"}
 ```
+
+The `version` field is a fixed string in `bfs2/service/app.py`, not the installed release; run `bfs version` on the server for that.
 
 ### Submit a segmentation job
 
@@ -207,10 +237,11 @@ curl -s -X POST http://localhost:8000/api/v1/segment \
     "channel": "H2B",
     "output_dir": "/path/to/project",
     "model_type": "cpsam",
-    "use_gpu": true,
-    "use_3d": true
+    "use_gpu": true
   }'
 ```
+
+`SegmentationRequestModel` exposes a curated subset (`model_type`, `diameter`, `flow_threshold`, `cellprob_threshold`, `min_size`, GPU settings, `tile_grid`, `tile_grid_halo`). It has no `nuclei_method`, and the `use_3d` field it accepts is overwritten from `nuclei_method` when the job builds its `SegmentationRequest`, so REST segmentation jobs currently run `2d_stitched`. Use the Python API with `nuclei_method="3d_flows"` (or `bfs batch` with a saved CSV) for 3-D flows.
 
 Response (truncated):
 
@@ -276,26 +307,26 @@ Both the API and the service write to the same project directory layout describe
 
 1. **Library**: `result.success is True` and `result.manifest_path` exists.
 2. **Service**: poll `GET /api/v1/jobs/{job_id}` until `status == "completed"`; inspect `result.result` for output paths.
-3. **Health**: `curl /health` returns 200 and the BFS2 version string.
+3. **Health**: `curl /health` returns 200 with `"status": "healthy"`.
 
 ---
 
 ## Troubleshooting
 
 **`ImportError: fastapi`**
-:   The service deps are optional. Install with `uv pip install --system fastapi uvicorn` (or add `[service]` extras if available).
+:   The service deps are optional. Install the `fastapi` extra (`uv pip install --system -e ".[fastapi]"` from a source checkout) or `uv pip install --system fastapi uvicorn`.
 
 **`501 DuckDB not installed`** on the analytics endpoints
 :   Install DuckDB: `pip install duckdb`.
 
 **Job stuck in `pending`**
-:   The service uses FastAPI background tasks, which run inside the same event loop. If you submitted many jobs, they queue. For real concurrency, switch to an external queue (Redis + RQ, Celery, or similar) and replace the in-memory `_jobs` map.
+:   Jobs start as FastAPI background tasks and run the stage in the event loop's default thread pool, all inside the one service process. Many submitted jobs compete for that process (and its GPUs). For real concurrency, switch to an external queue (Redis + RQ, Celery, or similar) and replace the in-memory `_jobs` map.
 
 **Cannot reach service across hosts**
-:   Default is `0.0.0.0:8000` — confirm firewall and that you ran `uvicorn` with `--host 0.0.0.0`. CORS is open by default; lock it down before exposing publicly.
+:   The default bind is `127.0.0.1:8000`, reachable from this machine only. Start with `--host 0.0.0.0` and set `BFS_API_KEY` (see Authentication above), then confirm the firewall allows the port. CORS is closed unless `BFS_CORS_ORIGINS` is set.
 
 **Different output than the CLI for the same parameters**
-:   Confirm you are passing every relevant parameter. The `PipelineRequestModel` in `bfs2/service/app.py` exposes a curated subset; for full GUI parity, use the Python API with `PipelineRequest.from_params()` plus a saved CSV.
+:   Confirm you are passing every relevant parameter. The `PipelineRequestModel` in `bfs2/service/app.py` exposes a curated subset; for full GUI parity, use the Python API with `bfs2.adapters.params_to_pipeline_request()` plus a saved CSV (see [Loading parameters from a saved CSV](#loading-parameters-from-a-saved-csv)).
 
 ---
 
@@ -303,7 +334,7 @@ Both the API and the service write to the same project directory layout describe
 
 > **Note:** Replace the `/data/bfs_sample/sample.nd2` path below with any small ND2/CZI/OME-TIFF/TIFF file you have on hand.
 
-Library — single segmentation call, the simplest end-to-end smoke test:
+Library — single segmentation call, the simplest end-to-end smoke test. Segmentation reads a folder of TIFFs, so point it at a preprocessed scene folder (or any folder of single-timepoint TIFF stacks), not at the raw ND2:
 
 ```python
 from pathlib import Path
@@ -312,9 +343,10 @@ from bfs2.types.requests import SegmentationRequest
 
 result = run_segmentation(
     SegmentationRequest(
-        input_path=Path("/data/bfs_sample/sample.nd2"),
+        input_path=Path("/data/bfs_sample/tiffs"),
         output_dir=Path("/tmp/bfs_sample_api"),
         channel="nuclei",
+        nuclei_method="2d_stitched",  # the default; "3d_flows" for 3-D flow segmentation
         use_gpu=True,
     )
 )

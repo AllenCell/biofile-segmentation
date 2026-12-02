@@ -223,11 +223,11 @@ step if you don't use organelle/structure segmentation.
 
 **What gets installed:**
 - Python 3.13 (3.14 also supported)
-- Cellpose 4.1.1+ (pinned in `pyproject.toml`)
+- Cellpose 4.2.1.1+ (`cellpose>=4.2.1.1,<5` in `pyproject.toml`)
 - Image I/O libraries (bioio + nd2/zarr/tiff plugins, plus pylibczirw for CZI).
   The GPL-3.0 `bioio-czi` plugin is **not** installed — see
   [Optional: Zeiss CZI plugin support](installation.md#optional-zeiss-czi-plugin-support)
-  for the two features that need it.
+  for the one case that needs it (a CZI on `gs://`/`az://`).
 - Streamlit (GUI)
 - Napari (visualization)
 - Tracking and feature extraction tools
@@ -524,7 +524,7 @@ conda activate bfs2-minimal
 # Install only core dependencies
 pip install numpy scipy pandas scikit-image
 pip install bioio bioio-nd2 tifffile
-pip install "cellpose>=4.1.1"
+pip install "cellpose>=4.2.1.1,<5"
 
 # Verify
 python -c "from BFS.preprocessing import crop; print('OK')"

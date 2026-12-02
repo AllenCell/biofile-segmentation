@@ -264,7 +264,7 @@ print(f"Success: {result.success}")
 
 ## Included Example Plugins
 
-BFS2 ships with six example plugins in `bfs2/plugins/`:
+BFS2 ships with seven example plugins in `bfs2/plugins/`:
 
 ### 1. Threshold Filter (`plugin_threshold_filter.py`)
 
@@ -374,12 +374,32 @@ Select the actual labels path/pattern and enter positive XY and Z sampling in mi
 
 The [complete epithelium exercise](workflows/training/zeiss-20x-labelfree-epithelium.md) covers prediction prerequisites, cell segmentation, manual comparison, and coverage QC. A result with zero measured columns requires investigation even when files were written successfully.
 
+### 7. Spheroid Migration Null Model (`plugin_spheroid_null_model.py`)
+
+Simulates a physics-based null model for cells migrating on a hollow acinar
+spheroid: active Brownian particles constrained to a sphere, with soft Hertzian
+steric exclusion, short-range Morse adhesion and tunable self-propulsion speed
+and persistence time. The sphere radius, centre and cell count can be fitted
+from an empirical `tracking_data.json`, or set by hand.
+
+**Output:** `plugin_output/spheroid_null_model/` containing:
+- `arrays/trajectory_zyx.npy` — `(T, N, 3)` `(z, y, x)` micrometer trajectory
+- `tables/tracks.csv` — long-form `track_id,timepoint,z,y,x` table
+- `metadata/tracking_data.json` — tracks in the layout the Spheroid Fluidization
+  Metrics plugin reads, so the null can be scored with the same metrics as real tracks
+- `metadata/null_model.simularium` — optional viewer file for
+  [simularium.allencell.org](https://simularium.allencell.org) (needs the optional
+  `simulariumio` package; skipped with a note when it is absent)
+- `metadata/null_model_result.json` — run metadata
+
 ## Plugin Discovery and Validation
 
 ### How Discovery Works
 
-1. The Plugins tab scans `<project_root>/plugins/` for `*.py` files
-2. Files starting with `_` are skipped (helper modules)
+1. The Plugins tab scans `<project_root>/plugins/` and the built-in `bfs2/plugins/`
+   directory for `plugin_*.py` files; a project plugin whose `name` matches a
+   built-in one overrides it
+2. Other files (helper modules such as `_my_helpers.py`) are not imported as plugins
 3. Each file is imported and inspected for `BFS2Plugin` subclasses
 4. Each candidate class is validated (see below)
 5. Valid plugins appear in the dropdown
@@ -401,7 +421,7 @@ Invalid plugins are logged as warnings and silently skipped.
 If your plugin doesn't appear in the dropdown:
 
 1. Check the terminal/console for warning messages
-2. Ensure the file is named `plugin_*.py` (or any `.py` not starting with `_`)
+2. Ensure the file is named `plugin_*.py` (other filenames are not scanned)
 3. Verify `name` is set to something other than `"Unnamed Plugin"`
 4. Test your plugin independently:
 

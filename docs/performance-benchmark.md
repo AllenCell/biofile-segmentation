@@ -42,9 +42,14 @@ The variant matrix (subset with `--variants`):
 
 | Group | Variants | What it isolates |
 |---|---|---|
-| Core | A (Cellpose default), B (+bf16), C (+ROI), D (+ds2), E (ROI+ds2), F (TRT+ROI+ds2), G (TRT only), H (torch.compile) | each lever alone and combined |
+| Core | A (Cellpose default), B (+bf16), C (+ROI), D (+ds2), E (ROI+ds2), F (TRT+ROI+ds2), G (TRT only) | each lever alone and combined |
 | Slots | S1–S4 (optimal preset, `seg_gpu_slots_per_device` 1–4) | whether concurrent jobs per GPU help |
+| Batch | T8–T128 (`seg_batch_size` 8–128) | the memory dial |
 | Denoise | P (PyTorch), Q (bf16), R (TensorRT) | CP3 denoise backends |
+
+Variant H (torch.compile) is no longer in the script: `seg_compile_model` was
+removed after this sweep showed it slower and heavier than plain PyTorch. Its row
+is kept in the results below as the evidence.
 
 ## Reference results — RTX PRO 5000 Blackwell, driver 610.47 (2026-08-26)
 
@@ -55,6 +60,15 @@ each run. Raw data: `F:\BFS2_perf_benchmark_20260826_v2_driver610.47\`
 (results.csv, metadata.json, per-variant logs, `outputs/<variant>/` mask
 stacks). Next: same sweep on the CUDA 13.3 driver and on RTX 4090
 workstations for a second device generation.
+
+These numbers predate two changes in 2.36.0: the move to PyTorch 2.14.1 /
+TensorRT 11.1 / torch-tensorrt 2.14 (#804; TensorRT engines are rebuilt on first
+use after the upgrade), and `seg_tile_grid=anchored` becoming the segmentation
+default (#806). The sweep was run with Cellpose's own tile grid, which is
+`seg_tile_grid=cellpose` today; rerun the harness before quoting these figures
+for the current defaults. CP3 denoise also gained an optional GPU tiler since
+(`denoise_gpu_tiler`, default off), which moves Cellpose's NumPy tiling and tile
+averaging onto the GPU and is not part of this matrix.
 
 ### Segmentation (nuclei + cell per run)
 

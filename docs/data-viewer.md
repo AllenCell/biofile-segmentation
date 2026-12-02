@@ -15,15 +15,20 @@ window filters to them — no relaunch.
 
 ## Requirements
 
-The Data Viewer is gated behind the `analytics` optional dependency group:
+The Data Viewer is gated behind the `analytics` optional dependency group. The Windows
+installer and the `headless` extra already include it; for a manual checkout:
 
 ```bash
-uv pip install --system -e ".[analytics]"   # duckdb, pyarrow, dash, pywebview (+plotly via dash)
+uv pip install --system -e ".[analytics]"
 ```
 
 - **DuckDB + PyArrow** — fast, zero-copy reads of the feature/tracking/classification
   tables (parquet, CSV, or a mix).
 - **Dash + Plotly** — the interactive charts and the standalone HTML export.
+- **Dash Mantine Components, dash-iconify, dash-ag-grid, dash-dynamic-grid-layout** — the
+  control rail, icons, data table and the draggable, resizable panel grid.
+- **kaleido** — PNG/SVG figure export. Without it, HTML export still works and PNG/SVG
+  report why they could not run.
 - **pywebview** — renders the dashboard in a native desktop window. On Linux it needs a
   webview backend (GTK or Qt WebEngine); on Windows it uses the built‑in WebView2. If
   `pywebview` is unavailable the dashboard still serves over `http://127.0.0.1:<port>`
@@ -36,16 +41,24 @@ The exports also use `imageio` + `imageio-ffmpeg` (already core deps) for MP4 an
 
 ## Opening the Data Viewer
 
-1. Launch the GUI: `streamlit run BFS.py`.
+1. Launch the GUI (the **BFS2** Start Menu shortcut, `bfs2-ui`, or `streamlit run BFS.py`;
+   see [Quick Start](quickstart.md#1-launch-the-gui)).
 2. Go to **Visualize → Napari Viewer**.
 3. Select your **image** and **mask** sources in the existing multiselectors. These
    accept legacy per‑timepoint **TIF** folders *and* **OME‑Zarr** pyramids — the
-   viewer is source‑agnostic and zarr loads faster.
-4. Check **“Data Viewer (interactive analysis window)”**. The launcher panel appears.
+   viewer is source‑agnostic and zarr loads faster. The Data Viewer needs only a
+   features table, so it stays available when no mask source is selected.
+4. Check **“Data Viewer (interactive analysis window)”**. The launcher panel appears; it
+   says whether the window is running (and on which port).
 5. Click **Open Data Viewer**. A native window opens with the dashboard.
-6. Re‑pick sources/scene and click **Update** to refresh the existing window; **Stop**
-   closes it. The window is **persistent** for the session and heartbeat‑guarded
+6. Re‑pick sources/scene and click **Update Data Viewer** to refresh the existing window;
+   **Stop** closes it. The window is **persistent** for the session and heartbeat‑guarded
    (if you close it, the next Open relaunches it).
+
+If **Enable Annotation Mode** is on in the Visualize tab, the napari window the Data
+Viewer opens starts with the annotation interface, the custom classes, and the
+annotation file picked under *Load from Annotation File* (or a new file), so
+mis‑classified cells can be corrected from the dashboard.
 
 The results tables (`features/`, `tracked/`, `classification/`) are read from the
 project root for **both** TIF and zarr projects — postprocessing does not copy them
@@ -55,16 +68,23 @@ into `ZarrOut/`, so the same data layer serves both.
 
 ## Using the dashboard
 
-The dashboard exposes a **chart‑type registry** over the merged track table:
+The dashboard has a header with a theme toggle, a collapsible control rail on the left,
+and a main area of panels: KPI cards, the main chart, a lineage tree and a paginated data
+table. Panels can be dragged and resized (**Add panel**, **Even split**, **Restore
+layout**). Chart, KPIs and table update together.
 
-| Control | What it does |
+| Rail section | Controls |
 |---|---|
-| **Chart type** | `scatter`, `line`, `line+markers`, `trellis` (small multiples, one panel per track), `histogram`, `box`, `violin`, `bar`, `stacked_area` (e.g. class proportion vs time). |
-| **X / Y** | Any column for X (default `timepoint`) and any numeric feature for Y (e.g. `volume`). |
-| **Color by** | Any categorical column (e.g. `predicted_class`). Colors are stable across reruns and exports. |
-| **Facet by** | Column to split `trellis` panels on (defaults to `track_id`). |
-| **Scene** | Position/scene to load. |
-| **Tracks** | Narrow to specific track IDs, or leave empty for all. |
+| **Data** | **Scene**, **Max tracks to plot**, **Tracks** (narrow to specific track IDs, or leave empty for all) |
+| **Classifier** | **Prediction run** (which predictions file to use), **Compare classifiers** (add runs to compare) |
+| **Chart** | **Type** (`scatter`, `line`, `line+markers`, `trellis` — small multiples, one panel per track — `scatter3d`, `histogram`, `box`, `violin`, `bar`, `stacked_area`), **X axis** (default `timepoint`), **Y (features)** (one or more numeric features), **Color by** (any categorical column, e.g. `predicted_class`; colors are stable across reruns and exports), **Facet by** (for `trellis`, default `track_id`), **Marker size**, **Trellis columns**, **Timelapse interval (min/frame)** and **X units**, and *Grey context dots* |
+| **Filters** | Spatial zone (**Select zone**), **Class**, **Confidence**, **Timepoint**, numeric filters on any feature (**Add numeric filter**), a category filter column; **Quality control**: **Outlier rule (× median volume)** and **Outlier direction** (shown when a volume column exists), **Min track length**, **QC mode** (*Exclude* or *Show only*), **Export outliers (CSV)**, **Reset filters** |
+| **Actions** | **Visualize in napari**, figure export (**HTML**, **PNG**, **SVG**), **Export MP4 (selected track)** with its **FPS** |
+
+**Presets.** Above the panels, **Save preset** / **Load preset** / **Delete** store named
+views (panels, layout, axes, color, binning and filters) in
+`<project>/.data_viewer/presets.json`; **Set as default** loads the current view on the
+next launch; **Export to file** / **Import from file** share a view as a `.json` file.
 
 **Selecting tracks → napari.** On the *selectable* chart types (`scatter`, `line`,
 `line+markers`, `trellis`) every point carries its `track_id` as `customdata`.
@@ -76,13 +96,21 @@ exactly those tracks. Select a different set and it re‑filters the same window
 
 ## Exports
 
-- **Interactive HTML** — exports the current figure as a standalone, fully interactive
-  Plotly HTML file (Plotly JS via CDN).
+Figure, MP4 and outlier exports are written under `<project>/visualizations/exports/` and
+also downloaded by the browser; the status line names the written file.
+
+- **HTML / PNG / SVG** — the current figure, as a standalone, fully interactive Plotly
+  HTML file (Plotly JS via CDN), or as a static image (PNG/SVG need `kaleido`).
 - **Per‑track MP4** — for a single selected track, renders a cropped orthogonal
   (xy / xz / yz) max‑projection movie that **follows the track over time** with its
   mask contour drawn, beside a **synced feature‑vs‑time plot with a moving playhead**.
-  Frames are written via `imageio-ffmpeg`; output is capped at `MAX_EXPORT_FRAMES`
-  (600) frames.
+  It runs in the background; **FPS** sets the playback rate (default 7, 1–60). Frames are
+  written via `imageio-ffmpeg`; output is capped at `MAX_EXPORT_FRAMES` (600) frames.
+- **Outliers (CSV)** — two timestamped files: the short tracks
+  (`qc_short_tracks_<timestamp>.csv`) and the track/timepoint rows the outlier rule flags
+  (`qc_outlier_rows_<timestamp>.csv`).
+- **Data table** — **Export CSV** on a table panel downloads that table's rows through the
+  browser.
 
 ---
 
@@ -120,7 +148,7 @@ thin), so it can be reused and is unit‑tested without a running server.
 | Symbol | Description |
 |---|---|
 | `discover_sources(project_root) -> DataSources` | Locate the features table (`features.parquet/` or `features.csv`), tracking LUTs (`tracked/*/object_id_to_track_id.csv`), and predictions (`classification/all_predictions.csv` or `*_predictions.csv`). Captures an mtime signature for cache invalidation. |
-| `DataSources` (frozen dataclass) | `features_glob`, `features_is_parquet`, `lut_globs`, `predictions_globs`, `mtime_signature`; `.has_features()`. |
+| `DataSources` (frozen dataclass) | `features_glob`, `features_is_parquet`, `lut_globs`, `tracking_stats_globs`, `predictions_globs`, `predictions_name`, `extra_predictions`, `mtime_signature`, `project_root`; `.has_features`. |
 | `TrackDataStore(sources)` | Opens a DuckDB connection and builds the merged `VIEW`. |
 | `TrackDataStore.numeric_feature_columns()` | Numeric columns eligible for the Y axis (ids/keys excluded). |
 | `TrackDataStore.categorical_columns()` | Low‑cardinality string columns + `predicted_class` for color‑by. |
@@ -139,8 +167,8 @@ thin), so it can be reused and is unit‑tested without a running server.
 
 | Symbol | Description |
 |---|---|
-| `CHART_TYPES` | The supported chart‑type strings (see table above). |
-| `ChartSpec` (dataclass) | Declarative chart description: `chart_type`, `x`, `y`, `color_by`, `facet_by`, `track_col`, `nbins`, `barmode`, `max_facets`, `color_map`. |
+| `CHART_TYPES` | The supported chart‑type strings (see *Using the dashboard*). |
+| `ChartSpec` (dataclass) | Declarative chart description: `chart_type`, `x`, `y` (plus `y_extra` and `dual_axis` for several Y features), `color_by`, `facet_by`, `track_col`, `nbins`, `barmode`, `max_facets`, `trellis_cols`, `marker_size`, `color_map`, time-axis fields (`x_time_interval_min`, `x_time_unit`, `x_label`) and binning/context fields. |
 | `build_figure(df, spec) -> go.Figure` | Dispatch on `spec.chart_type` and build the figure; selectable types carry `track_id` as `customdata`. |
 | `figure_to_html(fig) -> str` | Serialize a figure to a standalone interactive HTML string. |
 | `selection_to_track_ids(selected_data) -> list[int]` | Map a Plotly/Dash selection payload (`points[].customdata`) to track IDs. |
@@ -179,7 +207,7 @@ thin), so it can be reused and is unit‑tested without a running server.
 | `render_track_frame(img_zyx, lbl_zyx, object_id, thumb=128, contour_rgb=(255,255,0))` | One timepoint’s xy/xz/yz projection strip with the object’s mask contour. |
 | `render_feature_plot_frame(times, values, current_t, ...)` | Feature‑vs‑time plot (Agg) with a playhead at `current_t`. |
 | `composite_frame(image_panel, plot_panel)` | Stack image + plot panels side by side at matched height. |
-| `export_track_movie(store, scene, track_id, feature, raw_dir, mask_dir, source_type="tif", color_by=None, voxel_size=..., output_path=..., fps=10, ...) -> Path` | Orchestrator: pull the track time series, load volumes via the source‑agnostic loader, render+composite each frame, write the MP4. `writer`/`provider` are injectable for testing. |
+| `export_track_movie(store, scene, track_id, feature, raw_dir, mask_dir, source_type="tif", color_by=None, voxel_size=..., output_path=..., fps=7, ...) -> Path` | Orchestrator: pull the track time series, load volumes via the source‑agnostic loader, render+composite each frame, write the MP4. `writer`/`provider` are injectable for testing. |
 
 ### `bfs2.ui.dashboard.app` — Dash layout + callbacks
 
@@ -196,7 +224,7 @@ thin), so it can be reused and is unit‑tested without a running server.
 
 | Symbol | Description |
 |---|---|
-| `parse_args(argv=None)` | CLI: `--project-root --image-dirs --mask-dirs --source-type {tif,zarr} --session-id --host --port`. |
+| `parse_args(argv=None)` | CLI: `--project-root --image-dirs --mask-dirs --source-type {tif,zarr} --session-id --host --port`, the annotation options (`--annotation-mode --annotation-classes --annotation-save-name --annotation-add-timestamp --annotation-file`) and `--debug`. |
 | `build_config(args) -> DashboardConfig` | Pure args→config. |
 | `find_free_port(host="127.0.0.1") -> int` | Pick an open port for the Dash server. |
 | `main(argv=None) -> int` | Build the store, start the Dash server thread + heartbeat/command loop, and open the pywebview window. |
@@ -215,15 +243,15 @@ python -m bfs2.ui.dashboard.launch \
 | Symbol | Description |
 |---|---|
 | `build_dashboard_launch_args(project_root, image_dirs, mask_dirs, source_type, session_id) -> list[str]` | Pure: build the `python -m bfs2.ui.dashboard.launch ...` argument list. |
-| `render_data_viewer_launcher(image_dirs, mask_dirs, source_type, project_root, params, session_id)` | The expandable panel: status (alive/port), **Open / Update / Stop**. |
+| `render_data_viewer_launcher(image_dirs, mask_dirs, source_type, project_root, params, session_id)` | The launcher panel: status (alive/port), **Open Data Viewer / Update Data Viewer / Stop**. |
 
 ---
 
 ## Troubleshooting
 
-- **“Run features/tracking first”** — `discover_sources` found no feature table. Run the
-  Features (and Tracking/Classification) stages so `features/`, `tracked/`, and
-  `classification/` exist under the project root.
+- **“No features table found”** (in the launcher panel) — `discover_sources` found no
+  feature table. Run the Features (and Tracking/Classification) stages so `features/`,
+  `tracked/`, and `classification/` exist under the project root.
 - **No `predicted_class` in color‑by** — the `classification/` predictions are missing;
   the merge keeps feature rows but the column is absent/`NULL`. Run classification, or
   color by another categorical column.

@@ -74,7 +74,7 @@ Tune parameters interactively in the Streamlit UI on a small ROI, save the confi
         /data/experiment_003.nd2,0,1,120,/data/experiment_003_BR.nd2
         ```
 
-        Required column: `path` (aliases: `scene_path`, `file_path`, `input_path`). Optional columns override the global CSV settings for that row: `scene`, `tp_start`, `tp_end`, `channels`, `br_path`, plus crop bounds (`crop_x0`, `crop_x1`, etc.).
+        Required column: `path` (aliases: `scene_path`, `file_path`, `input_path`). Optional columns override the global CSV settings for that row: `scene`, `tp_start`, `tp_end`, `channels`, `br_path`, plus crop bounds (`crop_z_min`, `crop_z_max`, `crop_y_min`, `crop_y_max`, `crop_x_min`, `crop_x_max`).
 
     2. **Verify the configuration.** Open the CSV and confirm key parameters:
 
@@ -104,7 +104,7 @@ Tune parameters interactively in the Streamlit UI on a small ROI, save the confi
           --gpu
         ```
 
-    5. **Watch progress.** `bfs batch` prints stage progress per file and writes a per-stage manifest when each step completes.
+    5. **Watch progress.** `bfs batch` prints stage progress per file and records each finished file and stage under `.checkpoints/`, so re-running the same command after an interruption resumes where it stopped (`--force` re-runs the selected stages). See [Individual Stages and Resume](individual-stages-resume.md#resume-after-a-failure).
 
 ---
 
@@ -117,47 +117,47 @@ Tune parameters interactively in the Streamlit UI on a small ROI, save the confi
   paths_csv/
     file_list.csv                        # the input list you supplied
   preprocessed/Raw_Crop/
-    experiment_001_S0/                   # per-file preprocessed volumes
-    experiment_002_S0/
+    experiment_001_S0/                   # per-scene preprocessed TIFFs (folder named after the corrections run)
   segmented/Raw_Crop_3d_flows/
-    experiment_001_S0_masks.tif          # 3D label masks
+    experiment_001_S0/                   # per-timepoint *_cp_masks.tif label masks
   features/
-    experiment_001_S0_features.parquet   # one feature row per object per timepoint
+    Raw_Crop_features.parquet            # one row per object per timepoint (named after the input source)
   classification/
-    experiment_001_S0_predictions.parquet
-  tracked/
-    experiment_001_S0_tracks.parquet     # track / lineage tables
-  ZarrOut/
-    experiment_001_S0.zarr               # OME-Zarr (if postprocess enabled)
-  manifests/
-    experiment_001_S0_manifest.yaml      # provenance + config hash
+    predictions.csv
+  tracked/Raw_Crop_3d_flows_tracked/     # <scene>_C<ch>/: tracked masks, tracking_data.json
+  plugin_output/<plugin_id>/
+  ZarrOut/                               # OME-Zarr stores (postprocess)
+  manifests/                             # postprocess manifests (yaml or csv)
   performance_reports/
-    experiment_001_S0_timing.json
+    provenance_run/<scene>/              # provenance_<stage>_*.json per stage, with config_hash
+  .checkpoints/<stage>/                  # bfs batch resume markers
 ```
 
 ---
 
 ## Verify it worked
 
-1. **Manifest exists for every input.** Each input file should produce one `*_manifest.yaml` under `manifests/`. The manifest contains the config hash, input path, output paths, and stage timings.
+1. **Provenance exists for every scene.** Each stage writes `provenance_<stage>_*.json` under `performance_reports/provenance_run/<scene>/`, recording the input, outputs and `config_hash`.
 
     ```bash
-    ls /path/to/project/manifests/ | wc -l
+    ls /path/to/project/performance_reports/provenance_run/
     ```
 
 2. **Mask sanity check.** Open one mask in napari or inspect the object count:
 
     ```bash
-    python -c "import tifffile, numpy as np; \
-      m = tifffile.imread('/path/to/project/segmented/Raw_Crop_3d_flows/experiment_001_S0_masks.tif'); \
-      print('objects:', len(np.unique(m)) - 1)"
+    python -c "import glob, tifffile, numpy as np; \
+      f = sorted(glob.glob('/path/to/project/segmented/Raw_Crop_3d_flows/experiment_001_S0/*_cp_masks.tif'))[0]; \
+      print(f, 'objects:', len(np.unique(tifffile.imread(f))) - 1)"
     ```
 
-3. **Feature table is non-empty.**
+3. **Feature table is non-empty.** The table is Parquet or CSV, per `feature_output_format`:
 
     ```bash
-    python -c "import pandas as pd; \
-      print(pd.read_parquet('/path/to/project/features/experiment_001_S0_features.parquet').shape)"
+    python -c "import glob, pandas as pd; \
+      f = sorted(glob.glob('/path/to/project/features/*_features*.*'))[0]; \
+      df = pd.read_parquet(f) if f.endswith('.parquet') else pd.read_csv(f); \
+      print(f, df.shape)"
     ```
 
 4. **Performance report.** Confirm no stage took unexpectedly long; very long stages usually indicate a misconfigured crop or the wrong GPU device.

@@ -63,7 +63,7 @@ The verified layout on this workstation makes the installer‑vs‑Claude‑Code
 | Path | What it is | Has |
 |---|---|---|
 | **`C:\dev\BFS2_2.26.1_3.14\BFS`** | The **installer deployment** you asked to use — BFS **2.26.1**, py3.14. | ✅ `bfs` engine (`.venv\Scripts\bfs.exe`), ✅ model zoo (`models\labelfree\Nikon_40x_WI_case{0,1,2,3}`), ✅ tuned base `configs\processing_parameters.csv`, ✅ `project\` output dir. ❌ **no `aicsfiles`** (can't run the FMS query), ❌ no `scripts\`, ❌ no `.claude\` skill, ❌ not a git repo. |
-| **`C:\dev\BFS2_main_source_aicsfiles\BFS`** | The **source checkout** (this repo). | ✅ `.claude\` skill (`/process-datasets`, `/loop`), ✅ `scripts\*.py` (FMS builder, `labelfree_train.py`, watcher), ✅ its `bfs2` conda env has **`aicsfiles`** + `bfs`. |
+| **`C:\dev\BFS2_main_source_aicsfiles\BFS`** | The **source checkout** (this repo). | ✅ `.claude\` skill (`/process-datasets`, `/loop`), ✅ `bfs2\tools\*.py` (FMS builder `fms_barcode_filelist.py`, `labelfree_train.py`, `github_issue_state.py`) and `scripts\watcher_tick.sh`, ✅ its `bfs2` conda env has **`aicsfiles`** + `bfs`. |
 
 So neither directory alone can do the whole job — and that is exactly the answer to "installer route
 vs Claude Code":
@@ -106,12 +106,12 @@ export PATH="$BFS/.venv/Scripts:$PATH"
 > `\` line‑continuations). Run them in **Git Bash** (bundled with Git for Windows) or **WSL** —
 > not `cmd.exe` or PowerShell. PowerShell users must translate (`$env:VAR = ...`, backtick
 > continuations; the `PATH` line has its PowerShell form shown above). The no‑Bash alternative is the
-> double‑click `scripts\windows\*.bat` launchers, which wrap these same commands.
+> double‑click numbered `.bat` launchers, which wrap these same commands. They ship inside the package (`bfs2\tools\wrappers\windows\`; `bfs tools-path` prints the folder) and the installer copies them to `<install>\BFS\scripts\` — see the [quickstart](labelfree-quickstart-5stack.md#prefer-clickable-numbered-bat-files).
 
 > **Interpreter for the FMS query:** `fms_barcode_filelist.py` needs **`aicsfiles`**. The `PATH`
 > prepend above only picks the 2.26.1 **`bfs`** binary — it does **not** change which `python` has
 > `aicsfiles`. Run the §4 FMS/build commands under an `aicsfiles`‑capable interpreter: activate the
-> source checkout's `bfs2` conda env, **or** run `scripts\windows\1_install_aicsfiles.bat` once to
+> source checkout's `bfs2` conda env, **or** run `1_install_aicsfiles.bat` (from the wrappers above) once to
 > install `aicsfiles` into `$BFS/.venv` and then invoke `$BFS/.venv/Scripts/python.exe` explicitly.
 
 ---
@@ -148,14 +148,14 @@ a **pooled** model across all processed plates.
 
 **▶ "How many stacks per fine-tuning run?"** You don't pick a stack count — `labelfree_train.py`
 trains on **every processed position (Z‑stack) in the project(s) you pass**, holding out a fraction
-(`--test-split`, default `0.1`) to rank candidates. So the knobs that matter are *which projects* and
+(`--test-split`, default `0.2`) to rank candidates. So the knobs that matter are *which projects* and
 *the split*, not a number of stacks:
 
 | Run | `--projects` | Stacks used | `--test-split` |
 |---|---|---|---|
 | **Smoke** (first plate, prove wiring) | just `3500008771` | all its positions | `0.5`, `--n-epochs 1`, `--no-seg-eval` |
-| **Per-barcode** (one model per plate) | that plate | all its positions | `0.1` (raise to `0.3–0.5` if the plate has < ~10 positions, else the held-out split is empty and metrics come back `None`) |
-| **Pooled** (best generalizer) | **all** plates, comma‑joined | sum across plates | `0.1` |
+| **Per-barcode** (one model per plate) | that plate | all its positions | `0.2` (the held-out count is `round(n × split)`, so raise it to `0.3–0.5` on a plate with only a few positions, else the held-out split is empty and metrics come back `None`) |
+| **Pooled** (best generalizer) | **all** plates, comma‑joined | sum across plates | `0.2` |
 
 The exact per‑plate position count is only known after the FMS preview (§4, `--dry-run-count`) —
 run that first; a plate with very few positions is the only case where you touch `--test-split`.
