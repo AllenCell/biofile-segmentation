@@ -40,6 +40,18 @@ So tighter boundaries come mostly from an **edge-aware loss** + **the seg-eval c
 - With `--seg-eval`, an **instance-level** accuracy report on the held-out volumes (`accuracy_vs_iou.csv`) using the project's cell Cellpose model.
 - A **raw vs preprocessed** comparison telling you whether z-attenuation is a training-data or preprocessing-pipeline property for your scope.
 
+## Run the published example
+
+The example dataset is `s3://production.files.allencell.org/306/8e6/8b2/cc5/646/8e9/447/16d/69f/876/65/3500008816_20260624_B2_1.nd2`: one well, one timepoint, 4 channels (488 = cell membrane, 640 = H2B nuclei, EM B525/50, TL = brightfield), 305 × 1192 × 1192 voxels at 0.162 × 0.162 × 0.5 µm. The recipe binds scene 0 and covers the preprocess stage only: it stages the paired brightfield and fluorescence volumes as TIFFs for `bfs train_labelfree`. The fine-tuning itself is the training command in the CLI alternative, not a pipeline stage. It becomes publicly readable when the paper is published; until then it needs AWS credentials (at validation time, October 2026, the bucket already answered anonymous reads from the Allen Institute network).
+
+```bash
+bfs recipes prepare labelfree-finetune-cell my-labelfree-finetune-cell
+bfs batch my-labelfree-finetune-cell/configs/processing_parameters.csv my-labelfree-finetune-cell/paths_csv/file_list.csv \
+  --output-dir my-labelfree-finetune-cell --stages preprocess --gpu=True
+```
+
+In the GUI, open `my-labelfree-finetune-cell` as the project; in the Claude window, ask to use recipe `labelfree-finetune-cell`. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; under a minute): `preprocessed/Raw/3500008816_20260624_B2_1_S0/` holding channels C0, C1 and C3 of timepoint 1 (`channels_to_process=0,1,3`). Point `--project-dirs` at the project and train `--compartment cell` against channel 0 (488), as in the CLI alternative. The guide's experiments below used 19 such wells; one is enough to run the preflight.
+
 ## Follow-along example
 
 Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.

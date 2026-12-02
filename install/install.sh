@@ -871,30 +871,52 @@ QT_OVERRIDES
     echo -e "${YELLOW}    Excluding pyside6 and napari from the install (headless).${NC}"
 fi
 
+# PyPI's Linux torch wheel is a CUDA 13.2 build, so the [gpu] extra needs the PyTorch
+# cu134 index (the locked requirements are compiled with the same two flags). cu134 runs
+# on any NVIDIA driver >= R580 via CUDA 13.x minor version compatibility; older drivers
+# cannot run CUDA 13 at all, so stop before installing a torch that would not run.
+torch_index_args=()
+if [ "$INSTALL_GPU" = true ]; then
+    TORCH_CUDA_INDEX="https://download.pytorch.org/whl/cu134"
+    if command -v nvidia-smi >/dev/null 2>&1; then
+        DRIVER_VER=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -n 1)
+        DRIVER_MAJOR=${DRIVER_VER%%.*}
+        if [ -n "$DRIVER_MAJOR" ] && [ "$DRIVER_MAJOR" -lt 580 ] 2>/dev/null; then
+            echo -e "${RED}    Driver ${DRIVER_VER} < R580 — CUDA 13 is unsupported. Please upgrade your NVIDIA driver to R580 or newer.${NC}"
+            exit 1
+        fi
+    fi
+    torch_index_args=(--extra-index-url "$TORCH_CUDA_INDEX" --index-strategy unsafe-best-match)
+fi
+
 if [ -n "$EXTRAS" ]; then
     echo -e "${BLUE}  Installing with extras: [${EXTRAS}]${NC}"
-    uv pip install -e ".[$EXTRAS]" "${qt_override_args[@]}"
+    uv pip install -e ".[$EXTRAS]" "${qt_override_args[@]}" "${torch_index_args[@]}"
 else
     echo -e "${BLUE}  Installing base package${NC}"
-    uv pip install -e "." "${qt_override_args[@]}"
+    uv pip install -e "." "${qt_override_args[@]}" "${torch_index_args[@]}"
 fi
 
 echo -e "${GREEN}  BFS2 installed successfully${NC}"
 
 # -----------------------------------------------------------------------------
-# TensorRT optimization stack (onnx + tensorrt + torch-tensorrt) — GPU-only,
-# post-resolve (torch must already be present). Mirrors _install_tensorrt_stack.
-# NON-FATAL: TensorRT degrades to plain PyTorch at runtime, so any failure here
-# warns and continues. Only the Linux x86_64 branches of the .exe are ported.
-#   - py3.13 / 3.14: resolve from PyPI + pypi.nvidia.com + the torch index
-#     (cu132/cu130) — upstream ships cp313 and cp314 wheels for everything.
-#   - py3.14t: onnx from PyPI, then the BFS-built cp314t wheels for the tensorrt
-#     bindings and torch-tensorrt (each skip-with-warning on empty SHA).
+# TensorRT optimization stack (onnx + tensorrt) — GPU-only, post-resolve.
+# Mirrors _install_tensorrt_stack. NON-FATAL: TensorRT degrades to plain PyTorch
+# at runtime, so any failure here warns and continues. Only the Linux x86_64
+# branches of the .exe are ported.
+#   - py3.13 / 3.14: resolve from PyPI + pypi.nvidia.com — upstream ships cp313
+#     and cp314 wheels for both.
+#   - py3.14t: onnx from PyPI, then the BFS-built cp314t tensorrt bindings wheel
+#     (skip-with-warning on empty SHA).
+# torch-tensorrt is not installed until a release supports torch 2.15 + TensorRT
+# 11.4; a copy left by an earlier install is removed, because a torch-tensorrt
+# 2.14 binary fails to load against torch 2.15.
 # -----------------------------------------------------------------------------
+uv pip uninstall torch-tensorrt || echo -e "${YELLOW}  WARNING: stale torch-tensorrt uninstall failed (non-fatal).${NC}"
 if [ "$INSTALL_GPU" = true ] && [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" = "x86_64" ]; then
     NVIDIA_PYPI_INDEX="https://pypi.nvidia.com"
     if [ "$ACTUAL_PY_MINOR" = "3.14t" ]; then
-        # onnx HAS cp314t wheels on PyPI; bindings + torch-tensorrt do not.
+        # onnx HAS cp314t wheels on PyPI; the tensorrt bindings do not.
         echo -e "${BLUE}  Installing onnx (TensorRT stack) from PyPI...${NC}"
         if ! uv pip install "onnx>=1.17"; then
             echo -e "${YELLOW}  WARNING: onnx install failed (non-fatal).${NC}"
@@ -916,36 +938,11 @@ if [ "$INSTALL_GPU" = true ] && [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" =
                 echo -e "${YELLOW}  WARNING: tensorrt ${trt_abi} wheel install failed (non-fatal).${NC}"
             fi
         fi
-
-        # torch-tensorrt: BFS-repo release. COMPOUND linux platform tag verbatim.
-        # Installed --no-deps (torch + tensorrt already present).
-        torch_tensorrt_linux_tag="${BFS_TORCH_TENSORRT_LINUX_PLATFORM_TAG}"
-        torch_tensorrt_sha="$(bfs_fork_sha "TORCH_TENSORRT_SHA256_${trt_abi}" "$torch_tensorrt_linux_tag")"
-        if [ -z "$torch_tensorrt_sha" ]; then
-            echo -e "${YELLOW}  NOTE: no torch-tensorrt wheel for ${trt_abi}/${torch_tensorrt_linux_tag}. Label-free TensorRT backend unavailable.${NC}"
-        else
-            # Host stays here (not generated): rewritten on mirror sync.
-            torch_tensorrt_url="https://github.com/${BFS_PUBLIC_WHEEL_REPO}/releases/download/torch-tensorrt-wheels-v${BFS_TORCH_TENSORRT_VERSION}/torch_tensorrt-${BFS_TORCH_TENSORRT_VERSION}-cp314-${trt_abi}-${torch_tensorrt_linux_tag}.whl"
-            echo -e "${BLUE}  Pre-installing torch-tensorrt ${BFS_TORCH_TENSORRT_VERSION} (${trt_abi}/${torch_tensorrt_linux_tag})...${NC}"
-            if ! install_verified_wheel "torch_tensorrt_${trt_abi}" "$torch_tensorrt_url" "$torch_tensorrt_sha" --no-deps --extra-index-url "$NVIDIA_PYPI_INDEX"; then
-                echo -e "${YELLOW}  WARNING: torch-tensorrt ${trt_abi} wheel install failed (non-fatal).${NC}"
-            fi
-        fi
     else
-        # py3.13 / 3.14 path: upstream wheels exist for everything. Pick the torch index
-        # to match the main install (cu132 default, cu130 fallback for driver < R580).
-        TRT_TORCH_INDEX="https://download.pytorch.org/whl/cu132"
-        if command -v nvidia-smi >/dev/null 2>&1; then
-            TRT_DRIVER_VER=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -n 1)
-            TRT_DRIVER_MAJOR=${TRT_DRIVER_VER%%.*}
-            if [ -n "$TRT_DRIVER_MAJOR" ] && [ "$TRT_DRIVER_MAJOR" -ge 570 ] 2>/dev/null && [ "$TRT_DRIVER_MAJOR" -lt 580 ] 2>/dev/null; then
-                TRT_TORCH_INDEX="https://download.pytorch.org/whl/cu130"
-            fi
-        fi
-        echo -e "${BLUE}  Installing TensorRT stack (onnx, tensorrt, torch-tensorrt)...${NC}"
-        if ! uv pip install "onnx>=1.17" "tensorrt>=11.1,<11.2" "torch-tensorrt>=2.14,<2.15" \
+        # py3.13 / 3.14 path: upstream wheels exist for both packages.
+        echo -e "${BLUE}  Installing TensorRT stack (onnx, tensorrt)...${NC}"
+        if ! uv pip install "onnx>=1.17" "tensorrt>=11.4,<11.5" \
             --extra-index-url "$NVIDIA_PYPI_INDEX" \
-            --extra-index-url "$TRT_TORCH_INDEX" \
             --index-strategy unsafe-best-match; then
             echo -e "${YELLOW}  WARNING: TensorRT stack install failed — continuing without it. Segmentation and label-free fall back to plain PyTorch (slower, still correct).${NC}"
         fi
@@ -1066,43 +1063,28 @@ if [ "$INSTALL_CP3" = true ]; then
     echo -e "${BLUE}  Installing Cellpose 3 in .venv-cp3...${NC}"
 
     # Install packages - cellpose<4.0 gets Cellpose 3.x
-    uv pip install --python .venv-cp3 --only-binary numpy,scipy,scikit-image,numba "cellpose>=3.0,<4.0" bioio tifffile numpy psutil
+    uv pip install --python .venv-cp3 --only-binary numpy,scipy,scikit-image,numba "cellpose>=3.0,<4.0" bioio tifffile numpy psutil requests
 
-    # Install PyTorch for GPU support if requested.
-    # Default to cu132 (CUDA 13.2 — needs NVIDIA driver R580+). If nvidia-smi
-    # reports an older driver, fall back to cu130 (R570+).
+    # Install PyTorch for GPU support if requested, from the cu134 index the main install
+    # used (the driver was checked there).
     if [ "$INSTALL_GPU" = true ]; then
         echo -e "${BLUE}  Installing PyTorch with CUDA for CP3...${NC}"
-        # cu132 and cu130 both ship torch==2.14.1 (matches PYTORCH_PINS_BY_INDEX
-        # in bfs2_installer.py). Drivers < R570 don't support CUDA 13.x at all —
-        # hard-stop those rather than route to a cu130 wheel that won't run.
-        TORCH_INDEX="https://download.pytorch.org/whl/cu132"
-        TORCH_SPEC="torch==2.14.1 torchvision==0.29.1"
-        if command -v nvidia-smi >/dev/null 2>&1; then
-            DRIVER_VER=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -n 1)
-            DRIVER_MAJOR=${DRIVER_VER%%.*}
-            if [ -n "$DRIVER_MAJOR" ] && [ "$DRIVER_MAJOR" -lt 570 ] 2>/dev/null; then
-                echo -e "${RED}    Driver ${DRIVER_VER} < R570 — CUDA 13.x is unsupported. Please upgrade your NVIDIA driver to R570 or newer.${NC}"
-                exit 1
-            elif [ -n "$DRIVER_MAJOR" ] && [ "$DRIVER_MAJOR" -lt 580 ] 2>/dev/null; then
-                echo -e "${BLUE}    Driver ${DRIVER_VER} < R580 — using cu130 fallback for CP3 (torch 2.14.1)${NC}"
-                TORCH_INDEX="https://download.pytorch.org/whl/cu130"
-            fi
-        fi
+        # Same pins as PYTORCH_PINS in bfs2_installer.py.
+        TORCH_SPEC="torch==2.15.0 torchvision==0.29.2"
         # shellcheck disable=SC2086  # TORCH_SPEC is intentionally word-split
         # --reinstall-package: the Cellpose 3 install above already pulled torch from PyPI,
-        # which satisfies torch==2.14.1, so without it uv keeps that build instead of the
-        # one from $TORCH_INDEX. bfs2_installer.py does the same.
-        uv pip install --python .venv-cp3 $TORCH_SPEC --index-url "$TORCH_INDEX" --reinstall-package torch --reinstall-package torchvision
+        # which satisfies torch==2.15.0, so without it uv keeps that build instead of the
+        # one from $TORCH_CUDA_INDEX. bfs2_installer.py does the same.
+        uv pip install --python .venv-cp3 $TORCH_SPEC --index-url "$TORCH_CUDA_INDEX" --reinstall-package torch --reinstall-package torchvision
         # TensorRT for denoise_use_tensorrt: the denoise engine is built INSIDE this env, so
         # tensorrt and onnx must be importable here. Non-fatal, as in bfs2_installer.py.
         echo -e "${BLUE}  Installing TensorRT stack (onnx, tensorrt) in CP3 environment...${NC}"
-        if ! uv pip install --python .venv-cp3 "onnx>=1.17" "tensorrt>=11.1,<11.2" --extra-index-url "https://pypi.nvidia.com" --index-strategy unsafe-best-match; then
+        if ! uv pip install --python .venv-cp3 "onnx>=1.17" "tensorrt>=11.4,<11.5" --extra-index-url "https://pypi.nvidia.com" --index-strategy unsafe-best-match; then
             echo -e "${YELLOW}  Warning: TensorRT install in .venv-cp3 failed - denoising will run on plain PyTorch.${NC}"
         fi
     else
         echo -e "${BLUE}  Installing PyTorch CPU-only for CP3...${NC}"
-        uv pip install --python .venv-cp3 torch==2.14.1 torchvision==0.29.1
+        uv pip install --python .venv-cp3 torch==2.15.0 torchvision==0.29.2
     fi
 
     # Get absolute path to CP3 environment

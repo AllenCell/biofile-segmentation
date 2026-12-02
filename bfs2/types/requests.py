@@ -583,6 +583,9 @@ class SegmentationRequest(BaseRequest):
     # (docs/performance-benchmark.md). Degrades to PyTorch if tensorrt is
     # absent or an engine build fails, so enabling it by default is safe.
     use_tensorrt: bool = True  # TensorRT optimization for Cellpose inference
+    # Dino models only: build the exact engine (fp32 graph, fp16 attention), whose masks match
+    # PyTorch fp32 on dim raw stacks, instead of the fast fp16 one (seg_tensorrt_exact).
+    tensorrt_exact: bool = False
     generate_performance_report: bool = False  # Save timing CSV after segmentation
     # Opt-in bounded-memory segmentation (seg_memfix tokens, see bfs2/segmentation/memfix.py);
     # empty = off. The band settings only matter with the "band" token, the ooc ones with "ooc".

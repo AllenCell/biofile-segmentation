@@ -508,10 +508,11 @@ class SegmentationParameters:
     # ===== Output Options =====
     seg_save_merged_nuclei: bool = True  # Save images of merged nuclei
     seg_async_io: bool = True  # Async I/O for faster throughput
-    seg_use_bfloat16: bool = True  # bf16 model weights; matches Cellpose 4 default (~5x TFLOPS vs fp32 on Blackwell)
+    seg_use_bfloat16: bool = False  # bf16 PyTorch weights; off so PyTorch and TensorRT runs give the same masks
 
     # ===== Model Compilation (Performance) =====
     seg_use_tensorrt: bool = True  # TensorRT optimization (~1.5-2x speedup, requires torch-tensorrt)
+    seg_tensorrt_exact: bool = False  # dino engines as fp32 + fp16 attention: PyTorch-identical counts, slower
     seg_generate_performance_report: bool = False  # Generate timing report CSV after segmentation
 
     # ===== Bounded-memory segmentation (opt-in, exact; bfs2/segmentation/memfix.py) =====

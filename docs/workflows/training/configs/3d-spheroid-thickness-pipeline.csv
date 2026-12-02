@@ -38,3 +38,5 @@ plugin_spheroid_thickness_metrics_spacing,,plugins,"Comma-separated voxel spacin
 plugin_spheroid_thickness_metrics_theta_bins,181,plugins,Number of θ bins for spherical thickness map (pole-to-pole)
 plugin_spheroid_thickness_metrics_phi_bins,360,plugins,Number of φ bins for spherical thickness map (azimuthal)
 plugin_spheroid_thickness_metrics_save_npy_arrays,False,plugins,Save raw numpy arrays alongside PNGs for downstream analysis.
+seg_nuclei_flow3d_smooth_xy,1.0,segment,Nuclei 3D flow smoothing XY-axis
+seg_nuclei_flow3d_smooth_z,1.0,segment,Nuclei 3D flow smoothing Z-axis

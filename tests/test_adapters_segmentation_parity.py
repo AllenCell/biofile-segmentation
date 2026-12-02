@@ -125,6 +125,7 @@ _SEGMENTATION_CSV: dict[str, str] = {
     "seg_ensure_sequential": "FALSE",
     "seg_use_bfloat16": "TRUE",
     "seg_use_tensorrt": "FALSE",
+    "seg_tensorrt_exact": "TRUE",
     "seg_memfix": "lean",
     "seg_band_ram_gb": "4",
     "seg_band_dir": "/tmp/band",

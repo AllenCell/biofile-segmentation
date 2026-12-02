@@ -423,8 +423,9 @@ class TestBf16DoesNotSelectTheEngineePrecision:
         """
         source = Path("bfs2/segmentation/trt_compile.py").read_text(encoding="utf-8")
 
-        assert "_plan_filename(batch_size, bsize, engine_bf16, model_name, in_channels)" in source
-        assert "_plan_filename(batch_size, bsize, use_bfloat16, model_name, in_channels)" not in source
+        assert "_plan_filename(batch_size, bsize, engine_bf16, model_name, in_channels, engine_exact)" in source
+        assert "_plan_filename(batch_size, bsize, use_bfloat16, model_name, in_channels" not in source
+        assert "_plan_filename(batch_size, bsize, engine_bf16, model_name, in_channels, exact)" not in source
 
 
 class TestCublasWarmupRunsOncePerProcess:

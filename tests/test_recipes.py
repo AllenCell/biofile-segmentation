@@ -302,16 +302,26 @@ def _validated_url_recipe(store: MemoryStore, **kwargs) -> str:
 
 
 def test_an_exported_recipe_ships_its_settings_dataset_and_evidence(store, tmp_path):
-    recipe_id = _validated_url_recipe(store)
+    plugin_rows = (
+        "plugin_cell_sorting_kinetics_neighbor_distance,30,plugins,d\n"
+        "plugin_cell_sorting_kinetics_classification_file,/home/me/proj/predictions.csv,plugins,d\n"
+    )
+    recipe_id = _validated_url_recipe(store, extra=plugin_rows)
     _run(store, recipe={"recipe_id": recipe_id, "modified_params": []})
     folder = store.export(recipe_id, "lumenoid-example")
     shipped = json.loads((folder / "recipe.json").read_text(encoding="utf-8"))
     assert shipped["status"] == "validated" and shipped["revision"] == 1 and shipped["exported_from"] == recipe_id
     assert shipped["dataset"]["uris"] == [S3] and shipped["validation"]["n_runs_ok"] == 2
     assert shipped["expected"]["qc"] == {"segment": {"num_objects": 5.0}}
-    assert load_params_csv(folder / "params.csv") == {"denoise_method": "dynamic", "seg_nuclei_min_size": "250"}
+    assert load_params_csv(folder / "params.csv") == {
+        "denoise_method": "dynamic",
+        "seg_nuclei_min_size": "250",
+        "plugin_cell_sorting_kinetics_neighbor_distance": "30",
+    }
     example = load_params_csv(folder / "example_params.csv")
-    assert example == {"nuclei_channel_index": "1", "voxel_xy_um": "0.108"}, "no project path, no method setting"
+    assert example == {"nuclei_channel_index": "1", "voxel_xy_um": "0.108"}, (
+        "no project path, no method setting, and not the plugin's input file of the project it ran in"
+    )
     assert store.export(recipe_id, "lumenoid-example") == folder
     assert json.loads((folder / "recipe.json").read_text(encoding="utf-8"))["revision"] == 2
 
@@ -432,12 +442,13 @@ def test_every_shipped_recipe_can_be_prepared_and_read_elsewhere(tmp_path, monke
     store = MemoryStore(tmp_path / "memory")
     shipped = store.shipped_recipes()
     assert shipped, "the library is packaged with bfs2"
-    names = recipes.recipe_param_names()
     for recipe in shipped:
         rid = recipe["recipe_id"]
         assert recipe["status"] in recipes.SHIPPED_STATUSES, rid
         assert (repo / recipe["doc"]).is_file(), f"{rid}: guide {recipe['doc']} is missing"
-        assert set(store.recipe_params(rid)) <= names, f"{rid}: params.csv holds non-recipe settings"
+        assert all(recipes.is_recipe_param(n) for n in store.recipe_params(rid)), (
+            f"{rid}: params.csv holds non-recipe settings"
+        )
         uris = recipe["dataset"]["uris"]
         assert uris and not any(recipes.is_local_path(u) for u in uris), rid
         assert isinstance(recipe["guidance"], list), f"{rid}: guidance is a list of sentences"
@@ -643,6 +654,45 @@ def test_a_draft_ships_no_guidance_and_its_index_line_names_it(store, tmp_path):
     [line] = store.index_lines()
     assert line.startswith("lls-seg-track | Lattice light-sheet tracking (no data fingerprint"), line
     assert "None ch" not in line
+
+
+def test_a_plugin_input_file_is_not_a_recipe_setting():
+    """A plugin's ``*_file`` / ``*_path`` settings name files of the project the run happened in; carrying
+    them would make the next project read the previous project's predictions, centroids or labels."""
+    assert recipes.is_recipe_param("plugin_cell_sorting_kinetics_neighbor_distance")
+    assert recipes.is_recipe_param("plugin_selected")
+    for name in (
+        "plugin_cell_sorting_kinetics_classification_file",
+        "plugin_cell_sorting_kinetics_features_file",
+        "plugin_spheroid_thickness_metrics_labels_path",
+    ):
+        assert not recipes.is_recipe_param(name), name
+
+
+def test_a_draft_keeps_the_plugin_stage_settings_and_prepare_passes_them_on(store, tmp_path):
+    """A plugin recipe runs nothing without ``plugin_selected`` and the plugin's own ``plugin_<id>_<key>`` rows,
+    which plugins register themselves rather than the parameter registry."""
+    starter = tmp_path / "starter.csv"
+    starter.write_text(
+        "Parameter,Value,Stage,Description\n"
+        "plugin_selected,Spheroid Thickness Metrics,plugins,d\n"
+        "plugin_spheroid_thickness_metrics_phi_bins,360,plugins,d\n"
+        "seg_nuclei_min_size,120,segment,d\n"
+        "nuclei_channel_index,1,io,d\n",
+        encoding="utf-8",
+    )
+    store.draft(
+        "3d-spheroid-thickness-pipeline", [S3], starter, name="n", doc="docs/x.md", stages=["segment", "plugins"]
+    )
+    assert store.recipe_params("3d-spheroid-thickness-pipeline") == {
+        "plugin_selected": "Spheroid Thickness Metrics",
+        "plugin_spheroid_thickness_metrics_phi_bins": "360",
+        "seg_nuclei_min_size": "120",
+    }
+    project = store.prepare_project("3d-spheroid-thickness-pipeline", tmp_path / "project")
+    params = load_params_csv(Path(project["params_csv"]))
+    assert params["plugin_selected"] == "Spheroid Thickness Metrics"
+    assert params["plugin_spheroid_thickness_metrics_phi_bins"] == "360"
 
 
 def test_a_shipped_recipe_is_prepared_even_when_an_own_recipe_has_its_id(store, tmp_path):

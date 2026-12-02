@@ -480,8 +480,8 @@ conda activate bfs2-gpu
 # Uninstall existing
 pip uninstall torch torchvision
 
-# Reinstall with CUDA 13.2 (default — R580+ drivers, Blackwell-optimized)
-pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu132
+# Reinstall with CUDA 13.4 (R580+ drivers)
+pip3 install torch==2.15.0 torchvision==0.29.2 --index-url https://download.pytorch.org/whl/cu134
 
 # Verify
 python -c "import torch; print(torch.cuda.is_available())"
@@ -492,12 +492,10 @@ python -c "import torch; print(torch.cuda.is_available())"
 # Check driver version (the toolkit ships with the wheel)
 nvidia-smi --query-gpu=driver_version --format=csv,noheader
 
-# Pick the wheel index based on driver major version:
-# - R580+ → cu132 (default; full Blackwell perf for Cellpose 4)
-pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu132
-# - R570-R579 → cu130 (fallback)
-pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu130
-# - Older → upgrade the driver first; CUDA 12.x is no longer supported.
+# R580+ runs the cu134 build (CUDA 13.x minor version compatibility, so an R580
+# driver that reports CUDA 13.0 is fine):
+pip3 install torch==2.15.0 torchvision==0.29.2 --index-url https://download.pytorch.org/whl/cu134
+# Older → upgrade the driver first; CUDA 12.x drivers are not supported.
 ```
 
 ---
@@ -594,7 +592,7 @@ dependencies:
       # The pyside6 extra selects napari's LGPL Qt binding; plain `napari`
       # ships none, and napari[all]/napari[pyqt] would pull GPL-3.0 PyQt6.
       - napari[pyside6]>=0.9,<0.10
-      - PySide6>=6.10,!=6.11.0,!=6.11.1,<6.12
+      - PySide6>=6.10,!=6.11.0,!=6.11.1,<=6.11.2
 ```
 
 ### install/environments/environment-bfs2-gpu.yml
@@ -609,15 +607,13 @@ dependencies:
   - numpy>=2.4,<3
   - pip
   - pip:
-      # torch/torchvision come from the CUDA 13.2 wheel index (R580+ drivers).
-      # environment-bfs2-gpu-cu130.yml is the same file against cu130, for
-      # R570-R579 drivers.
-      - --extra-index-url https://download.pytorch.org/whl/cu132
+      # torch/torchvision come from the CUDA 13.4 wheel index (R580+ drivers).
+      - --extra-index-url https://download.pytorch.org/whl/cu134
       - cupy-cuda13x>=14.2,<15     # GPU acceleration (CUDA 13.x)
       - cellpose>=4.2.1.1,<5
       - streamlit>=1.62
       - napari[pyside6]>=0.9,<0.10
-      - PySide6>=6.10,!=6.11.0,!=6.11.1,<6.12
+      - PySide6>=6.10,!=6.11.0,!=6.11.1,<=6.11.2
 ```
 
 ---

@@ -24,6 +24,18 @@ A complete workflow for **reconstructed, deskewed** LLS time series: calibrated 
 
 The training result includes a reconstruction/calibration record and overlays in three orthogonal views. These matter because a geometrically incorrect volume can still produce plausible-looking XY masks.
 
+## Run the published example
+
+The example dataset is `s3://production.files.allencell.org/064/a0d/912/7b0/14f/92b/740/036/c9d/e1d/66/20260220_H2B lumenoid_concatenated_4 stacks_5min_tp100-399.czi`: a deskewed, isotropically resampled lattice light-sheet series of 300 timepoints every 5 min, 2 channels (LLS1_TL, LLS2_EGFP = H2B nuclei), 996 × 1000 × 2105 voxels at 0.145 µm. The recipe binds scene 0, timepoints 1–30. It becomes publicly readable when the paper is published; until then it needs AWS credentials (at validation time, October 2026, the bucket already answered anonymous reads from the Allen Institute network).
+
+```bash
+bfs recipes prepare lls-seg-track my-lls-seg-track
+bfs batch my-lls-seg-track/configs/processing_parameters.csv my-lls-seg-track/paths_csv/file_list.csv \
+  --output-dir my-lls-seg-track --stages preprocess,segment,features,track --gpu=True
+```
+
+In the GUI, open `my-lls-seg-track` as the project; in the Claude window, ask to use recipe `lls-seg-track`. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; about 40 minutes): 30 nuclear masks with 148–187 nuclei per frame (mean 165); `features/features.parquet` with 4,963 rows of GPU basic features; 393 tracks, 105 spanning all 30 frames, 65 with a recorded parent and 157 lasting two frames or fewer. Two settings differ from the generic starter and travel with the recipe: ROI detection reads the nuclei channel (`seg_roi_source_channel_index=1`), because channel 0 of these files is empty and the default ROI covered nothing; and CellProfiler measurements are off (`feat_cp_enabled=False`, one GPU feature slot), because the measurement path cannot hold a 2-gigavoxel frame on a 48 GB GPU and runs several at once in host RAM. Enable `feat_cp_enabled` only on a cropped region or a smaller volume. The file metadata carries no acquisition interval; the 5 min cadence comes from the filename and is set as `frame_interval_min=5`.
+
 ## Follow-along example
 
 Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.

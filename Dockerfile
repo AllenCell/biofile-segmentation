@@ -114,30 +114,26 @@ COPY scripts/cache_cellpose_models.py scripts/cache_cellpose_models.py
 # RUN --mount=type=cache, and with --layers the cache persists across runs.
 # --relocatable makes venv use relative paths so it works after COPY to runtime stage.
 #
-# torch index: without an explicit PyTorch index, `torch==2.14.1` resolves to
-# PyPI's default wheel, which is the +cu130 build — diverging from the Windows
+# torch index: without an explicit PyTorch index, `torch==2.15.0` resolves to
+# PyPI's default wheel, which is the +cu132 build — diverging from the Windows
 # installers and the install/requirements/requirements.txt lockfile, both of
-# which use +cu132. Pass the cu132 wheel index (and the same unsafe-best-match
+# which use +cu134. Pass the cu134 wheel index (and the same unsafe-best-match
 # strategy the lockfile was compiled with) so the image installs torch
-# 2.14.1+cu132 to match. See pyproject.toml [project.optional-dependencies].gpu.
+# 2.15.0+cu134 to match. See pyproject.toml [project.optional-dependencies].gpu.
+# cu134 runs on the Beaker H200 nodes' R580 (CUDA 13.0) driver through CUDA 13.x
+# minor version compatibility — see NVIDIA_REQUIRE_CUDA below.
 #
-# TensorRT: the `tensorrt` extra (onnx, tensorrt, torch-tensorrt) makes
-# seg_use_tensorrt and the label-free TRT backend actually run on TensorRT;
-# without it both silently fall back to PyTorch. pypi.nvidia.com serves the
-# tensorrt-cu13 packages, and unsafe-best-match lets uv take each package from
-# whichever index has its best wheel. Same specs and indexes as the desktop
-# installer's _install_tensorrt_stack.
-#
-# The check below imports tensorrt and onnx but only LOCATES torch_tensorrt:
-# importing torch_tensorrt 2.14 calls torch.cuda.get_device_capability() at
-# module level, which raises "Found no NVIDIA driver" in a build container.
-# The runtime-stage check cannot import it either; run
-#   podman run --device nvidia.com/gpu=all --entrypoint python <image> -c "import torch_tensorrt"
-# on a GPU host to check the full import.
+# TensorRT: the `tensorrt` extra (onnx, tensorrt) makes seg_use_tensorrt and
+# the label-free TRT backend actually run on TensorRT; without it both silently
+# fall back to PyTorch. pypi.nvidia.com serves the tensorrt-cu13 packages, and
+# unsafe-best-match lets uv take each package from whichever index has its best
+# wheel. Same specs and indexes as the desktop installer's _install_tensorrt_stack.
+# torch-tensorrt is not installed until a release supports torch 2.15 + TensorRT
+# 11.4 (see pyproject [tensorrt]); the check below asserts it stays absent.
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv venv .venv --python ${PYTHON_VERSION} --relocatable && \
     uv pip install --python /app/.venv/bin/python \
-        --extra-index-url https://download.pytorch.org/whl/cu132 \
+        --extra-index-url https://download.pytorch.org/whl/cu134 \
         --extra-index-url https://pypi.nvidia.com \
         --index-strategy unsafe-best-match \
         -e ".[headless,label-free,tensorrt]" && \
@@ -146,7 +142,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     /app/.venv/bin/python -c "import dinov3; print('[OK] main venv: dinov3 (Cellpose cpdino backbone)')" && \
     /app/.venv/bin/python -m compileall -q bfs2/ && \
     /app/.venv/bin/python -c "import cellpose, bfs2; assert cellpose.version.startswith('4'), f'FATAL: main venv got cellpose {cellpose.version}, expected 4.x'; print(f'[OK] main venv: bfs2 {bfs2.__version__}, cellpose {cellpose.version}')" && \
-    /app/.venv/bin/python -c "import importlib.metadata as md, importlib.util as iu, tensorrt, onnx; assert iu.find_spec('torch_tensorrt'), 'FATAL: main venv has no torch_tensorrt'; print(f'[OK] main venv: tensorrt {tensorrt.__version__}, onnx {onnx.__version__}, torch-tensorrt {md.version(\"torch-tensorrt\")} (located, not imported)')"
+    /app/.venv/bin/python -c "import importlib.util as iu, tensorrt, onnx, torch; assert not iu.find_spec('torch_tensorrt'), 'FATAL: main venv has torch_tensorrt'; assert torch.version.cuda == '13.4', f'FATAL: main venv torch is CUDA {torch.version.cuda}, expected 13.4'; print(f'[OK] main venv: torch {torch.__version__}, tensorrt {tensorrt.__version__}, onnx {onnx.__version__}')"
 
 # Bake Cellpose's built-in models so the runtime image segments offline. The
 # runtime sets CELLPOSE_LOCAL_MODELS_PATH to /app/cellpose_cache. Deliberately
@@ -176,12 +172,13 @@ RUN --mount=type=cache,target=/root/.cache/bfs2-cellpose-models \
 # "No module named 'packaging'", silently disabling ALL denoising in the
 # container. The verify step below imports denoise so a future regression fails
 # the build instead of surfacing only at runtime.
+# `requests`: the runner's GPU tiler path imports bfs2.io.remote_file_utils,
+# which imports requests at module level.
 #
 # onnx + tensorrt make denoise_use_tensorrt work: the CP3 runner builds its
 # ONNX -> TensorRT engine inside this venv, and without them it logs
 # "TensorRT unavailable" and denoises on PyTorch (~2.1x slower,
-# docs/performance-benchmark.md). torch-tensorrt is deliberately left out: the
-# denoise path never uses it, and it would pull a second torch resolution in.
+# docs/performance-benchmark.md). The denoise path never uses torch-tensorrt.
 # Same split as the desktop installer's _install_cp3_tensorrt_stack.
 #
 # onnx is capped below 1.19 here, unlike in .venv: cellpose 3 pins numpy<2.1,
@@ -193,11 +190,11 @@ RUN --mount=type=cache,target=/root/.cache/bfs2-cellpose-models \
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv venv .venv-cp3 --python ${PYTHON_VERSION} --relocatable && \
     uv pip install --python /app/.venv-cp3/bin/python \
-        --extra-index-url https://download.pytorch.org/whl/cu132 \
+        --extra-index-url https://download.pytorch.org/whl/cu134 \
         --extra-index-url https://pypi.nvidia.com \
         --index-strategy unsafe-best-match \
-        "cellpose>=3.0,<4.0" numpy scipy packaging \
-        "onnx>=1.17,<1.19" "tensorrt>=11.1,<11.2" && \
+        "cellpose>=3.0,<4.0" numpy scipy packaging requests \
+        "onnx>=1.17,<1.19" "tensorrt>=11.4,<11.5" && \
     /app/.venv-cp3/bin/python -c "import cellpose; from cellpose import denoise; assert cellpose.version.startswith('3'), f'FATAL: cp3 venv got cellpose {cellpose.version}, expected 3.x'; print(f'[OK] cp3 venv: cellpose {cellpose.version} (+denoise import)')" && \
     /app/.venv-cp3/bin/python -c "import tensorrt, onnx; print(f'[OK] cp3 venv: tensorrt {tensorrt.__version__}, onnx {onnx.__version__}')"
 
@@ -239,7 +236,7 @@ RUN if [ "$CACHE_CELLPOSE_MODELS" = "1" ]; then \
 # list — torch, numpy, then cupy — and still missed xarray.)
 #
 # Then the two venvs move under /venvs and identical files are hardlinked.
-# Both run torch 2.14.1+cu132 with the same nvidia-* CUDA wheels, and both carry
+# Both run torch 2.15.0+cu134 with the same nvidia-* CUDA wheels, and both carry
 # tensorrt_libs (4.3 GB), so ~10 GB of .venv-cp3 is byte-identical to .venv.
 # The runtime stage copies /venvs/ in ONE COPY, which keeps the hardlinks
 # (verified in the built image: one inode, link count 2); two separate COPYs
@@ -325,7 +322,7 @@ RUN /app/.venv/bin/python -c "\
 import bfs2, cellpose; \
 assert cellpose.version.startswith('4'), f'FATAL: main venv has cellpose {cellpose.version}, expected 4.x'; \
 print(f'[runtime] main venv OK: bfs2 {bfs2.__version__}, cellpose {cellpose.version}')" && \
-    /app/.venv/bin/python -c "import importlib.util as iu, tensorrt, onnx; assert iu.find_spec('torch_tensorrt'), 'FATAL: main venv has no torch_tensorrt'; print(f'[runtime] main venv OK: tensorrt {tensorrt.__version__}, onnx {onnx.__version__}')" && \
+    /app/.venv/bin/python -c "import tensorrt, onnx; print(f'[runtime] main venv OK: tensorrt {tensorrt.__version__}, onnx {onnx.__version__}')" && \
     /app/.venv-cp3/bin/python -c "\
 import cellpose; \
 assert cellpose.version.startswith('3'), f'FATAL: cp3 venv has cellpose {cellpose.version}, expected 3.x'; \

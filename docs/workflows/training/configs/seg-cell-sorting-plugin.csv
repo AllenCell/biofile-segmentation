@@ -39,3 +39,6 @@ plugin_cell_sorting_kinetics_class_b,type_B,plugins,Name of cell type B (must ma
 plugin_cell_sorting_kinetics_neighbor_distance,30.0,plugins,Micrometers with a complete gpu_centroid_*_um triplet; otherwise voxel coordinates. See output coordinate_units.
 plugin_cell_sorting_kinetics_min_probability,0.5,plugins,Exclude cells with classification confidence below this
 plugin_cell_sorting_kinetics_n_permutations,100,plugins,Random label permutations for estimating H_random in sorting index
+seg_nuclei_flow3d_smooth_xy,1.0,segment,Nuclei 3D flow smoothing XY-axis
+seg_nuclei_flow3d_smooth_z,1.0,segment,Nuclei 3D flow smoothing Z-axis
+seg_downsample,1,segment,Downsample factor

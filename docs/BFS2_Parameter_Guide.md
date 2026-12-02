@@ -72,7 +72,7 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **828** — io: 22, preprocessing: 93, denoise: 70, segment: 230, track: 115, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
+_Total parameters: **829** — io: 22, preprocessing: 93, denoise: 70, segment: 231, track: 115, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
 
 ## I/O & Input Selection
 
@@ -282,7 +282,7 @@ _70 parameter(s) in stage `denoise`._
 
 ## Segmentation (Cellpose 4)
 
-_230 parameter(s) in stage `segment`._
+_231 parameter(s) in stage `segment`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -340,6 +340,7 @@ _230 parameter(s) in stage `segment`._
 | `seg_gpu_slots_per_device` | `1` | Max concurrent segmentation tasks per GPU |
 | `seg_gpu_auto_tune` | `True` | Auto-tune segmentation GPU slots |
 | `seg_use_tensorrt` | `True` | Use TensorRT optimization for faster Cellpose inference |
+| `seg_tensorrt_exact` | `False` | TensorRT exact mode for the dino models: build an fp32 engine with fp16 attention whose object counts match PyTorch fp32 on dim raw stacks (about +69% segmentation time for cpdino, +23% for cpdino-vitb). Off: the fast fp16 engine, which can shift 1-2 borderline nuclei per raw stack; denoised stacks match either way |
 | `seg_memfix` | `_(empty)_` | Opt-in bounded-memory segmentation, comma-separated (empty = off; masks are identical): pct, lean, input, read, alloc, upsample, band, block, block_cuda, ooc (see bfs2/segmentation/memfix.py). The BFS_SEG_MEMFIX environment variable overrides it |
 | `seg_band_ram_gb` | `_(empty)_` | seg_memfix band: host RAM budget in GiB for one block of the band-streamed Cellpose run_3D (empty = a quarter of the available RAM) |
 | `seg_band_dir` | `_(empty)_` | seg_memfix band: directory for the disk-backed network output, or 'ram' (empty = automatic: a local disk with room, else RAM) |
@@ -347,7 +348,7 @@ _230 parameter(s) in stage `segment`._
 | `seg_ooc_dir` | `_(empty)_` | seg_memfix ooc: scratch directory for the out-of-core segmentation (~21 bytes per downsampled voxel; empty = automatic: a local disk with room) |
 | `seg_tile_grid` | `anchored` | Cellpose segmentation frame: anchored (default: tiles on a fixed lattice at absolute coordinates over the ROI crop, absolute z resampling, full batches, pixel-unit flow following, statistics of the whole volume: content that moves with its crop gets the same masks, at about cellpose's cost; seg_tile_grid_halo also makes them independent of where the crop is cut; refuses the ROI-relative noise floor) or cellpose (Cellpose's own tiles spread over the ROI crop, statistics of the crop, flow following in normalised coordinates: the masks of BFS releases before anchored became the default) |
 | `seg_tile_grid_halo` | `False` | seg_tile_grid=anchored only: segment the ROI grown by a 64-voxel halo, every lattice tile over it reading real image context from the whole volume, so the masks inside the ROI do not depend on where the ROI is cut (exact for flow paths within the halo). Costs about 3x the network time |
-| `seg_use_bfloat16` | `True` | Use bfloat16 precision for Cellpose model weights (matches the Cellpose 4 default; ~5x higher TFLOPS than fp32 on Blackwell and ~50% less VRAM) |
+| `seg_use_bfloat16` | `False` | Run the PyTorch Cellpose network in bfloat16 instead of fp32 when TensorRT is not used (about 2x faster and half the weight VRAM). Off so a PyTorch run gives the same masks as a TensorRT run: bf16 segmented 100 nuclei where fp32 and TensorRT find 113 on a raw low-irradiance stack. TensorRT engines always build from the fp32 checkpoint |
 | `seg_generate_performance_report` | `False` | Generate performance report CSV after segmentation |
 | `seg_obj_filtering` | `False` | Enable object filtering |
 | `seg_min_z_slices` | `4` | Minimum Z slices per object |

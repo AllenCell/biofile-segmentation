@@ -612,7 +612,6 @@ class TestPublicWheelHost:
             "CENTROSOME_WHEEL_RELEASE",
             "FREETHREADED_WHEELS_RELEASE",
             "TENSORRT_CP314T_RELEASE",
-            "TORCH_TENSORRT_WHEEL_RELEASE",
         ):
             assert hasattr(inst_mod, name), f"{name} no longer exists — re-point this test"
             assert inst_mod.PUBLIC_WHEEL_REPO in getattr(inst_mod, name), f"{name} must use the public wheel host"
@@ -1843,10 +1842,15 @@ class TestPreinstallMahotasAbiSelection:
 
 # ---------------------------------------------------------------------------
 # _install_tensorrt_stack tests — TensorRT optimization stack is always
-# installed on GPU installs via a dedicated post-resolve step (onnx + tensorrt
-# + torch-tensorrt). NVIDIA's sdist-stub packaging keeps it out of the locked
-# core deps, so it is installed like torch with its own indices.
+# installed on GPU installs via a dedicated post-resolve step (onnx + tensorrt).
+# NVIDIA's sdist-stub packaging keeps it out of the locked core deps, so it is
+# installed like torch with its own index. torch-tensorrt is not installed (no
+# release supports torch 2.15 + TensorRT 11.4) and a stale copy is uninstalled.
 # ---------------------------------------------------------------------------
+
+
+def _is_stale_torch_tensorrt_uninstall(cmd: list[str]) -> bool:
+    return cmd[:3] == ["uv", "pip", "uninstall"] and cmd[-1] == "torch-tensorrt"
 
 
 @pytest.mark.unit
@@ -1859,18 +1863,19 @@ class TestInstallTensorrtStack:
         installer.gpu = gpu
         installer._uv = "uv"
         installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
-        installer._select_torch_index = lambda: inst_mod.PYTORCH_CU132_INDEX  # type: ignore[method-assign]
+        installer._select_torch_index = lambda: inst_mod.PYTORCH_CU134_INDEX  # type: ignore[method-assign]
         return installer
 
-    def test_install_tensorrt_stack_cpu_install_skipped(self, tmp_path):
-        """CPU-only installs never install the (CUDA-only) TensorRT stack."""
+    def test_install_tensorrt_stack_cpu_install_only_removes_stale_torch_tensorrt(self, tmp_path):
+        """CPU-only installs never install the (CUDA-only) TensorRT stack, but still drop torch-tensorrt."""
         installer = self._make(gpu=False)
-        with patch.object(inst_mod, "_run") as mock_run:
+        ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+        with patch.object(inst_mod, "_run", return_value=ok) as mock_run:
             installer._install_tensorrt_stack(tmp_path, tmp_path)
-        mock_run.assert_not_called()
+        assert [_is_stale_torch_tensorrt_uninstall(c.args[0]) for c in mock_run.call_args_list] == [True]
 
-    def test_install_tensorrt_stack_py313_uses_nvidia_and_torch_indices(self, tmp_path):
-        """py3.13 installs the full stack from PyPI + pypi.nvidia.com + torch index."""
+    def test_install_tensorrt_stack_py313_uses_the_nvidia_index_and_no_torch_tensorrt(self, tmp_path):
+        """py3.13 removes a stale torch-tensorrt, then installs onnx + tensorrt 11.4 from PyPI + pypi.nvidia.com."""
         installer = self._make(gpu=True)
         ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
         with (
@@ -1878,14 +1883,15 @@ class TestInstallTensorrtStack:
             patch.object(inst_mod, "_run", return_value=ok) as mock_run,
         ):
             installer._install_tensorrt_stack(tmp_path, tmp_path)
-        cmd = mock_run.call_args.args[0]
-        assert cmd[:3] == ["uv", "pip", "install"]
-        assert inst_mod.NVIDIA_PYPI_INDEX in cmd
-        assert inst_mod.PYTORCH_CU132_INDEX in cmd
-        assert "unsafe-best-match" in cmd
+        uninstall, install = (c.args[0] for c in mock_run.call_args_list)
+        assert _is_stale_torch_tensorrt_uninstall(uninstall)
+        assert install[:3] == ["uv", "pip", "install"]
+        assert inst_mod.NVIDIA_PYPI_INDEX in install
+        assert inst_mod.PYTORCH_CU134_INDEX not in install, "nothing in the stack depends on torch"
+        assert "unsafe-best-match" in install
         # falls back to pinned specs when BFS2_OPTIONAL_DEPS is unpopulated (dev run)
-        assert any("torch-tensorrt" in c for c in cmd)
-        assert any(c.startswith("tensorrt>=11.1") for c in cmd)
+        assert not any("torch-tensorrt" in c for c in install)
+        assert any(c.startswith("tensorrt>=11.4") for c in install)
 
     def test_install_tensorrt_stack_py313_failure_non_fatal(self, tmp_path):
         """A failed TRT install logs a warning and does NOT raise (graceful fallback)."""
@@ -1896,34 +1902,40 @@ class TestInstallTensorrtStack:
             patch.object(inst_mod, "_run", return_value=fail),
         ):
             installer._install_tensorrt_stack(tmp_path, tmp_path)  # must not raise
-        assert any("TensorRT stack install failed" in str(c) for c in installer.log.call_args_list)
+        logged = " ".join(str(c) for c in installer.log.call_args_list)
+        assert "TensorRT stack install failed" in logged
+        assert "stale torch-tensorrt uninstall failed (non-fatal)" in logged
+
+    def test_install_tensorrt_stack_uninstall_raising_is_non_fatal(self, tmp_path):
+        """A uv that cannot even be spawned for the stale-copy check must not abort the install."""
+        installer = self._make(gpu=False)
+        with patch.object(inst_mod, "_run", side_effect=OSError("uv not found")):
+            installer._install_tensorrt_stack(tmp_path, tmp_path)  # must not raise
+        assert any("could not check for a stale torch-tensorrt" in str(c) for c in installer.log.call_args_list)
 
     def test_install_tensorrt_stack_py314_resolves_upstream_wheels(self, tmp_path):
-        """py3.14 (GIL) resolves the whole stack upstream: TRT 11.1 / torch-tensorrt 2.14 ship cp314."""
+        """py3.14 (GIL) resolves the stack upstream: TRT 11.4 ships cp314."""
         installer = self._make(gpu=True)
         ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
         with (
             patch.object(installer, "_detect_venv_python_minor", return_value="3.14"),
             patch.object(inst_mod, "_run", return_value=ok) as mock_run,
             patch.object(installer, "_preinstall_tensorrt_py314") as mock_bind,
-            patch.object(installer, "_preinstall_torchtensorrt_py314") as mock_trt,
         ):
             installer._install_tensorrt_stack(tmp_path, tmp_path)
         cmd = mock_run.call_args.args[0]
         assert inst_mod.NVIDIA_PYPI_INDEX in cmd
-        assert any(c.startswith("torch-tensorrt") for c in cmd)
+        assert not any(c.startswith("torch-tensorrt") for c in cmd)
         mock_bind.assert_not_called()
-        mock_trt.assert_not_called()
 
-    def test_install_tensorrt_stack_py314t_routes_onnx_and_fork_preinstalls(self, tmp_path):
-        """py3.14t installs onnx from PyPI, then defers bindings + torch-tensorrt to BFS-built wheels."""
+    def test_install_tensorrt_stack_py314t_routes_onnx_and_the_bindings_preinstall(self, tmp_path):
+        """py3.14t installs onnx from PyPI, then defers the bindings to the BFS-built wheel."""
         installer = self._make(gpu=True)
         ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
         with (
             patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
             patch.object(inst_mod, "_run", return_value=ok) as mock_run,
             patch.object(installer, "_preinstall_tensorrt_py314") as mock_bind,
-            patch.object(installer, "_preinstall_torchtensorrt_py314") as mock_trt,
         ):
             installer._install_tensorrt_stack(tmp_path, tmp_path)
         # the only direct uv install on the 3.14t path is onnx
@@ -1931,7 +1943,7 @@ class TestInstallTensorrtStack:
         assert any(c.startswith("onnx") for c in onnx_cmd)
         assert inst_mod.NVIDIA_PYPI_INDEX not in onnx_cmd
         mock_bind.assert_called_once()
-        mock_trt.assert_called_once()
+        assert not hasattr(installer, "_preinstall_torchtensorrt_py314")
 
 
 @pytest.mark.unit
@@ -2051,7 +2063,7 @@ class TestPreinstallTensorrtForkPy314:
         cmd = mock_run.call_args.args[0]
         assert cmd[:3] == ["uv", "pip", "install"]
         assert cmd[-2:] == ["--extra-index-url", inst_mod.NVIDIA_PYPI_INDEX]
-        assert any(c.endswith("tensorrt-11.1.0.106-cp314-cp314t-linux_x86_64.whl") for c in cmd)
+        assert any(c.endswith(f"tensorrt-{inst_mod.TENSORRT_CP314_VERSION}-cp314-cp314t-linux_x86_64.whl") for c in cmd)
         assert any("SHA256 verified" in str(c) for c in installer.log.call_args_list)
 
     def test_preinstall_tensorrt_py314_cp314t_sha_mismatch_non_fatal(self, tmp_path):
@@ -2075,50 +2087,6 @@ class TestPreinstallTensorrtForkPy314:
         assert "FAILED" in logged, "the warning must be unmissable"
         assert "install continues" in logged, "must say the install is not aborted"
         assert "PyTorch" in logged, "must name the consequence, not just 'non-fatal'"
-
-    def test_preinstall_torchtensorrt_py314_unpinned_skips_with_warning(self, tmp_path):
-        """No pinned SHA => skip with a NOTE pointing at the build workflow, never raise."""
-        installer = self._make()
-        with (
-            patch.object(inst_mod, "IS_WINDOWS", False),
-            patch.object(inst_mod, "IS_LINUX", True),
-            patch.object(inst_mod, "IS_X86_64", True),
-            patch.object(inst_mod, "TORCH_TENSORRT_SHA256", {"cp314t": {}}),
-            patch.object(inst_mod, "_run") as mock_run,
-        ):
-            installer._preinstall_torchtensorrt_py314(tmp_path, tmp_path, "3.14t")
-        mock_run.assert_not_called()
-        assert any(
-            f"no torch-tensorrt wheel for cp314t/{inst_mod.TORCH_TENSORRT_LINUX_PLATFORM_TAG}" in str(c)
-            for c in installer.log.call_args_list
-        )
-
-    @pytest.mark.unit
-    def test_preinstall_torchtensorrt_py314_installs_no_deps_linux(self, tmp_path):
-        """Pinned SHA installs the Linux wheel with --no-deps + NVIDIA index."""
-        installer = self._make()
-        wheel_bytes = b"fake-torchtrt-wheel"
-        expected_sha = hashlib.sha256(wheel_bytes).hexdigest()
-        ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
-
-        with (
-            patch.object(inst_mod, "IS_WINDOWS", False),
-            patch.object(inst_mod, "IS_LINUX", True),
-            patch.object(inst_mod, "IS_X86_64", True),
-            patch.object(
-                inst_mod,
-                "TORCH_TENSORRT_SHA256",
-                {"cp314t": {inst_mod.TORCH_TENSORRT_LINUX_PLATFORM_TAG: expected_sha}},
-            ),
-            patch.object(inst_mod.urllib.request, "urlopen", return_value=io.BytesIO(wheel_bytes)),
-            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
-        ):
-            installer._preinstall_torchtensorrt_py314(tmp_path, tmp_path, "3.14t")
-        cmd = mock_run.call_args.args[0]
-        assert "--no-deps" in cmd
-        assert cmd[-2:] == ["--extra-index-url", inst_mod.NVIDIA_PYPI_INDEX]
-        expected_whl = f"torch_tensorrt-2.14.0-cp314-cp314t-{inst_mod.TORCH_TENSORRT_LINUX_PLATFORM_TAG}.whl"
-        assert any(c.endswith(expected_whl) for c in cmd)
 
 
 @pytest.mark.unit
@@ -2172,7 +2140,7 @@ class TestForkWheelBundledCopy:
     def test_bundled_wheel_sha_mismatch_raises(self, tmp_path):
         """Bundling a different build than the pins describe must fail loudly."""
         installer = self._make()
-        wheel = self._bundle(tmp_path, "torch_tensorrt-2.14.0-cp314-cp314t-win_amd64.whl", b"other-build")
+        wheel = self._bundle(tmp_path, "triton_windows-3.9.0.post30-cp314-cp314t-win_amd64.whl", b"other-build")
 
         with (
             patch.object(installer, "_find_bundled_prebuilt_wheel", return_value=wheel),
@@ -2182,7 +2150,7 @@ class TestForkWheelBundledCopy:
             installer._install_fork_wheel(
                 tmp_path,
                 tmp_path,
-                label="torch-tensorrt",
+                label="triton-windows",
                 wheel_url=f"https://example.invalid/{wheel.name}",
                 expected_sha="ab" * 32,
             )
@@ -2300,7 +2268,8 @@ class TestTensorrtWheelBundlingCoverage:
         step = self._staging_step()
         assert "NevermindNilas" not in step
         assert not hasattr(inst_mod, "TENSORRT_CP314_RELEASE")
-        assert "-cp314-cp314-" not in "".join(re.findall(r"\|((?:tensorrt|torch_tensorrt)-\*[^|]*\.whl)\|", step))
+        assert "-cp314-cp314-" not in "".join(re.findall(r"\|(tensorrt-\*[^|]*\.whl)\|", step))
+        assert "torch_tensorrt" not in step, "torch-tensorrt is not installed until it supports torch 2.15"
 
     def test_every_cp314t_trt_wheel_has_a_staging_entry(self):
         """Checked against the platforms the installer serves, not the pins.
@@ -2313,8 +2282,6 @@ class TestTensorrtWheelBundlingCoverage:
         for glob in (
             "tensorrt-*-cp314-cp314t-win_amd64.whl",
             "tensorrt-*-cp314-cp314t-linux_x86_64.whl",
-            "torch_tensorrt-*-cp314-cp314t-win_amd64.whl",
-            "torch_tensorrt-*-cp314-cp314t-manylinux*.whl",
         ):
             assert glob in step, f"no staging entry for {glob}"
 
@@ -2328,10 +2295,8 @@ class TestTensorrtWheelBundlingCoverage:
         wanted = [
             f"tensorrt-{inst_mod.TENSORRT_CP314_VERSION}-cp314-cp314t-win_amd64.whl",
             f"tensorrt-{inst_mod.TENSORRT_CP314_VERSION}-cp314-cp314t-linux_x86_64.whl",
-            f"torch_tensorrt-{inst_mod.TORCH_TENSORRT_VERSION}-cp314-cp314t-win_amd64.whl",
-            f"torch_tensorrt-{inst_mod.TORCH_TENSORRT_VERSION}-cp314-cp314t-{inst_mod.TORCH_TENSORRT_LINUX_PLATFORM_TAG}.whl",
         ]
-        globs = re.findall(r"\|((?:tensorrt|torch_tensorrt)-\*[^|]*\.whl)\|", step)
+        globs = re.findall(r"\|(tensorrt-\*[^|]*\.whl)\|", step)
         for filename in wanted:
             assert any(fnmatch.fnmatch(filename, g) for g in globs), f"no staging glob matches {filename}"
 
@@ -3125,6 +3090,53 @@ def test_cp3_python_is_312_for_cellpose_numpy_cap():
 
 
 @pytest.mark.unit
+class TestSelectTorchIndex:
+    """One cu134 index for every GPU install; drivers below R580 cannot run CUDA 13."""
+
+    def _make(self, *, gpu: bool = True):
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer.gpu = gpu
+        installer._torch_index_url = None
+        return installer
+
+    def test_r580_driver_reporting_cuda_13_0_gets_cu134(self):
+        """An R580 driver (CUDA 13.0, the Beaker H200 nodes) runs cu134 via minor version compatibility."""
+        installer = self._make()
+        smi = subprocess.CompletedProcess(args=[], returncode=0, stdout="580.105.08\n", stderr="")
+        with patch.object(inst_mod, "_run", return_value=smi):
+            assert installer._select_torch_index() == inst_mod.PYTORCH_CU134_INDEX
+        assert any("580.105.08" in str(c) for c in installer.log.call_args_list)
+
+    def test_driver_below_r580_is_refused(self):
+        """No CUDA 13 build runs below R580, so the install stops instead of shipping a CPU-only torch."""
+        installer = self._make()
+        smi = subprocess.CompletedProcess(args=[], returncode=0, stdout="575.64.03\n", stderr="")
+        with patch.object(inst_mod, "_run", return_value=smi), pytest.raises(RuntimeError, match="R580"):
+            installer._select_torch_index()
+
+    def test_missing_nvidia_smi_defaults_to_cu134(self):
+        installer = self._make()
+        with patch.object(inst_mod, "_run", side_effect=FileNotFoundError("nvidia-smi")):
+            assert installer._select_torch_index() == inst_mod.PYTORCH_CU134_INDEX
+        assert any("Could not detect NVIDIA driver" in str(c) for c in installer.log.call_args_list)
+
+    def test_cpu_install_never_probes_the_driver(self):
+        installer = self._make(gpu=False)
+        with patch.object(inst_mod, "_run") as mock_run:
+            assert installer._select_torch_index() == inst_mod.PYTORCH_CU134_INDEX
+        mock_run.assert_not_called()
+
+    def test_pins_match_the_pyproject_gpu_extra(self):
+        """PYTORCH_PINS is what every installer route installs; it must equal pyproject [gpu]."""
+        import tomllib
+
+        pyproject = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
+        gpu = pyproject["project"]["optional-dependencies"]["gpu"]
+        assert set(inst_mod.PYTORCH_PINS) <= set(gpu)
+
+
+@pytest.mark.unit
 class TestVerifyCp3TorchIsCuda:
     """Test BFS2Installer._verify_cp3_torch_is_cuda detects CPU vs CUDA builds."""
 
@@ -3135,9 +3147,9 @@ class TestVerifyCp3TorchIsCuda:
         installer._uv = "uv"
         installer._venv_python = lambda _v: "cp3-python"  # type: ignore[method-assign]
 
-        cuda = subprocess.CompletedProcess(args=[], returncode=0, stdout="13.2", stderr="")
+        cuda = subprocess.CompletedProcess(args=[], returncode=0, stdout="13.4", stderr="")
         with patch.object(inst_mod, "_run", return_value=cuda):
-            installer._verify_cp3_torch_is_cuda(tmp_path, inst_mod.PYTORCH_CU132_INDEX)
+            installer._verify_cp3_torch_is_cuda(tmp_path, inst_mod.PYTORCH_CU134_INDEX)
 
         logs = [str(c) for c in installer.log.call_args_list]
         assert any("CUDA build" in m for m in logs)
@@ -3152,13 +3164,13 @@ class TestVerifyCp3TorchIsCuda:
 
         cpu = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
         with patch.object(inst_mod, "_run", return_value=cpu):
-            installer._verify_cp3_torch_is_cuda(tmp_path, inst_mod.PYTORCH_CU132_INDEX)
+            installer._verify_cp3_torch_is_cuda(tmp_path, inst_mod.PYTORCH_CU134_INDEX)
 
         msg = " ".join(str(c) for c in installer.log.call_args_list)
         assert "CPU-only" in msg
         assert "--reinstall" in msg
         assert "--index-url" in msg
-        assert inst_mod.PYTORCH_CU132_INDEX in msg
+        assert inst_mod.PYTORCH_CU134_INDEX in msg
 
 
 @pytest.mark.unit
@@ -3180,7 +3192,7 @@ def test_step_create_cp3_env_runs_cuda_check_even_when_torch_install_fails(tmp_p
     installer._validate_venv_python = MagicMock()  # type: ignore[method-assign]
     installer._warn_if_venv_variant_mismatch = MagicMock()  # type: ignore[method-assign]
     installer._remove_pytorch_packages = MagicMock()  # type: ignore[method-assign]
-    installer._select_torch_index = lambda: inst_mod.PYTORCH_CU132_INDEX  # type: ignore[method-assign]
+    installer._select_torch_index = lambda: inst_mod.PYTORCH_CU134_INDEX  # type: ignore[method-assign]
     installer._verify_cp3_env = MagicMock()  # type: ignore[method-assign]
     installer._verify_cp3_torch_is_cuda = MagicMock()  # type: ignore[method-assign]
     installer._update_cp3_config = MagicMock()  # type: ignore[method-assign]
@@ -3215,7 +3227,7 @@ def test_verify_cp3_env_torch_failure_suggests_torch_reinstall(tmp_path):
     msg = str(exc_info.value)
     assert "torch" in msg
     assert "torchvision" in msg
-    assert "cu132" in msg
+    assert "cu134" in msg
 
 
 @pytest.mark.unit
@@ -3798,7 +3810,7 @@ def test_gpu_extras_require_the_first_cupy_with_windows_cp314t_wheels():
     from packaging.version import Version
 
     pyproject = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
-    for extra in ("gpu", "gpu-cu130"):
+    for extra in ("gpu",):
         deps = pyproject["project"]["optional-dependencies"][extra]
         cupy = next(Requirement(d) for d in deps if _dist_name_of(d) == "cupy-cuda13x")
         assert not cupy.specifier.contains(Version("14.1.1")), (

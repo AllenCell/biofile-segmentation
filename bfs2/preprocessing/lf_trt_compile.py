@@ -50,7 +50,8 @@ _TRT_DTYPE_MAP: dict[int, torch.dtype] = {}
 # cache, whose embedded engines have the same problem.
 # v7: InstanceNorm exported as _SplitStatInstanceNorm (explicit two-stage fp32
 # statistics); v6 engines ran ~5x slower than eager PyTorch.
-LF_TRT_ENGINE_VERSION = 7
+# v8: TensorRT >= 11.4 exports ConvTranspose in fp16 (see _fp32_export_funcs).
+LF_TRT_ENGINE_VERSION = 8
 
 _EXPORT_DTYPES = {"fp16": torch.float16, "fp32": torch.float32}
 
@@ -63,6 +64,27 @@ _EXPORT_DTYPES = {"fp16": torch.float16, "fp32": torch.float32}
 _FP32_EXPORT_FUNCS: frozenset[Callable[..., Any]] = frozenset(
     {F.conv_transpose1d, F.conv_transpose2d, F.conv_transpose3d, F.group_norm, F.instance_norm, F.layer_norm}
 )
+_CONV_TRANSPOSE_FUNCS = frozenset({F.conv_transpose1d, F.conv_transpose2d, F.conv_transpose3d})
+# TensorRT 11.4 cannot build the fp32 ConvTranspose island inside an fp16 graph ("Autotuner: no
+# tactics to implement operation for layer .../transp_conv/conv/ConvTranspose ... Cast", then
+# "Could not find any implementation for node"), so every fp16 label-free build failed and ran on
+# eager AMP. An fp16 ConvTranspose builds there, matches the 11.1 engine (nuclei slope 0.99911 vs
+# 0.99909 against eager fp32, p99 83 vs 84 of 65535) and is 6-8% faster per forward.
+_MIN_TRT_FOR_FP16_CONV_TRANSPOSE: tuple[int, int] = (11, 4)
+
+
+def _fp32_export_funcs() -> frozenset[Callable[..., Any]]:
+    """The ops an fp16 export keeps in fp32 for the installed TensorRT (see _MIN_TRT_FOR_FP16_CONV_TRANSPOSE)."""
+    try:
+        import tensorrt as trt
+
+        major, minor = (int(v) for v in str(trt.__version__).split(".")[:2])
+    except (ImportError, AttributeError, ValueError):
+        return _FP32_EXPORT_FUNCS
+    if (major, minor) >= _MIN_TRT_FOR_FP16_CONV_TRANSPOSE:
+        return _FP32_EXPORT_FUNCS - _CONV_TRANSPOSE_FUNCS
+    return _FP32_EXPORT_FUNCS
+
 
 # Chunks per channel for the first stage of _SplitStatInstanceNorm's statistics.
 _NORM_STAT_SPLIT = 256
@@ -291,6 +313,11 @@ def _compile_with_torch_tensorrt(
         import torch_tensorrt
     except ImportError:
         return None
+    except OSError as exc:
+        # A torch-tensorrt built for another torch (2.14 under torch 2.15) fails
+        # to load libtorchtrt.so with OSError, not ImportError.
+        logger.warning("torch_tensorrt is installed but cannot load (%s); using the ONNX/TensorRT builder.", exc)
+        return None
 
     torch.cuda.set_device(device)
     input_dtype = torch.float16 if precision == "fp16" else torch.float32
@@ -300,7 +327,9 @@ def _compile_with_torch_tensorrt(
         return cached_module
 
     logger.info("No cached Torch-TensorRT %s module found — compiling with ir=dynamo...", precision)
-    wrapper = _DynUNetWrapper(model).to(device=device, dtype=input_dtype).eval()
+    # Cast a copy: `.to()` on a wrapper of `model` itself rounded the caller's weights through
+    # fp16, so verification, the fp32 fallback and the eager predictor all ran degraded weights.
+    wrapper = _DynUNetWrapper(copy.deepcopy(model)).to(device=device, dtype=input_dtype).eval()
     input_spec = [
         torch_tensorrt.Input(
             min_shape=(1, 1, *roi_size),
@@ -498,7 +527,7 @@ def _export_onnx_3d(
     """Export label-free model to ONNX in the engine precision, dynamic spatial axes.
 
     TensorRT 11 builds strongly typed networks only, so ``precision`` is the dtype
-    of the exported graph; :data:`_FP32_EXPORT_FUNCS` stay fp32 inside it.
+    of the exported graph; :func:`_fp32_export_funcs` stay fp32 inside it.
     """
     # Function-local: a module-level import of bfs2.segmentation from
     # bfs2.preprocessing reintroduces a package import cycle.
@@ -512,7 +541,7 @@ def _export_onnx_3d(
     dummy = torch.randn(1, 1, *roi_size, device=device, dtype=dtype)
 
     onnx_path.parent.mkdir(parents=True, exist_ok=True)
-    with torch.no_grad(), KeepOpsInFp32(_FP32_EXPORT_FUNCS):
+    with torch.no_grad(), KeepOpsInFp32(_fp32_export_funcs()):
         torch.onnx.export(
             wrapper,
             dummy,

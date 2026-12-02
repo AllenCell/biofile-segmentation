@@ -126,29 +126,21 @@ def test_build_jobs_offer_self_hosted_and_gate_hosted_only_steps():
 def test_versions_match_the_installer_pins():
     pins = _installer_constants()
     trt = _dispatch_defaults("build-tensorrt-wheels.yml")
-    torchtrt = _dispatch_defaults("build-torch-tensorrt-wheels.yml")
     ft = _dispatch_defaults("build-freethreaded-wheels.yml")
 
+    # build-torch-tensorrt-wheels.yml is not checked: the installer pins no
+    # torch-tensorrt until a release supports torch 2.15 + TensorRT 11.4.
+    assert "TORCH_TENSORRT_VERSION" not in pins
     assert trt["trt_version"] == pins["TENSORRT_CP314_VERSION"]
-    assert torchtrt["trt_version"] == pins["TENSORRT_CP314_VERSION"]
-    assert torchtrt["version"] == pins["TORCH_TENSORRT_VERSION"]
-    assert torchtrt["tag"] == f"v{pins['TORCH_TENSORRT_VERSION']}"
     assert ft["triton_version"] == pins["TRITON_WINDOWS_VERSION"]
     base, post = str(pins["TRITON_WINDOWS_VERSION"]).rsplit(".", 1)
     assert ft["triton_windows_ref"] == f"v{base}-windows.{post}"
 
-    for script in ("tensorrt_linux.sh", "torch_tensorrt_linux.sh", "torch_tensorrt_windows.sh"):
-        assert _script_default(script, r'TRT_VERSION="\$\{TRT_VERSION:-([^}]+)\}"') == pins["TENSORRT_CP314_VERSION"]
-    assert _script_default("tensorrt_windows.ps1", r'\$TrtVersion = "([^"]+)"') == pins["TENSORRT_CP314_VERSION"]
-    for script in ("torch_tensorrt_linux.sh", "torch_tensorrt_windows.sh"):
-        assert (
-            _script_default(script, r'TORCHTRT_VERSION="\$\{TORCHTRT_VERSION:-([^}]+)\}"')
-            == pins["TORCH_TENSORRT_VERSION"]
-        )
     assert (
-        _script_default("torch_tensorrt_linux.sh", r'EXPECTED_LINUX_PLATFORM="\$\{EXPECTED_LINUX_PLATFORM:-([^}]+)\}"')
-        == pins["TORCH_TENSORRT_LINUX_PLATFORM_TAG"]
+        _script_default("tensorrt_linux.sh", r'TRT_VERSION="\$\{TRT_VERSION:-([^}]+)\}"')
+        == pins["TENSORRT_CP314_VERSION"]
     )
+    assert _script_default("tensorrt_windows.ps1", r'\$TrtVersion = "([^"]+)"') == pins["TENSORRT_CP314_VERSION"]
     assert _script_default("triton_windows.ps1", r'\$Version = "([^"]+)"') == pins["TRITON_WINDOWS_VERSION"]
 
 
@@ -159,7 +151,6 @@ def test_publish_steps_target_the_release_tags_the_installer_downloads():
     assert '"torch-tensorrt-wheels-v${VERSION}"' in torchtrt
     installer = (REPO / "install" / "bfs2_installer.py").read_text(encoding="utf-8")
     assert "releases/download/tensorrt-wheels-v{TENSORRT_CP314_VERSION}" in installer
-    assert "releases/download/torch-tensorrt-wheels-v{TORCH_TENSORRT_VERSION}" in installer
 
 
 def _job_runs(job: dict, inputs: dict[str, object]) -> bool:

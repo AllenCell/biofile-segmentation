@@ -1,5 +1,9 @@
 name: Build torch-tensorrt Wheels
 
+# DORMANT: BFS2 does not install torch-tensorrt until a release supports
+# torch 2.15 + TensorRT 11.4, and the defaults below are still the 2.14.0 build.
+# Bump them when torch-tensorrt 2.15 ships (install/wheel_builds/README.md).
+#
 # Builds the free-threaded (cp314t) torch-tensorrt wheels that upstream
 # pytorch/TensorRT does not ship (v2.14.0 publishes cp313 + cp314 but its
 # .github/scripts/filter-matrix.py still disables "3.14t"). The BFS2 installer

@@ -1,2 +1,2 @@
-path,selected
-s3://production.files.allencell.org/643/9cb/7ac/168/b52/9f8/64e/c91/a26/bb3/f9/3500008161_20251118_Nikon1_25.23_40.6.nd2,True
+path,selected,tp_start,tp_end,scene
+s3://production.files.allencell.org/ea0/9d0/c0e/a07/45a/ed9/041/7a9/14b/d6c/07/3500008201_20251202_Nikon1_6.3_10.2.nd2,True,1,30,0

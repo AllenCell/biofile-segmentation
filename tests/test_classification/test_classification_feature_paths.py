@@ -58,7 +58,9 @@ def test_the_fixture_does_not_survive_a_csv_round_trip():
     frame.to_csv(buffer, index=False)
     buffer.seek(0)
     back = pd.read_csv(buffer)
-    assert (back["int_mean"].to_numpy() != frame["int_mean"].to_numpy()).sum() > 0
+    # pandas >= 3.1 parses float64 back exactly, so int_mean can survive; the float32
+    # column still comes back as different float64 values, which is what the tests
+    # below need to detect a CSV intermediate.
     assert (back["texture"].to_numpy() != frame["texture"].to_numpy().astype(np.float64)).sum() > 0
 
 

@@ -152,13 +152,14 @@ def test_tensorrt_failure_falls_back_to_torch_compile_when_compile_enabled(monke
 def test_plan_filename_encodes_channels_for_denoise():
     """1-channel denoise engines get a distinct cache key; 3-channel cpsam is unchanged."""
     pytest.importorskip("torch")
-    from bfs2.segmentation.trt_compile import _plan_filename
+    from bfs2.segmentation.trt_compile import TRT_ENGINE_VERSION, _plan_filename
 
+    v = TRT_ENGINE_VERSION
     # Default (cpsam, 3ch) carries no channel suffix.
-    assert _plan_filename(64, 256, True) == "cpsam_b64_256x256_bf16_v4.plan"
+    assert _plan_filename(64, 256, True) == f"cpsam_b64_256x256_bf16_v{v}.plan"
     # Denoise (1ch) is disambiguated so it cannot collide with a 3ch engine.
-    assert _plan_filename(8, 224, True, "denoise_cyto3", 1) == "denoise_cyto3_c1_b8_224x224_bf16_v4.plan"
-    assert _plan_filename(8, 224, False, "denoise_cyto3", 1) == "denoise_cyto3_c1_b8_224x224_fp16_v4.plan"
+    assert _plan_filename(8, 224, True, "denoise_cyto3", 1) == f"denoise_cyto3_c1_b8_224x224_bf16_v{v}.plan"
+    assert _plan_filename(8, 224, False, "denoise_cyto3", 1) == f"denoise_cyto3_c1_b8_224x224_fp16_v{v}.plan"
 
 
 @pytest.mark.unit

@@ -559,6 +559,7 @@ def _maybe_compile_model(
     """
     use_tensorrt = str(params.get("seg_use_tensorrt", "True")).lower() == "true"
     use_bfloat16 = str(params.get("seg_use_bfloat16", "False")).lower() == "true"
+    tensorrt_exact = str(params.get("seg_tensorrt_exact", "False")).lower() == "true"
     device_type = getattr(getattr(model, "device", None), "type", None)
     in_channels = _trt_in_channels(
         compartment,
@@ -602,6 +603,7 @@ def _maybe_compile_model(
             batch_size=batch_size,
             model_name=model_name,
             in_channels=in_channels,
+            exact=tensorrt_exact,
         )
 
 

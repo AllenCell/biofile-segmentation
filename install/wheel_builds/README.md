@@ -6,9 +6,9 @@ downloads them from the public release repo `derekthirstrup/bfs2-wheels`:
 
 | Wheel | Script(s) | Release tag | Installer pin (`install/bfs2_installer.py`) |
 |---|---|---|---|
-| `tensorrt-11.1.0.106-cp314-cp314t-{linux_x86_64,win_amd64}.whl` | `tensorrt_linux.sh`, `tensorrt_windows.ps1` | `tensorrt-wheels-v11.1.0.106` | `TENSORRT_CP314T_SHA256["linux_x86_64" / "win_amd64"]` |
-| `torch_tensorrt-2.14.0-cp314-cp314t-{manylinux_2_39_x86_64,win_amd64}.whl` | `torch_tensorrt_linux.sh`, `torch_tensorrt_windows.sh` | `torch-tensorrt-wheels-v2.14.0` | `TORCH_TENSORRT_SHA256["cp314t"][<platform tag>]` |
-| `triton_windows-3.8.0.post29-cp314-cp314t-win_amd64.whl` | `triton_windows.ps1` | `freethreaded-wheels-v1` | `TRITON_CP314T_SHA256["win_amd64"]` |
+| `tensorrt-11.4.0.106-cp314-cp314t-{linux_x86_64,win_amd64}.whl` | `tensorrt_linux.sh`, `tensorrt_windows.ps1` (see the TensorRT 11.4 note below) | `tensorrt-wheels-v11.4.0.106` | `TENSORRT_CP314T_SHA256["linux_x86_64" / "win_amd64"]` |
+| `torch_tensorrt-<ver>-cp314-cp314t-{manylinux_2_39_x86_64,win_amd64}.whl` (not installed for now, see below) | `torch_tensorrt_linux.sh`, `torch_tensorrt_windows.sh` | `torch-tensorrt-wheels-v<ver>` | none until torch-tensorrt returns |
+| `triton_windows-3.9.0.post30-cp314-cp314t-win_amd64.whl` | `triton_windows.ps1` | `freethreaded-wheels-v1` | `TRITON_CP314T_SHA256["win_amd64"]` |
 | `pywin32-312-cp314-cp314t-win_amd64.whl` | none (inline in the `build-pywin32` job; hosted CI only) | `freethreaded-wheels-v1` | `PYWIN32_CP314T_SHA256["win_amd64"]` |
 | `shiboken6-6.11.2-cp314-cp314t-{win_amd64,manylinux_2_34_x86_64}.whl`, `pyside6_essentials-6.11.2-cp314-cp314t-{...}.whl` | `pyside6_windows.ps1`, `pyside6_linux.sh` (+ `pyside6_cp314t.patch`, `pyside6_wheel_gate.py`, `pyside6_smoke.py`) | `freethreaded-wheels-v1` | `PYSIDE6_CP314T_SHA256[<platform tag>]["shiboken6" / "pyside6_essentials"]` |
 
@@ -16,7 +16,23 @@ The GitHub workflows (`build-tensorrt-wheels.yml`, `build-torch-tensorrt-wheels.
 `build-freethreaded-wheels.yml` jobs `build-triton-windows` and `build-pyside6-*`) call these same scripts,
 so a local build runs exactly the code CI runs and costs no Actions minutes.
 Each script's header lists its environment variables / parameters; the defaults are
-the versions above. Wheels land in `<repo>/dist/` (override with `DIST_DIR` / `-DistDir`).
+the versions above.
+
+**torch-tensorrt is not installed for now.** No release supports torch 2.15 and TensorRT
+11.4 (2.14.0 needs torch < 2.15; the 2.15.0 test build needs TensorRT < 11.4). The
+`torch_tensorrt_*` scripts and `build-torch-tensorrt-wheels.yml` still default to 2.14.0
+and are kept for when torch-tensorrt 2.15 (targeting TensorRT 11.4) is released: bump
+their defaults, rebuild, and restore the `TORCH_TENSORRT_*` pins and the
+`_preinstall_torchtensorrt_py314` step in `install/bfs2_installer.py`.
+
+**TensorRT 11.4 removed the standalone python build flow these scripts use.**
+`tensorrt_linux.sh` and `tensorrt_windows.ps1` configure `python/CMakeLists.txt` with
+`-DTRT_BUILD_ENABLE_NEW_PYTHON_FLOW=OFF`; from tag `v11.4` that file contains only the
+new flow, which expects the top-level TensorRT CMake build (`-DBUILD_PYTHON=ON`). The
+2026-10-29 CI build of 11.4.0.106 failed at configure with
+`Could NOT find Python3 (missing: Python3_EXECUTABLE Interpreter)`. Until the scripts
+are ported, `TENSORRT_CP314T_SHA256` stays empty and 3.14t installs skip the bindings
+with a warning. Wheels land in `<repo>/dist/` (override with `DIST_DIR` / `-DistDir`).
 None of the builds needs a GPU.
 
 ## Local, Linux or WSL2 (docker or podman)
@@ -93,12 +109,11 @@ the variable is unset. Hosted-only steps (disk freeing, the Jimver CUDA install,
 
 ```bash
 gh auth login   # an account with contents:write on derekthirstrup/bfs2-wheels
-install/wheel_builds/publish_wheels.sh tensorrt-wheels-v11.1.0.106 dist/tensorrt-11.1.0.106-cp314-cp314t-*.whl
-install/wheel_builds/publish_wheels.sh torch-tensorrt-wheels-v2.14.0 dist/torch_tensorrt-2.14.0-cp314-cp314t-*.whl
-install/wheel_builds/publish_wheels.sh freethreaded-wheels-v1 dist/triton_windows-3.8.0.post29-cp314-cp314t-win_amd64.whl
+install/wheel_builds/publish_wheels.sh tensorrt-wheels-v11.4.0.106 dist/tensorrt-11.4.0.106-cp314-cp314t-*.whl
+install/wheel_builds/publish_wheels.sh freethreaded-wheels-v1 dist/triton_windows-3.9.0.post30-cp314-cp314t-win_amd64.whl
 ```
 
 The script prints each wheel's SHA256, creates the release if it is missing, and refuses to
 overwrite an existing asset unless you pass `--clobber` first. Paste the SHA256s into
-`install/bfs2_installer.py`: `TENSORRT_CP314T_SHA256`, `TORCH_TENSORRT_SHA256["cp314t"]`,
-`TRITON_CP314T_SHA256`, `PYSIDE6_CP314T_SHA256`.
+`install/bfs2_installer.py`: `TENSORRT_CP314T_SHA256`, `TRITON_CP314T_SHA256`,
+`PYSIDE6_CP314T_SHA256`.

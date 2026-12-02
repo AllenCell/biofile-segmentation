@@ -65,6 +65,7 @@ class SegEvalConfig:
     downsample: int = 1
     use_bfloat16: bool = False
     use_tensorrt: bool = True
+    tensorrt_exact: bool = False
     # Extra ``eval_3d_flows`` kwargs per compartment (thresholds, flow smoothing, niter,
     # normalize, batch_size), composed exactly as ``run_segmentation_pipeline`` does.
     nuclei_cellpose_kwargs: dict[str, Any] = field(default_factory=dict)
@@ -133,6 +134,7 @@ def discover_seg_eval_config(project_dir: Path) -> SegEvalConfig:
         downsample=max(1, int(_num("seg_downsample", 2))),
         use_bfloat16=_flag("seg_use_bfloat16"),
         use_tensorrt=_flag("seg_use_tensorrt", True),  # the segment stage's default
+        tensorrt_exact=_flag("seg_tensorrt_exact"),
         nuclei_cellpose_kwargs=cellpose_eval_kwargs(params, "nuclei"),
         cell_cellpose_kwargs=cellpose_eval_kwargs(params, "cell"),
         voxel_xy_um=_num("voxel_xy_um", 0.15),

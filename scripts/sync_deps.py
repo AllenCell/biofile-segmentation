@@ -3,8 +3,7 @@
 
 Regenerates:
   - install/environments/environment-bfs2.yml          (CPU conda env)
-  - install/environments/environment-bfs2-gpu.yml      (GPU conda env, cu132 default)
-  - install/environments/environment-bfs2-gpu-cu130.yml (GPU conda env, cu130 fallback)
+  - install/environments/environment-bfs2-gpu.yml      (GPU conda env, cu134)
   - install/environments/environment-cp3.yml           (CP3 denoising env)
   - requirements-dev.txt   (from [project.optional-dependencies.dev])
   - requirements-docs.txt  (from [project.optional-dependencies.docs])
@@ -114,10 +113,10 @@ def lock_pythons() -> list[str]:
 # requirements.txt`) keeps resolving the same set of pins.
 DEFAULT_LOCK_FILENAME = "py313-linux.txt"
 
-# Extra index for torch+cu132 wheels (default GPU build). Emitted into each
+# Extra index for torch+cu134 wheels (the GPU build). Emitted into each
 # lockfile via --emit-index-url so downstream `pip install -r ...` finds the
 # right wheels without the caller needing to remember the flag.
-PYTORCH_CU132_INDEX = "https://download.pytorch.org/whl/cu132"
+PYTORCH_CU134_INDEX = "https://download.pytorch.org/whl/cu134"
 
 
 def parse_pyproject() -> dict:
@@ -383,24 +382,17 @@ def generate_env_bfs2_cpu(core: dict[str, str], opt: dict) -> str:
 
 
 _GPU_CUDA_VARIANTS = {
-    "cu132": {
-        "cuda_tag": "cu132",
+    "cu134": {
+        "cuda_tag": "cu134",
         "env_name": "bfs2-gpu",
         "dep_group": "gpu",
-        "driver_blurb": "CUDA 13.2 — needs NVIDIA driver R580+",
-        "extra_note": "",
-    },
-    "cu130": {
-        "cuda_tag": "cu130",
-        "env_name": "bfs2-gpu-cu130",
-        "dep_group": "gpu-cu130",
-        "driver_blurb": "CUDA 13.0 fallback for NVIDIA driver R570–R579",
+        "driver_blurb": "CUDA 13.4 — needs NVIDIA driver R580+",
         "extra_note": "",
     },
 }
 
 
-def generate_env_bfs2_gpu(core: dict[str, str], opt: dict, variant: str = "cu132") -> str:
+def generate_env_bfs2_gpu(core: dict[str, str], opt: dict, variant: str = "cu134") -> str:
     """Generate GPU-accelerated conda environment YAML for the given CUDA variant."""
     cfg = _GPU_CUDA_VARIANTS[variant]
     cuda_tag = cfg["cuda_tag"]
@@ -417,7 +409,8 @@ def generate_env_bfs2_gpu(core: dict[str, str], opt: dict, variant: str = "cu132
     torchvision_ver = gpu_deps.get("torchvision", ">=0.26")
     cupy_ver = gpu_deps.get("cupy-cuda13x", "==14.0.1")
     nvcomp_ver = gpu_deps.get("nvidia-nvcomp-cu13", ">=5.1")
-    triton_win_ver = compile_deps.get("triton-windows", "==3.8.0.post29")
+    curand_ver = gpu_deps.get("cuda-toolkit[curand]", "==13.*")
+    triton_win_ver = compile_deps.get("triton-windows", "==3.9.0.post30")
 
     analytics_block = _analytics_pip_lines(opt)
     centrosome_block = _centrosome_pip_lines(feat_deps)
@@ -491,6 +484,8 @@ def generate_env_bfs2_gpu(core: dict[str, str], opt: dict, variant: str = "cu132
           # GPU acceleration
           - cupy-cuda13x{cupy_ver}
           - nvidia-nvcomp-cu13{nvcomp_ver}
+          # libcurand for CuPy's random module; torch 2.15 no longer pulls it on Linux.
+          - cuda-toolkit[curand]{curand_ver} ; platform_system == 'Linux'
 
           # Triton kernel backend for torch.compile / TensorRT inductor on
           # Windows (torch pins triton Linux-only; PyPI ships no Windows triton).
@@ -566,7 +561,7 @@ def generate_env_bfs2_gpu(core: dict[str, str], opt: dict, variant: str = "cu132
 
 
 def generate_env_cp3(core: dict[str, str], opt: dict) -> str:
-    """Generate Cellpose 3 denoising conda environment YAML (cu132 default)."""
+    """Generate Cellpose 3 denoising conda environment YAML (cu134)."""
     gpu_deps = deps_dict(opt.get("gpu", []))
     torch_ver = gpu_deps.get("torch", ">=2.11")
     torchvision_ver = gpu_deps.get("torchvision", ">=0.26")
@@ -574,11 +569,9 @@ def generate_env_cp3(core: dict[str, str], opt: dict) -> str:
     # Denoise TRT pins come from the SAME pyproject [tensorrt] extra the installer
     # reads (_install_cp3_tensorrt_stack -> _resolve_extra_requirements), so the
     # conda env and the installer cannot drift to different TensorRT versions.
-    # torch-tensorrt is excluded on purpose: the denoise path uses the explicit
-    # ONNX->engine route and it would pull a second torch resolve into this env.
     trt_deps = deps_dict(opt.get("tensorrt", []))
     onnx_ver = trt_deps.get("onnx", ">=1.17")
-    trt_ver = trt_deps.get("tensorrt", ">=11.1,<11.2")
+    trt_ver = trt_deps.get("tensorrt", ">=11.4,<11.5")
 
     lines = textwrap.dedent(f"""\
     # Cellpose 3 Environment for BFS2 Denoising
@@ -610,13 +603,15 @@ def generate_env_cp3(core: dict[str, str], opt: dict) -> str:
       # Utilities
       - tqdm{core.get("tqdm", "")}
       - psutil{core.get("psutil", "")}
+      # denoise_cp3_runner's GPU tiler imports bfs2.io.remote_file_utils -> requests.
+      - requests{core.get("requests", "")}
 
       # Pip dependencies
       - pip
       - pip:
-          # PyTorch GPU build (CUDA 13.2, matches main env) — installed via pip
+          # PyTorch GPU build (CUDA 13.4, matches main env) — installed via pip
           # because torch>=2.6 is no longer published to conda channels
-          - --extra-index-url https://download.pytorch.org/whl/cu132
+          - --extra-index-url https://download.pytorch.org/whl/cu134
           - torch{torch_ver}
           - torchvision{torchvision_ver}
 
@@ -635,8 +630,8 @@ def generate_env_cp3(core: dict[str, str], opt: dict) -> str:
           # runs INSIDE this env — denoise_cp3_runner.py is spawned by the CP3
           # interpreter — so tensorrt must be importable here and onnx is needed
           # for the export. Without them the runner falls back to plain PyTorch
-          # (~2.1x slower; docs/performance-benchmark.md). torch-tensorrt is
-          # deliberately omitted: denoise uses the explicit ONNX->engine route.
+          # (~2.1x slower; docs/performance-benchmark.md). Denoise uses the
+          # explicit ONNX->engine route, so no torch-tensorrt here.
           # tensorrt-cu13[-libs] resolve from NVIDIA's index, not PyPI.
           - --extra-index-url https://pypi.nvidia.com
           - onnx{onnx_ver}
@@ -763,16 +758,19 @@ def generate_requirements_gpu(opt: dict) -> str:
         "# GPU compression codec",
         f"nvidia-nvcomp-cu13{d.get('nvidia-nvcomp-cu13', '>=5.1')}",
         "",
+        "# libcurand for CuPy's random module (torch 2.15 no longer pulls it on Linux)",
+        f"cuda-toolkit[curand]{d.get('cuda-toolkit[curand]', '==13.*')} ; platform_system == 'Linux'",
+        "",
         "# GPU-accelerated machine learning (RAPIDS cuML)",
         "--extra-index-url https://pypi.nvidia.com",
         "cuml-cu13>=25.10.0",
         "",
         "# Note: PyTorch with CUDA 13.x should be installed via pip:",
-        "#   pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu132",
+        "#   pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu134",
         "",
         "# GPU Requirements:",
         "# - NVIDIA GPU with compute capability >= 6.0 (Pascal or newer)",
-        "# - NVIDIA driver R570 or newer (R580+ for CUDA 13.2 default; R570-R579 uses CUDA 13.0 fallback)",
+        "# - NVIDIA driver R580 or newer (runs the CUDA 13.4 build via CUDA 13.x minor version compatibility)",
         "# - At least 6GB VRAM recommended",
         "# - For large 3D volumes, 8GB+ VRAM recommended",
     ]
@@ -789,7 +787,7 @@ def compile_lock(py_version: str, platform_tag: str, extras: list[str] | None = 
 
     Cross-resolves dependencies for the requested Python version + platform
     without needing that interpreter installed locally. Includes the PyTorch
-    cu132 index so resolved torch wheels stay GPU-flavored.
+    cu134 index so resolved torch wheels stay GPU-flavored.
     """
     # Use the repo-relative pyproject path and cwd=REPO so the auto-generated
     # header in the lockfile doesn't embed a machine-specific absolute path
@@ -819,7 +817,7 @@ def compile_lock(py_version: str, platform_tag: str, extras: list[str] | None = 
         "--python-platform",
         platform_tag,
         "--extra-index-url",
-        PYTORCH_CU132_INDEX,
+        PYTORCH_CU134_INDEX,
         "--index-strategy",
         "unsafe-best-match",
         "--emit-index-url",
@@ -971,8 +969,6 @@ FORK_SCALAR_CONSTANTS = [
     "OPENCV_CP314T_VERSION",
     "OPENCV_CP314T_LINUX_PLATFORM_TAG",
     "TENSORRT_CP314_VERSION",
-    "TORCH_TENSORRT_VERSION",
-    "TORCH_TENSORRT_LINUX_PLATFORM_TAG",
     # centrosome is the one cp_measure pre-install that IS ported to install.sh:
     # its PyPI wheels stop at cp313 on Linux too, unlike mahotas (Windows-only
     # gap), so the Linux pins have to be shared.
@@ -1074,7 +1070,6 @@ def generate_fork_wheel_pins() -> str:
         FORK_SCALAR_CONSTANTS
         + FORK_SHA_CONSTANTS
         + [
-            "TORCH_TENSORRT_SHA256",
             "CENTROSOME_SHA256",
             "FREETHREADED_WHEELS",
         ]
@@ -1094,7 +1089,7 @@ def generate_fork_wheel_pins() -> str:
         "# never be updated in the .exe installer but missed in the shell installer.",
         "#",
         "# GitHub hosts for BFS-repo releases (freethreaded, tensorrt cp314t,",
-        "# torch-tensorrt, mahotas) are deliberately NOT generated: they are rewritten",
+        "# mahotas) are deliberately NOT generated: they are rewritten",
         "# between derekthirstrup/BFS and AllenCell/biofile-segmentation on every mirror",
         "# sync, so a generated copy would be flipped back and break --check.",
         "# shellcheck shell=sh",
@@ -1129,10 +1124,10 @@ def generate_fork_wheel_pins() -> str:
         for platform_tag, sha in _require_mapping(constants[name], name).items():
             lines.append(f'        "{name}|{platform_tag}") echo "{sha}" ;;')
 
-    # Both of these are nested abi_tag -> platform_tag -> sha, so they are emitted
-    # with an abi-qualified key ("NAME_cp314|<plat>") rather than the flat
+    # Nested abi_tag -> platform_tag -> sha, so it is emitted with an
+    # abi-qualified key ("NAME_cp314|<plat>") rather than the flat
     # "NAME|<plat>" the single-level constants above use.
-    for nested_name in ("TORCH_TENSORRT_SHA256", "CENTROSOME_SHA256"):
+    for nested_name in ("CENTROSOME_SHA256",):
         nested = _require_mapping(constants[nested_name], nested_name)
         for abi_tag, table in nested.items():
             for platform_tag, sha in _require_mapping(table, f"{nested_name}[{abi_tag}]").items():
@@ -1280,8 +1275,7 @@ def main():
     # Generate conda environment YAMLs + template-based requirements files
     files = {
         ENV_DIR / "environment-bfs2.yml": generate_env_bfs2_cpu(core, opt_deps),
-        ENV_DIR / "environment-bfs2-gpu.yml": generate_env_bfs2_gpu(core, opt_deps, "cu132"),
-        ENV_DIR / "environment-bfs2-gpu-cu130.yml": generate_env_bfs2_gpu(core, opt_deps, "cu130"),
+        ENV_DIR / "environment-bfs2-gpu.yml": generate_env_bfs2_gpu(core, opt_deps, "cu134"),
         ENV_DIR / "environment-cp3.yml": generate_env_cp3(core, opt_deps),
         REQ_DIR / "requirements-dev.txt": generate_requirements_dev(opt_deps),
         REQ_DIR / "requirements-docs.txt": generate_requirements_docs(opt_deps),

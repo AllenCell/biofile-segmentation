@@ -324,7 +324,7 @@ def test_script_installers_keep_the_uv_managed_python(script):
 @pytest.mark.parametrize("script", ["install.ps1", "install.sh"])
 @pytest.mark.unit
 def test_script_installers_replace_the_cpu_torch_cellpose_pulls_into_cp3(script):
-    """Cellpose 3 pulls torch from PyPI first; torch==2.14.1 is then already satisfied, so
+    """Cellpose 3 pulls torch from PyPI first; torch==2.15.0 is then already satisfied, so
     the CUDA install was a no-op and .venv-cp3 kept a CPU build (denoise ran on the CPU)."""
     text = (Path(__file__).resolve().parents[1] / "install" / script).read_text(encoding="utf-8-sig")
 
@@ -348,15 +348,36 @@ def test_install_ps1_installs_the_main_env_torch_from_the_cuda_index():
 
 
 @pytest.mark.unit
-def test_install_ps1_tensorrt_stack_uses_the_driver_selected_torch_index():
-    """On an R570-R579 driver torch comes from cu130; resolving torch-tensorrt against a
-    hardcoded cu132 index could pull an R580+ build into the same env."""
-    ps1 = (Path(__file__).resolve().parents[1] / "install" / "install.ps1").read_text(encoding="utf-8-sig")
-    block = ps1[ps1.index("Installing TensorRT stack (onnx, tensorrt, torch-tensorrt)") :]
-    block = block[: block.index("--index-strategy")]
+def test_install_sh_installs_the_main_env_torch_from_the_cu134_index():
+    """PyPI's Linux torch 2.15.0 is a CUDA 13.2 build, so the [gpu] install must see the cu134
+    index, and a driver below R580 (which cannot run CUDA 13) must stop the install first."""
+    sh = (Path(__file__).resolve().parents[1] / "install" / "install.sh").read_text(encoding="utf-8")
+    block = sh[sh.index("torch_index_args=()") : sh.index('echo -e "${GREEN}  BFS2 installed successfully${NC}"')]
 
-    assert "--extra-index-url $torchCudaIndex" in block
-    assert "whl/cu13" not in block
+    assert 'TORCH_CUDA_INDEX="https://download.pytorch.org/whl/cu134"' in block
+    assert '"$DRIVER_MAJOR" -lt 580' in block and "exit 1" in block
+    assert 'torch_index_args=(--extra-index-url "$TORCH_CUDA_INDEX" --index-strategy unsafe-best-match)' in block
+    assert 'uv pip install -e ".[$EXTRAS]" "${qt_override_args[@]}" "${torch_index_args[@]}"' in block
+    assert "whl/cu130" not in sh and "whl/cu132" not in sh
+
+
+@pytest.mark.parametrize("script", ["install.ps1", "install.sh"])
+@pytest.mark.unit
+def test_script_installers_drop_torch_tensorrt_and_remove_a_stale_copy(script):
+    """No torch-tensorrt release supports torch 2.15 + TensorRT 11.4, and a 2.14 copy left in
+    the env fails to load against torch 2.15, so the scripts uninstall it and never install it."""
+    text = (Path(__file__).resolve().parents[1] / "install" / script).read_text(encoding="utf-8-sig")
+    lines = text.splitlines()
+
+    assert any(
+        line.lstrip().startswith(("uv pip uninstall torch-tensorrt", "& uv pip uninstall torch-tensorrt"))
+        for line in lines
+    )
+    installs = [line for line in lines if "uv pip install" in line]
+    assert not any("torch-tensorrt" in line or "torch_tensorrt" in line for line in installs)
+    trt = next(line for line in installs if '"tensorrt>=' in line and ".venv-cp3" not in line)
+    assert '"tensorrt>=11.4,<11.5"' in trt
+    assert "whl/cu13" not in trt, "the TensorRT stack does not depend on torch"
 
 
 @pytest.mark.parametrize("script", ["install.ps1", "install.sh"])
@@ -368,7 +389,7 @@ def test_script_installers_put_tensorrt_in_the_cp3_env(script):
     text = (Path(__file__).resolve().parents[1] / "install" / script).read_text(encoding="utf-8-sig")
 
     trt_install = next(line for line in text.splitlines() if "--python .venv-cp3" in line and "tensorrt>=" in line)
-    assert '"tensorrt>=11.1,<11.2"' in trt_install
+    assert '"tensorrt>=11.4,<11.5"' in trt_install
     assert '"onnx>=1.17"' in trt_install
     assert "https://pypi.nvidia.com" in trt_install
     assert "torch-tensorrt" not in trt_install

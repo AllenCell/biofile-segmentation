@@ -1,0 +1,84 @@
+{
+ "recipe_id": "tune-grid-search",
+ "name": "Segmentation parameter grid search",
+ "status": "validated",
+ "revision": 1,
+ "exported_at": "2026-10-29T07:04:56",
+ "exported_from": "segmentation_parameter_grid_search",
+ "approved_by": "derekt@DT100426",
+ "approved_at": "2026-10-29T07:04:41",
+ "source_run": "20261029-012139-DT100426-242e",
+ "fingerprint": {
+  "file_type": "nd2",
+  "n_channels": 4,
+  "channels": [
+   "488",
+   "640",
+   "Dummy",
+   "TL"
+  ],
+  "voxel_um": [
+   0.5,
+   0.1625,
+   0.1625
+  ],
+  "shape_zyx": [
+   305,
+   2048,
+   2048
+  ],
+  "interval_s": null,
+  "objective": null
+ },
+ "env": {
+  "bfs_version": "2.38.0",
+  "bfs_commit": "e1a9e2b3a",
+  "gpu": "NVIDIA RTX PRO 5000 Blackwell + NVIDIA RTX PRO 5000 Blackwell",
+  "cellpose": "4.2.1.1",
+  "torch": "2.14.1+cu132",
+  "tensorrt": "11.1.0.106",
+  "model_files": {}
+ },
+ "stages": [
+  "preprocess",
+  "segment"
+ ],
+ "notes": "Starting point for a parameter grid search on a spinning-disk spheroid plate (nuclei on the 640 channel). 3D flow smoothing of 1 voxel is on: at 0 about 7% of nuclei came out as concentric shells. Run on scene 0 of plate 3500008161 (338 nuclei).",
+ "guidance": [],
+ "validation": {
+  "n_runs_ok": 1,
+  "n_runs_failed": 0,
+  "n_runs_qc_fail": 0,
+  "last_ok": "2026-10-29",
+  "last_ok_env": {
+   "bfs_version": "2.38.0",
+   "bfs_commit": "e1a9e2b3a",
+   "gpu": "NVIDIA RTX PRO 5000 Blackwell + NVIDIA RTX PRO 5000 Blackwell",
+   "cellpose": "4.2.1.1",
+   "torch": "2.14.1+cu132",
+   "tensorrt": "11.1.0.106",
+   "model_files": {}
+  }
+ },
+ "evidence_runs": [
+  "20261029-012139-DT100426-242e"
+ ],
+ "expected": {
+  "qc": {
+   "segment": {
+    "num_objects": 338.0,
+    "zero_object_masks": 0.0,
+    "masks_measured": 1.0,
+    "masks_total": 1.0
+   }
+  }
+ },
+ "dataset": {
+  "uris": [
+   "s3://production.files.allencell.org/643/9cb/7ac/168/b52/9f8/64e/c91/a26/bb3/f9/3500008161_20251118_Nikon1_25.23_40.6.nd2"
+  ],
+  "public": false,
+  "access": "Readable with AWS credentials until the paper is published, anonymously afterwards."
+ },
+ "doc": "docs/workflows/training/tune-grid-search.md"
+}

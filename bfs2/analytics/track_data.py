@@ -677,11 +677,11 @@ class TrackDataStore:
                 # so the LEFT JOIN can't fan out the feature rows when the selected
                 # run carries duplicate keys (mirrors the extra-source joins, F40).
                 pred_dedup = (
-                    f"SELECT predicted_class, {conf_select} AS confidence, "
+                    f"SELECT * FROM (SELECT predicted_class, {conf_select} AS confidence, "
                     f"{sub_scene} AS __scene_key, "
                     f"TRY_CAST(object_id AS BIGINT) AS __object_id, "
                     f"TRY_CAST(timepoint AS BIGINT) AS __timepoint "
-                    f"FROM {pred_expr} "
+                    f"FROM {pred_expr}) "
                     f"QUALIFY ROW_NUMBER() OVER ("
                     f"PARTITION BY __scene_key, __object_id, __timepoint "
                     f"ORDER BY confidence DESC NULLS LAST) = 1"
@@ -747,12 +747,18 @@ class TrackDataStore:
             # Deduplicate to at most one row per (scene_key, object_id, timepoint)
             # so the LEFT JOIN cannot fan out the feature row count. Highest
             # confidence wins (then arbitrary but deterministic) per key.
+            # The aliases are computed in an inner SELECT so the window sees them
+            # as columns: DuckDB 2.0 resolves a window's PARTITION BY names
+            # against the preceding join items (implicit LATERAL) before the
+            # subquery's own SELECT aliases, so `__scene_key` here bound to the
+            # primary predictions join's column, every row fell into one
+            # partition, and only the run's single highest-confidence row joined.
             dedup = (
-                f"SELECT predicted_class, {conf_select} AS confidence, "
+                f"SELECT * FROM (SELECT predicted_class, {conf_select} AS confidence, "
                 f"{sub_scene} AS __scene_key, "
                 f"TRY_CAST(object_id AS BIGINT) AS __object_id, "
                 f"TRY_CAST(timepoint AS BIGINT) AS __timepoint "
-                f"FROM {expr} "
+                f"FROM {expr}) "
                 f"QUALIFY ROW_NUMBER() OVER ("
                 f"PARTITION BY __scene_key, __object_id, __timepoint "
                 f"ORDER BY confidence DESC NULLS LAST) = 1"

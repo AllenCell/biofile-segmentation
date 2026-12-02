@@ -1,0 +1,84 @@
+{
+ "recipe_id": "lls-seg-track",
+ "name": "Lattice light sheet segmentation and tracking",
+ "status": "validated",
+ "revision": 1,
+ "exported_at": "2026-10-29T07:04:57",
+ "exported_from": "lattice_light_sheet_segmentation_and_tracking",
+ "approved_by": "derekt@DT100426",
+ "approved_at": "2026-10-29T07:04:43",
+ "source_run": "20261029-014346-DT100426-6bfc",
+ "fingerprint": {
+  "file_type": "czi",
+  "n_channels": 2,
+  "channels": [
+   "LLS1_TL",
+   "LLS2_EGFP"
+  ],
+  "voxel_um": [
+   0.14499219272808386,
+   0.14499219272808386,
+   0.14499219272808386
+  ],
+  "shape_zyx": [
+   996,
+   1000,
+   2105
+  ],
+  "interval_s": null,
+  "objective": null
+ },
+ "env": {
+  "bfs_version": "2.38.0",
+  "bfs_commit": "e1a9e2b3a",
+  "gpu": "NVIDIA RTX PRO 5000 Blackwell + NVIDIA RTX PRO 5000 Blackwell",
+  "cellpose": "4.2.1.1",
+  "torch": "2.14.1+cu132",
+  "tensorrt": "11.1.0.106",
+  "model_files": {}
+ },
+ "stages": [
+  "preprocess",
+  "segment",
+  "features",
+  "track"
+ ],
+ "notes": "Deskewed lattice light-sheet H2B series, isotropic 0.145 um, 5 min frames. ROI detection must read the nuclei channel (channel 0 is empty in these files). CellProfiler features are OFF: the feature stage cannot hold a 996x1000x2105 frame on a 48 GB GPU or in host RAM, so only the GPU basic features are written. Run on frames 1-30 of scene 0: 150-190 nuclei per frame, 393 tracks, 105 spanning all 30 frames, 157 of two frames or fewer.",
+ "guidance": [],
+ "validation": {
+  "n_runs_ok": 1,
+  "n_runs_failed": 0,
+  "n_runs_qc_fail": 0,
+  "last_ok": "2026-10-29",
+  "last_ok_env": {
+   "bfs_version": "2.38.0",
+   "bfs_commit": "e1a9e2b3a",
+   "gpu": "NVIDIA RTX PRO 5000 Blackwell + NVIDIA RTX PRO 5000 Blackwell",
+   "cellpose": "4.2.1.1",
+   "torch": "2.14.1+cu132",
+   "tensorrt": "11.1.0.106",
+   "model_files": {}
+  }
+ },
+ "evidence_runs": [
+  "20261029-014346-DT100426-6bfc"
+ ],
+ "expected": {
+  "qc": {
+   "segment": {
+    "num_objects": 165.43333333333334,
+    "zero_object_masks": 0.0,
+    "masks_measured": 30.0,
+    "masks_total": 30.0
+   }
+  }
+ },
+ "dataset": {
+  "uris": [
+   "s3://production.files.allencell.org/064/a0d/912/7b0/14f/92b/740/036/c9d/e1d/66/20260220_H2B lumenoid_concatenated_4 stacks_5min_tp100-399.czi"
+  ],
+  "public": false,
+  "access": "Readable with AWS credentials until the paper is published, anonymously afterwards."
+ },
+ "doc": "docs/workflows/training/lls-seg-track.md"
+}

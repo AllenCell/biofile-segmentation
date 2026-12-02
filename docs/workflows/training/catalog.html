@@ -14,7 +14,7 @@
       <a href="../home.html">Step-by-step Workflows</a>
       <span>›</span>
       <span>Training recipes</span>
-      <span class="version">v2.37.2</span>
+      <span class="version">v2.38.0</span>
     </div>
 
     <div class="eyebrow">BFS2 · training examples</div>
@@ -195,7 +195,7 @@ bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w
 bfs<span class="w"> </span>recipes<span class="w"> </span>check<span class="w"> </span>40x-spinning-disk-seg-track
 bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>40x-spinning-disk-seg-track<span class="w"> </span>my-40x
 </code></pre></div>
-<p>Today the library holds one recipe, <code>40x-spinning-disk-seg-track</code>, with status <strong>draft</strong>: the guide's starter settings bound to its example ND2, not yet run to a validated result. Its input is readable with AWS credentials until the paper is published, and anonymously afterwards. See <a href="../../cli/#shipped-recipes-training-guide-examples">the CLI reference</a> for <code>bfs recipes draft</code> and <code>bfs recipes export</code>, which guide authors use to add or validate recipes.</p>
+<p>Today the library holds eight recipes. Seven have status <strong>validated</strong>: each was run on its example data on 2026-10-29 (BFS2 2.38.0), and its <code>recipe.json</code> records the run, the environment and the expected QC. <code>40x-spinning-disk-seg-track</code> is bound to scene 0, timepoints 1–30 of a 120-timepoint 40x Nikon time series; <code>3d-spheroid-thickness-pipeline</code> and <code>tune-grid-search</code> to scene 0 of a 25-scene lumenoid plate; <code>lls-seg-track</code> to scene 0, timepoints 1–30 of a 300-timepoint lattice light-sheet series; <code>seg-cell-sorting-plugin</code> to all 24 frames of a 40x 96-well time series; and the two <code>labelfree-finetune-*</code> recipes to one of the paired brightfield/fluorescence wells their guides' experiments used. <code>mitotic-classification</code> is still a <strong>draft</strong>, bound to the same 40x series: its classify stage needs a trained classifier. <code>zeiss-20x-labelfree-epithelium</code> and <code>fixed-cell-immunostain</code> have no shipped recipe yet: their example data is not published. The inputs are read from the Allen Institute's S3 bucket. The guide of each validated recipe has a <strong>Run the published example</strong> section with the commands and the results to expect. See <a href="../../cli/#shipped-recipes-training-guide-examples">the CLI reference</a> for <code>bfs recipes draft</code> and <code>bfs recipes export</code>, which guide authors use to add or validate recipes.</p>
 <h3 id="moving-from-examples-to-real-data">Moving from examples to real data</h3>
 <p>The acquisition guides below use their general starter presets, whose channels and calibration must be filled from your own data. Keep the generated example CSVs specific to the example images. For public microscopy, <a href="https://www.allencell.org/data-downloading.html">Allen Cell downloads</a> and the <a href="https://cfe.allencell.org/">Cell Feature Explorer</a> provide source data and access instructions. <a href="https://celltrackingchallenge.net/datasets/">Cell Tracking Challenge datasets</a> provide their own access and usage terms; they are not copied into these packs. Record the dataset version and license, verify axes and channels, and follow each recipe’s real-data verification checklist.</p>
 <h2 id="how-to-use-a-recipe">How to use a recipe</h2>
@@ -221,6 +221,18 @@ bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"
           <tr><th>SHA</th><th>When</th><th>Change</th></tr>
         </thead>
         <tbody>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/e265195096789951e4cae9c5c8aa0a7767573e5e">e265195</a></td>
+            <td class="when">2026-10-29</td>
+            <td>docs(workflows): the recipe index reflects seven validated recipes</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/371f7f2d6ea5e96931b47f2cb80b93d4d13e4522">371f7f2</a></td>
+            <td class="when">2026-10-28</td>
+            <td>feat(recipes): draft library entries for eight workflow guides bound to public example data</td>
+          </tr>
 
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/58aa1c0cf43ff13992b63269735ab31b7fc4232e">58aa1c0</a></td>
@@ -274,11 +286,11 @@ bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
 
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/catalog%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/catalog.html&commit=58aa1c0cf43ff13992b63269735ab31b7fc4232e" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/catalog%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/catalog.html&commit=e265195096789951e4cae9c5c8aa0a7767573e5e" target="_blank" rel="noopener">Suggest changes</a>
 
       </div>
 
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/58aa1c0cf43ff13992b63269735ab31b7fc4232e"><code>58aa1c0</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/e265195096789951e4cae9c5c8aa0a7767573e5e"><code>e265195</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
 
     </section>
 

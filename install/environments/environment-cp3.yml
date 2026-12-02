@@ -27,15 +27,17 @@ dependencies:
   # Utilities
   - tqdm>=4.67
   - psutil>=7.2
+  # denoise_cp3_runner's GPU tiler imports bfs2.io.remote_file_utils -> requests.
+  - requests>=2.32
 
   # Pip dependencies
   - pip
   - pip:
-      # PyTorch GPU build (CUDA 13.2, matches main env) — installed via pip
+      # PyTorch GPU build (CUDA 13.4, matches main env) — installed via pip
       # because torch>=2.6 is no longer published to conda channels
-      - --extra-index-url https://download.pytorch.org/whl/cu132
-      - torch==2.14.1
-      - torchvision==0.29.1
+      - --extra-index-url https://download.pytorch.org/whl/cu134
+      - torch==2.15.0
+      - torchvision==0.29.2
 
       # Cellpose 3 (pinned to 3.x to avoid conflicts with CP4)
       - cellpose>=3.1,<4.0
@@ -52,12 +54,12 @@ dependencies:
       # runs INSIDE this env — denoise_cp3_runner.py is spawned by the CP3
       # interpreter — so tensorrt must be importable here and onnx is needed
       # for the export. Without them the runner falls back to plain PyTorch
-      # (~2.1x slower; docs/performance-benchmark.md). torch-tensorrt is
-      # deliberately omitted: denoise uses the explicit ONNX->engine route.
+      # (~2.1x slower; docs/performance-benchmark.md). Denoise uses the
+      # explicit ONNX->engine route, so no torch-tensorrt here.
       # tensorrt-cu13[-libs] resolve from NVIDIA's index, not PyPI.
       - --extra-index-url https://pypi.nvidia.com
       - onnx>=1.17
-      - tensorrt>=11.1,<11.2
+      - tensorrt>=11.4,<11.5
 
 # This environment is ONLY for denoising operations.
 # BFS2 calls it as a subprocess via denoise_cp3_runner.py

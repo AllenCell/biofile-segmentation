@@ -32,6 +32,18 @@ A reproducible live-nucleus workflow from a calibrated 3D time series to instanc
 
 Object labels identify instances within a frame. Track IDs link observations across frames; a count of mask labels is not a count of trajectories.
 
+## Run the published example
+
+The example dataset is `s3://production.files.allencell.org/ea0/9d0/c0e/a07/45a/ed9/041/7a9/14b/d6c/07/3500008201_20251202_Nikon1_6.3_10.2.nd2`: a Nikon spinning-disk time series of 4 scenes × 120 timepoints every 360 s, 4 channels (488, 640 = H2B nuclei, Dummy, TL), 153 × 1952 × 1952 voxels at 0.1625 × 0.1625 × 1.0 µm. The recipe binds scene 0, timepoints 1–30. It becomes publicly readable when the paper is published; until then it needs AWS credentials (at validation time, October 2026, the bucket already answered anonymous reads from the Allen Institute network).
+
+```bash
+bfs recipes prepare 40x-spinning-disk-seg-track my-40x-spinning-disk-seg-track
+bfs batch my-40x-spinning-disk-seg-track/configs/processing_parameters.csv my-40x-spinning-disk-seg-track/paths_csv/file_list.csv \
+  --output-dir my-40x-spinning-disk-seg-track --stages preprocess,segment,features,track --gpu=True
+```
+
+In the GUI, open `my-40x-spinning-disk-seg-track` as the project; in the Claude window, ask to use recipe `40x-spinning-disk-seg-track`. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; about two hours including extraction): 30 nuclear masks under `segmented/Raw_3d_flows/` with 318–359 nuclei per frame (mean 341); `features/features.parquet` with 10,238 rows; `tracked/Raw_3d_flows_tracked/<scene>/tracking_data.json` with 641 tracks, 202 of them spanning all 30 frames and 132 with a recorded parent. Segmentation runs at 2× downsample with 1-voxel 3D flow smoothing (`seg_nuclei_flow3d_smooth_xy/z=1.0`); without it about 7% of the nuclei come out as concentric shells with unlabelled gaps between them. The brightest condensed nuclei are not segmented, and 138 tracks last two frames or fewer, so review divisions and short tracks as the checklist asks.
+
 ## Follow-along example
 
 Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.

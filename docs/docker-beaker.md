@@ -111,7 +111,7 @@ NVIDIA lists **N/A for Windows** on all CUDA 13.x releases because Windows users
 
 ##### Minor Version Compatibility (MVC)
 
-CUDA 13.x supports **Minor Version Compatibility**: any driver `>= 580` can run any CUDA 13.x toolkit, including 13.2, without upgrading the driver. This is guaranteed by NVIDIA's compatibility contract:
+CUDA 13.x supports **Minor Version Compatibility**: any driver `>= 580` can run any CUDA 13.x toolkit, including the CUDA 13.4 PyTorch wheels (`cu134`) the image ships, without upgrading the driver. This is guaranteed by NVIDIA's compatibility contract:
 
 | CTK Version | MVC Driver Range (min → max) |
 |-------------|------------------------------|
@@ -128,6 +128,8 @@ CUDA 13.x supports **Minor Version Compatibility**: any driver `>= 580` can run 
 | **Linux < 580 / Windows < 580** | ❌ | Upgrade driver required |
 
 The BFS2 Dockerfile sets `ENV NVIDIA_REQUIRE_CUDA="cuda>=13.0"` to override the base image's strict driver allowlist (which only lists 535/570/580/590 tested branches and would reject 595+ on strict evaluation). The override relies on NVIDIA's MVC guarantee so any driver ≥ 580 is accepted. It must be 13.0, not 13.2: the runtime checks it against the CUDA version the host driver reports, and a 580-series driver reports 13.0, so `cuda>=13.2` refused those hosts (including the AI Hub H200 nodes, driver 580.105.08) before the container started. An image built before this fix can be run on them by setting `NVIDIA_REQUIRE_CUDA=cuda>=13.0` in the job's environment.
+
+There is no separate CUDA 13.0 build for these hosts: PyTorch 2.15 publishes no `cu130` wheels, and the `cu134` build needs none. NVIDIA lists two limits of minor version compatibility ([CUDA Compatibility: minor version compatibility](https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html)): code that must be JIT-compiled from PTX by the driver will not run on an older driver, and a few toolkit features return `cudaErrorCallRequiresNewerDriver`. The `cu134` torch wheels carry compiled kernels (SASS) for sm_75, sm_80, sm_86, sm_90 (H100/H200), sm_100 and sm_120, so the driver never has to JIT them.
 
 Check your host driver:
 ```bash
@@ -234,8 +236,8 @@ they need (cuBLAS, cuFFT, NVRTC, cuDNN, ...) from the `nvidia-*` wheels inside t
 - `.venv` — Main: Cellpose 4, CuPy, PyTorch, all pipeline stages
 - `.venv-cp3` — Denoising: Cellpose 3 (called as subprocess for denoise models)
 
-Both venvs use the image's `PYTHON_VERSION` (3.13 by default). `.venv` pins PyTorch 2.14.1+cu132
-through the `gpu` extra; `.venv-cp3` installs `cellpose>=3.0,<4.0` from the cu132 index without
+Both venvs use the image's `PYTHON_VERSION` (3.13 by default). `.venv` pins PyTorch 2.15.0+cu134
+through the `gpu` extra; `.venv-cp3` installs `cellpose>=3.0,<4.0` from the cu134 index without
 pinning torch, so it gets whichever torch version Cellpose 3 resolves to.
 Both venvs include TensorRT; see [TensorRT in the image](#tensorrt-in-the-image).
 Files that are byte-identical in both venvs (the shared torch, CUDA and TensorRT libraries,
@@ -259,16 +261,16 @@ Both environments include the TensorRT stack, so `seg_use_tensorrt` and
 TensorRT backend has the packages it needs. Segmentation and denoise still fall back to
 PyTorch if their engine cannot be built or saved (see the engine cache below):
 
-- `.venv` installs `bfs2[headless,label-free,tensorrt]`: `onnx`, `tensorrt` 11.1 and
-  `torch-tensorrt` 2.14.
+- `.venv` installs `bfs2[headless,label-free,tensorrt]`: `onnx` and `tensorrt` 11.4.
+  `torch-tensorrt` is not installed until a release supports PyTorch 2.15 and TensorRT
+  11.4; the label-free TensorRT backend builds its engines through ONNX without it.
 - `.venv-cp3` installs `onnx` and `tensorrt` only. The denoise path builds its engine
   from ONNX and never uses `torch-tensorrt`. `onnx` is held below 1.19 there because
   Cellpose 3 caps NumPy below 2.1, and newer `onnx` needs an `ml_dtypes` that requires
   NumPy 2.1 on Python 3.13.
 
-The build fails if `tensorrt` or `onnx` cannot be imported in either venv, or if
-`torch_tensorrt` is missing from `.venv`. (`import torch_tensorrt` queries the GPU, so the
-build only checks that the package is installed.)
+The build fails if `tensorrt` or `onnx` cannot be imported in either venv, if `.venv`'s
+torch is not the CUDA 13.4 build, or if a `torch_tensorrt` is present in `.venv`.
 
 **Engine cache.** TensorRT engines are built on the first run on a given GPU model and
 saved in `BFS2_TRT_CACHE_DIR`, which the image sets to `/var/cache/bfs2/trt`. Every engine

@@ -1,0 +1,85 @@
+{
+ "recipe_id": "seg-cell-sorting-plugin",
+ "name": "Cell sorting kinetics plugin",
+ "status": "validated",
+ "revision": 1,
+ "exported_at": "2026-10-29T07:04:57",
+ "exported_from": "cell_sorting_kinetics_plugin",
+ "approved_by": "derekt@DT100426",
+ "approved_at": "2026-10-29T07:04:42",
+ "source_run": "20261029-013910-DT100426-5eca",
+ "fingerprint": {
+  "file_type": "nd2",
+  "n_channels": 4,
+  "channels": [
+   "EGFP",
+   "miRFP670nano3",
+   "mCherry",
+   "TL"
+  ],
+  "voxel_um": [
+   2.0,
+   0.65,
+   0.65
+  ],
+  "shape_zyx": [
+   52,
+   256,
+   256
+  ],
+  "interval_s": 3600.0,
+  "objective": null
+ },
+ "env": {
+  "bfs_version": "2.38.0",
+  "bfs_commit": "e1a9e2b3a",
+  "gpu": "NVIDIA RTX PRO 5000 Blackwell + NVIDIA RTX PRO 5000 Blackwell",
+  "cellpose": "4.2.1.1",
+  "torch": "2.14.1+cu132",
+  "tensorrt": "11.1.0.106",
+  "model_files": {}
+ },
+ "stages": [
+  "preprocess",
+  "segment",
+  "features"
+ ],
+ "notes": "Cell sorting series (96-well, 40x water, EGFP nuclei on channel 0, 24 hourly frames, 256x256x52 crop): no downsampling because pixels are 0.65 um. Covers preprocess, segment and features only; the classify stage and the cell_sorting_kinetics plugin still need a trained classifier and its predictions CSV.",
+ "guidance": [],
+ "validation": {
+  "n_runs_ok": 1,
+  "n_runs_failed": 0,
+  "n_runs_qc_fail": 0,
+  "last_ok": "2026-10-29",
+  "last_ok_env": {
+   "bfs_version": "2.38.0",
+   "bfs_commit": "e1a9e2b3a",
+   "gpu": "NVIDIA RTX PRO 5000 Blackwell + NVIDIA RTX PRO 5000 Blackwell",
+   "cellpose": "4.2.1.1",
+   "torch": "2.14.1+cu132",
+   "tensorrt": "11.1.0.106",
+   "model_files": {}
+  }
+ },
+ "evidence_runs": [
+  "20261029-013910-DT100426-5eca"
+ ],
+ "expected": {
+  "qc": {
+   "segment": {
+    "num_objects": 57.875,
+    "zero_object_masks": 0.0,
+    "masks_measured": 24.0,
+    "masks_total": 24.0
+   }
+  }
+ },
+ "dataset": {
+  "uris": [
+   "s3://production.files.allencell.org/145/55b/27a/90a/d13/42a/248/75a/bb5/a8c/81/20260126_96well_glass_001_40x_WI_timelapse_B5_2026-01-29.nd2"
+  ],
+  "public": false,
+  "access": "Readable with AWS credentials until the paper is published, anonymously afterwards."
+ },
+ "doc": "docs/workflows/training/seg-cell-sorting-plugin.md"
+}

@@ -166,6 +166,7 @@ SAMPLE_CORE = {
     "zstandard": ">=0.23",
     "tqdm": ">=4.67",
     "psutil": ">=7.2",
+    "requests": ">=2.32",
     "fire": ">=0.7",
     "pyyaml": ">=6.0",
     "joblib": ">=1.5",
@@ -179,12 +180,6 @@ SAMPLE_OPT = {
         "cupy-cuda13x>=14.0",
         "torch==2.12.0",
         "torchvision==0.27.0",
-        "nvidia-nvcomp-cu13>=5.1",
-    ],
-    "gpu-cu130": [
-        "cupy-cuda13x>=14.0",
-        "torch==2.11.0",
-        "torchvision==0.26.0",
         "nvidia-nvcomp-cu13>=5.1",
     ],
     "features": ["centrosome>=1.3", "mahotas>=1.4"],
@@ -277,7 +272,7 @@ class TestCondaCentrosomeWithoutPillowCap:
     def _applicable(reqs, name: str, marker_env: dict):
         return [r for r in reqs if r.name == name and (r.marker is None or r.marker.evaluate(marker_env))]
 
-    @pytest.fixture(params=["cpu", "cu132", "cu130"])
+    @pytest.fixture(params=["cpu", "cu134"])
     def env_output(self, request):
         if request.param == "cpu":
             return sync_deps.generate_env_bfs2_cpu(SAMPLE_CORE, SAMPLE_OPT)
@@ -315,7 +310,7 @@ class TestCondaCentrosomeWithoutPillowCap:
 
     @pytest.mark.unit
     def test_committed_env_files_carry_the_uncapped_centrosome(self):
-        for name in ("environment-bfs2.yml", "environment-bfs2-gpu.yml", "environment-bfs2-gpu-cu130.yml"):
+        for name in ("environment-bfs2.yml", "environment-bfs2-gpu.yml"):
             text = (sync_deps.ENV_DIR / name).read_text(encoding="utf-8")
             _, reqs = self._pip_requirements(text)
             for marker_env in (self.PINNED["win_amd64"][0], self.PINNED["linux"][0]):
@@ -404,9 +399,9 @@ class TestGenerators:
         output = sync_deps.generate_env_bfs2_gpu(SAMPLE_CORE, SAMPLE_OPT)
         data = yaml.safe_load(output)
         assert data["name"] == "bfs2-gpu"
-        # Torch is installed via pip from the cu132 wheel index; the conda
+        # Torch is installed via pip from the cu134 wheel index; the conda
         # channel list no longer needs `nvidia` or `pytorch`.
-        assert "https://download.pytorch.org/whl/cu132" in output
+        assert "https://download.pytorch.org/whl/cu134" in output
         # The LGPL Qt binding must carry its full constraint, and the napari
         # requirement must keep the pyside6 extra + version (GPL PyQt6 stays out).
         assert "PySide6>=6.10,!=6.11.0,!=6.11.1" in output
@@ -432,19 +427,13 @@ class TestGenerators:
         assert "pip install --no-deps" in output
 
     @pytest.mark.unit
-    def test_gpu_cu130_env_uses_cu130_index_and_pinned_torch(self):
-        import yaml
-
-        output = sync_deps.generate_env_bfs2_gpu(SAMPLE_CORE, SAMPLE_OPT, variant="cu130")
-        data = yaml.safe_load(output)
-        assert data["name"] == "bfs2-gpu-cu130"
-        # Upstream cp313 wheels for torch 2.12+cu130 do not exist; the fallback
-        # YAML must use the cu130 wheel index and pin the exact torch / vision
-        # versions from SAMPLE_OPT's gpu-cu130 group. A loose >= match would
-        # silently re-accept an unsupported torch 2.12+cu130 combination.
-        assert "https://download.pytorch.org/whl/cu130" in output
-        assert "torch==2.11.0" in output
-        assert "torchvision==0.26.0" in output
+    def test_gpu_env_requests_curand_on_linux(self):
+        """torch 2.15 stopped pulling nvidia-curand, which CuPy's random module loads."""
+        output = sync_deps.generate_env_bfs2_gpu(SAMPLE_CORE, SAMPLE_OPT)
+        assert "- cuda-toolkit[curand]==13.* ; platform_system == 'Linux'" in output
+        assert "cuda-toolkit[curand]==13.* ; platform_system == 'Linux'" in sync_deps.generate_requirements_gpu(
+            SAMPLE_OPT
+        )
 
     @pytest.mark.unit
     def test_gpu_env_has_nvcomp(self):
@@ -483,6 +472,13 @@ class TestGenerators:
     def test_cp3_env_pins_cellpose3(self):
         output = sync_deps.generate_env_cp3(SAMPLE_CORE, SAMPLE_OPT)
         assert "cellpose>=3.1,<4.0" in output
+
+    @pytest.mark.unit
+    def test_cp3_env_has_requests_for_the_gpu_tiler(self):
+        """denoise_cp3_runner's GPU tiler imports bfs2.io.remote_file_utils, which imports requests."""
+        output = sync_deps.generate_env_cp3(SAMPLE_CORE, SAMPLE_OPT)
+        assert "- requests>=2.32" in output
+        assert "requests>=2.32" in sync_deps.parse_installer_constants()["CP3_PACKAGES"]
 
     @pytest.mark.unit
     def test_cp3_env_pins_python312_and_caps_numpy(self):
@@ -607,7 +603,7 @@ class TestLockfileGeneration:
     @pytest.mark.unit
     def test_compile_lock_invokes_uv_with_expected_flags(self):
         """compile_lock must pass python-version, python-platform, all extras,
-        the cu132 PyTorch index, and run with cwd=REPO so the auto-generated
+        the cu134 PyTorch index, and run with cwd=REPO so the auto-generated
         header in the lockfile uses a repo-relative pyproject path instead of
         a developer-specific absolute one."""
         mock_result = MagicMock(returncode=0, stdout="# locked\nfoo==1.0\n", stderr="")
@@ -619,7 +615,7 @@ class TestLockfileGeneration:
         assert "--python-version" in cmd and cmd[cmd.index("--python-version") + 1] == "3.13"
         assert "--python-platform" in cmd
         assert cmd[cmd.index("--python-platform") + 1] == "x86_64-manylinux_2_34"
-        assert sync_deps.PYTORCH_CU132_INDEX in cmd
+        assert sync_deps.PYTORCH_CU134_INDEX in cmd
         assert "--emit-index-url" in cmd
         # Every default LOCK_EXTRAS entry must be on the command line.
         for extra in sync_deps.LOCK_EXTRAS:
@@ -740,9 +736,7 @@ class TestForkWheelPins:
         assert sync_deps._eval_installer_node(node, {"PREFIX": "a/b"}) == "a/b/suffix"
 
         constants = sync_deps.parse_installer_constants()
-        assert constants["TORCH_TENSORRT_WHEEL_RELEASE"].endswith(
-            f"torch-tensorrt-wheels-v{constants['TORCH_TENSORRT_VERSION']}"
-        )
+        assert constants["TENSORRT_CP314T_RELEASE"].endswith(f"tensorrt-wheels-v{constants['TENSORRT_CP314_VERSION']}")
 
     @pytest.mark.unit
     def test_fork_wheel_pins_file_is_in_sync_with_installer_constants(self):
@@ -758,7 +752,7 @@ class TestForkWheelPins:
     def test_emits_every_installer_sha(self):
         """Every pinned hash reaches the shell installer — none silently dropped.
 
-        FORK_SHA_CONSTANTS covers only the flat maps. TORCH_TENSORRT_SHA256 and
+        FORK_SHA_CONSTANTS covers only the flat maps. CENTROSOME_SHA256 and
         FREETHREADED_WHEELS[*]['sha256'] are nested and are emitted by separate loops, so
         without walking them here a broken loop would leave both this test and the
         byte-for-byte sync test green while the installer lost the hashes.
@@ -771,10 +765,10 @@ class TestForkWheelPins:
                 if sha:
                     assert sha in rendered, f"{name} hash missing from generated pins"
 
-        for abi_tag, platform_hashes in constants["TORCH_TENSORRT_SHA256"].items():
+        for abi_tag, platform_hashes in constants["CENTROSOME_SHA256"].items():
             for platform_tag, sha in platform_hashes.items():
                 if sha:
-                    assert sha in rendered, f"TORCH_TENSORRT_SHA256[{abi_tag}][{platform_tag}] missing"
+                    assert sha in rendered, f"CENTROSOME_SHA256[{abi_tag}][{platform_tag}] missing"
 
         for pkg, spec in constants["FREETHREADED_WHEELS"].items():
             for platform_tag, sha in spec["sha256"].items():

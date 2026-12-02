@@ -1,0 +1,76 @@
+{
+ "recipe_id": "labelfree-finetune-nuclei",
+ "name": "Label-free fine-tune: nuclei (ANM)",
+ "status": "validated",
+ "revision": 1,
+ "exported_at": "2026-10-29T07:04:57",
+ "exported_from": "label-free_fine-tune_nuclei_anm",
+ "approved_by": "derekt@DT100426",
+ "approved_at": "2026-10-29T07:04:43",
+ "source_run": "20261029-014234-DT100426-467a",
+ "fingerprint": {
+  "file_type": "nd2",
+  "n_channels": 4,
+  "channels": [
+   "488",
+   "640",
+   "EM B525/50",
+   "TL"
+  ],
+  "voxel_um": [
+   0.5,
+   0.161888442968421,
+   0.161888442968421
+  ],
+  "shape_zyx": [
+   305,
+   1192,
+   1192
+  ],
+  "interval_s": null,
+  "objective": null
+ },
+ "env": {
+  "bfs_version": "2.38.0",
+  "bfs_commit": "e1a9e2b3a",
+  "gpu": "NVIDIA RTX PRO 5000 Blackwell + NVIDIA RTX PRO 5000 Blackwell",
+  "cellpose": "4.2.1.1",
+  "torch": "2.14.1+cu132",
+  "tensorrt": "11.1.0.106",
+  "model_files": {}
+ },
+ "stages": [
+  "preprocess"
+ ],
+ "notes": "Label-free nuclei fine-tuning input: stages the raw 4-channel well (nuclei on 640, TL on channel 3) as TIFFs for bfs train_labelfree. The fine-tuning itself is the training command, not a pipeline stage.",
+ "guidance": [],
+ "validation": {
+  "n_runs_ok": 1,
+  "n_runs_failed": 0,
+  "n_runs_qc_fail": 0,
+  "last_ok": "2026-10-29",
+  "last_ok_env": {
+   "bfs_version": "2.38.0",
+   "bfs_commit": "e1a9e2b3a",
+   "gpu": "NVIDIA RTX PRO 5000 Blackwell + NVIDIA RTX PRO 5000 Blackwell",
+   "cellpose": "4.2.1.1",
+   "torch": "2.14.1+cu132",
+   "tensorrt": "11.1.0.106",
+   "model_files": {}
+  }
+ },
+ "evidence_runs": [
+  "20261029-014234-DT100426-467a"
+ ],
+ "expected": {
+  "qc": {}
+ },
+ "dataset": {
+  "uris": [
+   "s3://production.files.allencell.org/306/8e6/8b2/cc5/646/8e9/447/16d/69f/876/65/3500008816_20260624_B2_1.nd2"
+  ],
+  "public": false,
+  "access": "Readable with AWS credentials until the paper is published, anonymously afterwards."
+ },
+ "doc": "docs/workflows/training/labelfree-finetune-nuclei.md"
+}

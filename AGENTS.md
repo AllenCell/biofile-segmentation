@@ -37,7 +37,7 @@ Standard lint/test/build commands are already documented in `CLAUDE.md`
   (`xp = get_array_module()` returns numpy). Run the CLI with `--no-gpu` and
   expect `@pytest.mark.gpu` tests to skip. `cellpose` pulls a CPU build of
   `torch` from PyPI when the `gpu` extra is not installed — do **not** install
-  `bfs2[gpu]` here (its `torch==...+cu132` / `cupy-cuda13x` wheels need an NVIDIA
+  `bfs2[gpu]` here (its `torch==...+cu134` / `cupy-cuda13x` wheels need an NVIDIA
   GPU + driver).
 - **napari visualization needs system Qt/GL libraries** (`pyqt6` →
   `libgl1`, `libegl1`, `libxkbcommon0`, `libdbus-1-3`, etc.). The Streamlit GUI

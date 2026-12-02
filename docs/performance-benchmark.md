@@ -325,7 +325,10 @@ experiences on a first run.
   table as the evidence.
 - **Kept but redundant under TensorRT:** `seg_use_bfloat16` is the best
   PyTorch-only lever (1.8×, −18% VRAM) but adds nothing once TensorRT is on,
-  and nothing at all for CP3 denoise.
+  and nothing at all for CP3 denoise. It is off by default because its masks
+  differ from fp32 and TensorRT ones on dim stacks (100 nuclei where both find
+  113 on a raw low-irradiance H2B stack); TensorRT engines are always built from
+  the fp32 checkpoint whatever it is set to.
 
 ## Prerequisites for TensorRT
 

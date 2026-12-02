@@ -38,7 +38,6 @@ jobs:
         env:
           - environment-bfs2.yml
           - environment-bfs2-gpu.yml
-          - environment-bfs2-gpu-cu130.yml
           - environment-cp3.yml
 
     steps:

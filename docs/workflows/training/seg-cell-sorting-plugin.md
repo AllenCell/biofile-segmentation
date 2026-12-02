@@ -24,6 +24,18 @@ This is spatial organization analysis. It does not gate fluorescence with a JSON
 
 The training output is `plugin_output/cell_sorting_kinetics/tables/sorting_kinetics.csv` and optional figures under `plots/`, together with evidence that the classifications, centroids, and neighbor scale are appropriate.
 
+## Run the published example
+
+The example dataset is `s3://production.files.allencell.org/145/55b/27a/90a/d13/42a/248/75a/bb5/a8c/81/20260126_96well_glass_001_40x_WI_timelapse_B5_2026-01-29.nd2`: one well of a 96-well glass plate at 40x water immersion, 24 hourly timepoints, 4 channels (EGFP = nuclei, miRFP670nano3, mCherry, TL), 52 × 256 × 256 voxels at 0.65 × 0.65 × 2.0 µm. The recipe binds all 24 frames of scene 0 and covers preprocess, segment and features; the classify stage and the plugin itself still need a trained classifier and its predictions CSV (see Sample expectations). It becomes publicly readable when the paper is published; until then it needs AWS credentials (at validation time, October 2026, the bucket already answered anonymous reads from the Allen Institute network).
+
+```bash
+bfs recipes prepare seg-cell-sorting-plugin my-seg-cell-sorting-plugin
+bfs batch my-seg-cell-sorting-plugin/configs/processing_parameters.csv my-seg-cell-sorting-plugin/paths_csv/file_list.csv \
+  --output-dir my-seg-cell-sorting-plugin --stages preprocess,segment,features --gpu=True
+```
+
+In the GUI, open `my-seg-cell-sorting-plugin` as the project; in the Claude window, ask to use recipe `seg-cell-sorting-plugin`. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; about 4 minutes): 24 nuclear masks with 32–92 nuclei per frame as the colony grows (mean 58); `features/features.parquet` with 1,389 rows including the `gpu_centroid_*_um` triplet the plugin reads. Segmentation runs at full resolution (`seg_downsample=1`): with 0.65 µm pixels the default 2× downsample gave boxy masks and missed nuclei.
+
 ## Follow-along example
 
 Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.

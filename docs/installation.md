@@ -129,10 +129,11 @@ The installer provides a GUI where you choose:
 
 It automatically downloads `uv`, clones BFS2, creates both `.venv` (main) and `.venv-cp3` (denoising) environments, and creates launch scripts.
 
-On GPU installs it also adds the TensorRT stack after the main resolve: `onnx`,
-`tensorrt` 11.1 and `torch-tensorrt` 2.14 in `.venv` (PyTorch 2.14.1), and `onnx` +
-`tensorrt` in `.venv-cp3` for TensorRT denoising. On Windows it adds `triton-windows`
-3.8 for the main environment. These steps are non-fatal: if one fails, inference falls
+On GPU installs it also adds the TensorRT stack after the main resolve: `onnx` and
+`tensorrt` 11.4 in `.venv` (PyTorch 2.15.0, CUDA 13.4), and `onnx` + `tensorrt` in
+`.venv-cp3` for TensorRT denoising. On Windows it adds `triton-windows` 3.9 for the main
+environment. `torch-tensorrt` is not installed until a release supports PyTorch 2.15 and
+TensorRT 11.4; the label-free TensorRT path builds its engines through ONNX without it. These steps are non-fatal: if one fails, inference falls
 back to plain PyTorch at runtime.
 
 TensorRT is on by default for Cellpose segmentation (`seg_use_tensorrt`), Cellpose 3
@@ -476,10 +477,9 @@ pytest -m "unit and not slow" -v
 
 For labs already standardized on conda/mamba. Conda provides platform-specific packages (PyQt, NumPy with optimized BLAS). All other Python dependencies — including **PyTorch** — are installed via `pip` inside the conda environment, because PyTorch upstream dropped conda packaging after 2.5.1 and only ships newer builds (≥2.6) to its own wheel index. Don't be alarmed when `conda list` shows no `pytorch`; check `pip list` instead.
 
-Two GPU YAMLs are provided:
+One GPU YAML is provided:
 
-- `environment-bfs2-gpu.yml` — **default**, CUDA 13.2 + torch 2.14.1, requires NVIDIA driver R580+
-- `environment-bfs2-gpu-cu130.yml` — fallback for R570–R579 drivers, CUDA 13.0 + torch 2.14.1 (cu130 ships 2.14.x too, so both paths are on the same version)
+- `environment-bfs2-gpu.yml` — CUDA 13.4 + torch 2.15.0, requires NVIDIA driver R580+ (CUDA 13.x minor version compatibility runs it on R580 drivers that report CUDA 13.0)
 
 ### Step 1: Install Conda/Mamba
 
@@ -506,16 +506,10 @@ cd BFS
 
 ### Step 3: Create Environments
 
-**Main BFS2 environment (GPU-enabled, CUDA 13.2 — driver R580+):**
+**Main BFS2 environment (GPU-enabled, CUDA 13.4 — driver R580+):**
 ```bash
 conda env create -f install/environments/environment-bfs2-gpu.yml
 conda activate bfs2-gpu
-```
-
-**OR Main BFS2 environment (GPU, CUDA 13.0 fallback — driver R570–R579):**
-```bash
-conda env create -f install/environments/environment-bfs2-gpu-cu130.yml
-conda activate bfs2-gpu-cu130
 ```
 
 **OR Main BFS2 environment (CPU-only):**
@@ -526,7 +520,7 @@ conda activate bfs2
 
 **Then, whichever main environment you chose, add Nellie (organelle segmentation):**
 ```bash
-# Run with the main environment activated (bfs2, bfs2-gpu, or bfs2-gpu-cu130).
+# Run with the main environment activated (bfs2 or bfs2-gpu).
 # Installed separately without its GUI deps, which would otherwise pull GPL-3.0
 # PyQt6 into this BSD-3 install. Skip if you don't use organelle segmentation.
 pip install --no-deps "nellie>=1.0.3"
@@ -614,16 +608,11 @@ python -c "import cellpose; print(cellpose.__version__)"
 # Ensure CUDA 13.x drivers are installed
 nvidia-smi
 
-# Create GPU environment (CUDA 13.2 default — needs driver R580+)
+# Create GPU environment (CUDA 13.4 — needs driver R580+)
 conda env create -f install/environments/environment-bfs2-gpu.yml
 
-# OR for driver R570–R579 (CUDA 13.0 fallback, same torch 2.14.1):
-# conda env create -f install/environments/environment-bfs2-gpu-cu130.yml
-
-# Activate (use the env name that matches the YAML you created)
+# Activate
 conda activate bfs2-gpu
-# OR for the fallback:
-# conda activate bfs2-gpu-cu130
 
 # Verify GPU
 python -c "import torch; print(torch.cuda.is_available())"
@@ -660,12 +649,10 @@ conda activate bfs2
 
 # Install PyTorch — via pip (PyTorch dropped conda packaging after 2.5.1).
 # CPU build:
-pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cpu
+pip3 install torch==2.15.0 torchvision==0.29.2 --index-url https://download.pytorch.org/whl/cpu
 
-# OR GPU build (CUDA 13.2 — default, needs NVIDIA driver R580+)
-pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu132
-# Fallback (CUDA 13.0, R570–R579 drivers — same torch version):
-# pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu130
+# OR GPU build (CUDA 13.4, needs NVIDIA driver R580+)
+pip3 install torch==2.15.0 torchvision==0.29.2 --index-url https://download.pytorch.org/whl/cu134
 
 # Install uv for fast package management
 pip install uv
@@ -922,10 +909,8 @@ nvidia-smi
 nvcc --version
 
 # Reinstall PyTorch with correct CUDA version
-# Default (R580+ drivers, Blackwell-optimized):
-pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu132
-# Or R570+ drivers (cu130 fallback):
-# pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu130
+# Needs an R580+ driver (CUDA 13.4 build):
+pip3 install torch==2.15.0 torchvision==0.29.2 --index-url https://download.pytorch.org/whl/cu134
 ```
 
 ### Cellpose Version Conflicts
