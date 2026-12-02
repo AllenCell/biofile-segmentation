@@ -15,7 +15,9 @@ from bfs2.adapters import tracking_tuning_params_from_csv
 from bfs2.config.voxel_sampling import resolve_track_z_scale
 from bfs2.utils.channel_naming import parse_channel_index
 
+from ..background_jobs import JobState
 from ..params import get_param, get_params, set_param
+from ..stage_jobs import active_job, attach_to_job, render_job_panel, start_or_attach, stop_active_job
 from ..state import add_completed_stage, get_state, is_stage_completed, set_state
 from ..state_manager import sm
 
@@ -644,6 +646,8 @@ def render_track_page():
 
     project_root = Path(get_state("project_root", "project"))
 
+    render_job_panel("tracking", project_root, label="tracking")
+
     col1, col2, col3, col4, col5 = st.columns(5)
 
     with col1:
@@ -659,15 +663,19 @@ def render_track_page():
 
             from ..params import save_params_csv_simple
 
-            save_params_csv_simple()
-            clear_stop(project_root)  # Clear any stale stop flag
-            run_tracking_action(params)
+            if active_job("tracking", project_root) is not None:
+                st.warning("Tracking is already running for this project; its progress is shown above.")
+            else:
+                save_params_csv_simple()
+                clear_stop(project_root)  # Clear any stale stop flag
+                run_tracking_action(params)
 
     with col3:
         if st.button("Stop Processing", key="stop_track", width="stretch"):
             from bfs2.utils.stop_flag import request_stop
 
             request_stop(project_root)
+            stop_active_job("tracking", project_root)
             st.warning("Stop requested - processing will stop after current task completes")
 
     with col4:
@@ -2473,6 +2481,15 @@ def run_tracking_action(params: dict):
     from ..stage_context import apply_force_rerun
     from ..widget_collectors import collect_track_widgets
 
+    # A job started by an earlier script run (one that a reload or a second
+    # click tore down) is still the run in progress: attach to it rather than
+    # start a second one over the same inputs.
+    active = active_job("tracking", Path(get_state("project_root", "project")))
+    if active is not None:
+        st.warning("Tracking is already running for this project; attaching to it.")
+        attach_to_job(active, st.progress(active.progress(), text=active.current or "Running..."), label="tracking")
+        return
+
     # Step 1: Collect all widget values from session_state and save to CSV atomically
     widget_values = collect_track_widgets()
     batch_update_params(widget_values, save=True, backup=True)
@@ -2532,118 +2549,151 @@ def run_tracking_action(params: dict):
             return
         st.info(f"Filtering tracking to {len(selected_scene_keys)} selected scene(s)")
 
-    with st.spinner("Running tracking..."):
-        try:
-            # Get nuclei channel index for filtering (only use nuclei masks, not cyto)
-            nuclei_ch_idx = _get_tracking_mask_channel_index(params, masks_folder)
+    try:
+        # Get nuclei channel index for filtering (only use nuclei masks, not cyto)
+        nuclei_ch_idx = _get_tracking_mask_channel_index(params, masks_folder)
 
-            # Handle physical units mode - convert µm to pixels
-            use_physical_units = get_param(params, "track_physical_units", False)
-            voxel_xy_um = get_param(params, "voxel_xy_um", None)
-            if voxel_xy_um:
-                try:
-                    voxel_xy_um = float(voxel_xy_um)
-                except (ValueError, TypeError):
-                    voxel_xy_um = None
+        # Handle physical units mode - convert µm to pixels
+        use_physical_units = get_param(params, "track_physical_units", False)
+        voxel_xy_um = get_param(params, "voxel_xy_um", None)
+        if voxel_xy_um:
+            try:
+                voxel_xy_um = float(voxel_xy_um)
+            except (ValueError, TypeError):
+                voxel_xy_um = None
 
-            if use_physical_units and voxel_xy_um and voxel_xy_um > 0:
-                # Convert µm values to pixels
-                search_radius_um = get_param(params, "track_search_radius_um", 25.0)
-                max_gap_dist_um = get_param(params, "track_max_gap_dist_um", 50.0)
-                search_radius_px = float(search_radius_um) / voxel_xy_um
-                max_gap_dist_px = float(max_gap_dist_um) / voxel_xy_um
-                st.info(
-                    f"Using physical units: search_radius={search_radius_um}µm ({search_radius_px:.1f}px), max_gap_dist={max_gap_dist_um}µm ({max_gap_dist_px:.1f}px)"
-                )
-            else:
-                # Use pixel values directly
-                search_radius_px = get_param(params, "track_search_radius", 50.0)
-                max_gap_dist_px = get_param(params, "track_max_gap_dist", 100.0)
-
-            _track_z_scale = resolve_track_z_scale(params)
-            request = TrackingRequest(
-                masks_dir=project_root / masks_folder,  # Use selected masks folder
-                output_dir=track_output_dir,  # Use named tracking output folder
-                nuclei_channel_index=nuclei_ch_idx if nuclei_ch_idx is not None else _resolved_channel_index,
-                # Linking parameters (converted to pixels if physical units mode)
-                search_radius=float(search_radius_px),
-                max_displacement=float(max_gap_dist_px),
-                gap_frames=get_param(params, "track_gap_frames", 2),
-                min_track_length=get_param(params, "track_min_length", 1),
-                max_gap_distance=float(max_gap_dist_px),
-                physical_units=use_physical_units,
-                search_radius_um=get_param(params, "track_search_radius_um", 25.0),
-                # Physical calibration (for anisotropy-corrected statistics)
-                voxel_xy_um=get_param(params, "voxel_xy_um", None),
-                voxel_z_um=get_param(params, "voxel_z_um", None),
-                # Anisotropy (from load data metadata). z_scale is derived from
-                # voxel_z_um/voxel_xy_um when anisotropy_ratio is blank, and
-                # raises if sampling is undefined — never a silent isotropic 1.0.
-                anisotropy_enabled=get_param(params, "track_anisotropy", True),
-                anisotropy_ratio=_track_z_scale,
-                auto_anisotropy=True,  # Always use metadata value
-                # Plausibility gates (used by overlap matcher)
-                max_jump_factor=float(get_param(params, "track_max_jump_factor", 1.8)),
-                max_z_step=get_param(params, "track_max_z_step", None),
-                z_scale=_track_z_scale,
-                dist_weight_in_cost=float(get_param(params, "track_dist_weight_in_cost", 0.03)),
-                min_overlap_fraction=float(get_param(params, "track_min_overlap_fraction", 0.05)),
-                # Cost weights
-                size_weight=get_param(params, "track_size_weight", 0.0),
-                motion_weight=get_param(params, "track_motion_weight", 0.0),
-                # Division handling
-                allow_division=get_param(params, "track_allow_division", True),
-                # Mitosis / continuation-merge / min-volume families — shared
-                # CSV mapper so GUI runs match headless `bfs batch` exactly.
-                **tracking_tuning_params_from_csv(params),
-                # Post-filtering
-                max_track_length=get_param(params, "track_max_length", 0),
-                min_displacement=get_param(params, "track_min_displacement", 0.0),
-                max_displacement_filter=get_param(params, "track_max_displacement", 0.0),
-                must_start_before=get_param(params, "track_start_before", 0),
-                must_end_after=get_param(params, "track_end_after", 0),
-                max_gap_fraction=get_param(params, "track_max_gap_frac", 1.0),
-                remove_edge=get_param(params, "track_remove_edge", False),
-                remove_incomplete=get_param(params, "track_remove_incomplete", False),
-                remove_division_artifacts=get_param(params, "track_remove_div_artifacts", False),
-                # Post-processing (global linking + outlier-step splitting)
-                global_window=int(get_param(params, "track_global_window", 6)),
-                split_on_outlier_step=bool(get_param(params, "track_split_on_outlier_step", True)),
-                outlier_k_sigma=float(get_param(params, "track_outlier_k_sigma", 3.0)),
-                # Processing options
-                use_gpu=get_param(params, "track_use_gpu", True),
-                gpu_device=get_param(params, "track_gpu_device", 0),
-                gpu_devices=_parse_gpu_ids(
-                    get_param(params, "track_gpu_devices", get_param(params, "track_gpu_device", "auto"))
-                ),
-                gpu_slots_per_device=int(get_param(params, "track_gpu_slots_per_device", 1)),
-                gpu_auto_tune=get_param(params, "track_gpu_auto_tune", True),
-                num_workers=get_param(params, "track_workers", 8),
-                # Output options
-                output_format=get_param(params, "track_output_format", "csv"),
-                export_geff=get_param(params, "track_export_geff", True),
-                # Debug logging (M-TRK3): UI Debug toggle -> orchestrator debug_mode
-                debug=bool(get_param(params, "track_debug", False)),
-                # The page has a "Save tracked mask TIFFs" checkbox and headless honours
-                # it (bfs2/cli.py); without forwarding it here the GUI always wrote them.
-                save_tracked_masks=get_param(params, "track_save_tracked_masks", True),
-                # Debug mask export
-                save_merged_masks=get_param(params, "track_save_merged_masks", False),
-                save_mitosis_masks=get_param(params, "track_save_mitosis_masks", False),
-                # Filelist scene filter: only track positions in this set
-                selected_scene_keys=sorted(selected_scene_keys) if selected_scene_keys else None,
+        if use_physical_units and voxel_xy_um and voxel_xy_um > 0:
+            # Convert µm values to pixels
+            search_radius_um = get_param(params, "track_search_radius_um", 25.0)
+            max_gap_dist_um = get_param(params, "track_max_gap_dist_um", 50.0)
+            search_radius_px = float(search_radius_um) / voxel_xy_um
+            max_gap_dist_px = float(max_gap_dist_um) / voxel_xy_um
+            st.info(
+                f"Using physical units: search_radius={search_radius_um}µm ({search_radius_px:.1f}px), max_gap_dist={max_gap_dist_um}µm ({max_gap_dist_px:.1f}px)"
             )
+        else:
+            # Use pixel values directly
+            search_radius_px = get_param(params, "track_search_radius", 50.0)
+            max_gap_dist_px = get_param(params, "track_max_gap_dist", 100.0)
 
-            result = run_tracking(request)
+        _track_z_scale = resolve_track_z_scale(params)
+        request = TrackingRequest(
+            masks_dir=project_root / masks_folder,  # Use selected masks folder
+            output_dir=track_output_dir,  # Use named tracking output folder
+            nuclei_channel_index=nuclei_ch_idx if nuclei_ch_idx is not None else _resolved_channel_index,
+            # Linking parameters (converted to pixels if physical units mode)
+            search_radius=float(search_radius_px),
+            max_displacement=float(max_gap_dist_px),
+            gap_frames=get_param(params, "track_gap_frames", 2),
+            min_track_length=get_param(params, "track_min_length", 1),
+            max_gap_distance=float(max_gap_dist_px),
+            physical_units=use_physical_units,
+            search_radius_um=get_param(params, "track_search_radius_um", 25.0),
+            # Physical calibration (for anisotropy-corrected statistics)
+            voxel_xy_um=get_param(params, "voxel_xy_um", None),
+            voxel_z_um=get_param(params, "voxel_z_um", None),
+            # Anisotropy (from load data metadata). z_scale is derived from
+            # voxel_z_um/voxel_xy_um when anisotropy_ratio is blank, and
+            # raises if sampling is undefined — never a silent isotropic 1.0.
+            anisotropy_enabled=get_param(params, "track_anisotropy", True),
+            anisotropy_ratio=_track_z_scale,
+            auto_anisotropy=True,  # Always use metadata value
+            # Plausibility gates (used by overlap matcher)
+            max_jump_factor=float(get_param(params, "track_max_jump_factor", 1.8)),
+            max_z_step=get_param(params, "track_max_z_step", None),
+            z_scale=_track_z_scale,
+            dist_weight_in_cost=float(get_param(params, "track_dist_weight_in_cost", 0.03)),
+            min_overlap_fraction=float(get_param(params, "track_min_overlap_fraction", 0.05)),
+            # Cost weights
+            size_weight=get_param(params, "track_size_weight", 0.0),
+            motion_weight=get_param(params, "track_motion_weight", 0.0),
+            # Division handling
+            allow_division=get_param(params, "track_allow_division", True),
+            # Mitosis / continuation-merge / min-volume families — shared
+            # CSV mapper so GUI runs match headless `bfs batch` exactly.
+            **tracking_tuning_params_from_csv(params),
+            # Post-filtering
+            max_track_length=get_param(params, "track_max_length", 0),
+            min_displacement=get_param(params, "track_min_displacement", 0.0),
+            max_displacement_filter=get_param(params, "track_max_displacement", 0.0),
+            must_start_before=get_param(params, "track_start_before", 0),
+            must_end_after=get_param(params, "track_end_after", 0),
+            max_gap_fraction=get_param(params, "track_max_gap_frac", 1.0),
+            remove_edge=get_param(params, "track_remove_edge", False),
+            remove_incomplete=get_param(params, "track_remove_incomplete", False),
+            remove_division_artifacts=get_param(params, "track_remove_div_artifacts", False),
+            # Post-processing (global linking + outlier-step splitting)
+            global_window=int(get_param(params, "track_global_window", 6)),
+            split_on_outlier_step=bool(get_param(params, "track_split_on_outlier_step", True)),
+            outlier_k_sigma=float(get_param(params, "track_outlier_k_sigma", 3.0)),
+            # Processing options
+            use_gpu=get_param(params, "track_use_gpu", True),
+            gpu_device=get_param(params, "track_gpu_device", 0),
+            gpu_devices=_parse_gpu_ids(
+                get_param(params, "track_gpu_devices", get_param(params, "track_gpu_device", "auto"))
+            ),
+            gpu_slots_per_device=int(get_param(params, "track_gpu_slots_per_device", 1)),
+            gpu_auto_tune=get_param(params, "track_gpu_auto_tune", True),
+            num_workers=get_param(params, "track_workers", 8),
+            # Output options
+            output_format=get_param(params, "track_output_format", "csv"),
+            export_geff=get_param(params, "track_export_geff", True),
+            # Debug logging (M-TRK3): UI Debug toggle -> orchestrator debug_mode
+            debug=bool(get_param(params, "track_debug", False)),
+            # The page has a "Save tracked mask TIFFs" checkbox and headless honours
+            # it (bfs2/cli.py); without forwarding it here the GUI always wrote them.
+            save_tracked_masks=get_param(params, "track_save_tracked_masks", True),
+            # Debug mask export
+            save_merged_masks=get_param(params, "track_save_merged_masks", False),
+            save_mitosis_masks=get_param(params, "track_save_mitosis_masks", False),
+            # Filelist scene filter: only track positions in this set
+            selected_scene_keys=sorted(selected_scene_keys) if selected_scene_keys else None,
+        )
 
-            if result.success:
-                st.success(f"Tracking complete! {result.num_tracks} tracks found")
-                set_state("tracking_result", result.to_dict())
-                add_completed_stage("tracking")
-            else:
-                st.error(f"Tracking failed: {result.error_message}")
+    except Exception as e:  # noqa: BLE001 - a bad request is reported, not raised into Streamlit
+        st.error(f"Tracking error: {e}")
+        with st.expander("Error details"):
+            st.code(traceback.format_exc())
+        return
 
-        except Exception as e:
-            st.error(f"Tracking error: {e}")
-            with st.expander("Error details"):
-                st.code(traceback.format_exc())
+    def _tracking_worker(job: JobState) -> dict:
+        """On the background thread: no Streamlit calls in here."""
+
+        def _progress(stage: str, current: int, total: int, message: str = "") -> None:
+            job.update(completed=current, total=total, current=f"{stage}: {message}" if message else stage)
+
+        job.update(current="Running tracking...")
+        result = run_tracking(request, progress_callback=_progress, output_callback=lambda m: job.log("info", m))
+        return {
+            "success": bool(result.success),
+            "error": result.error_message,
+            "result": result.to_dict(),
+            "num_tracks": getattr(result, "num_tracks", 0),
+        }
+
+    start_or_attach(
+        "tracking",
+        project_root,
+        _tracking_worker,
+        on_complete=_tracking_on_complete,
+        render_summary=_render_tracking_summary,
+        label="tracking",
+    )
+
+
+def _tracking_on_complete(job: JobState) -> None:
+    """Session-state side effects of a finished run (page thread only)."""
+    r = job.result
+    if job.status == "completed" and r.get("success"):
+        set_state("tracking_result", r["result"])
+        add_completed_stage("tracking")
+
+
+def _render_tracking_summary(job: JobState) -> None:
+    r = job.result
+    if job.status == "completed" and r.get("success"):
+        st.success(f"Tracking complete! {r.get('num_tracks', 0)} tracks found")
+    elif job.status == "stopped":
+        st.warning("Tracking stopped by request")
+    else:
+        st.error(f"Tracking failed: {r.get('error')}")

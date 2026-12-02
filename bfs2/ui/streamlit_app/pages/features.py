@@ -13,11 +13,14 @@ import streamlit as st
 
 from bfs2.adapters import params_to_feature_request
 from bfs2.config.params_io import deserialize_mask_sets, serialize_mask_sets
+from bfs2.types import FeatureRequest
 from bfs2.utils.channel_naming import CHANNEL_REGEX_LAST_RE, parse_channel_index
 from bfs2.utils.gpu_scheduler import detect_gpus as _detect_gpus
 
+from ..background_jobs import JobState
 from ..params import get_param, get_params, set_param
 from ..perf_helpers import dir_mtime_token, scan_channel_indices
+from ..stage_jobs import active_job, attach_to_job, render_job_panel, start_or_attach, stop_active_job
 from ..state import add_completed_stage, get_state, is_stage_completed, restore_completed_stages_from_disk, set_state
 from ..state_manager import sm
 
@@ -546,6 +549,8 @@ def render_features_page():
     # ==================== RUN BUTTON ====================
     st.divider()
 
+    render_job_panel("features", project_root, label="feature extraction")
+
     col1, col2, col3, col4, col5 = st.columns(5)
 
     with col1:
@@ -561,16 +566,20 @@ def render_features_page():
 
             from ..params import save_params_csv_simple
 
-            save_params_csv_simple()
-            # Clear any stale stop flag before starting
-            clear_stop(project_root)
-            run_features_action(params)
+            if active_job("features", project_root) is not None:
+                st.warning("Feature extraction is already running for this project; its progress is shown above.")
+            else:
+                save_params_csv_simple()
+                # Clear any stale stop flag before starting
+                clear_stop(project_root)
+                run_features_action(params)
 
     with col3:
         if st.button("Stop Processing", key="stop_feat", width="stretch"):
             from bfs2.utils.stop_flag import request_stop
 
             request_stop(project_root)
+            stop_active_job("features", project_root)
             st.warning("Stop requested - processing will stop after current task completes")
 
     with col4:
@@ -1679,7 +1688,6 @@ def render_performance_tab(params: dict):
 
 def run_features_action(params: dict):
     """Run feature extraction with current parameters."""
-    import traceback
 
     from bfs2.api import run_features
     from bfs2.utils.scene_selection import get_selected_scene_keys
@@ -1687,6 +1695,15 @@ def run_features_action(params: dict):
     from ..params import batch_update_params, reload_params_from_csv
     from ..stage_context import apply_force_rerun
     from ..widget_collectors import collect_features_widgets
+
+    # A job started by an earlier script run (one that a reload or a second
+    # click tore down) is still the run in progress: attach to it rather than
+    # start a second one over the same inputs.
+    active = active_job("features", Path(get_state("project_root", "project")))
+    if active is not None:
+        st.warning("Feature extraction is already running for this project; attaching to it.")
+        attach_to_job(active, st.progress(active.progress(), text=active.current or "Running..."), label="features")
+        return
 
     # Step 1: Collect all widget values from session_state and save to CSV atomically
     widget_values = collect_features_widgets()
@@ -1961,98 +1978,104 @@ def run_features_action(params: dict):
         f"Processing channels: {channels if channels else 'All'} (indices: {channel_indices_str if channel_indices_str else 'auto'})"
     )
 
-    # Create progress tracking widgets
-    progress_bar = st.progress(0)
-    status_text = st.empty()
-    output_container = st.container()
-
-    # Create progress callback for real-time updates
-    def progress_callback(stage: str, current: int, total: int, message: str = ""):
-        try:
-            if total > 0:
-                progress_bar.progress(current / total)
-            status_text.markdown(f"**{stage}: {message}** ({current}/{total})")
-        except Exception:
-            # Silently ignore Streamlit threading errors when using parallel workers
-            print(f"[{stage}] {current}/{total} - {message}", flush=True)
-
-    def output_callback(message: str):
-        try:
-            with output_container:
-                st.text(message)
-        except Exception:
-            # Silently ignore Streamlit threading errors when using parallel workers
-            print(message, flush=True)
-
     # For now, use the first mask directory (multi-mask support can be added later)
     # TODO: Loop over valid_masks for multi-compartment support
     primary_mask_dir = valid_masks[0][1]  # Path object
 
-    try:
-        # Run feature extraction once per selected input source. Each run produces a feature
-        # table prefixed by the source basename (handled downstream in batch_processor).
-        total_jobs = len(source_jobs)
-        any_failed = False
-        last_result = None
+    # Run feature extraction once per selected input source. Each run produces a
+    # feature table prefixed by the source basename (handled downstream in
+    # batch_processor). Requests are built here, on the page thread; only the
+    # extraction itself runs on the job.
+    total_jobs = len(source_jobs)
+    requests: list[tuple[str, str, FeatureRequest]] = []
+    for job_idx, (src_name, src_raw_dir) in enumerate(source_jobs, start=1):
+        job_header = f"[{job_idx}/{total_jobs}] {src_name}" if total_jobs > 1 else src_name
+        request = params_to_feature_request(
+            params,
+            primary_mask_dir,
+            src_raw_dir,
+            project_root,
+            channels,
+            use_gpu_flag=True,
+            # Runtime-only fields the CSV can't carry: per-job source name,
+            # the configured compartment mask sets, and the scene filter.
+            input_source=src_name,
+            compartments=[{"dir": m[0], "pattern": m[2], "label": m[3] or "nuclei"} for m in valid_masks],
+            selected_scene_keys=sorted(selected_scene_keys) if selected_scene_keys else None,
+        )
+        requests.append((src_name, job_header, request))
 
-        for job_idx, (src_name, src_raw_dir) in enumerate(source_jobs, start=1):
-            job_header = f"[{job_idx}/{total_jobs}] {src_name}" if total_jobs > 1 else src_name
-            status_text.markdown(f"**Starting feature extraction for `{job_header}`...**")
-            progress_bar.progress(0)
-
-            request = params_to_feature_request(
-                params,
-                primary_mask_dir,
-                src_raw_dir,
-                project_root,
-                channels,
-                use_gpu_flag=True,
-                # Runtime-only fields the CSV can't carry: per-job source name,
-                # the configured compartment mask sets, and the scene filter.
-                input_source=src_name,
-                compartments=[{"dir": m[0], "pattern": m[2], "label": m[3] or "nuclei"} for m in valid_masks],
-                selected_scene_keys=sorted(selected_scene_keys) if selected_scene_keys else None,
-            )
-
-            result = run_features(
-                request,
-                progress_callback=progress_callback,
-                output_callback=output_callback,
-            )
-
-            progress_bar.progress(1.0)
-            last_result = result
-
-            if result.success:
-                status_text.markdown(f"**Feature extraction complete for `{job_header}`!**")
-                st.success(f"`{src_name}`: {result.num_objects} objects, {result.num_features} features")
-            else:
-                any_failed = True
-                status_text.markdown(f"**Feature extraction failed for `{job_header}`**")
-                st.error(f"`{src_name}` failed: {result.error_message}")
-
-        # Summarize across sources once all jobs attempted
-        if last_result is not None and not any_failed:
-            status_text.markdown("**All feature extractions complete!**")
-            set_state("features_result", last_result.to_dict())
-            add_completed_stage("features")
-        elif last_result is not None and any_failed and total_jobs > 1:
-            status_text.markdown("**Feature extraction completed with failures**")
-
-    except Exception as e:
+    def _features_worker(job: JobState) -> dict:
+        """On the background thread: no Streamlit calls in here."""
         from bfs2.utils.stop_flag import StopProcessing, clear_stop
 
-        progress_bar.progress(1.0)
+        def _progress(stage: str, current: int, total: int, message: str = "") -> None:
+            job.update(completed=current, total=total, current=f"{stage}: {message} ({current}/{total})")
 
-        # Handle user-requested stop gracefully
-        if isinstance(e, StopProcessing):
-            status_text.markdown("**Processing stopped by user**")
-            st.warning("Feature extraction stopped by user request. Partial results may be available.")
+        sources: list[dict] = []
+        last_result = None
+        stopped = False
+        try:
+            for src_name, job_header, request in requests:
+                job.update(completed=0, total=0, current=f"Starting feature extraction for {job_header}...")
+                result = run_features(
+                    request, progress_callback=_progress, output_callback=lambda m: job.log("info", m)
+                )
+                last_result = result
+                entry = {
+                    "source": src_name,
+                    "success": bool(result.success),
+                    "num_objects": getattr(result, "num_objects", 0),
+                    "num_features": getattr(result, "num_features", 0),
+                    "error": result.error_message,
+                }
+                sources.append(entry)
+                if result.success:
+                    job.log("info", f"{src_name}: {entry['num_objects']} objects, {entry['num_features']} features")
+                else:
+                    job.log("warning", f"{src_name} failed: {result.error_message}")
+        except StopProcessing:
+            stopped = True
+        finally:
+            # A stop or an error must not leave the flag set for the next run,
+            # and a failed job never reaches the completion hook.
             clear_stop(project_root)
-            return
+        return {
+            "sources": sources,
+            "last_result": last_result.to_dict() if last_result is not None else None,
+            "any_failed": any(not e["success"] for e in sources),
+            "total_jobs": total_jobs,
+            "stopped": stopped,
+        }
 
-        status_text.markdown("**Feature extraction error**")
-        st.error(f"Feature extraction error: {e}")
-        with st.expander("Error details"):
-            st.code(traceback.format_exc())
-        clear_stop(project_root)  # Clear stop flag on error too
+    start_or_attach(
+        "features",
+        project_root,
+        _features_worker,
+        on_complete=_features_on_complete,
+        render_summary=_render_features_summary,
+        label="feature extraction",
+    )
+
+
+def _features_on_complete(job: JobState) -> None:
+    """Session-state side effects of a finished run (page thread only)."""
+    r = job.result
+    if job.status == "completed" and r.get("last_result") is not None and not r.get("any_failed"):
+        set_state("features_result", r["last_result"])
+        add_completed_stage("features")
+
+
+def _render_features_summary(job: JobState) -> None:
+    r = job.result
+    for entry in r.get("sources", []):
+        if entry["success"]:
+            st.success(f"`{entry['source']}`: {entry['num_objects']} objects, {entry['num_features']} features")
+        else:
+            st.error(f"`{entry['source']}` failed: {entry['error']}")
+    if job.status == "stopped":
+        st.warning("Feature extraction stopped by user request. Partial results may be available.")
+    elif r.get("last_result") is not None and not r.get("any_failed"):
+        st.markdown("**All feature extractions complete!**")
+    elif r.get("any_failed") and r.get("total_jobs", 0) > 1:
+        st.markdown("**Feature extraction completed with failures**")

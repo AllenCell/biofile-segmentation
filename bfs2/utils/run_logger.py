@@ -476,7 +476,13 @@ class RunLogger:
             return
 
         tp_tag = getattr(self, "_tp_tag", "")
-        log_file = self._log_dir / f"timing{tp_tag}_{self._current_run.run_id}.json"
+        # Name the run's first step: timing_segmentation_T0001_run_*.json instead
+        # of a folder of files that only differ by run id. The tag must not
+        # change as later steps are added -- _save_log runs after every step,
+        # and a moving name would leave a partial file per step behind.
+        steps = self._current_run.steps
+        stage_tag = f"_{steps[0].step_name}" if steps else ""
+        log_file = self._log_dir / f"timing{stage_tag}{tp_tag}_{self._current_run.run_id}.json"
         try:
             self._log_dir.mkdir(parents=True, exist_ok=True)
             with open(log_file, "w") as f:

@@ -324,6 +324,20 @@ class TestRunLoggerMethods:
         log_files = list(rl._log_dir.glob("timing_T3_*.json"))
         assert len(log_files) == 1
 
+    def test_step_names_in_log_filename(self, tmp_path):
+        """timing_segmentation_T3_<run>.json: the step goes in the name."""
+        rl = RunLogger()
+        rl.start_run(run_id="r", analysis_id="a", output_dir=tmp_path, input_file="sample_S0_T3.tif")
+        rl.start_step("segmentation")
+        rl.complete_step("segmentation")
+        # A later step must not rename the file: _save_log runs after every
+        # step, and a moving name would leave one partial file per step.
+        rl.start_step("features")
+        rl.complete_step("features")
+        rl.complete_run()
+        names = [f.name for f in rl._log_dir.glob("timing_*.json")]
+        assert names == ["timing_segmentation_T3_r.json"]
+
 
 @pytest.mark.unit
 def test_find_project_root_survives_unreadable_ancestor(tmp_path, monkeypatch):

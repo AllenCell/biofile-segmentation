@@ -355,6 +355,31 @@ CSV row reverted underneath it, which is why "I saved it and it didn't stick" lo
   `post_overwrite` is deliberately NOT in that set: overwriting a published OME-Zarr is destructive in a way
   that recomputing a mask is not.
 
+### A stage loop inside the Streamlit script run dies on every page reload (CRITICAL)
+Streamlit stops the running script the moment the browser websocket closes:
+`WebsocketSessionManager.disconnect_session` calls `request_script_stop()` **immediately**, and
+`server.disconnectedSessionTTL` only decides how long the session *state* is kept for a reconnect.
+PR #635 set the TTL to 24h and wrote comments claiming that keeps runs alive — it never did. A
+465-position segmentation (build 2.32.0, Sept 2026) stalled four times, each a few minutes after a
+`SYNC COMPLETE` page load, always on the first `st.progress`/`st.caption` after the in-flight scene
+finished, with no log line: `StopException` derives from `BaseException`.
+- **Reproduce, don't reason:** a 120-step loop under `--server.disconnectedSessionTTL 86400` is
+  killed within one second of an F5 or a tab close; a *second* tab leaves it running (so "I only
+  opened it in another tab" is consistent with no stall). Headless Playwright + a file log is enough.
+- **Fix pattern:** the loop runs on a daemon thread owned by `bfs2/ui/streamlit_app/background_jobs.py`
+  and makes **no `st.*` calls**; it reports through a `JobState` the page polls (`wait_for_job` in the
+  run that started it, an `st.fragment(run_every=2)` panel after a reload). Session-state side effects
+  (`set_param`, `add_completed_stage`) are applied by whichever script run first sees the job finished,
+  exactly once (`acknowledged`). `stage_jobs.py` is the page-side half (`start_or_attach`, `render_job_panel`);
+  all four stage pages use it. A new long-running action goes through `start_or_attach` with an
+  `on_complete` hook for its session-state writes — never `st.*` inside the worker.
+- **Fallback:** catch `SCRIPT_CONTROL_EXCEPTIONS` (`bfs2/ui/streamlit_app/script_control.py`) around
+  any `st.*` polling loop, log where the job was, re-raise. Never `except Exception` for this.
+- **Read the JSONL across files, by timestamp.** `configure_logging` opens a new file whenever a rerun
+  arrives with a different `log_dir` (a fresh session before its project root is restored, or a second
+  project open in another tab), and the *running* job's lines follow the handler into the new file. A
+  log that "ends mid-Cellpose" usually continues in the next file — or in the other project's `logs/`.
+
 ### Streamlit Widget State (CRITICAL)
 - **Always validate session state against current options** before creating selectbox/multiselect widgets
 - Stale session state (e.g., channel index 4 from a 5-channel file) causes `InvalidOptionValue` crash when options change
