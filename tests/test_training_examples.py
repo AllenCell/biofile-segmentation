@@ -124,3 +124,50 @@ def test_actual_cli_prepare_and_dry_run_with_spaces(tmp_path):
     assert any("no identity switches" in check for check in report["recipes"][0]["checks"])
     assert report["recipes"][0]["not_run"]
     _validate_inputs(root / recipe, recipe)
+
+
+@pytest.mark.integration
+def test_fixed_cell_immunostain_dry_run_runs_in_the_default_ci_selection(tmp_path):
+    """Keep one whole example dry run inside CI's default marker selection.
+
+    The ten-recipe end-to-end test above is marked ``slow`` and CI runs
+    ``-m "not slow"``, so CI executed no example dry run at all: the generator,
+    the ``bfs examples`` Fire routing, and the preprocess+features pipeline the
+    recipes document were entirely unexercised there.
+
+    ``fixed-cell-immunostain`` is the cheapest complete recipe -- its dry run is
+    ``preprocess,features`` plus verification, with no tracking, classification,
+    plugin, postprocess or training stage -- and needs only
+    tifffile/numpy/pandas/scipy, all pinned in
+    ``install/requirements/requirements-ci.txt``.
+
+    Scope, stated so this is not mistaken for more than it is: CI installs no
+    CuPy, so this cannot catch the device-gating class of bug that made four
+    recipes fail on a CPU-only host with CuPy installed (#751) -- there the
+    flags are false either way, and this recipe runs no tracking at all. What it
+    does catch is a broken generator or manifest, a CLI/Fire routing regression,
+    and feature extraction returning the wrong values or an identity-only table.
+    """
+    import subprocess
+    import sys
+
+    recipe = "fixed-cell-immunostain"
+    root = tmp_path / "examples"
+    for command in ("prepare", "dry-run"):
+        completed = subprocess.run(
+            [sys.executable, "-m", "bfs2.cli_entry", "examples", command, str(root), "--recipe", recipe],
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+        assert completed.returncode == 0, completed.stdout + completed.stderr
+
+    report = json.loads((root / f"dry_run_{recipe}.json").read_text(encoding="utf-8"))
+    assert report["success"]
+    (entry,) = report["recipes"]
+    assert entry["status"] == "passed"
+    # The measurements themselves, not merely a zero exit: this is the assertion
+    # that would have caught the silently ID-only feature table.
+    assert any("all four channel means and physical volumes" in check for check in entry["checks"])
+    assert entry["not_run"]
+    _validate_inputs(root / recipe, recipe)
