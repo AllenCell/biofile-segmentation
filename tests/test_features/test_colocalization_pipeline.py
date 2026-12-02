@@ -58,7 +58,7 @@ def _params(**flags):
     return params
 
 
-def _expected(lab, c0, c1, monkeypatch):
+def _expected(lab, c0, c1, cp_measure_costes_at_scale):
     """cp_measure on the 0-1 images BFS hands it, Costes at the 16-bit source scale."""
     labels = np.unique(lab[lab > 0])
     masks = ((np.searchsorted(labels, lab) + 1) * (lab > 0)).astype(np.int32)
@@ -69,14 +69,14 @@ def _expected(lab, c0, c1, monkeypatch):
     out.update(cpm.get_correlation_manders_fold(p1, p2, masks, thr=15))
     out.update(cpm.get_correlation_rwc(p1, p2, masks, thr=15))
     out.update(cpm.get_correlation_overlap(p1, p2, masks, thr=15))
-    with monkeypatch.context() as m:
-        m.setattr(cpm, "infer_scale", lambda _data: 65535)
-        out.update(cpm.get_correlation_costes(p1, p2, masks))
+    out.update(cp_measure_costes_at_scale(p1, p2, masks, 65535))
     return labels, out
 
 
 @pytest.mark.integration
-def test_colocalization_flags_write_pair_columns_equal_to_cp_measure(tmp_path, monkeypatch, capsys):
+def test_colocalization_flags_write_pair_columns_equal_to_cp_measure(
+    tmp_path, monkeypatch, capsys, cp_measure_costes_at_scale
+):
     """Test that the coloc flags add C0xC1 columns whose values are cp_measure's on the same images."""
     from bfs2.features.batch_processor import run_feature_extraction_pipeline
 
@@ -104,7 +104,7 @@ def test_colocalization_flags_write_pair_columns_equal_to_cp_measure(tmp_path, m
         )
     )
     for t, (c0, c1) in images.items():
-        labels, expected = _expected(lab, c0, c1, monkeypatch)
+        labels, expected = _expected(lab, c0, c1, cp_measure_costes_at_scale)
         rows = df[df["timepoint"] == t].set_index("object_id").loc[labels]
         for name, values in expected.items():
             # Costes is cp_measure's own code: only the pipeline's CSV round trips

@@ -106,10 +106,12 @@ dependencies = [
     "nellie>=1.0.3",
 
     # Feature extraction (cp_measure only - centrosome/mahotas require C compiler)
-    # <0.3: 0.3.0 changed Costes. Its _costes_pair (which
-    # cp_measure_gpu.get_correlation_costes_gpu calls) rejects scale 1, the scale
-    # of a float source image, and undefined regressions return NaN instead of
-    # 0/1, so feature values change. Lift the cap with a port to that API.
+    # <0.3: 0.3.0 changed Costes. get_correlation_costes takes scale_max, rejects
+    # scale 1 (a float source image), searches in float64 and returns NaN instead
+    # of 0/1 for an undefined object. cp_measure_gpu.get_correlation_costes_gpu is
+    # ported to it (refuses scale < 2, float64 per object; parity tests run on 0.2
+    # and 0.3), so the cap now only holds the NaN-for-undefined change out of
+    # feature tables. Lifting it re-locks every pin: do that on its own.
     "cp_measure>=0.1.13,<0.3",
 
     # Image processing
