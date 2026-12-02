@@ -471,7 +471,10 @@ def write_run_manifest(
 
     manifest_logs_dir.mkdir(parents=True, exist_ok=True)
     run_id = manifest.run_id or datetime.now().strftime("%Y%m%d_%H%M%S")
-    manifest_path = manifest_logs_dir / f"provenance{tp_tag}_{run_id}.json"
+    # The stage goes in the name: a folder of provenance_T0001_run_*.json files
+    # said nothing about which step wrote them without opening each one.
+    stage_tag = f"_{manifest.stage}" if manifest.stage else ""
+    manifest_path = manifest_logs_dir / f"provenance{stage_tag}{tp_tag}_{run_id}.json"
 
     with open(manifest_path, "w", encoding="utf-8") as f:
         f.write(manifest.to_json())

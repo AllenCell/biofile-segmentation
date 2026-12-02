@@ -16,46 +16,13 @@ import pandas as pd
 import streamlit as st
 
 from ..params import get_param, get_params, set_param
+from ..script_control import SCRIPT_CONTROL_EXCEPTIONS as _SCRIPT_CONTROL_EXCEPTIONS
 from ..stage_context import apply_force_rerun, widgets_offscreen
 from ..stage_context import force_rerun as force_rerun_scope
 from ..state import STAGES, add_completed_stage, get_state, is_stage_completed, reset_all_stages, set_state
 from ..state_manager import sm
 
 logger = logging.getLogger(__name__)
-
-
-def _script_control_exceptions() -> tuple[type[BaseException], ...]:
-    """Return Streamlit's script-control exception types, or () if unavailable.
-
-    Streamlit stops a script run by raising ``StopException`` (and reruns with
-    ``RerunException``) from the first widget write after the browser session is
-    reaped -- ``server.disconnectedSessionTTL``, 120s by default. Both derive
-    from ``BaseException``, *not* ``Exception``, so every ``except Exception``
-    in this module and in the stage actions is blind to them: a multi-hour
-    pipeline whose browser tab closed mid-run unwinds past all of them at the
-    next ``st.*`` call, writing no run history and no log line. Naming the types
-    lets us record what happened before letting Streamlit have its exception.
-
-    Import-guarded because the module path has moved between Streamlit versions;
-    an empty tuple simply disables the special-casing.
-    """
-    try:
-        from streamlit.runtime.scriptrunner_utils.exceptions import ScriptControlException
-
-        return (ScriptControlException,)
-    except ImportError:  # pragma: no cover - depends on the installed Streamlit
-        try:
-            from streamlit.runtime.scriptrunner.script_runner import (  # type: ignore[attr-defined]
-                RerunException,
-                StopException,
-            )
-
-            return (StopException, RerunException)
-        except ImportError:
-            return ()
-
-
-_SCRIPT_CONTROL_EXCEPTIONS = _script_control_exceptions()
 
 
 def _as_bool(value: str | bool | None, default: bool = True) -> bool:

@@ -7,7 +7,11 @@ ROI detection, object filtering, merged nuclei detection, and custom model suppo
 
 from __future__ import annotations
 
+import logging
+import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
@@ -17,7 +21,9 @@ from bfs2.config.params_io import resolve_merged_nuclei_channel_index
 from bfs2.segmentation.channel_utils import nuclei_mask_stem
 from bfs2.utils.folder_naming import get_seg_folder_name, is_label_free_source
 from bfs2.utils.scene_selection import get_selected_scene_keys
+from bfs2.utils.stop_flag import is_stop_requested
 
+from ..background_jobs import JobState
 from ..model_discovery import (
     add_builtin_model_options,
     ensure_option_for_value,
@@ -26,8 +32,11 @@ from ..model_discovery import (
 )
 from ..params import get_param, get_params, set_param
 from ..perf_helpers import dir_mtime_token, directory_has_tifs
+from ..stage_jobs import active_job, attach_to_job, render_job_panel, start_or_attach, stop_active_job
 from ..state import add_completed_stage, get_state, restore_completed_stages_from_disk, set_state
 from ..state_manager import sm
+
+logger = logging.getLogger(__name__)
 
 
 @st.cache_data(ttl=30, show_spinner=False)
@@ -346,6 +355,8 @@ def render_segment_page():
     # ==================== RUN BUTTON ====================
     st.divider()
 
+    render_job_panel("segmentation", project_root, label="segmentation")
+
     col1, col2, col3 = st.columns(3)
 
     with col1:
@@ -364,16 +375,20 @@ def render_segment_page():
             from ..params import batch_update_params
             from ..widget_collectors import collect_segment_widgets
 
-            widget_values = collect_segment_widgets()
-            batch_update_params(widget_values, save=True, backup=True)
-            clear_stop(project_root)  # Clear any stale stop flag
-            run_segmentation_action(params)
+            if active_job("segmentation", project_root) is not None:
+                st.warning("Segmentation is already running for this project; its progress is shown above.")
+            else:
+                widget_values = collect_segment_widgets()
+                batch_update_params(widget_values, save=True, backup=True)
+                clear_stop(project_root)  # Clear any stale stop flag
+                run_segmentation_action(params)
 
     with col3:
         if st.button("Stop Processing", key="stop_seg", width="stretch"):
             from bfs2.utils.stop_flag import request_stop
 
             request_stop(project_root)
+            stop_active_job("segmentation", project_root)
             st.warning("Stop requested - processing will stop after current task completes")
 
 
@@ -2190,6 +2205,15 @@ def run_segmentation_action(params: dict):
     from ..stage_context import apply_force_rerun
     from ..widget_collectors import collect_segment_widgets, get_widget_param
 
+    # A job started by an earlier script run (one that a reload or a second
+    # click tore down) is still the run in progress: attach to it rather than
+    # start a second loop over the same scenes on the same GPU.
+    active = active_job("segmentation", Path(get_state("project_root", "project")))
+    if active is not None:
+        st.warning("Segmentation is already running for this project; attaching to it.")
+        attach_to_job(active, st.progress(active.progress(), text=active.current or "Running..."), label="segmentation")
+        return
+
     # Step 1: Collect all widget values from session_state and save to CSV atomically
     # This ensures all current widget values are persisted before building the Request.
     # Called from the Pipeline page the collectors run under widgets_offscreen(), so
@@ -2210,6 +2234,10 @@ def run_segmentation_action(params: dict):
     # Force Rerun All (Pipeline page) overrides seg_skip_if_exists for this run
     # only — the saved checkbox keeps whatever the user set it to.
     params = apply_force_rerun(params)
+    # Snapshot: reload_params_from_csv() hands back the live session dict, and
+    # the worker thread reads it through _process_single_file while this page
+    # keeps rendering (and set_param-ing) — the job must use launch-time values.
+    params = dict(params)
 
     get_param(params, "raw", "")
     project_root = Path(get_state("project_root", "project"))
@@ -2633,10 +2661,6 @@ def run_segmentation_action(params: dict):
                 st.info(f"Filtering to {len(filtered_scenes)} selected scene(s) out of {len(scene_folders)} total")
             paths_to_process = filtered_scenes
 
-    total_objects = 0
-    failed_scenes = []
-    processed_files = 0
-
     # --- Pre-load GPU scheduler and model cache ONCE for all scenes ---
     batch_workers = int(get_param(params, "seg_batch_workers", 1))
 
@@ -2688,8 +2712,6 @@ def run_segmentation_action(params: dict):
         ]
         if tuned:
             slots_per_device = max(1, min(tuned))
-
-    from bfs2.utils.stop_flag import is_stop_requested
 
     shared_scheduler = GPUDeviceScheduler(
         devices=gpu_devices_resolved,
@@ -2764,8 +2786,6 @@ def run_segmentation_action(params: dict):
         import traceback
 
         logging.getLogger(__name__).warning(traceback.format_exc())
-
-    progress_bar = st.progress(0, text="Starting segmentation...")
 
     # Compute preprocessing parameter prefixes once (constant across scenes)
     nuc_method_suffix = "stitch" if nuclei_method == "2d_stitched" else "flow"
@@ -2958,6 +2978,9 @@ def run_segmentation_action(params: dict):
     import logging as _disc_logging
 
     _disc_log = _disc_logging.getLogger(__name__)
+    # Scenes the discovery pass could not build a work item for; reported with
+    # the per-file failures in the run summary.
+    discovery_failures: list[tuple[str, str]] = []
     _disc_log.info(
         f"Work item discovery: {len(paths_to_process)} path(s) to process, "
         f"skip_existing={skip_existing}, nuclei_channel_pattern='{nuclei_channel_pattern}'"
@@ -2969,7 +2992,7 @@ def run_segmentation_action(params: dict):
         # Find the actual TIFF file(s) in this folder
         tiff_files = find_image_files(proc_path)
         if not tiff_files:
-            failed_scenes.append((scene_name, "No TIFF files found in folder"))
+            discovery_failures.append((scene_name, "No TIFF files found in folder"))
             st.warning(f"  {scene_name}: No TIFF files found")
             continue
 
@@ -3055,7 +3078,7 @@ def run_segmentation_action(params: dict):
             channel_files = filtered_files
 
         if not channel_files:
-            failed_scenes.append((scene_name, "No files after timepoint filtering"))
+            discovery_failures.append((scene_name, "No files after timepoint filtering"))
             st.warning(f"  {scene_name}: No files match timepoint range {tp_start}-{tp_end}")
             continue
 
@@ -3171,145 +3194,221 @@ def run_segmentation_action(params: dict):
     total_gpu_slots = slots_per_device * n_gpus if use_gpu else 1
     n_workers = min(batch_workers, total_gpu_slots) if len(all_work_items) > 1 else 1
 
-    # Track batch-level timing
     _perf_enabled = str(get_param(params, "seg_generate_performance_report", False)).lower() == "true"
-    if _perf_enabled:
-        import time as _time
-        from datetime import datetime as _dt
+    num_scenes = len(paths_to_process)
+    num_files = len(all_work_items)
 
-        _batch_start_perf = _time.perf_counter()
-        _batch_start_time = _dt.now().isoformat()
+    def _segmentation_worker(job: JobState) -> dict:
+        """The scene loop, on the background thread. No Streamlit calls in here.
 
-    if n_workers > 1 and len(all_work_items) > 1:
-        st.info(
-            f"Processing {len(all_work_items)} file(s) across {len(paths_to_process)} scene(s) "
-            f"with {n_workers} parallel workers on {n_gpus} GPU(s)..."
+        Everything the page used to draw goes through ``job``; whatever the
+        page needs after the fact comes back in the result dict.
+        """
+        import logging as _logging
+
+        _wlog = _logging.getLogger(__name__)
+        batch_start_perf = time.perf_counter()
+        batch_start_time = datetime.now().isoformat()
+
+        job.update(total=num_files, completed=0, current="Starting segmentation...")
+        job.log(
+            "info",
+            f"Processing {num_files} file(s) across {num_scenes} scene(s) "
+            f"with {n_workers} worker(s) on {n_gpus} GPU(s)",
         )
+        processed_files, total_objects, item_failures, stopped = _run_segmentation_work_items(
+            job,
+            all_work_items,
+            _process_single_file,
+            n_workers,
+            should_stop=lambda: job.stop_requested or is_stop_requested(project_root),
+        )
+        # Discovery failures are scenes that produced no work item, so they do
+        # not count against num_files (which is the number of work items).
+        failed_scenes = list(discovery_failures) + item_failures
+        files_accounted = processed_files + len(item_failures)
+        notes: list[str] = []
+        if stopped:
+            job.log("warning", f"Stop requested: halted after {files_accounted}/{num_files} file(s)")
+        else:
+            job.update(current="Fluorescent segmentation complete")
 
-        completed_count = 0
-        with ThreadPoolExecutor(max_workers=n_workers) as executor:
-            futures = {
-                executor.submit(_process_single_file, file_idx, nuc_file, cyto_file, struct_file, pp, sod): (
-                    sn,
-                    nuc_file,
-                )
-                for sn, file_idx, nuc_file, cyto_file, struct_file, pp, sod in all_work_items
-            }
+        # ---- Structure segmentation (Nellie / MegaSeg): co-located per-scene batch ----
+        if not stopped and seg_structure_enable and structure_channels and structure_jobs:
+            from bfs2.segmentation.structure_segmentation import run_structure_segmentation_batch
 
-            for future in as_completed(futures):
-                sn, nuc_file = futures[future]
-                file_idx_out, filename, success, num_objects, error_msg = future.result()
-                completed_count += 1
+            _megaseg_model_path = get_param(params, "megaseg_model_path", "models/megaseg") or "models/megaseg"
+            job.update(current=f"Structure segmentation ({seg_structure_model}) on channels {structure_channels}...")
+            for _sin, _sout in structure_jobs.values():
+                try:
+                    _sres = run_structure_segmentation_batch(
+                        structure_input_dir=_sin,
+                        output_dir=_sout,
+                        method=seg_structure_model,
+                        channels=structure_channels,
+                        params=params,
+                        gpu_devices=gpu_devices_resolved,
+                        slots_per_device=slots_per_device,
+                        use_gpu=use_gpu,
+                        megaseg_model_path=_megaseg_model_path,
+                    )
+                    line = f"{_sout.name}: {_sres['processed']} structure mask(s), {_sres['failed']} failed"
+                    job.log("info", line)
+                    notes.append(line)
+                except Exception as _serr:  # noqa: BLE001 - one scene's structure seg must not sink the batch
+                    line = f"Structure segmentation failed for {_sout}: {_serr}"
+                    job.log("warning", line)
+                    notes.append(line)
 
-                progress_bar.progress(
-                    completed_count / len(all_work_items),
-                    text=f"Processed {completed_count}/{len(all_work_items)}: {sn}/{filename}",
-                )
-
-                if success:
-                    processed_files += 1
-                    total_objects += num_objects
-                    st.caption(f"    {sn}/{filename}: {num_objects} objects")
-                else:
-                    failed_scenes.append((f"{sn}/{filename}", error_msg))
-                    st.warning(f"    {sn}/{filename}: Failed - {error_msg}")
-    else:
-        # Sequential processing
-        for i, (sn, file_idx, nuc_file, cyto_file, struct_file, pp, sod) in enumerate(all_work_items):
-            progress_bar.progress(
-                i / max(len(all_work_items), 1),
-                text=f"Processing {sn}: file {file_idx + 1}",
-            )
-
-            with st.spinner(f"Segmenting {nuc_file.name}..."):
-                _, filename, success, num_objects, error_msg = _process_single_file(
-                    file_idx, nuc_file, cyto_file, struct_file, pp, sod
-                )
-
-                if success:
-                    processed_files += 1
-                    total_objects += num_objects
-                    st.caption(f"    {sn}/{filename}: {num_objects} objects")
-                else:
-                    failed_scenes.append((f"{sn}/{filename}", error_msg))
-                    st.warning(f"    {sn}/{filename}: Failed - {error_msg}")
-                    if get_param(params, "seg_debug_mode", False):
-                        st.caption(f"      Error: {error_msg}")
-
-    progress_bar.progress(1.0, text="Fluorescent segmentation complete")
-
-    # ---- Structure segmentation (Nellie / MegaSeg): co-located per-scene batch ----
-    if seg_structure_enable and structure_channels and structure_jobs:
-        from bfs2.segmentation.structure_segmentation import run_structure_segmentation_batch
-
-        _megaseg_model_path = get_param(params, "megaseg_model_path", "models/megaseg") or "models/megaseg"
-        st.caption(f"Structure segmentation ({seg_structure_model}) on channels {structure_channels}...")
-        for _sin, _sout in structure_jobs.values():
+        # Save aggregate performance report after ALL scenes complete
+        report_path = None
+        if _perf_enabled:
             try:
-                _sres = run_structure_segmentation_batch(
-                    structure_input_dir=_sin,
-                    output_dir=_sout,
-                    method=seg_structure_model,
-                    channels=structure_channels,
-                    params=params,
-                    gpu_devices=gpu_devices_resolved,
-                    slots_per_device=slots_per_device,
-                    use_gpu=use_gpu,
-                    megaseg_model_path=_megaseg_model_path,
-                )
-                st.caption(f"  {_sout.name}: {_sres['processed']} structure mask(s), {_sres['failed']} failed")
-            except Exception as _serr:
-                st.warning(f"  Structure segmentation failed for {_sout}: {_serr}")
+                from bfs2.utils.performance_tracker import PerformanceEvent, get_tracker
 
-    # Summary
-    if failed_scenes:
-        st.warning(f"Segmentation completed with {len(failed_scenes)} failed scene(s)")
-        for scene_name, error in failed_scenes:
-            st.caption(f"  Failed: {scene_name} - {error}")
-    else:
-        st.success(
-            f"Segmentation complete! Found {total_objects} total objects across {len(paths_to_process)} scene(s)"
-        )
-
-    # Save aggregate performance report after ALL scenes complete
-    if str(get_param(params, "seg_generate_performance_report", False)).lower() == "true":
-        try:
-            import logging as _logging
-
-            from bfs2.utils.performance_tracker import PerformanceEvent, get_tracker
-
-            tracker = get_tracker()
-
-            # Record batch total timing
-            if _perf_enabled:
-                _batch_duration = _time.perf_counter() - _batch_start_perf
+                tracker = get_tracker()
                 tracker.record(
                     PerformanceEvent(
                         operation="segmentation_batch_total",
-                        duration_s=_batch_duration,
-                        start_time=_batch_start_time,
-                        end_time=_dt.now().isoformat(),
+                        duration_s=time.perf_counter() - batch_start_perf,
+                        start_time=batch_start_time,
+                        end_time=datetime.now().isoformat(),
                         metadata={
-                            "num_scenes": len(paths_to_process),
-                            "num_files": len(all_work_items),
+                            "num_scenes": num_scenes,
+                            "num_files": num_files,
                             "num_succeeded": processed_files,
                             "num_failed": len(failed_scenes),
                             "total_objects": total_objects,
                         },
                     )
                 )
+                report_path = tracker.save_summary(project_root / "performance_reports")
+                _wlog.info(f"Aggregate performance report saved: {report_path}")
+                notes.append(f"Performance report: {report_path}")
+            except Exception as e:  # noqa: BLE001 - the report is best-effort
+                _wlog.warning(f"Failed to save performance report: {e}")
 
-            report_dir = project_root / "performance_reports"
-            report_path = tracker.save_summary(report_dir)
-            _logging.getLogger(__name__).info(f"Aggregate performance report saved: {report_path}")
-            st.caption(f"Performance report: {report_path}")
-        except Exception as e:
-            import logging as _logging
+        return {
+            "processed_files": processed_files,
+            "files_accounted": files_accounted,
+            "discovery_failures": discovery_failures,
+            "total_objects": total_objects,
+            "failed_scenes": failed_scenes,
+            "num_scenes": num_scenes,
+            "num_files": num_files,
+            "seg_output_folder": seg_output_folder,
+            "report_path": str(report_path) if report_path else None,
+            "notes": notes,
+            "stopped": stopped,
+        }
 
-            _logging.getLogger(__name__).warning(f"Failed to save performance report: {e}")
+    start_or_attach(
+        "segmentation",
+        project_root,
+        _segmentation_worker,
+        on_complete=_segmentation_on_complete,
+        render_summary=_render_segmentation_summary,
+        label="segmentation",
+    )
 
-    if total_objects > 0 or not failed_scenes:
-        # Store the segmentation output folder for downstream steps (tracking, features)
-        set_param("seg_output_folder", seg_output_folder)
-        set_state("seg_output_folder", seg_output_folder)
+
+def _run_segmentation_work_items(
+    job: JobState,
+    work_items: list[tuple],
+    process_fn: Callable[..., tuple],
+    n_workers: int,
+    *,
+    should_stop: Callable[[], bool],
+) -> tuple[int, int, list[tuple[str, str]], bool]:
+    """Run every work item, reporting through ``job``.
+
+    ``process_fn(file_idx, nuclei_file, cyto_file, structure_file, proc_path,
+    scene_output_dir)`` returns ``(file_idx, filename, success, num_objects,
+    error_message)``. Returns ``(processed, total_objects, failed, stopped)``.
+
+    Parallel when ``n_workers > 1``; sequential otherwise. ``should_stop`` is
+    polled between items -- in the parallel case the pending futures are
+    cancelled and the in-flight ones are allowed to finish.
+    """
+    processed = 0
+    total_objects = 0
+    failed: list[tuple[str, str]] = []
+    stopped = False
+
+    def _record(sn: str, filename: str, success: bool, num_objects: int, error_msg: str) -> None:
+        nonlocal processed, total_objects
+        if success:
+            processed += 1
+            total_objects += num_objects
+            job.log("info", f"{sn}/{filename}: {num_objects} objects")
+        else:
+            failed.append((f"{sn}/{filename}", error_msg))
+            job.log("warning", f"{sn}/{filename}: Failed - {error_msg}")
+        done = processed + len(failed)
+        job.update(completed=done, current=f"Processed {done}/{len(work_items)}: {sn}/{filename}")
+
+    if n_workers > 1 and len(work_items) > 1:
+        with ThreadPoolExecutor(max_workers=n_workers) as executor:
+            futures = {
+                executor.submit(process_fn, file_idx, nuc_file, cyto_file, struct_file, pp, sod): (sn, nuc_file)
+                for sn, file_idx, nuc_file, cyto_file, struct_file, pp, sod in work_items
+            }
+            for future in as_completed(futures):
+                if not stopped and should_stop():
+                    stopped = True
+                    for pending in futures:
+                        pending.cancel()
+                if future.cancelled():
+                    continue
+                sn, nuc_file = futures[future]
+                _, filename, success, num_objects, error_msg = future.result()
+                _record(sn, filename, success, num_objects, error_msg)
+    else:
+        for sn, file_idx, nuc_file, cyto_file, struct_file, pp, sod in work_items:
+            if should_stop():
+                stopped = True
+                break
+            job.update(current=f"Segmenting {sn}/{nuc_file.name}")
+            _, filename, success, num_objects, error_msg = process_fn(
+                file_idx, nuc_file, cyto_file, struct_file, pp, sod
+            )
+            _record(sn, filename, success, num_objects, error_msg)
+
+    return processed, total_objects, failed, stopped
+
+
+def _segmentation_on_complete(job: JobState) -> None:
+    """Session-state side effects of a finished run (page thread only)."""
+    r = job.result
+    if job.status == "completed" and (r.get("total_objects", 0) > 0 or not r.get("failed_scenes")):
+        seg_output_folder = r.get("seg_output_folder")
+        if seg_output_folder:
+            # Store the segmentation output folder for downstream steps (tracking, features)
+            set_param("seg_output_folder", seg_output_folder)
+            set_state("seg_output_folder", seg_output_folder)
         add_completed_stage("segmentation")
+
+
+def _render_segmentation_summary(job: JobState) -> None:
+    r = job.result
+    failed_scenes = r.get("failed_scenes", [])
+    if job.status == "stopped":
+        st.warning(
+            f"Segmentation stopped by request after {r.get('files_accounted', 0)}/{r.get('num_files', 0)} file(s)"
+        )
+    discovery_failures = r.get("discovery_failures", [])
+    if discovery_failures:
+        st.warning(
+            f"{len(discovery_failures)} scene(s) had no input to segment: {', '.join(n for n, _ in discovery_failures)}"
+        )
+    if failed_scenes:
+        st.warning(f"Segmentation completed with {len(failed_scenes)} failed scene(s)")
+        for scene_name, error in failed_scenes:
+            st.caption(f"  Failed: {scene_name} - {error}")
+    elif job.status == "completed":
+        st.success(
+            f"Segmentation complete! Found {r.get('total_objects', 0)} total objects "
+            f"across {r.get('num_scenes', 0)} scene(s)"
+        )
+    for line in r.get("notes", []):
+        st.caption(line)

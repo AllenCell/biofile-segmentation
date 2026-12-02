@@ -7,18 +7,16 @@
 # command line -- see bfs2/ui/streamlit_launcher.py::_build_command.
 
 [server]
-# How long a disconnected browser session survives before Streamlit reaps it
-# and stops the script (default: 120 seconds).
+# How long a disconnected browser session's *state* survives before Streamlit
+# discards it (default: 120 seconds). A reconnecting tab within that window
+# gets its session back instead of a blank one.
 #
-# A pipeline run is executed *inside* the Streamlit script run, so reaping the
-# session kills the run. Streamlit signals this by raising StopException from
-# the next st.* call -- and that derives from BaseException, so no
-# `except Exception` in the pipeline or the stage actions sees it: the run
-# unwinds silently, writing no run history and no log line.
-#
-# Observed on a 10h47m preprocess of 379 ND2s: preprocessing finished cleanly
-# and wrote its provenance, then the overnight browser disconnect meant
-# segmentation and features never started and nothing recorded why. 24h keeps
-# an unattended overnight batch alive across a closed laptop or a dropped VPN.
-# For runs longer than that, use `bfs batch` rather than the UI.
+# This does NOT keep a running script alive. Streamlit stops the script the
+# moment the websocket closes (WebsocketSessionManager.disconnect_session calls
+# request_script_stop), so any stage loop that lived inside the script run
+# died at its next st.* call after a reload, a discarded tab or a sleeping
+# laptop -- verified by reproduction under this very setting. Long stage loops
+# therefore run on a background job thread the page only observes
+# (bfs2/ui/streamlit_app/background_jobs.py); the 24h TTL is what lets the
+# reloaded page find the same session and re-attach to that job.
 disconnectedSessionTTL = 86400

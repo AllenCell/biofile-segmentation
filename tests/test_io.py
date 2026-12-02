@@ -1522,6 +1522,18 @@ class TestWriteRunManifestPaths:
         # Manifest filename should include _T5 tag
         assert "_T5" in result.name
 
+    def test_filename_names_the_stage(self, tmp_path):
+        """provenance_segmentation_T5_<run>.json: a folder of these must say
+        which step wrote each file without opening it."""
+        from bfs2.io.manifest import write_run_manifest
+
+        output_dir = tmp_path / "output_stage"
+        req = self._make_request(str(tmp_path / "sample_S2_T5.nd2"), output_dir)
+        result = write_run_manifest(req, self._make_result(), output_dir=output_dir)
+        assert result is not None
+        assert result.name.startswith("provenance_segmentation_T5_")
+        assert result.name.endswith(".json")
+
     def test_output_dir_name_equals_scene_name_uses_parent(self, tmp_path):
         """Test that when output_dir.name == scene_name, base uses parent (line 427)."""
         from bfs2.io.manifest import write_run_manifest

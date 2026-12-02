@@ -804,10 +804,10 @@ def _is_python_discovery_failure(output: str) -> bool:
 # Core installer logic
 # ---------------------------------------------------------------------------
 # Keep in step with bfs2/ui/streamlit_launcher._DISCONNECTED_SESSION_TTL_SECONDS
-# and .streamlit/config.toml. A pipeline run executes inside the Streamlit
-# script run, so reaping a disconnected session kills the run -- and Streamlit
-# signals that with StopException, which derives from BaseException and so slips
-# past every `except Exception`. The generated launchers run
+# and .streamlit/config.toml. The TTL keeps a disconnected session's *state*
+# for 24h so a reloaded page can re-attach to the background stage job it
+# started; it does not keep a script alive (Streamlit stops the script the
+# moment the websocket closes). The generated launchers run
 # `python -m streamlit run`, which reads .streamlit/config.toml relative to the
 # CWD; that file is not shipped in the wheel, so the override is passed on the
 # command line instead.

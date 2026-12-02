@@ -16,14 +16,13 @@ import sys
 from pathlib import Path
 from typing import Any
 
-# How long a disconnected browser session survives before Streamlit reaps it and
-# stops the script (Streamlit's default is 120s). A pipeline run executes inside
-# the script run, so reaping the session kills the run -- and it dies silently,
-# because Streamlit signals the stop with StopException, which derives from
-# BaseException and so slips past every `except Exception` in the pipeline. A
-# 10h47m preprocess was lost this way: it finished cleanly, then the overnight
-# disconnect meant segmentation and features never ran. Kept in sync with
-# .streamlit/config.toml, which covers the CWD-based launchers.
+# How long a disconnected browser session's *state* survives (Streamlit's
+# default is 120s). It does NOT keep a running script alive -- Streamlit stops
+# the script the moment the websocket closes, whatever this is set to -- so
+# long stage loops run on a background job thread (background_jobs.py) and the
+# TTL is what lets a reloaded page find the same session and re-attach to the
+# job. Kept in sync with .streamlit/config.toml, which covers the CWD-based
+# launchers.
 _DISCONNECTED_SESSION_TTL_SECONDS = 86400
 
 

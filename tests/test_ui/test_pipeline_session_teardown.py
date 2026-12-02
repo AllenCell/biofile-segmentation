@@ -34,9 +34,9 @@ def test_script_control_exceptions_are_baseexception_derived():
     redundant and the ordering guards below can be relaxed -- but silently
     catching nothing is the failure mode to prevent.
     """
-    from bfs2.ui.streamlit_app.pages.pipeline import _script_control_exceptions
+    from bfs2.ui.streamlit_app.script_control import script_control_exceptions
 
-    excs = _script_control_exceptions()
+    excs = script_control_exceptions()
     assert excs, "Streamlit's script-control exceptions were not resolvable; the pipeline would abort silently again."
     for exc in excs:
         assert issubclass(exc, BaseException), f"{exc!r} is not an exception type"
@@ -90,48 +90,36 @@ def test_run_history_is_recorded_before_the_status_write():
 
 
 @pytest.mark.unit
-def test_preprocessing_marks_completion_before_any_ui_call():
-    """Test that the preprocess action records its stage before rendering.
+def test_preprocessing_completion_hook_persists_routing_then_marks_and_never_renders():
+    """The preprocess completion hook writes state only, in the right order.
 
     ``add_completed_stage`` used to run *after* ``st.success`` and several
     ``set_param`` calls, so a session reaped during a long preprocess lost the
     completion marker -- the pipeline then reported "preprocess did not
-    complete" on the next run and re-did ten hours of work.
+    complete" on the next run and re-did ten hours of work. The stage now runs
+    as a background job and its side effects live in one page-side hook: that
+    hook must contain no ``st.*`` write at all (each one is where a reaped
+    session raises), and every routing param downstream stages read must be
+    persisted before the marker.
     """
     from bfs2.ui.streamlit_app.pages import preprocessing
 
-    source = inspect.getsource(preprocessing)
-    start = source.find("if result.success:")
-    assert start != -1, "the preprocess success branch moved; this guard needs rewriting"
-    end = source.find('st.error(f"Preprocessing failed:', start)
-    assert end != -1, "the preprocess failure branch moved; this guard needs rewriting"
-    branch = source[start:end]
+    hook = inspect.getsource(preprocessing._preprocessing_on_complete)
+    assert "st." not in hook, "the preprocess completion hook must not render; rendering belongs in the summary"
 
-    marker = branch.find('add_completed_stage("preprocessing")')
-    success_write = branch.find("st.success(")
-    assert marker != -1, "the preprocess action no longer marks its stage complete"
-    assert success_write != -1, "the preprocess success message vanished; this guard needs rewriting"
-
-    # No st.* write may precede the marker: each one is a point at which a
-    # reaped session raises StopException and discards it.
-    first_ui_write = min(
-        (pos for pos in (branch.find("st.success("), branch.find("st.info(")) if pos != -1),
-        default=-1,
-    )
-    assert marker < first_ui_write, (
-        "add_completed_stage('preprocessing') must precede every st.* write in the success "
-        "branch: those calls are where a reaped Streamlit session raises, discarding the marker."
-    )
-
-    # ...but every routing param downstream stages read must be persisted first,
-    # or the marker can claim success while segmentation points at a stale channel.
+    marker = hook.find('add_completed_stage("preprocessing")')
+    assert marker != -1, "the preprocess completion hook no longer marks its stage complete"
     for persist in ('set_param("preproc_output_folder"', "batch_update_params(", 'set_param("lf_nuclei_channel_index"'):
-        pos = branch.find(persist)
-        assert pos != -1, f"{persist!r} vanished from the success branch; this guard needs rewriting"
+        pos = hook.find(persist)
+        assert pos != -1, f"{persist!r} vanished from the completion hook; this guard needs rewriting"
         assert pos < marker, (
             f"{persist!r} must be persisted before add_completed_stage('preprocessing'), or a "
             f"reaped session leaves the stage marked complete without its routing metadata."
         )
+
+    worker_src = inspect.getsource(preprocessing.run_preprocessing_action)
+    body = worker_src[worker_src.index("def _preprocess_worker(") : worker_src.index("def _on_complete(")]
+    assert "st." not in body, "the preprocess worker runs on a thread with no script context; no st.* allowed"
 
 
 @pytest.mark.unit

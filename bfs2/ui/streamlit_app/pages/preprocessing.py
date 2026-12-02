@@ -21,7 +21,9 @@ from bfs2.utils.folder_naming import (
 )
 from bfs2.utils.path_utils import is_url_path
 
+from ..background_jobs import JobState
 from ..params import DEFAULT_PARAMS, get_cached_params_csv_path, get_param, get_params, set_param
+from ..stage_jobs import active_job, attach_to_job, render_job_panel, start_or_attach, stop_active_job
 from ..state import add_completed_stage, get_state, restore_completed_stages_from_disk, set_state
 from ..state_manager import sm
 
@@ -3075,6 +3077,8 @@ def render_run_section(params: dict):
                     st.caption(f"Will run: {input_source} -> {chain}")
 
     # Save and run buttons
+    render_job_panel("preprocessing", project_root, label="preprocessing")
+
     col1, col2, col3 = st.columns(3)
     with col1:
         if st.button("Save Parameters", key="save_params_preproc"):
@@ -3093,10 +3097,13 @@ def render_run_section(params: dict):
                 from ..params import batch_update_params
                 from ..widget_collectors import collect_preprocess_widgets
 
-                widget_values = collect_preprocess_widgets()
-                batch_update_params(widget_values, save=True, backup=True)
-                clear_stop(project_root)  # Clear any stale stop flag
-                run_preprocessing_action(params)
+                if active_job("preprocessing", project_root) is not None:
+                    st.warning("Preprocessing is already running for this project; its progress is shown above.")
+                else:
+                    widget_values = collect_preprocess_widgets()
+                    batch_update_params(widget_values, save=True, backup=True)
+                    clear_stop(project_root)  # Clear any stale stop flag
+                    run_preprocessing_action(params)
         else:
             st.warning("No preprocessing stages enabled")
 
@@ -3105,6 +3112,7 @@ def render_run_section(params: dict):
             from bfs2.utils.stop_flag import request_stop
 
             request_stop(project_root)
+            stop_active_job("preprocessing", project_root)
             st.warning("Stop requested - processing will stop after current task completes")
 
 
@@ -3115,6 +3123,17 @@ def run_preprocessing_action(params: dict):
     from ..params import batch_update_params, reload_params_from_csv
     from ..stage_context import apply_force_rerun
     from ..widget_collectors import collect_preprocess_widgets
+
+    # A job started by an earlier script run (one that a reload or a second
+    # click tore down) is still the run in progress: attach to it rather than
+    # start a second one over the same inputs.
+    active = active_job("preprocessing", Path(get_state("project_root", "project")))
+    if active is not None:
+        st.warning("Preprocessing is already running for this project; attaching to it.")
+        attach_to_job(
+            active, st.progress(active.progress(), text=active.current or "Running..."), label="preprocessing"
+        )
+        return
 
     # Step 1: Collect all widget values from session_state and save to CSV atomically
     widget_values = collect_preprocess_widgets()
@@ -3238,104 +3257,145 @@ def run_preprocessing_action(params: dict):
         except ValueError:
             scenes_list = None  # Fall back to all scenes
 
-    with st.spinner("Running preprocessing..."):
-        try:
-            # Determine input path:
-            # - If file_list CSV has per-scene rows, use CSV so orchestrator iterates each row
-            # - Otherwise use raw path directly
-            if use_csv_input:
-                input_path = Path(csv_path)
-            else:
-                input_path = raw_path if is_url_path(raw_path) else Path(raw_path)
+    # Determine input path:
+    # - If file_list CSV has per-scene rows, use CSV so orchestrator iterates each row
+    # - Otherwise use raw path directly
+    if use_csv_input:
+        input_path = Path(csv_path)
+    else:
+        input_path = raw_path if is_url_path(raw_path) else Path(raw_path)
 
-            # Determine which scenes to process:
-            # - CSV mode: scenes specified per-row in CSV, so pass None
-            # - Single Path mode: prefer scenes from dataset_paths, fall back to params
-            if use_csv_input:
-                request_scenes = None  # CSV has per-row scene info
-            elif single_path_scenes is not None:
-                request_scenes = single_path_scenes  # From dataset_paths dataframe
-            else:
-                request_scenes = scenes_list  # From params (legacy fallback)
+    # Determine which scenes to process:
+    # - CSV mode: scenes specified per-row in CSV, so pass None
+    # - Single Path mode: prefer scenes from dataset_paths, fall back to params
+    if use_csv_input:
+        request_scenes = None  # CSV has per-row scene info
+    elif single_path_scenes is not None:
+        request_scenes = single_path_scenes  # From dataset_paths dataframe
+    else:
+        request_scenes = scenes_list  # From params (legacy fallback)
 
-            # black_reference_path now flows from the CSV key "br_path" via the
-            # adapter (the Load Data page persists it there), matching bfs batch.
-            request = params_to_preprocess_request(
-                params, input_path, output_dir, project_root=project_root, scenes=request_scenes
-            )
+    try:
+        # black_reference_path now flows from the CSV key "br_path" via the
+        # adapter (the Load Data page persists it there), matching bfs batch.
+        request = params_to_preprocess_request(
+            params, input_path, output_dir, project_root=project_root, scenes=request_scenes
+        )
+    except Exception as e:  # noqa: BLE001 - a bad request is reported, not raised into Streamlit
+        st.error(f"Preprocessing error: {e}")
+        return
 
-            result = run_preprocessing(request)
+    label_free_enabled = bool(get_param(params, "label_free_enabled", False))
+    channel_count = int(get_param(params, "channel_count", 1))
+    primary_nuc_idx = int(get_param(params, "nuclei_channel_index", 0))
+    # The orchestrator writes label-free output to preprocessed/LabelFree{crop_suffix};
+    # the plain folder is the fallback for older non-crop output.
+    from bfs2.preprocessing.crop import get_crop_suffix
 
-            if result.success:
-                # Persist state BEFORE any st.* call. Streamlit stops a script by
-                # raising StopException from the first widget write after the
-                # browser session is reaped (default: 120s after disconnect) — and
-                # it derives from BaseException, so no `except Exception` here or in
-                # run_full_pipeline sees it. A 10h preprocess that finished cleanly
-                # would then unwind silently at the st.success below, leaving the
-                # stage unmarked, no run history, and nothing in the log to say why
-                # segmentation never started.
-                set_state("preprocess_result", result.to_dict())
-                # Store the preprocessing folder name for downstream steps
-                set_param("preproc_output_folder", output_folder)
-                set_state("preproc_output_folder", output_folder)
+    lf_output_base = project_root / "preprocessed" / f"LabelFree{get_crop_suffix(params)}"
+    lf_output_plain = project_root / "preprocessed" / "LabelFree"
 
-                # Dual nuclei merge: register the synthetic merged channel so the
-                # segment page routes to it. `channel_count` is deliberately NOT
-                # bumped — it counts the real acquired channels, and label-free
-                # derives its own virtual indices from it (channel_count,
-                # channel_count + 1), which would drift if it grew here.
-                merge_notice: str | None = None
-                merged_idx = (result.summary_metrics or {}).get("merged_nuclei_channel_index")
-                if merged_idx is not None:
-                    merged_idx = int(merged_idx)
-                    method = (result.summary_metrics or {}).get("nuclei_merge_method", "sum")
-                    from ..params import batch_update_params
+    def _preprocess_worker(job: JobState) -> dict:
+        """On the background thread: no Streamlit calls in here."""
 
-                    _primary_nuc_idx = int(get_param(params, "nuclei_channel_index", 0))
-                    batch_update_params(
-                        {
-                            f"ch{merged_idx}_name": "nuclei_merged",
-                            f"ch{merged_idx}_description": f"Merged nuclei channel (method={method})",
-                            "merged_nuclei_channel_index": str(merged_idx),
-                        },
-                        save=True,
-                        backup=False,
-                    )
-                    # Held back rather than rendered here: every st.* call is a
-                    # point at which a reaped session raises, and the label-free
-                    # routing params below still have to be persisted.
-                    merge_notice = (
-                        f"Dual nuclei merge complete: merged channel is C{merged_idx} "
-                        f"(nuclei_merged, method={method}). Segmentation will run one pass "
-                        f"on it and write the masks as C{_primary_nuc_idx}, so tracking, "
-                        f"features and classification keep using the per-channel originals."
-                    )
+        def _progress(stage: str, current: int, total: int, message: str = "") -> None:
+            job.update(completed=current, total=total, current=f"{stage}: {message}" if message else stage)
 
-                # Store label-free virtual channel indices if LabelFree output exists
-                if get_param(params, "label_free_enabled", False):
-                    lf_dir = output_dir / "LabelFree"
-                    if lf_dir.exists() and any(lf_dir.rglob("*.tif")):
-                        n_real = int(get_param(params, "channel_count", 1))
-                        # Check which models produced output by looking for _C{idx}_ files
-                        lf_files = list(lf_dir.rglob("*.tif"))
-                        lf_file_names = {f.name for f in lf_files}
-                        if any(f"_C{n_real}_" in n for n in lf_file_names):
-                            set_param("lf_nuclei_channel_index", str(n_real), save=True)
-                        if any(f"_C{n_real + 1}_" in n for n in lf_file_names):
-                            set_param("lf_cell_channel_index", str(n_real + 1), save=True)
+        job.update(current="Running preprocessing...")
+        result = run_preprocessing(request, progress_callback=_progress)
+        out: dict = {
+            "success": result.success,
+            "error": result.error_message,
+            "result": result.to_dict(),
+            "summary_metrics": dict(result.summary_metrics or {}),
+            "output_dir": str(output_dir),
+            "output_folder": output_folder,
+            "lf_nuclei_channel_index": None,
+            "lf_cell_channel_index": None,
+        }
+        # Label-free virtual channel indices, read off the LabelFree output here
+        # (disk only) so the page-side hook has nothing to discover.
+        if result.success and label_free_enabled:
+            lf_dir = lf_output_base if lf_output_base.exists() else lf_output_plain
+            if lf_dir.exists():
+                lf_file_names = {f.name for f in lf_dir.rglob("*.tif")}
+                if any(f"_C{channel_count}_" in n for n in lf_file_names):
+                    out["lf_nuclei_channel_index"] = channel_count
+                if any(f"_C{channel_count + 1}_" in n for n in lf_file_names):
+                    out["lf_cell_channel_index"] = channel_count + 1
+        return out
 
-                # Every routing param the downstream stages read is now persisted,
-                # so the stage can be marked complete — and only then rendered. A
-                # marker written before batch_update_params / the lf_* writes would
-                # let a reaped session leave segmentation pointed at a stale
-                # channel with the pipeline believing preprocessing succeeded.
-                add_completed_stage("preprocessing")
-                st.success(f"Preprocessing complete! Output: {output_dir}")
-                if merge_notice:
-                    st.info(merge_notice)
-            else:
-                st.error(f"Preprocessing failed: {result.error_message}")
+    def _on_complete(job: JobState) -> None:
+        _preprocessing_on_complete(job, primary_nuc_idx=primary_nuc_idx)
 
-        except Exception as e:
-            st.error(f"Preprocessing error: {e}")
+    start_or_attach(
+        "preprocessing",
+        project_root,
+        _preprocess_worker,
+        on_complete=_on_complete,
+        render_summary=_render_preprocessing_summary,
+        label="preprocessing",
+    )
+
+
+def _preprocessing_on_complete(job: JobState, *, primary_nuc_idx: int) -> None:
+    """Session-state side effects of a finished run (page thread only).
+
+    Every routing param the downstream stages read is persisted before the
+    stage is marked complete: a marker written first would let a torn-down
+    script run leave segmentation pointed at a stale channel with the pipeline
+    believing preprocessing succeeded.
+    """
+    r = job.result
+    if job.status != "completed" or not r.get("success"):
+        return
+    set_state("preprocess_result", r["result"])
+    # Store the preprocessing folder name for downstream steps
+    set_param("preproc_output_folder", r["output_folder"])
+    set_state("preproc_output_folder", r["output_folder"])
+
+    # Dual nuclei merge: register the synthetic merged channel so the segment
+    # page routes to it. `channel_count` is deliberately NOT bumped — it counts
+    # the real acquired channels, and label-free derives its own virtual
+    # indices from it (channel_count, channel_count + 1), which would drift if
+    # it grew here.
+    merged_idx = r.get("summary_metrics", {}).get("merged_nuclei_channel_index")
+    if merged_idx is not None:
+        merged_idx = int(merged_idx)
+        method = r.get("summary_metrics", {}).get("nuclei_merge_method", "sum")
+        from ..params import batch_update_params
+
+        batch_update_params(
+            {
+                f"ch{merged_idx}_name": "nuclei_merged",
+                f"ch{merged_idx}_description": f"Merged nuclei channel (method={method})",
+                "merged_nuclei_channel_index": str(merged_idx),
+            },
+            save=True,
+            backup=False,
+        )
+        r["merge_notice"] = (
+            f"Dual nuclei merge complete: merged channel is C{merged_idx} "
+            f"(nuclei_merged, method={method}). Segmentation will run one pass "
+            f"on it and write the masks as C{primary_nuc_idx}, so tracking, "
+            f"features and classification keep using the per-channel originals."
+        )
+
+    if r.get("lf_nuclei_channel_index") is not None:
+        set_param("lf_nuclei_channel_index", str(r["lf_nuclei_channel_index"]), save=True)
+    if r.get("lf_cell_channel_index") is not None:
+        set_param("lf_cell_channel_index", str(r["lf_cell_channel_index"]), save=True)
+
+    add_completed_stage("preprocessing")
+
+
+def _render_preprocessing_summary(job: JobState) -> None:
+    r = job.result
+    if job.status == "completed" and r.get("success"):
+        st.success(f"Preprocessing complete! Output: {r.get('output_dir')}")
+        if r.get("merge_notice"):
+            st.info(r["merge_notice"])
+    elif job.status == "stopped":
+        st.warning("Preprocessing stopped by request")
+    else:
+        st.error(f"Preprocessing failed: {r.get('error')}")
