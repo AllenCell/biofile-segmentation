@@ -3105,6 +3105,53 @@ DEFAULT_PARAMS = [
         "Stage": "features",
         "Description": "Comma-separated annotation columns to carry (empty = all non-key columns)",
     },
+    # --- embeddings (W5): bfs2.features.embeddings ---
+    {
+        "Parameter": "emb_enabled",
+        "Value": "False",
+        "Stage": "features",
+        "Description": "Add self-supervised image embeddings (emb_<model>_<i> columns) to the feature table",
+    },
+    {
+        "Parameter": "emb_model_dir",
+        "Value": "models/embeddings",
+        "Stage": "features",
+        "Description": "Embedding model folder holding <name>/config.yaml + weights (relative = under the "
+        "working directory, the project or the install; `bfs models fetch-embedding <name>` fills it)",
+    },
+    {
+        "Parameter": "emb_models",
+        "Value": "",
+        "Stage": "features",
+        "Description": "Comma-separated embedding models to run (empty = every model in emb_model_dir)",
+    },
+    {
+        "Parameter": "emb_level",
+        "Value": "fov",
+        "Stage": "features",
+        "Description": "Embedding level: fov (one vector per field of view, replicated onto its objects, plus "
+        "an embeddings/*_fov_embeddings.parquet sidecar) or object (one masked crop per object, 2-D)",
+    },
+    {
+        "Parameter": "emb_batch_size",
+        "Value": "64",
+        "Stage": "features",
+        "Description": "Crops per embedding model forward pass",
+    },
+    {
+        "Parameter": "emb_crop_size",
+        "Value": "0",
+        "Stage": "features",
+        "Description": "Object-level crop size in pixels (0 = the model's own crop size)",
+    },
+    {
+        "Parameter": "emb_channel_order",
+        "Value": "",
+        "Stage": "features",
+        "Description": "Comma-separated channel indices fed to the model's input channels in order "
+        "(empty = channels 0..n-1; DINOv2 JUMP expects DNA,ER,RNA,AGP,Mito)",
+    },
+    # --- end embeddings (W5) ---
     {
         "Parameter": "feat_masks_selected",
         "Value": "",
@@ -4405,6 +4452,116 @@ DEFAULT_PARAMS = [
         "Stage": "postprocess",
         "Description": "Export segmentation masks to Zarr",
     },
+    # --- profiling (W6): Cell Painting well profiles and retrieval metrics
+    {
+        "Parameter": "prof_feature_table",
+        "Value": "",
+        "Stage": "profiling",
+        "Description": "Feature table to profile (blank = <project>/features/features.parquet)",
+    },
+    {
+        "Parameter": "prof_feature_families",
+        "Value": "all",
+        "Stage": "profiling",
+        "Description": "Feature columns to profile, by prefix: cp, gpu, emb (comma-separated) or all",
+    },
+    {
+        "Parameter": "prof_aggregation_level",
+        "Value": "well",
+        "Stage": "profiling",
+        "Description": "Profile level: site or well (objects -> sites -> wells)",
+    },
+    {
+        "Parameter": "prof_aggregation_statistic",
+        "Value": "median",
+        "Stage": "profiling",
+        "Description": "Aggregation statistic: median or mean",
+    },
+    {
+        "Parameter": "prof_corrections",
+        "Value": "mad",
+        "Stage": "profiling",
+        "Description": "Batch-correction steps, comma-separated from sphering, mad, harmony (always run in the paper's order; the paper uses all three, sphering needs more control wells than features, harmony needs bfs2[harmony])",
+    },
+    {
+        "Parameter": "prof_feature_selection",
+        "Value": "True",
+        "Stage": "profiling",
+        "Description": "pycytominer feature selection on hand-crafted (cp_/gpu_) columns",
+    },
+    {
+        "Parameter": "prof_batch_column",
+        "Value": "Metadata_Batch",
+        "Stage": "profiling",
+        "Description": "Experimental batch column (Harmony variable; retrieval positives differ in it)",
+    },
+    {
+        "Parameter": "prof_control_column",
+        "Value": "Metadata_control_type",
+        "Stage": "profiling",
+        "Description": "Column marking negative-control wells",
+    },
+    {
+        "Parameter": "prof_control_label",
+        "Value": "negcon",
+        "Stage": "profiling",
+        "Description": "Value of the control column for negative controls (sphering reference, never retrieved)",
+    },
+    {
+        "Parameter": "prof_perturbation_column",
+        "Value": "Metadata_broad_sample",
+        "Stage": "profiling",
+        "Description": "Column(s) naming the perturbation, comma-separated; the first non-empty one per well wins",
+    },
+    {
+        "Parameter": "prof_annotation_column",
+        "Value": "Metadata_paper_target",
+        "Stage": "profiling",
+        "Description": "Annotation NSCB retrieves by (gene target)",
+    },
+    {
+        "Parameter": "prof_tasks",
+        "Value": "PNSB,PNSBW,NSCB",
+        "Stage": "profiling",
+        "Description": "Retrieval tasks to score, comma-separated from PNSB, PNSBW, NSCB",
+    },
+    {
+        "Parameter": "prof_null_size",
+        "Value": "100000",
+        "Stage": "profiling",
+        "Description": "copairs mAP null distribution size",
+    },
+    {
+        "Parameter": "prof_fdr_threshold",
+        "Value": "0.05",
+        "Stage": "profiling",
+        "Description": "Benjamini-Hochberg significance level for retrieved groups",
+    },
+    {
+        "Parameter": "prof_map_thresholds",
+        "Value": "0.25,0.5,0.75,0.95",
+        "Stage": "profiling",
+        "Description": "mAP levels at which retrieved groups are counted",
+    },
+    {
+        "Parameter": "prof_engine",
+        "Value": "dense",
+        "Stage": "profiling",
+        "Description": "AP engine: dense (exact, scales to whole screens) or copairs (same numbers)",
+    },
+    {
+        "Parameter": "prof_embedding_methods",
+        "Value": "umap,tsne",
+        "Stage": "profiling",
+        "Description": "2-D maps of the profiles, comma-separated from umap, tsne (blank = none)",
+    },
+    {
+        "Parameter": "prof_seed",
+        "Value": "0",
+        "Stage": "profiling",
+        "Description": "Random seed (mAP null, Harmony, UMAP, t-SNE)",
+    },
+    # --- end profiling (W6)
     # Pipeline - Stage Control
     {"Parameter": "pipeline_run_preprocess", "Value": "True", "Stage": "pipeline", "Description": "Run preprocessing"},
     {"Parameter": "pipeline_run_segment", "Value": "True", "Stage": "pipeline", "Description": "Run segmentation"},
@@ -4428,6 +4585,8 @@ DEFAULT_PARAMS = [
         "Stage": "pipeline",
         "Description": "Run postprocessing",
     },
+    # --- profiling (W6)
+    {"Parameter": "pipeline_run_profiling", "Value": "False", "Stage": "pipeline", "Description": "Run profiling"},
     # Pipeline - Execution Control
     {
         "Parameter": "pipeline_dry_run",

@@ -124,6 +124,19 @@ The plate columns are added to the main feature table (Parquet or CSV). The
 `split_by_scene` files and the per-compartment sidecar tables keep only the id
 columns; join them to `plate_sites.csv` on `scene_id`.
 
+## 3. Profile the plate
+
+`bfs profile <project>` (or `--stages ...,profiling` in `bfs batch`, or the Profile page)
+aggregates objects to sites and wells, corrects batch effects and scores PNSB / PNSBW / NSCB; see
+[the CLI reference](../cli.md#11-profiling-cell-painting-plates). Feature families are chosen by
+prefix, so `emb_<model>_<i>` columns from the embedding family are picked up with
+`prof_feature_families=emb` (or `all`) without further configuration.
+
+Published well-level embeddings can be scored the same way:
+`python scripts/import_published_embeddings.py <jump_cp_source6.pkl> <project>/features/features.parquet`
+writes a DeepCellMorpho pickle as a BFS feature table (`emb_dinov2_<i>` columns, `Metadata_Batch`,
+`Metadata_paper_target`, ...).
+
 ## Filelists
 
 The filelist schema (`bfs2/io/filelist_generator.py:CSV_COLUMN_ORDER`) carries the

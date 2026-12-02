@@ -37,6 +37,7 @@ coverage:
     - "bfs2/utils/qt_dock.py"  # Lazy-loads qtpy; only exercised under napari
     - "bfs2/postprocessing/nvcomp_codec.py"
     - "bfs2/io/remote_file_utils.py"
+    - "bfs2/profiling/vendored/"  # verbatim deepcellmorpho.profiling; its copairs/pycytominer paths need the profiling extra CI lacks
 
 comment:
   layout: "reach,diff,flags,tree"

@@ -3042,6 +3042,10 @@ def run_feature_extraction_pipeline(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     plate_metadata = _load_plate_metadata_param(params)
+    # Resolved before anything is measured, so a missing model or a bad emb_* value fails in seconds.
+    from .embeddings import parse_embedding_settings
+
+    emb_settings = parse_embedding_settings(params, search_roots=(output_dir.parent, output_dir))
 
     # Detect scenes (subdirectories) to process
     scenes = _detect_scenes(masks_dir, raw_dir)
@@ -3947,6 +3951,23 @@ def run_feature_extraction_pipeline(
             # write a table without the CP columns the run was asked for.
             sys.stderr.write(f"[error] CP measurement section failed: {_cp_err}\n")
             raise
+
+    # --- Embeddings: after CP, so every family's columns are in the per-scene tables ---
+    if emb_settings is not None and scene_csvs:
+        from .embeddings import run_embedding_phase
+
+        run_embedding_phase(
+            scene_csvs,
+            scene_info,
+            emb_settings,
+            mask_pattern=compartments[0]["pattern"],
+            devices=all_gpu_devices,
+            use_gpu=use_gpu,
+            sidecar_dir=output_dir / "embeddings",
+            sidecar_stem=output_file.stem,
+            plate_metadata=plate_metadata,
+            retain_existing=bool(existing_scene_timepoints),
+        )
 
     if scenes_without_primary:
         # Not a failure: no task raised for these, so they really do contain no objects

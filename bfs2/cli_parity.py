@@ -386,6 +386,7 @@ class CSVParityBFS2CLI:
         self.examples = self._base.examples
         self.recipes = self._base.recipes
         self.memory = self._base.memory
+        self.models = self._base.models
 
     def __getattr__(self, name: str) -> Any:
         """Delegate attribute access for base-CLI internals to the composed instance.
@@ -444,6 +445,14 @@ class CSVParityBFS2CLI:
         command.
         """
         return self._base.assistant_mcp(*args, **kwargs)
+
+    # --- profiling (W6)
+    def profile(self, project: str, params_csv: str = "", verbose: bool = False, **overrides: Any) -> int:
+        # Fire only routes commands defined on the console class, and builds `--help` from this
+        # signature and docstring, so both mirror BFS2CLI.profile rather than taking *args.
+        return self._base.profile(project, params_csv=params_csv, verbose=verbose, **overrides)
+
+    profile.__doc__ = _BaseBFS2CLI.profile.__doc__
 
     def denoise_profile(self, *args: Any, **kwargs: Any) -> int:
         """Delegate the ``denoise_profile`` cross-project normalisation CLI to ``BFS2CLI``.

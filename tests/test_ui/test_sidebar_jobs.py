@@ -125,14 +125,15 @@ class TestSidebarNotices:
             plugins,
             postprocessing,
             preprocessing,
+            profiling,
             segment,
             track,
         )
 
         registered: set[str] = set()
-        for mod in (classification, features, plugins, postprocessing, preprocessing, segment, track):
+        for mod in (classification, features, plugins, postprocessing, preprocessing, profiling, segment, track):
             registered |= set(re.findall(r'start_or_attach\(\s*"([a-z_]+)"', inspect.getsource(mod)))
-        for stage in ("classify", "plugins", "postprocess"):
+        for stage in ("classify", "profiling", "plugins", "postprocess"):
             registered.add(pipeline._job_stage_name(stage))
         missing = registered - set(stage_jobs.JOB_PAGES)
         assert not missing, f"job stages without a sidebar page: {missing}"

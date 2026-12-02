@@ -359,6 +359,17 @@ cpdino = [
     "dinov3 @ git+https://github.com/facebookresearch/dinov3@346f38fee679c56a6888f91c51670fae61d364e0",
 ]
 
+# Self-supervised Cell Painting embeddings (bfs2/features/embeddings.py, emb_* params):
+# DINOv2 ViT-B16 from Abdelmoula et al., Nature Methods 2026, via the DeepCellMorpho fork.
+# The package CODE is Apache-2.0; the WEIGHTS are CC BY-NC-SA 4.0 and are never bundled --
+# `bfs models fetch-embedding dinov2_vitb16_jump` installs them with the licence notice.
+# A VCS source, so kept OUT of `all` (git needed), like `cpdino`. The fork tracks its
+# weights and embeddings in Git LFS (~16 GB): install with GIT_LFS_SKIP_SMUDGE=1.
+# Imported lazily, only when emb_enabled is TRUE.
+embeddings = [
+    "deepcellmorpho @ git+https://github.com/derekthirstrup/DeepCellMorpho@fc8715c3044769348a6aef39949e21dec8d6d724",
+]
+
 # TensorRT optimization stack (~1.5-2x faster Cellpose inference; also powers
 # the label-free TRT backend). NOT optional in practice — the installer ALWAYS
 # installs this stack on GPU installs via a dedicated post-resolve step
@@ -481,6 +492,26 @@ gui = [
 # Build standalone installer executable
 installer = [
     "pyinstaller>=6.0",
+]
+
+# --- profiling (W6)
+# Cell Painting profiling (`bfs profile`, the Profile page): copairs retrieval metrics,
+# pycytominer per-plate MAD and feature selection, UMAP maps. All BSD. The stage's
+# defaults use all three, so `bfs profile` needs this extra; imports are lazy, so the
+# rest of BFS does not.
+profiling = [
+    "copairs>=0.6",
+    "pycytominer>=1.7",
+    "umap-learn>=0.5",
+]
+
+# Harmony batch correction for the profiling stage (prof_corrections=...,harmony).
+#
+# OPT-IN ON PURPOSE — LICENSING. harmonypy is GPL-3.0-or-later. Shipping it by
+# default would make the distributed combination GPL, contradicting this project's
+# BSD-3-Clause licence (same reasoning as `czi` and `lif`). Excluded from `all`.
+harmony = [
+    "harmonypy>=0.0.9",
 ]
 
 # Simularium export for the ABP-on-sphere migration null model. Optional and

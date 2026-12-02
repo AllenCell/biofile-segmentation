@@ -37,7 +37,7 @@ def home(tmp_path):
 def test_home_shows_real_project_and_stage_status(home):
     assert not home.exception
     metrics = {metric.label: metric.value for metric in home.metric}
-    assert metrics == {"Input file": "sample.nd2", "Stages marked complete": "2/8"}
+    assert metrics == {"Input file": "sample.nd2", "Stages marked complete": "2/9"}
     assert any(home.session_state["project_root"] == caption.value for caption in home.caption)
 
 

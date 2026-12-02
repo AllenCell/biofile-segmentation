@@ -701,3 +701,13 @@ class TestTiffFolderInputs:
         assert roundtripped.kind == "subdir_per_scene"
         assert roundtripped.voxel_xy_um == pytest.approx(0.5)
         assert roundtripped.voxel_z_um == pytest.approx(2.0)
+
+
+@pytest.mark.unit
+def test_blank_plate_cells_read_as_string_dtype_na_stay_missing():
+    """``read_csv(dtype="string")`` yields ``pd.NA`` for a blank cell; it must not become the text "<NA>"."""
+    from bfs2.io.filelist_generator import _coerce_str_or_none, _is_blank
+
+    assert _is_blank(pd.NA) and _is_blank(float("nan")) and _is_blank(None) and _is_blank("  ")
+    assert not _is_blank("0012345") and not _is_blank(0)
+    assert _coerce_str_or_none(pd.NA) is None

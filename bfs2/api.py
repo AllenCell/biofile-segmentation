@@ -48,6 +48,7 @@ from .types.requests import (
     PipelineRequest,
     PluginsRequest,
     PreprocessRequest,
+    ProfilingRequest,
     SegmentationRequest,
     TrackingRequest,
     TrainingRequest,
@@ -61,6 +62,7 @@ from .types.results import (
     PipelineResult,
     PluginsResult,
     PreprocessResult,
+    ProfilingResult,
     SegmentationResult,
     TrackingResult,
     TrainingResult,
@@ -77,6 +79,7 @@ __all__ = [
     "run_tracking",
     "run_features",
     "run_classification",
+    "run_profiling",
     "run_plugins",
     "run_pipeline",
     "load_params_csv",
@@ -2858,6 +2861,15 @@ def run_features(
                     "feat_plate_metadata_csv": request.plate_metadata_csv,
                     "feat_plate_annotations": request.plate_annotations,
                     "feat_plate_annotation_columns": request.plate_annotation_columns,
+                    # --- embeddings (W5) ---
+                    "emb_enabled": request.emb_enabled,
+                    "emb_model_dir": request.emb_model_dir,
+                    "emb_models": request.emb_models,
+                    "emb_level": request.emb_level,
+                    "emb_batch_size": request.emb_batch_size,
+                    "emb_crop_size": request.emb_crop_size,
+                    "emb_channel_order": request.emb_channel_order,
+                    # --- end embeddings (W5) ---
                 }
 
                 try:
@@ -3233,6 +3245,70 @@ def run_classification(
     result.manifest_path = _write_manifest(request, result)
 
     return result
+
+
+# --- profiling (W6)
+def run_profiling(
+    request: ProfilingRequest,
+    progress_callback: ProgressCallbackType = None,
+    output_callback: OutputCallbackType = None,
+) -> ProfilingResult:
+    """
+    Run the profiling stage: well profiles, batch correction, retrieval metrics and 2-D maps.
+
+    Reads the project's feature table (``request.feature_table``, default
+    ``<output_dir>/features/features.parquet``) and writes every table under
+    ``<output_dir>/profiling/`` with a ``profiling_manifest.json``. Failures are returned as
+    ``success=False`` with the error message.
+    """
+    from .profiling.pipeline import run_profiling_pipeline
+    from .utils.context import context_scope
+    from .utils.timer import performance_timer
+
+    log = _get_logger()
+    started_at = datetime.now().isoformat()
+    start_time = time.perf_counter()
+
+    with context_scope(run_id=request.run_id, analysis_id=request.analysis_id, stage="profiling"):
+        log.info(
+            f"Starting profiling: families={list(request.feature_families)}, level={request.aggregation_level}, "
+            f"corrections={list(request.corrections)}, tasks={list(request.tasks)}"
+        )
+        _processing_log_path = _write_processing_log(request, "profiling")
+        if progress_callback:
+            progress_callback("profiling", 0, 1, "Building well profiles")
+        try:
+            with performance_timer("profiling_total"):
+                result = run_profiling_pipeline(request)
+            for row in result.metrics:
+                message = f"{row['task']}: " + (
+                    f"mAP {row['mAP']:.4f}, accuracy {row['accuracy']:.4f}, {row['n_groups']} groups"
+                    if row["status"] == "ok"
+                    else row["status"]
+                )
+                log.info(f"Profiling {message}")
+                if output_callback:
+                    output_callback(message)
+            if progress_callback:
+                progress_callback("profiling", 1, 1, f"{result.n_profiles} profiles")
+        except Exception as e:
+            log.error(f"Profiling failed: {e}")
+            result = ProfilingResult(
+                analysis_id=request.analysis_id,
+                run_id=request.run_id,
+                success=False,
+                error_message=str(e),
+            )
+        result.started_at = started_at
+        result.completed_at = datetime.now().isoformat()
+        result.duration_seconds = time.perf_counter() - start_time
+
+    _complete_processing_log(_processing_log_path, result.duration_seconds, result)
+    result.manifest_path = _write_manifest(request, result)
+    return result
+
+
+# --- end profiling (W6)
 
 
 def run_denoise_profile(request: DenoiseProfileRequest) -> DenoiseProfileResult:

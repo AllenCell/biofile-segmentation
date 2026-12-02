@@ -292,6 +292,28 @@ def test_skeleton_plate_columns_reach_every_scene_row():
             load_data._expand_paths_to_per_scene_rows(skeleton)
 
 
+def test_a_skeleton_that_cannot_be_expanded_fails_softly(monkeypatch, tmp_path):
+    """One well for a three-scene file is refused like every other load error: False plus st.error, no traceback."""
+    from contextlib import nullcontext
+
+    from bfs2.ui.streamlit_app.pages import load_data
+
+    csv_path = tmp_path / "paths.csv"
+    pd.DataFrame([{"path": "/p.nd2", "Metadata_Plate": "P1", "Metadata_Well": "A1"}]).to_csv(csv_path, index=False)
+    errors: list[str] = []
+    monkeypatch.setattr(load_data.st, "error", errors.append)
+    monkeypatch.setattr(load_data.st, "spinner", lambda *a, **k: nullcontext())
+    three = {"num_scenes": 3, "scene_names": ["A", "B", "C"]}
+    with (
+        patch.object(load_data, "safe_path_exists", return_value=True),
+        patch.object(load_data, "is_url_path", return_value=False),
+        patch.object(load_data, "get_state", return_value="nd2_direct"),
+        patch.object(load_data, "get_cached_metadata", return_value=three),
+    ):
+        assert load_data._load_file_list_csv_into_state(csv_path, show_feedback=True) is False
+    assert errors and errors[0].startswith("Could not load the file list paths.csv") and "3 scenes" in errors[0]
+
+
 @pytest.mark.unit
 def test_a_file_list_that_cannot_expand_returns_false_instead_of_raising(tmp_path, monkeypatch):
     """One Metadata_Well for a multi-scene file raises ValueError during expansion; the
