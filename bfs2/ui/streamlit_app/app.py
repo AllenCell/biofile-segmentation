@@ -20,10 +20,21 @@ from pathlib import Path
 
 import streamlit as st
 
+from .assistant_panel import (
+    consume_assistant_updates,
+    finish_assistant_press,
+    is_claude_window,
+    open_claude_window_project,
+    render_assistant_panel,
+    render_assistant_watcher,
+    render_claude_window,
+    render_page_changes,
+)
 from .examples import DOCS_BASE_URL, render_examples_page
 from .params import get_param, get_params, set_param
 from .params import load_params_csv_simple as load_params_csv
 from .params import save_params_csv_simple as save_params_csv
+from .script_control import SCRIPT_CONTROL_EXCEPTIONS, is_rerun
 from .stage_jobs import render_sidebar_jobs
 from .state import (
     STAGES,
@@ -140,6 +151,7 @@ def render_sidebar():
         if project_root != current_project:
             set_state("project_root", project_root)
             save_last_project_root(project_root)
+            st.session_state.pop("_missing_last_project_root", None)
             # Capture the loaded file list BEFORE reset_project_state() clears
             # csv_filepath. Reading it afterwards always yields None, so the new
             # project's CSV was written with an empty file_list_csv and the Load
@@ -197,6 +209,7 @@ def render_sidebar():
                     # reads the new CSV location (not the previous project's).
                     set_state("project_root", str(browse_dir))
                     save_last_project_root(str(browse_dir))
+                    st.session_state.pop("_missing_last_project_root", None)
                     # Capture before the reset clears it — see the typed-input flow.
                     carried_file_list = get_state("csv_filepath")
                     # Clear all project-specific state from previous project
@@ -380,6 +393,7 @@ def render_sidebar():
 
         if project_root:
             render_sidebar_jobs(Path(project_root), current_page=current_page)
+            render_assistant_watcher(current_page)
 
         st.divider()
 
@@ -424,6 +438,13 @@ def render_home_page():
 
     params = get_params()
     project_root = get_state("project_root", "")
+    missing = st.session_state.get("_missing_last_project_root")
+    if missing:
+        st.warning(
+            f"The last project folder was not found: {missing}. If it moved or its drive is not "
+            "connected, reconnect it and reload, or choose the folder again in the sidebar. The "
+            "project shown below is the default one, not your last project."
+        )
     with st.container(border=True):
         # `or str(project_root)`: a filesystem root has an empty .name, so the
         # heading would read "Current project:" with no identity at all.
@@ -447,6 +468,8 @@ def render_home_page():
                 set_state("current_page", "pipeline")
                 st.rerun()
         st.caption("Review enabled stages and outputs in Pipeline. Stage status does not replace visual review.")
+
+    render_assistant_panel()
 
     st.subheader("What would you like to do?")
     data_col, examples_col, results_col = st.columns(3)
@@ -686,6 +709,7 @@ def render_current_page():
     }
 
     renderer = page_renderers.get(current_page, render_home_page)
+    render_page_changes(current_page)
     renderer()
 
 
@@ -744,12 +768,22 @@ def main():
     # Initialize state
     init_state()
 
+    if is_claude_window():
+        # The Claude tab: its own session on the same process, showing only the conversation.
+        # It must not take Claude's page changes (the BFS tab follows them) or render BFS widgets.
+        open_claude_window_project()
+        get_params()
+        render_claude_window()
+        return
+
     # Configure logging
     try:
         from bfs2.utils.logging_setup import configure_logging
 
         project_root = Path(get_state("project_root", "project"))
-        configure_logging(log_dir=project_root / "logs")
+        # Log files only into a project that exists: creating logs/ made the folder, and the
+        # app then treated it as a real project and wrote a defaults CSV into it.
+        configure_logging(log_dir=project_root / "logs" if project_root.is_dir() else None)
     except Exception:
         pass
 
@@ -774,6 +808,9 @@ def main():
     # Auto-reload debug settings if enabled
     auto_reload_debug_settings()
 
+    # A page Claude opened, or parameters it saved, must land before any widget renders.
+    consume_assistant_updates()
+
     # Hydrate widget state from processing_parameters.csv BEFORE any widgets
     # render. This must happen before render_sidebar() and render_current_page()
     # so that Streamlit widgets are "born" with the correct CSV values.
@@ -786,6 +823,13 @@ def main():
 
         # Render current page
         render_current_page()
+    except SCRIPT_CONTROL_EXCEPTIONS as exc:
+        # A page that reruns before drawing Claude's button keeps the click for that next run.
+        if not is_rerun(exc):
+            finish_assistant_press()
+        raise
+    else:
+        finish_assistant_press()
     finally:
         # All widgets for this run have rendered (or rendering raised) —
         # release the on_change-write pause set by reload helpers so a

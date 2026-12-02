@@ -270,6 +270,15 @@ class CSVParityBFS2CLI:
         """
         return self._base.merge_fragments(*args, **kwargs)
 
+    def presets(self, *args: Any, **kwargs: Any) -> None:
+        """Delegate the ``presets`` list/apply command to ``BFS2CLI``.
+
+        Fire only exposes commands that are explicitly defined on the composed
+        console class, so ``__getattr__`` alone is not enough to surface this
+        command.
+        """
+        return self._base.presets(*args, **kwargs)
+
     def profile_timing(self, *args: Any, **kwargs: Any) -> None:
         """Delegate the ``profile-timing`` timelapse interval CLI to ``BFS2CLI``.
 

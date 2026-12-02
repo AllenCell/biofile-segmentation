@@ -2120,14 +2120,25 @@ def render_denoise_tab(params: dict):
         )
 
     with mcol2:
+        from bfs2.config.params_io import canonical_denoise_method
+
+        # A label written by an older project or the batch-norm tools would miss every option and
+        # fall back to the default, which Run then saves over the project's real method.
+        stored_method = st.session_state.get("denoise_method")
+        if stored_method is not None and canonical_denoise_method(stored_method) != stored_method:
+            st.session_state["denoise_method"] = canonical_denoise_method(stored_method)
         sm.radio(
             "Rescaling Method",
             "denoise_method",
             options=list(DENOISE_METHOD_DISPLAY.keys()),
-            default="dynamic",
+            default="selfcal",
             format_func=lambda x: DENOISE_METHOD_DISPLAY.get(x, x),
             horizontal=True,
-            help="Dynamic: auto-adjust per image. Constant: fixed scaling.",
+            help=(
+                "Self-calibrated (default): each position's recast is computed in one pass and held "
+                "constant across its timepoints. Dynamic: auto-adjust per image. Constant: fixed scaling "
+                "(set by Optimize contrast)."
+            ),
         )
 
     # Input source selection - use centralized options from folder_naming

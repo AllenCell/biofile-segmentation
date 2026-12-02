@@ -144,7 +144,8 @@ def test_denoise_cp3_skip_with_output_callback(tmp_path):
     exit_code, _ = denoise_cp3(
         raw_path=str(raw_file),
         output_dir=tmp_path,
-        params={"denoise_channels": "0", "denoise_skip_if_exists": "True"},
+        # With a range: without one, the parallel runner checks each (channel, timepoint) itself.
+        params={"denoise_channels": "0", "denoise_skip_if_exists": "True", "tp_range": "1-1"},
         cp3_env_name="cellpose3",
         output_callback=callback_messages.append,
     )
@@ -340,7 +341,7 @@ def test_denoise_cp3_second_chance_skip_via_metadata(tmp_path):
             output_dir=tmp_path,
             # channels_spec="all" + no channel_count → first-chance skip skipped,
             # second-chance skip reads BioImage to get C=2 then checks outputs
-            params={"denoise_channels": "all", "denoise_skip_if_exists": "True"},
+            params={"denoise_channels": "all", "denoise_skip_if_exists": "True", "tp_range": "1-1"},
             cp3_env_name="cellpose3",
             output_callback=callback_messages.append,
         )

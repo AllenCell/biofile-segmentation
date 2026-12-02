@@ -43,6 +43,10 @@ JOB_PAGES: dict[str, tuple[str, str]] = {
     "pipeline_classify": ("pipeline", "Pipeline classify stage"),
     "pipeline_plugins": ("pipeline", "Pipeline plugins stage"),
     "pipeline_postprocess": ("pipeline", "Pipeline postprocess stage"),
+    "assistant_run": ("home", "Claude's pipeline run"),
+    "assistant_tune": ("home", "Claude's tuning sweep"),
+    "assistant_preprocess": ("home", "Claude's preprocessing check"),
+    "assistant_autotune": ("home", "Claude's tracking auto-tune"),
 }
 
 #: sidebar page key -> the navigation button's label

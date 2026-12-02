@@ -301,3 +301,49 @@ def test_load_params_csv_still_degrades_on_a_malformed_file(tmp_path: Path):
     csv_path.write_text("not,a,params,table\n1,2,3,4\n", encoding="utf-8")
 
     assert load_params_csv(csv_path) == {}
+
+
+@pytest.mark.unit
+def test_load_params_csv_retries_a_file_windows_reports_missing_mid_replace(tmp_path: Path, monkeypatch):
+    """Test that a file Windows reports as missing while it is replaced is still read.
+
+    During ``os.replace`` the destination is briefly delete-pending: ``os.path.exists`` returns
+    False and ``open`` fails with access denied. An ``exists()`` pre-check returned ``{}`` from
+    that window, which is the 0-of-400-rows read Windows CI kept observing.
+    """
+    import bfs2.config.params_io as mod
+
+    csv_path = tmp_path / "processing_parameters.csv"
+    save_params_csv(csv_path, _rows(5), backup=False)
+
+    calls = {"n": 0}
+    real_read = mod.pd.read_csv
+
+    def _delete_pending(path, **kwargs):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise PermissionError(5, "Access is denied")
+        return real_read(path, **kwargs)
+
+    monkeypatch.setattr(mod.pd, "read_csv", _delete_pending)
+    monkeypatch.setattr(Path, "exists", lambda self, **kwargs: False)
+
+    assert len(mod.load_params_csv(csv_path, attempts=10, delay=0)) == 5
+
+
+@pytest.mark.unit
+def test_load_params_csv_returns_empty_for_a_missing_file_without_retrying(tmp_path: Path, monkeypatch):
+    """Test that a file that is genuinely absent is not retried."""
+    import bfs2.config.params_io as mod
+
+    calls = {"n": 0}
+    real_read = mod.pd.read_csv
+
+    def _counting(path, **kwargs):
+        calls["n"] += 1
+        return real_read(path, **kwargs)
+
+    monkeypatch.setattr(mod.pd, "read_csv", _counting)
+
+    assert mod.load_params_csv(tmp_path / "absent.csv", attempts=10, delay=0) == {}
+    assert calls["n"] == 1

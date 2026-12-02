@@ -170,15 +170,21 @@ _DEFAULT_STATE = AppState()
 _LAST_PROJECT_FILE = Path(__file__).resolve().parents[3] / ".last_project_root"
 
 
-def _load_last_project_root() -> str | None:
-    """Load the last-used project root from persistent file."""
+def _read_last_project_root() -> str | None:
+    """The last-used project root as recorded, whether or not the folder still exists."""
     try:
         if _LAST_PROJECT_FILE.exists():
-            text = _LAST_PROJECT_FILE.read_text().strip()
-            if text and Path(text).is_dir():
-                return text
+            return _LAST_PROJECT_FILE.read_text().strip() or None
     except Exception:
         pass
+    return None
+
+
+def _load_last_project_root() -> str | None:
+    """Load the last-used project root from persistent file, if that folder still exists."""
+    text = _read_last_project_root()
+    if text and Path(text).is_dir():
+        return text
     return None
 
 
@@ -212,7 +218,15 @@ def init_state() -> None:
         last_root = _load_last_project_root()
         if last_root:
             st.session_state["project_root"] = last_root
+        else:
+            # Named but gone (moved, renamed, a drive not mounted): say so rather than open an
+            # empty default project the user could mistake for theirs.
+            st.session_state["_missing_last_project_root"] = _read_last_project_root()
         st.session_state["_project_root_restored"] = True
+    # Text, like every value the sidebar's Project Root box holds: AppState's default is a Path,
+    # which the widget sync used to replace with the CSV's string and the text box cannot take.
+    if isinstance(st.session_state.get("project_root"), Path):
+        st.session_state["project_root"] = str(st.session_state["project_root"])
 
     # CSV sync paths can leave this as a comma-separated string; normalize it
     # once at app startup so stage helpers always see a list.
@@ -343,6 +357,12 @@ def _coerce_default_param_value(raw_default: str) -> Any:
     return raw_default
 
 
+#: Registry names that are also session keys the app owns. The CSV's copy is a record, not the
+#: source: syncing project_root from the CSV made a copied or moved project (whose row names its
+#: old folder) or a fresh CSV (an empty row) switch the app to another folder on startup.
+_SESSION_OWNED_PARAMS = frozenset({"project_root"})
+
+
 def sync_widget_state_from_params(params: dict[str, str]) -> None:
     """Hydrate widget state from params CSV and clear derived widget keys.
 
@@ -463,6 +483,8 @@ def sync_widget_state_from_params(params: dict[str, str]) -> None:
 
     for entry in DEFAULT_PARAMS:
         name = entry["Parameter"]
+        if name in _SESSION_OWNED_PARAMS:
+            continue
         # Use the raw string default for comma-list params so get_param
         # returns the CSV value as-is instead of trying type conversion.
         if name in _COMMA_LIST_PARAMS:
@@ -754,9 +776,12 @@ def restore_completed_stages_from_disk(project_root: Path | str | None = None) -
     # exception there takes the page down; surfaced instead, so it cannot pass
     # unnoticed.
     try:
-        from .params import set_param
+        from .params import get_params, set_param
 
-        set_param("stages_completed", ",".join(completed), save=True)
+        # Only when it differs: an identical rewrite on every project open changed the file's
+        # date and made the user's settings look freshly edited.
+        if str(get_params().get("stages_completed", "")) != ",".join(completed):
+            set_param("stages_completed", ",".join(completed), save=True)
     except Exception as exc:
         logger.error(
             "Could not write stages_completed=%r back to the parameters CSV for project %s: %s. "

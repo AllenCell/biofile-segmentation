@@ -20,7 +20,7 @@ Parameters are grouped by pipeline stage in the tables below.
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **724** — io: 21, preprocessing: 87, denoise: 50, segment: 200, track: 74, features: 90, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 34, metadata: 5, pipeline: 13, plugins: 1, postprocess: 50, state: 1_
+_Total parameters: **731** — io: 21, preprocessing: 87, denoise: 56, segment: 200, track: 74, features: 90, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 34, metadata: 5, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
 
 ## I/O & Input Selection
 
@@ -146,13 +146,13 @@ _87 parameter(s) in stage `preprocessing`._
 
 ## Denoising (Cellpose 3)
 
-_50 parameter(s) in stage `denoise`._
+_56 parameter(s) in stage `denoise`._
 
 | Parameter | Default | Description |
 |---|---|---|
 | `denoise_enabled` | `False` | Run CP3 denoising |
 | `denoise_model` | `denoise_cyto3` | Denoise model name |
-| `denoise_method` | `dynamic` | Rescaling method: dynamic or constant |
+| `denoise_method` | `selfcal` | Rescaling method: selfcal, dynamic, constant (selfcal: per-position recast computed in one pass and held across timepoints) |
 | `denoise_eval_mode` | `3d` | Evaluation mode: slice or 3d |
 | `denoise_norm` | `percentile` | Normalization: none, minmax, percentile |
 | `denoise_p_low` | `1.0` | Lower percentile |
@@ -183,6 +183,12 @@ _50 parameter(s) in stage `denoise`._
 | `denoise_stall_timeout_s` | `1800` | Denoise watchdog: kill a shard after this many seconds without output |
 | `denoise_vram_per_slot_gb` | `8.0` | Denoise sharding: VRAM budget per GPU slot in GB |
 | `denoise_cuda_visible_devices` | `_(empty)_` | Denoise subprocess CUDA_VISIBLE_DEVICES override (empty = derive from gpu_device) |
+| `selfcal_black_k` | `3.0` | Self-calibrated black point: out_min = modal background + k x background-noise sigma (higher clips more dim background) |
+| `selfcal_headroom` | `0.2` | Self-calibrated out_max headroom: out_max = masked P99.99 x (1 + headroom) (higher keeps bright mitotic nuclei below saturation) |
+| `selfcal_bright_k` | `3.0` | Self-calibrated debris mask brightness: mask = mode + k x (p90 - mode); masked objects do not set out_max |
+| `selfcal_area_max_um2` | `20.0` | Self-calibrated debris mask: largest compact bright object (um^2) excluded from out_max |
+| `selfcal_black_point_frac` | `0.1` | Self-calibrated black point cap as a fraction of out_max |
+| `selfcal_black_k_sweep` | `_(empty)_` | Comma-separated black point k values: writes one extra uint16 stack per k for inspection |
 | `denoise_recast_use_tile_levels` | `False` | Optimize-contrast recast from sidecar tile-norm levels (floor/ceiling) instead of mode/P99.99 |
 | `cp3_python` | `_(empty)_` | Cellpose 3 Python executable path (takes priority) |
 | `cp3_env_name` | `bfs2-cp3` | Environment name for CP3 |
@@ -774,7 +780,7 @@ _5 parameter(s) in stage `metadata`._
 
 ## Pipeline
 
-_13 parameter(s) in stage `pipeline`._
+_14 parameter(s) in stage `pipeline`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -791,6 +797,7 @@ _13 parameter(s) in stage `pipeline`._
 | `pipeline_force_rerun` | `False` | Force rerun ignoring existing outputs |
 | `pipeline_continue_from` | `beginning` | Resume from stage: beginning, last_completed, or stage name |
 | `pipeline_selected_scenes` | `_(empty)_` | Comma-separated scenes to process (empty = all) |
+| `recipe_id` | `_(empty)_` | Recipe or preset these processing settings came from (set when one is applied; recorded with any setting changed since in the OME-Zarr provenance) |
 
 ## Plugins
 
@@ -818,9 +825,9 @@ _50 parameter(s) in stage `postprocess`._
 | `post_export_raw` | `True` | Export raw images to Zarr |
 | `post_export_preprocessed` | `True` | Export preprocessed images to Zarr |
 | `post_export_masks` | `True` | Export segmentation masks to Zarr |
-| `post_chunk_mode` | `auto` | Chunking mode: auto, fixed, or nvme |
+| `post_chunk_mode` | `auto` | Chunking mode: auto (targets ~16 MB per chunk, fastest to read), fixed (xy_chunk/z_chunk), or nvme (one chunk per volume - fastest to write, ~7x slower to read) |
 | `post_xy_chunk` | `1024` | XY chunk size for zarr |
-| `post_z_chunk` | `64` | Z chunk size for zarr |
+| `post_z_chunk` | `8` | Z chunk size for zarr (fixed mode). 8 planes is ~14 MB on a 917x958 uint16 stack, which reads fastest |
 | `post_full_xy_chunk` | `False` | Use full XY extent as chunk size |
 | `post_full_z_chunk` | `False` | Use full Z extent as chunk size |
 | `post_clevel` | `1` | Compression level (0-5) |
@@ -829,7 +836,7 @@ _50 parameter(s) in stage `postprocess`._
 | `post_workers` | `4` | Parallel workers |
 | `post_gpu_batch_size` | `8` | Volumes per GPU batch encode (nvCOMP). Higher=faster but more VRAM. 4=safe, 8=balanced, 12=aggressive. |
 | `post_prefetch_readers` | `4` | Prefetch reader count |
-| `post_zarr_format` | `2` | Zarr format version (2 or 3) |
+| `post_zarr_format` | `2` | Zarr format version: 2 (default), or 3 to write level 0 as a shard of the source TIFF's zstd strips - much faster to write, much slower to scrub a full-resolution 3D view |
 | `post_output_dir_name` | `ZarrOut` | Output subdirectory for zarr files |
 | `post_nvcomp_devices` | `_(empty)_` | GPU devices for nvCOMP compression |
 | `post_selected_tiff_targets` | `_(empty)_` | Pipe-delimited selected folder targets for conversion |

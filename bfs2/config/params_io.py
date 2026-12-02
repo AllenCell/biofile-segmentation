@@ -112,8 +112,8 @@ def load_params_csv(csv_path: Path, *, attempts: int = 20, delay: float = 0.02) 
     ``{}`` with a warning, as before; only the transient case is retried.
     """
     params: dict[str, str] = {}
-    if not csv_path.exists():
-        return params
+    # No exists() pre-check: Windows reports a file that is being replaced (delete pending) as
+    # missing, which returned {} mid-write. A genuinely missing file raises FileNotFoundError below.
     last_os_error: OSError | None = None
     for attempt in range(max(1, attempts)):
         try:
@@ -129,6 +129,8 @@ def load_params_csv(csv_path: Path, *, attempts: int = 20, delay: float = 0.02) 
                 if param_name:
                     params[param_name] = value
             return params
+        except FileNotFoundError:
+            return {}
         except OSError as e:
             # Transient: the file is being replaced right now. Retry.
             last_os_error = e
@@ -203,7 +205,9 @@ def ensure_default_params(csv_path: Path) -> dict[str, str]:
     """Ensure parameter CSV exists with defaults, return params dict."""
     if not csv_path.exists():
         csv_path.parent.mkdir(parents=True, exist_ok=True)
-        save_params_csv(csv_path, DEFAULT_PARAMS)
+        # No timestamped copy: a dated file full of defaults beside the real one is easy to
+        # mistake for a project's saved settings.
+        save_params_csv(csv_path, DEFAULT_PARAMS, backup=False)
     return load_params_csv(csv_path)
 
 
@@ -248,6 +252,29 @@ def _infer_stage_from_name(param_name: str) -> str:
         if param_name.startswith(prefix):
             return stage
     return "custom"
+
+
+def canonical_denoise_method(value: object) -> str:
+    """The denoise_method key (selfcal, constant, dynamic) for a key or a display label.
+
+    Older projects and the batch-norm tools store labels such as "Dynamic Rescaling" and
+    "Constant Rescaling". The runners match either, but the Preprocess page's radio only knows
+    the keys and fell back to its default, which then got saved over the project's method.
+    An empty or unrecognised value is returned unchanged.
+    """
+    text = "" if value is None else str(value).strip()
+    low = text.lower()
+    if "self" in low or "per-position" in low or "per position" in low:
+        return "selfcal"
+    if "constant" in low:
+        return "constant"
+    if "dynamic" in low:
+        return "dynamic"
+    return text
+
+
+def _row_key(row: dict[str, str]) -> tuple[str, ...]:
+    return tuple(row[c] for c in PARAMS_COLUMNS)
 
 
 def migrate_params_csv(csv_path: Path) -> tuple[int, int, int]:
@@ -433,6 +460,9 @@ def migrate_params_csv(csv_path: Path) -> tuple[int, int, int]:
             if current_val not in ("2", "3", "auto"):
                 low = current_val.lower()
                 df.at[idx, "Value"] = "auto" if "auto" in low else ("3" if "v3" in low else "2")
+        elif param_name == "denoise_method":
+            # Display labels ("Dynamic Rescaling", "Constant Rescaling" from batch-norm) -> keys.
+            df.at[idx, "Value"] = canonical_denoise_method(current_val)
         elif param_name == "post_compression_backend":
             # Display label -> canonical backend token.
             if current_val not in ("blosc", "nvcomp"):
@@ -555,11 +585,15 @@ def migrate_params_csv(csv_path: Path) -> tuple[int, int, int]:
     # once (`--num-shards`), left a window where the file on disk was
     # incomplete. Healing an old config is worth a write; re-saving an
     # already-current one is not.
+    # Order-insensitive: the GUI appends new rows and migration sorts by stage, so an order-only
+    # difference rewrote the file (and dropped a dated copy beside it) on every project open.
     _after = pd.DataFrame(records).reindex(columns=PARAMS_COLUMNS).astype(str).to_dict(orient="records")
-    if _after == _before:
+    if sorted(map(_row_key, _after)) == sorted(map(_row_key, _before)):
         return (stages_updated, duplicates_removed, params_added)
 
-    save_params_csv(csv_path, records)
+    # No timestamped copy: it would hold the migrated content, identical to the file itself, and a
+    # stack of dated processing_parameters_*.csv files is easy to mistake for saved settings.
+    save_params_csv(csv_path, records, backup=False)
     return (stages_updated, duplicates_removed, params_added)
 
 

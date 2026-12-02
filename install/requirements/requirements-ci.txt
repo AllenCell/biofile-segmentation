@@ -122,6 +122,9 @@ cp_measure==0.2.0
 # Must match requirements.txt version for BFS.py import compatibility
 streamlit==1.64.0
 
+# Claude assistant (bfs2/ui/assistant): loopback MCP server + client in its tests
+mcp==2.2.0
+
 # MagicGUI for widget tests
 magicgui==0.10.2
 

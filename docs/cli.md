@@ -10,7 +10,7 @@ BFS2 installs three console scripts, defined in `pyproject.toml` `[project.scrip
 | `bfs2-cli` | `bfs2.cli_launcher:main` | Same as `bfs`, but launches with a guaranteed environment activation (used by the standalone installer's `bfs2-cli.bat` / `bfs2-cli.sh`) |
 | `bfs2-ui` | `bfs2.ui.streamlit_launcher:main` | Launch the Streamlit GUI |
 
-`bfs` covers everything below. `bfs --help` lists the top-level subcommands; the most important are `preprocess`, `segment`, `track`, `features`, `classify`, `pipeline`, `postprocess`, `batch`, `service`, `info`, `version`, `profile-timing` (measured ND2/CZI timelapse intervals), `analytics` (catalog), `query` (legacy per-project SQL), and `beaker` (cluster spec/submit).
+`bfs` covers everything below. `bfs --help` lists the top-level subcommands; the most important are `preprocess`, `segment`, `track`, `features`, `classify`, `pipeline`, `postprocess`, `batch`, `service`, `info`, `version`, `profile-timing` (measured ND2/CZI timelapse intervals), `presets` (validated recipes), `analytics` (catalog), `query` (legacy per-project SQL), and `beaker` (cluster spec/submit).
 
 ## Portable training examples
 
@@ -772,6 +772,26 @@ The legacy per-project `bfs query` command remains available for ad-hoc SQL
 on a single project's features directory.
 
 ---
+
+## Presets (validated recipes)
+
+A *recipe* is the processing settings of a successful run, saved by the Claude assistant and
+validated by you in its Claude window. Once a validated recipe has run cleanly again (at
+least two runs ok and no failures by default, set under `preset` in the store's
+`config.json`), it becomes a *preset* you can run without the assistant:
+
+```bash
+bfs presets                                                         # list them
+bfs presets --apply lumenoid_40x --params-csv project/configs/processing_parameters.csv
+bfs batch project/configs/processing_parameters.csv project/paths_csv/file_list.csv --output-dir project
+```
+
+`--apply` writes the preset's processing settings and `recipe_id` into the CSV (with a
+backup). The input, channel roles, calibration and crop box stay as they are, so set those
+for your data first. The OME-Zarr outputs of the run record the recipe, the settings changed
+since it was applied, and a digest of the parameters, under `bfs.run` in their metadata.
+The store is `~/.bfs/memory` unless `BFS_MEMORY_DIR` names another folder; see
+[the Claude assistant](claude-assistant.md#recipes-settings-reused-across-sessions).
 
 ## Timelapse interval profiling (ND2 and CZI)
 

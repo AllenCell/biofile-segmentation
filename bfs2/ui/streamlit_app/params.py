@@ -141,7 +141,18 @@ def init_params() -> dict[str, str]:
     """Initialize parameters from CSV or defaults."""
     csv_path = get_params_csv_path()
     project_root = Path(st.session_state.get("project_root", "project"))
-    ensure_default_params(csv_path)
+    if not project_root.is_dir():
+        # No project folder yet (a fresh install, or the last project's drive is not mounted):
+        # hold the defaults in memory. Writing them would leave a defaults CSV that looks like
+        # a project's settings; the file is created when the user saves or picks a project.
+        params = {row["Parameter"]: row["Value"] for row in DEFAULT_PARAMS}
+        params["project_root"] = str(project_root)
+        _remember_params(params, csv_path, project_root)
+        return params
+    # The CSV lives in the project, so its project_root row must name this folder. A copied or
+    # moved project carries the old path, which used to reach session_state through the widget
+    # sync and switch the app to that folder (writing a defaults CSV there).
+    ensure_project_dir_synced(project_root)
     # Same healing the sidebar Load button runs: a CSV carrying a legacy display
     # label (post_zarr_format "v3") otherwise reaches the widget unmatched, which
     # falls back to its first option and silently converts as v2. A failed
@@ -151,7 +162,11 @@ def init_params() -> dict[str, str]:
     except Exception:  # noqa: BLE001 - reported, then the unmigrated CSV is used
         logger.exception("Parameter CSV migration failed for %s; loading it unmigrated", csv_path)
     params = load_params_csv(csv_path)
+    _remember_params(params, csv_path, project_root)
+    return params
 
+
+def _remember_params(params: dict[str, str], csv_path: Path, project_root: Path) -> None:
     st.session_state["params"] = params
     st.session_state["params_csv_path"] = csv_path
     st.session_state["params_project_root"] = str(project_root)
@@ -160,7 +175,6 @@ def init_params() -> dict[str, str]:
     # fired during the post-reload re-render must not overwrite the freshly
     # loaded CSV. Cleared at the end of app.main().
     st.session_state["_widget_callbacks_paused"] = True
-    return params
 
 
 def ensure_project_dir_synced(
@@ -179,11 +193,14 @@ def ensure_project_dir_synced(
     configs_path = project_path / "configs"
     configs_path.mkdir(parents=True, exist_ok=True)
     csv_path = configs_path / "processing_parameters.csv"
-    ensure_default_params(csv_path)
+    current = ensure_default_params(csv_path)
     updates: dict[str, str] = {"project_root": str(project_root)}
     if file_list_csv is not None:
         updates["file_list_csv"] = str(file_list_csv)
-    update_params_in_csv(csv_path, updates, stage_hint="io")
+    # Runs on every project open: rewrite only what differs, so opening a project leaves its CSV alone.
+    changed = {k: v for k, v in updates.items() if current.get(k, "") != v}
+    if changed:
+        update_params_in_csv(csv_path, changed, stage_hint="io")
     return csv_path
 
 

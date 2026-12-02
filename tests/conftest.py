@@ -4,6 +4,7 @@ This module provides reusable fixtures for generating synthetic data,
 managing temporary directories, and providing common test parameters.
 """
 
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,23 @@ from typing import Any
 import numpy as np
 import pytest
 import tifffile
+
+
+@pytest.fixture(autouse=True)
+def _restore_main_module():
+    """Put back the real ``__main__`` after each test.
+
+    Every Streamlit script run (AppTest included) installs a fake ``__main__`` whose ``__file__`` is
+    its script, and never restores it. On Windows, multiprocessing *spawns* workers, which re-run the
+    parent's ``__main__`` from that path: a later test on the same xdist worker that starts a process
+    pool then re-executes an AppTest temp script (``NameError: name '__args' is not defined``) and
+    fails with BrokenProcessPool. Linux forks, so it never showed there.
+    """
+    main = sys.modules.get("__main__")
+    yield
+    if main is not None:
+        sys.modules["__main__"] = main
+
 
 # --- AllenCell mirror detection -------------------------------------------
 # AllenCell/biofile-segmentation is a public mirror of this repo. The sync

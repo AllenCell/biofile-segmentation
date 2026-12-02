@@ -525,6 +525,18 @@ class TestLockfileGeneration:
         assert mock_run.call_args.kwargs["timeout"] == 300
 
     @pytest.mark.unit
+    def test_compile_lock_targets_the_gil_build_and_never_writes_color(self):
+        """A free-threaded 3.14 on the machine made uv resolve the py314 locks for cp314t, which
+        pyside6 does not publish, so the whole sync failed; FORCE_COLOR wrote ANSI codes into the
+        lockfile. Both are pinned on the command line, not left to the environment."""
+        mock_result = MagicMock(returncode=0, stdout="foo==1.0\n", stderr="")
+        with patch.object(subprocess, "run", return_value=mock_result) as mock_run:
+            sync_deps.compile_lock("3.14", "x86_64-manylinux_2_34")
+        cmd = mock_run.call_args.args[0]
+        assert cmd[cmd.index("--python") + 1] == "3.14+gil"
+        assert cmd[cmd.index("--color") + 1] == "never"
+
+    @pytest.mark.unit
     def test_compile_lock_raises_on_nonzero_exit(self):
         """A non-zero uv exit should raise with stderr so CI logs are actionable
         (the script blocks the whole sync, so we can't swallow this silently)."""

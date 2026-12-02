@@ -650,6 +650,8 @@ def test_denoise_cp3_skip_if_exists_passes_channel_count(temp_output_dir, tmp_pa
         "denoise_channels": "all",
         "denoise_skip_if_exists": "True",
         "channel_count": "3",
+        # With a range: without one, the parallel runner checks each (channel, timepoint) itself.
+        "tp_range": "1-2",
     }
 
     exit_code, _ = denoise_mod.denoise_cp3(
