@@ -16,12 +16,18 @@ scipy = pytest.importorskip("scipy", reason="scipy not installed")
 # Add parent directory to path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
-# Force CPU mode for tests to avoid CUDA driver issues in CI
 import bfs2.tracking.nucleus_tracker as tracker_module
-
-tracker_module.USE_GPU = False
-
 from bfs2.tracking import Nucleus, NucleusTracker, extract_nuclei_from_mask
+
+
+@pytest.fixture(autouse=True)
+def _cpu_tracking(monkeypatch):
+    """Force CPU mode for each test (avoids CUDA driver issues in CI), restored afterwards.
+
+    Assigning it at import time never undid it, so the GPU path stayed off for every later
+    tracking test on the same xdist worker, not just this file's.
+    """
+    monkeypatch.setattr(tracker_module, "USE_GPU", False)
 
 
 @pytest.mark.unit

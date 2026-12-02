@@ -20,13 +20,20 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../.
 
 import bfs2.tracking.gap_closing as gap_closing_module
 import bfs2.tracking.nucleus_tracker as tracker_module
-
-# Force CPU mode for deterministic tests (mirrors test_nucleus_tracker.py).
-tracker_module.USE_GPU = False
-gap_closing_module.USE_GPU = False
-
 from bfs2.tracking import NucleusTracker, extract_nuclei_from_mask
 from bfs2.tracking.gap_closing import close_gaps_across_skip
+
+
+@pytest.fixture(autouse=True)
+def _cpu_tracking(monkeypatch):
+    """Force CPU mode for deterministic tests (mirrors test_nucleus_tracker.py), restored afterwards.
+
+    Assigning it at import time never undid it, so the GPU path stayed off for every later
+    tracking test on the same xdist worker, not just this file's.
+    """
+    monkeypatch.setattr(tracker_module, "USE_GPU", False)
+    monkeypatch.setattr(gap_closing_module, "USE_GPU", False)
+
 
 # ---------------------------------------------------------------------------
 # T4 — matcher aliasing / rejection (NucleusTracker)

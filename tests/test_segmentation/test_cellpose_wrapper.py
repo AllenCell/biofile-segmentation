@@ -126,10 +126,21 @@ class TestEnableCellposeVerboseLogging:
     """Tests for enable_cellpose_verbose_logging thread-safe singleton setup."""
 
     def setup_method(self):
-        """Reset global logging state before each test."""
+        """Reset global logging state before each test, remembering the real value."""
         import bfs2.segmentation.cellpose_wrapper as mod
 
+        self._saved_logging_done = mod._cellpose_logging_done
         mod._cellpose_logging_done = False
+
+    def teardown_method(self):
+        """Put the real flag back.
+
+        Without this the last test's value outlived the class: a test that left it True made every
+        later caller in the worker skip Cellpose's logging setup.
+        """
+        import bfs2.segmentation.cellpose_wrapper as mod
+
+        mod._cellpose_logging_done = self._saved_logging_done
 
     def test_sets_done_flag_on_success(self):
         """Test that _cellpose_logging_done is True after successful setup."""
