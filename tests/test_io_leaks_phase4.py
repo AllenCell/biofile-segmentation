@@ -388,6 +388,26 @@ class TestI10CziReaderPooling:
         mod.clear_czi_metadata_cache()
 
         reader = mod.CZIReader("fake.czi")
+
+        # Hold the first call's frames until all four workers are reading at once, so the
+        # pool is full before reuse is asserted. With an instant fake read, the scheduler
+        # could finish a call on one or two threads and leave a later, busier call to open
+        # more: 3 == 2 under CI load.
+        all_in = threading.Event()
+        inside: set[int] = set()
+        inside_lock = threading.Lock()
+        read_frame = reader._read_frame
+
+        def _gated_read_frame(*args, **kwargs):
+            if threading.current_thread().name.startswith("czi_") and not all_in.is_set():
+                with inside_lock:
+                    inside.add(threading.get_ident())
+                    if len(inside) == 4:
+                        all_in.set()
+                assert all_in.wait(timeout=10), "the parallel read never had four workers at once"
+            return read_frame(*args, **kwargs)
+
+        monkeypatch.setattr(reader, "_read_frame", _gated_read_frame)
         out1 = reader.read_zstack(t=0, c=0, max_workers=4)
         n_after_first = len(created)
 
@@ -397,15 +417,22 @@ class TestI10CziReaderPooling:
         for z in range(6):
             assert np.all(out1[z] == z)
 
-        # No more than primary + workers readers exist...
-        assert n_after_first <= 1 + 4
+        # Primary + one reader per worker, and never more...
+        assert n_after_first == 1 + 4
 
-        # ...and a second parallel read reuses the pool (no new readers).
+        def _rearm_gate() -> None:
+            # Ungated, a later call could finish on one reader and pass with a pool that kept only one.
+            inside.clear()
+            all_in.clear()
+
+        # ...and a second parallel read reuses all four pooled readers (no new readers).
+        _rearm_gate()
         out2 = reader.read_zstack(t=0, c=0, max_workers=4)
         np.testing.assert_array_equal(out2, out1)
         assert len(created) == n_after_first
 
         # Multichannel path shares the same pool.
+        _rearm_gate()
         out_mc = reader.read_zstack_multichannel(t=0, channels=[0], max_workers=4)
         np.testing.assert_array_equal(out_mc[0], out1)
         assert len(created) == n_after_first
