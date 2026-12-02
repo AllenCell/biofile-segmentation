@@ -143,19 +143,21 @@ End-to-end walkthroughs of every primary BFS2 workflow — pick one and follow i
 
 **Modality-specific training recipes**
 
+All ten recipes include portable synthetic datasets, ready-to-use file lists and parameter CSVs. Run `bfs examples prepare bfs-examples`, then `bfs examples dry-run bfs-examples` to execute and verify their CPU exercises. See the [example instructions](docs/workflows/training/index.md#run-the-follow-along-examples) for expected outputs and model stages that are not run.
+
 | Recipe | Markdown | Rendered HTML |
 |---|---|---|
 | Training overview and progress board | [view](docs/workflows/training/index.md) | [progress board](https://allencell.github.io/biofile-segmentation/latest/workflows/training/board.html) |
 | 40x 3D spinning-disk confocal — segmentation and tracking | [view](docs/workflows/training/40x-spinning-disk-seg-track.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/40x-spinning-disk-seg-track.html) |
 | Cell mitotic classification | [view](docs/workflows/training/mitotic-classification.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/mitotic-classification.html) |
-| Zeiss 20x label-free — segmentation, cell count, 3D epithelium thickness | [view](docs/workflows/training/zeiss-20x-labelfree-epithelium.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/zeiss-20x-labelfree-epithelium.html) |
+| Zeiss 20x label-free — segmentation, cell count, axial epithelium thickness | [view](docs/workflows/training/zeiss-20x-labelfree-epithelium.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/zeiss-20x-labelfree-epithelium.html) |
 | Label-free fine-tune — nuclei | [view](docs/workflows/training/labelfree-finetune-nuclei.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-nuclei.html) |
 | Label-free fine-tune — cell / membrane | [view](docs/workflows/training/labelfree-finetune-cell.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-cell.html) |
 | Lattice light sheet — segmentation and tracking | [view](docs/workflows/training/lls-seg-track.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/lls-seg-track.html) |
 | 3D fixed-cell immunostain analysis | [view](docs/workflows/training/fixed-cell-immunostain.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/fixed-cell-immunostain.html) |
-| 3D segmentation and cell sorting plugin | [view](docs/workflows/training/seg-cell-sorting-plugin.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/seg-cell-sorting-plugin.html) |
+| 3D segmentation and Cell Sorting Kinetics | [view](docs/workflows/training/seg-cell-sorting-plugin.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/seg-cell-sorting-plugin.html) |
 | 3D spheroid thickness pipeline with VAST export | [view](docs/workflows/training/3d-spheroid-thickness-pipeline.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/3d-spheroid-thickness-pipeline.html) |
-| Pipeline tuning — grid-search any parameter with `bfs tune grid` | [view](docs/workflows/training/tune-grid-search.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/tune-grid-search.html) |
+| Pipeline tuning — a reproducible segmentation parameter sweep | [view](docs/workflows/training/tune-grid-search.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/tune-grid-search.html) |
 
 **Model fine-tuning**
 
@@ -570,6 +572,7 @@ define parameters as GUI widgets and persist settings to CSV.
 | **Threshold Filter** | Global or Otsu thresholding to binary masks (widget-API example) |
 | **Mask Overlay Export** | Composite images with segmentation contour overlays (widget-API example) |
 | **Cell Sorting Kinetics** | Sorting index, cluster metrics, Moran's I for cell sorting |
+| **Epithelium Thickness** | Z-directed tissue thickness with clipped/gapped-column QC |
 | **Spheroid Fluidization Metrics** | MSD, velocity correlation, polarization, T1 rates, glassy dynamics |
 | **Spheroid Thickness Metrics** | Spheroid geometry, thickness maps, asymmetry, cell-based predictions |
 | **Spheroid Migration Null Model** | Active-Brownian-particle simulation on a sphere, as a null model for measured migration |

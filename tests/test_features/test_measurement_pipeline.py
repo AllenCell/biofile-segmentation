@@ -191,6 +191,7 @@ class TestProcessTimepointGpuDevice:
             patch("bfs2.features.measurement_pipeline.MaskReader", return_value=mask_reader),
             patch("bfs2.utils.gpu_scheduler.set_gpu_device"),
             patch("bfs2.features.measurement_pipeline._init_cupy"),
+            patch("bfs2.features.measurement_pipeline._CUPY_AVAILABLE", True),
             patch("bfs2.features.measurement_pipeline.gpu_label_reductions", return_value={}) as mock_gpu,
         ):
             process_timepoint(
@@ -243,3 +244,98 @@ class TestInitCupyPool:
             fake_cupy.cuda.set_pinned_memory_allocator.assert_not_called()
         finally:
             mp._cupy_initialized, mp._CUPY_AVAILABLE, mp._CP_MEM, mp._CP_PIN = saved
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("channel_threads", [1, 2])
+def test_cpu_pipeline_measures_sparse_labels_and_dark_centroids_without_cuda(tmp_path, monkeypatch, channel_threads):
+    """A CPU run must measure every channel, not return an ID-only success table."""
+    import tifffile
+
+    from bfs2.features import measurement_pipeline as pipeline
+
+    def unexpected_cuda():
+        pytest.fail("CPU feature extraction must not initialize CUDA")
+
+    monkeypatch.setattr(pipeline, "_init_cupy", unexpected_cuda)
+    monkeypatch.setattr(pipeline, "gpu_label_reductions", unexpected_cuda)
+    raw, masks = tmp_path / "raw", tmp_path / "masks"
+    raw.mkdir()
+    masks.mkdir()
+    mask = np.zeros((4, 6, 8), dtype=np.uint32)
+    mask[1:3, 1:3, 1:3] = 7
+    mask[1:3, 3:5, 5:7] = 1000000
+    tifffile.imwrite(masks / "mask_T0001.tif", mask, photometric="minisblack")
+    for channel, value in enumerate((10, 0)):
+        image = np.zeros_like(mask, dtype=np.uint16)
+        image[mask == 7] = value
+        image[mask == 1000000] = value * 2
+        tifffile.imwrite(raw / f"image_C{channel}_T0001.tif", image, photometric="minisblack")
+    frame = pipeline.process_timepoint(
+        t=1,
+        raw_args=(str(raw), "image_C{c}_T{t:04d}.tif", "none", 0.0, 100.0),
+        mask_args=(str(masks), "mask_T{t:04d}.tif"),
+        channels=[0, 1],
+        gpu_metrics=["voxels", "int_mean", "int_std", "centroid", "bbox", "min", "max"],
+        gpu=False,
+        channel_threads=channel_threads,
+        gpu_sema=None,
+        free_gpu_between_tp=True,
+    )
+    assert frame.object_id.tolist() == [7, 1000000]
+    assert frame.gpu_voxels_C0_nuclei.tolist() == [8, 8]
+    assert frame.gpu_int_mean_C0_nuclei.tolist() == [10, 20]
+    assert frame.gpu_int_mean_C1_nuclei.tolist() == [0, 0]
+    assert frame.gpu_int_std_C0_nuclei.tolist() == [0, 0]
+    for channel in (0, 1):
+        assert frame[f"gpu_centroid_x_C{channel}_nuclei"].tolist() == [1.5, 5.5]
+        assert frame[f"gpu_bbox_zmax_C{channel}_nuclei"].tolist() == [2, 2]
+        assert frame[f"gpu_bbox_xmin_C{channel}_nuclei"].tolist() == [1, 5]
+
+
+@pytest.mark.integration
+def test_gpu_request_without_usable_cupy_still_measures_on_cpu(tmp_path):
+    """gpu=True on a host where CuPy is unusable must fall back, not return ID-only rows.
+
+    gpu_label_reductions returns {} when CuPy is unavailable and the caller
+    iterates that dict, so gating the branch on `gpu` alone skipped the CPU
+    reductions and produced a frame with only timepoint/object_id.
+    """
+    from unittest.mock import patch
+
+    import tifffile
+
+    from bfs2.features import measurement_pipeline as pipeline
+
+    raw, masks = tmp_path / "raw", tmp_path / "masks"
+    raw.mkdir()
+    masks.mkdir()
+    mask = np.zeros((4, 6, 8), dtype=np.uint32)
+    mask[1:3, 1:3, 1:3] = 7
+    tifffile.imwrite(masks / "mask_T0001.tif", mask, photometric="minisblack")
+    image = np.zeros_like(mask, dtype=np.uint16)
+    image[mask == 7] = 10
+    tifffile.imwrite(raw / "image_C0_T0001.tif", image, photometric="minisblack")
+
+    with (
+        patch.object(pipeline, "_init_cupy"),
+        patch.object(pipeline, "_CUPY_AVAILABLE", False),
+        patch.object(pipeline, "gpu_label_reductions") as never_called,
+    ):
+        frame = pipeline.process_timepoint(
+            t=1,
+            raw_args=(str(raw), "image_C{c}_T{t:04d}.tif", "none", 0.0, 100.0),
+            mask_args=(str(masks), "mask_T{t:04d}.tif"),
+            channels=[0],
+            gpu_metrics=["voxels", "int_mean"],
+            gpu=True,
+            channel_threads=1,
+            gpu_sema=None,
+            free_gpu_between_tp=True,
+        )
+
+    never_called.assert_not_called()
+    assert frame.object_id.tolist() == [7]
+    # The measurements themselves, not just the identity columns.
+    assert frame.gpu_voxels_C0_nuclei.tolist() == [8]
+    assert frame.gpu_int_mean_C0_nuclei.tolist() == [10]

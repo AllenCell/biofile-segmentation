@@ -20,133 +20,207 @@
     <div class="eyebrow">BFS2 · training · classify · 3d+t</div>
     <h1>Cell mitotic classification</h1>
 
-    
+
     <div class="prompt-box">
       <span class="label">Outcome</span>
       Identify mitotic events frame-by-frame from a tracked nuclei timecourse, producing per-cell mitosis labels and divided-pair metadata.
-    </div>
-    
 
-    <p>A recipe layered on top of <a href="40x-spinning-disk-seg-track.html">40x spinning-disk segmentation and tracking</a>: once you have tracks, classify each nucleus per frame as <code>interphase</code> / <code>prophase</code> / <code>metaphase</code> / <code>anaphase</code> / <code>telophase</code> and stitch parent–daughter relationships.</p>
+    </div>
+
+
+    <p><a href="https://allencell.github.io/biofile-segmentation/latest/workflows/training/board.html">Training board</a> · <a href="catalog.html">All recipes</a></p>
 <h2 id="what-this-recipe-gives-you">What this recipe gives you</h2>
-<p>A per-track-per-frame classification table (<code>classification/&lt;scene&gt;_predictions.parquet</code>) with mitotic stage labels, and an updated <code>tracked/*_tracks.parquet</code> with <code>parent_track_id</code> populated where divisions were detected.</p>
+<p>A trained feature-based classifier, held-out evaluation, and per-object phase predictions that can be inspected alongside nuclear masks and trajectories. This recipe includes annotation and training; no universal pretrained <code>mitotic_v3</code> classifier is bundled.</p>
+<p>Predictions describe objects at individual timepoints. Phase order and event duration require a separately reviewed trajectory. Classification confidence is a model score, not proof that a prediction is correct.</p>
+<h2 id="follow-along-example">Follow-along example</h2>
+<p>Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>examples<span class="w"> </span>prepare<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>mitotic-classification
+bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>mitotic-classification
+</code></pre></div>
+<p>The generated <code>bfs-examples/mitotic-classification/</code> folder contains the actual OME-TIFF images, reference masks, annotations, a ready-to-use <code>paths_csv/file_list.csv</code>, and a complete <code>configs/processing_parameters.csv</code>. Paths, channels and voxel spacing are filled in for this machine. Read its <code>README.md</code> for the matching GUI steps and inspect the JSON/CSV report in <code>bfs-examples/</code> after running.</p>
+<p>Four moving nuclei over five frames plus two synthetic marker classes. The check actually trains the classifier, predicts all twenty objects and checks the tracks. These teaching labels are type_A/type_B, not genuine mitotic annotations; follow the real-data annotation and held-out validation steps below to build a mitosis classifier.</p>
+<p>All examples use <strong>generated synthetic data</strong>. The dry run executes preprocessing and reference-mask measurements plus the recipe-specific checks above. Neural segmentation, label-free inference and neural model fitting are listed as not run. Use the <a href="catalog.html#run-the-follow-along-examples">example instructions and expected results</a> before adapting the general acquisition recipe below.</p>
 <h2 id="sample-expectations">Sample expectations</h2>
+<p>Start with reviewed nuclear segmentation and features from a 3D fluorescence time series. Use <a href="40x-spinning-disk-seg-track.html">spinning-disk</a> or <a href="lls-seg-track.html">LLS</a> preparation first. Include multiple cells in each intended phase, difficult negatives, and representative image depths.</p>
 <table>
 <thead>
 <tr>
-<th>Field</th>
-<th>Expected</th>
+<th>Input</th>
+<th>Required consistency</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>File format</td>
-<td>ND2 / CZI / OME-TIFF</td>
+<td>Raw nuclear signal and masks</td>
+<td>Same scene, timepoints, and ROI</td>
 </tr>
 <tr>
-<td>Frame interval</td>
-<td>≤ 5 minutes (mitosis is fast)</td>
+<td>Feature table</td>
+<td>Same mask IDs and extraction settings used for annotation</td>
 </tr>
 <tr>
-<td>Channels</td>
-<td>H2B is required; an optional cycle-phase channel improves accuracy</td>
+<td>Annotations</td>
+<td>Class labels joined to the matching object/frame identity</td>
 </tr>
 <tr>
-<td>Pre-tuned segmentation</td>
-<td>yes — run <a href="40x-spinning-disk-seg-track.html">40x-spinning-disk-seg-track</a> first</td>
+<td>Holdout</td>
+<td>Separate scenes/specimens or trajectories, not nearby frames of a training cell</td>
 </tr>
 </tbody>
 </table>
+<p>Agree on annotation rules before labeling. Start with classes you can identify reliably; do not force ambiguous observations into a phase. The built-in mitotic template is a starting vocabulary and can be edited for the experiment.</p>
 <h2 id="starter-configuration">Starter configuration</h2>
-<p><code>configs/mitotic-classification.csv</code> extends the 40x spinning-disk CSV with the classifier turned on:</p>
-<ul>
-<li><code>class_enabled = True</code></li>
-<li><code>class_model = mitotic_v3</code> (placeholder name — replace with your fine-tuned model path)</li>
-<li><code>class_features = morphology,intensity,texture</code> (texture matters for chromosome condensation)</li>
-<li><code>track_split_on_mitosis = True</code> — tracker emits parent/daughter links instead of dropping the dividing track.</li>
-</ul>
+<p>Download the <a href="configs/mitotic-classification.csv">starter CSV</a> and import it into a <strong>new training project</strong> using the sidebar parameter import. It is a set of processing overrides; BFS supplies the remaining registered defaults. Import it <strong>before</strong> loading your acquisition, because channel and calibration cells intentionally start blank.</p>
+<p>In <strong>Load Data</strong>, select <code>/data/experiment_001.nd2</code> (or your supported file), assign the actual channel indices, inspect the scene list, and verify XY and Z sampling in micrometers. Magnification alone does not determine pixel size. Start with one scene and a bounded ROI; use a separate output project for the full run. Save the selected file list to <code>/path/to/project/paths_csv/file_list.csv</code> and the effective parameters to <code>/path/to/project/configs/processing_parameters.csv</code>.</p>
+<p>The commands below use that <strong>saved project CSV</strong>, which includes your acquisition, source-folder, and model choices. Do not run directly from the repository preset. Preserve the file list's scene/timepoint selections and inspect the exported rows before starting a batch.</p>
+<p>The starting preset saves raw channels and disables black-reference correction, attenuation correction, denoising, and intensity normalization. Enable a correction only after checking its inputs and effect, then select its resulting source explicitly in Segment and Features. <code>3d_flows</code> is the canonical 3D segmentation method; minimum size is in voxels and needs calibration on your images.</p>
+<p>The preset enables nuclear intensity, size/shape, and texture features and chooses <code>cls_model_type=random_forest</code>. <code>cls_min_confidence=0.5</code> is a starting filter to evaluate. Set <code>cls_features_file</code>, <code>cls_annotations_file</code>, and, after training, <code>cls_model_file</code> to the actual saved files.</p>
+<p>Tracking begins with geometry-based divisions. <code>track_mitosis_phenotype_validation</code> starts <strong>False</strong>. Only enable the supported phenotype-assisted controls after validating predictions and setting their predictions input in Track; there is no <code>track_split_on_mitosis</code> setting.</p>
 <h2 id="gui-walkthrough">GUI walkthrough</h2>
 <ol>
-<li><strong>Load Data, Preprocess, Segment, Features, Track</strong> — same as the 40x recipe.</li>
-<li><strong>Classify</strong> — load the CSV; pick your model file; verify the predicted-class distribution looks plausible on a small ROI before scaling up.</li>
-<li><strong>Track (re-run)</strong> — re-run with <code>track_split_on_mitosis=True</code> so the tracker uses the classification output to seed splits.</li>
-<li><strong>Save Parameters</strong> — archive the merged config; run via <code>bfs batch</code>.</li>
+<li><strong>Load Data / Preprocess / Segment:</strong> create the reviewed training subset using the upstream recipe. Save the exact sources and masks. Re-segmenting later changes object IDs and can invalidate annotations.</li>
+<li><strong>Features:</strong> extract nuclear intensity, size/shape, and texture from a fixed source and channel selection. Record the output path and inspect object identities. Texture can increase cost; test on the subset first.</li>
+<li><strong>Classify → Annotation Template:</strong> select <strong>Mitotic Stages (Default)</strong> and inspect the class definitions. Edit them if your imaging cannot distinguish all phases; record the final definitions with examples.</li>
+<li><strong>Launch Annotator:</strong> choose the same raw/image source and nuclear masks, launch the napari annotator, label representative cells, and save the annotation file. Include interphase, true mitotic examples, difficult negatives, and ambiguous cases according to your rules.</li>
+<li><strong>Training Data:</strong> load the feature and annotation files. Inspect class counts and whether annotated objects joined successfully. Resolve unmatched IDs or missing phases before training.</li>
+<li><strong>Train Model:</strong> train the random forest, inspect per-class precision/recall and the confusion matrix, and examine misclassified objects in raw images. Internal cross-validation is a development check; it does not replace a held-out specimen or trajectory evaluation.</li>
+<li><strong>Model Management:</strong> save/export the classifier and its preprocessing/feature metadata. Keep the feature schema, class definitions, and annotation version with the model.</li>
+<li><strong>Predict:</strong> select the saved model and matching feature table, run <strong>Predict All Cells</strong>, and inspect the saved predictions path. Check low-confidence objects and each class on the held-out scene before accepting the model.</li>
+<li><strong>Track / Visualize:</strong> run tracking on the same masks and inspect predictions along individual trajectories. Optionally enable supported phenotype-assisted division validation with the correct predictions input, then compare links with raw evidence. Predictions must exist before that tracking run.</li>
+<li><strong>Pipeline:</strong> save the effective configuration. Reuse a validated model on the full dataset with <code>preprocess,segment,features,classify,track</code>. Retain the held-out evaluation and reviewed failures.</li>
 </ol>
 <h2 id="cli-alternative">CLI alternative</h2>
-<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>batch<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>docs/workflows/training/configs/mitotic-classification.csv<span class="w"> </span><span class="se">\</span>
+<p>First prepare the data using the saved project configuration:</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,classify,track,postprocess<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--gpu
+<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features<span class="w"> </span>--gpu<span class="o">=</span>True
 </code></pre></div>
+<p>Use the actual feature and annotation paths saved by the GUI; the names below are explicit placeholders for those files:</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>classify<span class="w"> </span>/path/to/project/features/nuclei_features.parquet<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--annotations-path<span class="w"> </span>/path/to/project/annotations/mitosis.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span>--classifier-type<span class="w"> </span>random_forest<span class="w"> </span>--gpu<span class="o">=</span>False
+
+bfs<span class="w"> </span>classify<span class="w"> </span>/path/to/heldout/features/nuclei_features.parquet<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--model-path<span class="w"> </span>/path/to/saved/classifier.pkl<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/heldout<span class="w"> </span>--gpu<span class="o">=</span>False
+</code></pre></div>
+<p>Use the model path printed by training, not an assumed filename. The CPU flag avoids requiring a GPU classifier backend for this exercise. After setting <code>cls_model_file</code> and <code>cls_features_file</code> in the saved CSV, batch prediction/tracking is:</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span>--stages<span class="w"> </span>classify,track<span class="w"> </span>--gpu<span class="o">=</span>True
+</code></pre></div>
+<p>Do not carry a features path from another project into that run. Re-extract and revalidate if feature channels, normalization, or mask compartments change.</p>
 <h2 id="verification-checklist">Verification checklist</h2>
 <ul>
-<li>[ ] <code>classification/*_predictions.parquet</code> exists and has one row per (track, frame).</li>
-<li>[ ] Predicted-class distribution matches expectation (typically &lt;5% mitotic at any given frame for asynchronous cultures).</li>
-<li>[ ] <code>tracked/*_tracks.parquet</code> has <code>parent_track_id</code> populated for at least the obvious dividing cells in your sample.</li>
-<li>[ ] No more than 1% of frames log <code>class_low_confidence</code> warnings.</li>
+<li>[ ] Every training annotation joins to its intended mask object and frame.</li>
+<li>[ ] Class counts, annotation rules, ambiguous-case handling, and train/holdout membership are recorded.</li>
+<li>[ ] A saved model reloads and predicts the held-out feature table with the expected class names.</li>
+<li>[ ] Per-class performance and a confusion matrix are saved; rare phases are reviewed individually.</li>
+<li>[ ] Predictions preserve object/time identity and can be overlaid on the correct raw images.</li>
+<li>[ ] Low-confidence and surprising predictions are reviewed instead of silently discarded.</li>
+<li>[ ] Any phenotype-assisted tracking improvement is checked against visible divisions and false links.</li>
+<li>[ ] Annotation/model versions and effective CSV accompany the results.</li>
 </ul>
+<p>Report metrics per scene/specimen as well as overall; repeated observations of the same cell should not silently dominate the evaluation.</p>
 <h2 id="common-pitfalls">Common pitfalls</h2>
-<ul>
-<li><strong>Confusing apoptosis with metaphase</strong> — apoptotic nuclei can also condense; if your sample has apoptosis, add a fluorescent apoptosis marker or hand-curate.</li>
-<li><strong>Classifier model mismatch</strong> — the bundled model name is a placeholder; train one against your actual chromatin marker and exposure.</li>
-<li><strong>Frame interval too long</strong> — at &gt;5 min/frame, you'll miss anaphase entirely; adjust the imaging protocol if the daughter assignments look sparse.</li>
-</ul>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>High validation score but poor new-scene predictions</td>
+<td>Check train/holdout leakage and acquisition differences</td>
+</tr>
+<tr>
+<td>One phase is never predicted</td>
+<td>Inspect class support and annotation consistency</td>
+</tr>
+<tr>
+<td>Model rejects features</td>
+<td>Restore the training feature schema/source/normalization or retrain</td>
+</tr>
+<tr>
+<td>Annotation join loses rows</td>
+<td>Verify masks were not regenerated and object/time keys match</td>
+</tr>
+<tr>
+<td>Phase sequence jumps unexpectedly</td>
+<td>Inspect raw images, confidence, and trajectory identity separately</td>
+</tr>
+<tr>
+<td>No classifier-informed divisions</td>
+<td>Check the supported tracking controls and predictions input; classifying alone does not enable them</td>
+</tr>
+</tbody>
+</table>
 <h2 id="next-steps">Next steps</h2>
-<ul>
-<li>For fixed-cell mitotic indexing without time, use <a href="fixed-cell-immunostain.html">3D fixed-cell immunostain analysis</a> and gate on a phospho-histone-H3 marker.</li>
-</ul>
+<p>Use <a href="seg-cell-sorting-plugin.html">Cell Sorting Kinetics</a> for spatial relationships between two validated phenotypes. For label-free model training, keep fluorescent annotations/targets separate from predictions; see <a href="labelfree-finetune-nuclei.html">nuclei fine-tuning</a>.</p>
 
     <section class="changelog">
       <h2>Changelog for this page</h2>
-      
+
       <table>
         <thead>
           <tr><th>SHA</th><th>When</th><th>Change</th></tr>
         </thead>
         <tbody>
-          
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/4f10400f4443403d6ea3649b2c61fb8931585007">4f10400</a></td>
+            <td class="when">2026-09-07</td>
+            <td>feat(training): add runnable example packs for all ten recipes</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/eff24a865bd21013b550de6c8900dd6f3b5a188c">eff24a8</a></td>
+            <td class="when">2026-09-07</td>
+            <td>feat(training): complete recipes and implement epithelial thickness</td>
+          </tr>
+
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640">ce40187</a></td>
             <td class="when">2026-05-10</td>
             <td>fix(docs): switch rendered HTML links to GitHub Pages + fix mike alias-type (#234)</td>
           </tr>
-          
+
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/1d51be67036f658e1cb116820d2322614d880436">1d51be6</a></td>
             <td class="when">2026-05-10</td>
             <td>fix(docs): use htmlpreview.github.io for HTML links + harden Pages deploy (#231)</td>
           </tr>
-          
+
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ad42f0a1a5cab414728de6a09b3abef7319090d8">ad42f0a</a></td>
             <td class="when">2026-05-10</td>
             <td>docs(workflows): add step-by-step example workflow guides (#230)</td>
           </tr>
-          
+
         </tbody>
       </table>
-      
+
     </section>
 
     <section class="feedback">
       <h2>Living document</h2>
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
-        
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/mitotic-classification%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/mitotic-classification.html&commit=ce4018788a5b0c96bc7cbe9ac1593bb3cae62640" target="_blank" rel="noopener">Suggest changes</a>
-        
+
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/mitotic-classification%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/mitotic-classification.html&commit=4f10400f4443403d6ea3649b2c61fb8931585007" target="_blank" rel="noopener">Suggest changes</a>
+
       </div>
-      
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640"><code>ce40187</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
-      
+
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/4f10400f4443403d6ea3649b2c61fb8931585007"><code>4f10400</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+
     </section>
 
-    
+
   </main>
 
-  
+
 </div>
 
 <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Image viewer" hidden>

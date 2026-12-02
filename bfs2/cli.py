@@ -1104,6 +1104,9 @@ class BFS2CLI:
         self.beaker = BeakerCommands()
         self.analytics = AnalyticsCommands()
         self.tune = TuneCommands()
+        from .training.examples import TrainingExampleCommands
+
+        self.examples = TrainingExampleCommands()
 
     @staticmethod
     def _write_simple_processing_log(

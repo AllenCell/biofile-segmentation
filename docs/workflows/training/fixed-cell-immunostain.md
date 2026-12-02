@@ -3,77 +3,130 @@ modality: fixed-cell immunofluorescence
 magnification: 40x
 dimensions: 3D
 channels:
-  - DAPI (nuclei)
-  - 1-3 antibody channels
+- DAPI (nuclei)
+- 1-3 antibody channels
 sample_type: fixed coverslips / 96-well plates
 expected_runtime: S
 gpu_required: true
-outcome: |
-  Segment nuclei in a fixed-cell IF stack and produce intensity statistics per cell across every antibody channel — no time, no tracking.
+outcome: 'Segment nuclei in a fixed-cell IF stack and produce intensity statistics
+  per nucleus across every antibody channel — no time, no tracking.
+
+  '
 ---
 
 # 3D fixed-cell immunostain analysis
 
-<!-- bfs:md-only-banner-start -->
-> 🌐 **Prefer the styled version?** View it rendered: [interactive HTML page](https://allencell.github.io/biofile-segmentation/latest/workflows/training/fixed-cell-immunostain.html) · [training board](https://allencell.github.io/biofile-segmentation/latest/workflows/training/board.html). Live docs site at <https://allencell.github.io/biofile-segmentation/workflows/training/fixed-cell-immunostain/> after the next deploy.
-<!-- bfs:md-only-banner-end -->
-
-The simplest BFS2 recipe: one timepoint, one ROI, multiple fluorescent channels. Because there's no time component, this skips tracking entirely and runs preprocess → segment → features → postprocess.
+[Training board](https://allencell.github.io/biofile-segmentation/latest/workflows/training/board.html) · [All recipes](index.md)
 
 ## What this recipe gives you
 
-A per-cell feature table with morphology, integrated intensity, mean intensity, and standard deviation per antibody channel — directly useful for ratio plots, gating, and clustering.
+A fixed-sample workflow producing 3D nuclear instance masks and per-nucleus intensity and morphology measurements across selected antibody channels. An optional cell-mask extension measures whole-cell compartments when a suitable cell boundary signal exists.
+
+| Output | Interpretation |
+|---|---|
+| Nuclear masks in `segmented/` | Each positive label is an object in one scene |
+| Feature CSV/Parquet at the reported Features path | Intensities are measured inside the selected mask compartment |
+| Raw/mask/channel overlays | Evidence for segmentation and marker assignment |
+| Optional OME-Zarr in `ZarrOut/` | Shareable image/mask layers after Postprocess |
+
+A nuclear mask supports nuclear measurements. It does not define a whole-cell boundary, and a texture feature is not a punctum count.
+
+## Follow-along example
+
+Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.
+
+```bash
+bfs examples prepare bfs-examples --recipe fixed-cell-immunostain
+bfs examples dry-run bfs-examples --recipe fixed-cell-immunostain
+```
+
+The generated `bfs-examples/fixed-cell-immunostain/` folder contains the actual OME-TIFF images, reference masks, annotations, a ready-to-use `paths_csv/file_list.csv`, and a complete `configs/processing_parameters.csv`. Paths, channels and voxel spacing are filled in for this machine. Read its `README.md` for the matching GUI steps and inspect the JSON/CSV report in `bfs-examples/` after running.
+
+Four nuclei in a fixed volume with an alternating strong/weak marker signal. The check compares every object’s measured mean in all four channels and its physical volume directly with the source voxels.
+
+All examples use **generated synthetic data**. The dry run executes preprocessing and reference-mask measurements plus the recipe-specific checks above. Neural segmentation, label-free inference and neural model fitting are listed as not run. Use the [example instructions and expected results](index.md#run-the-follow-along-examples) before adapting the general acquisition recipe below.
 
 ## Sample expectations
 
-| Field | Expected |
-|---|---|
-| File format | ND2 / CZI / OME-TIFF |
-| Voxel size | 0.27 µm XY × 0.5 µm Z (40x typical) |
-| Channels | DAPI in channel 0; 1–3 antibody channels |
-| Sample | Fixed PFA, mounted, imaged once |
+Use a supported ND2, CZI, or OME-TIFF with a nuclear stain and one or more antibody channels. Start with one field containing negative, positive, and touching cells if available. Include appropriate experiment controls in a separate review subset.
+
+Record the nuclear channel, each marker's channel name/index, XY/Z calibration, exposure or laser settings, bit depth, and staining batch. Inspect saturation and background before interpreting intensities. Fixed data may still be a deep Z stack: whether attenuation correction is appropriate depends on depth and signal, not the absence of timepoints.
 
 ## Starter configuration
 
-`configs/fixed-cell-immunostain.csv`:
+Download the [starter CSV](configs/fixed-cell-immunostain.csv) and import it into a **new training project** using the sidebar parameter import. It is a set of processing overrides; BFS supplies the remaining registered defaults. Import it **before** loading your acquisition, because channel and calibration cells intentionally start blank.
 
-- `seg_run_nuclei = True` (DAPI as input)
-- `cp_enable_intensity = True`, `cp_enable_shape = True`, `cp_enable_texture = True` — texture matters for IF (foci, puncta).
-- `track_*` parameters omitted; the `--stages` flag in the CLI line skips tracking.
+In **Load Data**, select `/data/experiment_001.nd2` (or your supported file), assign the actual channel indices, inspect the scene list, and verify XY and Z sampling in micrometers. Magnification alone does not determine pixel size. Start with one scene and a bounded ROI; use a separate output project for the full run. Save the selected file list to `/path/to/project/paths_csv/file_list.csv` and the effective parameters to `/path/to/project/configs/processing_parameters.csv`.
+
+The commands below use that **saved project CSV**, which includes your acquisition, source-folder, and model choices. Do not run directly from the repository preset. Preserve the file list's scene/timepoint selections and inspect the exported rows before starting a batch.
+
+The starting preset saves raw channels and disables black-reference correction, attenuation correction, denoising, and intensity normalization. Enable a correction only after checking its inputs and effect, then select its resulting source explicitly in Segment and Features. `3d_flows` is the canonical 3D segmentation method; minimum size is in voxels and needs calibration on your images.
+
+The preset segments nuclei only and enables all-channel feature extraction with `cp_enable_intensity=True`, `cp_enable_sizeshape=True`, and `feat_normalize_channel=False`. Select the actual marker channels in the GUI; exclude unrelated transmitted light or unused channels from the final assay table.
+
+To measure cells, additionally set `seg_run_cyto=True`, select an appropriate cell model/channel and its source, and select both mask sets in Features. Review their alignment and compartment naming before combining tables.
 
 ## GUI walkthrough
 
-1. **Load Data** — pick the file; set DAPI as channel 0; voxel sizes from your scope.
-2. **Preprocess** — black-reference subtraction on (helpful for IF), z-attenuation off (single timepoint, less risk of bleaching artefacts).
-3. **Segment** — run on DAPI; defaults from the CSV are tuned for fixed cells.
-4. **Features** — select all relevant channels; turn texture on.
-5. **Save Parameters** and run via `bfs batch` with `--stages preprocess,segment,features,postprocess`.
+1. **Load Data:** import the preset and choose one field. Assign the nuclear and optional cell channel. Preview every marker; record saturated regions, debris, and background. Verify sampling rather than copying another microscope's values.
+2. **Preprocess:** save raw channels. Test black-reference/fixed-offset correction only with a justified reference or offset. For quantitative fluorescence, compare corrected and raw intensities and document any normalization or attenuation correction.
+3. **Segment:** select the nuclear source/model and **3D Flows**. Review isolated and touching nuclei through Z. Lowering a size cutoff may recover small objects, while raising it removes objects; neither operation by itself separates a merged nucleus.
+4. **Optional cell segmentation:** use a cell-body/membrane signal and a suitable model, then inspect filled cell masks in orthogonal views. Confirm one biological compartment is being measured and document exclusions at the field boundary.
+5. **Features → Channels:** choose the matching source and mask set(s). Select the nuclear and antibody channels, keep normalization off for the starting intensity assay, and enable intensity and size/shape measurements. Enable texture only for a defined texture question.
+6. **Features → Output Settings:** write CSV for the first field and inspect several mask IDs in a spreadsheet. Check units and channel prefixes; look for duplicate rows caused by mixing masks/sources. Choose Parquet when the dataset grows.
+7. **Visualize:** overlay masks on both the nuclear stain and marker images. Review positive and negative controls using the same processing settings and record background/saturation concerns.
+8. **Pipeline:** save parameters and file list. Run `preprocess,segment,features`; omit tracking for single-timepoint data. If sharing image layers, configure **Postprocess**, select the actual targets, and run it after checking the measurements.
 
 ## CLI alternative
 
+Use BFS from the same environment and source version as the GUI. In Bash, the backslashes below continue a command; in PowerShell, paste each command on one line.
+
 ```bash
-bfs batch \
-  docs/workflows/training/configs/fixed-cell-immunostain.csv \
+bfs tune analyze /path/to/project/configs/processing_parameters.csv \
+  --dataset-csv /path/to/project/paths_csv/file_list.csv \
+  --stages preprocess,segment,features
+
+bfs batch /path/to/project/configs/processing_parameters.csv \
   /path/to/project/paths_csv/file_list.csv \
   --output-dir /path/to/project \
-  --stages preprocess,segment,features,postprocess \
-  --gpu
+  --stages preprocess,segment,features --gpu=True
 ```
+
+Resolve reported errors first; read conditional warnings against the stages you enabled. The analyzer checks configuration and selected outputs, not biological accuracy. A successful exit must still be followed by the checklist below. After changing a completed stage, use a fresh output project, or rerun that stage **and every stage downstream of it** with `--force=True` (for example `--stages segment,features,track --force=True` after changing segmentation). `--force` clears checkpoints only for the stages named in `--stages`, so forcing the changed stage alone leaves the downstream checkpoints in place and a normal batch run resumes them — mixing new masks with stale features and tracks.
+
+After selecting export targets and saving Postprocess settings, export with:
+
+```bash
+bfs batch /path/to/project/configs/processing_parameters.csv \
+  /path/to/project/paths_csv/file_list.csv \
+  --output-dir /path/to/project --stages postprocess --gpu=True
+```
+
+Inspect `ZarrOut/` (or the configured `post_output_dir_name`) and open the resulting image/mask layers before sharing.
 
 ## Verification checklist
 
-- [ ] `features/*_features.parquet` has one row per cell with intensity columns for each antibody channel.
-- [ ] DAPI integrated intensity correlates with nuclear volume (sanity check: scatter `dapi_integrated` vs `volume` and confirm ~linear).
-- [ ] No `track_*` outputs were written (proves you correctly skipped tracking).
-- [ ] Feature counts match expectations for your wells (~few hundred to few thousand per FOV at 40x).
+- [ ] Raw images include the expected nuclear and marker channels with correct calibration.
+- [ ] Reviewed masks identify nuclei separately in dense and sparse regions without systematically dropping small true objects.
+- [ ] Each feature row can be traced to a scene, object, mask compartment, and image source.
+- [ ] Known positive/negative controls behave as expected under the same settings; saturated values are recorded.
+- [ ] Nuclear measurements are labeled as nuclear; whole-cell measurements use reviewed cell masks.
+- [ ] Units, channel names, background treatment, and normalization choices accompany exported tables.
+- [ ] Optional Zarr layers reopen with matching dimensions, scale, and mask alignment.
+
+Set assay-specific acceptance criteria using the controls. Do not interpret generic feature presence or table row count as assay validation.
 
 ## Common pitfalls
 
-- **Antibody channel bleed-through** — verify with single-stain controls before trusting per-channel intensity numbers.
-- **Out-of-focus stacks** — fixed-cell focus is set once; reject stacks where the median plane sharpness is below a hand-picked threshold.
-- **Confluent monolayers** — DAPI segmentation can over-merge in confluent epithelia. Bump `seg_min_size` and turn on `seg_enable_merged`.
+| Symptom | Action |
+|---|---|
+| Marker table looks unexpectedly uniform | Check saturation and per-channel normalization |
+| Cytoplasmic marker appears absent | Check whether the selected compartment is nuclei only |
+| Many tiny labels | Inspect debris and model suitability before increasing minimum size |
+| Dense regions have too few nuclei | Review merges and segmentation settings, not just size filtering |
+| Different batches have shifted intensities | Compare controls, acquisition settings, and staining before pooling |
+| Requested puncta count is missing | Use a separately validated spot-detection analysis; Haralick texture is not a spot count |
 
 ## Next steps
 
-- For phenotype-driven sorting on the resulting features, follow the [3D segmentation and cell sorting plugin](seg-cell-sorting-plugin.md).
-- For multi-well screens, switch the file list CSV to one row per well and run `bfs batch` against all wells in parallel.
+For a phenotype classifier, follow [mitotic classification](mitotic-classification.md) with experiment-specific classes. For spatial organization of two validated classes, continue to [Cell Sorting Kinetics](seg-cell-sorting-plugin.md). Include controls and representative overlays in the training submission.

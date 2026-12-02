@@ -70,10 +70,10 @@ TRAINING_RECIPES = [
     },
     {
         "slug": "zeiss-20x-labelfree-epithelium",
-        "title": "Zeiss 20x label-free — segmentation, cell count, 3D epithelium thickness",
+        "title": "Zeiss 20x label-free — segmentation, cell count, axial epithelium thickness",
         "modality_label": "label-free · plugin",
         "stage_class": "r-labelfree",
-        "rationale": "Label-free predictor feeding into the epithelium-thickness postprocess plugin.",
+        "rationale": "Validated nuclei/cell predictions, reviewed filled tissue masks, and axial thickness maps with coverage QC.",
     },
     {
         "slug": "labelfree-finetune-nuclei",
@@ -94,7 +94,7 @@ TRAINING_RECIPES = [
         "title": "Lattice light sheet — segmentation and tracking",
         "modality_label": "lls · 3d+t",
         "stage_class": "r-lls",
-        "rationale": "Anisotropic LLS volumes with tuned tracking radius and gap closing.",
+        "rationale": "Reconstructed LLS volumes with verified calibration, reviewed masks, and linked trajectories.",
     },
     {
         "slug": "fixed-cell-immunostain",
@@ -105,10 +105,10 @@ TRAINING_RECIPES = [
     },
     {
         "slug": "seg-cell-sorting-plugin",
-        "title": "3D segmentation and cell sorting plugin",
+        "title": "3D segmentation and Cell Sorting Kinetics",
         "modality_label": "plugin · sorting",
         "stage_class": "r-plugin",
-        "rationale": "Phenotype-driven sorting using a downstream plugin against extracted features.",
+        "rationale": "Spatial mixing of two validated classes using matched object identities and consistently calibrated centroids.",
     },
     {
         "slug": "3d-spheroid-thickness-pipeline",
@@ -119,10 +119,10 @@ TRAINING_RECIPES = [
     },
     {
         "slug": "tune-grid-search",
-        "title": "Pipeline tuning — grid-search any parameter with bfs tune grid",
-        "modality_label": "tuning · any stage",
+        "title": "Pipeline tuning — a reproducible segmentation parameter sweep",
+        "modality_label": "tuning · segmentation",
         "stage_class": "r-plugin",
-        "rationale": "Grid-search any processing parameter across a stage, score the outputs, rank, and write back the winning values.",
+        "rationale": "Sweep segmentation settings, inspect actual masks and count-based rankings, and validate the selected candidate on held-out data.",
     },
 ]
 
@@ -275,6 +275,12 @@ def rewrite_md_links_to_html(html: str, *, current_md: Path, html_targets: set[P
             if home_target in html_targets:
                 return f'href="{new_path}.html{anchor}"'
             return m.group(0)
+        # The training catalog also needs a standalone sibling page: mkdocs
+        # owns training/index.html, while raw HTML previews use catalog.html.
+        if target == (TRAINING_DIR / "index.md").resolve():
+            catalog_target = TRAINING_DIR / "catalog.html"
+            if catalog_target in html_targets:
+                return f'href="{path[:-5]}catalog.html{anchor}"'
         target_html = target.with_suffix(".html")
         if target_html in html_targets:
             return f'href="{path}.html{anchor}"'
@@ -430,8 +436,16 @@ def render_workflow_page(
     assets_root: str,
     html_targets: set[Path],
     md_filename_override: str | None = None,
+    html_rel_override: str | None = None,
 ) -> str:
-    """Render a single workflow MD to HTML using `workflow.html.j2`."""
+    """Render a single workflow MD to HTML using `workflow.html.j2`.
+
+    ``html_rel_override`` names the OUTPUT page when it is not the source
+    name with a swapped suffix -- the training catalog renders ``index.md``
+    to ``catalog.html``. Feedback links must point at the page the reader is
+    actually on, and carry that page's slug, or they land on (and are filed
+    against) ``training/index.html``, which is a different page.
+    """
     raw = md_path.read_text(encoding="utf-8")
     meta, body_md = parse_frontmatter(raw)
     body_md = strip_md_only_banners(body_md)
@@ -454,7 +468,7 @@ def render_workflow_page(
     body_html = render_markdown(body_md, current_md=md_path, html_targets=html_targets)
     changelog = git_changelog(md_path)
     md_filename = md_filename_override or md_path.relative_to(WORKFLOWS_DIR).as_posix()
-    html_rel = md_path.relative_to(WORKFLOWS_DIR).with_suffix(".html").as_posix()
+    html_rel = html_rel_override or md_path.relative_to(WORKFLOWS_DIR).with_suffix(".html").as_posix()
     page_url = f"{PAGES_BASE_URL}/{html_rel}"
     last_commit_sha = changelog[0]["sha"] if changelog else ""
     last_commit_full = changelog[0]["full_sha"] if changelog else ""
@@ -466,7 +480,7 @@ def render_workflow_page(
         aside=None,
         version=version,
         md_filename=md_filename,
-        slug=md_path.stem,
+        slug=Path(html_rel).stem,
         changelog=changelog,
         include_suggest_widget=include_suggest_widget,
         assets_root=assets_root,
@@ -574,6 +588,7 @@ def main() -> int:
         for recipe in TRAINING_RECIPES:
             html_targets.add(TRAINING_DIR / f"{recipe['slug']}.html")
         html_targets.add(TRAINING_DIR / "board.html")
+        html_targets.add(TRAINING_DIR / "catalog.html")
     # The workflows index renders to home.html (not index.html, which would
     # conflict with mkdocs's auto-render of index.md in --strict mode).
     html_targets.add(WORKFLOWS_DIR / "home.html")
@@ -615,6 +630,23 @@ def main() -> int:
             )
             targets.append((TRAINING_DIR / f"{recipe['slug']}.html", html))
 
+        targets.append(
+            (
+                TRAINING_DIR / "catalog.html",
+                render_workflow_page(
+                    TRAINING_DIR / "index.md",
+                    template=workflow_template,
+                    version=version,
+                    include_suggest_widget=True,
+                    eyebrow="BFS2 · training examples",
+                    assets_root="..",
+                    html_targets=html_targets,
+                    md_filename_override="training/index.md",
+                    html_rel_override="training/catalog.html",
+                ),
+            )
+        )
+
         # Interactive training board (recipe grid + drag-and-drop triage).
         # Lives at training/board.html so it doesn't collide with the
         # mkdocs-rendered training/index.md.
@@ -650,6 +682,8 @@ def main() -> int:
 
     failed = []
     for out_path, html in targets:
+        # Normalize whitespace-only lines left by Jinja control blocks.
+        html = re.sub(r"(?m)^[ \t]+$", "", html)
         existing = out_path.read_text(encoding="utf-8") if out_path.exists() else None
         if existing == html:
             print(f"unchanged: {out_path.relative_to(REPO_ROOT)}")

@@ -320,7 +320,10 @@ class TestLoadAndMerge:
 
         self._write_csv(
             cls_path,
-            [{"object_id": i, "timepoint": 0, "predicted_class": "A" if i < 3 else "B", "confidence": 0.9} for i in range(6)],
+            [
+                {"object_id": i, "timepoint": 0, "predicted_class": "A" if i < 3 else "B", "confidence": 0.9}
+                for i in range(6)
+            ],
         )
         self._write_csv(
             feat_path,
@@ -695,3 +698,55 @@ class TestGenerateFigures:
         assert len(paths) == 2
         assert "sorting_index_plot" in paths
         assert "dashboard" in paths
+
+
+@pytest.mark.parametrize(
+    "case", ["duplicate", "unmatched", "mixed_units", "nonfinite", "multiple_scenes", "wrong_scene"]
+)
+def test_recipe_rejects_ambiguous_sorting_inputs(tmp_path, case):
+    import pandas as pd
+
+    classification = pd.DataFrame({"object_id": [1, 2], "timepoint": [1, 1], "predicted_class": ["A", "B"]})
+    features = pd.DataFrame(
+        {"object_id": [1, 2], "timepoint": [1, 1], "centroid_z": [0, 0], "centroid_y": [0, 1], "centroid_x": [0, 1]}
+    )
+    if case == "duplicate":
+        features = pd.concat([features, features.iloc[:1]])
+    elif case == "unmatched":
+        features.loc[1, "object_id"] = 3
+    elif case == "mixed_units":
+        features = features.rename(columns={"centroid_z": "gpu_centroid_z_um"})
+    elif case == "nonfinite":
+        features.loc[0, "centroid_z"] = np.nan
+    elif case == "wrong_scene":
+        classification["scene_id"] = 0
+        features["scene_id"] = 1
+    else:
+        features["scene"] = [0, 1]
+    cpath, fpath = tmp_path / "predictions.csv", tmp_path / "features.csv"
+    classification.to_csv(cpath, index=False)
+    features.to_csv(fpath, index=False)
+    with pytest.raises(ValueError):
+        _load_and_merge(cpath, fpath, 0, "A", "B")
+
+
+def test_recipe_uses_complete_physical_coordinate_family(tmp_path):
+    import pandas as pd
+
+    classification = pd.DataFrame({"object_id": [1, 2], "timepoint": [1, 1], "predicted_class": ["A", "B"]})
+    features = pd.DataFrame(
+        {
+            "object_id": [1, 2],
+            "timepoint": [1, 1],
+            "gpu_centroid_z_um": [2, 4],
+            "gpu_centroid_y_um": [3, 5],
+            "gpu_centroid_x_um": [4, 6],
+            "gpu_centroid_z": [200, 400],
+        }
+    )
+    cpath, fpath = tmp_path / "predictions.csv", tmp_path / "features.csv"
+    classification.to_csv(cpath, index=False)
+    features.to_csv(fpath, index=False)
+    merged, _, _ = _load_and_merge(cpath, fpath, 0, "A", "B")
+    assert merged.attrs["coordinate_units"] == "um"
+    assert merged["cz"].tolist() == [2, 4]

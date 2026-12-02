@@ -3,115 +3,137 @@ modality: any (parameter tuning)
 magnification: any
 dimensions: any
 channels:
-  - any (tunes an existing config)
+- any (tunes an existing config)
 sample_type: any
 expected_runtime: M
 gpu_required: true
-outcome: |
-  Grid-search any processing parameter(s) across a single stage with `bfs tune grid`, score each combination from the actual stage outputs, rank them, and write the winning values back into a params CSV that runs identically via the GUI, `bfs batch`, and Beaker.
+outcome: Run a reproducible segmentation sweep, inspect real per-combination masks
+  and count-based rankings, and validate selected settings on held-out data.
 ---
 
-# Pipeline tuning — grid-search any parameter with `bfs tune grid`
+# Pipeline tuning — a reproducible segmentation parameter sweep
 
-<!-- bfs:md-only-banner-start -->
-> 🌐 **Prefer the styled version?** View it rendered: [interactive HTML page](https://allencell.github.io/biofile-segmentation/latest/workflows/training/tune-grid-search.html) · [training board](https://allencell.github.io/biofile-segmentation/latest/workflows/training/board.html). Live docs site at <https://allencell.github.io/biofile-segmentation/workflows/training/tune-grid-search/> after the next deploy.
-<!-- bfs:md-only-banner-end -->
-
-Unlike the modality recipes, this is a **cross-cutting** recipe: it doesn't pin one acquisition setup — it shows how to tune the one or two parameters that matter for *your* data once you already have a working config. The reference for the full engine (metrics, `bfs tune analyze`, the `/tune-pipeline` skill) is [Pipeline Tuning](../../pipeline-tuning.md); this page is the hands-on walkthrough.
+[Training board](https://allencell.github.io/biofile-segmentation/latest/workflows/training/board.html) · [All recipes](index.md)
 
 ## What this recipe gives you
 
-A ranked report (`.csv`/`.parquet`) scoring every parameter combination you swept, plus a `params_tuned.csv` with the winning values written back in — ready to run the full dataset headless. Because tuning reuses the shared `processing_parameters.csv` contract, the tuned CSV runs identically in the Streamlit GUI, local `bfs batch`, and Beaker.
+A working segmentation sweep with isolated per-combination outputs, a ranked CSV/Parquet report, and a candidate configuration to inspect in the GUI. The exercise tunes nuclear minimum size and cell-probability threshold on a small, fixed dataset.
 
-## When to use it
+The built-in metrics count objects, masks, or feature columns. They are useful for checking output and ranking a proxy; **maximizing object count does not maximize segmentation accuracy**. Selecting a biological operating point requires reviewing masks and, preferably, comparison with independent reference annotations.
 
-- You have a base config that runs, but segmentation under- or over-splits and you want to sweep `seg_nuclei_min_size` / `seg_nuclei_cellprob_threshold` / `seg_nuclei_flow_threshold` objectively instead of by eye.
-- You're onboarding a new acquisition and want a defensible starting point for one stage before committing to a full timecourse.
-- You want a reproducible, logged sweep rather than hand-editing the CSV between runs.
+## Follow-along example
+
+Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.
+
+```bash
+bfs examples prepare bfs-examples --recipe tune-grid-search
+bfs examples dry-run bfs-examples --recipe tune-grid-search
+```
+
+The generated `bfs-examples/tune-grid-search/` folder contains the actual OME-TIFF images, reference masks, annotations, a ready-to-use `paths_csv/file_list.csv`, and a complete `configs/processing_parameters.csv`. Paths, channels and voxel spacing are filled in for this machine. Read its `README.md` for the matching GUI steps and inspect the JSON/CSV report in `bfs-examples/` after running.
+
+Four nuclei in a calibrated test volume. The check measures the reference objects, expands a 3 × 3 segmentation grid and writes nine complete candidate CSVs under tuning/. It validates the candidate parameters without running nine neural segmentations. The candidates.csv score column remains empty; no winner or biological accuracy is claimed.
+
+All examples use **generated synthetic data**. The dry run executes preprocessing and reference-mask measurements plus the recipe-specific checks above. Neural segmentation, label-free inference and neural model fitting are listed as not run. Use the [example instructions and expected results](index.md#run-the-follow-along-examples) before adapting the general acquisition recipe below.
 
 ## Sample expectations
 
-| Field | Expected |
-|---|---|
-| Input | A `dataset.csv` file list (a `path` column; optional per-row `crop_*`) pointing at your volumes |
-| Base config | A params CSV that is already **valid for the stage you're tuning** (run [`bfs tune analyze`](../../pipeline-tuning.md) first) |
-| Preprocessed dir | An existing `preprocessed/` from a prior run, so only the tuned stage reruns per combo |
-| GPU | Yes — each combination runs the stage headless |
+Start from an effective project CSV that already completes segmentation on the selected files. Use one scene or a small fixed file list with representative sparse, dense, bright, and dim regions. Reserve a separate scene/specimen for final validation.
+
+Required inputs are the saved parameter CSV, exported dataset/file-list CSV, and existing `preprocessed/` tree containing the exact source selected in Segment. Use a new scratch directory for the sweep. The runner uses directory symlinks; on Windows enable the required symlink support or run the sweep in an environment where those links are available.
+
+The tuner supports `segment` and `features` stages. This exercise covers segmentation because it has a complete upstream-reuse path. Feature sweeps need their own accessible mask inputs; reusing only preprocessing does not supply segmentation masks.
 
 ## Starter configuration
 
-A starter base config is bundled at `configs/tune-grid-search.csv`. It carries the minimum for a **segment**-stage sweep using the canonical parameter keys the tuner validates against:
+Download the [starter CSV](configs/tune-grid-search.csv) and import it into a **new training project** using the sidebar parameter import. It is a set of processing overrides; BFS supplies the remaining registered defaults. Import it **before** loading your acquisition, because channel and calibration cells intentionally start blank.
 
-- `seg_run_nuclei = True`, `seg_model_nuc = cpsam`.
-- `seg_nuclei_flow_threshold`, `seg_nuclei_cellprob_threshold`, `seg_nuclei_min_size` — the three you'll most often grid.
-- `voxel_xy_um` / `voxel_z_um` / `nuclei_channel_index` — **edit these to your acquisition** before tuning.
+In **Load Data**, select `/data/experiment_001.nd2` (or your supported file), assign the actual channel indices, inspect the scene list, and verify XY and Z sampling in micrometers. Magnification alone does not determine pixel size. Start with one scene and a bounded ROI; use a separate output project for the full run. Save the selected file list to `/path/to/project/paths_csv/file_list.csv` and the effective parameters to `/path/to/project/configs/processing_parameters.csv`.
 
-Any parameter name in the grid is validated against BFS2's known keys, so a typo fails fast instead of silently tuning nothing. Unspecified parameters fall back to BFS2 defaults at load.
+The commands below use that **saved project CSV**, which includes your acquisition, source-folder, and model choices. Do not run directly from the repository preset. Preserve the file list's scene/timepoint selections and inspect the exported rows before starting a batch.
 
-## CLI walkthrough
+The starting preset saves raw channels and disables black-reference correction, attenuation correction, denoising, and intensity normalization. Enable a correction only after checking its inputs and effect, then select its resulting source explicitly in Segment and Features. `3d_flows` is the canonical 3D segmentation method; minimum size is in voxels and needs calibration on your images.
 
-Tuning is CLI-first. Sweep `seg_nuclei_min_size` across three values, scoring by object count, reusing an existing `preprocessed/` so only segmentation reruns:
+Finish a successful baseline run first and preserve its saved CSV. For this 3D exercise, keep `seg_nuclei_method=3d_flows` and the same model/channel/source for every combination. Sweep:
+
+- `seg_nuclei_min_size=50,100,200` (voxels).
+- `seg_nuclei_cellprob_threshold=-1,0,1`.
+
+This makes nine combinations. These are exploration values, not recommendations for every sample. Do not sweep settings that the selected stage/method ignores. In particular, a syntactically accepted parameter is not proof that it affects the selected segmentation method.
+
+## GUI walkthrough
+
+1. **Load Data / Preprocess:** import the starter, load and calibrate the representative scene, select the fixed ROI/timepoints, and produce the intended preprocessing source.
+2. **Segment:** run the baseline successfully and save masks and overlays. Record the visible error types you want to improve before choosing the sweep dimensions.
+3. **Save:** export the effective CSV and exact file list. Keep a copy of the baseline. The GUI configures and inspects this exercise; the sweep itself is launched with the CLI below.
+4. **Run the sweep:** use a fresh output/scratch location and inspect the command's combination count and stage name. Investigate failures before trusting the ranked report.
+5. **Visualize candidate outputs:** open the per-combination masks from the scratch directory against the same raw image. Inspect missed nuclei, merged neighbors, fragments, and border artifacts. Compare several candidates, not just the highest count.
+6. **Select a candidate:** copy the corresponding scratch configuration (or edit the baseline with that combination) into a new project. The `--write-best` file contains the metric winner and is only a candidate for review.
+7. **Held-out validation:** import the selected settings, then load a separate held-out scene and regenerate the required sources/masks. Review it using the same error categories and acceptance criteria.
+8. **Promote settings:** save the reviewed configuration, selected grid values, report, overlays, and held-out results. Continue the full pipeline only after the held-out scene passes.
+
+## CLI alternative
+
+Check the saved baseline:
 
 ```bash
-bfs tune grid \
-  docs/workflows/training/configs/tune-grid-search.csv \
-  /path/to/project/paths_csv/dataset.csv \
-  --stage segment \
-  --grid "seg_nuclei_min_size=50,150,400" \
-  --metric num_objects \
-  --reuse-preprocess /path/to/project/preprocessed \
-  --out /path/to/project/tune_segment.csv \
-  --write-best /path/to/project/configs/params_tuned.csv
+bfs tune analyze /path/to/project/configs/processing_parameters.csv \
+  --dataset-csv /path/to/project/paths_csv/file_list.csv --stages segment
 ```
 
-Sweep **two** parameters at once (cartesian product) — flow threshold × min size:
+Run the nine-combination sweep:
 
 ```bash
-bfs tune grid \
-  docs/workflows/training/configs/tune-grid-search.csv \
-  /path/to/project/paths_csv/dataset.csv \
+bfs tune grid /path/to/project/configs/processing_parameters.csv \
+  /path/to/project/paths_csv/file_list.csv \
   --stage segment \
-  --grid "seg_nuclei_flow_threshold=0,0.4; seg_nuclei_min_size=50,150" \
-  --metric num_objects \
+  --grid "seg_nuclei_min_size=50,100,200;seg_nuclei_cellprob_threshold=-1,0,1" \
+  --metric num_objects --maximize=True \
   --reuse-preprocess /path/to/project/preprocessed \
-  --out /path/to/project/tune_flow_minsize.parquet \
-  --max-combos 12
+  --scratch /path/to/project/tuning/segment_trial_01 \
+  --out /path/to/project/tuning/segment_trial_01.csv \
+  --write-best /path/to/project/configs/count_winner_candidate.csv \
+  --max-combos 9 --gpu=True
 ```
 
-### Flags that matter
+| Flag | Effect |
+|---|---|
+| `--grid` | Semicolon-separated parameter assignments; comma-separated values form a Cartesian product |
+| `--metric num_objects` | Ranks the segmentation object-count proxy |
+| `--maximize=False` | Reverses ranking; does not change what the metric measures |
+| `--reuse-preprocess` | Links existing preprocessing into each scratch project |
+| `--scratch` | Per-combination output root; use a new name to preserve previous trials |
+| `--max-combos` | Cap on executed combinations; extra combinations are logged as skipped |
+| `--timeout` | Optional seconds per combination |
+| `--write-best` | Writes the metric winner to a separate CSV for review |
 
-| Flag | Meaning |
-|------|---------|
-| `--stage` | Stage to tune. Supported today: `segment`, `features`. |
-| `--grid` | `"name=v1,v2; name2=v3,v4"` — cartesian product over **any** valid param(s). |
-| `--metric` | Quality metric. `segment`: `num_objects` (default), `total_objects`, `num_masks`. `features`: `num_objects` (rows), `num_features`. |
-| `--maximize` | Maximize (default); set `False` to minimize. |
-| `--reuse-preprocess` | Symlink an existing `preprocessed/` into each scratch run so upstream stages don't rerun — the big speedup. |
-| `--out` | Ranked report path (`.csv` or `.parquet`). |
-| `--write-best` | Write the winning values back into this params CSV. |
-| `--max-combos` | Safety cap; the run logs and stops rather than silently truncating. |
+Each combination runs only the requested stage. Omitting `--reuse-preprocess` does **not** run preprocessing for you. Failed or unscorable combinations remain in the report; the command succeeds when at least one combination is scorable, so inspect the success count.
 
-### How it works
-
-For each combination the tuner derives a params CSV (base + the combo's overrides), runs `bfs batch --stages <stage>` into an isolated scratch dir (reusing the symlinked `preprocessed/`), and scores the output artifacts — e.g. counting distinct labels in `*_cp_masks.tif`. A failed or unscorable combination is recorded with its error and skipped; one bad point never aborts the sweep.
+After visual/held-out selection, run the approved settings with the normal [GUI-to-batch workflow](../gui-to-batch.md). Do not overwrite the baseline with the count winner before review.
 
 ## Verification checklist
 
-- [ ] The ranked report at `--out` exists and lists one row per combination with a finite score.
-- [ ] The top-ranked row matches what you'd pick by eye on the QC overlay for a sample timepoint.
-- [ ] `--write-best` produced `params_tuned.csv` and the tuned keys hold the winning values.
-- [ ] `bfs tune analyze params_tuned.csv dataset.csv --stages segment --project-root <project>` reports no ERRORs.
-- [ ] Any skipped combinations in the report carry an explanatory error (not a silent blank).
+- [ ] The baseline completes with the exact source and dataset used by the sweep.
+- [ ] The printed combination count is nine and the cap does not omit intended values.
+- [ ] The report records each executed combination, its status, metric, and any error.
+- [ ] Successful combinations have actual masks in their separate scratch outputs.
+- [ ] Several ranked candidates are reviewed against identical images; more labels are not automatically judged better.
+- [ ] The selected CSV contains the intended changed values and preserves calibration/model/source choices.
+- [ ] A separate held-out scene meets the predeclared segmentation criteria.
+- [ ] Baseline, grid, report, selected configuration, reviewed overlays, and runtime are saved.
 
 ## Common pitfalls
 
-- **Tuning the wrong key** — segmentation knobs are `seg_nuclei_*` (nuclei) and `seg_cell_*` (cells), not `seg_*`. The grid rejects unknown names; check the message and use the canonical key.
-- **No `--reuse-preprocess`** — without it every combo reruns preprocessing too, turning a 3-point sweep into a long job. Always point at an existing `preprocessed/`.
-- **Grids that explode** — combinations multiply across parameters. Keep each axis to 2–4 values and set `--max-combos`.
-- **Base CSV not stage-valid** — run `bfs tune analyze` first; the grid only overrides the keys you name, so missing headless-required values still bite.
+| Symptom | Action |
+|---|---|
+| Every combination fails to find images | Check `--reuse-preprocess` and the configured source folder |
+| Feature sweep cannot find masks | Supply accessible mask inputs; preprocessing reuse alone is insufficient |
+| Counts are identical | Check whether the parameter affects this method and whether the masks actually changed |
+| Highest score is badly fragmented | The metric rewards count; select using reviewed errors/reference masks |
+| Fewer rows than expected | Check the Cartesian product, `--max-combos`, and failed runs |
+| Windows symlink error | Enable supported symlink permissions or use a compatible runner |
+| Earlier trial outputs vanished | Use a fresh scratch root for each experiment |
 
 ## Next steps
 
-- Validate before and after with [`bfs tune analyze`](../../pipeline-tuning.md) — it flags missing required values and output red flags (zero-object masks, empty feature tables).
-- Drive the whole lifecycle conversationally with the `/tune-pipeline` skill (guided setup → sweep → analyze).
-- Once a config is tuned, run a modality recipe end-to-end, e.g. [40x spinning-disk seg+track](40x-spinning-disk-seg-track.md) or [lattice light sheet](lls-seg-track.md).
+Read [Pipeline Tuning](../../pipeline-tuning.md) for the engine and supported metrics. Extend the grid only after identifying a specific remaining error; keep the holdout fixed for comparisons. Submit the selected settings and validation evidence, not just the ranked report.

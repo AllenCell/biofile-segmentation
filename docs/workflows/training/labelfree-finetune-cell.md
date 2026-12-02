@@ -40,6 +40,56 @@ So tighter boundaries come mostly from an **edge-aware loss** + **the seg-eval c
 - With `--seg-eval`, an **instance-level** accuracy report on the held-out volumes (`accuracy_vs_iou.csv`) using the project's cell Cellpose model.
 - A **raw vs preprocessed** comparison telling you whether z-attenuation is a training-data or preprocessing-pipeline property for your scope.
 
+## Follow-along example
+
+Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.
+
+```bash
+bfs examples prepare bfs-examples --recipe labelfree-finetune-cell
+bfs examples dry-run bfs-examples --recipe labelfree-finetune-cell
+```
+
+The generated `bfs-examples/labelfree-finetune-cell/` folder contains the actual OME-TIFF images, reference masks, annotations, a ready-to-use `paths_csv/file_list.csv`, and a complete `configs/processing_parameters.csv`. Paths, channels and voxel spacing are filled in for this machine. Read its `README.md` for the matching GUI steps and inspect the JSON/CSV report in `bfs-examples/` after running.
+
+Four paired brightfield/cell fluorescence volumes. The existing training command discovers channel 2 inputs and channel 1 targets, writes three training pairs, holds out example_03 and exports its reproducible recipe. It uses --init scratch with --dry-run=True to avoid requiring weights during staging; this is not a completed fine-tune.
+
+All examples use **generated synthetic data**. The dry run executes preprocessing and reference-mask measurements plus the recipe-specific checks above. Neural segmentation, label-free inference and neural model fitting are listed as not run. Use the [example instructions and expected results](index.md#run-the-follow-along-examples) before adapting the general acquisition recipe below.
+
+## Sample expectations
+
+Use paired transmitted-light and cell/membrane fluorescence volumes from the same scene, timepoint, and grid. Keep independent scenes/specimens for evaluation and retain the raw fluorescence reference. The detailed data requirements and measured experiments below explain how to choose sampling, training support, and holdouts; their measured results are evidence for those datasets, not a guarantee for a new microscope.
+
+## Starter configuration
+
+The [starter CSV](configs/labelfree-finetune-cell.csv) is a **processing-parameter preset for preparing a BFS project**, not a trainer argument file. Import it into a new project before Load Data, assign the actual brightfield, nuclei, and cell channels, verify XY/Z sampling, and save the effective project configuration. It enables raw extraction and preparation of both mask compartments for evaluation. Choose suitable segmentation models and verify the resulting masks.
+
+Training options such as `--init`, `--compartment`, `--loss`, and `--n-epochs` belong on `bfs train_labelfree`, as shown in the complete commands below. The old CSV rows named `base_model` and `use_amp` were not supported processing controls. Do not import training hyperparameters as if they configured the GUI pipeline.
+
+## GUI walkthrough
+
+1. **Load Data:** import the preparation preset, select a representative paired acquisition, assign brightfield and fluorescence channels, and check axes, spacing, and alignment. Save the file list and effective parameters.
+2. **Preprocess:** save the raw reference and prepare the target source you intend to train against. If comparing raw and corrected targets, preserve both and document the exact correction chain.
+3. **Segment:** generate and review the fluorescent reference masks with the appropriate nuclei/cell models. These are evaluation references, separate from the label-free predictions being assessed.
+4. **Visualize:** inspect paired brightfield, fluorescence, and masks at multiple depths. Exclude or separately record misaligned, clipped, saturated, or unusable examples according to a rule fixed before the comparison.
+5. **Prepare the split:** record the actual surviving scene stems used for training and holdout. Keep related observations together; do not split nearby frames of the same specimen across train and evaluation.
+6. **Train from the CLI:** run the preflight and the full training command below in the model-training environment. The GUI preparation CSV does not launch label-free training.
+7. **Deploy for inspection:** select the resulting model directory/configuration in **Preprocess → Label-Free**, run a separate held-out project, and compare predictions and resulting instance masks against its fluorescent reference. Retain the checkpoint, config, metrics, and split record.
+
+## CLI alternative
+
+First run a trainer preflight with an actual compatible initialization checkpoint and prepared project:
+
+```bash
+bfs train_labelfree --project-dirs /path/to/project \
+  --init /path/to/models/cell/model.ckpt --compartment cell \
+  --fl-source preprocessed --output-dir /path/to/training-output \
+  --model-name cell_training_trial --dry-run=True --gpu=True
+```
+
+Use the detailed **Quick start** and **exact recipe** commands below for a full run, replacing their checkpoint/project paths and holdout stems with your own. Copy the chosen command to the training record, including all loss, gate, evaluation, and stopping options. Preflight success checks data discovery; it does not complete training or validate predictions. If using class-aware oversampling, supply the matching predictions CSV and verify object identities as described below.
+
+The checkpoint determines the model architecture and default ROI when `--roi-size` is omitted. Do not pass the literal string `from-checkpoint` as a size. Confirm GPU memory use on the first training run before increasing batch size or concurrency.
+
 <a id="best-result"></a>
 
 ## Best result — and it depends which metric you need

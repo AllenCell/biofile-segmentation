@@ -3,81 +3,137 @@ modality: spinning-disk confocal
 magnification: 40x
 dimensions: 3D + time
 channels:
-  - H2B (nuclei)
-  - Membrane (optional)
+- H2B (nuclei)
+- Membrane (optional)
 sample_type: live cells
 expected_runtime: M
 gpu_required: true
-outcome: |
-  Segment nuclei in a 40x spinning-disk confocal time series and produce per-track feature tables ready for downstream analysis.
+outcome: 'Segment nuclei in a 40x spinning-disk confocal time series and produce per-track
+  feature tables ready for downstream analysis.
+
+  '
 ---
 
 # 40x 3D spinning-disk confocal — segmentation and tracking
 
-<!-- bfs:md-only-banner-start -->
-> 🌐 **Prefer the styled version?** View it rendered: [interactive HTML page](https://allencell.github.io/biofile-segmentation/latest/workflows/training/40x-spinning-disk-seg-track.html) · [training board](https://allencell.github.io/biofile-segmentation/latest/workflows/training/board.html). Live docs site at <https://allencell.github.io/biofile-segmentation/workflows/training/40x-spinning-disk-seg-track/> after the next deploy.
-<!-- bfs:md-only-banner-end -->
-
-A modality-specific recipe for the workhorse spinning-disk confocal acquisition: live cells, multiple channels, isotropic-ish XY, mild Z anisotropy, ~5–10 timepoints per minute. Everything below assumes you've completed the generic [GUI to Headless Batch](../gui-to-batch.md) walkthrough at least once.
+[Training board](https://allencell.github.io/biofile-segmentation/latest/workflows/training/board.html) · [All recipes](index.md)
 
 ## What this recipe gives you
 
-A 3D nuclei mask per timepoint, a per-track feature table with morphology and intensity, and a tracked overlay you can drop into napari for QC.
+A reproducible live-nucleus workflow from a calibrated 3D time series to instance masks, per-object measurements, and linked trajectories. The first exercise uses a short contiguous sequence containing isolated cells, crowded cells, and a division if one is present.
+
+| Deliverable | Where to inspect it |
+|---|---|
+| Extracted/corrected channel volumes | `preprocessed/<source>/<scene>/` |
+| Integer instance masks | `segmented/`, in the source/method/scene folder |
+| Feature table | The output path reported by Features (`features/` or legacy `FEATURES/`) |
+| Tracks and lineage graph | The selected tracking output folder; CSV and `tracking_graph.geff` when enabled |
+| Review evidence | Raw/mask overlays and a list of reviewed links and errors |
+
+Object labels identify instances within a frame. Track IDs link observations across frames; a count of mask labels is not a count of trajectories.
+
+## Follow-along example
+
+Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.
+
+```bash
+bfs examples prepare bfs-examples --recipe 40x-spinning-disk-seg-track
+bfs examples dry-run bfs-examples --recipe 40x-spinning-disk-seg-track
+```
+
+The generated `bfs-examples/40x-spinning-disk-seg-track/` folder contains the actual OME-TIFF images, reference masks, annotations, a ready-to-use `paths_csv/file_list.csv`, and a complete `configs/processing_parameters.csv`. Paths, channels and voxel spacing are filled in for this machine. Read its `README.md` for the matching GUI steps and inspect the JSON/CSV report in `bfs-examples/` after running.
+
+Four moving nuclei over five frames. The check requires four continuous tracks, twenty object observations and no identity switches.
+
+All examples use **generated synthetic data**. The dry run executes preprocessing and reference-mask measurements plus the recipe-specific checks above. Neural segmentation, label-free inference and neural model fitting are listed as not run. Use the [example instructions and expected results](index.md#run-the-follow-along-examples) before adapting the general acquisition recipe below.
 
 ## Sample expectations
 
-| Field | Expected |
+Use a supported ND2, CZI, or OME-TIFF with identifiable nuclear fluorescence, known Z sampling, and ordered acquisition times. Membrane-only data needs an appropriate cell segmentation workflow and cannot use nuclear channel assignments unchanged.
+
+| Record before running | Why it matters |
 |---|---|
-| File format | ND2 (Nikon) or CZI (Zeiss spinning-disk) |
-| Voxel size | 0.27 µm XY × 0.5 µm Z (typical) |
-| Channels | At least one nuclear channel (e.g. H2B-mCherry, SiR-DNA); membrane optional |
-| Timepoints | 30–500 frames |
-| File naming | `<experiment>_<scene>_<TS>.nd2` or one ND2 with multiple positions |
+| Nuclear channel index and channel name | Prevents segmenting a marker or transmitted light |
+| XY and Z spacing; reconstruction/resampling history | Determines anisotropy and physical measurements |
+| Acquisition interval and missing frames | Sets the meaning of motion and gap limits |
+| Scene identity and ROI bounds | Prevents links between independent fields |
+| GPU/model versions and model file | Makes the segmentation reproducible |
+
+Begin with 5–10 consecutive timepoints as a practical training subset, extending it if that misses the event of interest. Runtime depends on stack size, model, hardware, and correction choices; time this subset before estimating a full run.
 
 ## Starter configuration
 
-A pre-tuned `processing_parameters.csv` is bundled at `configs/40x-spinning-disk-seg-track.csv`. Key values that distinguish this recipe:
+Download the [starter CSV](configs/40x-spinning-disk-seg-track.csv) and import it into a **new training project** using the sidebar parameter import. It is a set of processing overrides; BFS supplies the remaining registered defaults. Import it **before** loading your acquisition, because channel and calibration cells intentionally start blank.
 
-- `seg_diameter = 28` — typical nucleus diameter at 40x in voxels.
-- `track_search_radius = 50` — pixels; tuned for live-cell migration speeds at 5 fpm.
-- `track_method = hybrid` — overlap when objects don't move far, Hungarian when they do.
-- Cellpose `cpsam` model with `flow_threshold = 0.4`, `cellprob_threshold = 0.0`.
+In **Load Data**, select `/data/experiment_001.nd2` (or your supported file), assign the actual channel indices, inspect the scene list, and verify XY and Z sampling in micrometers. Magnification alone does not determine pixel size. Start with one scene and a bounded ROI; use a separate output project for the full run. Save the selected file list to `/path/to/project/paths_csv/file_list.csv` and the effective parameters to `/path/to/project/configs/processing_parameters.csv`.
+
+The commands below use that **saved project CSV**, which includes your acquisition, source-folder, and model choices. Do not run directly from the repository preset. Preserve the file list's scene/timepoint selections and inspect the exported rows before starting a batch.
+
+The starting preset saves raw channels and disables black-reference correction, attenuation correction, denoising, and intensity normalization. Enable a correction only after checking its inputs and effect, then select its resulting source explicitly in Segment and Features. `3d_flows` is the canonical 3D segmentation method; minimum size is in voxels and needs calibration on your images.
+
+| Setting | Starting choice | Adjustment |
+|---|---|---|
+| `seg_run_nuclei` / `seg_run_cyto` | True / False | Start with one reviewed compartment |
+| `seg_model_nuc` | `cpsam` | Use a verified custom model when appropriate |
+| `seg_nuclei_min_size` | 100 voxels | Inspect small true nuclei before increasing |
+| `track_method` | `hybrid` | Combines the supported linking cues |
+| `track_search_radius` | `auto` | Compare estimated range with observed frame-to-frame motion |
+| `track_gap_frames` | 2 | Reduce when missing detections are rare |
+| `track_min_length` | 1 | Keep short tracks during QC; filter only after reviewing |
+
+`track_anisotropy=True` uses calibrated spacing. An explicit numeric search radius is in pixels unless physical-units mode is enabled; in that mode use the corresponding `_um` controls.
 
 ## GUI walkthrough
 
-1. **Load Data** — point at your ND2/CZI, select the nuclear channel, set voxel sizes, choose a tight ROI for tuning.
-2. **Preprocess** — enable black-reference subtraction; leave z-attenuation off unless you see depth-dependent dimming.
-3. **Segment** — load the bundled CSV, accept the defaults, run on the cropped ROI, inspect the QC overlay.
-4. **Features** — pick the nuclear channel + any other channels you want intensity stats for.
-5. **Track** — defaults from the CSV are tuned; bump `track_search_radius` if cells move > 50 px between frames.
-6. **Save Parameters** and run the full timecourse via `bfs batch`.
+1. **Load Data:** import the preset, then choose the file and project, identify the nuclear channel, and check XY/XZ/YZ views. Select the short time range and ROI without cutting off the cells being evaluated.
+2. **Preprocess:** save raw channels. Inspect the extracted first and last frames. If using a real black reference, select it and confirm channel matching; if using a fixed offset, record that choice. Compare corrections against raw before enabling them for all frames.
+3. **Segment:** select the source you actually produced, choose the nuclear model and **3D Flows**, and run the training subset. Inspect central, shallow, and deep slices. Correct merged or fragmented objects before tuning tracking.
+4. **Features:** select the nuclear mask set and the matching image source and channels. Enable intensity and size/shape; leave texture off for this exercise. Save a CSV for inspection if desired, then Parquet for larger runs. Check that a known mask label has a corresponding feature row.
+5. **Track:** select exactly that nuclear mask source and scene, enable anisotropy, and start with the preset's hybrid/auto-radius settings. Inspect the elapsed acquisition time separately from frame index. Enable division handling for dividing samples; use segmentation evidence to judge candidate parent/daughter links.
+6. **Visualize:** overlay masks and trajectories on raw signal. Follow several isolated and crowded cells from the first to last selected frame, including apparent losses, jumps, and divisions. Record each failure category before changing a setting.
+7. **Pipeline:** save parameters and the selected file list. Choose `preprocess,segment,features,track` for the full run after the short sequence passes. Classification and plugins are separate exercises.
 
 ## CLI alternative
 
+Use BFS from the same environment and source version as the GUI. In Bash, the backslashes below continue a command; in PowerShell, paste each command on one line.
+
 ```bash
-bfs batch \
-  docs/workflows/training/configs/40x-spinning-disk-seg-track.csv \
+bfs tune analyze /path/to/project/configs/processing_parameters.csv \
+  --dataset-csv /path/to/project/paths_csv/file_list.csv \
+  --stages preprocess,segment,features,track
+
+bfs batch /path/to/project/configs/processing_parameters.csv \
   /path/to/project/paths_csv/file_list.csv \
   --output-dir /path/to/project \
-  --stages preprocess,segment,features,track \
-  --gpu
+  --stages preprocess,segment,features,track --gpu=True
 ```
+
+Resolve reported errors first; read conditional warnings against the stages you enabled. The analyzer checks configuration and selected outputs, not biological accuracy. A successful exit must still be followed by the checklist below. After changing a completed stage, use a fresh output project, or rerun that stage **and every stage downstream of it** with `--force=True` (for example `--stages segment,features,track --force=True` after changing segmentation). `--force` clears checkpoints only for the stages named in `--stages`, so forcing the changed stage alone leaves the downstream checkpoints in place and a normal batch run resumes them — mixing new masks with stale features and tracks.
 
 ## Verification checklist
 
-- [ ] Mask volume per timepoint exists under `segmented/Raw_Crop_3d_flows/` and opens in napari.
-- [ ] `track_id` column populated in `tracked/*_tracks.parquet` with > 50% of objects assigned a track.
-- [ ] Median nucleus volume in the feature table is within 1.5× of your expected biology.
-- [ ] No more than 5% of timepoints log a `merge_detected` warning in the per-stage manifest.
-- [ ] `manifests/` contains one yaml per scene with the CSV's config_hash matching the bundled CSV's.
+- [ ] Every selected scene/timepoint has the expected channel volume and a nonempty mask where cells are visible.
+- [ ] Masks agree with raw nuclear boundaries in XY and XZ/YZ, including the deepest reviewed plane.
+- [ ] The feature table preserves object/frame identity and contains finite positions and plausible volumes.
+- [ ] Reviewed cells retain identity through the selected sequence; suspected jumps, merges, and splits are logged.
+- [ ] Parent/daughter links correspond to visible divisions; short tracks remain available for inspection.
+- [ ] Timepoint numbering and acquisition interval are documented before computing speeds or durations.
+- [ ] Saved CSV, file list, model identity, BFS version, elapsed time, and annotated overlays accompany the training record.
+
+Report errors as a fraction of the links or objects actually reviewed. Set an acceptance threshold for the experiment before scaling up; there is no universal track-coverage percentage that proves correctness.
 
 ## Common pitfalls
 
-- **Spinning artefacts in the first few Z slices** — crop them out via the 3D bounding box on the Load Data page rather than re-tuning preprocessing.
-- **Drift between frames** — turn on registration in postprocessing, or pre-register with your usual tool before pointing BFS2 at the data.
-- **Bright debris** — adjust `seg_min_size` upward (200–400 voxels) before retraining a model.
+| Symptom | Check and correction |
+|---|---|
+| Empty masks | Verify selected input source/channel and model before lowering probability or size thresholds |
+| Two nuclei form one object | Review segmentation; a larger tracking radius cannot separate a merged mask |
+| Frequent identity swaps | Inspect crowded regions and radius/gap limits; reduce permissive linking after fixing masks |
+| Motion appears too large in Z | Verify calibration and anisotropy on the actual reconstructed grid |
+| Short tracks disappear | Restore `track_min_length=1` during QC and review filtering choices |
+| Stage seems unchanged after editing | Check resume checkpoints and rerun only affected stages deliberately |
+| Global drift dominates movement | Correct registration upstream with a documented method, then regenerate masks and tracking |
 
 ## Next steps
 
-- For mitosis-aware tracking, follow up with the [mitotic classification recipe](mitotic-classification.md).
-- For label-free spinning-disk acquisitions, switch to [Zeiss 20x label-free](zeiss-20x-labelfree-epithelium.md).
+Add [mitotic classification](mitotic-classification.md) when phases are needed, or use [grid tuning](tune-grid-search.md) for a controlled segmentation comparison. Submit the saved configuration, reviewed subset, failure counts, and representative overlays through the training board. Completion means the checklist has been checked against your outputs.

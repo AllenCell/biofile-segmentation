@@ -297,7 +297,8 @@ def process_timepoint(
     ... )
     """
     # Initialize CuPy on first call (lazy — avoids CUDA context in main process)
-    _init_cupy()
+    if gpu:
+        _init_cupy()
 
     # Pin CuPy + PyTorch to the assigned device for this worker thread
     if gpu and gpu_device is not None:
@@ -358,7 +359,11 @@ def process_timepoint(
 
         results: dict[str, np.ndarray] = {}
 
-        if gpu and gpu_metrics:
+        # _CUPY_AVAILABLE, not just `gpu`: gpu_label_reductions returns {} when
+        # CuPy is unusable, and the caller iterates that dict, so a gpu=True run on
+        # a host without a working CuPy silently produced a frame carrying only
+        # timepoint/object_id. Fall through to the CPU reductions below instead.
+        if gpu and _CUPY_AVAILABLE and gpu_metrics:
             # Serialize all CuPy work within this process: device binding +
             # compute must not interleave across channel threads (F25). Take the
             # per-process lock FIRST, then hold the cross-process semaphore only
@@ -375,6 +380,16 @@ def process_timepoint(
                 finally:
                     if gpu_sema is not None:
                         gpu_sema.release()
+        elif gpu_metrics:
+            # Reuse the validated CPU reductions. Keep the established column
+            # names so downstream classifiers see the same schema on either device.
+            # Dense labels bound allocations even for sparse tracking IDs.
+            from .gpu_features import _cpu_label_reductions_canonical
+
+            reduced = _cpu_label_reductions_canonical(msk_seq, img, np.arange(1, len(labels_sorted) + 1), gpu_metrics)
+            g = {f"gpu_{key}": value for key, value in reduced.items()}
+
+        if gpu_metrics:
             # Add channel and compartment suffix to all metric keys
             # Format: gpu_<metric>_C<channel>_<compartment>
             for k, v in g.items():
@@ -404,7 +419,7 @@ def process_timepoint(
     finally:
         # Clear GPU pools once per timepoint (not once per channel) to avoid
         # repeated expensive reallocations when multiple channels are measured.
-        if free_gpu_between_tp and _CUPY_AVAILABLE:
+        if gpu and free_gpu_between_tp and _CUPY_AVAILABLE:
             _select_gpu_device()
             try:
                 if _CP_MEM is not None:

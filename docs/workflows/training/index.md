@@ -1,38 +1,92 @@
 # Training recipes
 
-<!-- bfs:md-only-banner-start -->
-> 🌐 **Try the interactive board.** This page ships as both Markdown (here) and an interactive HTML page with a drag-and-drop progress board — view it rendered: [training board](https://allencell.github.io/biofile-segmentation/latest/workflows/training/board.html).
-<!-- bfs:md-only-banner-end -->
+[Open the interactive training board](board.html) to record progress. The board stores progress in the current browser and can export a training record; moving a card does not run BFS or verify results.
 
-Eight BFS2 recipes: seven pinned to one acquisition setup and one analysis goal, plus a cross-cutting tuning recipe. An interactive [progress board](board.html) lives alongside this page — drag a recipe between columns as you complete training; the board persists in `localStorage` and exports a markdown record on demand.
-
-If you're new to BFS2, follow [GUI to Headless Batch](../gui-to-batch.md) first — it covers the GUI fundamentals every recipe builds on.
+Ten recipes cover acquisition preparation, segmentation, tracking, classification, label-free model training, plugin analysis, and parameter tuning. Each includes a starter processing preset, a GUI walkthrough, a CLI path, output checks, and troubleshooting. The spheroid guide also includes an illustrated/narrated example; the two model-training guides retain their detailed measured experiments.
 
 ## Recipes at a glance
 
-| Recipe | Modality | Runtime |
+| Recipe | Training result | Prerequisite |
 |---|---|---|
-| [40x 3D spinning-disk confocal — segmentation and tracking](40x-spinning-disk-seg-track.md) | confocal · 3D + time | medium |
-| [Cell mitotic classification](mitotic-classification.md) | classify · 3D + time | long |
-| [Zeiss 20x label-free — segmentation, count, epithelium thickness](zeiss-20x-labelfree-epithelium.md) | label-free · plugin | medium |
-| [Lattice light sheet — segmentation and tracking](lls-seg-track.md) | LLS · 3D + time | long |
-| [3D fixed-cell immunostain analysis](fixed-cell-immunostain.md) | fixed · multi-channel | short |
-| [3D segmentation and cell sorting plugin](seg-cell-sorting-plugin.md) | plugin · sorting | medium |
-| [3D spheroid thickness pipeline with VAST export](3d-spheroid-thickness-pipeline.md) | spheroid · plugin | medium |
-| [Pipeline tuning — grid-search any parameter](tune-grid-search.md) | tuning · any stage | medium |
+| [40x spinning-disk segmentation and tracking](40x-spinning-disk-seg-track.md) | Reviewed nuclear masks, features, and trajectories | Calibrated fluorescence time series |
+| [Mitotic classification](mitotic-classification.md) | Annotations, trained classifier, held-out predictions | Reviewed nuclear masks/features and phase examples |
+| [Zeiss 20x label-free epithelium](zeiss-20x-labelfree-epithelium.md) | Nuclear counts and axial tissue-thickness maps with QC | Compatible validated nuclei/cell predictors and filled tissue masks |
+| [Label-free fine-tuning: nuclei](labelfree-finetune-nuclei.md) | Checkpoint, training record, held-out evaluation | Paired transmitted-light/nuclear fluorescence and initialization checkpoint |
+| [Label-free fine-tuning: cell/membrane](labelfree-finetune-cell.md) | Checkpoint, training record, held-out evaluation | Paired transmitted-light/cell fluorescence and initialization checkpoint |
+| [Lattice light sheet segmentation and tracking](lls-seg-track.md) | Geometry-checked masks, features, and trajectories | Reconstructed/deskewed calibrated time series |
+| [Fixed-cell immunostain](fixed-cell-immunostain.md) | Compartment-specific intensity/morphology table | Nuclear stain, marker channels, and experiment controls |
+| [Cell Sorting Kinetics](seg-cell-sorting-plugin.md) | Per-timepoint spatial mixing metrics and plots | Two validated classes and matching centroids from one scene |
+| [Spheroid thickness and VAST export](3d-spheroid-thickness-pipeline.md) | Shell/lumen geometry, interface QC, and image export | Reviewed cell/tissue shell masks; network destination optional |
+| [Segmentation parameter sweep](tune-grid-search.md) | Ranked candidates and a held-out-validated configuration | A working baseline and reusable preprocessing |
 
-Each recipe ships with a starter `processing_parameters.csv` under `configs/` so you can bootstrap a run without re-tuning every parameter.
+Runtime labels on the board describe rough workload classes, not measured guarantees for your data. Time a representative ROI and record stack dimensions, selected stages, model, and hardware before estimating a full dataset.
+
+## Run the follow-along examples
+
+Every recipe has a small, self-contained **synthetic example dataset**, a file list and a calibrated parameter CSV. BFS generates the packs locally, so their absolute paths work on your computer without editing someone else’s drive letters. Use a BFS installation containing the `examples` command; if an older installer does not list it under `bfs --help`, update to a build containing these recipe changes.
+
+From a BFS terminal, these two single-line commands prepare and check all ten:
+
+```bash
+bfs examples prepare bfs-examples
+bfs examples dry-run bfs-examples
+```
+
+On the Windows standalone installation, use its BFS command terminal. If that installation exposes `bfs2-cli` instead of `bfs`, substitute `bfs2-cli` in both commands. Quote an output path containing spaces. To choose one recipe, append `--recipe` and its identifier from the table below to each command.
+
+Preparation refuses to overwrite an existing recipe project. A dry run repeats the CPU checks in the generated project and replaces its derived outputs, bypassing old batch checkpoints. Keep the source images, file list and parameter CSV unchanged for the reproducibility check. Generate another pack in a fresh directory when experimenting with settings or moving to another computer.
+
+Each project contains:
+
+| Path inside the recipe project | What it provides |
+|---|---|
+| `input/example_00/example_00.tif` | OME-TIFF microscopy-like data; training examples include three more volumes |
+| `paths_csv/file_list.csv` | Existing local source paths, scene selections, channel selections and frame ranges |
+| `configs/processing_parameters.csv` | Full BFS defaults plus calibrated example controls and reference-mask paths |
+| `reference_masks/nuclei/` and `reference_masks/cell/` | Known integer labels, kept separately from predictions |
+| `reference/annotations.csv` | Explicit scene, timepoint, object ID and synthetic class labels |
+| `README.md` and `example.json` | Follow-along instructions, dimensions, provenance and SHA-256 asset checksums |
+| `dry_run/` | Logs containing the exact commands and stage results |
+
+All volumes have Z=24, Y=64, X=64 and four channels: **0 nuclei, 1 cell/tissue, 2 schematic brightfield, 3 marker**. XY spacing is **0.5 µm**, Z spacing **1 µm**. Live examples have five frames, with a nominal one-minute acquisition interval; label-free training packs have four separate volumes. The examples do not need a GPU, network downloads or private model weights. Their sizes and signals are teaching fixtures, not measurements from the named microscopes.
+
+| Recipe identifier | Executed checks / expected result |
+|---|---|
+| `40x-spinning-disk-seg-track` | 20 feature rows; four uninterrupted five-frame tracks |
+| `mitotic-classification` | 20 rows, four tracks, fitted classifier and predictions for two synthetic marker classes |
+| `zeiss-20x-labelfree-epithelium` | Four nuclear objects; epithelial axial thickness 8 µm across 2,304 columns |
+| `labelfree-finetune-nuclei` | 16 feature rows; C2→C0 pairs; three training volumes with the fourth held out |
+| `labelfree-finetune-cell` | 16 feature rows; C2→C1 pairs; three training volumes with the fourth held out |
+| `lls-seg-track` | 20 feature rows; four uninterrupted five-frame tracks |
+| `fixed-cell-immunostain` | Four objects; source-verified means in all four channels and calibrated volumes |
+| `seg-cell-sorting-plugin` | Classifier plus five sorting frames, two cells per class and physical-coordinate neighbor graphs |
+| `3d-spheroid-thickness-pipeline` | One closed shell, positive lumen, known shell volume, approximately 3.5 µm wall; verified OME-Zarr export |
+| `tune-grid-search` | Four measured objects; nine validated candidate parameter CSVs, no fabricated scores |
+
+The [recorded CPU validation results](example-validation.csv) include all ten completed examples from this implementation. They are a recorded run, not a promise of identical runtimes or a substitute for running the checks on your installation. Native Windows execution remains to be checked on a build containing these changes.
+
+The parent folder receives `dry_run_all.json` and `dry_run_all.csv` (or a recipe-specific filename). Each record includes commands, elapsed time, verified outputs, errors and **not-run** items. A nonzero command exit signals failure; read the named stage log. The report never treats an ID-only feature table, missing output or failed subprocess as success.
+
+The CPU exercise uses reference masks, so **Cellpose segmentation, label-free inference and neural model fitting are not executed**. Label-free preflight uses the real `train_labelfree --init scratch --dry-run=True` path, writes its training list and exported recipe, and checks that `example_03` is excluded from training. No checkpoint or training-quality claim is produced. The simple classifier demonstration uses its teaching labels again for prediction; its result is not a held-out accuracy estimate or a validated mitosis detector. Tuning produces candidate configurations without choosing a model or winner.
+
+For the GUI, select a generated recipe project, import its completed parameter CSV and load its file list. Features and Track already point to the reference masks. Run the dry run first for the sorting exercise, then import its generated `configs/sorting_parameters.csv` to use the real predictions and selected nuclear centroids in Plugins. The spheroid preset explicitly selects extracted images, reference masks and plugin label outputs for local export; original multi-axis source TIFFs remain in `input/`.
+
+### Moving from examples to real data
+
+The acquisition guides below use their general starter presets, whose channels and calibration must be filled from your own data. Keep the generated example CSVs specific to the example images. For public microscopy, [Allen Cell downloads](https://www.allencell.org/data-downloading.html) and the [Cell Feature Explorer](https://cfe.allencell.org/) provide source data and access instructions. [Cell Tracking Challenge datasets](https://celltrackingchallenge.net/datasets/) provide their own access and usage terms; they are not copied into these packs. Record the dataset version and license, verify axes and channels, and follow each recipe’s real-data verification checklist.
 
 ## How to use a recipe
 
-1. Pick the recipe matching your acquisition modality.
-2. Open the bundled CSV in the GUI sidebar (Import Parameters CSV).
-3. Run on a small ROI to verify outputs.
-4. Copy the CSV into your project's `configs/` folder, edit any fields specific to your dataset.
-5. Run the full dataset via `bfs batch <your-csv> <file_list.csv> --output-dir <project>`.
-6. Tick off the verification checklist in the recipe page.
-7. On the HTML training board, drag the recipe card to the next column to record progress.
+1. If new to BFS, complete [GUI to Headless Batch](../gui-to-batch.md) first.
+2. Create a new training project and import the recipe's linked CSV **before Load Data**. Presets are processing overrides; BFS fills registered defaults. Channel indices and calibration are intentionally blank until checked on your acquisition.
+3. Load a small representative subset, assign channels, verify sampling and axes, and select real models/input paths where the recipe requires them. A model-dependent recipe needs those weights; a preset is not a dataset or model bundle.
+4. Follow the GUI walkthrough and inspect the stated outputs. Save the **effective project CSV** and selected file list. Use those saved files for CLI runs, rather than the unconfigured repository preset.
+5. For model-training recipes, use the processing preset to prepare data and the documented `bfs train_labelfree` commands to train. Hyperparameters are CLI arguments, not processing-CSV keys.
+6. Complete the recipe's verification checklist on your outputs, including a held-out scene when tuning or training. Preserve baseline results before a deliberate rerun.
+7. Record BFS/model versions, inputs, effective parameters, elapsed time, reviewed overlays, error counts, and unresolved limitations. Export the board record when reporting completion.
 
-## Contributing a new recipe
+The guides are implemented workflows. Dataset-specific performance remains something to measure: successful execution, a populated table, or a high object count does not by itself establish biological accuracy. New plugin measurements have analytic regression tests; real-data validation still uses the evidence described in each recipe.
 
-If your imaging setup isn't covered, see `CONTRIBUTING-WORKFLOWS.md` at the repo root for how to propose a new recipe — it's a small MD file plus a starter CSV.
+## Contributing a recipe
+
+Follow [the workflow contribution guide](https://github.com/AllenCell/biofile-segmentation/blob/main/CONTRIBUTING-WORKFLOWS.md) in the repository. Edit Markdown and presets, validate parameter names and commands, regenerate the sibling HTML and board with `python scripts/build_workflow_html.py`, and commit source and generated files together.

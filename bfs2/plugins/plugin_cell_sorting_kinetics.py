@@ -54,7 +54,7 @@ class CellSortingKineticsPlugin(BFS2Plugin):
         "autocorrelation over time from tracked + classified cells. "
         "Quantifies cadherin-mediated cell sorting dynamics in 3D spheroids."
     )
-    version = "1.0.0"
+    version = "1.1.0"
     author = "BFS2 Team"
 
     def get_widgets(self) -> list[PluginWidget]:
@@ -83,13 +83,13 @@ class CellSortingKineticsPlugin(BFS2Plugin):
             ),
             PluginWidget(
                 key="neighbor_distance",
-                label="Neighbor Distance (pixels)",
+                label="Neighbor Distance (coordinate units)",
                 widget_type="slider",
                 default=30.0,
                 min_value=5.0,
                 max_value=200.0,
                 step=5.0,
-                help="Maximum centroid-to-centroid distance to define neighbors",
+                help="Micrometers with a complete gpu_centroid_*_um triplet; otherwise voxel coordinates. See output coordinate_units.",
             ),
             PluginWidget(
                 key="min_probability",
@@ -267,6 +267,8 @@ class CellSortingKineticsPlugin(BFS2Plugin):
             results_rows.append(
                 {
                     "timepoint": int(tp),
+                    "coordinate_units": merged_df.attrs["coordinate_units"],
+                    "neighbor_distance": neighbor_distance,
                     "n_cells_total": len(tp_df),
                     "n_cells_A": n_a,
                     "n_cells_B": n_b,
@@ -332,6 +334,7 @@ class CellSortingKineticsPlugin(BFS2Plugin):
                 "sorting_index_start": first["sorting_index"],
                 "sorting_index_end": last["sorting_index"],
                 "gpu_used": use_gpu,
+                "coordinate_units": merged_df.attrs["coordinate_units"],
                 "figures_generated": n_figures,
                 "output_dir": str(layout.root),
             },
@@ -386,37 +389,54 @@ def _load_and_merge(
     else:
         feat_df = pd.read_csv(features_path)
 
-    # Detect centroid columns (gpu_centroid_*_um preferred, then gpu_centroid_*, fallback to centroid_*)
-    centroid_map = {}
-    for axis in ("z", "y", "x"):
-        gpu_um_col = f"gpu_centroid_{axis}_um"
-        gpu_col = f"gpu_centroid_{axis}"
-        std_col = f"centroid_{axis}"
-        if gpu_um_col in feat_df.columns:
-            centroid_map[gpu_um_col] = f"c{axis}"
-        elif gpu_col in feat_df.columns:
-            centroid_map[gpu_col] = f"c{axis}"
-        elif std_col in feat_df.columns:
-            centroid_map[std_col] = f"c{axis}"
-        else:
-            raise ValueError(
-                f"Features file missing centroid column for {axis}. "
-                f"Expected '{gpu_um_col}', '{gpu_col}', or '{std_col}'. "
-                f"Found columns: {list(feat_df.columns)[:20]}"
-            )
-
-    # Rename centroid columns for internal use
-    feat_df = feat_df.rename(columns=centroid_map)
-
-    # Merge on (object_id, timepoint)
+    # A recipe run is one field of view and one mask compartment. Repeated IDs
+    # would multiply rows in a many-to-many join and create false neighbors.
     merge_cols = ["object_id", "timepoint"]
-    keep_feat_cols = merge_cols + ["cz", "cy", "cx"]
+    for name, frame in (("Classification", cls_df), ("Features", feat_df)):
+        missing = set(merge_cols) - set(frame.columns)
+        if missing:
+            raise ValueError(f"{name} table missing join columns: {sorted(missing)}")
+        if frame[merge_cols].isna().any().any() or frame.duplicated(merge_cols).any():
+            raise ValueError(
+                f"{name} must have unique nonempty (object_id, timepoint) keys; select one scene and mask compartment"
+            )
+        for scene_column in ("scene", "scene_id", "scene_path", "file_stem"):
+            if scene_column in frame and frame[scene_column].nunique(dropna=False) > 1:
+                raise ValueError(f"{name} contains multiple scenes; select one scene before sorting")
+
+    for scene_column in ("scene", "scene_id", "scene_path", "file_stem"):
+        if scene_column in cls_df and scene_column in feat_df:
+            if set(cls_df[scene_column].dropna()) != set(feat_df[scene_column].dropna()):
+                raise ValueError(f"Classification and features identify different scenes in {scene_column}")
+
+    # Choose a complete coordinate family: mixing calibrated X/Y with voxel Z
+    # silently changes which cells are neighbors.
+    coordinate_units = "voxels"
+    for template, units in (("gpu_centroid_{}_um", "um"), ("gpu_centroid_{}", "voxels"), ("centroid_{}", "voxels")):
+        columns = [template.format(axis) for axis in ("z", "y", "x")]
+        if all(column in feat_df for column in columns):
+            coordinate_units = units
+            centroid_map = dict(zip(columns, ("cz", "cy", "cx"), strict=True))
+            break
+    else:
+        raise ValueError(
+            "Features file missing centroid column triplet; provide all Z/Y/X columns in the same coordinate units"
+        )
+    feat_df = feat_df.rename(columns=centroid_map)
+    if not np.isfinite(feat_df[["cz", "cy", "cx"]].to_numpy(dtype=float)).all():
+        raise ValueError("Centroid coordinates must be finite")
     merged = pd.merge(
         cls_df,
-        feat_df[keep_feat_cols],
+        feat_df[merge_cols + ["cz", "cy", "cx"]],
         on=merge_cols,
         how="inner",
+        validate="one_to_one",
     )
+    if len(merged) != len(cls_df):
+        raise ValueError(
+            "Some classified objects have no matching feature row; use predictions and features from the same masks"
+        )
+    merged.attrs["coordinate_units"] = coordinate_units
 
     if len(merged) == 0:
         raise ValueError(
@@ -442,6 +462,9 @@ def _load_and_merge(
         top_two = class_counts.index[:2].tolist()
         class_a = class_a or top_two[0]
         class_b = class_b or top_two[1]
+
+    if class_a == class_b or class_a not in class_counts or class_b not in class_counts:
+        raise ValueError("Choose two distinct classes present after confidence filtering")
 
     # Filter to only the two classes of interest
     merged = merged[merged["predicted_class"].isin([class_a, class_b])]
@@ -948,6 +971,6 @@ def _plot_dashboard(
     ax.legend(loc="best", fontsize=9)
     ax.grid(True, alpha=0.3)
 
-    fig.tight_layout(rect=[0, 0, 1, 0.96])
+    fig.tight_layout(rect=(0, 0, 1, 0.96))
     fig.savefig(out_path, dpi=dpi, bbox_inches="tight")
     plt.close(fig)
