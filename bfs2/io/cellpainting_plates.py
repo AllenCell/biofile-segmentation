@@ -9,11 +9,14 @@ Two layouts are read into one site table (:class:`PlateSites`):
 * a **folder** of per-channel TIFFs whose filenames carry well, site and channel,
   matched by a regex (:data:`FOLDER_PATTERNS`).
 
-A site is BFS's multi-channel 2-D image: each channel is read as ``(1, Y, X)``,
-exactly as a 2-D TIFF flows through every stage today. :func:`write_plate_scenes`
+A site is BFS's multi-channel image: each channel is read as ``(Z, Y, X)``, and a 2-D
+TIFF is the one-plane case, exactly as it flows through every stage today. A z-stack
+stored as one TIFF per plane (3-D Cell Painting, S-BIAD2254) lists its planes in z order
+in the channel's cell, joined by :data:`PLANE_SEPARATOR`. :func:`write_plate_scenes`
 lays the sites out as BFS scene folders (one per site, linked rather than copied
-where the filesystem allows) and writes ``plate_sites.csv``, the table
-``feat_plate_metadata_csv`` points at to put the plate columns on every object.
+where the filesystem allows; a multi-plane channel is written as one ``(Z, Y, X)`` TIFF)
+and writes ``plate_sites.csv``, the table ``feat_plate_metadata_csv`` points at to put
+the plate columns on every object.
 """
 
 from __future__ import annotations
@@ -41,6 +44,10 @@ CELLPAINTING_CHANNELS: tuple[str, ...] = ("DNA", "ER", "RNA", "AGP", "Mito")
 
 PLATE_SITES_FILENAME = "plate_sites.csv"
 
+# Joins the per-plane files of one channel of one site, in z order, inside a table cell
+# (a LoadData ``FileName_Orig<Ch>`` / ``URL_Orig<Ch>`` value, or a PlateSites channel cell).
+PLANE_SEPARATOR = "|"
+
 # Filename presets for the folder layout. Each needs a ``site`` and a ``channel``
 # group and either a ``well`` group or ``row`` + ``col`` groups; ``plate`` is optional.
 FOLDER_PATTERNS: dict[str, str] = {
@@ -60,11 +67,17 @@ class PlateSites:
     """Imaged sites of a plate: one row per site.
 
     ``table`` has the :data:`~bfs2.io.plate_metadata.PLATE_COLUMNS` (text) and one
-    column per entry of ``channels`` holding that channel's absolute TIFF path.
+    column per entry of ``channels`` holding that channel's absolute TIFF path, or, for a
+    z-stack stored as one file per plane, the plane paths in z order joined by
+    :data:`PLANE_SEPARATOR`.
     """
 
     table: pd.DataFrame
     channels: list[str]
+
+    def plane_paths(self, index: int, channel: str) -> list[str]:
+        """The files of ``channel`` at site row ``index``, one per z-plane (one for a 2-D site)."""
+        return str(self.table.at[index, channel]).split(PLANE_SEPARATOR)
 
     def __len__(self) -> int:
         return len(self.table)
@@ -130,7 +143,13 @@ def _choose_channels(available: Sequence[str], channels: Sequence[str] | None) -
 
 
 def _check_files_exist(table: pd.DataFrame, channels: Sequence[str], source: object) -> None:
-    missing = [p for c in channels for p in table[c] if not Path(win_safe_path(p)).is_file()]
+    missing = [
+        p
+        for c in channels
+        for cell in table[c]
+        for p in cell.split(PLANE_SEPARATOR)
+        if not Path(win_safe_path(p)).is_file()
+    ]
     if missing:
         raise FileNotFoundError(
             f"{len(missing)} image files listed by {source} are missing (e.g. {missing[:3]}). "
@@ -176,11 +195,17 @@ def read_load_data_csv(
         kinds = by_channel[ch]
         if {"FileName", "PathName"} <= kinds.keys():
             values = [
-                str(_resolve_image_path(str(d).rstrip("/\\") + "/" + str(f), image_root))
+                PLANE_SEPARATOR.join(
+                    str(_resolve_image_path(str(d).rstrip("/\\") + "/" + name, image_root))
+                    for name in str(f).split(PLANE_SEPARATOR)
+                )
                 for d, f in zip(df[kinds["PathName"]], df[kinds["FileName"]], strict=True)
             ]
         else:
-            values = [str(_resolve_image_path(str(u), image_root)) for u in df[kinds["URL"]]]
+            values = [
+                PLANE_SEPARATOR.join(str(_resolve_image_path(u, image_root)) for u in str(cell).split(PLANE_SEPARATOR))
+                for cell in df[kinds["URL"]]
+            ]
         table[ch] = values
     if table.duplicated(subset=["Metadata_Plate", "Metadata_Well", "Metadata_Site"]).any():
         raise ValueError(f"{csv_path} lists the same plate/well/site more than once.")
@@ -273,22 +298,36 @@ def scan_site_folder(
     return PlateSites(table, labels)
 
 
-def load_site_image(sites: PlateSites, index: int) -> np.ndarray:
-    """One site as a ``(C, 1, Y, X)`` array, channels in ``sites.channels`` order."""
+def _read_plane(path: str) -> np.ndarray:
     import tifffile
 
-    planes = []
-    for ch in sites.channels:
-        data = np.asarray(tifffile.imread(win_safe_path(sites.table.at[index, ch])))
-        while data.ndim > 2 and data.shape[0] == 1:
-            data = data[0]
-        if data.ndim != 2:
-            raise ValueError(f"{sites.table.at[index, ch]} is not a 2-D image (shape {data.shape}).")
-        planes.append(data[np.newaxis])
+    data = np.asarray(tifffile.imread(win_safe_path(path)))
+    while data.ndim > 2 and data.shape[0] == 1:
+        data = data[0]
+    if data.ndim != 2:
+        raise ValueError(f"{path} is not a 2-D image (shape {data.shape}).")
+    return data
+
+
+def _read_channel(sites: PlateSites, index: int, channel: str) -> np.ndarray:
+    """One channel of one site as ``(Z, Y, X)``: one plane per file, in the cell's z order."""
+    planes = [_read_plane(p) for p in sites.plane_paths(index, channel)]
     shapes = {p.shape for p in planes}
     if len(shapes) != 1:
-        raise ValueError(f"Channels of site {index} differ in shape: {sorted(shapes)}.")
+        raise ValueError(f"Planes of {channel} at site {index} differ in shape: {sorted(shapes)}.")
     return np.stack(planes)
+
+
+def load_site_image(sites: PlateSites, index: int) -> np.ndarray:
+    """One site as a ``(C, Z, Y, X)`` array, channels in ``sites.channels`` order.
+
+    ``Z`` is 1 for a 2-D plate and the number of listed planes for a z-stack.
+    """
+    volumes = [_read_channel(sites, index, ch) for ch in sites.channels]
+    shapes = {v.shape for v in volumes}
+    if len(shapes) != 1:
+        raise ValueError(f"Channels of site {index} differ in shape: {sorted(shapes)}.")
+    return np.stack(volumes)
 
 
 def _place(src: Path, dst: Path, link: bool) -> bool:
@@ -305,6 +344,15 @@ def _place(src: Path, dst: Path, link: bool) -> bool:
     return False
 
 
+def _write_stack(volume: np.ndarray, dst: Path) -> None:
+    """Write a ``(Z, Y, X)`` channel volume as one TIFF (a z-stack stored per plane has no file to copy)."""
+    import tifffile
+
+    if dst.exists():
+        dst.unlink()
+    tifffile.imwrite(win_safe_path(dst), volume, compression="zlib", photometric="minisblack")
+
+
 def write_plate_scenes(sites: PlateSites, raw_dir: str | Path, *, link: bool = False) -> Path:
     """Lay ``sites`` out as BFS scene folders and write the plate's filelist.
 
@@ -313,7 +361,8 @@ def write_plate_scenes(sites: PlateSites, raw_dir: str | Path, *, link: bool = F
     reads; ``raw_dir`` is normally ``<project>/preprocessed/Raw``. Files are copied;
     ``link`` hard-links them instead where the filesystem allows it, which saves the
     copy but shares the source files with a stage output folder, so anything that later
-    rewrites ``raw_dir`` in place would rewrite the source images too.
+    rewrites ``raw_dir`` in place would rewrite the source images too. A channel stored
+    as one file per z-plane is read and written as a single ``(Z, Y, X)`` TIFF instead.
 
     Returns the path of ``<raw_dir>/plate_sites.csv``: one row per site with ``path``
     (``<raw_dir>/<plate>_<well>_site<site>``, the stem the scene folder is named from)
@@ -324,13 +373,18 @@ def write_plate_scenes(sites: PlateSites, raw_dir: str | Path, *, link: bool = F
     raw_dir = Path(raw_dir)
     raw_dir.mkdir(parents=True, exist_ok=True)
     scene_ids = sites.scene_ids()
-    linked = 0
+    linked = stacked = 0
     for i, scene_id in enumerate(scene_ids):
         scene_dir = raw_dir / scene_id
         scene_dir.mkdir(exist_ok=True)
         for c, ch in enumerate(sites.channels):
-            linked += _place(Path(sites.table.at[i, ch]), scene_dir / f"{scene_id}_C{c}_T0001.tif", link)
-    total = len(scene_ids) * len(sites.channels)
+            dst = scene_dir / f"{scene_id}_C{c}_T0001.tif"
+            if len(sites.plane_paths(i, ch)) > 1:
+                _write_stack(_read_channel(sites, i, ch), dst)
+                stacked += 1
+            else:
+                linked += _place(Path(sites.table.at[i, ch]), dst, link)
+    total = len(scene_ids) * len(sites.channels) - stacked
     if link and linked < total:
         logger.warning(
             "Copied %d of %d plate images: the filesystem refused hard links (another volume, or one "

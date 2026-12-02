@@ -5,7 +5,7 @@ Generated: 2026-11-06
 Third-party packages: **260**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=260 sha256=5dc8729b490cd2b45e9105c33711393f565f13d2ad448a4b2364852776e0c281 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=260 sha256=0bdf7d61c9458cd452defffe98edbc3e01085d0f4593ef74d66b3f182d09afc9 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -159,7 +159,7 @@ release, it will be provided on request.
 ### BSD-3-Clause  (58)
 
 - app-model 0.5.1 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/app-model>
-- click 8.5.0 — <https://github.com/pallets/click/>
+- click 8.5.1 — <https://github.com/pallets/click/>
 - cloudpickle 3.1.2 — <https://github.com/cloudpipe/cloudpickle>
 - contourpy 1.4.0 — <https://github.com/contourpy/contourpy>
 - dask 2026.8.0 — <https://github.com/dask/dask/>
@@ -2470,7 +2470,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### click 8.5.0 — licenses/LICENSE.txt
+### click 8.5.1 — licenses/LICENSE.txt
 
 ```text
 Copyright 2014 Pallets
