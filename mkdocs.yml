@@ -69,6 +69,7 @@ nav:
       - CLI Usage: cli.md
       - Performance Benchmark: performance-benchmark.md
       - Fine-Tuning Cellpose Models: cellpose-finetuning.md
+      - Curating Fine-Tuning Crops: finetune-crop-review.md
       - Data Viewer: data-viewer.md
       - Plugin System: PLUGINS.md
       - Plugins:
