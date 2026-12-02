@@ -5,6 +5,57 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.38.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.37.2...v2.38.0) (2026-10-28)
+
+
+### Added
+
+* **recipes:** ship reviewed assistant guidance with workflow recipes ([#856](https://github.com/AllenCell/biofile-segmentation/issues/856)) ([a8f405e](https://github.com/AllenCell/biofile-segmentation/commit/a8f405eee2e2e3ff61dce825b538cc5e5752a04f))
+* **segmentation:** fit the Cellpose batch to the GPU's memory ([#843](https://github.com/AllenCell/biofile-segmentation/issues/843)) ([4d7ed14](https://github.com/AllenCell/biofile-segmentation/commit/4d7ed149b4b2f3a94996f666082a930d7b62c4fb))
+* **segmentation:** honour seg_roi_timeout in the in-RAM and out-of-core ROI paths ([#853](https://github.com/AllenCell/biofile-segmentation/issues/853)) ([86f889a](https://github.com/AllenCell/biofile-segmentation/commit/86f889a1b8d91686c89d3d14cb935bc35b75bb08))
+* **segmentation:** opt-in mitotic mask correction for strongly anisotropic nuclei ([#848](https://github.com/AllenCell/biofile-segmentation/issues/848)) ([60d8078](https://github.com/AllenCell/biofile-segmentation/commit/60d8078518f2ae7f630b114ac381c4fac9b25ac0))
+* **segmentation:** size the out-of-core RAM budget from available RAM ([#858](https://github.com/AllenCell/biofile-segmentation/issues/858)) ([57e685e](https://github.com/AllenCell/biofile-segmentation/commit/57e685e804a3c0504834e19b67568a638856bc42))
+* **segmentation:** stream the fragment merge over z-slabs and run it out of core ([#844](https://github.com/AllenCell/biofile-segmentation/issues/844)) ([a16db1a](https://github.com/AllenCell/biofile-segmentation/commit/a16db1a7d028f184e2da35e52bd817ee04713502))
+* **tracking:** mitotic resplit gate, mouse_organoid profile and lineage override ([#830](https://github.com/AllenCell/biofile-segmentation/issues/830)) ([d41ef71](https://github.com/AllenCell/biofile-segmentation/commit/d41ef715471bccbb4c14a10a31612486eba84501))
+* **training:** cut, review and stage Cellpose fine-tuning crops ([#835](https://github.com/AllenCell/biofile-segmentation/issues/835)) ([2a8a53e](https://github.com/AllenCell/biofile-segmentation/commit/2a8a53ed248473a4966b078b491b1da509be1c9e))
+* **ui:** full lineage tree view in the Data Viewer ([#828](https://github.com/AllenCell/biofile-segmentation/issues/828)) ([e2ed810](https://github.com/AllenCell/biofile-segmentation/commit/e2ed810e8a74c21b147f2dfc02d05ff30f4b6681))
+* **visualization:** add shared membrane boundary annotation in napari ([#846](https://github.com/AllenCell/biofile-segmentation/issues/846)) ([f30b1d2](https://github.com/AllenCell/biofile-segmentation/commit/f30b1d277f1c1436dcd4a376d6580aec6c1ba706))
+
+
+### Fixed
+
+* **beaker:** run BFS on AI Hub clusters and bake dinov3, models and classifiers into the image ([#837](https://github.com/AllenCell/biofile-segmentation/issues/837)) ([3f81b39](https://github.com/AllenCell/biofile-segmentation/commit/3f81b39b8c04ca5a9026a8f7c2365862f5c94395))
+* **docker:** require cuda&gt;=13.0 so 580-series driver hosts can run the image ([#845](https://github.com/AllenCell/biofile-segmentation/issues/845)) ([f822c1b](https://github.com/AllenCell/biofile-segmentation/commit/f822c1b2769243649d2130e946bc744a7cf1c805))
+* OME-Zarr frame interval, assistant connection drops, and project state carried across imports and new projects ([#859](https://github.com/AllenCell/biofile-segmentation/issues/859)) ([454c51a](https://github.com/AllenCell/biofile-segmentation/commit/454c51a4d9b290ea5c45a2f862f2462f601ed286))
+* **preprocessing:** honour denoise_model on the multi-GPU denoise path ([#826](https://github.com/AllenCell/biofile-segmentation/issues/826)) ([6f6f419](https://github.com/AllenCell/biofile-segmentation/commit/6f6f419632bf97f76849cede1a60e7aee858b6aa))
+* **segmentation:** add seg_roi_extend_dim_edges so runs made before [#825](https://github.com/AllenCell/biofile-segmentation/issues/825) reproduce their ROI ([#857](https://github.com/AllenCell/biofile-segmentation/issues/857)) ([568fced](https://github.com/AllenCell/biofile-segmentation/commit/568fced4e5e163a653229a8352d03687ce9295e6))
+* **segmentation:** make the manual ROI threshold method apply a threshold ([#829](https://github.com/AllenCell/biofile-segmentation/issues/829)) ([4b0c015](https://github.com/AllenCell/biofile-segmentation/commit/4b0c015f231de5a21d435fbbf90518c815ce67bb))
+* **segmentation:** replay the TensorRT timing cache so a rebuilt engine reproduces its output ([#834](https://github.com/AllenCell/biofile-segmentation/issues/834)) ([f1d7478](https://github.com/AllenCell/biofile-segmentation/commit/f1d747833569a21d431a1106536bc01c1c6bdec8))
+* **segmentation:** write mask TIFFs as BigTIFF when the volume passes 4 GiB ([#850](https://github.com/AllenCell/biofile-segmentation/issues/850)) ([22bd12e](https://github.com/AllenCell/biofile-segmentation/commit/22bd12e6f502999e3ce49f1e91d48ad4f3016415))
+* **tools:** stop labelfree_train putting bfs2/ on sys.path ([#838](https://github.com/AllenCell/biofile-segmentation/issues/838)) ([1322419](https://github.com/AllenCell/biofile-segmentation/commit/13224196181faca1442d0e9750f00cb0356579a2))
+* tracked-mask lineage consistency ([#842](https://github.com/AllenCell/biofile-segmentation/issues/842)) ([2f8bea6](https://github.com/AllenCell/biofile-segmentation/commit/2f8bea617d60d9cad425818932c9198cdb52d9f1))
+* **tracking:** drop divisions whose daughter re-fuses into its sister, and return stolen daughters ([#849](https://github.com/AllenCell/biofile-segmentation/issues/849)) ([1ad611a](https://github.com/AllenCell/biofile-segmentation/commit/1ad611a15624d46501ae9a347749253a3c674745))
+* **tracking:** retry the relabel rename while Windows holds the mask open ([#855](https://github.com/AllenCell/biofile-segmentation/issues/855)) ([a6de2ca](https://github.com/AllenCell/biofile-segmentation/commit/a6de2cacb26e08711cd0fcd845c1b3f982591518))
+* **tracking:** write label masks past 4 GiB as BigTIFF, and stop retrying failed writes uncompressed ([#847](https://github.com/AllenCell/biofile-segmentation/issues/847)) ([60d2bcb](https://github.com/AllenCell/biofile-segmentation/commit/60d2bcb7cb020fc706e8b118c5ae4243e8c09513))
+* **training:** let bfs train use sparse slices, staged crops and a --planes list ([#836](https://github.com/AllenCell/biofile-segmentation/issues/836)) ([9c11b3c](https://github.com/AllenCell/biofile-segmentation/commit/9c11b3cabb3d6facaa04b8e31d288c74f8168912))
+* **training:** stop Cellpose flow targets leaking across touching nuclei ([#833](https://github.com/AllenCell/biofile-segmentation/issues/833)) ([7886c47](https://github.com/AllenCell/biofile-segmentation/commit/7886c4724672efd5868f1ef592da1b9f29489eab))
+
+
+### Performance
+
+* **segmentation:** write mask TIFFs in 4 MiB strips and upsample OOC pages without np.repeat ([#851](https://github.com/AllenCell/biofile-segmentation/issues/851)) ([4b66ae4](https://github.com/AllenCell/biofile-segmentation/commit/4b66ae47c2e09466cfb51b8d5b9e792d4496fd14))
+
+
+### Documentation
+
+* **ui:** document moving assistant memory between workstations ([#854](https://github.com/AllenCell/biofile-segmentation/issues/854)) ([3f64f09](https://github.com/AllenCell/biofile-segmentation/commit/3f64f0918862682f0973dcc573c89f1cd2798167))
+* **workflows:** regenerate HTML [skip ci] ([c00feb4](https://github.com/AllenCell/biofile-segmentation/commit/c00feb4ad8409ece4e180ff1b08a0b9233bb47d3))
+
+
+### Testing
+
+* make three tests pass on pytest 9.2.0 ([#852](https://github.com/AllenCell/biofile-segmentation/issues/852)) ([f23bdd9](https://github.com/AllenCell/biofile-segmentation/commit/f23bdd9b2a90e43f612d562495c1cceb44c161ff))
+
 ## [2.37.2](https://github.com/AllenCell/biofile-segmentation/compare/v2.37.1...v2.37.2) (2026-10-10)
 
 
