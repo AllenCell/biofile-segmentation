@@ -72,7 +72,7 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **858** — io: 22, preprocessing: 93, denoise: 70, segment: 231, track: 115, features: 101, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 15, plugins: 1, postprocess: 50, profiling: 18, state: 1_
+_Total parameters: **871** — io: 22, preprocessing: 93, denoise: 71, segment: 231, track: 115, features: 101, analytics: 3, visualization: 69, classification: 34, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 15, plugins: 1, postprocess: 50, profiling: 18, state: 1_
 
 ## I/O & Input Selection
 
@@ -205,7 +205,7 @@ _93 parameter(s) in stage `preprocessing`._
 
 ## Denoising (Cellpose 3)
 
-_70 parameter(s) in stage `denoise`._
+_71 parameter(s) in stage `denoise`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -250,6 +250,7 @@ _70 parameter(s) in stage `denoise`._
 | `selfcal_area_max_um2` | `20.0` | Self-calibrated debris mask: largest compact bright object (um^2) excluded from out_max |
 | `selfcal_black_point_frac` | `0.1` | Self-calibrated black point cap as a fraction of out_max |
 | `selfcal_black_k_sweep` | `_(empty)_` | Comma-separated black point k values: writes one extra uint16 stack per k for inspection |
+| `selfcal_reference_tp` | `_(empty)_` | Self-calibrated recast reference timepoint (the T number in the file names): each position's recast is measured on it and held for every other timepoint. Blank = each position's first timepoint in the run. A run that leaves this timepoint out needs the recast recorded in selfcal_recast.json, or it fails |
 | `denoise_profile_scope` | `filelist` | Cross-project denoise profile scope: filelist (every scene row of this project), scenes (denoise_profile_scenes of this project) or projects (every project in denoise_profile_project_roots) |
 | `denoise_profile_scenes` | `_(empty)_` | Cross-project denoise profile: scene indices for scope=scenes, e.g. 0-11 or 0,3,5 |
 | `denoise_profile_project_roots` | `_(empty)_` | Cross-project denoise profile: project roots for scope=projects, separated by ';' (plates from different scopes or days that feed one classifier) |
@@ -836,7 +837,7 @@ _69 parameter(s) in stage `visualization`._
 
 ## Classification
 
-_22 parameter(s) in stage `classification`._
+_34 parameter(s) in stage `classification`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -850,10 +851,22 @@ _22 parameter(s) in stage `classification`._
 | `cls_pool_project_roots` | `_(empty)_` | Project roots pooled for multi-project classifier training (semicolon-separated) |
 | `cls_pool_search_dir` | `_(empty)_` | Folder scanned for poolable BFS projects (defaults to the parent of the project root) |
 | `cls_min_confidence` | `0.5` | Minimum classification confidence |
+| `cls_feature_families` | `_(empty)_` | Feature families a classifier trains on, comma-separated union of gpu, cp, emb, emb:<model> (empty = every feature column) |
+| `cls_bench_feature_sets` | `gpu+cp,gpu,cp` | Comma-separated feature sets to benchmark on identical scene-grouped folds: gpu, cp, emb, emb:<model>, gold, all, or a+b unions |
+| `cls_bench_extra_tables` | `_(empty)_` | Comma- or semicolon-separated tables keyed (scene_id, timepoint, object_id) joined onto the feature table before benchmarking, e.g. embedding parquets |
+| `cls_bench_gold_model` | `_(empty)_` | Classifier pickle supplying the 'gold' feature set and the primary model's hyperparameters (empty = none) |
+| `cls_bench_model_type` | `random_forest` | Primary model scored for every feature set, next to the linear probe and kNN |
+| `cls_bench_folds` | `5` | Benchmark folds |
+| `cls_bench_repeats` | `5` | Benchmark repeats (folds are redrawn per repeat with seed + repeat) |
+| `cls_bench_seed` | `0` | Benchmark seed |
+| `cls_bench_merge_classes` | `_(empty)_` | Benchmark class merging: empty = none, 'default' = interphase/mitotic/apoptotic, or 'class=coarse,...' |
+| `cls_bench_output_dir` | `reports/classifier_benchmark` | Benchmark output folder (relative = under the project root) |
 | `cls_template_source` | `Mitotic Stages (Default)` | Annotation template source |
 | `cls_annotation_save_name` | `annotations` | Annotation file name |
 | `cls_ann_add_timestamp` | `True` | Add timestamp to annotation file |
 | `cls_use_balanced_weights` | `False` | Use class-balanced sample weights during training |
+| `cls_min_samples_leaf` | `1` | Random-forest minimum samples per leaf (1 = scikit-learn default). Larger values raise recall and false positives together |
+| `cls_compare_leaf_sizes` | `False` | After training, score leaf sizes 1-20 on held-out scenes and save the comparison table |
 | `cls_ann_file_mode` | `New annotation file` | Annotation file mode: New annotation file or Existing annotation file |
 | `cls_ann_existing_file` | `_(empty)_` | Path to existing annotation file (used when cls_ann_file_mode selects existing) |
 | `cls_model_file` | `_(empty)_` | Path to trained model file |

@@ -61,10 +61,11 @@ def _task(out_dir: Path, t_idx: int, vol: np.ndarray | None) -> runner.DenoiseTa
     )
 
 
-def _run(out_dir: Path, vols: dict[int, np.ndarray | None]) -> dict:
-    """Denoise ``vols`` (t -> volume, None = a task that fails) concurrently; return the sidecar."""
-    out_dir.mkdir(parents=True)
+def _denoise(out_dir: Path, vols: dict[int, np.ndarray | None], reference_tp: int | None = None) -> int:
+    """Denoise ``vols`` (t -> volume, None = a task that fails) concurrently; return how many were written."""
+    out_dir.mkdir(parents=True, exist_ok=True)
     denoiser = _denoiser()
+    denoiser.selfcal_reference_tp = reference_tp
     try:
         done: list[int] = []
 
@@ -79,7 +80,12 @@ def _run(out_dir: Path, vols: dict[int, np.ndarray | None]) -> dict:
         assert not worker.is_alive(), "selfcal tasks deadlocked"
     finally:
         denoiser.shutdown()
-    assert done == [sum(v is not None for v in vols.values())]
+    return done[0]
+
+
+def _run(out_dir: Path, vols: dict[int, np.ndarray | None], reference_tp: int | None = None) -> dict:
+    """Denoise ``vols`` like :func:`_denoise`, check every volume was written, and return the sidecar."""
+    assert _denoise(out_dir, vols, reference_tp) == sum(v is not None for v in vols.values())
     return json.loads((out_dir / runner.SELFCAL_SIDECAR).read_text(encoding="utf-8"))["0"]
 
 
@@ -117,3 +123,72 @@ def test_selfcal_reference_that_fails_hands_the_recast_to_the_next_timepoint(tmp
     assert got["raw_max"] == ref["raw_max"]
     assert got["components"] == ref["components"]
     assert not (tmp_path / "three" / "pos_C0_T0001.tif").exists()
+
+
+@pytest.mark.unit
+def test_selfcal_reference_tp_measures_the_recast_even_when_queued_behind_every_other_timepoint(tmp_path):
+    """Test that selfcal_reference_tp=8 freezes T8's recast, and that nothing deadlocks with more
+    timepoints ahead of it (7) than the denoiser has in-flight slots (6)."""
+    vols = {t: _volume(t, 30.0 + 10.0 * t, slow=False) for t in range(1, 9)}
+    ref = _alone(tmp_path / "t8_alone", 8, vols[8])
+
+    got = _run(tmp_path / "all", vols, reference_tp=8)
+
+    assert got["raw_max"] == ref["raw_max"]
+    assert got["components"] == ref["components"]
+    assert got["settings"]["reference_tp"] == 8
+    np.testing.assert_array_equal(
+        tifffile.imread(tmp_path / "all" / "pos_C0_T0008.tif"),
+        tifffile.imread(tmp_path / "t8_alone" / "pos_C0_T0008.tif"),
+    )
+
+
+@pytest.mark.unit
+def test_selfcal_reference_tp_outside_the_run_fails_instead_of_measuring_another_timepoint(tmp_path, capsys):
+    """Test that a reference timepoint the run leaves out, with no recorded recast, fails every task
+    rather than freezing the first timepoint's recast under the reference's name."""
+    out_dir = tmp_path / "pos"
+    vols = {1: _volume(1, 40.0, slow=False), 2: _volume(2, 90.0, slow=False)}
+
+    assert _denoise(out_dir, vols, reference_tp=5) == 0
+
+    assert not list(out_dir.glob("*.tif"))
+    assert not (out_dir / runner.SELFCAL_SIDECAR).exists()
+    assert "selfcal_reference_tp=5" in capsys.readouterr().out
+
+
+@pytest.mark.unit
+def test_a_resumed_run_reuses_the_recast_recorded_for_its_reference_tp(tmp_path):
+    """Test that a resumed run without its reference timepoint reuses the recast recorded with it, and
+    that a recast recorded without a reference is not taken for it."""
+    vols = {t: _volume(t, 30.0 + 20.0 * t, slow=False) for t in (1, 2, 3)}
+    full = tmp_path / "full"
+    _run(full, vols, reference_tp=2)
+    expected = tifffile.imread(full / "pos_C0_T0003.tif")
+    (full / "pos_C0_T0003.tif").unlink()
+
+    _run(full, {3: vols[3]}, reference_tp=2)
+
+    np.testing.assert_array_equal(tifffile.imread(full / "pos_C0_T0003.tif"), expected)
+
+    plain = tmp_path / "plain"
+    _run(plain, vols)  # T1's recast, recorded with no reference
+    (plain / "pos_C0_T0003.tif").unlink()
+    assert _denoise(plain, {3: vols[3]}, reference_tp=2) == 0
+
+
+@pytest.mark.unit
+def test_reference_first_submits_the_reference_timepoint_before_the_others():
+    """Test that the reference leads the run's timepoints, and that one outside the range adds nothing."""
+
+    def timepoints(tp_range):
+        lo, hi = tp_range or (1, 5)
+        return ((t, f"T{t}") for t in range(1, 6) if lo <= t <= hi)
+
+    def order(tp_range, reference_tp):
+        return [t for t, _ in runner._reference_first(timepoints, tp_range, reference_tp)]
+
+    assert order(None, 3) == [3, 1, 2, 4, 5]
+    assert order((2, 4), 4) == [4, 2, 3]
+    assert order((1, 2), 3) == [1, 2]
+    assert order(None, None) == [1, 2, 3, 4, 5]

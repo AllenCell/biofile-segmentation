@@ -10,6 +10,7 @@ import traceback
 from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from queue import Queue
 from threading import Lock, Semaphore
@@ -524,6 +525,20 @@ def _files_by_timepoint(tiff_files: list[Path]) -> list[tuple[int, Path]]:
         seen[t_idx] = tiff_file
         out.append((t_idx, tiff_file))
     return out
+
+
+def _reference_first(iter_timepoints, tp_range: tuple[int, int] | None, reference_tp: int | None) -> Iterator:
+    """``iter_timepoints(tp_range)``'s ``(timepoint, input)`` pairs, with ``reference_tp`` first when it is in range.
+
+    The first timepoint registered for a position measures its selfcal recast and every other one
+    waits for it (:meth:`ThreadedDenoiser._selfcal_frozen`), so the reference is submitted first:
+    queued behind the others, it would wait for an in-flight slot that they hold while they wait for it.
+    """
+    if reference_tp is None or (tp_range is not None and not tp_range[0] <= reference_tp <= tp_range[1]):
+        yield from iter_timepoints(tp_range)
+        return
+    yield from iter_timepoints((reference_tp, reference_tp))
+    yield from (item for item in iter_timepoints(tp_range) if item[0] != reference_tp)
 
 
 #: Per scene output folder: the selfcal recast each channel froze, so a resumed run that starts at
@@ -1758,6 +1773,8 @@ class ThreadedDenoiser:
         # noise tail). selfcal_black_k_sweep (list) writes one uint16 stack per k for inspection.
         self.selfcal_black_k: float = 3.0
         self.selfcal_black_k_sweep: list[float] = []
+        # selfcal: the timepoint each position's recast is measured on (None = its first in the run).
+        self.selfcal_reference_tp: int | None = None
         # The model and inference options the recast was measured through (denoise_model, eval_mode,
         # norm, ...): part of the sidecar's compatibility key, set by main() like the fields above.
         self.selfcal_inference: dict[str, Any] = {}
@@ -2163,6 +2180,8 @@ class ThreadedDenoiser:
             "black_k": float(self.selfcal_black_k),
             "bfloat16": self.use_bfloat16,
             **self.selfcal_inference,
+            # Only when set, so a recast recorded without a reference timepoint stays reusable.
+            **({"reference_tp": self.selfcal_reference_tp} if self.selfcal_reference_tp is not None else {}),
         }
 
     def _dynamic_settings(self, params: dict, constants: tuple[float, float, float] | None = None) -> dict:
@@ -2393,6 +2412,13 @@ class ThreadedDenoiser:
                 registered.append(int(t_idx))
             while field not in entry and self._selfcal_reference(key) != int(t_idx):
                 self._selfcal_cond.wait()
+            reference_tp = self.selfcal_reference_tp
+            if field not in entry and reference_tp is not None and int(t_idx) != reference_tp:
+                raise RuntimeError(
+                    f"selfcal_reference_tp={reference_tp}: T{reference_tp} measures the recast of {scene_key} "
+                    f"channel {ch}, but it is not in this run (or it failed) and {sidecar} records no recast "
+                    f"made with these settings. Include T{reference_tp} in the run, or clear selfcal_reference_tp."
+                )
             return entry.get(field)
 
     def _selfcal_set(
@@ -2923,6 +2949,9 @@ class ThreadedDenoiser:
             flush=True,
         )
 
+        if mode == "selfcal" and self.selfcal_reference_tp is not None:
+            # Submit the reference timepoint first; see _reference_first.
+            tasks = sorted(tasks, key=lambda t: t.t_idx != self.selfcal_reference_tp)
         futures = []
         for task in tasks:
             if self._uses_reference(mode):
@@ -3256,6 +3285,7 @@ def main():
     ap.add_argument("--selfcal_area_max", type=int, default=757)  # px (mag-adaptive; caller converts um^2)
     ap.add_argument("--selfcal_black_k", type=float, default=3.0)  # out_min = mode + k * bg-noise-sigma
     ap.add_argument("--selfcal_black_k_sweep", default="")  # comma list, e.g. "0,1,2,3,4": write per-k stacks
+    ap.add_argument("--selfcal_reference_tp", type=int, default=None)  # T the recast is measured on (None = first)
     # Streaming a timepoint in z-slabs when its in-RAM working set does not fit (threaded TIFF inputs).
     # Dynamic mode on a baseline (see ThreadedDenoiser.dynamic_baseline); "none" = per-stack dynamic recast.
     ap.add_argument("--dynamic_baseline", choices=["none", "selfcal", "constant"], default="none")
@@ -3401,6 +3431,8 @@ def main():
         ap.error("--dynamic_smoothing must be in (0, 1] and --dynamic_max_adjust in [0, 1)")
     if args.dynamic_baseline != "none" and (args.mode != "dynamic" or not args.threaded):
         ap.error("--dynamic_baseline applies to --mode dynamic in threaded mode")
+    if args.selfcal_reference_tp is not None and (args.mode != "selfcal" or not args.threaded):
+        ap.error("--selfcal_reference_tp applies to --mode selfcal in threaded mode")
 
     # Validate selfcal recast params (out of range / non-finite -> zero/negative out_max or a
     # negative/NaN black point, which yields invalid output). NaN bypasses ordered comparisons, so
@@ -4170,6 +4202,7 @@ def main():
             denoiser.selfcal_bright_k = float(args.selfcal_bright_k)  # pragma: no cover
             denoiser.selfcal_area_max = int(args.selfcal_area_max)  # pragma: no cover
             denoiser.selfcal_black_k = float(args.selfcal_black_k)  # pragma: no cover
+            denoiser.selfcal_reference_tp = args.selfcal_reference_tp  # pragma: no cover
             denoiser.selfcal_inference = {  # pragma: no cover
                 "denoise_model": str(args.denoise_model),
                 "eval_mode": str(args.eval_mode),
@@ -4241,9 +4274,12 @@ def main():
                         ch_mult, ch_out_min_pct, ch_out_max_pct = get_channel_dynamic_params(ch)
 
                         if _is_tiff_dir:
-                            tp_iter = _iter_timepoints_tiff_dir_paths(scene_raw, ch, tp_range)
+                            iter_timepoints = partial(_iter_timepoints_tiff_dir_paths, scene_raw, ch)
                         else:
-                            tp_iter = _iter_timepoints_single_file(scene_raw, ch, tp_range, scene_idx)
+                            iter_timepoints = partial(
+                                _iter_timepoints_single_file, scene_raw, ch, scene_index=scene_idx
+                            )
+                        tp_iter = _reference_first(iter_timepoints, tp_range, denoiser.selfcal_reference_tp)
 
                         for t_idx, vol_or_path in tp_iter:
                             if scene_idx is not None and not re.search(r"_S\d+$", raw_stem):

@@ -383,6 +383,53 @@ def test_denoise_all_channels_task_forwards_perf_flags(tmp_path, monkeypatch):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(("mode", "forwarded"), [("selfcal", True), ("dynamic", False)])
+def test_denoise_all_channels_task_forwards_the_selfcal_reference_tp_only_for_selfcal(
+    tmp_path, monkeypatch, mode, forwarded
+):
+    """The runner refuses --selfcal_reference_tp outside --mode selfcal, so only selfcal may pass it."""
+    captured: dict = {}
+
+    class _FakeStdout:
+        def readline(self) -> str:
+            return ""
+
+        def close(self) -> None:
+            return None
+
+    class _FakeProc:
+        def __init__(self, **kwargs) -> None:
+            captured["args"] = kwargs.get("args")
+            self.stdout = _FakeStdout()
+            self.returncode = 0
+
+        def poll(self):
+            return 0
+
+    monkeypatch.setattr(subprocess, "Popen", lambda **kwargs: _FakeProc(**kwargs))
+
+    denoise_parallel.denoise_all_channels_task(
+        raw_path=str(tmp_path),
+        output_dir=str(tmp_path / "out"),
+        channels=[0],
+        tp_start=1,
+        tp_end=1,
+        mode=mode,
+        norm="percentile",
+        p_low=1.0,
+        p_high=99.0,
+        channel_params={},
+        cp3_python=sys.executable,
+        selfcal_reference_tp=102,
+    )
+
+    argv = captured["args"]
+    assert ("--selfcal_reference_tp" in argv) is forwarded
+    if forwarded:
+        assert argv[argv.index("--selfcal_reference_tp") + 1] == "102"
+
+
+@pytest.mark.unit
 def test_denoise_all_channels_task_omits_perf_flags_when_default(tmp_path, monkeypatch):
     """Default perf flag values should not pollute the CLI:
     use_bfloat16=False and compile_model=False are bare flags, omitted when False;
