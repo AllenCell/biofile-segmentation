@@ -17,7 +17,7 @@ from xml.etree import ElementTree
 import _pylibCZIrw
 import numpy as np
 
-from bfs2.io.remote_file_utils import czi_stream_url, redact_url
+from bfs2.io.remote_file_utils import czi_stream_url, forget_presigned_url, presigned_url_expired, redact_url
 
 logger = logging.getLogger(__name__)
 
@@ -136,6 +136,13 @@ def _to_intrect(obj: object) -> _pylibCZIrw.IntRect:
     raise TypeError(f"Cannot extract IntRect from {type(obj)}: {obj}")
 
 
+def _close_quietly(reader: _pylibCZIrw.czi_reader) -> None:
+    try:
+        reader.close()
+    except Exception:  # noqa: BLE001 - a failed close must not mask the caller's work
+        pass
+
+
 def _is_remote_path(path: str) -> bool:
     """True for URLs libCZI streams via curl: http(s), and s3:// presigned to https."""
     return str(path).startswith(("http://", "https://", "s3://"))
@@ -231,6 +238,12 @@ class CZIReader:
         # each with its own ~cache_size_mb subblock cache (I10).
         self._pool_readers: list[_pylibCZIrw.czi_reader] = []
         self._pool_lock = threading.Lock()
+        # The stream URL each live reader was opened on, by id(). An s3:// URL
+        # is re-signed when S3 reports it expired, and a reader opened on the
+        # old one is dead: it must be closed, never reused or parked.
+        self._reader_urls: dict[int, str] = {}
+        self._renew_lock = threading.Lock()
+        self._renewal_failed = False
 
         # Bound before the open below so __del__ -> close() has something to
         # read if that open raises — a live possibility for remote paths (bad
@@ -250,6 +263,7 @@ class CZIReader:
         self._load_metadata()
 
     def _open_reader(self) -> _pylibCZIrw.czi_reader:
+        stream_url = self._stream_url
         cache_opts = _pylibCZIrw.SubBlockCacheOptions()
         cache_opts.cacheType = _pylibCZIrw.CacheType.Standard
         cache_opts.pruneOptions.maxMemoryUsage = self._cache_size_mb * 1024 * 1024
@@ -269,18 +283,24 @@ class CZIReader:
         # again, which extraction — the wall-time case — never does.
         cache_opts.cacheOnlyCompressed = True
         stream_class = _CURL_STREAM if self._is_remote else _STANDARD_STREAM
-        with self._redacted_errors():
-            return _pylibCZIrw.czi_reader(stream_class, self._stream_url, cache_opts)
+        with self._redacted_errors(stream_url):
+            reader = _pylibCZIrw.czi_reader(stream_class, stream_url, cache_opts)
+        with self._pool_lock:
+            self._reader_urls[id(reader)] = stream_url
+        return reader
 
     @contextmanager
-    def _redacted_errors(self) -> Iterator[None]:
+    def _redacted_errors(self, stream_url: str | None = None) -> Iterator[None]:
         """Re-raise a libCZI error with the presigned URL replaced by ``self.path``.
 
         libCZI quotes the location it failed on (``Error opening the file "<url>"``),
         which for an s3:// source is a URL with credentials in its query string.
         ``from None`` drops the original from the traceback, which would print it.
+        ``stream_url`` is the URL the failing reader was opened on, which after a
+        re-sign is not ``self._stream_url``.
         """
-        stream_url = self._stream_url
+        if stream_url is None:
+            stream_url = self._stream_url
         if stream_url == self.path:
             yield
             return
@@ -320,15 +340,28 @@ class CZIReader:
         ``with CZIReader(...)`` block instead of re-parsing the subblock
         directory once per worker.
         """
+        stale: list[_pylibCZIrw.czi_reader] = []
         with self._pool_lock:
-            if self._pool_readers:
-                return self._pool_readers.pop()
+            while self._pool_readers:
+                reader = self._pool_readers.pop()
+                if self._reader_urls.get(id(reader), self._stream_url) == self._stream_url:
+                    break
+                stale.append(reader)  # opened on a URL that has since been re-signed
+            else:
+                reader = None
+        for dead in stale:
+            self._discard_reader(dead)
+        if reader is not None:
+            return reader
         if self._is_remote:
             key = (self._stream_url, self._cache_size_mb)
             with _remote_pool_lock:
                 parked = _remote_reader_pool.get(key)
-                if parked:
-                    return parked.pop()
+                reader = parked.pop() if parked else None
+            if reader is not None:
+                with self._pool_lock:
+                    self._reader_urls[id(reader)] = key[0]
+                return reader
         return self._open_reader()
 
     def _park_remote_readers(self, readers: list[_pylibCZIrw.czi_reader]) -> None:
@@ -363,9 +396,70 @@ class CZIReader:
                 pass
 
     def _release_pooled_reader(self, reader: _pylibCZIrw.czi_reader) -> None:
-        """Return a reader to the free-list for reuse by later reads."""
+        """Return a reader to the free-list for reuse, or close it if its URL was re-signed."""
         with self._pool_lock:
-            self._pool_readers.append(reader)
+            if self._reader_urls.get(id(reader), self._stream_url) == self._stream_url:
+                self._pool_readers.append(reader)
+                return
+        self._discard_reader(reader)
+
+    def _discard_reader(self, reader: _pylibCZIrw.czi_reader) -> None:
+        with self._pool_lock:
+            self._reader_urls.pop(id(reader), None)
+        _close_quietly(reader)
+
+    def _renew_if_expired(self, failed_url: str) -> bool:
+        """Re-sign the s3:// URL if S3 says ``failed_url`` expired; True means retry once.
+
+        libCZI cannot report the HTTP status (see ``presigned_url_expired``), so
+        S3 is asked directly, and only after a read has already failed. A reader
+        opened on a URL that has since been re-signed is known dead and is retried
+        without asking. Once a retry on a freshly signed URL has failed, the
+        signature is not the problem and nothing is renewed again.
+        """
+        if self._stream_url == self.path:
+            return False  # not presigned by us: nothing to re-sign
+        with self._renew_lock:
+            if failed_url != self._stream_url:
+                return True
+            if self._renewal_failed or not presigned_url_expired(failed_url):
+                return False
+            forget_presigned_url(self.path)
+            self._stream_url = czi_stream_url(self.path)
+        logger.info(f"[CZI] Presigned URL for {self.path} expired mid-read; re-signed it and retrying")
+        with _remote_pool_lock:
+            dead = [r for (url, _mb), rs in _remote_reader_pool.items() if url == failed_url for r in rs]
+            for key in [k for k in _remote_reader_pool if k[0] == failed_url]:
+                del _remote_reader_pool[key]
+        for reader in dead:
+            _close_quietly(reader)
+        return True
+
+    def _latch_renewal_if_fresh_url_expired(self, exc: BaseException) -> None:
+        """After the single retry on a fresh URL failed, stop re-signing only if that is futile.
+
+        Re-signing cannot help when the freshly signed URL is itself already expired
+        (clock skew, a broken signer), so that latches. Anything else does not: an
+        IndexError is the caller's bad plane index, and a transient network error on
+        a valid URL is not a signing problem. Latching on those disabled renewal for
+        the reader's whole life, so the next genuine expiry in a long job failed.
+        """
+        if isinstance(exc, IndexError):
+            return
+        if presigned_url_expired(self._stream_url):
+            self._renewal_failed = True
+
+    def _retry_on_renewed_url(self, t: int, c: int, z: int, s: int, roi: _pylibCZIrw.IntRect) -> np.ndarray:
+        """The single retry after a re-sign: a reader on the new URL, no further retry."""
+        try:
+            reader = self._acquire_pooled_reader()
+            try:
+                return self._read_frame_once(reader, t, c, z, s, roi)
+            finally:
+                self._release_pooled_reader(reader)
+        except Exception as exc:
+            self._latch_renewal_if_fresh_url_expired(exc)
+            raise
 
     def _load_metadata(self) -> None:
         with _cache_lock:
@@ -384,6 +478,13 @@ class CZIReader:
         self.num_channels = max(1, r.GetDimensionSize(DI.C))
         self.num_timepoints = max(1, r.GetDimensionSize(DI.T))
         self.num_z = max(1, r.GetDimensionSize(DI.Z))
+        # libCZI rejects a plane coordinate for a dimension the file does not
+        # have ("Coordinate for dimension 'Z' is not expected"). A 2-D overview
+        # has no Z (and often no T); GetDimensionSize reports 0 for those, and
+        # they read as a single plane at index 0.
+        self._absent_plane_dims = frozenset(
+            name for name, dim in (("C", DI.C), ("Z", DI.Z), ("T", DI.T)) if r.GetDimensionSize(dim) == 0
+        )
 
         # Get pixel type and dtype
         self.pixel_type = r.GetChannelPixelType(0)
@@ -444,6 +545,7 @@ class CZIReader:
             "num_channels": self.num_channels,
             "num_timepoints": self.num_timepoints,
             "num_z": self.num_z,
+            "absent_plane_dims": self._absent_plane_dims,
             "pixel_type": self.pixel_type,
             "dtype": self.dtype,
             "width": self.width,
@@ -471,6 +573,9 @@ class CZIReader:
         self.num_channels = cached["num_channels"]
         self.num_timepoints = cached["num_timepoints"]
         self.num_z = cached["num_z"]
+        # Missing only from entries built outside _load_metadata (tests); the default
+        # sends every coordinate, which is the pre-2-D behaviour.
+        self._absent_plane_dims = cached.get("absent_plane_dims", frozenset())
         self.pixel_type = cached["pixel_type"]
         self.dtype = cached["dtype"]
         self.width = cached["width"]
@@ -515,7 +620,62 @@ class CZIReader:
             return _make_roi(bx + x_start, by + y_start, x_end - x_start, y_end - y_start)
         return _make_roi(bx, by, bw, bh)
 
+    def _plane_spec(self, t: int, c: int, z: int) -> str:
+        """Build the plane coordinate string, omitting dimensions the file lacks."""
+        coords = []
+        for name, index in (("C", c), ("Z", z), ("T", t)):
+            if name not in self._absent_plane_dims:
+                coords.append(f"{name}{index}")
+            elif index != 0:
+                raise IndexError(f"{name}={index} requested, but {self.path} has no {name} dimension (valid index: 0).")
+        return " ".join(coords)
+
     def _read_frame(
+        self,
+        reader: _pylibCZIrw.czi_reader,
+        t: int,
+        c: int,
+        z: int,
+        s: int,
+        roi: _pylibCZIrw.IntRect,
+    ) -> np.ndarray:
+        """Read one frame, retrying once on a re-signed URL if the old one expired."""
+        failed_url = self._reader_urls.get(id(reader), self._stream_url)
+        try:
+            return self._read_frame_once(reader, t, c, z, s, roi)
+        except Exception:
+            if not self._renew_if_expired(failed_url):
+                raise
+        if reader is not self._reader:
+            return self._retry_on_renewed_url(t, c, z, s, roi)
+        # Every sequential read goes through the primary reader, so replace it
+        # instead of failing on it (and paying a request) once per later frame.
+        try:
+            fresh = self._acquire_pooled_reader()
+            self._reader = fresh
+            self._discard_reader(reader)
+            return self._read_frame_once(fresh, t, c, z, s, roi)
+        except Exception as exc:
+            self._latch_renewal_if_fresh_url_expired(exc)
+            raise
+
+    def _read_pooled_frame(self, t: int, c: int, z: int, s: int, roi: _pylibCZIrw.IntRect) -> np.ndarray:
+        """Read one frame on a borrowed reader; an expired URL can fail the open too."""
+        stream_url = self._stream_url
+        try:
+            reader = self._acquire_pooled_reader()
+        except Exception:
+            if not self._renew_if_expired(stream_url):
+                raise
+            reader = None
+        if reader is None:
+            return self._retry_on_renewed_url(t, c, z, s, roi)
+        try:
+            return self._read_frame(reader, t, c, z, s, roi)
+        finally:
+            self._release_pooled_reader(reader)
+
+    def _read_frame_once(
         self,
         reader: _pylibCZIrw.czi_reader,
         t: int,
@@ -527,10 +687,10 @@ class CZIReader:
         """Read a single 2D frame (one Z-slice) using an existing reader."""
         # plane_spec: space-separated "C0 Z5 T10" (pylibczirw convention)
         # scene_spec: just the number as string, or "" if single-scene
-        plane_spec = f"C{c} Z{z} T{t}"
+        plane_spec = self._plane_spec(t, c, z)
         scene_spec = str(self._czi_scene(s)) if self.num_scenes > 1 else ""
 
-        with self._redacted_errors():
+        with self._redacted_errors(self._reader_urls.get(id(reader))):
             pimage = reader.GetSingleChannelScalingTileAccessorData(
                 self.pixel_type,
                 roi,
@@ -614,11 +774,7 @@ class CZIReader:
             # and they are reused across calls instead of reopened (I10).
             def _read_z_slice(args: tuple[int, int]) -> None:
                 out_idx, z = args
-                reader = self._acquire_pooled_reader()
-                try:
-                    output[out_idx] = self._read_frame(reader, t, c, z, s, roi)
-                finally:
-                    self._release_pooled_reader(reader)
+                output[out_idx] = self._read_pooled_frame(t, c, z, s, roi)
 
             workers = min(self._max_parallel_workers(max_workers), num_z_out)
             with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="czi_z") as pool:
@@ -690,11 +846,7 @@ class CZIReader:
             # Workers borrow readers from the shared instance pool (I10).
             def _read_slice(args: tuple[int, int, int]) -> None:
                 ch, out_idx, z = args
-                reader = self._acquire_pooled_reader()
-                try:
-                    outputs[ch][out_idx] = self._read_frame(reader, t, ch, z, s, roi)
-                finally:
-                    self._release_pooled_reader(reader)
+                outputs[ch][out_idx] = self._read_pooled_frame(t, ch, z, s, roi)
 
             workers = min(self._max_parallel_workers(max_workers), len(tasks))
             with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="czi_mc") as pool:
@@ -717,8 +869,16 @@ class CZIReader:
         if self._is_remote:
             # Nothing to park when __init__ failed before opening (e.g. the
             # s3:// presign raised), and then `_stream_url` may not be bound.
-            if pooled:
-                self._park_remote_readers(pooled)
+            current = self.__dict__.get("_stream_url")
+            live = []
+            with self._pool_lock:
+                for r in pooled:
+                    if self._reader_urls.pop(id(r), current) == current:
+                        live.append(r)
+                    else:
+                        _close_quietly(r)  # opened on a URL that has since expired
+            if live:
+                self._park_remote_readers(live)
             return
 
         for _r in pooled:

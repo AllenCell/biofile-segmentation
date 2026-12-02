@@ -548,7 +548,16 @@ def sync_metadata_to_params() -> None:
     if "voxel_size_x_um" in meta:
         set_param("voxel_xy_um", str(meta["voxel_size_x_um"]))
     if "voxel_size_z_um" in meta:
-        set_param("voxel_z_um", str(meta["voxel_size_z_um"]))
+        voxel_z = meta["voxel_size_z_um"]
+        if voxel_z is not None:
+            set_param("voxel_z_um", str(voxel_z))
+        else:
+            # A 2-D file has no Z spacing. This function overwrites from the file, so
+            # an unknown Z must CLEAR the previous file's value -- skipping it left that
+            # file's spacing in place for this one, and str(None) stored "None". The
+            # derived ratio goes with it, as voxel_param_updates clears it too.
+            set_param("voxel_z_um", "")
+            set_param("anisotropy_ratio", "")
     if "anisotropy_ratio" in meta:
         set_param("anisotropy_ratio", str(meta["anisotropy_ratio"]))
 
@@ -6882,7 +6891,7 @@ def render_file_table(df: pd.DataFrame, params: dict):
                     # Auto-save voxel sizes and anisotropy (only when unset)
                     if "voxel_size_x_um" in meta and get_param(params, "voxel_xy_um", "") == "":
                         meta_updates["voxel_xy_um"] = str(meta["voxel_size_x_um"])
-                    if "voxel_size_z_um" in meta and get_param(params, "voxel_z_um", "") == "":
+                    if meta.get("voxel_size_z_um") is not None and get_param(params, "voxel_z_um", "") == "":
                         meta_updates["voxel_z_um"] = str(meta["voxel_size_z_um"])
                     if "anisotropy_ratio" in meta:
                         current_aniso = get_param(params, "anisotropy_ratio", "")

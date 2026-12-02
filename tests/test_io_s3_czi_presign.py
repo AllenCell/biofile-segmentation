@@ -13,6 +13,7 @@ import sys
 import threading
 import types
 
+import numpy as np
 import pytest
 
 from bfs2.io import remote_file_utils as rfu
@@ -37,6 +38,12 @@ def _clean_presign_state(monkeypatch, tmp_path):
     monkeypatch.setattr(rfu, "_bucket_regions", {}, raising=False)
     for var in _AWS_ENV_VARS:
         monkeypatch.delenv(var, raising=False)
+
+    def _no_network(*_a, **_k):
+        raise rfu.requests.ConnectionError("tests do not reach S3")
+
+    # A failed read probes S3 for an expired signature; never let that leave the box.
+    monkeypatch.setattr(rfu.requests, "get", _no_network)
     monkeypatch.setattr("os.path.expanduser", lambda p: p.replace("~", str(tmp_path)))
 
 
@@ -454,3 +461,303 @@ def test_extract_metadata_routes_s3_czi_to_pylibczirw(monkeypatch):
     monkeypatch.setattr(me, "get_bioimage_kwargs", lambda _p: pytest.fail("s3:// CZI routed to BioImage"))
 
     assert me.extract_metadata("s3://bucket/plate.czi") is sentinel
+
+
+# --- Expired signature: one re-sign and one retry ---------------------------
+
+# What libCZI actually raises when its curl stream reads an expired URL: it does
+# not check the HTTP status, so S3's 403 XML body is read as file bytes.
+_LIBCZI_SHORT_READ = "Not enough data read at offset 0 -> requested: 544 bytes, actually got 365 bytes."
+# S3's real body for a presigned URL past its X-Amz-Expires (captured from S3).
+_S3_EXPIRED_BODY = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>AccessDenied</Code>'
+    "<Message>Request has expired</Message><X-Amz-Expires>1</X-Amz-Expires></Error>"
+)
+
+
+def _signing_sequence(monkeypatch):
+    """presign_s3_url fake that mints a new URL each time the cache is empty."""
+    minted: list[str] = []
+
+    def fake_presign(url):
+        cached = rfu._presigned_urls.get(url)
+        if cached:
+            return cached
+        minted.append(f"https://bucket.s3.amazonaws.com/plate.czi?n={len(minted) + 1}&{_SECRET}")
+        rfu._presigned_urls[url] = minted[-1]
+        return minted[-1]
+
+    monkeypatch.setattr(rfu, "presign_s3_url", fake_presign, raising=False)
+    return minted
+
+
+def _fake_s3_probe(monkeypatch, expired_urls, body=_S3_EXPIRED_BODY, status=403):
+    """requests.get fake answering S3's expired-URL response for ``expired_urls``."""
+    probes: list[str] = []
+
+    def fake_get(url, headers=None, timeout=None):
+        probes.append(url)
+        if url in expired_urls:
+            return types.SimpleNamespace(status_code=status, text=body)
+        return types.SimpleNamespace(status_code=206, text="x")
+
+    monkeypatch.setattr(rfu.requests, "get", fake_get)
+    return probes
+
+
+def _fake_expiring_pylibczirw(monkeypatch, expired_urls, error=_LIBCZI_SHORT_READ):
+    """A _pylibCZIrw whose readers fail every read once their URL is in ``expired_urls``."""
+    czi_reader, opened = _fake_pylibczirw(monkeypatch)
+    base = czi_reader._pylibCZIrw.czi_reader
+    reads: list[str] = []
+
+    class _Reader(base):
+        def __init__(self, stream_class, location, cache):
+            super().__init__(stream_class, location, cache)
+            self.location = location
+
+        def GetSingleChannelScalingTileAccessorData(self, *_args):  # noqa: N802
+            reads.append(self.location)
+            if self.location in expired_urls:
+                raise RuntimeError(error.format(url=self.location))
+            return np.ones((3, 4), dtype=np.uint16)
+
+    monkeypatch.setattr(czi_reader._pylibCZIrw, "czi_reader", _Reader)
+    return czi_reader, opened, reads
+
+
+@pytest.mark.unit
+def test_presigned_url_expired_recognises_s3_expiry_responses(monkeypatch):
+    signed = f"https://bucket.s3.amazonaws.com/plate.czi?{_SECRET}"
+    _fake_s3_probe(monkeypatch, {signed})
+    assert rfu.presigned_url_expired(signed) is True
+
+    sts = "<Error><Code>ExpiredToken</Code><Message>The provided token has expired.</Message></Error>"
+    _fake_s3_probe(monkeypatch, {signed}, body=sts, status=400)
+    assert rfu.presigned_url_expired(signed) is True
+
+    denied = "<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>"
+    _fake_s3_probe(monkeypatch, {signed}, body=denied)
+    assert rfu.presigned_url_expired(signed) is False
+
+    _fake_s3_probe(monkeypatch, set())
+    assert rfu.presigned_url_expired(signed) is False
+
+
+@pytest.mark.unit
+def test_presigned_url_expired_never_probes_an_unsigned_url(monkeypatch):
+    probes = _fake_s3_probe(monkeypatch, set())
+    assert rfu.presigned_url_expired("https://bucket.s3.amazonaws.com/plate.czi") is False
+    assert probes == []
+
+
+@pytest.mark.unit
+def test_presigned_url_expired_treats_a_failed_probe_as_not_expired(monkeypatch):
+    def boom(*_a, **_k):
+        raise rfu.requests.ConnectionError("down")
+
+    monkeypatch.setattr(rfu.requests, "get", boom)
+    assert rfu.presigned_url_expired(f"https://b.s3.amazonaws.com/k?{_SECRET}") is False
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("workers", [1, 4])
+def test_czireader_expired_signature_is_resigned_once_and_retried(monkeypatch, caplog, workers):
+    """A URL that expires mid-stack is re-signed once, and the stack still reads."""
+    minted = _signing_sequence(monkeypatch)
+    expired: set[str] = set()
+    czi_reader, opened, _reads = _fake_expiring_pylibczirw(monkeypatch, expired)
+    probes = _fake_s3_probe(monkeypatch, expired)
+    monkeypatch.setattr(czi_reader.CZIReader, "_load_metadata", _three_z_metadata)
+
+    with caplog.at_level(logging.DEBUG):
+        with czi_reader.CZIReader("s3://bucket/plate.czi") as reader:
+            reader.read_zstack(0, 0, max_workers=workers)
+            expired.add(minted[0])  # the signature runs out between two stacks' reads
+            stack = reader.read_zstack(0, 0, max_workers=workers)
+
+    assert stack.shape == (3, 3, 4) and (stack == 1).all()
+    assert len(minted) == 2, "exactly one re-sign"
+    assert set(probes) == {minted[0]}
+    assert any(loc == minted[1] for _cls, loc in opened)
+    # Nothing opened on the dead URL is parked for the next CZIReader.
+    assert all(url != minted[0] for url, _mb in czi_reader._remote_reader_pool)
+    for leaked in ("deadbeef", "AKIASECRET", "X-Amz-Signature"):
+        assert leaked not in caplog.text
+    assert "s3://bucket/plate.czi" in caplog.text
+
+
+@pytest.mark.unit
+def test_czireader_non_expiry_error_is_not_retried(monkeypatch):
+    minted = _signing_sequence(monkeypatch)
+    broken: set[str] = set()
+    czi_reader, _opened, reads = _fake_expiring_pylibczirw(monkeypatch, broken, error="Invalid subblock magic")
+    probes = _fake_s3_probe(monkeypatch, set())  # S3 says the URL is fine
+    monkeypatch.setattr(czi_reader.CZIReader, "_load_metadata", _three_z_metadata)
+
+    with czi_reader.CZIReader("s3://bucket/plate.czi") as reader:
+        broken.add(minted[0])
+        with pytest.raises(RuntimeError, match="Invalid subblock magic"):
+            reader.read_frame(0, 0, 0)
+
+    assert len(minted) == 1, "no re-sign"
+    assert len(reads) == 1, "no retry"
+    assert probes == [minted[0]]
+
+
+@pytest.mark.unit
+def test_czireader_second_consecutive_expiry_is_raised_not_looped(monkeypatch, caplog):
+    minted = _signing_sequence(monkeypatch)
+
+    class _EveryUrl(set):
+        def __contains__(self, _item):
+            return True
+
+    always = _EveryUrl()
+    czi_reader, _opened, reads = _fake_expiring_pylibczirw(monkeypatch, always, error="curl read failed on {url}")
+    _fake_s3_probe(monkeypatch, always)
+    monkeypatch.setattr(czi_reader.CZIReader, "_load_metadata", _three_z_metadata)
+
+    with caplog.at_level(logging.DEBUG):
+        with czi_reader.CZIReader("s3://bucket/plate.czi") as reader:
+            with pytest.raises(RuntimeError) as excinfo:
+                reader.read_frame(0, 0, 0)
+            # Once a fresh signature has failed too, later reads do not re-sign again.
+            with pytest.raises(RuntimeError):
+                reader.read_frame(0, 0, 1)
+
+    assert len(minted) == 2, "one re-sign, then give up"
+    assert len(reads) == 3, "first read, one retry, then the later read once"
+    message = str(excinfo.value)
+    assert message == "curl read failed on s3://bucket/plate.czi"
+    assert excinfo.value.__cause__ is None and excinfo.value.__suppress_context__ is True
+    for leaked in ("deadbeef", "AKIASECRET", "X-Amz-Signature"):
+        assert leaked not in message
+        assert leaked not in caplog.text
+
+
+@pytest.mark.unit
+def test_presigned_url_expiry_probe_does_not_log_the_url(monkeypatch, caplog):
+    """urllib3 logs each request line, query string included, at DEBUG."""
+    signed = f"https://bucket.s3.amazonaws.com/plate.czi?{_SECRET}"
+
+    def fake_get(url, headers=None, timeout=None):
+        logging.getLogger("urllib3.connectionpool").debug('https://bucket:443 "GET %s HTTP/1.1" 403 173', url)
+        return types.SimpleNamespace(status_code=403, text=_S3_EXPIRED_BODY)
+
+    monkeypatch.setattr(rfu.requests, "get", fake_get)
+    with caplog.at_level(logging.DEBUG):
+        assert rfu.presigned_url_expired(signed) is True
+    assert "deadbeef" not in caplog.text and "AKIASECRET" not in caplog.text
+
+
+@pytest.mark.unit
+def test_czireader_idle_readers_on_the_expired_url_are_not_reused(monkeypatch):
+    """A parallel read leaves readers on the old URL in the free-list; the retry must not take one."""
+    minted = _signing_sequence(monkeypatch)
+    expired: set[str] = set()
+    czi_reader, opened, reads = _fake_expiring_pylibczirw(monkeypatch, expired)
+    _fake_s3_probe(monkeypatch, expired)
+    monkeypatch.setattr(czi_reader.CZIReader, "_load_metadata", _three_z_metadata)
+
+    with czi_reader.CZIReader("s3://bucket/plate.czi") as reader:
+        reader.read_zstack(0, 0, max_workers=3)
+        assert reader._pool_readers, "the parallel read parks its readers on the instance"
+        expired.add(minted[0])
+        stack = reader.read_zstack(0, 0, max_workers=1)
+
+    assert (stack == 1).all()
+    assert len(minted) == 2
+    assert reads.count(minted[0]) == 3 + 1, "one failed read on the old URL, then only the new one"
+
+
+@pytest.mark.unit
+def test_czireader_http_url_is_never_probed_or_resigned(monkeypatch):
+    """A user-supplied https URL is not ours to re-sign: its errors propagate untouched."""
+    url = f"https://example.org/plate.czi?{_SECRET}"
+    czi_reader, _opened, reads = _fake_expiring_pylibczirw(monkeypatch, {url})
+    probes = _fake_s3_probe(monkeypatch, {url})
+    monkeypatch.setattr(czi_reader.CZIReader, "_load_metadata", _three_z_metadata)
+
+    with czi_reader.CZIReader(url) as reader, pytest.raises(RuntimeError):
+        reader.read_frame(0, 0, 0)
+    assert probes == [] and len(reads) == 1
+
+
+def _three_z_metadata(self):
+    """Metadata for a 1T 1C 3Z 1S 3x4 uint16 file, without asking the fake reader."""
+    self._apply_cached_metadata(
+        {
+            "num_scenes": 1,
+            "num_channels": 1,
+            "num_timepoints": 1,
+            "num_z": 3,
+            "absent_plane_dims": frozenset(),  # 1T 1C 3Z: every plane dimension is present
+            "pixel_type": 1,
+            "dtype": np.dtype("uint16"),
+            "width": 4,
+            "height": 3,
+            "bbox_x": 0,
+            "bbox_y": 0,
+            "scene_bboxes": {},
+            "scene_indices": [0],
+            "pixel_size_xy": None,
+            "pixel_size_y": None,
+            "pixel_size_z": None,
+        }
+    )
+
+
+class _Where(set):
+    """A set-like view whose membership is decided by a predicate, so it can change mid-test."""
+
+    def __init__(self, predicate):
+        super().__init__()
+        self._predicate = predicate
+
+    def __contains__(self, item):
+        return self._predicate(item)
+
+
+@pytest.mark.unit
+def test_czireader_a_non_expiry_retry_failure_does_not_block_a_later_renewal(monkeypatch):
+    """One bad read after a re-sign must not disable renewal for the reader's life.
+
+    The retry on the freshly signed URL fails for a reason that is not expiry (a
+    transient network error: S3 says that URL is still valid). Latching on that
+    made the next genuine expiry, hours into a long job, fail instead of renewing.
+    """
+    minted = _signing_sequence(monkeypatch)
+    phase = {"second_url_expired": False}
+
+    def url_number(url):
+        return int(url.split("n=")[1].split("&")[0])
+
+    failing = _Where(lambda url: url_number(url) in (1, 2))
+    expired = _Where(lambda url: url_number(url) == 1 or (url_number(url) == 2 and phase["second_url_expired"]))
+    czi_reader, _opened, _reads = _fake_expiring_pylibczirw(monkeypatch, failing, error="curl read failed on {url}")
+    _fake_s3_probe(monkeypatch, expired)
+    monkeypatch.setattr(czi_reader.CZIReader, "_load_metadata", _three_z_metadata)
+
+    with czi_reader.CZIReader("s3://bucket/plate.czi") as reader:
+        with pytest.raises(RuntimeError):
+            reader.read_frame(0, 0, 0)  # 1 expires -> re-sign to 2 -> 2 fails transiently
+        phase["second_url_expired"] = True  # later, 2 genuinely expires
+        frame = reader.read_frame(0, 0, 1)
+
+    assert frame.shape == (3, 4), "the later genuine expiry must be renewed and the read retried"
+    assert len(minted) == 3, "re-signed once for each genuine expiry"
+
+
+@pytest.mark.unit
+def test_czireader_an_index_error_on_retry_never_latches_renewal(monkeypatch):
+    """A bad plane index is the caller's error, not the signature's; do not even probe."""
+    _signing_sequence(monkeypatch)
+    probes = _fake_s3_probe(monkeypatch, set())
+    czi_reader, _opened, _reads = _fake_expiring_pylibczirw(monkeypatch, set())
+    monkeypatch.setattr(czi_reader.CZIReader, "_load_metadata", _three_z_metadata)
+
+    with czi_reader.CZIReader("s3://bucket/plate.czi") as reader:
+        reader._latch_renewal_if_fresh_url_expired(IndexError("Z index 3 out of range"))
+        assert reader._renewal_failed is False
+        assert probes == [], "an IndexError is not a reason to ask S3 anything"

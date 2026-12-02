@@ -1,11 +1,11 @@
 # Third-party software notices — BFS2 2.34.0
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
-Generated: 2026-09-27  
+Generated: 2026-09-28  
 Third-party packages: **259**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=259 sha256=8dd0f7cd915164acc5f0926ae686f3e089bf14cf0164587167bac4fb1a45f4c9 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=259 sha256=8241c6e7bc4b59593fe289a6da33de5a2683eefd1b52b8c14871c0ac14a740ed options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -67,7 +67,7 @@ release, it will be provided on request.
 - google-crc32c 1.9.0 — <https://github.com/googleapis/python-crc32c>
 - importlib_metadata 9.0.1 — <https://github.com/python/importlib_metadata>
 - janus 2.0.0 — declared as "Apache 2" — <https://gitter.im/aio-libs/Lobby>
-- monai 1.6.0 — declared as "Apache License 2.0" — <https://monai.readthedocs.io/>
+- monai 1.6.1 — declared as "Apache License 2.0" — <https://project-monai.github.io/>
 - msgpack 1.2.2 — <https://msgpack.org/>
 - multidict 6.9.1 — declared as "Apache License 2.0" — <https://matrix.to/#/#aio-libs:matrix.org>
 - opencv-python-headless 5.0.0.93 — declared as "Apache 2.0" — <https://github.com/opencv/opencv-python>
@@ -207,7 +207,7 @@ release, it will be provided on request.
 - uvicorn 0.54.0 — <https://uvicorn.dev/>
 - vispy 0.16.2 — <http://vispy.org>
 - websockets 16.1.1 — <https://github.com/python-websockets/websockets>
-- Werkzeug 3.1.8 — <https://github.com/pallets/werkzeug/>
+- Werkzeug 3.1.9 — <https://github.com/pallets/werkzeug/>
 - zstandard 0.25.0 — <https://github.com/indygreg/python-zstandard>
 
 ### BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0  (1)
@@ -9231,7 +9231,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 IN THE SOFTWARE.
 ```
 
-### monai 1.6.0 — licenses/LICENSE
+### monai 1.6.1 — licenses/LICENSE
 
 ```text
                                  Apache License
@@ -43258,7 +43258,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### Werkzeug 3.1.8 — licenses/LICENSE.txt
+### Werkzeug 3.1.9 — licenses/LICENSE.txt
 
 ```text
 Copyright 2007 Pallets

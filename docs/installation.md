@@ -146,9 +146,12 @@ all work out of the box on local files, `http(s)://` URLs and `s3://` URLs.
 An `s3://` CZI is handed to libCZI as a presigned `https://` URL (see
 [Reading CZI from s3://](#reading-czi-from-s3) below).
 
-You only need the `czi` extra for:
+Converting a `.czi` to OME-Zarr (Postprocessing page, or `bfs postprocess`) needs
+nothing extra either: it reads through `pylibczirw` as well (#678).
 
-1. **Converting a `.czi` to OME-Zarr** (Postprocessing page, or `bfs postprocess`).
+You only need the `czi` extra to read a CZI from a cloud scheme libCZI cannot
+stream, such as `gs://` or `az://`. Local paths, `http(s)://` and `s3://` do not
+need it.
 
 ### Reading CZI from s3://
 
@@ -165,8 +168,10 @@ libCZI streams local paths and `http(s)` URLs only, so BFS2 translates
   opens of the same object for at most 6 hours (5 minutes with temporary/STS
   credentials, whose session can end sooner), so every open has hours of
   validity left. Extraction and OME-Zarr conversion open the file once per
-  z-stack, so a job longer than that keeps getting fresh URLs. A single read
-  of one z-stack that outlives its URL will fail with an access error.
+  z-stack, so a job longer than that keeps getting fresh URLs. If a single
+  read outlives its URL anyway, S3 refuses it as expired; BFS2 confirms that
+  with S3, re-signs the URL once and retries the read. Any other error, or a
+  second failure on the freshly signed URL, is raised as-is.
 - **Credential hygiene.** Logs, errors and manifests show the `s3://` form;
   the signed URL, which carries credentials in its query string, is only ever
   passed to libCZI.
