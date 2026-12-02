@@ -507,6 +507,37 @@ def detect_roi(
 ) -> tuple[tuple[int, int, int, int, int, int], np.ndarray | None]:
     """``detect_roi_smart(volume, method=..., padding=..., gpu_roi_detection=True, return_mask=True, ...)``.
 
+    The box from :func:`_detect_roi_unextended`, grown through dim tissue at the specimen's edges
+    exactly as ``detect_roi_smart`` grows its own, so the two paths keep returning the same ROI.
+    """
+    from bfs2.segmentation.roi_detection import _extend_bounds_for_dim_edges
+
+    roi, mask2d = _detect_roi_unextended(
+        volume,
+        padding=padding,
+        method=method,
+        roi_percentile_value=roi_percentile_value,
+        roi_top_z_include_margin=roi_top_z_include_margin,
+        z_extra_volumes=z_extra_volumes,
+        budget=budget,
+        min_component_pct=min_component_pct,
+    )
+    return _extend_bounds_for_dim_edges(volume, *roi), mask2d
+
+
+def _detect_roi_unextended(
+    volume: Any,
+    *,
+    padding: Sequence[int],
+    method: str,
+    roi_percentile_value: float,
+    roi_top_z_include_margin: int,
+    z_extra_volumes: Sequence[Any] | None = None,
+    budget: int = 1 << 30,
+    min_component_pct: float = 0.5,
+) -> tuple[tuple[int, int, int, int, int, int], np.ndarray | None]:
+    """The GPU path's box before :func:`detect_roi` grows it through dim edges.
+
     ``volume`` and ``z_extra_volumes`` are (Z, Y, X) arrays read a slab of planes at a time (memory maps);
     ``budget`` bounds the slab buffers.
 

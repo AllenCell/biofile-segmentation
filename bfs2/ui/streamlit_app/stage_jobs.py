@@ -142,11 +142,23 @@ def attach_to_job(job: JobState, progress_bar: Any, *, label: str) -> None:
     finish_render(job)
 
 
+# A running job that has reported nothing for this long is flagged as possibly stuck. A 3D Cellpose
+# pass on a large volume can run for minutes between milestones, so this is well above that.
+STALLED_JOB_SECONDS = 600
+
+
 def log_detached_job(job: JobState, script_control: BaseException) -> None:
     """Record why the page stopped drawing a still-running job."""
     if not job.is_active:
         return
-    cause = "Streamlit restarted the script (rerun)" if is_rerun(script_control) else "the Streamlit session ended"
+    # Streamlit stops the script the same way for another page opened, a reload and a dropped
+    # browser connection, so it cannot say which happened; "session ended" read as a disconnect
+    # when the user had only opened another page.
+    cause = (
+        "Streamlit restarted the script (rerun)"
+        if is_rerun(script_control)
+        else "the page stopped drawing (another page was opened, the page was reloaded, or the browser disconnected)"
+    )
     logger.warning(
         "[%s] %s while the job was at %d/%d (%s); the job continues in the background "
         "and the page will show its progress on the next load",
@@ -215,6 +227,13 @@ def render_job_panel(stage: str, project_root: Path | str, *, label: str, stoppa
             st.progress(job.progress(), text=job.current or f"Starting {label}...")
             for m in job.messages()[-8:]:
                 st.caption(m.text)
+            idle = job.seconds_since_progress()
+            if idle >= STALLED_JOB_SECONDS:
+                st.warning(
+                    f"No progress reported for {idle / 60:.0f} minutes. One step on a large volume can take "
+                    "this long; if the job is stuck, restart BFS2 to clear it.",
+                    icon=":material/hourglass_empty:",
+                )
             if not job.is_active:
                 st.rerun(scope="app")
 
