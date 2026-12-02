@@ -76,7 +76,7 @@ Add screenshots to demonstrate changes (especially for GUI changes).
 
 - [ ] Code is well-commented
 - [ ] Docstrings added/updated for public methods
-- [ ] CHANGELOG.md updated
+- [ ] Release note carried in the commit message (release-please generates `docs/CHANGELOG.md`; do not edit it by hand)
 - [ ] Documentation files updated (if needed)
 - [ ] README.md updated (if needed)
 - [ ] Parameter guide updated (if new parameters added)
@@ -85,14 +85,14 @@ Add screenshots to demonstrate changes (especially for GUI changes).
 
 - [ ] Code follows project style guidelines
 - [ ] Ran linting: `ruff check bfs2/ tests/`
-- [ ] Ran formatting: `black bfs2/ tests/`
+- [ ] Ran formatting: `ruff format bfs2/ tests/`
 - [ ] Ran type checking: `mypy bfs2/`
 - [ ] No new warnings introduced
 
 ## Backward Compatibility
 
 - [ ] No breaking changes
-- [ ] Breaking changes documented in CHANGELOG.md
+- [ ] Breaking changes described in the PR body and commit message (note: a `!` immediately before the colon of a conventional header, e.g. `feat(scope)!:`, or a `BREAKING CHANGE:` line, cuts a MAJOR release and is blocked by CI -- a `!` elsewhere in the title is fine; see CLAUDE.md)
 - [ ] Migration guide provided (if breaking changes)
 
 ## Deployment Notes
@@ -113,7 +113,7 @@ Any special deployment considerations:
 - [ ] I have added tests that prove my fix is effective or that my feature works
 - [ ] New and existing unit tests pass locally with my changes
 - [ ] Any dependent changes have been merged and published
-- [ ] I have updated the CHANGELOG.md
+- [ ] My commit message describes the user-visible change (release-please writes the changelog from it)
 - [ ] I have checked my code for security vulnerabilities (SQL injection, XSS, command injection, etc.)
 
 ## Additional Notes
