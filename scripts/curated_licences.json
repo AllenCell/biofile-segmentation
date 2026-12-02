@@ -1,0 +1,32 @@
+{
+  "_README": [
+    "Human-verified licences for packages whose own metadata declares none.",
+    "",
+    "A few projects ship wheels with no License, no License-Expression and no",
+    "licence classifier, and PyPI's release endpoint returns nothing for them.",
+    "The generator cannot classify those, and a notice that says UNDETERMINED",
+    "for a package we actually redistribute is not much use to a reviewer.",
+    "",
+    "Each entry is keyed by name==version, so a version bump invalidates it and",
+    "the package returns to UNDETERMINED rather than silently carrying a claim",
+    "forward to a release that may have relicensed. Every entry must cite the",
+    "source it was read from; that citation is reproduced in the notice, so a",
+    "reader can check the claim instead of trusting it.",
+    "",
+    "A curated entry NEVER overrides a package's own declaration -- it applies",
+    "only where the metadata is silent. Verify against the package's own",
+    "LICENSE file, not a summary, and paste the URL you actually read."
+  ],
+  "cp_measure==0.2.0": {
+    "license": "MIT",
+    "source": "https://github.com/afermg/cp_measure/blob/main/LICENSE"
+  },
+  "nellie==1.0.4": {
+    "license": "CC-BY-4.0",
+    "source": "https://github.com/aelefebv/nellie/blob/main/LICENSE"
+  },
+  "segment-anything==1.0": {
+    "license": "Apache-2.0",
+    "source": "https://github.com/facebookresearch/segment-anything/blob/main/LICENSE"
+  }
+}

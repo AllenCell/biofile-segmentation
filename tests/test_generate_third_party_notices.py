@@ -268,6 +268,207 @@ class TestCollectFromResolve:
 
 
 # ---------------------------------------------------------------------------
+# collect_from_env
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestCollectFromEnv:
+    """Turning one environment's metadata into licence identifiers."""
+
+    @staticmethod
+    def _run(monkeypatch, packages):
+        """Stand in for the probe subprocess, which needs a real interpreter."""
+
+        class Result:
+            returncode = 0
+            stdout = json.dumps({"packages": packages, "skipped": []})
+            stderr = ""
+
+        monkeypatch.setattr(notices.subprocess, "run", lambda *a, **k: Result())
+        collected, _ = notices.collect_from_env("python")
+        return collected
+
+    def test_a_licence_text_in_the_license_field_falls_back_to_classifiers(self, monkeypatch):
+        """scipy ships its whole notice in License; matching it would misclassify.
+
+        The bundled-component text contains "LGPL", so using it as the identifier
+        files BSD-3-Clause scipy under the LGPL heading.
+        """
+        blob = (
+            "Copyright (c) 2001-2002 Enthought, Inc.\n"
+            + "Redistribution and use in source and binary forms are permitted.\n" * 5
+            + "This binary distribution bundles components under the LGPL.\n"
+        )
+        assert len(blob) >= notices.MAX_LICENCE_ID_CHARS
+
+        (pkg,) = self._run(
+            monkeypatch,
+            [
+                {
+                    "name": "scipy",
+                    "version": "1.18.1",
+                    "license": blob,
+                    "license_expression": "",
+                    "classifiers": ["BSD License"],
+                    "url": "",
+                    "texts": {},
+                }
+            ],
+        )
+
+        assert pkg["license"] == "BSD License"
+        assert not notices.LGPL_RE.search(pkg["license"])
+
+    def test_a_short_identifier_is_kept_verbatim(self, monkeypatch):
+        (pkg,) = self._run(
+            monkeypatch,
+            [
+                {
+                    "name": "numpy",
+                    "version": "2.5.3",
+                    "license": "BSD-3-Clause",
+                    "license_expression": "",
+                    "classifiers": ["BSD License"],
+                    "url": "",
+                    "texts": {},
+                }
+            ],
+        )
+
+        assert pkg["license"] == "BSD-3-Clause"
+
+    def test_a_long_spdx_expression_survives_the_length_rule(self, monkeypatch):
+        """torch declares a 99-character License-Expression.
+
+        The rule that a long value is a licence text applies to License only.
+        License-Expression is SPDX by definition, so length says nothing about
+        whether it is an identifier, and discarding it loses the one
+        authoritative declaration the package makes.
+        """
+        expression = (
+            "Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND MIT"
+        )
+        assert len(expression) >= notices.MAX_LICENCE_ID_CHARS
+
+        (pkg,) = self._run(
+            monkeypatch,
+            [
+                {
+                    "name": "torch",
+                    "version": "2.14.0",
+                    "license": "",
+                    "license_expression": expression,
+                    "classifiers": [],
+                    "url": "",
+                    "texts": {},
+                }
+            ],
+        )
+
+        assert pkg["license"] == expression
+
+    def test_an_expression_wins_over_a_text_license_field(self, monkeypatch):
+        (pkg,) = self._run(
+            monkeypatch,
+            [
+                {
+                    "name": "widget",
+                    "version": "1.0",
+                    "license": "text " * 40,
+                    "license_expression": "MIT",
+                    "classifiers": ["BSD License"],
+                    "url": "",
+                    "texts": {},
+                }
+            ],
+        )
+
+        assert pkg["license"] == "MIT"
+
+    def test_a_blob_with_no_classifiers_is_undetermined_not_text(self, monkeypatch):
+        (pkg,) = self._run(
+            monkeypatch,
+            [
+                {
+                    "name": "widget",
+                    "version": "1.0",
+                    "license": "x" * 200,
+                    "license_expression": "",
+                    "classifiers": [],
+                    "url": "",
+                    "texts": {},
+                }
+            ],
+        )
+
+        assert pkg["license"] == "UNDETERMINED"
+
+
+# ---------------------------------------------------------------------------
+# curated licences
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestCuratedLicences:
+    """Human-verified licences for packages whose metadata declares none."""
+
+    @staticmethod
+    def _pkg(name, version, licence):
+        return {"name": name, "version": version, "license": licence, "classifiers": [], "url": "", "texts": {}}
+
+    def test_fills_an_undetermined_package_and_records_the_source(self):
+        packages = [self._pkg("nellie", "1.0.4", "UNDETERMINED")]
+        curated = {"nellie==1.0.4": {"license": "CC-BY-4.0", "source": "https://example/LICENSE"}}
+
+        assert notices.apply_curated_licences(packages, curated) == 1
+        assert packages[0]["license"] == "CC-BY-4.0"
+        assert packages[0]["curated_source"] == "https://example/LICENSE"
+
+    def test_never_overrides_a_package_that_declares_its_own(self, capsys):
+        """A curated value must not be able to contradict the package itself."""
+        packages = [self._pkg("nellie", "1.0.4", "MIT")]
+        curated = {"nellie==1.0.4": {"license": "CC-BY-4.0", "source": "https://example/LICENSE"}}
+
+        assert notices.apply_curated_licences(packages, curated) == 0
+        assert packages[0]["license"] == "MIT"
+        assert "obsolete" in capsys.readouterr().err
+
+    def test_a_version_bump_invalidates_the_entry(self):
+        """The claim was verified against one release; it does not carry forward."""
+        packages = [self._pkg("nellie", "1.1.0", "UNDETERMINED")]
+        curated = {"nellie==1.0.4": {"license": "CC-BY-4.0", "source": "https://example/LICENSE"}}
+
+        assert notices.apply_curated_licences(packages, curated) == 0
+        assert packages[0]["license"] == "UNDETERMINED"
+
+    def test_matches_across_name_normalisation(self):
+        packages = [self._pkg("cp_measure", "0.2.0", "UNDETERMINED")]
+        curated = notices.load_curated_licences(notices.CURATED_LICENCES_PATH)
+
+        assert notices.apply_curated_licences(packages, curated) == 1
+        assert packages[0]["license"] == "MIT"
+
+    def test_an_entry_without_a_source_is_refused(self, tmp_path):
+        path = tmp_path / "curated.json"
+        path.write_text(json.dumps({"widget==1.0": {"license": "MIT"}}), encoding="utf-8")
+
+        with pytest.raises(SystemExit) as excinfo:
+            notices.load_curated_licences(path)
+
+        assert "source" in str(excinfo.value)
+
+    def test_the_shipped_file_parses_and_every_entry_is_sourced(self):
+        curated = notices.load_curated_licences(notices.CURATED_LICENCES_PATH)
+
+        assert curated
+        for key, entry in curated.items():
+            assert entry["license"], key
+            assert entry["source"].startswith("https://"), key
+
+
+# ---------------------------------------------------------------------------
 # requires_gpl
 # ---------------------------------------------------------------------------
 
