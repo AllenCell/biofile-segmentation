@@ -297,6 +297,57 @@ def test_a_track_split_by_a_hidden_division_moves_its_written_labels(tmp_path):
         assert int(written[1, 6, 6]) == (parent if t < 2 else daughter)
 
 
+@pytest.mark.integration
+def test_a_bead_handoff_gives_the_nucleus_and_the_bead_their_own_written_labels(tmp_path):
+    # A handoff moves two labels in one frame -- the bead off the nucleus's track, the nucleus
+    # onto it -- so the written masks need {nucleus track: bead track, new track: nucleus track}.
+    # The per-frame corrections already hold exactly that; composing them onto the deferred
+    # move as well sent both objects to the bead's id and left the nucleus's track without pixels.
+    pytest.importorskip("tifffile")
+    import json
+
+    import numpy as np
+    import tifffile
+
+    from bfs2.tracking.orchestrator import process_position_group
+
+    file_list = []
+    for t in range(4):
+        m = np.zeros((4, 32, 96), np.uint16)
+        if t < 2:
+            m[1:3, 5:11, 5:11] = 1
+        else:
+            m[1:3, 6:9, 6:9] = 1  # the bead the tracker followed, where the nucleus was
+            m[1:3, 5:11, 70:76] = 2  # the nucleus, beyond the search radius
+        p = tmp_path / f"S0_T{t:03d}_cp_masks.tif"
+        tifffile.imwrite(p, m, photometric="minisblack")
+        file_list.append((str(p), t))
+    out = tmp_path / "out"
+    out.mkdir()
+    params = {
+        "use_gpu": False,
+        "write_outputs": True,
+        "save_tracked_masks": True,
+        "search_radius": 30.0,
+        "voxel_xy_um": "0.16",
+        "voxel_z_um": "0.5",
+        "tracking_method": "overlap",
+        "mask_writer_workers": 1,
+        "_bead_hidden_lineage": [{"kind": "handoff", "t": 2, "bead": 1, "nucleus": 2}],
+    }
+    process_position_group(position_key=("S0", "C0"), file_list=file_list, output_dir=out, params=params)
+    tracks = json.loads(next(out.rglob("tracking_data.json")).read_text())["tracks"]
+    owner = {(int(d["timepoint"]), int(d["label_id"])): int(t) for t, v in tracks.items() for d in v}
+    nucleus, bead = owner[(0, 1)], owner[(2, 1)]
+    assert owner[(2, 2)] == owner[(3, 2)] == nucleus != bead  # the handoff was applied
+    for t in range(4):
+        written = tifffile.imread(next(out.rglob(f"S0_T{t:03d}_tracked.tif*")))
+        if t < 2:
+            assert int(written[1, 7, 7]) == nucleus
+        else:
+            assert (int(written[1, 7, 72]), int(written[1, 7, 7])) == (nucleus, bead), t
+
+
 def _merge_hidden_masks(tmp_path):
     """Nucleus 2 is fused into the larger nucleus 1's label at T2 and re-emerges at T3."""
     import numpy as np

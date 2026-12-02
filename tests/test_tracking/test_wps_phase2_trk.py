@@ -139,11 +139,11 @@ class TestSearchRadiusSentinel:
 
 
 def _run_group(tmp_path: Path, extra_params: dict) -> tuple[MagicMock, MagicMock]:
-    """Run ``process_position_group`` with NucleusTracker + load_single_mask mocked.
+    """Run ``process_position_group`` with NucleusTracker + read_frame mocked.
 
     A single (file, timepoint) entry is supplied so the file loop runs once;
-    ``load_single_mask`` is mocked to return ``None`` (skip after capturing the
-    forwarded ``debug_mode``), and ``NucleusTracker`` is mocked so its
+    ``read_frame`` is mocked to fail (skip after capturing the forwarded
+    ``debug_mode``), and ``NucleusTracker`` is mocked so its
     constructor kwargs (``enable_gap_closing`` / ``max_gap_length``) are captured
     without touching the GPU.
     """
@@ -158,10 +158,10 @@ def _run_group(tmp_path: Path, extra_params: dict) -> tuple[MagicMock, MagicMock
         **extra_params,
     }
     tracker_cls = MagicMock(name="NucleusTracker")
-    load_mask = MagicMock(name="load_single_mask", return_value=None)
+    load_mask = MagicMock(name="read_frame", side_effect=OSError("mocked: no mask"))
     with (
         patch("bfs2.tracking.orchestrator.NucleusTracker", tracker_cls),
-        patch("bfs2.tracking.orchestrator.load_single_mask", load_mask),
+        patch("bfs2.tracking.orchestrator.read_frame", load_mask),
     ):
         process_position_group(
             position_key=("pos1", "C0"),

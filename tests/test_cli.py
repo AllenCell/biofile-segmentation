@@ -684,7 +684,6 @@ class TestCLIBatchLayout:
             "track_gpu_device": "0",
             "track_gpu_slots_per_device": "1",
             "track_gpu_auto_tune": "true",
-            "track_use_features": "false",
             "track_workers": "1",
             "track_chunk_frames": "32",
             "track_prefetch": "2",
@@ -746,7 +745,8 @@ class TestCLIBatchLayout:
         assert (isinstance(result, dict) and result.get("success")) or result is True
         request = mock_run_tracking.call_args.args[0]
         assert request.search_radius == "auto"
-        assert request.use_features is False
+        assert request.appearance_weight == 0.03
+        assert request.intensity_image_folder == ""
         assert request.num_workers == 8
         assert request.output_format == "parquet"
         assert request.save_lineage is True

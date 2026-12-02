@@ -497,3 +497,134 @@ def test_a_second_speck_sees_the_material_the_first_one_returned():
     assert absorbed == 1
     assert 3 not in np.unique(out)
     assert 9 in np.unique(out), "the bead keeps its own label"
+
+
+@pytest.mark.unit
+def test_which_of_two_specks_is_absorbed_does_not_depend_on_their_labels():
+    """The fixture above with the specks' labels swapped: the same speck is taken back.
+
+    Absorbing one speck grows the host, so the second no longer finds the loss it needs.
+    Visited in label order, the swap made the bead on the right the one absorbed.
+    """
+    previous = np.zeros((6, 10, 30), dtype=np.uint16)
+    previous[1:5, 2:8, 6:20] = 7
+    current = np.zeros((6, 10, 30), dtype=np.uint16)
+    current[1:5, 2:8, 6:8] = 9  # the shard, now numbered after the bead
+    current[1:5, 2:8, 8:18] = 7
+    current[1:5, 2:8, 18:20] = 3  # the bead
+
+    out, absorbed = absorb_specks(current, previous, voxel_volume_um3=VOXEL, median_volume_um3=400.0)
+
+    assert absorbed == 1
+    assert 9 not in np.unique(out)
+    assert 3 in np.unique(out), "the bead keeps its own label"
+
+
+@pytest.mark.parametrize("left, right", [(7, 8), (8, 7)])
+@pytest.mark.unit
+def test_a_shard_two_survivors_could_take_goes_to_the_same_one_whatever_their_labels(left, right):
+    """Two planned survivors of one nucleus and a shard that touches neither: the first
+    survivor visited takes it, so the visit must follow the frame, not the numbering."""
+    previous = np.zeros((6, 10, 30), dtype=np.uint16)
+    previous[1:5, 2:8, 2:26] = 5  # 576 voxels
+    current = np.zeros((6, 10, 30), dtype=np.uint16)
+    current[1:5, 2:8, 2:9] = left  # survivor, 168 voxels
+    current[1:5, 2:8, 12:19] = right  # survivor, 168 voxels
+    current[1:5, 2:8, 22:25] = 9  # shard, 72 voxels, clear of both
+
+    out, merged, _ = rejoin_fragments(
+        current,
+        previous,
+        {7, 8},
+        previous_volume_um3={5: 576.0},
+        voxel_volume_um3=VOXEL,
+        median_volume_um3=300.0,  # piece ceiling 150: the survivors are nuclei, the shard is not
+    )
+
+    assert merged == 1
+    assert (out[1:5, 2:8, 22:25] == left).all(), "the shard joins the survivor that comes first in the frame"
+
+
+def _straddling():
+    """Two nuclei side by side, and in the next frame an object lying half over each."""
+    previous = np.zeros((6, 10, 30), dtype=np.uint16)
+    previous[1:5, 2:8, 2:12] = 4
+    previous[1:5, 2:8, 12:22] = 6
+    current = np.zeros((6, 10, 30), dtype=np.uint16)
+    current[1:5, 2:8, 7:17] = 7  # 240 voxels, 120 over each nucleus
+    return previous, current
+
+
+@pytest.mark.unit
+def test_a_survivor_lying_equally_over_two_nuclei_is_not_rejoined(caplog):
+    """Which nucleus it came from would be decided by which one has the smaller label."""
+    previous, current = _straddling()
+    current[1:5, 2:8, 18:20] = 9  # a shard inside nucleus 6
+
+    with caplog.at_level("INFO", logger="bfs2.tracking.fragment_rejoin"):
+        out, merged, skipped = rejoin_fragments(
+            current,
+            previous,
+            {7},
+            previous_volume_um3={4: 240.0, 6: 240.0},
+            voxel_volume_um3=VOXEL,
+            median_volume_um3=400.0,
+        )
+
+    assert (merged, skipped) == (0, 1)
+    assert "equally over two nuclei" in caplog.text
+
+
+@pytest.mark.unit
+def test_a_speck_whose_host_lies_equally_over_two_nuclei_is_not_absorbed():
+    previous, current = _straddling()
+    current[1:5, 2:8, 4:6] = 9  # a speck wholly inside nucleus 4, touching the straddler
+
+    out, absorbed = absorb_specks(current, previous, voxel_volume_um3=VOXEL, median_volume_um3=400.0)
+
+    assert absorbed == 0
+    assert 9 in np.unique(out)
+
+
+def _old_apply(state: dict, mask: np.ndarray, timepoint: int, plan, volumes) -> np.ndarray:
+    """FragmentRejoiner.apply before it shared its find_objects index (no unions)."""
+    previous = state.get("previous")
+    wanted = plan.get(timepoint)
+    if wanted and previous is not None:
+        mask, _merged, _skipped = rejoin_fragments(
+            mask,
+            previous,
+            wanted,
+            previous_volume_um3=volumes.get(timepoint - 1, {}),
+            voxel_volume_um3=VOXEL,
+            median_volume_um3=400.0,
+            timepoint=timepoint,
+        )
+    if previous is not None:
+        mask, _absorbed = absorb_specks(mask, previous, voxel_volume_um3=VOXEL, median_volume_um3=400.0)
+    state["previous"] = mask
+    return mask
+
+
+@pytest.mark.unit
+def test_rejoiner_sharing_its_index_across_steps_and_frames_gives_the_same_masks(monkeypatch):
+    """Planned and unplanned frames, a rejoin that changes the mask and specks that are absorbed."""
+    from scipy import ndimage as ndi
+
+    previous, current = _shatter()
+    _, speck = _speck()
+    frames = [previous, current, previous.copy(), speck, previous.copy(), current.copy()]
+    plan = {101: {7}, 102: {7}, 105: {7}}
+    volumes = {t: {7: 432.0} for t in range(99, 106)}
+    rejoiner = FragmentRejoiner(plan, previous_volumes=volumes, voxel_volume_um3=VOXEL, median_volume_um3=400.0)
+    state: dict = {}
+    calls = []
+    real = ndi.find_objects
+    monkeypatch.setattr(ndi, "find_objects", lambda *a, **k: calls.append(1) or real(*a, **k))
+    new = [rejoiner.apply(f.copy(), 100 + t) for t, f in enumerate(frames)]
+    n_new, calls[:] = len(calls), []
+    old = [_old_apply(state, f.copy(), 100 + t, plan, volumes) for t, f in enumerate(frames)]
+    for a, b in zip(new, old, strict=True):
+        np.testing.assert_array_equal(a, b)
+    assert rejoiner.summary()["shards_merged"] >= 1 and rejoiner.summary()["specks_absorbed"] >= 1
+    assert n_new < len(calls), f"{n_new} find_objects calls against {len(calls)}"

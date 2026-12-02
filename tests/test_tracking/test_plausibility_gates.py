@@ -8,6 +8,7 @@ Tests cover:
 """
 
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -550,3 +551,117 @@ class TestPlausibilityGatesIntegration:
             frames_spanned=3,
         )
         assert gap is True
+
+
+# ============================================================================
+# Centroid z quantisation allowance
+# ============================================================================
+
+
+def _z_pair(dz_slices: float):
+    return MockNucleus(centroid=(10.0, 50.0, 50.0)), MockNucleus(centroid=(10.0 + dz_slices, 50.0, 50.0))
+
+
+@pytest.mark.unit
+def test_check_plausible_link_coarse_z_one_slice_step_accepted():
+    """A one-slice centroid step passes a motion bound below one slice (5 um on 6 um slices)."""
+    prev, curr = _z_pair(1.0)
+    assert check_plausible_link(prev, curr, None, 100.0, 1.5, max_z_step=5.0 / 6.0, z_scale=4.83) is True
+
+
+@pytest.mark.unit
+def test_check_plausible_link_z_step_beyond_bound_plus_one_slice_rejected():
+    """The allowance is one slice of measurement error, not an open gate."""
+    prev, curr = _z_pair(2.0)
+    assert check_plausible_link(prev, curr, None, 100.0, 1.5, max_z_step=5.0 / 6.0, z_scale=4.83) is False
+
+
+@pytest.mark.unit
+def test_check_plausible_link_fine_z_bound_barely_loosened():
+    """On 0.2 um slices a 5 um bound (25 slices) stays 26 slices: 5.2 um, not more."""
+    assert check_plausible_link(*_z_pair(26.0), None, 1000.0, 1.5, max_z_step=25.0, z_scale=1.0) is True
+    assert check_plausible_link(*_z_pair(26.5), None, 1000.0, 1.5, max_z_step=25.0, z_scale=1.0) is False
+
+
+@pytest.mark.unit
+def test_check_plausible_link_gap_quantisation_not_scaled_by_frames():
+    """Motion scales with the frames spanned; the one-slice measurement error does not."""
+    ok = check_plausible_link_gap(*_z_pair(2.0), None, 100.0, 1.5, max_z_step=0.5, z_scale=1.0, frames_spanned=2)
+    too_far = check_plausible_link_gap(*_z_pair(2.5), None, 100.0, 1.5, max_z_step=0.5, z_scale=1.0, frames_spanned=2)
+    assert ok is True
+    assert too_far is False
+
+
+# ============================================================================
+# Axial step: common face motion of tall objects
+# ============================================================================
+
+
+def _ranged(z_centroid: float, z_range: tuple[int, int]) -> MockNucleus:
+    n = MockNucleus(centroid=(z_centroid, 50.0, 50.0))
+    n.z_range = z_range  # type: ignore[attr-defined]
+    return n
+
+
+@pytest.mark.unit
+def test_check_plausible_link_tall_cell_resegmented_accepted():
+    """CTC Fluo-C3DH-H157 02 T25->T26: slices 0-60 then 16-63, centroid 26.1 -> 40.2 (7 um on 0.5 um
+    slices). One face moved 3 slices; the rest is the segmentation keeping less of the cell."""
+    prev, curr = _ranged(26.1, (0, 60)), _ranged(40.2, (16, 63))
+    assert check_plausible_link(prev, curr, 121.5, 300.0, 1.5, max_z_step=10.0, z_scale=3.97) is True
+
+
+@pytest.mark.unit
+def test_check_plausible_link_both_faces_moved_rejected():
+    """When both faces move past the bound the object moved: the gate still refuses it."""
+    prev, curr = _ranged(30.0, (10, 50)), _ranged(44.0, (24, 64))
+    assert check_plausible_link(prev, curr, 121.5, 300.0, 1.5, max_z_step=10.0, z_scale=3.97) is False
+
+
+@pytest.mark.unit
+def test_check_plausible_link_gap_tall_cell_resegmented_accepted():
+    prev, curr = _ranged(26.1, (0, 60)), _ranged(52.0, (16, 90))
+    moved = _ranged(52.0, (26, 90))
+    gate = {"max_z_step": 10.0, "z_scale": 3.97, "frames_spanned": 2}
+    assert check_plausible_link_gap(prev, curr, 121.5, 300.0, 1.5, **gate) is True
+    assert check_plausible_link_gap(_ranged(26.1, (0, 60)), moved, 121.5, 300.0, 1.5, **gate) is False
+
+
+@pytest.mark.unit
+def test_axial_step_without_ranges_is_the_centroid_shift():
+    from bfs2.tracking.plausibility_gates import axial_step
+
+    assert axial_step(MockNucleus(centroid=(3.0, 0.0, 0.0)), MockNucleus(centroid=(10.0, 0.0, 0.0))) == 7.0
+    assert axial_step(_ranged(20.0, (10, 30)), _ranged(20.0, (5, 35))) == 0.0  # grew both ways
+
+
+@pytest.mark.unit
+def test_growth_is_measured_from_the_tracks_recent_peak():
+    """A fragment that regrows to its own recent size is not debris joining a nucleus."""
+    prev = SimpleNamespace(centroid=(0.0, 100.0, 100.0), area=138)
+    curr = SimpleNamespace(centroid=(0.0, 104.0, 102.0), area=2508)
+    args = (prev, curr, 50.0, 100.0, 1.5, None, 1.0)
+
+    assert not check_plausible_link(*args, max_volume_ratio=4.0)
+    assert check_plausible_link(*args, max_volume_ratio=4.0, reference_area=1763)
+    # Small throughout -- debris -- stays refused.
+    assert not check_plausible_link(*args, max_volume_ratio=4.0, reference_area=150)
+
+
+@pytest.mark.unit
+def test_tracker_links_a_nucleus_through_a_one_frame_fragment():
+    """Fluo-N2DH-GOWT1 01 GT cell 35: 1763, 1012, 138, 2508 px at one place. The 138 -> 2508
+    link grows 18x from the last frame but 1.4x from the track's peak of its last 3."""
+    from bfs2.tracking.nucleus_tracker import NucleusTracker, extract_nuclei_from_mask
+
+    yy, xx = np.mgrid[:200, :200]
+    tracker = NucleusTracker(search_radius=60.0)
+    for t, r in enumerate((24, 18, 7, 28)):
+        mask = ((yy - 100) ** 2 + (xx - 100) ** 2 <= r * r).astype(np.uint16)
+        # A second, steady nucleus so the frame has a population.
+        mask[(yy - 30) ** 2 + (xx - 30) ** 2 <= 20 * 20] = 2
+        tracker.add_timepoint(t, extract_nuclei_from_mask(mask, t), mask)
+        tracker.track_timepoint(t)
+
+    (track,) = [ns for ns in tracker.tracks.values() if any(n.area > 2000 for n in ns)]
+    assert sorted(n.timepoint for n in track) == [0, 1, 2, 3]

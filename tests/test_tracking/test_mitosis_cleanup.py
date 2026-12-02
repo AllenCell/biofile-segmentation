@@ -49,7 +49,7 @@ class TestCleanMitoticLineages:
         }
 
         stats = clean_mitotic_lineages(tracks, min_daughter_track_length=2)
-        assert 101 not in tracks
+        assert tracks[101][0].parent_id is None, "a rejected daughter is detached, not deleted"
         assert 102 in tracks
         assert stats["removed_short"] == 1
         assert 101 not in tracks[100][0].children_ids
@@ -137,7 +137,8 @@ class TestCleanMitoticLineages:
         }
 
         stats = clean_mitotic_lineages(tracks, min_daughter_volume_um3=100.0)
-        assert 101 not in tracks
+        assert tracks[101][0].parent_id is None, "a rejected daughter is detached, not deleted"
+        assert 101 not in tracks[100][0].children_ids
         assert 102 in tracks
         assert stats["removed_small"] == 1
 

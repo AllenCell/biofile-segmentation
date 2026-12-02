@@ -26,6 +26,8 @@ from typing import Any
 
 import numpy as np
 
+from bfs2.tracking.sparse_labels import as_mask_labels
+
 logger = logging.getLogger(__name__)
 
 
@@ -252,7 +254,9 @@ def run_merge_correction(
         total_split += n_split
         tps_done += 1
         if write:
-            tifffile.imwrite(str(out_dir / mask_path.name), corrected.astype(np.uint16), compression="lzw")
+            # uint16 while every id fits, else uint32: a uint16 cast wrapped a new piece's id above 65,535.
+            written = as_mask_labels(corrected, mask_path)
+            tifffile.imwrite(str(out_dir / mask_path.name), written, compression="lzw")
         logger.info("Merge correction T%d: split %d/%d flagged labels", tp, n_split, len(targets[tp]))
 
     return {
@@ -361,7 +365,9 @@ def merge_fragment_labels(
     n_lab = int(m.max()) + 1
     sizes = xp.bincount(m.ravel(), minlength=n_lab)
     keys = []
-    for axis in range(3):
+    # Every axis of the mask: a single-plane (2D) mask has two, and asking for a third raised
+    # and dropped the whole frame from the re-track.
+    for axis in range(m.ndim):
         a = xp.swapaxes(m, 0, axis)
         lo, hi = a[:-1], a[1:]
         both = (lo != hi) & (lo != 0) & (hi != 0)
@@ -385,8 +391,23 @@ def merge_fragment_labels(
     # TOGETHER, not each on its own against the parent's original size.
     grown = {int(i): int(v) for i, v in enumerate(size_host) if v}
     lut = xp.arange(n_lab, dtype=m.dtype)
+
+    def first_voxels(labels) -> dict[int, int]:
+        """Each label's first voxel (flat C-order index): where it lies, whatever its number."""
+        flat = m.ravel()
+        present = sorted(int(lab) for lab in labels if 0 < int(lab) < n_lab)
+        idx = xp.flatnonzero(xp.isin(flat, xp.asarray(present, dtype=m.dtype)))
+        found, where = xp.unique(flat[idx], return_index=True)
+        first = idx[where]
+        if hasattr(xp, "asnumpy"):
+            found, first = xp.asnumpy(found), xp.asnumpy(first)
+        return dict(zip(found.tolist(), first.tolist(), strict=True))
+
+    # Pieces in the order they lie in the frame, not by label: two pieces of one nucleus share
+    # its cap, so the first one merged can leave no room for the second.
+    place = first_voxels(wanted)
     merged = skipped = 0
-    for label in sorted(wanted):
+    for label in sorted(wanted, key=lambda lab: place.get(lab, -1)):
         if label >= n_lab or size_host[label] == 0:
             continue
         own = int(size_host[label])
@@ -398,7 +419,9 @@ def merge_fragment_labels(
         if not candidates:
             skipped += 1
             continue
-        parent = max(candidates)[1]
+        best = max(contact for contact, _ in candidates)
+        tied = [other for contact, other in candidates if contact == best]
+        parent = tied[0] if len(tied) == 1 else min(tied, key=first_voxels(tied).__getitem__)
         lut[label] = parent
         grown[parent] += own
         merged += 1

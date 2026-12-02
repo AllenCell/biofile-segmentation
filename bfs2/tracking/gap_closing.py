@@ -11,12 +11,16 @@ Lines: 1359-1363, 1463-1534
 import logging
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 # Device-aware: cupy imports fine on a host with no usable GPU and only fails
 # on the first kernel launch, so gate on the probe, not on the import.
 from bfs2.utils.xp import HAS_CUPY as USE_GPU
 
 logger = logging.getLogger(__name__)
+
+#: Largest area ratio between a track's last detection and the one gap closing relinks it to.
+GAP_MAX_VOLUME_RATIO = 5.0
 
 # Try to import GPU libraries
 try:
@@ -33,7 +37,7 @@ def close_gaps_across_skip(
     plausibility_check_gap_fn,
     avg_diameter: float | None,
     search_radius: float,
-    max_volume_ratio: float = 5.0,
+    max_volume_ratio: float = GAP_MAX_VOLUME_RATIO,
     z_scale: float = 1.0,
 ) -> None:
     """Close gaps across a single missing frame.
@@ -100,23 +104,34 @@ def close_gaps_across_skip(
     else:
         gate = 0.6 * search_radius
 
+    # Centroids are (z, y, x); the Z component is scaled by z_scale so anisotropic voxels are
+    # measured in the same metric as the per-frame matcher/plausibility gates (T5).
+    z_weight = np.array([z_scale, 1.0, 1.0], dtype=np.float32)
+    # Each track measures only the next-frame nuclei a KD-tree puts within the gate (a superset,
+    # widened past float32 rounding), exactly as it measured the whole frame; measuring every
+    # ended track against every nucleus was quadratic in the nuclei a frame. A tie between those
+    # distances is ordered by the sort of the whole frame, so such a track measures the whole frame.
+    # (A non-finite gate or centroid keeps the whole-frame measurement.)
+    weight = z_weight.astype(np.float64)
+    next_tree = None
+    if np.isfinite(gate) and np.isfinite(next_centroids).all() and np.isfinite(weight).all():
+        next_tree = cKDTree(next_centroids.astype(np.float64) * weight)
+    reach = float(gate) * (1 + 1e-5) + 1e-3
+    whole = np.arange(len(next_centroids))
+
     # For each candidate track, find nearest next nucleus
     for track_id, p_cent in prev_centroids.items():
         if p_cent is None or np.any(np.isnan(p_cent)):
             continue
 
-        # Compute distances (GPU if available). Centroids are (z, y, x); scale
-        # the Z component by z_scale so anisotropic voxels are measured in the
-        # same metric as the per-frame matcher/plausibility gates (T5).
-        z_weight = np.array([z_scale, 1.0, 1.0], dtype=np.float32)
-        try:
-            if USE_GPU:
-                diff = (cp.asarray(next_centroids) - cp.asarray(p_cent)) * cp.asarray(z_weight)
-                dists = cp.asnumpy(cp.linalg.norm(diff, axis=1))
-            else:
-                dists = np.linalg.norm((next_centroids - p_cent) * z_weight, axis=1)
-        except Exception:
-            dists = np.linalg.norm((next_centroids - p_cent) * z_weight, axis=1)
+        near = whole
+        centre = p_cent.astype(np.float64) * weight
+        if next_tree is not None and np.isfinite(centre).all():
+            near = np.sort(np.asarray(next_tree.query_ball_point(centre, reach), dtype=np.intp))
+        dists = _distances(next_centroids[near], p_cent, z_weight)
+        if near is not whole and np.unique(dists).size < dists.size:
+            near = whole
+            dists = _distances(next_centroids, p_cent, z_weight)
 
         if dists.size == 0:
             continue
@@ -128,9 +143,9 @@ def close_gaps_across_skip(
         # is the common case. The true continuation was often the second-nearest
         # and unassigned, so the gap simply never closed.
         prev_area = prev_areas[track_id]
-        for j in np.argsort(dists):
-            j = int(j)
-            d = float(dists[j])
+        for k in np.argsort(dists):
+            j = int(near[k])
+            d = float(dists[k])
             if d > gate:
                 break  # sorted by distance: everything beyond is further still
 
@@ -160,6 +175,17 @@ def close_gaps_across_skip(
                 track_id, n_next, tracks_dict, plausibility_check_gap_fn, frames=max(2, int(t_next) - int(t_prev))
             ):
                 break
+
+
+def _distances(next_centroids: np.ndarray, p_cent: np.ndarray, z_weight: np.ndarray) -> np.ndarray:
+    """``|(next - p) * z_weight|`` per row in float32, on the GPU when there is one."""
+    try:
+        if USE_GPU:
+            diff = (cp.asarray(next_centroids) - cp.asarray(p_cent)) * cp.asarray(z_weight)
+            return cp.asnumpy(cp.linalg.norm(diff, axis=1))
+        return np.linalg.norm((next_centroids - p_cent) * z_weight, axis=1)
+    except Exception:
+        return np.linalg.norm((next_centroids - p_cent) * z_weight, axis=1)
 
 
 def _try_link(track_id, n_next, tracks_dict, plausibility_check_gap_fn, frames: int) -> bool:

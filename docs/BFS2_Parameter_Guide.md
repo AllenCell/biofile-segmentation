@@ -437,7 +437,7 @@ _74 parameter(s) in stage `track`._
 | `track_motion_weight` | `0.0` | Weight for motion prediction in cost function |
 | `track_global_window` | `6` | Global tracking window size |
 | `track_max_jump_factor` | `1.5` | Max jump multiplier for search radius |
-| `track_max_z_step` | `5.0` | Max Z movement per frame (µm). Converted to voxels using voxel_z_um. |
+| `track_max_z_step` | `5.0` | Max Z movement per frame (µm). Converted to voxels using voxel_z_um; the gate adds one z-slice for centroid quantisation. |
 | `track_dist_weight_in_cost` | `0.10` | Distance weight in cost function |
 | `track_min_overlap_fraction` | `0.03` | Minimum overlap fraction for linking |
 | `track_split_on_outlier_step` | `True` | Split tracks on outlier steps |
@@ -470,7 +470,9 @@ _74 parameter(s) in stage `track`._
 | `track_gpu_slots_per_device` | `1` | Max concurrent tracking tasks per GPU |
 | `track_gpu_auto_tune` | `True` | Auto-tune tracking GPU slots |
 | `track_workers` | `8` | Worker threads for tracking |
-| `track_use_features` | `False` | Use extracted features to refine tracking costs |
+| `track_appearance_weight` | `0.03` | Weight of the intensity appearance term: the change in a nucleus's mean and std intensity between frames, in units of the frame's spread of those values across nuclei, capped at 1. Breaks near-ties the masks cannot (at 0.03 it can only change a link whose geometric cost margin is under 0.03); larger weights broke more links than they fixed on the CTC training data. Acts only when intensity images are found; 0 disables it. |
+| `track_link_model` | `default` | Learned scorer that may veto a division the tracking gates admitted: a small gradient-boosted tree model over the candidate's geometry, sizes, signal, border contact, track history, appearance, link costs and local density, trained on the Cell Tracking Challenge ground truth (scripts/train_tracking_scorer.py). It only refuses candidates the gates already admit, so it never creates a division. 'default' uses the model shipped with BFS2, a path uses that model JSON, 'none' switches it off. |
+| `track_intensity_image_folder` | `_(empty)_` | Folder of the intensity volumes the masks were segmented from, matched to the masks by name (<stem>_cp_masks.tif <- <stem>.tif), for the appearance term. Empty uses the project's preprocessed folder for these masks (segmented/<P>_<method> -> preprocessed/<P>). |
 | `track_min_division_separation` | `5` | Minimum frames between successive divisions of one track |
 | `track_output_folder` | `_(empty)_` | Explicit tracking output folder override (empty = auto) |
 | `track_output_format` | `csv` | Output format: parquet, csv, hdf5 |

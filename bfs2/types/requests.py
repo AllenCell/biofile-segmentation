@@ -1217,6 +1217,17 @@ class TrackingRequest(BaseRequest):
     shape_weight: float = 0.0
     overlap_weight: float = 0.0
     motion_weight: float = 0.0
+    #: Weight of the intensity appearance term (cost_functions.appearance_cost_matrix),
+    #: justified by measured intensity changes on the CTC training data. Acts only when
+    #: intensity images are found; 0 disables it.
+    appearance_weight: float = 0.03
+    #: Learned scorer that may veto a division the gates admitted (tracking.learned_scorer):
+    #: "default" for the shipped model, a model JSON path, or "none" to switch it off.
+    link_model: str = "default"
+    #: Folder holding the intensity volumes the masks were segmented from, matched to the
+    #: masks by name. Empty uses the project's preprocessed folder for these masks when the
+    #: masks sit in the project layout (segmented/<P>_<method> -> preprocessed/<P>).
+    intensity_image_folder: str = ""
     normalize_costs: bool = True
 
     # Division handling
@@ -1336,7 +1347,6 @@ class TrackingRequest(BaseRequest):
     gpu_slots_per_device: int | None = None
     gpu_auto_tune: bool = True
     use_ortools: bool = False
-    use_features: bool = False
     num_workers: int = 8
     chunk_frames: int = 100
     prefetch: int = 2
@@ -1382,6 +1392,11 @@ class TrackingRequest(BaseRequest):
             self.masks_dir = Path(self.masks_dir)
         if isinstance(self.raw_dir, str):
             self.raw_dir = Path(self.raw_dir)
+        if not math.isfinite(self.appearance_weight) or self.appearance_weight < 0:
+            raise ValueError(
+                f"appearance_weight={self.appearance_weight!r} must be a finite value >= 0 "
+                "(track_appearance_weight; 0 disables the intensity appearance term)."
+            )
         if self.merge_continuations and self.continuation_ratio_lo >= self.continuation_ratio_hi:
             raise ValueError(
                 f"continuation_ratio_lo ({self.continuation_ratio_lo}) must be < "

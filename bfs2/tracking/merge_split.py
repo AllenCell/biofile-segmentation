@@ -24,6 +24,8 @@ from typing import Any
 
 import numpy as np
 
+from .sparse_labels import copy_labels, widened_for
+
 logger = logging.getLogger(__name__)
 
 #: A volume jump this large, against the median of the track's previous detections,
@@ -580,7 +582,8 @@ def split_label_by_seeds(
         nearest = ndi.distance_transform_edt(pieces == 0, return_distances=False, return_indices=True)
         pieces[unassigned] = pieces[tuple(axis[unassigned] for axis in nearest)]
 
-    out = mask.copy()
+    # The new ids may not fit the mask's dtype (a uint16 frame whose ids reach 65,535): widen it first.
+    out = widened_for(copy_labels(mask), int(next_id) + len(seeds) - 1)
     out_box = out[box]  # a view: writing through it updates ``out``
     new_ids: list[int] = []
     for index, _ in enumerate(seeds, start=1):

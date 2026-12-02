@@ -562,7 +562,8 @@ def clean_mitotic_lineages(
     """Remove spurious mitotic linkages from tracking results.
 
     Cleans up three categories of false-positive mitosis:
-    1. Single-frame daughter tracks (transient segmentation artifacts)
+    1. Single-frame daughter tracks (transient segmentation artifacts), unless
+       the daughter reaches the last frame of the series
     2. Multi-way splits (>2 daughters per parent, biology allows only 2)
     3. Daughters below minimum volume threshold
 
@@ -592,6 +593,10 @@ def clean_mitotic_lineages(
             parent_to_daughters.setdefault(parent_id, []).append(tid)
 
     tracks_to_remove: set[int] = set()
+    # A daughter still alive in the series' last frame is short because the recording
+    # ended, not because it is a transient artifact; its length says nothing. On CTC
+    # Fluo-N3DH-SIM+ 02 the one division in the last frame was cut this way.
+    last_timepoint = max((n.timepoint for nuclei_list in tracks_dict.values() for n in nuclei_list), default=None)
 
     # Pass 1: Flag short daughters and small daughters
     for _parent_tid, daughter_tids in parent_to_daughters.items():
@@ -601,7 +606,7 @@ def clean_mitotic_lineages(
             d_track = tracks_dict[dtid]
 
             # Short daughter (single-frame or below minimum)
-            if len(d_track) < min_daughter_track_length:
+            if len(d_track) < min_daughter_track_length and d_track[-1].timepoint != last_timepoint:
                 tracks_to_remove.add(dtid)
                 stats["removed_short"] += 1
                 continue
@@ -639,17 +644,20 @@ def clean_mitotic_lineages(
             tracks_to_remove.add(dtid)
             stats["removed_multiway"] += 1
 
-    # Apply removals
+    # Detach rejected daughters: the division link is spurious, the cell is not.
     for dtid in tracks_to_remove:
-        if dtid in tracks_dict:
-            del tracks_dict[dtid]
+        for n in tracks_dict.get(dtid, []):
+            n.parent_id = None
+            for attr in ("parent_object_number", "parent_image_number"):
+                if hasattr(n, attr):
+                    setattr(n, attr, None)
 
     # Clean parent children_ids references
     for _tid, nuclei_list in tracks_dict.items():
         for n in nuclei_list:
             if n.children_ids:
                 original_len = len(n.children_ids)
-                n.children_ids = [c for c in n.children_ids if c in tracks_dict]
+                n.children_ids = [c for c in n.children_ids if c in tracks_dict and c not in tracks_to_remove]
                 removed = original_len - len(n.children_ids)
                 if removed:
                     stats["orphaned_refs_cleaned"] += removed

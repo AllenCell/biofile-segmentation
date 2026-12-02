@@ -386,6 +386,104 @@ def test_windowed_measurement_equals_the_full_volume_one(tmp_path):
 
 
 @pytest.mark.unit
+def test_one_sweep_measures_candidates_and_percentiles_as_the_separate_calls_do(tmp_path):
+    from bfs2.tracking.bead_filter import _bead_like_in_window, label_percentiles, measure_bead_like_candidates
+
+    rng = np.random.default_rng(1)
+    masks = np.zeros((30, 160, 120), dtype=np.uint16)
+    image = rng.integers(1000, 5000, size=masks.shape, dtype=np.uint16)
+    masks[8:14, 20:28, 30:38] = 2
+    image[8:14, 20:28, 30:38] = 60000
+    masks[15:21, 100:108, 60:68] = 3
+    masks[2:28, 60:95, 10:110] = 4
+    masks[25, 150, 0:118] = 6  # reaches past its box: the percentile falls back to the full volume
+    for t in (1, 2):
+        _write_strips(tmp_path / f"m{t}.tif", masks, rows=37)
+        _write_strips(tmp_path / f"i{t}.tif", image, rows=37)
+
+    def c(label):
+        zz, yy, xx = np.nonzero(masks == label)
+        return ((zz.mean(), yy.mean(), xx.mean()), int(zz.size))
+
+    cands = {1: {2: c(2), 3: c(3)}}
+    labels = {1: {4: c(4), 6: c(6)}, 2: {2: c(2), 4: c(4)}}  # frame 2 has percentile labels only
+    got: dict = {}
+    bead = measure_bead_like_candidates(
+        cands,
+        lambda t: tmp_path / f"m{t}.tif",
+        lambda t: tmp_path / f"i{t}.tif",
+        1.0,
+        min_intensity=50000,
+        max_volume_um3=600,
+        percentile_labels=labels,
+        percentiles_out=got,
+    )
+
+    assert bead == {
+        1: _bead_like_in_window(
+            tmp_path / "m1.tif", tmp_path / "i1.tif", cands[1], 1.0, min_intensity=50000, max_volume_um3=600
+        )
+    }
+    assert bead == {1: {2}}
+    expected = {
+        (t, lab): v
+        for t in labels
+        for lab, v in label_percentiles(tmp_path / f"m{t}.tif", tmp_path / f"i{t}.tif", labels[t]).items()
+    }
+    assert got == expected and len(got) == 4
+
+
+@pytest.mark.unit
+def test_percentiles_taken_while_tracking_give_the_plan_the_files_give(tmp_path, monkeypatch):
+    """foreground_percentiles over a frame in memory stands in for reading the frame back."""
+    from bfs2.tracking.bead_filter import foreground_percentiles, measure_bead_like_candidates
+    from bfs2.tracking.sparse_labels import SparseLabels
+
+    rng = np.random.default_rng(2)
+    masks = np.zeros((30, 160, 120), dtype=np.uint16)
+    image = rng.integers(1000, 5000, size=masks.shape, dtype=np.uint16)
+    masks[8:14, 20:28, 30:38] = 2
+    image[8:14, 20:28, 30:38] = rng.integers(40000, 60000, size=(6, 8, 8))
+    masks[15:21, 100:108, 60:68] = 3
+    masks[2:28, 60:95, 10:110] = 4
+    masks[25, 150, 0:118] = 6
+    _write_strips(tmp_path / "m1.tif", masks, rows=37)
+    _write_strips(tmp_path / "i1.tif", image, rows=37)
+
+    def c(label):
+        zz, yy, xx = np.nonzero(masks == label)
+        return ((zz.mean(), yy.mean(), xx.mean()), int(zz.size))
+
+    cands = {1: {2: c(2), 3: c(3), 9: ((1.0, 1.0, 1.0), 20)}}  # 9: not in this frame
+    labels = {1: {4: c(4), 6: c(6), 9: ((1.0, 1.0, 1.0), 20)}}
+    sp = SparseLabels.from_dense(masks)
+    known = {1: foreground_percentiles(sp.labels, image.ravel()[sp.idx])}
+    from bfs2.utils import xp
+
+    monkeypatch.setattr(xp, "HAS_CUPY", False)
+    assert foreground_percentiles(sp.labels, image.ravel()[sp.idx]) == known[1]
+    assert set(known[1]) == {2, 3, 4, 6}
+    assert known[1][4] == float(np.percentile(image[masks == 4], 99.0))
+    runs = []
+    for k in (None, known):
+        got: dict = {}
+        bead = measure_bead_like_candidates(
+            cands,
+            lambda t: tmp_path / f"m{t}.tif",
+            lambda t: tmp_path / f"i{t}.tif",
+            1.0,
+            min_intensity=45000,
+            max_volume_um3=600,
+            percentile_labels=labels,
+            percentiles_out=got,
+            known_percentiles=k,
+        )
+        runs.append((bead, got))
+    assert runs[0] == runs[1]
+    assert runs[0][0] == {1: {2}} and runs[0][1][(1, 9)] is None
+
+
+@pytest.mark.unit
 def test_a_label_reaching_past_its_box_falls_back_to_the_full_volume(tmp_path):
     """A thin label far longer than its volume implies escapes the box; counting its voxels
     catches that, and the frame is measured the old way instead of on a truncated label."""
@@ -404,3 +502,57 @@ def test_a_label_reaching_past_its_box_falls_back_to_the_full_volume(tmp_path):
     )
 
     assert got == bead_like_labels(masks, image, 1.0, min_intensity=50000, max_volume_um3=600) & {5}
+
+
+@pytest.mark.unit
+def test_drop_labels_inside_their_boxes_equals_the_whole_frame_erase():
+    from scipy import ndimage as ndi
+
+    rng = np.random.default_rng(4)
+    for _ in range(40):
+        mask = np.zeros((6, 30, 30), np.uint16)
+        for label in range(1, 12):
+            z, y, x = rng.integers(0, [5, 26, 26])
+            mask[z : z + 2, y : y + 4, x : x + 4] = label
+        wanted = {int(v) for v in rng.integers(1, 15, 3)}  # some absent, sometimes the largest id
+        whole = drop_labels(mask, wanted)
+        boxed = drop_labels(mask, wanted, boxes=ndi.find_objects(mask))
+        np.testing.assert_array_equal(boxed[0], whole[0])
+        assert boxed[1] == whole[1]
+        assert (boxed[0] is mask) == (whole[0] is mask)
+
+
+@pytest.mark.unit
+def test_bead_erase_and_rejoin_sharing_one_index_give_the_same_masks(monkeypatch):
+    """The frame index the bead erase leaves behind is what find_objects would give the result."""
+    from scipy import ndimage as ndi
+
+    from bfs2.tracking.fragment_rejoin import FragmentRejoiner
+
+    rng = np.random.default_rng(5)
+    frames = []
+    for _ in range(6):
+        mask = np.zeros((6, 40, 40), np.uint16)
+        mask[1:5, 2:12, 2:12] = 3
+        mask[1:5, 20:30, 20:30] = 7
+        z, y = rng.integers(0, 3, 2)
+        mask[z : z + 2, 34 + y : 36 + y, 34:36] = 9  # a bead, the frame's largest id
+        frames.append(mask)
+    beads = {100 + t: {9} for t in range(6)}
+    runs = []
+    for shared in (False, True):
+        remover = BeadRemover(beads)
+        rejoiner = FragmentRejoiner({102: {3}}, previous_volumes={}, voxel_volume_um3=1.0, median_volume_um3=400.0)
+        out = []
+        for t, f in enumerate(frames):
+            index: dict | None = {} if shared else None
+            m = remover.apply(f.copy(), 100 + t, index=index)
+            if shared:
+                assert index["mask"] is m
+                got = index["boxes"]
+                want = ndi.find_objects(m)
+                assert got[: len(want)] == want and all(b is None for b in got[len(want) :])
+            out.append(rejoiner.apply(m, 100 + t, index=index))
+        runs.append(out)
+    for a, b in zip(*runs, strict=True):
+        np.testing.assert_array_equal(a, b)

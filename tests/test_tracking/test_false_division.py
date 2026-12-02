@@ -173,3 +173,59 @@ def test_a_parent_that_carries_on_past_its_children_is_not_judged_a_division():
     tracks = _piece_scene()
     tracks[123].append(_pn(123, 226, 1000, (0.0, 0.0, 0.0)))
     assert detach_neighbour_pieces(tracks, voxel_xy_um=1.0, voxel_z_um=1.0) == []
+
+
+class _EveryPoint:
+    """A ``cKDTree`` stand-in whose ball holds every point: the passes' old scan of every track."""
+
+    def __init__(self, points):
+        self.n = len(points)
+
+    def query_ball_point(self, x, r):
+        return list(range(self.n))
+
+
+def _tiled(scene, copies):
+    """``copies`` of ``scene`` far apart, each with its own track ids."""
+    tracks = {}
+    for k in range(copies):
+        shift = 10_000 * k
+        for tid, ns in scene().items():
+            for n in ns:
+                n.centroid = (n.centroid[0], n.centroid[1] + 5_000.0 * k, n.centroid[2])
+                n.track_id = tid + shift
+                n.parent_id = None if n.parent_id is None else n.parent_id + shift
+                n.children_ids = [c + shift for c in n.children_ids]
+            tracks[tid + shift] = ns
+    return tracks
+
+
+@pytest.mark.unit
+def test_false_division_passes_find_the_same_repairs_with_the_neighbour_index(monkeypatch):
+    from bfs2.tracking import false_division
+    from bfs2.tracking.false_division import detach_neighbour_pieces
+
+    def both(run):
+        indexed = run()
+        monkeypatch.setattr(false_division, "cKDTree", _EveryPoint)
+        scanned = run()
+        monkeypatch.undo()
+        return indexed, scanned
+
+    indexed, scanned = both(lambda: _run(_tiled(_scene, 20)))
+    assert indexed == scanned and len(indexed) == 40
+    indexed, scanned = both(lambda: detach_neighbour_pieces(_tiled(_piece_scene, 20), voxel_xy_um=1.0, voxel_z_um=1.0))
+    assert indexed == scanned == [(402 + 10_000 * k, 123 + 10_000 * k, 226) for k in range(20)]
+
+
+@pytest.mark.unit
+def test_a_second_neighbour_exactly_at_the_piece_distance_still_counts():
+    """Two neighbours that could have lost the piece: neither is chosen, even at the gate's edge."""
+    from bfs2.tracking.false_division import PIECE_MAX_DIST_UM, detach_neighbour_pieces
+
+    tracks = _piece_scene()
+    tracks[117] = [
+        _pn(117, tp, n.volume_um3, (PIECE_MAX_DIST_UM, 4.0, 12.0))
+        for tp, n in zip((225, 226, 227), tracks[116], strict=True)
+    ]
+    assert detach_neighbour_pieces(tracks, voxel_xy_um=1.0, voxel_z_um=1.0) == []

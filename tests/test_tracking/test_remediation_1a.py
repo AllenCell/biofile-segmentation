@@ -75,6 +75,9 @@ def _capture_tracker_kwargs(monkeypatch):
             self.timepoint_nuclei: dict = {}
             self.timepoint_masks: dict = {}
 
+        def release_frames(self):
+            self.timepoint_masks.clear()
+
         def get_tracking_statistics(self):
             return {
                 "total_tracks": 0,

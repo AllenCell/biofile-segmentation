@@ -107,6 +107,7 @@ def test_a_division_daughter_is_released_from_its_gap_closing_track():
     parent.area = 20
     first = _n(214, 50, label=2)
     gap_tail = _n(211, 184, label=3)
+    gap_tail.area = 30  # the claiming track was far bigger than this daughter
     second = _n(214, 184, label=4)  # gap closing: T211 -> T214 claimed it first
     tracks = {50: [parent, first], 184: [gap_tail, second]}
 
@@ -118,6 +119,29 @@ def test_a_division_daughter_is_released_from_its_gap_closing_track():
     assert len(members) == len(set(members))
     assert tracks[184] == [gap_tail]
     assert second.parent_id == 50 and tracks[second.track_id] == [second]
+
+
+@pytest.mark.unit
+def test_a_gap_closed_cell_that_kept_its_size_is_not_taken_as_a_daughter():
+    """PhC-C2DL-PSC 01 T273: a neighbour missed at T272 and gap-closed from T271 (52 -> 62 px)
+    was taken as the second daughter of a mother that simply continued, and its own track
+    ended at T271."""
+    parent = _n(272, 50, label=1)
+    parent.area = 129
+    first = _n(273, 50, label=2)
+    first.area = 62
+    gap_tail = _n(271, 184, label=3)
+    gap_tail.area = 52
+    second = _n(273, 184, label=4)  # gap closing: T271 -> T273
+    second.area = 92
+    tracks = {50: [parent, first], 184: [gap_tail, second]}
+
+    swap_if_better(
+        np.array([[0.16, 0.42]]), [parent], [first, second], {0}, {0}, {0: 0}, lambda p, c: True, tracks, {}, [300]
+    )
+
+    assert tracks == {50: [parent, first], 184: [gap_tail, second]}
+    assert not parent.children_ids and first.parent_id is None and second.parent_id is None
 
 
 def _cell(tp, tid, area, centroid, label):
@@ -171,3 +195,42 @@ def test_a_newborn_far_from_the_parent_is_not_a_sister():
     release_prior_claim(daughter, _r, tracks)
 
     assert 196 not in tracks and tracks[28] == [early, tail, daughter]
+
+
+@pytest.mark.unit
+def test_fold_into_a_written_frame_is_reported_as_a_mask_correction():
+    """The fold reaches back into a frame whose tracked mask was already written."""
+    from bfs2.tracking.nucleus_tracker import NucleusTracker
+
+    tracker = NucleusTracker(search_radius=50.0)
+    tail, reappeared, born = _n(1135, 30, label=129), _n(1138, 30, label=129), _n(1136, 39, label=129)
+    later = _n(1137, 39, label=129)
+    tracker.tracks = {30: [tail, reappeared], 39: [born, later]}
+    tracker.timepoint_nuclei = {1135: [tail], 1136: [born]}
+    mask = np.zeros((4, 4), np.uint16)
+    mask[1, 1] = 129
+    tracker.build_tracked_mask(1135, mask)
+    written = tracker.build_tracked_mask(1136, mask)
+    assert written[1, 1] == 39
+
+    release_prior_claim(later, reappeared, tracker.tracks)  # the T1137 -> T1138 match
+
+    assert born.track_id == 30
+    assert tracker.tracked_mask_corrections() == {1136: {39: 30}}
+
+
+@pytest.mark.unit
+def test_mask_correction_clears_an_orphan_whose_label_is_now_taken():
+    from bfs2.tracking.nucleus_tracker import NucleusTracker
+
+    tracker = NucleusTracker(search_radius=50.0)
+    kept, dropped = _n(4, 5, label=1), _n(4, 6, label=2)
+    tracker.tracks = {5: [kept], 6: [dropped]}
+    tracker.timepoint_nuclei = {4: [kept, dropped]}
+    mask = np.array([[1, 2]], np.uint16)
+    tracker.build_tracked_mask(4, mask)
+
+    kept.track_id = 6  # renamed onto the id the dropped nucleus was written with
+    tracker.tracks = {6: [kept]}
+
+    assert tracker.tracked_mask_corrections() == {4: {5: 6, 6: 0}}

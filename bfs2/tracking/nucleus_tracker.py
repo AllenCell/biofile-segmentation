@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 from bfs2.utils.path_utils import win_safe_path
 
@@ -30,6 +31,15 @@ from bfs2.utils.xp import HAS_CUPY as USE_GPU
 
 logger = logging.getLogger(__name__)
 
+#: Frames at least this large take the paths built for volumes: the image evidence's sums on
+#: the GPU, and the background median off a histogram. Both give the same answer as the
+#: plain path, which is faster on small frames, where a dozen kernel launches and device
+#: syncs (or a 65536-bin histogram) cost more than the work: on BF-C2DL-HSC's 1 Mvoxel
+#: frames the GPU footprint sums took 12 ms a frame against 1.4 ms on the CPU.
+LARGE_FRAME_VOXELS = 1 << 25
+#: Voxels of a volume sent to the GPU at a time by extract_nuclei_from_mask (64 MB of uint16).
+EXTRACT_BLOCK_VOXELS = 1 << 25
+
 
 # Try to import GPU libraries
 try:
@@ -41,7 +51,47 @@ except ImportError:
 HAS_ORTOOLS = importlib.util.find_spec("ortools") is not None
 
 # Import our tracking modules
-from . import cost_functions, gap_closing, iou_matching, mitosis_detection, plausibility_gates
+from . import cost_functions, gap_closing, iou_matching, learned_scorer, mitosis_detection, plausibility_gates
+from .label_order import position_key
+from .sparse_labels import SparseLabels, as_sparse, index_dtype
+
+# Neighbourhood, in search radii, over which _local_flow takes the median move. Measured by
+# linking the GT marker centroids of Fluo-N3DL-DRO, Fluo-N3DL-TRIC and Fluo-C2DL-Huh7 (both
+# sequences) with this tracker's cost and no-link rule (search radius 1.5 marker spacings):
+# wrong + missed links (of 65,203) were 29 with no flow, 35 at 1 radius, 18 at 2, 2 at 3, 0
+# at 4 and 6, and 24 for one flow over the whole frame (DRO 01 does not move as one piece).
+LOCAL_FLOW_RADII = 4.0
+# Upper bound on the flow refinements of _local_flow; it stops as soon as the links repeat.
+LOCAL_FLOW_MAX_PASSES = 5
+# Fewest neighbouring links whose median move counts as a flow. With fewer, the "flow" is a
+# handful of other cells' own motion and carrying a nucleus by it adds noise, not drift: on
+# CTC Fluo-C2DL-MSC 02 (t3 -> t4) five cells each move ~145 px on their own, 181 px apart,
+# and the median of four of them carried one cell onto another's track (CLB 1.000 -> 0.934).
+# Measured with this tracker's main assignment (overlap cost, no-link rule) on the
+# detections of all 38 CTC development sequences against their GT links, wrong
+# continuation links on the segmented sequences: 601 with no flow, 609 with a flow from
+# any neighbour (BF-C2DL-MuSC 01, 4-20 cells, alone +24), 593 / 588 / 584 / 579 / 576 /
+# 581 / 583 at a minimum of 2 / 3 / 4 / 5 / 6 / 8 / 10 neighbours; MSC 02 has its one
+# wrong link at 4 and none from 5. The marker sequences need a flow from few neighbours at
+# the edge of the tissue (Fluo-N3DL-DRO 01: 23 wrong with no flow, 0 at 1-4, 2 at 5, 12 at
+# 6, 23 at 8), so 5 -- the fewest that no segmented sequence is hurt by -- is also the most
+# that still fixes the markers. Gating instead on how well the neighbours' median explains
+# the neighbours' own moves (median residual below 0.5-1.0x the median move) left MSC 02's
+# link wrong at every threshold and lost the BF-C2DL-HSC 01 drift fix below 1.0.
+LOCAL_FLOW_MIN_NEIGHBOURS = 5
+# Shortest flow, in radii of the nucleus it would carry, that is applied to segmented nuclei
+# (stamped markers keep every flow). A flow well inside a nucleus cannot pair it with a
+# neighbour; all it does is shift near-tie costs by |flow| / search radius. On the lattice H2B
+# spheroid the neighbours' median jitter is 0.11-0.13 radii (p99 0.26-0.37, three 12-frame
+# windows) -- 0.07-0.17 of its small search radius -- and that shift flipped four mitotic
+# decisions (T210, T212, T285, T171) that the flow-free tracker gets right. The drift the flow
+# exists for is a nucleus radius or more: the links it changes on BF-C2DL-HSC 01 are carried
+# 1.2-1.3 radii (field jump ~12 px, cells ~19 px apart), and at 0.5 HSC 01 keeps its full gain
+# (0.9193 without flow, 0.9432 with). What the floor gives up are gains from flows far inside
+# the cells, i.e. near-tie flips: PhC-C2DH-U373 02 (6 cells of radius 30 px drifting 1-4 px,
+# search radius 184 px) 0.9305 -> 0.9271 and BF-C2DL-HSC 02 0.9703 -> 0.9641, the no-flow values.
+# At 0.25 HSC 02 kept 0.9663 while the lattice's own tail (p99 0.37) still gets a flow.
+LOCAL_FLOW_MIN_RADII = 0.5
 
 
 class Nucleus:
@@ -121,6 +171,23 @@ class Nucleus:
         self.volume_um3: float = 0.0  # Set by extract_nuclei_from_mask with voxel_size
 
         self.bbox = bbox
+        # Cut by the edge of the imaged volume: the measured area is then only a
+        # lower bound on the nucleus, which the growth gate must not treat as real.
+        self.touches_border = False
+        # Intensity statistics of the nucleus's voxels in the matching intensity image, set by
+        # extract_nuclei_from_mask when one is supplied; the appearance cost term needs both.
+        self.intensity_mean: float | None = None
+        self.intensity_std: float | None = None
+        # Median intensity of the frame's unsegmented voxels, so that
+        # ``area * (intensity_mean - intensity_background)`` is the nucleus's signal above
+        # background: its DNA content for a nuclear stain, which a division conserves.
+        self.intensity_background: float | None = None
+        # Segmented in a single plane (a 2D recording): ``area`` is then a pixel area,
+        # and sizes derived from it are those of a disk, not a sphere.
+        self.planar = False
+        # First and last z-slice the nucleus occupies, so the z-step gate can tell motion
+        # (both faces move) from a segmentation that kept more or less of the object.
+        self.z_range: tuple[int, int] | None = None
 
         # Tracking metadata
         self.track_id: int | None = None
@@ -163,6 +230,25 @@ class Nucleus:
             pass
 
         return (0.0, 0.0, 0.0)
+
+
+def _in_position_order(nuclei: list[Nucleus], sparse: SparseLabels) -> list[Nucleus]:
+    """``nuclei`` ordered by where they are (``label_order.position_key``), never by label.
+
+    Two objects share a centroid and a size only when their shapes interleave (one enclosing
+    the other); those are ordered by their first voxel, which no two objects share.
+    """
+    ordered = sorted(nuclei, key=position_key)
+    if len({position_key(n) for n in ordered}) == len(ordered):
+        return ordered
+    labels, first = np.unique(sparse.labels, return_index=True)
+    first_voxel = dict(zip(labels.tolist(), sparse.idx[first].tolist(), strict=True))
+    return sorted(ordered, key=lambda n: (position_key(n), first_voxel.get(n.label_id, -1)))
+
+
+def _division_gates(nuclei: list[Nucleus]) -> dict[str, Any]:
+    """Split-division gates measured on the dimensionality of these nuclei (see PLANAR_DIVISION_GATES)."""
+    return dict(mitosis_detection.PLANAR_DIVISION_GATES) if nuclei and nuclei[0].planar else {}
 
 
 def _gap_skip_targets(t_list: list[int], max_gap_length: int) -> list[int]:
@@ -244,6 +330,8 @@ class NucleusTracker:
         division_parent_volume_max_um3: float = mitosis_detection.DIVISION_PARENT_VOLUME_MAX_UM3,
         dump_diagnostics: bool = False,
         predictions_by_obj: dict[tuple[int, int], tuple[str, float]] | None = None,
+        appearance_weight: float = 0.0,
+        link_model: str | None = None,
     ):
         """Initialize NucleusTracker.
 
@@ -274,6 +362,14 @@ class NucleusTracker:
             and greater than 0; 0 would erase the z component of every distance.
         dist_weight_in_cost : Optional[float], optional
             Distance weight in cost function, by default 0.03.
+        appearance_weight : float, optional
+            Weight of the intensity appearance term (see
+            ``cost_functions.appearance_cost_matrix``). It only acts on nuclei that carry
+            intensity statistics, so it is a no-op when no intensity image was supplied.
+        link_model : str, optional
+            The learned scorer that may veto a division the gates admitted
+            (``learned_scorer.load_tracking_scorer``): ``"default"``, a model path, or
+            None/``"none"`` for none, which leaves tracking unchanged.
         """
         if cost_weights is None:
             cost_weights = [0.7, 0.2, 0.1]
@@ -287,7 +383,21 @@ class NucleusTracker:
         self.tracks: dict[int, list[Nucleus]] = {}
         self.next_track_id = 1
         self.timepoint_nuclei: dict[int, list[Nucleus]] = {}
-        self.timepoint_masks: dict[int, np.ndarray] = {}
+        # Each windowed frame's mask as its foreground voxels (see sparse_labels): the window is
+        # a delay line of 7 frames, 25 GB of dense uint16 masks on Fluo-N3DL-TRIF.
+        self.timepoint_masks: dict[int, SparseLabels] = {}
+        # The division image evidence (see _division_image_check) correlates each frame pair's
+        # images over the earlier frame's footprints. Both halves are taken as the frames arrive,
+        # so no raw image is kept: the latest frame's image on its own foreground, and each
+        # pair's correlations, kept while the earlier frame's mask is.
+        # (timepoint, mask, the image's values on that mask's foreground)
+        self._footprint_frame: tuple[int, SparseLabels, np.ndarray] | None = None
+        self._pair_footprint_r: dict[tuple[int, int], dict[int, float]] = {}
+        # Footprint correlation of every continuation link so far (the image evidence's baseline).
+        self._link_footprint_r: list[float] = []
+        # This frame pair's footprint correlations, for the learned scorer's features.
+        self._footprint_r: dict[int, float] = {}
+        self.link_models = learned_scorer.load_tracking_scorer(link_model)
 
         self.prev_frame_shift = np.array([0.0, 0.0, 0.0], dtype=np.float32)
         self.avg_diameter: float | None = None
@@ -337,6 +447,12 @@ class NucleusTracker:
         self.min_overlap_fraction = float(min_overlap_fraction)
         self.size_weight = float(size_weight)
         self.motion_weight = float(motion_weight)
+        self.appearance_weight = float(appearance_weight)
+        if not math.isfinite(self.appearance_weight) or self.appearance_weight < 0:
+            raise ValueError(
+                f"Invalid appearance_weight={appearance_weight!r}. Set track_appearance_weight to a "
+                f"finite value >= 0 (0 disables the intensity term) in processing_parameters.csv."
+            )
 
         # Mitosis detection parameters
         self.mitosis_cost_threshold = float(mitosis_cost_threshold)
@@ -346,6 +462,11 @@ class NucleusTracker:
         self.min_track_length_for_mitosis = int(min_track_length_for_mitosis)
         self.enable_division_splitting = bool(enable_division_splitting)
         self.link_max_volume_ratio = float(link_max_volume_ratio)
+        # s(t)/s(t-1) of every continuation linked so far: the acquisition's signal noise,
+        # which bounds what two daughters may carry (see DIVISION_SIGNAL_CEILING_PERCENTILE).
+        self._continuation_signal_ratios: list[float] = []
+        # Every earlier frame link's size loss, cached per track (the quiet-frame noise floor).
+        self._earlier_losses = mitosis_detection.EarlierLosses()
         self.division_parent_volume_max_um3 = float(division_parent_volume_max_um3)
         # Opt-in orthogonal phenotype validation of divisions (WS1 Tier 1). When set,
         # the parent's pre-division phenotype modulates the daughter volume gates.
@@ -356,6 +477,14 @@ class NucleusTracker:
         # frame transition only when enabled; None (and inert) by default.
         self.dump_diagnostics = bool(dump_diagnostics)
         self._diagnostics_collector: DiagnosticsCollector | None = None
+
+        # (timepoint, label_id) -> the track id build_tracked_mask put on that nucleus. A
+        # frame's tracked mask is written when the frame is committed, but a later link can
+        # still rename the track it belongs to (release_prior_claim folds a gap-closed track
+        # into the new one, reaching back into committed frames; outlier and mitosis
+        # post-processing renumber too). tracked_mask_corrections() diffs this against the
+        # final tracks so the written masks can be brought back in line.
+        self.tracked_mask_labels: dict[tuple[int, int], int] = {}
 
         logger.info(
             f"Initialized NucleusTracker with search_radius={self.search_radius}, "
@@ -398,7 +527,14 @@ class NucleusTracker:
             return None
         return collector.write(output_dir)
 
-    def add_timepoint(self, timepoint: int, nuclei_list: list[Nucleus], mask_np: np.ndarray) -> None:
+    def add_timepoint(
+        self,
+        timepoint: int,
+        nuclei_list: list[Nucleus],
+        mask_np: "np.ndarray | SparseLabels",
+        intensity: np.ndarray | None = None,
+        frame: dict[str, Any] | None = None,
+    ) -> None:
         """Store nuclei and mask for a timepoint.
 
         Original lines: 980-996
@@ -409,11 +545,28 @@ class NucleusTracker:
             Time index.
         nuclei_list : List[Nucleus]
             List of Nucleus objects extracted from this frame.
-        mask_np : np.ndarray
-            Full labeled mask (uint16) for this frame.
+        mask_np : np.ndarray or SparseLabels
+            Full labeled mask (uint16, or uint32 once an id exceeds 65,535) for this frame. Only its
+            foreground is kept.
+        intensity : np.ndarray, optional
+            The raw image the mask was segmented from; enables the division image evidence.
+        frame : dict, optional
+            ``extract_nuclei_from_mask``'s ``frame_out`` for this same mask and image: the
+            mask's foreground (``"sparse"``) and the image on it (``"values"``), which are
+            then not computed again. With ``"values"`` and no ``intensity``, the frame's image
+            is known only on foreground: ``"at_prev"`` must then hold it on the foreground of
+            ``footprint_timepoint``'s frame, when there is one.
         """
-        self.timepoint_nuclei[timepoint] = nuclei_list
-        self.timepoint_masks[timepoint] = mask_np
+        frame = frame or {}
+        sparse = frame.get("sparse")
+        if sparse is None:
+            sparse = as_sparse(mask_np)
+        # Every step that visits a frame's nuclei in turn, or breaks a tie between two, follows
+        # this list's order, so it must not be the label numbering: the same masks relabelled
+        # (Fluo-N2DH-SIM+ 02 ERR_SEG) changed a division and cost 0.009 CLB.
+        self.timepoint_nuclei[timepoint] = _in_position_order(nuclei_list, sparse)
+        self.timepoint_masks[timepoint] = sparse
+        self._record_footprints(timepoint, sparse, intensity, frame.get("values"), frame.get("at_prev"))
         logger.debug(f"Added {len(nuclei_list)} nuclei from timepoint {timepoint}")
 
         # Drop old masks to save memory -- but never a frame the window still
@@ -433,8 +586,17 @@ class NucleusTracker:
         # the frames the window can still commit. On this series each mask is
         # 1.38 GB at 6.2% occupancy, so a max_gap of 6 against a window of 5 held
         # 8 masks (11 GB) where 7 would do.
+        #
+        # On the sliding-window path only frames older than the window's oldest are done
+        # with: each was written right after its commit, and nothing reads it again. A
+        # numeric span of global_window + 1 kept one of those too (3.6 GB a frame on
+        # Fluo-N3DL-TRIF).
         keep_span = max(2, self.global_window if self.global_window else 0) + 1
-        if self.enable_gap_closing:
+        if self.enable_gap_closing and self.global_window and self.window_timepoints:
+            oldest = min(self.window_timepoints)
+            for old_t in [t for t in self.timepoint_masks if t < oldest]:
+                self.timepoint_masks.pop(old_t, None)
+        elif self.enable_gap_closing:
             # Timepoints can be sparse (T0, T10, T20...), so a numeric span alone can reach
             # a frame the window has not committed yet; never evict one of those.
             for old_t in list(self.timepoint_masks.keys()):
@@ -455,6 +617,171 @@ class NucleusTracker:
                 for old_t in sorted(self.timepoint_masks.keys())[:-keep_count]:
                     if old_t not in self.window_timepoints:
                         self.timepoint_masks.pop(old_t, None)
+        for pair in [pair for pair in self._pair_footprint_r if pair[0] not in self.timepoint_masks]:
+            self._pair_footprint_r.pop(pair)
+
+    def release_frames(self) -> None:
+        """Drop every retained mask and image footprint once the caller has committed every frame."""
+        self.timepoint_masks.clear()
+        self._footprint_frame = None
+        self._pair_footprint_r.clear()
+
+    @property
+    def footprint_timepoint(self) -> int | None:
+        """The frame whose image footprints the next frame's image is correlated with, if any."""
+        return None if self._footprint_frame is None else self._footprint_frame[0]
+
+    @property
+    def footprint_idx(self) -> np.ndarray | None:
+        """That frame's foreground (flat indices), where the next frame's image is wanted."""
+        return None if self._footprint_frame is None else self._footprint_frame[1].idx
+
+    def forget_footprints(self) -> None:
+        """Drop the retained footprints: the next frame's image evidence then has no previous frame."""
+        self._footprint_frame = None
+
+    def _record_footprints(
+        self,
+        timepoint: int,
+        mask: SparseLabels,
+        intensity: np.ndarray | None,
+        values: np.ndarray | None = None,
+        at_prev: np.ndarray | None = None,
+    ) -> None:
+        """Correlate the previous frame's footprints with this frame's image, then keep this frame's half.
+
+        The pair (previous frame added, this one) is the pair ``_track_overlap`` links. A frame
+        without an image has no evidence with either neighbour. On a GPU, for volumes, the sums
+        are taken there when that is exact (``footprint_correlations_on_device``); the CPU
+        computes them otherwise. The two give the same correlations. ``values``: the image on
+        ``mask``'s foreground, when the caller already has it.
+        """
+        prev, self._footprint_frame = self._footprint_frame, None
+        if intensity is None and values is None:
+            return
+        flat = None if intensity is None else np.asarray(intensity).reshape(-1)
+        if prev is not None:
+            prev_t, prev_mask, prev_values = prev
+            if at_prev is not None:
+                curr_values = at_prev
+            elif flat is not None:
+                curr_values = flat[prev_mask.idx]
+            else:
+                raise ValueError(
+                    f"T{timepoint}: the image is known on this frame's foreground only; the image on "
+                    f"T{prev_t}'s foreground (frame['at_prev']) is needed for the division evidence"
+                )
+            r = None
+            if USE_GPU and mask.size >= LARGE_FRAME_VOXELS:
+                try:
+                    from bfs2.utils.xp import to_device_pinned
+
+                    r = mitosis_detection.footprint_correlations_on_device(
+                        to_device_pinned(prev_mask.labels),
+                        to_device_pinned(prev_values),
+                        to_device_pinned(curr_values),
+                        cp,
+                    )
+                except Exception as exc:  # pragma: no cover - needs a GPU under memory pressure
+                    logger.debug(f"T{timepoint}: footprint correlation on the GPU failed, using the CPU: {exc}")
+            if r is None:
+                r = mitosis_detection.footprint_correlations_from_values(prev_mask, prev_values, curr_values)
+            self._pair_footprint_r[(prev_t, timepoint)] = r
+        self._footprint_frame = (timepoint, mask, values if values is not None else flat[mask.idx])
+
+    def _swap_by_appearance_history(self, cost_mat, prev_nuclei, curr_nuclei, plausibility_fn) -> None:
+        """Re-decide near-tie pairings from the tracks' appearance history; off with the appearance term."""
+        if self.appearance_weight > 0 and cost_mat is not None:
+            cost_functions.swap_by_appearance_history(cost_mat, prev_nuclei, curr_nuclei, plausibility_fn, self.tracks)
+
+    def _division_refuter(self, prev_timepoint: int, curr_timepoint: int, prev_nuclei: list[Nucleus], matched_prev):
+        """``(parent, d1, d2) -> bool`` vetoing a division that a daughter entering the field or the image refutes.
+
+        A daughter cut by the image border that covers none of the mother's previous footprint
+        is a cell entering the field (``mitosis_detection.daughter_enters_field``); the image
+        check is ``_division_image_check``.
+        """
+        image = self._division_image_check(prev_timepoint, curr_timepoint, prev_nuclei, matched_prev)
+        prev_mask, curr_mask = self.timepoint_masks.get(prev_timepoint), self.timepoint_masks.get(curr_timepoint)
+
+        def refuted(parent: Nucleus, d1: Nucleus, d2: Nucleus) -> bool:
+            if prev_mask is not None and curr_mask is not None:
+                for d in (d1, d2):
+                    if mitosis_detection.daughter_enters_field(parent, d, prev_mask, curr_mask):
+                        logger.debug(
+                            "T%s: division of track %s refused: daughter %s is cut by the image border and "
+                            "covers none of the mother's footprint (a cell entering the field)",
+                            d.timepoint,
+                            parent.track_id,
+                            d.label_id,
+                        )
+                        return True
+            return image is not None and image(parent, d1, d2)
+
+        return refuted
+
+    def _division_image_check(self, prev_timepoint: int, curr_timepoint: int, prev_nuclei: list[Nucleus], matched_prev):
+        """``(parent, d1, d2) -> bool`` vetoing a division the image says did not happen, or None without images.
+
+        Records this frame pair's continuation links (``matched_prev``) in the series' baseline
+        first; see ``mitosis_detection.image_refutes_division``.
+        """
+        r_by_label = self._pair_footprint_r.get((prev_timepoint, curr_timepoint))
+        self._footprint_r = {}
+        if r_by_label is None:
+            return None
+        self._footprint_r = r_by_label
+        self._link_footprint_r.extend(
+            r_by_label[prev_nuclei[i].label_id] for i in matched_prev if prev_nuclei[i].label_id in r_by_label
+        )
+        links = list(self._link_footprint_r)
+        tracks = self.tracks
+
+        def refuted(parent: Nucleus, d1: Nucleus, d2: Nucleus) -> bool:
+            return mitosis_detection.image_refutes_division(parent, (d1, d2), tracks, r_by_label, links)
+
+        return refuted
+
+    def _learned_refuters(
+        self,
+        refuted,
+        prev_nuclei: list[Nucleus],
+        curr_nuclei: list[Nucleus],
+        cost_matrix: np.ndarray | None,
+        row_to_curr: dict[int, int],
+    ):
+        """``(for swap_if_better, for the split detector)``: ``refuted`` plus the learned scorer's veto,
+        then the swap vetoer's ``probability`` (``DivisionVetoer.probability``; None without a division model).
+
+        Without a model (and no training recorder) both refuters are ``refuted`` itself.
+        """
+
+        def context() -> learned_scorer.DivisionContext:
+            return learned_scorer.DivisionContext(
+                prev_nuclei,
+                curr_nuclei,
+                cost_matrix,
+                row_to_curr,
+                self.tracks,
+                self.z_scale,
+                self._footprint_r,
+                self._link_footprint_r,
+            )
+
+        def either(veto):
+            if veto is None:
+                return refuted
+            if refuted is None:
+                return veto
+            return lambda p, a, b: refuted(p, a, b) or veto(p, a, b)
+
+        swap = learned_scorer.division_vetoer(self.link_models, context, source_split=False)
+        split = learned_scorer.division_vetoer(self.link_models, context, source_split=True)
+
+        def probability(veto):
+            return veto.probability if veto is not None and veto.model is not None else None
+
+        return either(swap), either(split), probability(swap)
 
     def track_timepoint(self, timepoint: int) -> list[int]:
         """Track nuclei for a new timepoint.
@@ -543,18 +870,19 @@ class NucleusTracker:
             self.tracks[self.next_track_id] = [n]
             self.next_track_id += 1
 
-        # Estimate average diameter from first frame
-        # Note: n.area is actually 3D volume (voxel count), so use 3D sphere formula
-        if current_nuclei:
-            volumes = np.array([n.area for n in current_nuclei], dtype=float)
-            # 3D equivalent diameter: diameter of sphere with same volume
-            # Volume = (4/3) * π * r³, so r = (3V / 4π)^(1/3), diameter = 2r
-            equiv_diam_3d = 2.0 * np.cbrt(3.0 * volumes / (4.0 * np.pi))
-            self.avg_diameter = float(np.median(equiv_diam_3d))
+        # Estimate average diameter from first frame: the diameter of the sphere (or, for
+        # a single-plane mask, the disk) with each nucleus's voxel count. Not from markers:
+        # a stamp's diameter is not the cell's, and as the base of the jump limit it cut
+        # every link longer than max_jump_factor stamps; without it the gates fall back to
+        # the search radius, as they do on the sliding-window path.
+        if current_nuclei and not plausibility_gates.detections_are_markers([n.area for n in current_nuclei]):
+            self.avg_diameter = float(
+                np.median([2.0 * plausibility_gates.equivalent_radius(n.area, n.planar) for n in current_nuclei])
+            )
 
         logger.info(
             f"Assigned {len(current_nuclei)} new tracks for first timepoint "
-            f"{timepoint} (avg_diameter={self.avg_diameter:.1f})"
+            f"{timepoint} (avg_diameter={self.avg_diameter or float('nan'):.1f})"
         )
 
         # Warn if search_radius seems inappropriate for the nucleus size
@@ -692,6 +1020,44 @@ class NucleusTracker:
 
         return [t0]
 
+    def _reappearance(self, prev_timepoint: int, curr_timepoint: int) -> dict[str, Any]:
+        """``next_nuclei``/``reappears`` for detect_division_by_splitting, or {} when gap closing cannot relink.
+
+        ``reappears(prev, next)`` is the test gap closing applies to a track that ended at
+        ``prev_timepoint`` (see gap_closing.close_gaps_across_skip): within its proximity gate,
+        area ratio and multi-frame plausibility. The frame after ``curr_timepoint`` is only
+        loaded on the sliding-window path, which is where gap closing runs from the ended frame.
+        """
+        later = [t for t in self.timepoint_nuclei if t > curr_timepoint]
+        if not later or not self.enable_gap_closing or not self.global_window:
+            return {}
+        t_next = min(later)
+        frames = t_next - prev_timepoint
+        if frames > self.max_gap_length or frames >= self.global_window:
+            return {}
+        gate = 0.6 * (self.avg_diameter if self.avg_diameter is not None else self.search_radius)
+
+        def reappears(prev_n: Nucleus, next_n: Nucleus) -> bool:
+            d = np.asarray(next_n.centroid, dtype=float) - np.asarray(prev_n.centroid, dtype=float)
+            d[0] *= self.z_scale
+            ratio = max(prev_n.area, next_n.area) / max(min(prev_n.area, next_n.area), 1.0)
+            return (
+                float(np.sqrt(np.dot(d, d))) <= gate
+                and ratio <= gap_closing.GAP_MAX_VOLUME_RATIO
+                and plausibility_gates.check_plausible_link_gap(
+                    prev_n,
+                    next_n,
+                    self.avg_diameter,
+                    self.search_radius,
+                    self.max_jump_factor,
+                    self.max_z_step,
+                    self.z_scale,
+                    frames,
+                )
+            )
+
+        return {"next_nuclei": self.timepoint_nuclei[t_next], "reappears": reappears}
+
     def _gap_close_across_skip(self, t_prev: int, t_next: int) -> None:
         """Close gaps across a single missing frame.
 
@@ -755,6 +1121,76 @@ class NucleusTracker:
             self.tracks[self.next_track_id] = [nucleus]
             self.next_track_id += 1
 
+    def _local_flow(self, prev_nuclei: list[Nucleus], curr_nuclei: list[Nucleus]) -> np.ndarray:
+        """Displacement, in voxels, of the local flow at each previous nucleus.
+
+        Nuclei in a moving tissue or a drifting field travel together, often by as much as the
+        distance between them: on CTC Fluo-N3DL-DRO 01 (frames 44-48) a cluster of markers moved
+        6-10 um a frame with neighbours 8-13 um apart, and on BF-C2DL-HSC 01 the whole field
+        jumps ~12 px between the last two frames (1762 -> 1763) with cells ~19 px apart. Each
+        nucleus then lands nearer a neighbour's old place than its own and the assignment swaps
+        them. The flow at a nucleus is the median move of the links whose nucleus started within
+        ``LOCAL_FLOW_RADII`` search radii of it, not counting its own, read off an assignment on
+        distance alone -- and only when at least ``LOCAL_FLOW_MIN_NEIGHBOURS`` such links exist
+        and, for segmented nuclei, the flow is at least ``LOCAL_FLOW_MIN_RADII`` of the nucleus's
+        radius; any other nucleus keeps a zero offset. That assignment is then repeated from the
+        flow-carried positions until its links stop changing: the first, flow-free one gets
+        exactly the fast clusters wrong, and the flow read off it undershoots them.
+        """
+        scale = np.array([self.z_scale, 1.0, 1.0])
+        prev = np.array([n.centroid for n in prev_nuclei], dtype=float) * scale
+        curr = np.array([n.centroid for n in curr_nuclei], dtype=float) * scale
+        radius = max(self.search_radius, 1e-6)
+
+        curr_tree = cKDTree(curr)
+
+        def links(offsets: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+            # Only pairs closer than the search radius can link (cost dist / radius + weight,
+            # else 2.0), so they are the only pairs built: a dense n_prev x n_curr matrix and
+            # its augmented assignment cost minutes a frame at 7,000 nuclei. The tree's own
+            # distance only nominates candidates (a hair beyond the radius); the cost is the
+            # same numpy norm of the same difference the dense matrix held.
+            moved = prev + offsets
+            pairs = cKDTree(moved).sparse_distance_matrix(curr_tree, radius * (1 + 1e-9) + 1e-9, output_type="ndarray")
+            i, j = pairs["i"].astype(np.intp), pairs["j"].astype(np.intp)
+            dist = np.linalg.norm(moved[i] - curr[j], axis=1)
+            near = dist < radius
+            i, j = i[near], j[near]
+            return cost_functions.assign_pairs_with_no_link_option(
+                len(prev), len(curr), i, j, dist[near] / radius + self.dist_weight_in_cost, 1.0
+            )
+
+        # A flow shorter than LOCAL_FLOW_MIN_RADII of the nucleus's own radius is not applied.
+        # Markers all have the stamp's size, which says nothing about how far apart they are.
+        floor = np.zeros(len(prev_nuclei))
+        if not plausibility_gates.detections_are_markers([n.area for n in prev_nuclei + curr_nuclei]):
+            floor = LOCAL_FLOW_MIN_RADII * np.array(
+                [
+                    plausibility_gates.equivalent_radius(float(n.area), n.planar, max(self.z_scale, 1e-12))
+                    for n in prev_nuclei
+                ]
+            )
+        offsets = np.zeros_like(prev)
+        rows, cols = links(offsets)
+        for _ in range(LOCAL_FLOW_MAX_PASSES):
+            if len(rows) < LOCAL_FLOW_MIN_NEIGHBOURS:
+                break  # no nucleus can have enough neighbouring links
+            moves = curr[cols] - prev[rows]
+            starts = cKDTree(prev[rows])
+            offsets = np.zeros_like(prev)
+            neighbours = starts.query_ball_point(prev, LOCAL_FLOW_RADII * radius)
+            for i, found in enumerate(neighbours):
+                near = [k for k in found if rows[k] != i]
+                if len(near) >= LOCAL_FLOW_MIN_NEIGHBOURS:
+                    flow = np.median(moves[near], axis=0)
+                    if np.linalg.norm(flow) >= floor[i]:
+                        offsets[i] = flow
+            new_rows, new_cols = links(offsets)
+            if np.array_equal(new_rows, rows) and np.array_equal(new_cols, cols):
+                break
+            rows, cols = new_rows, new_cols
+        return offsets / scale
+
     def _track_overlap(
         self, prev_timepoint: int, curr_timepoint: int, prev_nuclei: list[Nucleus], curr_nuclei: list[Nucleus]
     ) -> None:
@@ -780,6 +1216,21 @@ class NucleusTracker:
         n_curr = len(curr_nuclei)
         DUMMY_COST = 2.0
 
+        # The size each previous nucleus's track had over its last few frames: the growth
+        # gate measures from it, so a nucleus that fragmented for a frame can return to
+        # its own size (see check_plausible_link).
+        recent_peak: dict[int, float] = {}
+        for n in prev_nuclei:
+            track = self.tracks.get(n.track_id, ()) if n.track_id is not None else ()
+            recent_peak[id(n)] = max(
+                (
+                    float(m.area)
+                    for m in track
+                    if n.timepoint - plausibility_gates.GROWTH_REFERENCE_FRAMES < m.timepoint <= n.timepoint
+                ),
+                default=float(n.area),
+            )
+
         # Plausibility check function
         def plausibility_fn(prev_n, curr_n):
             return plausibility_gates.check_plausible_link(
@@ -791,6 +1242,7 @@ class NucleusTracker:
                 self.max_z_step,
                 self.z_scale,
                 max_volume_ratio=self.link_max_volume_ratio,
+                reference_area=recent_peak.get(id(prev_n)),
             )
 
         # Compute predicted positions from velocity (linear extrapolation)
@@ -805,6 +1257,15 @@ class NucleusTracker:
                         curr_pos = np.array(track[-1].centroid)
                         velocity = curr_pos - prev_pos
                         predicted_positions[n.label_id] = tuple(curr_pos + velocity)
+
+        appearance = cost_functions.appearance_cost_pairs(prev_nuclei, curr_nuclei, self.appearance_weight)
+
+        # Link distances are measured from where the local flow carried each nucleus (see
+        # _local_flow).
+        prev_offsets = self._local_flow(prev_nuclei, curr_nuclei) if n_prev and n_curr else None
+
+        # (prev label, curr label) -> shared voxels, for the voxel-support re-decision.
+        overlaps: dict[tuple[int, int], int] = {}
 
         # Try GPU fast path for large problems
         if USE_GPU and hasattr(iou_matching, "GPU_HUNGARIAN_AVAILABLE") and iou_matching.GPU_HUNGARIAN_AVAILABLE:
@@ -828,8 +1289,21 @@ class NucleusTracker:
                         motion_weight=self.motion_weight,
                         predicted_positions=predicted_positions,
                         z_scale=self.z_scale,
+                        appearance_costs=appearance,
+                        prev_offsets=prev_offsets,
+                        observe_costs=learned_scorer.link_candidate_observer(
+                            prev_nuclei, curr_nuclei, self.tracks, self.z_scale
+                        ),
+                        overlaps_out=overlaps,
                     )
                     self.next_track_id = next_id_container[0]
+                    division_refuted, split_refuted, swap_probability = self._learned_refuters(
+                        self._division_refuter(prev_timepoint, curr_timepoint, prev_nuclei, matched_prev),
+                        prev_nuclei,
+                        curr_nuclei,
+                        cost_mat_np,
+                        row_to_curr,
+                    )
 
                     # Swap-if-better + mitosis detection (same as CPU path)
                     if cost_mat_np is not None:
@@ -848,6 +1322,8 @@ class NucleusTracker:
                             max_daughter_parent_ratio=0.80,
                             min_daughter_volume_um3=0.0,
                             predictions_by_obj=self.predictions_by_obj,
+                            division_refuted=division_refuted,
+                            division_probability=swap_probability,
                         )
                         self.next_track_id = next_id_container[0]
 
@@ -912,9 +1388,24 @@ class NucleusTracker:
                             search_radius=self.search_radius,
                             z_scale=self.z_scale,
                             parent_volume_max_um3=self.division_parent_volume_max_um3,
+                            link_cost=cost_functions.link_cost_lookup(
+                                cost_mat_np, prev_nuclei, curr_nuclei, plausibility_fn
+                            ),
+                            division_refuted=split_refuted,
+                            signal_ratios=self._continuation_signal_ratios,
+                            earlier_losses=self._earlier_losses,
+                            **self._reappearance(prev_timepoint, curr_timepoint),
+                            **_division_gates(prev_nuclei),
                         )
                         self.next_track_id = next_id_container[0]
 
+                    self._swap_by_appearance_history(cost_mat_np, prev_nuclei, curr_nuclei, plausibility_fn)
+                    cost_functions.swap_by_voxel_support(
+                        cost_mat_np, prev_nuclei, curr_nuclei, plausibility_fn, self.tracks, overlaps
+                    )
+                    cost_functions.swap_by_relative_motion(
+                        cost_mat_np, prev_nuclei, curr_nuclei, plausibility_fn, self.tracks, prev_offsets, self.z_scale
+                    )
                     self._record_diagnostics(curr_timepoint, prev_nuclei, curr_nuclei, cost_mat_np)
 
                     logger.info(
@@ -937,8 +1428,8 @@ class NucleusTracker:
         if sparse_intersections is None:
             sparse_intersections = iou_matching.compute_intersection_counts_sparse_cpu(prev_mask, curr_mask)
 
-        # Build cost matrix
-        cost_mat = cost_functions.build_overlap_cost_matrix(
+        # Build the link costs (candidate pairs only; see cost_functions.SparseCost)
+        cost_mat = cost_functions.build_overlap_costs(
             prev_mask,
             curr_mask,
             prev_nuclei,
@@ -955,7 +1446,9 @@ class NucleusTracker:
             predicted_positions=predicted_positions,
             z_scale=self.z_scale,
             sparse_intersections=sparse_intersections,
+            prev_offsets=prev_offsets,
         )
+        cost_mat = cost_functions.add_appearance_cost(cost_mat, appearance, DUMMY_COST)
 
         # Solve assignment
         next_id_container = [self.next_track_id]
@@ -968,8 +1461,16 @@ class NucleusTracker:
             {},
             next_id_container,
             cost_threshold=1.0,
+            observe_costs=learned_scorer.link_candidate_observer(prev_nuclei, curr_nuclei, self.tracks, self.z_scale),
         )
         self.next_track_id = next_id_container[0]
+        division_refuted, split_refuted, swap_probability = self._learned_refuters(
+            self._division_refuter(prev_timepoint, curr_timepoint, prev_nuclei, matched_prev),
+            prev_nuclei,
+            curr_nuclei,
+            cost_mat,
+            row_to_curr,
+        )
 
         # Swap-if-better + mitosis detection
         cost_functions.swap_if_better(
@@ -987,6 +1488,8 @@ class NucleusTracker:
             max_daughter_parent_ratio=0.80,
             min_daughter_volume_um3=0.0,
             predictions_by_obj=self.predictions_by_obj,
+            division_refuted=division_refuted,
+            division_probability=swap_probability,
         )
         self.next_track_id = next_id_container[0]
 
@@ -1049,8 +1552,23 @@ class NucleusTracker:
                 search_radius=self.search_radius,
                 z_scale=self.z_scale,
                 parent_volume_max_um3=self.division_parent_volume_max_um3,
+                link_cost=cost_functions.link_cost_lookup(cost_mat, prev_nuclei, curr_nuclei, plausibility_fn),
+                division_refuted=split_refuted,
+                signal_ratios=self._continuation_signal_ratios,
+                earlier_losses=self._earlier_losses,
+                **self._reappearance(prev_timepoint, curr_timepoint),
+                **_division_gates(prev_nuclei),
             )
             self.next_track_id = next_id_container[0]
+
+        self._swap_by_appearance_history(cost_mat, prev_nuclei, curr_nuclei, plausibility_fn)
+        if sparse_intersections is not None:
+            p_l, c_l, n_l = (np.asarray(a).tolist() for a in sparse_intersections)
+            overlaps = dict(zip(zip(p_l, c_l, strict=True), n_l, strict=True))
+        cost_functions.swap_by_voxel_support(cost_mat, prev_nuclei, curr_nuclei, plausibility_fn, self.tracks, overlaps)
+        cost_functions.swap_by_relative_motion(
+            cost_mat, prev_nuclei, curr_nuclei, plausibility_fn, self.tracks, prev_offsets, self.z_scale
+        )
 
         # Calculate statistics about matches and losses
         n_matched = len(matched_curr)
@@ -1093,7 +1611,7 @@ class NucleusTracker:
 
             logger.info(
                 f"Timepoint {curr_timepoint}: {n_matched} matched, {n_new} new tracks, {n_lost} lost | "
-                f"search_radius={self.search_radius:.1f}px, avg_diameter={self.avg_diameter:.1f}px"
+                f"search_radius={self.search_radius:.1f}px, avg_diameter={self.avg_diameter or float('nan'):.1f}px"
             )
 
             if matched_costs:
@@ -1154,22 +1672,13 @@ class NucleusTracker:
         except Exception as exc:  # noqa: BLE001 - dump is best-effort, never fatal
             logger.debug(f"Diagnostics collector skipped frame {curr_timepoint}: {type(exc).__name__}: {exc}")
 
-    def build_tracked_mask(self, timepoint: int, original_mask: np.ndarray) -> np.ndarray | None:
-        """Build tracked mask with track IDs.
+    def tracked_mask_lut(self, timepoint: int, original_mask: "np.ndarray | SparseLabels") -> np.ndarray | None:
+        """``lut`` with ``lut[original_mask]`` the frame's tracked mask (track ids), or None if no nuclei.
 
-        Original lines: 1550-1583
-
-        Parameters
-        ----------
-        timepoint : int
-            Time index.
-        original_mask : np.ndarray
-            Original labeled mask.
-
-        Returns
-        -------
-        Optional[np.ndarray]
-            Relabeled mask where each voxel has its track_id, or None if no nuclei.
+        Records each written label's track id (``tracked_mask_labels``). The LUT is in the
+        narrowest dtype that holds every track id written here, which is the dtype the frame is
+        saved in: building it as uint32 and narrowing afterwards held a 4-byte and a 2-byte copy
+        of the volume at once (7.2 + 3.6 GB on a Fluo-N3DL-TRIF frame).
         """
         if timepoint not in self.timepoint_nuclei:
             return None
@@ -1179,26 +1688,82 @@ class NucleusTracker:
             return None
 
         max_label = int(original_mask.max())
+        for n in nuclei:
+            if n.track_id is not None:
+                self.tracked_mask_labels[(timepoint, int(n.label_id))] = int(n.track_id)
 
-        if USE_GPU:
-            try:
-                lut_gpu = cp.zeros(max_label + 1, dtype=cp.uint32)
-                lbls = [n.label_id for n in nuclei if n.track_id is not None]
-                tids = [n.track_id for n in nuclei if n.track_id is not None]
-                if lbls:
-                    lut_gpu[cp.asarray(lbls, dtype=cp.int32)] = cp.asarray(tids, dtype=cp.uint32)
-                tracked_gpu = lut_gpu[cp.asarray(original_mask)]
-                return cp.asnumpy(tracked_gpu)
-            except Exception:
-                pass
-
-        # CPU fallback
-        lut = np.zeros(max_label + 1, dtype=np.uint32)
+        tids = [n.track_id for n in nuclei if n.track_id is not None]
+        dtype = np.uint16 if max(tids, default=0) <= np.iinfo(np.uint16).max else np.uint32
+        lut = np.zeros(max_label + 1, dtype=dtype)
         for n in nuclei:
             if n.track_id is not None:
                 lut[n.label_id] = n.track_id
+        return lut
 
+    def build_tracked_mask(self, timepoint: int, original_mask: "np.ndarray | SparseLabels") -> np.ndarray | None:
+        """Build tracked mask with track IDs.
+
+        Original lines: 1550-1583
+
+        Parameters
+        ----------
+        timepoint : int
+            Time index.
+        original_mask : np.ndarray or SparseLabels
+            Original labeled mask. A sparse one is expanded on the CPU, which touches only
+            the pages holding foreground (see ``SparseLabels.dense``).
+
+        Returns
+        -------
+        Optional[np.ndarray]
+            Relabeled mask where each voxel has its track_id, or None if no nuclei.
+        """
+        lut = self.tracked_mask_lut(timepoint, original_mask)
+        if lut is None:
+            return None
+        if isinstance(original_mask, SparseLabels):
+            return original_mask.dense(lut)
+        if USE_GPU:
+            try:
+                from bfs2.utils.xp import to_device_pinned
+
+                return cp.asnumpy(cp.asarray(lut)[to_device_pinned(np.asarray(original_mask))])
+            except Exception:
+                pass
         return lut[original_mask]
+
+    def tracked_mask_corrections(self) -> dict[int, dict[int, int]]:
+        """Per-frame ``{written label: current track id}`` for masks that went stale.
+
+        Compares what ``build_tracked_mask`` wrote for each nucleus with the track that
+        holds it now. A nucleus renamed after its frame was written must be relabelled, or
+        ``tracking_data.json`` names a track in a frame whose mask does not contain it: on
+        CTC BF-C2DL-MuSC 01 a fold in the T1137 -> T1138 match moved T1136's nucleus from
+        track 39 into track 30 after T1136 had been written as 39, and the CTC export
+        listed a track with no pixels in that frame.
+
+        A nucleus that is no longer in any track keeps its written label (the quality
+        filters drop tracks from the analysis tables, not from the masks), unless that
+        label is now another nucleus's track id in the same frame; then it is cleared to 0
+        so two objects never share one label. Frames that need no change are omitted.
+        """
+        current = {(n.timepoint, int(n.label_id)): int(tid) for tid, nuclei in self.tracks.items() for n in nuclei}
+        by_frame: dict[int, list[tuple[int, int | None]]] = {}
+        for (t, label_id), written in self.tracked_mask_labels.items():
+            by_frame.setdefault(t, []).append((written, current.get((t, label_id))))
+        corrections: dict[int, dict[int, int]] = {}
+        for t, pairs in by_frame.items():
+            taken = {now for _, now in pairs if now is not None}
+            remap = {}
+            for written, now in pairs:
+                if now is None:
+                    if written in taken:
+                        remap[written] = 0
+                elif now != written:
+                    remap[written] = now
+            if remap:
+                corrections[t] = remap
+        return corrections
 
     def get_tracking_statistics(self) -> dict:
         """Get statistics about tracking results.
@@ -1582,6 +2147,11 @@ def _nuclei_from_label_stats(
     timepoint: int,
     voxel_vol: float,
     min_volume_um3: float,
+    border_labels: set[int] | None = None,
+    intensity_stats: tuple[np.ndarray, np.ndarray] | None = None,
+    planar: bool = False,
+    intensity_background: float | None = None,
+    z_ranges: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> tuple[list[Nucleus], int]:
     """Build Nucleus objects from per-label bincount arrays (host numpy).
 
@@ -1611,8 +2181,265 @@ def _nuclei_from_label_stats(
         )
         n = Nucleus(lbl, None, timepoint, centroid, area)
         n.volume_um3 = vol_um3
+        n.touches_border = border_labels is not None and lbl in border_labels
+        if intensity_stats is not None:
+            n.intensity_mean = float(intensity_stats[0][lbl])
+            n.intensity_std = float(intensity_stats[1][lbl])
+            n.intensity_background = intensity_background
+        n.planar = planar
+        if z_ranges is not None:
+            n.z_range = (int(z_ranges[0][lbl]), int(z_ranges[1][lbl]))
         nuclei.append(n)
     return nuclei, skipped
+
+
+def _label_z_ranges(labels, z_idx, max_label: int, xp) -> tuple[np.ndarray, np.ndarray]:
+    """Per-label (first, last) z-slice, as host arrays indexed by label."""
+    z = z_idx.astype(xp.int32)
+    zmin = xp.full(max_label + 1, np.iinfo(np.int32).max, dtype=xp.int32)
+    zmax = xp.full(max_label + 1, -1, dtype=xp.int32)
+    if xp is np:
+        np.minimum.at(zmin, labels, z)
+        np.maximum.at(zmax, labels, z)
+        return zmin, zmax
+    import cupyx  # pragma: no cover - GPU only
+
+    cupyx.scatter_min(zmin, labels, z)  # pragma: no cover
+    cupyx.scatter_max(zmax, labels, z)  # pragma: no cover
+    return cp.asnumpy(zmin), cp.asnumpy(zmax)  # pragma: no cover
+
+
+def _background_level(intensity, mask, segmented, xp, image_hist=None) -> float | None:
+    """Median intensity of a frame's unsegmented voxels; None when the mask covers the frame.
+
+    ``segmented`` holds the intensity of every voxel ``mask`` labels (in ``intensity``'s dtype).
+    An 8- or 16-bit image is counted in a histogram -- the whole frame's minus the segmented
+    voxels' -- and the median read off it, which is the value ``median`` returns (the middle
+    value, or the mean of the two middle ones, exact in float32 for these integers) without
+    copying the unsegmented voxels out and widening them to float32 (4 bytes a voxel of a
+    1.8 Gvoxel frame, then a partition copy). ``image_hist``: that whole-frame histogram, when
+    the caller counted it already.
+    """
+    n = int(intensity.size - segmented.size)
+    if n <= 0:
+        return None
+    if _histogram_background(intensity):
+        bins = 1 << (8 * intensity.dtype.itemsize)
+        if image_hist is None:
+            image_hist = xp.bincount(intensity.ravel(), minlength=bins)
+        return _histogram_median(image_hist - xp.bincount(segmented.ravel(), minlength=bins), n)
+    return float(xp.median(intensity[mask == 0].astype(xp.float32)))
+
+
+def _histogram_median(counts, n: int) -> float:
+    """The median of ``n`` integer values counted in ``counts`` (value -> count): ``median`` of them, in float32."""
+    cum = np.cumsum(counts.get() if hasattr(counts, "get") else counts)
+    hi = int(np.searchsorted(cum, n // 2, side="right"))
+    if n % 2:
+        return float(hi)
+    return (int(np.searchsorted(cum, n // 2 - 1, side="right")) + hi) / 2
+
+
+def sparse_background(
+    idx: np.ndarray,
+    values: np.ndarray,
+    image_size: int,
+    image_dtype,
+    image_hist: np.ndarray | None = None,
+    image: np.ndarray | None = None,
+    values_hist: np.ndarray | None = None,
+) -> float | None:
+    """``_background_level`` of an image from the foreground it is known on.
+
+    ``values`` is the image at the foreground's flat indices ``idx``. An 8- or 16-bit image's
+    background comes off its histogram (``image_hist``, counted from ``image`` when not given),
+    which is the median ``_background_level`` returns at any frame size: the middle value, or the
+    mean of the two middle ones, both exact in float32 for these integers (``values_hist``: the
+    histogram of ``values``, when already counted). Any other image needs ``image`` itself, and
+    its unsegmented voxels' float32 median, as before.
+    """
+    n = int(image_size - values.size)
+    if n <= 0:
+        return None
+    dtype = np.dtype(image_dtype)
+    if dtype.kind == "u" and dtype.itemsize <= 2:
+        bins = 1 << (8 * dtype.itemsize)
+        if image_hist is None:
+            image_hist = np.bincount(np.asarray(image).reshape(-1), minlength=bins)
+        if values_hist is None:
+            values_hist = np.bincount(values, minlength=bins)
+        return _histogram_median(image_hist - values_hist, n)
+    background = np.ones(int(image_size), dtype=bool)
+    background[idx] = False
+    return float(np.median(np.asarray(image).reshape(-1)[background].astype(np.float32)))
+
+
+def _histogram_background(intensity) -> bool:
+    """Whether ``_background_level`` reads ``intensity``'s background off a histogram."""
+    return intensity.dtype.kind == "u" and intensity.dtype.itemsize <= 2 and intensity.size >= LARGE_FRAME_VOXELS
+
+
+def _stream_foreground_to_device(mask: np.ndarray, intensity: np.ndarray | None):  # pragma: no cover - GPU only
+    """Send ``mask`` (and ``intensity``) to the GPU a block of planes at a time, keeping the foreground.
+
+    Returns device arrays ``(idx, labels, values, image_hist)`` and the host set of labels on
+    the volume's faces: the flat index (int64), label and image value of every foreground voxel
+    in C order, the image's histogram (``values``/``image_hist`` are None without an image),
+    and what ``_border_labels`` returns for the whole mask. The device holds one block of each
+    volume at a time: a 1.8 Gvoxel Fluo-N3DL-TRIF frame is 3.6 GB a volume, and uploading it
+    whole (then the image) cost more device memory than a whole run of HOCT's tracker.
+    """
+    from bfs2.utils.xp import to_device_pinned
+
+    depth, rows, cols = mask.shape
+    plane = rows * cols
+    step = max(1, EXTRACT_BLOCK_VOXELS // plane)
+    bins = 1 << (8 * intensity.dtype.itemsize) if intensity is not None else 0
+    image_hist = cp.zeros(bins, dtype=cp.int64) if intensity is not None else None
+    idx_parts, label_parts, value_parts = [], [], []
+    border: set[int] = set()
+    for z0 in range(0, depth, step):
+        block = to_device_pinned(mask[z0 : z0 + step])
+        local = cp.flatnonzero(block)
+        idx_parts.append(local + z0 * plane)
+        label_parts.append(block.ravel()[local])
+        faces = []
+        if rows > 1:
+            faces.append(block[:, [0, rows - 1], :].ravel())
+        if cols > 1:
+            faces.append(block[:, :, [0, cols - 1]].ravel())
+        if depth > 1 and z0 == 0:
+            faces.append(block[0].ravel())
+        if depth > 1 and z0 + step >= depth:
+            faces.append(block[-1].ravel())
+        if faces:
+            border.update(int(v) for v in cp.unique(cp.concatenate(faces)).get() if v)
+        del block, faces
+        if intensity is not None:
+            image = to_device_pinned(intensity[z0 : z0 + step]).ravel()
+            value_parts.append(image[local])
+            image_hist += cp.bincount(image, minlength=bins)
+            del image
+    values = cp.concatenate(value_parts) if intensity is not None else None
+    return cp.concatenate(idx_parts), cp.concatenate(label_parts), values, image_hist, border
+
+
+def _label_intensity_stats(sums: np.ndarray, sums_sq: np.ndarray, areas: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Per-label (mean, std) intensity from bincount sums; float64 so large objects keep precision."""
+    count = np.maximum(areas, 1).astype(np.float64)
+    mean = sums / count
+    return mean, np.sqrt(np.maximum(sums_sq / count - mean * mean, 0.0))
+
+
+def _border_labels(mask, xp) -> set[int]:
+    """Labels touching a face of the imaged volume, on every axis longer than one plane.
+
+    A single-plane axis is not a truncation: every object touches it, and its area is
+    the whole measurement, not a clipped part of one.
+    """
+    faces = []
+    for axis, size in enumerate(mask.shape):
+        if size > 1:
+            faces.append(xp.take(mask, [0, size - 1], axis=axis).ravel())
+    if not faces:
+        return set()
+    labels = xp.unique(xp.concatenate(faces))
+    labels = labels.get() if hasattr(labels, "get") else labels
+    return {int(v) for v in labels if v}
+
+
+def _flat_axis(idx, shape: tuple[int, int, int], axis: int, xp):
+    """Coordinate ``axis`` (0 = z, 1 = y, 2 = x) of C-order flat indices into ``shape``: that array of ``nonzero``, as int64."""
+    idx = idx.astype(xp.int64)
+    if axis == 0:
+        return idx // (shape[1] * shape[2])
+    if axis == 1:
+        return (idx // shape[2]) % shape[1]
+    return idx % shape[2]
+
+
+def extract_nuclei_from_sparse(
+    sparse: SparseLabels,
+    timepoint: int,
+    voxel_size: tuple[float, float, float] = (1.0, 1.0, 1.0),
+    min_volume_um3: float = 0.0,
+    *,
+    values: np.ndarray | None = None,
+    background: float | None = None,
+    border: set[int] | None = None,
+) -> list[Nucleus]:
+    """``extract_nuclei_from_mask`` for a mask already reduced to its foreground.
+
+    ``values``: the image at ``sparse.idx`` (None without an image); ``background``: the image's
+    background level (``sparse_background``); ``border``: the labels on the volume's faces
+    (``frame_stream.border_labels`` when not given). Every per-label sum is an integer sum, so
+    the nuclei are the ones ``extract_nuclei_from_mask`` finds in the dense mask and image,
+    wherever they are computed.
+    """
+    if not sparse.labels.size:
+        logger.debug(f"No nuclei found in timepoint {timepoint} (empty mask)")
+        return []
+    if border is None:
+        from .frame_stream import border_labels
+
+        border = border_labels(sparse)
+    shape = (
+        (sparse.shape[0], sparse.shape[1], sparse.shape[2])
+        if len(sparse.shape) == 3
+        else (1, sparse.shape[-2], sparse.shape[-1])
+    )
+    voxel_vol = voxel_size[0] * voxel_size[1] * voxel_size[2]
+    if USE_GPU:
+        from bfs2.utils.xp import to_device_pinned
+
+        idx, labels = to_device_pinned(sparse.idx), to_device_pinned(sparse.labels)
+        segmented = None if values is None else to_device_pinned(values)
+        xp = cp
+    else:
+        idx, labels, segmented, xp = sparse.idx, sparse.labels, values, np
+
+    def host(a):
+        return cp.asnumpy(a) if xp is not np else a
+
+    max_label = int(labels.max())
+    areas = host(xp.bincount(labels, minlength=max_label + 1))
+    coord_sums = []
+    z_ranges = None
+    for axis in range(3):
+        coord = _flat_axis(idx, shape, axis, xp)
+        coord_sums.append(host(xp.bincount(labels, weights=coord.astype(xp.float32), minlength=max_label + 1)))
+        if axis == 0:
+            z_ranges = _label_z_ranges(labels, coord, max_label, xp)
+        del coord
+    intensity_stats = None
+    if segmented is not None:
+        weights = segmented.astype(xp.float64)
+        sums = host(xp.bincount(labels, weights=weights, minlength=max_label + 1))
+        xp.multiply(weights, weights, out=weights)
+        intensity_stats = _label_intensity_stats(
+            sums, host(xp.bincount(labels, weights=weights, minlength=max_label + 1)), areas
+        )
+        del weights
+    sum_z, sum_y, sum_x = coord_sums
+    nuclei, skipped = _nuclei_from_label_stats(
+        areas,
+        sum_z,
+        sum_y,
+        sum_x,
+        max_label,
+        timepoint,
+        voxel_vol,
+        min_volume_um3,
+        border_labels=border,
+        intensity_stats=intensity_stats,
+        planar=shape[0] == 1,
+        intensity_background=background,
+        z_ranges=z_ranges,
+    )
+    if skipped:
+        logger.debug(f"Timepoint {timepoint}: skipped {skipped} nuclei below {min_volume_um3:.0f} µm³")
+    logger.debug(f"Extracted {len(nuclei)} nuclei from timepoint {timepoint} (sparse)")
+    return nuclei
 
 
 def extract_nuclei_from_mask(
@@ -1620,6 +2447,8 @@ def extract_nuclei_from_mask(
     timepoint: int,
     voxel_size: tuple[float, float, float] = (1.0, 1.0, 1.0),
     min_volume_um3: float = 0.0,
+    intensity: np.ndarray | None = None,
+    frame_out: dict[str, Any] | None = None,
 ) -> list[Nucleus]:
     """Extract nuclei from labeled mask using GPU/CPU bincount.
 
@@ -1631,7 +2460,7 @@ def extract_nuclei_from_mask(
     Parameters
     ----------
     mask : np.ndarray
-        Labeled mask (uint16).
+        Labeled mask (uint16, or uint32 once an id exceeds 65,535).
     timepoint : int
         Time index.
     voxel_size : tuple[float, float, float]
@@ -1639,6 +2468,14 @@ def extract_nuclei_from_mask(
     min_volume_um3 : float
         Minimum volume in µm³. Nuclei below this threshold are skipped.
         Default 0.0 means no filtering (backward compatible).
+    intensity : np.ndarray | None
+        Intensity volume matching ``mask`` voxel for voxel. When given, each nucleus
+        also gets the mean and standard deviation of its voxels' intensities, which the
+        tracker's appearance term uses. A shape mismatch raises ValueError.
+    frame_out : dict, optional
+        Receives the mask's foreground as host arrays (``"sparse"``, a ``SparseLabels`` in
+        ``mask``'s own shape) and the image on it (``"values"``, None without an image), for
+        ``NucleusTracker.add_timepoint(frame=...)``, which then need not find them again.
 
     Returns
     -------
@@ -1646,10 +2483,21 @@ def extract_nuclei_from_mask(
         List of extracted Nucleus objects with volume_um3 set.
     """
     voxel_vol = voxel_size[0] * voxel_size[1] * voxel_size[2]
+    shape = tuple(mask.shape)
 
     # Promote 2D mask to 3D for consistent (z, y, x) indexing
     if mask.ndim == 2:
         mask = mask[np.newaxis, :, :]
+    if intensity is not None:
+        intensity = np.asarray(intensity)
+        if intensity.ndim == 2:
+            intensity = intensity[np.newaxis, :, :]
+        if intensity.shape != mask.shape:
+            raise ValueError(
+                f"Intensity image shape {intensity.shape} does not match mask shape {mask.shape} at "
+                f"timepoint {timepoint}. track_intensity_image_folder must hold the images the masks "
+                f"were segmented from."
+            )
 
     if USE_GPU:
         # Stage through page-locked memory: a pageable numpy array transfers at
@@ -1658,34 +2506,80 @@ def extract_nuclei_from_mask(
         # 0.08 s. Values are unchanged.
         from bfs2.utils.xp import to_device_pinned
 
-        mask_gpu = to_device_pinned(mask)
-
-        z_idx, y_idx, x_idx = cp.nonzero(mask_gpu)
-        labels_gpu = mask_gpu[z_idx, y_idx, x_idx]
-
+        # A volume whose image background comes off a histogram goes up a block at a time
+        # (_stream_foreground_to_device); only its foreground stays on the device.
+        streamed = mask.size >= LARGE_FRAME_VOXELS and (intensity is None or _histogram_background(intensity))
+        if streamed:
+            mask_gpu = None
+            idx_gpu, labels_gpu, segmented, image_hist, border = _stream_foreground_to_device(mask, intensity)
+        else:
+            mask_gpu = to_device_pinned(mask)
+            idx_gpu = cp.flatnonzero(mask_gpu)
+            labels_gpu = mask_gpu.ravel()[idx_gpu]
+            border = _border_labels(mask_gpu, cp)
         max_label = int(cp.max(labels_gpu).get()) if labels_gpu.size else 0
 
+        if frame_out is not None:
+            frame_out["sparse"] = SparseLabels(
+                shape, cp.asnumpy(index_dtype(mask.size, idx_gpu)), cp.asnumpy(labels_gpu)
+            )
+            frame_out["values"] = None
         if not labels_gpu.size:
             logger.debug(f"No nuclei found in timepoint {timepoint} (GPU, empty mask)")
             return []
 
-        areas_gpu = cp.bincount(labels_gpu, minlength=max_label + 1)
-        sum_z_gpu = cp.bincount(labels_gpu, weights=z_idx.astype(cp.float32), minlength=max_label + 1)
-        sum_y_gpu = cp.bincount(labels_gpu, weights=y_idx.astype(cp.float32), minlength=max_label + 1)
-        sum_x_gpu = cp.bincount(labels_gpu, weights=x_idx.astype(cp.float32), minlength=max_label + 1)
-
-        # T13: transfer the four bincount arrays to the host ONCE, then build the
-        # nuclei on the host. The previous loop did `areas_gpu[lbl].get()` (plus
-        # implicit per-element syncs on the centroid divisions) for every label
-        # 1..max_label -> thousands of tiny device->host round-trips per
-        # timepoint. The values are unchanged.
-        areas_np = cp.asnumpy(areas_gpu)
-        sum_z_np = cp.asnumpy(sum_z_gpu)
-        sum_y_np = cp.asnumpy(sum_y_gpu)
-        sum_x_np = cp.asnumpy(sum_x_gpu)
+        # T13: each per-label array goes to the host ONCE, then the nuclei are built on the
+        # host (per-label .get() calls were thousands of device->host round-trips a frame).
+        # One coordinate at a time: the three int64 coordinate arrays and their float32
+        # copies, alive together, were most of the device peak (2 GB at 56 M voxels).
+        # The values are unchanged.
+        areas_np = cp.asnumpy(cp.bincount(labels_gpu, minlength=max_label + 1))
+        coord_sums = []
+        z_ranges = None
+        for axis in range(3):
+            coord = _flat_axis(idx_gpu, mask.shape, axis, cp)
+            coord_sums.append(
+                cp.asnumpy(cp.bincount(labels_gpu, weights=coord.astype(cp.float32), minlength=max_label + 1))
+            )
+            if axis == 0:
+                z_ranges = _label_z_ranges(labels_gpu, coord, max_label, cp)
+            del coord
+        sum_z_np, sum_y_np, sum_x_np = coord_sums
+        intensity_stats = None
+        background = None
+        if intensity is not None:
+            if streamed:
+                background = _background_level(intensity, None, segmented, cp, image_hist)
+            else:
+                intensity_gpu = to_device_pinned(intensity)
+                segmented = intensity_gpu.ravel()[idx_gpu]
+                background = _background_level(intensity_gpu, mask_gpu, segmented, cp)
+                del intensity_gpu
+            if frame_out is not None:
+                frame_out["values"] = cp.asnumpy(segmented)
+            values = segmented.astype(cp.float64)
+            del segmented
+            sums = cp.asnumpy(cp.bincount(labels_gpu, weights=values, minlength=max_label + 1))
+            cp.multiply(values, values, out=values)  # the same squares, without a second float64 array
+            intensity_stats = _label_intensity_stats(
+                sums, cp.asnumpy(cp.bincount(labels_gpu, weights=values, minlength=max_label + 1)), areas_np
+            )
+            del values
 
         nuclei, skipped = _nuclei_from_label_stats(
-            areas_np, sum_z_np, sum_y_np, sum_x_np, max_label, timepoint, voxel_vol, min_volume_um3
+            areas_np,
+            sum_z_np,
+            sum_y_np,
+            sum_x_np,
+            max_label,
+            timepoint,
+            voxel_vol,
+            min_volume_um3,
+            border_labels=border,
+            intensity_stats=intensity_stats,
+            planar=mask.shape[0] == 1,
+            intensity_background=background,
+            z_ranges=z_ranges,
         )
 
         if skipped:
@@ -1694,21 +2588,48 @@ def extract_nuclei_from_mask(
         return nuclei
 
     # CPU path
-    z_idx, y_idx, x_idx = np.nonzero(mask)
-    labels_np = mask[z_idx, y_idx, x_idx]
+    idx = np.flatnonzero(mask)
+    labels_np = mask.ravel()[idx]
+    if frame_out is not None:
+        frame_out["sparse"] = SparseLabels(shape, index_dtype(mask.size, idx), labels_np)
+        frame_out["values"] = None if intensity is None else intensity.ravel()[idx]
 
     if labels_np.size == 0:
         return []
 
+    z_idx, y_idx, x_idx = (_flat_axis(idx, mask.shape, axis, np) for axis in range(3))
     max_label = int(labels_np.max())
 
     areas = np.bincount(labels_np, minlength=max_label + 1)
     sum_z = np.bincount(labels_np, weights=z_idx.astype(np.float32), minlength=max_label + 1)
     sum_y = np.bincount(labels_np, weights=y_idx.astype(np.float32), minlength=max_label + 1)
     sum_x = np.bincount(labels_np, weights=x_idx.astype(np.float32), minlength=max_label + 1)
+    intensity_stats = None
+    background = None
+    if intensity is not None:
+        segmented = intensity.ravel()[idx] if frame_out is None else frame_out["values"]
+        values = segmented.astype(np.float64)
+        background = _background_level(intensity, mask, segmented, np)
+        intensity_stats = _label_intensity_stats(
+            np.bincount(labels_np, weights=values, minlength=max_label + 1),
+            np.bincount(labels_np, weights=values * values, minlength=max_label + 1),
+            areas,
+        )
 
     nuclei, skipped = _nuclei_from_label_stats(
-        areas, sum_z, sum_y, sum_x, max_label, timepoint, voxel_vol, min_volume_um3
+        areas,
+        sum_z,
+        sum_y,
+        sum_x,
+        max_label,
+        timepoint,
+        voxel_vol,
+        min_volume_um3,
+        border_labels=_border_labels(mask, np),
+        intensity_stats=intensity_stats,
+        planar=mask.shape[0] == 1,
+        intensity_background=background,
+        z_ranges=_label_z_ranges(labels_np, z_idx, max_label, np),
     )
 
     if skipped:
