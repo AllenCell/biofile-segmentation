@@ -24,7 +24,7 @@ class BeakerJobConfig:
 
     Attributes:
         docker_image: Docker image with BFS2 installed (GHCR tag).
-        beaker_image: Beaker-hosted image reference (e.g. "username/bfs2-gpu-full-v2"
+        beaker_image: Beaker-hosted image reference (e.g. "username/bfs2-gpu-v2-37-2"
             or a Beaker image ID from ``beaker image create``). When set, the spec
             references this Beaker image instead of pulling ``docker_image`` from a
             registry — use this for private images the cluster can't pull from an
