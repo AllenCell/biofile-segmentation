@@ -24,6 +24,7 @@ _LAZY_IMPORTS = {
     "BaseRequest": (".requests", "BaseRequest"),
     # Narrows a CSV/CLI string to a request field's Literal, with validation.
     "as_literal": (".requests", "as_literal"),
+    "BOUNDARY_MODES": (".requests", "BOUNDARY_MODES"),
     "PreprocessRequest": (".requests", "PreprocessRequest"),
     "SegmentationRequest": (".requests", "SegmentationRequest"),
     "TrainingRequest": (".requests", "TrainingRequest"),

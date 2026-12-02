@@ -44,6 +44,7 @@ BOUNDARY_OPTIONS = {
     "none": "No boundary adjustment",
     "shave": "Shave nuclei to cell bounds",
     "reassign": "Reassign to neighbors",
+    "expand_cells": "Expand cells to contain nuclei",
 }
 
 
@@ -319,8 +320,8 @@ class ResegSettingsPanel(QGroupBox):
         )
         # Values and wording taken from the Segment page's own selectors, so a
         # setting means the same thing in both windows. "dilate"/"erode" are not
-        # boundary modes at all -- the orchestrator only acts on shave/reassign,
-        # so anything else was a silent no-op.
+        # boundary modes at all -- the orchestrator only acts on BOUNDARY_MODES and
+        # now rejects anything else; it used to skip it silently.
         self.relabel_mode = QComboBox()
         # mode_value/mode_label: `value` already holds a tuple[str, ...] in the
         # compartment loop above -- and note that loop unpacks (label, value),

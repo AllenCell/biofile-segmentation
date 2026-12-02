@@ -20,11 +20,11 @@ Parameters are grouped by pipeline stage in the tables below.
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **733** — io: 21, preprocessing: 87, denoise: 56, segment: 200, track: 74, features: 90, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 5, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
+_Total parameters: **775** — io: 22, preprocessing: 93, denoise: 58, segment: 207, track: 98, features: 90, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
 
 ## I/O & Input Selection
 
-_21 parameter(s) in stage `io`._
+_22 parameter(s) in stage `io`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -39,6 +39,7 @@ _21 parameter(s) in stage `io`._
 | `bf_channel_index` | `_(empty)_` | Brightfield channel index for label-free prediction (set in Load Data) |
 | `channel_count` | `0` | Number of channels in raw data |
 | `br_path` | `_(empty)_` | Path to black reference file |
+| `bead_path` | `_(empty)_` | Path to bead calibration stack for the channel-alignment affine (blank = no alignment) |
 | `channel_name_map` | `_(empty)_` | JSON blob mapping channel index -> name (used for BR channel matching) |
 | `file_list_csv` | `_(empty)_` | Path to file list CSV for multi-file mode |
 | `csv_filepath` | `_(empty)_` | Path to the input CSV-of-paths selected on the Pipeline tab (mirrors file_list_csv) |
@@ -52,7 +53,7 @@ _21 parameter(s) in stage `io`._
 
 ## Preprocessing
 
-_87 parameter(s) in stage `preprocessing`._
+_93 parameter(s) in stage `preprocessing`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -99,6 +100,12 @@ _87 parameter(s) in stage `preprocessing`._
 | `zatt_debris_mask` | `True` | Mask compact bright apoptotic/mitotic objects from the per-slice signal used for the z-attenuation exp fit. Apoptotic bodies / mitotic figures are small, very-bright condensed blobs that inflate a slice's p99.5 signal where they sit, tilting the gain fit (deep slices, where interphase signal is dim, are hit hardest -> the fit tail flattens -> deep gain drops -> the top of the stack is under-boosted/too dim). They overlap bright interphase nuclei in intensity but are morphologically compact. When True, per slice: threshold bright pixels at bg + zatt_debris_bright_k*(p90-bg), label connected components, drop those with area <= zatt_debris_area_max (compact), and compute the signal on the rest. Nuclei-specific (membrane channels have no such outliers). |
 | `zatt_debris_bright_k` | `2.0` | Only used when zatt_debris_mask=True: bright-pixel threshold for apoptotic/mitotic detection = bg + zatt_debris_bright_k * (p90 - bg), where p90 is the interphase-robust bright-nucleus anchor (the sparse apoptotic fraction can't move it). Lower to catch dimmer outliers (risks interphase); raise to only catch the brightest. |
 | `zatt_debris_area_max` | `60` | Only used when zatt_debris_mask=True: maximum connected-component area (pixels, at processing resolution) for a bright object to be treated as apoptotic/mitotic and masked. Compact blobs (<= this) are apoptotic bodies / mitotic figures; larger bright components are interphase nuclei and are kept. Raise if apoptotic objects are larger at your resolution; lower to be more conservative. |
+| `zatt_debris_area_max_um2` | `20.0` | Debris-mask max object area in um^2 (magnification-adaptive; converted to pixels via voxel_xy_um). Bright compact objects at or below this area are treated as debris - apoptotic bodies, mitotic figures, calibration beads - and excluded from the per-slice signal the z-attenuation exp fit is built on; larger bright components are interphase nuclei and are kept. Matches the denoise self-calibration knob (selfcal_area_max_um2). Supersedes the pixel-valued zatt_debris_area_max, which is only used when voxel_xy_um is unknown: 60 px is 1.26 um^2 at 0.145 um voxels, far too small to catch beads. |
+| `zatt_gpu_slots` | `auto` | Concurrent volumes per GPU for the z-attenuation APPLY step. 'auto' sizes it from free VRAM, which is conservative and commonly lands on 1 slot/device (2 concurrent files on a 2-GPU box) regardless of cpu_workers - cpu_workers governs the CPU prepass, not this. Set an integer to force more concurrency when VRAM allows; too high will OOM the apply step. |
+| `zatt_time_hi_pct` | `75.0` | Signal percentile used for the TIME (photobleaching) curve only; the z-axis fit keeps zatt q_hi (99.5). A proliferating culture puts its cell-cycle variation at the TOP of the intensity distribution - H2B roughly doubles from G1 to G2 as DNA replicates, and condensed mitotic chromatin is 2-4x an interphase nucleus - so p99.5 tracks cycle phase as much as bleaching. A lower quantile follows the G1/interphase population and leaves a cleaner decay for the fit. Raise toward 99.5 to recover the old behaviour. |
+| `zatt_lattice_sheet_angle_deg` | `30.0` | Lattice light-sheet angle measured from the COVERSLIP PLANE, in degrees (typical LLS: 30-32.45). Only used when dataset_modality resolves to lattice_lightsheet. This is the optical geometry and it is what decides the oblique beam axis: dx/dz = 1/tan(angle), scaled by voxel_z/voxel_xy for index space, so 30 deg on isotropic voxels gives \|m\|=1.73 (60 deg from the z axis). The bright-voxel-centroid tilt estimator tracks the SPECIMEN rather than the beam, so it is used only to pick the direction and is rescaled to this magnitude - with a warning - when the two disagree by more than 15 deg. |
+| `zatt_debris_clamp_fit_end` | `True` | Clamp z_fit_end to the deepest slice that still carries non-debris signal. A manual/LLS nuclei range and zatt_trust_crop_extent both bypass the object-extent detector; when the crop's own object counter counted debris (beads pass its area window), the trusted extent runs past the last nucleus and the exp fit extrapolates a large gain onto bead-and-noise planes. Applies only to those authoritative extents (nuclei range, manual or trusted-crop z_fit_end), never to the auto-detected one. A no-op when the trusted extent was correct. |
+| `zatt_debris_clamp_frac` | `0.1` | Only used when zatt_debris_clamp_fit_end=True: the debris-masked signal must stay above this fraction of its peak for a slice to count as containing objects. Raise to cut the fit back further, lower to keep more dim slices. |
 | `zatt_snr_end` | `0.30` | Only used when zatt_z_fit_end_auto='snr': z_fit_end SNR floor. Fraction of per-volume peak SNR when zatt_snr_relative=True (default), else absolute. |
 | `zatt_snr_relative` | `True` | Only used when zatt_z_fit_end_auto='snr': interpret zatt_snr_end as a fraction of per-volume peak SNR (real data never reaches SNR~0 at the out-of-focus top, so an absolute floor never fires). Set False for an absolute SNR. |
 | `zatt_time_fit_auto` | `max` | Time exp fit window: max -> fit on decay tail from smoothed peak; none -> full series |
@@ -106,7 +113,7 @@ _87 parameter(s) in stage `preprocessing`._
 | `zatt_nuclei_hi_frac` | `0.5` | Threshold fraction of max per-z hi for auto nuclei range detection |
 | `zatt_nuclei_z_lo` | `_(empty)_` | Manual lower z bound for nuclei range (blank = auto) |
 | `zatt_nuclei_z_hi` | `_(empty)_` | Manual upper z bound for nuclei range (blank = auto) |
-| `dataset_modality` | `epifluorescence` | Dataset modality: epifluorescence \| lattice_lightsheet (LLS enables oblique-axis attenuation correction) |
+| `dataset_modality` | `auto` | Dataset modality: auto \| epifluorescence \| lattice_lightsheet. 'auto' detects lattice lightsheet from voxel isotropy (a deskewed LLS volume is near-isotropic, voxel_z/voxel_xy <= 1.5; a confocal/epi stack is ~3x anisotropic). LLS enables the oblique beam-axis attenuation correction and its XZ/YZ MIP QC page. Auto-detection warns rather than falling back silently when the voxel sizes are unset. |
 | `zatt_lattice_n_t_bins` | `64` | Number of bins along the oblique beam axis for LLS attenuation profile |
 | `zatt_z_chunk` | `32` | Z chunking for processing |
 | `zatt_prepass_fast` | `True` | Fast prepass mode |
@@ -146,7 +153,7 @@ _87 parameter(s) in stage `preprocessing`._
 
 ## Denoising (Cellpose 3)
 
-_56 parameter(s) in stage `denoise`._
+_58 parameter(s) in stage `denoise`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -178,6 +185,8 @@ _56 parameter(s) in stage `denoise`._
 | `denoise_use_bfloat16` | `False` | Use bfloat16 precision for denoise inference |
 | `denoise_compile_model` | `False` | Use torch.compile for the denoise net |
 | `denoise_use_tensorrt` | `True` | Use ONNX->TensorRT engine for denoise net (cached .plan) |
+| `denoise_gpu_tiler` | `False` | Run Cellpose tiling/averaging on the GPU instead of per-plane in NumPy (same output; lifts the GIL ceiling on gpu_slots scaling) |
+| `denoise_trt_batch_size` | `36` | Tiles per forward pass for the GPU tiler; also the TensorRT engine's max batch |
 | `denoise_trt_cache_dir` | `_(empty)_` | Override TensorRT .plan cache location (default: Cellpose model dir, <cellpose_models>/<model>_trt; honors CELLPOSE_LOCAL_MODELS_PATH) |
 | `denoise_max_runtime_s` | `0` | Denoise watchdog: kill a shard after this many seconds (0 = no limit) |
 | `denoise_stall_timeout_s` | `1800` | Denoise watchdog: kill a shard after this many seconds without output |
@@ -209,7 +218,7 @@ _56 parameter(s) in stage `denoise`._
 
 ## Segmentation (Cellpose 4)
 
-_200 parameter(s) in stage `segment`._
+_207 parameter(s) in stage `segment`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -264,7 +273,7 @@ _200 parameter(s) in stage `segment`._
 | `seg_min_z_slices` | `4` | Minimum Z slices per object |
 | `seg_min_object_volume` | `5000` | Minimum object volume |
 | `seg_relabel_mode` | `cell_by_nuclei` | Mask relabeling: cell_by_nuclei, nuclei_by_cell, none |
-| `seg_boundary_mode` | `none` | Nuclei boundary handling: shave, reassign, none |
+| `seg_boundary_mode` | `none` | Boundary handling: shave nuclei, reassign nuclei, expand_cells to contain matched nuclei, none |
 | `seg_keep_unmatched` | `False` | Keep cells without nuclei overlap (assign new IDs) |
 | `seg_ensure_sequential` | `True` | Relabel masks to sequential IDs for CellProfiler |
 | `seg_filter_cyto_by_nuclei` | `False` | Filter cell masks by nuclei overlap |
@@ -412,14 +421,39 @@ _200 parameter(s) in stage `segment`._
 | `seg_fix_fragments_before` | `false` | Fix fragmented masks before merge detection |
 | `seg_fix_fragments_after` | `false` | Fix fragmented masks after merge detection |
 | `seg_fragment_max_pct` | `10` | Maximum fragment size (percent of parent) to merge |
+| `seg_merge_fragments` | `false` | Merge over-segmented nucleus fragments back into their parent label before the mask is written, via segmentation/fragment_merge.merge_oversegmented_nuclei. Distinct from seg_fix_fragments_before/after, which repair plane-DISCONNECTED voxels inside one label: this joins SEPARATE labels that are pieces of one nucleus. Rule A catches a sliver beside a large parent, Rule B a mitotic ~50/50 split (sphericity-gated), Rule C a crosswise-sliced elongated mitotic figure (cross-contact, shape-agnostic -- the rule that fires on anaphase and telophase chromatin, where merging two halves of a dumbbell LOWERS sphericity and so Rule B cannot help). |
+| `seg_reject_hot_specks` | `_(empty)_` | Erase fiducial beads before the merge rules run. A phagocytosed bead segments as a small near-point-source object far brighter than any nucleus (measured: p99 53899 against a population median of 9645, at 218 um^3 against 839); left in it becomes a track and can be absorbed INTO a real nucleus's mask. Blank or false = off. |
+| `seg_hot_speck_brightness_factor` | `3.0` | How many times the frame's MEDIAN per-object p99 intensity an object must reach to count as a bead. Relative, not an absolute count, so gain/exposure changes cannot silently switch the test off. 0 disables it. |
+| `seg_hot_speck_max_um3` | `600` | A bead must ALSO be smaller than this. Brightness alone would reject a genuinely bright mitotic nucleus, so both conditions are required. |
+| `seg_merge_union_max_um3` | `_(empty)_` | Rule D ceiling in um^3 (blank or 0 = rule off). Two TOUCHING labels are merged when their COMBINED volume stays below this and their contact fraction clears the rule's threshold. This is stoichiometry, not geometry: set it below twice the smallest real interphase nucleus and two pieces summing under it cannot BE two nuclei whatever shape they make. It catches the anaphase/telophase halves that Rule B rejects, because merging two lobes of a dumbbell LOWERS sphericity. For H2B (interphase 600-1400 um^3) a 1000 um^3 ceiling was measured to separate cleanly: pairs under it had contact fraction 0.11-0.19 against 0.03-0.04 for the 3000 pairs above it. Contact fraction alone does NOT separate them (real neighbours reach 0.14-0.16), so the ceiling is what makes the rule safe. |
+| `seg_merge_rounds` | `1` | How many times to re-run the merge rules on their own output, stopping early when a round changes nothing. MEASURED AS A NO-OP on a lattice H2B series: rounds=1 and rounds=3 gave identical output (1884 objects over 10 frames, 27 Rule D merges), because the union-find already chains merges transitively within a single pass. Default 1; raising it costs a full extra pass per round for no measured gain. Kept because a dataset whose median nucleus volume shifts sharply after merging (Rule A's threshold is a fraction of that median) could behave differently -- measure before raising it. |
+| `seg_merge_min_volume_um3` | `_(empty)_` | Objects below this volume are dropped after merging (blank or 0 = keep everything). Applies only when seg_merge_fragments is on. Expressed in um^3 and converted to voxels from the resolved voxel sampling, so the same value carries across datasets with different sampling. Set it to the smallest real nucleus for the biology: for H2B the smallest mitotic nuclei are ~150-200 um^3, so 150 removes apoptotic debris and beads without touching a real nucleus. Leaving it blank keeps sub-nuclear debris, which becomes short spurious tracks downstream. |
 | `seg_output_folder` | `_(empty)_` | Custom output folder |
 
 ## Tracking
 
-_74 parameter(s) in stage `track`._
+_98 parameter(s) in stage `track`._
 
 | Parameter | Default | Description |
 |---|---|---|
+| `track_fragment_correction` | `false` | After tracking, merge over-segmented pieces back into their parent and TRACK AGAIN. Uses the one signal a per-frame merger cannot have: how long the object survived. Volume alone cannot separate a piece from a real mitotic nucleus (both are 150-600 um^3), but duration can -- at a ~5 min cadence a real mitotic figure lasts ~9-12 frames. Costs a second tracking pass. |
+| `track_fragment_rejoin` | `false` | After tracking, rejoin the pieces a prophase nucleus was segmented into, then TRACK AGAIN. A nucleus that loses a real share of its volume in one frame, while a small piece sits inside the footprint it occupied last frame and touches it more than anything else, gets that piece back. Refuses a real division, whose two daughters conserve the parent's volume. Costs a second tracking pass. |
+| `track_bead_filter` | `false` | After tracking, remove fiducial beads -- keeping the best track_bead_keep_fiducials of them as stage-drift references -- and TRACK AGAIN. A detection is removed only when its whole TRACK is bright and small: at least track_bead_min_run consecutive frames above track_bead_min_intensity and under track_bead_max_um3, and at least 80% of that track's own detections bead-like. One frame cannot separate a bead from an anaphase daughter -- both measure p99 48-55k at 326-548 um3 -- and neither can the run length alone; the track must also live track_bead_min_track_frames and move under track_bead_max_motion_um. Needs track_bead_image_folder. Measures intensity only for candidate labels the tracks already allow, plus a second tracking pass. |
+| `track_bead_image_folder` | `_(empty)_` | Folder of intensity volumes matching the masks by timepoint, required by track_bead_filter. Tracking otherwise reads only masks, and the bead test needs the raw brightness. Empty disables the filter rather than guessing a folder. |
+| `track_bead_min_intensity` | `0` | Absolute p99 intensity at or above which an object may be a bead. Absolute, NOT a ratio to the frame median: the ratio form missed 17% of bead detections on a real series, because a frame crowded with mitotic chromatin lifts the median. Must be set per acquisition; 0 disables the filter. |
+| `track_bead_min_track_frames` | `10` | Frames a track must live before it can be called a bead. A bright+small RUN is NOT enough: on an annotated series, confirmed anaphase nuclei stayed bright and small for 6 frames, so a run rule alone deleted eight real nuclei, six of them mitotic. A fiducial bead is a fixed marker that persists. A second review (2026-09-25) confirmed beads of 25-28 frames that a 35-frame floor let through; nothing but those beads is removed at 10 on that series, and the anaphase tracks that looked bead-like lasted at most 8 frames. Tuned for precision: leaving a bead in costs one object, deleting a mitotic nucleus teaches the model to erase them. |
+| `track_bead_max_motion_um` | `2.5` | Mean centroid step, in microns per frame, above which an object moves like a nucleus rather than a fixed fiducial marker. Applied together with track_bead_min_track_frames. This decides what IS a bead; track_bead_fiducial_max_drift_um decides which beads are kept. |
+| `track_bead_keep_fiducials` | `5` | Beads KEPT as stage-drift references instead of erased. Deleting every bead destroys the fixed markers downstream drift correction depends on. The best few are retained: full length, least drift, furthest from any nucleus, nearest the coverslip (z minimum). 0 restores the old behaviour of erasing all of them. Retained fiducials are excluded from tracking_statistics.csv, which reports nuclei only. |
+| `track_bead_fiducial_max_drift_um` | `3.0` | Upper limit on a fiducial's PEAK per-frame displacement, in microns. NOT 'never moves': the stage itself drifts and that drift is the signal being measured. On the AICS61 lattice series the fiducials peak at 2.51-2.77 um per frame (17-19 voxels) while averaging only 0.46-0.50, so a limit applied to the mean would delete every marker on a drifting stage. |
+| `track_bead_fiducial_min_nucleus_dist_um` | `10.0` | How far a fiducial must stay from every nucleus, in microns. A phagocytosed bead travels with the cell and is useless as a drift reference: on the AICS61 series the three beads that were taken up came within 7.8-8.6 um of a nucleus, while every usable fiducial stayed at least 14.9 um away. |
+| `track_bead_max_um3` | `600` | Objects at or above this volume are nuclei whatever their intensity. |
+| `track_bead_min_run` | `3` | Consecutive frames a track must stay bright AND small before its detections are dropped. This alone does not separate beads from anaphase daughters: annotated daughters stayed bright and small for up to 6 frames. track_bead_min_track_frames and track_bead_max_motion_um are what protect them. |
+| `track_merge_split` | `false` | After tracking, split objects the tracks reveal as two nuclei fused, then TRACK AGAIN. A merged object jumps to >=1.6x its own recent volume while covering two nuclei that each have their own history in the previous frame; those two seed a watershed inside it. Refuses a mitotic nucleus flickering between whole and pieces, and any seed covering less than 30% of its own volume. Costs a second tracking pass. |
+| `track_merge_split_min_history` | `5` | Frames a candidate's track must LIVE in total for it to seed a split -- not frames it had already run when the merge happened. Those differ: a nucleus entering the field and merging on its second frame has 1 frame of history and 100 frames of life, and judging it on the former threw away real splits. A transient over-segmentation still fails, because a 1-2 frame blip has a short track either way. Lower it and mitotic figures get cut in half. |
+| `track_merge_split_min_own_median` | `1.4` | A merged object is split only when its volume reaches this multiple of the merged track's OWN median volume over its whole life. A chronically large nucleus that dips for one frame clears the 1.6x-baseline test the moment it returns to its usual size, because the baseline measured the dip. On the AICS61 series that shape was every reviewer-confirmed false split (0.87-1.24x their own median, against 1.57-2.68x for every confirmed split). Lower it and those return; raise it past about 1.5 and real fusions start being refused. 0 disables the guard. |
+| `track_fragment_max_frames` | `5` | A sub-interphase track this short or shorter is treated as an over-segmented piece. Keep it well BELOW the number of frames a real mitotic figure spans at your cadence (~9-12 frames at 5 min), or real mitotic nuclei will be merged away. |
+| `track_fragment_max_um3` | `600` | Only tracks whose median volume is below this are eligible. Set it to the bottom of the interphase range (H2B: 600 um^3) so a whole nucleus is never treated as a piece. |
+| `track_fragment_union_max_um3` | `1600` | A piece is merged only when piece + parent stays below this, so a piece cannot be glued onto a nucleus that is already whole. Set just above the top of the interphase range. |
 | `track_method` | `hybrid` | Method: overlap, hungarian, hybrid |
 | `track_search_radius` | `auto` | Search radius (auto or pixels) |
 | `track_search_radius_um` | `25.0` | Search radius in micrometers (physical units) |
@@ -479,11 +513,17 @@ _74 parameter(s) in stage `track`._
 | `track_skip_existing` | `False` | Skip if tracking output exists |
 | `track_debug` | `False` | Debug mode for tracking |
 | `track_dump_diagnostics` | `False` | Write per-link track_link_diagnostics.parquet (cost matrix + chosen links) for the lineage-QC export; no effect on tracking results |
+| `track_compact_ids` | `_(empty)_` | Renumber tracks to a contiguous 1..N after every deletion (mitosis rewiring, fragment correction, continuation merge, quality filters). Without it the tracked masks carry a sparse label space -- one real series produced 388 tracks numbered 1..565 with 177 holes. Off by default because it shifts the label space, which would invalidate annotations saved against an earlier run. |
 | `track_merge_continuations` | `False` | Post-tracking cleanup: merge single-child continuation-relabel tracks (fragmentation) into one track. Only clean relabels merge; ratio~0.5 half-divisions are left alone |
 | `track_continuation_max_gap` | `2` | Continuation merge: max frame gap between parent end and child start |
 | `track_continuation_ratio_lo` | `0.7` | Continuation merge: min child/parent volume ratio to treat a single-child link as a relabel |
 | `track_continuation_ratio_hi` | `1.4` | Continuation merge: max child/parent volume ratio to treat a single-child link as a relabel |
 | `track_continuation_max_dist_um` | `15.0` | Continuation merge: max parent-child centroid distance (micrometers) to merge |
+| `track_division_recovery` | `False` | Post-tracking division recovery: link a parent track that simply ENDS to the two brand-new unparented tracks that are its daughters. The per-frame detectors need the parent to survive the division, so this topology is invisible to them; 19 of 92 divisions were missed this way on a validated series. Writes lineage links only -- no track is created, deleted or renumbered |
+| `track_division_recovery_max_dist_um` | `11.0` | Division recovery: max daughter-from-parent centroid distance (micrometers); measured range on confirmed divisions was 6.9-9.9 |
+| `track_division_recovery_conservation_lo` | `0.6` | Division recovery: min combined daughter volume as a fraction of the parent; material does not vanish across one frame (measured 0.62-1.10) |
+| `track_division_recovery_conservation_hi` | `1.25` | Division recovery: max combined daughter volume as a fraction of the parent |
+| `track_division_recovery_ratio_max` | `1.5` | Division recovery: max volume ratio between the two daughters; sister nuclei are near-equal (measured 1.00-1.35) |
 | `track_save_tracked_masks` | `True` | Write per-timepoint *_tracked.tif label masks (default True; set False for fast param-tuning when only the lineage/geff is needed) |
 | `track_save_merged_masks` | `False` | Write a subfolder of TIFF masks containing only nuclei flagged as merged (for napari inspection) |
 | `track_save_mitosis_masks` | `False` | Write a subfolder of TIFF masks containing mitotic parent/daughter nuclei (for napari inspection) |
@@ -772,7 +812,7 @@ _36 parameter(s) in stage `load_data`._
 
 ## Metadata
 
-_5 parameter(s) in stage `metadata`._
+_7 parameter(s) in stage `metadata`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -781,6 +821,8 @@ _5 parameter(s) in stage `metadata`._
 | `voxel_z_um` | `_(empty)_` | Z step size in micrometers |
 | `pixel_size_xy` | `_(empty)_` | XY pixel size in micrometers (alias for voxel_xy_um) |
 | `anisotropy_ratio` | `_(empty)_` | Z/XY anisotropy ratio |
+| `voxel_xy_um_from_file` | `_(empty)_` | XY pixel size last copied from image metadata ('unknown' = the data reported none). Bookkeeping: voxel_xy_um differing from it is a user override that file metadata never replaces. Blank = not yet recorded. |
+| `voxel_z_um_from_file` | `_(empty)_` | Z step last copied from image metadata ('unknown' = the data reported none). Bookkeeping: voxel_z_um differing from it is a user override that file metadata never replaces. Blank = not yet recorded. |
 
 ## Pipeline
 

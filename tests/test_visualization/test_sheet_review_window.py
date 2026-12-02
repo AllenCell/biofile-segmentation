@@ -1520,15 +1520,25 @@ class TestPanelMatchesTheSegmentPage:
 
     def test_boundary_modes_are_the_ones_the_orchestrator_acts_on(self, qapp):
         """dilate/erode were not boundary modes at all -- a silent no-op."""
+        from bfs2.types.requests import BOUNDARY_MODES
         from bfs2.visualization.reseg_panel import BOUNDARY_OPTIONS
 
-        assert set(BOUNDARY_OPTIONS) == {"none", "shave", "reassign"}
+        assert set(BOUNDARY_OPTIONS) == set(BOUNDARY_MODES)
 
     def test_boundary_labels_match_the_segment_page(self, qapp):
         from bfs2.visualization.reseg_panel import BOUNDARY_OPTIONS
 
         assert BOUNDARY_OPTIONS["shave"] == "Shave nuclei to cell bounds"
         assert BOUNDARY_OPTIONS["reassign"] == "Reassign to neighbors"
+        assert BOUNDARY_OPTIONS["expand_cells"] == "Expand cells to contain nuclei"
+
+    def test_expand_cells_survives_the_boundary_combo(self, qapp):
+        from bfs2.segmentation.reseg_settings import ResegSettings
+        from bfs2.visualization.reseg_panel import set_combo_value
+
+        panel = self._panel(qapp)
+        set_combo_value(panel.boundary_mode, "expand_cells")
+        assert panel.current_settings(ResegSettings()).boundary_mode == "expand_cells"
 
     def test_relabel_modes_match_the_segment_page(self, qapp):
         from bfs2.visualization.reseg_panel import RELABEL_OPTIONS

@@ -17,6 +17,8 @@ import logging
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from bfs2.types.requests import BOUNDARY_MODES, as_literal
+
 logger = logging.getLogger(__name__)
 
 
@@ -223,7 +225,9 @@ class ResegSettings:
             anisotropy_override=_as_bool(params, "seg_anisotropy_override", False),
             anisotropy_override_value=_as_float(params, "seg_anisotropy_override_value", 1.0),
             relabel_mode=_as_str(params, "seg_relabel_mode", "cell_by_nuclei"),
-            boundary_mode=_as_str(params, "seg_boundary_mode", "none"),
+            boundary_mode=as_literal(
+                _as_str(params, "seg_boundary_mode", "none"), BOUNDARY_MODES, field="boundary_mode"
+            ),
             keep_unmatched=_as_bool(params, "seg_keep_unmatched", False),
             padding=padding,  # type: ignore[arg-type]
             min_overlap_ratio=_as_float(params, "seg_merged_min_overlap_ratio", 0.5),

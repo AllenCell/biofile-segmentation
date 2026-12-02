@@ -1,11 +1,11 @@
 # Third-party software notices — BFS2 2.34.0
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
-Generated: 2026-09-30  
+Generated: 2026-10-06  
 Third-party packages: **260**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=260 sha256=2f665991d7ec8e9b3cd4850b354fb57d7eba9a91f6bc740f20394772dc1a1fad options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=260 sha256=5e94ed2b9f8714d996727fb5d62207525dd257db348a5952c532893747e715cf options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -55,12 +55,12 @@ release, it will be provided on request.
 
 ### Apache-2.0  (31)
 
-- aiobotocore 3.9.1 — <https://github.com/aio-libs/aiobotocore>
+- aiobotocore 3.9.2 — <https://github.com/aio-libs/aiobotocore>
 - aiosignal 1.4.0 — declared as "Apache 2.0" — <https://gitter.im/aio-libs/Lobby>
 - asttokens 3.0.2 — declared as "Apache 2.0" — <https://asttokens.readthedocs.io/en/latest/index.html>
-- botocore 1.43.75 — <https://github.com/boto/botocore>
-- cmake 4.4.3 — declared as "Apache 2.0" — <https://cmake.org>
-- cuda-pathfinder 1.8.2 — <https://github.com/NVIDIA/cuda-python>
+- botocore 1.43.106 — <https://github.com/boto/botocore>
+- cmake 4.4.4 — declared as "Apache 2.0" — <https://cmake.org>
+- cuda-pathfinder 1.8.3 — <https://github.com/NVIDIA/cuda-python>
 - deprecation 2.1.0 — declared as "Apache 2" — <https://github.com/briancurtin/deprecation>
 - fire 0.7.1 — <https://github.com/google/python-fire>
 - frozenlist 1.8.0 — <https://matrix.to/#/#aio-libs:matrix.org>
@@ -80,16 +80,16 @@ release, it will be provided on request.
 - retrying 1.4.2 — <https://github.com/groodt/retrying>
 - segment-anything 1.0 — not declared by the package; read from <https://pypi.org/project/segment-anything/1.0/>
 - sortedcontainers 2.4.0 — declared as "Apache 2.0" — <http://www.grantjenks.com/docs/sortedcontainers/>
-- streamlit 1.64.0 — <https://streamlit.io>
+- streamlit 1.65.0 — <https://streamlit.io>
 - tornado 6.5.10 — <https://github.com/tornadoweb/tornado>
-- tzdata 2026.4 — <https://github.com/python/tzdata>
+- tzdata 2026.5 — <https://github.com/python/tzdata>
 - watchdog 6.0.0 — <https://github.com/gorakhargosh/watchdog/>
 - xarray 2026.9.0 — <https://xarray.dev/>
 - yarl 1.25.1 — <https://matrix.to/#/#aio-libs:matrix.org>
 
 ### Apache-2.0 AND MIT  (1)
 
-- aiohttp 3.14.3 — <https://github.com/aio-libs/aiohttp>
+- aiohttp 3.14.4 — <https://github.com/aio-libs/aiohttp>
 
 ### Apache-2.0 OR BSD-2-Clause  (1)
 
@@ -146,7 +146,7 @@ release, it will be provided on request.
 - ImageIO 2.38.0 — <https://github.com/imageio/imageio>
 - imageio-ffmpeg 0.6.0 — <https://github.com/imageio/imageio-ffmpeg>
 - locket 1.0.0 — <http://github.com/mwilliamson/locket.py>
-- ome-zarr 0.19.2 — <https://github.com/ome/ome-zarr-py>
+- ome-zarr 0.20.1 — <https://github.com/ome/ome-zarr-py>
 - Pygments 2.21.0 — <https://pygments.org>
 - tblib 3.2.2 — <https://github.com/ionelmc/python-tblib>
 - wrapt 2.5.0 — <https://github.com/GrahamDumpleton/wrapt>
@@ -173,7 +173,7 @@ release, it will be provided on request.
 - jupyter_core 5.9.1 — <https://jupyter.org>
 - lazy-loader 0.6 — <https://github.com/scientific-python/lazy-loader>
 - lxml 6.1.3 — <https://github.com/lxml/lxml>
-- MarkupSafe 3.0.3 — <https://github.com/pallets/markupsafe/>
+- MarkupSafe 3.0.4 — <https://github.com/pallets/markupsafe/>
 - matplotlib-inline 0.2.2 — <https://github.com/ipython/matplotlib-inline>
 - mrc 0.4.0 — <https://github.com/tlambert03/mrc>
 - msgspec 0.22.0 — <https://msgspec.dev>
@@ -193,7 +193,7 @@ release, it will be provided on request.
 - psygnal 0.16.1 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/psygnal>
 - pyconify 0.2.1 — <https://github.com/pyapp-kit/pyconify>
 - pycparser 3.0 — <https://github.com/eliben/pycparser>
-- python-dotenv 1.2.3 — <https://github.com/theskumar/python-dotenv>
+- python-dotenv 1.2.4 — <https://github.com/theskumar/python-dotenv>
 - pyzmq 27.2.0 — <https://pyzmq.readthedocs.org>
 - resource-backed-dask-array 0.1.0 — <https://github.com/tlambert03/resource-backed-dask-array>
 - roifile 2026.9.22 — <https://github.com/cgohlke/roifile/issues>
@@ -207,7 +207,7 @@ release, it will be provided on request.
 - torch 2.12.1+cu132 — <https://pytorch.org>
 - uvicorn 0.54.0 — <https://uvicorn.dev/>
 - vispy 0.17.0 — <http://vispy.org>
-- websockets 16.1.1 — <https://github.com/python-websockets/websockets>
+- websockets 17.2 — <https://github.com/python-websockets/websockets>
 - Werkzeug 3.1.9 — <https://github.com/pallets/werkzeug/>
 - zstandard 0.25.0 — <https://github.com/indygreg/python-zstandard>
 
@@ -261,7 +261,7 @@ release, it will be provided on request.
 - array-api-compat 1.15.0 — <https://data-apis.org/array-api-compat/>
 - attrs 26.1.0 — <https://www.attrs.org/>
 - bioio-dv 1.2.0 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-dv>
-- bioio-nd2 2.5.0 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-nd2>
+- bioio-nd2 2.6.0 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-nd2>
 - bioio-ome-tiff 1.4.0 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-ome-tiff>
 - bioio-ome-zarr 3.8.1 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-ome-zarr>
 - bioio-tifffile 1.3.1 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-tifffile>
@@ -286,7 +286,7 @@ release, it will be provided on request.
 - elementpath 5.1.4 — <https://github.com/sissaschool/elementpath>
 - executing 2.2.1 — <https://github.com/alexmojaki/executing>
 - fastapi 0.142.2 — <https://github.com/fastapi/fastapi>
-- filelock 4.0.7 — <https://github.com/tox-dev/py-filelock>
+- filelock 4.0.12 — <https://github.com/tox-dev/py-filelock>
 - fonttools 4.66.1 — <http://github.com/fonttools/fonttools>
 - geff 1.3.1.1.3 — <https://github.com/live-image-tracking-tools/geff>
 - geff-spec 1.3.0 — <https://github.com/live-image-tracking-tools/geff>
@@ -304,8 +304,8 @@ release, it will be provided on request.
 - magicgui 0.10.2 — <https://github.com/pyapp-kit/magicgui>
 - mahotas 1.4.19 — <https://luispedro.org/software/mahotas>
 - markdown-it-py 4.2.0 — declared as "MIT License" — <https://github.com/executablebooks/markdown-it-py>
-- mcp 2.2.0 — <https://modelcontextprotocol.io>
-- mcp-types 2.2.0 — <https://modelcontextprotocol.io>
+- mcp 2.3.0 — <https://modelcontextprotocol.io>
+- mcp-types 2.3.0 — <https://modelcontextprotocol.io>
 - mdurl 0.1.2 — declared as "MIT License" — <https://github.com/executablebooks/mdurl>
 - napari-plugin-engine 0.2.1 — <https://github.com/napari/napari-plugin-engine>
 - narwhals 2.26.0 — <https://github.com/narwhals-dev/narwhals>
@@ -315,7 +315,7 @@ release, it will be provided on request.
 - ome-zarr-models 1.8.1 — declared as "MIT License" — <https://github.com/ome-zarr-models/ome-zarr-models-py>
 - parso 0.8.7 — <https://github.com/davidhalter/parso>
 - pip 26.2.1 — <https://pip.pypa.io/>
-- platformdirs 4.12.2 — <https://github.com/tox-dev/platformdirs>
+- platformdirs 4.12.3 — <https://github.com/tox-dev/platformdirs>
 - plotly 7.1.0 — <https://plotly.com/python/>
 - proxy_tools 0.1.0 — <http://github.com/jtushman/proxy_tools>
 - pure_eval 0.2.4 — <http://github.com/alexmojaki/pure_eval>
@@ -332,29 +332,29 @@ release, it will be provided on request.
 - QtPy 2.4.3 — <https://github.com/spyder-ide/qtpy>
 - referencing 0.37.0 — <https://github.com/python-jsonschema/referencing>
 - rich 15.0.0 — <https://github.com/Textualize/rich>
-- rpds-py 2026.6.3 — <https://github.com/crate-py/rpds>
+- rpds-py 2026.9.1 — <https://github.com/crate-py/rpds>
 - setuptools 81.0.0 — <https://github.com/pypa/setuptools>
 - six 1.17.0 — <https://github.com/benjaminp/six>
 - stack-data 0.6.3 — <http://github.com/alexmojaki/stack_data>
 - termcolor 3.3.0 — <https://github.com/termcolor/termcolor>
 - toml 0.10.2 — <https://github.com/uiri/toml>
 - tomli_w 1.2.0 — declared as "MIT License" — <https://github.com/hukkin/tomli-w>
-- transformnd 0.7.2 — <https://github.com/clbarnes/transformnd>
+- transformnd 0.9.2 — <https://github.com/clbarnes/transformnd>
 - truststore 0.10.4 — <https://github.com/sethmlarson/truststore>
 - typer 0.27.2 — <https://github.com/fastapi/typer>
 - typing-inspection 0.4.4 — <https://github.com/pydantic/typing-inspection>
 - urllib3 2.8.0 — <https://github.com/urllib3/urllib3>
 - validators 0.35.0 — <https://python-validators.github.io/validators>
-- wcwidth 0.9.1 — declared as "MIT License" — <https://github.com/jquast/wcwidth>
+- wcwidth 0.9.2 — declared as "MIT License" — <https://github.com/jquast/wcwidth>
 - xmlschema 4.3.2 — <https://github.com/sissaschool/xmlschema>
 - xmltodict 1.0.4 — <https://github.com/martinblech/xmltodict>
 - xsdata 26.2 — <https://github.com/tefra/xsdata>
 - zarr 3.4.0 — <https://github.com/zarr-developers/zarr-python>
-- zipp 4.1.0 — <https://github.com/jaraco/zipp>
+- zipp 4.1.1 — <https://github.com/jaraco/zipp>
 
 ### MIT OR AFL-2.1  (1)
 
-- simplejson 4.1.2 — <https://github.com/simplejson/simplejson>
+- simplejson 4.2.0 — <https://github.com/simplejson/simplejson>
 
 ### MIT OR Apache-2.0  (1)
 
@@ -391,7 +391,7 @@ release, it will be provided on request.
 
 Reproduced from the licence files each installed package carries.
 
-### aiobotocore 3.9.1 — licenses/LICENSE
+### aiobotocore 3.9.2 — licenses/LICENSE
 
 ```text
 Apache License
@@ -881,7 +881,7 @@ OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### aiohttp 3.14.3 — licenses/LICENSE.txt
+### aiohttp 3.14.4 — licenses/LICENSE.txt
 
 ```text
 Apache License
@@ -1087,7 +1087,7 @@ Apache License
    limitations under the License.
 ```
 
-### aiohttp 3.14.3 — licenses/vendor/llhttp/LICENSE
+### aiohttp 3.14.4 — licenses/vendor/llhttp/LICENSE
 
 ```text
 MIT License
@@ -1817,7 +1817,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### bioio-nd2 2.5.0 — licenses/LICENSE
+### bioio-nd2 2.6.0 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -1974,7 +1974,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### botocore 1.43.75 — LICENSE.txt
+### botocore 1.43.106 — LICENSE.txt
 
 ```text
 
@@ -2156,7 +2156,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
    END OF TERMS AND CONDITIONS
 ```
 
-### botocore 1.43.75 — NOTICE
+### botocore 1.43.106 — NOTICE
 
 ```text
 Botocore
@@ -2561,7 +2561,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### cmake 4.4.3 — licenses/AUTHORS.rst
+### cmake 4.4.4 — licenses/AUTHORS.rst
 
 ```text
 =======
@@ -2571,7 +2571,7 @@ Credits
 Please see the GitHub project page at https://github.com/scikit-build/cmake-python-distributions/graphs/contributors
 ```
 
-### cmake 4.4.3 — licenses/LICENSE_Apache_20
+### cmake 4.4.4 — licenses/LICENSE_Apache_20
 
 ```text
 Apache License
@@ -2767,7 +2767,7 @@ third-party archives.
    limitations under the License.
 ```
 
-### cmake 4.4.3 — licenses/LICENSE_BSD_3
+### cmake 4.4.4 — licenses/LICENSE_BSD_3
 
 ```text
 CMake is distributed under the OSI-approved BSD 3-clause License:
@@ -3179,7 +3179,7 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### cuda-pathfinder 1.8.2 — licenses/LICENSE
+### cuda-pathfinder 1.8.3 — licenses/LICENSE
 
 ```text
 Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
@@ -4372,7 +4372,7 @@ permanent authorization for you to choose that version for the
 Library.
 ```
 
-### filelock 4.0.7 — licenses/LICENSE
+### filelock 4.0.12 — licenses/LICENSE
 
 ```text
 MIT License
@@ -7804,7 +7804,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### MarkupSafe 3.0.3 — licenses/LICENSE.txt
+### MarkupSafe 3.0.4 — licenses/LICENSE.txt
 
 ```text
 Copyright 2010 Pallets
@@ -9129,7 +9129,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### mcp 2.2.0 — licenses/LICENSE
+### mcp 2.3.0 — licenses/LICENSE
 
 ```text
 MIT License
@@ -9155,7 +9155,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### mcp-types 2.2.0 — licenses/LICENSE
+### mcp-types 2.3.0 — licenses/LICENSE
 
 ```text
 MIT License
@@ -13822,7 +13822,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### ome-zarr 0.19.2 — licenses/LICENSE
+### ome-zarr 0.20.1 — licenses/LICENSE
 
 ```text
 Copyright (C) 2005 - 2016 Open Microscopy Environment:
@@ -22630,7 +22630,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### platformdirs 4.12.2 — licenses/LICENSE
+### platformdirs 4.12.3 — licenses/LICENSE
 
 ```text
 MIT License
@@ -27119,7 +27119,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 The above BSD License Applies to all code, even that also covered by Apache 2.0.
 ```
 
-### python-dotenv 1.2.3 — licenses/LICENSE
+### python-dotenv 1.2.4 — licenses/LICENSE
 
 ```text
 Copyright (c) 2014, Saurabh Kumar (python-dotenv), 2013, Ted Tieken (django-dotenv-rw), 2013, Jacob Kaplan-Moss (django-dotenv)
@@ -29899,7 +29899,7 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### rpds-py 2026.6.3 — licenses/LICENSE
+### rpds-py 2026.9.1 — licenses/LICENSE
 
 ```text
 Copyright (c) 2023 Julian Berman
@@ -31386,7 +31386,7 @@ For the latest licensing terms and conditions, see https://www.qt.io/terms-condi
 For further information use the contact form at https://www.qt.io/contact-us.
 ```
 
-### simplejson 4.1.2 — licenses/LICENSE.txt
+### simplejson 4.2.0 — licenses/LICENSE.txt
 
 ```text
 simplejson is dual-licensed software. It is available under the terms
@@ -42500,7 +42500,7 @@ OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### tzdata 2026.4 — licenses/LICENSE
+### tzdata 2026.5 — licenses/LICENSE
 
 ```text
 Apache Software License 2.0
@@ -42521,7 +42521,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### tzdata 2026.4 — licenses/licenses/LICENSE_APACHE
+### tzdata 2026.5 — licenses/licenses/LICENSE_APACHE
 
 ```text
                                  Apache License
@@ -43198,7 +43198,7 @@ limitations under the License.
    limitations under the License.
 ```
 
-### wcwidth 0.9.1 — licenses/LICENSE
+### wcwidth 0.9.2 — licenses/LICENSE
 
 ```text
 The MIT License (MIT)
@@ -43264,7 +43264,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### websockets 16.1.1 — licenses/LICENSE
+### websockets 17.2 — licenses/LICENSE
 
 ```text
 Copyright (c) Aymeric Augustin and contributors
@@ -43899,7 +43899,7 @@ OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
 DAMAGE.
 ```
 
-### zipp 4.1.0 — licenses/LICENSE
+### zipp 4.1.1 — licenses/LICENSE
 
 ```text
 MIT License
