@@ -1,0 +1,173 @@
+"""A direct frame-to-frame match must not leave a nucleus on the track gap closing gave it.
+
+Traced on real frames (T205-T220): gap closing attached a nucleus at t0+2 to a track
+that ended at t0, then the t0+1 -> t0+2 match linked the same nucleus to another track.
+21 nuclei sat in two track lists and the short-track filter cut the shorter copy.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from bfs2.tracking.cost_functions import release_prior_claim, solve_assignment, swap_if_better
+from bfs2.tracking.nucleus_tracker import Nucleus
+
+
+def _n(tp, tid, label=None):
+    n = Nucleus(label_id=tp if label is None else label, mask=None, timepoint=tp, centroid=(1.0, 2.0, 3.0), area=10)
+    n.track_id = tid
+    return n
+
+
+def _members(tracks):
+    return [id(m) for ms in tracks.values() for m in ms]
+
+
+@pytest.mark.unit
+def test_track_born_inside_the_gap_is_folded_into_the_gap_closed_track():
+    a0, a1 = _n(208, 7), _n(209, 7)
+    reappeared = _n(211, 7)
+    born = _n(210, 9)  # the t0 -> t0+1 match missed it, so it opened a fresh track
+    tracks = {7: [a0, a1, reappeared], 9: [born]}
+
+    release_prior_claim(born, reappeared, tracks)
+
+    assert set(tracks) == {7}
+    assert tracks[7] == [a0, a1, born]
+    assert born.track_id == 7
+    assert (born.parent_object_number, born.parent_image_number) == (a1.label_id, 209)
+
+
+@pytest.mark.unit
+def test_direct_match_wins_when_the_other_track_overlaps_in_time():
+    gap = [_n(205, 4), _n(206, 4), _n(207, 4)]
+    reappeared = _n(210, 4)
+    continuous = [_n(tp, 29) for tp in range(205, 210)]
+    tracks = {4: [*gap, reappeared], 29: list(continuous)}
+
+    release_prior_claim(continuous[-1], reappeared, tracks)
+
+    assert tracks[4] == gap
+    assert tracks[29] == continuous, "the caller appends the matched nucleus"
+    assert all(m.track_id == 29 for m in continuous)
+
+
+@pytest.mark.unit
+def test_a_parented_track_is_not_folded_into_another_cell():
+    tail = _n(209, 7)
+    reappeared = _n(211, 7)
+    daughter = _n(210, 9)
+    daughter.parent_id = 3
+    tracks = {7: [tail, reappeared], 9: [daughter]}
+
+    release_prior_claim(daughter, reappeared, tracks)
+
+    assert tracks == {7: [tail], 9: [daughter]}
+
+
+@pytest.mark.unit
+def test_an_unclaimed_nucleus_is_left_alone():
+    prev, curr = _n(209, 7), _n(210, None)
+    tracks = {7: [prev]}
+
+    release_prior_claim(prev, curr, tracks)
+
+    assert tracks == {7: [prev]}
+
+
+@pytest.mark.unit
+def test_same_track_claim_is_removed_so_the_caller_appends_it_once():
+    prev, curr = _n(209, 7), _n(210, 7)
+    tracks = {7: [prev, curr]}
+
+    release_prior_claim(prev, curr, tracks)
+
+    assert tracks == {7: [prev]}
+
+
+@pytest.mark.unit
+def test_solve_assignment_leaves_every_nucleus_on_exactly_one_track():
+    ended = _n(208, 4, label=1)
+    reappeared = _n(210, 4, label=5)  # gap closing: T208 -> T210
+    overlapping = [_n(tp, 29, label=2) for tp in (207, 208, 209)]
+    tracks = {4: [_n(207, 4, label=1), ended, reappeared], 29: list(overlapping)}
+
+    solve_assignment(np.array([[0.1]]), [overlapping[-1]], [reappeared], lambda p, c: True, tracks, {}, [100])
+
+    members = _members(tracks)
+    assert len(members) == len(set(members))
+    assert reappeared.track_id == 29
+    assert reappeared in tracks[29] and reappeared not in tracks[4]
+
+
+@pytest.mark.unit
+def test_a_division_daughter_is_released_from_its_gap_closing_track():
+    parent = _n(213, 50, label=1)
+    parent.area = 20
+    first = _n(214, 50, label=2)
+    gap_tail = _n(211, 184, label=3)
+    second = _n(214, 184, label=4)  # gap closing: T211 -> T214 claimed it first
+    tracks = {50: [parent, first], 184: [gap_tail, second]}
+
+    swap_if_better(
+        np.array([[0.2, 0.3]]), [parent], [first, second], {0}, {0}, {0: 0}, lambda p, c: True, tracks, {}, [300]
+    )
+
+    members = _members(tracks)
+    assert len(members) == len(set(members))
+    assert tracks[184] == [gap_tail]
+    assert second.parent_id == 50 and tracks[second.track_id] == [second]
+
+
+def _cell(tp, tid, area, centroid, label):
+    n = Nucleus(label_id=label, mask=None, timepoint=tp, centroid=centroid, area=area)
+    n.track_id = tid
+    return n
+
+
+def _division_frames(sister_area=111_000, sister_at=(100.0, 100.0, 160.0)):
+    """The T189 -> T190 shape from AICS61: parent ends, two daughters appear beside it,
+    and gap closing has already attached the T191 nucleus to the parent's track. Voxel
+    counts are real-scale (939 um3 at 0.145 um isotropic ~= 308k voxels, an equivalent
+    diameter of ~84 voxels), because the sister search is measured against that diameter."""
+    early = _cell(188, 28, 308_000, (100.0, 100.0, 100.0), 1)
+    tail = _cell(189, 28, 308_000, (100.0, 100.0, 100.0), 2)  # parent, last frame
+    reappeared = _cell(191, 28, 110_000, (100.0, 100.0, 60.0), 3)  # gap-closed onto the parent
+    daughter = _cell(190, 196, 107_000, (100.0, 100.0, 55.0), 4)  # 45 vox from the parent
+    sister = _cell(190, 195, sister_area, sister_at, 5)
+    tracks = {28: [early, tail, reappeared], 196: [daughter], 195: [sister]}
+    return tracks, early, tail, reappeared, daughter, sister
+
+
+@pytest.mark.unit
+def test_a_daughter_is_not_folded_into_a_parent_that_divided():
+    """Folding one daughter back in un-ends the parent, and recover_missed_divisions -- which
+    keys on a track's last detection followed by two orphans -- then never sees the division.
+    All three annotated misses in AICS61 T185-T201 were erased this way."""
+    tracks, early, tail, reappeared, daughter, _sister = _division_frames()
+
+    release_prior_claim(daughter, reappeared, tracks)
+
+    assert tracks[28] == [early, tail], "the parent must keep ending at the division"
+    assert tracks[196] == [daughter] and daughter.track_id == 196
+    assert reappeared not in tracks[28], "the direct match still takes the T191 nucleus"
+
+
+@pytest.mark.unit
+def test_a_lone_newborn_is_still_folded_when_its_sister_does_not_conserve_volume():
+    """A second newborn that cannot be the other daughter must not block an ordinary reunion."""
+    tracks, early, tail, _r, daughter, _s = _division_frames(sister_area=300_000)
+
+    release_prior_claim(daughter, _r, tracks)
+
+    assert 196 not in tracks and tracks[28] == [early, tail, daughter]
+
+
+@pytest.mark.unit
+def test_a_newborn_far_from_the_parent_is_not_a_sister():
+    tracks, early, tail, _r, daughter, _s = _division_frames(sister_at=(100.0, 100.0, 400.0))
+
+    release_prior_claim(daughter, _r, tracks)
+
+    assert 196 not in tracks and tracks[28] == [early, tail, daughter]

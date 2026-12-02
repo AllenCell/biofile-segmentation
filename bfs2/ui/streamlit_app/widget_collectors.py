@@ -282,6 +282,10 @@ def collect_segment_widgets() -> dict[str, str]:
         "seg_fix_fragments_before",
         "seg_fix_fragments_after",
         "seg_fragment_max_pct",
+        "seg_merge_fragments",
+        "seg_merge_min_volume_um3",
+        "seg_merge_union_max_um3",
+        "seg_merge_rounds",
         # Load from saved masks (skip Cellpose)
         "seg_load_from_seg_crops",
         # ROI detection
@@ -451,6 +455,10 @@ def collect_preprocess_widgets() -> dict[str, str]:
         "zatt_time_model",
         "zatt_time_window",
         "zatt_max_gain",
+        "zatt_debris_mask",
+        "zatt_debris_area_max_um2",
+        "zatt_debris_bright_k",
+        "zatt_debris_clamp_fit_end",
         "zatt_save_plots",
         "zatt_save_fits",
         "zatt_skip_if_exists",
@@ -504,6 +512,7 @@ def collect_preprocess_widgets() -> dict[str, str]:
         "denoise_use_bfloat16",
         "denoise_compile_model",
         "denoise_use_tensorrt",
+        "denoise_gpu_tiler",
         "denoise_trt_cache_dir",
         # Denoise per-channel constant rescaling
         "const_ch0_raw_max",
@@ -615,6 +624,10 @@ def collect_track_widgets() -> dict[str, str]:
         "track_workers",
         "track_output_format",
         "track_skip_existing",
+        "track_fragment_correction",
+        "track_fragment_max_frames",
+        "track_fragment_max_um3",
+        "track_fragment_union_max_um3",
         "track_debug",
         # Phenotype splitting (canonical registry keys consumed by the orchestrator)
         "phenotype_split_predictions",

@@ -159,3 +159,93 @@ def test_async_writer_failure_is_handled_at_batch_level(tmp_path, monkeypatch, c
     assert len(writer_errors) == 1
     # The partial-series guard must skip the debug-mask export (it reads *_tracked.tif).
     assert any("Debug mask export skipped" in r.message for r in caplog.records)
+
+
+@pytest.mark.integration
+def test_frames_committed_by_the_window_flush_keep_their_in_memory_corrections(tmp_path):
+    """The final window is committed after the loop, and that path re-read each mask from
+    disk -- the RAW segmentation -- while tracking_data.json describes the CORRECTED one. A
+    shard merged into its nucleus in memory kept its own label in the raw file, a label the
+    tracker never saw, so it was written as background in the last frames' tracked masks.
+    The tracker still holds the corrected mask it tracked on; the flush must write that."""
+    pytest.importorskip("tifffile")
+    import numpy as np
+    import tifffile
+
+    from bfs2.tracking.orchestrator import process_position_group
+
+    file_list = []
+    for t in range(3):
+        m = np.zeros((4, 32, 32), np.uint16)
+        m[1:3, 5:12, 5:12] = 1
+        m[1:3, 20:24, 20:24] = 2
+        if t == 2:
+            m[1:3, 12:14, 5:12] = 3  # a shard touching nucleus 1, merged into it in memory
+        p = tmp_path / f"S0_T{t:03d}_cp_masks.tif"
+        tifffile.imwrite(p, m)
+        file_list.append((str(p), t))
+    out = tmp_path / "out"
+    out.mkdir()
+    params = {
+        "use_gpu": False,
+        "write_outputs": True,
+        "save_tracked_masks": True,
+        "search_radius": 30.0,
+        "voxel_xy_um": "0.16",
+        "voxel_z_um": "0.5",
+        "tracking_method": "overlap",
+        "global_window": 6,  # longer than the series: every frame is committed by the flush
+        "mask_writer_workers": 1,
+        "fragment_union_max_um3": 1e9,
+    }
+    process_position_group(
+        position_key=("S0", "C0"), file_list=file_list, output_dir=out, params=params, fragment_targets={2: {3}}
+    )
+    last = tifffile.imread(next(out.rglob("S0_T002_tracked.tif*")))
+    nucleus_track = int(last[1, 8, 8])
+    assert nucleus_track > 0
+    assert (last[1:3, 12:14, 5:12] == nucleus_track).all(), "the shard merged in memory was written as raw"
+
+
+@pytest.mark.integration
+def test_statistics_csvs_carry_the_compacted_track_ids(tmp_path):
+    # track_compact_ids renumbers tracking_data.json and the tracked masks; the
+    # statistics CSVs must carry the same ids, or every join on track_id is wrong.
+    pytest.importorskip("tifffile")
+    import json
+
+    import numpy as np
+    import pandas as pd
+    import tifffile
+
+    from bfs2.tracking.orchestrator import process_position_group
+
+    file_list = []
+    for t in range(3):
+        m = np.zeros((4, 32, 32), np.uint16)
+        m[1:3, 5:9, 5:9] = 1
+        if t == 0:  # a one-frame track: removed by the length filter, leaving a hole at id 2
+            m[1:3, 12:16, 12:16] = 2
+        m[1:3, 20:24, 20:24] = 3
+        p = tmp_path / f"S0_T{t:03d}_cp_masks.tif"
+        tifffile.imwrite(p, m, photometric="minisblack")
+        file_list.append((str(p), t))
+    out = tmp_path / "out"
+    out.mkdir()
+    params = {
+        "use_gpu": False,
+        "write_outputs": True,
+        "save_tracked_masks": True,
+        "search_radius": 30.0,
+        "voxel_xy_um": "0.16",
+        "voxel_z_um": "0.5",
+        "tracking_method": "overlap",
+        "track_min_length": 2,
+        "track_compact_ids": True,
+    }
+    process_position_group(position_key=("S0", "C0"), file_list=file_list, output_dir=out, params=params)
+
+    json_ids = {int(k) for k in json.loads(next(out.rglob("tracking_data.json")).read_text())["tracks"]}
+    assert json_ids == {1, 2}
+    csv_ids = set(pd.read_csv(next(out.rglob("tracking_statistics.csv")))["track_id"].astype(int))
+    assert csv_ids == json_ids

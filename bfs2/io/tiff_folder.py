@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast
@@ -68,9 +69,29 @@ DEFAULT_REGEX_PRESETS: dict[str, str] = {
     "imagej_hyperstack": r"^(?P<S>[^_/]+)?_?T(?P<T>\d+)\.tiff?$",
     # T###_C# layout with no scene token — single-scene folders / per-scene subdirs.
     "TC_only": r"^T(?P<T>\d+)[-_]?C(?P<C>\d+)(?:[-_]?Z(?P<Z>\d+))?\.tiff?$",
+    # One file per timepoint, channels and Z inside the file. Matches a TP/T/t
+    # token anywhere in the name, which is what externally stitched lattice
+    # exports look like (``stitched_TP100_stitched.ome.tif``).
+    "timepoint_per_file": r"(?:^|[-_])[Tt][Pp]?(?P<T>\d+)(?:[-_.]|$)",
 }
 
 DEFAULT_REGEX_NAME = "named_groups_STC"
+
+#: Sentinel for ``TiffFolderLayout.regex``: infer the pattern from the filenames
+#: actually present instead of guessing a preset. This is the default because a
+#: preset that does not match fails *silently* — ``scan_tiff_folder`` keeps the
+#: unmatched files under ``single_scene`` with ``t=None``, and a 200-timepoint
+#: folder is then reported as one timepoint with no error anywhere.
+AUTO_REGEX = "auto"
+
+#: Digit runs preceded by one of these are the timepoint when several runs vary.
+_TIMEPOINT_HINTS = ("timepoint", "time", "tp", "t")
+
+#: Digit runs preceded by one of these name a *different* axis, so they are never
+#: the timepoint. Without this, a per-z-slice folder (``T001_C0_Z00.tif`` ...,
+#: where only the Z run varies) infers Z as the time axis and turns one z-stack
+#: into a time series.
+_NON_TIME_HINTS = ("z", "slice", "c", "ch", "channel", "s", "pos", "position", "scene", "well")
 
 
 # ---------------------------------------------------------------------------
@@ -89,16 +110,18 @@ class TiffFolderLayout:
         directory structure.
     regex : str
         Compiled with :func:`re.search` against each filename to extract
-        S/T/C/Z groups. Defaults to :data:`DEFAULT_REGEX_PRESETS`
-        ``named_groups_STC``.
+        S/T/C/Z groups. Defaults to :data:`AUTO_REGEX`, which infers the pattern
+        from the filenames actually present (:func:`infer_timepoint_regex`) and
+        falls back to the ``named_groups_STC`` preset when it cannot.
     voxel_xy_um, voxel_z_um : float | None
-        Explicit overrides. When ``None``, :func:`read_tiff_voxel_sizes`
-        is consulted; when that also fails the BFS2 defaults (0.16 / 0.5)
-        apply.
+        Explicit overrides. When ``None``, :func:`read_tiff_voxel_sizes` is
+        consulted; when that also fails, :func:`tiff_folder_to_image_metadata`
+        raises rather than substituting a default — wrong sampling silently
+        corrupts Cellpose anisotropy and tracking z_scale.
     """
 
     kind: LayoutKind = "auto"
-    regex: str = DEFAULT_REGEX_PRESETS[DEFAULT_REGEX_NAME]
+    regex: str = AUTO_REGEX
     voxel_xy_um: float | None = None
     voxel_z_um: float | None = None
 
@@ -110,6 +133,124 @@ _PARSE_MISS = {"S": None, "T": None, "C": None, "Z": None}
 # ---------------------------------------------------------------------------
 # Public functions
 # ---------------------------------------------------------------------------
+
+
+def _split_digit_runs(name: str) -> list[str]:
+    """Split ``name`` into alternating literal and digit runs.
+
+    ``"stitched_TP100_stitched.ome.tif"`` becomes
+    ``["stitched_TP", "100", "_stitched.ome.tif"]``. Digit runs sit at odd
+    indices when the name starts with a literal, so callers compare structure by
+    comparing the literal parts.
+    """
+    return [part for part in re.split(r"(\d+)", name) if part != ""]
+
+
+def infer_timepoint_regex(names: Sequence[str]) -> str | None:
+    """Build a regex capturing the timepoint index from a folder's filenames.
+
+    Returns ``None`` when the names cannot be read as one-file-per-timepoint —
+    they differ in structure, no digit run varies, or several vary with nothing
+    to say which is time. Refusing is the point: a guessed time axis is worse
+    than an explicit failure, because nothing downstream can detect it.
+
+    The rules, in order:
+
+    1. Every name must share the same literal skeleton (same non-digit parts in
+       the same places). Mixed naming means the folder is not a plain series.
+    2. Exactly one digit run must take a different value on every file. If
+       several do, the one preceded by a ``timepoint``/``time``/``tp``/``t``
+       token wins; without such a hint the folder is ambiguous and yields
+       ``None``.
+    3. The winning run becomes ``(?P<T>\\d+)``; every other digit run becomes
+       ``\\d+`` so files that vary a second number (a stage offset, say) still
+       match.
+
+    Examples
+    --------
+    >>> infer_timepoint_regex(["stitched_TP100_x.ome.tif", "stitched_TP101_x.ome.tif"])
+    '^stitched_TP(?P<T>\\\\d+)_x\\\\.ome\\\\.tif$'
+    """
+    unique = sorted(set(names))
+    if len(unique) < 2:
+        return None
+
+    split = [_split_digit_runs(name) for name in unique]
+    skeletons = {tuple(part for part in parts if not part.isdigit()) for parts in split}
+    if len(skeletons) != 1:
+        return None
+    if len({len(parts) for parts in split}) != 1:
+        return None
+
+    digit_positions = [i for i, part in enumerate(split[0]) if part.isdigit()]
+    if not digit_positions:
+        return None
+
+    varying = [pos for pos in digit_positions if len({parts[pos] for parts in split}) == len(split)]
+    # A run the filename labels as another axis is never the timepoint, even when
+    # it is the only thing varying: a per-z-slice folder varies only Z.
+    varying = [pos for pos in varying if not _has_hint(split[0], pos, _NON_TIME_HINTS)]
+    if not varying:
+        return None
+
+    chosen = varying[0]
+    if len(varying) > 1:
+        hinted = _position_with_timepoint_hint(split[0], varying)
+        if hinted is None:
+            logger.debug("infer_timepoint_regex: %d digit runs vary with no time hint", len(varying))
+            return None
+        chosen = hinted
+
+    pattern = "".join(
+        "(?P<T>\\d+)" if i == chosen else (r"\d+" if part.isdigit() else re.escape(part))
+        for i, part in enumerate(split[0])
+    )
+    return f"^{pattern}$"
+
+
+def _position_with_timepoint_hint(parts: list[str], candidates: list[int]) -> int | None:
+    """Return the candidate digit run whose preceding literal names time.
+
+    ``None`` when no candidate is preceded by such a token, or when more than one
+    is — both mean the caller cannot tell which number is the timepoint.
+    """
+    hinted = [pos for pos in candidates if _has_hint(parts, pos, _TIMEPOINT_HINTS)]
+    return hinted[0] if len(hinted) == 1 else None
+
+
+def _has_hint(parts: list[str], position: int, hints: tuple[str, ...]) -> bool:
+    """Whether the axis token preceding digit run ``position`` is one of ``hints``.
+
+    The token is the whole alphabetic run before the number (``"stitched_TP"`` ->
+    ``tp``), or its camel-case tail (``"stackZ"`` -> ``z``). A bare suffix match is
+    wrong for one-letter hints: ``frames_0001`` would read as the scene token ``s``.
+    """
+    if position == 0:
+        return False
+    match = re.search(r"[A-Za-z]+$", parts[position - 1].rstrip("_-."))
+    if match is None:
+        return False
+    token = match.group(0)
+    tokens = {token.lower()}
+    camel = re.search(r"(?<=[a-z])[A-Z]+$", token)
+    if camel is not None:
+        tokens.add(camel.group(0).lower())
+    return any(t in hints for t in tokens)
+
+
+def resolve_regex(regex: str, names: Sequence[str]) -> str:
+    """Resolve :data:`AUTO_REGEX` against real filenames; pass anything else through.
+
+    Falls back to the :data:`DEFAULT_REGEX_NAME` preset when inference declines,
+    so ``auto`` is never worse than the old fixed default.
+    """
+    if regex != AUTO_REGEX:
+        return regex
+    inferred = infer_timepoint_regex(names)
+    if inferred is None:
+        return DEFAULT_REGEX_PRESETS[DEFAULT_REGEX_NAME]
+    logger.info("tiff_folder: inferred filename pattern %s from %d files", inferred, len(names))
+    return inferred
 
 
 def parse_filename(name: str, regex: str) -> dict[str, int | str | None]:
@@ -450,6 +591,116 @@ def read_tiff_time_interval_ms(path: Path) -> float | None:
     return None
 
 
+def _ome_xml_string(tif: Any) -> str | None:
+    """Return a TIFF's OME-XML text, or ``None``.
+
+    Reads ``ImageDescription`` directly rather than trusting ``tif.is_ome``:
+    writers occasionally emit OME-XML without the header tifffile keys off.
+    """
+    xml = getattr(tif, "ome_metadata", None)
+    if xml:
+        return str(xml)
+    page = tif.pages[0] if tif.pages else None
+    desc = getattr(page.tags.get("ImageDescription"), "value", None) if page else None
+    return desc if isinstance(desc, str) and "<OME" in desc else None
+
+
+def read_tiff_ome_summary(path: Path) -> dict[str, str]:
+    """Return a flat ``label -> value`` summary of a TIFF's OME-XML.
+
+    Exists so the Load Data page can show *everything* the file carries rather
+    than a single "voxel autodetected from ome_xml" caption. A caption that names
+    its source but not its contents cannot be checked against the acquisition:
+    the point of embedding channel names, objective, timing and provenance is
+    that somebody can read them back.
+
+    Returns an empty dict when the file carries no OME-XML.
+    """
+    import tifffile
+
+    try:
+        with tifffile.TiffFile(str(path)) as tif:
+            xml = _ome_xml_string(tif)
+    except Exception as exc:  # noqa: BLE001 — best-effort metadata read
+        logger.debug("read_tiff_ome_summary(%s) failed: %s", path, exc)
+        return {}
+    return summarize_ome_xml(xml) if xml else {}
+
+
+def summarize_ome_xml(xml: str) -> dict[str, str]:
+    """Flatten an OME-XML document into readable ``label -> value`` pairs.
+
+    Values are strings because the table is for reading, not for computing with.
+    Unparseable XML yields an empty dict rather than raising — this feeds a
+    display panel, and a malformed description must not take the page down.
+    """
+    import xml.etree.ElementTree as ET
+
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError as exc:
+        logger.debug("summarize_ome_xml: parse failed: %s", exc)
+        return {}
+
+    def local(element: Any) -> str:
+        return str(element.tag).rsplit("}", 1)[-1]
+
+    summary: dict[str, str] = {}
+    if root.attrib.get("Creator"):
+        summary["Creator"] = root.attrib["Creator"]
+
+    plane_index = 0
+    channel_index = 0
+    for element in root.iter():
+        name = local(element)
+        attrib = element.attrib
+        if name == "Pixels":
+            for label, key in (("Dimension order", "DimensionOrder"), ("Pixel type", "Type")):
+                if attrib.get(key):
+                    summary[label] = attrib[key]
+            sizes = [f"{axis}={attrib[f'Size{axis}']}" for axis in "XYZCT" if attrib.get(f"Size{axis}")]
+            if sizes:
+                summary["Size"] = ", ".join(sizes)
+            for axis in ("X", "Y", "Z"):
+                if attrib.get(f"PhysicalSize{axis}"):
+                    unit = attrib.get(f"PhysicalSize{axis}Unit", "\u00b5m")
+                    summary[f"Voxel {axis}"] = f"{attrib[f'PhysicalSize{axis}']} {unit}"
+            if attrib.get("TimeIncrement"):
+                summary["Time increment"] = f"{attrib['TimeIncrement']} {attrib.get('TimeIncrementUnit', 's')}"
+        elif name == "Channel":
+            parts = [
+                f"{key}={attrib[key]}"
+                for key in ("Name", "Fluor", "ExcitationWavelength", "EmissionWavelength", "AcquisitionMode")
+                if attrib.get(key)
+            ]
+            if parts:
+                summary[f"Channel {channel_index}"] = ", ".join(parts)
+            channel_index += 1
+        elif name == "Plane":
+            parts = [f"{key}={attrib[key]}" for key in ("DeltaT", "ExposureTime") if attrib.get(key)]
+            if parts:
+                summary[f"Plane C{attrib.get('TheC', plane_index)}"] = ", ".join(parts)
+            plane_index += 1
+        elif name == "AcquisitionDate" and (element.text or "").strip():
+            summary["Acquisition date"] = element.text.strip()
+        elif name == "Objective":
+            parts = [
+                f"{key}={attrib[key]}"
+                for key in ("Model", "NominalMagnification", "LensNA", "Immersion")
+                if attrib.get(key)
+            ]
+            if parts:
+                summary["Objective"] = ", ".join(parts)
+        elif name == "Microscope" and attrib.get("Model"):
+            summary["Microscope"] = attrib["Model"]
+        elif name == "ObjectiveSettings" and attrib.get("RefractiveIndex"):
+            summary["Refractive index"] = attrib["RefractiveIndex"]
+        elif name == "M" and attrib.get("K"):
+            # MapAnnotation entries — the provenance the embedding script writes.
+            summary[str(attrib["K"])] = (element.text or "").strip()
+    return summary
+
+
 def read_tiff_axis_sizes(path: Path) -> dict[str, int]:
     """Return the per-axis sizes a single TIFF file declares.
 
@@ -535,9 +786,17 @@ def scan_tiff_folder(path: Path, layout: TiffFolderLayout) -> pd.DataFrame:
     if not path.is_dir():
         raise ValueError(f"Not a directory: {path}")
 
+    # Resolve the filename pattern before the layout, because layout detection
+    # asks the regex for scene keys. A subdir-per-scene folder has no top-level
+    # TIFFs, so inference falls back to the recursive listing.
+    regex = layout.regex
+    if regex == AUTO_REGEX:
+        candidates = _list_tiffs(path, recursive=False) or _list_tiffs(path, recursive=True)
+        regex = resolve_regex(regex, [f.name for f in candidates])
+
     kind = layout.kind
     if kind == "auto":
-        kind = _detect_kind(path, layout.regex)
+        kind = _detect_kind(path, regex)
         logger.info("scan_tiff_folder: auto-detected layout=%s for %s", kind, path)
 
     recursive = kind == "subdir_per_scene"
@@ -547,7 +806,7 @@ def scan_tiff_folder(path: Path, layout: TiffFolderLayout) -> pd.DataFrame:
 
     rows: list[dict[str, Any]] = []
     for f in files:
-        parsed = parse_filename(f.name, layout.regex)
+        parsed = parse_filename(f.name, regex)
         if kind == "single_scene":
             scene_key: str = ""
         elif kind == "subdir_per_scene":
@@ -572,13 +831,16 @@ def scan_tiff_folder(path: Path, layout: TiffFolderLayout) -> pd.DataFrame:
         )
 
     if not rows:
-        raise ValueError(f"No TIFF files in {path} matched layout={kind} with regex={layout.regex!r}")
+        raise ValueError(f"No TIFF files in {path} matched layout={kind} with regex={regex!r}")
 
     df = pd.DataFrame(rows)
     unique_keys = sorted(df["scene_key"].unique())
     key_to_idx = {k: i for i, k in enumerate(unique_keys)}
     df["scene_idx"] = df["scene_key"].map(key_to_idx).astype(int)
     df = df.sort_values(["scene_idx", "t", "c", "z"], na_position="last").reset_index(drop=True)
+    # Expose the CONCRETE pattern, not the "auto" sentinel. Callers surface it in
+    # errors, and `auto` is not something a user can inspect or correct.
+    df.attrs["resolved_regex"] = regex
     return df
 
 
@@ -595,6 +857,49 @@ def _summarize_scene(df_scene: pd.DataFrame) -> dict[str, Any]:
         "c_values": c_vals,
         "z_values": z_vals,
     }
+
+
+def _reject_collapsed_timelapse(
+    path: Path,
+    df_scene: pd.DataFrame,
+    regex: str,
+    n_timepoints: int,
+    stats: dict[str, Any],
+) -> None:
+    """Raise when many files were folded into a single timepoint.
+
+    A scene holding several files that resolved no ``T``, ``C`` or ``Z`` from
+    their names, whose files carry no time axis of their own, is a time series
+    the filename pattern failed to read. The old behaviour was to report one
+    timepoint and continue: a 200-timepoint lattice acquisition became a
+    single-frame dataset with nothing logged, and segmentation, tracking and
+    every downstream export inherited it.
+
+    The message carries the pattern inference's own suggestion, so the fix is a
+    copy-and-paste rather than a regex-writing exercise.
+    """
+    n_files = len(df_scene)
+    if n_files < 2 or n_timepoints > 1:
+        return
+    if stats["t_values"] or stats["c_values"] or stats["z_values"]:
+        return
+
+    names = [Path(p).name for p in df_scene["file_path"]]
+    suggestion = infer_timepoint_regex(names)
+    hint = (
+        f"This pattern matches them: {suggestion!r}"
+        if suggestion
+        else "No pattern could be inferred from the filenames; supply one explicitly."
+    )
+    raise ValueError(
+        f"{n_files} TIFF files in {path} resolved to a single timepoint: the filename "
+        f"pattern {regex!r} captured no T, C or Z from any of them, and the files carry "
+        f"no time axis of their own.\n"
+        f"  Example names: {', '.join(names[:3])}\n"
+        f"  {hint}\n"
+        f"Set the TIFF filename pattern on the Load Data page (or tiff_filename_regex in "
+        f"processing_parameters.csv). Continuing would report {n_files} timepoints as 1."
+    )
 
 
 def tiff_folder_to_image_metadata(
@@ -661,6 +966,8 @@ def tiff_folder_to_image_metadata(
     if not stats["c_values"]:
         n_channels = axis_sizes.get("C", n_channels)
 
+    _reject_collapsed_timelapse(path, first_scene, df.attrs.get("resolved_regex", layout.regex), n_timepoints, stats)
+
     # Voxel sizes — override → autodetect → fail. Pixel sampling drives
     # Cellpose anisotropy and tracking z_scale; silent defaults silently
     # corrupt segmentation/tracking results. Force the user to supply
@@ -698,6 +1005,7 @@ def tiff_folder_to_image_metadata(
         channel_names=(read_tiff_channel_names(first_file, n_channels) or [f"Channel_{i}" for i in range(n_channels)]),
         scene_names=scene_names,
         time_interval_ms=read_tiff_time_interval_ms(first_file),
+        timepoint_labels=[int(v) for v in stats["t_values"]] or None,
         file_type="tiff_folder",
     )
 
@@ -735,7 +1043,7 @@ def _load_plain_tiff_zyx_local(path: str) -> np.ndarray:
 _NOT_HYPERSTACK: Any = object()
 
 
-def _load_zyx_from_hyperstack(file_path: str, *, t: int, c: int) -> Any:
+def _load_zyx_from_hyperstack(file_path: str, *, t: int, c: int, z_range: tuple[int, int] | None = None) -> Any:
     """Read the (Z, Y, X) volume for one ``(t, c)`` out of a hyperstack file.
 
     Returns the volume, ``None`` when the file is a hyperstack but ``(t, c)``
@@ -807,10 +1115,27 @@ def _load_zyx_from_hyperstack(file_path: str, *, t: int, c: int) -> Any:
 
             z_pos = page_axes.find("Z")
             if z_pos >= 0:
+                # Decode only the requested Z pages. Reading the whole stack and
+                # slicing afterwards decompressed every plane the caller was
+                # about to discard -- on a 951-plane volume cropped to 702, that
+                # is a quarter of the read thrown away, and the read is ~80% of
+                # a staging file's cost.
+                z_start, z_stop = 0, page_shape[z_pos]
+                if z_range is not None:
+                    z_start = max(0, min(int(z_range[0]), page_shape[z_pos]))
+                    z_stop = max(z_start, min(int(z_range[1]), page_shape[z_pos]))
                 keys = []
-                for z in range(page_shape[z_pos]):
+                for z in range(z_start, z_stop):
                     index[z_pos] = z
                     keys.append(int(np.ravel_multi_index(tuple(index), page_shape)))
+                if not keys:
+                    logger.warning(
+                        "_load_zyx_from_hyperstack(%s): z_range %r selects no planes of %d",
+                        file_path,
+                        z_range,
+                        page_shape[z_pos],
+                    )
+                    return None
             else:
                 keys = [int(np.ravel_multi_index(tuple(index), page_shape))]
 
@@ -826,6 +1151,36 @@ def _load_zyx_from_hyperstack(file_path: str, *, t: int, c: int) -> Any:
     return vol
 
 
+def resolve_absolute_timepoint(df: pd.DataFrame, scene_idx: int, logical_t: int) -> int:
+    """Map a 1-based logical timepoint to the ``T`` value the filenames carry.
+
+    The preview, crop and filelist paths count timepoints 1..N. Filenames need
+    not: an externally stitched series runs ``stitched_TP100`` ..
+    ``stitched_TP299``, so logical 1 is ``T=100``. Both callers previously passed
+    the logical index straight through on the assumption that "TIF filenames
+    typically encode the same convention", and every lookup missed —
+    ``load_zstack_from_tiff_folder`` logged "no files match scene=0 t=1 c=1" and
+    the histogram reported "Could not load volume".
+
+    ``load_zstack_from_tiff_folder`` itself keeps taking the **absolute** value,
+    because staging groups by the parsed ``(t, c)`` and already passes it.
+
+    Returns ``logical_t`` unchanged when the scene's filenames carry no ``T`` at
+    all — the file then holds the time axis internally and the hyperstack reader
+    applies its own 1-based convention.
+    """
+    scene_rows = df[df["scene_idx"] == scene_idx]
+    values = sorted(int(v) for v in scene_rows["t"].dropna().unique())
+    if not values:
+        return logical_t
+    index = int(logical_t) - 1
+    if not 0 <= index < len(values):
+        # Out of range: hand back something that cannot match, so the caller
+        # reports "no volume" rather than silently clamping to the last frame.
+        return values[-1] + len(values) + 1
+    return values[index]
+
+
 def load_zstack_from_tiff_folder(
     path: Path,
     scene_idx: int,
@@ -833,11 +1188,25 @@ def load_zstack_from_tiff_folder(
     c: int,
     layout: TiffFolderLayout | None = None,
     df: pd.DataFrame | None = None,
+    z_range: tuple[int, int] | None = None,
+    require_channel_select: bool = False,
 ) -> np.ndarray | None:
     """Load a 3D Z-stack (Z, Y, X) for one (scene, t, c) tuple.
 
+    ``z_range`` is a half-open ``(start, stop)`` in the file's own Z indexing.
+    When given, only those planes are decoded -- the caller gets a volume that is
+    already Z-cropped and must not slice Z again.
+
     If the parsed table has a ``Z`` group, multiple files for the tuple are
     stacked. Otherwise the single file is loaded as a multi-page TIFF.
+
+    ``require_channel_select`` refuses the plain-TIFF fallback. That fallback
+    reads the file WHOLE: it honours neither ``c`` nor ``z_range``. For a caller
+    that already knows the file declares several channels, the returned array is
+    then every channel concatenated and the full Z extent -- silently wrong in two
+    ways, and indistinguishable from a correct single-channel stack downstream.
+    Such a caller passes ``True`` and gets ``None``, which it reports as a read
+    failure naming the file.
 
     Returns ``None`` when no file matches the requested tuple.
     """
@@ -865,6 +1234,11 @@ def load_zstack_from_tiff_folder(
     z_present = subset["z"].notna().any()
     if z_present:
         ordered = subset.sort_values("z")
+        if z_range is not None:
+            ordered = ordered.iloc[max(0, int(z_range[0])) : max(0, int(z_range[1]))]
+            if ordered.empty:
+                logger.warning("load_zstack_from_tiff_folder: z_range %r selects no files", z_range)
+                return None
         slices = []
         import tifffile
 
@@ -878,9 +1252,18 @@ def load_zstack_from_tiff_folder(
     # Single file: either a plain Z-stack, or a hyperstack that carries the
     # T/C axes internally (the filenames then hold no T/C tokens to match on).
     file_path = subset.iloc[0]["file_path"]
-    hyperstack = _load_zyx_from_hyperstack(file_path, t=t, c=c)
+    hyperstack = _load_zyx_from_hyperstack(file_path, t=t, c=c, z_range=z_range)
     if hyperstack is not _NOT_HYPERSTACK:
         # An ndarray, or None when this file has no such (t, c) — matching the
         # multi-file branch above, which returns None on no match.
         return hyperstack
+    if require_channel_select:
+        logger.warning(
+            "load_zstack_from_tiff_folder: %s declares multiple channels but its axes are not a "
+            "recognised hyperstack, so C=%d cannot be selected and z_range cannot be applied. "
+            "Refusing the whole-file fallback.",
+            Path(file_path).name,
+            c,
+        )
+        return None
     return _load_plain_tiff_zyx_local(file_path)

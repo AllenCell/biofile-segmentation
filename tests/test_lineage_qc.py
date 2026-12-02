@@ -473,6 +473,9 @@ def test_markdown_report_includes_accounting_and_frame_stats_sections():
     assert "## Track accounting" in md
     assert "## Frame-level segmentation stability" in md
     assert "9;10" in md  # merged_object_ids surfaced for localization
+    # A detection with no track history is judged against the frame median, not a
+    # track volume; the report must say so or first-frame candidates read as jumps.
+    assert "2× the frame median" in md
 
 
 # --- WS1 Tier 2: phenotype validation of divisions (orthogonal to volume) ---

@@ -186,6 +186,31 @@ LSP hover → type info + full docstring
 - **Update `BFS2Configuration`** - when adding CSV parameters
 - **Don't create new entry points** - only CLI/API/UI
 
+### Corrective passes: plan every gate from pass 1, then apply them ALL in ONE re-track (CRITICAL)
+`api._apply_corrective_passes` runs exactly **two** passes. Pass 1 tracks the raw masks. Every enabled
+gate (`track_fragment_correction`, `track_bead_filter`, `track_fragment_rejoin`, `track_merge_split`)
+is then planned from *that same* `tracking_data.json`, the targets are accumulated into one dict, and a
+single re-track applies all of them at the mask-load hook in a fixed order (beads, rejoin, split).
+- **Never re-track once per gate.** The original design nested `run_tracking` per gate, and a pass that
+  forwarded only its OWN targets re-read the raw masks and erased the previous gate's work — beads came
+  back while the log still reported both stages as having run. The nesting was deleted in the
+  merge-split branch; do not reintroduce it.
+- **Chaining is not merely slower, it changes the answer.** Each re-track OVERWRITES
+  `tracking_data.json`, so a later gate plans against *corrected* tracks. `plan_fragment_rejoins` gates
+  a shard on `volume >= 0.5 * frame_median[tp]`, and that median MOVES when another gate adds or
+  removes objects. Measured on the AICS61 lattice series at T254: the bead filter dropped 6 objects
+  from that frame, the median rose 829 -> 844 um3, the gate rose 414 -> 422, and a 420 um3 survivor
+  that qualified without the bead filter silently stopped qualifying with it. Planning everything from
+  pass 1 holds that median fixed by construction. Four passes also cost 95 min against 11 min of
+  tracking; two passes are 38-47 min.
+- **A single-flag test cannot catch the chaining bug**, which is why it stayed latent for as long as
+  those gates existed. The guard is a test that enables two gates and asserts BOTH target kinds reach
+  the applier.
+- **Plans are keyed on `(timepoint, label_id)`, never track id.** Track ids are reassigned on every
+  pass, so a plan keyed on them silently matches nothing. This also means a planned label can be gone
+  by the time it is applied — an earlier gate may have removed or renumbered it — so every refusal
+  path must log its reason. Silent skips hid ten unapplied merge splits across whole sessions.
+
 ### A new `bfs` subcommand needs a wrapper on `CSVParityBFS2CLI` — defining it on `BFS2CLI` is not enough
 `bfs` dispatches through `BFS2Console(CSVParityBFS2CLI)`, which **composes** `BFS2CLI` (`self._base`) rather than inheriting it. **Fire routes only what `dir()` reports**, and `dir()` does not report names answered by `__getattr__` — so a command reachable only through that fallback dies with `ERROR: Could not consume arg: <command>`, even though the method, its docstring examples and `docs/cli.md` all shipped.
 - This is not hypothetical and was not one command: `profile_timing` shipped unreachable in PR #655, and the same audit found `info`, `query`, `service` and `version` had been unreachable too — `bfs version` exited with the Fire error instead of printing a version. `__getattr__`'s docstring *claimed* to cover `info`/`version`, which was true for Python attribute access and false for Fire; trusting that comment is what produced the bug. It now says what it actually serves (shared helpers), and `UNROUTED_COMMANDS` is empty.
@@ -259,6 +284,38 @@ broken tree. Switching the fixture to `logistic_regression` (whose `predict` goe
   dependencies and can get a false pass. The single-file copy is only safe for a self-contained
   module whose local dependencies are unchanged.
 
+### A detector checked only on the cases a reviewer NAMED has not been checked
+Sampling bias reads as perfect accuracy. A bead-in-nucleus carve looked like **5/5 clean
+separation** on the AICS61 series and was reverted the same day: those five labels were the three
+the reviewer had flagged plus two "controls" that were the *merged objects* (T155/137, T212/191)
+rather than the labels that actually carry bright cores (T155/70, T212/145). Scored over 18 whole
+frames the same rule fired on **123 labels, ~7 per frame**, and nothing separated the three
+confirmed ones: core volume (confirmed 38.6/47.8/109.0 µm³ against unflagged up to 126.9), peak
+intensity (55.8–60.2k against 55.8–63.6k) and persistence all overlap.
+- **Score the rule over whole frames the reviewer never mentioned** before claiming it separates.
+  Counting only the cases you were handed measures the handing, not the rule.
+- **A cue that identifies one population can invert for a neighbouring one.** Persistence finds a
+  free fiducial bead, but `BEAD_FIDUCIAL_MIN_NUCLEUS_DIST_UM`'s own comment already said a
+  phagocytosed bead *moves with the cell* — so a FUSED bead is precisely the one that does not sit
+  still (confirmed 4/9 and 1/9 frames against unflagged 9/9 and 8/9). Read the constants' rationale
+  before assuming their cue transfers.
+- Beads may only be filtered at close to 100% accuracy: deleting a mitotic nucleus teaches the
+  segmentation model to erase them, which is far worse than leaving a bead in.
+
+### A corrective pass that judges its own output is the last resort, not the first
+Look for the evidence in pass 1 before adding a pass that re-reads pass 2. A third tracking pass
+was added to revert merge-splits whose piece the tracker could not follow; reviewer verdicts on 37
+annotated cases showed it reverted **4 genuine two-nucleus merges out of 7**, and piece lifetime
+separated nothing at any threshold (approved reverts 0/1/2 frames, rejected 0/4/4). Every false
+split was already visible in pass 1 as a chronically large nucleus that had dipped for a frame or
+two — 0.87–1.24x its own lifetime median against 1.57–2.68x for every confirmed split — so one
+guard in the planner replaced a whole 20-minute pass and got a better answer.
+- **A rolling baseline cannot flag its own anomaly.** The 3-frame window the trigger compares
+  against is the thing that dipped, so a rebound reads as a jump; the track's own lifetime median
+  is the reference that does not move with the defect.
+- Deleting the extra pass is a better outcome than optimising it. The planned follow-up here was an
+  in-place undo to make pass 3 cheap — wasted work, because the pass should not have existed.
+
 ### numpy dtype promotion — two traps that silently double memory or lose labels
 - **`np.min_scalar_type()` returns an UNSIGNED dtype for every non-negative integer** (it is signed
   only for negatives, float for floats), and label ids are always non-negative — so folding it into
@@ -314,6 +371,165 @@ Only reproduces on a real Windows + Blackwell (sm_120) GPU with `torch …+cu132
 - **Root cause:** importing CuPy (`cupy-cuda13x`, bundles its own cuBLAS) into the training process poisons PyTorch's *batched* `cublasSgemm`. The first failing op is Cellpose **4.2.x**'s torchvision data augmentation `random_rotate_and_resize` → `_gen_affine_grid` → `Tensor.bmm` (4.1.1 used a numpy path and never hit it). Isolation: no-CuPy → trains; CuPy imported (even without `.use()`) → crashes.
 - **Fix:** initialize PyTorch's cuBLAS handles (a small `matmul` **and** `bmm`) on every visible GPU **before the first CuPy import**. `warmup_cublas_before_cupy()` (`bfs2/training/trainer.py`) does this; it is called at the very top of `bfs2.cli.main()` (the parity console transitively imports the preprocessing pipeline → CuPy) for the `train`/`train_sweep` subcommands, and again in `run_training()` as a secondary guard. **Warming AFTER CuPy is already imported does NOT work** (the handle gets dislodged by the model load), so the call must precede the CuPy import — placement matters.
 - `finetune()` also binds the GPU with **PyTorch only** (no `bfs2.utils.gpu_scheduler`, which imports CuPy) and `_warn_if_gpu_unavailable()` probes via `torch.cuda`, to avoid *adding* CuPy imports to the train path.
+
+### Relabeling a big label volume: four ways to make it 3x slower than it has to be
+A continuation merge doubled a 2-pass lattice run, 40 min to 83. None of it was in the new
+tracking passes: it was `_relabel_tracked_masks`, 18.9 min per pass against 4 s when the
+merge is off. Measured per file on a real 702x970x1014 uint16 mask (1.4 GB in memory,
+3.2 MB on disk), whole-path cost went **6.79 s -> 2.11 s** and output **13.0 MB -> 4.6 MB**.
+Verified end to end on the same 200-timepoint series: **83.2 min -> 56.8 min**, relabel
+**18.9 -> ~7.3 min per pass**, mask series back to **0.83 GB, all zstd** (it had been 1.75 GB
+with 111 LZW files beside 89 zstd). Outputs are byte-identical across the two runs -- same
+379 tracks, 95 divisions, 38204 detections, same track id set, no track's frame list or
+volume changed -- which is the only thing that makes a perf change safe to keep.
+- **An `int64` LUT indexing a `uint16` volume allocates 4x the input and costs 4x the time.**
+  `np.arange(m + 1, dtype=np.int64)` then `lut[mask]` turns 1.4 GB into a **5.5 GB int64
+  result** — **2.71 s vs 0.71 s** native — and it is immediately cast back down. Build the
+  LUT in the narrowest dtype that holds every value it may *emit* (`_tracked_mask_dtype` of
+  the max over `m`, the remap's values, and any `orphan_floor + m`), then `astype(...,
+  copy=False)` so the cast is free when it already matches. Bound the output with
+  `lut.max()` (O(labels)), never `relabeled.max()` (another 690 M-voxel pass).
+- **Don't call `np.unique` on the volume to answer a question `max()` already answers.**
+  It cost **2.01 s per frame** purely to drive "does this frame contain a remapped id".
+  `any(0 < old <= int(mask.max()) for old in remap)` is exact for that and reuses a max()
+  you already need. Keep the full label scan only where the labels themselves are needed
+  (here, the compaction path's orphan remap).
+- **An "affected" set containing items that cannot hold the thing you are changing defeats
+  the optimization silently.** `affected_tps` unioned the merged child's span with the
+  ROOT's, but a relabel only rewrites the child's OLD id and a track's label appears only in
+  its own frames. Roots are often movie-length, so 9 merges marked **200 of 200** timepoints
+  where the children alone cover 106 — every extra file read and scanned to hit an
+  early-exit. The early-exit hid it: the work looked free because nothing was written.
+- **A rewrite path that hardcodes a codec the writer didn't use silently inflates the
+  dataset.** The tracking loop writes with `mask_compression` (**zstd** by default); the
+  relabel wrote `compression="lzw"`, tripling every file it touched. One run ended with
+  **111 LZW files beside 89 zstd** and the series at **1.75 GB vs 0.83 GB**. Preserve the
+  source file's own codec (`TiffFile(...).series[0].pages[0].compression`) rather than
+  naming one, so the series stays consistent whatever the project set.
+- **Build a per-file cost model and check it reproduces the observed wall time before
+  changing anything.** read 0.83 s + unique 2.01 s + int64 LUT 2.71 s + write, times ~111
+  rewritten frames, lands within a minute of the measured 18.9 — which is what proved the
+  slowdown was this function and not the new passes, without profiling a whole run.
+- **But do NOT quote a wall time from that model.** The same single-file benchmark that
+  localized the cost correctly was **2x optimistic** as a predictor: 2.11 s standalone
+  against **~4.1 s in situ**, because it re-read an already-cached mask and wrote to a local
+  temp dir, while the run reads and writes the network-backed output directory under
+  concurrent load. Predicted ~47 min, measured 56.8. Use the model to find WHERE the time
+  goes; measure a real run to say HOW MUCH you saved. Same cold-vs-cached trap as the
+  OME-Zarr reader benchmarks above.
+- **A model built from the RUN'S OWN phase timings does predict, though — the distinction is
+  which model, not whether to model.** The next optimization on the same function (compose
+  the two continuation remaps, relabel once instead of twice) was estimated at ~9.5 min from
+  log timestamps alone — `merge -> post-filter` 7.7 min and `merge -> saved` 4.7 min, read
+  straight out of the run that had just finished — and measured **9.7** (71.2 -> 61.5 min).
+  Within 2%, because the inputs were already in-situ: real files, real filesystem, real
+  concurrency. A standalone benchmark of one file has none of that and was 2x out. So: time
+  phases from the log of a real run to predict; use a micro-benchmark only to localize.
+  **File**: `bfs2/tracking/orchestrator.py`, `bfs2/tracking/nucleus_tracker.py`.
+
+### Cellpose 3 denoise is CPU/GIL-bound, not GPU-bound — `tile=False` is ignored (CRITICAL)
+Only visible on a real volume with a GPU, so nothing in CI sees it. The tell in a live run is
+`nvidia-smi` reporting near-idle GPUs (0-6%) while `avg_eval_s` sits around 45 s per timepoint.
+- **`DenoiseModel.eval(tile=False)` does nothing.** The `tile` argument is accepted, documented,
+  and never read: `_eval` unconditionally calls `cellpose.core.run_net`, which always tiles. BFS2
+  passes `tile=False` at both eval sites and has always been tiled anyway.
+- **`batch_size` does nothing either** — `eval` never forwards it to `run_net`, which keeps its own
+  default of 8. Measured 61.6 vs 61.1 ms/plane across `batch_size` 8..32; do not "fix" performance
+  by raising it. Passing it to `run_net` directly is possible but was measured *slower*
+  (58.6 ms/plane at 8, 75.3 at 72, 83.3 at 576) — the cost is not launch overhead.
+- **Where the time actually goes** (cProfile of the shipping TensorRT+bf16 path, 970x1014 planes,
+  36 tiles each): `Stream.synchronize` 0.577 s (GPU), `average_tiles` 0.177 s, `reshape`/`resize`/
+  `make_tiles`/`pad` ~0.15 s — i.e. **~43% is NumPy on the CPU**, holding the GIL.
+- **That GIL time is why `gpu_slots` barely scales on one device.** Per 702-plane volume, aggregate:
+  eager 1 slot 42.2 s, 4 slots on one device 39.8 s (**1.06x**); TensorRT 1 slot 28.2 s, 4 slots on
+  one device 19.2 s, 2 devices x 2 slots 15.1 s, 2 devices x 4 slots 12.0 s, 2 devices x 4+4 slots
+  10.6 s. Eight slots DO get most of the way there by brute force -- they just do it by holding
+  8 volumes in host RAM (the runner sat at 83.8 GB RSS with 12 in-flight).
+- **The GPU tiler saturates at 2 slots, where Cellpose needs 8.** Same volume, TensorRT both sides:
+  1 slot 18.2 s (1.55x over Cellpose's 28.2), and 9.3 s from 2 slots on 2 devices -- unchanged at
+  4 and 8 slots, i.e. genuinely GPU-bound at last. Against Cellpose's *best* 8-slot 10.6 s the gap
+  is only 1.14x, so quote the single-slot or the end-to-end figure, not the 8-slot one.
+- **End-to-end through the production path it is 1.30x** -- 16 real timepoints, project CSV settings,
+  2 GPUs x 4 slots: **30.9 s/tp off vs 23.8 s/tp on**. The off-case matches the real 99-timepoint
+  gap-fill run (28.3 s/tp), so ~2/3 of production denoise time is NOT denoise compute (the compute
+  ceiling is 10.6 s/volume). Whatever that remainder is -- read, rescale, stats, save -- it is the
+  next thing to profile, and no amount of inference tuning will touch it.
+- **Precision knobs are worth less than they look on the tiled path**: bf16 autocast is 58.2 ->
+  54.4 ms/plane (1.07x) because the net is not the bottleneck; TensorRT is the real win
+  (58.2 -> 38.4). `cudnn.benchmark` and `channels_last` changed nothing measurable.
+- **Fix**: `bfs2/preprocessing/denoise_tiled_gpu.run_net_tiled_gpu` reimplements `run_net`'s tiling,
+  taper mask and averaging in torch on the device — same geometry, same arithmetic, one upload and
+  one download per chunk of planes. Enabled by `denoise_gpu_tiler` (default **off**). Output matches
+  `core.run_net` to ~6e-5 absolute (3e-4 relative), which is the same order as Cellpose's own
+  batch-to-batch cuDNN variation — but it is **not bit-identical, so do not switch it on partway
+  through a timelapse.** Its batch must not exceed the TRT engine's dynamic profile `[1,
+  trt_batch_size]`, so `denoise_trt_batch_size` feeds both.
+- **Untiled full-plane inference is NOT a drop-in speedup.** It is 2.5x faster (58.2 -> 23.2 ms/plane
+  with bf16) and removes the 1.8x tile-overlap redundancy, but the style vector is a global average
+  pool, so computing it per-plane instead of per-tile changes the result materially: corr 0.992,
+  max |delta| 0.90 on a 4.75 range. Do not "honor `tile=False`" by running the whole plane.
+
+### Segmentation: four silent defects found by running one real lattice series (CRITICAL)
+None of these raises on its own and CI sees none of them (no GPU, no cellpose). Three change
+*which* path runs, so the stage reports success with the wrong result.
+- **`seg_method` is a migrate-DELETED duplicate of `seg_nuclei_method`** and three call sites read
+  it as `params.get("seg_method", "2d_stitched")`. A migrated project CSV carries only the canonical
+  key, so every project configured `3d_flows` silently ran **2D+stitching** — different
+  preprocessing, different inference dispatch, different object counts (150 vs 168 on one real
+  timepoint) — while the CSV, the UI and the log line all said 3d_flows. `select_compartment_preproc_prefix(params, "nuclei")`
+  already encodes the precedence; use it and never read the deleted key. A test greps the module
+  for `params.get("seg_method"`.
+- **`seg_use_bfloat16=True` silently DISABLED TensorRT, and broke the fallback it fell back to.**
+  Cellpose ViT backbones keep precision in a plain `_dtype` attribute that `nn.Module.to()` never
+  converts, and emit a placeholder style vector as `torch.randn(..., dtype=self._dtype)`
+  (`cellpose/vit.py:229`, commented "for backwards compatibility"). The ONNX export therefore traced
+  a **bf16** `RandomNormal` → `INVALID_VALUE: Unsupported data type in randomNormal` → WARNING and
+  eager fallback. Worse, `_CPNetWrapper(net).to(dtype=fp32)` mutates the CALLER's net in place and
+  nothing restored it, so the eager fallback then died with `Input type (struct c10::BFloat16) and
+  bias type (float) should be the same` — the attempt to optimize broke the path it fell back to.
+  `_net_export_dtype` now holds the net at the export dtype via Cellpose's own `dtype` property
+  (which converts params AND `_dtype`) and restores it.
+  **A bf16 TRT build failure is NOT missing hardware support.** Blackwell runs bf16
+  ConvTranspose natively (cuDNN/CUTLASS map it to a dgrad matmul on the Tensor Cores). The failure
+  is a known TensorRT 10.x/11.x **Myelin** bug: the Cast nodes TRT inserts to convert a fp32 ONNX
+  graph to bf16 land either side of the ConvTranspose and type inference gives up --
+  `Error Code 9: ... deconv: y_castOut-(bf16[...]) ... No matching rules found for input operand
+  types`, then `Error Code 10: Could not find any implementation for node
+  {ForeignNode[input_cast...y_castOut]}`. The code shipped a warning *guessing* "GPU may lack bf16
+  ConvTranspose support" while `except RuntimeError:` threw the real message away, so nobody had
+  ever seen it. **Log the exception, never a guess about the cause.** NVIDIA's documented workaround
+  -- separate the ConvTranspose from the adjacent Casts -- is implemented as
+  `_pin_deconv_layers_to_fp32` (`PREFER_PRECISION_CONSTRAINTS` + `layer.precision = float32`);
+  measured on sm_120 / TensorRT 10.14 it turns an empty-blob build into a working bf16 engine.
+  Strongly-typed bf16 is NOT the alternative -- it is reported to segfault in Myelin on sm_120.
+- **Cellpose's ViT style output is `torch.randn(...)`** (`cellpose/vit.py`, commented "for backwards
+  compatibility") -- pure noise nothing reads. It traces as ONNX `RandomNormalLike`, which TRT
+  rejects in bf16 and cannot assign a tactic to in fp16. `_CPNetWrapper` exports it as
+  `zeros_like` when a runtime probe (run the net twice, compare) shows the style is
+  non-deterministic; a real computed style (the CP3 denoise CPnet's `make_style`) passes through.
+- **Look the property up on the TYPE, not `type(net).__dict__`** — `dtype` is declared on the CPSAM
+  base and CPDINO inherits it, so a `__dict__` lookup misses it and the fix silently no-ops. The
+  first version of both the fix and its unit test had this bug: the fixture declared `dtype` on the
+  concrete class, so the test passed while the real model still failed. **Verify a TRT fix by
+  building an engine against the real model**, not only through a fake net.
+- **The cuBLAS warmup was missing from the Streamlit entrypoint.** `bfs2.cli.main` warms for
+  `train/train_sweep/batch/pipeline/segment`, but `BFS.py` did not, and `streamlit_app/app.py`
+  imports CuPy — so a GUI segmentation run could never build a TRT engine on Windows + Blackwell
+  (`CUBLAS_STATUS_NOT_INITIALIZED` from `cublasLtMatmulAlgoGetHeuristic` during the ONNX export).
+  **Measured: warming AFTER the CuPy import does not work** — import the orchestrator, then warm,
+  then `a @ a` still raises on both devices. It must run at process start, before the first bfs2
+  import that pulls CuPy.
+- **A flat preprocessed layout resolved to zero scenes.** `_resolve_batch_scene_inputs` only accepted
+  `{file_stem}_S*` subdirectories, but the TIFF-folder + crop chain writes stage folders flat with
+  the scene folded into the filename, and the denoise stage renames the stem to its *input folder*
+  (`AttenuationCorrected_Crop_C1_T0100.tif`), so neither the subdirectory nor the original stem
+  survives — `FileNotFoundError: Could not resolve segmentation input source` on data that is
+  present and readable. It now treats a folder holding TIFFs directly as one scene. Related:
+  `seg_nuclei_input_source` labels map to a *chain* name, and the denoise stage names its output
+  after the chain it actually ran — a fixed-offset black reference yields
+  `Raw_AttenuationCorrected_Denoised`, not the `BROffsetCorrected_...` the "Black Ref + …" label
+  maps to — so an absent mapped folder now falls back to the **sole** denoised folder (two or zero
+  stay an error; never guess between them).
 
 ### Napari Layer Loading (Visualization) — Lazy Dask, not eager (CRITICAL - OOM)
 This only surfaces by launching napari on a real (large/multi-overlay) dataset; unit tests use tiny arrays and won't catch the OOM. **File**: `bfs2/visualization/widgets.py`.
@@ -404,6 +620,36 @@ Two keys nearly deleted in one PR (#690 prep) that a word-boundary grep called d
 ### Opt-in-by-Emptiness Params — empty at EVERY layer, pinned together (CP force-enable)
 `batch_processor` auto-enables CellProfiler when `shape_basic`/`shape_advanced`/`percentiles` are non-empty (`needs_cp_sizeshape = bool(...)`), so `feat_cp_enabled=False` is only real if those default EMPTY everywhere. Fixing the registry (#686) was NOT enough — three more layers independently re-injected the old non-empty strings until #697: the `FeatureRequest` dataclass defaults, `params_adapter`'s CSV-read defaults (it substitutes its own default for a blank cell), and `api.py`'s `getattr(request, ..., fallback)` fallbacks. When emptiness gates behavior, align registry + dataclass + adapter + api fallbacks and pin them in one test (`test_registry_and_request_cp_optin_defaults_agree`) — a single-layer fix silently leaves every other entry point force-enabling.
 
+### A parity test scoped to PART of a family passes while the rest of it drifts (CRITICAL)
+`params_to_tracking_request` is what `bfs batch` builds its request from; the GUI track page instead
+spreads `tracking_tuning_params_from_csv`. Two builders for one CSV, pinned by
+`test_both_request_builders_agree_on_every_corrective_gate` — which compared **7 attributes**. The
+mapper carried 30. The other 23 were never compared, and **12 of them were mapped by the GUI and by
+the REST API but by neither the CLI nor the adapter**: the whole mitosis family
+(`track_mitosis_cost_threshold`, `track_daughter_*`, `track_min_track_length_for_mitosis`, …), the
+whole continuation family (`track_merge_continuations`, `track_continuation_*`) and
+`track_min_volume_um3`. A registered, documented `track_merge_continuations=TRUE` therefore worked in
+the GUI and did **nothing** under `bfs batch`, with nothing in the log to say so — the exact
+headless/GUI parity break the shared mapper exists to prevent. Green CI, 11 passing tests in that
+very file.
+- **Pin the WHOLE family, derived from the mapper**, never a hand-listed subset: iterate
+  `_TRACKING_TUNING_PARAMS` and assert every attribute agrees. A hand-written list silently stops
+  covering each param added after it.
+- **A parity fixture needs a non-default value for every key, and a test that says so.** Where both
+  builders ignore the CSV they both return the dataclass default and agree — the assertion passes
+  vacuously. `test_the_tuning_fixture_covers_every_param_with_a_non_default_value` fails if a fixture
+  cell equals the default or a key is missing.
+- **Build the fixture explicitly; do not compute "a different value" from the default.** The first
+  probe did `{True: "TRUE", False: "TRUE"}.get(default)` to flip bools, and `hash(0.0) == hash(False)`,
+  so the float `min_volume_um3` default of `0.0` matched the `False` key and got `"TRUE"` — unparseable
+  on both sides, both fell back to `0.0`, and the gap read as 11 params instead of 12.
+- **`_get_param` coerces to the DEFAULT's type, so an int default rejects `"3.0"`** — `int("3.0")`
+  raises and the `except` silently returns the default. A spreadsheet writes integers as floats, so
+  pass a float default and wrap: `int(float(_get_param(params, key, 2.0)))`. Mirrors the shared
+  mapper's `int(float(...))`.
+- Note `isinstance(default, bool)` must be tested **before** `isinstance(default, int)` in any such
+  helper — `bool` subclasses `int`, so the int branch would swallow every flag.
+
 ### Codecov Patch Gate vs CI-Absent Deps — extract the loop, don't pragma
 CI installs no imageio/cellpose/cupy, so a function that early-returns without them has an *uncovered body* — and any line you MODIFY inside it becomes an uncovered patch line even though the function was never covered (PR #693, `export_track_overlay`). Moving an import into a branch (`from cellpose import transforms`) also turns the import into a patch line. Fix pattern: extract the loop into a helper testable without the dep (`_build_track_overlay_frames`) and cover import/call lines by faking the module in `sys.modules` via monkeypatch. Check `install/requirements/requirements-ci.txt` for the dep BEFORE writing an e2e test that would skip in CI.
 
@@ -443,6 +689,30 @@ CSV row reverted underneath it, which is why "I saved it and it didn't stick" lo
   them into the params dict would persist the override to the CSV and change the user's saved checkboxes.
   `post_overwrite` is deliberately NOT in that set: overwriting a published OME-Zarr is destructive in a way
   that recomputing a mask is not.
+
+### A GUI page that builds its own request drifts from the adapter — and a "does the name appear" test certifies the drift (CRITICAL)
+The Streamlit track page builds `TrackingRequest(...)` **inline** from ~40 explicit kwargs plus
+`**tracking_tuning_params_from_csv(params)`. The four corrective gates (`bead_filter`,
+`fragment_rejoin`, `merge_split`, `fragment_correction`) and every bead/fiducial threshold were mapped
+in `params_to_tracking_request` (the `bfs batch` path) and in **neither** half of the GUI path — so
+every corrective checkbox on that page was silently discarded and a GUI run had all four gates OFF
+while the identical CSV run headless had them ON. `TrackingRequest` had already written the warning
+("a field missing here is silently unreachable from both the CLI and the GUI"); nothing enforced it.
+- **Assert the binding, not the mention.** The test meant to guard this checked that each gate string
+  appeared *somewhere in the page source* — satisfied by the widget keys, a comment, or a help string —
+  so it passed for the entire period the gates were being thrown away. Parse the module with `ast` and
+  require the key to be `args[1]` of a real `sm.checkbox` call; for the request, read the
+  `TrackingRequest(` call to its balanced closing paren and require each field to be supplied, either
+  explicitly or by a mapper the call spreads. A grep-shaped assertion cannot tell a control from a string.
+- **A new `TrackingRequest` field belongs in the shared mapper (`_TRACKING_TUNING_PARAMS`), not in one
+  call site's kwargs.** There are six construction sites and only the adapter is complete. Before adding
+  a key: verify it is registered in `DEFAULT_PARAMS` (GUI Save serializes only registered rows, so an
+  unregistered key is deleted on every save) and that its default equals the dataclass default.
+- **`sm.text_input(label, key, *, default=...)` and `st.text_input(label, value, ...)` are not
+  interchangeable.** The bead intensity folder shipped calling `st.` with the `sm.` convention: the param
+  key landed in `value` and `default=` raised `TypeError`, so ticking the bead-filter checkbox took the
+  whole page down. Every widget goes through `sm.`; a test asserts `st.text_input(` never appears in
+  `pages/track.py`.
 
 ### A stage loop inside the Streamlit script run dies on every page reload (CRITICAL)
 Streamlit stops the running script the moment the browser websocket closes:
@@ -489,6 +759,99 @@ finished, with no log line: `StopException` derives from `BaseException`.
 - **Never use `st.multiselect` with `max_selections=1`** — use `st.selectbox` instead. Multiselect produces an ambiguous empty-list `[]` state that doesn't survive `sync_widget_state_from_params` resets, causing widgets to silently revert to stale CSV values
 - When adding new widgets with `key=`, ensure the pre-seed logic handles BOTH missing keys AND out-of-range values
 - The `sync_widget_state_from_params` function deletes all `*_sel` keys periodically — widget code must be resilient to this
+
+### A folder of TIFFs whose filenames no preset matches becomes ONE timepoint, silently (CRITICAL)
+`scan_tiff_folder` keeps files that the regex does not match when `kind == "single_scene"` (t/c/z all
+`None`), and `_summarize_scene` then reports `n_timepoints = len(t_vals) or 1`. A 200-file externally
+stitched lattice export (`stitched_TP100_stitched.ome.tif`) matched **none** of the four shipped
+presets, so BFS read it as a single frame — no error, no warning, and segmentation/tracking/exports
+all inherited it. The project CSV looked fine; `tiff_filename_regex` held the `named_groups_STC`
+preset, which is what a fresh project gets.
+- **`TiffFolderLayout.regex` now defaults to `AUTO_REGEX` ("auto")**, resolved by
+  `infer_timepoint_regex(names)` against the filenames actually present, falling back to the old
+  preset when it declines. `_reject_collapsed_timelapse` raises when >1 file resolves no T/C/Z and the
+  files carry no time axis, and the message includes the inferred pattern.
+- **Inference must refuse a digit run the filename labels as another axis.** The first version read
+  `T001_C0_Z00.tif` … (only the Z run varies) as a 3-timepoint series — it turned one z-stack into a
+  timelapse and broke a passing test. `_NON_TIME_HINTS` guards this; a *positive* `t`/`tp`/`time` hint
+  only disambiguates when several runs vary.
+- **Verify against the real folder, not a fixture.** `tiff_folder_to_image_metadata` on the network
+  path is a filename listing plus one header read (~7 s for 200 files); the collapse is invisible in
+  any test that writes files matching the default preset.
+
+### `anisotropy_ratio` is DERIVED — writing it "only when blank" freezes the first wrong value
+Load Data wrote `anisotropy_ratio` only when the param was empty, at three sites with three different
+rules. A real project carried `3.0769230769230766` (= 0.5 / 0.16, the old packaged defaults) long
+after its voxels were corrected to an isotropic 0.145, so Cellpose was handed a threefold anisotropy
+for a cubic voxel. `voxel_param_updates()` in `pages/load_data.py` is now the single rule: voxels fill
+in only when blank (an override must survive), the ratio is **recomputed every time** from the
+resolved voxels and **cleared** when they are unknown. Deliberate overrides live in
+`seg_anisotropy_override` / `seg_anisotropy_override_value`.
+- The packaged `bfs2/config/processing_parameters.csv` still shipped `voxel_xy_um,0.16` /
+  `voxel_z_um,0.5` while `_default_params.py` was already blank. `_default_param_rows()` lets the
+  registry win, so a *fresh* project was fine — but any project seeded from the packaged file or an
+  older build carried them. Blank both when you blank the registry.
+- **A widget that displays a detected value and does not persist it is worse than no widget.**
+  `render_tiff_folder_setup` showed "Voxel autodetected from ome_xml — 0.1450" and wrote nothing
+  unless the user *edited* the box, so every stage kept reading the stale CSV. It now always persists.
+- **`get_param(params, key, None)` returns `""` for a registered-but-blank row, not `None`.**
+  `float(voxel_z_raw) if voxel_z_raw is not None else 1.0` therefore raises on a blank row and
+  silently yields 1.0 only for a *missing* one. Treat blank / absent / unparseable as one case.
+
+### A "sensible default" for a measured quantity is indistinguishable from a measurement
+`interval_min_from_metadata` returned `1.0` when a file carried no interval. That is a legal value —
+a genuine one-minute acquisition — so nothing downstream could tell a measured cadence from a
+fabricated one, and every rate, velocity and "Time (min)" axis inherited it. It returns `None` now and
+the widget renders empty. The old test file asserted the 1.0 fallback in four tests: **a test that
+pins a silent default is pinning the defect**, and rewriting it is part of the fix.
+
+### CZI metadata — two parser bugs that only a real file exposes
+Both fed `omero.channels[]` provenance and were found by running `parse_czi_xml_metadata` on an actual
+lattice file, not by reading the code.
+- **`Information/Image/Channel/ExposureTime` is NANOseconds.** The `/1000` (commented "microseconds")
+  turned 10000000 into 10 s. ZEN's UI shows 10 ms, the `CameraFrameSetup` blocks in the same file
+  record 12.43 / 19.555 on a 1–600000 ms range, and 951 planes x 2 channels at 10 s is 5.3 hours
+  against a *measured* 309 s cadence. Divide by 1e6.
+- **`_parse_objective` took the first `<Objective>`.** A lattice file declares the illumination
+  objective (13.3x NA 0.44) before the detection objective (44.83x NA 1.0), plus an empty
+  `<Objective Id="Objective:2" />` placeholder. `select_detection_objective` follows
+  `Information/Image/ObjectiveSettings/ObjectiveRef` — **scoped narrowly on purpose**, because each
+  channel also carries `SPIMIlluminationSettings/IlluminationObjectiveSettings/ObjectiveRef` naming
+  the illumination optics, which a `.//ObjectiveRef` search finds first.
+
+### Timing lives in the RAW per-timepoint CZIs, not the concatenated one
+A concatenated lattice CZI can carry no usable timing at all: `TimeSeriesSetup IsActivated="false"`,
+`Interval/TimeSpan = 0` (ZEN "as fast as possible"), a `CZTIMS` attachment holding **one** stamp, and
+no `METADATA/Tags/AcquisitionTime` in any subblock — `bfs profile-timing` reports nothing for it. The
+raw `volumestack_position01_TP<t><tile>_*.czi` files each carry
+`Information/Image/AcquisitionDateAndTime`; 200 header reads (via `czi_timing.read_file_metadata_xml`,
+no subblock directory) reconstruct the real cadence in 0.5 s. On the 2026-06-26 dataset the run was
+configured for 300 s and held **309.487 s ± 7.13 s** across all 199 intervals — the nominal value
+would have been 3.2% wrong everywhere. Never take the configured interval when the measured one exists.
+
+### napari's builtin reader ignores OME `PhysicalSize` — correct metadata still shows scale 1
+`read_data_with_plugins([p])` on an `.ome.tif` returns `(data,)` — a **one-element** tuple with no
+metadata dict — so napari defaults every axis to scale 1. The only reader registered for `.ome.tif` in
+the standard env is `napari.get_reader`; `bioio` being installed does not register a napari plugin,
+and `napari-ome-zarr` only handles zarr. So "napari shows 1 for xyz" is **not** evidence that the
+embedded voxel size is missing — check with `read_tiff_voxel_sizes()` before touching the file. Route
+users to BFS's own viewer (it sets `scale` from the voxel params), to OME-Zarr, or to setting scale by
+hand.
+- The viewer has its own hardcoded `voxel_size=(0.50, 0.16, 0.16)` in `ViewerState.__init__` and
+  `napari_viewer.py`; it is only reached when a caller omits the argument, but it is the same silent-
+  default class.
+
+### Patching a huge OME-TIFF: `TiffTag.overwrite` appends, it does not rewrite
+`tifffile.TiffTag.overwrite(value)` writes a longer packed value at the end of the file and repoints
+the tag, so replacing the OME-XML of a 3.8 GB timepoint costs **~3.6 KB** and leaves pixel data
+byte-identical (verified page-by-page against the source). `scripts/embed_czi_metadata_in_tiffs.py`
+does this for a whole folder; it is dry-run by default and `--out-dir` patches a copy.
+- **A TIFF ASCII tag is 7-bit.** Emit the XML with `.encode("ascii", "xmlcharrefreplace")` so
+  `PhysicalSizeXUnit="µm"` becomes `&#181;m` and still parses back to µm.
+- **Never overwrite an existing backup file.** A second `--apply` over an already-patched folder would
+  replace the original stitcher XML with the script's own output and destroy the only copy.
+- Externally stitched lattice TIFFs are **already zstd** (`compression=50000`, ~2.0x). Re-encoding at
+  level 6–12 buys 8–10%; measure before offering "add compression".
 
 ### Supported-format lists — curate them, and mind the multi-suffix trap
 **File**: `bfs2/io/formats.py` is the single source of truth for input extensions. Don't reintroduce per-module extension tuples.

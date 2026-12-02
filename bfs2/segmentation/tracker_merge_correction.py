@@ -20,6 +20,7 @@ model + GPU.
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
@@ -261,3 +262,230 @@ def run_merge_correction(
         "labels_split": total_split,
         "output_dir": str(out_dir),
     }
+
+
+# ---------------------------------------------------------------------------
+# Fragment correction (the mirror of the merge correction above)
+#
+# The merge correction splits labels the tracker flags as UNDER-segmented. This
+# splits nothing -- it MERGES labels the tracker reveals as OVER-segmented, using
+# the one piece of evidence a per-frame merger cannot have: how long the object
+# survived as a track.
+#
+# Volume alone cannot separate an over-segmented piece from a real mitotic
+# nucleus; both occupy 150-600 um3. Duration can. At a ~5 min cadence a real
+# mitotic figure persists roughly 9-12 frames (45-60 min of prophase through
+# telophase), so a sub-interphase object whose track lives only a few frames is
+# not one -- it is a piece of the nucleus beside it.
+# ---------------------------------------------------------------------------
+
+FRAGMENT_MAX_FRAMES = 5
+FRAGMENT_MAX_UM3 = 600.0
+FRAGMENT_UNION_MAX_UM3 = 1600.0
+
+
+def fragment_targets_from_tracks(
+    tracks: dict,
+    *,
+    max_frames: int = FRAGMENT_MAX_FRAMES,
+    max_volume_um3: float = FRAGMENT_MAX_UM3,
+    first_timepoint: int | None = None,
+    last_timepoint: int | None = None,
+) -> dict[int, set[int]]:
+    """Map timepoint -> SEGMENTATION label ids that look like over-segmented pieces.
+
+    The ids are ``label_id`` (the label in the mask the tracker read), NOT the
+    track id. The correction re-reads those same segmentation masks, where track
+    ids do not exist -- keying on them matched nothing and every target was
+    skipped in silence, leaving the second pass byte-identical to the first.
+
+    A track qualifies when it is short (``<= max_frames``), sub-interphase
+    (median volume ``< max_volume_um3``) and does not touch either end of the
+    series. The series-end guard matters: a daughter born three frames before the
+    last timepoint is legitimately short, and merging it away would delete a real
+    nucleus at exactly the moment it appears.
+    """
+    targets: dict[int, set[int]] = {}
+    for entries in tracks.values():
+        if not entries or len(entries) > max_frames:
+            continue
+        times = [int(e["timepoint"]) for e in entries]
+        if first_timepoint is not None and min(times) <= first_timepoint:
+            continue
+        if last_timepoint is not None and max(times) >= last_timepoint:
+            continue
+        volumes = [float(e.get("volume_um3", 0.0)) for e in entries]
+        if not volumes:
+            continue
+        median_volume = float(sorted(volumes)[len(volumes) // 2])
+        if median_volume >= max_volume_um3:
+            continue
+        for entry in entries:
+            label_id = entry.get("label_id")
+            if label_id is None:
+                continue
+            targets.setdefault(int(entry["timepoint"]), set()).add(int(label_id))
+    return targets
+
+
+def merge_fragment_labels(
+    mask,
+    target_labels,
+    *,
+    union_max_voxels: int,
+    xp=None,
+) -> tuple[Any, int, int]:
+    """Merge each target label into its largest-contact LARGER neighbour.
+
+    Largest contact, not nearest or biggest: a piece sheared off a nucleus shares
+    a broad interface with the parent it came from, while an unrelated nucleus it
+    merely abuts touches over a few voxels. ``union_max_voxels`` keeps the result
+    inside the interphase range so a target cannot be glued onto a nucleus that is
+    already whole. Returns ``(mask, merged, skipped)``.
+    """
+    if xp is None:
+        from bfs2.utils.xp import HAS_CUPY, get_array_module
+
+        xp = get_array_module("cupy" if HAS_CUPY else "numpy")
+
+    wanted = {int(t) for t in target_labels}
+    if not wanted:
+        return mask, 0, 0
+
+    if getattr(xp, "__name__", "") == "cupy":
+        from bfs2.utils.xp import to_device_pinned
+
+        m = to_device_pinned(mask)
+    else:
+        m = xp.asarray(mask)
+    n_lab = int(m.max()) + 1
+    sizes = xp.bincount(m.ravel(), minlength=n_lab)
+    keys = []
+    for axis in range(3):
+        a = xp.swapaxes(m, 0, axis)
+        lo, hi = a[:-1], a[1:]
+        both = (lo != hi) & (lo != 0) & (hi != 0)
+        if bool(both.any()):
+            x = lo[both].astype(xp.int64)
+            y = hi[both].astype(xp.int64)
+            keys.append(xp.minimum(x, y) * n_lab + xp.maximum(x, y))
+
+    neighbours: dict[int, list[tuple[int, int]]] = {}
+    if keys:
+        uniq, counts = xp.unique(xp.concatenate(keys), return_counts=True)
+        uniq = xp.asnumpy(uniq) if hasattr(xp, "asnumpy") else uniq
+        counts = xp.asnumpy(counts) if hasattr(xp, "asnumpy") else counts
+        for key, count in zip(uniq, counts, strict=False):
+            a_, b_ = divmod(int(key), n_lab)
+            neighbours.setdefault(a_, []).append((int(count), b_))
+            neighbours.setdefault(b_, []).append((int(count), a_))
+
+    size_host = xp.asnumpy(sizes) if hasattr(xp, "asnumpy") else sizes
+    # Running size of each parent: two pieces merged into one nucleus must fit the cap
+    # TOGETHER, not each on its own against the parent's original size.
+    grown = {int(i): int(v) for i, v in enumerate(size_host) if v}
+    lut = xp.arange(n_lab, dtype=m.dtype)
+    merged = skipped = 0
+    for label in sorted(wanted):
+        if label >= n_lab or size_host[label] == 0:
+            continue
+        own = int(size_host[label])
+        candidates = [
+            (contact, other)
+            for contact, other in neighbours.get(label, [])
+            if other not in wanted and size_host[other] > own and grown[other] + own <= union_max_voxels
+        ]
+        if not candidates:
+            skipped += 1
+            continue
+        parent = max(candidates)[1]
+        lut[label] = parent
+        grown[parent] += own
+        merged += 1
+    return lut[m], merged, skipped
+
+
+def run_fragment_correction(
+    tracked_dir: str | Path,
+    out_dir: str | Path,
+    *,
+    voxel_volume_um3: float,
+    max_frames: int = FRAGMENT_MAX_FRAMES,
+    max_volume_um3: float = FRAGMENT_MAX_UM3,
+    union_max_um3: float = FRAGMENT_UNION_MAX_UM3,
+    mask_glob: str = "*_tracked.tif",
+    out_suffix: str = "_cp_masks.tif",
+) -> dict:
+    """Rewrite tracked masks with short-lived sub-interphase pieces merged away.
+
+    Reads ``tracking_data.json`` under ``tracked_dir`` to decide WHICH labels are
+    pieces (duration + volume), then merges each into its largest-contact larger
+    neighbour frame by frame. Output is written with a segmentation-style suffix
+    so the result can be fed straight back into tracking -- the corrected masks
+    are re-tracked, which is the whole point: the identities that the pieces were
+    stealing get returned to the nuclei they belong to.
+
+    Returns a summary dict; does not re-track (the caller decides).
+    """
+    import json as _json
+
+    import numpy as _np
+    import tifffile as _tiff
+
+    tracked_dir = Path(tracked_dir)
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    json_paths = sorted(tracked_dir.rglob("tracking_data.json"))
+    if not json_paths:
+        raise FileNotFoundError(f"No tracking_data.json under {tracked_dir}")
+    if len(json_paths) > 1:
+        raise ValueError(
+            f"{len(json_paths)} tracking_data.json files under {tracked_dir}. Targets are keyed on "
+            "one position's (timepoint, label), so applying them to every position's masks would "
+            "merge unrelated labels. Call run_fragment_correction once per position directory."
+        )
+    tracks = _json.loads(json_paths[0].read_text())["tracks"]
+
+    all_tps = [int(e["timepoint"]) for entries in tracks.values() for e in entries]
+    first_tp, last_tp = (min(all_tps), max(all_tps)) if all_tps else (None, None)
+    targets = fragment_targets_from_tracks(
+        tracks,
+        max_frames=max_frames,
+        max_volume_um3=max_volume_um3,
+        first_timepoint=first_tp,
+        last_timepoint=last_tp,
+    )
+    union_max_voxels = int(round(union_max_um3 / voxel_volume_um3))
+
+    files = sorted(tracked_dir.rglob(mask_glob))
+    merged = skipped = 0
+    for path in files:
+        stem = path.name
+        # The whole digit run: a fixed 4-digit slice reads T12345 as timepoint 1234.
+        tp_match = re.match(r"\d+", stem.split("_T")[-1])
+        tp = int(tp_match.group()) if tp_match else -1
+        mask = _tiff.imread(str(path))
+        wanted = targets.get(tp, set())
+        if wanted:
+            mask, n_merged, n_skipped = merge_fragment_labels(mask, wanted, union_max_voxels=union_max_voxels)
+            if hasattr(mask, "get"):  # cupy -> host
+                mask = mask.get()
+            merged += n_merged
+            skipped += n_skipped
+        out_name = stem.replace("_tracked.tif", out_suffix)
+        _tiff.imwrite(str(out_dir / out_name), _np.asarray(mask), compression="zstd")
+
+    summary = {
+        "timepoints": len(files),
+        "tracks_flagged": sum(1 for v in tracks.values() if v and len(v) <= max_frames),
+        "targets": sum(len(v) for v in targets.values()),
+        "merged": merged,
+        "skipped_no_parent": skipped,
+        "output_dir": str(out_dir),
+    }
+    logger.info(
+        f"[fragment-correction] {summary['targets']} piece detections over {len(files)} timepoints: "
+        f"{merged} merged, {skipped} had no valid parent -> {out_dir}"
+    )
+    return summary

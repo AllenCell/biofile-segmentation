@@ -999,6 +999,62 @@ def render_input_model_settings(params: dict):
 
         st.divider()
 
+    # Nuclei fragment merging runs on nuclei masks with or without cytoplasm,
+    # so it lives outside the dual-mode harmonization block.
+    if run_nuclei_current:
+        st.markdown("### Nuclei Fragment Merging")
+        merge_cols = st.columns(3)
+        with merge_cols[0]:
+            sm.checkbox(
+                "Merge over-segmented fragments",
+                "seg_merge_fragments",
+                default=False,
+                help=(
+                    "Rejoin SEPARATE labels that are pieces of one nucleus, before the mask is "
+                    "written. Different from the two checkboxes above, which repair "
+                    "plane-disconnected voxels inside a single label. Targets mitotic nuclei cut "
+                    "into pieces: a crosswise-sliced anaphase/telophase figure is caught by a "
+                    "shape-agnostic cross-contact rule, because merging two halves of a dumbbell "
+                    "makes it LESS spherical, not more."
+                ),
+            )
+
+        with merge_cols[1]:
+            sm.number_input(
+                "Drop objects below (um^3)",
+                "seg_merge_min_volume_um3",
+                default=0.0,
+                min_value=0.0,
+                step=10.0,
+                help=(
+                    "Applies only when merging is on. 0 keeps everything. Set it to the smallest "
+                    "real nucleus for your biology - for H2B the smallest mitotic nuclei are "
+                    "~150-200 um^3, so 150 clears apoptotic debris and beads that would otherwise "
+                    "become short spurious tracks. Converted to voxels from the resolved voxel "
+                    "size, so the value carries across datasets."
+                ),
+            )
+
+        with merge_cols[2]:
+            sm.number_input(
+                "Merge pairs summing below (um^3)",
+                "seg_merge_union_max_um3",
+                default=0.0,
+                min_value=0.0,
+                step=50.0,
+                help=(
+                    "Rule D. 0 = off. Two touching labels whose COMBINED volume is under this are "
+                    "merged: pieces that together are too small to be two nuclei must be one nucleus, "
+                    "whatever shape they make. Set it below twice your smallest interphase nucleus - "
+                    "for H2B (interphase 600-1400 um^3), 1000 was measured to separate real pairs "
+                    "from fragments cleanly. This is the rule that catches anaphase/telophase halves, "
+                    "which the shape-based rule rejects because a dumbbell is less spherical than "
+                    "either lobe."
+                ),
+            )
+
+        st.divider()
+
     # ==================== SHARED SETTINGS ====================
     st.markdown("### Shared Settings")
 

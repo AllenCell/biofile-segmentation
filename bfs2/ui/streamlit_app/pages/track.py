@@ -1649,6 +1649,218 @@ def render_linking_tab(params: dict):
         help="Use micrometers instead of pixels - scales with objective magnification",
     )
 
+    sm.checkbox(
+        "Fragment correction (second tracking pass)",
+        "track_fragment_correction",
+        default=False,
+        help=(
+            "After tracking, merge over-segmented pieces back into their parent and track AGAIN. "
+            "Uses the one signal a per-frame merger cannot have: how long the object survived. "
+            "Volume alone cannot separate a piece from a real mitotic nucleus (both 150-600 um3), "
+            "but duration can. Costs a second tracking pass."
+        ),
+    )
+
+    if sm.get("track_fragment_correction"):
+        frag_cols = st.columns(3)
+        with frag_cols[0]:
+            sm.number_input(
+                "Piece max frames",
+                "track_fragment_max_frames",
+                default=5,
+                min_value=1,
+                max_value=30,
+                step=1,
+                help=(
+                    "A sub-interphase track this short is treated as a piece. Keep it well BELOW the "
+                    "frames a real mitotic figure spans at your cadence (~9-12 at 5 min/frame), or real "
+                    "mitotic nuclei get merged away."
+                ),
+            )
+        with frag_cols[1]:
+            sm.number_input(
+                "Piece max volume (um^3)",
+                "track_fragment_max_um3",
+                default=600.0,
+                min_value=0.0,
+                step=50.0,
+                help="Only tracks with median volume below this qualify. Set to the bottom of interphase.",
+            )
+        with frag_cols[2]:
+            sm.number_input(
+                "Merged max volume (um^3)",
+                "track_fragment_union_max_um3",
+                default=1600.0,
+                min_value=0.0,
+                step=100.0,
+                help="Piece + parent must stay below this, so a piece is never glued onto a whole nucleus.",
+            )
+
+    sm.checkbox(
+        "Bead filter (second tracking pass)",
+        "track_bead_filter",
+        default=False,
+        help=(
+            "After tracking, remove fiducial beads and track AGAIN, keeping the best few as stage-drift "
+            "references (see 'Fiducial beads to keep'). A detection is removed only when its "
+            "whole TRACK is long-lived, nearly stationary and bright+small throughout. A bright+small run "
+            "is NOT enough on its own: confirmed anaphase nuclei stayed bright and small for up to 6 "
+            "frames, so a run-length rule deletes real mitotic figures. Needs the intensity folder."
+        ),
+    )
+
+    if sm.get("track_bead_filter"):
+        sm.text_input(
+            "Intensity folder (matches masks by timepoint)",
+            "track_bead_image_folder",
+            default="",
+            help=(
+                "Folder of intensity volumes. Tracking otherwise reads only masks, and the bead test "
+                "needs the raw brightness. Empty disables the filter rather than guessing a folder."
+            ),
+        )
+        bead_cols = st.columns(4)
+        with bead_cols[0]:
+            sm.number_input(
+                "Min p99 intensity",
+                "track_bead_min_intensity",
+                default=0.0,
+                min_value=0.0,
+                step=1000.0,
+                help=(
+                    "Absolute p99 at or above which an object may be a bead. Absolute, NOT a ratio to the "
+                    "frame median. Must be set per acquisition; 0 disables the filter."
+                ),
+            )
+        with bead_cols[1]:
+            sm.number_input(
+                "Max volume (um^3)",
+                "track_bead_max_um3",
+                default=600.0,
+                min_value=0.0,
+                step=50.0,
+                help="Objects at or above this volume are nuclei whatever their intensity.",
+            )
+        with bead_cols[2]:
+            sm.number_input(
+                "Min track frames",
+                "track_bead_min_track_frames",
+                default=10,
+                min_value=1,
+                max_value=500,
+                step=1,
+                help=(
+                    "A fiducial marker persists. Confirmed beads ran 16-200 frames while 7 of 8 confirmed "
+                    "non-beads lasted 3-8. Lower this and anaphase daughters start being deleted."
+                ),
+            )
+        with bead_cols[3]:
+            sm.number_input(
+                "Max motion (um/frame)",
+                "track_bead_max_motion_um",
+                default=2.5,
+                min_value=0.0,
+                step=0.5,
+                help="Mean centroid step above which the object moves like a nucleus, not a fixed marker.",
+            )
+            sm.number_input(
+                "Fiducial beads to keep",
+                "track_bead_keep_fiducials",
+                default=5,
+                min_value=0,
+                max_value=50,
+                step=1,
+                help=(
+                    "Beads KEPT as stage-drift references instead of erased. Deleting every bead destroys "
+                    "the fixed markers drift correction depends on. The best few are retained: full length, "
+                    "least drift, furthest from any nucleus, nearest the coverslip. 0 erases all of them. "
+                    "Retained fiducials are excluded from tracking_statistics.csv, which reports nuclei only."
+                ),
+            )
+            sm.number_input(
+                "Fiducial max drift (µm/frame, peak)",
+                "track_bead_fiducial_max_drift_um",
+                default=3.0,
+                min_value=0.0,
+                step=0.5,
+                help=(
+                    "Upper limit on a fiducial's PEAK per-frame displacement. This is NOT 'never moves': "
+                    "the stage itself drifts and that drift is the signal being measured. On the AICS61 "
+                    "series the fiducials peak at 2.5-2.8 µm per frame while averaging only 0.5, so a limit "
+                    "applied to the mean would delete every marker on a drifting stage."
+                ),
+            )
+            sm.number_input(
+                "Fiducial min distance from a nucleus (µm)",
+                "track_bead_fiducial_min_nucleus_dist_um",
+                default=10.0,
+                min_value=0.0,
+                step=1.0,
+                help=(
+                    "A phagocytosed bead travels with the cell and is useless as a drift reference. On the "
+                    "AICS61 series the three beads that were taken up came within 7.8-8.6 µm of a nucleus, "
+                    "while every usable fiducial stayed at least 14.9 µm away."
+                ),
+            )
+
+    sm.checkbox(
+        "Prophase fragment rejoin (second tracking pass)",
+        "track_fragment_rejoin",
+        default=False,
+        help=(
+            "After tracking, rejoin the pieces a prophase nucleus was segmented into, then track AGAIN. "
+            "A nucleus that loses a real share of its volume in one frame gets back the small piece that "
+            "sits inside its previous footprint and touches it by a clear margin. Refuses a real division, "
+            "whose daughters conserve the parent's volume."
+        ),
+    )
+
+    sm.checkbox(
+        "Merge split (second tracking pass)",
+        "track_merge_split",
+        default=False,
+        help=(
+            "After tracking, split objects the tracks reveal as two nuclei fused, then track AGAIN. "
+            "A merged object jumps to >=1.6x its own recent volume while covering two nuclei that each "
+            "have their own history in the previous frame; those two seed a watershed inside it. Refuses "
+            "a mitotic nucleus flickering between whole and pieces, and any seed covering less than 30% "
+            "of its own volume."
+        ),
+    )
+
+    if sm.get("track_merge_split"):
+        sm.number_input(
+            "Frames a seed's track must live",
+            "track_merge_split_min_history",
+            default=5,
+            min_value=1,
+            max_value=50,
+            step=1,
+            help=(
+                "Frames a candidate's track must LIVE in total for it to seed a split -- not frames it "
+                "had already run when the merge happened. Those differ: a nucleus entering the field and "
+                "merging on its second frame has 1 frame of history and 100 frames of life, and judging "
+                "it on the former threw away real splits. A transient over-segmentation still fails, "
+                "because a 1-2 frame blip has a short track either way. Lower it and mitotic figures "
+                "get cut in half."
+            ),
+        )
+        sm.number_input(
+            "Split only above this multiple of the nucleus's own median volume",
+            "track_merge_split_min_own_median",
+            default=1.4,
+            min_value=0.0,
+            max_value=5.0,
+            step=0.1,
+            help=(
+                "A merged object is split only when its volume reaches this multiple of the merged track's "
+                "OWN median volume over its whole life. A chronically large nucleus that dips for one frame "
+                "clears the 1.6x-baseline test the moment it returns to its usual size, because the baseline "
+                "measured the dip. On the AICS61 series that shape was every reviewer-confirmed false split "
+                "(0.87-1.24x their own median, against 1.57-2.68x for every confirmed split). 0 disables it."
+            ),
+        )
+
     if sm.get("track_physical_units") and not voxel_xy_um:
         st.warning("Pixel size not set. Load an image with metadata to auto-populate voxel_xy_um for physical units.")
 

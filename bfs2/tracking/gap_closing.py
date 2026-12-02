@@ -121,51 +121,82 @@ def close_gaps_across_skip(
         if dists.size == 0:
             continue
 
-        j = int(np.argmin(dists))
-        d = float(dists[j])
-
-        if d > gate:
-            continue
-
-        # Volume ratio check
+        # Walk candidates nearest-first instead of testing ONLY the nearest.
+        # Taking argmin alone abandoned the whole track whenever the closest
+        # nucleus in the next frame already belonged to an established track --
+        # which, in a dense field where neighbours sit about one diameter apart,
+        # is the common case. The true continuation was often the second-nearest
+        # and unassigned, so the gap simply never closed.
         prev_area = prev_areas[track_id]
-        next_area = float(next_areas[j])
-        volume_ratio = max(prev_area, next_area) / max(min(prev_area, next_area), 1.0)
+        for j in np.argsort(dists):
+            j = int(j)
+            d = float(dists[j])
+            if d > gate:
+                break  # sorted by distance: everything beyond is further still
 
-        if volume_ratio > max_volume_ratio:
-            continue
-
-        # Plausibility check with relaxed limits (2-frame span)
-        n_next = next_nuclei[j]
-        try:
-            last_nucleus = tracks_dict[track_id][-1]
-            if not plausibility_check_gap_fn(last_nucleus, n_next, frames=2):
+            # Volume ratio check
+            next_area = float(next_areas[j])
+            volume_ratio = max(prev_area, next_area) / max(min(prev_area, next_area), 1.0)
+            if volume_ratio > max_volume_ratio:
                 continue
-        except Exception:
-            continue
 
-        # Link: append next nucleus to track.
-        # Accept the link when the next nucleus is unassigned, already on this
-        # track, or currently heads its own freshly-created single-frame track.
-        # The last case happens on the local matching path (T1), where unmatched
-        # nuclei are given a throwaway new track id before gap closing runs; that
-        # placeholder track is discarded here so the nucleus is not duplicated.
-        existing_id = n_next.track_id
-        is_throwaway_single = (
-            existing_id is not None
-            and existing_id != track_id
-            and existing_id in tracks_dict
-            and len(tracks_dict[existing_id]) == 1
-            and tracks_dict[existing_id][0] is n_next
-        )
-        if existing_id is None or existing_id == track_id or is_throwaway_single:
-            if is_throwaway_single:
-                del tracks_dict[existing_id]
-            n_next.track_id = track_id
-            last_len = tracks_dict[track_id][-1].track_length if tracks_dict[track_id] else 1
-            n_next.track_length = last_len + 1
-            # Record parent linkage from the last nucleus in the track
-            last_nucleus = tracks_dict[track_id][-1]
-            n_next.parent_object_number = last_nucleus.label_id
-            n_next.parent_image_number = last_nucleus.timepoint
-            tracks_dict[track_id].append(n_next)
+            n_next = next_nuclei[j]
+            # Skip a nucleus that is already owned by another established track;
+            # the acceptance test below would reject it anyway, and continuing
+            # lets the next-nearest candidate be considered.
+            existing_id = n_next.track_id
+            if (
+                existing_id is not None
+                and existing_id != track_id
+                and not (
+                    existing_id in tracks_dict
+                    and len(tracks_dict[existing_id]) == 1
+                    and tracks_dict[existing_id][0] is n_next
+                )
+            ):
+                continue
+
+            if _try_link(
+                track_id, n_next, tracks_dict, plausibility_check_gap_fn, frames=max(2, int(t_next) - int(t_prev))
+            ):
+                break
+
+
+def _try_link(track_id, n_next, tracks_dict, plausibility_check_gap_fn, frames: int) -> bool:
+    """Attach ``n_next`` to ``track_id`` when the gap is plausible. True when linked.
+
+    ``frames`` is the ACTUAL gap span. It used to be hardcoded to 2, so a
+    three-frame gap was judged against a two-frame motion allowance and a nucleus
+    that had moved a legitimate three frames' worth was rejected.
+    """
+    try:
+        last_nucleus = tracks_dict[track_id][-1]
+        if not plausibility_check_gap_fn(last_nucleus, n_next, frames=frames):
+            return False
+    except Exception:
+        return False
+
+    # Accept when the next nucleus is unassigned, already on this track, or heads
+    # its own freshly-created single-frame track. The last case happens on the
+    # local matching path (T1), where unmatched nuclei are given a throwaway new
+    # track id before gap closing runs; that placeholder is discarded here so the
+    # nucleus is not duplicated.
+    existing_id = n_next.track_id
+    is_throwaway_single = (
+        existing_id is not None
+        and existing_id != track_id
+        and existing_id in tracks_dict
+        and len(tracks_dict[existing_id]) == 1
+        and tracks_dict[existing_id][0] is n_next
+    )
+    if not (existing_id is None or existing_id == track_id or is_throwaway_single):
+        return False
+    if is_throwaway_single:
+        del tracks_dict[existing_id]
+    n_next.track_id = track_id
+    last_nucleus = tracks_dict[track_id][-1]
+    n_next.track_length = (last_nucleus.track_length if tracks_dict[track_id] else 1) + 1
+    n_next.parent_object_number = last_nucleus.label_id
+    n_next.parent_image_number = last_nucleus.timepoint
+    tracks_dict[track_id].append(n_next)
+    return True

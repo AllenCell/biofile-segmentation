@@ -268,15 +268,33 @@ def test_window_commit_does_not_wedge_when_overlap_raises():
         tracker.add_timepoint(t, nuclei, mask)
         committed.extend(tracker.track_timepoint(t))  # must not raise
 
-    # Every frame past the first committed despite the linking failures, and the
-    # window stayed bounded rather than growing unbounded.
-    assert committed == list(range(1, 10))
+    # Frames commit as the window SLIDES, so the trailing ``global_window`` frames
+    # are still held (the caller flushes them -- see the global-window flush in
+    # tracking/orchestrator.py). This used to assert every frame committed
+    # immediately, which was the defect: the window was being committed and popped
+    # on every timepoint, so it never grew past 2 and ``global_window`` was inert.
+    windowed = list(committed)
+    assert windowed == list(range(1, 10 - tracker.global_window + 1))
+    assert len(tracker.window_timepoints) == tracker.global_window
     assert len(tracker.window_timepoints) <= max(2, tracker.global_window)
+
+    # Flushing the tail the way the orchestrator does commits the rest, so no frame
+    # is lost -- the anti-wedge guarantee this test exists for.
+    while len(tracker.window_timepoints) > 0:
+        if len(tracker.window_timepoints) >= 2:
+            committed.extend(tracker._optimize_window_and_commit_first())
+        else:
+            committed.append(tracker.window_timepoints.popleft())
+    assert committed == list(range(1, 11))
 
     # No silent data loss: every committed frame's nuclei still received a
     # track_id (degraded to singleton tracks) so build_tracked_mask keeps them
     # instead of dropping unlabeled nuclei to background.
-    for t in committed:
+    # Scoped to frames committed through the window path. The final frame of the
+    # flush is popped without a link step, so when EVERY link raises (as here) it
+    # legitimately has no track ids; in a normal run it is linked as t1 of the
+    # preceding pair.
+    for t in windowed:
         assert all(n.track_id is not None for n in tracker.timepoint_nuclei[t])
 
 
@@ -377,3 +395,66 @@ def test_split_on_phenotype_resolves_labels_through_the_in_memory_lut():
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+@pytest.mark.unit
+def test_gap_closing_bounds_the_real_timepoint_distance_not_the_window_index():
+    """A missing frame must not let a gap exceed max_gap_length.
+
+    The window holds whatever timepoints survived, so with a hole its k-th entry is
+    more than k frames from t0. Bounding the index meant a max_gap_length of 3 could
+    silently close a gap of 5. On a contiguous series the two agree, which is why this
+    stayed invisible.
+    """
+    from bfs2.tracking.nucleus_tracker import _gap_skip_targets
+
+    # Contiguous: unchanged behaviour, skips of 2 and 3.
+    assert _gap_skip_targets([100, 101, 102, 103, 104], 3) == [102, 103]
+
+    # Frames failed to load, so the window has holes: entries 2 and 3 are 5 and 7 frames
+    # from t0, both past a bound of 3. The index-based code would have tried them anyway.
+    assert _gap_skip_targets([100, 103, 105, 107], 3) == []
+
+    # The regression in miniature: at max_gap_length=5 the old code computed
+    # max_skip = min(5, len(t_list)-1) = 3 and called t_list[3] = 107 -- a gap of SEVEN.
+    assert _gap_skip_targets([100, 103, 105, 107], 5) == [105]
+
+    # The bound is honoured exactly at the edge.
+    assert _gap_skip_targets([100, 101, 102, 103], 2) == [102]
+    assert _gap_skip_targets([100, 101], 6) == []
+
+
+def _cube_frame(t, offset=0):
+    mask = np.zeros((10, 10, 10), dtype=np.uint16)
+    mask[3 + offset : 6 + offset, 3:6, 3:6] = 1
+    return extract_nuclei_from_mask(mask, timepoint=t), mask
+
+
+@pytest.mark.unit
+def test_mask_pruning_keeps_every_frame_the_window_still_holds():
+    """Sparse timepoints (T0, T10, ...) exceed the numeric keep span at once; a frame the
+    window has not committed yet must keep its mask or the commit reloads/KeyErrors."""
+    tracker = NucleusTracker(search_radius=50.0, global_window=3, enable_gap_closing=True)
+    for t in (0, 10, 20):
+        nuclei, mask = _cube_frame(t)
+        tracker.add_timepoint(t, nuclei, mask)
+        missing = [w for w in tracker.window_timepoints if w not in tracker.timepoint_masks]
+        assert not missing, f"window frames {missing} lost their masks at T{t}"
+        tracker.track_timepoint(t)
+
+
+@pytest.mark.parametrize("enable_mitosis", [False, True])
+@pytest.mark.unit
+def test_division_splitting_runs_only_with_mitosis_enabled(enable_mitosis):
+    calls = []
+    with patch.object(
+        tracker_module.mitosis_detection,
+        "detect_division_by_splitting",
+        side_effect=lambda *a, **k: calls.append(1) or 0,
+    ):
+        tracker = NucleusTracker(search_radius=50.0, enable_mitosis=enable_mitosis)
+        for t in (1, 2):
+            nuclei, mask = _cube_frame(t, offset=t - 1)
+            tracker.add_timepoint(t, nuclei, mask)
+            tracker.track_timepoint(t)
+    assert bool(calls) is enable_mitosis

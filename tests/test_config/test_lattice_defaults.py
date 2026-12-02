@@ -13,17 +13,33 @@ from bfs2.types.requests import TrackingRequest
 
 @pytest.mark.unit
 def test_lattice_config_uses_tuned_tracking_params():
+    # Re-measured 2026-09 on the denoised/3d_flows pipeline and scored on DIVISION
+    # accuracy (see TRACKING_PROFILES["lattice"]). The old 80 um came from the
+    # pre-denoise 2d_stitched pipeline; on current data it calls 138 divisions
+    # against the ~100 implied by the object count, where 9.5 um calls 104.
     c = get_config_lattice_isotropic_h2b()
-    assert c.tracking.max_jump_factor == 2.0
+    assert c.tracking.max_jump_factor == 1.8
     assert c.tracking.z_scale == 1.0  # isotropic
-    assert c.tracking.search_radius == round(80.0 / 0.145)  # 80 µm ≈ 552 px
+    assert c.tracking.search_radius == round(9.5 / 0.145)  # 9.5 µm ≈ 66 px
 
 
 @pytest.mark.unit
 def test_lattice_profile_has_tuned_search_radius_and_jump():
     settings = TRACKING_PROFILES["lattice"]["settings"]
-    assert settings["track_search_radius_um"] == 80.0
-    assert settings["track_max_jump_factor"] == 2.0
+    assert settings["track_search_radius_um"] == 9.5
+    assert settings["track_max_jump_factor"] == 1.8
+
+
+@pytest.mark.unit
+def test_lattice_profile_does_not_weight_size_or_motion():
+    """Both suppress division detection: a daughter is ~half its parent, so weighting
+    the volume CHANGE penalises exactly the parent->daughter link. Measured one at a
+    time against a ~100-division ground truth: size_weight 0.3 -> 56 divisions,
+    motion_weight 0.15 -> 81, dist_weight 0.10 -> 82, all three -> 8."""
+    settings = TRACKING_PROFILES["lattice"]["settings"]
+    assert settings["track_size_weight"] == 0.0
+    assert settings["track_motion_weight"] == 0.0
+    assert settings["track_dist_weight_in_cost"] == 0.03
 
 
 @pytest.mark.unit

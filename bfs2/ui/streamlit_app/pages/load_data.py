@@ -10,6 +10,7 @@ from __future__ import annotations
 import gc
 import hashlib
 import json
+import logging
 import os
 import sys
 import threading
@@ -50,6 +51,8 @@ from ..perf_helpers import (
 )
 from ..state import add_completed_stage, get_state, set_state
 from ..state_manager import sm
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from bfs2.io.tiff_folder import TiffFolderLayout
@@ -689,6 +692,15 @@ def get_cached_metadata(
                 "voxel_size_z_um": img_meta.voxel_size_z_um,
                 "time_interval_ms": img_meta.time_interval_ms,
             }
+            # Timepoint selections count 1..N; the filenames may number their
+            # timepoints differently. Show both so "1-200" does not look wrong
+            # next to files called TP100..TP299.
+            labels = img_meta.timepoint_labels
+            if labels:
+                meta["timepoint_labels"] = f"TP{min(labels)}-TP{max(labels)}"
+                meta["timepoint_selection_hint"] = (
+                    f"tp_range counts 1-{len(labels)} (1 = TP{min(labels)}, {len(labels)} = TP{max(labels)})"
+                )
             if img_meta.voxel_size_x_um and img_meta.voxel_size_z_um:
                 meta["anisotropy_ratio"] = img_meta.voxel_size_z_um / img_meta.voxel_size_x_um
             return meta
@@ -880,7 +892,7 @@ def tiff_layout_from_params(file_path: str | None = None) -> TiffFolderLayout:
     Off the main thread the params are unreadable, so the layout most recently
     resolved with a live session context is reused instead.
     """
-    from bfs2.io.tiff_folder import DEFAULT_REGEX_NAME, DEFAULT_REGEX_PRESETS, TiffFolderLayout
+    from bfs2.io.tiff_folder import AUTO_REGEX, TiffFolderLayout
 
     key = str(file_path) if file_path is not None else ""
 
@@ -893,7 +905,11 @@ def tiff_layout_from_params(file_path: str | None = None) -> TiffFolderLayout:
     params = get_params()
     regex = str(get_param(params, "tiff_filename_regex", "") or "").strip()
     if not regex:
-        regex = DEFAULT_REGEX_PRESETS[DEFAULT_REGEX_NAME]
+        # Blank means "work it out from the filenames", not "use the STC preset".
+        # Resolving it to a fixed preset here kept AUTO_REGEX unreachable from
+        # every UI consumer, which is why changing the dataclass default alone
+        # did not fix a folder the presets do not match.
+        regex = AUTO_REGEX
     kind = str(get_param(params, "tiff_scene_layout", "auto") or "auto")
 
     def _opt_float(key: str) -> float | None:
@@ -932,11 +948,13 @@ def _cached_tiff_folder_scan(file_path: str, kind: str, regex: str) -> pd.DataFr
 def _load_tiff_folder_zstack(file_path: str, timepoint: int, channel: int, scene: int = 0) -> np.ndarray | None:
     """Load one (Z, Y, X) volume from a folder-of-TIFs input.
 
-    ``timepoint`` is 0-based here (the preview/crop convention) while
-    ``load_zstack_from_tiff_folder`` matches the 1-based indices that TIF
-    filenames and the filelist use, so it is shifted on the way in.
+    ``timepoint`` is 0-based here (the preview/crop convention).
+    ``load_zstack_from_tiff_folder`` matches the **absolute** ``T`` the filenames
+    carry, which is not the same thing: a stitched series numbered TP100..TP299
+    has no ``T=1``, so shifting to 1-based and passing it through matched nothing
+    and the histogram reported "Could not load volume".
     """
-    from bfs2.io.tiff_folder import load_zstack_from_tiff_folder
+    from bfs2.io.tiff_folder import load_zstack_from_tiff_folder, resolve_absolute_timepoint
 
     layout = tiff_layout_from_params(file_path)
     try:
@@ -944,7 +962,7 @@ def _load_tiff_folder_zstack(file_path: str, timepoint: int, channel: int, scene
         return load_zstack_from_tiff_folder(
             Path(file_path),
             scene_idx=scene,
-            t=int(timepoint) + 1,
+            t=resolve_absolute_timepoint(df, scene, int(timepoint) + 1),
             c=int(channel),
             layout=layout,
             df=df,
@@ -1936,6 +1954,35 @@ def render_single_path_mode(params: dict):
             if csv_path:
                 dataset_df.to_csv(csv_path, index=False)
 
+    # Bead calibration stack (channel alignment). The file list has carried a
+    # ``bead_path`` column and the preprocessing stage reads it, but nothing in
+    # the UI ever wrote it — the only code setting ``bead_path_input`` was the
+    # CSV *reader*, so the path could only be supplied by hand-editing the file
+    # list. Without it the affine that aligns channels acquired on different
+    # cameras cannot be built.
+    current_bead = get_state("bead_path_input", "")
+    bead_path = st.text_input(
+        "Bead Calibration Path",
+        value=current_bead,
+        key="bead_path_text_input",
+        help="Path to the bead stack used to compute the channel-alignment affine. "
+        "Required when channels are acquired on different cameras; leave blank if "
+        "every channel comes off the same sensor.",
+    )
+    if bead_path != current_bead:
+        set_state("bead_path_input", bead_path)
+        # Persist canonical bead_path so the collector/runner pick it up.
+        set_param("bead_path", bead_path)
+        dataset_df = get_state("dataset_paths")
+        if dataset_df is not None and len(dataset_df) > 0:
+            if "bead_path" not in dataset_df.columns:
+                dataset_df["bead_path"] = ""
+            dataset_df["bead_path"] = bead_path
+            set_state("dataset_paths", dataset_df)
+            csv_path = get_state("csv_filepath")
+            if csv_path:
+                dataset_df.to_csv(csv_path, index=False)
+
     if not raw_path:
         st.info("Enter a path to a microscopy file or directory above")
         return
@@ -2044,6 +2091,22 @@ def render_single_file_mode(file_path: str, params: dict):
         # Bead calibration path (mirrors br_path; blank unless a filelist carried it)
         bead_path_value = get_state("bead_path_input", "")
 
+        # Carry over crop coordinates already calculated for this file. This
+        # rebuild runs on any rerun where the scene count or labels differ, and
+        # it used to reset the crop columns to None and immediately auto-save
+        # that to the file list — so a calculated crop showed in the panel
+        # (which reads the in-memory table) while the CSV on disk held blanks,
+        # and preprocessing then cropped nothing.
+        _CROP_COLS = ("crop_z_min", "crop_z_max", "crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max")
+        existing_crop: dict[int, dict[str, object]] = {}
+        if dataset_df is not None and "crop_z_min" in dataset_df.columns and "scene_index" in dataset_df.columns:
+            for _, prev in dataset_df[dataset_df["path"] == file_path].iterrows():
+                if pd.isna(prev.get("scene_index")) or pd.isna(prev.get("crop_z_min")):
+                    continue
+                existing_crop[int(prev["scene_index"])] = {col: prev.get(col) for col in _CROP_COLS}
+        if existing_crop:
+            print(f"[CROP] Preserving crop coordinates for {len(existing_crop)} scene(s) across file-table rebuild")
+
         rows = []
         for scene_idx in range(num_scenes):
             # Get scene name, use index if name not available
@@ -2061,13 +2124,8 @@ def render_single_file_mode(file_path: str, params: dict):
                     "tp_start": tp_start_val,
                     "tp_end": tp_end_val,
                     "channels": current_channels,
-                    # Initialize crop columns (filled in by Calculate Crop)
-                    "crop_z_min": None,
-                    "crop_z_max": None,
-                    "crop_y_min": None,
-                    "crop_y_max": None,
-                    "crop_x_min": None,
-                    "crop_x_max": None,
+                    # Filled in by Calculate Crop; preserved across rebuilds.
+                    **{col: existing_crop.get(scene_idx, {}).get(col) for col in _CROP_COLS},
                 }
             )
         dataset_df = pd.DataFrame(rows)
@@ -2174,60 +2232,138 @@ def render_single_file_mode(file_path: str, params: dict):
         st.success("Parameters saved and Load Data stage marked complete")
 
 
-def interval_min_from_metadata(meta: dict | None) -> float:
-    """Default timelapse interval (minutes/frame) from extracted metadata.
+def resolved_voxel_sizes(meta: dict | None, params: dict) -> tuple[float | None, float | None]:
+    """Return the (xy, z) voxel sizes in µm the run will actually use.
 
-    When the file metadata carries ``time_interval_ms`` (extracted by
-    :mod:`bfs2.io.metadata_extractor`), normalize it to minutes by dividing by
-    60000 (ms -> min). When it is absent, ``None``, or non-positive, fall back to
-    ``1.0`` (per-frame) so the user can type the real interval manually.
+    A value saved in the params wins over the file's own metadata — that is what
+    an override is for — and anything non-positive or unparseable is treated as
+    absent rather than as a number.
+    """
+
+    def pick(param_key: str, meta_key: str) -> float | None:
+        for source in (get_param(params, param_key, ""), (meta or {}).get(meta_key)):
+            try:
+                value = float(str(source).strip())
+            except (TypeError, ValueError):
+                continue
+            if value > 0:
+                return value
+        return None
+
+    return pick("voxel_xy_um", "voxel_size_x_um"), pick("voxel_z_um", "voxel_size_z_um")
+
+
+def voxel_param_updates(meta: dict | None, params: dict, *, include_voxels: bool = True) -> dict[str, str]:
+    """Return the voxel / anisotropy params that should change for this file.
+
+    ``voxel_xy_um`` and ``voxel_z_um`` are filled from the file only when the
+    params leave them blank, so an explicit override always survives.
+
+    ``anisotropy_ratio`` is different: it is *derived* (z / xy), never typed, and
+    was previously written only when blank. That froze whatever a project first
+    saw — a project seeded from the old 0.5 / 0.16 defaults kept ``3.077`` after
+    its voxels were corrected to an isotropic 0.145, and Cellpose was handed a
+    threefold anisotropy for a cubic voxel. It is recomputed from the resolved
+    voxel sizes every time, and cleared when they are unknown so a stale ratio
+    cannot outlive the numbers it came from. Deliberate overrides live in
+    ``seg_anisotropy_override`` / ``seg_anisotropy_override_value``.
+    """
+    updates: dict[str, str] = {}
+    if include_voxels and meta:
+        for param_key, meta_key in (("voxel_xy_um", "voxel_size_x_um"), ("voxel_z_um", "voxel_size_z_um")):
+            value = meta.get(meta_key)
+            if value is not None and not str(get_param(params, param_key, "") or "").strip():
+                updates[param_key] = str(value)
+
+    # Resolve against the updates just staged, not only what is already saved:
+    # on the first load both voxels arrive together and the ratio must follow.
+    merged = {**params, **updates}
+    voxel_xy, voxel_z = resolved_voxel_sizes(meta, merged)
+    ratio = str(voxel_z / voxel_xy) if voxel_xy and voxel_z else ""
+    if str(get_param(params, "anisotropy_ratio", "") or "") != ratio:
+        updates["anisotropy_ratio"] = ratio
+    return updates
+
+
+def interval_min_from_metadata(meta: dict | None) -> float | None:
+    """Timelapse interval in minutes/frame from extracted metadata, or ``None``.
+
+    ``time_interval_ms`` (extracted by :mod:`bfs2.io.metadata_extractor`) is
+    normalized to minutes. Absent, unparseable or non-positive yields ``None``,
+    **not** a fallback.
+
+    The old ``1.0`` fallback was indistinguishable from a real one-minute
+    acquisition: a file carrying no interval silently defined its own time axis
+    as one minute per frame, and every velocity, rate and Time (min) axis
+    downstream inherited it. An interval that was never measured has to stay
+    empty until somebody types the real one.
     """
     if not meta:
-        return 1.0
-    ms = meta.get("time_interval_ms")
-    if ms is None:
-        return 1.0
+        return None
     try:
-        ms_f = float(ms)
+        ms = float(meta.get("time_interval_ms"))  # type: ignore[arg-type]
     except (TypeError, ValueError):
-        return 1.0
-    if ms_f <= 0:
-        return 1.0
-    return ms_f / 60000.0
+        return None
+    return ms / 60000.0 if ms > 0 else None
 
 
 def render_timelapse_interval_widget(meta: dict, params: dict) -> None:
     """Render the "Timelapse interval (min/frame)" widget and persist it.
 
-    The value is ALWAYS in minutes. Its default comes from extracted metadata
-    (``time_interval_ms / 60000``) when available, else ``1.0`` (per-frame).
-    Persists to the ``frame_interval_min`` analysis param (shared with the
-    spheroid-fluidization plugin and read by the Data Viewer, F32). ``<= 0`` is
-    treated as "unset/frames".
-    """
-    current = get_param(params, "frame_interval_min", interval_min_from_metadata(meta))
-    try:
-        current = float(current)
-    except (TypeError, ValueError):
-        current = 1.0
-    if current <= 0:
-        current = 1.0
+    The value is ALWAYS in minutes and persists to ``frame_interval_min`` (shared
+    with the spheroid-fluidization plugin and read by the Data Viewer, F32).
 
+    The widget starts **empty** when neither the params nor the file metadata
+    carry an interval, and an empty widget writes nothing. There is no default:
+    see :func:`interval_min_from_metadata`.
+    """
+    saved = str(get_param(params, "frame_interval_min", "") or "").strip()
+    current: float | None
+    try:
+        current = float(saved) if saved else None
+    except ValueError:
+        current = None
+    if current is not None and current <= 0:
+        current = None
+    detected = interval_min_from_metadata(meta)
+    saved_is_valid = current is not None
+    if current is None:
+        current = detected
+
+    # The key is the widget's identity, so a changed ``value=`` alone does not reset it:
+    # switching files would keep showing -- and then persist -- the previous file's
+    # interval. Re-seed whenever the persisted/detected value changes.
+    _seed_persisted_widget_value("frame_interval_min_input", current)
     value = st.number_input(
         "Timelapse interval (min/frame)",
         min_value=0.0,
-        value=current,
+        value=None,
         step=0.5,
         format="%.3f",
         key="frame_interval_min_input",
+        placeholder="Required for physical time units — enter minutes per frame",
         help=(
-            "Minutes between consecutive timepoints (always in MINUTES). Auto-filled "
-            "from file metadata when available; otherwise type the real interval. "
-            "Leave at 1.0 for per-frame units. Used by the Data Viewer to plot a "
+            "Minutes between consecutive timepoints (always in MINUTES). Auto-filled from "
+            "file metadata when the file carries one — OME-XML TimeIncrement, or ImageJ "
+            "finterval. There is NO default: a blank field means frames are labelled by "
+            "index, never that the interval is 1.0. Used by the Data Viewer to plot a "
             "Time (min) axis and report fit slopes in physical units."
         ),
     )
-    if float(value) != current:
+    if detected is not None:
+        st.caption(f"Interval auto-detected from file metadata: {detected:.3f} min/frame — override above if needed.")
+    else:
+        st.caption(
+            "⚠ No timelapse interval in the file metadata. Enter it manually for physical "
+            "time units; leaving it blank labels frames by index."
+        )
+    # An empty widget clears the param rather than writing a number nobody chose.
+    if value is None:
+        if saved:
+            set_param("frame_interval_min", "")
+    elif not saved_is_valid or float(value) != current:
+        # A blank saved value with an accepted auto-detected interval is persisted
+        # too; otherwise every stage reading the CSV sees no interval at all.
         set_param("frame_interval_min", str(float(value)))
 
 
@@ -2254,28 +2390,15 @@ def render_metadata_section(meta: dict, params: dict, file_path: str = ""):
     # to frame_interval_min for the Data Viewer / spheroid plugin (F32).
     render_timelapse_interval_widget(meta, params)
 
-    # Auto-save anisotropy to params if not already set
-    if "anisotropy_ratio" in meta:
-        current_aniso = get_param(params, "anisotropy_ratio", "")
-        if current_aniso == "" or current_aniso is None:
-            set_param("anisotropy_ratio", str(meta["anisotropy_ratio"]))
-        # Auto-save voxel sizes — but NOT for TIFF-folder inputs.
-        # render_tiff_folder_setup already presents an explicit voxel widget and
-        # only persists when the user actually edits the value; auto-saving the
-        # first file's value here would silently lock that single value in as a
-        # forced override for the whole folder, which is what CodeRabbit
-        # (correctly) flagged.
-        is_tiff_folder = (
-            file_path
-            and safe_path_exists(file_path)
-            and safe_is_dir(file_path)
-            and _directory_is_tiff_folder(file_path)
-        )
-        if not is_tiff_folder:
-            if "voxel_size_x_um" in meta and get_param(params, "voxel_xy_um", "") == "":
-                set_param("voxel_xy_um", str(meta["voxel_size_x_um"]))
-            if "voxel_size_z_um" in meta and get_param(params, "voxel_z_um", "") == "":
-                set_param("voxel_z_um", str(meta["voxel_size_z_um"]))
+    # A TIFF folder gets its voxel values from render_tiff_folder_setup's own
+    # widget, which persists on Apply; every other input auto-fills from the
+    # file. The anisotropy ratio is recomputed either way — see
+    # voxel_param_updates.
+    is_tiff_folder = bool(
+        file_path and safe_path_exists(file_path) and safe_is_dir(file_path) and _directory_is_tiff_folder(file_path)
+    )
+    for key, value in voxel_param_updates(meta, params, include_voxels=not is_tiff_folder).items():
+        set_param(key, value)
 
     # Always update channel count and names from current file's metadata
     channels = meta.get("channels", [])
@@ -3640,11 +3763,39 @@ def _display_crop_histogram(
                 cleaned = binary_opening(binary_mask_slice, iterations=3)
                 ys, xs = np.where(cleaned > 0)
                 if len(ys) > 0:
-                    y0, y1 = ys.min(), ys.max()
-                    x0, x1 = xs.min(), xs.max()
+                    y0, y1 = int(ys.min()), int(ys.max())
+                    x0, x1 = int(xs.min()), int(xs.max())
                     rect = plt.Rectangle((x0, y0), x1 - x0, y1 - y0, fill=False, edgecolor=_rect_color, linewidth=2)
                     axes[1].add_patch(rect)
-                    axes[1].set_title(f"2D ROI Bounds: X[{x0}:{x1}], Y[{y0}:{y1}]")
+
+                    # Draw the padded box the crop will actually take. Showing
+                    # only the raw ROI here made a configured crop_percentage
+                    # look like it was being ignored.
+                    from bfs2.preprocessing.crop import expand_bounds_to_percentage
+
+                    try:
+                        pct = float(str(get_param(get_params(), "crop_percentage", "100") or "100").strip())
+                    except ValueError:
+                        pct = 100.0
+                    height, width = binary_mask_slice.shape[:2]
+                    py0, py1 = expand_bounds_to_percentage(y0, y1, pct, height)
+                    px0, px1 = expand_bounds_to_percentage(x0, x1, pct, width)
+                    if pct != 100.0:
+                        pad_rect = plt.Rectangle(
+                            (px0, py0),
+                            px1 - px0,
+                            py1 - py0,
+                            fill=False,
+                            edgecolor=_rect_color,
+                            linewidth=1.5,
+                            linestyle="--",
+                        )
+                        axes[1].add_patch(pad_rect)
+                        axes[1].set_title(
+                            f"ROI X[{x0}:{x1}] Y[{y0}:{y1}] — crop {pct:g}% X[{px0}:{px1}] Y[{py0}:{py1}]"
+                        )
+                    else:
+                        axes[1].set_title(f"2D ROI Bounds: X[{x0}:{x1}], Y[{y0}:{y1}] (crop 100%)")
                 else:
                     axes[1].set_title("No foreground detected!")
 
@@ -5928,6 +6079,43 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
 
 
 _TIFF_SUFFIXES = {".tif", ".tiff"}
+
+
+def sample_tiff_names(directory: str | Path, limit: int = 200) -> list[str]:
+    """Sorted names of the first ``limit`` TIFFs found under ``directory``.
+
+    Stops walking once ``limit`` are found, so a folder of thousands of
+    timepoints (often on a network share) is not traversed and sorted in full
+    just to infer a filename pattern.
+
+    An ``OSError`` mid-walk (a network share dropping) returns what was found so
+    far instead of taking the whole setup panel down; the voxel probe beside the
+    caller already degrades the same way.
+    """
+    names: list[str] = []
+    try:
+        for p in Path(directory).rglob("*"):
+            if p.suffix.lower() in _TIFF_SUFFIXES and p.is_file():
+                names.append(p.name)
+                if len(names) >= limit:
+                    break
+    except OSError as exc:
+        logger.warning("Could not list TIFFs under %s (%s); using the %d found so far", directory, exc, len(names))
+    return sorted(names)
+
+
+#: Human-readable labels for the TIFF filename-pattern selector. The bare preset
+#: names ("named_groups_STC") say nothing about which filenames they match, which
+#: is why the control was unusable; each label carries an example instead.
+_REGEX_PRESET_LABELS = {
+    "auto": "auto — detect from these filenames (recommended)",
+    "named_groups_STC": "named_groups_STC — D9_1_T001_C0.tif",
+    "micromanager": "micromanager — img_channel000_position000_time000000_z000.tif",
+    "imagej_hyperstack": "imagej_hyperstack — SceneA_T001.tif",
+    "TC_only": "TC_only — T001_C0.tif",
+    "timepoint_per_file": "timepoint_per_file — stitched_TP100_stitched.ome.tif",
+    "custom": "custom — write the regex yourself",
+}
 # Non-TIFF image files whose presence means a directory is NOT a folder-of-TIFFs.
 # The OME-TIFF suffixes are excluded via endswith, not set membership: ".ome.tif"
 # ends with ".tif", so a plain `not in _TIFF_SUFFIXES` check would leave it here
@@ -5974,6 +6162,33 @@ def _directory_is_tiff_folder(directory: str) -> bool:
         return False
 
 
+def render_embedded_metadata_table(tiff_path: Path | None, dir_key: str) -> None:
+    """Show every field the TIFF's OME-XML carries, in an expandable table.
+
+    The voxel caption above it names where the sampling came from but not what
+    else is in the file. Channel names, objective, acquisition date, per-plane
+    timing and the provenance annotation are all embedded metadata a user needs
+    to be able to check against the acquisition — silently reading them and
+    showing none of them is how a wrong value survives a whole run.
+    """
+    if tiff_path is None:
+        return
+    from bfs2.io.tiff_folder import read_tiff_ome_summary
+
+    summary = read_tiff_ome_summary(tiff_path)
+    if not summary:
+        st.caption("No OME-XML metadata embedded in this file.")
+        return
+
+    with st.expander(f"Embedded OME metadata ({len(summary)} fields, from {tiff_path.name})"):
+        st.dataframe(
+            pd.DataFrame({"Field": list(summary.keys()), "Value": list(summary.values())}),
+            width="stretch",
+            hide_index=True,
+            key=f"tiff_ome_summary_{dir_key}",
+        )
+
+
 def render_tiff_folder_setup(directory: str, params: dict) -> bool:
     """Render the TIFF-folder configuration block.
 
@@ -5982,10 +6197,13 @@ def render_tiff_folder_setup(directory: str, params: dict) -> bool:
     ``False`` while still being configured.
     """
     from bfs2.io.tiff_folder import (
+        AUTO_REGEX,
         DEFAULT_REGEX_NAME,
         DEFAULT_REGEX_PRESETS,
         TiffFolderLayout,
         VoxelSizes,
+        infer_timepoint_regex,
+        parse_filename,
         read_tiff_voxel_sizes,
     )
 
@@ -6036,16 +6254,21 @@ def render_tiff_folder_setup(directory: str, params: dict) -> bool:
         ),
     )
 
-    # -- Regex preset / custom --
-    preset_options = list(DEFAULT_REGEX_PRESETS.keys()) + ["custom"]
+    # -- Filename pattern: auto-detect, a named preset, or a hand-written regex --
+    # The pattern says which part of a filename is the timepoint, channel, scene
+    # or z-slice. Getting it wrong used to be silent: none of the presets matched
+    # externally stitched exports, and 200 timepoints were reported as 1.
+    sample_names = sample_tiff_names(directory)
+    suggested = infer_timepoint_regex(sample_names)
+
+    preset_options = [AUTO_REGEX, *DEFAULT_REGEX_PRESETS.keys(), "custom"]
     current_regex = str(get_param(params, "tiff_filename_regex", "") or "").strip()
-    if current_regex and current_regex not in DEFAULT_REGEX_PRESETS.values():
-        preset_default = "custom"
+    if not current_regex or current_regex == AUTO_REGEX:
+        preset_default = AUTO_REGEX
+    elif current_regex in DEFAULT_REGEX_PRESETS.values():
+        preset_default = next(k for k, v in DEFAULT_REGEX_PRESETS.items() if v == current_regex)
     else:
-        preset_default = next(
-            (k for k, v in DEFAULT_REGEX_PRESETS.items() if v == current_regex),
-            DEFAULT_REGEX_NAME,
-        )
+        preset_default = "custom"
     # On preset change, clear the cached text-input value so the new preset's
     # regex appears in the box. Streamlit caches widget values by key after
     # first render and ignores the ``value=`` arg on subsequent reruns.
@@ -6055,24 +6278,69 @@ def render_tiff_folder_setup(directory: str, params: dict) -> bool:
         st.session_state.pop(_regex_input_key, None)
 
     preset_choice = st.selectbox(
-        "Filename pattern preset",
+        "Filename pattern",
         options=preset_options,
-        index=preset_options.index(preset_default) if preset_default in preset_options else 0,
+        index=preset_options.index(preset_default),
+        format_func=lambda name: _REGEX_PRESET_LABELS.get(name, name),
         key=f"tiff_regex_preset_{dir_key}",
         on_change=_clear_regex_input,
+        help=(
+            "How BFS2 reads the scene, timepoint, channel and z-slice out of each "
+            "filename.\n\n"
+            "**auto (recommended)** — works it out from the filenames in this folder. "
+            "Pick a named preset only if auto gets it wrong.\n\n"
+            "The named presets expect specific layouts:\n"
+            "- **named_groups_STC** — `D9_1_T001_C0.tif` (well, timepoint, channel)\n"
+            "- **micromanager** — `img_channel000_position000_time000000_z000.tif`\n"
+            "- **imagej_hyperstack** — `SceneA_T001.tif` (one hyperstack per timepoint)\n"
+            "- **TC_only** — `T001_C0.tif` (no scene token)\n"
+            "- **timepoint_per_file** — `stitched_TP100_stitched.ome.tif` "
+            "(one file per timepoint; channels and z live inside the file)\n\n"
+            "**custom** lets you type a regex directly."
+        ),
     )
-    default_regex_value = current_regex if preset_choice == "custom" else DEFAULT_REGEX_PRESETS[preset_choice]
-    regex_value = st.text_input(
-        "Filename regex (named groups S/T/C/Z)",
-        value=default_regex_value,
-        key=f"tiff_regex_input_{dir_key}",
-        help="Must use named groups: ?P<S>, ?P<T>, ?P<C>, optional ?P<Z>. See bfs2.io.tiff_folder for presets.",
-    )
+
+    if preset_choice == AUTO_REGEX:
+        if suggested:
+            st.success(f"Auto-detected from {len(sample_names)} filenames: `{suggested}`")
+        else:
+            st.info(
+                "Auto-detect could not read a timepoint from these filenames and will fall "
+                f"back to the `{DEFAULT_REGEX_NAME}` preset. If this folder is a timelapse, "
+                "pick a preset or write a custom pattern below."
+            )
+        regex_value = AUTO_REGEX
+    else:
+        default_regex_value = current_regex if preset_choice == "custom" else DEFAULT_REGEX_PRESETS[preset_choice]
+        if preset_choice == "custom" and not default_regex_value and suggested:
+            default_regex_value = suggested
+        regex_value = st.text_input(
+            "Filename regex (named groups S/T/C/Z)",
+            value=default_regex_value,
+            key=_regex_input_key,
+            help=(
+                "A Python regular expression with named groups: `?P<S>` scene, `?P<T>` "
+                "timepoint, `?P<C>` channel, `?P<Z>` z-slice. Every group is optional — "
+                "omit the ones your filenames do not carry. Example for "
+                "`stitched_TP100_stitched.ome.tif`: "
+                r"`^stitched_TP(?P<T>\d+)_stitched\.ome\.tif$`"
+            ),
+        )
+        if (
+            suggested
+            and preset_choice != "custom"
+            and not any(parse_filename(name, regex_value)["T"] is not None for name in sample_names[:20])
+        ):
+            st.warning(
+                f"This preset matches none of the filenames here. Auto-detect suggests "
+                f"`{suggested}` — switch the pattern to **auto**, or choose **custom** and paste it."
+            )
 
     # -- Voxel size auto-detect with override --
     # VoxelSizes: the placeholder alone fixes the type at dict[str, None],
     # which read_tiff_voxel_sizes' result then cannot be assigned to.
     detected: VoxelSizes = {"x": None, "y": None, "z": None, "source": None}
+    first_tif: Path | None = None
     try:
         # Case-insensitive TIFF probe — matches _directory_is_tiff_folder's
         # extension handling so .TIF / .TIFF acquisitions still get auto-detect.
@@ -6114,12 +6382,6 @@ def render_tiff_folder_setup(directory: str, params: dict) -> bool:
 
     seed_xy = _seed(detected.get("x") or detected.get("y"), persisted_xy)
     seed_z = _seed(detected.get("z"), persisted_z)
-    # Track whether the seed came from autodetect (vs. a user-supplied persisted
-    # value) so Apply only persists the widget value when the user actually
-    # changed it. Without this guard, the first file's voxel sizes become a
-    # forced override that flattens folders with mixed per-file metadata.
-    seeded_from_detect_xy = not persisted_xy and (detected.get("x") is not None or detected.get("y") is not None)
-    seeded_from_detect_z = not persisted_z and detected.get("z") is not None
 
     col_xy, col_z = st.columns(2)
     with col_xy:
@@ -6160,6 +6422,11 @@ def render_tiff_folder_setup(directory: str, params: dict) -> bool:
             "values are required for accurate segmentation and tracking. There are "
             "no defaults: wrong sampling silently corrupts results."
         )
+
+    # The caption above names the source but not the contents. Everything the
+    # file actually carries — channels, objective, timing, provenance — goes in
+    # the table, so it can be checked against the acquisition.
+    render_embedded_metadata_table(first_tif, dir_key)
 
     # -- Preview parse --
     if st.button("Preview parse", key=f"tiff_preview_{dir_key}"):
@@ -6202,14 +6469,16 @@ def render_tiff_folder_setup(directory: str, params: dict) -> bool:
         # storing "" for non-default presets would silently revert to
         # DEFAULT_REGEX_NAME on the next page load.
         set_param("tiff_filename_regex", regex_value)
-        # Persist voxel sizes only when the user actually edited the widget.
-        # Auto-detected values stay implicit (read from source per file at
-        # staging time) instead of being locked in as a forced override.
-        eps = 1e-9
-        if not seeded_from_detect_xy or seed_xy is None or abs(voxel_xy - seed_xy) > eps:
-            set_param("voxel_xy_um", str(voxel_xy))
-        if not seeded_from_detect_z or seed_z is None or abs(voxel_z - seed_z) > eps:
-            set_param("voxel_z_um", str(voxel_z))
+        # Persist whatever the widget shows, detected or typed. Keeping
+        # auto-detected values "implicit" meant the page displayed 0.145 and
+        # wrote nothing, so every stage went on reading whatever the CSV already
+        # held — on a project seeded from the old packaged defaults, 0.16 / 0.5.
+        # The folder's voxel size is a single value either way:
+        # tiff_folder_to_image_metadata reads it from the first file and applies
+        # it to the whole folder, so nothing is lost by writing it down.
+        set_param("voxel_xy_um", str(voxel_xy))
+        set_param("voxel_z_um", str(voxel_z))
+        set_param("anisotropy_ratio", str(voxel_z / voxel_xy))
         st.session_state[applied_key] = True
         clear_file_caches()
         st.rerun()

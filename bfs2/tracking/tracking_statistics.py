@@ -18,8 +18,9 @@ Per-nucleus per-frame row with columns:
   object_id             Segmentation label ID in this frame
   track_id              Assigned track ID (persists across frames)
   centroid_z/y/x        3D centroid coordinates
-  area                  Nucleus volume in voxels
-  volume_ratio_to_median  area / median_area_at_this_timepoint (>1.5 suggests merged nuclei)
+  area                  Nucleus volume in voxels (in every unit mode)
+  volume_um3            Nucleus volume in um^3 (when voxel sizes are known)
+  volume_ratio_to_median  area / median_area_at_this_timepoint (drops during a division wave)
   lifetime              Frames elapsed since track started
   final_age             Same as lifetime, only on the last frame of a track
   integrated_distance   Cumulative path length from track start
@@ -39,8 +40,10 @@ Per-timepoint summary with columns:
   new_object_count      Nuclei that started new tracks (no parent linkage)
   lost_object_count     Previous-frame nuclei not linked to any current nucleus
   split_object_count    Daughter nuclei from mitosis (parent_id set)
-  merged_object_count   Current nuclei that absorbed a lost neighbor
-  merged_object_ids     Semicolon-separated label IDs of merged nuclei
+  merged_object_count   Nuclei that jumped to >= 1.6x their own track's recent volume
+                        (no history: > 2x the frame median)
+  merged_object_ids     Semicolon-separated segmentation label IDs of merged nuclei
+  merged_track_ids      Semicolon-separated track IDs of merged nuclei (tracked-mask values)
   total_objects         Total nuclei at this timepoint
   position              Scene/position identifier
 """
@@ -327,6 +330,32 @@ def compute_track_statistics_gpu(
     return results
 
 
+# Merge detection (compute_frame_statistics_gpu). A merge is a jump to >= MERGE_STEP_RATIO x
+# the median of the track's previous MERGE_HISTORY_FRAMES detections, by an object that is also
+# >= MERGE_MIN_FRAME_RATIO x the frame median (so a small fragment doubling is not a merge).
+# Measured on the AICS61 lattice series: 14 of the 15 jumps >= 1.6x covered 2-3 nuclei of the
+# previous frame. Objects without history use MERGE_NO_HISTORY_RATIO x the frame median.
+MERGE_STEP_RATIO = 1.6
+MERGE_MIN_FRAME_RATIO = 1.5
+MERGE_NO_HISTORY_RATIO = 2.0
+MERGE_HISTORY_FRAMES = 3
+
+
+def _merge_ratio(n: Nucleus, median_area: float, prior_area: dict[int, float]) -> float | None:
+    """How many times its reference volume ``n`` is, when that counts as a merge; else None.
+
+    The reference is the track's recent volume (``prior_area``, keyed by ``id(n)``), or the
+    frame median when the nucleus has no history.
+    """
+    if not n.area or n.area <= 0 or median_area <= 0:
+        return None
+    before = prior_area.get(id(n))
+    if before:
+        big_jump = n.area >= MERGE_STEP_RATIO * before and n.area >= MERGE_MIN_FRAME_RATIO * median_area
+        return n.area / before if big_jump else None
+    return n.area / median_area if n.area > MERGE_NO_HISTORY_RATIO * median_area else None
+
+
 def compute_frame_statistics_gpu(
     tracks: dict[int, list[Nucleus]], timepoint_nuclei: dict[int, list[Nucleus]], use_gpu: bool = True
 ) -> dict[int, dict]:
@@ -354,6 +383,16 @@ def compute_frame_statistics_gpu(
     if not timepoints:
         return {}
 
+    # Each nucleus's reference volume: median of its track's previous detections.
+    prior_area: dict[int, float] = {}
+    for track_nuclei in tracks.values():
+        seq = sorted((n for n in track_nuclei if n.area and n.area > 0), key=lambda n: n.timepoint)
+        for i in range(1, len(seq)):
+            prior_area[id(seq[i])] = float(np.median([m.area for m in seq[max(0, i - MERGE_HISTORY_FRAMES) : i]]))
+
+    # A detection's track from the tracks dict, for one whose own track_id was never set.
+    track_of = {id(n): int(tid) for tid, track_nuclei in tracks.items() for n in track_nuclei}
+
     results = {}
 
     for t_idx, timepoint in enumerate(timepoints):
@@ -369,24 +408,29 @@ def compute_frame_statistics_gpu(
         curr_areas = [n.area for n in nuclei if n.area and n.area > 0]
         median_area = float(np.median(curr_areas)) if curr_areas else 0.0
 
-        # Volume-based merge detection (works for all timepoints including first):
-        # Nuclei with volume >= 2x population median are likely merged objects
-        # (stacked nuclei that segmentation failed to split).
-        # 1.5x is too sensitive — catches the natural upper tail of size variation.
+        # Merge detection: an object suddenly much bigger than its OWN track was just
+        # before. The frame median alone is not a stable reference -- during a division
+        # wave it fell from ~1080 to ~780 um3 on a lattice series, so every large
+        # pre-division nucleus passed "2x median": 241 flags over T195-263, of which the
+        # masks confirmed 14 real merges. Objects with no track history (first frame, a
+        # track's first detection) keep the 2x-frame-median rule.
         merged_object_ids: list[int] = []
+        merged_track_ids: list[int] = []
         merged_object_ratios: dict[int, float] = {}
-        merge_volume_threshold = 2.0 * median_area
-        if median_area > 0:
-            for n in nuclei:
-                if n.area and n.area > merge_volume_threshold and n.label_id and int(n.label_id) > 0:
-                    label = int(n.label_id)
-                    ratio = n.area / median_area
-                    merged_object_ids.append(label)
-                    merged_object_ratios[label] = round(ratio, 2)
-                    logger.info(
-                        f"  T{timepoint} merged candidate: label={label}, "
-                        f"vol={n.area}, ratio={ratio:.2f}x median ({median_area:.0f})"
-                    )
+
+        for n in nuclei:
+            ratio = _merge_ratio(n, median_area, prior_area)
+            if ratio is not None and n.label_id and int(n.label_id) > 0:
+                label = int(n.label_id)
+                merged_object_ids.append(label)
+                track_id = n.track_id if n.track_id is not None else track_of.get(id(n))
+                if track_id is not None:
+                    merged_track_ids.append(int(track_id))
+                merged_object_ratios[label] = round(ratio, 2)
+                logger.info(
+                    f"  T{timepoint} merged candidate: label={label}, track={n.track_id}, "
+                    f"vol={n.area}, {ratio:.2f}x its reference (frame median {median_area:.0f})"
+                )
 
         # Count lost objects: previous frame nuclei not referenced as parents
         lost_count = 0
@@ -404,46 +448,10 @@ def compute_frame_statistics_gpu(
                 if ref not in current_parent_refs:
                     lost_count += 1
 
-            # Proximity-based merge detection (supplements volume-based):
-            # Lost nuclei close to a matched current nucleus were likely absorbed
-            lost_prev = [
-                prev_n for prev_n in prev_nuclei if (prev_n.timepoint, prev_n.label_id) not in current_parent_refs
-            ]
-            if lost_prev and median_area > 0:
-                matched_curr = [n for n in nuclei if n.parent_object_number is not None and n.centroid]
-                if matched_curr:
-                    merge_distance = 2.0 * (3.0 * median_area / (4.0 * np.pi)) ** (1.0 / 3.0)
-                    matched_centroids = np.array([n.centroid for n in matched_curr], dtype=float)
-                    matched_labels = [int(n.label_id) for n in matched_curr]
-
-                    for lost_n in lost_prev:
-                        if not lost_n.centroid:
-                            continue
-                        dists = np.sqrt(
-                            np.sum((matched_centroids - np.array(lost_n.centroid, dtype=float)) ** 2, axis=1)
-                        )
-                        min_idx = int(np.argmin(dists))
-                        if dists[min_idx] < merge_distance:
-                            merged_label = matched_labels[min_idx]
-                            if merged_label > 0 and merged_label not in merged_object_ids:
-                                # Only flag proximity merge if absorber is above volume threshold
-                                absorber_area = next(
-                                    (n.area for n in matched_curr if int(n.label_id) == merged_label), None
-                                )
-                                if absorber_area and absorber_area > merge_volume_threshold:
-                                    ratio = absorber_area / median_area
-                                    merged_object_ids.append(merged_label)
-                                    merged_object_ratios[merged_label] = round(ratio, 2)
-                                    logger.info(
-                                        f"  T{timepoint} proximity merge: label={merged_label}, "
-                                        f"vol={absorber_area}, ratio={ratio:.2f}x median, "
-                                        f"absorbed lost label={lost_n.label_id} (dist={dists[min_idx]:.1f})"
-                                    )
-
         if merged_object_ids:
             logger.info(
                 f"T{timepoint}: {len(merged_object_ids)} merged objects detected "
-                f"(threshold=2.0x median, median_vol={median_area:.0f})"
+                f"(>= {MERGE_STEP_RATIO}x own track history, median_vol={median_area:.0f})"
             )
 
         results[timepoint] = {
@@ -453,6 +461,7 @@ def compute_frame_statistics_gpu(
             "split_object_count": split_count,
             "merged_object_count": len(merged_object_ids),
             "merged_object_ids": ";".join(str(x) for x in merged_object_ids) if merged_object_ids else "",
+            "merged_track_ids": ";".join(str(x) for x in merged_track_ids) if merged_track_ids else "",
             "merged_object_ratios": merged_object_ratios,
             "total_objects": len(nuclei),
         }
@@ -464,6 +473,7 @@ def generate_statistics_dataframe(
     track_stats: dict[int, dict],
     position_id: str = "",
     units: str = "voxel",
+    voxel_volume_um3: float | None = None,
 ):
     """Generate per-object tracking statistics as a DataFrame.
 
@@ -475,6 +485,9 @@ def generate_statistics_dataframe(
         Position identifier.
     units : str
         Unit label for distance columns (e.g. "voxel" or "um").
+    voxel_volume_um3 : float | None
+        Physical volume of one voxel. When given, a ``volume_um3`` column is added;
+        ``area`` stays a voxel count in every unit mode.
 
     Returns
     -------
@@ -494,6 +507,8 @@ def generate_statistics_dataframe(
 
     df = pd.DataFrame(rows)
     df["units"] = units
+    if voxel_volume_um3 and voxel_volume_um3 > 0 and "area" in df.columns:
+        df["volume_um3"] = (df["area"].astype(float) * voxel_volume_um3).round(2)
 
     # Ensure column order matches CellProfiler convention
     column_order = [
@@ -505,6 +520,7 @@ def generate_statistics_dataframe(
         "centroid_y",
         "centroid_x",
         "area",
+        "volume_um3",
         "volume_ratio_to_median",
         "lifetime",
         "final_age",

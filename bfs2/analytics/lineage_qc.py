@@ -428,9 +428,12 @@ def summarize_frame_statistics(frame_rows: list[dict], top_n: int = 15) -> dict:
     (with ``merged_object_ids``), and ``total_objects``. Semantics matter:
 
     - ``merged_object_count`` is the authoritative **under-segmentation** signal —
-      objects whose volume is ≥2× the frame median or that absorbed a lost neighbor
+      objects that jumped to ≥1.6× their own track's recent volume (and ≥1.5× the
+      frame median), or, for a detection with no track history (first frame, a newly
+      started track), exceed 2× the frame median
       (``tracking_statistics.compute_frame_statistics_gpu``); ``merged_object_ids``
-      are the offending ``_cp_masks.tif`` label ids, for localization.
+      are the offending ``_cp_masks.tif`` label ids and ``merged_track_ids`` the
+      tracked-mask ids, for localization.
     - ``split_object_count`` is **NOT over-segmentation** — it counts objects that
       carry a ``parent_id`` (division daughters + relabel children). Over-segmentation
       is not directly counted here; it surfaces as *parentless* track births
@@ -672,9 +675,11 @@ def _markdown_report(report: dict) -> str:
             "",
             "## Frame-level segmentation stability (authoritative tracker counts)",
             "From the tracker's own `frame_statistics.csv`. The key segmentation-error "
-            "signal is **MERGED** (under-segmentation): objects ≥2× the frame-median volume "
-            "or that absorbed a lost neighbor — `merged_object_ids` are the offending mask "
-            "labels. **Over-segmentation is not directly counted here**; it surfaces as "
+            "signal is **MERGED** (under-segmentation): objects that jumped to ≥1.6× their own "
+            "track's recent volume (and ≥1.5× the frame median); a detection with no track "
+            "history (first frame, newly started track) is flagged instead when it exceeds 2× "
+            "the frame median — `merged_object_ids` are the offending mask labels. "
+            "**Over-segmentation is not directly counted here**; it surfaces as "
             "*parentless* track births in the Track accounting above. NOTE: "
             "`split_object_count` counts parent-linked objects (division daughters + "
             "relabels), it is **not** an over-segmentation count. Under-segmentation is a "

@@ -22,6 +22,7 @@ Errors from background writes are never dropped: they surface on the next
 
 from __future__ import annotations
 
+import io
 import logging
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -38,6 +39,22 @@ except ImportError:  # pragma: no cover - tifffile is a core dep
 # zstd level 3 = the benchmark sweet spot (fast + ~3× smaller than LZW on masks).
 DEFAULT_COMPRESSION = "zstd"
 DEFAULT_COMPRESSIONARGS: dict[str, Any] = {"level": 3}
+
+
+def _write_whole(path: str | Path, data, **kwargs: Any) -> None:
+    """Encode in memory, then write the finished file in ONE call.
+
+    tifffile writing straight to a path issues one small write per strip -- ~5,600 for a
+    1.4 GB label volume -- and over the WSL drvfs mount each is a round trip: measured
+    ~1.3 s per mask against ~0.4 s for the same bytes written at once. The bytes are
+    identical either way; only the number of filesystem calls changes.
+    """
+    buf = io.BytesIO()
+    tifffile.imwrite(buf, data, **kwargs)
+    # Release the buffer view explicitly: a view outliving the BytesIO makes its
+    # finaliser raise BufferError, which pytest then reports against unrelated tests.
+    with buf.getbuffer() as view:
+        Path(path).write_bytes(view)
 
 
 def imwrite(
@@ -58,14 +75,14 @@ def imwrite(
         raise RuntimeError("tifffile is required to write TIFFs but is not installed")
     args = DEFAULT_COMPRESSIONARGS if compressionargs is None else compressionargs
     try:
-        tifffile.imwrite(str(path), data, compression=compression, compressionargs=args, **kwargs)
+        _write_whole(path, data, compression=compression, compressionargs=args, **kwargs)
     except Exception as exc:  # noqa: BLE001 - degrade the codec, never fail the write on availability
         logger.warning("TIFF write with compression=%s failed (%s); falling back to LZW", compression, exc)
         try:
-            tifffile.imwrite(str(path), data, compression="lzw", **kwargs)
+            _write_whole(path, data, compression="lzw", **kwargs)
         except Exception as exc2:  # noqa: BLE001 - LZW needs imagecodecs too; degrade to uncompressed
             logger.warning("LZW fallback also failed (%s); writing uncompressed", exc2)
-            tifffile.imwrite(str(path), data, **kwargs)
+            _write_whole(path, data, **kwargs)
 
 
 class AsyncTiffWriter:

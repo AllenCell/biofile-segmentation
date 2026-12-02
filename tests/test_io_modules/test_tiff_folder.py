@@ -9,16 +9,22 @@ import pytest
 import tifffile
 
 from bfs2.io.tiff_folder import (
+    AUTO_REGEX,
     DEFAULT_REGEX_NAME,
     DEFAULT_REGEX_PRESETS,
     TiffFolderLayout,
+    infer_timepoint_regex,
     load_zstack_from_tiff_folder,
     parse_filename,
     read_tiff_axis_sizes,
     read_tiff_channel_names,
+    read_tiff_ome_summary,
     read_tiff_time_interval_ms,
     read_tiff_voxel_sizes,
+    resolve_absolute_timepoint,
+    resolve_regex,
     scan_tiff_folder,
+    summarize_ome_xml,
     tiff_folder_to_image_metadata,
 )
 
@@ -468,6 +474,18 @@ class TestLoadZstackFromTiffFolder:
         # The stacker squeezes single-z files; expect shape (3, 8, 8).
         assert vol.shape == (3, 8, 8)
 
+    def test_per_z_files_clamp_a_negative_z_stop_like_the_hyperstack_path(self, tmp_path: Path):
+        """A negative z stop selects nothing, as it does for a hyperstack.
+
+        Unclamped, pandas read the stop from the end: (0, -1) returned the first
+        two of three planes, where the hyperstack branch returns no planes.
+        """
+        for z in (0, 1, 2):
+            _write_zstack(tmp_path / f"T001_C0_Z{z:02d}.tif", z=1, y=8, x=8)
+        layout = TiffFolderLayout(kind="single_scene")
+        vol = load_zstack_from_tiff_folder(tmp_path, scene_idx=0, t=1, c=0, layout=layout, z_range=(0, -1))
+        assert vol is None
+
     def test_no_match_returns_none(self, tmp_path: Path):
         _write_zstack(tmp_path / "T001_C0.tif")
         layout = TiffFolderLayout(kind="single_scene")
@@ -642,3 +660,504 @@ class TestUnreadableFileDoesNotRaiseFromHandler:
         assert not isinstance(exc_info.value, UnboundLocalError), (
             "the unbound-local regression is back; the reader should surface a TIFF read error"
         )
+
+
+class TestInferTimepointRegex:
+    """Filename-pattern inference — the fix for the silent 200 -> 1 collapse.
+
+    The shipped presets matched none of the externally stitched lattice exports,
+    and ``scan_tiff_folder`` kept the unmatched files under ``single_scene``, so a
+    200-timepoint acquisition was reported as one timepoint with nothing logged.
+    """
+
+    @pytest.mark.unit
+    def test_infers_the_pattern_of_stitched_lattice_exports(self):
+        """Test that the real stitched filenames yield a working T pattern."""
+        names = [f"stitched_TP{tp}_stitched.ome.tif" for tp in range(100, 105)]
+
+        regex = infer_timepoint_regex(names)
+
+        assert regex == r"^stitched_TP(?P<T>\d+)_stitched\.ome\.tif$"
+        assert [parse_filename(n, regex)["T"] for n in names] == [100, 101, 102, 103, 104]
+
+    @pytest.mark.unit
+    def test_infers_a_pattern_with_no_axis_token_at_all(self):
+        """Test that a plain numbered series is read as one file per timepoint."""
+        regex = infer_timepoint_regex(["frame_0001.tif", "frame_0002.tif", "frame_0003.tif"])
+
+        assert regex is not None
+        assert parse_filename("frame_0002.tif", regex)["T"] == 2
+
+    @pytest.mark.unit
+    def test_refuses_a_per_z_slice_folder(self):
+        """Test that a varying Z run is never mistaken for the time axis.
+
+        ``T001_C0_Z00.tif`` ... varies only its Z number. Claiming it as T turns
+        one z-stack into a three-timepoint series.
+        """
+        names = [f"T001_C0_Z{z:02d}.tif" for z in range(3)]
+
+        assert infer_timepoint_regex(names) is None
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize(
+        "names",
+        [
+            pytest.param(["a_C0.tif", "a_C1.tif"], id="channel_token"),
+            pytest.param(["Pos0_x.tif", "Pos1_x.tif"], id="position_token"),
+            pytest.param(["well01.tif", "well02.tif"], id="well_token"),
+            pytest.param(["plate_S0_C0_T0001.tif", "plate_S1_C0_T0001.tif"], id="scene_token"),
+            pytest.param(["stackZ01.tif", "stackZ02.tif"], id="camel_case_z_token"),
+        ],
+    )
+    def test_refuses_runs_labelled_as_another_axis(self, names):
+        """Test that channel, position and well tokens are never read as time."""
+        assert infer_timepoint_regex(names) is None
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("stem", ["frames_", "sync_", "plates_"])
+    def test_a_word_ending_in_an_axis_letter_is_not_an_axis_token(self, stem):
+        """Test that only a whole token, not a word's last letter, names an axis."""
+        regex = infer_timepoint_regex([f"{stem}0001.tif", f"{stem}0002.tif"])
+
+        assert regex is not None
+        assert parse_filename(f"{stem}0002.tif", regex)["T"] == 2
+
+    @pytest.mark.unit
+    def test_picks_the_time_hinted_run_when_two_vary(self):
+        """Test that a time token disambiguates two independently varying numbers."""
+        names = ["scan_T001_off0.tif", "scan_T002_off1.tif", "scan_T003_off2.tif"]
+
+        regex = infer_timepoint_regex(names)
+
+        assert regex is not None
+        assert parse_filename("scan_T002_off1.tif", regex)["T"] == 2
+
+    @pytest.mark.unit
+    def test_refuses_when_two_runs_vary_with_no_time_hint(self):
+        """Test that an ambiguous folder yields None rather than a guessed axis."""
+        names = ["a1_b1.tif", "a2_b2.tif", "a3_b3.tif"]
+
+        assert infer_timepoint_regex(names) is None
+
+    @pytest.mark.unit
+    def test_refuses_mixed_naming(self):
+        """Test that filenames of different shapes are not forced into one pattern."""
+        assert infer_timepoint_regex(["stitched_TP100.tif", "other_file_2.ome.tif"]) is None
+
+    @pytest.mark.unit
+    def test_refuses_a_single_file(self):
+        """Test that one filename cannot establish which number varies."""
+        assert infer_timepoint_regex(["stitched_TP100_stitched.ome.tif"]) is None
+
+    @pytest.mark.unit
+    def test_refuses_names_with_no_digits(self):
+        """Test that names carrying no number yield None."""
+        assert infer_timepoint_regex(["alpha.tif", "beta.tif"]) is None
+
+
+class TestResolveRegex:
+    """``auto`` resolution, including its fallback."""
+
+    @pytest.mark.unit
+    def test_resolves_auto_from_the_filenames(self):
+        """Test that AUTO_REGEX becomes the inferred pattern."""
+        names = ["stitched_TP100_x.ome.tif", "stitched_TP101_x.ome.tif"]
+
+        assert resolve_regex(AUTO_REGEX, names) == r"^stitched_TP(?P<T>\d+)_x\.ome\.tif$"
+
+    @pytest.mark.unit
+    def test_falls_back_to_the_default_preset_when_inference_declines(self):
+        """Test that an un-inferable folder keeps the previous default behaviour."""
+        names = [f"T001_C0_Z{z:02d}.tif" for z in range(3)]
+
+        assert resolve_regex(AUTO_REGEX, names) == DEFAULT_REGEX_PRESETS[DEFAULT_REGEX_NAME]
+
+    @pytest.mark.unit
+    def test_passes_an_explicit_regex_through_untouched(self):
+        """Test that a user-supplied pattern is never second-guessed."""
+        explicit = r"^my_(?P<T>\d+)\.tif$"
+
+        assert resolve_regex(explicit, ["anything.tif"]) == explicit
+
+
+class TestCollapsedTimelapseIsRejected:
+    """A many-file folder must never be reported as a single timepoint."""
+
+    @pytest.mark.unit
+    def test_many_files_that_match_nothing_raise_with_a_working_pattern(self, tmp_path: Path):
+        """Test that the old default preset now fails loudly and suggests the fix."""
+        for tp in range(100, 105):
+            _write_zstack(tmp_path / f"stitched_TP{tp}_stitched.ome.tif", z=2, y=4, x=4)
+        layout = TiffFolderLayout(regex=DEFAULT_REGEX_PRESETS[DEFAULT_REGEX_NAME])
+
+        with pytest.raises(ValueError, match="resolved to a single timepoint"):
+            tiff_folder_to_image_metadata(tmp_path, layout)
+
+    @pytest.mark.unit
+    def test_the_error_names_the_pattern_that_would_work(self, tmp_path: Path):
+        """Test that the message hands the user a copy-and-paste regex."""
+        for tp in range(100, 103):
+            _write_zstack(tmp_path / f"stitched_TP{tp}_stitched.ome.tif", z=2, y=4, x=4)
+        layout = TiffFolderLayout(regex=DEFAULT_REGEX_PRESETS[DEFAULT_REGEX_NAME])
+
+        with pytest.raises(ValueError) as excinfo:
+            tiff_folder_to_image_metadata(tmp_path, layout)
+
+        assert repr(r"^stitched_TP(?P<T>\d+)_stitched\.ome\.tif$") in str(excinfo.value)
+
+    @pytest.mark.unit
+    def test_the_default_layout_reads_the_series_instead_of_collapsing_it(self, tmp_path: Path):
+        """Test that the default layout now reports every timepoint.
+
+        Before the fix this returned ``n_timepoints == 1`` for any number of
+        files, with no warning.
+        """
+        for tp in range(100, 106):
+            _write_zstack(tmp_path / f"stitched_TP{tp}_stitched.ome.tif", z=2, y=4, x=4)
+
+        # Voxel sizes are supplied because the synthetic files carry none and
+        # tiff_folder_to_image_metadata refuses to invent them.
+        meta = tiff_folder_to_image_metadata(tmp_path, TiffFolderLayout(voxel_xy_um=0.1, voxel_z_um=0.5))
+
+        assert meta.n_timepoints == 6
+
+    @pytest.mark.unit
+    def test_a_single_unmatched_file_is_still_allowed(self, tmp_path: Path):
+        """Test that a genuine one-file folder is not rejected as a collapsed series."""
+        _write_zstack(tmp_path / "just_one_stack.tif", z=3, y=4, x=4)
+
+        meta = tiff_folder_to_image_metadata(tmp_path, TiffFolderLayout(voxel_xy_um=0.1, voxel_z_um=0.5))
+
+        assert meta.n_timepoints == 1
+
+
+class TestSummarizeOmeXml:
+    """The Load Data metadata table's data source.
+
+    A caption saying "voxel autodetected from ome_xml" names the source but not
+    the contents, so an embedded value nobody can see cannot be checked against
+    the acquisition it claims to describe.
+    """
+
+    #: Trimmed from a real patched lattice timepoint.
+    OME = (
+        '<OME xmlns="http://www.openmicroscopy.org/Schemas/OME/2016-06" '
+        'Creator="BFS2 embed_czi_metadata_in_tiffs.py 1.0">'
+        '<Instrument ID="Instrument:0">'
+        '<Microscope Model="Lattice Lightsheet"/>'
+        '<Objective Model="Objective Observation" ID="Objective:0" Immersion="Water" '
+        'LensNA="1.0" NominalMagnification="44.83"/>'
+        "</Instrument>"
+        '<Image ID="Image:0">'
+        "<AcquisitionDate>2026-06-27T00:06:56.490252Z</AcquisitionDate>"
+        '<ObjectiveSettings ID="Objective:0" Medium="Water" RefractiveIndex="1.33"/>'
+        '<Pixels ID="Pixels:0" DimensionOrder="XYZCT" Type="uint16" SizeX="1426" SizeY="1400" '
+        'SizeZ="951" SizeC="2" SizeT="1" PhysicalSizeX="0.145" PhysicalSizeXUnit="&#181;m" '
+        'PhysicalSizeZ="0.145" PhysicalSizeZUnit="&#181;m" TimeIncrement="309.487" TimeIncrementUnit="s">'
+        '<Channel ID="Channel:0:0" Name="TL" EmissionWavelength="597.0" AcquisitionMode="Other"/>'
+        '<Channel ID="Channel:0:1" Name="EGFP" EmissionWavelength="524.0"/>'
+        '<TiffData IFD="0" PlaneCount="1902"/>'
+        '<Plane TheZ="0" TheT="0" TheC="0" DeltaT="299.8" ExposureTime="10.0"/>'
+        "</Pixels></Image>"
+        '<StructuredAnnotations><MapAnnotation ID="Annotation:0"><Value>'
+        '<M K="Channel0.ZenAcquisitionMode">LatticeLightsheet</M>'
+        '<M K="MeasuredIntervalMeanSeconds">309.4872</M>'
+        "</Value></MapAnnotation></StructuredAnnotations></OME>"
+    )
+
+    @pytest.mark.unit
+    def test_reports_calibration_and_timing(self):
+        """Test that voxel size and time increment appear with their units."""
+        summary = summarize_ome_xml(self.OME)
+
+        assert summary["Voxel X"] == "0.145 µm"
+        assert summary["Voxel Z"] == "0.145 µm"
+        assert summary["Time increment"] == "309.487 s"
+        assert summary["Size"] == "X=1426, Y=1400, Z=951, C=2, T=1"
+
+    @pytest.mark.unit
+    def test_reports_channels_objective_and_acquisition_date(self):
+        """Test that identity fields reach the table, not just geometry."""
+        summary = summarize_ome_xml(self.OME)
+
+        assert "Name=TL" in summary["Channel 0"]
+        assert "Name=EGFP" in summary["Channel 1"]
+        assert "NominalMagnification=44.83" in summary["Objective"]
+        assert summary["Microscope"] == "Lattice Lightsheet"
+        assert summary["Refractive index"] == "1.33"
+        assert summary["Acquisition date"].startswith("2026-06-27")
+
+    @pytest.mark.unit
+    def test_reports_per_plane_timing(self):
+        """Test that the measured DeltaT of this timepoint is shown."""
+        summary = summarize_ome_xml(self.OME)
+
+        assert "DeltaT=299.8" in summary["Plane C0"]
+        assert "ExposureTime=10.0" in summary["Plane C0"]
+
+    @pytest.mark.unit
+    def test_reports_the_provenance_annotation(self):
+        """Test that MapAnnotation entries surface, including what OME could not express.
+
+        ``LatticeLightsheet`` is not an OME AcquisitionMode and is written to the
+        Channel as ``Other``; the annotation is the only place it survives.
+        """
+        summary = summarize_ome_xml(self.OME)
+
+        assert summary["Channel0.ZenAcquisitionMode"] == "LatticeLightsheet"
+        assert summary["MeasuredIntervalMeanSeconds"] == "309.4872"
+        assert summary["Creator"].startswith("BFS2 embed_czi_metadata_in_tiffs.py")
+
+    @pytest.mark.unit
+    def test_unparseable_xml_yields_an_empty_summary(self):
+        """Test that a malformed description cannot take the page down."""
+        assert summarize_ome_xml("<not<valid>") == {}
+
+    @pytest.mark.unit
+    def test_read_tiff_ome_summary_returns_empty_for_a_plain_tiff(self, tmp_path: Path):
+        """Test that a TIFF with no OME-XML yields an empty summary, not an error."""
+        path = tmp_path / "plain.tif"
+        tifffile.imwrite(path, np.zeros((4, 4), dtype=np.uint16))
+
+        assert read_tiff_ome_summary(path) == {}
+
+
+class TestResolveAbsoluteTimepoint:
+    """Logical 1..N timepoints mapped onto whatever the filenames number.
+
+    The preview/crop and filelist paths count 1..N. A stitched series numbered
+    TP100..TP299 has no ``T=1``, so passing the logical index straight through
+    matched nothing: ``load_zstack_from_tiff_folder`` logged "no files match
+    scene=0 t=1 c=1" and the histogram reported "Could not load volume".
+    """
+
+    @staticmethod
+    def _folder(tmp_path: Path, first: int, count: int) -> Path:
+        for tp in range(first, first + count):
+            _write_zstack(tmp_path / f"stitched_TP{tp}_stitched.ome.tif", z=2, y=4, x=4)
+        return tmp_path
+
+    @pytest.mark.unit
+    def test_maps_logical_one_to_the_first_filename_timepoint(self, tmp_path: Path):
+        """Test that logical 1 resolves to TP100, not to a non-existent T=1."""
+        df = scan_tiff_folder(self._folder(tmp_path, 100, 5), TiffFolderLayout())
+
+        assert resolve_absolute_timepoint(df, 0, 1) == 100
+        assert resolve_absolute_timepoint(df, 0, 2) == 101
+        assert resolve_absolute_timepoint(df, 0, 5) == 104
+
+    @pytest.mark.unit
+    def test_is_a_no_op_when_filenames_already_start_at_one(self, tmp_path: Path):
+        """Test that the existing T001.. convention is unchanged."""
+        for tp in range(1, 4):
+            _write_zstack(tmp_path / f"T{tp:03d}_C0.tif", z=2, y=4, x=4)
+        df = scan_tiff_folder(tmp_path, TiffFolderLayout(kind="single_scene"))
+
+        assert [resolve_absolute_timepoint(df, 0, t) for t in (1, 2, 3)] == [1, 2, 3]
+
+    @pytest.mark.unit
+    def test_out_of_range_yields_a_value_that_matches_nothing(self, tmp_path: Path):
+        """Test that overshooting returns no volume rather than clamping to the last frame.
+
+        Clamping would silently hand back the final timepoint repeated, which is
+        exactly the failure the hyperstack reader documents as unacceptable.
+        """
+        df = scan_tiff_folder(self._folder(tmp_path, 100, 3), TiffFolderLayout())
+
+        resolved = resolve_absolute_timepoint(df, 0, 99)
+
+        assert resolved not in set(df["t"].dropna().astype(int))
+
+    @pytest.mark.unit
+    def test_passes_through_when_filenames_carry_no_timepoint(self, tmp_path: Path):
+        """Test that a folder whose files hold T internally keeps the logical index.
+
+        The hyperstack reader applies its own 1-based convention to that value.
+        """
+        _write_zstack(tmp_path / "only_one_stack.tif", z=3, y=4, x=4)
+        df = scan_tiff_folder(tmp_path, TiffFolderLayout(kind="single_scene"))
+
+        assert resolve_absolute_timepoint(df, 0, 7) == 7
+
+    @pytest.mark.unit
+    def test_loading_the_first_timepoint_through_the_mapping_returns_a_volume(self, tmp_path: Path):
+        """Test the end-to-end path the histogram uses: logical 0 -> a real volume."""
+        folder = self._folder(tmp_path, 100, 4)
+        layout = TiffFolderLayout()
+        df = scan_tiff_folder(folder, layout)
+
+        # What _load_tiff_folder_zstack now does: 0-based preview index -> 1-based
+        # logical -> absolute filename T.
+        absolute = resolve_absolute_timepoint(df, 0, 0 + 1)
+        volume = load_zstack_from_tiff_folder(folder, scene_idx=0, t=absolute, c=0, layout=layout, df=df)
+
+        assert volume is not None
+        assert volume.shape[-2:] == (4, 4)
+
+
+class TestTimepointLabels:
+    """The timepoint numbers the filenames encode, reported alongside the count.
+
+    ``tp_range`` and the filelist's tp_start/tp_end count 1..N positionally, so a
+    correct "1-200" looks wrong next to files named TP100..TP299. Reporting the
+    encoded labels makes the two schemes visible instead of implicit.
+    """
+
+    @pytest.mark.unit
+    def test_labels_report_the_encoded_timepoint_numbers(self, tmp_path: Path):
+        """Test that a TP100.. series reports its real numbering, not 1..N."""
+        for tp in range(100, 105):
+            _write_zstack(tmp_path / f"stitched_TP{tp}_stitched.ome.tif", z=2, y=4, x=4)
+
+        meta = tiff_folder_to_image_metadata(tmp_path, TiffFolderLayout(voxel_xy_um=0.1, voxel_z_um=0.5))
+
+        assert meta.n_timepoints == 5
+        assert meta.timepoint_labels == [100, 101, 102, 103, 104]
+
+    @pytest.mark.unit
+    def test_labels_are_none_when_filenames_carry_no_timepoint(self, tmp_path: Path):
+        """Test that a folder with no timepoint token reports None, not [0]."""
+        _write_zstack(tmp_path / "single_stack.tif", z=3, y=4, x=4)
+
+        meta = tiff_folder_to_image_metadata(tmp_path, TiffFolderLayout(voxel_xy_um=0.1, voxel_z_um=0.5))
+
+        assert meta.timepoint_labels is None
+
+
+class TestZRangeRead:
+    """Decode only the crop's Z planes instead of the whole stack.
+
+    Staging read all 951 planes and then sliced to 702, decompressing a quarter
+    of the volume purely to discard it — and the read is ~80% of a staged file's
+    cost. The restricted read must be byte-identical to the slice it replaces.
+    """
+
+    @staticmethod
+    def _hyperstack(tmp_path: Path, n_z: int = 10, n_c: int = 2) -> Path:
+        folder = tmp_path / "stitched"
+        folder.mkdir()
+        rng = np.random.default_rng(5)
+        vol = rng.integers(0, 500, size=(n_c, n_z, 6, 7), dtype=np.uint16)
+        tifffile.imwrite(
+            folder / "stitched_TP100_stitched.ome.tif",
+            vol,
+            photometric="minisblack",
+            metadata={"axes": "CZYX"},
+            ome=True,
+        )
+        return folder
+
+    @pytest.mark.unit
+    def test_z_range_matches_reading_everything_then_slicing(self, tmp_path: Path):
+        """Test that the restricted read equals full[z0:z1], exactly."""
+        folder = self._hyperstack(tmp_path)
+        layout = TiffFolderLayout(kind="single_scene")
+        df = scan_tiff_folder(folder, layout)
+
+        full = load_zstack_from_tiff_folder(folder, scene_idx=0, t=100, c=1, layout=layout, df=df)
+        sub = load_zstack_from_tiff_folder(folder, scene_idx=0, t=100, c=1, layout=layout, df=df, z_range=(2, 7))
+
+        assert sub.shape == (5, 6, 7)
+        np.testing.assert_array_equal(sub, full[2:7])
+
+    @pytest.mark.unit
+    def test_z_range_selects_the_right_channel(self, tmp_path: Path):
+        """Test that restricting Z does not disturb channel selection."""
+        folder = self._hyperstack(tmp_path)
+        layout = TiffFolderLayout(kind="single_scene")
+        df = scan_tiff_folder(folder, layout)
+
+        c0 = load_zstack_from_tiff_folder(folder, scene_idx=0, t=100, c=0, layout=layout, df=df, z_range=(1, 4))
+        c1 = load_zstack_from_tiff_folder(folder, scene_idx=0, t=100, c=1, layout=layout, df=df, z_range=(1, 4))
+
+        assert c0.shape == c1.shape == (3, 6, 7)
+        assert not np.array_equal(c0, c1)
+
+    @pytest.mark.unit
+    def test_a_z_range_beyond_the_stack_is_clamped(self, tmp_path: Path):
+        """Test that an over-long range yields the available planes, not an error."""
+        folder = self._hyperstack(tmp_path, n_z=10)
+        layout = TiffFolderLayout(kind="single_scene")
+        df = scan_tiff_folder(folder, layout)
+
+        sub = load_zstack_from_tiff_folder(folder, scene_idx=0, t=100, c=1, layout=layout, df=df, z_range=(5, 999))
+
+        assert sub.shape == (5, 6, 7)
+
+    @pytest.mark.unit
+    def test_an_empty_z_range_returns_none(self, tmp_path: Path):
+        """Test that a range selecting no planes reports no data rather than an empty array."""
+        folder = self._hyperstack(tmp_path)
+        layout = TiffFolderLayout(kind="single_scene")
+        df = scan_tiff_folder(folder, layout)
+
+        assert (
+            load_zstack_from_tiff_folder(folder, scene_idx=0, t=100, c=1, layout=layout, df=df, z_range=(50, 60))
+            is None
+        )
+
+    @pytest.mark.unit
+    def test_no_z_range_is_unchanged(self, tmp_path: Path):
+        """Test that omitting z_range still returns the whole stack."""
+        folder = self._hyperstack(tmp_path, n_z=10)
+        layout = TiffFolderLayout(kind="single_scene")
+        df = scan_tiff_folder(folder, layout)
+
+        assert load_zstack_from_tiff_folder(folder, scene_idx=0, t=100, c=1, layout=layout, df=df).shape == (10, 6, 7)
+
+
+@pytest.mark.unit
+def test_scan_exposes_the_resolved_pattern_not_the_auto_sentinel(tmp_path):
+    """The collapse error is the user's only diagnostic, and `auto` is not a
+    pattern they can inspect or correct. scan_tiff_folder resolves AUTO_REGEX to a
+    concrete pattern but kept it local, so the message read
+    "the filename pattern 'auto' captured no T, C or Z"."""
+    from bfs2.io.tiff_folder import AUTO_REGEX, TiffFolderLayout, scan_tiff_folder
+
+    for t in range(3):
+        (tmp_path / f"stitched_TP{100 + t}_stitched.ome.tif").write_bytes(b"")
+
+    df = scan_tiff_folder(tmp_path, TiffFolderLayout(regex=AUTO_REGEX))
+    resolved = df.attrs.get("resolved_regex")
+    assert resolved is not None, "the resolved pattern must be exposed to callers"
+    assert resolved != AUTO_REGEX, f"still the sentinel: {resolved!r}"
+
+
+@pytest.mark.unit
+def test_require_channel_select_refuses_the_whole_file_fallback(tmp_path):
+    """A declared multi-channel file the hyperstack reader cannot index must not
+    fall through to the plain reader.
+
+    `_load_plain_tiff_zyx_local` reads the file WHOLE -- it honours neither `c`
+    nor `z_range`. The staging path then wrote every channel under one C label
+    AND kept the full Z extent, with the result indistinguishable downstream from
+    a correctly channel-selected, Z-cropped stack.
+    """
+    import numpy as np
+    import tifffile
+
+    from bfs2.io.tiff_folder import TiffFolderLayout, load_zstack_from_tiff_folder, scan_tiff_folder
+
+    # 6 pages, written as a plain stack (no axes metadata), while the FILENAME
+    # declares two channels -- the shape the hyperstack reader declines.
+    path = tmp_path / "sample_S0_C0_T0001.tif"
+    tifffile.imwrite(path, np.zeros((6, 4, 5), dtype=np.uint16), photometric="minisblack")
+
+    layout = TiffFolderLayout(regex=r"^(?P<scene>.+_S\d+)_C(?P<c>\d+)_T(?P<t>\d+)")
+    df = scan_tiff_folder(tmp_path, layout)
+
+    lenient = load_zstack_from_tiff_folder(tmp_path, scene_idx=0, t=1, c=0, layout=layout, df=df, z_range=(0, 2))
+    assert lenient is not None and lenient.shape[0] == 6, "the fallback reads the file whole, ignoring z_range"
+
+    strict = load_zstack_from_tiff_folder(
+        tmp_path,
+        scene_idx=0,
+        t=1,
+        c=0,
+        layout=layout,
+        df=df,
+        z_range=(0, 2),
+        require_channel_select=True,
+    )
+    assert strict is None, "a caller that needs a real channel selection must get a read failure, not a guess"

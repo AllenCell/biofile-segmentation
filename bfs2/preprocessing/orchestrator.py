@@ -246,20 +246,46 @@ def _channel_name_to_index_map(params: dict) -> dict[str, int]:
 
 
 def is_raw_format(path: Path | str) -> bool:
-    """Check if path is a raw image format that needs BioIO extraction."""
-    path_str = str(path).lower()
+    """True when ``path`` is read through a BioIO reader rather than as a TIFF folder.
+
+    Delegates the extension question to :mod:`bfs2.io.formats`, the single source
+    of truth. The hardcoded ``[".nd2", ".czi", ".zarr"]`` this replaces recognised
+    3 of the 45 extensions BFS2 advertises, and the preprocessing dispatcher falls
+    through to the TIFF-folder branch on a False:
+
+    * ``.sldy`` is a DIRECTORY bundle, so ``input_path.is_dir()`` matched and a
+      Slidebook dataset was scanned as though it were a folder of TIFFs.
+    * ``.lif`` / ``.dv`` / ``.ims`` matched neither branch and raised ValueError,
+      so two shipped readers could not preprocess at all.
+
+    Every reader-backed input therefore reaches the same mature single-file path,
+    and adding a reader does not silently create a second-class route.
+
+    TIFFs are deliberately excluded: a folder of TIFFs (or a single TIFF) is a
+    distinct input SHAPE with its own staging path, not a reader format. The
+    ``.ome.tif`` family ends in ``.tif``, so it is excluded by suffix family
+    rather than by set difference.
+    """
+    from ..io.formats import is_directory_format, is_supported_image_path
+
+    path_str = str(path)
 
     # URLs are always raw format (OME-ZARR)
-    if path_str.startswith(("http://", "https://", "s3://", "gs://")):
+    if path_str.lower().startswith(("http://", "https://", "s3://", "gs://")):
         return True
 
     # Check for zarr directory (handles paths like .zarr/0 where suffix is not .zarr)
-    if is_zarr_directory(str(path)):
+    if is_zarr_directory(path_str):
         return True
 
-    # Check file extension
-    suffix = Path(path_str).suffix.lower()
-    return suffix in [".nd2", ".czi", ".zarr"]
+    # Directory-shaped reader formats (.zarr, .ome.zarr, .sldy) are reader inputs,
+    # NOT TIFF folders — this test must precede any is_dir() routing.
+    if is_directory_format(path_str):
+        return True
+
+    if not is_supported_image_path(path_str):
+        return False
+    return not path_str.lower().endswith((".ome.tif", ".ome.tiff", ".tif", ".tiff"))
 
 
 def is_csv_file(path: Path | str) -> bool:
@@ -388,6 +414,34 @@ def _run_checked_denoise(
             f"Denoising reported success for {Path(raw_path).name} but produced no TIFF outputs in {denoised_dir}"
         )
     return denoised_dir
+
+
+def _offset_crop_region(params: dict[str, Any] | None) -> dict[str, int] | None:
+    """The crop region for the fixed-offset path, or ``None`` when none is configured.
+
+    Tests PRESENCE, not truthiness. ``0`` is a legal bound -- the natural value for a crop
+    that starts at the top or left edge -- and filtering on truthiness silently dropped it,
+    leaving a PARTIAL region behind. That was harmless only by coincidence:
+    :func:`_crop_stack_to_region` defaults the mins to 0 as well, so a discarded
+    ``crop_y_min=0`` produced the same pixels. It stops being harmless the moment those
+    defaults change, a consumer needs all four keys, or the params are normalised to ints
+    upstream (a CSV string ``"0"`` is truthy and survives; an ``int`` 0 does not).
+
+    A partial region is still returned ON PURPOSE: cropping Y and leaving X full is a
+    supported configuration, and the consumer fills the missing bounds from the array
+    extent. Requiring all four keys would break it.
+
+    Blank cells and pandas ``NaN`` -- a missing file-list column -- both count as unset.
+    """
+    if not params:
+        return None
+    supplied: dict[str, int] = {}
+    for key in ("crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max"):
+        value = params.get(key)
+        if value is None or str(value).strip().lower() in ("", "nan"):
+            continue
+        supplied[key] = int(float(value))
+    return supplied or None
 
 
 def _get_scene_crop_region(
@@ -1618,7 +1672,13 @@ def _process_csv_row(
                     if val is not None:
                         staging_params[csv_key] = val
 
-            staged_root = Path(output_dir) / "Raw"
+            from .crop import get_crop_suffix
+
+            # Same crop suffix the single-path route and ND2/CZI extraction use.
+            # This CSV route hardcoded "Raw", so a cropped run wrote cropped data
+            # into a folder named as if it were uncropped, and every downstream
+            # f"Raw{suffix}" lookup missed it.
+            staged_root = Path(output_dir) / f"Raw{get_crop_suffix(staging_params)}"
             stage_tiff_folder_to_canonical(
                 raw_path=str(tiff_path),
                 output_dir=staged_root,
@@ -1958,6 +2018,7 @@ def _process_single_stage(
                             offset_value=black_reference_offset,
                             skip_if_exists=True,
                             channels_to_correct=br_channels_to_correct,
+                            workers=_offset_workers(params),
                         )
                 else:
                     logger.info(f"[{stage}] Extracting with offset {black_reference_offset}: {file_stem}")
@@ -3794,6 +3855,7 @@ def _process_single_raw_file(
                     offset_value=black_reference_offset,
                     skip_if_exists=skip_extract,
                     channels_to_correct=br_channels_to_correct,
+                    workers=_offset_workers(params),
                 )
         else:
             # No saved raw TIFFs - extract directly from source with offset
@@ -4415,6 +4477,7 @@ def _process_single_raw_file(
                     # per-timepoint loop the full cpu_workers budget instead of the
                     # workers=2 default that made z-attenuation near-serial.
                     workers=int(params.get("cpu_workers", 8)) if params else 8,
+                    slots_per_gpu=resolve_zatt_gpu_slots(params),
                     max_gain=float(params.get("zatt_max_gain", 10.0)) if params else 10.0,
                     skip_if_exists=skip_if_exists,
                     save_plots=str(params.get("zatt_save_plots", "False")).lower() in ("true", "1", "yes")
@@ -4638,6 +4701,22 @@ def _is_canonical_tiff_layout(tiff_dir: Path) -> bool:
     return any(d.is_dir() and _has_canonical(d) for d in tiff_dir.glob("*_S*"))
 
 
+def _offset_workers(params: dict | None) -> int:
+    """Files the fixed-offset stage processes concurrently.
+
+    The TIFF-folder offset loop was serial and took no worker argument at all, so
+    ``cpu_workers`` never reached it -- a 200-timepoint pass ran on one core at
+    7-15% CPU while the ND2/CZI black-reference path beside it already used a
+    ThreadPoolExecutor and saturated the machine.
+    """
+    raw = (params or {}).get("cpu_workers", 8)
+    try:
+        # float() first: a CSV cell reads back as "4.0", which int() rejects.
+        return max(1, int(float(raw))) if str(raw).strip() else 8
+    except (TypeError, ValueError):
+        return 8
+
+
 def _ensure_canonical_tiff_input(tiff_dir: Path, output_dir: Path, params: dict) -> Path:
     """Stage a raw acquisition TIFF folder into the canonical layout.
 
@@ -4652,9 +4731,14 @@ def _ensure_canonical_tiff_input(tiff_dir: Path, output_dir: Path, params: dict)
     if _is_canonical_tiff_layout(tiff_dir):
         return tiff_dir
 
+    from .crop import get_crop_suffix
     from .raw_extraction import stage_tiff_folder_to_canonical
 
-    staged_root = Path(output_dir) / "Raw"
+    # Match the ND2/CZI route, which writes ``Raw{suffix}`` and crops during
+    # extraction: the crop box is fixed on the Load Data page, so it is known
+    # here too. A bare "Raw" also missed every downstream ``f"Raw{suffix}"``
+    # lookup, which then fell back to an earlier stage.
+    staged_root = Path(output_dir) / f"Raw{get_crop_suffix(params or {})}"
     logger.info("Staging raw TIFF folder into canonical layout: %s -> %s", tiff_dir, staged_root)
     stage_tiff_folder_to_canonical(
         raw_path=str(tiff_dir),
@@ -4667,6 +4751,160 @@ def _ensure_canonical_tiff_input(tiff_dir: Path, output_dir: Path, params: dict)
         scenes=params.get("scene", "all") if params else "all",
     )
     return staged_root
+
+
+def _iter_scene_dirs(input_dir: Path, output_dir: Path) -> list[tuple[Path, Path]]:
+    """Yield ``(scene_in, scene_out)`` pairs for a staged raw directory.
+
+    Staging lays out ``Raw/<stem>_S<idx>/*.tif``, so a stage that globs one
+    directory non-recursively finds nothing when handed the parent. Returns the
+    directory itself paired with the output when there are no scene
+    subdirectories, so callers work for both layouts.
+
+    The output subdirectory is created, because the per-scene structure has to
+    survive into the next stage — z-attenuation and denoise both look for it.
+    """
+    # Scene directories are named ``<stem>_S<idx>``, so the trailing index is
+    # what identifies one. A bare "_S" substring also matches a stage's own
+    # sidecar folders — QC_Summary, QC_Diagnostics — which then get processed as
+    # scenes and write garbage output dirs. All three stages use _SCENE_DIR_RE so
+    # they cannot disagree about what a scene is.
+    scene_dirs = (
+        sorted(d for d in input_dir.iterdir() if d.is_dir() and _SCENE_DIR_RE.search(d.name))
+        if input_dir.is_dir()
+        else []
+    )
+    if scene_dirs:
+        pairs = []
+        for scene_dir in scene_dirs:
+            scene_out = output_dir / scene_dir.name
+            scene_out.mkdir(parents=True, exist_ok=True)
+            pairs.append((scene_dir, scene_out))
+        return pairs
+
+    # No scene SUBDIRECTORIES -- but the scene may still be carried in the
+    # FILENAME (``<stem>_S<idx>_C<c>_T<t>.tif`` sitting directly in the folder).
+    # That is what an externally stitched series looks like once a stage has
+    # written it flat, and returning ``[(input_dir, output_dir)]`` for it makes
+    # the next stage write flat too, so one flat stage propagates to every stage
+    # after it and the layout can never recover. Nest on the filename instead, so
+    # the output is ``<output_dir>/<stem>_S<idx>/`` either way.
+    from bfs2.utils.folder_naming import sole_scene_from_filenames
+
+    scene_name = sole_scene_from_filenames(input_dir)
+    if scene_name:
+        scene_out = output_dir / scene_name
+        scene_out.mkdir(parents=True, exist_ok=True)
+        logger.info(
+            f"No scene subdirectory in {input_dir.name}; scene '{scene_name}' taken from the filenames "
+            f"-> writing {output_dir.name}/{scene_name}/"
+        )
+        return [(input_dir, scene_out)]
+    return [(input_dir, output_dir)]
+
+
+def resolve_zatt_gpu_slots(params: dict | None) -> int | None:
+    """``zatt_gpu_slots`` as an int, or None for autotune.
+
+    The apply step is GPU-scheduled, so ``cpu_workers`` does not govern it -- that
+    controls the CPU prepass. Without this, ``slots_per_gpu`` was never passed from
+    any call site and autotune's conservative answer (1 slot/device) could not be
+    overridden from the CSV at all.
+    """
+    raw = str((params or {}).get("zatt_gpu_slots", "auto") or "auto").strip().lower()
+    if raw in ("", "auto"):
+        return None
+    try:
+        value = int(float(raw))
+    except (TypeError, ValueError):
+        logger.warning(f"zatt_gpu_slots={raw!r} is not an integer or 'auto'; falling back to autotune")
+        return None
+    return value if value > 0 else None
+
+
+def resolve_zatt_input_override(output_dir: Path, current_input: Path, params: dict | None) -> Path:
+    """Redirect z-attenuation's input folder per ``zatt_input_source``.
+
+    Returns ``current_input`` unchanged for ``auto``, for an unrecognised source
+    name, and when the named folder does not exist — a missing override warns and
+    falls back rather than failing the run, because the previous stage's output is
+    always a valid input.
+    """
+    source = str((params or {}).get("zatt_input_source", "auto") or "auto")
+    if source == "auto":
+        return current_input
+
+    from bfs2.utils.folder_naming import INPUT_SOURCE_TO_FOLDER
+
+    from .crop import get_output_folder_name_with_crop
+
+    if source not in INPUT_SOURCE_TO_FOLDER:
+        logger.warning(f"Z-attenuation input source '{source}' is not a known source, using {current_input}")
+        return current_input
+
+    candidate = output_dir / get_output_folder_name_with_crop(INPUT_SOURCE_TO_FOLDER[source], params or {})
+    if candidate.exists():
+        logger.info(f"Z-attenuation input source override: {source} -> {candidate}")
+        return candidate
+    logger.warning(f"Z-attenuation input source '{source}' not found at {candidate}, using {current_input}")
+    return current_input
+
+
+def _attenuation_base_name_for_input(zatt_input: Path, black_reference: bool, black_reference_mode: str) -> str:
+    """Chain-qualified attenuation folder name, honouring an input-source override.
+
+    When the user redirects z-attenuation at a specific folder, the chain is what
+    that FOLDER's name says, not what the stage toggles imply — otherwise a run
+    reading `Raw_Crop` would be labelled `FixedOffsetCorrected_AttenuationCorrected`
+    purely because the black-reference toggle was on. Falls back to the toggles
+    when the input name carries no correction token (the default, un-redirected
+    case, where the input is the previous stage's output).
+    """
+    name = str(zatt_input.name).lower()
+    if "fixedoffsetcorrected" in name:
+        return "FixedOffsetCorrected_AttenuationCorrected"
+    if "broffsetcorrected" in name or "brcorrected" in name:
+        return "BROffsetCorrected_AttenuationCorrected"
+    if name.startswith("raw"):
+        return "Raw_AttenuationCorrected"
+    return _attenuation_base_name(black_reference, black_reference_mode)
+
+
+def _zatt_output_folder_name(
+    output_dir: Path,
+    current_input: Path,
+    params: dict | None,
+    black_reference: bool,
+    black_reference_mode: str,
+) -> str:
+    """Folder the TIFF-folder z-attenuation stage writes, honouring ``zatt_input_source``.
+
+    Resolves the input exactly as the stage does -- including its fallback to
+    ``current_input`` for ``auto`` or a missing override -- so a later stage
+    looking the folder up finds ``Raw_AttenuationCorrected`` when z-attenuation
+    was pointed at ``Raw`` even though the black-reference toggle is on.
+    """
+    from .crop import get_output_folder_name_with_crop
+
+    zatt_input = resolve_zatt_input_override(output_dir, current_input, params)
+    return get_output_folder_name_with_crop(
+        _attenuation_base_name_for_input(zatt_input, black_reference, black_reference_mode), params or {}
+    )
+
+
+def _attenuation_base_name(black_reference: bool, black_reference_mode: str) -> str:
+    """Chain-qualified base folder name for the z-attenuation stage.
+
+    Mirrors the CZI/ND2 path's ``auto_output_base``. Kept as one function so the
+    two preprocessing implementations cannot drift: the TIFF-folder path used to
+    hardcode ``"AttenuationCorrected"``, dropping the upstream correction from
+    the name that every downstream stage parses to rebuild the chain.
+    """
+    if black_reference and black_reference_mode == "offset":
+        return "FixedOffsetCorrected_AttenuationCorrected"
+    if black_reference and black_reference_mode == "image":
+        return "BROffsetCorrected_AttenuationCorrected"
+    return "Raw_AttenuationCorrected"
 
 
 def _process_tiff_directory(
@@ -4693,7 +4931,7 @@ def _process_tiff_directory(
         find_black_reference_files,
         run_black_reference_subtraction,
     )
-    from .crop import get_output_folder_name_with_crop
+    from .crop import get_crop_suffix, get_output_folder_name_with_crop
     from .denoise import denoise_cp3
     from .z_attenuation import run_z_attenuation_correction
 
@@ -4725,8 +4963,11 @@ def _process_tiff_directory(
             current_stage += 1
 
             if black_reference_mode == "offset":
-                # Pixel offset subtraction
-                br_output = output_dir / "FixedOffsetCorrected"
+                # Pixel offset subtraction. The folder carries the crop suffix
+                # because the stage now crops: the input resolution below looks
+                # for f"FixedOffsetCorrected{suffix}", so a bare name here was
+                # never found and fell back to an earlier stage.
+                br_output = output_dir / get_output_folder_name_with_crop("FixedOffsetCorrected", params or {})
                 br_output.mkdir(parents=True, exist_ok=True)
 
                 # Parse channel selection
@@ -4738,17 +4979,35 @@ def _process_tiff_directory(
                     except (ValueError, TypeError):
                         br_channels_to_correct = None
 
-                apply_fixed_offset_to_tiffs(
-                    in_path=str(current_input),
-                    out_path=str(br_output),
-                    offset_value=black_reference_offset,
-                    skip_if_exists=params.get("blackref_skip_if_exists", True) if params else True,
-                    channels_to_correct=br_channels_to_correct,
-                )
+                # Staging writes one scene subdirectory per scene, and
+                # apply_fixed_offset_to_tiffs globs a single directory
+                # non-recursively. Passing the parent found no TIFFs, logged
+                # "No TIFF files found in ...\\Raw", returned without writing,
+                # and the next stage then failed on an empty directory. The two
+                # other call sites already iterate scene dirs; do the same here
+                # and mirror the structure into the output, which is what
+                # z-attenuation and denoise expect downstream.
+                # Crop here, as the BR-image path already does. Without it a
+                # folder-of-TIFFs input produced full-frame data in directories
+                # named *_Crop.
+                # Only when cropping is on: stale crop_* values left in params with
+                # crop_enabled off would otherwise crop into an unsuffixed folder.
+                offset_crop_region = _offset_crop_region(params) if get_crop_suffix(params or {}) else None
+
+                for scene_in, scene_out in _iter_scene_dirs(current_input, br_output):
+                    apply_fixed_offset_to_tiffs(
+                        in_path=str(scene_in),
+                        out_path=str(scene_out),
+                        offset_value=black_reference_offset,
+                        skip_if_exists=_param_bool(params, "blackref_skip_if_exists", True),
+                        channels_to_correct=br_channels_to_correct,
+                        crop_region=offset_crop_region,
+                        workers=_offset_workers(params),
+                    )
                 current_input = br_output
             else:
                 # Black reference image subtraction
-                br_output = output_dir / "BROffsetCorrected"
+                br_output = output_dir / get_output_folder_name_with_crop("BROffsetCorrected", params or {})
                 br_output.mkdir(parents=True, exist_ok=True)
 
                 # Use explicit BR path if provided, otherwise auto-detect
@@ -5049,7 +5308,23 @@ def _process_tiff_directory(
                 progress_callback("preprocessing", current_stage, total_stages, "Z-attenuation correction...")
             current_stage += 1
 
-            za_folder = get_output_folder_name_with_crop("AttenuationCorrected", params)
+            # Compose the FULL processing chain into the folder name, exactly as the
+            # CZI/ND2 path does (`auto_output_base` above). The name is not
+            # cosmetic: every later stage reconstructs the chain by string-matching
+            # its INPUT folder's name, so a bare "AttenuationCorrected" erases the
+            # upstream correction and mislabels everything downstream — a
+            # fixed-offset chain then denoised into "Raw_AttenuationCorrected_
+            # Denoised_Crop", which reads as though the offset step never ran.
+            # Honour zatt_input_source, as the single-file path does. Without it the
+            # TIFF-folder path could only ever feed z-attenuation from the previous
+            # stage, while it DID honour denoise_input_source — an asymmetry with no
+            # reason behind it, and one that makes a mis-chained run impossible to
+            # correct without re-running the earlier stages.
+            current_input = resolve_zatt_input_override(output_dir, current_input, params)
+
+            za_folder = get_output_folder_name_with_crop(
+                _attenuation_base_name_for_input(current_input, black_reference, black_reference_mode), params
+            )
             za_output = output_dir / za_folder
             za_output.mkdir(parents=True, exist_ok=True)
 
@@ -5073,7 +5348,7 @@ def _process_tiff_directory(
 
             # Check if current_input has scene subdirectories or files directly
             # Scene subdirs are named like {stem}_S0, {stem}_S1, etc.
-            scene_subdirs = [d for d in current_input.iterdir() if d.is_dir() and "_S" in d.name]
+            scene_subdirs = [d for d in current_input.iterdir() if d.is_dir() and _SCENE_DIR_RE.search(d.name)]
 
             # Get skip_if_exists setting
             zatt_skip = str(params.get("zatt_skip_if_exists", "True")).lower() in ("true", "1", "yes")
@@ -5100,6 +5375,11 @@ def _process_tiff_directory(
                         continue
 
                     run_z_attenuation_correction(
+                        # Match the single-file path: run_z_attenuation_correction defaults to
+                        # workers=2, which is near-serial. The TIFF-folder path passed nothing and
+                        # so silently ran at that default while the ND2/CZI path used cpu_workers.
+                        workers=_offset_workers(params),
+                        slots_per_gpu=resolve_zatt_gpu_slots(params),
                         input_dir=str(scene_dir),
                         output_dir=str(scene_out),
                         z_model=z_attenuation_model,
@@ -5139,6 +5419,11 @@ def _process_tiff_directory(
                     logger.info(f"Pass-through copy for 2D data: {current_input.name}")
                 else:
                     run_z_attenuation_correction(
+                        # Match the single-file path: run_z_attenuation_correction defaults to
+                        # workers=2, which is near-serial. The TIFF-folder path passed nothing and
+                        # so silently ran at that default while the ND2/CZI path used cpu_workers.
+                        workers=_offset_workers(params),
+                        slots_per_gpu=resolve_zatt_gpu_slots(params),
                         input_dir=str(current_input),
                         output_dir=str(za_output),
                         z_model=z_attenuation_model,
@@ -5195,7 +5480,16 @@ def _process_tiff_directory(
                     if not candidate.exists():
                         candidate = output_dir / f"BROffsetCorrected{suffix}"
                 elif denoise_input_source == "zatt_corrected":
-                    candidate = output_dir / f"AttenuationCorrected{suffix}"
+                    # Must match what the z-attenuation stage actually wrote — the
+                    # name is chain-qualified. The bare "AttenuationCorrected" here
+                    # would silently miss the folder and fall back to the previous
+                    # stage's output. The legacy unqualified name is accepted as a
+                    # fallback so projects preprocessed before this fix still resolve.
+                    candidate = output_dir / _zatt_output_folder_name(
+                        output_dir, current_input, params, black_reference, black_reference_mode
+                    )
+                    if not candidate.exists():
+                        candidate = output_dir / f"AttenuationCorrected{suffix}"
                 elif denoise_input_source == "custom":
                     custom_path = params.get("denoise_input_path", "") if params else ""
                     candidate = Path(custom_path) if custom_path else current_input
@@ -5243,7 +5537,7 @@ def _process_tiff_directory(
             cp3_env_name = params.get("cp3_env_name", "bfs2-cp3") if params else "bfs2-cp3"
 
             # Check if denoise_input has scene subdirectories or files directly
-            scene_subdirs = [d for d in denoise_input.iterdir() if d.is_dir() and "_S" in d.name]
+            scene_subdirs = [d for d in denoise_input.iterdir() if d.is_dir() and _SCENE_DIR_RE.search(d.name)]
 
             # Get skip_if_exists setting
             denoise_skip = str(params.get("denoise_skip_if_exists", "True")).lower() in ("true", "1", "yes")

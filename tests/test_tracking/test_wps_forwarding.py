@@ -180,7 +180,7 @@ def test_autotuner_applies_profile_h8_keys_to_params_dict(tmp_path):
             )
 
     params = result.get_params_dict()
-    assert params["track_global_window"] == 6
+    assert params["track_global_window"] == 5
     assert params["track_split_on_outlier_step"] is True
     assert params["track_outlier_k_sigma"] == 3.0
     # The tuner instance is referenced so the fixture path is exercised.

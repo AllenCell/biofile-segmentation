@@ -216,6 +216,14 @@ class ImageMetadata:
     # Time info
     time_interval_ms: float | None = None
 
+    #: The timepoint numbers the filenames actually encode, when they encode any
+    #: (``[100, 101, ... 299]`` for a ``stitched_TP100..TP299`` series). Timepoint
+    #: *selections* — ``tp_range``, the filelist's tp_start/tp_end — count 1..N
+    #: positionally, so without this the two numbering schemes are invisible to
+    #: the user: "1-200" is correct for that folder and looks wrong next to the
+    #: filenames. ``None`` when the filenames carry no timepoint token.
+    timepoint_labels: list[int] | None = None
+
     # Microscope info
     objective_na: float | None = None
     objective_mag: float | None = None

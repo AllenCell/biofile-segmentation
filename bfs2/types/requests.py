@@ -654,6 +654,10 @@ class TrainingRequest(BaseRequest):
 
     # Training hyperparameters (cellpose train.train_seg defaults)
     n_epochs: int = 100
+    # Periodic checkpointing. Cellpose only returns the FINAL model, so without
+    # this there is no way to select the epoch with the best test loss -- the run
+    # can only be taken as-is, overfit or not. 0 means "final only".
+    save_every: int = 0
     learning_rate: float = 1e-5
     weight_decay: float = 0.1
     # Patches-per-forward during training. cpsam tiles are fixed at 256x256, but this
@@ -1236,9 +1240,69 @@ class TrackingRequest(BaseRequest):
     mitosis_phenotype_validation: bool = False
     mitosis_phenotype_predictions: str = ""
 
+    # Post-tracking division recovery: link a vanished parent to the two orphan
+    # tracks that are its daughters. The per-frame detectors both need the parent to
+    # survive into the next frame, so a division where the matcher issued two fresh
+    # ids and ENDED the parent is invisible to them -- 19 of 92 on the validated
+    # lattice H2B series, a ~21% miss. Writes lineage links only: no track is
+    # created, deleted or renumbered.
+    division_recovery: bool = False
+    division_recovery_max_dist_um: float = 11.0  # max daughter-from-parent centroid distance
+    division_recovery_conservation_lo: float = 0.60  # min (d1+d2)/parent volume
+    division_recovery_conservation_hi: float = 1.25  # max (d1+d2)/parent volume
+    division_recovery_ratio_max: float = 1.5  # max daughter/daughter volume ratio
+
     # Post-hoc continuation-relabel merge: fold single-child, volume-conserving
     # relabels (fragmentation) back into one track. Volume-conservation band
     # (ratio_lo..ratio_hi) leaves real ~0.5 half-divisions alone.
+    # Gap closing. `max_gap_length` is distinct from `gap_frames`: the CSV
+    # registers both `track_gap_closing` and `track_max_gap`, and neither reached
+    # the tracker on this path -- max_gap_length silently fell back to gap_frames,
+    # so a project asking for a 6-frame gap ran a 2-frame one.
+    gap_closing: bool = True
+    max_gap_length: int = 3
+
+    # Track-informed fragment correction: a SECOND tracking pass that merges
+    # over-segmented pieces the first pass's track durations reveal. Volume alone
+    # cannot separate a piece from a real mitotic nucleus (both 150-600 um3);
+    # duration can, and only a completed tracking pass knows it.
+    fragment_correction: bool = False
+    fragment_max_frames: int = 5
+    fragment_max_um3: float = 600.0
+    fragment_union_max_um3: float = 1600.0
+    #: Renumber tracks to a contiguous 1..N after every deletion (orchestrator reads
+    #: ``track_compact_ids``). Off by default: it shifts the label space under saved annotations.
+    compact_ids: bool = False
+    # Track-informed corrective passes, each a SECOND tracking pass keyed on evidence
+    # only a completed pass has. These reach the orchestrator through the params dict;
+    # a field missing here is silently unreachable from both the CLI and the GUI.
+    fragment_rejoin: bool = False
+    merge_split: bool = False
+    merge_split_min_history: int = 5
+    #: A merged object is only split when its volume reaches this multiple of the merged
+    #: track's OWN median volume over its whole life. A dip and a rebound is not a fusion,
+    #: and the 3-frame baseline cannot tell them apart -- it is the thing that dipped.
+    #: 0 disables the guard.
+    merge_split_min_own_median: float = 1.4
+    bead_filter: bool = False
+    bead_image_folder: str = ""
+    bead_min_intensity: float = 0.0
+    bead_max_um3: float = 600.0
+    bead_min_run: int = 3
+    bead_min_track_frames: int = 10
+    bead_max_motion_um: float = 2.5
+    #: Beads KEPT as stage-drift references instead of erased. Deleting every bead
+    #: destroys the fixed markers downstream drift correction depends on.
+    bead_keep_fiducials: int = 5
+    #: Upper limit on a fiducial's PEAK per-frame displacement. Not "never moves": the
+    #: stage drifts and that drift is the signal. Measured on the AICS61 lattice series,
+    #: the fiducials peak at 2.51-2.77 um per frame while averaging only 0.46-0.50, so a
+    #: limit applied to the mean would delete every marker on a drifting stage.
+    bead_fiducial_max_drift_um: float = 3.0
+    #: How far a fiducial must stay from every nucleus. A phagocytosed bead travels with
+    #: the cell: the three taken up on that series came within 7.8-8.6 um of a nucleus,
+    #: while every usable fiducial stayed at least 14.9 um away.
+    bead_fiducial_min_nucleus_dist_um: float = 10.0
     merge_continuations: bool = False
     continuation_max_gap: int = 2  # max frame gap between parent end and child start
     continuation_ratio_lo: float = 0.7  # min child/parent volume ratio to treat as a relabel

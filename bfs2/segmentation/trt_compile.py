@@ -10,6 +10,7 @@ First run builds the engine (~2 min), subsequent runs load instantly.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 from pathlib import Path
@@ -117,10 +118,31 @@ def _set_precision_flag(trt_module: Any, config: Any, use_bfloat16: bool) -> str
     carried by the ONNX dtypes, not builder flags). Requesting a missing flag
     raised ``AttributeError`` and dropped the whole build back to eager.
 
-    Strategy: prefer BF16 (if requested and present), else FP16 (if present),
-    else set nothing and let TensorRT build a default-precision (FP32/TF32)
-    engine — still faster than eager via fusion/tactic selection, and it
-    actually builds. Returns the precision label selected for logging.
+    Strategy: BF16 if requested and present, else FP16 (if present), else set nothing and let TensorRT build a default-precision
+    (FP32/TF32) engine — still faster than eager via fusion/tactic selection, and
+    it actually builds. Returns the precision label selected for logging.
+
+    ``use_bfloat16`` deliberately does NOT select a bf16 engine on its own.
+    Measured on an RTX PRO 5000 Blackwell with cpdino, identical real tiles:
+
+        PyTorch fp32   47.228 ms/tile   1.00x
+        PyTorch bf16   24.204 ms/tile   1.95x
+        TRT fp16       12.267 ms/tile   3.85x
+        TRT bf16       12.365 ms/tile   3.82x
+
+    bf16 engines were 0.8-2.0% SLOWER than fp16 across engine-level, end-to-end
+    and net-level runs, and numerically equivalent (object counts matched on 3 of
+    4 real timepoints, foreground IoU 0.996-0.998). So under TensorRT the flag
+    buys nothing; its real value is the 1.95x it gives on the **eager fallback**,
+    which Cellpose applies from ``CellposeModel(use_bfloat16=...)`` and which is
+    reached far more often than it looks (a missing tensorrt install, an
+    unsupported graph, a failed build). Keeping the engine on fp16 while the
+    fallback still honours bf16 makes the setting strictly beneficial instead of
+    a ~1% pessimisation that once disabled TensorRT outright.
+
+    This function honours whatever it is given; the policy lives one level up in
+    :func:`compile_model_trt`, which only asks for bf16 when
+    ``prefer_bf16_engine=True``.
     """
     builder_flag = trt_module.BuilderFlag
 
@@ -218,15 +240,74 @@ def _copy_cellpose_runtime_attrs(src_net: nn.Module, dst: nn.Module) -> list[str
 
 
 class _CPNetWrapper(nn.Module):
-    """Wrap Cellpose net to expose exactly (y, style) for ONNX export."""
+    """Wrap Cellpose net to expose exactly (y, style) for ONNX export.
 
-    def __init__(self, net: nn.Module):
+    The style output of Cellpose's ViT backbones is
+    ``torch.randn((x.shape[0], 256), dtype=self._dtype)`` — a placeholder the code
+    itself labels "maintain the second output of feature size 256 for backwards
+    compatibility". It is pure noise that nothing reads. Tracing it emits an ONNX
+    ``RandomNormalLike``, which TensorRT rejects outright in bf16
+    (``Unsupported data type in randomNormal``) and cannot assign a tactic to even
+    in fp16 (``Could not find any implementation for node
+    {ForeignNode[...RandomNormalLike_random_generate]}``).
+
+    Replacing a *constant-valued* style with zeros of the same shape/dtype is
+    therefore behaviour-preserving — random noise and zeros are equally
+    meaningless to every consumer — and removes the node from the graph. A style
+    that actually carries information (the Cellpose 3 denoise CPnet computes one
+    via ``make_style``) is passed through untouched.
+    """
+
+    def __init__(self, net: nn.Module, zero_style: bool = False):
         super().__init__()
         self.net = net
+        self.zero_style = zero_style
 
     def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         y, style = self.net(x)[:2]
+        if self.zero_style:
+            style = torch.zeros_like(style)
         return y, style
+
+
+def _emits_placeholder_style(net: nn.Module, bsize: int, in_channels: int) -> bool:
+    """True when ``net``'s style output is Cellpose's random placeholder.
+
+    Detected behaviourally, not by class name: run the net twice on identical
+    input and see whether the style changes. A computed style is deterministic; a
+    ``torch.randn`` placeholder is not.
+
+    ``bsize`` must be the tile size the export itself uses. A hardcoded 64 was
+    not merely imprecise: ``cpsam``'s position embeddings are fixed at 256x256
+    and reject any other input size, so the probe raised, the broad ``except``
+    answered ``False``, and the export shipped the ``RandomNormalLike`` node
+    TensorRT cannot compile -- silently turning the engine build back into the
+    eager fallback this whole helper exists to avoid. ``in_channels`` is the
+    export's channel count for the same reason: ``net.nchan`` is not set on every
+    backbone, and a probe with the wrong channel count fails the same way.
+
+    ``torch.inference_mode()`` does not disable dropout or batch-norm's running
+    statistics, so a net left in training mode can make a *computed* style look
+    non-deterministic and get zeroed. Probe in eval mode and restore whatever
+    mode the caller had it in.
+    """
+    was_training = net.training
+    try:
+        device = next(net.parameters()).device
+        probe = torch.zeros(1, in_channels, bsize, bsize, device=device, dtype=next(net.parameters()).dtype)
+        net.eval()
+        with torch.inference_mode():
+            first = net(probe)[1]
+            second = net(probe)[1]
+        return not torch.equal(first, second)
+    except Exception:  # pragma: no cover - probe must never block an export
+        # A probe failure is NOT evidence of a computed style -- it is the case
+        # that produced an uncompilable engine, so say so rather than failing
+        # silently.
+        logger.debug("Placeholder-style probe failed at bsize=%d; exporting the style unchanged", bsize, exc_info=True)
+        return False
+    finally:
+        net.train(was_training)
 
 
 class TRTEngineModule(nn.Module):
@@ -329,6 +410,42 @@ class TRTEngineModule(nn.Module):
         return outputs[0], torch.empty(0, device=self._device)
 
 
+@contextlib.contextmanager
+def _net_export_dtype(net: nn.Module, dtype: torch.dtype):
+    """Hold ``net`` at ``dtype`` for the duration of an ONNX export, then restore.
+
+    Two things go wrong without this, both only on a bf16 model:
+
+    1. Cellpose's ViT backbones keep the active precision in a plain ``_dtype``
+       attribute and emit a placeholder style vector as
+       ``torch.randn(..., dtype=self._dtype)`` (``cellpose/vit.py``). ``nn.Module.to()``
+       converts parameters and buffers but never touches that attribute, so the
+       export traced a **bfloat16** ``RandomNormal`` and TensorRT refused the graph
+       with ``INVALID_VALUE: Unsupported data type in randomNormal`` -- i.e.
+       ``seg_use_bfloat16=True`` silently disabled TensorRT entirely.
+    2. ``_CPNetWrapper(net).to(dtype=...)`` mutates the *caller's* net in place, so a
+       failed build left the weights at fp32 while Cellpose kept feeding bf16 inputs
+       (``Input type (struct c10::BFloat16) and bias type (float) should be the same``).
+       The fallback path was broken by the attempt to optimize it.
+
+    Cellpose exposes a ``dtype`` property whose setter does ``self.to(value)`` and
+    updates ``_dtype`` together; use it when present so both stay consistent.
+    """
+    original = getattr(net, "_dtype", None)
+    # getattr on the TYPE, not type(net).__dict__: Cellpose declares the `dtype`
+    # property on the CPSAM base and CPDINO inherits it, so a __dict__ lookup
+    # misses it and the switch silently no-ops (the export then still traces a
+    # bf16 RandomNormal and TensorRT still refuses the graph).
+    switched = original is not None and original != dtype and isinstance(getattr(type(net), "dtype", None), property)
+    if switched:
+        net.dtype = dtype  # type: ignore[assignment]
+    try:
+        yield
+    finally:
+        if switched:
+            net.dtype = original  # type: ignore[assignment]
+
+
 def _export_onnx(
     net: nn.Module,
     onnx_path: Path,
@@ -344,8 +461,27 @@ def _export_onnx(
     Cellpose 3 denoise net (``DenoiseModel(nchan=1)``); both share the same
     ``(y, style)`` output interface so the rest of the pipeline is identical.
     """
-    # Cast model to export dtype (float32) to avoid mismatch when weights are bf16
-    wrapper = _CPNetWrapper(net).to(device=device, dtype=dtype).eval()
+    # Cast model to export dtype (float32) to avoid mismatch when weights are bf16.
+    # _net_export_dtype keeps Cellpose's own `_dtype` attribute in step and restores
+    # the net afterwards -- see its docstring for the two bugs that causes.
+    with _net_export_dtype(net, dtype):
+        _export_onnx_inner(net, onnx_path, batch_size, bsize, device, dtype, in_channels)
+
+
+def _export_onnx_inner(
+    net: nn.Module,
+    onnx_path: Path,
+    batch_size: int,
+    bsize: int,
+    device: torch.device,
+    dtype: torch.dtype,
+    in_channels: int,
+) -> None:
+    """Body of :func:`_export_onnx`, run inside the dtype scope."""
+    zero_style = _emits_placeholder_style(net, bsize, in_channels)
+    if zero_style:
+        logger.info("Net emits a random placeholder style; exporting it as zeros so TensorRT can compile the graph")
+    wrapper = _CPNetWrapper(net, zero_style=zero_style).to(device=device, dtype=dtype).eval()
     dummy = torch.randn(batch_size, in_channels, bsize, bsize, device=device, dtype=dtype)
 
     # Swap Cellpose's make_style for an export-friendly (static) version during
@@ -383,6 +519,57 @@ def _export_onnx(
     logger.info(f"Exported ONNX: {onnx_path}")
 
 
+def _pin_deconv_layers_to_fp32(trt_module: Any, config: Any, network: Any) -> int:
+    """Pin ConvTranspose layers to fp32 so a BF16 engine can compile on Blackwell.
+
+    Blackwell runs bf16 transposed convolutions natively — cuDNN/CUTLASS map them
+    onto a dgrad matmul on the Tensor Cores — so a bf16 build failure here is NOT a
+    hardware capability gap. It is a known TensorRT 10.x/11.x compiler bug: when
+    Myelin surrounds a ConvTranspose with the Cast nodes it inserts to convert a
+    fp32 ONNX graph to bf16, type inference fails outright::
+
+        Error Code 9: ... deconv: y_castOut-(bf16[...]) | ..., net_W2_casted-(bf16[...]),
+          ConvTranspose_alpha-1F:(f32[]), ConvTranspose_beta-0F:(f32[])
+          No matching rules found for input operand types
+        Error Code 10: Could not find any implementation for node
+          {ForeignNode[input_cast...y_castOut]}
+
+    NVIDIA's documented workaround is to separate the ConvTranspose from the
+    adjacent Cast nodes. Constraining the layer to fp32 does exactly that — the
+    casts move off its inputs — and the rest of the graph still runs bf16.
+    Measured on an RTX PRO 5000 Blackwell (sm_120), TensorRT 10.14: without this
+    the bf16 build returns an empty blob; with it, it succeeds.
+
+    The precision-constraint API is deprecated in favour of strongly-typed
+    networks, but strongly-typed bf16 is itself reported to segfault in Myelin on
+    sm_120, so this stays the safer route. Everything is probed with ``getattr``
+    so a binding that has dropped it degrades to the fp16 fallback instead of
+    raising. Returns the number of layers pinned.
+    """
+    constraint_flag = getattr(trt_module.BuilderFlag, "PREFER_PRECISION_CONSTRAINTS", None)
+    deconv_type = getattr(getattr(trt_module, "LayerType", None), "DECONVOLUTION", None)
+    if constraint_flag is None or deconv_type is None:
+        return 0
+
+    pinned = 0
+    try:
+        for index in range(network.num_layers):
+            layer = network.get_layer(index)
+            if layer.type != deconv_type:
+                continue
+            layer.precision = trt_module.float32
+            for output_index in range(layer.num_outputs):
+                layer.set_output_type(output_index, trt_module.float32)
+            pinned += 1
+    except (AttributeError, TypeError) as exc:  # pragma: no cover - binding-dependent
+        logger.debug("Could not pin deconvolution layers to fp32: %s", exc)
+        return 0
+
+    if pinned:
+        config.set_flag(constraint_flag)
+    return pinned
+
+
 def _build_trt_engine(
     onnx_path: Path,
     plan_path: Path,
@@ -408,6 +595,13 @@ def _build_trt_engine(
     config.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE, vram_mb * (1 << 20))
 
     selected_precision = _set_precision_flag(trt, config, use_bfloat16)
+    if selected_precision == "bf16":
+        pinned = _pin_deconv_layers_to_fp32(trt, config, network)
+        if pinned:
+            logger.info(
+                f"Pinned {pinned} ConvTranspose layer(s) to fp32 to work around the "
+                f"TensorRT/Myelin bf16 deconv+cast limitation"
+            )
 
     # Validate input tensor
     inp = network.get_input(0)
@@ -465,8 +659,16 @@ def compile_model_trt(
     bsize: int | None = None,
     model_name: str = "cpsam",
     in_channels: int | None = None,
+    prefer_bf16_engine: bool = False,
 ) -> Any:
     """Build or load a TRT engine and replace ``model.net``.
+
+    ``use_bfloat16`` alone does NOT produce a bf16 engine — see
+    :func:`_set_precision_flag` for the measurements. Under TensorRT bf16 is
+    0.8-2.0% slower than fp16 and numerically equivalent, while on the **eager
+    fallback** bf16 is worth 1.95x. Keeping the engine at fp16 and letting
+    Cellpose still apply bf16 when TensorRT is unavailable makes the user-facing
+    setting strictly beneficial. Set ``prefer_bf16_engine=True`` to override.
 
     On first run, exports model.net to ONNX and builds a TRT engine (~2 min).
     On subsequent runs, loads the cached .plan file (instant).
@@ -518,11 +720,16 @@ def compile_model_trt(
         # Build cache path — check both bf16 and fp16 plan files (bf16 may have
         # fallen back to fp16 on a previous run due to unsupported ops)
         engine_dir = cache_dir / _gpu_cache_subdir(device_id)
-        plan_name = _plan_filename(batch_size, bsize, use_bfloat16, model_name, in_channels)
+        # The ENGINE's precision, decided once here: `use_bfloat16` governs the
+        # eager fallback, not the engine (see the docstring). Everything below —
+        # the cache key, the build, the log line — follows this single value, so
+        # a cached plan can never be mislabelled.
+        engine_bf16 = bool(use_bfloat16 and prefer_bf16_engine)
+        plan_name = _plan_filename(batch_size, bsize, engine_bf16, model_name, in_channels)
         plan_path = engine_dir / plan_name
 
         # Check for fp16 fallback cache when bf16 was requested
-        if not plan_path.exists() and use_bfloat16:
+        if not plan_path.exists() and engine_bf16:
             fp16_plan = engine_dir / _plan_filename(batch_size, bsize, False, model_name, in_channels)
             if fp16_plan.exists():
                 logger.info(f"bf16 engine not found but fp16 fallback exists — using {fp16_plan}")
@@ -549,14 +756,27 @@ def compile_model_trt(
                     # Step 1: Export ONNX (use float32 for max compatibility; TRT handles precision)
                     _export_onnx(model.net, onnx_path, batch_size, bsize, device, torch.float32, in_channels)
 
-                    # Step 2: Build TRT engine (try bf16, auto-fallback to fp16)
-                    build_bf16 = use_bfloat16
+                    # Step 2: Build the engine.
+                    build_bf16 = engine_bf16
                     try:
                         _build_trt_engine(onnx_path, plan_path, batch_size, bsize, build_bf16)
-                    except RuntimeError:
+                    except RuntimeError as exc:
                         if build_bf16:
+                            # NOT a hardware limitation: Blackwell runs bf16
+                            # ConvTranspose natively on its Tensor Cores (cuDNN/CUTLASS
+                            # map it to a dgrad matmul). The failure is a known
+                            # TensorRT 10.x/11.x compiler (Myelin) bug on sm_120 —
+                            # a ConvTranspose with Cast nodes around it reports
+                            # "Could not infer output types ... No matching rules found
+                            # for input operand types" and the build returns an empty
+                            # blob. Log the REAL error: the previous message blamed the
+                            # GPU and sent readers looking for missing hardware support.
                             logger.warning(
-                                "TRT bf16 build failed (GPU may lack bf16 ConvTranspose support), retrying with fp16..."
+                                "TRT bf16 build failed, retrying with fp16. This is a TensorRT "
+                                "compiler (Myelin) limitation on this architecture, not a missing "
+                                "GPU capability — fp16 engines are unaffected and equally fast "
+                                "here. Underlying error: %s",
+                                exc,
                             )
                             build_bf16 = False
                             plan_path = engine_dir / _plan_filename(

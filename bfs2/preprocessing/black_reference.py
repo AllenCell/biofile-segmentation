@@ -1538,6 +1538,22 @@ def get_br_for_channel(
     vol_y, vol_x = vol_shape
     br_y, br_x = br_image.shape[0], br_image.shape[1]
     if br_y != vol_y or br_x != vol_x:
+        # Centre-cropping only makes sense when the BR is at least as large as
+        # the volume on BOTH axes. A smaller axis gives a negative offset, and
+        # ``br[-450 : -450 + 1400]`` does not raise — Python counts from the end
+        # and hands back a silently wrong 450-row array. The caller then failed
+        # with "BR images should be pre-cropped", which points at the wrong
+        # thing: the BR was not too big, it was too small.
+        if br_y < vol_y or br_x < vol_x:
+            raise ValueError(
+                f"Black reference ({br_y}x{br_x}) is smaller than the volume ({vol_y}x{vol_x}) "
+                f"on at least one axis, so it cannot be centre-cropped to match.\n"
+                f"This usually means the BR was acquired in a different geometry than the data — "
+                f"a raw lattice BR (camera frames, pre-deskew) cannot be applied to deskewed or "
+                f"stitched volumes.\n"
+                f"Either acquire/process a BR in the same geometry as the input, or disable black-"
+                f"reference subtraction for this dataset."
+            )
         y_off = (br_y - vol_y) // 2
         x_off = (br_x - vol_x) // 2
         br_image = br_image[y_off : y_off + vol_y, x_off : x_off + vol_x]
@@ -2653,18 +2669,46 @@ def process_single_file_offset(
         return ("failed", f"Error processing {raw_file.name}: {str(e)}")
 
 
+def _crop_stack_to_region(stack: np.ndarray, crop_region: dict[str, int] | None) -> np.ndarray:
+    """Crop a ``(Z, Y, X)`` stack to ``crop_region``, or return it unchanged.
+
+    A stack already at the cropped size is passed through, so a re-run over
+    previously cropped output does not crop twice. Bounds are clamped to the
+    array, matching :func:`run_black_reference_subtraction`.
+    """
+    if crop_region is None:
+        return stack
+    y_min = int(crop_region.get("crop_y_min", 0))
+    x_min = int(crop_region.get("crop_x_min", 0))
+    y_max = int(crop_region.get("crop_y_max", stack.shape[1]))
+    x_max = int(crop_region.get("crop_x_max", stack.shape[2]))
+
+    # Compare against the UNCLAMPED extent, before the bounds are pulled inside
+    # the array. Clamping first makes an already-cropped stack look like it
+    # still needs cropping, and it gets cropped a second time.
+    if stack.shape[1] == y_max - y_min and stack.shape[2] == x_max - x_min:
+        return stack
+
+    y_min, x_min = max(0, y_min), max(0, x_min)
+    y_max, x_max = min(y_max, stack.shape[1]), min(x_max, stack.shape[2])
+    return stack[:, y_min:y_max, x_min:x_max]
+
+
 def apply_fixed_offset_to_tiffs(
     in_path: str,
     out_path: str,
     offset_value: int,
     skip_if_exists: bool = False,
     channels_to_correct: set[int] | None = None,
+    crop_region: dict[str, int] | None = None,
+    workers: int = 1,
 ) -> None:
     """Apply fixed pixel offset subtraction to TIFFs in a directory.
 
     Reads each TIFF, subtracts offset_value (clipping at 0) using cv2 SIMD,
     and writes the result with ZYX metadata matching raw_extraction.py format.
-    Files for non-selected channels are copied unchanged.
+    Files for non-selected channels are copied unchanged — but they are still
+    cropped, so every channel leaves this stage on the same grid.
 
     Parameters
     ----------
@@ -2679,12 +2723,38 @@ def apply_fixed_offset_to_tiffs(
     channels_to_correct : set[int] or None
         Channel indices to apply offset to (e.g. {1} for EGFP only).
         None means apply to all channels.
+    crop_region : dict[str, int] or None
+    workers : int
+        Files processed concurrently. This loop was fully SERIAL, with no worker
+        argument at all, so ``cpu_workers`` never reached it and a 200-timepoint
+        offset pass ran on one core (observed: 7-15% CPU). Nearly all of the work
+        is zstd decode and encode inside tifffile plus a cv2 SIMD subtract, and
+        all three release the GIL, so threads scale here.
+    crop_region : dict[str, int] or None
+        ``crop_y_min``/``crop_y_max``/``crop_x_min``/``crop_x_max`` to crop each
+        stack to, or ``None`` to leave the frame alone. The sibling BR-image path
+        (:func:`run_black_reference_subtraction`) has always cropped here; this
+        one did not, so a folder-of-TIFFs input with cropping enabled produced
+        full-frame data in directories named ``*_Crop``. Already-cropped input is
+        detected and passed through, so re-running is safe.
     """
     import shutil
 
     in_dir = Path(in_path)
     out_dir = Path(out_path)
     out_dir.mkdir(parents=True, exist_ok=True)
+    # Log BOTH paths and the caller. A log line naming only the input made a flat
+    # write indistinguishable from a nested one, and three separate call sites
+    # reach here -- so "it is writing to the parent" could not be traced to the
+    # site responsible without this.
+    import traceback as _tb
+
+    _caller = "?"
+    for _fr in reversed(_tb.extract_stack()[:-1]):
+        if _fr.name not in ("apply_fixed_offset_to_tiffs",):
+            _caller = f"{Path(_fr.filename).name}:{_fr.lineno} in {_fr.name}"
+            break
+    logger.info(f"[offset] in={in_dir}  out={out_dir}  (called from {_caller})")
 
     tiff_files = sorted(in_dir.glob("*.tif"))
     if not tiff_files:
@@ -2703,25 +2773,39 @@ def apply_fixed_offset_to_tiffs(
     else:
         compressionargs = None
 
-    corrected = 0
-    copied = 0
-    for tiff_file in tiff_files:
+    def _one_file(tiff_file: Path) -> str:
+        """Process one TIFF; returns 'corrected', 'copied' or 'skipped'."""
         output_file = out_dir / tiff_file.name
         if skip_if_exists and output_file.exists():
-            continue
+            return "skipped"
 
         # Filter by channel index if specified
         if channels_to_correct is not None:
             ch_idx = parse_channel_index(tiff_file.name)
             if ch_idx is not None and ch_idx not in channels_to_correct:
-                shutil.copy2(tiff_file, output_file)
-                copied += 1
-                continue
+                if crop_region is None:
+                    shutil.copy2(tiff_file, output_file)
+                else:
+                    # Copying uncropped would leave this channel on a different
+                    # grid from the corrected ones.
+                    stack = tifffile.imread(str(tiff_file))
+                    if stack.ndim == 2:
+                        stack = stack[np.newaxis, :, :]
+                    tifffile.imwrite(
+                        win_safe_path(output_file),
+                        _crop_stack_to_region(stack, crop_region),
+                        bigtiff=True,
+                        compression=compression if compression != "none" else None,
+                        compressionargs=compressionargs,
+                        metadata={"axes": "ZYX"},
+                    )
+                return "copied"
 
         # Read full Z-stack, subtract offset, write with ZYX metadata
         raw_stack = tifffile.imread(str(tiff_file))
         if raw_stack.ndim == 2:
             raw_stack = raw_stack[np.newaxis, :, :]
+        raw_stack = _crop_stack_to_region(raw_stack, crop_region)
         corrected_stack = subtract_pixel_offset_inplace(raw_stack, offset_value)
         tifffile.imwrite(
             win_safe_path(output_file),
@@ -2731,9 +2815,21 @@ def apply_fixed_offset_to_tiffs(
             compressionargs=compressionargs,
             metadata={"axes": "ZYX"},
         )
-        corrected += 1
+        return "corrected"
 
-    logger.info(f"Offset subtraction complete: {corrected} corrected, {copied} copied unchanged")
+    pool = max(1, int(workers))
+    if pool == 1:
+        outcomes = [_one_file(f) for f in tiff_files]
+    else:
+        with ThreadPoolExecutor(max_workers=pool) as ex:
+            outcomes = list(ex.map(_one_file, tiff_files))
+    corrected = outcomes.count("corrected")
+    copied = outcomes.count("copied")
+    skipped = outcomes.count("skipped")
+    logger.info(
+        f"Offset subtraction complete: {corrected} corrected, {copied} copied unchanged, "
+        f"{skipped} skipped (output exists) ({pool} worker(s))"
+    )
 
 
 def run_pixel_offset_subtraction(

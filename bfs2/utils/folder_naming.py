@@ -28,6 +28,7 @@ Examples:
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -390,6 +391,8 @@ def parse_folder_name(folder_name: str) -> dict[str, Any]:
 # =============================================================================
 
 # Centralized input source mappings - used by both UI and orchestrator
+_SCENE_SUBDIR_RE = re.compile(r"_S\d+$")
+
 INPUT_SOURCE_TO_FOLDER = {
     "raw": "Raw",
     "fixedoffset_corrected": "FixedOffsetCorrected",
@@ -663,3 +666,126 @@ def scan_mask_directories(project_root: Path) -> list[tuple[str, str]]:
     mask_dirs.sort(key=lambda x: x[0])
 
     return mask_dirs
+
+
+def folder_present(preproc_dir: Path, target_folder: str) -> bool:
+    """True when ``target_folder`` (or its ``_Crop`` variant) exists under ``preproc_dir``."""
+    return (preproc_dir / target_folder).is_dir() or (preproc_dir / f"{target_folder}_Crop").is_dir()
+
+
+def sole_denoised_folder(preproc_dir: Path) -> Path | None:
+    """Return the one denoised stage folder under ``preproc_dir``, or None.
+
+    None when there is no denoised folder or more than one — an ambiguous choice
+    must stay an error the user resolves, never a guess.
+    """
+    if not preproc_dir.is_dir():
+        return None
+    matches = [d for d in sorted(preproc_dir.iterdir()) if d.is_dir() and "denoised" in d.name.lower()]
+    return matches[0] if len(matches) == 1 else None
+
+
+def resolve_stage_input_dir(
+    project_root: Path,
+    input_source: str,
+    *,
+    use_cropped: bool = True,
+    scene: str | None = None,
+) -> Path | None:
+    """Directory a stage should read for ``input_source``, or None if unresolvable.
+
+    THE single resolution rule, shared by the CLI batch loop and
+    ``find_all_input_files`` so the headless path cannot drift from the GUI.
+    ``find_all_input_files`` used to look only for a top-level ``Denoised/`` and
+    ``Raw/``, a layout the TIFF-folder pipeline never produces -- it writes
+    ``preprocessed/<chain>_Crop/<scene>/`` -- so headless segmentation fell
+    through to the raw acquisition folder and died on filenames with no ``_T``
+    token, while the GUI resolved the same project fine.
+
+    Order:
+      1. the folder ``input_source`` maps to (crop variant preferred),
+      2. a literal subdirectory named ``input_source`` (hand-edited CSVs),
+      3. for a denoised source, the sole denoised folder -- the denoise stage
+         names its output after the chain it RAN, which need not match the label
+         picked in the UI (a fixed-offset run yields
+         ``FixedOffsetCorrected_AttenuationCorrected_Denoised``, not the
+         ``BROffsetCorrected_...`` that "Black Ref + ..." maps to).
+
+    Descends into the scene subdirectory when one is present, because every
+    stage globs a single directory non-recursively.
+    """
+    preproc = Path(project_root) / "preprocessed"
+    if not preproc.is_dir():
+        return None
+
+    source = str(input_source or "").strip()
+    target = INPUT_SOURCE_TO_FOLDER.get(source, "")
+
+    candidates: list[str] = []
+    if target:
+        candidates += [f"{target}_Crop", target] if use_cropped else [target, f"{target}_Crop"]
+    if source:
+        candidates += [f"{source}_Crop", source] if use_cropped else [source, f"{source}_Crop"]
+
+    resolved: Path | None = next((preproc / c for c in candidates if (preproc / c).is_dir()), None)
+    if resolved is None and "denoised" in f"{source} {target}".lower():
+        resolved = sole_denoised_folder(preproc)
+    if resolved is None:
+        return None
+
+    scene_dirs = sorted(d for d in resolved.iterdir() if d.is_dir() and _SCENE_SUBDIR_RE.search(d.name))
+    if scene:
+        # A scene selector is a bare index ("0"), an S-prefixed one ("S0"), a
+        # full folder name, or a comma-separated list of those; the first listed
+        # scene that exists wins.
+        for wanted in (t.strip() for t in str(scene).split(",")):
+            index = re.fullmatch(r"[Ss]?(\d+)", wanted)
+            match = next(
+                (
+                    d
+                    for d in scene_dirs
+                    if d.name == wanted or (index is not None and d.name.endswith(f"_S{index.group(1)}"))
+                ),
+                None,
+            )
+            if match is not None:
+                return match
+    if len(scene_dirs) == 1:
+        return scene_dirs[0]
+    return resolved
+
+
+SCENE_IN_FILENAME_RE = re.compile(r"^(?P<scene>.+_S\d+)_C\d+_T\d+", re.IGNORECASE)
+
+
+def sole_scene_from_filenames(input_dir: Path) -> str | None:
+    """Scene name shared by every canonical TIFF directly inside ``input_dir``.
+
+    Returns ``None`` when the folder holds no canonical files, when none carry a
+    scene, or when they disagree -- a mixed folder must not be collapsed into one
+    scene, because that would silently merge two scenes' timepoints.
+
+    Shared by the preprocessing scene walk and the napari viewer's position
+    discovery so a flat stage folder resolves to the same scene name in both.
+    """
+    names = scenes_in_filenames(input_dir)
+    return names.pop() if len(names) == 1 else None
+
+
+def scenes_in_filenames(input_dir: Path) -> set[str]:
+    """Every scene name carried by a canonical TIFF directly inside ``input_dir``.
+
+    Lets a caller tell a folder with NO scene token (empty set) from one that mixes
+    several scenes (more than one), which :func:`sole_scene_from_filenames` reports
+    identically as ``None``.
+    """
+    if not input_dir.is_dir():
+        return set()
+    names = set()
+    for f in input_dir.iterdir():
+        if not f.is_file() or f.suffix.lower() not in (".tif", ".tiff"):
+            continue
+        m = SCENE_IN_FILENAME_RE.match(f.name)
+        if m:
+            names.add(m.group("scene"))
+    return names

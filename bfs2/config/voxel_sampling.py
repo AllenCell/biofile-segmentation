@@ -133,9 +133,34 @@ def resolve_anisotropy_ratio(
     params: dict[str, Any],
     image_metadata: ImageMetadata | None = None,
 ) -> float:
-    """Return ``anisotropy_ratio`` only, raising on missing sampling."""
-    _, _, ratio = resolve_voxel_sampling(params, image_metadata)
-    return ratio
+    """Return ``anisotropy_ratio`` only, raising on missing sampling.
+
+    A caller that needs only the RATIO does not need absolute voxel sizes, so an
+    explicit finite positive ``anisotropy_ratio`` is a complete answer on its own.
+    ``resolve_voxel_sampling`` cannot accept one because it must return absolute
+    sizes too, and requiring them here made the headless segmentation path
+    unreachable: ``api.run_segmentation`` builds its orchestrator params from the
+    request, which carries ``anisotropy`` but no voxel fields, so a project with
+    a perfectly good ``anisotropy_ratio=1.0`` aborted with "Pixel sampling is
+    undefined".
+
+    This mirrors :func:`resolve_track_z_scale`, which has always had the
+    fallback. Still never a silent 1.0: a missing, blank, non-numeric,
+    non-positive or non-finite ratio raises.
+    """
+    try:
+        _, _, ratio = resolve_voxel_sampling(params, image_metadata)
+        return ratio
+    except ValueError:
+        raw = params.get("anisotropy_ratio")
+        if raw not in (None, "", "None"):
+            try:
+                explicit = float(raw)
+            except (TypeError, ValueError):
+                explicit = 0.0
+            if math.isfinite(explicit) and explicit > 0:
+                return explicit
+        raise
 
 
 def resolve_track_z_scale(

@@ -16,6 +16,7 @@ import numpy as np
 
 # Device-aware: cupy imports fine on a host with no usable GPU and only fails
 # on the first kernel launch, so gate on the probe, not on the import.
+from bfs2.tracking.cost_functions import release_prior_claim
 from bfs2.utils.xp import HAS_CUPY as USE_GPU
 
 logger = logging.getLogger(__name__)
@@ -548,6 +549,7 @@ def gpu_overlap_hungarian(
                 track_history_dict[next_track_id] = [prev_n.timepoint]
                 next_track_id += 1
 
+            release_prior_claim(prev_n, curr_n, tracks_dict)
             curr_n.track_id = prev_n.track_id
             curr_n.track_length = prev_n.track_length + 1
             # Record parent linkage for CellProfiler compatibility

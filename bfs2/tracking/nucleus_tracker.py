@@ -162,6 +162,18 @@ class Nucleus:
         return (0.0, 0.0, 0.0)
 
 
+def _gap_skip_targets(t_list: list[int], max_gap_length: int) -> list[int]:
+    """Window timepoints reachable from ``t_list[0]`` by a gap of 2..``max_gap_length``.
+
+    The bound is the real timepoint DISTANCE, not the index into the window. Those are
+    identical on a contiguous series, which is why bounding the index went unnoticed --
+    but a frame that failed to load leaves a hole, and then the window's k-th entry is
+    more than k frames away, so an index bound let the gap quietly exceed the setting.
+    """
+    t0 = t_list[0]
+    return [t for t in t_list[2:] if 2 <= t - t0 <= max_gap_length]
+
+
 class NucleusTracker:
     """GPU-accelerated nucleus tracker with overlap-based Hungarian matching.
 
@@ -224,6 +236,9 @@ class NucleusTracker:
         daughter_max_distance_factor: float = 2.0,
         daughter_volume_ratio_max: float = 3.0,
         min_track_length_for_mitosis: int = 3,
+        enable_division_splitting: bool = True,
+        link_max_volume_ratio: float = 4.0,
+        division_parent_volume_max_um3: float = mitosis_detection.DIVISION_PARENT_VOLUME_MAX_UM3,
         dump_diagnostics: bool = False,
         predictions_by_obj: dict[tuple[int, int], tuple[str, float]] | None = None,
     ):
@@ -326,6 +341,9 @@ class NucleusTracker:
         self.daughter_max_distance_factor = float(daughter_max_distance_factor)
         self.daughter_volume_ratio_max = float(daughter_volume_ratio_max)
         self.min_track_length_for_mitosis = int(min_track_length_for_mitosis)
+        self.enable_division_splitting = bool(enable_division_splitting)
+        self.link_max_volume_ratio = float(link_max_volume_ratio)
+        self.division_parent_volume_max_um3 = float(division_parent_volume_max_um3)
         # Opt-in orthogonal phenotype validation of divisions (WS1 Tier 1). When set,
         # the parent's pre-division phenotype modulates the daughter volume gates.
         # None → detect_mitosis_by_volume uses its exact default gates.
@@ -395,10 +413,29 @@ class NucleusTracker:
         self.timepoint_masks[timepoint] = mask_np
         logger.debug(f"Added {len(nuclei_list)} nuclei from timepoint {timepoint}")
 
-        # Drop old masks beyond gap length to save memory
+        # Drop old masks to save memory -- but never a frame the window still
+        # holds. Retention used to be bounded by ``max_gap_length`` alone, which
+        # was safe only while the sliding window never actually grew: it commits
+        # the OLDEST frame in the window, so with ``max_gap_length`` (e.g. 2 from
+        # `gap_frames`) smaller than ``global_window`` (e.g. 6) the mask for that
+        # frame had already been evicted and every commit raised `KeyError` on
+        # `timepoint_masks[t0]`. Observed as 197 of 200 timepoints failing while
+        # the run still reported success, because the window-commit path catches
+        # the error per frame and advances.
+        #
+        # ``max_gap_length`` does NOT belong in this span. Gap closing reads
+        # ``timepoint_nuclei`` -- centroids and areas -- and never touches a mask
+        # (see ``close_gaps_across_skip``), so bounding mask retention by it only
+        # inflates memory. Masks are needed by ``_track_overlap`` alone, i.e. for
+        # the frames the window can still commit. On this series each mask is
+        # 1.38 GB at 6.2% occupancy, so a max_gap of 6 against a window of 5 held
+        # 8 masks (11 GB) where 7 would do.
+        keep_span = max(2, self.global_window if self.global_window else 0) + 1
         if self.enable_gap_closing:
+            # Timepoints can be sparse (T0, T10, T20...), so a numeric span alone can reach
+            # a frame the window has not committed yet; never evict one of those.
             for old_t in list(self.timepoint_masks.keys()):
-                if timepoint - old_t > self.max_gap_length:
+                if timepoint - old_t > keep_span and old_t not in self.window_timepoints:
                     self.timepoint_masks.pop(old_t, None)
         else:
             # T16-latent: overlap matching for the next frame still needs the
@@ -413,7 +450,8 @@ class NucleusTracker:
             keep_count = max(2, self.global_window)
             if len(self.timepoint_masks) > keep_count:
                 for old_t in sorted(self.timepoint_masks.keys())[:-keep_count]:
-                    self.timepoint_masks.pop(old_t, None)
+                    if old_t not in self.window_timepoints:
+                        self.timepoint_masks.pop(old_t, None)
 
     def track_timepoint(self, timepoint: int) -> list[int]:
         """Track nuclei for a new timepoint.
@@ -565,10 +603,22 @@ class NucleusTracker:
                     self.next_track_id += 1
             return []
 
-        # Optimize and commit
-        committed = self._optimize_window_and_commit_first()
-
-        # Keep window size bounded
+        # Commit ONLY once the window is full, so the window actually holds
+        # ``global_window`` frames.
+        #
+        # This used to call ``_optimize_window_and_commit_first()`` unconditionally
+        # first, which committed and popped the oldest frame on EVERY timepoint. The
+        # window therefore oscillated 1 -> 2 -> 1 and the loop below never ran: the
+        # sliding window was effectively size 2 no matter what ``global_window`` was
+        # set to, and gap closing -- gated on ``len(window_timepoints) >= 3`` inside
+        # ``_optimize_window_and_commit_first`` -- could never fire. Measured on a
+        # real series: max window length ever reached was 2 with global_window=5, and
+        # ``close_gaps_across_skip`` was called 0 times across 30 timepoints while
+        # ``enable_gap_closing`` was True.
+        #
+        # The trailing frames left in the window at the end of a series are flushed
+        # by the caller (see the global-window flush in tracking/orchestrator.py).
+        committed: list[int] = []
         while len(self.window_timepoints) > max(2, self.global_window):
             committed += self._optimize_window_and_commit_first()
 
@@ -607,10 +657,14 @@ class NucleusTracker:
             curr = self.timepoint_nuclei[t1]
             self._track_overlap(t0, t1, prev, curr)
 
-            # Gap closing across t0 -> t2
+            # Gap closing from t0 across every skip the window can see, up to
+            # ``max_gap_length``. It used to try only ``t0 -> t2`` (a single missing
+            # frame), so ``track_max_gap`` above 2 was meaningless on this path and a
+            # nucleus that vanished for 3+ frames could never be re-linked however
+            # high the setting was raised. The window bounds how far we can look.
             if len(self.window_timepoints) >= 3 and self.enable_gap_closing and self.max_gap_length >= 2:
-                t2 = t_list[2]
-                self._gap_close_across_skip(t0, t2)
+                for t_next in _gap_skip_targets(t_list, self.max_gap_length):
+                    self._gap_close_across_skip(t0, t_next)
         except Exception as exc:
             logger.warning(
                 f"Tracking failed for window frame t={t0} "
@@ -671,6 +725,33 @@ class NucleusTracker:
             z_scale=self.z_scale,
         )
 
+    def _start_tracks_for_unmatched(self, curr_nuclei: list[Nucleus], unmatched: set[int]) -> None:
+        """Give each unmatched nucleus a new track -- unless gap closing already claimed it.
+
+        On the sliding-window path gap closing runs when frame t0 is committed and can
+        link a nucleus that reappears at t0+2 to the track that ended at t0. The later
+        commit of t0+1 then matches t0+1 -> t0+2, finds no predecessor for that nucleus
+        (it was missing at t0+1 -- that is what made it a gap), and used to give it a
+        brand-new track unconditionally. The nucleus then sat in BOTH track lists: the
+        gap-closed track kept a stale 2-detection link that the short-track filter
+        deleted, and the break came back. Traced on the annotated lattice series
+        (T210 -> T212, 1.2 um, 894 um3): linked by gap closing, split by this step,
+        removed by the filter -- and the same double membership explains one object
+        appearing under two track ids in tracking_data.json.
+
+        A nucleus counts as claimed only if it is actually a member of the track its
+        id names. A stale id (named track does not contain it) still gets a new track,
+        so the nucleus is never left in no track at all.
+        """
+        for idx in sorted(unmatched):
+            nucleus = curr_nuclei[idx]
+            owner = self.tracks.get(nucleus.track_id) if nucleus.track_id is not None else None
+            if owner is not None and any(member is nucleus for member in owner):
+                continue
+            nucleus.track_id = self.next_track_id
+            self.tracks[self.next_track_id] = [nucleus]
+            self.next_track_id += 1
+
     def _track_overlap(
         self, prev_timepoint: int, curr_timepoint: int, prev_nuclei: list[Nucleus], curr_nuclei: list[Nucleus]
     ) -> None:
@@ -706,6 +787,7 @@ class NucleusTracker:
                 self.max_jump_factor,
                 self.max_z_step,
                 self.z_scale,
+                max_volume_ratio=self.link_max_volume_ratio,
             )
 
         # Compute predicted positions from velocity (linear extrapolation)
@@ -791,11 +873,7 @@ class NucleusTracker:
                     self.next_track_id = next_id_container[0]
 
                     # Assign new tracks for unmatched
-                    for curr_idx in set(range(n_curr)) - matched_curr:
-                        curr_n = curr_nuclei[curr_idx]
-                        curr_n.track_id = self.next_track_id
-                        self.tracks[self.next_track_id] = [curr_n]
-                        self.next_track_id += 1
+                    self._start_tracks_for_unmatched(curr_nuclei, set(range(n_curr)) - matched_curr)
 
                     # Volume-based mitosis detection
                     if self.enable_mitosis and self.avg_diameter is not None:
@@ -813,6 +891,24 @@ class NucleusTracker:
                             daughter_volume_ratio_max=self.daughter_volume_ratio_max,
                             min_track_length=self.min_track_length_for_mitosis,
                             predictions_by_obj=self.predictions_by_obj,
+                        )
+                        self.next_track_id = next_id_container[0]
+
+                    # A division the matcher already split into "continuation +
+                    # new track" is invisible to the condensation-based detector
+                    # above, which rejected all 42 hand-confirmed divisions on
+                    # the annotated lattice series. This pass rewires those.
+                    if self.enable_mitosis and self.enable_division_splitting:
+                        next_id_container = [self.next_track_id]
+                        mitosis_detection.detect_division_by_splitting(
+                            prev_nuclei,
+                            curr_nuclei,
+                            self.tracks,
+                            {},
+                            next_id_container,
+                            search_radius=self.search_radius,
+                            z_scale=self.z_scale,
+                            parent_volume_max_um3=self.division_parent_volume_max_um3,
                         )
                         self.next_track_id = next_id_container[0]
 
@@ -916,11 +1012,7 @@ class NucleusTracker:
         self.next_track_id = next_id_container[0]
 
         # Assign new tracks for any remaining unmatched current nuclei
-        for curr_idx in set(range(n_curr)) - matched_curr:
-            curr_n = curr_nuclei[curr_idx]
-            curr_n.track_id = self.next_track_id
-            self.tracks[self.next_track_id] = [curr_n]
-            self.next_track_id += 1
+        self._start_tracks_for_unmatched(curr_nuclei, set(range(n_curr)) - matched_curr)
 
         # Volume-based mitosis detection
         if self.enable_mitosis and self.avg_diameter is not None:
@@ -938,6 +1030,22 @@ class NucleusTracker:
                 daughter_volume_ratio_max=self.daughter_volume_ratio_max,
                 min_track_length=self.min_track_length_for_mitosis,
                 predictions_by_obj=self.predictions_by_obj,
+            )
+            self.next_track_id = next_id_container[0]
+
+        # See the GPU path: rewires a division the matcher recorded as a
+        # continuation plus an unexplained new track.
+        if self.enable_mitosis and self.enable_division_splitting:
+            next_id_container = [self.next_track_id]
+            mitosis_detection.detect_division_by_splitting(
+                prev_nuclei,
+                curr_nuclei,
+                self.tracks,
+                {},
+                next_id_container,
+                search_radius=self.search_radius,
+                z_scale=self.z_scale,
+                parent_volume_max_um3=self.division_parent_volume_max_um3,
             )
             self.next_track_id = next_id_container[0]
 
@@ -1129,12 +1237,15 @@ class NucleusTracker:
         are left alone. Chains collapse to their earliest id. The returned ``{old_id: new_id}``
         remap lets the caller relabel the already-written tracked masks. Empty dict = no-op.
         """
-        from .continuation_merge import plan_continuation_merges
+        from .continuation_merge import CONTINUATION_RECOVERY_FRAMES, plan_continuation_merges
 
         graph: dict[int, list[int]] = {}
         spans: dict[int, tuple[int, int]] = {}
         first_vol: dict[int, float] = {}
         last_vol: dict[int, float] = {}
+        # Largest volume over the child's opening frames. A nucleus that fragmented for one
+        # frame is back to full size almost immediately; a half-division daughter is not.
+        peak_vol: dict[int, float] = {}
         first_c: dict[int, tuple[float, float, float]] = {}
         last_c: dict[int, tuple[float, float, float]] = {}
         for tid, nuclei in self.tracks.items():
@@ -1144,6 +1255,10 @@ class NucleusTracker:
             spans[tid] = (ns[0].timepoint, ns[-1].timepoint)
             first_vol[tid] = float(ns[0].volume_um3 or 0.0)
             last_vol[tid] = float(ns[-1].volume_um3 or 0.0)
+            peak_vol[tid] = max(
+                (float(n.volume_um3 or 0.0) for n in ns[:CONTINUATION_RECOVERY_FRAMES]),
+                default=0.0,
+            )
             # Indexed, not tuple(...): converting an iterable gives
             # tuple[float, ...] and these dicts hold (z, y, x) triples.
             if ns[0].centroid:
@@ -1169,19 +1284,26 @@ class NucleusTracker:
             max_dist_um=max_dist_um,
             voxel_um=voxel_um,
             voxel_z_um=voxel_z_um,
+            child_peak_volumes=peak_vol,
         )
         if not remap:
             self.last_continuation_timepoints = set()
             return {}
 
-        # Timepoints touched by the merge (old + new ids), so the caller can relabel
-        # only the affected *_tracked.tif files instead of the whole series.
+        # Timepoints touched by the merge, so the caller relabels only those
+        # *_tracked.tif files instead of the whole series.
+        #
+        # ONLY the merged child's span. A relabel rewrites pixels carrying the child's OLD
+        # id, and a track's label appears only in that track's own frames -- the root's
+        # frames contain the root's id, which the remap maps to itself. Including the root
+        # here defeated the whole optimization: roots are often movie-length, so nine merges
+        # marked 200 of 200 timepoints where the children alone cover 106, and every one of
+        # those 94 extra files was read and scanned only to hit the early-exit.
         affected_tps: set[int] = set()
-        for old, new in remap.items():
-            for tid in (old, new):
-                if tid in spans:
-                    s, e = spans[tid]
-                    affected_tps.update(range(s, e + 1))
+        for old in remap:
+            if old in spans:
+                s, e = spans[old]
+                affected_tps.update(range(s, e + 1))
         self.last_continuation_timepoints = affected_tps
 
         def rr(x: int | None) -> int | None:
@@ -1527,7 +1649,13 @@ def extract_nuclei_from_mask(
         mask = mask[np.newaxis, :, :]
 
     if USE_GPU:
-        mask_gpu = cp.asarray(mask)
+        # Stage through page-locked memory: a pageable numpy array transfers at
+        # ~1 GB/s here, so a 1.38 GB mask cost 1.3 s -- roughly four times the
+        # GPU work that follows it. Pinned staging lands the same volume in
+        # 0.08 s. Values are unchanged.
+        from bfs2.utils.xp import to_device_pinned
+
+        mask_gpu = to_device_pinned(mask)
 
         z_idx, y_idx, x_idx = cp.nonzero(mask_gpu)
         labels_gpu = mask_gpu[z_idx, y_idx, x_idx]

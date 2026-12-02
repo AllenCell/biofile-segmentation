@@ -39,3 +39,55 @@ def test_probe_cupy_runtime_returns_none_when_kernel_launch_succeeds():
     fake_cp = SimpleNamespace(asarray=lambda _arg: _FakeArray())
 
     assert _probe_cupy_runtime(fake_cp) is None
+
+
+@pytest.mark.unit
+def test_to_device_pinned_blocks_until_the_staging_buffer_is_copied(monkeypatch):
+    """The staging buffer is reused on the next call, so the copy out of it must be
+    synchronous: CuPy copies from pinned memory asynchronously by default, and the
+    next call's np.copyto would overwrite a transfer still in flight."""
+    import numpy as np
+
+    from bfs2.utils import xp
+
+    calls = []
+
+    def fake_asarray(host, **kwargs):
+        calls.append(kwargs)
+        return np.array(host)
+
+    fake_cp = SimpleNamespace(
+        asarray=fake_asarray,
+        cuda=SimpleNamespace(alloc_pinned_memory=lambda n: bytearray(n)),
+    )
+    monkeypatch.setattr(xp, "get_array_module", lambda *_a, **_k: fake_cp)
+    monkeypatch.setattr(xp, "_PINNED", __import__("threading").local())
+
+    arr = np.arange(24, dtype=np.uint16).reshape(2, 3, 4)
+    out = xp.to_device_pinned(arr)
+
+    assert np.array_equal(out, arr)
+    assert calls == [{"blocking": True}]
+
+
+@pytest.mark.unit
+def test_to_device_pinned_bypasses_staging_above_the_size_cap(monkeypatch):
+    """An input over PINNED_STAGING_MAX_BYTES must not allocate a pinned buffer."""
+    import numpy as np
+
+    from bfs2.utils import xp
+
+    allocated = []
+    fake_cp = SimpleNamespace(
+        asarray=lambda host, **_kwargs: np.array(host),
+        cuda=SimpleNamespace(alloc_pinned_memory=lambda n: allocated.append(n) or bytearray(n)),
+    )
+    monkeypatch.setattr(xp, "get_array_module", lambda *_a, **_k: fake_cp)
+    monkeypatch.setattr(xp, "_PINNED", __import__("threading").local())
+    monkeypatch.setattr(xp, "PINNED_STAGING_MAX_BYTES", 16, raising=False)
+
+    arr = np.arange(24, dtype=np.uint16)
+    assert np.array_equal(xp.to_device_pinned(arr), arr)
+    assert allocated == []
+    assert np.array_equal(xp.to_device_pinned(arr[:8]), arr[:8])
+    assert allocated == [16]

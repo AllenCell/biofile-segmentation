@@ -2,6 +2,7 @@
 
 import logging
 
+import numpy as np
 import pytest
 
 from bfs2.preprocessing import raw_extraction
@@ -701,3 +702,27 @@ def test_local_nd2_opt_out_is_overridden_when_bioimage_cannot_read_the_file(tmp_
         "the override must say why the flag was ignored; a silent override is how "
         "a user loses track of which reader actually ran"
     )
+
+
+@pytest.mark.unit
+def test_apply_staging_crop_xy_sized_stack_still_gets_its_z_crop():
+    """A stack whose XY already matches the box is only passed through when Z matches too."""
+    from bfs2.preprocessing.raw_extraction import _apply_staging_crop
+
+    vol = np.arange(10 * 4 * 5).reshape(10, 4, 5)
+    box = (2, 6, 0, 4, 0, 5)  # full XY, Z 2..6
+
+    out = _apply_staging_crop(vol, box)
+    assert out.shape == (4, 4, 5)
+    assert np.array_equal(out, vol[2:6])
+    assert _apply_staging_crop(vol, box, skip_z=True) is vol
+    assert _apply_staging_crop(vol[2:6], box).shape == (4, 4, 5)
+
+
+@pytest.mark.unit
+def test_apply_staging_crop_already_xy_cropped_stack_is_z_cropped_without_shifting_xy():
+    from bfs2.preprocessing.raw_extraction import _apply_staging_crop
+
+    vol = np.arange(10 * 3 * 3).reshape(10, 3, 3)  # already cropped to the box's 3x3 XY
+    out = _apply_staging_crop(vol, (1, 5, 7, 10, 7, 10))
+    assert np.array_equal(out, vol[1:5])

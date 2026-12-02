@@ -779,6 +779,47 @@ def _apply_inference_optimizations(
         )
 
 
+def _denoise_volume_gpu_tiled(
+    model, vol_zyx: np.ndarray, batch_size: int, plane_chunk: int, bsize: int = 224
+) -> np.ndarray:
+    """Denoise a ZYX volume with Cellpose's tiling done on the GPU.
+
+    Equivalent to ``model.eval(x=vol, channels=[0,0], z_axis=0,
+    normalize={"normalize": False})`` — same tiles, same taper mask, same
+    averaging — but without the per-plane NumPy tiling that dominates
+    Cellpose's own loop and serialises the GPU slots on the GIL. Only valid
+    when normalization is already disabled (the caller pre-normalizes to
+    [0, 1]); see ``bfs2.preprocessing.denoise_tiled_gpu``.
+    """
+    import sys
+    from pathlib import Path as _Path
+
+    # Same reason as _apply_tensorrt: this runner is spawned as a bare script
+    # (python <repo>/bfs2/preprocessing/denoise_cp3_runner.py) in the CP3 env, so
+    # sys.path[0] is this file's own directory and `import bfs2` fails. Without
+    # this, --gpu_tiler WITHOUT --use_tensorrt raises ModuleNotFoundError here --
+    # and process_task catches it and returns 0, so the timepoint silently
+    # produces no output. _apply_tensorrt happened to mask this whenever TensorRT
+    # was also on, which is why it was never seen.
+    _repo_root = str(_Path(__file__).resolve().parents[2])
+    if _repo_root not in sys.path:
+        sys.path.insert(0, _repo_root)
+
+    from bfs2.preprocessing.denoise_tiled_gpu import run_net_tiled_gpu
+
+    net = model.net
+    device = getattr(model, "device", None) or next(net.parameters()).device
+    out = run_net_tiled_gpu(
+        net,
+        vol_zyx[..., np.newaxis],
+        device=device,
+        batch_size=batch_size,
+        bsize=bsize,
+        plane_chunk=plane_chunk,
+    )
+    return out[..., 0]
+
+
 class ThreadedDenoiser:
     """Multithreaded denoiser that supports single or multi-GPU inference.
 
@@ -803,11 +844,21 @@ class ThreadedDenoiser:
         compression: str | None = None,
         use_bfloat16: bool = False,
         max_inflight: int | None = None,
+        gpu_tiler_batch: int = 0,
+        gpu_tiler_plane_chunk: int = 8,
+        gpu_tiler_bsize: int = 224,
     ):
         self.max_workers = max_workers
         self.use_gpu = use_gpu
         self.compression = compression
         self.use_bfloat16 = bool(use_bfloat16)
+        # >0 enables the GPU-resident tiling path (tiles per forward pass).
+        # Must not exceed the TRT engine's max batch, so it is fed from
+        # --trt_batch_size by the caller.
+        self.gpu_tiler_batch = int(gpu_tiler_batch)
+        self.gpu_tiler_plane_chunk = max(1, int(gpu_tiler_plane_chunk))
+        # Tile edge; must equal the TRT engine's spatial size (--trt_bsize).
+        self.gpu_tiler_bsize = int(gpu_tiler_bsize)
 
         # Multi-GPU: list of (device_id, model) pairs
         # Single-GPU fallback: wrap the single model
@@ -1097,18 +1148,31 @@ class ThreadedDenoiser:
                         local_p1 = float(xp_percentile(rescaled_f32, 1))
                         local_p99 = float(xp_percentile(rescaled_f32, 99))
                         local_norm = {"normalize": True, "norm3D": True, "lowhigh": [local_p1, local_p99]}
-                    try:
-                        # Explicit axes avoid Cellpose auto-detect warnings and reduce overhead.
-                        out = model.eval(
-                            x=rescaled_f32,
-                            channels=[0, 0],
-                            channel_axis=None,
-                            z_axis=0,
-                            tile=False,
-                            normalize=local_norm,
+                    if pre_normalized and self.gpu_tiler_batch > 0:
+                        # Cellpose's own loop tiles and re-averages every plane
+                        # in NumPy, which holds the GIL and caps slot scaling at
+                        # ~2x however many slots are configured. Same tiles,
+                        # same arithmetic, done on the device.
+                        out = _denoise_volume_gpu_tiled(
+                            model,
+                            rescaled_f32,
+                            self.gpu_tiler_batch,
+                            self.gpu_tiler_plane_chunk,
+                            self.gpu_tiler_bsize,
                         )
-                    except TypeError:
-                        out = model.eval(x=rescaled_f32, channels=[0, 0], tile=False, normalize=local_norm)
+                    else:
+                        try:
+                            # Explicit axes avoid Cellpose auto-detect warnings and reduce overhead.
+                            out = model.eval(
+                                x=rescaled_f32,
+                                channels=[0, 0],
+                                channel_axis=None,
+                                z_axis=0,
+                                tile=False,
+                                normalize=local_norm,
+                            )
+                        except TypeError:
+                            out = model.eval(x=rescaled_f32, channels=[0, 0], tile=False, normalize=local_norm)
 
                     # Ensure output shape is ZYX
                     if isinstance(out, np.ndarray) and out.ndim == 4 and out.shape[-1] == 1:
@@ -1872,6 +1936,23 @@ def main():
         help="Max batch size for the denoise TRT engine (dynamic range [1, N]). Matches Cellpose 3 tile batching.",
     )
     ap.add_argument(
+        "--gpu_tiler",
+        action="store_true",
+        default=False,
+        help=(
+            "Run Cellpose's tiling, batching and tile averaging on the GPU instead of per-plane in "
+            "NumPy. Same tiles and same arithmetic (outputs match core.run_net to float32 rounding), "
+            "but it removes the GIL-held NumPy work that caps --gpu_slots scaling. Only applies when "
+            "the input is already normalized (constant/dynamic/selfcal modes) and eval_mode=3d."
+        ),
+    )
+    ap.add_argument(
+        "--gpu_tiler_plane_chunk",
+        type=int,
+        default=8,
+        help="Planes uploaded per GPU-tiler iteration. Device memory scales with this.",
+    )
+    ap.add_argument(
         "--trt_bsize",
         type=int,
         default=224,
@@ -1929,6 +2010,8 @@ def main():
             ap.error(f"--trt_batch_size must be >= 1; got {args.trt_batch_size}")
         if args.trt_bsize < 1:
             ap.error(f"--trt_bsize must be >= 1; got {args.trt_bsize}")
+    if args.gpu_tiler_plane_chunk < 1:
+        ap.error(f"--gpu_tiler_plane_chunk must be >= 1; got {args.gpu_tiler_plane_chunk}")
 
     # Import torch and prime CUDA BEFORE importing bioio / cellpose. On
     # Blackwell + torch 2.12, importing cellpose before torch is initialized
@@ -2632,6 +2715,13 @@ def main():
                 compression=compression,
                 use_bfloat16=args.use_bfloat16,
                 max_inflight=target_inflight,  # pragma: no cover
+                # The tiler's batch must fit the TRT engine's dynamic profile
+                # [1, trt_batch_size]; a larger batch would be rejected by the
+                # engine at execute time. On the eager path it is just a batch.
+                gpu_tiler_batch=(args.trt_batch_size if args.gpu_tiler else 0),
+                gpu_tiler_plane_chunk=args.gpu_tiler_plane_chunk,
+                # The tiler's tiles feed the TRT engine, which was built for trt_bsize.
+                gpu_tiler_bsize=args.trt_bsize,
             )
             denoiser.selfcal_headroom = float(args.selfcal_headroom)  # pragma: no cover
             denoiser.selfcal_black_point_frac = float(args.selfcal_black_point_frac)  # pragma: no cover

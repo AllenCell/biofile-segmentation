@@ -995,3 +995,457 @@ class TestCanonicalDetectionIsCaseInsensitive:
         d.mkdir()
         tifffile.imwrite(str(d / "micropatterns_7min.tif"), np.zeros((2, 4, 4), dtype=np.uint16))
         assert _is_canonical_tiff_layout(d) is False
+
+
+class TestStagingSplitsInFileChannels:
+    """A many-file folder whose files each hold several channels internally.
+
+    Externally stitched lattice exports are one CZYX file per timepoint, so the
+    filenames carry no channel token. Grouping on the parsed ``(t, c)`` alone
+    produced a single group with ``c=NaN``, which:
+      * staged one "C0" file per timepoint holding BOTH channels, and
+      * crashed writing it, because a 4-D array was handed to tifffile with
+        ``metadata={"axes": "ZYX"}`` -> "axes do not match shape".
+    """
+
+    @staticmethod
+    def _folder(tmp_path: Path, n_t: int = 3, n_c: int = 2, n_z: int = 4) -> Path:
+        folder = tmp_path / "stitched"
+        folder.mkdir()
+        rng = np.random.default_rng(3)
+        for i in range(n_t):
+            vol = rng.integers(0, 500, size=(n_c, n_z, 6, 7), dtype=np.uint16)
+            # Channel c is offset by 1000*c so the staged files are identifiable.
+            for c in range(n_c):
+                vol[c] += np.uint16(1000 * c)
+            tifffile.imwrite(
+                folder / f"stitched_TP{100 + i}_stitched.ome.tif",
+                vol,
+                photometric="minisblack",
+                metadata={"axes": "CZYX"},
+                ome=True,
+            )
+        return folder
+
+    @pytest.mark.unit
+    def test_each_internal_channel_is_staged_separately(self, tmp_path: Path):
+        """Test that both channels reach disk as their own C-labelled Z-stack."""
+        from bfs2.preprocessing.raw_extraction import stage_tiff_folder_to_canonical
+
+        folder = self._folder(tmp_path)
+        out = tmp_path / "canonical"
+        stage_tiff_folder_to_canonical(
+            str(folder), out, {"voxel_xy_um": "0.145", "voxel_z_um": "0.145", "tiff_scene_layout": "single_scene"}
+        )
+
+        names = sorted(p.name for p in out.rglob("*.tif"))
+        assert len(names) == 6, names  # 3 timepoints x 2 channels
+        assert any("_C0_T0100" in n for n in names)
+        assert any("_C1_T0100" in n for n in names)
+
+    @pytest.mark.unit
+    def test_the_staged_volume_is_zyx_and_holds_only_its_own_channel(self, tmp_path: Path):
+        """Test that each staged file is 3-D and carries the right channel's data.
+
+        The 1000-per-channel offset in the fixture makes a mixed-up or whole-file
+        write immediately visible in the mean.
+        """
+        from bfs2.preprocessing.raw_extraction import stage_tiff_folder_to_canonical
+
+        folder = self._folder(tmp_path)
+        out = tmp_path / "canonical"
+        stage_tiff_folder_to_canonical(
+            str(folder), out, {"voxel_xy_um": "0.145", "voxel_z_um": "0.145", "tiff_scene_layout": "single_scene"}
+        )
+
+        c0 = next(out.rglob("*_C0_T0100.tif"))
+        c1 = next(out.rglob("*_C1_T0100.tif"))
+        a0, a1 = tifffile.imread(c0), tifffile.imread(c1)
+
+        assert a0.ndim == 3 and a1.ndim == 3
+        assert a0.shape == (4, 6, 7)
+        assert a1.mean() - a0.mean() == pytest.approx(1000, abs=50)
+
+    @pytest.mark.unit
+    def test_tp_range_counts_timepoints_from_one_not_from_the_filename(self, tmp_path: Path):
+        """Test that "1-2" stages the first two timepoints, whatever they are numbered.
+
+        ``tp_range`` is 1-based like the filelist's tp_start/tp_end, but it used
+        to be matched against the absolute filename T. On a TP100.. series that
+        selected nothing and the stage produced no files at all, silently.
+        """
+        from bfs2.preprocessing.raw_extraction import stage_tiff_folder_to_canonical
+
+        folder = self._folder(tmp_path, n_t=4)
+        out = tmp_path / "canonical"
+        stage_tiff_folder_to_canonical(
+            str(folder),
+            out,
+            {
+                "voxel_xy_um": "0.145",
+                "voxel_z_um": "0.145",
+                "tiff_scene_layout": "single_scene",
+                "tp_range": "1-2",
+            },
+        )
+
+        staged = sorted(p.name for p in out.rglob("*.tif"))
+        assert staged, "tp_range 1-2 staged nothing"
+        assert {n.split("_T")[-1] for n in staged} == {"0100.tif", "0101.tif"}
+
+
+class TestOffsetStageWalksSceneDirs:
+    """The fixed-offset stage must look inside the staged scene subdirectories.
+
+    Staging lays out ``Raw/<stem>_S0/*.tif``, but ``apply_fixed_offset_to_tiffs``
+    globs ONE directory non-recursively. ``_process_tiff_directory`` passed the
+    parent, so the stage logged "No TIFF files found in ...\\Raw", returned
+    without writing anything, and denoise then failed on an empty directory with
+    "No files matched pattern." The two sibling call sites already iterated scene
+    dirs; only this one did not. (The BR *image* path was always fine — it globs
+    ``**/*.tif*``.)
+    """
+
+    @pytest.mark.unit
+    def test_scene_subdirs_are_paired_with_matching_outputs(self, tmp_path: Path):
+        """Test that each scene subdirectory maps to its own output subdirectory."""
+        from bfs2.preprocessing.orchestrator import _iter_scene_dirs
+
+        raw = tmp_path / "Raw"
+        for scene in ("stack_S0", "stack_S1"):
+            (raw / scene).mkdir(parents=True)
+        out = tmp_path / "FixedOffsetCorrected"
+
+        pairs = _iter_scene_dirs(raw, out)
+
+        assert [(a.name, b.name) for a, b in pairs] == [("stack_S0", "stack_S0"), ("stack_S1", "stack_S1")]
+        assert all(b.is_dir() for _, b in pairs)  # created, so the next stage finds them
+
+    @pytest.mark.unit
+    def test_a_flat_directory_is_passed_through_unchanged(self, tmp_path: Path):
+        """Test that a layout with no scene subdirectories still works."""
+        from bfs2.preprocessing.orchestrator import _iter_scene_dirs
+
+        raw = tmp_path / "Raw"
+        raw.mkdir()
+        tifffile.imwrite(raw / "a.tif", np.zeros((2, 4, 4), dtype=np.uint16))
+        out = tmp_path / "out"
+
+        assert _iter_scene_dirs(raw, out) == [(raw, out)]
+
+    @pytest.mark.unit
+    def test_the_offset_reaches_files_inside_a_scene_subdir(self, tmp_path: Path):
+        """Test the end-to-end shape: staged layout in, corrected files out.
+
+        Before the fix this produced zero output files.
+        """
+        from bfs2.preprocessing.black_reference import apply_fixed_offset_to_tiffs
+        from bfs2.preprocessing.orchestrator import _iter_scene_dirs
+
+        raw = tmp_path / "Raw"
+        scene = raw / "stack_S0"
+        scene.mkdir(parents=True)
+        tifffile.imwrite(scene / "stack_S0_C0_T0100.tif", np.full((2, 4, 4), 500, dtype=np.uint16))
+        tifffile.imwrite(scene / "stack_S0_C1_T0100.tif", np.full((2, 4, 4), 300, dtype=np.uint16))
+        out = tmp_path / "FixedOffsetCorrected"
+
+        for scene_in, scene_out in _iter_scene_dirs(raw, out):
+            apply_fixed_offset_to_tiffs(
+                in_path=str(scene_in),
+                out_path=str(scene_out),
+                offset_value=100,
+                skip_if_exists=False,
+                channels_to_correct={1},
+            )
+
+        produced = sorted(p.name for p in out.rglob("*.tif"))
+        assert len(produced) == 2, produced
+        # Only the selected channel is corrected; the other is copied unchanged.
+        assert tifffile.imread(out / "stack_S0" / "stack_S0_C0_T0100.tif").mean() == pytest.approx(500)
+        assert tifffile.imread(out / "stack_S0" / "stack_S0_C1_T0100.tif").mean() == pytest.approx(200)
+
+
+class TestOffsetStageCrops:
+    """The fixed-offset stage must crop, like the BR-image stage always has.
+
+    ``run_black_reference_subtraction`` takes a ``crop_region`` and applies it;
+    ``apply_fixed_offset_to_tiffs`` took no crop argument at all. On a
+    folder-of-TIFFs input in offset mode nothing cropped, yet the downstream
+    folders were still named ``*_Crop`` — full-frame data in a directory that
+    claims otherwise.
+    """
+
+    CROP = {"crop_y_min": 10, "crop_y_max": 30, "crop_x_min": 5, "crop_x_max": 25}
+
+    @staticmethod
+    def _scene(tmp_path: Path) -> Path:
+        scene = tmp_path / "Raw" / "stack_S0"
+        scene.mkdir(parents=True)
+        tifffile.imwrite(scene / "stack_S0_C0_T0100.tif", np.full((3, 40, 40), 500, dtype=np.uint16))
+        tifffile.imwrite(scene / "stack_S0_C1_T0100.tif", np.full((3, 40, 40), 300, dtype=np.uint16))
+        return scene
+
+    @pytest.mark.unit
+    def test_the_corrected_channel_is_cropped(self, tmp_path: Path):
+        """Test that the offset stage emits the crop box, not the full frame."""
+        from bfs2.preprocessing.black_reference import apply_fixed_offset_to_tiffs
+
+        scene = self._scene(tmp_path)
+        out = tmp_path / "FixedOffsetCorrected_Crop"
+
+        apply_fixed_offset_to_tiffs(
+            in_path=str(scene),
+            out_path=str(out),
+            offset_value=100,
+            skip_if_exists=False,
+            channels_to_correct={1},
+            crop_region=self.CROP,
+        )
+
+        arr = tifffile.imread(out / "stack_S0_C1_T0100.tif")
+        assert arr.shape == (3, 20, 20)
+        assert arr.mean() == pytest.approx(200)  # offset applied too
+
+    @pytest.mark.unit
+    def test_a_non_selected_channel_is_cropped_but_not_offset(self, tmp_path: Path):
+        """Test that a pass-through channel lands on the same grid as the corrected one.
+
+        Copying it uncropped would leave the two channels on different grids,
+        which every later stage assumes cannot happen.
+        """
+        from bfs2.preprocessing.black_reference import apply_fixed_offset_to_tiffs
+
+        scene = self._scene(tmp_path)
+        out = tmp_path / "FixedOffsetCorrected_Crop"
+
+        apply_fixed_offset_to_tiffs(
+            in_path=str(scene),
+            out_path=str(out),
+            offset_value=100,
+            skip_if_exists=False,
+            channels_to_correct={1},
+            crop_region=self.CROP,
+        )
+
+        arr = tifffile.imread(out / "stack_S0_C0_T0100.tif")
+        assert arr.shape == (3, 20, 20)  # cropped
+        assert arr.mean() == pytest.approx(500)  # but NOT offset
+
+    @pytest.mark.unit
+    def test_no_crop_region_leaves_the_frame_alone(self, tmp_path: Path):
+        """Test that crop_enabled=False behaviour is unchanged."""
+        from bfs2.preprocessing.black_reference import apply_fixed_offset_to_tiffs
+
+        scene = self._scene(tmp_path)
+        out = tmp_path / "FixedOffsetCorrected"
+
+        apply_fixed_offset_to_tiffs(
+            in_path=str(scene),
+            out_path=str(out),
+            offset_value=100,
+            skip_if_exists=False,
+            channels_to_correct={1},
+            crop_region=None,
+        )
+
+        assert tifffile.imread(out / "stack_S0_C1_T0100.tif").shape == (3, 40, 40)
+
+    @pytest.mark.unit
+    def test_the_summary_counts_skipped_files(self, tmp_path: Path, caplog):
+        """Test that a re-run skipping every file says so instead of "0 corrected, 0 copied"."""
+        import logging
+
+        from bfs2.preprocessing.black_reference import apply_fixed_offset_to_tiffs
+
+        scene = self._scene(tmp_path)
+        out = tmp_path / "FixedOffsetCorrected"
+        kwargs = {"in_path": str(scene), "out_path": str(out), "offset_value": 100, "channels_to_correct": {1}}
+        apply_fixed_offset_to_tiffs(skip_if_exists=False, **kwargs)
+
+        with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.black_reference"):
+            apply_fixed_offset_to_tiffs(skip_if_exists=True, **kwargs)
+
+        assert "0 corrected, 0 copied unchanged, 2 skipped" in caplog.text
+
+    @pytest.mark.unit
+    def test_already_cropped_input_is_not_cropped_twice(self, tmp_path: Path):
+        """Test that re-running over cropped output is a no-op, not a second crop."""
+        from bfs2.preprocessing.black_reference import _crop_stack_to_region
+
+        already = np.zeros((3, 20, 20), dtype=np.uint16)
+
+        assert _crop_stack_to_region(already, self.CROP).shape == (3, 20, 20)
+
+
+class TestStagingAppliesCrop:
+    """Staging must crop, like ND2/CZI extraction writing Raw_Crop.
+
+    The crop box is fixed on the Load Data page, so it is known at staging time.
+    The TIFF-folder route ignored it and hardcoded the folder name to "Raw", so a
+    cropped project got full-frame data in ``Raw`` while every later folder was
+    named ``*_Crop`` — and the downstream ``f"Raw{suffix}"`` lookups never matched.
+    """
+
+    CROP = {
+        "crop_enabled": "true",
+        "crop_z_min": "1",
+        "crop_z_max": "4",
+        "crop_y_min": "10",
+        "crop_y_max": "30",
+        "crop_x_min": "5",
+        "crop_x_max": "25",
+    }
+
+    @staticmethod
+    def _folder(tmp_path: Path, n_t: int = 2, n_c: int = 2, n_z: int = 6) -> Path:
+        folder = tmp_path / "stitched"
+        folder.mkdir()
+        rng = np.random.default_rng(11)
+        for i in range(n_t):
+            vol = rng.integers(0, 500, size=(n_c, n_z, 40, 40), dtype=np.uint16)
+            tifffile.imwrite(
+                folder / f"stitched_TP{100 + i}_stitched.ome.tif",
+                vol,
+                photometric="minisblack",
+                metadata={"axes": "CZYX"},
+                ome=True,
+            )
+        return folder
+
+    @pytest.mark.unit
+    def test_staged_volumes_are_cropped_in_z_and_xy(self, tmp_path: Path):
+        """Test that the staged stacks carry the crop box, not the full frame."""
+        from bfs2.preprocessing.raw_extraction import stage_tiff_folder_to_canonical
+
+        out = tmp_path / "Raw_Crop"
+        stage_tiff_folder_to_canonical(
+            str(self._folder(tmp_path)),
+            out,
+            {"voxel_xy_um": "0.145", "voxel_z_um": "0.145", "tiff_scene_layout": "single_scene", **self.CROP},
+        )
+
+        staged = sorted(out.rglob("*.tif"))
+        assert staged, "nothing staged"
+        assert tifffile.imread(staged[0]).shape == (3, 20, 20)  # Z 1:4, Y 10:30, X 5:25
+
+    @pytest.mark.unit
+    def test_crop_disabled_stages_the_full_frame(self, tmp_path: Path):
+        """Test that the uncropped path is unchanged."""
+        from bfs2.preprocessing.raw_extraction import stage_tiff_folder_to_canonical
+
+        out = tmp_path / "Raw"
+        stage_tiff_folder_to_canonical(
+            str(self._folder(tmp_path)),
+            out,
+            {"voxel_xy_um": "0.145", "voxel_z_um": "0.145", "tiff_scene_layout": "single_scene"},
+        )
+
+        assert tifffile.imread(sorted(out.rglob("*.tif"))[0]).shape == (6, 40, 40)
+
+    @pytest.mark.unit
+    def test_an_xy_only_crop_is_staged_with_the_full_z_extent(self, tmp_path: Path):
+        """Test that blank Z bounds (crop_xy_only) still crop XY, keeping every plane.
+
+        The box used to require all six bounds, so an XY-only project staged
+        full-frame stacks into Raw_Crop and every later *_Crop stage ran uncropped.
+        """
+        from bfs2.preprocessing.raw_extraction import stage_tiff_folder_to_canonical
+
+        xy_only = {**self.CROP, "crop_xy_only": "True", "crop_z_min": "", "crop_z_max": ""}
+        out = tmp_path / "Raw_Crop"
+        stage_tiff_folder_to_canonical(
+            str(self._folder(tmp_path, n_z=6)),
+            out,
+            {"voxel_xy_um": "0.145", "voxel_z_um": "0.145", "tiff_scene_layout": "single_scene", **xy_only},
+        )
+
+        shapes = {tifffile.imread(p).shape for p in out.rglob("*.tif")}
+        assert shapes == {(6, 20, 20)}
+
+    @pytest.mark.unit
+    def test_a_partial_crop_box_is_ignored_rather_than_guessed(self, tmp_path: Path):
+        """Test that a half-configured crop crops nothing instead of inventing edges."""
+        from bfs2.preprocessing.raw_extraction import _staging_crop_box
+
+        assert _staging_crop_box({"crop_enabled": "true", "crop_y_min": "10"}) is None
+        assert (
+            _staging_crop_box(
+                {
+                    "crop_enabled": "false",
+                    **{k: v for k, v in TestStagingAppliesCrop.CROP.items() if k != "crop_enabled"},
+                }
+            )
+            is None
+        )
+        assert _staging_crop_box(TestStagingAppliesCrop.CROP) == (1, 4, 10, 30, 5, 25)
+
+    @pytest.mark.unit
+    def test_the_staged_folder_takes_the_crop_suffix(self, tmp_path: Path):
+        """Test that the staged root is Raw_Crop when cropping, matching the CZI route."""
+        from bfs2.preprocessing.orchestrator import _ensure_canonical_tiff_input
+
+        staged = _ensure_canonical_tiff_input(
+            self._folder(tmp_path),
+            tmp_path / "proj",
+            {
+                "voxel_xy_um": "0.145",
+                "voxel_z_um": "0.145",
+                "tiff_scene_layout": "single_scene",
+                **self.CROP,
+            },
+        )
+
+        assert staged.name == "Raw_Crop"
+
+
+class TestFixedOffsetStageParams:
+    """The TIFF-folder fixed-offset stage must read its CSV params as the user set them."""
+
+    @staticmethod
+    def _run(tmp_path: Path, monkeypatch, params: dict) -> list[dict]:
+        import bfs2.preprocessing.black_reference as br
+        import bfs2.preprocessing.orchestrator as orch
+
+        staged = tmp_path / "out" / "Raw"
+        staged.mkdir(parents=True)
+        monkeypatch.setattr(orch, "_ensure_canonical_tiff_input", lambda *a, **k: staged)
+        calls: list[dict] = []
+        monkeypatch.setattr(br, "apply_fixed_offset_to_tiffs", lambda **kw: calls.append(kw))
+
+        orch._process_tiff_directory(
+            tmp_path / "in",
+            tmp_path / "out",
+            params,
+            black_reference=True,
+            black_reference_mode="offset",
+            black_reference_offset=100,
+            black_reference_path=None,
+            z_attenuation=False,
+            z_attenuation_model="",
+            denoise=False,
+            denoise_model="",
+        )
+        assert calls, "the offset stage never ran"
+        return calls
+
+    @pytest.mark.unit
+    def test_a_csv_false_turns_skip_if_exists_off(self, tmp_path: Path, monkeypatch):
+        """Test that "False" from the CSV disables skipping (a non-empty string was truthy)."""
+        calls = self._run(tmp_path, monkeypatch, {"blackref_skip_if_exists": "False"})
+        assert [c["skip_if_exists"] for c in calls] == [False]
+
+    @pytest.mark.unit
+    def test_stale_crop_bounds_do_not_crop_when_cropping_is_off(self, tmp_path: Path, monkeypatch):
+        """Test that crop_* left in params with crop_enabled off do not crop into an unsuffixed folder."""
+        stale = {"crop_enabled": "False", "crop_y_min": "10", "crop_y_max": "30", "crop_x_min": "5", "crop_x_max": "25"}
+        calls = self._run(tmp_path, monkeypatch, stale)
+        assert [c["crop_region"] for c in calls] == [None]
+
+    @pytest.mark.unit
+    def test_the_crop_still_applies_when_cropping_is_on(self, tmp_path: Path, monkeypatch):
+        """Test that the gate leaves the enabled case cropping."""
+        on = {"crop_enabled": "True", "crop_y_min": "10", "crop_y_max": "30", "crop_x_min": "5", "crop_x_max": "25"}
+        calls = self._run(tmp_path, monkeypatch, on)
+        assert [c["crop_region"] for c in calls] == [
+            {"crop_y_min": 10, "crop_y_max": 30, "crop_x_min": 5, "crop_x_max": 25}
+        ]

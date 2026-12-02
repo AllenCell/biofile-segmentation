@@ -10,6 +10,8 @@ This enables gradual migration while maintaining full backward compatibility.
 
 from __future__ import annotations
 
+import dataclasses
+import math
 from pathlib import Path
 from typing import Any
 
@@ -64,6 +66,33 @@ def _get_param(params: dict[str, str], name: str, default: Any) -> Any:
         return default
 
 
+def _get_int_param(params: dict[str, str], name: str, default: int) -> int:
+    """Read an integer CSV cell, accepting a float-formatted value and an explicit 0.
+
+    Two silent failures this exists to prevent, both of which produced a run using
+    a number the CSV never asked for:
+
+    - ``_get_param`` coerces to the DEFAULT's type, so an int default evaluates
+      ``int("6.0")`` -> ValueError -> the ``except`` returns the default. Excel,
+      pandas and ``json.dump`` all render an integer column as ``6.0``.
+    - The older ``int(_get_param(...) or N)`` idiom rewrote an explicit ``0`` back
+      to ``N`` -- and 0 is how several of these gates are deliberately disabled.
+
+    Mirrors ``tracking_tuning_params_from_csv``'s ``int(float(...))`` so the headless
+    and GUI request builders cannot disagree about what one cell means.
+    """
+    raw = params.get(name)
+    if raw is None or (isinstance(raw, str) and raw.strip() == ""):
+        return default
+    try:
+        value = float(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(value):
+        return default
+    return int(value)
+
+
 # Tracking-tuning params that must stay identical across every entry point
 # (bfs batch, GUI track page, GUI pipeline stage, REST API). Centralized here so
 # the CSV -> TrackingRequest mapping for the mitosis / continuation-merge /
@@ -82,17 +111,52 @@ _TRACKING_TUNING_PARAMS: tuple[tuple[str, str, Any], ...] = (
     ("continuation_ratio_hi", "track_continuation_ratio_hi", 1.4),
     ("continuation_max_dist_um", "track_continuation_max_dist_um", 15.0),
     ("min_volume_um3", "track_min_volume_um3", 0.0),
+    ("division_recovery", "track_division_recovery", False),
+    ("division_recovery_max_dist_um", "track_division_recovery_max_dist_um", 11.0),
+    ("division_recovery_conservation_lo", "track_division_recovery_conservation_lo", 0.60),
+    ("division_recovery_conservation_hi", "track_division_recovery_conservation_hi", 1.25),
+    ("division_recovery_ratio_max", "track_division_recovery_ratio_max", 1.5),
+    ("compact_ids", "track_compact_ids", False),
+    # Corrective second passes. These were mapped in params_to_tracking_request (the
+    # `bfs batch` path) but NOT in the GUI track page, which builds its request inline
+    # and spreads only this mapper -- so every corrective checkbox on that page was
+    # discarded and a GUI run always had all four gates OFF while the identical CSV run
+    # headless had them ON. The dataclass says it outright: "a field missing here is
+    # silently unreachable from both the CLI and the GUI".
+    ("fragment_correction", "track_fragment_correction", False),
+    ("fragment_max_frames", "track_fragment_max_frames", 5),
+    ("fragment_max_um3", "track_fragment_max_um3", 600.0),
+    ("fragment_union_max_um3", "track_fragment_union_max_um3", 1600.0),
+    ("fragment_rejoin", "track_fragment_rejoin", False),
+    ("merge_split", "track_merge_split", False),
+    ("merge_split_min_history", "track_merge_split_min_history", 5),
+    ("merge_split_min_own_median", "track_merge_split_min_own_median", 1.4),
+    ("bead_filter", "track_bead_filter", False),
+    ("bead_image_folder", "track_bead_image_folder", ""),
+    ("bead_min_intensity", "track_bead_min_intensity", 0.0),
+    ("bead_max_um3", "track_bead_max_um3", 600.0),
+    ("bead_min_run", "track_bead_min_run", 3),
+    ("bead_min_track_frames", "track_bead_min_track_frames", 10),
+    ("bead_max_motion_um", "track_bead_max_motion_um", 2.5),
+    ("bead_keep_fiducials", "track_bead_keep_fiducials", 5),
+    ("bead_fiducial_max_drift_um", "track_bead_fiducial_max_drift_um", 3.0),
+    ("bead_fiducial_min_nucleus_dist_um", "track_bead_fiducial_min_nucleus_dist_um", 10.0),
 )
 
 
 def tracking_tuning_params_from_csv(params: dict[str, Any]) -> dict[str, Any]:
     """Map the drift-prone tracking-tuning CSV keys onto TrackingRequest kwargs.
 
-    Single source of truth for the mitosis / continuation-merge / min-volume
-    families so ``bfs batch``, the GUI track page, the GUI pipeline stage and the
-    REST API build identical requests from the same processing_parameters.csv —
-    the parity guarantee (headless == GUI). A missing or blank cell falls back to
-    the dataclass default.
+    Single source of truth for the mitosis / continuation-merge / min-volume and
+    corrective-pass families so ``bfs batch``, the GUI track page, the GUI pipeline
+    stage and the REST API build identical requests from the same
+    processing_parameters.csv — the parity guarantee (headless == GUI). A missing or
+    blank cell falls back to the dataclass default.
+
+    ``params_to_tracking_request`` still maps the corrective family explicitly rather
+    than spreading this mapper: its coercions are not identical (``int(... or 0)``,
+    ``str(... or "")``) and that path is the one that currently works. The two are
+    pinned together by a test instead, so they cannot drift apart again silently.
     """
     out: dict[str, Any] = {}
     for attr, key, default in _TRACKING_TUNING_PARAMS:
@@ -294,9 +358,14 @@ def params_to_segmentation_request(
     # Parse diameter (0 = auto)
     diameter = _get_param(params, "cellpose_diameter", 0.0)
 
-    # Determine seg_method based on use_3d flag
-    use_3d = _get_param(params, "cellpose_3d", False)
-    seg_method = "3d_flows" if use_3d else "2d_stitched"
+    # The canonical key is ``seg_nuclei_method``; ``cellpose_3d`` is a legacy
+    # boolean. Deriving the method from the boolean alone ignored a migrated
+    # project CSV that says ``seg_nuclei_method=3d_flows``, so the headless path
+    # silently ran 2D+stitching while the CSV, the UI and the log line all said
+    # 3D flows -- the same defect class as the deleted ``seg_method`` duplicate.
+    seg_method = str(_get_param(params, "seg_nuclei_method", "") or "").strip().lower()
+    if seg_method not in ("2d_stitched", "3d_flows"):
+        seg_method = "3d_flows" if _get_param(params, "cellpose_3d", False) else "2d_stitched"
 
     seg_gpu_device = int(_get_param(params, "seg_gpu_device", 0))
     seg_gpu_devices = _parse_int_list(_get_param(params, "seg_gpu_devices", ""))
@@ -380,6 +449,86 @@ def params_to_tracking_request(
     TrackingRequest
         Typed tracking request
     """
+    from bfs2.config.voxel_sampling import resolve_track_z_scale
+    from bfs2.types.requests import as_literal
+
+    # Read defaults off the dataclass FIELDS, not an instance: TrackingRequest
+    # validates in __post_init__ (a relative output_dir without project_root
+    # raises), so instantiating one just to read defaults can fail for reasons
+    # that have nothing to do with the caller's parameters.
+    # dict[str, Any]: `Field.default` is typed `Any | _MISSING_TYPE`, and every
+    # key read here has a real default, so narrowing at the dict keeps each use
+    # site from having to cast.
+    _TD: dict[str, Any] = {f.name: f.default for f in dataclasses.fields(TrackingRequest)}
+
+    # Mirrors cli.py's tracking block so the adapter path and the CLI cannot
+    # disagree about what a project CSV means.
+    use_physical_units = bool(_get_param(params, "track_physical_units", False))
+    # _opt_float, not _get_param: the latter preserves the CSV STRING, and both
+    # voxel fields are declared `float | None` on TrackingRequest. A str leaking
+    # through satisfies no consumer that does arithmetic on it, and it is what let
+    # the truthy "0" reach the um->voxel division below.
+    voxel_xy_um = _opt_float(params, "voxel_xy_um")
+    voxel_z_um = _opt_float(params, "voxel_z_um")
+    if use_physical_units:
+        # Validate as a POSITIVE FINITE number, not just truthiness: "0" is a
+        # truthy string, so a `not voxel_xy_um` guard passed it straight into the
+        # um->voxel division (ZeroDivisionError), a non-numeric value surfaced as
+        # a bare "could not convert string to float", and a negative value sailed
+        # through to a NEGATIVE search radius that links nothing and reports
+        # nothing. All three are the same question: is the sampling usable?
+        voxel_xy_value = voxel_xy_um if voxel_xy_um is not None else float("nan")
+        if not math.isfinite(voxel_xy_value) or voxel_xy_value <= 0:
+            raise ValueError(
+                f"track_physical_units is enabled, but voxel_xy_um is {voxel_xy_um!r} — it must be a "
+                f"positive number of micrometres for the um->voxel conversion. Set voxel_xy_um on the "
+                f"Load Data page, or disable track_physical_units to use the pixel-domain "
+                f"track_search_radius."
+            )
+        voxel_xy_um = voxel_xy_value
+        # Pixel-domain defaults are NOT reusable here: dividing a pixel count by
+        # voxel_xy_um would silently inflate the gate by ~7x at 0.145 um voxels.
+        max_gap_distance = float(_get_param(params, "track_max_gap_dist_um", 50.0)) / float(voxel_xy_um)
+    else:
+        max_gap_distance = float(_get_param(params, "track_max_gap_dist", 100.0))
+    # resolve_track_z_scale raises when no voxel sampling is defined. cli.py never
+    # hits that (a project CSV always carries voxel sizes), but the adapter is also
+    # called with minimal param dicts, where the pre-existing behaviour was simply
+    # to leave anisotropy at the dataclass default. Keep that for the pixel domain:
+    # an unknown Z scale is not a reason to refuse to build a request.
+    #
+    # It IS a reason in physical-units mode. z_scale multiplies the centroid Z
+    # separation in the matcher, so the dataclass default of 1.0 asserts the data
+    # is isotropic -- a measurement, not a default. A caller that asked for
+    # micrometre gating on an anisotropic stack got silently wrong Z distances,
+    # and nothing downstream could tell that 1.0 apart from a real isotropic
+    # dataset. Same class of defect as the fabricated 1.0 min acquisition interval.
+    try:
+        track_z_scale = resolve_track_z_scale(params)
+    except ValueError as exc:
+        if use_physical_units:
+            raise ValueError(
+                "track_physical_units is enabled, but the Z anisotropy is unknown: neither voxel_z_um "
+                "nor an explicit positive anisotropy_ratio is set. The tracker scales centroid Z "
+                "distances by that ratio, so defaulting it to 1.0 would silently declare the stack "
+                "isotropic. Set voxel_z_um on the Load Data page, or set anisotropy_ratio explicitly "
+                "(1.0 if the data really is isotropic)."
+            ) from exc
+        track_z_scale = _TD["anisotropy_ratio"]
+    # Same precedence as the GUI's _get_tracking_mask_channel_index and bfs batch:
+    # segment writes label-free masks at the virtual nuclei channel.
+    nuclei_channel_index = _get_param(params, "track_mask_channel_index", None)
+    if nuclei_channel_index in (None, "") and "labelfree" in Path(masks_dir).name.lower():
+        nuclei_channel_index = _get_param(params, "lf_nuclei_channel_index", None)
+    if nuclei_channel_index in (None, ""):
+        nuclei_channel_index = _get_param(params, "nuclei_channel_index", None)
+    # A CSV round-trip through Excel/pandas writes "1.0"; int("1.0") raises.
+    nuclei_channel_index = (
+        int(float(str(nuclei_channel_index).strip()))
+        if nuclei_channel_index is not None and str(nuclei_channel_index).strip()
+        else None
+    )
+
     track_gpu_device = int(_get_param(params, "track_gpu_device", 0))
     track_gpu_devices = _parse_int_list(_get_param(params, "track_gpu_devices", ""))
     if not track_gpu_devices:
@@ -391,14 +540,78 @@ def params_to_tracking_request(
         channel=channel or None,
         # Linking parameters. M-TRK2: preserve the "auto" sentinel (string) vs a
         # numeric pixel value; a float-defaulted read would coerce "auto" to 50.0.
-        search_radius=_resolve_search_radius_param(_get_param(params, "track_search_radius", "auto")),
+        # With physical units on, the µm radius must be CONVERTED here, exactly as
+        # cli.py does. `search_radius` is what the orchestrator actually reads
+        # (it logs "Search radius: N pixels"); leaving the "auto" sentinel in
+        # place would resolve it from mask size statistics and silently discard
+        # the user's µm setting — the very bug this block exists to prevent.
+        search_radius=(
+            float(_get_param(params, "track_search_radius_um", 25.0)) / float(voxel_xy_um)
+            if use_physical_units
+            else _resolve_search_radius_param(_get_param(params, "track_search_radius", "auto"))
+        ),
         gap_frames=_get_param(params, "track_gap_frames", 2),
         min_track_length=_get_param(params, "track_min_length", 1),
-        # Cost weights
+        # Linking geometry. `track_search_radius_um` is honoured only when
+        # `track_physical_units` is on — matching cli.py, where the µm value is
+        # converted to voxels by dividing by voxel_xy_um and the pixel-domain
+        # `track_search_radius` is used otherwise. Setting the µm value alone has
+        # no effect, which is what made a validated 80 µm preset silently run at
+        # the ~25 µm size-based auto estimate.
+        physical_units=use_physical_units,
+        search_radius_um=(float(_get_param(params, "track_search_radius_um", 25.0)) if use_physical_units else None),
+        max_gap_distance=max_gap_distance,
+        max_displacement=max_gap_distance,
+        max_jump_factor=_get_param(params, "track_max_jump_factor", 1.8),
+        max_z_step=_get_param(params, "track_max_z_step", 10.0),
+        min_overlap_fraction=_get_param(params, "track_min_overlap_fraction", 0.05),
+        # Cost weights. Dropping these made every tuned profile (e.g. the
+        # validated `lattice` preset) collapse to defaults on the adapter path,
+        # with nothing in the log to say so.
         size_weight=_get_param(params, "track_size_weight", 0.5),
+        dist_weight_in_cost=_get_param(params, "track_dist_weight_in_cost", 0.03),
+        motion_weight=_get_param(params, "track_motion_weight", 0.0),
+        # Anisotropy / voxel sampling
+        anisotropy_enabled=_get_param(params, "track_anisotropy", True),
+        anisotropy_ratio=track_z_scale,
+        z_scale=track_z_scale,
+        auto_anisotropy=True,
+        voxel_xy_um=voxel_xy_um,
+        voxel_z_um=voxel_z_um,
+        nuclei_channel_index=nuclei_channel_index,
         # Division handling
         allow_division=_get_param(params, "track_allow_division", True),
         min_division_interval=_get_param(params, "track_min_division_separation", 5),
+        # Mitosis / continuation-merge / min-volume families. The GUI track page
+        # supplies these by spreading ``tracking_tuning_params_from_csv`` and the REST
+        # API maps them explicitly, but THIS builder -- the one `bfs batch` uses --
+        # mapped none of them, so twelve registered CSV keys reached a GUI run and were
+        # silently discarded headless. A CSV ``track_merge_continuations=TRUE`` simply
+        # did nothing under `bfs batch`, with nothing in the log to say so; same for
+        # every mitosis gate and the min-volume noise filter.
+        #
+        # Integer cells go through ``_get_int_param``, which accepts a float-formatted
+        # value and an explicit 0; see its docstring for the two silent failures that
+        # motivates. ``test_both_request_builders_agree_on_every_tuning_param`` pins
+        # every field here to the shared mapper so the two cannot drift again.
+        mitosis_cost_threshold=float(_get_param(params, "track_mitosis_cost_threshold", 0.7)),
+        daughter_max_distance_factor=float(_get_param(params, "track_daughter_max_distance_factor", 2.0)),
+        daughter_volume_ratio_max=float(_get_param(params, "track_daughter_volume_ratio_max", 3.0)),
+        mitosis_volume_percentile=float(_get_param(params, "track_mitosis_volume_percentile", 25.0)),
+        min_track_length_for_mitosis=_get_int_param(params, "track_min_track_length_for_mitosis", 3),
+        mitosis_phenotype_validation=_get_param(params, "track_mitosis_phenotype_validation", False),
+        merge_continuations=_get_param(params, "track_merge_continuations", False),
+        continuation_max_gap=_get_int_param(params, "track_continuation_max_gap", 2),
+        continuation_ratio_lo=float(_get_param(params, "track_continuation_ratio_lo", 0.7)),
+        continuation_ratio_hi=float(_get_param(params, "track_continuation_ratio_hi", 1.4)),
+        continuation_max_dist_um=float(_get_param(params, "track_continuation_max_dist_um", 15.0)),
+        min_volume_um3=float(_get_param(params, "track_min_volume_um3", 0.0)),
+        division_recovery=_get_param(params, "track_division_recovery", False),
+        division_recovery_max_dist_um=float(_get_param(params, "track_division_recovery_max_dist_um", 11.0)),
+        division_recovery_conservation_lo=float(_get_param(params, "track_division_recovery_conservation_lo", 0.60)),
+        division_recovery_conservation_hi=float(_get_param(params, "track_division_recovery_conservation_hi", 1.25)),
+        division_recovery_ratio_max=float(_get_param(params, "track_division_recovery_ratio_max", 1.5)),
+        compact_ids=_get_param(params, "track_compact_ids", False),
         # Post-filtering (Post-Filtering tab). cli.py forwards these 10 keys into
         # the TrackingRequest already; the adapter path (params_to_pipeline_request)
         # previously dropped every filter except min_track_length, so a pipeline
@@ -417,6 +630,59 @@ def params_to_tracking_request(
         global_window=int(_get_param(params, "track_global_window", 6)),
         split_on_outlier_step=bool(_get_param(params, "track_split_on_outlier_step", True)),
         outlier_k_sigma=float(_get_param(params, "track_outlier_k_sigma", 3.0)),
+        # Execution / I-O knobs. cli.py forwards these too; leaving them out made
+        # an adapter-built pipeline ignore the user's worker counts and output
+        # format and silently write a different artifact set than `bfs batch`.
+        num_workers=int(_get_param(params, "track_workers", _TD["num_workers"])),
+        chunk_frames=int(_get_param(params, "track_chunk_frames", _TD["chunk_frames"])),
+        prefetch=int(_get_param(params, "track_prefetch", _TD["prefetch"])),
+        use_features=_get_param(params, "track_use_features", _TD["use_features"]),
+        save_lineage=_get_param(params, "track_save_lineage", _TD["save_lineage"]),
+        save_tracked_masks=_get_param(params, "track_save_tracked_masks", _TD["save_tracked_masks"]),
+        save_cost_matrix=_get_param(params, "track_save_costs", _TD["save_cost_matrix"]),
+        export_geff=_get_param(params, "track_export_geff", _TD["export_geff"]),
+        output_format=as_literal(
+            str(_get_param(params, "track_output_format", _TD["output_format"]) or _TD["output_format"]),
+            ("parquet", "csv", "hdf5"),
+            field="output_format",
+        ),
+        # Phenotype-driven track splitting. All CSV-derived; the CLI additionally
+        # resolves the predictions path against the current run's classify output,
+        # which the adapter cannot see, so the explicit CSV value is used here.
+        phenotype_split=_get_param(params, "phenotype_split", False),
+        phenotype_split_predictions=str(_get_param(params, "phenotype_split_predictions", "") or ""),
+        phenotype_split_transitions=str(_get_param(params, "phenotype_split_transitions", "") or ""),
+        phenotype_split_confidence=float(_get_param(params, "phenotype_split_confidence", 0.5) or 0.5),
+        # The registered key for THIS stage is `track_skip_existing`; reading the
+        # segmentation key here made the Track page's toggle inert and let a
+        # `seg_skip_if_exists=True` project silently skip tracking too.
+        gap_closing=_get_param(params, "track_gap_closing", True),
+        max_gap_length=_get_int_param(params, "track_max_gap", 3),
+        # Track-informed fragment correction (second pass)
+        fragment_correction=_get_param(params, "track_fragment_correction", False),
+        fragment_max_frames=_get_int_param(params, "track_fragment_max_frames", 5),
+        fragment_max_um3=float(_get_param(params, "track_fragment_max_um3", 600.0)),
+        fragment_union_max_um3=float(_get_param(params, "track_fragment_union_max_um3", 1600.0)),
+        # Corrective second passes (bead filter, prophase rejoin, merge split)
+        fragment_rejoin=_get_param(params, "track_fragment_rejoin", False),
+        merge_split=_get_param(params, "track_merge_split", False),
+        merge_split_min_history=_get_int_param(params, "track_merge_split_min_history", 5),
+        # No ``or`` here: _get_param already returns the default for a blank or unparseable
+        # cell, so the only value ``or`` ever rewrote was an explicit 0 -- which is how the
+        # guard is meant to be disabled. Non-finite values are normalised at the consumer,
+        # which also covers a TrackingRequest built directly.
+        merge_split_min_own_median=float(_get_param(params, "track_merge_split_min_own_median", 1.4)),
+        bead_filter=_get_param(params, "track_bead_filter", False),
+        bead_image_folder=str(_get_param(params, "track_bead_image_folder", "") or ""),
+        bead_min_intensity=float(_get_param(params, "track_bead_min_intensity", 0.0) or 0.0),
+        bead_max_um3=float(_get_param(params, "track_bead_max_um3", 600.0)),
+        bead_min_run=_get_int_param(params, "track_bead_min_run", 3),
+        bead_min_track_frames=_get_int_param(params, "track_bead_min_track_frames", 10),
+        bead_max_motion_um=float(_get_param(params, "track_bead_max_motion_um", 2.5)),
+        bead_keep_fiducials=_get_int_param(params, "track_bead_keep_fiducials", 5),
+        bead_fiducial_max_drift_um=float(_get_param(params, "track_bead_fiducial_max_drift_um", 3.0)),
+        bead_fiducial_min_nucleus_dist_um=float(_get_param(params, "track_bead_fiducial_min_nucleus_dist_um", 10.0)),
+        skip_existing=_get_param(params, "track_skip_existing", False),
         # GPU
         use_gpu=_get_param(params, "track_use_gpu", True),
         gpu_device=track_gpu_device,

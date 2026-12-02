@@ -7,6 +7,7 @@ Original implementation: track_pre_segmented_masks_gpu_optimized_async_9.py
 Lines: 2446-2740 (process_position_group), 3160-3557 (main entry point)
 """
 
+import io
 import json
 import logging
 import re
@@ -345,10 +346,54 @@ def _export_position_geff(
         return msg
 
 
+def compact_track_ids(tracks: dict) -> dict[int, int]:
+    """Renumber tracks to a contiguous 1..N, returning ``{old_id: new_id}``.
+
+    Track ids are handed out monotonically and then tracks are DELETED -- by
+    mitosis rewiring, by fragment correction, by the continuation merge, by the
+    quality filters -- and nothing ever compacts what is left. On the annotated
+    lattice series that produced 388 tracks numbered 1..565 with **177 holes**,
+    so the tracked masks carry a sparse label space: "how many nuclei" cannot be
+    read off a mask, and any consumer sizing a LUT or a colour table by
+    ``labels.max()`` allocates for 565 to hold 388.
+
+    Order is by first appearance, then by id, so a lower number still means an
+    earlier track and the numbering is stable across reruns.
+
+    Returns only the ids that actually MOVE, so the caller can skip the mask
+    rewrite when the result is already contiguous.
+    """
+    if not tracks:
+        return {}
+    ordered = sorted(tracks, key=lambda tid: (min(n.timepoint for n in tracks[tid]), tid))
+    remap = {old: new for new, old in enumerate(ordered, start=1) if old != new}
+    return remap
+
+
+def apply_track_id_remap(tracks: dict, remap: dict[int, int]) -> dict:
+    """Rewrite ``tracks`` (and every nucleus's id/parent/children) under ``remap``."""
+    if not remap:
+        return tracks
+    out = {}
+    for old, nuclei in tracks.items():
+        new = remap.get(old, old)
+        for n in nuclei:
+            n.track_id = new
+            if n.parent_id is not None:
+                n.parent_id = remap.get(n.parent_id, n.parent_id)
+            if n.children_ids:
+                n.children_ids = [remap.get(c, c) for c in n.children_ids]
+        out[new] = nuclei
+    return out
+
+
 def _relabel_tracked_masks(
     position_output_dir: Path,
     remap: dict[int, int],
     affected_timepoints: set[int] | None = None,
+    keep_old_ids: set[int] | None = None,
+    orphan_floor: int = 0,
+    max_workers: int = 6,
 ) -> None:
     """Apply a ``{old_track_id: new_track_id}`` remap to the written ``*_tracked.tif`` masks.
 
@@ -361,32 +406,112 @@ def _relabel_tracked_masks(
     ``tracking_data.json``). When ``affected_timepoints`` is provided, only files whose
     ``_T<nnn>`` timepoint is in that set are touched — a continuation merge is localized, so
     the rest of a long series would be a no-op read/write.
+
+    ``keep_old_ids`` + ``orphan_floor`` make a COMPACTING remap safe. The quality
+    filters drop tracks from the JSON but leave their labels in the already-written
+    masks, so after survivors are renumbered into 1..N a filtered label keeps its old
+    id -- which can equal a survivor's NEW id and silently fuse two objects under one
+    label. Every present label that is not a surviving track's old id is moved to
+    ``orphan_floor + label`` instead: still visible, never colliding (> N, and old ids
+    are unique).
     """
     if not remap or tifffile is None:
         return
+    paths = []
     for tracked_path in sorted(position_output_dir.glob("*_tracked.tif*")):
         if affected_timepoints is not None:
             m_tp = re.search(r"_T(\d+)", tracked_path.stem)
             if m_tp and int(m_tp.group(1)) not in affected_timepoints:
                 continue
-        tmp_path = tracked_path.with_name(tracked_path.name + ".relabel.tmp")
-        try:
-            mask = tifffile.imread(win_safe_path(tracked_path))
-            m = int(mask.max())
-            lut = np.arange(m + 1, dtype=np.int64)
-            for old, new in remap.items():
-                if 0 < old <= m:
-                    lut[old] = new
-            relabeled = lut[mask]
-            tifffile.imwrite(
-                win_safe_path(tmp_path),
-                relabeled.astype(_tracked_mask_dtype(int(relabeled.max()))),
-                compression="lzw",
-            )
-            tmp_path.replace(tracked_path)  # atomic; original stays intact if imwrite failed
-        except Exception as e:
-            tmp_path.unlink(missing_ok=True)
-            logger.warning(f"Failed to relabel tracked mask {tracked_path}: {e}")
+        paths.append(tracked_path)
+    # Files are independent, and decode / LUT / zstd each release the GIL for most of
+    # their time, so they run side by side. Measured on the AICS61 series the sequential
+    # sweep cost 3.9 s per 1.4 GB mask. Each worker holds ~3 GB (mask + relabeled +
+    # encoded), which bounds the default.
+    workers = max(1, min(int(max_workers), len(paths)))
+    if workers == 1:
+        for tracked_path in paths:
+            _relabel_one_tracked_mask(tracked_path, remap, keep_old_ids, orphan_floor)
+        return
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(lambda tp: _relabel_one_tracked_mask(tp, remap, keep_old_ids, orphan_floor), paths))
+
+
+def _relabel_one_tracked_mask(tracked_path, remap, keep_old_ids, orphan_floor) -> None:
+    """Relabel one ``*_tracked.tif`` in place (temp file + atomic rename)."""
+    tmp_path = tracked_path.with_name(tracked_path.name + ".relabel.tmp")
+    try:
+        # Keep the source codec. The tracking loop writes these with `mask_compression`
+        # (zstd by default); rewriting them as LZW tripled every relabeled file, 3.2 MB
+        # to 10.2 MB, so a merge silently doubled the size of the mask series on disk.
+        with tifffile.TiffFile(win_safe_path(tracked_path)) as _tf:
+            source_compression = _tf.series[0].pages[0].compression
+            mask = _tf.asarray()
+        m = int(mask.max())
+        compacting = keep_old_ids is not None
+        # Cheap skip for the merge path. `np.unique` over a 690 M-voxel volume costs
+        # ~2.0 s, and it was computed only to drive this check; comparing against the
+        # frame's largest label is exact for "can any remapped id be here at all" and
+        # reuses the max() we already need. The compaction path still needs the full
+        # label list below, so it keeps paying for it.
+        if not compacting and not any(0 < old <= m for old in remap):
+            return
+        # Build the LUT in the narrowest dtype that can hold every value it may emit.
+        # It used to be int64, so `lut[mask]` turned a 1.4 GB uint16 volume into a
+        # 5.5 GB int64 one -- 2.71 s against 0.71 s native, per frame, for a result
+        # that is immediately cast back down.
+        lut_max = max([m, *(int(v) for v in remap.values())])
+        if compacting:
+            lut_max = max(lut_max, int(orphan_floor) + m)
+        lut = np.arange(m + 1, dtype=_tracked_mask_dtype(lut_max))
+        for old, new in remap.items():
+            if 0 < old <= m:
+                lut[old] = new
+        orphans = np.empty(0, dtype=lut.dtype)
+        if compacting:
+            present = np.unique(mask)
+            present = present[present > 0]
+            orphans = present[~np.isin(present, list(keep_old_ids))]
+            if orphans.size:
+                lut[orphans] = orphans.astype(lut.dtype) + int(orphan_floor)
+            if not np.isin(present, list(remap)).any() and not orphans.size:
+                return
+        relabeled = lut[mask]
+        # lut.max() bounds the output exactly and is O(labels); relabeled.max() would be
+        # another full pass over 690 M voxels. copy=False makes the cast free when the
+        # LUT dtype is already the right one, which is the common case.
+        # Encode in memory and write the finished file in ONE call. imwrite straight to
+        # the path issues ~5,600 small strip writes, which over the WSL drvfs mount cost
+        # ~1.3 s per file against ~0.4 s for the same bytes written at once.
+        buf = io.BytesIO()
+        tifffile.imwrite(
+            buf,
+            relabeled.astype(_tracked_mask_dtype(int(lut.max())), copy=False),
+            compression=source_compression,
+        )
+        with buf.getbuffer() as view:  # released before buf can be collected
+            Path(win_safe_path(tmp_path)).write_bytes(view)
+        tmp_path.replace(tracked_path)  # atomic; original stays intact if the write failed
+    except Exception as e:
+        tmp_path.unlink(missing_ok=True)
+        logger.warning(f"Failed to relabel tracked mask {tracked_path}: {e}")
+
+
+def _compose_remaps(base: dict[int, int], extra: dict[int, int]) -> dict[int, int]:
+    """Fold a second ``{old: new}`` track remap into a first so both apply in ONE mask pass.
+
+    ``extra`` is computed after ``base`` has already been applied to the tracks, so its keys
+    are ids that survived that first merge -- including ids ``base`` mapped *to*. Chaining is
+    the whole point: with ``base = {B: A}`` and ``extra = {A: Z}`` the masks must end up
+    sending B to Z, not to a stale A that no longer exists.
+
+    Identity entries are dropped, so a label that ends up back where it started does not
+    force a needless rewrite.
+    """
+    out = {int(old): int(extra.get(new, new)) for old, new in base.items()}
+    for old, new in extra.items():
+        out.setdefault(int(old), int(new))
+    return {old: new for old, new in out.items() if old != new}
 
 
 def process_position_group(
@@ -397,6 +522,10 @@ def process_position_group(
     progress_callback: Callable | None = None,
     output_callback: Callable | None = None,
     gpu_device: int | None = None,
+    fragment_targets: dict[int, set[int]] | None = None,
+    bead_targets: dict[int, set[int]] | None = None,
+    rejoin_targets: dict[int, set[int]] | None = None,
+    split_targets: dict[int, dict[int, list[int]]] | None = None,
 ) -> dict[str, Any]:
     """Process tracking for a single position/channel group.
 
@@ -437,6 +566,19 @@ def process_position_group(
             pass
 
     # Extract parameters
+    # Same alias pattern as `tracking_method`/`gap_closing` below: the CSV and UI
+    # persist `track_*` keys while this consumer reads the un-prefixed ones. Without
+    # the fallbacks a caller handing run_tracking a CSV params dict silently got the
+    # DEFAULTS -- e.g. size_weight 0.2 instead of the CSV's 0.0, which measurably
+    # suppresses division detection because a daughter is half its parent.
+    fragment_union_max_voxels = _fragment_union_max_voxels(params) if fragment_targets else None
+    if fragment_targets and fragment_union_max_voxels is None:
+        logger.warning(
+            "Fragment correction skipped for %s_%s: the union cap is in um^3 and the voxel size is "
+            "unknown (set voxel_xy_um and voxel_z_um), so it cannot be converted to voxels.",
+            position,
+            channel,
+        )
     search_radius = _resolve_search_radius(params.get("search_radius", 20.0), [fp for fp, _ in file_list])
     params["search_radius"] = search_radius
     # Accept the CSV/UI spelling `track_method` as an alias for `tracking_method`
@@ -454,8 +596,8 @@ def process_position_group(
         else gap_closing_raw
     )
     max_gap_length = int(params.get("max_gap_length", params.get("gap_frames", params.get("track_max_gap", 3))))
-    global_window = int(params.get("global_window", 6))
-    max_jump_factor = params.get("max_jump_factor", 1.8)
+    global_window = int(params.get("global_window", params.get("track_global_window", 6)))
+    max_jump_factor = params.get("max_jump_factor", params.get("track_max_jump_factor", 1.8))
     max_z_step_raw = params.get("max_z_step", None)
     # Hard-require z_scale — wrong values silently corrupt tracking. Centralized
     # resolver raises ValueError with actionable text when sampling is undefined.
@@ -500,10 +642,10 @@ def process_position_group(
                 f"max_z_step={max_z_step_raw} used as voxels (voxel_z_um not set or invalid). "
                 "Set voxel_z_um for physical-units consistency."
             )
-    dist_weight_in_cost = params.get("dist_weight_in_cost", 0.03)
-    min_overlap_fraction = params.get("min_overlap_fraction", 0.05)
-    size_weight = float(params.get("size_weight", 0.2))
-    motion_weight = float(params.get("motion_weight", 0.0))
+    dist_weight_in_cost = params.get("dist_weight_in_cost", params.get("track_dist_weight_in_cost", 0.03))
+    min_overlap_fraction = params.get("min_overlap_fraction", params.get("track_min_overlap_fraction", 0.05))
+    size_weight = float(params.get("size_weight", params.get("track_size_weight", 0.2)))
+    motion_weight = float(params.get("motion_weight", params.get("track_motion_weight", 0.0)))
     # T2: the API/UI pass division control as `allow_division` (UI key
     # `track_allow_division`), but the orchestrator historically only read
     # `enable_mitosis`, so `track_allow_division=False` had no effect. Honor
@@ -592,7 +734,14 @@ def process_position_group(
             return v
         return str(v).strip().lower() in ("true", "1", "yes")
 
-    flt_min_len = _flt_int("min_track_length", 1)
+    # The CSV/UI spelling is `track_min_length`; without the fallback a params
+    # dict straight from the CSV kept every 1- and 2-frame track, which is a
+    # large fraction of the spurious ones.
+    flt_min_len = (
+        _flt_int("min_track_length", 0)
+        if str(params.get("min_track_length", "")).strip() != ""
+        else _flt_int("track_min_length", 1)
+    )
     flt_max_len = _flt_int("max_track_length", 0)
     flt_min_disp = _flt_float("min_displacement", 0.0)
     flt_max_disp = _flt_float("max_displacement_filter", 0.0)
@@ -723,7 +872,12 @@ def process_position_group(
     # written concurrently). Drained + errors surfaced right after the loop, before
     # any step reads the masks back (debug masks / geff). None when masks are skipped.
     mask_writer = None
-    if write_outputs and save_tracked_masks and tifffile is not None:
+    # One flag for every step that exists only to produce *_tracked.tif: pass 1 of a
+    # corrective run turns it off, because pass 2 rewrites every one of those files and
+    # nothing reads pass 1's copies. Building, writing and relabeling them cost ~13 min
+    # of a 72 min two-pass run on the AICS61 lattice series.
+    writes_tracked_masks = bool(write_outputs and save_tracked_masks and tifffile is not None)
+    if writes_tracked_masks:
         from bfs2.utils.tiff_writer import AsyncTiffWriter
 
         mask_writer = AsyncTiffWriter(
@@ -760,6 +914,53 @@ def process_position_group(
     # while the position still reported every file as processed.
     failed_timepoints: list[int] = []
 
+    # Beads are erased before anything else reasons about the frame: a bead is not an
+    # over-segmented piece, and leaving it in lets it be rejoined into a nucleus as a shard.
+    bead_remover = None
+    if bead_targets:
+        from bfs2.tracking.bead_filter import BeadRemover
+
+        bead_remover = BeadRemover(bead_targets)
+
+    # Rejoining is stateful too: it needs the PREVIOUS frame's mask to tell a shatter
+    # (volume lost) from a division (volume conserved), so it is built once per position.
+    rejoiner = None
+    if rejoin_targets:
+        from bfs2.tracking.fragment_rejoin import FragmentRejoiner
+
+        # The previous-frame volumes and the population median are computed once per run
+        # in api._rejoin_targets_for_group and travel in params, like the piece floor below.
+        rejoiner = FragmentRejoiner(
+            rejoin_targets,
+            previous_volumes=params.get("_rejoin_previous_volumes", {}),
+            voxel_volume_um3=float(params.get("_voxel_volume_um3", 0.0) or 0.0),
+            median_volume_um3=float(params.get("_rejoin_median_volume_um3", 0.0) or 0.0),
+            unions=params.get("_rejoin_unions") or {},
+        )
+
+    # Merge splitting is stateful across frames -- each split feeds the next frame's
+    # seeds -- so the splitter is built once per position, not per timepoint.
+    splitter = None
+    if split_targets:
+        from bfs2.tracking.merge_split import MergeSplitter
+
+        # The piece floor is computed once per run in api._split_targets_for_group (it needs the
+        # population median) and travels in params rather than through another signature.
+        splitter = MergeSplitter(
+            split_targets,
+            min_piece_voxels=int(params.get("_merge_split_min_piece_voxels", 0) or 0),
+            min_seed_voxels=int(params.get("_merge_split_min_seed_voxels", 0) or 0),
+        )
+
+    # Decode the NEXT mask while this frame is tracked. A 1.4 GB lattice mask costs ~1.0 s
+    # to read and decode, paid serially on every frame of both passes; tifffile releases
+    # the GIL while decompressing, so the read overlaps the tracking. One frame ahead, not a
+    # queue: each mask in flight holds ~1.4 GB.
+    prefetch_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mask-prefetch")
+    prefetched: dict[int, Any] = {}
+    if file_list:
+        prefetched[0] = prefetch_pool.submit(load_single_mask, file_list[0][0], debug_mode=debug_mode)
+
     for i, (file_path, timepoint) in enumerate(file_list):
         if progress_callback:
             try:
@@ -768,14 +969,57 @@ def process_position_group(
                 pass
 
         try:
-            # Load mask
-            mask = load_single_mask(file_path, debug_mode=debug_mode)
+            # Load mask (prefetched on the previous iteration), and start the next one.
+            pending = prefetched.pop(i, None)
+            if i + 1 < len(file_list):
+                prefetched[i + 1] = prefetch_pool.submit(load_single_mask, file_list[i + 1][0], debug_mode=debug_mode)
+            mask = pending.result() if pending is not None else load_single_mask(file_path, debug_mode=debug_mode)
             if mask is None:
                 # Counts as a failed timepoint: its nuclei are missing from the
                 # result exactly as if processing had raised.
                 failed_timepoints.append(timepoint)
                 logger.warning(f"Skipping timepoint {timepoint}: failed to load mask")
                 continue
+
+            # Fiducial beads, erased IN MEMORY before anything else looks at the frame.
+            # Only whole tracks that stayed bright and small are listed; see
+            # bfs2.tracking.bead_filter for why one frame cannot decide it.
+            if bead_remover is not None:
+                mask = bead_remover.apply(np.asarray(mask), timepoint)
+
+            # Fragment correction, applied IN MEMORY. Writing corrected masks to
+            # disk and re-reading them cost a full extra read+write of every
+            # volume (~10 min on a 200 x 1.4 GB series) for no benefit: the second
+            # pass is the only consumer, and its tracked masks are the artifact.
+            if fragment_targets and fragment_union_max_voxels is not None:
+                wanted = fragment_targets.get(timepoint)
+                if wanted:
+                    from bfs2.segmentation.tracker_merge_correction import merge_fragment_labels
+
+                    # Bound to this group's device, and kept on the CPU in CPU mode.
+                    with bind_gpu_device(gpu_device):
+                        mask, _merged, _skipped = merge_fragment_labels(
+                            mask,
+                            wanted,
+                            union_max_voxels=fragment_union_max_voxels,
+                            xp=np if gpu_device is None else None,
+                        )
+                    if hasattr(mask, "get"):  # cupy -> host
+                        mask = mask.get()
+
+            # Prophase shards, rejoined in memory in the same place. Like fragment
+            # correction this puts pieces back on their nucleus, so it runs before
+            # merge splitting asks which nuclei a merged object contains. It is
+            # called on EVERY frame, not just planned ones: it holds the previous
+            # frame's mask, which is the evidence a shatter is judged against.
+            if rejoiner is not None:
+                mask = rejoiner.apply(np.asarray(mask), timepoint)
+
+            # Merge splitting, also in memory and in the same place, so a frame is
+            # read once. It runs AFTER fragment correction: pieces belong back on
+            # their nucleus before we ask which nuclei a merged object contains.
+            if splitter is not None:
+                mask = splitter.apply(np.asarray(mask), timepoint)
 
             # Extract nuclei, then run tracker operations on the assigned GPU.
             nuclei = extract_nuclei_from_mask(
@@ -786,7 +1030,7 @@ def process_position_group(
                 committed_tps = tracker.track_timepoint(timepoint)
 
             # Save committed frames
-            for tp_commit in committed_tps:
+            for tp_commit in committed_tps if writes_tracked_masks else ():
                 # Get committed mask from tracker cache or reload
                 commit_mask = tracker.timepoint_masks.get(tp_commit, None)
                 if commit_mask is None:
@@ -837,6 +1081,23 @@ def process_position_group(
                 f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}"
             )
 
+    prefetch_pool.shutdown(wait=True, cancel_futures=True)
+    prefetched.clear()
+
+    # Each corrective gate tallies what it applied and what it skipped, and nothing ever
+    # printed those tallies: three summary() methods were computed and discarded. That is
+    # how ten planned splits disappeared across a 200-frame run without leaving a number
+    # anywhere to notice them by. One line per active gate, per position, outside the
+    # timepoint loop. Logged as whole dicts on purpose -- the three do not share keys
+    # (BeadRemover reports no "skipped"), so reaching for one would raise on a real run.
+    for gate_name, gate in (
+        ("bead-filter", bead_remover),
+        ("fragment-rejoin", rejoiner),
+        ("merge-split", splitter),
+    ):
+        if gate is not None:
+            logger.info("[%s] %s", gate_name, gate.summary())
+
     # Flush any remaining uncommitted frames (global window mode only)
     if global_window > 0 and hasattr(tracker, "window_timepoints"):
         try:
@@ -849,12 +1110,18 @@ def process_position_group(
                     last_tp = tracker.window_timepoints.popleft()
                     committed_tps = [last_tp]
 
-                for tp_commit in committed_tps:
+                for tp_commit in committed_tps if writes_tracked_masks else ():
                     try:
                         commit_path = next(fp for fp, tp in file_list if tp == tp_commit)
-                        commit_mask = load_single_mask(commit_path)
-                    except Exception:
+                    except StopIteration:
                         commit_path = file_list[0][0]
+                    # The tracker still holds the mask it tracked this frame on, AFTER the
+                    # in-memory corrections (beads erased, shards rejoined, merges split).
+                    # Re-reading the file here returned the RAW segmentation, so the last
+                    # window's worth of tracked masks in a corrective pass disagreed with
+                    # tracking_data.json wherever a correction touched those frames.
+                    commit_mask = tracker.timepoint_masks.get(tp_commit)
+                    if commit_mask is None:
                         commit_mask = load_single_mask(commit_path)
 
                     if commit_mask is not None:
@@ -958,6 +1225,76 @@ def process_position_group(
             if debug_mode:
                 logger.debug(traceback.format_exc())
 
+    # Post-tracking division recovery: link a parent track that simply ENDED to the
+    # two orphan tracks that are its daughters. Runs BEFORE the mitosis cleanup below
+    # so the links it writes face the same daughter-length and multi-way gates as the
+    # ones the per-frame detectors wrote.
+    recovery_raw = params.get("track_division_recovery", False)
+    recovery_on = (
+        recovery_raw if isinstance(recovery_raw, bool) else str(recovery_raw).strip().lower() in ("true", "1", "yes")
+    )
+    if enable_mitosis and recovery_on:
+        try:
+            from .mitosis_detection import recover_missed_divisions
+
+            # Its gates are in micrometres, so an unknown voxel size must skip the
+            # pass, not silently substitute a plausible number for a measured one.
+            recovery_voxel_xy = float(voxel_xy_raw) if voxel_xy_raw not in (None, "") else None
+            if recovery_voxel_xy is None or recovery_voxel_xy <= 0:
+                logger.warning(
+                    "Division recovery skipped: voxel_xy_um is not set and every gate in that pass "
+                    "is expressed in micrometres. Set voxel_xy_um on the Load Data page."
+                )
+            else:
+                recovered = recover_missed_divisions(
+                    tracker.tracks,
+                    voxel_xy_um=recovery_voxel_xy,
+                    voxel_z_um=(
+                        float(params.get("voxel_z_um")) if params.get("voxel_z_um") not in (None, "") else None
+                    ),
+                    max_daughter_dist_um=float(params.get("track_division_recovery_max_dist_um", 11.0)),
+                    conservation_min=float(params.get("track_division_recovery_conservation_lo", 0.60)),
+                    conservation_max=float(params.get("track_division_recovery_conservation_hi", 1.25)),
+                    daughter_ratio_max=float(params.get("track_division_recovery_ratio_max", 1.5)),
+                )
+                if recovered:
+                    logger.info(f"Division recovery: linked {recovered} division(s) that had no lineage link")
+        except Exception as e:
+            logger.warning(f"Division recovery failed: {e}")
+            if debug_mode:
+                logger.debug(traceback.format_exc())
+
+    # Divisions planned in pass 1 as a nucleus shedding a bead: detach the bead child so the
+    # nucleus is left with one link, which the continuation merge folds.
+    if params.get("_bead_split_children"):
+        try:
+            from .bead_filter import detach_bead_children
+
+            detach_bead_children(tracker.tracks, params["_bead_split_children"])
+        except Exception as e:
+            logger.warning(f"Bead-split detach failed: {e}")
+            logger.debug(traceback.format_exc())
+
+    # A track that ends and the one newborn that must be its continuation (a centroid jump
+    # past the search radius). Only written when the continuation merge will fold it --
+    # after division recovery, so a division claims its two newborns first.
+    if str(params.get("track_merge_continuations", False)).strip().lower() in ("true", "1", "yes"):
+        try:
+            from .mitosis_detection import link_unique_breaks
+
+            relink_voxel_xy = float(voxel_xy_raw) if voxel_xy_raw not in (None, "") else None
+            if relink_voxel_xy and relink_voxel_xy > 0:
+                link_unique_breaks(
+                    tracker.tracks,
+                    voxel_xy_um=relink_voxel_xy,
+                    voxel_z_um=(
+                        float(params.get("voxel_z_um")) if params.get("voxel_z_um") not in (None, "") else None
+                    ),
+                )
+        except Exception as e:
+            logger.warning(f"Break relinking failed: {e}")
+            logger.debug(traceback.format_exc())
+
     # Post-tracking mitosis cleanup
     if enable_mitosis:
         try:
@@ -975,6 +1312,75 @@ def process_position_group(
             logger.warning(f"Mitosis cleanup failed: {e}")
             if debug_mode:
                 logger.debug(traceback.format_exc())
+
+    # Continuation-relabel merge, deliberately BEFORE the quality post-filter below.
+    #
+    # The order used to be the other way round and it cost whole nuclei. The filter
+    # deletes short tracks, so a continuation child that lived only a frame or two was
+    # already gone by the time this ran and could never be folded into its parent; the
+    # parent then ended early, and the filter's deletion left a dangling children_ids
+    # entry behind it. A reviewed run lost a nucleus off its final two frames exactly
+    # that way -- track 98 named child 525 at T298, and 525 was filtered as too short.
+    #
+    # Running first also means the statistics computed further down count the merged
+    # tracks. Computed after the merge, they reported 384 tracks for a tracking_data.json
+    # that held 380 -- two artifacts of one run disagreeing about its own track count.
+    # It runs TWICE, once either side of the filter, because neither position alone is
+    # enough and the two catch different things.
+    #
+    # Before: the filter deletes short tracks, so a continuation child that lived a frame
+    # or two would be gone before it could be folded in.
+    #
+    # After: a parent the division detector linked to two daughters is a DIVISION, not a
+    # single-child relabel, so this pass skips it. When the filter then deletes the short
+    # second daughter, what remains IS a single-child relabel -- but the first pass has
+    # already run. Track 301 -> 435 (ratio 0.683, recovering to 0.940) was accepted by a
+    # replay of the planner on the finished data yet never merged in the run, for exactly
+    # that reason, and a reviewer had flagged it by hand.
+    #
+    # Calling it again is cheap and safe: it rebuilds its graph, spans and volumes from
+    # tracker.tracks each time and holds no state between calls, and a second call with
+    # nothing left to merge returns an empty remap.
+    #
+    # The two passes ACCUMULATE their remaps and the masks are relabeled once, after both.
+    # Relabeling per pass cost 7.7 min then a further 4.7 for the second, because the second
+    # pass's children sit inside frames the first had already rewritten -- the same files
+    # read, LUT'd and written twice. One composed pass touches each file at most once.
+    merge_cont_raw = params.get("track_merge_continuations", False)
+    merge_continuations = (
+        str(merge_cont_raw).strip().lower() in ("true", "1", "yes")
+        if not isinstance(merge_cont_raw, bool)
+        else merge_cont_raw
+    )
+    continuation_remap: dict[int, int] = {}
+    continuation_tps: set[int] = set()
+
+    def _merge_continuation_relabels(when: str) -> None:
+        nonlocal continuation_remap
+        try:
+            remap = tracker.merge_continuation_relabels(
+                max_gap=int(params.get("track_continuation_max_gap", 2)),
+                ratio_lo=float(params.get("track_continuation_ratio_lo", 0.7)),
+                ratio_hi=float(params.get("track_continuation_ratio_hi", 1.4)),
+                max_dist_um=float(params.get("track_continuation_max_dist_um", 15.0)),
+                voxel_um=float(voxel_xy_raw) if voxel_xy_raw not in (None, "") else 0.145,
+                voxel_z_um=(float(params.get("voxel_z_um")) if params.get("voxel_z_um") not in (None, "") else None),
+            )
+            if remap:
+                logger.info("Continuation merge (%s the quality filter): folded %d track(s)", when, len(remap))
+                continuation_remap = _compose_remaps(continuation_remap, remap)
+                # .update(), not |=. On a bare name `x |= y` is `x = x | y`, an ASSIGNMENT,
+                # which makes continuation_tps local to this closure and unbound -- so the
+                # first merge would raise UnboundLocalError, the except below would swallow
+                # it as a "merge failed", and every mask relabel would be silently skipped.
+                # ruff F823 caught it; no test did, because nothing exercises this closure.
+                continuation_tps.update(tracker.last_continuation_timepoints)
+        except Exception as e:
+            logger.warning(f"Continuation-relabel merge ({when} the quality filter) failed: {e}")
+            logger.debug(traceback.format_exc())
+
+    if merge_continuations:
+        _merge_continuation_relabels("before")
 
     # WPS-H7: track quality post-filters. Runs AFTER mitosis cleanup (so the
     # division-artifact gate sees the cleaned lineage) and BEFORE statistics are
@@ -1017,6 +1423,75 @@ def process_position_group(
             if debug_mode:
                 logger.debug(traceback.format_exc())
 
+    # Second continuation pass, now that the filter has pruned the lineage. A parent whose
+    # short second daughter was just deleted is no longer a division; it is a single-child
+    # relabel the first pass could not see. Runs before the statistics below so they count
+    # the merged set.
+    if merge_continuations:
+        _merge_continuation_relabels("after")
+
+        # Now apply BOTH passes to the written masks in a single sweep. Must happen before
+        # the id compaction further down, which relabels the same files and has to see the
+        # merged label space.
+        if continuation_remap and writes_tracked_masks:
+            if tracked_masks_complete:
+                logger.info(
+                    "Continuation merge: relabeling %d timepoint(s) for %d folded track(s)",
+                    len(continuation_tps),
+                    len(continuation_remap),
+                )
+                _relabel_tracked_masks(position_output_dir, continuation_remap, affected_timepoints=continuation_tps)
+            else:
+                logger.warning(
+                    "Skipping continuation-relabel of tracked masks: the *_tracked.tif "
+                    "series is incomplete (async writer reported a failure)."
+                )
+
+    # Compact the ids once every deletion has happened -- mitosis rewiring,
+    # fragment correction, the continuation merge and the quality filters all
+    # remove tracks and leave holes behind -- and BEFORE the statistics, fiducial
+    # and debug-mask outputs below, which all carry track ids and must agree with
+    # tracking_data.json and the tracked masks. Gated so an existing project's
+    # label space does not shift underneath saved annotations without being asked.
+    if str(params.get("track_compact_ids", False)).strip().lower() in ("true", "1", "yes"):
+        try:
+            survivor_old_ids = {int(t) for t in tracker.tracks}
+            id_remap = compact_track_ids(tracker.tracks)
+            if id_remap and writes_tracked_masks and not tracked_masks_complete:
+                # Renumbering the JSON while the masks keep their old ids would make the two
+                # disagree, so leave both as they are rather than apply and then undo.
+                logger.warning(
+                    "Skipping track-id compaction: the *_tracked.tif series is incomplete, so the "
+                    "JSON and the masks would disagree. The JSON keeps the original ids."
+                )
+                id_remap = {}
+            if id_remap:
+                tracker.tracks = apply_track_id_remap(tracker.tracks, id_remap)
+                logger.info(
+                    "Compacted track ids: %d tracks renumbered to a contiguous 1..%d (%d ids moved)",
+                    len(tracker.tracks),
+                    len(tracker.tracks),
+                    len(id_remap),
+                )
+                if writes_tracked_masks:
+                    if tracked_masks_complete:
+                        _relabel_tracked_masks(
+                            position_output_dir,
+                            id_remap,
+                            keep_old_ids=survivor_old_ids,
+                            orphan_floor=len(tracker.tracks),
+                        )
+                    else:
+                        logger.warning(
+                            "Skipping track-id compaction of the tracked masks: the "
+                            "*_tracked.tif series is incomplete, so the JSON and the masks "
+                            "would disagree. The JSON keeps the original ids."
+                        )
+                        tracker.tracks = apply_track_id_remap(tracker.tracks, {v: k for k, v in id_remap.items()})
+        except Exception as e:
+            logger.warning(f"Track-id compaction failed: {e}")
+            logger.debug(traceback.format_exc())
+
     # Get statistics
     stats = tracker.get_tracking_statistics()
 
@@ -1052,14 +1527,30 @@ def process_position_group(
                 spacing_zyx = (1.0, 1.0, 1.0)
                 stats_units = "voxel"
 
+            # Fiducial beads are deliberately KEPT in the masks so stage-drift correction has
+            # fixed references, but they are not nuclei: leaving them in the nuclei statistics
+            # skews every population measure. They are excluded by (timepoint, label id) --
+            # retention works by leaving those detections to be tracked afresh, so their track
+            # ids are reassigned each pass and only the segmentation label still identifies
+            # them. The tracked masks and tracking_data.json keep them; only these CSVs do not.
+            stats_tracks, stats_frames = _exclude_fiducials(
+                tracker.tracks, tracker.timepoint_nuclei, params.get("_bead_fiducial_labels") or {}
+            )
+
             # GPU-optimized batch computation
             with bind_gpu_device(gpu_device):
-                track_stats = compute_track_statistics_gpu(tracker.tracks, use_gpu=True, spacing_zyx=spacing_zyx)
-                frame_stats = compute_frame_statistics_gpu(tracker.tracks, tracker.timepoint_nuclei, use_gpu=True)
+                track_stats = compute_track_statistics_gpu(stats_tracks, use_gpu=True, spacing_zyx=spacing_zyx)
+                frame_stats = compute_frame_statistics_gpu(stats_tracks, stats_frames, use_gpu=True)
 
             # Generate DataFrames
             position_key_str = f"{position}_{channel}"
-            tracking_df = generate_statistics_dataframe(track_stats, position_id=position_key_str, units=stats_units)
+            try:
+                voxel_volume_um3 = float(params.get("voxel_xy_um")) ** 2 * float(params.get("voxel_z_um"))
+            except (TypeError, ValueError):  # absent or blank voxel sizes: no volume_um3 column
+                voxel_volume_um3 = None
+            tracking_df = generate_statistics_dataframe(
+                track_stats, position_id=position_key_str, units=stats_units, voxel_volume_um3=voxel_volume_um3
+            )
 
             if not tracking_df.empty:
                 stats_path = position_output_dir / "tracking_statistics.csv"
@@ -1083,39 +1574,15 @@ def process_position_group(
             logger.warning(f"Failed to compute tracking statistics: {e}")
             logger.debug(traceback.format_exc())
 
-    # Optional continuation-relabel merge: collapse the single-child track relabels the
-    # division detector emitted (fragmentation) back into one track, then relabel the
-    # already-written *_tracked.tif masks so JSON, masks, and geff stay consistent. Runs
-    # before the debug masks + save_tracking_data below.
-    merge_cont_raw = params.get("track_merge_continuations", False)
-    merge_continuations = (
-        str(merge_cont_raw).strip().lower() in ("true", "1", "yes")
-        if not isinstance(merge_cont_raw, bool)
-        else merge_cont_raw
-    )
-    if merge_continuations:
-        try:
-            remap = tracker.merge_continuation_relabels(
-                max_gap=int(params.get("track_continuation_max_gap", 2)),
-                ratio_lo=float(params.get("track_continuation_ratio_lo", 0.7)),
-                ratio_hi=float(params.get("track_continuation_ratio_hi", 1.4)),
-                max_dist_um=float(params.get("track_continuation_max_dist_um", 15.0)),
-                voxel_um=float(voxel_xy_raw) if voxel_xy_raw not in (None, "") else 0.145,
-                voxel_z_um=(float(params.get("voxel_z_um")) if params.get("voxel_z_um") not in (None, "") else None),
-            )
-            if remap and write_outputs and tifffile is not None:
-                if tracked_masks_complete:
-                    _relabel_tracked_masks(
-                        position_output_dir, remap, affected_timepoints=tracker.last_continuation_timepoints
-                    )
-                else:
-                    logger.warning(
-                        "Skipping continuation-relabel of tracked masks: the *_tracked.tif "
-                        "series is incomplete (async writer reported a failure)."
-                    )
-        except Exception as e:
-            logger.warning(f"Continuation-relabel merge failed: {e}")
-            logger.debug(traceback.format_exc())
+        # Deliberately OUTSIDE the try above. A failure here is not a statistics failure and
+        # must not be reported as one, and the drift references still have to be recorded
+        # when the statistics computation is what failed.
+        _write_fiducials_csv(
+            position_output_dir,
+            f"{position}_{channel}",
+            tracker.timepoint_nuclei,
+            params.get("_bead_fiducial_labels") or {},
+        )
 
     # Optional: save debug masks for merged objects and mitosis detections.
     # save_merged_masks / save_mitosis_masks were resolved (and forced tracked-mask
@@ -1230,7 +1697,134 @@ def process_position_group(
         "failed_timepoints": failed_timepoints,
         "tracker": tracker,
         "geff_export_error": geff_export_error,
+        # The folder this group's tracking_data.json was written to. The corrective-pass
+        # planners read it back from HERE, never from a guessed layout.
+        "position_output_dir": str(position_output_dir),
     }
+
+
+def _fragment_union_max_voxels(params: dict[str, Any]) -> int | None:
+    """The fragment-union cap in voxels, or None when the voxel volume is unknown.
+
+    The cap is configured in um^3. ``_voxel_volume_um3`` is set by the api planner; a
+    direct caller may only pass ``voxel_xy_um``/``voxel_z_um``. Dividing by a stand-in
+    of 1.0 would read um^3 as voxels -- a cap ~300x too small on a 0.145 um lattice.
+    """
+    cap_um3 = float(params.get("fragment_union_max_um3", params.get("track_fragment_union_max_um3", 1600.0)))
+    try:
+        voxel_um3 = float(params.get("_voxel_volume_um3") or 0.0)
+        if not voxel_um3 > 0:
+            xy = float(params.get("voxel_xy_um") or 0.0)
+            z = float(params.get("voxel_z_um") or 0.0)
+            voxel_um3 = xy * xy * z
+    except (TypeError, ValueError):
+        return None
+    if not (voxel_um3 > 0 and np.isfinite(voxel_um3)):
+        return None
+    return int(round(cap_um3 / voxel_um3))
+
+
+def _exclude_fiducials(
+    tracks: dict[int, list[Any]],
+    timepoint_nuclei: dict[int, list[Any]],
+    fiducial_labels: dict[int, set[int]],
+) -> tuple[dict[int, list[Any]], dict[int, list[Any]]]:
+    """Nuclei-only views of ``tracks`` and ``timepoint_nuclei`` for the statistics writers.
+
+    Fiducial beads are deliberately KEPT in the masks so stage-drift correction has fixed
+    references, but they are not nuclei: reporting them alongside nuclei skews every
+    population measure. Both views are filtered -- excluding them from the per-track
+    statistics alone would leave them counted in the per-frame object totals.
+
+    Keyed by ``(timepoint, label id)``, never by track id: retention works by leaving those
+    detections in the mask to be tracked afresh, so their track ids are reassigned on every
+    pass and only the segmentation label still identifies them.
+
+    Returns the inputs unchanged when nothing is retained, and never mutates them -- the
+    fiducials must survive in the tracked masks and tracking_data.json.
+    """
+    if not fiducial_labels:
+        return tracks, timepoint_nuclei
+
+    def keep(nuclei: list) -> list:
+        return [n for n in nuclei if int(n.label_id) not in fiducial_labels.get(int(n.timepoint), ())]
+
+    kept_tracks = {tid: remaining for tid, nuclei in tracks.items() if (remaining := keep(nuclei))}
+    kept_frames = {tp: keep(nuclei) for tp, nuclei in timepoint_nuclei.items()}
+    logger.info(
+        "Statistics exclude %d fiducial detection(s) over %d frame(s): %d of %d tracks reported as nuclei",
+        sum(len(v) for v in fiducial_labels.values()),
+        len(fiducial_labels),
+        len(kept_tracks),
+        len(tracks),
+    )
+    return kept_tracks, kept_frames
+
+
+def _write_fiducials_csv(
+    position_output_dir: Path,
+    position_id: str,
+    timepoint_nuclei: dict[int, list[Any]],
+    fiducial_labels: dict[int, set[int]],
+) -> int:
+    """Record which detections are the retained drift fiducials. Returns rows written.
+
+    Retention on its own is not usable downstream. The beads are deliberately left in the
+    masks, but their track ids are reassigned on every pass, so nothing in the output said
+    WHICH objects are the fixed references -- a drift correction had to re-derive them by
+    guessing at "small and barely moving", which is exactly the classification this stage
+    already performed and then discarded.
+
+    Nothing is written when no fiducial was retained: an empty file reads as "beads were
+    kept and none qualified", which is a different statement from "none were kept", and a
+    consumer cannot tell those apart.
+    """
+    if not fiducial_labels:
+        return 0
+
+    import pandas as pd
+
+    rows = []
+    for timepoint in sorted(timepoint_nuclei):
+        wanted = fiducial_labels.get(int(timepoint)) or ()
+        for n in timepoint_nuclei[timepoint]:
+            if int(n.label_id) not in wanted:
+                continue
+            centroid = tuple(n.centroid) if n.centroid is not None else (None, None, None)
+            rows.append(
+                {
+                    "position": position_id,
+                    "timepoint": int(n.timepoint),
+                    "track_id": n.track_id,
+                    "label_id": int(n.label_id),
+                    "centroid_z": centroid[0],
+                    "centroid_y": centroid[1],
+                    "centroid_x": centroid[2],
+                    "volume_um3": n.volume_um3,
+                }
+            )
+    if not rows:
+        return 0
+    path = position_output_dir / "fiducials.csv"
+    pd.DataFrame(rows).to_csv(win_safe_path(path), index=False)
+    logger.info("Saved %d fiducial detection(s) for drift correction: %s", len(rows), path)
+    return len(rows)
+
+
+def _summary_for_disk(summary: dict[str, Any], all_results: list[dict[str, Any]]) -> dict[str, Any]:
+    """The tracking summary as it is written to ``tracking_summary.json``.
+
+    Drops the tracker objects, which are not serializable, and drops internal plumbing
+    keys from ``params``. One of those is huge: a corrective pass hands the next one its
+    per-timepoint, per-label volume map through params, which serialized to 955 KB and
+    blew this artifact up 537x (2 KB -> 1.2 MB) on a real 200-frame run. Only the WRITTEN
+    copy is filtered -- the in-memory dict is what the nested pass reads.
+    """
+    out = {k: v for k, v in summary.items() if k != "position_results"}
+    out["position_results"] = [{k: v for k, v in r.items() if k != "tracker"} for r in all_results]
+    if isinstance(out.get("params"), dict):
+        out["params"] = {k: v for k, v in out["params"].items() if not k.startswith("_")}
+    return out
 
 
 def run_tracking(
@@ -1239,6 +1833,10 @@ def run_tracking(
     params: dict[str, Any],
     progress_callback: Callable | None = None,
     output_callback: Callable | None = None,
+    fragment_targets: dict[int, set[int]] | None = None,
+    bead_targets: dict[int, set[int]] | None = None,
+    rejoin_targets: dict[int, set[int]] | None = None,
+    split_targets: dict[int, dict[int, list[int]]] | None = None,
 ) -> dict[str, Any]:
     """Main tracking orchestration function.
 
@@ -1544,6 +2142,10 @@ def run_tracking(
                 progress_callback,
                 output_callback,
                 gpu_device=active_device,
+                fragment_targets=fragment_targets,
+                bead_targets=bead_targets,
+                rejoin_targets=rejoin_targets,
+                split_targets=split_targets,
             )
 
     if max_workers > 1:
@@ -1644,15 +2246,7 @@ def run_tracking(
     try:
         with open(summary_path, "w") as f:
             # Convert non-serializable objects
-            serializable_summary = {
-                k: v
-                for k, v in summary.items()
-                if k != "position_results"  # Exclude tracker objects
-            }
-            serializable_summary["position_results"] = [
-                {k: v for k, v in r.items() if k != "tracker"} for r in all_results
-            ]
-            json.dump(serializable_summary, f, indent=2)
+            json.dump(_summary_for_disk(summary, all_results), f, indent=2)
         logger.info(f"Summary saved to: {summary_path}")
     except Exception as e:
         logger.warning(f"Failed to save summary: {e}")

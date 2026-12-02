@@ -7,14 +7,18 @@ channel data onto user-supplied labels.
 
 from __future__ import annotations
 
+from xml.etree import ElementTree
+
 import pytest
 
 from bfs2.io.czi_channel_metadata import (
     CZIAcquisitionMetadata,
     CZIChannelMetadata,
+    CZIObjectiveMetadata,
     merge_channel_metadata,
     parse_czi_scene_names,
     parse_czi_xml_metadata,
+    select_detection_objective,
 )
 
 _ZEN_NS_XML = """<Metadata xmlns="http://www.zeiss.com/2019/01/01">
@@ -30,7 +34,7 @@ _ZEN_NS_XML = """<Metadata xmlns="http://www.zeiss.com/2019/01/01">
             <Fluor>EGFP</Fluor>
             <ExcitationWavelength>488</ExcitationWavelength>
             <EmissionWavelength>525</EmissionWavelength>
-            <ExposureTime>30000</ExposureTime>
+            <ExposureTime>30000000</ExposureTime>
             <PinholeSize>1e-06</PinholeSize>
             <DetectorSettings><Gain>700</Gain></DetectorSettings>
             <LightSourcesSettings>
@@ -41,7 +45,7 @@ _ZEN_NS_XML = """<Metadata xmlns="http://www.zeiss.com/2019/01/01">
             <Fluor>mScarlet3</Fluor>
             <ExcitationWavelength>561</ExcitationWavelength>
             <EmissionWavelength>600</EmissionWavelength>
-            <ExposureTime>50000</ExposureTime>
+            <ExposureTime>50000000</ExposureTime>
           </Channel>
         </Channels>
       </Dimensions>
@@ -112,7 +116,7 @@ def test_parse_czi_xml_zen_namespaced_extracts_channels():
     assert egfp.fluor == "EGFP"
     assert egfp.excitation_wavelength == 488.0
     assert egfp.emission_wavelength == 525.0
-    assert egfp.exposure_time_ms == 30.0  # 30000 us -> 30 ms
+    assert egfp.exposure_time_ms == 30.0  # 30000000 ns -> 30 ms
     assert egfp.detector_gain == 700.0
     assert egfp.laser_power == 0.25
     assert egfp.pinhole_size_um == 1.0  # 1e-6 m -> 1 um
@@ -120,7 +124,7 @@ def test_parse_czi_xml_zen_namespaced_extracts_channels():
     scarlet = acq.channels[1]
     assert scarlet.label == "mScarlet3"
     assert scarlet.excitation_wavelength == 561.0
-    assert scarlet.exposure_time_ms == 50.0
+    assert scarlet.exposure_time_ms == 50.0  # 50000000 ns -> 50 ms
     # Missing fields remain None — not zero
     assert scarlet.detector_gain is None
     assert scarlet.pinhole_size_um is None
@@ -289,3 +293,145 @@ def test_parse_czi_scene_names_keeps_placeholder_for_scenes_absent_from_the_xml(
 def test_parse_czi_scene_names_returns_placeholders_on_unusable_xml(xml):
     """Empty, malformed, or scene-less XML degrades to placeholders, never raises."""
     assert parse_czi_scene_names(xml, [0, 1, 2]) == ["Scene 0", "Scene 1", "Scene 2"]
+
+
+# ---------------------------------------------------------------------------
+# Detection-objective selection
+# ---------------------------------------------------------------------------
+
+#: Shaped like the lattice file that exposed the bug: two populated objectives
+#: (illumination first in document order, detection second), one empty
+#: placeholder, an ``ObjectiveSettings`` ref naming the detection objective, and
+#: a per-channel ``IlluminationObjectiveSettings`` ref naming the other — the
+#: decoy a ``.//ObjectiveRef`` search finds first.
+_LLS_TWO_OBJECTIVE_XML = """<Metadata>
+  <Information>
+    <Image>
+      <ObjectiveSettings>
+        <ObjectiveRef Id="Objective:0"/>
+        <Medium>Water</Medium>
+      </ObjectiveSettings>
+      <Dimensions>
+        <Channels>
+          <Channel Name="EGFP">
+            <ExposureTime>10000000</ExposureTime>
+            <SPIMIlluminationSettings>
+              <IlluminationObjectiveSettings>
+                <ObjectiveRef Id="Objective:1"/>
+              </IlluminationObjectiveSettings>
+            </SPIMIlluminationSettings>
+          </Channel>
+        </Channels>
+      </Dimensions>
+    </Image>
+  </Information>
+  <Instrument>
+    <Objectives>
+      <Objective Id="Objective:1" Name="Objective Reflected Light">
+        <Immersion>Water</Immersion>
+        <ImmersionRefractiveIndex>1.33</ImmersionRefractiveIndex>
+        <LensNA>0.44</LensNA>
+        <Manufacturer><Model>Objective Reflected Light</Model></Manufacturer>
+        <NominalMagnification>13.3</NominalMagnification>
+        <WorkingDistance>280</WorkingDistance>
+      </Objective>
+      <Objective Id="Objective:0" Name="Objective Observation">
+        <Immersion>Water</Immersion>
+        <ImmersionRefractiveIndex>1.33</ImmersionRefractiveIndex>
+        <LensNA>1</LensNA>
+        <Manufacturer><Model>Objective Observation</Model></Manufacturer>
+        <NominalMagnification>44.83</NominalMagnification>
+        <WorkingDistance>280</WorkingDistance>
+      </Objective>
+      <Objective Id="Objective:2" />
+    </Objectives>
+  </Instrument>
+</Metadata>"""
+
+
+def _root(xml: str) -> ElementTree.Element:
+    """Parse XML to an element for the objective selector."""
+    return ElementTree.fromstring(xml)
+
+
+@pytest.mark.unit
+def test_select_detection_objective_follows_the_image_objective_ref():
+    """Test that the objective ZEN says the image was taken through is chosen.
+
+    Document order puts the illumination objective first; taking it reported
+    13.3x NA 0.44 for an image detected at 44.83x NA 1.0.
+    """
+    objective = select_detection_objective(_root(_LLS_TWO_OBJECTIVE_XML))
+
+    assert objective is not None
+    assert objective.id == "Objective:0"
+    assert objective.name == "Objective Observation"
+    assert objective.lens_na == 1.0
+    assert objective.nominal_magnification == 44.83
+    assert objective.immersion == "Water"
+    assert objective.refractive_index == 1.33
+    assert objective.working_distance_um == 280.0
+
+
+@pytest.mark.unit
+def test_select_detection_objective_ignores_the_illumination_objective_ref():
+    """Test that the per-channel illumination ObjectiveRef is not mistaken for the image's.
+
+    ``.//ObjectiveRef`` matches the channel's illumination reference first, which
+    is the wrong objective; the lookup must be scoped to
+    ``Information/Image/ObjectiveSettings``.
+    """
+    xml = _LLS_TWO_OBJECTIVE_XML.replace(
+        '<ObjectiveRef Id="Objective:0"/>\n        <Medium>Water</Medium>', "<Medium>Water</Medium>"
+    )
+    objective = select_detection_objective(_root(xml))
+
+    # With no image-level ref, the highest-NA objective wins — still the
+    # detection optics, never the illumination ref the decoy would have given.
+    assert objective is not None
+    assert objective.id == "Objective:0"
+    assert objective.lens_na == 1.0
+
+
+@pytest.mark.unit
+def test_select_detection_objective_skips_empty_placeholders():
+    """Test that Zeiss's empty ``<Objective Id="Objective:2" />`` is never chosen."""
+    xml = """<Metadata><Instrument><Objectives>
+        <Objective Id="Objective:2" />
+        <Objective Id="Objective:0"><LensNA>1.4</LensNA></Objective>
+    </Objectives></Instrument></Metadata>"""
+    objective = select_detection_objective(_root(xml))
+
+    assert objective is not None
+    assert objective.id == "Objective:0"
+
+
+@pytest.mark.unit
+def test_select_detection_objective_returns_none_when_nothing_is_declared():
+    """Test that a file with only empty objective placeholders yields None."""
+    xml = """<Metadata><Instrument><Objectives>
+        <Objective Id="Objective:2" />
+    </Objectives></Instrument></Metadata>"""
+
+    assert select_detection_objective(_root(xml)) is None
+
+
+@pytest.mark.unit
+def test_channel_exposure_time_is_read_as_nanoseconds():
+    """Test that Information/Image/Channel/ExposureTime is nanoseconds, not microseconds.
+
+    A lattice file records 10000000 for an exposure ZEN's own UI shows as 10 ms.
+    The previous ``/1000`` made that 10 s per plane — 951 planes x 2 channels
+    would be 5.3 hours per timepoint, against a measured 309 s cadence.
+    """
+    acq = parse_czi_xml_metadata(_LLS_TWO_OBJECTIVE_XML)
+
+    assert acq.channels[0].exposure_time_ms == 10.0
+
+
+@pytest.mark.unit
+def test_czi_objective_metadata_describe_omits_absent_fields():
+    """Test that ``describe`` builds a summary from whatever fields are present."""
+    assert CZIObjectiveMetadata(model="Plan-Apo", nominal_magnification=40.0).describe() == "Plan-Apo 40x"
+    assert CZIObjectiveMetadata(lens_na=1.3).describe() == "NA 1.3"
+    assert CZIObjectiveMetadata().describe() is None

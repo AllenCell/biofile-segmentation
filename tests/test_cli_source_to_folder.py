@@ -169,3 +169,43 @@ def test_source_to_folder_unknown_label_without_folder_still_fails(tmp_path):
             gpu=False,
             verbose=False,
         )
+
+
+@pytest.mark.unit
+@patch("bfs2.cli.run_segmentation")
+def test_crop_fallback_folder_drives_the_segmentation_output_name(mock_run_seg, tmp_path, capsys):
+    """The output folder must name the crop variant that was actually read.
+
+    The resolver accepts `fallback_name` — the OTHER crop variant — so with both
+    CSV crop flags false it happily selects `<X>_Crop`. `use_cropped` stayed
+    false, so it read `preprocessed/<X>_Crop` and wrote `segmented/<X>_3d_flows`.
+    `_resolve_features_raw_dir` maps a segmentation folder back to
+    `preprocessed/<variant>`, so that mismatch hands the features stage a
+    different variant's images.
+
+    On the pre-fix tree this fails earlier than the assertions: the wrong output
+    name misses the pre-created directory, so skip-if-exists never fires and the
+    run falls through to the deep param validation these tests short-circuit.
+    """
+    from bfs2.cli import BFS2CLI
+
+    project_root = tmp_path / "project"
+    # Only the CROP variant exists; both crop flags are false.
+    cropped = project_root / "preprocessed" / "Raw_AttenuationCorrected_Crop"
+    _build_canonical_scene(cropped)
+    _build_existing_seg_output(project_root, "Raw_AttenuationCorrected_Crop")
+
+    cli = BFS2CLI()
+    cli._run_batch_pipeline(
+        input_path=str(tmp_path / "sample.nd2"),
+        output_dir=str(project_root),
+        stages=["segment"],
+        params=_segment_params(seg_use_cropped="false", crop_enabled="false"),
+        gpu=False,
+        verbose=False,
+    )
+    out = capsys.readouterr().out
+    assert "preprocessed/Raw_AttenuationCorrected_Crop" in out.replace("\\", "/")
+    assert "segmented/Raw_AttenuationCorrected_Crop_3d_flows" in out.replace("\\", "/"), (
+        f"output dir does not name the crop variant that was read:\n{out}"
+    )

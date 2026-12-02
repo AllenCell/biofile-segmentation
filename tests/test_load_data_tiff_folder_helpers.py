@@ -161,14 +161,20 @@ class TestTiffLayoutFromParams:
             pytest.skip(f"load_data page unavailable: {exc}")
         return load_data
 
-    def test_falls_back_to_default_regex_when_param_blank(self, monkeypatch):
-        from bfs2.io.tiff_folder import DEFAULT_REGEX_NAME, DEFAULT_REGEX_PRESETS
+    def test_blank_regex_param_resolves_to_auto(self, monkeypatch):
+        """Test that a blank pattern means "work it out", not the STC preset.
+
+        This previously asserted the ``named_groups_STC`` fallback. That fallback
+        was the defect: it kept AUTO_REGEX unreachable from every UI consumer, so
+        a folder whose filenames no preset matches read as a single timepoint.
+        """
+        from bfs2.io.tiff_folder import AUTO_REGEX
 
         load_data = self._import()
         monkeypatch.setattr(load_data, "get_params", lambda *a, **k: {})
         monkeypatch.setattr(load_data, "get_param", lambda params, key, default="": default)
         layout = load_data.tiff_layout_from_params()
-        assert layout.regex == DEFAULT_REGEX_PRESETS[DEFAULT_REGEX_NAME]
+        assert layout.regex == AUTO_REGEX
         assert layout.kind == "auto"
         assert layout.voxel_xy_um is None and layout.voxel_z_um is None
 
@@ -316,3 +322,355 @@ class TestLayoutSnapshotIsPerPath:
 
         # ...while its own path still reuses the resolved layout.
         assert load_data.tiff_layout_from_params("/data/acqA").kind == "flat_multi_scene"
+
+
+@pytest.mark.unit
+def test_tiff_layout_from_params_resolves_a_blank_regex_to_auto(monkeypatch):
+    """Test that a blank tiff_filename_regex reaches AUTO_REGEX, not the STC preset.
+
+    Changing ``TiffFolderLayout.regex``'s default was not enough: this builder
+    constructs the layout explicitly, and its own fallback to
+    ``DEFAULT_REGEX_PRESETS[DEFAULT_REGEX_NAME]`` kept auto-detection unreachable
+    from every UI consumer. A folder the presets do not match then still read as
+    a single timepoint.
+    """
+    from bfs2.io.tiff_folder import AUTO_REGEX
+    from bfs2.ui.streamlit_app.pages import load_data
+
+    monkeypatch.setattr(load_data, "_has_script_run_ctx", lambda: True)
+    monkeypatch.setattr(load_data, "get_params", lambda: {"tiff_filename_regex": "", "tiff_scene_layout": "auto"})
+
+    layout = load_data.tiff_layout_from_params("/some/folder/blank-regex")
+
+    assert layout.regex == AUTO_REGEX
+
+
+@pytest.mark.unit
+def test_tiff_layout_from_params_passes_an_explicit_regex_through(monkeypatch):
+    """Test that a pattern the user actually chose is never second-guessed."""
+    from bfs2.ui.streamlit_app.pages import load_data
+
+    explicit = r"^my_(?P<T>\d+)\.tif$"
+    monkeypatch.setattr(load_data, "_has_script_run_ctx", lambda: True)
+    monkeypatch.setattr(load_data, "get_params", lambda: {"tiff_filename_regex": explicit, "tiff_scene_layout": "auto"})
+
+    layout = load_data.tiff_layout_from_params("/some/folder/explicit-regex")
+
+    assert layout.regex == explicit
+
+
+@pytest.mark.unit
+def test_raw_extraction_resolves_a_blank_regex_to_auto():
+    """Test that the staging path resolves a blank pattern the same way the UI does.
+
+    ``stage_tiff_folder_to_canonical`` had the same hardcoded preset fallback, so
+    a pipeline run would stage a 200-timepoint folder as one timepoint even after
+    the UI was fixed.
+    """
+    import inspect
+
+    from bfs2.preprocessing import raw_extraction
+
+    source = inspect.getsource(raw_extraction.stage_tiff_folder_to_canonical)
+    regex_line = next(line for line in source.splitlines() if line.strip().startswith("regex = (params.get("))
+
+    assert "AUTO_REGEX" in regex_line
+    assert "DEFAULT_REGEX_PRESETS" not in regex_line
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("root", "expected"),
+    [
+        pytest.param("", True, id="unset"),
+        pytest.param("project", True, id="literal_fallback"),
+        pytest.param("   ", True, id="whitespace"),
+        pytest.param(r"F:\Lattice_20260626_AICS61_H2B", False, id="real_project"),
+    ],
+)
+def test_using_fallback_project_root_detects_an_unbound_session(root, expected, monkeypatch):
+    """Test that a session with no project root is detectable.
+
+    With no project loaded, params resolve to a *relative* ``project/configs/
+    processing_parameters.csv`` under the install directory, which
+    ``ensure_default_params`` creates blank. Every value then reads empty from a
+    file the user has never seen, with nothing on screen saying so.
+    """
+    import streamlit as st
+
+    from bfs2.ui.streamlit_app.params import using_fallback_project_root
+
+    monkeypatch.setitem(st.session_state, "project_root", root)
+
+    assert using_fallback_project_root() is expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("root", "expected"),
+    [
+        pytest.param("", True, id="unset"),
+        pytest.param("   ", True, id="whitespace"),
+        pytest.param("/data/my_project", False, id="real_project"),
+    ],
+)
+def test_using_fallback_project_root_can_test_a_root_the_session_has_not_stored(root, expected, monkeypatch):
+    """Test that an explicit root overrides the session value.
+
+    The sidebar reads its text input, warns, and only THEN writes the value back
+    to ``project_root``. Testing the session value during that rerun told a user
+    who had just typed a valid project root that no project was loaded.
+    """
+    import streamlit as st
+
+    from bfs2.ui.streamlit_app.params import using_fallback_project_root
+
+    monkeypatch.setitem(st.session_state, "project_root", "")
+
+    assert using_fallback_project_root(root) is expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("root", ["", "   ", None])
+def test_params_csv_path_never_lands_outside_the_fallback_project(root, monkeypatch):
+    """Test that a blank/whitespace project root resolves under the fallback dir.
+
+    ``Path("")`` is ``.``, so a blank root wrote ``configs/processing_parameters.csv``
+    into whatever directory Streamlit was launched from, and ``Path("  ")`` made a
+    directory literally named with spaces. Both were then read and written as if
+    they were the project's CSV.
+    """
+    import streamlit as st
+
+    from bfs2.ui.streamlit_app.params import FALLBACK_PROJECT_ROOT, get_params_csv_path
+
+    monkeypatch.setitem(st.session_state, "project_root", root)
+
+    path = get_params_csv_path()
+
+    assert path.parts[0] == FALLBACK_PROJECT_ROOT, path
+    assert path == Path(FALLBACK_PROJECT_ROOT) / "configs" / "processing_parameters.csv"
+
+
+class TestCropCoordsSurviveFileTableRebuild:
+    """Calculated crop coordinates must survive the file-table rebuild.
+
+    ``render_single_file_mode`` rebuilds ``dataset_paths`` on any rerun where the
+    scene count or labels differ, and it reset the crop columns to ``None`` and
+    auto-saved that to the file list. The Load Data panel reads the in-memory
+    table, so it kept showing "Stored crop coordinates" while the CSV on disk
+    held blanks — and preprocessing then cropped nothing.
+    """
+
+    COLS = ("crop_z_min", "crop_z_max", "crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max")
+
+    @staticmethod
+    def _rebuild(previous, file_path, num_scenes):
+        """Mirror the rebuild's crop-carryover, as written in load_data."""
+        import pandas as pd
+
+        existing: dict[int, dict] = {}
+        if previous is not None and "crop_z_min" in previous.columns and "scene_index" in previous.columns:
+            for _, prev in previous[previous["path"] == file_path].iterrows():
+                if pd.isna(prev.get("scene_index")) or pd.isna(prev.get("crop_z_min")):
+                    continue
+                existing[int(prev["scene_index"])] = {
+                    c: prev.get(c) for c in TestCropCoordsSurviveFileTableRebuild.COLS
+                }
+        rows = [
+            {
+                "path": file_path,
+                "scene_index": i,
+                **{c: existing.get(i, {}).get(c) for c in TestCropCoordsSurviveFileTableRebuild.COLS},
+            }
+            for i in range(num_scenes)
+        ]
+        return pd.DataFrame(rows)
+
+    @pytest.mark.unit
+    def test_a_calculated_crop_survives_the_rebuild(self):
+        """Test that the real crop box is still present after the table is rebuilt."""
+        import pandas as pd
+
+        path = r"F:\Lattice\stitched_with_metadata"
+        before = pd.DataFrame(
+            [
+                {
+                    "path": path,
+                    "scene_index": 0,
+                    "crop_z_min": 8,
+                    "crop_z_max": 710,
+                    "crop_y_min": 210,
+                    "crop_y_max": 1180,
+                    "crop_x_min": 279,
+                    "crop_x_max": 1293,
+                }
+            ]
+        )
+
+        after = self._rebuild(before, path, num_scenes=1)
+
+        assert int(after.iloc[0]["crop_z_min"]) == 8
+        assert int(after.iloc[0]["crop_z_max"]) == 710
+        assert int(after.iloc[0]["crop_x_max"]) == 1293
+
+    @pytest.mark.unit
+    def test_scenes_without_a_crop_stay_empty(self):
+        """Test that an uncalculated scene is not given another scene's box."""
+        import pandas as pd
+
+        path = "/data/folder"
+        before = pd.DataFrame(
+            [
+                {
+                    "path": path,
+                    "scene_index": 0,
+                    "crop_z_min": 8,
+                    "crop_z_max": 710,
+                    "crop_y_min": 210,
+                    "crop_y_max": 1180,
+                    "crop_x_min": 279,
+                    "crop_x_max": 1293,
+                },
+            ]
+        )
+
+        after = self._rebuild(before, path, num_scenes=2)
+
+        assert int(after.iloc[0]["crop_z_min"]) == 8
+        # pandas coerces None to NaN in a numeric column; either means "unset".
+        assert pd.isna(after.iloc[1]["crop_z_min"])
+
+    @pytest.mark.unit
+    def test_a_table_with_no_crop_columns_is_handled(self):
+        """Test that a first-time build (no previous table) does not raise."""
+        import pandas as pd
+
+        after = self._rebuild(pd.DataFrame([{"path": "/data", "scene_index": 0}]), "/data", num_scenes=1)
+
+        assert pd.isna(after.iloc[0]["crop_z_min"])
+
+    @pytest.mark.unit
+    def test_the_carryover_is_present_in_load_data(self):
+        """Test that load_data actually performs the carryover, not just this mirror."""
+        import inspect
+
+        from bfs2.ui.streamlit_app.pages import load_data
+
+        source = inspect.getsource(load_data.render_single_file_mode)
+        assert "existing_crop" in source
+        assert '"crop_z_min": None' not in source
+
+
+@pytest.mark.unit
+def test_bead_path_is_registered_so_gui_saves_keep_it():
+    """Test that bead_path survives a GUI parameter save.
+
+    ``save_params_csv_simple`` writes only registered rows, so an unregistered
+    key is deleted on every save. bead_path was read by preprocessing and
+    carried in the file list but never registered — and had no widget at all,
+    so it could only be supplied by hand-editing the file list.
+    """
+    from bfs2.config._default_params import DEFAULT_PARAMS
+
+    registered = {row["Parameter"] for row in DEFAULT_PARAMS}
+
+    assert "bead_path" in registered
+    assert "br_path" in registered  # the sibling it mirrors
+
+
+@pytest.mark.unit
+def test_load_data_exposes_a_bead_path_widget():
+    """Test that Load Data offers a bead-path input, not just a black-reference one.
+
+    The channel-alignment affine cannot be built without a bead stack, and the
+    only code that set ``bead_path_input`` was the file-list reader.
+    """
+    import inspect
+
+    from bfs2.ui.streamlit_app.pages import load_data
+
+    source = inspect.getsource(load_data.render_single_path_mode)
+
+    assert "Bead Calibration Path" in source
+    assert 'set_param("bead_path", bead_path)' in source
+
+
+@pytest.mark.unit
+def test_sample_tiff_names_stops_after_the_limit(tmp_path, monkeypatch):
+    """Test that sampling stops walking once enough TIFFs are found."""
+    from bfs2.ui.streamlit_app.pages import load_data
+
+    yielded = []
+
+    def fake_rglob(self, pattern):
+        for i in range(10_000):
+            path = tmp_path / f"img_T{9999 - i:04d}.tif"
+            yielded.append(path)
+            yield path
+
+    monkeypatch.setattr(Path, "rglob", fake_rglob)
+    monkeypatch.setattr(Path, "is_file", lambda self: True)
+
+    names = load_data.sample_tiff_names(tmp_path, limit=5)
+
+    assert names == sorted(f"img_T{9999 - i:04d}.tif" for i in range(5))
+    assert len(yielded) == 5
+
+
+@pytest.mark.unit
+def test_sample_tiff_names_returns_what_it_found_when_the_walk_fails(tmp_path, monkeypatch):
+    """Test that an OSError mid-walk (a dropped share) returns the partial sample."""
+    from bfs2.ui.streamlit_app.pages import load_data
+
+    def failing_rglob(self, pattern):
+        yield tmp_path / "b_T001.tif"
+        yield tmp_path / "a_T000.tif"
+        raise OSError("network share went away")
+
+    monkeypatch.setattr(Path, "rglob", failing_rglob)
+    monkeypatch.setattr(Path, "is_file", lambda self: True)
+
+    assert load_data.sample_tiff_names(tmp_path) == ["a_T000.tif", "b_T001.tif"]
+
+
+@pytest.mark.unit
+def test_sample_tiff_names_skips_non_tiffs(tmp_path):
+    """Test that only TIFF files under the folder are sampled, sorted."""
+    from bfs2.ui.streamlit_app.pages import load_data
+
+    (tmp_path / "sub").mkdir()
+    for name in ("b.tif", "sub/a.TIFF", "notes.txt"):
+        (tmp_path / name).write_bytes(b"")
+
+    assert load_data.sample_tiff_names(tmp_path) == ["a.TIFF", "b.tif"]
+
+
+@pytest.mark.unit
+def test_render_tiff_folder_setup_survives_a_failed_tiff_probe(tmp_path):
+    """Test that a TIFF probe that raises leaves the page rendering, not UnboundLocalError."""
+    from streamlit.testing.v1 import AppTest
+
+    _write_tif(tmp_path / "T000.tif")
+
+    def app():
+        import pathlib
+        from unittest import mock
+
+        import streamlit as st
+
+        from bfs2.ui.streamlit_app.pages import load_data
+
+        # Only the voxel probe's walk fails; the filename sampler is a separate walk.
+        with (
+            mock.patch.object(load_data, "set_param", lambda key, value: None),
+            mock.patch.object(load_data, "sample_tiff_names", lambda directory, limit=200: ["T000.tif"]),
+            mock.patch.object(pathlib.Path, "rglob", side_effect=OSError("share went away")),
+        ):
+            load_data.render_tiff_folder_setup(st.session_state["dir"], {})
+
+    at = AppTest.from_function(app, default_timeout=120)
+    at.session_state["dir"] = str(tmp_path)
+    at.run()
+
+    assert not at.exception, at.exception

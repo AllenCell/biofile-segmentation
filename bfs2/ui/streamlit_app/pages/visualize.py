@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import glob
 import json
+import math
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -37,6 +38,28 @@ from ..params import get_param, get_params, set_param
 from ..perf_helpers import dir_mtime_token, quick_preview_bounds
 from ..state import get_state
 from ..state_manager import sm
+
+
+def _positive_float(value: object) -> float | None:
+    """Return ``value`` as a positive float, or ``None``.
+
+    A params value is ``""`` when the row exists but is unset, ``None`` when the
+    row is missing entirely, and a string otherwise. All three of "blank",
+    "absent" and "not a number" mean the same thing to a caller — the value is
+    unknown — so they collapse to ``None`` instead of raising or defaulting.
+    """
+    try:
+        number = float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    # "inf" and "nan" parse fine and `inf > 0` is True, so a junk CSV cell would
+    # survive as a voxel size. The viewer is launched through a GENERATED child
+    # script, where the value is rendered as the bare token `inf` -- not a Python
+    # literal -- so the child dies with `NameError` before napari opens.
+    if not math.isfinite(number):
+        return None
+    return number if number > 0 else None
+
 
 # U6: cap the number of frames an export reads into memory at once. Exports
 # stream one frame at a time, but without a ceiling a long time series can
@@ -416,11 +439,21 @@ def scan_mask_directories(project_root: Path) -> list[tuple[str, str]]:
     """
     available = []
 
-    # Check for tracked masks in tracked/ folder
+    # Check for tracked masks in tracked/ folder.
+    #
+    # Match by CONTENT, not by folder name. `get_track_folder_name` appends
+    # `_tracked`, so a GUI or `bfs batch` run lands on `tracked/<seg>_tracked` and
+    # a name test works -- but `orchestrator.run_tracking(output_dir=...)` takes an
+    # explicit directory and applies no naming rule, so a headless/tuning run
+    # writes `tracked/<whatever>` full of `*_tracked.tif` and the folder was
+    # invisible here while its files were plainly tracked masks. The segmented
+    # branch below has always tested content; this one now matches it.
     tracked_root = project_root / "tracked"
     if tracked_root.exists():
-        for subdir in tracked_root.iterdir():
-            if subdir.is_dir() and subdir.name.endswith("_tracked"):
+        for subdir in sorted(tracked_root.iterdir()):
+            if not subdir.is_dir():
+                continue
+            if subdir.name.endswith("_tracked") or any(subdir.rglob("*_tracked.tif")):
                 available.append((f"Tracked - {subdir.name}", f"tracked/{subdir.name}"))
 
     # Check segmented directory for mask subdirs
@@ -2167,11 +2200,20 @@ def launch_napari_subprocess(
                 if has_images:
                     raw_dir = str(raw_path_obj)
 
-    # Get voxel sizes
-    voxel_z_raw = get_param(params, "voxel_z_um", None)
-    voxel_xy_raw = get_param(params, "voxel_xy_um", None)
-    voxel_z = float(voxel_z_raw) if voxel_z_raw is not None else 1.0
-    voxel_xy = float(voxel_xy_raw) if voxel_xy_raw is not None else 1.0
+    # Get voxel sizes. A blank param is "" rather than None, so the old
+    # ``is not None`` guard let float("") through and raised; a missing row fell
+    # through to 1.0, which renders an anisotropic stack as a cube with nothing
+    # said about it. Both now degrade to 1.0 *visibly*.
+    voxel_z = _positive_float(get_param(params, "voxel_z_um", None))
+    voxel_xy = _positive_float(get_param(params, "voxel_xy_um", None))
+    if voxel_z is None or voxel_xy is None:
+        st.warning(
+            "Voxel size is not set in this project, so napari will show the stack at "
+            "1:1:1 scale and Z will look compressed. Set Voxel XY / Voxel Z on the "
+            "Load Data page for correct physical proportions."
+        )
+    voxel_z = voxel_z or 1.0
+    voxel_xy = voxel_xy or 1.0
 
     # Convert paths for safe embedding (handle Windows backslashes)
     safe_raw_dir = str(raw_dir).replace("\\", "/") if raw_dir else ""

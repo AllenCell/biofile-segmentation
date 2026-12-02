@@ -89,6 +89,10 @@ _PREPROCESSING_PARAM_WIDGET_KEYS = [
     "zatt_time_model",
     "zatt_time_window",
     "zatt_max_gain",
+    "zatt_debris_mask",
+    "zatt_debris_area_max_um2",
+    "zatt_debris_bright_k",
+    "zatt_debris_clamp_fit_end",
     "zatt_apply_gain",
     "zatt_boost_only_z",
     "zatt_boost_only_t",
@@ -129,6 +133,7 @@ _PREPROCESSING_PARAM_WIDGET_KEYS = [
     "denoise_use_bfloat16",
     "denoise_compile_model",
     "denoise_use_tensorrt",
+    "denoise_gpu_tiler",
     "denoise_trt_cache_dir",
     "cp3_env_type",
     "cp3_env_name",
@@ -1588,9 +1593,13 @@ def render_z_attenuation_tab(params: dict):
     sm.selectbox(
         "Dataset Modality",
         "dataset_modality",
-        options=["epifluorescence", "lattice_lightsheet"],
-        default="epifluorescence",
+        options=["auto", "epifluorescence", "lattice_lightsheet"],
+        default="auto",
         help=(
+            "auto (default): detects lattice lightsheet from voxel isotropy — a deskewed "
+            "LLS volume is near-isotropic (voxel_z/voxel_xy <= 1.5) where a confocal/epi "
+            "stack is ~3x anisotropic. Warns in the log rather than falling back silently "
+            "when the voxel sizes are unset. "
             "epifluorescence: standard z-axis attenuation correction. "
             "lattice_lightsheet: auto-estimates the oblique illumination beam axis "
             "from bright-nuclei centroids and fits/applies the gain along that tilted "
@@ -1689,6 +1698,69 @@ def render_z_attenuation_tab(params: dict):
                 min_value=1.0,
                 max_value=50.0,
                 step=0.5,
+            )
+
+    # Debris masking — the knob that keeps beads / apoptotic bodies out of the fit.
+    # These params existed but were CSV-only, so a dataset whose bright debris is
+    # larger than the default could not be corrected from the app at all.
+    with st.expander("Debris Masking (beads, apoptotic bodies, mitotic figures)"):
+        st.caption(
+            "Bright compact objects inflate a slice's p99.5 and tilt the z-attenuation "
+            "exp fit. They are excluded from the fit signal by area."
+        )
+        dbg_col1, dbg_col2 = st.columns(2)
+        with dbg_col1:
+            sm.checkbox(
+                "Enable Debris Mask",
+                "zatt_debris_mask",
+                default=True,
+                help=(
+                    "Mask compact bright objects from the per-slice signal the exp fit is "
+                    "built on. Nuclei-specific — membrane channels have no such outliers."
+                ),
+            )
+            sm.number_input(
+                "Debris-mask max object area (um^2)",
+                "zatt_debris_area_max_um2",
+                default=20.0,
+                min_value=0.0,
+                max_value=500.0,
+                step=1.0,
+                help=(
+                    "Magnification-adaptive: converted to pixels via Voxel XY, so the same "
+                    "setting works across objectives. Bright components at or below this "
+                    "area are debris and are excluded; larger ones are interphase nuclei "
+                    "and are kept. Raise it if calibration beads or bead clusters are still "
+                    "biasing the fit. Matches the denoise self-calibration knob. 20 um^2 is "
+                    "951 px at 0.145 um voxels; the legacy pixel default of 60 px was only "
+                    "1.26 um^2 there — far too small to catch beads."
+                ),
+            )
+        with dbg_col2:
+            sm.number_input(
+                "Debris bright-threshold k",
+                "zatt_debris_bright_k",
+                default=2.0,
+                min_value=0.5,
+                max_value=10.0,
+                step=0.1,
+                help=(
+                    "Bright-pixel threshold = bg + k*(p90 - bg). Lower to catch dimmer "
+                    "debris (risks masking interphase nuclei); raise to catch only the "
+                    "brightest."
+                ),
+            )
+            sm.checkbox(
+                "Clamp fit end to masked signal",
+                "zatt_debris_clamp_fit_end",
+                default=True,
+                help=(
+                    "Stop the fit at the deepest slice that still has non-debris signal. "
+                    "A trusted crop extent or a manual nuclei range otherwise bypasses the "
+                    "object-extent detector, and if the crop's object counter counted beads "
+                    "the fit extrapolates a large gain onto bead-and-noise planes. A no-op "
+                    "when the extent was already correct."
+                ),
             )
 
     # Advanced Z-Attenuation Settings
@@ -2345,6 +2417,18 @@ def render_denoise_tab(params: dict):
                     "Wrap the denoise net with torch.compile(mode='max-autotune'). "
                     "Pays ~30-60s warmup per slot, then faster steady-state inference. "
                     "Requires Triton — not available on Windows; prefer TensorRT there."
+                ),
+            )
+            sm.checkbox(
+                "GPU Tiling (keep Cellpose tiles on the device)",
+                "denoise_gpu_tiler",
+                default=False,
+                help=(
+                    "Cellpose tiles every plane into 224x224 patches and re-averages them in NumPy "
+                    "on the CPU. That work holds the GIL, so extra GPU slots barely help (measured "
+                    "1.4x from 4 slots on one device). This runs the same tiles, taper mask and "
+                    "averaging on the GPU instead. Output matches Cellpose to float32 rounding, but "
+                    "it is not bit-identical — do not switch it on partway through a timelapse."
                 ),
             )
             sm.text_input(

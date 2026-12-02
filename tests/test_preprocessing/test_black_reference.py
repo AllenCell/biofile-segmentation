@@ -1406,3 +1406,62 @@ def test_single_multichannel_br_still_qcs_every_channel(temp_output_dir):
 
     projections = sorted(p.name for p in qc_dir.glob("*_BR_projection_*.tif"))
     assert projections, "a single multi-channel BR wrote no QC at all"
+
+
+class TestGetBrForChannelGeometryGuard:
+    """A black reference smaller than the volume must fail, not wrap silently.
+
+    A raw lattice BR (1800x500 camera frames, Z step 0.3 um) applied to a
+    deskewed+stitched volume (1426x1400, 0.145 um isotropic) produced
+    ``y_off = (500 - 1400) // 2 = -450``. ``br[-450 : -450 + 1400]`` does not
+    raise — Python counts from the end — so a 450-row array reached the
+    subtractor, which then reported "BR images should be pre-cropped". That
+    message blamed the opposite problem.
+    """
+
+    @pytest.mark.unit
+    def test_a_br_smaller_than_the_volume_raises_with_the_real_reason(self):
+        """Test that the mismatched-geometry case fails with an actionable message."""
+        from bfs2.preprocessing.black_reference import get_br_for_channel
+
+        br_map = {"C0": np.zeros((500, 1800), dtype=np.uint16)}
+
+        with pytest.raises(ValueError, match="smaller than the volume"):
+            get_br_for_channel(br_map, channel_idx=0, vol_shape=(1400, 1426), meta_channels=[])
+
+    @pytest.mark.unit
+    def test_the_message_names_deskew_as_the_likely_cause(self):
+        """Test that the error points at the geometry mismatch, not at pre-cropping."""
+        from bfs2.preprocessing.black_reference import get_br_for_channel
+
+        br_map = {"C0": np.zeros((500, 1800), dtype=np.uint16)}
+
+        with pytest.raises(ValueError) as excinfo:
+            get_br_for_channel(br_map, channel_idx=0, vol_shape=(1400, 1426), meta_channels=[])
+
+        assert "deskew" in str(excinfo.value)
+
+    @pytest.mark.unit
+    def test_a_larger_br_is_still_centre_cropped(self):
+        """Test that the supported case — BR at least as large on both axes — is unchanged."""
+        from bfs2.preprocessing.black_reference import get_br_for_channel
+
+        br = np.arange(1800 * 1600, dtype=np.uint16).reshape(1600, 1800)
+        br_map = {"C0": br}
+
+        cropped = get_br_for_channel(br_map, channel_idx=0, vol_shape=(1400, 1426), meta_channels=[])
+
+        assert cropped is not None
+        assert cropped.shape == (1400, 1426)
+
+    @pytest.mark.unit
+    def test_an_exact_match_is_returned_untouched(self):
+        """Test that a BR already matching the volume is passed straight through."""
+        from bfs2.preprocessing.black_reference import get_br_for_channel
+
+        br = np.ones((1400, 1426), dtype=np.uint16)
+
+        cropped = get_br_for_channel({"C0": br}, channel_idx=0, vol_shape=(1400, 1426), meta_channels=[])
+
+        assert cropped is not None
+        assert cropped.shape == (1400, 1426)

@@ -506,6 +506,30 @@ def filter_tracks_by_rules(
 
         kept[tid] = nuclei
 
+    # Deleting a track leaves every lineage pointer aimed at it dangling, and nothing
+    # here pruned them: a filtered-out daughter stayed listed in its parent's
+    # ``children_ids``, and a filtered-out parent stayed named by its daughter's
+    # ``parent_id``. Ten such references survived into a real 389-track run, six of them
+    # on cases a reviewer then had to explain by hand ("track 436 is missing").
+    #
+    # They are not inert. ``geff_export`` resolves a parent by looking its track up and
+    # falls back to that track's last detection, and every lineage consumer assumes an id
+    # it is handed exists. ``clean_mitotic_lineages`` and ``detect_mitosis_by_volume``
+    # already prune after their own deletions; this was the one deletion path that did not.
+    counts.setdefault("lineage_refs_pruned", 0)
+    for nuclei in kept.values():
+        for n in nuclei:
+            children = getattr(n, "children_ids", None)
+            if children:
+                surviving = [c for c in children if c in kept]
+                if len(surviving) != len(children):
+                    counts["lineage_refs_pruned"] += len(children) - len(surviving)
+                    n.children_ids = surviving
+            parent = getattr(n, "parent_id", None)
+            if parent is not None and parent not in kept:
+                counts["lineage_refs_pruned"] += 1
+                n.parent_id = None
+
     return kept, counts
 
 

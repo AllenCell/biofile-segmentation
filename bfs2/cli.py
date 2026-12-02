@@ -19,6 +19,7 @@ For help:
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import signal
 import sys
@@ -34,10 +35,15 @@ if TYPE_CHECKING:
 
     from bfs2.plugins.base import BFS2Plugin
 
+# ONE definition of stage-input resolution, shared with the segmentation
+# orchestrator so the CLI and the GUI cannot resolve a project differently.
+from bfs2.utils.folder_naming import folder_present as _folder_present
+from bfs2.utils.folder_naming import sole_denoised_folder as _sole_denoised_folder
+
 from .adapters import (
     params_to_feature_request,
     params_to_preprocess_request,
-    tracking_tuning_params_from_csv,
+    params_to_tracking_request,
 )
 from .api import (
     load_params_csv,
@@ -1197,7 +1203,35 @@ class BFS2CLI:
             return []
 
         candidate_dirs = sorted(d for d in scene_parent.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S"))
+
+        # Flat layout: some preprocessing chains (notably the TIFF-folder + crop
+        # path) write straight into the stage folder with the scene folded into
+        # the filename, and the denoise stage renames the stem to its INPUT
+        # folder, so neither `{file_stem}_S*` subdirectories nor the original
+        # stem survive. Treat the folder itself as the one scene when it holds
+        # TIFFs directly -- otherwise the caller sees zero scenes and aborts with
+        # "Could not resolve segmentation input source" on data that is present.
         requested_scene_indices = cls._parse_scene_indices(scene_value)
+        if not candidate_dirs and any(
+            f.is_file() and f.suffix.lower() in (".tif", ".tiff") for f in scene_parent.iterdir()
+        ):
+            from bfs2.utils.folder_naming import scenes_in_filenames
+
+            # Segmentation reads the whole folder, so a folder mixing scenes would be
+            # segmented as one, and a `scene` selector could not narrow it.
+            scenes = scenes_in_filenames(scene_parent)
+            if len(scenes) > 1:
+                raise ValueError(
+                    f"{scene_parent} holds {len(scenes)} scenes in one flat folder ({', '.join(sorted(scenes))}); "
+                    "segmenting it would merge them. Move each scene's TIFFs into its own "
+                    f"'<name>_S<n>' subfolder of {scene_parent.name}."
+                )
+            if requested_scene_indices is not None and scenes:
+                (scene,) = scenes
+                if not any(scene.endswith(f"_S{idx}") for idx in requested_scene_indices):
+                    return []
+            return [scene_parent]
+
         if requested_scene_indices is None:
             return candidate_dirs
 
@@ -1362,6 +1396,7 @@ class BFS2CLI:
         eval_max_volumes: int = 2,
         voxel_z_um: float = 0.0,
         n_epochs: int = 100,
+        save_every: int = 0,
         learning_rate: float = 1e-5,
         weight_decay: float = 0.1,
         batch_size: int = 8,
@@ -1539,6 +1574,7 @@ class BFS2CLI:
             eval_max_volumes=eval_max_volumes,
             voxel_z_um=voxel_z_um,
             n_epochs=n_epochs,
+            save_every=save_every,
             learning_rate=learning_rate,
             weight_decay=weight_decay,
             batch_size=batch_size,
@@ -2820,6 +2856,8 @@ class BFS2CLI:
         cross_contact_psi_max: float = 0.50,
         cross_contact_psi_drop_max: float = 0.15,
         cross_contact_vol_max_pct: float = 0.70,
+        union_volume_max: int = 0,
+        union_contact_fraction_min: float = 0.10,
         min_volume_abs: int = 0,
         min_volume_rel: float = 0.0,
         audit_misses: bool = False,
@@ -2893,6 +2931,13 @@ class BFS2CLI:
                 piece's individual sphericity is too close to
                 ``cross_contact_psi_max`` to discriminate alone (e.g.,
                 pressed-together full nuclei with min(psi) ~0.495).
+            union_volume_max: Rule D ceiling in VOXELS; 0 disables it. Two
+                touching labels merge when their COMBINED volume is below this
+                and their contact clears contact_fraction_min -- pieces that
+                together are too small to be two nuclei are one nucleus,
+                whatever shape they make. Catches anaphase/telophase halves,
+                which Rule B rejects because merging two lobes of a dumbbell
+                lowers sphericity.
             min_volume_abs: Post-merge absolute volume floor in voxels.
                 Labels whose final (post-merge) volume is below this are
                 removed from the output mask (set to background). Default
@@ -3025,6 +3070,8 @@ class BFS2CLI:
             "cross_contact_psi_max": cross_contact_psi_max,
             "cross_contact_psi_drop_max": cross_contact_psi_drop_max,
             "cross_contact_vol_max_pct": cross_contact_vol_max_pct,
+            "union_volume_max": union_volume_max,
+            "union_contact_fraction_min": union_contact_fraction_min,
             "min_volume_abs": min_volume_abs,
             "min_volume_rel": min_volume_rel,
             "audit_misses": audit_misses,
@@ -4975,6 +5022,21 @@ class BFS2CLI:
                 }
                 input_source = require_param("seg_nuclei_input_source")
                 target_folder = _source_to_folder.get(input_source, "")
+                # The denoise stage names its output after the *preprocessing
+                # chain it actually ran*, which need not match the label picked in
+                # the UI: a fixed-offset black reference produces
+                # `Raw_AttenuationCorrected_Denoised`, not the
+                # `BROffsetCorrected_...` the "Black Ref + ..." label maps to. When
+                # the mapped folder is absent but exactly one denoised folder
+                # exists, use it rather than aborting on a naming mismatch.
+                if target_folder and not _folder_present(preproc_dir, target_folder):
+                    denoised = _sole_denoised_folder(preproc_dir)
+                    if denoised is not None:
+                        print(
+                            f"  Note: '{input_source}' maps to '{target_folder}', which does not exist; "
+                            f"using the only denoised folder present: {denoised.name}"
+                        )
+                        target_folder = denoised.name.removesuffix("_Crop")
                 if not target_folder:
                     # Literal folder name fallback: accept input_source values that match an
                     # actual subdirectory under preprocessed/ (e.g. "AttenuationCorrected"
@@ -5019,6 +5081,16 @@ class BFS2CLI:
                                     f"Set 'scene' in CSV to target a specific scene."
                                 )
                             seg_input = scene_dirs[0]
+                            # The loop accepts `fallback_name`, i.e. the OTHER crop
+                            # variant, so the folder actually chosen need not agree
+                            # with the two CSV crop flags. `use_cropped` feeds
+                            # `seg_output_dir`, and a run that read `<X>_Crop` while
+                            # writing `segmented/<X>_<method>/` cannot be matched
+                            # back to `preprocessed/<variant>` by
+                            # `_resolve_features_raw_dir` -- the features stage then
+                            # picks a different variant's images. Derive the flag
+                            # from the folder that won.
+                            use_cropped = match_dir.name == f"{target_folder}_Crop"
                             print(f"  Segmentation input ({input_source}): {seg_input}")
                             found = True
 
@@ -5883,7 +5955,9 @@ class BFS2CLI:
                     _skip_track = True
             if not _skip_track:
                 voxel_xy_um = optional_param_float("voxel_xy_um")
-                voxel_z_um = optional_param_float("voxel_z_um")
+                # Called for its side effect: it raises when voxel_z_um is unusable,
+                # which is the guard against a silent isotropic fallback on 3D data.
+                optional_param_float("voxel_z_um")
                 use_physical_units = optional_param_bool("track_physical_units", default=False)
 
                 # track_defaults is only used to read scalar field defaults; pass
@@ -5919,7 +5993,9 @@ class BFS2CLI:
                 # — never a silent isotropic (z_scale=1) fallback on 3D data.
                 from bfs2.config.voxel_sampling import resolve_track_z_scale
 
-                track_z_scale = resolve_track_z_scale(params)
+                # Side effect only: resolve_track_z_scale RAISES when neither voxel
+                # sampling nor a usable anisotropy_ratio exists -- never a silent 1.0.
+                resolve_track_z_scale(params)
                 # Same precedence as the GUI's _get_tracking_mask_channel_index
                 # (ui/streamlit_app/pages/track.py): an explicit
                 # track_mask_channel_index wins, then lf_nuclei_channel_index when the
@@ -5930,120 +6006,41 @@ class BFS2CLI:
                     track_mask_channel_index = optional_param_int("lf_nuclei_channel_index")
                 if track_mask_channel_index is None:
                     track_mask_channel_index = optional_param_int("nuclei_channel_index")
-                tracking_request = TrackingRequest(
+                # Build through the SAME adapter the GUI and every other stage use.
+                # Hand-rolling this read 38 of the CSV's tracking keys and silently
+                # ignored 28 others -- including track_gap_closing, track_max_gap,
+                # track_search_radius, track_skip_existing and every corrective pass --
+                # so a headless batch run could not match a GUI run. preprocessing
+                # (params_to_preprocess_request) and features (params_to_feature_request)
+                # already route this way in this same loop.
+                tracking_request = params_to_tracking_request(
+                    params,
                     masks_dir=masks_dir,
                     output_dir=track_output_dir,
+                )
+                # Values batch resolves itself, which the CSV cannot express: the
+                # segmentation-variant masks dir, this run's scene selection, and the
+                # channel/search-radius the surrounding code already computed. The
+                # adapter agrees with batch on search_radius and max_displacement in
+                # both the pixel and physical-units branches (verified), so these are
+                # re-applied for provenance rather than to change the value.
+                tracking_request = dataclasses.replace(
+                    tracking_request,
+                    masks_dir=masks_dir,
+                    output_dir=track_output_dir,
+                    # The CLI --gpu flag gates every stage; the CSV alone cannot turn it back on.
+                    use_gpu=bool(gpu) and bool(tracking_request.use_gpu),
                     nuclei_channel_index=track_mask_channel_index,
                     search_radius=search_radius,
                     max_displacement=max_gap_distance,
-                    gap_frames=optional_param_int("track_gap_frames", default=track_defaults.gap_frames),
-                    min_track_length=optional_param_int("track_min_length", default=track_defaults.min_track_length),
-                    max_gap_distance=max_gap_distance,
-                    physical_units=use_physical_units,
-                    search_radius_um=(
-                        optional_param_float("track_search_radius_um", default=25.0) if use_physical_units else None
-                    ),
-                    voxel_xy_um=voxel_xy_um,
-                    voxel_z_um=voxel_z_um,
-                    anisotropy_enabled=optional_param_bool(
-                        "track_anisotropy", default=track_defaults.anisotropy_enabled
-                    ),
-                    anisotropy_ratio=track_z_scale,
-                    auto_anisotropy=True,
-                    max_jump_factor=optional_param_float(
-                        "track_max_jump_factor", default=track_defaults.max_jump_factor
-                    ),
-                    max_z_step=optional_param_float("track_max_z_step", default=track_defaults.max_z_step),
-                    z_scale=track_z_scale,
-                    dist_weight_in_cost=optional_param_float(
-                        "track_dist_weight_in_cost", default=track_defaults.dist_weight_in_cost
-                    ),
-                    min_overlap_fraction=optional_param_float(
-                        "track_min_overlap_fraction", default=track_defaults.min_overlap_fraction
-                    ),
-                    size_weight=optional_param_float("track_size_weight", default=track_defaults.size_weight),
-                    motion_weight=optional_param_float("track_motion_weight", default=track_defaults.motion_weight),
-                    allow_division=optional_param_bool("track_allow_division", default=track_defaults.allow_division),
-                    # Mitosis / continuation-merge / min-volume families — single
-                    # source of truth shared with the GUI, pipeline and REST API so
-                    # headless and GUI runs build identical requests (parity).
-                    **tracking_tuning_params_from_csv(params),
-                    max_track_length=optional_param_int("track_max_length", default=track_defaults.max_track_length)
-                    or track_defaults.max_track_length,
-                    min_displacement=optional_param_float(
-                        "track_min_displacement", default=track_defaults.min_displacement
-                    )
-                    or track_defaults.min_displacement,
-                    max_displacement_filter=optional_param_float(
-                        "track_max_displacement", default=track_defaults.max_displacement_filter
-                    )
-                    or track_defaults.max_displacement_filter,
-                    must_start_before=optional_param_int("track_start_before", default=track_defaults.must_start_before)
-                    or track_defaults.must_start_before,
-                    must_end_after=optional_param_int("track_end_after", default=track_defaults.must_end_after)
-                    or track_defaults.must_end_after,
-                    max_gap_fraction=optional_param_float(
-                        "track_max_gap_frac", default=track_defaults.max_gap_fraction
-                    ),
-                    remove_edge=optional_param_bool("track_remove_edge", default=track_defaults.remove_edge),
-                    remove_incomplete=optional_param_bool(
-                        "track_remove_incomplete", default=track_defaults.remove_incomplete
-                    ),
-                    remove_division_artifacts=optional_param_bool(
-                        "track_remove_div_artifacts", default=track_defaults.remove_division_artifacts
-                    ),
-                    global_window=optional_param_int("track_global_window", default=track_defaults.global_window),
-                    split_on_outlier_step=optional_param_bool(
-                        "track_split_on_outlier_step", default=track_defaults.split_on_outlier_step
-                    ),
-                    outlier_k_sigma=optional_param_float(
-                        "track_outlier_k_sigma", default=track_defaults.outlier_k_sigma
-                    ),
-                    use_gpu=gpu and optional_param_bool("track_use_gpu", default=track_defaults.use_gpu),
-                    # track_gpu_device ships as "auto", which optional_param_int cannot
-                    # parse — resolve it the way the segment block does and take the
-                    # primary device, so a stock CSV doesn't abort the tracking stage.
-                    gpu_device=(
-                        parse_gpu_devices_param("track_gpu_device", "track_gpu_devices") or [track_defaults.gpu_device]
-                    )[0],
-                    gpu_devices=parse_gpu_devices_param("track_gpu_devices"),
-                    gpu_slots_per_device=optional_param_int(
-                        "track_gpu_slots_per_device", default=track_defaults.gpu_slots_per_device or 1
-                    )
-                    or (track_defaults.gpu_slots_per_device or 1),
-                    gpu_auto_tune=optional_param_bool("track_gpu_auto_tune", default=track_defaults.gpu_auto_tune),
-                    use_features=optional_param_bool("track_use_features", default=track_defaults.use_features),
-                    num_workers=optional_param_int("track_workers", default=track_defaults.num_workers)
-                    or track_defaults.num_workers,
-                    chunk_frames=optional_param_int("track_chunk_frames", default=track_defaults.chunk_frames)
-                    or track_defaults.chunk_frames,
-                    prefetch=optional_param_int("track_prefetch", default=track_defaults.prefetch)
-                    or track_defaults.prefetch,
-                    output_format=as_literal(
-                        optional_param("track_output_format", default=track_defaults.output_format)
-                        or track_defaults.output_format,
-                        ("parquet", "csv", "hdf5"),
-                        field="output_format",
-                    ),
-                    save_lineage=optional_param_bool("track_save_lineage", default=track_defaults.save_lineage),
-                    save_tracked_masks=optional_param_bool(
-                        "track_save_tracked_masks", default=track_defaults.save_tracked_masks
-                    ),
-                    save_cost_matrix=optional_param_bool("track_save_costs", default=track_defaults.save_cost_matrix),
-                    export_geff=optional_param_bool("track_export_geff", default=track_defaults.export_geff),
                     skip_existing=track_skip_existing,
-                    # Phenotype-based track splitting (uses classify stage output)
-                    phenotype_split=optional_param_bool("phenotype_split", default=False),
+                    selected_scene_keys=selected_scene_keys,
+                    # Computed from THIS run's classification output; the adapter can only
+                    # read a CSV string, which resolves to '' and would silently disable
+                    # phenotype splitting while still reporting it as enabled.
                     phenotype_split_predictions=_resolve_predictions_path(
                         output_path, params, predictions_artifact=predictions_path_from_run
                     ),
-                    phenotype_split_transitions=optional_param(
-                        "phenotype_split_transitions", default="", allow_empty=True
-                    )
-                    or "",
-                    phenotype_split_confidence=optional_param_float("phenotype_split_confidence", default=0.5) or 0.5,
-                    # Restrict to this run's scenes, matching the GUI track page.
-                    selected_scene_keys=selected_scene_keys,
                 )
 
                 tracking_result = run_tracking(
