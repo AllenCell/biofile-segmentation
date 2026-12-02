@@ -1153,6 +1153,10 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#performance-tuning">Performance Tuning</a>
         <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#where-the-time-goes-tom20-71x741x701-one-timepoint">Where the time goes (Tom20, 71x741x701, one timepoint)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#seg_nellie_workers">seg_nellie_workers</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="#seg_nellie_device">seg_nellie_device</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#seg_nellie_low_memory">seg_nellie_low_memory</a>
@@ -1171,6 +1175,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#missing-fine-real-structures">Missing fine real structures</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="#dim-stretches-split-mitochondria-into-pieces">Dim stretches split mitochondria into pieces</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="#thick-structures-are-weak-or-broken">Thick structures are weak or broken</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#border-artifacts-at-crop-edges">Border artifacts at crop edges</a>
@@ -1188,6 +1194,28 @@
     <li class="toctree-l3"><a class="reference internal" href="#tubular-reticular-structures">Tubular / reticular structures</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#noisy-brightfield-like-input">Noisy brightfield-like input</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#removing-debris-outside-the-cells-seg_structure_debris_filter">Removing debris outside the cells: seg_structure_debris_filter</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#how-nellie-picks-the-instance-threshold">How Nellie picks the instance threshold</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#tuning-study-tom20-mitochondria-lattice-71x741x701-01625-x-01625-x-03-um">Tuning study: Tom20 mitochondria (lattice, 71x741x701, 0.1625 x 0.1625 x 0.3 um)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#method">Method</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#coarse-grid-t1">Coarse grid (T1)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#fine-grid-around-max-radius-15-div-8-t1">Fine grid around max radius 1.5 / div 8 (T1)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#other-timepoints">Other timepoints</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#the-judgement-calls">The judgement calls</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#megaseg">MegaSeg</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#repeating-the-study-on-new-data">Repeating the study on new data</a>
     </li>
         </ul>
     </li>
@@ -3218,6 +3246,62 @@
 <li>Networking</li>
 <li>Skeletonizes and assigns branch labels.</li>
 </ol>
+<p>Organelle labels are saved to <code>segmented/&lt;input folder&gt;_nellie_organelle/&lt;scene&gt;/</code> and branch
+labels to <code>segmented/&lt;input folder&gt;_nellie_branch/&lt;scene&gt;/</code>, both zstd-compressed; the features
+step measures both.</p>
+<p>Two optional steps, both off by default, match the napari plugin's full pipeline:</p>
+<ul>
+<li><strong>Track organelles over time</strong> (<code>seg_nellie_track</code>) links each scene's per-timepoint
+  organelle and branch masks by voxel overlap. Every object in a frame gets its own track id, so
+  the tracked masks separate instances exactly as the instance masks do. When an object splits,
+  the piece overlapping it most continues its track and each other piece starts a new track whose
+  <code>parent_id</code> is the parent's (on the row where it split off, as nuclei tracking records a
+  division); when objects merge, the merged object continues its largest overlap's track and the
+  others end, listed in <code>merged_track_ids</code>. Both can happen at once: when the merged object's
+  largest overlap continues in a bigger piece, the merged object is a split piece of it (a new
+  track) that still lists the tracks merged into it. Split pieces mostly rejoin within a couple of
+  frames (on Tom20 the median organelle track is 2 frames long), so to follow one organelle over
+  time group by <code>lineage_id</code>: the track at the root of its chain of splits. Objects that overlap nothing
+  link by nearest centroid, including across dropouts of up to <code>seg_nellie_track_max_gap</code> frames
+  (1). The allowed distance is <code>seg_nellie_track_max_speed_um_min</code> (15 um/min) times the frame
+  interval times the frames spanned, so it means the same thing at any frame rate; tracking needs
+  <code>frame_interval_min</code> (Load Data reads it from the file metadata) and the voxel sizes, and is
+  skipped with a warning without them. An overlap links only when it covers at least
+  <code>seg_nellie_track_min_overlap_frac</code> of the smaller object (0 = any contact). Objects under
+  <code>seg_nellie_track_min_volume_um3</code> (0.1 um3) are not tracked.
+  Outputs follow the nuclei tracking layout, <code>tracked/&lt;masks&gt;_tracked/&lt;scene&gt;_C&lt;ch&gt;/</code>:
+  <code>*_tracked.tif</code> per timepoint, <code>object_id_to_track_id.csv</code> (<code>scene_id, timepoint, object_id,
+  track_id, parent_id</code> — the same lookup table nuclei tracking writes — plus <code>lineage_id</code>), and
+  <code>track_events.csv</code> with each object's event, predecessor (<code>prev_timepoint</code> / <code>prev_object_id</code>),
+  <code>parent_track_id</code>, <code>lineage_id</code>, <code>gap</code>,
+  <code>one_to_one</code>, <code>merged_track_ids</code>, centroid and motility in um/min (<code>displacement_um</code>,
+  <code>speed_um_per_min</code>, <code>acceleration_um_per_min2</code>, <code>directionality</code>). Motility is reported only
+  for one-to-one steps: across a split or merge the centroid jumps by the pieces' offset rather
+  than by movement.</li>
+</ul>
+<p>Structure features are measured on the instance masks, before tracking, like nuclei
+  features: the features step writes <code>&lt;features&gt;_structure_&lt;engine&gt;_C&lt;ch&gt;.csv</code> (e.g.
+  <code>..._structure_nellie_organelle_C1.csv</code>), one row per structure object keyed
+  <code>scene_id, timepoint, object_id</code>, with <code>parent_nuclei_id</code> / <code>parent_cell_id</code> naming the
+  enclosing nucleus and cell. The Nellie tables also carry <code>track_id</code> and <code>lineage_id</code> from
+  <code>object_id_to_track_id.csv</code>, whichever step runs last: the features step joins the tracks it
+  finds, and a tracking run rewrites those two columns in the tables already written, so
+  re-tracking relinks features without re-measuring them. A table measured on other masks than
+  the tracks (segmentation re-run without features) is left unlinked, with a warning to re-run
+  features. Parents join the main nuclei/cell table on <code>object_id</code>, and every one of these tables
+  — main, structure, Nellie — can be selected as a classification input.</p>
+<p>On 100 timepoints of Tom20 (71x741x701, 4.23 s per frame), 79% of the organelles in the last
+  frame share a lineage with one in the first with the defaults (4% share a track), at ~0.55 s
+  per timepoint. Raising the speed limit or the gap links more (30 um/min: 82%; gap 2: 81%); a
+  minimum overlap of 0.1 or a speed limit of 8 um/min links fewer (75%, 78%).
+- <strong>Export Nellie features</strong> (<code>seg_nellie_features</code>) runs Nellie's hierarchical feature
+  extraction on each timepoint. The features step collects its organelle, branch and image
+  tables into <code>features_nellie_organelles.csv</code>, <code>features_nellie_branches.csv</code> and
+  <code>features_nellie_image.csv</code>.</p>
+<p>BFS2 does not use Nellie's own tracking (marking, Hu-moment tracking, voxel reassignment): it
+runs the whole series at once through memory-mapped intermediates, which on 100 timepoints of
+71x741x701 grew past 150 GB, and in Nellie 1.0.4 its GPU path raises in <code>hu_tracking.py</code>.
+Nellie's motility features depend on it, so they are replaced by the per-track motility above.</p>
 <p>If the final output is poor, start by fixing the earliest stage that looks wrong:</p>
 <ul>
 <li>bad filter response -&gt; tune filter radius / sensitivity</li>
@@ -3233,7 +3317,7 @@
 <li>BFS2 now supports a dedicated structure channel selector. Use the channel that actually contains the target structure.</li>
 <li>Verify voxel sizes.</li>
 <li><code>voxel_xy_um</code> and <code>voxel_z_um</code> must be correct. Nellie uses physical radii in um, not raw pixels.</li>
-<li>Decide whether you care about <code>organelle</code> labels or <code>branch</code> labels.</li>
+<li>Tune <code>organelle</code> labels before <code>branch</code> labels.</li>
 <li><code>branch</code> quality depends on <code>organelle</code> quality. Do not tune networking first if the organelle masks are already poor.</li>
 </ol>
 <h2 id="recommended-tuning-workflow">Recommended Tuning Workflow<a class="headerlink" href="#recommended-tuning-workflow" title="Permanent link">&para;</a></h2>
@@ -3319,21 +3403,39 @@
 <p>These parameters decide which filtered responses become organelle instances.</p>
 <h4 id="seg_nellie_label_min_radius_um"><code>seg_nellie_label_min_radius_um</code><a class="headerlink" href="#seg_nellie_label_min_radius_um" title="Permanent link">&para;</a></h4>
 <ul>
-<li>Removes tiny connected components after thresholding.</li>
+<li>Removes connected components smaller than a sphere of this radius (0.25 um -&gt; 0.065 um3).</li>
+<li>It runs <em>before</em> Nellie's final 3-voxel boundary smoothing, which shrinks objects, so objects
+  below it survive: on Tom20 T1 the defaults keep 157 objects under 0.05 um3, and lowering this
+  to 0.15 um changed nothing. <code>seg_nellie_min_volume_um3</code> (below) is the working speck filter.</li>
 </ul>
 <p>Use it when:</p>
 <ul>
 <li>You see many tiny false organelles: increase it.</li>
 <li>Small true organelles disappear: decrease it.</li>
 </ul>
+<h4 id="seg_nellie_min_volume_um3"><code>seg_nellie_min_volume_um3</code><a class="headerlink" href="#seg_nellie_min_volume_um3" title="Permanent link">&para;</a></h4>
+<ul>
+<li>For 3-D images, drops organelle and branch objects smaller than this volume (default 0.1 um3)
+  before the masks are saved, so masks, tracks and BFS2 feature tables all leave them out. 0 keeps
+  every speck. A 2-D (YX) image is not filtered: it has no Z thickness, and an area is not a volume.</li>
+<li>The default equals <code>seg_nellie_track_min_volume_um3</code>, so every saved object can be tracked.</li>
+<li>On Tom20 at the tuned defaults, 0.1 removes 10-13% of organelle objects (99-145 per frame) and
+  ~0.1% of the volume; 0.05 would remove 6-9%, 0.2 would remove 17-22%.</li>
+<li>It runs on the organelles right after Nellie labels them, before Nellie's network and feature
+  steps, so branches, skeletons and every Nellie feature come from the kept organelles only (the kept
+  labels are renumbered 1..N; Nellie's feature step fails on label gaps). A branch of a kept organelle
+  that is itself under the floor leaves the saved branch mask and Nellie's branch table.</li>
+</ul>
 <h4 id="seg_nellie_label_threshold"><code>seg_nellie_label_threshold</code><a class="headerlink" href="#seg_nellie_label_threshold" title="Permanent link">&para;</a></h4>
 <ul>
-<li>Fixed threshold override.</li>
-<li>Leave blank to use Nellie's default threshold behavior.</li>
+<li>Despite the name, an <strong>intensity pre-mask</strong>, not the instance threshold: voxels below this raw
+  intensity are zeroed in the Frangi image before Nellie picks its cutoff (see "How Nellie picks
+  the instance threshold" below).</li>
+<li>It can only remove voxels. Lowering it never recovers dim structure.</li>
 </ul>
 <p>Use it when:</p>
 <ul>
-<li>Auto-thresholding is unstable or obviously too permissive / too conservative.</li>
+<li>Bright background texture is being segmented and a raw-intensity floor would exclude it.</li>
 </ul>
 <h4 id="seg_nellie_label_otsu_thresh_intensity"><code>seg_nellie_label_otsu_thresh_intensity</code><a class="headerlink" href="#seg_nellie_label_otsu_thresh_intensity" title="Permanent link">&para;</a></h4>
 <ul>
@@ -3393,6 +3495,45 @@
 <li>Broad blobs are treated like branches: decrease it.</li>
 </ul>
 <h2 id="performance-tuning">Performance Tuning<a class="headerlink" href="#performance-tuning" title="Permanent link">&para;</a></h2>
+<h3 id="where-the-time-goes-tom20-71x741x701-one-timepoint">Where the time goes (Tom20, 71x741x701, one timepoint)<a class="headerlink" href="#where-the-time-goes-tom20-71x741x701-one-timepoint" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>Seconds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Frangi filter + labelling</td>
+<td>~1.7</td>
+</tr>
+<tr>
+<td>Network, floor + debris filter, saving masks</td>
+<td>~4.1</td>
+</tr>
+<tr>
+<td>Nellie features (<code>seg_nellie_features</code>): branch, organelle, image</td>
+<td>~12.5</td>
+</tr>
+<tr>
+<td><strong>Total with Nellie features / without</strong></td>
+<td><strong>~18 / ~6</strong></td>
+</tr>
+</tbody>
+</table>
+<p>Nellie's organelle solidity builds a 3-D convex hull per organelle, and skimage then tests every voxel
+of its bounding box against every hull facet in a Python loop. At the tuned max radius (larger
+objects) that loop was ~20 s of a ~33 s timepoint. BFS2 swaps it, during Nellie's feature step only,
+for the same test as chunked matrix products, on the GPU when available: ~50x faster (3.6 ms against
+~180 ms per organelle), with identical results (same hull masks; every organelle column equal).</p>
+<p>Nellie's own features are the expensive part and are off by default: BFS2's per-object and
+per-nucleus/cell structure features do not need them.</p>
+<h3 id="seg_nellie_workers"><code>seg_nellie_workers</code><a class="headerlink" href="#seg_nellie_workers" title="Permanent link">&para;</a></h3>
+<p>Timepoints Nellie segments at once, each in its own process (<code>1</code> by default, a number, or <code>auto</code>).
+On a GPU it does not help: the GPU steps queue across processes, and 8 workers took 153 s for 8
+Tom20 timepoints against 156 s for one. Raise it when Nellie runs on the CPU (<code>seg_nellie_device=cpu</code>),
+where each worker gets its share of the cores (without that cap, 8 workers ran slower than one).</p>
 <h3 id="seg_nellie_device"><code>seg_nellie_device</code><a class="headerlink" href="#seg_nellie_device" title="Permanent link">&para;</a></h3>
 <ul>
 <li><code>auto</code>: recommended default</li>
@@ -3451,7 +3592,12 @@
 <li>Decrease <code>seg_nellie_filter_min_radius_um</code></li>
 <li>Increase <code>seg_nellie_filter_frob_thresh_division</code></li>
 <li>Decrease <code>seg_nellie_label_min_radius_um</code></li>
-<li>If needed, set a lower <code>seg_nellie_label_threshold</code></li>
+</ol>
+<h3 id="dim-stretches-split-mitochondria-into-pieces">Dim stretches split mitochondria into pieces<a class="headerlink" href="#dim-stretches-split-mitochondria-into-pieces" title="Permanent link">&para;</a></h3>
+<p>Try, in this order (measured on Tom20, see "Tuning study" below):</p>
+<ol>
+<li>Increase <code>seg_nellie_filter_max_radius_um</code> (1.75 by default; 2.0 fragments less, merges more)</li>
+<li>Then <code>seg_nellie_filter_frob_thresh_division</code> (4 by default; 8-16 adds mostly halo)</li>
 </ol>
 <h3 id="thick-structures-are-weak-or-broken">Thick structures are weak or broken<a class="headerlink" href="#thick-structures-are-weak-or-broken" title="Permanent link">&para;</a></h3>
 <p>Try:</p>
@@ -3499,11 +3645,348 @@
 <li>increase <code>seg_nellie_label_min_radius_um</code></li>
 <li>test <code>seg_nellie_label_otsu_thresh_intensity</code></li>
 </ul>
+<h2 id="removing-debris-outside-the-cells-seg_structure_debris_filter">Removing debris outside the cells: <code>seg_structure_debris_filter</code><a class="headerlink" href="#removing-debris-outside-the-cells-seg_structure_debris_filter" title="Permanent link">&para;</a></h2>
+<p><code>cell</code> (default), <code>nuclei</code> or <code>none</code>. Structure objects, MegaSeg and Nellie alike, that touch no
+object of that compartment's Cellpose masks are dropped before the masks are saved, together with
+the volume floors, so they never reach tracking, BFS2 features or Nellie's tables. Objects partly
+inside a cell are kept: label-free cell masks are imperfect at the edges, and ~7% of Tom20 objects
+straddle one. Use <code>nuclei</code> for datasets segmented without cells.</p>
+<p>The masks are the project's own Cellpose masks for the scene (<code>segmented/&lt;folder&gt;/&lt;scene&gt;/</code>,
+<code>*_C&lt;ch&gt;_*_cp_masks*.tif</code>, with <code>lf_nuclei_channel_index</code> / <code>lf_cell_channel_index</code> for a label-free
+folder). The filter needs exactly one folder holding them and a mask per timepoint; with none, or
+several segmentation runs side by side, it is skipped with a warning rather than guessing. Run
+Cellpose segmentation before structure segmentation (Run Segmentation does this).</p>
+<p>On Tom20 T1, <code>cell</code> plus the 0.1 um3 floor keeps 907 of 1,150 Nellie organelles (243 dropped: 145
+specks and ~98 objects outside every cell). Over the previous run's tables, objects outside cells and
+nuclei were 8.4% of Nellie organelles (3.5% of the volume, median 0.34 um3 against 0.70 inside) and
+41.7% of MegaSeg objects (1.3% of the volume, nearly all specks).</p>
+<h2 id="how-nellie-picks-the-instance-threshold">How Nellie picks the instance threshold<a class="headerlink" href="#how-nellie-picks-the-instance-threshold" title="Permanent link">&para;</a></h2>
+<p>Read from Nellie 1.0.4 (<code>nellie/segmentation/filtering.py</code>, <code>labelling.py</code>):</p>
+<ol>
+<li><strong>Filter.</strong> At several smoothing scales from <code>seg_nellie_filter_min_radius_um</code> to
+   <code>seg_nellie_filter_max_radius_um</code>, Nellie computes the Hessian and scores each voxel's
+   tubeness (Frangi vesselness). Voxels whose Hessian Frobenius norm is below an automatic cutoff
+   (triangle/Otsu, divided by <code>seg_nellie_filter_frob_thresh_division</code>) score 0. A dim segment of a
+   tubule has weak local contrast, so it scores low or 0.</li>
+<li><strong>Label.</strong> The instance threshold is applied to that tubeness image, never to intensity:
+   <code>min(triangle, Otsu)</code> of the log10 non-zero scores, recomputed for every frame. No setting in
+   Nellie, its napari plugin or BFS2 changes this cutoff directly.</li>
+<li>Holes are filled, voxels are connected in 3-D (26-connectivity), objects below the
+   <code>seg_nellie_label_min_radius_um</code> sphere are dropped, then the mask is smoothed (3-voxel mean,<blockquote>
+<p>0.5) and relabelled. The smoothing cuts necks 1-2 voxels thick, so a dim, thin stretch between
+   two brighter parts splits one mitochondrion into two objects.</p>
+</blockquote>
+</li>
+</ol>
+<p>So fragmentation is tuned indirectly: a larger max radius smooths across dim necks before the
+threshold, and a larger divisor lets weak voxels keep a score.</p>
+<h2 id="tuning-study-tom20-mitochondria-lattice-71x741x701-01625-x-01625-x-03-um">Tuning study: Tom20 mitochondria (lattice, 71x741x701, 0.1625 x 0.1625 x 0.3 um)<a class="headerlink" href="#tuning-study-tom20-mitochondria-lattice-71x741x701-01625-x-01625-x-03-um" title="Permanent link">&para;</a></h2>
+<p>The defaults <code>seg_nellie_filter_max_radius_um = 1.75</code> and <code>seg_nellie_filter_frob_thresh_division = 4</code>
+come from this study. The Nellie plugin's own defaults (1.0 and 2) captured only 39% of the Tom20
+signal that MegaSeg segments and split about a fifth of the mitochondria. <strong>The final choice is a
+human judgement:</strong> the numbers below frame the trade-off between splitting and merging, and a
+person has to look at the masks over the intensity to decide which errors matter for the analysis.</p>
+<h3 id="method">Method<a class="headerlink" href="#method" title="Permanent link">&para;</a></h3>
+<p>Each setting is one Nellie run on a single timepoint (6-8 s), scored three ways:</p>
+<ul>
+<li><strong>Groups split</strong>: pieces lying within about one voxel of each other (xy) are grouped; the share of
+  groups holding two or more instances. Needs no reference.</li>
+<li><strong>Against MegaSeg</strong> (threshold 0.5, connected components as objects), an independent segmentation:</li>
+<li><em>split</em>: share of MegaSeg objects of at least 0.2 um3 that Nellie breaks into two or more pieces;</li>
+<li><em>merged</em>: share of Nellie objects spanning two or more MegaSeg objects;</li>
+<li><em>outside</em>: share of Nellie voxels where MegaSeg sees background (halo, or structure MegaSeg misses);</li>
+<li><em>covers</em>: share of MegaSeg's volume Nellie captures.</li>
+<li><strong>By eye in napari</strong>: every variant as a labels layer over the intensity, hovering an object to read
+  its volume, toggling variants on the same mitochondria.</li>
+</ul>
+<p>MegaSeg is a reference, not ground truth. Its largest connected object held 66% of its volume at
+T1 (the touching network fuses), so <em>merged</em> undercounts merges inside that network.</p>
+<h3 id="coarse-grid-t1">Coarse grid (T1)<a class="headerlink" href="#coarse-grid-t1" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Variant</th>
+<th>Objects</th>
+<th>Total um3</th>
+<th>Median um3</th>
+<th>Groups split</th>
+<th>Covers MegaSeg</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>plugin defaults (1.0, div 2)</td>
+<td>1,927</td>
+<td>2,984</td>
+<td>0.63</td>
+<td>20.7%</td>
+<td>38%</td>
+</tr>
+<tr>
+<td>div 4</td>
+<td>1,884</td>
+<td>3,414</td>
+<td>0.72</td>
+<td>20.8%</td>
+<td>44%</td>
+</tr>
+<tr>
+<td>div 8</td>
+<td>1,898</td>
+<td>3,629</td>
+<td>0.77</td>
+<td>21.1%</td>
+<td>47%</td>
+</tr>
+<tr>
+<td>div 0 (Frobenius cutoff off)</td>
+<td>2,334</td>
+<td>3,868</td>
+<td>0.56</td>
+<td>18.0%</td>
+<td>50%</td>
+</tr>
+<tr>
+<td>max radius 1.5</td>
+<td>1,366</td>
+<td>4,534</td>
+<td>0.80</td>
+<td>16.5%</td>
+<td>59%</td>
+</tr>
+<tr>
+<td>max radius 1.5, div 8</td>
+<td>1,346</td>
+<td>5,764</td>
+<td>1.34</td>
+<td>17.8%</td>
+<td>75%</td>
+</tr>
+<tr>
+<td>min object radius 0.15</td>
+<td>1,928</td>
+<td>2,984</td>
+<td>0.63</td>
+<td>20.6%</td>
+<td>39%</td>
+</tr>
+</tbody>
+</table>
+<p>Max radius does most of the work. The divisor alone adds volume without joining pieces.</p>
+<h3 id="fine-grid-around-max-radius-15-div-8-t1">Fine grid around max radius 1.5 / div 8 (T1)<a class="headerlink" href="#fine-grid-around-max-radius-15-div-8-t1" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Max radius</th>
+<th>Div</th>
+<th>Objects</th>
+<th>Covers</th>
+<th>Split</th>
+<th>Merged</th>
+<th>Outside</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1.0 (plugin)</td>
+<td>2</td>
+<td>1,927</td>
+<td>38%</td>
+<td>22.1%</td>
+<td>0.3%</td>
+<td>1%</td>
+</tr>
+<tr>
+<td>1.25</td>
+<td>4 / 8 / 16</td>
+<td>1,488-1,569</td>
+<td>56-58%</td>
+<td>16.3-16.5%</td>
+<td>1.8-2.1%</td>
+<td>6-10%</td>
+</tr>
+<tr>
+<td>1.5</td>
+<td>4</td>
+<td>1,323</td>
+<td>62%</td>
+<td>15.5%</td>
+<td>2.5%</td>
+<td>9%</td>
+</tr>
+<tr>
+<td>1.5</td>
+<td>8</td>
+<td>1,346</td>
+<td>65%</td>
+<td>14.7%</td>
+<td>3.6%</td>
+<td>14%</td>
+</tr>
+<tr>
+<td><strong>1.75</strong></td>
+<td><strong>4</strong></td>
+<td><strong>1,150</strong></td>
+<td><strong>67%</strong></td>
+<td><strong>13.1%</strong></td>
+<td><strong>3.5%</strong></td>
+<td><strong>13%</strong></td>
+</tr>
+<tr>
+<td>1.75</td>
+<td>8</td>
+<td>1,154</td>
+<td>70%</td>
+<td>11.8%</td>
+<td>5.4%</td>
+<td>18%</td>
+</tr>
+<tr>
+<td>2.0</td>
+<td>4</td>
+<td>1,045</td>
+<td>70%</td>
+<td>11.6%</td>
+<td>4.8%</td>
+<td>17%</td>
+</tr>
+<tr>
+<td>2.0</td>
+<td>16</td>
+<td>1,080</td>
+<td>74%</td>
+<td>9.8%</td>
+<td>7.8%</td>
+<td>26%</td>
+</tr>
+</tbody>
+</table>
+<p>At a fixed radius, raising the divisor from 4 to 16 buys little splitting improvement and adds
+halo (<em>outside</em> up 4-9 points). 1.75 / 4 beats 1.5 / 8 on every column.</p>
+<h3 id="other-timepoints">Other timepoints<a class="headerlink" href="#other-timepoints" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Variant</th>
+<th>T50 split / merged / outside</th>
+<th>T100 split / merged / outside</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>plugin defaults</td>
+<td>24.0 / 0.1 / 0.5%</td>
+<td>20.4 / 0.2 / 0.6%</td>
+</tr>
+<tr>
+<td>max radius 1.5</td>
+<td>21.5 / 0.2 / 3.3%</td>
+<td>15.9 / 1.2 / 3.4%</td>
+</tr>
+<tr>
+<td>max radius 1.5, div 8</td>
+<td>18.6 / 1.1 / 6.0%</td>
+<td>13.0 / 2.4 / 11.2%</td>
+</tr>
+<tr>
+<td><strong>max radius 1.75, div 4</strong></td>
+<td><strong>19.3 / 0.8 / 7.0%</strong></td>
+<td><strong>12.6 / 1.8 / 9.0%</strong></td>
+</tr>
+<tr>
+<td>max radius 2.0, div 4</td>
+<td>18.3 / 1.4 / 9.7%</td>
+<td>11.6 / 2.3 / 11.6%</td>
+</tr>
+</tbody>
+</table>
+<p>The ranking holds across the movie; merging stays lower later on than at T1.</p>
+<h3 id="the-judgement-calls">The judgement calls<a class="headerlink" href="#the-judgement-calls" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Max radius 1.5 (div 2) versus max radius 1.5, div 8</strong> was the hardest by eye: 1,366 objects,
+  16.5% groups split, median 0.80 um3, against 1,346 objects, 17.8%, median 1.34 um3. Div 8 makes each
+  mitochondrion fuller (larger median, more coverage) at the cost of halo and slightly more merging;
+  div 2 keeps tighter outlines. Neither was clearly right, which is why neither is the default.</li>
+<li><strong>Max radius 2.0, div 4</strong> looked best at keeping mitochondria whole (11.6% split at T1) and is the
+  setting to try when fragmentation matters more than separating touching mitochondria, for example
+  per-organelle volume or length. It merges more (4.8%) and bleeds further (17% outside).</li>
+<li><strong>Max radius 1.75, div 4</strong> was chosen as the default: fewer splits than 1.5 / 8 with the same
+  merging and less halo, and between the two judgement cases above.</li>
+</ul>
+<h3 id="megaseg">MegaSeg<a class="headerlink" href="#megaseg" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>megaseg_threshold</code> barely matters: MegaSeg's probabilities sit near 0 and 1, so 0.3-0.6 changes
+  total volume by only 7,535-8,012 um3 at T1. Keep 0.5.</li>
+<li><code>megaseg_min_volume_um3</code> (default <strong>0.1</strong>) removes MegaSeg's specks, connected objects of 1-25
+  voxels, before the mask is saved:</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Floor</th>
+<th>T1 removed (of 724)</th>
+<th>Volume</th>
+<th>T50 (of 650)</th>
+<th>T100 (of 1,141)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0.05 um3</td>
+<td>128</td>
+<td>0.04%</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><strong>0.1 um3</strong></td>
+<td><strong>167 (23%)</strong></td>
+<td><strong>0.07%</strong></td>
+<td><strong>206 (32%), 0.09%</strong></td>
+<td><strong>618 (54%), 0.24%</strong></td>
+</tr>
+<tr>
+<td>0.2 um3</td>
+<td>226 (31%)</td>
+<td>0.19%</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>0.5 um3</td>
+<td>341 (47%)</td>
+<td>0.72%</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>0.1 was chosen by eye: the objects it removes are specks, not mitochondria. It needs <code>voxel_xy_um</code>
+  and <code>voxel_z_um</code>, and is skipped with a warning without them.
+- Nellie got the same floor, <code>seg_nellie_min_volume_um3</code> = 0.1 (see its entry above): its own
+  minimum radius does not remove specks.
+- MegaSeg fragments less than Nellie (7.6% of groups split at T1) but fuses touching mitochondria:
+  one object held two thirds of its volume. Its per-object features describe that network more than
+  single mitochondria.</p>
+<h3 id="repeating-the-study-on-new-data">Repeating the study on new data<a class="headerlink" href="#repeating-the-study-on-new-data" title="Permanent link">&para;</a></h3>
+<ol>
+<li>Pick one representative timepoint and run Nellie on it with each candidate setting (one run is
+   seconds; a 3 x 4 grid is under two minutes), writing each variant to its own folder.</li>
+<li>Run MegaSeg on the same timepoint once, and label its mask into connected objects as a reference.</li>
+<li>Score each variant with the metrics above, and put every variant in napari as a labels layer
+   over the intensity, with each object's volume attached so hovering shows it.</li>
+<li>Look at the same mitochondria across variants. Decide which errors matter for your question
+   (split pieces inflate counts and shrink per-object volume; merges hide individual organelles).</li>
+<li>Check the chosen setting on two more timepoints before running the series.</li>
+</ol>
 <h2 id="notes">Notes<a class="headerlink" href="#notes" title="Permanent link">&para;</a></h2>
 <ul>
 <li>BFS2 exposes these settings to the API, params CSV, and Streamlit structure-segmentation UI.</li>
 <li>For headless runs, edit <code>processing_parameters.csv</code> using the <code>seg_nellie_*</code> keys.</li>
 <li>Start from defaults and change only a few parameters at a time.</li>
+<li>BFS2's <code>seg_nellie_filter_max_radius_um</code> (1.75) and <code>seg_nellie_filter_frob_thresh_division</code> (4)
+  defaults differ from the Nellie napari plugin's (1.0 and 2); see "Tuning study" above. Projects
+  whose CSV already carries the old values keep them.</li>
 </ul>
               
             </div>

@@ -1153,6 +1153,10 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#performance-tuning">Performance Tuning</a>
         <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#where-the-time-goes-tom20-71x741x701-one-timepoint">Where the time goes (Tom20, 71x741x701, one timepoint)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#seg_nellie_workers">seg_nellie_workers</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#seg_nellie_device">seg_nellie_device</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#seg_nellie_low_memory">seg_nellie_low_memory</a>
@@ -1171,6 +1175,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#missing-fine-real-structures">Missing fine real structures</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#dim-stretches-split-mitochondria-into-pieces">Dim stretches split mitochondria into pieces</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#thick-structures-are-weak-or-broken">Thick structures are weak or broken</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#border-artifacts-at-crop-edges">Border artifacts at crop edges</a>
@@ -1188,6 +1194,28 @@
     <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#tubular-reticular-structures">Tubular / reticular structures</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#noisy-brightfield-like-input">Noisy brightfield-like input</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#removing-debris-outside-the-cells-seg_structure_debris_filter">Removing debris outside the cells: seg_structure_debris_filter</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#how-nellie-picks-the-instance-threshold">How Nellie picks the instance threshold</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#tuning-study-tom20-mitochondria-lattice-71x741x701-01625-x-01625-x-03-um">Tuning study: Tom20 mitochondria (lattice, 71x741x701, 0.1625 x 0.1625 x 0.3 um)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#method">Method</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#coarse-grid-t1">Coarse grid (T1)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#fine-grid-around-max-radius-15-div-8-t1">Fine grid around max radius 1.5 / div 8 (T1)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#other-timepoints">Other timepoints</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#the-judgement-calls">The judgement calls</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#megaseg">MegaSeg</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#repeating-the-study-on-new-data">Repeating the study on new data</a>
     </li>
         </ul>
     </li>
@@ -3218,9 +3246,9 @@ about isn't here, it isn't in the pipeline yet.</p>
 <p>Parameters are grouped by pipeline stage in the tables below.</p>
 <!-- BEGIN GENERATED PARAMS -->
 
-<p><em>Total parameters: <strong>733</strong> — io: 21, preprocessing: 87, denoise: 56, segment: 200, track: 74, features: 90, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 5, pipeline: 14, plugins: 1, postprocess: 50, state: 1</em></p>
+<p><em>Total parameters: <strong>787</strong> — io: 22, preprocessing: 93, denoise: 58, segment: 216, track: 100, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1</em></p>
 <h2 id="io-input-selection">I/O &amp; Input Selection<a class="headerlink" href="#io-input-selection" title="Permanent link">&para;</a></h2>
-<p><em>21 parameter(s) in stage <code>io</code>.</em></p>
+<p><em>22 parameter(s) in stage <code>io</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -3286,6 +3314,11 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>Path to black reference file</td>
 </tr>
 <tr>
+<td><code>bead_path</code></td>
+<td><code>_(empty)_</code></td>
+<td>Path to bead calibration stack for the channel-alignment affine (blank = no alignment)</td>
+</tr>
+<tr>
 <td><code>channel_name_map</code></td>
 <td><code>_(empty)_</code></td>
 <td>JSON blob mapping channel index -&gt; name (used for BR channel matching)</td>
@@ -3338,7 +3371,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="preprocessing">Preprocessing<a class="headerlink" href="#preprocessing" title="Permanent link">&para;</a></h2>
-<p><em>87 parameter(s) in stage <code>preprocessing</code>.</em></p>
+<p><em>93 parameter(s) in stage <code>preprocessing</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -3564,6 +3597,36 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>Only used when zatt_debris_mask=True: maximum connected-component area (pixels, at processing resolution) for a bright object to be treated as apoptotic/mitotic and masked. Compact blobs (&lt;= this) are apoptotic bodies / mitotic figures; larger bright components are interphase nuclei and are kept. Raise if apoptotic objects are larger at your resolution; lower to be more conservative.</td>
 </tr>
 <tr>
+<td><code>zatt_debris_area_max_um2</code></td>
+<td><code>20.0</code></td>
+<td>Debris-mask max object area in um^2 (magnification-adaptive; converted to pixels via voxel_xy_um). Bright compact objects at or below this area are treated as debris - apoptotic bodies, mitotic figures, calibration beads - and excluded from the per-slice signal the z-attenuation exp fit is built on; larger bright components are interphase nuclei and are kept. Matches the denoise self-calibration knob (selfcal_area_max_um2). Supersedes the pixel-valued zatt_debris_area_max, which is only used when voxel_xy_um is unknown: 60 px is 1.26 um^2 at 0.145 um voxels, far too small to catch beads.</td>
+</tr>
+<tr>
+<td><code>zatt_gpu_slots</code></td>
+<td><code>auto</code></td>
+<td>Concurrent volumes per GPU for the z-attenuation APPLY step. 'auto' sizes it from free VRAM, which is conservative and commonly lands on 1 slot/device (2 concurrent files on a 2-GPU box) regardless of cpu_workers - cpu_workers governs the CPU prepass, not this. Set an integer to force more concurrency when VRAM allows; too high will OOM the apply step.</td>
+</tr>
+<tr>
+<td><code>zatt_time_hi_pct</code></td>
+<td><code>75.0</code></td>
+<td>Signal percentile used for the TIME (photobleaching) curve only; the z-axis fit keeps zatt q_hi (99.5). A proliferating culture puts its cell-cycle variation at the TOP of the intensity distribution - H2B roughly doubles from G1 to G2 as DNA replicates, and condensed mitotic chromatin is 2-4x an interphase nucleus - so p99.5 tracks cycle phase as much as bleaching. A lower quantile follows the G1/interphase population and leaves a cleaner decay for the fit. Raise toward 99.5 to recover the old behaviour.</td>
+</tr>
+<tr>
+<td><code>zatt_lattice_sheet_angle_deg</code></td>
+<td><code>30.0</code></td>
+<td>Lattice light-sheet angle measured from the COVERSLIP PLANE, in degrees (typical LLS: 30-32.45). Only used when dataset_modality resolves to lattice_lightsheet. This is the optical geometry and it is what decides the oblique beam axis: dx/dz = 1/tan(angle), scaled by voxel_z/voxel_xy for index space, so 30 deg on isotropic voxels gives |m|=1.73 (60 deg from the z axis). The bright-voxel-centroid tilt estimator tracks the SPECIMEN rather than the beam, so it is used only to pick the direction and is rescaled to this magnitude - with a warning - when the two disagree by more than 15 deg.</td>
+</tr>
+<tr>
+<td><code>zatt_debris_clamp_fit_end</code></td>
+<td><code>True</code></td>
+<td>Clamp z_fit_end to the deepest slice that still carries non-debris signal. A manual/LLS nuclei range and zatt_trust_crop_extent both bypass the object-extent detector; when the crop's own object counter counted debris (beads pass its area window), the trusted extent runs past the last nucleus and the exp fit extrapolates a large gain onto bead-and-noise planes. Applies only to those authoritative extents (nuclei range, manual or trusted-crop z_fit_end), never to the auto-detected one. A no-op when the trusted extent was correct.</td>
+</tr>
+<tr>
+<td><code>zatt_debris_clamp_frac</code></td>
+<td><code>0.1</code></td>
+<td>Only used when zatt_debris_clamp_fit_end=True: the debris-masked signal must stay above this fraction of its peak for a slice to count as containing objects. Raise to cut the fit back further, lower to keep more dim slices.</td>
+</tr>
+<tr>
 <td><code>zatt_snr_end</code></td>
 <td><code>0.30</code></td>
 <td>Only used when zatt_z_fit_end_auto='snr': z_fit_end SNR floor. Fraction of per-volume peak SNR when zatt_snr_relative=True (default), else absolute.</td>
@@ -3600,8 +3663,8 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tr>
 <tr>
 <td><code>dataset_modality</code></td>
-<td><code>epifluorescence</code></td>
-<td>Dataset modality: epifluorescence | lattice_lightsheet (LLS enables oblique-axis attenuation correction)</td>
+<td><code>auto</code></td>
+<td>Dataset modality: auto | epifluorescence | lattice_lightsheet. 'auto' detects lattice lightsheet from voxel isotropy (a deskewed LLS volume is near-isotropic, voxel_z/voxel_xy &lt;= 1.5; a confocal/epi stack is ~3x anisotropic). LLS enables the oblique beam-axis attenuation correction and its XZ/YZ MIP QC page. Auto-detection warns rather than falling back silently when the voxel sizes are unset.</td>
 </tr>
 <tr>
 <td><code>zatt_lattice_n_t_bins</code></td>
@@ -3786,7 +3849,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="denoising-cellpose-3">Denoising (Cellpose 3)<a class="headerlink" href="#denoising-cellpose-3" title="Permanent link">&para;</a></h2>
-<p><em>56 parameter(s) in stage <code>denoise</code>.</em></p>
+<p><em>58 parameter(s) in stage <code>denoise</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -3937,6 +4000,16 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>Use ONNX-&gt;TensorRT engine for denoise net (cached .plan)</td>
 </tr>
 <tr>
+<td><code>denoise_gpu_tiler</code></td>
+<td><code>False</code></td>
+<td>Run Cellpose tiling/averaging on the GPU instead of per-plane in NumPy (same output; lifts the GIL ceiling on gpu_slots scaling)</td>
+</tr>
+<tr>
+<td><code>denoise_trt_batch_size</code></td>
+<td><code>36</code></td>
+<td>Tiles per forward pass for the GPU tiler; also the TensorRT engine's max batch</td>
+</tr>
+<tr>
 <td><code>denoise_trt_cache_dir</code></td>
 <td><code>_(empty)_</code></td>
 <td>Override TensorRT .plan cache location (default: Cellpose model dir, <cellpose_models>/<model>_trt; honors CELLPOSE_LOCAL_MODELS_PATH)</td>
@@ -4079,7 +4152,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="segmentation-cellpose-4">Segmentation (Cellpose 4)<a class="headerlink" href="#segmentation-cellpose-4" title="Permanent link">&para;</a></h2>
-<p><em>200 parameter(s) in stage <code>segment</code>.</em></p>
+<p><em>216 parameter(s) in stage <code>segment</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -4120,6 +4193,11 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>Selected FL channels for structure segmentation (comma list, one mask per channel)</td>
 </tr>
 <tr>
+<td><code>seg_structure_debris_filter</code></td>
+<td><code>cell</code></td>
+<td>Drop structure objects (MegaSeg and Nellie) that touch no object of this compartment's Cellpose masks before the masks are saved: none, nuclei (for nuclei-only datasets) or cell. Objects partly inside are kept. Needs exactly one segmentation folder holding that compartment's masks for the scene, and is skipped with a warning otherwise. On Tom20, cell drops ~8% of Nellie organelles, 3.5% of the volume.</td>
+</tr>
+<tr>
 <td><code>seg_structure_model</code></td>
 <td><code>nellie</code></td>
 <td>Structure segmentation engine: nellie or megaseg</td>
@@ -4133,6 +4211,11 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td><code>megaseg_threshold</code></td>
 <td><code>0.5</code></td>
 <td>MegaSeg sigmoid probability threshold for the binary structure mask</td>
+</tr>
+<tr>
+<td><code>megaseg_min_volume_um3</code></td>
+<td><code>0.1</code></td>
+<td>Drop MegaSeg objects (3-D connected components) smaller than this volume in um3 before the mask is saved; 0 keeps every speck. Needs voxel_xy_um / voxel_z_um. On Tom20, 0.1 removes 23-54% of objects and &lt;0.25% of the volume (docs/nellie_structure_tuning.md).</td>
 </tr>
 <tr>
 <td><code>megaseg_overlap</code></td>
@@ -4150,14 +4233,44 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>Optional MegaSeg patch size override 'Z,Y,X' (blank uses checkpoint value)</td>
 </tr>
 <tr>
-<td><code>seg_nellie_label_level</code></td>
-<td><code>organelle</code></td>
-<td>Nellie label level: organelle, branch</td>
+<td><code>seg_nellie_track</code></td>
+<td><code>False</code></td>
+<td>Track Nellie organelles and branches over time (BFS2 overlap tracker on the per-timepoint masks; writes <code>tracked/&lt;masks&gt;_tracked/&lt;scene&gt;_C&lt;ch&gt;/</code> like nuclei tracking: <code>*_tracked.tif</code>, <code>object_id_to_track_id.csv</code>, <code>track_events.csv</code> with motility in um/min)</td>
+</tr>
+<tr>
+<td><code>seg_nellie_track_min_volume_um3</code></td>
+<td><code>0.1</code></td>
+<td>Nellie tracking: objects smaller than this (um3) are not tracked (per-frame segmentation flickers at that size, and each speck would start a track)</td>
+</tr>
+<tr>
+<td><code>seg_nellie_track_max_speed_um_min</code></td>
+<td><code>15.0</code></td>
+<td>Nellie tracking: max speed (um/min) for linking an object that overlaps nothing; times frame_interval_min gives the allowed distance per frame (x frames skipped for a gap)</td>
+</tr>
+<tr>
+<td><code>seg_nellie_track_max_gap</code></td>
+<td><code>1</code></td>
+<td>Nellie tracking: frames an object may vanish for and still keep its track (0 = no gap closing)</td>
+</tr>
+<tr>
+<td><code>seg_nellie_track_min_overlap_frac</code></td>
+<td><code>0.0</code></td>
+<td>Nellie tracking: an overlap links two objects only if it covers at least this fraction of the smaller one (0-1; 0 = any contact)</td>
+</tr>
+<tr>
+<td><code>seg_nellie_features</code></td>
+<td><code>False</code></td>
+<td>Export Nellie's own organelle/branch/image features per timepoint (~9 s per timepoint); collected into features_nellie_<level>.csv</td>
 </tr>
 <tr>
 <td><code>seg_nellie_device</code></td>
 <td><code>auto</code></td>
 <td>Nellie execution backend: auto, cpu, gpu</td>
+</tr>
+<tr>
+<td><code>seg_nellie_workers</code></td>
+<td><code>1</code></td>
+<td>Timepoints Nellie segments at once, each in its own process: a number, or auto (by CPU cores and ~8 GB of RAM per worker). 1 by default: on a GPU the remaining Nellie steps queue on the device, and 8 workers ran no faster than 1 on Tom20. Worth raising for seg_nellie_device=cpu.</td>
 </tr>
 <tr>
 <td><code>seg_nellie_low_memory</code></td>
@@ -4181,8 +4294,8 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tr>
 <tr>
 <td><code>seg_nellie_filter_max_radius_um</code></td>
-<td><code>1.0</code></td>
-<td>Maximum Frangi structure radius in micrometers</td>
+<td><code>1.75</code></td>
+<td>Maximum Frangi structure radius in micrometers (1.75 tuned on Tom20 mitochondria; the Nellie plugin default 1.0 splits dim mitochondria, see docs/nellie_structure_tuning.md)</td>
 </tr>
 <tr>
 <td><code>seg_nellie_filter_alpha_sq</code></td>
@@ -4201,8 +4314,8 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tr>
 <tr>
 <td><code>seg_nellie_filter_frob_thresh_division</code></td>
-<td><code>2.0</code></td>
-<td>Division factor for Nellie auto Frobenius threshold</td>
+<td><code>4.0</code></td>
+<td>Division factor for Nellie's auto Frobenius threshold: higher keeps dimmer structure, 0 turns the threshold off (4 tuned on Tom20; the Nellie plugin default is 2)</td>
 </tr>
 <tr>
 <td><code>seg_nellie_filter_max_threshold_samples</code></td>
@@ -4228,6 +4341,11 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td><code>seg_nellie_label_flush_interval</code></td>
 <td><code>1</code></td>
 <td>How often Nellie flushes label memmaps to disk</td>
+</tr>
+<tr>
+<td><code>seg_nellie_min_volume_um3</code></td>
+<td><code>0.1</code></td>
+<td>Drop Nellie organelle and branch objects smaller than this volume in um3 before the masks are saved (3-D images only; a 2-D image has no volume to filter); 0 keeps every speck. seg_nellie_label_min_radius_um does not do this: it runs before Nellie's final smoothing, which shrinks objects. On Tom20, 0.1 removes 10-13% of organelles and ~0.1% of the volume. Nellie's own feature tables (seg_nellie_features) drop the same objects.</td>
 </tr>
 <tr>
 <td><code>seg_nellie_label_min_radius_um</code></td>
@@ -4347,7 +4465,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 <tr>
 <td><code>seg_boundary_mode</code></td>
 <td><code>none</code></td>
-<td>Nuclei boundary handling: shave, reassign, none</td>
+<td>Boundary handling: shave nuclei, reassign nuclei, expand_cells to contain matched nuclei, none</td>
 </tr>
 <tr>
 <td><code>seg_keep_unmatched</code></td>
@@ -5085,6 +5203,41 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>Maximum fragment size (percent of parent) to merge</td>
 </tr>
 <tr>
+<td><code>seg_merge_fragments</code></td>
+<td><code>false</code></td>
+<td>Merge over-segmented nucleus fragments back into their parent label before the mask is written, via segmentation/fragment_merge.merge_oversegmented_nuclei. Distinct from seg_fix_fragments_before/after, which repair plane-DISCONNECTED voxels inside one label: this joins SEPARATE labels that are pieces of one nucleus. Rule A catches a sliver beside a large parent, Rule B a mitotic ~50/50 split (sphericity-gated), Rule C a crosswise-sliced elongated mitotic figure (cross-contact, shape-agnostic -- the rule that fires on anaphase and telophase chromatin, where merging two halves of a dumbbell LOWERS sphericity and so Rule B cannot help).</td>
+</tr>
+<tr>
+<td><code>seg_reject_hot_specks</code></td>
+<td><code>_(empty)_</code></td>
+<td>Erase fiducial beads before the merge rules run. A phagocytosed bead segments as a small near-point-source object far brighter than any nucleus (measured: p99 53899 against a population median of 9645, at 218 um^3 against 839); left in it becomes a track and can be absorbed INTO a real nucleus's mask. Blank or false = off.</td>
+</tr>
+<tr>
+<td><code>seg_hot_speck_brightness_factor</code></td>
+<td><code>3.0</code></td>
+<td>How many times the frame's MEDIAN per-object p99 intensity an object must reach to count as a bead. Relative, not an absolute count, so gain/exposure changes cannot silently switch the test off. 0 disables it.</td>
+</tr>
+<tr>
+<td><code>seg_hot_speck_max_um3</code></td>
+<td><code>600</code></td>
+<td>A bead must ALSO be smaller than this. Brightness alone would reject a genuinely bright mitotic nucleus, so both conditions are required.</td>
+</tr>
+<tr>
+<td><code>seg_merge_union_max_um3</code></td>
+<td><code>_(empty)_</code></td>
+<td>Rule D ceiling in um^3 (blank or 0 = rule off). Two TOUCHING labels are merged when their COMBINED volume stays below this and their contact fraction clears the rule's threshold. This is stoichiometry, not geometry: set it below twice the smallest real interphase nucleus and two pieces summing under it cannot BE two nuclei whatever shape they make. It catches the anaphase/telophase halves that Rule B rejects, because merging two lobes of a dumbbell LOWERS sphericity. For H2B (interphase 600-1400 um^3) a 1000 um^3 ceiling was measured to separate cleanly: pairs under it had contact fraction 0.11-0.19 against 0.03-0.04 for the 3000 pairs above it. Contact fraction alone does NOT separate them (real neighbours reach 0.14-0.16), so the ceiling is what makes the rule safe.</td>
+</tr>
+<tr>
+<td><code>seg_merge_rounds</code></td>
+<td><code>1</code></td>
+<td>How many times to re-run the merge rules on their own output, stopping early when a round changes nothing. MEASURED AS A NO-OP on a lattice H2B series: rounds=1 and rounds=3 gave identical output (1884 objects over 10 frames, 27 Rule D merges), because the union-find already chains merges transitively within a single pass. Default 1; raising it costs a full extra pass per round for no measured gain. Kept because a dataset whose median nucleus volume shifts sharply after merging (Rule A's threshold is a fraction of that median) could behave differently -- measure before raising it.</td>
+</tr>
+<tr>
+<td><code>seg_merge_min_volume_um3</code></td>
+<td><code>_(empty)_</code></td>
+<td>Objects below this volume are dropped after merging (blank or 0 = keep everything). Applies only when seg_merge_fragments is on. Expressed in um^3 and converted to voxels from the resolved voxel sampling, so the same value carries across datasets with different sampling. Set it to the smallest real nucleus for the biology: for H2B the smallest mitotic nuclei are ~150-200 um^3, so 150 removes apoptotic debris and beads without touching a real nucleus. Leaving it blank keeps sub-nuclear debris, which becomes short spurious tracks downstream.</td>
+</tr>
+<tr>
 <td><code>seg_output_folder</code></td>
 <td><code>_(empty)_</code></td>
 <td>Custom output folder</td>
@@ -5092,7 +5245,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="tracking">Tracking<a class="headerlink" href="#tracking" title="Permanent link">&para;</a></h2>
-<p><em>74 parameter(s) in stage <code>track</code>.</em></p>
+<p><em>100 parameter(s) in stage <code>track</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -5102,6 +5255,111 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tr>
 </thead>
 <tbody>
+<tr>
+<td><code>track_fragment_correction</code></td>
+<td><code>false</code></td>
+<td>After tracking, merge over-segmented pieces back into their parent and TRACK AGAIN. Uses the one signal a per-frame merger cannot have: how long the object survived. Volume alone cannot separate a piece from a real mitotic nucleus (both are 150-600 um^3), but duration can -- at a ~5 min cadence a real mitotic figure lasts ~9-12 frames. Costs a second tracking pass.</td>
+</tr>
+<tr>
+<td><code>track_fragment_rejoin</code></td>
+<td><code>false</code></td>
+<td>After tracking, rejoin the pieces a prophase nucleus was segmented into, then TRACK AGAIN. A nucleus that loses a real share of its volume in one frame, while a small piece sits inside the footprint it occupied last frame and touches it more than anything else, gets that piece back. Refuses a real division, whose two daughters conserve the parent's volume. Costs a second tracking pass.</td>
+</tr>
+<tr>
+<td><code>track_appearance_weight</code></td>
+<td><code>0.03</code></td>
+<td>Weight of the intensity appearance term: the change in a nucleus's mean and std intensity between frames, in units of the frame's spread of those values across nuclei, capped at 1. Breaks near-ties the masks cannot (at 0.03 it can only change a link whose geometric cost margin is under 0.03); larger weights broke more links than they fixed on the CTC training data. Acts only when intensity images are found; 0 disables it.</td>
+</tr>
+<tr>
+<td><code>track_link_model</code></td>
+<td><code>default</code></td>
+<td>Learned scorer that may veto a division the tracking gates admitted: a small gradient-boosted tree model over the candidate's geometry, sizes, signal, border contact, track history, appearance, link costs and local density, trained on the Cell Tracking Challenge ground truth (scripts/train_tracking_scorer.py). It only refuses candidates the gates already admit, so it never creates a division. 'default' uses the model shipped with BFS2, a path uses that model JSON, 'none' switches it off.</td>
+</tr>
+<tr>
+<td><code>track_intensity_image_folder</code></td>
+<td><code>_(empty)_</code></td>
+<td>Folder of the intensity volumes the masks were segmented from, matched to the masks by name (<stem><em>cp_masks.tif &lt;- <stem>.tif), for the appearance term. Empty uses the project's preprocessed folder for these masks (segmented/<P></em><method> -&gt; preprocessed/<P>).</td>
+</tr>
+<tr>
+<td><code>track_bead_filter</code></td>
+<td><code>false</code></td>
+<td>After tracking, remove fiducial beads -- keeping the best track_bead_keep_fiducials of them as stage-drift references -- and TRACK AGAIN. A detection is removed only when its whole TRACK is bright and small: at least track_bead_min_run consecutive frames above track_bead_min_intensity and under track_bead_max_um3, and at least 80% of that track's own detections bead-like. One frame cannot separate a bead from an anaphase daughter -- both measure p99 48-55k at 326-548 um3 -- and neither can the run length alone; the track must also live track_bead_min_track_frames and move under track_bead_max_motion_um. Needs track_bead_image_folder. Measures intensity only for candidate labels the tracks already allow, plus a second tracking pass.</td>
+</tr>
+<tr>
+<td><code>track_bead_image_folder</code></td>
+<td><code>_(empty)_</code></td>
+<td>Folder of intensity volumes matching the masks by timepoint, required by track_bead_filter. Tracking otherwise reads only masks, and the bead test needs the raw brightness. Empty disables the filter rather than guessing a folder.</td>
+</tr>
+<tr>
+<td><code>track_bead_min_intensity</code></td>
+<td><code>0</code></td>
+<td>Absolute p99 intensity at or above which an object may be a bead. Absolute, NOT a ratio to the frame median: the ratio form missed 17% of bead detections on a real series, because a frame crowded with mitotic chromatin lifts the median. Must be set per acquisition; 0 disables the filter.</td>
+</tr>
+<tr>
+<td><code>track_bead_min_track_frames</code></td>
+<td><code>10</code></td>
+<td>Frames a track must live before it can be called a bead. A bright+small RUN is NOT enough: on an annotated series, confirmed anaphase nuclei stayed bright and small for 6 frames, so a run rule alone deleted eight real nuclei, six of them mitotic. A fiducial bead is a fixed marker that persists. A second review (2026-09-25) confirmed beads of 25-28 frames that a 35-frame floor let through; nothing but those beads is removed at 10 on that series, and the anaphase tracks that looked bead-like lasted at most 8 frames. Tuned for precision: leaving a bead in costs one object, deleting a mitotic nucleus teaches the model to erase them.</td>
+</tr>
+<tr>
+<td><code>track_bead_max_motion_um</code></td>
+<td><code>2.5</code></td>
+<td>Mean centroid step, in microns per frame, above which an object moves like a nucleus rather than a fixed fiducial marker. Applied together with track_bead_min_track_frames. This decides what IS a bead; track_bead_fiducial_max_drift_um decides which beads are kept.</td>
+</tr>
+<tr>
+<td><code>track_bead_keep_fiducials</code></td>
+<td><code>5</code></td>
+<td>Beads KEPT as stage-drift references instead of erased. Deleting every bead destroys the fixed markers downstream drift correction depends on. The best few are retained: full length, least drift, furthest from any nucleus, nearest the coverslip (z minimum). 0 restores the old behaviour of erasing all of them. Retained fiducials are excluded from tracking_statistics.csv, which reports nuclei only.</td>
+</tr>
+<tr>
+<td><code>track_bead_fiducial_max_drift_um</code></td>
+<td><code>3.0</code></td>
+<td>Upper limit on a fiducial's PEAK per-frame displacement, in microns. NOT 'never moves': the stage itself drifts and that drift is the signal being measured. On the AICS61 lattice series the fiducials peak at 2.51-2.77 um per frame (17-19 voxels) while averaging only 0.46-0.50, so a limit applied to the mean would delete every marker on a drifting stage.</td>
+</tr>
+<tr>
+<td><code>track_bead_fiducial_min_nucleus_dist_um</code></td>
+<td><code>10.0</code></td>
+<td>How far a fiducial must stay from every nucleus, in microns. A phagocytosed bead travels with the cell and is useless as a drift reference: on the AICS61 series the three beads that were taken up came within 7.8-8.6 um of a nucleus, while every usable fiducial stayed at least 14.9 um away.</td>
+</tr>
+<tr>
+<td><code>track_bead_max_um3</code></td>
+<td><code>600</code></td>
+<td>Objects at or above this volume are nuclei whatever their intensity.</td>
+</tr>
+<tr>
+<td><code>track_bead_min_run</code></td>
+<td><code>3</code></td>
+<td>Consecutive frames a track must stay bright AND small before its detections are dropped. This alone does not separate beads from anaphase daughters: annotated daughters stayed bright and small for up to 6 frames. track_bead_min_track_frames and track_bead_max_motion_um are what protect them.</td>
+</tr>
+<tr>
+<td><code>track_merge_split</code></td>
+<td><code>false</code></td>
+<td>After tracking, split objects the tracks reveal as two nuclei fused, then TRACK AGAIN. A merged object jumps to &gt;=1.6x its own recent volume while covering two nuclei that each have their own history in the previous frame; those two seed a watershed inside it. Refuses a mitotic nucleus flickering between whole and pieces, and any seed covering less than 30% of its own volume. Costs a second tracking pass.</td>
+</tr>
+<tr>
+<td><code>track_merge_split_min_history</code></td>
+<td><code>5</code></td>
+<td>Frames a candidate's track must LIVE in total for it to seed a split -- not frames it had already run when the merge happened. Those differ: a nucleus entering the field and merging on its second frame has 1 frame of history and 100 frames of life, and judging it on the former threw away real splits. A transient over-segmentation still fails, because a 1-2 frame blip has a short track either way. Lower it and mitotic figures get cut in half.</td>
+</tr>
+<tr>
+<td><code>track_merge_split_min_own_median</code></td>
+<td><code>1.4</code></td>
+<td>A merged object is split only when its volume reaches this multiple of the merged track's OWN median volume over its whole life. A chronically large nucleus that dips for one frame clears the 1.6x-baseline test the moment it returns to its usual size, because the baseline measured the dip. On the AICS61 series that shape was every reviewer-confirmed false split (0.87-1.24x their own median, against 1.57-2.68x for every confirmed split). Lower it and those return; raise it past about 1.5 and real fusions start being refused. 0 disables the guard.</td>
+</tr>
+<tr>
+<td><code>track_fragment_max_frames</code></td>
+<td><code>5</code></td>
+<td>A sub-interphase track this short or shorter is treated as an over-segmented piece. Keep it well BELOW the number of frames a real mitotic figure spans at your cadence (~9-12 frames at 5 min), or real mitotic nuclei will be merged away.</td>
+</tr>
+<tr>
+<td><code>track_fragment_max_um3</code></td>
+<td><code>600</code></td>
+<td>Only tracks whose median volume is below this are eligible. Set it to the bottom of the interphase range (H2B: 600 um^3) so a whole nucleus is never treated as a piece.</td>
+</tr>
+<tr>
+<td><code>track_fragment_union_max_um3</code></td>
+<td><code>1600</code></td>
+<td>A piece is merged only when piece + parent stays below this, so a piece cannot be glued onto a nucleus that is already whole. Set just above the top of the interphase range.</td>
+</tr>
 <tr>
 <td><code>track_method</code></td>
 <td><code>hybrid</code></td>
@@ -5353,21 +5611,6 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>Worker threads for tracking</td>
 </tr>
 <tr>
-<td><code>track_appearance_weight</code></td>
-<td><code>0.03</code></td>
-<td>Weight of the intensity appearance term: the change in a nucleus's mean and std intensity between frames, in units of the frame's spread of those values across nuclei, capped at 1. Breaks near-ties the masks cannot (at 0.03 it can only change a link whose geometric cost margin is under 0.03); larger weights broke more links than they fixed on the CTC training data. Acts only when intensity images are found; 0 disables it.</td>
-</tr>
-<tr>
-<td><code>track_link_model</code></td>
-<td><code>default</code></td>
-<td>Learned scorer that may veto a division the tracking gates admitted: a small gradient-boosted tree model over the candidate's geometry, sizes, signal, border contact, track history, appearance, link costs and local density, trained on the Cell Tracking Challenge ground truth (scripts/train_tracking_scorer.py). It only refuses candidates the gates already admit, so it never creates a division. 'default' uses the model shipped with BFS2, a path uses that model JSON, 'none' switches it off.</td>
-</tr>
-<tr>
-<td><code>track_intensity_image_folder</code></td>
-<td><code>_(empty)_</code></td>
-<td>Folder of the intensity volumes the masks were segmented from, matched to the masks by name (<stem><em>cp_masks.tif &lt;- <stem>.tif), for the appearance term. Empty uses the project's preprocessed folder for these masks (segmented/<P></em><method> -&gt; preprocessed/<P>).</td>
-</tr>
-<tr>
 <td><code>track_min_division_separation</code></td>
 <td><code>5</code></td>
 <td>Minimum frames between successive divisions of one track</td>
@@ -5398,6 +5641,11 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>Write per-link track_link_diagnostics.parquet (cost matrix + chosen links) for the lineage-QC export; no effect on tracking results</td>
 </tr>
 <tr>
+<td><code>track_compact_ids</code></td>
+<td><code>_(empty)_</code></td>
+<td>Renumber tracks to a contiguous 1..N after every deletion (mitosis rewiring, fragment correction, continuation merge, quality filters). Without it the tracked masks carry a sparse label space -- one real series produced 388 tracks numbered 1..565 with 177 holes. Off by default because it shifts the label space, which would invalidate annotations saved against an earlier run.</td>
+</tr>
+<tr>
 <td><code>track_merge_continuations</code></td>
 <td><code>False</code></td>
 <td>Post-tracking cleanup: merge single-child continuation-relabel tracks (fragmentation) into one track. Only clean relabels merge; ratio~0.5 half-divisions are left alone</td>
@@ -5421,6 +5669,31 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td><code>track_continuation_max_dist_um</code></td>
 <td><code>15.0</code></td>
 <td>Continuation merge: max parent-child centroid distance (micrometers) to merge</td>
+</tr>
+<tr>
+<td><code>track_division_recovery</code></td>
+<td><code>False</code></td>
+<td>Post-tracking division recovery: link a parent track that simply ENDS to the two brand-new unparented tracks that are its daughters. The per-frame detectors need the parent to survive the division, so this topology is invisible to them; 19 of 92 divisions were missed this way on a validated series. Writes lineage links only -- no track is created, deleted or renumbered</td>
+</tr>
+<tr>
+<td><code>track_division_recovery_max_dist_um</code></td>
+<td><code>11.0</code></td>
+<td>Division recovery: max daughter-from-parent centroid distance (micrometers); measured range on confirmed divisions was 6.9-9.9</td>
+</tr>
+<tr>
+<td><code>track_division_recovery_conservation_lo</code></td>
+<td><code>0.6</code></td>
+<td>Division recovery: min combined daughter volume as a fraction of the parent; material does not vanish across one frame (measured 0.62-1.10)</td>
+</tr>
+<tr>
+<td><code>track_division_recovery_conservation_hi</code></td>
+<td><code>1.25</code></td>
+<td>Division recovery: max combined daughter volume as a fraction of the parent</td>
+</tr>
+<tr>
+<td><code>track_division_recovery_ratio_max</code></td>
+<td><code>1.5</code></td>
+<td>Division recovery: max volume ratio between the two daughters; sister nuclei are near-equal (measured 1.00-1.35)</td>
 </tr>
 <tr>
 <td><code>track_save_tracked_masks</code></td>
@@ -5485,7 +5758,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="feature-extraction">Feature Extraction<a class="headerlink" href="#feature-extraction" title="Permanent link">&para;</a></h2>
-<p><em>90 parameter(s) in stage <code>features</code>.</em></p>
+<p><em>91 parameter(s) in stage <code>features</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -5508,7 +5781,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 <tr>
 <td><code>feat_struct_instances</code></td>
 <td><code>True</code></td>
-<td>Count structure instances per compartment + per-object size stats (3D connected components)</td>
+<td>Per-structure-object tables (<features><em>structure</em><engine>_C<ch>.csv: shape, intensity, parent nucleus/cell ids) + per-compartment counts and aggregates</td>
 </tr>
 <tr>
 <td><code>feat_gpu_basic_enabled</code></td>
@@ -5754,6 +6027,11 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td><code>cp_enable_rwc</code></td>
 <td><code>False</code></td>
 <td>CP: Rank-weighted colocalization</td>
+</tr>
+<tr>
+<td><code>cp_enable_coloc_overlap</code></td>
+<td><code>False</code></td>
+<td>CP: Overlap coefficient and K1/K2 (colocalization)</td>
 </tr>
 <tr>
 <td><code>cp_texture_scales</code></td>
@@ -6696,7 +6974,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="metadata">Metadata<a class="headerlink" href="#metadata" title="Permanent link">&para;</a></h2>
-<p><em>5 parameter(s) in stage <code>metadata</code>.</em></p>
+<p><em>7 parameter(s) in stage <code>metadata</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -6730,6 +7008,16 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td><code>anisotropy_ratio</code></td>
 <td><code>_(empty)_</code></td>
 <td>Z/XY anisotropy ratio</td>
+</tr>
+<tr>
+<td><code>voxel_xy_um_from_file</code></td>
+<td><code>_(empty)_</code></td>
+<td>XY pixel size last copied from image metadata ('unknown' = the data reported none). Bookkeeping: voxel_xy_um differing from it is a user override that file metadata never replaces. Blank = not yet recorded.</td>
+</tr>
+<tr>
+<td><code>voxel_z_um_from_file</code></td>
+<td><code>_(empty)_</code></td>
+<td>Z step last copied from image metadata ('unknown' = the data reported none). Bookkeeping: voxel_z_um differing from it is a user override that file metadata never replaces. Blank = not yet recorded.</td>
 </tr>
 </tbody>
 </table>
@@ -6963,7 +7251,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 <tr>
 <td><code>post_zarr_format</code></td>
 <td><code>2</code></td>
-<td>Zarr format version: 2 (default), or 3 to write level 0 as a shard of the source TIFF's zstd strips - much faster to write, much slower to scrub a full-resolution 3D view</td>
+<td>Zarr format version: 2 (default, widest viewer compatibility) or 3. Sharding (post_sharding_enabled) needs 3</td>
 </tr>
 <tr>
 <td><code>post_output_dir_name</code></td>
