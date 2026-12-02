@@ -395,10 +395,7 @@ _GPU_CUDA_VARIANTS = {
         "env_name": "bfs2-gpu-cu130",
         "dep_group": "gpu-cu130",
         "driver_blurb": "CUDA 13.0 fallback for NVIDIA driver R570–R579",
-        "extra_note": (
-            "Torch is one minor behind the cu132 default because PyTorch "
-            "upstream does not ship cp313 wheels for torch 2.12+cu130."
-        ),
+        "extra_note": "",
     },
 }
 
@@ -420,7 +417,7 @@ def generate_env_bfs2_gpu(core: dict[str, str], opt: dict, variant: str = "cu132
     torchvision_ver = gpu_deps.get("torchvision", ">=0.26")
     cupy_ver = gpu_deps.get("cupy-cuda13x", "==14.0.1")
     nvcomp_ver = gpu_deps.get("nvidia-nvcomp-cu13", ">=5.1")
-    triton_win_ver = compile_deps.get("triton-windows", "==3.7.0.post26")
+    triton_win_ver = compile_deps.get("triton-windows", "==3.8.0.post29")
 
     analytics_block = _analytics_pip_lines(opt)
     centrosome_block = _centrosome_pip_lines(feat_deps)
@@ -581,7 +578,7 @@ def generate_env_cp3(core: dict[str, str], opt: dict) -> str:
     # ONNX->engine route and it would pull a second torch resolve into this env.
     trt_deps = deps_dict(opt.get("tensorrt", []))
     onnx_ver = trt_deps.get("onnx", ">=1.17")
-    trt_ver = trt_deps.get("tensorrt", ">=10.16.1,<11.2")
+    trt_ver = trt_deps.get("tensorrt", ">=11.1,<11.2")
 
     lines = textwrap.dedent(f"""\
     # Cellpose 3 Environment for BFS2 Denoising
@@ -959,7 +956,7 @@ def write_if_changed(path: Path, content: str) -> bool:
 # derekthirstrup/BFS and AllenCell/biofile-segmentation by
 # .github/scripts/rewrite_urls_for_*.py on every mirror sync, so a generated
 # copy would be flipped back on each reverse sync and permanently fail --check.
-# Fork-repo hosts (pylibczirw, aicspylibczi, opencv-python, tensorrt) are not in
+# Fork-repo hosts (pylibczirw, aicspylibczi, opencv-python) are not in
 # the rewriter's table, so those release URLs are safe to emit.
 # ---------------------------------------------------------------------------
 
@@ -973,7 +970,6 @@ FORK_SCALAR_CONSTANTS = [
     "OPENCV_CP314_RELEASE",
     "OPENCV_CP314T_VERSION",
     "OPENCV_CP314T_LINUX_PLATFORM_TAG",
-    "TENSORRT_CP314_RELEASE",
     "TENSORRT_CP314_VERSION",
     "TORCH_TENSORRT_VERSION",
     "TORCH_TENSORRT_LINUX_PLATFORM_TAG",
@@ -995,9 +991,7 @@ FORK_SHA_CONSTANTS = [
     "PYLIBCZIRW_CP314_SHA256",
     "PYLIBCZIRW_CP314T_SHA256",
     "OPENCV_CP314T_SHA256",
-    "TENSORRT_CP314_SHA256",
     "TENSORRT_CP314T_SHA256",
-    # Flat {platform_tag: sha} — only the cp314 GIL ABI needs a pin here.
 ]
 
 

@@ -479,7 +479,7 @@ conda activate bfs2-gpu
 pip uninstall torch torchvision
 
 # Reinstall with CUDA 13.2 (default — R580+ drivers, Blackwell-optimized)
-pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132
+pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu132
 
 # Verify
 python -c "import torch; print(torch.cuda.is_available())"
@@ -492,9 +492,9 @@ nvidia-smi --query-gpu=driver_version --format=csv,noheader
 
 # Pick the wheel index based on driver major version:
 # - R580+ → cu132 (default; full Blackwell perf for Cellpose 4)
-pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132
+pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu132
 # - R570-R579 → cu130 (fallback)
-pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130
+pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu130
 # - Older → upgrade the driver first; CUDA 12.x is no longer supported.
 ```
 
@@ -611,7 +611,7 @@ dependencies:
       # environment-bfs2-gpu-cu130.yml is the same file against cu130, for
       # R570-R579 drivers.
       - --extra-index-url https://download.pytorch.org/whl/cu132
-      - cupy-cuda13x>=14.0.1,<15   # GPU acceleration (CUDA 13.x)
+      - cupy-cuda13x>=14.2,<15     # GPU acceleration (CUDA 13.x)
       - cellpose>=4.2.1.1,<5
       - streamlit>=1.62
       - napari[pyside6]>=0.9,<0.10

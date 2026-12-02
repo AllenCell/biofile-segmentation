@@ -1,28 +1,26 @@
 name: Build torch-tensorrt Wheels
 
-# Builds prebuilt torch-tensorrt wheels for the Python 3.14 ABIs that upstream
-# pytorch/TensorRT does not ship (it tops out at cp313 and explicitly disables
-# 3.14/3.14t in its release matrix). The BFS2 installer pre-installs these so
-# the label-free TensorRT backend works on 3.14 without a from-source Bazel
-# build on the end-user's machine. Same pattern as build-mahotas-wheels.yml:
-# manual-only, publishes to a BFS release, print the SHA256s and pin them into
-# TORCH_TENSORRT_SHA256 in install/bfs2_installer.py.
+# Builds the free-threaded (cp314t) torch-tensorrt wheels that upstream
+# pytorch/TensorRT does not ship (v2.14.0 publishes cp313 + cp314 but its
+# .github/scripts/filter-matrix.py still disables "3.14t"). The BFS2 installer
+# pre-installs them on 3.14t so the label-free TensorRT backend works without a
+# from-source Bazel build on the end-user's machine; cp313/cp314 use PyPI.
+# Manual-only (workflow_dispatch): never runs on push/PR (a clean Bazel build is
+# ~45-90 min/job). Pin the printed SHA256s into TORCH_TENSORRT_SHA256["cp314t"]
+# in install/bfs2_installer.py.
 #
-# Manual-only (workflow_dispatch): never runs on push/PR, so it does not burn
-# Actions minutes automatically (a clean Bazel build is ~45-90 min/job).
+# What the build changes upstream (see install/wheel_builds/torch_tensorrt_*.sh):
+#   - pybind11==2.6.2 -> 3.0.x and rules_python 1.3.0 -> 1.5.1 (both predate 3.14).
+#   - Nothing about TensorRT: v2.14.0's MODULE.bazel already pins the TRT 11.1
+#     Enterprise .tar.zst/.zip, and the scripts fail if a tag pins a different
+#     TRT than trt_version (the bindings wheel this must match).
+#   - torch cp314t+cu132 comes from download.pytorch.org (torch 2.14.1 ships it).
 #
-# UNSUPPORTED-upstream build — expect first-run iteration:
-#   - pytorch/TensorRT v2.12.0 pins pybind11==2.6.2 (no 3.14 support) and
-#     rules_python to a 3.11 toolchain, and filters out 3.14/3.14t. This
-#     workflow patches those (pybind11>=3.0.0, rules_python bump) and drives
-#     setup.py directly. An AUR package (python-torch-tensorrt-cp314) confirms
-#     the cp314 build is achievable.
-#   - cp314t additionally requires a torch cp314t+cu132 wheel to EXIST upstream
-#     (verify: `uv pip index versions torch --index-url
-#     https://download.pytorch.org/whl/cu132` shows a cp314t line) AND the
-#     tensorrt cp314t bindings (.github/workflows/build-tensorrt-wheels.yml). If torch cp314t+cu132 is
-#     absent, the cp314t leg will fail — that is expected; fail-fast is off so
-#     the cp314 leg still publishes.
+# All build logic lives in install/wheel_builds/, so a local build runs the same
+# code as this workflow without spending Actions minutes -- see
+# install/wheel_builds/README.md. `self_hosted: true` runs the builds on the
+# runners named by vars.LINUX_RUNNER / vars.WINDOWS_RUNNER (the test.yml
+# convention), which do not consume Actions minutes.
 
 on:
   workflow_dispatch:
@@ -30,344 +28,154 @@ on:
       version:
         description: "torch-tensorrt version (must match TORCH_TENSORRT_VERSION in bfs2_installer.py)"
         required: true
-        default: "2.12.0"
+        default: "2.14.0"
       tag:
         description: "pytorch/TensorRT git tag to build"
         required: true
-        default: "v2.12.0"
+        default: "v2.14.0"
+      trt_version:
+        description: "TensorRT the tag must pin (must match TENSORRT_CP314_VERSION)"
+        required: true
+        default: "11.1.0.106"
       cu_version:
         description: "torch CUDA wheel channel (cu132 per BFS [gpu])"
         required: true
         default: "cu132"
       pybind11_version:
-        description: "pybind11 to patch in (>=3.0.0 required for 3.14/3.14t)"
+        description: "pybind11 to patch in (>=3.0.0 required for 3.14t)"
         required: true
         default: "3.0.4"
-      trt_ga_version:
-        description: "TensorRT GA version the build links against"
-        required: true
-        default: "10.16.1.11"
+      self_hosted:
+        description: "Run the builds on vars.LINUX_RUNNER / vars.WINDOWS_RUNNER instead of GitHub-hosted runners"
+        type: boolean
+        default: false
+      platforms:
+        description: "Which wheels to build. Rebuild one platform alone to keep the other's pinned SHA256 valid."
+        type: choice
+        options: [both, linux, windows]
+        default: both
 
 permissions:
   contents: read
 
 jobs:
   build-linux:
-    name: Build linux ${{ matrix.abi }}
-    runs-on: ubuntu-latest
-    # cp314t is allowed to fail (torch cp314t+cu132 may not exist upstream) so a
-    # failing cp314t leg does NOT block `publish` — the cp314 wheels still ship.
-    continue-on-error: ${{ matrix.abi == 'cp314t' }}
-    # Build inside nvidia/cuda:13.2.0-devel-ubuntu24.04 — the SAME image
-    # build-tensorrt-wheels.yml pulls successfully (~7GB). The upstream
-    # pytorch/manylinux2_28-builder:cuda13.2 image (~25GB) exhausts the runner
-    # disk DURING the container pull (a `container:` job pulls before any step
-    # runs, so we can't free disk first). ubuntu24.04 == glibc 2.39, which
-    # matches the BFS Docker base (Dockerfile: nvidia/cuda:13.2.0-*-ubuntu24.04),
-    # so the resulting manylinux_2_39 wheel is compatible with Docker/Beaker runs.
-    # The image is barebones, so build tooling is apt-installed below.
-    container:
-      image: nvidia/cuda:13.2.0-devel-ubuntu24.04
-      # IMPORTANT: on a GitHub-hosted ubuntu runner the container's /, /mnt,
-      # /__w and /github/home ALL live on the same physical disk (/dev/root,
-      # 72GB) — there is NO separate large disk. df inside the container showed
-      # / and /mnt both = /dev/root, 63GB already used (pre-installed toolcache,
-      # dotnet, android, ghc, ...) leaving only ~9GB. torch + the CUDA wheel
-      # stack + the 7.5GB TensorRT GA tarball don't fit in 9GB. So we bind-mount
-      # the host's big preinstalled dirs and delete them in the first step to
-      # reclaim ~25GB on /dev/root (the disk that backs everything here).
-      volumes:
-        - /opt/hostedtoolcache:/opt/hostedtoolcache
-        - /usr/share/dotnet:/usr/share/dotnet
-        - /usr/local/lib/android:/usr/local/lib/android
-        - /usr/share/swift:/usr/share/swift
-        - /usr/local/.ghcup:/usr/local/.ghcup
-    strategy:
-      fail-fast: false
-      matrix:
-        abi: [cp314, cp314t]
-        include:
-          - abi: cp314
-            uvpy: cpython-3.14
-          - abi: cp314t
-            uvpy: cpython-3.14t
+    name: Build linux cp314t
+    if: ${{ inputs.platforms != 'windows' }}
+    runs-on: ${{ inputs.self_hosted && vars.LINUX_RUNNER || 'ubuntu-latest' }}
     env:
-      RELEASE: "1"
-      # CI_BUILD is intentionally NOT set: it makes setup.py add
-      # `--platforms=//toolchains:ci_rhel_x86_64_linux`, a CC toolchain that only
-      # exists inside the manylinux2_28-builder image (rhel sysroot/compiler
-      # paths). On ubuntu24.04 it fails CC-toolchain resolution, so we let Bazel
-      # autodetect the local gcc 13 from build-essential (same rationale the
-      # Windows job documents for dropping CI_BUILD).
-      BUILD_VERSION: ${{ inputs.version }}
-      CHANNEL: release
-      CU_VERSION: ${{ inputs.cu_version }}
-      CU_UPPERBOUND: "13.2"
-      CUDA_HOME: /usr/local/cuda-13.2
-      ABI: ${{ matrix.abi }}
-      TRT_GA_VER: ${{ inputs.trt_ga_version }}
-      PYBIND11_VERSION: ${{ inputs.pybind11_version }}
+      TORCHTRT_VERSION: ${{ inputs.version }}
       TORCHTRT_TAG: ${{ inputs.tag }}
-      # Everything lives on /dev/root here (see container comment). Keep the uv
-      # cache, the venv, Bazel's cache and the build tree all on that one disk —
-      # the win comes from freeing ~25GB of preinstalled bloat below, not from a
-      # second disk (there isn't one). NOTE: no UV_LINK_MODE override — cache and
-      # venv are the same filesystem, so uv hardlinks (free) instead of copying
-      # ~7GB twice (the copy mode is what exhausted the last 9GB).
-      UV_CACHE_DIR: /root/.cache/uv
+      TRT_VERSION: ${{ inputs.trt_version }}
+      CU_VERSION: ${{ inputs.cu_version }}
+      PYBIND11_VERSION: ${{ inputs.pybind11_version }}
     steps:
-      # GitHub's ubuntu runner ships ~25-30GB of preinstalled SDKs we never use
-      # (toolcache, dotnet, android, swift, ghcup). They're bind-mounted in (see
-      # container.volumes) so we can delete them here — that frees space on
-      # /dev/root, the single disk backing /, /mnt, /__w and the uv cache. This
-      # is the actual fix: there is no second large disk to move things onto.
-      - name: Free host disk (delete preinstalled SDK bloat)
+      - name: Require a runner label for self-hosted
+        if: ${{ inputs.self_hosted && vars.LINUX_RUNNER == '' }}
         run: |
-          set -eux
-          df -h /
-          rm -rf /opt/hostedtoolcache/* /usr/share/dotnet/* \
-                 /usr/local/lib/android/* /usr/share/swift/* /usr/local/.ghcup/* || true
-          df -h /
+          echo "::error::self_hosted=true but vars.LINUX_RUNNER is unset (Settings -> Variables)."
+          exit 1
 
-      # nvidia/cuda:*-devel-ubuntu24.04 ships only the CUDA toolchain — no git,
-      # curl, compiler, or unzip. Install the host build tooling before anything
-      # else (setup-uv and the git clone both need curl/git present). gcc 13 from
-      # ubuntu24.04 produces glibc-2.39 binaries → manylinux_2_39 wheels.
-      - name: Install build tooling (barebones CUDA image)
-        run: |
-          set -eux
-          export DEBIAN_FRONTEND=noninteractive
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            git curl ca-certificates build-essential cmake ninja-build \
-            unzip xz-utils patchelf libssl-dev pkg-config python3
-          # rules_pkg's build_tar helper has a `#!/usr/bin/env python3` shebang;
-          # the barebones CUDA image has no system python3 on PATH (only the
-          # uv-managed venv), so the //:include tar step failed with
-          # "/usr/bin/env: 'python3': No such file or directory". Provide one.
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@v7
         with:
-          enable-cache: false
+          persist-credentials: false
 
-      - name: Pin uv cache dir (override setup-uv's $GITHUB_ENV export)
+      # GitHub-hosted only. The runner has ONE disk backing /, docker and /mnt,
+      # with ~9 GB free; torch + the CUDA wheel stack + the 3.7 GB TRT tarball +
+      # the CUDA image do not fit until ~25 GB of preinstalled SDKs are deleted.
+      # The build runs via `docker run` in a later step (not `container:`)
+      # precisely so this can run BEFORE the image pull. Never run it on a
+      # self-hosted machine.
+      - name: Free disk (GitHub-hosted only)
+        if: ${{ !inputs.self_hosted }}
         run: |
-          set -eux
-          # setup-uv exports UV_CACHE_DIR to $GITHUB_ENV (even with
-          # enable-cache:false), AFTER the job-level env:, so it would override
-          # ours. Re-export here, after setup-uv, so we are the last writer.
-          # Keep it on /dev/root next to the venv so uv HARDLINKS cache->venv
-          # instead of copying ~7GB (the copy that exhausted the disk before).
-          mkdir -p /root/.cache/uv
-          echo "UV_CACHE_DIR=/root/.cache/uv" >> "$GITHUB_ENV"
-          export UV_CACHE_DIR=/root/.cache/uv
-          test "$(uv cache dir)" = "/root/.cache/uv"
+          df -h /
+          sudo rm -rf /opt/hostedtoolcache /usr/share/dotnet /usr/local/lib/android \
+                      /usr/share/swift /usr/local/.ghcup
           df -h /
 
-      - name: Install Python ${{ matrix.abi }}
-        run: |
-          set -eux
-          uv python install "${{ matrix.uvpy }}"
-          # The uv-managed standalone Python is externally-managed (PEP 668), so
-          # `python -m pip` is refused — build inside a uv venv and use `uv pip`.
-          uv venv --python "${{ matrix.uvpy }}" /root/bvenv
-          echo "PY=/root/bvenv/bin/python" >> "$GITHUB_ENV"
-
-      - name: bazelisk -> bazel 8.4.2 (pinned by .bazelversion)
-        run: |
-          set -eux
-          curl -fsSL https://github.com/bazelbuild/bazelisk/releases/download/v1.26.0/bazelisk-linux-amd64 -o /usr/bin/bazel
-          chmod +x /usr/bin/bazel
-
-      - name: Clone pytorch/TensorRT @ ${{ inputs.tag }}
-        run: git clone --recursive --branch "$TORCHTRT_TAG" --depth 1 https://github.com/pytorch/TensorRT "$GITHUB_WORKSPACE/tt"
-
-      - name: Install torch (must exist for this ABI on the chosen index)
-        run: |
-          set -eux
-          cd "$GITHUB_WORKSPACE/tt"
-          echo "UV_CACHE_DIR=$UV_CACHE_DIR"; uv cache dir
-          df -h / || true
-          uv pip install --python "$PY" "setuptools>=77" wheel ninja pyyaml cffi "pybind11==${PYBIND11_VERSION}"
-          TORCH=$(grep "^torch>" py/requirements.txt)
-          # cp314t REQUIRES a cp314t+cu132 torch wheel to exist; this fails loudly if not.
-          uv pip install --python "$PY" --reinstall --prerelease=allow "${TORCH}" \
-            --index-url "https://download.pytorch.org/whl/${CU_VERSION}" \
-            --extra-index-url https://pypi.org/simple
-          # The build kept dying on the NEXT line with an I/O error (full disk).
-          # Show disk state right here so the cause is unambiguous in the log.
-          df -h / || true
-          TORCH_INSTALL_PATH="$("$PY" -c 'import torch,os;print(os.path.dirname(torch.__file__))')"
-          echo "TORCH_INSTALL_PATH=$TORCH_INSTALL_PATH" >> "$GITHUB_ENV"
-
-      - name: Patch 3.14 blockers (pybind11, rules_python, matrix filter, TRT tarball)
-        run: |
-          set -eux
-          cd "$GITHUB_WORKSPACE/tt"
-          sed -i -E "s/pybind11==2\.6\.2/pybind11==${PYBIND11_VERSION}/g" pyproject.toml || true
-          grep -rl "pybind11" MODULE.bazel toolchains/ 2>/dev/null | xargs -r sed -i -E "s/(pybind11[^0-9]*)2\.6\.2/\1${PYBIND11_VERSION}/g" || true
-          sed -i -E 's/(rules_python[^0-9]*)1\.3\.0/\11.5.1/g' MODULE.bazel || true
-          sed -i -E 's/"3\.14t?",?//g; s/"3\.13t",?//g' .github/scripts/filter-matrix.py || true
-          sed -i -e 's#strip_prefix = "TensorRT-.*"#strip_prefix = "TensorRT-'"$TRT_GA_VER"'"#g' MODULE.bazel
-          TRT_GA_DIR="${TRT_GA_VER%.*}"   # 10.16.1.11 -> 10.16.1 (GA download path segment)
-          sed -i -e 's#"https://developer.nvidia.com/downloads/compute/machine-learning/tensorrt/[^"]*"#"https://developer.nvidia.com/downloads/compute/machine-learning/tensorrt/'"$TRT_GA_DIR"'/tars/TensorRT-'"$TRT_GA_VER"'.Linux.x86_64-gnu.cuda-13.2.tar.gz"#g' MODULE.bazel
-          # MODULE.bazel pins the CUDA toolkit via new_local_repository(path=...)
-          # at the upstream default /usr/local/cuda-13.0, but this image ships
-          # 13.2 (CUDA_HOME=/usr/local/cuda-13.2). Bazel failed analysis with
-          # "repository's path is /usr/local/cuda-13.0 ... does not exist".
-          # Rewrite every hardcoded cuda-13.x path to our actual CUDA_HOME.
-          sed -i -E "s#/usr/local/cuda-13\.[0-9]+#${CUDA_HOME}#g" MODULE.bazel
-          grep -n "cuda-13" MODULE.bazel || true
-          # Belt-and-suspenders: if any CUDA path reference escaped the sed
-          # (indirect ref, template, etc.), point the old default at our toolkit.
-          ln -sfn "$CUDA_HOME" /usr/local/cuda-13.0
-          ln -sfn "$CUDA_HOME" /usr/local/cuda
-
-      - name: Build wheel (setup.py -> bazel //:libtorchtrt)
-        run: |
-          set -eux
-          cd "$GITHUB_WORKSPACE/tt"
-          export TORCH_PATH="$TORCH_INSTALL_PATH"
-          "$PY" setup.py bdist_wheel
-          ls dist/
-
-      - name: auditwheel repair -> manylinux_2_39 (exclude user-provided libs)
-        # ubuntu24.04 == glibc 2.39, so the wheel can only claim manylinux_2_39
-        # (a 2_28 tag would be a lie that breaks on older glibc). This matches the
-        # BFS Docker base (ubuntu24.04), the only Linux install target that needs
-        # the prebuilt 3.14 torch-tensorrt wheel.
-        run: |
-          set -eux
-          cd "$GITHUB_WORKSPACE/tt"
-          uv pip install --python "$PY" "auditwheel>=6" patchelf
-          mkdir -p "$GITHUB_WORKSPACE/dist"
-          "$PY" -m auditwheel repair dist/torch_tensorrt-*.whl --plat manylinux_2_39_x86_64 -w "$GITHUB_WORKSPACE/dist" \
-            --exclude 'libtorch*.so*' --exclude 'libc10*.so*' --exclude 'libcaffe2*.so*' \
-            --exclude 'libcudart*.so*' --exclude 'libcublas*.so*' --exclude 'libcudnn*.so*' \
-            --exclude 'libnvinfer*.so*' --exclude 'libnvonnxparser*.so*'
-
-      - name: Print SHA256 (pin in TORCH_TENSORRT_SHA256)
-        run: sha256sum "$GITHUB_WORKSPACE"/dist/*.whl
+      # Runs torch_tensorrt_linux.sh inside nvidia/cuda:13.2.1-devel-ubuntu24.04
+      # (docker; a self-hosted runner needs docker or podman).
+      - name: Build + auditwheel repair the cp314t wheel
+        run: bash install/wheel_builds/run_in_cuda_container.sh torch_tensorrt_linux.sh
 
       - name: Upload wheel artifact
         uses: actions/upload-artifact@v7
         with:
-          name: torch-tensorrt-linux-${{ matrix.abi }}
+          name: torch-tensorrt-linux-cp314t
           path: dist/*.whl
           if-no-files-found: error
 
   build-windows:
-    name: Build windows ${{ matrix.abi }}
-    runs-on: windows-latest
-    # cp314t allowed to fail without blocking `publish` (see build-linux).
-    continue-on-error: ${{ matrix.abi == 'cp314t' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        abi: [cp314, cp314t]
-        include:
-          - abi: cp314
-            uvpy: cpython-3.14
-          - abi: cp314t
-            uvpy: cpython-3.14t
-    env:
-      RELEASE: "1"
-      # NOTE: CI_BUILD is intentionally NOT set on Windows — it makes setup.py add
-      # `--platforms=//toolchains:ci_rhel_x86_64_linux` (a Linux platform), which
-      # breaks CC-toolchain resolution on the Windows host. `--config=windows`
-      # already selects the right platform. (Linux job keeps CI_BUILD=1.)
-      BUILD_VERSION: ${{ inputs.version }}
-      CHANNEL: release
-      CU_VERSION: ${{ inputs.cu_version }}
-      CU_UPPERBOUND: "13.2"
-      CUDA_HOME: "C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v13.2"
-      ABI: ${{ matrix.abi }}
-      TRT_GA_VER: ${{ inputs.trt_ga_version }}
-      PYBIND11_VERSION: ${{ inputs.pybind11_version }}
-      TORCHTRT_TAG: ${{ inputs.tag }}
+    name: Build windows cp314t
+    if: ${{ inputs.platforms != 'linux' }}
+    runs-on: ${{ inputs.self_hosted && vars.WINDOWS_RUNNER || 'windows-latest' }}
     steps:
-      - uses: astral-sh/setup-uv@v7
-
-      - name: Install Python ${{ matrix.abi }}
+      - name: Require a runner label for self-hosted
+        if: ${{ inputs.self_hosted && vars.WINDOWS_RUNNER == '' }}
         shell: bash
         run: |
-          uv python install "${{ matrix.uvpy }}"
-          # uv-managed Python is externally-managed (PEP 668); build in a uv venv.
-          uv venv --python "${{ matrix.uvpy }}" "$RUNNER_TEMP/bvenv"
-          echo "PY=$RUNNER_TEMP/bvenv/Scripts/python.exe" >> "$GITHUB_ENV"
+          echo "::error::self_hosted=true but vars.WINDOWS_RUNNER is unset (Settings -> Variables)."
+          exit 1
 
-      - name: Install CUDA Toolkit 13.2
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+
+      # GitHub-hosted only: a self-hosted machine must already have the CUDA
+      # 13.2 toolkit and bazelisk, like a local workstation.
+      - name: Install CUDA Toolkit 13.2 (GitHub-hosted only)
+        if: ${{ !inputs.self_hosted }}
         uses: Jimver/cuda-toolkit@v0.2.36
         with:
           cuda: "13.2.0"
-          # network install — `method: local` pulls the full ~3GB Windows
-          # installer (+ samples) and hangs for many minutes. Empty sub-packages
-          # installs the full toolkit (the split omits include/crt headers the
-          # build needs), matching NevermindNilas's proven Windows config.
+          # network install -- `method: local` pulls the full ~3GB installer and
+          # hangs for many minutes. Empty sub-packages installs the full toolkit
+          # (the split omits include/crt headers the build needs).
           method: "network"
           sub-packages: '[]'
 
-      - name: bazelisk
+      - name: bazelisk (GitHub-hosted only)
+        if: ${{ !inputs.self_hosted }}
         run: choco install bazelisk -y
 
-      - name: Clone + patch + build
+      - name: Build the cp314t wheel
         shell: bash
-        run: |
-          set -euxo pipefail
-          git clone --recursive --branch "$TORCHTRT_TAG" --depth 1 https://github.com/pytorch/TensorRT tt
-          cd tt
-          uv pip install --python "$PY" "setuptools>=77" wheel ninja pyyaml cffi "pybind11==${PYBIND11_VERSION}"
-          TORCH=$(grep "^torch>" py/requirements.txt)
-          uv pip install --python "$PY" --reinstall --prerelease=allow "${TORCH}" \
-            --index-url "https://download.pytorch.org/whl/${CU_VERSION}" --extra-index-url https://pypi.org/simple
-          # Forward-slash the torch path: it's substituted into MODULE.bazel
-          # (Starlark), where a Windows backslash path (D:\a\_temp\...\Lib) is an
-          # invalid escape (\_, \L, \s). Bazel + Windows tools accept '/'.
-          export TORCH_INSTALL_PATH="$("$PY" -c 'import torch,os;print(os.path.dirname(torch.__file__).replace(chr(92),"/"))')"
-          export BUILD_VERSION CUDA_HOME CU_VERSION CU_UPPERBOUND
-          sed -i -E "s/pybind11==2\.6\.2/pybind11==${PYBIND11_VERSION}/g" pyproject.toml || true
-          # Render MODULE.bazel from the CI template without envsubst (GNU gettext
-          # isn't reliably present on windows-latest) — substitute the documented vars.
-          "$PY" <<'PYEOF'
-          import os
-          text = open("toolchains/ci_workspaces/MODULE.bazel.tmpl").read()
-          for k in ("BUILD_VERSION", "CUDA_HOME", "CU_VERSION", "CU_UPPERBOUND", "TORCH_INSTALL_PATH"):
-              text = text.replace("${" + k + "}", os.environ.get(k, ""))
-          open("MODULE.bazel", "w").write(text)
-          PYEOF
-          TRT_GA_DIR="${TRT_GA_VER%.*}"   # 10.16.1.11 -> 10.16.1 (GA download path segment)
-          sed -i -e 's#"https://developer.nvidia.com/downloads/compute/machine-learning/tensorrt/[^"]*"#"https://developer.nvidia.com/downloads/compute/machine-learning/tensorrt/'"$TRT_GA_DIR"'/zip/TensorRT-'"$TRT_GA_VER"'.Windows.amd64.cuda-13.2.zip"#g' MODULE.bazel
-          # fmt 12.0.0 header fix upstream Windows CI applies
-          curl -L -o fmt.zip https://github.com/fmtlib/fmt/releases/download/12.0.0/fmt-12.0.0.zip && unzip -q fmt.zip
-          cp -r fmt-12.0.0/include/fmt "$TORCH_INSTALL_PATH/include/" || true
-          "$PY" setup.py bdist_wheel
-          mkdir -p "$GITHUB_WORKSPACE/dist" && cp dist/*.whl "$GITHUB_WORKSPACE/dist/"
-
-      - name: Print SHA256 (pin in TORCH_TENSORRT_SHA256)
-        shell: bash
-        run: sha256sum "$GITHUB_WORKSPACE"/dist/*.whl
+        env:
+          TORCHTRT_VERSION: ${{ inputs.version }}
+          TORCHTRT_TAG: ${{ inputs.tag }}
+          TRT_VERSION: ${{ inputs.trt_version }}
+          CU_VERSION: ${{ inputs.cu_version }}
+          PYBIND11_VERSION: ${{ inputs.pybind11_version }}
+        run: bash install/wheel_builds/torch_tensorrt_windows.sh
 
       - name: Upload wheel artifact
         uses: actions/upload-artifact@v7
         with:
-          name: torch-tensorrt-windows-${{ matrix.abi }}
+          name: torch-tensorrt-windows-cp314t
           path: dist/*.whl
           if-no-files-found: error
 
   publish:
     needs: [build-linux, build-windows]
-    # Publish whatever wheels built, even if one OS leg failed — don't hold the
-    # working Windows wheels hostage to a Linux build failure (and vice versa).
-    # fail_on_unmatched_files below still fails the job if NOTHING built.
+    # Publish whatever wheels built, even if one OS leg failed -- don't hold the
+    # working Windows wheel hostage to a Linux build failure (and vice versa).
+    # publish_wheels.sh still fails the job if NOTHING built.
     if: ${{ always() }}
     runs-on: ubuntu-latest
-    # contents: write is no longer needed — this job publishes to the PUBLIC
-    # wheel repo with WHEELS_REPO_PAT, not to this one. GITHUB_TOKEN only has
-    # to read the build artifacts.
+    # GITHUB_TOKEN only reads the build artifacts; the upload goes to the PUBLIC
+    # wheel repo with WHEELS_REPO_PAT (contents:write on derekthirstrup/bfs2-wheels).
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
       - name: Download built wheels
         uses: actions/download-artifact@v8
         with:
@@ -375,27 +183,15 @@ jobs:
           pattern: torch-tensorrt-*
           merge-multiple: true
 
-      - name: Print SHA256 for pinning
-        run: sha256sum dist/*.whl
-
-      # Publishes to the PUBLIC wheel host, not this repo. The installer
-      # downloads these anonymously on end-user machines (and install.sh has no
-      # bundled-wheel fallback at all), so a release on this private repo is
-      # undeliverable — see PUBLIC_WHEEL_REPO in install/bfs2_installer.py.
-      # Cross-repo publishing needs a PAT with contents:write on
-      # derekthirstrup/bfs2-wheels; GITHUB_TOKEN cannot write to another repo.
-      - name: Publish wheels to release
-        uses: softprops/action-gh-release@v3
-        with:
-          repository: derekthirstrup/bfs2-wheels
-          token: ${{ secrets.WHEELS_REPO_PAT }}
-          tag_name: torch-tensorrt-wheels-v${{ inputs.version }}
-          name: torch-tensorrt prebuilt wheels v${{ inputs.version }}
-          body: |
-            Prebuilt torch-tensorrt ${{ inputs.version }} wheels for Python 3.14
-            ABIs not covered by upstream (cp314 / cp314t, linux + windows).
-            Consumed by the BFS2 installer's `_preinstall_torchtensorrt_py314`
-            step. Pin the SHA256s above into `TORCH_TENSORRT_SHA256` in
-            `install/bfs2_installer.py`.
-          files: dist/*.whl
-          fail_on_unmatched_files: true
+      # Consumed by the installer's `_preinstall_torchtensorrt_py314` step,
+      # anonymously, so it must be the public repo (PUBLIC_WHEEL_REPO).
+      # --clobber: a dispatch re-publishes this version's assets on purpose
+      # (re-pin TORCH_TENSORRT_SHA256 afterwards).
+      - name: Publish wheels to release (prints SHA256s)
+        env:
+          GH_TOKEN: ${{ secrets.WHEELS_REPO_PAT }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          shopt -s nullglob
+          wheels=(dist/*.whl)
+          bash install/wheel_builds/publish_wheels.sh --clobber "torch-tensorrt-wheels-v${VERSION}" "${wheels[@]}"

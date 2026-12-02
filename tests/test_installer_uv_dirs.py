@@ -8,6 +8,8 @@ any uv command runs, mirroring install.sh / install.ps1.
 
 from __future__ import annotations
 
+import re
+import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -249,21 +251,179 @@ def test_install_ps1_enforces_an_explicitly_requested_python_variant():
         assert "-RequireExact:$script:PythonVersionExplicit" in line, f"unguarded call site: {line.strip()}"
 
 
+@pytest.mark.parametrize("script", ["install.ps1", "install.sh"])
 @pytest.mark.unit
-def test_install_ps1_builds_the_cp3_venv_without_free_threading():
-    """Cellpose 3 gains nothing from free-threading and cp314t wheel coverage is far thinner,
-    so a 3.14t main env must not drag .venv-cp3 onto the same ABI. install.sh already strips
-    the suffix (`CP3_PYTHON="${USED_PYTHON%t}"`); install.ps1 passed it through unchanged.
+def test_script_installers_build_the_cp3_venv_on_cp3_python(script):
+    """Cellpose 3 caps numpy<2.1 and numpy 2.0.x ships wheels only through cp312, so a
+    .venv-cp3 on the main env's 3.13/3.14/3.14t forces a from-source numpy build that fails
+    on Windows. Both script installers must pin CP3 to the bundled installer's CP3_PYTHON and
+    refuse source builds of the compiled scientific libs, as _step_create_cp3_env does.
     """
+    text = (Path(__file__).resolve().parents[1] / "install" / script).read_text(encoding="utf-8-sig")
+
+    if script == "install.ps1":
+        assert f'$cp3Requested = "{inst_mod.CP3_PYTHON}"' in text
+        assert "RequestedPython = $cp3Requested" in text
+        assert "$cp3Requested = $script:UsedPython" not in text, "CP3 must not follow the main env's Python"
+    else:
+        assert f'CP3_PYTHON="{inst_mod.CP3_PYTHON}"' in text
+        assert 'CP3_PYTHON="${USED_PYTHON%t}"' not in text, "CP3 must not follow the main env's Python"
+    assert f"--only-binary {inst_mod.CP3_ONLY_BINARY_PACKAGES}" in text
+
+
+@pytest.mark.unit
+def test_install_ps1_stops_when_the_bfs2_install_fails():
+    """A failed `uv pip install -e .` used to fall through to "BFS2 installed successfully"
+    and an end-of-install summary with pandas and cellpose MISSING."""
     ps1 = (Path(__file__).resolve().parents[1] / "install" / "install.ps1").read_text(encoding="utf-8-sig")
 
-    assert "$cp3Requested = $script:UsedPython" in ps1
-    assert "RequestedPython = $cp3Requested" in ps1, ".venv-cp3 must use the stripped interpreter"
-    # $script:UsedPython arrives either as a version string ("3.14t") or as a resolved path
-    # ending in python.exe. Only the former carries a strippable suffix, so the path form has
-    # to be probed — otherwise a free-threaded interpreter path reaches CP3 untouched.
-    assert "Test-PythonFreeThreaded $cp3Requested" in ps1, "the resolved-path case must be probed too"
-    assert "sys.version_info.major" in ps1, "a free-threaded path must be mapped back to a version string"
-    # If that probe fails the interpreter is still CONFIRMED free-threaded, so warning and
-    # forwarding it would build the very cp314t env this block prevents. It must fail away.
-    assert '$cp3Requested = "3.13"' in ps1, "a failed version probe must fall back to a GIL version"
+    install_at = ps1.index('& uv pip install -e "." @qtOverrideArgs')
+    success_at = ps1.index('"  BFS2 installed successfully"')
+    between = ps1[install_at:success_at]
+    check_at = between.index("if ($LASTEXITCODE -ne 0) {")
+    assert 'throw "BFS2 package install failed"' in between[check_at : check_at + 600]
+
+
+@pytest.mark.unit
+def test_install_ps1_does_not_report_a_failed_cp3_env_as_created():
+    """Both CP3 installs (Cellpose 3, then torch) must be checked before the env is reported
+    as created and its path is written into the config."""
+    ps1 = (Path(__file__).resolve().parents[1] / "install" / "install.ps1").read_text(encoding="utf-8-sig")
+
+    gate_at = ps1.index("if ($cp3InstallRC -ne 0 -or $cp3TorchRC -ne 0) {")
+    assert ps1.index("$cp3InstallRC = $LASTEXITCODE") < gate_at
+    assert ps1.index("$cp3TorchRC = $LASTEXITCODE") < gate_at
+    assert gate_at < ps1.index('"  CP3 environment created at: $Cp3AbsPath"')
+    assert "$InstallCp3 = $false" in ps1[gate_at : gate_at + 400]
+
+
+@pytest.mark.parametrize("script", ["install.ps1", "install.sh"])
+@pytest.mark.unit
+def test_script_installers_verify_the_gpu_without_removed_cupy_api(script):
+    """CuPy 14 removed Device.name; the verification step reported 'GPU check failed'."""
+    text = (Path(__file__).resolve().parents[1] / "install" / script).read_text(encoding="utf-8-sig")
+
+    assert "Device(0).name" not in text
+    assert "getDeviceProperties(0)['name']" in text
+
+
+@pytest.mark.parametrize("script", ["install.ps1", "install.sh"])
+@pytest.mark.unit
+def test_script_installers_keep_the_uv_managed_python(script):
+    """.uv-python holds the interpreter uv downloaded (e.g. 3.14t), which .venv and
+    .venv-cp3 launch through. Deleting it at the end of the install left
+    `uv trampoline failed to spawn Python child process` on the first `python` call."""
+    text = (Path(__file__).resolve().parents[1] / "install" / script).read_text(encoding="utf-8-sig")
+
+    loop_start = "foreach ($tmpDir in" if script == "install.ps1" else "for tmp_dir in"
+    loop_line = next(line for line in text.splitlines() if line.startswith(loop_start))
+    assert ".uv-cache" in loop_line
+    assert ".uv-python" not in loop_line
+
+
+@pytest.mark.parametrize("script", ["install.ps1", "install.sh"])
+@pytest.mark.unit
+def test_script_installers_replace_the_cpu_torch_cellpose_pulls_into_cp3(script):
+    """Cellpose 3 pulls torch from PyPI first; torch==2.14.1 is then already satisfied, so
+    the CUDA install was a no-op and .venv-cp3 kept a CPU build (denoise ran on the CPU)."""
+    text = (Path(__file__).resolve().parents[1] / "install" / script).read_text(encoding="utf-8-sig")
+
+    cuda_install = next(line for line in text.splitlines() if "--python .venv-cp3" in line and "--index-url" in line)
+    assert "--reinstall-package torch " in cuda_install
+    assert "--reinstall-package torchvision" in cuda_install
+
+
+@pytest.mark.unit
+def test_install_ps1_installs_the_main_env_torch_from_the_cuda_index():
+    """PyPI's Windows torch wheels are CPU-only, so the main env's [gpu] install must see the
+    PyTorch CUDA index, chosen from the driver exactly as the CP3 env does."""
+    ps1 = (Path(__file__).resolve().parents[1] / "install" / "install.ps1").read_text(encoding="utf-8-sig")
+
+    assert "$torchCudaIndex = Get-TorchCudaIndex" in ps1
+    assert '$torchIndexArgs = @("--extra-index-url", $torchCudaIndex, "--index-strategy", "unsafe-best-match")' in ps1
+    assert '& uv pip install -e ".[$extrasStr]" @qtOverrideArgs @torchIndexArgs' in ps1
+    assert '& uv pip install -e "." @qtOverrideArgs @torchIndexArgs' in ps1
+    assert "$TorchIndex = Get-TorchCudaIndex" in ps1, "CP3 and the main env must share one index choice"
+    assert ps1.index("function Get-TorchCudaIndex") < ps1.index("$torchIndexArgs = @()")
+
+
+@pytest.mark.unit
+def test_install_ps1_tensorrt_stack_uses_the_driver_selected_torch_index():
+    """On an R570-R579 driver torch comes from cu130; resolving torch-tensorrt against a
+    hardcoded cu132 index could pull an R580+ build into the same env."""
+    ps1 = (Path(__file__).resolve().parents[1] / "install" / "install.ps1").read_text(encoding="utf-8-sig")
+    block = ps1[ps1.index("Installing TensorRT stack (onnx, tensorrt, torch-tensorrt)") :]
+    block = block[: block.index("--index-strategy")]
+
+    assert "--extra-index-url $torchCudaIndex" in block
+    assert "whl/cu13" not in block
+
+
+@pytest.mark.parametrize("script", ["install.ps1", "install.sh"])
+@pytest.mark.unit
+def test_script_installers_put_tensorrt_in_the_cp3_env(script):
+    """The denoise TensorRT engine is built inside .venv-cp3, so tensorrt and onnx must be
+    installed there (bfs2_installer.py's _install_cp3_tensorrt_stack). Without them
+    denoise_use_tensorrt silently ran on plain PyTorch."""
+    text = (Path(__file__).resolve().parents[1] / "install" / script).read_text(encoding="utf-8-sig")
+
+    trt_install = next(line for line in text.splitlines() if "--python .venv-cp3" in line and "tensorrt>=" in line)
+    assert '"tensorrt>=11.1,<11.2"' in trt_install
+    assert '"onnx>=1.17"' in trt_install
+    assert "https://pypi.nvidia.com" in trt_install
+    assert "torch-tensorrt" not in trt_install
+
+
+@pytest.mark.parametrize("script", ["install.ps1", "install.sh"])
+@pytest.mark.unit
+def test_script_installers_install_the_pinned_dinov3_backbone(script):
+    """Cellpose cpdino models need Meta's dinov3, which only the bundled installer installed;
+    a script install failed with `name 'dinov3_vitl16' is not defined`. The scripts must use
+    the same pinned archive, so a SHA bump cannot leave them behind."""
+    text = (Path(__file__).resolve().parents[1] / "install" / script).read_text(encoding="utf-8-sig")
+
+    assert f'uv pip install "{inst_mod.DINOV3_ARCHIVE_URL}"' in text
+
+
+def _install_ps1_python_c_arguments(ps1: str) -> dict[str, str]:
+    """Map each `-c` argument passed to a native Python in install.ps1 to its Python source."""
+    args: dict[str, str] = {}
+    for match in re.finditer(r"&\s*\S+\s+-c\s+(\$\w+|\"[^\"\n]*\")", ps1):
+        arg = match.group(1)
+        if arg.startswith('"'):
+            args[arg] = arg[1:-1]
+            continue
+        name = re.escape(arg)
+        here = re.search(rf"^\s*{name} = @[\"']\n(.*?)\n[\"']@", ps1, re.M | re.S)
+        line = re.search(rf"^\s*{name} = ([\"'])(.*)\1\s*$", ps1, re.M)
+        assert here or line, f"cannot find the assignment of {arg}"
+        args[arg] = here.group(1) if here else line.group(2)
+    return args
+
+
+@pytest.mark.unit
+def test_install_ps1_passes_python_c_code_without_double_quotes():
+    """install.bat runs Windows PowerShell 5.1, which does not escape `"` inside native
+    arguments, so `python -c` code containing one reaches Python truncated. The interpreter
+    probe did, failed on every install, and left $actualPyMinor empty, which silently skipped
+    the cp314t Qt exclusion (pyside6 then made the 3.14t resolve unsatisfiable), the fork-wheel
+    pre-installs and the mahotas wheel."""
+    ps1 = (Path(__file__).resolve().parents[1] / "install" / "install.ps1").read_text(encoding="utf-8-sig")
+
+    args = _install_ps1_python_c_arguments(ps1)
+
+    assert "$pyProbe" in args
+    for arg, code in args.items():
+        assert '"' not in code, f"{arg} passes a double quote to python -c"
+        compile(code, arg, "exec")
+    probe = subprocess.run([sys.executable, "-c", args["$pyProbe"]], capture_output=True, text=True, check=True)
+    assert re.fullmatch(r"\d+\.\d+t?\|[\w-]+\|(32|64)", probe.stdout.strip())
+
+
+@pytest.mark.unit
+def test_install_ps1_stops_when_the_interpreter_probe_fails():
+    """Every wheel gate keys on the probed interpreter, so an unknown one must stop the install."""
+    ps1 = (Path(__file__).resolve().parents[1] / "install" / "install.ps1").read_text(encoding="utf-8-sig")
+
+    probe_at = ps1.index("& $venvPython -c $pyProbe")
+    assert 'throw "venv interpreter probe failed"' in ps1[probe_at : probe_at + 800]

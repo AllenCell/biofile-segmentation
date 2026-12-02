@@ -154,11 +154,11 @@ def test_plan_filename_encodes_channels_for_denoise():
     pytest.importorskip("torch")
     from bfs2.segmentation.trt_compile import _plan_filename
 
-    # Default (cpsam, 3ch) keeps its historical filename — no cache invalidation.
-    assert _plan_filename(64, 256, True) == "cpsam_b64_256x256_bf16.plan"
+    # Default (cpsam, 3ch) carries no channel suffix.
+    assert _plan_filename(64, 256, True) == "cpsam_b64_256x256_bf16_v4.plan"
     # Denoise (1ch) is disambiguated so it cannot collide with a 3ch engine.
-    assert _plan_filename(8, 224, True, "denoise_cyto3", 1) == "denoise_cyto3_c1_b8_224x224_bf16.plan"
-    assert _plan_filename(8, 224, False, "denoise_cyto3", 1) == "denoise_cyto3_c1_b8_224x224_fp16.plan"
+    assert _plan_filename(8, 224, True, "denoise_cyto3", 1) == "denoise_cyto3_c1_b8_224x224_bf16_v4.plan"
+    assert _plan_filename(8, 224, False, "denoise_cyto3", 1) == "denoise_cyto3_c1_b8_224x224_fp16_v4.plan"
 
 
 @pytest.mark.unit

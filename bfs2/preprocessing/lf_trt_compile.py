@@ -4,7 +4,8 @@ Mirrors the Cellpose TRT pipeline (``bfs2/segmentation/trt_compile.py``) but
 adapted for 3D DynUNet models used in label-free prediction:
 - 5D tensors (N, C, D, H, W) instead of 4D (N, C, H, W)
 - Single output tensor instead of (y, style) tuple
-- ConvTranspose3d (Deconvolution) layers pinned to fp32
+- ConvTranspose3d and normalization statistics kept in fp32 inside an otherwise
+  fp16 graph (TensorRT 11 is strongly typed only, so precision is set at ONNX export)
 - Metadata JSON saved alongside .plan for cache-first loading
 
 First run exports ONNX and builds a TRT engine (~2-5 min).
@@ -17,20 +18,43 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import math
 import os
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 logger = logging.getLogger(__name__)
 
 # TRT dtype -> torch dtype mapping (populated at import time if tensorrt available)
 _TRT_DTYPE_MAP: dict[int, torch.dtype] = {}
-LF_TRT_ENGINE_VERSION = 5
+# v6: strongly typed engines (TensorRT 11) with fp16 I/O; v5 plans are TensorRT 10
+# builds that TensorRT 11 cannot deserialize. Also keys the Torch-TensorRT .pt2
+# cache, whose embedded engines have the same problem.
+# v7: InstanceNorm exported as _SplitStatInstanceNorm (explicit two-stage fp32
+# statistics); v6 engines ran ~5x slower than eager PyTorch.
+LF_TRT_ENGINE_VERSION = 7
+
+_EXPORT_DTYPES = {"fp16": torch.float16, "fp32": torch.float32}
+
+# Ops kept in fp32 inside an fp16 export -- the strongly typed replacement for the
+# per-layer fp32 pins TensorRT 10 allowed. ConvTranspose3d has known TRT precision
+# issues; norm mean/variance in fp16 has too few mantissa bits and produced
+# noisy/smeary output (the REDUCE layers pinned before were those statistics).
+# InstanceNorm never reaches these: _prepare_model_for_export rewrites it to
+# _SplitStatInstanceNorm, which writes its fp32 statistics out explicitly.
+_FP32_EXPORT_FUNCS: frozenset[Callable[..., Any]] = frozenset(
+    {F.conv_transpose1d, F.conv_transpose2d, F.conv_transpose3d, F.group_norm, F.instance_norm, F.layer_norm}
+)
+
+# Chunks per channel for the first stage of _SplitStatInstanceNorm's statistics.
+_NORM_STAT_SPLIT = 256
 
 # Per-engine locks for concurrent compile_lf_model_trt calls. ONNX export uses
 # torch.onnx._globals.GLOBALS.in_onnx_export, a process-wide flag that gets
@@ -138,13 +162,48 @@ class _TorchTRTModuleWrapper(nn.Module):
             pass
 
 
-def _replace_instancenorm_with_groupnorm(module: nn.Module) -> tuple[nn.Module, int]:
-    """Rewrite InstanceNorm layers to equivalent per-channel GroupNorm for export.
+class _SplitStatInstanceNorm(nn.Module):
+    """Export-only InstanceNorm: fp32 statistics in two reduction stages, normalization in the input dtype.
+
+    An fp32 GroupNorm island (``KeepOpsInFp32``) builds in TensorRT 11 as one fused
+    Myelin kernel per norm that reduces each channel in a single pass. On a batch of
+    four 16x256x256 label-free patches the five full-resolution norms took 355 of
+    441 ms (eager PyTorch: 79 ms for the whole batch). Splitting each channel into
+    up to ``_NORM_STAT_SPLIT`` chunks and averaging twice built a 27 ms engine with
+    the same verification error; the same explicit statistics without the split ran
+    36 ms. An fp16 norm is not an alternative: that build failed with an NVRTC error.
+    """
+
+    def __init__(self, norm: nn.InstanceNorm1d | nn.InstanceNorm2d | nn.InstanceNorm3d):
+        super().__init__()
+        self.eps = norm.eps
+        self.weight = norm.weight
+        self.bias = norm.bias
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        n, c = x.shape[0], x.shape[1]
+        # Shapes are concrete at export (the engine profile fixes the spatial size).
+        k = math.gcd(math.prod(x.shape[2:]), _NORM_STAT_SPLIT)
+        x32 = x.float().reshape(n, c, k, -1)
+        mean = x32.mean(-1, keepdim=True).mean(-2, keepdim=True)
+        var = (x32 * x32).mean(-1, keepdim=True).mean(-2, keepdim=True) - mean * mean
+        inv_std = torch.rsqrt(var.clamp_min(0) + self.eps)
+        shape = (n, c) + (1,) * (x.dim() - 2)
+        y = (x - mean.reshape(shape).to(x.dtype)) * inv_std.reshape(shape).to(x.dtype)
+        param_shape = (1, -1) + (1,) * (x.dim() - 2)
+        if self.weight is not None:
+            y = y * self.weight.reshape(param_shape).to(x.dtype)
+        if self.bias is not None:
+            y = y + self.bias.reshape(param_shape).to(x.dtype)
+        return y
+
+
+def _replace_instancenorm_for_export(module: nn.Module) -> tuple[nn.Module, int]:
+    """Rewrite InstanceNorm layers to :class:`_SplitStatInstanceNorm` for export.
 
     ONNX exports ``InstanceNorm`` with ``track_running_stats=False`` as a training-mode
-    op, which TensorRT does not reproduce closely enough for these models. For this
-    common configuration, ``GroupNorm(num_groups=C, num_channels=C)`` is mathematically
-    equivalent and exports more robustly.
+    op, which TensorRT does not reproduce closely enough for these models, and an fp32
+    norm island builds a slow engine (see :class:`_SplitStatInstanceNorm`).
     """
     replaced = 0
     for name, child in list(module.named_children()):
@@ -156,20 +215,10 @@ def _replace_instancenorm_with_groupnorm(module: nn.Module) -> tuple[nn.Module, 
                     name,
                 )
                 continue
-            gn = nn.GroupNorm(
-                num_groups=child.num_features,
-                num_channels=child.num_features,
-                eps=child.eps,
-                affine=child.affine,
-            )
-            if child.affine:
-                with torch.no_grad():
-                    gn.weight.copy_(child.weight)
-                    gn.bias.copy_(child.bias)
-            setattr(module, name, gn)
+            setattr(module, name, _SplitStatInstanceNorm(child))
             replaced += 1
             continue
-        child_replaced = _replace_instancenorm_with_groupnorm(child)[1]
+        child_replaced = _replace_instancenorm_for_export(child)[1]
         replaced += child_replaced
     return module, replaced
 
@@ -177,9 +226,9 @@ def _replace_instancenorm_with_groupnorm(module: nn.Module) -> tuple[nn.Module, 
 def _prepare_model_for_export(model: nn.Module) -> nn.Module:
     """Create an export-only model variant with normalization rewritten for ONNX/TRT."""
     export_model = copy.deepcopy(model).cpu().eval()
-    _, replaced = _replace_instancenorm_with_groupnorm(export_model)
+    _, replaced = _replace_instancenorm_for_export(export_model)
     if replaced:
-        logger.info("Rewrote %d InstanceNorm layer(s) to GroupNorm for ONNX/TRT export", replaced)
+        logger.info("Rewrote %d InstanceNorm layer(s) to split-statistics norms for ONNX/TRT export", replaced)
     return export_model
 
 
@@ -269,8 +318,6 @@ def _compile_with_torch_tensorrt(
         require_full_compilation=True,
         cache_built_engines=False,
         reuse_cached_engines=False,
-        use_python_runtime=False,
-        use_explicit_typing=True,
         use_fp32_acc=False,
         truncate_double=True,
         immutable_weights=True,
@@ -358,7 +405,10 @@ class LFTRTEngineModule(nn.Module):
                 trt_dtype = int(self._engine.get_tensor_dtype(name))
                 self._output_dtype = _TRT_DTYPE_MAP.get(trt_dtype, torch.float32)
 
-        logger.info(f"LF TRT engine loaded: input={self._input_name}, output={self._output_name}, device={device}")
+        logger.info(
+            f"LF TRT engine loaded: input={self._input_name} ({self._input_dtype}), "
+            f"output={self._output_name} ({self._output_dtype}), device={device}"
+        )
 
     @property
     def device(self) -> torch.device:
@@ -373,11 +423,11 @@ class LFTRTEngineModule(nn.Module):
         # multi-GPU ThreadPoolExecutor workers).
         torch.cuda.set_device(self._device)
 
-        # Cast input to engine's expected dtype (critical: if engine was compiled
-        # with BF16/FP16 flag, the input binding may expect that dtype. Passing
-        # fp32 bytes to a bf16 binding produces noise/garbage output).
-        if x.dtype != self._input_dtype:
-            x = x.to(dtype=self._input_dtype)
+        # Cast input to engine's expected dtype (critical: a strongly typed fp16
+        # engine has an fp16 input binding, and passing fp32 bytes to it produces
+        # noise/garbage output). The engine reads raw memory at data_ptr(), so a
+        # strided view (a sliding-window patch) must be made contiguous too.
+        x = x.to(dtype=self._input_dtype).contiguous()
 
         # Serialize the context-mutation + execute + synchronize sequence.
         # See _inference_lock comment in __init__.
@@ -440,13 +490,26 @@ def _export_onnx_3d(
     onnx_path: Path,
     roi_size: list[int],
     device: torch.device,
+    precision: str,
 ) -> None:
-    """Export label-free model to ONNX with dynamic spatial axes."""
-    wrapper = _DynUNetWrapper(model).to(device=device, dtype=torch.float32).eval()
-    dummy = torch.randn(1, 1, *roi_size, device=device, dtype=torch.float32)
+    """Export label-free model to ONNX in the engine precision, dynamic spatial axes.
+
+    TensorRT 11 builds strongly typed networks only, so ``precision`` is the dtype
+    of the exported graph; :data:`_FP32_EXPORT_FUNCS` stay fp32 inside it.
+    """
+    # Function-local: a module-level import of bfs2.segmentation from
+    # bfs2.preprocessing reintroduces a package import cycle.
+    from bfs2.segmentation.trt_compile import KeepOpsInFp32
+
+    dtype = _EXPORT_DTYPES.get(precision)
+    if dtype is None:
+        raise ValueError(f"Unsupported TensorRT precision: {precision}. Use one of {sorted(_EXPORT_DTYPES)}")
+    # Cast a copy: the caller reuses `model` for the next (fp32) candidate.
+    wrapper = _DynUNetWrapper(copy.deepcopy(model)).to(device=device, dtype=dtype).eval()
+    dummy = torch.randn(1, 1, *roi_size, device=device, dtype=dtype)
 
     onnx_path.parent.mkdir(parents=True, exist_ok=True)
-    with torch.no_grad():
+    with torch.no_grad(), KeepOpsInFp32(_FP32_EXPORT_FUNCS):
         torch.onnx.export(
             wrapper,
             dummy,
@@ -462,23 +525,26 @@ def _export_onnx_3d(
             do_constant_folding=True,
             training=torch.onnx.TrainingMode.EVAL,
         )
-    logger.info(f"Exported ONNX: {onnx_path}")
+    logger.info(f"Exported ONNX ({precision}): {onnx_path}")
 
 
 def _build_trt_engine_3d(
     onnx_path: Path,
     plan_path: Path,
     roi_size: list[int],
-    precision: str,
     max_batch_size: int,
     vram_mb: int = 12000,
 ) -> None:
-    """Parse ONNX and build a TensorRT engine for 3D label-free model."""
+    """Parse ONNX and build a strongly typed TensorRT engine for a 3D label-free model.
+
+    Precision comes from the ONNX dtypes (:func:`_export_onnx_3d`); TensorRT 11 has
+    no precision builder flags or per-layer precision.
+    """
     import tensorrt as trt
 
     trt_logger = trt.Logger(trt.Logger.WARNING)
     builder = trt.Builder(trt_logger)
-    network = builder.create_network(1 << int(trt.NetworkDefinitionCreationFlag.EXPLICIT_BATCH))
+    network = builder.create_network(1 << int(trt.NetworkDefinitionCreationFlag.STRONGLY_TYPED))
     parser = trt.OnnxParser(network, trt_logger)
 
     if not parser.parse_from_file(str(onnx_path)):
@@ -488,39 +554,6 @@ def _build_trt_engine_3d(
     config = builder.create_builder_config()
     config.builder_optimization_level = 3
     config.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE, vram_mb * (1 << 20))
-
-    if precision == "fp16":
-        config.set_flag(trt.BuilderFlag.FP16)
-    elif precision != "fp32":
-        raise ValueError(f"Unsupported TensorRT precision: {precision}")
-
-    # Pin precision-sensitive layers to fp32:
-    # - Deconvolution (ConvTranspose3d): known TRT precision issues
-    # - InstanceNorm (PLUGIN): mean/variance in bf16/fp16 has too few mantissa
-    #   bits, producing wrong normalization and noisy/smeary output. GroupNorm
-    #   (used by Cellpose) is more robust, but InstanceNorm3d is not.
-    n_pinned = 0
-    for i in range(network.num_layers):
-        layer = network.get_layer(i)
-        pin = False
-        if layer.type == trt.LayerType.DECONVOLUTION:
-            pin = True
-        elif layer.type == trt.LayerType.PLUGIN_V2:
-            # InstanceNorm from ONNX is typically a plugin
-            if "instancenorm" in layer.name.lower() or "instance" in layer.name.lower():
-                pin = True
-        elif layer.type == trt.LayerType.NORMALIZATION:
-            pin = True
-        # Also pin REDUCE layers (mean/variance computation in decomposed InstanceNorm)
-        elif layer.type == trt.LayerType.REDUCE:
-            pin = True
-        if pin:
-            layer.precision = trt.float32
-            for out_idx in range(layer.num_outputs):
-                layer.set_output_type(out_idx, trt.float32)
-            n_pinned += 1
-    if n_pinned:
-        logger.info(f"Pinned {n_pinned} precision-sensitive layers (deconv/norm/reduce) to fp32")
 
     # Validate input tensor (expect 5D: N, C, D, H, W)
     inp = network.get_input(0)
@@ -538,9 +571,9 @@ def _build_trt_engine_3d(
     config.add_optimization_profile(profile)
 
     logger.info(
-        "Building LF TRT engine: roi=%s, precision=%s, max_batch=%s, vram=%sMB",
+        "Building strongly typed LF TRT engine: roi=%s, input dtype=%s, max_batch=%s, vram=%sMB",
         roi_size,
-        precision,
+        inp.dtype,
         max_batch_size,
         vram_mb,
     )
@@ -554,6 +587,24 @@ def _build_trt_engine_3d(
         f.write(bytes(engine_blob))
 
     logger.info(f"Saved LF TRT engine: {plan_path} ({plan_path.stat().st_size / 1e6:.1f} MB)")
+
+
+def _load_cached_lf_engine(plan_path: Path, device: torch.device) -> LFTRTEngineModule | None:
+    """Load a cached plan; delete it (and its metadata) and return None if this TensorRT cannot.
+
+    A plan only deserializes on the TensorRT version that built it, and a failure
+    here used to abort to PyTorch on every run instead of rebuilding.
+    """
+    if not plan_path.exists():
+        return None
+    logger.info(f"Loading cached LF TRT engine: {plan_path}")
+    try:
+        return LFTRTEngineModule(plan_path, device)
+    except RuntimeError as exc:
+        logger.warning("Cached LF TRT engine %s cannot be loaded (%s); deleting it and rebuilding", plan_path, exc)
+        plan_path.unlink(missing_ok=True)
+        (plan_path.parent / f"{plan_path.stem}_meta.json").unlink(missing_ok=True)
+        return None
 
 
 def _run_sliding_window_3d(
@@ -786,32 +837,24 @@ def compile_lf_model_trt(
                 max_batch_size,
             )
             built_this_run = False
-            if plan_path.exists():
-                logger.info(f"Loading cached LF TRT engine: {plan_path}")
-            else:
+            trt_module = _load_cached_lf_engine(plan_path, device)
+            if trt_module is None:
                 with _lock_for_plan(plan_path):
-                    if plan_path.exists():
-                        logger.info(f"LF TRT engine built by another thread, loading: {plan_path}")
-                    else:
+                    # Another thread may have built it while we waited.
+                    trt_module = _load_cached_lf_engine(plan_path, device)
+                    if trt_module is None:
                         logger.info(
                             f"No cached LF {candidate_precision} engine found — building TRT engine "
                             "(this takes ~2-5 minutes on first run)..."
                         )
                         onnx_path = engine_dir / plan_path.name.replace(".plan", ".onnx")
-                        _export_onnx_3d(export_model, onnx_path, roi_size, device)
-                        _build_trt_engine_3d(
-                            onnx_path,
-                            plan_path,
-                            roi_size,
-                            candidate_precision,
-                            max_batch_size,
-                        )
+                        _export_onnx_3d(export_model, onnx_path, roi_size, device, candidate_precision)
+                        _build_trt_engine_3d(onnx_path, plan_path, roi_size, max_batch_size)
                         built_this_run = True
                         if onnx_path.exists():
                             onnx_path.unlink()
                             logger.info("Cleaned up intermediate ONNX file")
-
-            trt_module = LFTRTEngineModule(plan_path, device)
+                        trt_module = LFTRTEngineModule(plan_path, device)
             ok, stats = _verify_trt_engine_3d(
                 model,
                 trt_module,

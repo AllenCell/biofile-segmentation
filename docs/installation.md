@@ -439,8 +439,8 @@ For labs already standardized on conda/mamba. Conda provides platform-specific p
 
 Two GPU YAMLs are provided:
 
-- `environment-bfs2-gpu.yml` — **default**, CUDA 13.2 + torch 2.12.1, requires NVIDIA driver R580+
-- `environment-bfs2-gpu-cu130.yml` — fallback for R570–R579 drivers, CUDA 13.0 + torch 2.12.1 (cu130 now ships 2.12.x, so both paths are on the same version)
+- `environment-bfs2-gpu.yml` — **default**, CUDA 13.2 + torch 2.14.1, requires NVIDIA driver R580+
+- `environment-bfs2-gpu-cu130.yml` — fallback for R570–R579 drivers, CUDA 13.0 + torch 2.14.1 (cu130 ships 2.14.x too, so both paths are on the same version)
 
 ### Step 1: Install Conda/Mamba
 
@@ -621,10 +621,10 @@ conda activate bfs2
 
 # Install PyTorch — via pip (PyTorch dropped conda packaging after 2.5.1).
 # CPU build:
-pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cpu
+pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cpu
 
 # OR GPU build (CUDA 13.2 — default, needs NVIDIA driver R580+)
-pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132
+pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu132
 # Fallback (CUDA 13.0, R570–R579 drivers — torch one minor behind because
 # upstream does not ship cp313 wheels for torch 2.12+cu130):
 # pip3 install torch==2.11.0 torchvision==0.26.0 --index-url https://download.pytorch.org/whl/cu130
@@ -885,9 +885,9 @@ nvcc --version
 
 # Reinstall PyTorch with correct CUDA version
 # Default (R580+ drivers, Blackwell-optimized):
-pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132
+pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu132
 # Or R570+ drivers (cu130 fallback):
-# pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130
+# pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu130
 ```
 
 ### Cellpose Version Conflicts

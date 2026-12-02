@@ -9,7 +9,7 @@
 # Check your CUDA version: nvidia-smi
 
 # GPU array operations (CUDA 13.x)
-cupy-cuda13x>=14.0.1,<15
+cupy-cuda13x>=14.2,<15
 
 # GPU compression codec
 nvidia-nvcomp-cu13>=5.1

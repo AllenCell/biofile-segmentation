@@ -88,12 +88,12 @@ The same image runs:
 
 Verify GPU access:
 ```bash
-docker run --rm --gpus all nvidia/cuda:13.2.0-base-ubuntu24.04 nvidia-smi
+docker run --rm --gpus all nvidia/cuda:13.2.1-base-ubuntu24.04 nvidia-smi
 ```
 
 #### Driver Compatibility
 
-The BFS2 Docker image is built on `nvidia/cuda:13.2.0-cudnn-*-ubuntu24.04`. Per the official [NVIDIA CUDA Toolkit Release Notes](https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/), the native driver requirement table is:
+The BFS2 Docker image is built on `nvidia/cuda:13.2.1-cudnn-*-ubuntu24.04`. Per the official [NVIDIA CUDA Toolkit Release Notes](https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/), the native driver requirement table is:
 
 | CUDA Toolkit    | Linux x86_64 driver | Windows x86_64 driver |
 |-----------------|---------------------|-----------------------|
@@ -219,8 +219,8 @@ The image uses a multi-stage build for minimal size:
 
 | Stage | Base Image | Purpose | Size |
 |-------|-----------|---------|------|
-| Builder | `nvidia/cuda:13.2.0-cudnn-devel-ubuntu24.04` | Compile native extensions | ~8 GB |
-| Runtime | `nvidia/cuda:13.2.0-cudnn-runtime-ubuntu24.04` | Run BFS2 pipeline | ~4 GB |
+| Builder | `nvidia/cuda:13.2.1-cudnn-devel-ubuntu24.04` | Compile native extensions | ~8 GB |
+| Runtime | `nvidia/cuda:13.2.1-cudnn-runtime-ubuntu24.04` | Run BFS2 pipeline | ~4 GB |
 
 The **cudnn** variants include NVIDIA cuDNN which is required by PyTorch and Cellpose for GPU acceleration of convolutional neural networks.
 
@@ -1358,7 +1358,7 @@ Push to main → Release Please → Creates release PR
 
 ```bash
 # Verify NVIDIA runtime is configured
-docker run --rm --gpus all nvidia/cuda:13.2.0-base-ubuntu24.04 nvidia-smi
+docker run --rm --gpus all nvidia/cuda:13.2.1-base-ubuntu24.04 nvidia-smi
 
 # If "could not select device driver", install nvidia-container-toolkit:
 sudo apt-get install -y nvidia-container-toolkit

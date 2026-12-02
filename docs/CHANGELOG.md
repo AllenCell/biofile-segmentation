@@ -5,6 +5,23 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.36.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.35.0...v2.36.0) (2026-10-08)
+
+
+### Added
+
+* **segmentation:** translation-equivariant Cellpose segmentation, on by default (seg_tile_grid=anchored) ([#806](https://github.com/AllenCell/biofile-segmentation/issues/806)) ([50cc061](https://github.com/AllenCell/biofile-segmentation/commit/50cc06109b075f4837572ea7c040450a47abd7f1))
+
+
+### Fixed
+
+* **ci:** v2.35.0 release jobs - reclaim the docker runner's disk and survive main moving during dependency sync ([#807](https://github.com/AllenCell/biofile-segmentation/issues/807)) ([1fe3439](https://github.com/AllenCell/biofile-segmentation/commit/1fe343943dea2da44beca18c763ce4f117886f9d))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([99f8b54](https://github.com/AllenCell/biofile-segmentation/commit/99f8b543fb63b2c29e5f2af1dcb90299924610bd))
+
 ## [2.35.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.34.0...v2.35.0) (2026-10-07)
 
 

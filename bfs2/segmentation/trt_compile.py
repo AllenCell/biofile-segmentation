@@ -4,25 +4,49 @@ Provides optional model compilation for faster inference:
 - ``compile_model_trt``: ONNX export → TRT engine build → cached .plan (requires tensorrt)
 
 TRT approach follows Cellpose PR #1356 pattern: export model.net to ONNX,
-build a BF16 TensorRT engine via the Builder API, cache the .plan file to disk.
+build a TensorRT engine via the Builder API, cache the .plan file to disk.
 First run builds the engine (~2 min), subsequent runs load instantly.
+
+TensorRT 11 builds **strongly typed** networks only: ``BuilderFlag.FP16/BF16``,
+``OBEY/PREFER_PRECISION_CONSTRAINTS`` and per-layer ``precision`` are gone from
+the bindings, so every tensor runs in the dtype the ONNX graph gives it. The
+engine's precision is therefore chosen at EXPORT time: the net is exported in
+fp16 (or bf16 on request), with any op that must stay fp32 cast around inside
+the graph (:class:`KeepOpsInFp32`).
 """
 
 from __future__ import annotations
 
 import contextlib
+import copy
 import logging
 import threading
+from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import Any
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
+from torch.overrides import TorchFunctionMode
 
 logger = logging.getLogger(__name__)
 
 # TRT dtype → torch dtype mapping (populated at import time if tensorrt available)
 _TRT_DTYPE_MAP: dict[int, torch.dtype] = {}
+
+# Bumped whenever an engine built by this module stops being interchangeable with
+# one built before. v2: strongly typed engines (TensorRT 11) whose I/O bindings are
+# fp16/bf16, where the v1 TensorRT 10 plans took fp32 I/O and cannot be
+# deserialized by TensorRT 11 anyway. v3: the style L2 normalization is fp32
+# inside the graph (see _export_friendly_make_style); a v2 fp16 engine of a net
+# with a computed style can carry the overflow. v4: cpsam fp16 engines are
+# exported under autocast (see _export_and_build); a v3 cpsam plan is all-fp16.
+TRT_ENGINE_VERSION = 4
+
+CONV_TRANSPOSE_FUNCS: frozenset[Callable[..., Any]] = frozenset(
+    {F.conv_transpose1d, F.conv_transpose2d, F.conv_transpose3d}
+)
 
 # Per-engine locks for concurrent compile_model_trt calls. ONNX export uses
 # torch.onnx._globals.GLOBALS.in_onnx_export, a process-wide flag that gets
@@ -67,13 +91,13 @@ def _plan_filename(
 ) -> str:
     """Build a unique .plan filename encoding the engine configuration.
 
-    ``in_channels`` is appended only when it differs from the cpsam default (3)
-    so existing 3-channel segmentation engine caches keep their filenames (no
-    needless rebuild), while single-channel denoise engines get a distinct key.
+    ``in_channels`` is appended only when it differs from the cpsam default (3),
+    so single-channel denoise engines get a distinct key. ``TRT_ENGINE_VERSION``
+    keeps plans from an incompatible earlier build out of the lookup.
     """
     precision = "bf16" if use_bfloat16 else "fp16"
     chan = "" if in_channels == 3 else f"_c{in_channels}"
-    return f"{model_name}{chan}_b{batch_size}_{bsize}x{bsize}_{precision}.plan"
+    return f"{model_name}{chan}_b{batch_size}_{bsize}x{bsize}_{precision}_v{TRT_ENGINE_VERSION}.plan"
 
 
 def _export_friendly_make_style(x0: torch.Tensor) -> torch.Tensor:
@@ -88,83 +112,51 @@ def _export_friendly_make_style(x0: torch.Tensor) -> torch.Tensor:
     global average, so ``adaptive_avg_pool2d(x0, 1)`` is numerically identical
     but exports to a static ``GlobalAveragePool``. The L2-style normalization
     below matches Cellpose's ``make_style`` (flatten -> divide by sqrt(sum(sq))).
+
+    The normalization runs in fp32 (a ``Cast -> ... -> Cast`` island in the graph).
+    In an fp16 export ``sum(style**2)`` over the 256 style channels exceeds fp16's
+    65504 once a tile's mean activation reaches ~16; the style then becomes 0 and
+    the whole tile is predicted with the wrong style. That is the suspected cause
+    of bright, tile-shaped regions differing by up to ~20000/65535 between a CP3
+    denoise TensorRT engine and eager on a real lattice stack.
     """
     style = torch.nn.functional.adaptive_avg_pool2d(x0, 1)
-    style = style.flatten(start_dim=1)
+    style = style.flatten(start_dim=1).float()
     style = style / (torch.sum(style**2, dim=1, keepdim=True) ** 0.5)
-    return style
+    return style.to(x0.dtype)
 
 
-def _network_creation_flags(trt_module: Any) -> int:
-    """Return the ``create_network`` flags for the installed TensorRT version.
+class KeepOpsInFp32(TorchFunctionMode):
+    """Run selected torch functions in fp32 while tracing a reduced-precision net.
 
-    ``EXPLICIT_BATCH`` was removed in TensorRT 10+ (explicit batch is now the
-    only mode), so the flag no longer exists on ``NetworkDefinitionCreationFlag``
-    there and ``create_network()`` takes no flags. On older TRT (<10) implicit
-    batch was still the default, so the flag must be set. Returns the integer
-    flag mask to pass to ``builder.create_network``.
+    A strongly typed TensorRT network has no per-layer precision override, so an op
+    that must not run in fp16/bf16 has to be fp32 *in the ONNX graph*. Inside this
+    mode each listed function gets its floating-point arguments upcast to fp32 and
+    its result cast back to the caller's dtype. Under ``torch.onnx.export`` that
+    traces as ``Cast -> Op(fp32) -> Cast``, and the upcast of a parameter is
+    constant-folded into an fp32 initializer. It intercepts functional calls too
+    (Cellpose's readout calls ``F.conv_transpose2d`` directly, not a module), and
+    a torch function mode is thread-local, so a concurrent eager run elsewhere in
+    the process is unaffected.
     """
-    explicit_batch = getattr(trt_module.NetworkDefinitionCreationFlag, "EXPLICIT_BATCH", None)
-    return (1 << int(explicit_batch)) if explicit_batch is not None else 0
 
+    def __init__(self, funcs: Collection[Callable[..., Any]]):
+        super().__init__()
+        self._funcs = frozenset(funcs)
 
-def _set_precision_flag(trt_module: Any, config: Any, use_bfloat16: bool) -> str:
-    """Set a builder precision flag if the binding exposes one; never fail.
+    def __torch_function__(self, func, types, args=(), kwargs=None):
+        kwargs = kwargs or {}
+        if func not in self._funcs:
+            return func(*args, **kwargs)
 
-    Precision flags are NOT required to build a valid engine — they are hints.
-    Different TensorRT bindings expose different members on ``BuilderFlag``:
-    the tensorrt-cu13 11.x wheel observed here exposes neither ``BF16`` nor
-    ``FP16`` (recent TensorRT favors strongly-typed networks where precision is
-    carried by the ONNX dtypes, not builder flags). Requesting a missing flag
-    raised ``AttributeError`` and dropped the whole build back to eager.
+        def _up(value: Any) -> Any:
+            return value.float() if isinstance(value, torch.Tensor) and value.is_floating_point() else value
 
-    Strategy: BF16 if requested and present, else FP16 (if present), else set nothing and let TensorRT build a default-precision
-    (FP32/TF32) engine — still faster than eager via fusion/tactic selection, and
-    it actually builds. Returns the precision label selected for logging.
-
-    ``use_bfloat16`` deliberately does NOT select a bf16 engine on its own.
-    Measured on an RTX PRO 5000 Blackwell with cpdino, identical real tiles:
-
-        PyTorch fp32   47.228 ms/tile   1.00x
-        PyTorch bf16   24.204 ms/tile   1.95x
-        TRT fp16       12.267 ms/tile   3.85x
-        TRT bf16       12.365 ms/tile   3.82x
-
-    bf16 engines were 0.8-2.0% SLOWER than fp16 across engine-level, end-to-end
-    and net-level runs, and numerically equivalent (object counts matched on 3 of
-    4 real timepoints, foreground IoU 0.996-0.998). So under TensorRT the flag
-    buys nothing; its real value is the 1.95x it gives on the **eager fallback**,
-    which Cellpose applies from ``CellposeModel(use_bfloat16=...)`` and which is
-    reached far more often than it looks (a missing tensorrt install, an
-    unsupported graph, a failed build). Keeping the engine on fp16 while the
-    fallback still honours bf16 makes the setting strictly beneficial instead of
-    a ~1% pessimisation that once disabled TensorRT outright.
-
-    This function honours whatever it is given; the policy lives one level up in
-    :func:`compile_model_trt`, which only asks for bf16 when
-    ``prefer_bf16_engine=True``.
-    """
-    builder_flag = trt_module.BuilderFlag
-
-    if use_bfloat16:
-        bf16_flag = getattr(builder_flag, "BF16", None)
-        if bf16_flag is not None:
-            config.set_flag(bf16_flag)
-            return "bf16"
-
-    fp16_flag = getattr(builder_flag, "FP16", None)
-    if fp16_flag is not None:
-        config.set_flag(fp16_flag)
-        if use_bfloat16:
-            logger.warning("TensorRT BuilderFlag.BF16 unavailable in this binding; building FP16 engine instead.")
-        return "fp16"
-
-    logger.warning(
-        "TensorRT BuilderFlag.BF16/FP16 unavailable in this binding; "
-        "building a default-precision (FP32/TF32) engine. Precision is taken "
-        "from the ONNX graph (strongly-typed network)."
-    )
-    return "default"
+        out_dtype = args[0].dtype if args and isinstance(args[0], torch.Tensor) else None
+        result = func(*(_up(a) for a in args), **{k: _up(v) for k, v in kwargs.items()})
+        if out_dtype is None or not isinstance(result, torch.Tensor):
+            return result
+        return result.to(out_dtype)
 
 
 def _patch_make_style_for_export(net: nn.Module):
@@ -368,7 +360,10 @@ class TRTEngineModule(nn.Module):
                 trt_dtype = int(self._engine.get_tensor_dtype(name))
                 self._output_dtypes.append(_TRT_DTYPE_MAP.get(trt_dtype, torch.float32))
 
-        logger.info(f"TRT engine loaded: input={self._input_name}, outputs={self._output_names}, device={device}")
+        logger.info(
+            f"TRT engine loaded: input={self._input_name} ({self._input_dtype}), "
+            f"outputs={self._output_names} ({self._output_dtypes}), device={device}"
+        )
 
     @property
     def device(self) -> torch.device:
@@ -381,13 +376,24 @@ class TRTEngineModule(nn.Module):
         return self._input_dtype
 
     def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        # The engine reads raw bytes at the bound address in ITS input dtype
+        # (fp16/bf16 for a strongly typed engine), whatever the caller sends:
+        # Cellpose feeds `net.dtype`, but the denoise GPU tiler feeds fp32.
+        x = x.to(dtype=self._input_dtype).contiguous()
+
         # Serialize the context-mutation + execute + synchronize sequence.
         # See _inference_lock comment in __init__.
         with self._inference_lock:
             ctx = self._context
 
-            # Set input shape and bind memory
-            ctx.set_input_shape(self._input_name, tuple(x.shape))
+            # Set input shape and bind memory. A rejected shape leaves every
+            # dynamic output dim at -1, which otherwise surfaces two lines later as
+            # "negative dimension -1" with no hint of the real mismatch.
+            if not ctx.set_input_shape(self._input_name, tuple(x.shape)):
+                raise RuntimeError(
+                    f"TensorRT engine rejected input shape {tuple(x.shape)} for '{self._input_name}': "
+                    "its channel count, tile size or batch is outside what the engine was built for"
+                )
             ctx.set_tensor_address(self._input_name, x.data_ptr())
 
             # Allocate output tensors
@@ -404,7 +410,9 @@ class TRTEngineModule(nn.Module):
                 raise RuntimeError("TRT execute_async_v3 failed")
             self._stream.synchronize()
 
-        # Return (y, style) matching Cellpose interface
+        # Return (y, style) matching Cellpose interface, in fp32: NumPy has no
+        # bfloat16, and every consumer accumulates in fp32 anyway.
+        outputs = [out.float() for out in outputs]
         if len(outputs) >= 2:
             return outputs[0], outputs[1]
         return outputs[0], torch.empty(0, device=self._device)
@@ -455,17 +463,23 @@ def _export_onnx(
     dtype: torch.dtype,
     in_channels: int = 3,
 ) -> None:
-    """Export Cellpose net to ONNX with dynamic batch axis.
+    """Export Cellpose net to ONNX in ``dtype`` with a dynamic batch axis.
+
+    ``dtype`` IS the engine precision: TensorRT 11 builds strongly typed networks
+    only, so the engine runs in whatever dtype the ONNX graph carries. A bf16
+    export keeps ConvTranspose in fp32 (see :func:`_export_onnx_inner`).
 
     ``in_channels`` is 3 for the segmentation cpsam net and 1 for the
     Cellpose 3 denoise net (``DenoiseModel(nchan=1)``); both share the same
     ``(y, style)`` output interface so the rest of the pipeline is identical.
     """
-    # Cast model to export dtype (float32) to avoid mismatch when weights are bf16.
-    # _net_export_dtype keeps Cellpose's own `_dtype` attribute in step and restores
-    # the net afterwards -- see its docstring for the two bugs that causes.
-    with _net_export_dtype(net, dtype):
-        _export_onnx_inner(net, onnx_path, batch_size, bsize, device, dtype, in_channels)
+    # Export from a copy: casting the caller's net to fp16 and back would leave the
+    # eager fallback with rounded weights, and a failed build would leave it at the
+    # export dtype (the bf16/fp32 mismatch _net_export_dtype's docstring describes).
+    # _net_export_dtype keeps Cellpose's own `_dtype` attribute in step with the cast.
+    export_net = copy.deepcopy(net).to(device=device, dtype=dtype)
+    with _net_export_dtype(export_net, dtype):
+        _export_onnx_inner(export_net, onnx_path, batch_size, bsize, device, dtype, in_channels)
 
 
 def _export_onnx_inner(
@@ -496,9 +510,20 @@ def _export_onnx_inner(
     # `make_style` (older variants) is handled via the attribute-swap fallback.
     restore_export_patch = _patch_make_style_for_export(net)
 
+    # bf16 only: keep ConvTranspose in fp32. TensorRT/Myelin cannot type a bf16
+    # ConvTranspose sitting between Casts ("No matching rules found for input
+    # operand types" -> empty engine blob, measured on sm_120 / TensorRT 10.14);
+    # NVIDIA's workaround is to run the deconv itself in fp32. On TensorRT 10 that
+    # was a per-layer precision pin, which TensorRT 11 no longer has, so the fp32
+    # island now lives in the graph. UNVERIFIED on TensorRT 11: strongly typed
+    # bf16 was reported to segfault in Myelin on sm_120 under TensorRT 10.x, and
+    # nothing here has been built on a GPU -- which is why fp16 stays the default
+    # engine precision and bf16 needs `prefer_bf16_engine=True`.
+    fp32_ops = KeepOpsInFp32(CONV_TRANSPOSE_FUNCS) if dtype == torch.bfloat16 else contextlib.nullcontext()
+
     onnx_path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        with torch.no_grad():
+        with torch.no_grad(), fp32_ops:
             torch.onnx.export(
                 wrapper,
                 dummy,
@@ -519,71 +544,25 @@ def _export_onnx_inner(
     logger.info(f"Exported ONNX: {onnx_path}")
 
 
-def _pin_deconv_layers_to_fp32(trt_module: Any, config: Any, network: Any) -> int:
-    """Pin ConvTranspose layers to fp32 so a BF16 engine can compile on Blackwell.
-
-    Blackwell runs bf16 transposed convolutions natively — cuDNN/CUTLASS map them
-    onto a dgrad matmul on the Tensor Cores — so a bf16 build failure here is NOT a
-    hardware capability gap. It is a known TensorRT 10.x/11.x compiler bug: when
-    Myelin surrounds a ConvTranspose with the Cast nodes it inserts to convert a
-    fp32 ONNX graph to bf16, type inference fails outright::
-
-        Error Code 9: ... deconv: y_castOut-(bf16[...]) | ..., net_W2_casted-(bf16[...]),
-          ConvTranspose_alpha-1F:(f32[]), ConvTranspose_beta-0F:(f32[])
-          No matching rules found for input operand types
-        Error Code 10: Could not find any implementation for node
-          {ForeignNode[input_cast...y_castOut]}
-
-    NVIDIA's documented workaround is to separate the ConvTranspose from the
-    adjacent Cast nodes. Constraining the layer to fp32 does exactly that — the
-    casts move off its inputs — and the rest of the graph still runs bf16.
-    Measured on an RTX PRO 5000 Blackwell (sm_120), TensorRT 10.14: without this
-    the bf16 build returns an empty blob; with it, it succeeds.
-
-    The precision-constraint API is deprecated in favour of strongly-typed
-    networks, but strongly-typed bf16 is itself reported to segfault in Myelin on
-    sm_120, so this stays the safer route. Everything is probed with ``getattr``
-    so a binding that has dropped it degrades to the fp16 fallback instead of
-    raising. Returns the number of layers pinned.
-    """
-    constraint_flag = getattr(trt_module.BuilderFlag, "PREFER_PRECISION_CONSTRAINTS", None)
-    deconv_type = getattr(getattr(trt_module, "LayerType", None), "DECONVOLUTION", None)
-    if constraint_flag is None or deconv_type is None:
-        return 0
-
-    pinned = 0
-    try:
-        for index in range(network.num_layers):
-            layer = network.get_layer(index)
-            if layer.type != deconv_type:
-                continue
-            layer.precision = trt_module.float32
-            for output_index in range(layer.num_outputs):
-                layer.set_output_type(output_index, trt_module.float32)
-            pinned += 1
-    except (AttributeError, TypeError) as exc:  # pragma: no cover - binding-dependent
-        logger.debug("Could not pin deconvolution layers to fp32: %s", exc)
-        return 0
-
-    if pinned:
-        config.set_flag(constraint_flag)
-    return pinned
-
-
 def _build_trt_engine(
     onnx_path: Path,
     plan_path: Path,
     batch_size: int,
     bsize: int,
-    use_bfloat16: bool,
     vram_mb: int = 12000,
 ) -> None:
-    """Parse ONNX and build a TensorRT engine with BF16/FP16 precision."""
+    """Parse ONNX and build a strongly typed TensorRT engine.
+
+    No precision flags: TensorRT 11 removed them, and the engine runs in the dtypes
+    the ONNX graph carries (:func:`_export_onnx`). STRONGLY_TYPED is always on in
+    TensorRT 11 (the flag is kept as a deprecated no-op) and is set explicitly so the
+    same graph is not silently re-typed by an older TensorRT.
+    """
     import tensorrt as trt
 
     trt_logger = trt.Logger(trt.Logger.WARNING)
     builder = trt.Builder(trt_logger)
-    network = builder.create_network(_network_creation_flags(trt))
+    network = builder.create_network(1 << int(trt.NetworkDefinitionCreationFlag.STRONGLY_TYPED))
     parser = trt.OnnxParser(network, trt_logger)
 
     if not parser.parse_from_file(str(onnx_path)):
@@ -593,15 +572,6 @@ def _build_trt_engine(
     config = builder.create_builder_config()
     config.builder_optimization_level = 3
     config.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE, vram_mb * (1 << 20))
-
-    selected_precision = _set_precision_flag(trt, config, use_bfloat16)
-    if selected_precision == "bf16":
-        pinned = _pin_deconv_layers_to_fp32(trt, config, network)
-        if pinned:
-            logger.info(
-                f"Pinned {pinned} ConvTranspose layer(s) to fp32 to work around the "
-                f"TensorRT/Myelin bf16 deconv+cast limitation"
-            )
 
     # Validate input tensor
     inp = network.get_input(0)
@@ -619,8 +589,8 @@ def _build_trt_engine(
     config.add_optimization_profile(profile)
 
     logger.info(
-        f"Building TRT engine: batch=[1,{batch_size}], spatial={bsize}x{bsize}, "
-        f"precision={selected_precision}, vram={vram_mb}MB"
+        f"Building strongly typed TRT engine: batch=[1,{batch_size}], spatial={bsize}x{bsize}, "
+        f"input dtype={inp.dtype}, vram={vram_mb}MB"
     )
 
     engine_blob = builder.build_serialized_network(network, config)
@@ -632,6 +602,60 @@ def _build_trt_engine(
         f.write(bytes(engine_blob))
 
     logger.info(f"Saved TRT engine: {plan_path} ({plan_path.stat().st_size / 1e6:.1f} MB)")
+
+
+def _export_and_build(
+    net: nn.Module,
+    engine_dir: Path,
+    batch_size: int,
+    bsize: int,
+    model_name: str,
+    in_channels: int,
+    device: torch.device,
+    bf16: bool,
+) -> Path:
+    """Export ``net`` in the engine dtype (bf16 or fp16), build the plan, return its path."""
+    plan_path = engine_dir / _plan_filename(batch_size, bsize, bf16, model_name, in_channels)
+    onnx_path = plan_path.with_suffix(".onnx")
+    try:
+        if not bf16 and getattr(net, "backbone", None) == "sam_vitl":
+            # cpsam (SAM ViT-L) is not usable as an all-fp16 graph. Measured on 32 real
+            # 256x256 tiles against eager fp32, RTX PRO 5000 Blackwell: all-fp16 flipped
+            # the cellprob sign on 3.5% of pixels (masks fell to mean IoU 0.83-0.89),
+            # and pinning only LayerNorm/softmax/attention matmuls to fp32 changed
+            # nothing. Exporting the fp32 net under fp16 autocast keeps autocast's fp32
+            # ops (norms, softmax, reductions, residual adds) in the graph: 0.020% flips
+            # at the same 308 ms/batch, closer to fp32 than eager bf16 (0.081%). The
+            # residual stream peaks at 78, so this is not an fp16 range overflow.
+            with torch.autocast(device_type=device.type, dtype=torch.float16):
+                _export_onnx(net, onnx_path, batch_size, bsize, device, torch.float32, in_channels)
+        else:
+            _export_onnx(
+                net, onnx_path, batch_size, bsize, device, torch.bfloat16 if bf16 else torch.float16, in_channels
+            )
+        _build_trt_engine(onnx_path, plan_path, batch_size, bsize)
+    finally:
+        # Only the .plan is needed at runtime.
+        onnx_path.unlink(missing_ok=True)
+    return plan_path
+
+
+def _load_cached_engine(plan_path: Path, device: torch.device) -> TRTEngineModule | None:
+    """Load a cached plan; delete it and return None if this TensorRT cannot.
+
+    A plan only deserializes on the TensorRT version that built it (TensorRT 10
+    plans fail on 11). Failing here used to abort the whole TRT path to the eager
+    fallback on every run, so an unloadable plan is discarded and rebuilt instead.
+    """
+    if not plan_path.exists():
+        return None
+    logger.info(f"Loading cached TRT engine: {plan_path}")
+    try:
+        return TRTEngineModule(plan_path, device)
+    except RuntimeError as exc:
+        logger.warning("Cached TRT engine %s cannot be loaded (%s); deleting it and rebuilding", plan_path, exc)
+        plan_path.unlink(missing_ok=True)
+        return None
 
 
 def _trt_shapes_for_backbone(backbone: str | None) -> tuple[int, int]:
@@ -663,15 +687,32 @@ def compile_model_trt(
 ) -> Any:
     """Build or load a TRT engine and replace ``model.net``.
 
-    ``use_bfloat16`` alone does NOT produce a bf16 engine — see
-    :func:`_set_precision_flag` for the measurements. Under TensorRT bf16 is
-    0.8-2.0% slower than fp16 and numerically equivalent, while on the **eager
-    fallback** bf16 is worth 1.95x. Keeping the engine at fp16 and letting
-    Cellpose still apply bf16 when TensorRT is unavailable makes the user-facing
-    setting strictly beneficial. Set ``prefer_bf16_engine=True`` to override.
+    The engine is fp16 unless ``prefer_bf16_engine=True`` (and ``use_bfloat16``).
+    ``use_bfloat16`` alone does NOT produce a bf16 engine. Measured on an RTX PRO
+    5000 Blackwell with cpdino, identical real tiles (TensorRT 10, FP16/BF16
+    builder flags):
+
+        PyTorch fp32   47.228 ms/tile   1.00x
+        PyTorch bf16   24.204 ms/tile   1.95x
+        TRT fp16       12.267 ms/tile   3.85x
+        TRT bf16       12.365 ms/tile   3.82x
+
+    bf16 engines were 0.8-2.0% SLOWER than fp16 across engine-level, end-to-end
+    and net-level runs, and numerically equivalent (object counts matched on 3 of
+    4 real timepoints, foreground IoU 0.996-0.998). So under TensorRT the flag
+    buys nothing; its real value is the 1.95x it gives on the **eager fallback**,
+    which Cellpose applies from ``CellposeModel(use_bfloat16=...)`` and which is
+    reached far more often than it looks (a missing tensorrt install, an
+    unsupported graph, a failed build). Keeping the engine on fp16 while the
+    fallback still honours bf16 makes the setting strictly beneficial.
+
+    The precision is carried by the exported ONNX dtype (TensorRT 11 is strongly
+    typed only); the measurements above predate that and have not been repeated
+    on a strongly typed engine.
 
     On first run, exports model.net to ONNX and builds a TRT engine (~2 min).
-    On subsequent runs, loads the cached .plan file (instant).
+    On subsequent runs, loads the cached .plan file (instant); a plan this
+    TensorRT cannot deserialize is deleted and rebuilt.
     Falls back to unmodified model on any failure.
 
     Parameters
@@ -683,7 +724,8 @@ def compile_model_trt(
     device_id : int
         CUDA device ID the model runs on.
     use_bfloat16 : bool
-        If True, build BF16 engine; else FP16.
+        The eager-fallback precision; selects a bf16 engine only together with
+        ``prefer_bf16_engine``.
     batch_size : int
         Maximum batch size for the TRT engine (dynamic range [1, batch_size]).
     bsize : int | None
@@ -695,6 +737,9 @@ def compile_model_trt(
         from ``model.backbone`` (3 for cpsam, 1 for dino). Pass explicitly
         for non-Cellpose-4 nets (Cellpose 3 denoise passes 1). The cache key
         is disambiguated by ``model_name``.
+    prefer_bf16_engine : bool
+        Build a bf16 engine when ``use_bfloat16`` is also set (unverified on
+        TensorRT 11, see :func:`_export_onnx_inner`).
     """
     if bsize is None or in_channels is None:
         auto_bsize, auto_channels = _trt_shapes_for_backbone(getattr(model, "backbone", None))
@@ -716,89 +761,58 @@ def compile_model_trt(
 
     try:
         device = torch.device(f"cuda:{device_id}")
-
-        # Build cache path — check both bf16 and fp16 plan files (bf16 may have
-        # fallen back to fp16 on a previous run due to unsupported ops)
         engine_dir = cache_dir / _gpu_cache_subdir(device_id)
         # The ENGINE's precision, decided once here: `use_bfloat16` governs the
         # eager fallback, not the engine (see the docstring). Everything below —
-        # the cache key, the build, the log line — follows this single value, so
-        # a cached plan can never be mislabelled.
+        # the cache key, the export dtype, the log line — follows this single
+        # value, so a cached plan can never be mislabelled.
         engine_bf16 = bool(use_bfloat16 and prefer_bf16_engine)
-        plan_name = _plan_filename(batch_size, bsize, engine_bf16, model_name, in_channels)
-        plan_path = engine_dir / plan_name
+        plan_path = engine_dir / _plan_filename(batch_size, bsize, engine_bf16, model_name, in_channels)
+        # A bf16 request may have fallen back to fp16 on a previous run.
+        fp16_plan = engine_dir / _plan_filename(batch_size, bsize, False, model_name, in_channels)
 
-        # Check for fp16 fallback cache when bf16 was requested
-        if not plan_path.exists() and engine_bf16:
-            fp16_plan = engine_dir / _plan_filename(batch_size, bsize, False, model_name, in_channels)
-            if fp16_plan.exists():
-                logger.info(f"bf16 engine not found but fp16 fallback exists — using {fp16_plan}")
-                plan_path = fp16_plan
-
-        if plan_path.exists():
-            logger.info(f"Loading cached TRT engine: {plan_path}")
-        else:
+        engine_module = _load_cached_engine(plan_path, device)
+        if engine_module is None and engine_bf16:
+            engine_module = _load_cached_engine(fp16_plan, device)
+        if engine_module is None:
             with _lock_for_compile(engine_dir, model_name, batch_size, bsize, in_channels):
                 # Re-check both precision variants — another thread may have built
                 # one while we were waiting on the lock.
-                if not plan_path.exists() and use_bfloat16:
-                    fp16_plan = engine_dir / _plan_filename(batch_size, bsize, False, model_name, in_channels)
-                    if fp16_plan.exists():
-                        logger.info(f"TRT engine built by another thread (fp16): {fp16_plan}")
-                        plan_path = fp16_plan
-                if plan_path.exists():
-                    logger.info(f"TRT engine built by another thread, loading: {plan_path}")
-                else:
+                engine_module = _load_cached_engine(plan_path, device)
+                if engine_module is None and engine_bf16:
+                    engine_module = _load_cached_engine(fp16_plan, device)
+                if engine_module is None:
                     logger.info("No cached engine found — building TRT engine (this takes ~2 minutes on first run)...")
-
-                    onnx_path = engine_dir / plan_name.replace(".plan", ".onnx")
-
-                    # Step 1: Export ONNX (use float32 for max compatibility; TRT handles precision)
-                    _export_onnx(model.net, onnx_path, batch_size, bsize, device, torch.float32, in_channels)
-
-                    # Step 2: Build the engine.
-                    build_bf16 = engine_bf16
+                    build_args = (model.net, engine_dir, batch_size, bsize, model_name, in_channels, device)
                     try:
-                        _build_trt_engine(onnx_path, plan_path, batch_size, bsize, build_bf16)
+                        built_plan = _export_and_build(*build_args, bf16=engine_bf16)
                     except RuntimeError as exc:
-                        if build_bf16:
-                            # NOT a hardware limitation: Blackwell runs bf16
-                            # ConvTranspose natively on its Tensor Cores (cuDNN/CUTLASS
-                            # map it to a dgrad matmul). The failure is a known
-                            # TensorRT 10.x/11.x compiler (Myelin) bug on sm_120 —
-                            # a ConvTranspose with Cast nodes around it reports
-                            # "Could not infer output types ... No matching rules found
-                            # for input operand types" and the build returns an empty
-                            # blob. Log the REAL error: the previous message blamed the
-                            # GPU and sent readers looking for missing hardware support.
-                            logger.warning(
-                                "TRT bf16 build failed, retrying with fp16. This is a TensorRT "
-                                "compiler (Myelin) limitation on this architecture, not a missing "
-                                "GPU capability — fp16 engines are unaffected and equally fast "
-                                "here. Underlying error: %s",
-                                exc,
-                            )
-                            build_bf16 = False
-                            plan_path = engine_dir / _plan_filename(
-                                batch_size, bsize, build_bf16, model_name, in_channels
-                            )
-                            _build_trt_engine(onnx_path, plan_path, batch_size, bsize, build_bf16)
-                        else:
+                        if not engine_bf16:
                             raise
+                        # NOT a hardware limitation: Blackwell runs bf16
+                        # ConvTranspose natively on its Tensor Cores (cuDNN/CUTLASS
+                        # map it to a dgrad matmul). Known TensorRT 10.x compiler
+                        # (Myelin) failures on sm_120 are the bf16 deconv+cast typing
+                        # error and, for strongly typed bf16, reported segfaults.
+                        # Log the REAL error: an earlier message blamed the GPU and
+                        # sent readers looking for missing hardware support.
+                        logger.warning(
+                            "TRT bf16 build failed, retrying with fp16. This is a TensorRT "
+                            "compiler (Myelin) limitation on this architecture, not a missing "
+                            "GPU capability — fp16 engines are unaffected and equally fast "
+                            "here. Underlying error: %s",
+                            exc,
+                        )
+                        built_plan = _export_and_build(*build_args, bf16=False)
+                    engine_module = TRTEngineModule(built_plan, device)
 
-                    # Clean up ONNX file (only .plan needed at runtime)
-                    if onnx_path.exists():
-                        onnx_path.unlink()
-                        logger.info("Cleaned up intermediate ONNX file")
-
-        # Step 3: Load engine and replace model.net. Carry over Cellpose's
-        # plain net config attributes (e.g. nout) so run_net keeps working.
+        # Replace model.net. Carry over Cellpose's plain net config attributes
+        # (e.g. nout) so run_net keeps working.
         original_net = model.net
-        engine_module = TRTEngineModule(plan_path, device)
         copied_attrs = _copy_cellpose_runtime_attrs(original_net, engine_module)
         model.net = engine_module
         logger.info(
-            f"TRT engine active — model.net replaced with TRTEngineModule "
+            f"TRT engine active ({engine_module.dtype} I/O) — model.net replaced with TRTEngineModule "
             f"(carried {len(copied_attrs)} net attr(s): {sorted(copied_attrs)})"
         )
         return model

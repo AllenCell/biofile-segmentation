@@ -544,6 +544,45 @@ None of these raises on its own and CI sees none of them (no GPU, no cellpose). 
   maps to — so an absent mapped folder now falls back to the **sole** denoised folder (two or zero
   stay an error; never guess between them).
 
+### TensorRT 11 is strongly typed only — precision is chosen at ONNX export (CRITICAL)
+torch-tensorrt 2.14 requires `tensorrt>=11.1,<11.2`, and TensorRT 11's Python bindings no longer have
+`BuilderFlag.FP16/BF16/INT8`, `OBEY/PREFER_PRECISION_CONSTRAINTS`, `NetworkDefinitionCreationFlag.EXPLICIT_BATCH`,
+`ILayer.precision` or `set_output_type` (verified in NVIDIA/TensorRT v11.1 `python/src`). A builder that probes
+those with `getattr` does not fail; it silently builds an **FP32/TF32** engine. The CP3 env resolved 11.1
+under a `<11.2` pin while the main env sat on 10.16, so it was already on that path.
+- **The engine runs in the ONNX graph's dtypes.** Export the net in fp16 (bf16 only on request), and keep
+  sensitive ops fp32 with `KeepOpsInFp32` (`bfs2/segmentation/trt_compile.py`), which writes the
+  `Cast -> Op(fp32) -> Cast` islands into the graph. Engine I/O is then fp16/bf16, so callers must cast
+  (`TRTEngineModule.forward` does).
+- **Engine plans do not cross TensorRT versions.** The `TRT_ENGINE_VERSION` / `LF_TRT_ENGINE_VERSION` cache keys
+  bump with every such change, and a plan that fails to deserialize is deleted and rebuilt, not treated
+  as "TensorRT unavailable".
+- **An fp16 export overflows any reduction whose sum can pass 65504 -- keep it in fp32 in the graph.**
+  The CP3 denoise style vector is `x / sqrt(sum(x**2))` over 256 channels: a bright tile with mean
+  activation ~16 overflows, the style becomes 0, and the whole tile is predicted with the wrong style.
+  On a real lattice stack the v2 fp16 denoise engine matched eager in its float stats (max 1.5981 vs
+  1.5972) yet bright tile-shaped regions over z 8-37 were off by up to ~20000/65535. Global stats and
+  correlation (0.999) hid it; only the per-voxel diff distribution (p99.99, count over 5000, the
+  z-range of large diffs) showed it. `_export_friendly_make_style` now upcasts the norm (`TRT_ENGINE_VERSION` 3).
+  The Cellpose 4 ViT segmentation nets do not compute a style, which is why their masks matched (IoU 0.997).
+- **An fp32 norm island can build into a pathologically slow kernel -- profile the engine, not the pipeline.**
+  The v6 label-free engines (InstanceNorm -> GroupNorm, kept fp32 by `KeepOpsInFp32`) were correct but
+  ~8x slower than eager (31 s vs 4 s per stack): Myelin fused each norm into one single-pass kernel, and the
+  five full-resolution ones took 355 of 441 ms per batch. An `IProfiler` on the execution context named them
+  at once. Writing the statistics as explicit fp32 two-stage `mean`s (`_SplitStatInstanceNorm`) built a 27 ms
+  engine (eager 79 ms); an fp16 norm did not build at all (NVRTC failure). A verification pass says nothing
+  about speed -- time the engine against eager before calling a TRT port done.
+- **cpsam (SAM ViT-L) cannot be an all-fp16 graph; export it under `torch.autocast(fp16)` instead.**
+  The v3 fp16 cpsam engine flipped the cellprob sign on 3.5% of pixels (masks at IoU 0.83-0.89) while cpdino
+  and the CP3 denoise net were fine. Pinning LayerNorm, softmax and the attention matmuls to fp32 with
+  `KeepOpsInFp32` changed nothing, and the residual stream peaks at 78, so it is not an fp16 range overflow;
+  the autocast export (fp32 graph, autocast's casts recorded) gave 0.020% at the same speed. Judge a TRT
+  segmentation engine by the cellprob sign-flip rate on real tiles against eager fp32, never by "it built".
+- **Dependabot can edit a COMMENT instead of the pin.** #790 changed `<2.13` to `<2.15` inside a
+  `pyproject.toml` comment and left the real `torch-tensorrt` requirement untouched. Read the diff, not the title.
+- **triton-windows moves with torch, never alone**: each minor pairs with one torch minor (3.7 <-> 2.12,
+  3.8 <-> 2.14). Dependabot ignores its minor bumps.
+
 ### Benchmark and scaling sessions, 2026-09-28 to 10-06: traps that each cost hours
 - **`expandable_segments` breaks CUDA under WSL2.** With `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`
   the first CUDA allocation raises `CUDA driver error: unknown error` (torch 2.12.1+cu132); native Linux
@@ -1261,6 +1300,13 @@ one PR (#578), each time while "fixing" the previous one:
   `%ERRORLEVEL%` is expanded once at parse time and reads stale.
 - **A script that overwrites a canonical file per-variant must restore it on the default
   path too**, or "default" silently runs the last variant while reporting `default`.
+
+- **`install.ps1` runs under Windows PowerShell 5.1, which does not escape `"` in native arguments.**
+  `& $python -c 'print("x")'` reaches Python as truncated code. The venv probe did this from #261 on: it
+  failed every time, `$actualPyMinor` stayed empty, and every gate keyed on it silently did nothing (the
+  cp314t Qt exclusion, fork-wheel pre-installs, mahotas), so a 3.14t install died on an unsatisfiable
+  pyside6 resolve. A pwsh 7 parse/run shows nothing -- reproduce 5.1 with `$PSNativeCommandArgumentPassing
+  = 'Legacy'`. Python passed via `-c` uses single quotes only (a test enforces it).
 
 ### Installer version resource + signing — the Windows half CI cannot see
 The Linux installer job builds an ELF and the Windows job is the only place any of this

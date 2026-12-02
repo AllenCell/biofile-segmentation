@@ -1,29 +1,23 @@
 name: Build tensorrt Wheels
 
-# Builds `tensorrt` binding wheels for Python 3.14 that NVIDIA does not publish
-# (it tops out at cp313). The BFS2 installer pre-installs these so the TensorRT
-# stack works on 3.14. Manual-only (workflow_dispatch); publishes to a BFS
-# release; print the SHA256s and pin them in bfs2_installer.py.
+# Builds the free-threaded (cp314t) `tensorrt` binding wheels that NVIDIA does
+# not publish (tensorrt-cu13-bindings ships cp313/cp314, not cp314t). The BFS2
+# installer pre-installs them on 3.14t; cp313/cp314 use NVIDIA's own wheels.
+# Manual-only (workflow_dispatch); publishes to the public wheel repo; pin the
+# printed SHA256s in TENSORRT_CP314T_SHA256 in install/bfs2_installer.py.
 #
-# This is a faithful port of the PROVEN community build
-# NevermindNilas/tensorrt-py3.14 (cp314 GIL): clone its harness (vendored NVIDIA
-# python/ bindings + scripts/make_wheel.sh), compile the pybind11 bindings
-# against the public TensorRT GA package with TRT_BUILD_ENABLE_NEW_PYTHON_FLOW=OFF
-# + TENSORRT_MODULE=tensorrt (package name `tensorrt`, declares
-# tensorrt-cu13-libs as a runtime dep), and package a bindings-only wheel.
+# The build compiles NVIDIA's own pybind11 sources (NVIDIA/TensorRT tag v11.1,
+# python/, old CMake flow: TRT_BUILD_ENABLE_NEW_PYTHON_FLOW=OFF,
+# TENSORRT_MODULE=tensorrt) against the public TensorRT 11.1 Enterprise GA
+# package and packages a bindings-only wheel that declares tensorrt-cu13-libs
+# as its runtime dep, then imports it under 3.14t as the gate. No GPU needed.
 #
-# Matrix: {cp314, cp314t} × {linux, windows}.
-#   - cp314 (GIL): the proven NevermindNilas configuration (pybind11 2.13.6) —
-#     the green baseline that validates the harness in BFS CI. The installer's
-#     cp314 pin uses the NevermindNilas mirror; this leg is a bonus/validation.
-#   - cp314t (free-threaded): the gap the installer needs. Same harness with a
-#     free-threaded interpreter + pybind11 3.0.x (first release supporting
-#     3.14/3.14t). UNVALIDATED — fail-fast is off and cp314t is continue-on-error
-#     so a cp314t failure does not block the cp314 wheels from publishing.
-#
-# No GPU needed to BUILD (headers + import libs only).
-# VERIFY on first run: the GA download URLs (NVIDIA gates them behind login) and
-# that pybind11 3.0.x links cleanly under the free-threaded ABI.
+# All build logic lives in install/wheel_builds/ (tensorrt_linux.sh,
+# tensorrt_windows.ps1, make_wheel.*), so a local build runs the same code as
+# this workflow without spending Actions minutes -- see
+# install/wheel_builds/README.md. `self_hosted: true` runs the builds on the
+# runners named by vars.LINUX_RUNNER / vars.WINDOWS_RUNNER (the test.yml
+# convention), which do not consume Actions minutes.
 
 on:
   workflow_dispatch:
@@ -31,323 +25,135 @@ on:
       trt_version:
         description: "Full TRT version (must match TENSORRT_CP314_VERSION in bfs2_installer.py)"
         required: true
-        default: "10.16.1.11"
-      trt_url_seg:
-        description: "GA download path segment (e.g. 10.16.1)"
+        default: "11.1.0.106"
+      trt_cuda:
+        description: "CUDA token in the GA package name (TensorRT-Enterprise-<ver>-...-cuda-<this>-Release-external)"
         required: true
-        default: "10.16.1"
-      trt_short:
-        description: "TRT version token for __init__ (e.g. 10.16.1)"
+        default: "13.3"
+      trt_src_ref:
+        description: "NVIDIA/TensorRT tag holding the python/ binding sources"
         required: true
-        default: "10.16.1"
-      cuda_suffix:
-        description: "GA package cuda suffix (e.g. 13.2)"
+        default: "v11.1"
+      pybind11_ref:
+        description: "pybind11 tag (3.0.x is the first with 3.14t support)"
         required: true
-        default: "13.2"
-      nm_ref:
-        description: "NevermindNilas/tensorrt-py3.14 ref to use as the build harness"
-        required: true
-        default: "main"
+        default: "v3.0.4"
+      self_hosted:
+        description: "Run the builds on vars.LINUX_RUNNER / vars.WINDOWS_RUNNER instead of GitHub-hosted runners"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   linux:
-    name: Build linux ${{ matrix.abi }}
-    runs-on: ubuntu-24.04
-    container:
-      image: nvidia/cuda:${{ inputs.cuda_suffix }}.0-devel-ubuntu24.04
-    continue-on-error: ${{ matrix.abi == 'cp314t' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - abi: cp314
-            uvpy: cpython-3.14
-            pybind11_ref: "v2.13.6"
-          - abi: cp314t
-            uvpy: cpython-3.14t
-            pybind11_ref: "v3.0.4"
+    name: Build linux cp314t
+    runs-on: ${{ inputs.self_hosted && vars.LINUX_RUNNER || 'ubuntu-24.04' }}
     env:
-      PY_MINOR: "14"
-      TRT_VER: ${{ inputs.trt_version }}
-      TRT_SHORT: ${{ inputs.trt_short }}
-      CUDA_SUFFIX: ${{ inputs.cuda_suffix }}
-      ABI: ${{ matrix.abi }}
-      TRT_TARBALL: "TensorRT-${{ inputs.trt_version }}.Linux.x86_64-gnu.cuda-${{ inputs.cuda_suffix }}.tar.gz"
-      TRT_URL: "https://developer.nvidia.com/downloads/compute/machine-learning/tensorrt/${{ inputs.trt_url_seg }}/tars/TensorRT-${{ inputs.trt_version }}.Linux.x86_64-gnu.cuda-${{ inputs.cuda_suffix }}.tar.gz"
+      TRT_VERSION: ${{ inputs.trt_version }}
+      TRT_CUDA: ${{ inputs.trt_cuda }}
+      TRT_SRC_REF: ${{ inputs.trt_src_ref }}
+      PYBIND11_REF: ${{ inputs.pybind11_ref }}
     steps:
-      - name: Base tooling
+      - name: Require a runner label for self-hosted
+        if: ${{ inputs.self_hosted && vars.LINUX_RUNNER == '' }}
         run: |
-          set -eux
-          export DEBIAN_FRONTEND=noninteractive
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            git ca-certificates wget aria2 xz-utils tar \
-            software-properties-common gnupg build-essential pkg-config
+          echo "::error::self_hosted=true but vars.LINUX_RUNNER is unset (Settings -> Variables)."
+          exit 1
 
-      - name: Clone NevermindNilas harness @ ${{ inputs.nm_ref }}
+      - uses: actions/checkout@v7
+
+      # GitHub-hosted only: the runner's single disk holds ~25 GB of SDKs we
+      # never use. Never run this on a self-hosted machine.
+      - name: Free disk (GitHub-hosted only)
+        if: ${{ !inputs.self_hosted }}
         run: |
-          set -eux
-          git clone --depth 1 --branch "${{ inputs.nm_ref }}" \
-            https://github.com/NevermindNilas/tensorrt-py3.14 src
-          test -f src/.github/scripts/make_wheel.sh
-          test -d src/python/packaging/bindings_wheel
+          df -h /
+          sudo rm -rf /opt/hostedtoolcache /usr/share/dotnet /usr/local/lib/android \
+                      /usr/share/swift /usr/local/.ghcup
+          df -h /
 
-      - name: Install CMake >= 3.27
-        run: |
-          set -eux
-          wget -q https://github.com/Kitware/CMake/releases/download/v3.27.9/cmake-3.27.9-linux-x86_64.sh
-          sh cmake-3.27.9-linux-x86_64.sh --prefix=/usr/local --exclude-subdir --skip-license
-          cmake --version
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v7
-
-      - name: Install Python ${{ matrix.abi }} (uv-managed CPython)
-        run: |
-          set -eux
-          # uv-managed CPython (python-build-standalone) avoids the Debian/
-          # deadsnakes multiarch pyconfig.h stub entirely — it ships a single,
-          # real pyconfig.h. cpython-3.14t is the free-threaded build.
-          uv python install "${{ matrix.uvpy }}"
-          BASEPY="$(uv python find "${{ matrix.uvpy }}")"
-          "$BASEPY" --version
-          echo "BASEPY=$BASEPY" >> "$GITHUB_ENV"
-          # Seeded venv (has pip) for packaging — make_wheel.sh runs `python -m pip`.
-          uv venv --seed --python "${{ matrix.uvpy }}" /opt/bvenv
-          echo "PYBIN=/opt/bvenv/bin/python" >> "$GITHUB_ENV"
-
-      - name: Download TensorRT GA (headers + import libs)
-        run: |
-          set -eux
-          cd /opt
-          df -h /opt /
-          aria2c -x16 -s16 --max-tries=10 --retry-wait=10 --timeout=60 \
-                 --max-connection-per-server=16 --continue=true \
-                 --file-allocation=none --summary-interval=10 \
-                 -o "${TRT_TARBALL}" "${TRT_URL}"
-          test "$(stat -c%s "${TRT_TARBALL}")" -gt 1000000000
-          gzip -t "${TRT_TARBALL}"
-          # Skip the multi-GB blobs not needed to compile the pybind bindings:
-          # the per-arch builder-resource .so (dlopened at engine-build time) and
-          # the static .a archives (we link the shared .so), plus data/samples/doc.
-          # Keeps the ~7.5GB tarball + extraction within the runner's ~14GB disk;
-          # delete the tarball right after to reclaim space.
-          tar -xf "${TRT_TARBALL}" \
-            --exclude='TensorRT-*/lib/libnvinfer_builder_resource*' \
-            --exclude='TensorRT-*/lib/*.a' \
-            --exclude='TensorRT-*/data' \
-            --exclude='TensorRT-*/samples' \
-            --exclude='TensorRT-*/doc'
-          rm -f "${TRT_TARBALL}"
-          df -h /opt /
-
-      - name: Fetch pybind11 ${{ matrix.pybind11_ref }}
-        run: |
-          set -eux
-          mkdir -p /opt/ext
-          git clone --depth 1 --branch "${{ matrix.pybind11_ref }}" \
-            https://github.com/pybind/pybind11 /opt/ext/pybind11
-          test -f /opt/ext/pybind11/include/pybind11/pybind11.h
-
-      - name: Stage Python headers into EXT_PATH layout
-        run: |
-          set -eux
-          # uv-managed CPython ships a single, REAL pyconfig.h (no Debian
-          # multiarch stub), so staging is a straight copy — no recursion.
-          DEST=/opt/ext/python3.14/include
-          mkdir -p "${DEST}/x86_64-linux-gnu/python3.14"
-          PYINC="$("$BASEPY" -c 'import sysconfig; print(sysconfig.get_path("include"))')"
-          test -f "${PYINC}/pyconfig.h"
-          # sanity: must be the real config (defines SIZEOF_VOID_P), not a stub
-          grep -q 'define SIZEOF_VOID_P' "${PYINC}/pyconfig.h"
-          cp -r "${PYINC}/." "${DEST}/"
-          # also place it where the old flow may probe the multiarch path
-          cp -f "${PYINC}/pyconfig.h" "${DEST}/x86_64-linux-gnu/python3.14/pyconfig.h"
-
-      - name: Configure + build bindings (CMake, old python flow)
-        run: |
-          set -eux
-          TRT="/opt/TensorRT-${TRT_VER}"
-          export EXT_PATH=/opt/ext
-          cd src/python && mkdir -p build && cd build
-          cmake .. \
-            -DTRT_BUILD_ENABLE_NEW_PYTHON_FLOW=OFF \
-            -DTENSORRT_MODULE=tensorrt \
-            -DPYTHON_MAJOR_VERSION=3 -DPYTHON_MINOR_VERSION=${PY_MINOR} \
-            -DTARGET=x86_64 -DEXT_PATH=${EXT_PATH} \
-            -DTENSORRT_ROOT=${TRT} -DTENSORRT_LIBPATH=${TRT}/lib -DTENSORRT_BUILD=${TRT}/lib \
-            -DCUDA_INCLUDE_DIRS=/usr/local/cuda/include -DONNX_INC_DIR=${TRT}/include \
-            -DCMAKE_BUILD_TYPE=Release
-          make -j"$(nproc)"
-          find . -name "tensorrt*.so" -exec ls -la {} \;
-
-      - name: Package bindings-only wheel
-        run: |
-          set -eux
-          cd src
-          "$PYBIN" -m pip install --upgrade wheel
-          PY_MINOR=14 bash .github/scripts/make_wheel.sh \
-            "$(pwd)/python/build/tensorrt/tensorrt.so" \
-            "cp314-${ABI}-linux_x86_64" \
-            "$PYBIN"
-          mkdir -p "$GITHUB_WORKSPACE/dist"
-          cp dist/*.whl "$GITHUB_WORKSPACE/dist/"
-
-      - name: Print SHA256 (pin in TENSORRT_CP314{,T}_SHA256)
-        run: sha256sum "$GITHUB_WORKSPACE"/dist/*.whl
+      # Runs tensorrt_linux.sh inside nvidia/cuda:13.2.1-devel-ubuntu24.04
+      # (docker; a self-hosted runner needs docker or podman).
+      - name: Build + smoke-import the cp314t wheel
+        run: bash install/wheel_builds/run_in_cuda_container.sh tensorrt_linux.sh
 
       - name: Upload wheel artifact
         uses: actions/upload-artifact@v7
         with:
-          name: tensorrt-linux-${{ matrix.abi }}
+          name: tensorrt-linux-cp314t
           path: dist/*.whl
           if-no-files-found: error
 
   windows:
-    name: Build windows ${{ matrix.abi }}
-    runs-on: windows-2022
-    continue-on-error: ${{ matrix.abi == 'cp314t' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - abi: cp314
-            pyver: "3.14"
-            pybind11_ref: "v2.13.6"
-          - abi: cp314t
-            pyver: "3.14t"
-            pybind11_ref: "v3.0.4"
-    env:
-      PY_MINOR: "14"
-      TRT_VER: ${{ inputs.trt_version }}
-      TRT_SHORT: ${{ inputs.trt_short }}
-      CUDA_SUFFIX: ${{ inputs.cuda_suffix }}
-      ABI: ${{ matrix.abi }}
-      TRT_ZIP: "TensorRT-${{ inputs.trt_version }}.Windows.amd64.cuda-${{ inputs.cuda_suffix }}.zip"
-      TRT_URL: "https://developer.nvidia.com/downloads/compute/machine-learning/tensorrt/${{ inputs.trt_url_seg }}/zip/TensorRT-${{ inputs.trt_version }}.Windows.amd64.cuda-${{ inputs.cuda_suffix }}.zip"
+    name: Build windows cp314t
+    runs-on: ${{ inputs.self_hosted && vars.WINDOWS_RUNNER || 'windows-2022' }}
     steps:
-      - name: Clone NevermindNilas harness @ ${{ inputs.nm_ref }}
-        run: git clone --depth 1 --branch "${{ inputs.nm_ref }}" https://github.com/NevermindNilas/tensorrt-py3.14 src
+      - name: Require a runner label for self-hosted
+        if: ${{ inputs.self_hosted && vars.WINDOWS_RUNNER == '' }}
+        shell: bash
+        run: |
+          echo "::error::self_hosted=true but vars.WINDOWS_RUNNER is unset (Settings -> Variables)."
+          exit 1
 
-      - name: Set up Python ${{ matrix.pyver }}
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+
+      # The python.org free-threaded build ships libs\python314t.lib (proven on
+      # the 10.16 build); passed to the script with -Python.
+      - name: Set up Python 3.14t
+        id: py
         uses: actions/setup-python@v7
         with:
-          python-version: "${{ matrix.pyver }}"
+          python-version: "3.14t"
 
-      - name: Install CUDA toolkit (headers for compile)
+      # GitHub-hosted only: a self-hosted machine must already have the CUDA
+      # 13.2 toolkit installed (CUDA_PATH set), like a local workstation.
+      - name: Install CUDA toolkit (GitHub-hosted only)
+        if: ${{ !inputs.self_hosted }}
         uses: Jimver/cuda-toolkit@v0.2.36
         with:
-          cuda: "${{ inputs.cuda_suffix }}.0"
+          cuda: "13.2.0"
           method: "network"
           sub-packages: '[]'
 
-      - name: Fetch pybind11 ${{ matrix.pybind11_ref }}
-        run: git clone --depth 1 --branch "${{ matrix.pybind11_ref }}" https://github.com/pybind/pybind11 "$env:RUNNER_TEMP\ext\pybind11"
-
-      - name: Download + unzip TensorRT GA
+      - name: Build + smoke-import the cp314t wheel
         shell: pwsh
+        env:
+          TRT_VERSION: ${{ inputs.trt_version }}
+          TRT_CUDA: ${{ inputs.trt_cuda }}
+          TRT_SRC_REF: ${{ inputs.trt_src_ref }}
+          PYBIND11_REF: ${{ inputs.pybind11_ref }}
+          PY_EXE: ${{ steps.py.outputs.python-path }}
         run: |
-          $ErrorActionPreference = "Stop"
-          $zip = "$env:RUNNER_TEMP\$env:TRT_ZIP"
-          Invoke-WebRequest -Uri $env:TRT_URL -OutFile $zip -MaximumRetryCount 5 -RetryIntervalSec 15
-          if ((Get-Item $zip).Length -lt 500000000) { throw "TRT zip too small" }
-          Expand-Archive -Path $zip -DestinationPath $env:RUNNER_TEMP -Force
-
-      - name: Stage Python headers/libs into EXT_PATH layout
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $base = (python -c "import sys;print(sys.base_prefix)").Trim()
-          $dest = "$env:RUNNER_TEMP\ext\python3.14"
-          New-Item -ItemType Directory -Force -Path "$dest\include\win\python3.14" | Out-Null
-          New-Item -ItemType Directory -Force -Path "$dest\lib" | Out-Null
-          Copy-Item "$base\include\*" "$dest\include\" -Recurse -Force
-          Copy-Item "$base\include\pyconfig.h" "$dest\include\win\python3.14\" -Force
-          # old flow links python3<minor>.lib; the free-threaded import lib is
-          # python3.14t.lib — copy it AS python3.14.lib so PYTHON_LIB_NAME matches.
-          $lib = Get-ChildItem "$base\libs\python3$($env:PY_MINOR)*.lib" | Select-Object -First 1
-          Copy-Item $lib.FullName "$dest\lib\python3$($env:PY_MINOR).lib" -Force
-          # ALSO keep the lib under its real name: with /DPy_GIL_DISABLED=1 (below),
-          # pyconfig.h's `#pragma comment(lib, "python314t.lib")` auto-links by that
-          # name, and both links must resolve to the same free-threaded import lib.
-          Copy-Item $lib.FullName "$dest\lib\$($lib.Name)" -Force
-
-      - name: Configure + build bindings (MSVC, old python flow)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $trt = "$env:RUNNER_TEMP/TensorRT-$env:TRT_VER" -replace '\\','/'
-          $ext = "$env:RUNNER_TEMP/ext" -replace '\\','/'
-          $cuda = "$env:CUDA_PATH" -replace '\\','/'
-          $trtmaj = $env:TRT_VER.Split('.')[0]
-          # CRITICAL for cp314t: on Windows, pyconfig.h only compiles the
-          # free-threaded ABI when the build system defines Py_GIL_DISABLED
-          # (unlike Linux, where the ft interpreter's pyconfig.h defines it
-          # itself). Without this, the pyd is a GIL-ABI binary that links
-          # python314.dll — which does not exist in a 3.14t install, so
-          # `import tensorrt` fails with "DLL load failed". That exact defect
-          # shipped in the original tensorrt-wheels-v10.16.1.11 win_amd64 asset.
-          $cxxFlags = if ($env:ABI -eq 'cp314t') { '/DPy_GIL_DISABLED=1' } else { '' }
-          New-Item -ItemType Directory -Force -Path src\python\build | Out-Null
-          cd src\python\build
-          cmake .. -G "Visual Studio 17 2022" -A x64 `
-            -DTRT_BUILD_ENABLE_NEW_PYTHON_FLOW=OFF `
-            -DTENSORRT_MODULE=tensorrt `
-            "-DPYTHON_MAJOR_VERSION=3" "-DPYTHON_MINOR_VERSION=$($env:PY_MINOR)" `
-            "-DTARGET=x86_64" "-DEXT_PATH=$ext" `
-            "-DTENSORRT_ROOT=$trt" "-DTENSORRT_LIBPATH=$trt/lib" "-DTENSORRT_BUILD=$trt/lib" `
-            "-DTENSORRT_MAJOR_VERSION=$trtmaj" `
-            "-DTRT_NVINFER_NAME=nvinfer" "-DTRT_ONNXPARSER_NAME=nvonnxparser" `
-            "-DCUDA_INCLUDE_DIRS=$cuda/include" "-DONNX_INC_DIR=$trt/include" `
-            "-DCMAKE_CXX_FLAGS=$cxxFlags" `
-            -DCMAKE_BUILD_TYPE=Release
-          cmake --build . --config Release -- /m
-
-      - name: Package bindings-only wheel
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $realWs = $env:GITHUB_WORKSPACE
-          cd src
-          python -m pip install --upgrade pip wheel
-          # cmake's old flow emits the binding as tensorrt.dll on Windows (not .pyd).
-          $pyd = Get-ChildItem -Recurse python\build -Include tensorrt.dll,tensorrt.pyd | Select-Object -First 1
-          if (-not $pyd) { throw "binding module (tensorrt.dll/.pyd) not found under python\build" }
-          $env:PY_MINOR = "14"
-          # make_wheel.ps1 resolves the harness via $env:GITHUB_WORKSPACE\python — point
-          # it at the cloned harness (src/), since BFS isn't checked out at the root.
-          $env:GITHUB_WORKSPACE = (Get-Location).Path
-          & ".github\scripts\make_wheel.ps1" -Module $pyd.FullName -Tag "cp314-$env:ABI-win_amd64"
-          New-Item -ItemType Directory -Force "$realWs\dist" | Out-Null
-          Copy-Item dist\*.whl "$realWs\dist\"
-
-      - name: Print SHA256 (pin in TENSORRT_CP314{,T}_SHA256)
-        shell: bash
-        run: sha256sum "$GITHUB_WORKSPACE"/dist/*.whl
+          ./install/wheel_builds/tensorrt_windows.ps1 -TrtVersion $env:TRT_VERSION -TrtCuda $env:TRT_CUDA `
+            -TrtSrcRef $env:TRT_SRC_REF -Pybind11Ref $env:PYBIND11_REF -Python $env:PY_EXE
 
       - name: Upload wheel artifact
         uses: actions/upload-artifact@v7
         with:
-          name: tensorrt-windows-${{ matrix.abi }}
+          name: tensorrt-windows-cp314t
           path: dist/*.whl
           if-no-files-found: error
 
   publish:
     needs: [linux, windows]
-    # Publish whatever wheels built, even if one OS leg failed — the Windows
-    # wheels shouldn't be held hostage by a Linux build failure (and vice versa).
-    # fail_on_unmatched_files below still fails the job if NOTHING built.
+    # Publish whatever wheels built, even if one OS leg failed -- the Windows
+    # wheel shouldn't be held hostage by a Linux build failure (and vice versa).
+    # publish_wheels.sh still fails the job if NOTHING built.
     if: ${{ always() }}
     runs-on: ubuntu-latest
-    # contents: write is no longer needed — this job publishes to the PUBLIC
-    # wheel repo with WHEELS_REPO_PAT, not to this one. GITHUB_TOKEN only has
-    # to read the build artifacts.
+    # GITHUB_TOKEN only reads the build artifacts; the upload goes to the PUBLIC
+    # wheel repo with WHEELS_REPO_PAT (contents:write on derekthirstrup/bfs2-wheels).
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@v7
+
       - name: Download built wheels
         uses: actions/download-artifact@v8
         with:
@@ -355,29 +161,16 @@ jobs:
           pattern: tensorrt-*
           merge-multiple: true
 
-      - name: Print SHA256 for pinning
-        run: sha256sum dist/*.whl
-
-      # Publishes to the PUBLIC wheel host, not this repo. The installer
-      # downloads these anonymously on end-user machines (and install.sh has no
-      # bundled-wheel fallback at all), so a release on this private repo is
-      # undeliverable — see PUBLIC_WHEEL_REPO in install/bfs2_installer.py.
-      # Cross-repo publishing needs a PAT with contents:write on
-      # derekthirstrup/bfs2-wheels; GITHUB_TOKEN cannot write to another repo.
-      - name: Publish wheels to release
-        uses: softprops/action-gh-release@v3
-        with:
-          repository: derekthirstrup/bfs2-wheels
-          token: ${{ secrets.WHEELS_REPO_PAT }}
-          # cp314t pin uses this release (TENSORRT_CP314T_RELEASE); the cp314
-          # wheel here is a proven-harness bonus (installer cp314 uses the mirror).
-          tag_name: tensorrt-wheels-v${{ inputs.trt_version }}
-          name: tensorrt prebuilt wheels v${{ inputs.trt_version }} (cp314 / cp314t)
-          body: |
-            Prebuilt `tensorrt` binding wheels for Python 3.14 (cp314 + cp314t,
-            linux + windows; bindings-only — pulls tensorrt-cu13-libs from
-            pypi.nvidia.com). Faithful port of NevermindNilas/tensorrt-py3.14.
-            Pin the cp314t SHA256s above into TENSORRT_CP314T_SHA256 in
-            install/bfs2_installer.py.
-          files: dist/*.whl
-          fail_on_unmatched_files: true
+      # The installer downloads these anonymously on end-user machines (and
+      # install.sh has no bundled-wheel fallback), so a release on this private
+      # repo is undeliverable -- see PUBLIC_WHEEL_REPO in install/bfs2_installer.py.
+      # --clobber: a dispatch re-publishes this version's assets on purpose
+      # (re-pin TENSORRT_CP314T_SHA256 afterwards).
+      - name: Publish wheels to release (prints SHA256s)
+        env:
+          GH_TOKEN: ${{ secrets.WHEELS_REPO_PAT }}
+          TRT_VERSION: ${{ inputs.trt_version }}
+        run: |
+          shopt -s nullglob
+          wheels=(dist/*.whl)
+          bash install/wheel_builds/publish_wheels.sh --clobber "tensorrt-wheels-v${TRT_VERSION}" "${wheels[@]}"
