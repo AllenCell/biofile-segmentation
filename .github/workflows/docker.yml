@@ -234,9 +234,18 @@ jobs:
             while read -r ref; do
               podman rmi "$ref" >/dev/null || echo "::warning::kept $ref (in use by a container)"
             done
-          # No global `podman image prune`: it would also delete other projects'
-          # untagged images on this workstation. Removing an image's last tag already
-          # removes its own untagged parent layers.
+          # Removing a tag does NOT remove the untagged layers `build --layers` commits
+          # for every Dockerfile step: after the 2.40.0 and 2.41.0 builds ~40 of them
+          # (three ~54 GB chains plus ~22 GB near-copies of the final image) held
+          # ~200 GB, and 2.42.0 failed this check at 28 GB free. Prune the untagged
+          # images that nothing references. `until=72h` leaves the newest build's
+          # layers and anything recent from other projects on this workstation alone,
+          # and a layer the kept image still builds on is never removed. Each pass
+          # only removes the tip of a chain, so repeat until a pass removes nothing.
+          for _ in $(seq 1 20); do
+            pruned=$(podman image prune -f --filter until=72h | wc -l)
+            [ "$pruned" -gt 0 ] || break
+          done
           free_gb=$(df -BG --output=avail "$store" | tail -n 1 | tr -dc '0-9')
           echo "podman store $store: ${free_gb} GB free after cleanup (kept ${newest:-none})"
           if [ "$free_gb" -lt "$MIN_FREE_GB" ]; then

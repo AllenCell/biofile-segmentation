@@ -15,25 +15,25 @@
 # there is nothing authoritative to copy it from.
 
 # Core scientific computing
-numpy==2.5.4
+numpy==2.5.5
 pandas==3.1.1
 scipy==1.18.1
 scikit-image==0.26.0
 scikit-learn==1.9.1
 
 # Image I/O
-opencv-python-headless==5.0.0.93
+opencv-python-headless==5.1.0.95
 bioio==3.7.1
 bioio-base==3.6.0
 bioio-nd2==2.6.0
 bioio-ome-tiff==1.5.0
 bioio-dv==1.2.0
 mrc==0.4.0
-bioio-ome-zarr==3.8.1
+bioio-ome-zarr==3.9.1
 bioio-tifffile==1.3.1
-tifffile==2026.11.12
+tifffile==2026.11.16
 imagecodecs==2026.11.11
-ImageIO==2.38.1
+ImageIO==2.38.2
 nd2==0.12.0
 pylibCZIrw==6.1.0
 roifile==2026.11.6
@@ -63,25 +63,25 @@ matplotlib==3.11.2
 click==8.5.1
 tqdm==4.70.1
 psutil==7.2.2
-pyyaml==6.0.3
+pyyaml==6.0.4
 requests==2.34.2
 
 # Pydantic for data validation
-pydantic==2.14.3
-pydantic_core==2.50.4
+pydantic==2.14.4
+pydantic_core==2.50.5
 
 # CLI
 fire==0.7.1
 
 # Service + analytics runtime deps for critical endpoint tests
-fastapi==0.162.7
+fastapi==0.165.0
 uvicorn==0.54.0
-duckdb==2.0.0
+duckdb==2.0.1
 
 # Interactive Data Viewer (Dash dashboard) - pywebview omitted (GUI-only, not
 # importable headless; gated behind lazy import in dashboard/launch.py).
 plotly==7.1.0
-dash==4.5.0
+dash==4.5.1
 # Polished Data Viewer UI deps (DMC 2.x / Mantine 8, icons, ag-grid table,
 # draggable/resizable panel grid). Pure-Python, importable headless so CI can
 # test the analytics helpers. Pins track install/requirements/locked/* — the
@@ -113,7 +113,7 @@ natsort==8.4.0
 pillow==13.0.0
 packaging==26.3
 rich==15.0.0
-typer==0.29.1
+typer==0.29.2
 joblib==1.6.0
 
 # Feature extraction
