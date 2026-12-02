@@ -1,11 +1,11 @@
-# Third-party software notices — BFS2 2.40.0
+# Third-party software notices — BFS2 2.41.0
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
-Generated: 2026-11-07  
-Third-party packages: **260**
+Generated: 2026-11-11  
+Third-party packages: **261**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=260 sha256=ea8a716eec5d7a7a697a227e6d4b2d2b671ac1eff297bebe7a4ed3773ab48f7a options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=261 sha256=9f00dff4106579c2ceaf82a8874fcf7a9f41210ff777ed8a01a8156372269ecd options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -55,7 +55,7 @@ release, it will be provided on request.
 
 - rangehttpserver 1.4.0 — <https://github.com/danvk/RangeHTTPServer/>
 
-### Apache-2.0  (31)
+### Apache-2.0  (32)
 
 - aiobotocore 3.10.0 — <https://github.com/aio-libs/aiobotocore>
 - aiosignal 1.4.0 — declared as "Apache 2.0" — <https://gitter.im/aio-libs/Lobby>
@@ -67,8 +67,9 @@ release, it will be provided on request.
 - fire 0.7.1 — <https://github.com/google/python-fire>
 - frozenlist 1.8.0 — <https://matrix.to/#/#aio-libs:matrix.org>
 - google-crc32c 1.9.0 — <https://github.com/googleapis/python-crc32c>
-- importlib_metadata 10.1.0 — <https://github.com/python/importlib_metadata>
+- importlib_metadata 10.2.0 — <https://github.com/python/importlib_metadata>
 - janus 2.0.0 — declared as "Apache 2" — <https://gitter.im/aio-libs/Lobby>
+- lazy-importer 0.1.0
 - monai 1.6.1 — declared as "Apache License 2.0" — <https://project-monai.github.io/>
 - msgpack 1.2.4 — <https://msgpack.org/>
 - multidict 7.2.1 — <https://github.com/aio-libs/multidict>
@@ -83,7 +84,7 @@ release, it will be provided on request.
 - segment-anything 1.0 — not declared by the package; read from <https://pypi.org/project/segment-anything/1.0/>
 - sortedcontainers 2.4.0 — declared as "Apache 2.0" — <http://www.grantjenks.com/docs/sortedcontainers/>
 - streamlit 1.67.0 — <https://streamlit.io>
-- tornado 6.6 — <https://github.com/tornadoweb/tornado>
+- tornado 6.6.1 — <https://github.com/tornadoweb/tornado>
 - tzdata 2026.6 — <https://github.com/python/tzdata>
 - watchdog 7.1.0 — <https://github.com/gorakhargosh/watchdog/>
 - xarray 2026.9.0 — <https://xarray.dev/>
@@ -105,11 +106,11 @@ release, it will be provided on request.
 
 - cryptography 50.0.2 — <https://github.com/pyca/cryptography>
 
-### BSD (clause count not declared)  (38)
+### BSD (clause count not declared)  (37)
 
 - altair 6.3.0 — declared as "BSD License" — <https://github.com/vega/altair>
 - antlr4-python3-runtime 4.9.3 — declared as "BSD" — <http://www.antlr.org>
-- bioio 3.7.0 — declared as "BSD License" — <https://github.com/bioio-devs/bioio>
+- bioio 3.7.1 — declared as "BSD License" — <https://github.com/bioio-devs/bioio>
 - bioio-base 3.6.0 — declared as "BSD License" — <https://github.com/bioio-devs/bioio-base>
 - cachey 0.2.1 — declared as "BSD" — <http://github.com/dask/cachey/>
 - cellpose 4.2.1.1 — declared as "BSD" — <https://github.com/MouseLand/cellpose>
@@ -138,7 +139,6 @@ release, it will be provided on request.
 - s3fs 2026.9.0 — declared as "BSD" — <http://github.com/fsspec/s3fs/>
 - scikit-image 0.26.0 — declared as "BSD License" — <https://scikit-image.org>
 - scipy 1.18.1 — declared as "BSD License" — <https://scipy.org/>
-- semver 3.1.0 — declared as "BSD License" — <https://github.com/python-semver/python-semver>
 - sympy 1.14.0 — declared as "BSD" — <https://github.com/sympy/sympy>
 - tinycss2 1.5.1 — declared as "BSD License" — <https://www.courtbouillon.org/tinycss2>
 - torchvision 0.29.2+cu134 — declared as "BSD" — <https://github.com/pytorch/vision>
@@ -156,7 +156,7 @@ release, it will be provided on request.
 - tblib 3.2.2 — <https://github.com/ionelmc/python-tblib>
 - wrapt 2.5.2 — <https://github.com/GrahamDumpleton/wrapt>
 
-### BSD-3-Clause  (58)
+### BSD-3-Clause  (59)
 
 - app-model 0.5.1 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/app-model>
 - click 8.5.1 — <https://github.com/pallets/click/>
@@ -205,11 +205,12 @@ release, it will be provided on request.
 - resource-backed-dask-array 0.1.0 — <https://github.com/tlambert03/resource-backed-dask-array>
 - roifile 2026.11.6 — <https://github.com/cgohlke/roifile/issues>
 - scikit-learn 1.9.1 — <https://scikit-learn.org>
+- semver 3.1.1 — <https://github.com/python-semver/python-semver>
 - sse-starlette 3.7.0 — <https://github.com/sysid/sse-starlette>
 - starlette 1.10.0 — <https://github.com/Kludex/starlette>
 - superqt 0.9.1 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/superqt>
 - threadpoolctl 3.8.0 — <https://github.com/joblib/threadpoolctl>
-- tifffile 2026.10.15 — <https://github.com/cgohlke/tifffile/issues>
+- tifffile 2026.11.8 — <https://github.com/cgohlke/tifffile/issues>
 - toolz 1.2.0 — <https://github.com/pytoolz/toolz>
 - uvicorn 0.54.0 — <https://uvicorn.dev/>
 - vispy 0.17.0 — <http://vispy.org>
@@ -263,7 +264,7 @@ release, it will be provided on request.
 ### MIT  (94)
 
 - aioitertools 0.13.0 — <https://aioitertools.omnilib.dev/en/latest/changelog.html>
-- annotated-doc 0.0.5 — <https://github.com/fastapi/annotated-doc>
+- annotated-doc 0.0.6 — <https://github.com/fastapi/annotated-doc>
 - annotated-types 0.8.0 — <https://github.com/annotated-types/annotated-types>
 - anyio 4.16.0 — <https://anyio.readthedocs.io/en/latest/>
 - array-api-compat 1.16.0 — <https://data-apis.org/array-api-compat/>
@@ -293,8 +294,8 @@ release, it will be provided on request.
 - duckdb 2.0.0 — declared as "MIT License" — <https://github.com/duckdb/duckdb-python>
 - elementpath 5.1.4 — <https://github.com/sissaschool/elementpath>
 - executing 2.3.0 — <https://github.com/alexmojaki/executing>
-- fastapi 0.162.2 — <https://github.com/fastapi/fastapi>
-- filelock 4.2.9 — <https://github.com/tox-dev/filelock>
+- fastapi 0.162.4 — <https://github.com/fastapi/fastapi>
+- filelock 4.2.10 — <https://github.com/tox-dev/filelock>
 - fonttools 4.68.0 — <http://github.com/fonttools/fonttools>
 - geff 1.4.0.1.3 — <https://github.com/live-image-tracking-tools/geff>
 - geff-spec 1.3.1 — <https://github.com/live-image-tracking-tools/geff>
@@ -309,7 +310,7 @@ release, it will be provided on request.
 - logistro 2.0.1 — not declared by the package; read from <https://github.com/geopozo/logistro/blob/v2.0.1/LICENSE> — <https://github.com/geopozo/logistro>
 - magicgui 0.10.2 — <https://github.com/pyapp-kit/magicgui>
 - mahotas 1.4.19 — <https://luispedro.org/software/mahotas>
-- markdown-it-py 4.2.0 — declared as "MIT License" — <https://github.com/executablebooks/markdown-it-py>
+- markdown-it-py 4.3.0 — declared as "MIT License" — <https://github.com/executablebooks/markdown-it-py>
 - mcp 2.3.0 — <https://modelcontextprotocol.io>
 - mcp-types 2.3.0 — <https://modelcontextprotocol.io>
 - mdurl 0.1.2 — declared as "MIT License" — <https://github.com/executablebooks/mdurl>
@@ -318,18 +319,18 @@ release, it will be provided on request.
 - natsort 8.4.0 — <https://github.com/SethMMorton/natsort>
 - numcodecs 0.17.1 — <https://github.com/zarr-developers/numcodecs>
 - ome-types 0.7.0 — <https://github.com/imaging-formats/ome-types>
-- ome-zarr-models 1.8.1 — declared as "MIT License" — <https://github.com/ome-zarr-models/ome-zarr-models-py>
+- ome-zarr-models 1.9.0 — declared as "MIT License" — <https://github.com/ome-zarr-models/ome-zarr-models-py>
 - parso 0.8.7 — <https://github.com/davidhalter/parso>
 - pip 26.3 — <https://pip.pypa.io/>
 - platformdirs 4.14.5 — <https://github.com/tox-dev/platformdirs>
 - plotly 7.1.0 — <https://plotly.com/python/>
 - proxy_tools 0.1.0 — <http://github.com/jtushman/proxy_tools>
 - pure_eval 0.2.4 — <http://github.com/alexmojaki/pure_eval>
-- pydantic 2.12.5 — <https://github.com/pydantic/pydantic>
+- pydantic 2.14.3 — <https://github.com/pydantic/pydantic>
 - pydantic-extra-types 2.11.1 — <https://github.com/pydantic/pydantic-extra-types>
 - pydantic-settings 2.16.2 — <https://github.com/pydantic/pydantic-settings>
 - pydantic-zarr 0.10.0 — <https://github.com/zarr-developers/pydantic-zarr>
-- pydantic_core 2.41.5 — <https://github.com/pydantic/pydantic-core>
+- pydantic_core 2.50.4 — <https://github.com/pydantic>
 - PyJWT 2.15.1 — <https://github.com/jpadilla/pyjwt>
 - pyparsing 3.3.3 — <https://github.com/pyparsing/pyparsing/>
 - pyproject_hooks 1.3.3 — <https://github.com/pypa/pyproject-hooks>
@@ -346,7 +347,7 @@ release, it will be provided on request.
 - tomli_w 1.2.0 — declared as "MIT License" — <https://github.com/hukkin/tomli-w>
 - transformnd 0.9.2 — <https://github.com/clbarnes/transformnd>
 - truststore 0.10.5 — <https://github.com/sethmlarson/truststore>
-- typer 0.28.0 — <https://github.com/fastapi/typer>
+- typer 0.29.0 — <https://github.com/fastapi/typer>
 - typing-inspection 0.4.5 — <https://github.com/pydantic/typing-inspection>
 - urllib3 2.8.0 — <https://github.com/urllib3/urllib3>
 - validators 0.36.0 — <https://python-validators.github.io/validators>
@@ -359,7 +360,7 @@ release, it will be provided on request.
 
 ### MIT OR AFL-2.1  (1)
 
-- simplejson 4.2.0 — <https://github.com/simplejson/simplejson>
+- simplejson 4.3.0 — <https://github.com/simplejson/simplejson>
 
 ### MIT OR Apache-2.0  (1)
 
@@ -1383,7 +1384,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### annotated-doc 0.0.5 — licenses/LICENSE
+### annotated-doc 0.0.6 — licenses/LICENSE
 
 ```text
 The MIT License (MIT)
@@ -1723,7 +1724,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### bioio 3.7.0 — licenses/LICENSE
+### bioio 3.7.1 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -4175,7 +4176,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### fastapi 0.162.2 — licenses/LICENSE
+### fastapi 0.162.4 — licenses/LICENSE
 
 ```text
 The MIT License (MIT)
@@ -4201,7 +4202,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### filelock 4.2.9 — licenses/LICENSE
+### filelock 4.2.10 — licenses/LICENSE
 
 ```text
 MIT License
@@ -6351,7 +6352,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### importlib_metadata 10.1.0 — licenses/LICENSE
+### importlib_metadata 10.2.0 — licenses/LICENSE
 
 ```text
 Apache License
@@ -7222,6 +7223,213 @@ to indicate the copyright and license terms:
 #------------------------------------------------------------------------------
 ```
 
+### lazy-importer 0.1.0 — licenses/LICENSE
+
+```text
+
+                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "[]"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright [yyyy] [name of copyright owner]
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+```
+
 ### lazy-loader 0.6 — licenses/LICENSE.md
 
 ```text
@@ -7503,7 +7711,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### markdown-it-py 4.2.0 — licenses/LICENSE
+### markdown-it-py 4.3.0 — licenses/LICENSE
 
 ```text
 MIT License
@@ -7529,7 +7737,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### markdown-it-py 4.2.0 — licenses/LICENSE.markdown-it
+### markdown-it-py 4.3.0 — licenses/LICENSE.markdown-it
 
 ```text
 Copyright (c) 2014 Vitaly Puzrin, Alex Kocharin.
@@ -13635,7 +13843,7 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### ome-zarr-models 1.8.1 — licenses/LICENSE
+### ome-zarr-models 1.9.0 — licenses/LICENSE
 
 ```text
 Copyright 2024 ome-zarr-models-py developers.
@@ -26173,7 +26381,7 @@ LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
 OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### pydantic 2.12.5 — licenses/LICENSE
+### pydantic 2.14.3 — licenses/LICENSE
 
 ```text
 The MIT License (MIT)
@@ -26265,7 +26473,7 @@ Redistribution and use in source and binary forms, with or without modification,
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS “AS IS” AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### pydantic_core 2.41.5 — licenses/LICENSE
+### pydantic_core 2.50.4 — licenses/LICENSE
 
 ```text
 The MIT License (MIT)
@@ -31894,7 +32102,7 @@ Public License instead of this License.  But first, please read
    limitations under the License.
 ```
 
-### semver 3.1.0 — licenses/LICENSE.txt
+### semver 3.1.1 — licenses/LICENSE.txt
 
 ```text
 Copyright (c) 2013, Konstantine Rybnikov
@@ -31979,7 +32187,7 @@ For the latest licensing terms and conditions, see https://www.qt.io/terms-condi
 For further information use the contact form at https://www.qt.io/contact-us.
 ```
 
-### simplejson 4.2.0 — licenses/LICENSE.txt
+### simplejson 4.3.0 — licenses/LICENSE.txt
 
 ```text
 simplejson is dual-licensed software. It is available under the terms
@@ -34077,7 +34285,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### tifffile 2026.10.15 — licenses/LICENSE
+### tifffile 2026.11.8 — licenses/LICENSE
 
 ```text
 BSD-3-Clause license
@@ -38160,7 +38368,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### tornado 6.6 — licenses/LICENSE
+### tornado 6.6.1 — licenses/LICENSE
 
 ```text
 
@@ -38482,7 +38690,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### typer 0.28.0 — licenses/LICENSE
+### typer 0.29.0 — licenses/LICENSE
 
 ```text
 The MIT License (MIT)

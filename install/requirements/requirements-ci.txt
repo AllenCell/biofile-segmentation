@@ -23,7 +23,7 @@ scikit-learn==1.9.1
 
 # Image I/O
 opencv-python-headless==5.0.0.93
-bioio==3.7.0
+bioio==3.7.1
 bioio-base==3.6.0
 bioio-nd2==2.6.0
 bioio-ome-tiff==1.4.1
@@ -31,7 +31,7 @@ bioio-dv==1.2.0
 mrc==0.4.0
 bioio-ome-zarr==3.8.1
 bioio-tifffile==1.3.1
-tifffile==2026.10.15
+tifffile==2026.11.8
 imagecodecs==2026.10.10
 ImageIO==2.38.1
 nd2==0.12.0
@@ -67,14 +67,14 @@ pyyaml==6.0.3
 requests==2.34.2
 
 # Pydantic for data validation
-pydantic==2.12.5
-pydantic_core==2.41.5
+pydantic==2.14.3
+pydantic_core==2.50.4
 
 # CLI
 fire==0.7.1
 
 # Service + analytics runtime deps for critical endpoint tests
-fastapi==0.162.2
+fastapi==0.162.4
 uvicorn==0.54.0
 duckdb==2.0.0
 
@@ -112,7 +112,7 @@ natsort==8.4.0
 pillow==13.0.0
 packaging==26.3
 rich==15.0.0
-typer==0.28.0
+typer==0.29.0
 joblib==1.6.0
 
 # Feature extraction
