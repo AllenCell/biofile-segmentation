@@ -1277,6 +1277,140 @@ def scenes_present_in_file(
     return declared_scenes
 
 
+# Stage positions closer than this are one position: the clustering in
+# ``RemoteND2Reader._parse_position_arrays`` assumes no more drift than this
+# within a Z-stack.
+STAGE_DRIFT_TOLERANCE_UM = 1.0
+
+
+def stacks_cycle_through_positions(
+    x_um: np.ndarray, y_um: np.ndarray, frames_per_stack: int, declared_scenes: int
+) -> bool | None:
+    """Whether the stage positions show the stacks cycling through all ``declared_scenes`` positions.
+
+    A run stored T -> position -> Z puts stack ``k`` at position ``k % S``: the
+    stack ``S`` later is the same position one timepoint on, and every stack in
+    between is another position. A part of a split acquisition holds whole
+    positions, so its consecutive stacks are one position at successive
+    timepoints. A count of position clusters cannot tell the two apart, because
+    each cluster is matched against a position's FIRST stack: drift that adds up
+    over the run (1.1 um per timepoint is enough) opens a new cluster at every
+    timepoint, and one position reads as six. The distance between two stacks a
+    fixed number of stacks apart only holds the drift between those two.
+
+    Returns True when stacks fewer than ``S`` apart are typically farther apart
+    than :data:`STAGE_DRIFT_TOLERANCE_UM` and than twice the typical distance
+    between stacks ``S`` apart (the positions recur every ``S`` stacks; the
+    factor keeps jitter on one position from reading as a cycle), and every two
+    of the ``S`` phases (stacks ``k % S``) are that far apart too.
+
+    Returns False only on evidence of whole positions: stacks fewer than ``S``
+    apart typically within the tolerance (one position, stack after stack), or
+    no nearer to each other than stacks ``S`` apart (the stage never comes
+    back, as on one position drifting).
+
+    Returns None when the positions cannot say: one declared position, fewer
+    than two whole stacks, no stack ``S`` later to compare with, no recorded
+    position at the distances compared or at some phase, positions that recur
+    but not clearly beyond the drift (two positions 2 um apart drifting 1.1 um
+    per timepoint), or two phases at one place (one position whose stage
+    jitters with period ``S``; each typical distance pools several pairs of
+    phases, so it does not show this).
+    """
+    if declared_scenes < 2 or frames_per_stack <= 0:
+        return None
+    n_stacks = min(len(x_um), len(y_um)) // frames_per_stack
+    starts = np.arange(n_stacks) * frames_per_stack
+    sx, sy = x_um[starts], y_um[starts]
+
+    def typical_distance(lag: int) -> float | None:
+        d = np.hypot(sx[lag:] - sx[:-lag], sy[lag:] - sy[:-lag])
+        d = d[~np.isnan(d)]
+        return float(np.median(d)) if d.size else None
+
+    distances = [typical_distance(lag) for lag in range(1, min(declared_scenes, n_stacks))]
+    shorter = [d for d in distances if d is not None]
+    if not shorter:
+        return None
+    between_positions = min(shorter)
+    if between_positions <= STAGE_DRIFT_TOLERANCE_UM:
+        return False
+    if n_stacks <= declared_scenes:
+        return None
+    same_position = typical_distance(declared_scenes)
+    if same_position is None:
+        return None
+    if same_position >= between_positions:
+        return False
+    floor = max(STAGE_DRIFT_TOLERANCE_UM, 2 * same_position)
+    if between_positions <= floor:
+        return None
+    cycles = n_stacks // declared_scenes
+    px = sx[: cycles * declared_scenes].reshape(cycles, declared_scenes)
+    py = sy[: cycles * declared_scenes].reshape(cycles, declared_scenes)
+    recorded = ~(np.isnan(px) | np.isnan(py))
+    if not recorded.any(axis=0).all():
+        return None
+    phase_x = np.nanmedian(np.where(recorded, px, np.nan), axis=0)
+    phase_y = np.nanmedian(np.where(recorded, py, np.nan), axis=0)
+    gaps = np.hypot(phase_x[:, None] - phase_x, phase_y[:, None] - phase_y)
+    if gaps[np.triu_indices(declared_scenes, 1)].min() <= floor:
+        return None
+    return True
+
+
+def complete_timepoints_in_file(
+    declared_scenes: int,
+    num_timepoints: int,
+    num_z: int,
+    channel_factor: int,
+    frames_present: int,
+    positions_cycle: bool | None,
+) -> int | None:
+    """Timepoints a multi-timepoint acquisition stopped early completed at EVERY position, else None.
+
+    Frames are stored time-outer -- T, then position, then Z (see
+    ``RemoteND2Reader._get_frame_index``) -- so a run stopped early loses the
+    tail of its LAST TIMEPOINT, not whole positions. Reconciling the short count
+    by dropping scenes (:func:`scenes_present_in_file`, which divides by
+    ``T * Z`` frames per scene) is only right when there is one timepoint; with
+    more, it keeps every timepoint and re-slices the stacks, so each reported
+    scene walks across all the positions. A 3-position, 103-timepoint run short
+    one plane read as 2 scenes, and scene 0 got stacks 0, 2, 4, ... --
+    positions 0, 2, 1, 0, ...
+
+    Returns ``frames_present // frames_per_timepoint``: the incomplete last
+    timepoint is dropped, the same floor the reader applies to a truncated Z
+    group and to an inferred timepoint count, so every (t, scene) it reports is
+    a full stack at that scene's position.
+
+    Returns None -- leave the count to :func:`scenes_present_in_file` -- when the
+    count is unknown or already consistent, when there is a single timepoint
+    (both layouts agree then), when not even one timepoint of every position is
+    present, and when the file is a part of a split acquisition: one that holds
+    fewer positions than it declares. That is read from ``positions_cycle``,
+    :func:`stacks_cycle_through_positions` over the frames present, which is
+    False when the stacks do not cycle through every declared position. When
+    the stage positions cannot say (None), the file is taken to be a split part
+    only when its frames are whole scenes, the one shape a split part can have.
+    """
+    frames_per_stack = num_z * channel_factor
+    frames_per_timepoint = declared_scenes * frames_per_stack
+    if num_timepoints <= 1 or frames_per_timepoint <= 0 or frames_present <= 0:
+        return None
+    if frames_present >= num_timepoints * frames_per_timepoint:
+        return None
+    complete = frames_present // frames_per_timepoint
+    if complete == 0:
+        return None
+    if positions_cycle is None:
+        if frames_present % (num_timepoints * frames_per_stack) == 0:
+            return None
+    elif not positions_cycle:
+        return None
+    return complete
+
+
 def count_valid_positions(item_valid: Any, declared: int) -> int:
     """Number of XY positions NIS actually acquired, per the loop's ``pItemValid``.
 
@@ -1712,6 +1846,8 @@ class RemoteND2Reader:
 
         self._loop_order = []
         self._loop_counts = {}
+        # Per-frame stage X/Y of the frames present, kept by _parse_position_arrays.
+        self._stage_xy: tuple[np.ndarray, np.ndarray] | None = None
         # A loop whose type we recognise as real but do not map to an axis
         # (PolarLoop, CustomLoop, ...). Tracked separately from _loop_counts so
         # such a file is never mistaken for an unfinalized stub, whose defining
@@ -1940,23 +2076,86 @@ class RemoteND2Reader:
             # not readable by any code path, so trimming to what exists loses nothing
             # and keeps every consumer (preview, scene picker, per-scene expansion)
             # agreeing with the file.
+            #
+            # Except when the file is one multi-timepoint run stopped early: frames
+            # are stored T -> position -> Z, so what is missing is the tail of the
+            # last timepoint, and the count to cut is T, not the scenes.
+            frames_present = self._frames_present()
+            positions_cycle = (
+                stacks_cycle_through_positions(*self._stage_xy, self.num_z * channel_factor, self.num_scenes)
+                if self._stage_xy is not None
+                else None
+            )
+            complete_timepoints = complete_timepoints_in_file(
+                self.num_scenes,
+                self.num_timepoints,
+                self.num_z,
+                channel_factor,
+                frames_present,
+                positions_cycle,
+            )
+            if complete_timepoints is not None:
+                partial_frames = frames_present % (self.num_scenes * self.num_z * channel_factor)
+                logger.warning(
+                    f"{Path(getattr(self, 'url', '<unknown>')).name}: the acquisition stopped after "
+                    f"{complete_timepoints} of {self.num_timepoints} timepoints. The file holds "
+                    f"{frames_present} frames"
+                    + (
+                        f" (its header says {self.sequence_count}; the chunkmap lists only {frames_present})"
+                        if frames_present < self.sequence_count
+                        else ""
+                    )
+                    + f": {complete_timepoints} complete timepoints of {self.num_scenes} positions x "
+                    f"{self.num_z * channel_factor} frames"
+                    + (
+                        f", plus {partial_frames} frames of timepoint {complete_timepoints + 1}, which is "
+                        f"dropped so that every position has a full stack at every timepoint"
+                        if partial_frames
+                        else ""
+                    )
+                    + f". Reporting {complete_timepoints} timepoints of all {self.num_scenes} positions."
+                    + (
+                        f" Its stage positions do not confirm that the stacks cycle through the positions "
+                        f"({'inconclusive' if self._stage_xy is not None else 'none recorded'}). If it is "
+                        f"instead a part of a split acquisition that holds whole positions, the scenes show "
+                        f"one field of view at different timepoints: check that every scene shows its own."
+                        if positions_cycle is None
+                        else ""
+                    )
+                )
+                self.num_timepoints = complete_timepoints
             frames_per_scene = self.num_timepoints * self.num_z * channel_factor
             actual_scenes = scenes_present_in_file(
                 self.num_scenes,
                 self.num_timepoints,
                 self.num_z,
                 channel_factor,
-                self.sequence_count,
+                frames_present,
             )
             if actual_scenes != self.num_scenes:
+                # With several timepoints, dropping scenes is right only for a file
+                # that holds whole positions (a part of a split acquisition), which
+                # the stage positions confirm by showing its stacks do not cycle
+                # through every declared position.
+                split_part_unconfirmed = self.num_timepoints > 1 and positions_cycle is not False
                 logger.warning(
                     f"Correcting num_scenes from {self.num_scenes} to {actual_scenes} "
-                    f"(sequence_count={self.sequence_count}, frames_per_scene={frames_per_scene})"
+                    f"(sequence_count={self.sequence_count}, frames_present={frames_present}, "
+                    f"frames_per_scene={frames_per_scene})"
                     + (
                         " — the file declares more positions than it contains, which is "
                         "normal for an interrupted acquisition or one split across "
                         "several .nd2 parts."
                         if scenes_from_loop
+                        else ""
+                    )
+                    + (
+                        f" Its stage positions do not confirm that it holds whole positions "
+                        f"({f'{scenes_from_positions} seen' if scenes_from_positions else 'none recorded'}). "
+                        f"If it is instead one {self.num_scenes}-position timelapse stopped early, "
+                        f"each scene mixes positions: check that every scene shows one field of "
+                        f"view at its first and last timepoint."
+                        if split_part_unconfirmed
                         else ""
                     )
                 )
@@ -2095,8 +2294,12 @@ class RemoteND2Reader:
 
                 if len(times) >= 2:
                     # Calculate interval from first two timepoints
-                    # Note: frames per timepoint = num_scenes * num_z
-                    frames_per_t = self.num_scenes * self.num_z if self.num_scenes > 1 else self.num_z
+                    # Note: frames per timepoint = num_scenes * num_z (* channels when
+                    # each channel is its own frame)
+                    channels_are_separate = self.component_count < self.num_channels and self.num_channels > 1
+                    frames_per_t = (self.num_scenes * self.num_z if self.num_scenes > 1 else self.num_z) * (
+                        self.num_channels if channels_are_separate else 1
+                    )
 
                     if len(times) > frames_per_t:
                         # Time of first frame of second timepoint minus first frame of first timepoint
@@ -2588,12 +2791,25 @@ class RemoteND2Reader:
 
         logger.debug(f"Estimated well IDs: {self.estimated_well_ids}")
 
+    def _frames_present(self) -> int:
+        """Frames this file can serve: ``uiSequenceCount``, capped at the image frames its chunkmap lists.
+
+        A stopped acquisition can declare frames it never wrote: one real file's
+        header says 94,244 while its chunkmap lists 93,851, and a frame absent
+        from the chunkmap cannot be read.
+        """
+        listed = sum(1 for key in self._chunkmap if key.startswith(b"ImageDataSeq|"))
+        if listed and self.sequence_count > 0:
+            return min(self.sequence_count, listed)
+        return self.sequence_count
+
     def _parse_position_arrays(self) -> tuple[int | None, int | None]:
         """Parse CustomData|X/Y/Z! arrays to determine Z-slices and scenes.
 
         ND2 files store per-frame position data in these arrays. By analyzing
         when positions change, we can determine:
-        - Z-slices: Number of frames before XY position changes
+        - Z-slices: Number of frames before XY position changes, per channel
+          when channels are stored as separate frames
         - Scenes: Number of unique XY position clusters
 
         Also populates:
@@ -2625,15 +2841,22 @@ class RemoteND2Reader:
             y_data = read_nd2_chunk(self._file, offset)
             y_arr = np.frombuffer(y_data, dtype=np.float64)
 
+            # NIS sizes these arrays for the PLANNED frame count and zero-fills the
+            # entries a stopped run never acquired, which would otherwise cluster
+            # as a phantom position at (0, 0).
+            n_frames = self._frames_present()
+            if n_frames > 0:
+                x_arr, y_arr = x_arr[:n_frames], y_arr[:n_frames]
+
             if len(x_arr) == 0 or len(y_arr) == 0:
                 return None, None
+            self._stage_xy = (x_arr, y_arr)
 
             # Cluster scene positions by distance (handles stage drift without
             # rounding that can merge distinct nearby positions).
             # IMPORTANT: Preserve order of first occurrence (acquisition order).
             # Assumes < 1 µm stage drift during Z-stack acquisition (typical for
             # well-equilibrated motorized stages; < 0.25 µm/hour observed drift).
-            DRIFT_TOLERANCE_UM = 1.0
             unique_xy_ordered: list[tuple[float, float]] = []
             scene_assignments: list[int] = []
 
@@ -2647,7 +2870,7 @@ class RemoteND2Reader:
                 # Find closest existing cluster
                 matched = False
                 for idx, (cx, cy) in enumerate(unique_xy_ordered):
-                    if ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5 < DRIFT_TOLERANCE_UM:
+                    if ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5 < STAGE_DRIFT_TOLERANCE_UM:
                         scene_assignments.append(idx)
                         matched = True
                         break
@@ -2662,7 +2885,16 @@ class RemoteND2Reader:
             # Find Z-slices by detecting scene transitions
             transitions = np.where(np.diff(scene_assignments) != 0)[0] + 1
             if len(transitions) > 0:
-                num_z = transitions[0]  # Frames before first scene change
+                # The frames before the first position change are one whole stack.
+                # With channels stored as separate frames (T -> S -> C -> Z) that is
+                # every channel's Z, and every caller multiplies the channel factor
+                # back in, so report Z alone.
+                frames_per_stack = int(transitions[0])
+                channels_are_separate = self.component_count < self.num_channels and self.num_channels > 1
+                if channels_are_separate and frames_per_stack % self.num_channels == 0:
+                    num_z = frames_per_stack // self.num_channels
+                else:
+                    num_z = frames_per_stack
             else:
                 # No scene transitions - either single scene or all same position
                 if num_scenes == 1:

@@ -676,6 +676,8 @@ class TestParseTimeInterval:
         reader.num_timepoints = num_timepoints
         reader.num_scenes = num_scenes
         reader.num_z = num_z
+        reader.num_channels = 1
+        reader.component_count = 1
         return reader
 
     def test_reads_dperiod_from_ulooppars(self):
@@ -1201,6 +1203,7 @@ class TestParsePositionArrays:
         reader.num_scenes = num_scenes
         reader.num_channels = num_channels
         reader.component_count = component_count
+        reader.sequence_count = 0
         reader.scene_positions = []
         reader.scene_names = []
         reader.estimated_well_ids = []
