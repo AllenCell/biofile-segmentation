@@ -20,7 +20,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal, cast, get_args
 
 from bfs2.utils.path_utils import is_url_path
 
@@ -35,6 +35,7 @@ __all__ = [
     "ClassificationRequest",
     "PluginsRequest",
     "NullModelRequest",
+    "BOUNDARY_MODES",
     "PROJECTION_TYPES",
     "TRACK_COLOR_MODES",
     "MONTAGE_TYPES",
@@ -60,6 +61,14 @@ def _generate_analysis_id() -> str:
     """Generate a unique analysis identifier."""
     return f"analysis_{uuid.uuid4().hex[:12]}"
 
+
+#: How mask harmonization treats nuclear voxels outside their matched cell: keep
+#: them, shave them off the nucleus, reassign them to the neighbouring cell's
+#: nucleus, or grow the cell over them (``expand_cells``). CSV and CLI values are
+#: checked against this tuple because the harmonizer used to skip any name it did
+#: not know, so an unsupported mode ran as "none" while the log named the mode.
+BoundaryMode = Literal["none", "shave", "reassign", "expand_cells"]
+BOUNDARY_MODES: tuple[BoundaryMode, ...] = get_args(BoundaryMode)
 
 #: Reductions the Max Projection export can apply along Z. Each name is also the
 #: numpy function the exporter calls, so the two cannot drift apart.
@@ -515,7 +524,7 @@ class SegmentationRequest(BaseRequest):
 
     # Mask harmonization
     relabel_mode: Literal["cell_by_nuclei", "nuclei_by_cell", "nuclei_by_cell_expand", "none"] = "cell_by_nuclei"
-    boundary_mode: Literal["none", "shave", "reassign"] = "none"
+    boundary_mode: BoundaryMode = "none"
     keep_unmatched: bool = False  # Keep cells without nuclei overlap (assign new IDs)
     ensure_sequential: bool = True  # Relabel to sequential IDs for CellProfiler
 

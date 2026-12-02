@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from bfs2.utils.batch_logger import BatchProcessingLogger
 
 from bfs2.config.params_io import get_param
+from bfs2.types.requests import BOUNDARY_MODES, as_literal
 from bfs2.utils.path_utils import safe_path_exists, win_safe_path
 from bfs2.utils.timer import performance_timer
 
@@ -1432,7 +1433,9 @@ def harmonize_nuclei_cell_masks_fast(
     relabel_mode : str, optional
         How to match masks: "cell_by_nuclei" or "nuclei_by_cell"
     boundary_mode : str, optional
-        Boundary handling mode
+        One of ``BOUNDARY_MODES``: "none", "shave" or "reassign" (trim or move nuclear
+        voxels outside their cell), or "expand_cells" (grow each matched cell over its
+        nucleus; nuclei are unchanged). Anything else raises ``ValueError``.
     keep_unmatched : bool, optional
         If True, keep cells without nuclei overlap
     ensure_sequential : bool, optional
@@ -1447,6 +1450,7 @@ def harmonize_nuclei_cell_masks_fast(
     cyto_masks : np.ndarray
         Harmonized cytoplasm masks
     """
+    as_literal(boundary_mode, BOUNDARY_MODES, field="boundary_mode")
     if relabel_mode == "none":
         logger.info("Mask harmonization disabled (relabel_mode=none)")
         return nuclei_masks, cyto_masks
@@ -1678,6 +1682,10 @@ def harmonize_nuclei_cell_masks_fast(
         logger.info(f"Applying boundary mode '{boundary_mode}' (GPU)...")
         nuclei_masks, cyto_masks = _apply_boundary_mode_gpu(nuclei_masks, cyto_masks, boundary_mode)
 
+    elif boundary_mode == "expand_cells":
+        cyto_masks, expansion = expand_cells_to_nuclei(nuclei_masks, cyto_masks)
+        logger.info(f"Cell boundary expansion: {expansion}")
+
     # Compact labels to a contiguous 1..N range when requested (default). Both masks
     # are remapped through ONE shared LUT so matched nuclei/cyto IDs stay aligned.
     if ensure_sequential:
@@ -1701,6 +1709,34 @@ def harmonize_nuclei_cell_masks_fast(
     )
 
     return nuclei_masks, cyto_masks
+
+
+def expand_cells_to_nuclei(nuclei_masks: np.ndarray, cyto_masks: np.ndarray) -> tuple[np.ndarray, dict[str, int]]:
+    """Contain matched nuclei without modifying them or inventing cells for unmatched nuclei.
+
+    Inputs already share label IDs. Only nuclear voxels outside their assigned
+    cell change. Neighbor-cell transfers are counted separately from growth into
+    background so expansion cannot hide a boundary conflict in an evaluation.
+    """
+    if nuclei_masks.shape != cyto_masks.shape:
+        raise ValueError("Nuclear and cell masks must share a registered grid")
+    cells = cyto_masks.astype(np.result_type(nuclei_masks.dtype, cyto_masks.dtype), copy=True)
+    present = np.zeros(max(int(nuclei_masks.max()), int(cells.max())) + 1, dtype=bool)
+    present[np.unique(cells)] = True
+    present[0] = False
+    changed_ids: set[int] = set()
+    audit = {"added_background_voxels": 0, "reassigned_neighbor_voxels": 0, "unmatched_nuclear_voxels": 0}
+    for start in range(0, len(cells), 8):
+        n, c = nuclei_masks[start : start + 8], cells[start : start + 8]
+        matched = present[n]
+        changed = matched & (n != c)
+        audit["added_background_voxels"] += int(np.count_nonzero(changed & (c == 0)))
+        audit["reassigned_neighbor_voxels"] += int(np.count_nonzero(changed & (c > 0)))
+        audit["unmatched_nuclear_voxels"] += int(np.count_nonzero((n > 0) & ~matched))
+        changed_ids.update(int(i) for i in np.unique(n[changed]))
+        c[changed] = n[changed]
+    audit["adjusted_cells"] = len(changed_ids)
+    return cells, audit
 
 
 def _apply_boundary_mode(
@@ -2584,7 +2620,11 @@ def run_segmentation(
     )
 
     relabel_mode = params.get("seg_relabel_mode", "cell_by_nuclei")
-    boundary_mode = params.get("seg_boundary_mode", "none")
+    # Validated, not read raw: harmonization used to skip any mode it did not know, so a
+    # typo or a mode this build lacks ran as "none". Blank means "none", as in the CLI.
+    boundary_mode = as_literal(
+        str(params.get("seg_boundary_mode") or "").strip() or "none", BOUNDARY_MODES, field="boundary_mode"
+    )
     keep_unmatched = params.get("seg_keep_unmatched", "False").lower() == "true"
     ensure_sequential = params.get("seg_ensure_sequential", "True").lower() == "true"
     filter_cyto_by_nuclei_enabled = params.get("seg_filter_cyto_by_nuclei", "False").lower() == "true"
@@ -5898,6 +5938,7 @@ def validate_segmentation_config(params: dict[str, Any], input_dir: str | Path |
     - ROI source channel index is a plausible (non-negative) integer when
       channel-based ROI detection is enabled.
     - Label-free model dir/variant exist when label-free input is used.
+    - ``seg_boundary_mode`` is one of ``BOUNDARY_MODES``.
 
     Raises
     ------
@@ -5970,6 +6011,12 @@ def validate_segmentation_config(params: dict[str, Any], input_dir: str | Path |
             variant = str(params.get("lf_model_variant") or params.get("label_free_model_variant") or "").strip()
             if variant and not safe_path_exists(Path(lf_dir) / variant):
                 problems.append(f"Label-free model variant '{variant}' not found under '{lf_dir}'.")
+
+    boundary_mode = str(params.get("seg_boundary_mode") or "").strip() or "none"
+    if boundary_mode not in BOUNDARY_MODES:
+        problems.append(
+            f"seg_boundary_mode={boundary_mode!r} is not a recognised value. Expected one of: {', '.join(BOUNDARY_MODES)}."
+        )
 
     if problems:
         raise ValueError(

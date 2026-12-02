@@ -1427,7 +1427,7 @@ DEFAULT_PARAMS = [
         "Parameter": "seg_boundary_mode",
         "Value": "none",
         "Stage": "segment",
-        "Description": "Nuclei boundary handling: shave, reassign, none",
+        "Description": "Boundary handling: shave nuclei, reassign nuclei, expand_cells to contain matched nuclei, none",
     },
     {
         "Parameter": "seg_keep_unmatched",

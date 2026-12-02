@@ -67,6 +67,7 @@ from .config.stages import (
     PROJECT_SCOPED_STAGES,
 )
 from .types import (
+    BOUNDARY_MODES,
     ClassificationRequest,
     FeatureRequest,
     LabelFreeTrainingRequest,
@@ -5558,11 +5559,7 @@ class BFS2CLI:
                         ),
                         boundary_mode=as_literal(
                             optional_param("seg_boundary_mode", default="none") or "none",
-                            (
-                                "none",
-                                "shave",
-                                "reassign",
-                            ),
+                            BOUNDARY_MODES,
                             field="boundary_mode",
                         ),
                         keep_unmatched=optional_param_bool("seg_keep_unmatched", default=False),
@@ -5692,11 +5689,7 @@ class BFS2CLI:
                     ),
                     boundary_mode=as_literal(
                         optional_param("seg_boundary_mode", default="none") or "none",
-                        (
-                            "none",
-                            "shave",
-                            "reassign",
-                        ),
+                        BOUNDARY_MODES,
                         field="boundary_mode",
                     ),
                     keep_unmatched=optional_param_bool("seg_keep_unmatched", default=False),

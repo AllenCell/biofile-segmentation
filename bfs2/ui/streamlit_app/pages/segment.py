@@ -917,6 +917,7 @@ def render_input_model_settings(params: dict):
                 "none": "No boundary adjustment",
                 "shave": "Shave nuclei to cell bounds",
                 "reassign": "Reassign to neighbors",
+                "expand_cells": "Expand cells to contain nuclei",
             }
             sm.selectbox(
                 "Nuclei Boundary Handling",
@@ -927,6 +928,8 @@ def render_input_model_settings(params: dict):
                 help=(
                     "**shave**: Remove nuclei voxels that extend outside their cell mask. "
                     "**reassign**: Transfer protruding nuclei voxels to neighboring cell's nucleus. "
+                    "**expand_cells**: Grow each matched cell over the rest of its nucleus, taking those voxels "
+                    "from background or a neighboring cell; nuclei are unchanged and unmatched nuclei get no cell. "
                     "Useful when nuclei segmentation extends beyond cell boundaries."
                 ),
             )
