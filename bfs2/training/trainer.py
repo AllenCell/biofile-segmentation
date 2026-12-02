@@ -28,6 +28,7 @@ from bfs2.training.class_filter import (
     parse_class_rules,
 )
 from bfs2.training.dataset import SourcePair, collect_pairs, load_pair_volumes
+from bfs2.training.flows import labels_to_training_flows
 from bfs2.training.sampling import (
     build_wanted_index,
     candidates_for_volume,
@@ -717,6 +718,11 @@ def finetune(
         models_dir = output_root / "models"
         models_dir.mkdir(parents=True, exist_ok=True)
 
+        # Precompute the flow targets so train_seg skips its own, whose gradients leak across
+        # touching nuclei (see bfs2/training/flows.py). The label lists stay masks for the AP eval.
+        train_flows = labels_to_training_flows(train_labels, device=cp_device)
+        test_flows = labels_to_training_flows(test_labels, device=cp_device) if test_labels else None
+
         # Reclaim GPU memory used by flow generation before the first training matmul.
         try:
             import torch
@@ -730,9 +736,9 @@ def finetune(
             model_path, train_losses, test_losses = train.train_seg(
                 model.net,
                 train_data=train_data,
-                train_labels=train_labels,
+                train_labels=train_flows,
                 test_data=test_data or None,
-                test_labels=test_labels or None,
+                test_labels=test_flows,
                 channel_axis=None,
                 batch_size=request.batch_size,
                 n_epochs=request.n_epochs,
