@@ -63,7 +63,7 @@ from .channel_utils import (
 )
 from .percentile_stretch import compute_background_noise_floor, preprocess_flow_volume, preprocess_stitched_volume
 from .postprocessing import filter_single_slice_objects, fix_plane_disconnected_fragments
-from .roi_detection import detect_multi_roi_smart, detect_roi_smart
+from .roi_detection import detect_multi_roi_smart, detect_roi_smart, roi_time_budget
 
 logger = logging.getLogger(__name__)
 
@@ -2905,6 +2905,14 @@ def run_segmentation(
     # is a no-op at the current default and only disables the GPU path when set
     # False. Empty-safe via get_param.
     gpu_roi_detection = get_param(params, "seg_gpu_roi", True)
+    # seg_roi_timeout seconds (0 = no limit) for ROI detection; past it, seg_skip_roi_if_slow segments the whole
+    # volume instead of waiting for the remaining stages (the CPU 3-D components can take over an hour).
+    roi_timeout = float(get_param(params, "seg_roi_timeout", 0.0))
+    if not math.isfinite(roi_timeout):
+        raise ValueError(
+            f"seg_roi_timeout must be a finite number of seconds (0 = no limit); got {params.get('seg_roi_timeout')!r}"
+        )
+    skip_roi_if_slow = bool(get_param(params, "seg_skip_roi_if_slow", True))
 
     # Filtering parameters
     enable_filtering = params.get("seg_obj_filtering", "False").lower() == "true"
@@ -3738,6 +3746,8 @@ def run_segmentation(
                 roi_top_z_include_margin=roi_top_z_include_margin,
                 multi_roi_enable=bool(multi_roi_enable),
                 gpu_roi_detection=bool(gpu_roi_detection),
+                roi_timeout=roi_timeout,
+                skip_roi_if_slow=skip_roi_if_slow,
                 relabel_mode=relabel_mode,
                 boundary_mode=boundary_mode,
                 keep_unmatched=keep_unmatched,
@@ -3813,7 +3823,10 @@ def run_segmentation(
         # below would turn a missing threshold into a silent whole-volume run.
         roi_manual_threshold = roi_manual_threshold_from_params(params, roi_method)
         try:
-            with performance_timer("roi_detection", scene=_perf_scene, timepoint=_perf_tp, method=roi_method):
+            with (
+                performance_timer("roi_detection", scene=_perf_scene, timepoint=_perf_tp, method=roi_method),
+                roi_time_budget(roi_timeout, skip_roi_if_slow),
+            ):
                 # Select the correct volume for ROI detection based on GUI setting.
                 # Volumes are loaded as separate 3D arrays (nuclei_vol, cyto_vol),
                 # so we pick the one matching seg_roi_source_channel_index.

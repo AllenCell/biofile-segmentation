@@ -1332,6 +1332,21 @@ def render_roi_settings(params: dict):
             min_value=0,
         )
 
+        sm.number_input(
+            "ROI Timeout (s)",
+            "seg_roi_timeout",
+            default=0,
+            min_value=0,
+            help="Time budget for ROI detection, checked before each expensive stage; 0 = no limit",
+        )
+
+        sm.checkbox(
+            "Skip ROI If Slow",
+            "seg_skip_roi_if_slow",
+            default=True,
+            help="Past the timeout, segment the whole volume instead of finishing ROI detection (off: only warn)",
+        )
+
         sm.checkbox(
             "Save ROI Visualization",
             "seg_save_roi_visualization",

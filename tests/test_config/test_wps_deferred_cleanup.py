@@ -8,8 +8,7 @@ Covers the config-side of the approved deferred plans:
   ``test_cli.TestCLIParameterParsing.test_tracking_params_csv_matches_gui_defaults``)
   must still hold.
 * WPS-M-SEG1 — dead/orphan segmentation keys removed from the registry and the
-  segment collector: ``seg_roi_timeout``, ``seg_skip_roi_if_slow``,
-  ``seg_roi_temporal_smoothing``, ``seg_roi_smoothing_window``,
+  segment collector: ``seg_roi_temporal_smoothing``, ``seg_roi_smoothing_window``,
   ``seg_write_async``, ``seg_io_max_workers``, ``seg_resize_method``,
   ``seg_merged_min_volume``, ``seg_merged_max_volume``,
   ``seg_merged_reseg_method``, and the orphan ``seg_merged_threshold`` (a
@@ -53,8 +52,6 @@ _REMOVED_REGISTRY_KEYS = [
     # WPS-cleanups (postprocess)
     "post_selected_channels",
     # WPS-M-SEG1 (segmentation removals)
-    "seg_roi_timeout",
-    "seg_skip_roi_if_slow",
     "seg_roi_temporal_smoothing",
     "seg_roi_smoothing_window",
     "seg_write_async",
@@ -82,6 +79,8 @@ _REMOVED_REGISTRY_KEYS = [
 # over-broad delete catching a near-named neighbor.
 _KEPT_REGISTRY_KEYS = [
     "seg_gpu_roi",  # WIRED (M-SEG1 group A)
+    "seg_roi_timeout",  # re-registered once roi_detection.roi_time_budget read it
+    "seg_skip_roi_if_slow",
     "seg_use_gpu_filtering",  # WIRED (M-SEG1 group F)
     "seg_merged_volume_threshold",  # consumed merge threshold
     "zatt_stream_write",  # neighbor of the removed zatt orphans
@@ -175,8 +174,6 @@ class TestRegistryRemovals:
 @pytest.mark.unit
 class TestSegmentCollectorRemovals:
     _SEG_REMOVED = [
-        "seg_roi_timeout",
-        "seg_skip_roi_if_slow",
         "seg_roi_temporal_smoothing",
         "seg_roi_smoothing_window",
         "seg_write_async",

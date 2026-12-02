@@ -1865,6 +1865,18 @@ DEFAULT_PARAMS = [
     },
     {"Parameter": "seg_gpu_roi", "Value": "True", "Stage": "segment", "Description": "Use GPU for ROI detection"},
     {
+        "Parameter": "seg_roi_timeout",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "ROI detection time budget in seconds, checked before each expensive stage (0 = no limit)",
+    },
+    {
+        "Parameter": "seg_skip_roi_if_slow",
+        "Value": "True",
+        "Stage": "segment",
+        "Description": "Past seg_roi_timeout, skip the rest of ROI detection and segment the whole volume (else only warn)",
+    },
+    {
         "Parameter": "seg_save_roi_visualization",
         "Value": "False",
         "Stage": "segment",

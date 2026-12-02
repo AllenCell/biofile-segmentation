@@ -27,8 +27,7 @@ from bfs2.config.params_io import ensure_default_params, get_param, load_params_
 # with the canonical default the runner reads it under (mirrors DEFAULT_PARAMS /
 # collector key names on main).
 #
-# The unwired ROI/merge/IO knobs (seg_roi_timeout, seg_skip_roi_if_slow,
-# seg_roi_temporal_smoothing, seg_roi_smoothing_window, seg_merged_threshold,
+# The unwired ROI/merge/IO knobs (seg_roi_temporal_smoothing, seg_roi_smoothing_window, seg_merged_threshold,
 # seg_merged_min_volume, seg_merged_max_volume, seg_merged_reseg_method,
 # seg_resize_method, seg_write_async, seg_io_max_workers) had no non-UI consumer
 # and were removed from DEFAULT_PARAMS, so they are no longer asserted here.
