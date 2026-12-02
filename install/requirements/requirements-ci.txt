@@ -36,7 +36,7 @@ imagecodecs==2026.10.10
 ImageIO==2.38.1
 nd2==0.12.0
 pylibCZIrw==6.1.0
-roifile==2026.9.22
+roifile==2026.11.6
 
 # Zarr and OME support
 zarr==3.4.2
@@ -74,7 +74,7 @@ pydantic_core==2.41.5
 fire==0.7.1
 
 # Service + analytics runtime deps for critical endpoint tests
-fastapi==0.162.0
+fastapi==0.162.2
 uvicorn==0.54.0
 duckdb==2.0.0
 
