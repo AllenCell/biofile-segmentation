@@ -5,7 +5,7 @@
 # never be updated in the .exe installer but missed in the shell installer.
 #
 # GitHub hosts for BFS-repo releases (freethreaded, tensorrt cp314t,
-# torch-tensorrt, mahotas) are deliberately NOT generated: they are rewritten
+# mahotas) are deliberately NOT generated: they are rewritten
 # between derekthirstrup/BFS and AllenCell/biofile-segmentation on every mirror
 # sync, so a generated copy would be flipped back and break --check.
 # shellcheck shell=sh
@@ -17,9 +17,7 @@ BFS_PYLIBCZIRW_CP314_VERSION="6.1.0+py314.fork"
 BFS_OPENCV_CP314_RELEASE="https://github.com/derekthirstrup/opencv-python/releases/download/v5.0.0.93%2Bpy314"
 BFS_OPENCV_CP314T_VERSION="5.0.0.93"
 BFS_OPENCV_CP314T_LINUX_PLATFORM_TAG="manylinux_2_38_x86_64.manylinux_2_39_x86_64"
-BFS_TENSORRT_CP314_VERSION="11.1.0.106"
-BFS_TORCH_TENSORRT_VERSION="2.14.0"
-BFS_TORCH_TENSORRT_LINUX_PLATFORM_TAG="manylinux_2_39_x86_64"
+BFS_TENSORRT_CP314_VERSION="11.4.0.106"
 BFS_CENTROSOME_VERSION="1.3.3"
 BFS_CENTROSOME_LINUX_PLATFORM_TAG="manylinux_2_34_x86_64.manylinux_2_39_x86_64"
 BFS_CENTROSOME_CP313_LINUX_PLATFORM_TAG="manylinux2014_x86_64.manylinux_2_17_x86_64"
@@ -37,10 +35,8 @@ bfs_fork_sha() {
         "PYLIBCZIRW_CP314T_SHA256|macosx_11_0_arm64") echo "8021104e058307b1e29a19acbbb3cfa4449c3cfc5b47e9157d7b7db70d4336d0" ;;
         "OPENCV_CP314T_SHA256|win_amd64") echo "995bd4dd1757dcbdc115a8846802e8069022dc9ec19767b92d066c2cf4dc7af7" ;;
         "OPENCV_CP314T_SHA256|manylinux_2_38_x86_64.manylinux_2_39_x86_64") echo "aa1fd5be64ce66c049e7d7dc77f6e61c87677ecb058a212c2ebb3d64bfba2171" ;;
-        "TENSORRT_CP314T_SHA256|linux_x86_64") echo "e575da12bf525077afcc579283ae6069ea61ddafbeef3a7dd983eb871c927ca9" ;;
-        "TENSORRT_CP314T_SHA256|win_amd64") echo "4a6e79b5410e7e22bdb0995de48456baa48d5a6b1cf940b33b07150db34be5bf" ;;
-        "TORCH_TENSORRT_SHA256_cp314t|manylinux_2_39_x86_64") echo "433d324f14ca81f98bdbfe20e4b3c87170b3491855774f99b3973a042cd93892" ;;
-        "TORCH_TENSORRT_SHA256_cp314t|win_amd64") echo "51d77e435ab78938782796eede0636d533b5c831513bc739471d3ddd5a9f4684" ;;
+        "TENSORRT_CP314T_SHA256|linux_x86_64") echo "" ;;
+        "TENSORRT_CP314T_SHA256|win_amd64") echo "" ;;
         "CENTROSOME_SHA256_cp313|win_amd64") echo "3f5eb5a260c828a5a5f71175048d2ddff608ce4ad0de3b5bc8b84b3942fb6417" ;;
         "CENTROSOME_SHA256_cp313|manylinux2014_x86_64.manylinux_2_17_x86_64") echo "7bd5502a7443b3c314bae0e440dcf41f999be324f217e670d42609fd353c86be" ;;
         "CENTROSOME_SHA256_cp314|win_amd64") echo "ca1851309fa0b30cef2d05297b8e8c4bb489aeee75a0b9ce413b20f3e9945379" ;;

@@ -187,6 +187,49 @@ def test_compile_rebuilds_a_cached_plan_this_tensorrt_cannot_load(tmp_path: Path
 
 
 @pytest.mark.unit
+def test_compile_falls_back_to_onnx_builder_when_torch_tensorrt_fails_to_load(tmp_path: Path, monkeypatch):
+    """Test that a torch_tensorrt whose binary cannot load (OSError) falls back to the ONNX/TRT builder.
+
+    A torch-tensorrt 2.14 left in a torch 2.15 env raises OSError (undefined symbol
+    in libtorchtrt.so) on import, not ImportError.
+    """
+    import builtins
+
+    builds: list[Path] = []
+    real_import = builtins.__import__
+
+    def failing_import(name, *args, **kwargs):
+        if name == "torch_tensorrt":
+            raise OSError("libtorchtrt.so: undefined symbol: _ZN3c1015report_overflowEPKc")
+        return real_import(name, *args, **kwargs)
+
+    def fake_build(onnx_path, plan_path, roi_size, max_batch_size, vram_mb=12000):
+        builds.append(plan_path)
+        plan_path.parent.mkdir(parents=True, exist_ok=True)
+        plan_path.write_bytes(b"new")
+
+    monkeypatch.delitem(sys.modules, "torch_tensorrt", raising=False)
+    monkeypatch.setattr(builtins, "__import__", failing_import)
+    monkeypatch.setitem(sys.modules, "tensorrt", types.ModuleType("tensorrt"))
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: None)
+    monkeypatch.setattr(lf_trt_compile, "_should_use_torch_tensorrt", lambda: True)
+    monkeypatch.setattr(lf_trt_compile, "_prepare_model_for_export", lambda m: m)
+    monkeypatch.setattr(lf_trt_compile, "_export_onnx_3d", lambda *a, **k: None)
+    monkeypatch.setattr(lf_trt_compile, "_build_trt_engine_3d", fake_build)
+    monkeypatch.setattr(lf_trt_compile, "LFTRTEngineModule", _FakeLFEngine)
+    monkeypatch.setattr(lf_trt_compile, "_verify_trt_engine_3d", lambda *a, **k: (True, dict.fromkeys(_STATS, 0.0)))
+
+    roi = [4, 8, 8]
+    plan = tmp_path / lf_trt_compile._gpu_cache_subdir(0) / lf_trt_compile._plan_filename(roi, "fp16", "dynunet", 1)
+
+    engine = lf_trt_compile.compile_lf_model_trt(_TinyUNet(), ["nuclei"], {"roi_size": roi}, tmp_path)
+
+    assert isinstance(engine, _FakeLFEngine)
+    assert builds == [plan]
+
+
+@pytest.mark.unit
 def test_torch_tensorrt_compile_passes_only_options_2_14_still_has(tmp_path: Path, monkeypatch):
     """Test that the Dynamo path drops options torch-tensorrt 2.14 no longer accepts.
 

@@ -99,8 +99,8 @@ jobs:
         run: pip install pyinstaller certifi truststore
 
       - name: Stage prebuilt dependency wheels for bundling
-        # mahotas, centrosome (cp_measure deps) and the cp314t TensorRT stack
-        # (tensorrt bindings + torch-tensorrt) have no PyPI wheel at the ABIs we ship, so
+        # mahotas, centrosome (cp_measure deps) and the cp314t TensorRT
+        # bindings have no PyPI wheel at the ABIs we ship, so
         # the installer downloads a prebuilt one at runtime — which 404s on
         # end-user machines because the wheel-release repo isn't public. Bundle
         # the wheels into the installer instead. Fetch with the workflow token
@@ -113,8 +113,8 @@ jobs:
         # Linux installer needs the manylinux one too — hence the per-package
         # runner filter rather than a blanket `if: runner.os == 'Windows'`.
         #
-        # The TensorRT stack (tensorrt bindings + torch-tensorrt) ships upstream
-        # cp313/cp314 wheels, so only the BFS-built cp314t wheels are staged.
+        # The TensorRT bindings ship upstream cp313/cp314 wheels, so only the
+        # BFS-built cp314t wheels are staged.
         #
         # The free-threaded set (zstandard/duckdb/numcodecs/centrosome cp314t) is
         # staged for the same reason.
@@ -177,8 +177,6 @@ jobs:
               "derekthirstrup/opencv-python|v{OPENCV_CP314T_VERSION}+py314|opencv_python_headless-*-cp314-cp314t-win_amd64.whl|Windows" \
               "derekthirstrup/bfs2-wheels|tensorrt-wheels-v{TENSORRT_CP314_VERSION}|tensorrt-*-cp314-cp314t-win_amd64.whl|Windows" \
               "derekthirstrup/bfs2-wheels|tensorrt-wheels-v{TENSORRT_CP314_VERSION}|tensorrt-*-cp314-cp314t-linux_x86_64.whl|Linux" \
-              "derekthirstrup/bfs2-wheels|torch-tensorrt-wheels-v{TORCH_TENSORRT_VERSION}|torch_tensorrt-*-cp314-cp314t-win_amd64.whl|Windows" \
-              "derekthirstrup/bfs2-wheels|torch-tensorrt-wheels-v{TORCH_TENSORRT_VERSION}|torch_tensorrt-*-cp314-cp314t-manylinux*.whl|Linux" \
               "derekthirstrup/bfs2-wheels|freethreaded-wheels-v1|zstandard-*-cp314-cp314t-win_amd64.whl|Windows" \
               "derekthirstrup/bfs2-wheels|freethreaded-wheels-v1|zstandard-*-cp314-cp314t-manylinux*.whl|Linux" \
               "derekthirstrup/bfs2-wheels|freethreaded-wheels-v1|duckdb-*-cp314-cp314t-win_amd64.whl|Windows" \

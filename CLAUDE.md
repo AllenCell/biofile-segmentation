@@ -591,12 +591,27 @@ under a `<11.2` pin while the main env sat on 10.16, so it was already on that p
   at once. Writing the statistics as explicit fp32 two-stage `mean`s (`_SplitStatInstanceNorm`) built a 27 ms
   engine (eager 79 ms); an fp16 norm did not build at all (NVRTC failure). A verification pass says nothing
   about speed -- time the engine against eager before calling a TRT port done.
-- **cpsam (SAM ViT-L) cannot be an all-fp16 graph; export it under `torch.autocast(fp16)` instead.**
-  The v3 fp16 cpsam engine flipped the cellprob sign on 3.5% of pixels (masks at IoU 0.83-0.89) while cpdino
-  and the CP3 denoise net were fine. Pinning LayerNorm, softmax and the attention matmuls to fp32 with
-  `KeepOpsInFp32` changed nothing, and the residual stream peaks at 78, so it is not an fp16 range overflow;
-  the autocast export (fp32 graph, autocast's casts recorded) gave 0.020% at the same speed. Judge a TRT
-  segmentation engine by the cellprob sign-flip rate on real tiles against eager fp32, never by "it built".
+- **fp16 engine errors changed published masks (Figs 2/4) and none raised (v5).**
+  - **cpsam: SAM's neck `LayerNorm2d` overflows in fp16, on TensorRT 11.1 AND 11.4.** It is hand-written
+    `mean`/`pow(2)`/`sqrt`, not `F.layer_norm`, so pinning LayerNorm did nothing. Raw dim tokens deviate by 434
+    and 434^2 = 188k > 65504, so the token collapsed to the bias: 66 nuclei where fp32 finds 9 (cpsam_v2 on 11.4:
+    118 where it finds 20). 11.4's builder logs "Forcing Reduce or Pow Layers in FP32" and still overflows. v4's
+    "residual stream peaks at 78, so not an overflow" was wrong (a norm squares deviations); autocast only fixed it
+    because `pow` is on its fp32 list. `_keep_layernorm2d_in_fp32` plus `FP32_ISLAND_FUNCS` (norms, softmax, GELU)
+    make it explicit; GELU in fp16 alone left a one-sided +0.015-logit shift.
+  - **cpdino-vitb on TensorRT 10: an fp16 attention softmax.** DINOv3 activations reach 1842; pinning only the 12
+    softmax layers took 28 nuclei back to fp32's 20.
+  - **dino fp16 engines still shift 1-2 borderline nuclei on dim raw stacks** on any TensorRT (fp16 rounding of a
+    residual stream at 1842; no island fixes it; denoised stacks match). `seg_tensorrt_exact` builds an fp32 graph
+    with fp16 attention matmuls that matches eager fp32, at +69% (cpdino) / +23% (vitb) per stack.
+  - `CellposeModel(use_bfloat16=True)` casts the net, so an engine exported from it carried bf16-rounded weights
+    under the same plan name; `_fp32_export_source` reloads the checkpoint.
+  **Judge an engine by the mean cellprob shift just below 0 on raw dim stacks against eager fp32, next to eager
+  fp32 with TF32 off.** A shift whose flips all go one way is a defect even when object counts match and the
+  flip rate is small. Locate it by running parts of the net in fp16 in PyTorch, then by pinning TensorRT layer
+  kinds. **When comparing export variants, export each one from a tree that does not already contain the fix**:
+  an "old export" run through the patched `_export_onnx` silently carried the new islands and made TensorRT 11.4
+  look like it had fixed cpsam. Harness and evidence: `D:\BFS_repro_main_20261027\fig2\netprobe\`.
 - **Dependabot can edit a COMMENT instead of the pin.** #790 changed `<2.13` to `<2.15` inside a
   `pyproject.toml` comment and left the real `torch-tensorrt` requirement untouched. Read the diff, not the title.
 - **triton-windows moves with torch, never alone**: each minor pairs with one torch minor (3.7 <-> 2.12,

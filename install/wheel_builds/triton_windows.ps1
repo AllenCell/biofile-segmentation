@@ -16,8 +16,8 @@
 # MSVC yields a libtriton needing the latest vcredist ("DLL load failed
 # importing libtriton"). Plus git and uv; PowerShell 7.
 param(
-  [string]$Ref = "v3.8.0-windows.post29",  # triton-lang/triton-windows tag
-  [string]$Version = "3.8.0.post29",       # = TRITON_WINDOWS_VERSION in bfs2_installer.py
+  [string]$Ref = "v3.9.0-windows.post30",  # triton-lang/triton-windows tag
+  [string]$Version = "3.9.0.post30",       # = TRITON_WINDOWS_VERSION in bfs2_installer.py
   [string]$WorkDir = "",
   [string]$DistDir = ""
 )

@@ -330,7 +330,7 @@ def _segmentation_runtime_key(
     another's pool. That is what ``preload_segmentation_models`` reads directly
     (``seg_run_nuclei``, ``seg_run_cyto``, ``seg_model_nuc``, ``seg_model_cyto``) AND
     what it passes on to ``_maybe_compile_model`` (``seg_use_bfloat16``,
-    ``seg_use_tensorrt``, ``seg_batch_size``) — a TensorRT engine is built into the
+    ``seg_use_tensorrt``, ``seg_tensorrt_exact``, ``seg_batch_size``) — a TensorRT engine is built into the
     pooled instance, not chosen per call.
 
     ``trt_cache_root`` is where that build saves a built-in model's engine: the output
@@ -349,6 +349,7 @@ def _segmentation_runtime_key(
         str(params.get("seg_model_cyto", "")).strip(),
         str(params.get("seg_use_bfloat16", "False")).lower(),
         use_tensorrt,
+        str(params.get("seg_tensorrt_exact", "False")).lower(),
         str(params.get("seg_batch_size", "64")).strip(),
         trt_cache_root if use_tensorrt == "true" else "",
     )
@@ -5980,6 +5981,7 @@ class BFS2CLI:
                         fragment_max_pct=(optional_param_float("seg_fragment_max_pct", default=10.0) or 10.0) / 100.0,
                         use_3d=nuclei_method == "3d_flows",
                         use_tensorrt=optional_param_bool("seg_use_tensorrt", default=True),
+                        tensorrt_exact=optional_param_bool("seg_tensorrt_exact", default=False),
                         generate_performance_report=optional_param_bool(
                             "seg_generate_performance_report", default=False
                         ),
@@ -6115,6 +6117,7 @@ class BFS2CLI:
                     fragment_max_pct=(optional_param_float("seg_fragment_max_pct", default=10.0) or 10.0) / 100.0,
                     use_3d=nuclei_method == "3d_flows",
                     use_tensorrt=optional_param_bool("seg_use_tensorrt", default=True),
+                    tensorrt_exact=optional_param_bool("seg_tensorrt_exact", default=False),
                     generate_performance_report=optional_param_bool("seg_generate_performance_report", default=False),
                     memfix=optional_param("seg_memfix", default="") or "",
                     band_ram_gb=optional_param_float("seg_band_ram_gb"),

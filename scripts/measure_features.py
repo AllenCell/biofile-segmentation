@@ -74,7 +74,7 @@ Install
   # "Optional: Zeiss CZI plugin support"). TIFF and ND2 input do not need it.
   uv pip install tqdm psutil
   uv pip install "bioio-czi>=2.6"   # only for a single-file .czi --raw
-  # GPU (CUDA 13.x — driver R570+ required):
+  # GPU (CUDA 13.x — driver R580+ required):
   pip install cupy-cuda13x>=14.0.0
 
 Example:

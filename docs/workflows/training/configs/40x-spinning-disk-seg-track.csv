@@ -34,3 +34,5 @@ track_min_length,1,track,Minimum track length (frames); 1=disabled
 track_anisotropy,True,track,Enable anisotropy correction
 track_allow_division,True,track,Enable tracking of dividing cells
 track_output_format,csv,track,"Output format: parquet, csv, hdf5"
+seg_nuclei_flow3d_smooth_xy,1.0,segment,Nuclei 3D flow smoothing XY-axis
+seg_nuclei_flow3d_smooth_z,1.0,segment,Nuclei 3D flow smoothing Z-axis

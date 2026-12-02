@@ -28,3 +28,5 @@ feature_output_format,parquet,features,"Output format: parquet, csv, hdf5"
 plugin_selected,,plugins,Comma-separated plugin names to run in the plugins stage
 post_network_base,,postprocess,Network base path for copy
 seg_nuclei_cellprob_threshold,0.0,segment,Nuclei cell probability threshold
+seg_nuclei_flow3d_smooth_xy,1.0,segment,Nuclei 3D flow smoothing XY-axis
+seg_nuclei_flow3d_smooth_z,1.0,segment,Nuclei 3D flow smoothing Z-axis

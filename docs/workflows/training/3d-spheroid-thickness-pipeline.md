@@ -40,6 +40,18 @@ An 8-minute voice-over walkthrough of this recipe in the BFS2 GUI, page by page,
 - A per-colony `frac_both` fraction of classified cells touching both apical and basal interfaces, plus per-cell interface classifications when enabled. Interpret these with the actual contact definitions and reviewed cell masks; there is no universal fraction cutoff for monolayering.
 - An OME-Zarr export of the preprocessed volume copied to your VAST share, with a manifest YAML alongside it for provenance.
 
+## Run the published example
+
+The example dataset is `s3://production.files.allencell.org/643/9cb/7ac/168/b52/9f8/64e/c91/a26/bb3/f9/3500008161_20251118_Nikon1_25.23_40.6.nd2`: a 25-scene lumenoid plate with one timepoint per scene, 4 channels (488 = CAAX membrane, 640 = H2B nuclei, Dummy, TL), 305 × 2048 × 2048 voxels at 0.1625 × 0.1625 × 0.5 µm. The recipe binds scene 0 and runs every stage of this guide: cells on the 488 channel and nuclei on 640 with `3d_flows`, features, the **Spheroid Thickness Metrics** plugin, then a local OME-Zarr export with manifests (`post_network_base` is blank; set your VAST path to copy it out). It becomes publicly readable when the paper is published; until then it needs AWS credentials (at validation time, October 2026, the bucket already answered anonymous reads from the Allen Institute network).
+
+```bash
+bfs recipes prepare 3d-spheroid-thickness-pipeline my-3d-spheroid-thickness-pipeline
+bfs batch my-3d-spheroid-thickness-pipeline/configs/processing_parameters.csv my-3d-spheroid-thickness-pipeline/paths_csv/file_list.csv \
+  --output-dir my-3d-spheroid-thickness-pipeline --stages preprocess,segment,features,plugins,postprocess --gpu=True
+```
+
+In the GUI, open `my-3d-spheroid-thickness-pipeline` as the project; in the Claude window, ask to use recipe `3d-spheroid-thickness-pipeline`. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; about 11 minutes): a cell mask with 325 cells and a nuclear mask with about 340 nuclei under `segmented/Raw_3d_flows/`; `plugin_output/spheroid_thickness/tables/spheroid_metrics_all.csv` with one colony of 307 classified cells, outer equivalent diameter 104 µm, filled-solid volume 5.97 × 10⁵ µm³ and `frac_basal_only` 0.95; the classification volume under `labels/classification/`; and `ZarrOut/` with five YAML manifests under `manifests/`. Read the lumen columns with care on this scene: the plugin finds the lumen by hole-filling the cell mask, and this spheroid's cell layer is not closed in the mask (hole-filling finds no cavity even after a 1–2 µm morphological closing), so `lumen_fraction` is 0.0005 and the thickness and interface fractions describe a filled solid rather than a shell around a lumen. Pick a scene whose shell is closed, or a filled tissue mask, when the lumen geometry is the result you need; the per-cell and outer-geometry columns do not depend on it.
+
 ## Follow-along example
 
 Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.

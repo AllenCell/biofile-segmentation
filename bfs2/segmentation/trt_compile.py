@@ -24,6 +24,7 @@ import logging
 import threading
 from collections.abc import Callable, Collection
 from pathlib import Path
+from types import MethodType
 from typing import Any
 
 import torch
@@ -52,11 +53,36 @@ _TRT_DTYPE_MAP: dict[int, torch.dtype] = {}
 # inside the graph (see _export_friendly_make_style); a v2 fp16 engine of a net
 # with a computed style can carry the overflow. v4: cpsam fp16 engines are
 # exported under autocast (see _export_and_build); a v3 cpsam plan is all-fp16.
-TRT_ENGINE_VERSION = 4
+# v5: an fp16 export keeps its normalizations (SAM's LayerNorm2d included), attention softmax and
+# GELU in fp32 (FP32_ISLAND_FUNCS, _keep_layernorm2d_in_fp32, _Fp32AttentionSoftmax); a dino engine
+# built with ``exact=True`` is an fp32 graph with fp16 attention matmuls (_export_and_build); every
+# engine is exported from the fp32 checkpoint (_fp32_export_source). A v4 plan may carry
+# bf16-rounded weights and runs its GELU, and a v4 dino plan its softmax, in fp16.
+TRT_ENGINE_VERSION = 5
 
 CONV_TRANSPOSE_FUNCS: frozenset[Callable[..., Any]] = frozenset(
     {F.conv_transpose1d, F.conv_transpose2d, F.conv_transpose3d}
 )
+
+# Ops a reduced-precision engine computes in fp32 inside the graph. Measured on the H2B Figure 2
+# models against eager fp32, on raw low-irradiance stacks (the exact published inputs):
+# - Normalizations. cpdino-vitb's residual stream carries activations up to 1842, so a LayerNorm's
+#   (x - mean)^2 reaches 3.4e6, 50x fp16's 65504; PyTorch's F.layer_norm accumulates in fp32, a graph
+#   op typed fp16 need not. SAM's LayerNorm2d is written out by hand: see _keep_layernorm2d_in_fp32.
+# - Softmax. DINOv3 attention concentrates on a few tokens. A TensorRT 10 fp16 engine computing that
+#   softmax in fp16 segmented 125 and 28 nuclei where fp32 finds 113 and 20; pinning only the 12
+#   softmax layers to fp32 gave 115 and 20.
+# - GELU. With norms and softmax in fp32, cpsam's fp16 engine still lifted cellprob just below the
+#   threshold by +0.012 to +0.020 logits (PyTorch's fp16 GELU computes in fp32 internally); GELU in
+#   fp32 took it to -0.002..+0.000, the spread of eager fp32 with TF32 on and off, for 305 -> 310 ms
+#   per batch of 32.
+# These islands are needed on TensorRT 11.4 as on 11.1: without them, an 11.4 fp16 cpsam_v2 engine
+# segmented 118 and 88 nuclei where fp32 finds 20 and 35, although 11.4's builder logs that it
+# forces "Reduce or Pow Layers in FP32".
+FP32_ISLAND_FUNCS: frozenset[Callable[..., Any]] = frozenset(
+    {F.layer_norm, F.group_norm, F.softmax, torch.softmax, torch.Tensor.softmax, F.gelu}
+)
+
 
 # Per-engine locks for concurrent compile_model_trt calls. ONNX export uses
 # torch.onnx._globals.GLOBALS.in_onnx_export, a process-wide flag that gets
@@ -108,15 +134,22 @@ def _gpu_cache_subdir(device_id: int = 0) -> str:
 
 
 def _plan_filename(
-    batch_size: int, bsize: int, use_bfloat16: bool, model_name: str = "cpsam", in_channels: int = 3
+    batch_size: int,
+    bsize: int,
+    use_bfloat16: bool,
+    model_name: str = "cpsam",
+    in_channels: int = 3,
+    exact: bool = False,
 ) -> str:
     """Build a unique .plan filename encoding the engine configuration.
 
     ``in_channels`` is appended only when it differs from the cpsam default (3),
-    so single-channel denoise engines get a distinct key. ``TRT_ENGINE_VERSION``
-    keeps plans from an incompatible earlier build out of the lookup.
+    so single-channel denoise engines get a distinct key. ``exact`` (a dino engine
+    built as an fp32 graph, see :func:`_export_and_build`) is its own precision label,
+    so a fast and an exact engine of one model never share a plan.
+    ``TRT_ENGINE_VERSION`` keeps plans from an incompatible earlier build out of the lookup.
     """
-    precision = "bf16" if use_bfloat16 else "fp16"
+    precision = "exact" if exact else ("bf16" if use_bfloat16 else "fp16")
     chan = "" if in_channels == 3 else f"_c{in_channels}"
     return f"{model_name}{chan}_b{batch_size}_{bsize}x{bsize}_{precision}_v{TRT_ENGINE_VERSION}.plan"
 
@@ -178,6 +211,78 @@ class KeepOpsInFp32(TorchFunctionMode):
         if out_dtype is None or not isinstance(result, torch.Tensor):
             return result
         return result.to(out_dtype)
+
+
+class _Fp32AttentionSoftmax(TorchFunctionMode):
+    """Trace ``F.scaled_dot_product_attention`` with its softmax in fp32.
+
+    The ONNX exporter decomposes the fused op inside its symbolic function, where
+    :class:`KeepOpsInFp32` cannot reach the softmax. This mode writes the same math out
+    as ``(q * scale) @ k^T -> softmax(fp32) -> @ v`` so the softmax is an fp32 island.
+    The two matmuls run in ``matmul_dtype``: the export dtype by default, or fp16 inside
+    an otherwise fp32 graph (the dino backbones, see :func:`_export_and_build`). A call
+    with a mask, dropout, causal or grouped-query attention, which no Cellpose 4 backbone
+    makes, runs the whole op in fp32 instead.
+    """
+
+    def __init__(self, matmul_dtype: torch.dtype | None = None):
+        super().__init__()
+        self._matmul_dtype = matmul_dtype
+
+    def __torch_function__(self, func, types, args=(), kwargs=None):
+        kwargs = kwargs or {}
+        if func is not F.scaled_dot_product_attention:
+            return func(*args, **kwargs)
+        query, key, value, *rest = args
+        options = dict(
+            zip(("attn_mask", "dropout_p", "is_causal", "scale", "enable_gqa"), rest, strict=False), **kwargs
+        )
+        if (
+            options.get("attn_mask") is not None
+            or options.get("dropout_p")
+            or options.get("is_causal")
+            or options.get("enable_gqa")
+        ):
+            return func(query.float(), key.float(), value.float(), *rest, **kwargs).to(query.dtype)
+        scale = options.get("scale")
+        if scale is None:
+            scale = query.shape[-1] ** -0.5
+        matmul = self._matmul_dtype or query.dtype
+        logits = (query * scale).to(matmul) @ key.to(matmul).transpose(-2, -1)
+        probs = torch.softmax(logits.float(), dim=-1)
+        return (probs.to(matmul) @ value.to(matmul)).to(query.dtype)
+
+
+def _layernorm2d_fp32_forward(self: Any, x: torch.Tensor) -> torch.Tensor:
+    """segment_anything's ``LayerNorm2d.forward`` computed in fp32, returned in ``x``'s dtype."""
+    h = x.float()
+    mean = h.mean(1, keepdim=True)
+    var = (h - mean).pow(2).mean(1, keepdim=True)
+    h = (h - mean) / torch.sqrt(var + self.eps)
+    return (self.weight.float()[:, None, None] * h + self.bias.float()[:, None, None]).to(x.dtype)
+
+
+def _keep_layernorm2d_in_fp32(net: nn.Module) -> int:
+    """Make every segment_anything ``LayerNorm2d`` in ``net`` compute in fp32; return how many.
+
+    cpsam's SAM encoder neck normalizes with ``LayerNorm2d``, written out as
+    ``mean`` / ``pow(2)`` / ``sqrt`` rather than ``F.layer_norm``, so neither
+    :class:`KeepOpsInFp32` nor PyTorch's fp32 accumulation covers it. On raw
+    low-irradiance tiles its input deviates from the channel mean by up to 434, the square
+    reaches 188,356 (fp16 max 65504) and becomes ``inf``, and every such token collapses to
+    the layer's bias: 50-64% of tokens overflowed, cellprob just below the threshold rose by
+    5.8 logits, and the H2B cpsam model segmented 66 and 24 nuclei where fp32 finds 9 and 0.
+
+    Bound with ``MethodType`` so a ``deepcopy`` rebinds it to the copy's own parameters (a
+    closure over the module would trace the original's as constants).
+    """
+    patched = 0
+    for module in net.modules():
+        cls = type(module)
+        if cls.__name__ == "LayerNorm2d" and cls.__module__.startswith("segment_anything"):
+            module.forward = MethodType(_layernorm2d_fp32_forward, module)  # type: ignore[method-assign]
+            patched += 1
+    return patched
 
 
 def _patch_make_style_for_export(net: nn.Module):
@@ -485,12 +590,16 @@ def _export_onnx(
     device: torch.device,
     dtype: torch.dtype,
     in_channels: int = 3,
+    *,
+    attention_matmul_dtype: torch.dtype | None = None,
 ) -> None:
     """Export Cellpose net to ONNX in ``dtype`` with a dynamic batch axis.
 
     ``dtype`` IS the engine precision: TensorRT 11 builds strongly typed networks
     only, so the engine runs in whatever dtype the ONNX graph carries. A bf16
     export keeps ConvTranspose in fp32 (see :func:`_export_onnx_inner`).
+    ``attention_matmul_dtype`` runs the attention matmuls of an fp32 graph in that
+    dtype (see :class:`_Fp32AttentionSoftmax`).
 
     ``in_channels`` is 3 for the segmentation cpsam net and 1 for the
     Cellpose 3 denoise net (``DenoiseModel(nchan=1)``); both share the same
@@ -502,7 +611,7 @@ def _export_onnx(
     # _net_export_dtype keeps Cellpose's own `_dtype` attribute in step with the cast.
     export_net = copy.deepcopy(net).to(device=device, dtype=dtype)
     with _net_export_dtype(export_net, dtype):
-        _export_onnx_inner(export_net, onnx_path, batch_size, bsize, device, dtype, in_channels)
+        _export_onnx_inner(export_net, onnx_path, batch_size, bsize, device, dtype, in_channels, attention_matmul_dtype)
 
 
 def _export_onnx_inner(
@@ -513,6 +622,7 @@ def _export_onnx_inner(
     device: torch.device,
     dtype: torch.dtype,
     in_channels: int,
+    attention_matmul_dtype: torch.dtype | None,
 ) -> None:
     """Body of :func:`_export_onnx`, run inside the dtype scope."""
     zero_style = _emits_placeholder_style(net, bsize, in_channels)
@@ -542,11 +652,23 @@ def _export_onnx_inner(
     # bf16 was reported to segfault in Myelin on sm_120 under TensorRT 10.x, and
     # nothing here has been built on a GPU -- which is why fp16 stays the default
     # engine precision and bf16 needs `prefer_bf16_engine=True`.
-    fp32_ops = KeepOpsInFp32(CONV_TRANSPOSE_FUNCS) if dtype == torch.bfloat16 else contextlib.nullcontext()
+    # A reduced-precision engine computes its normalizations, attention softmax and GELU in fp32
+    # (FP32_ISLAND_FUNCS). `net` is the export's own copy, so patching its LayerNorm2d modules
+    # leaves the eager model untouched.
+    reduced = dtype != torch.float32
+    fp32_funcs = set(FP32_ISLAND_FUNCS) if reduced else set()
+    if dtype == torch.bfloat16:
+        fp32_funcs |= CONV_TRANSPOSE_FUNCS
+    if reduced and (patched := _keep_layernorm2d_in_fp32(net)):
+        logger.info("Exporting %d LayerNorm2d layer(s) in fp32", patched)
 
     onnx_path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        with torch.no_grad(), fp32_ops:
+        with torch.no_grad(), contextlib.ExitStack() as precision_modes:
+            if fp32_funcs:
+                precision_modes.enter_context(KeepOpsInFp32(fp32_funcs))
+            if reduced or attention_matmul_dtype is not None:
+                precision_modes.enter_context(_Fp32AttentionSoftmax(attention_matmul_dtype))
             torch.onnx.export(
                 wrapper,
                 dummy,
@@ -639,23 +761,37 @@ def _export_and_build(
     in_channels: int,
     device: torch.device,
     bf16: bool,
+    exact: bool = False,
 ) -> Path:
-    """Export ``net`` in the engine dtype (bf16 or fp16), build the plan, return its path."""
-    plan_path = engine_dir / _plan_filename(batch_size, bsize, bf16, model_name, in_channels)
+    """Export ``net`` in the engine dtype with its fp32 islands (or, ``exact``, as below), build the plan."""
+    plan_path = engine_dir / _plan_filename(batch_size, bsize, bf16, model_name, in_channels, exact)
     onnx_path = plan_path.with_suffix(".onnx")
     try:
-        if not bf16 and getattr(net, "backbone", None) == "sam_vitl":
-            # cpsam (SAM ViT-L) is not usable as an all-fp16 graph. Measured on 32 real
-            # 256x256 tiles against eager fp32, RTX PRO 5000 Blackwell: all-fp16 flipped
-            # the cellprob sign on 3.5% of pixels (masks fell to mean IoU 0.83-0.89),
-            # and pinning only LayerNorm/softmax/attention matmuls to fp32 changed
-            # nothing. Exporting the fp32 net under fp16 autocast keeps autocast's fp32
-            # ops (norms, softmax, reductions, residual adds) in the graph: 0.020% flips
-            # at the same 308 ms/batch, closer to fp32 than eager bf16 (0.081%). The
-            # residual stream peaks at 78, so this is not an fp16 range overflow.
-            with torch.autocast(device_type=device.type, dtype=torch.float16):
-                _export_onnx(net, onnx_path, batch_size, bsize, device, torch.float32, in_channels)
+        if exact:
+            # Dino backbones only (compile_model_trt). DINOv3 carries activations up to 1842
+            # in its residual stream, where fp16's step is 1-2, so an fp16 engine moves
+            # cellprob just below the threshold on dim raw stacks: +0.022 to +0.136 logits and
+            # 1-2 extra nuclei per scene (cpdino 57 vs 56, cpdino-vitb 114 vs 113 and 72 vs
+            # 70) on TensorRT 11.1 and 11.4 alike, while denoised stacks match. No fp32 island
+            # in an fp16 graph fixed it (norms, softmax, GELU, every Linear). An fp32 graph whose
+            # only fp16 ops are the two attention matmuls matched eager fp32 on every tested
+            # stack (shift -0.010..+0.008, the spread of eager fp32 with TF32 on and off).
+            # Measured on TensorRT 11.4, F2-L-S00 (96x342x351): cpdino 15.9 -> 26.8 s per
+            # stack (395 -> 739 ms per batch of 32), cpdino-vitb 8.3 -> 10.1 s (142 -> 236 ms).
+            _export_onnx(
+                net,
+                onnx_path,
+                batch_size,
+                bsize,
+                device,
+                torch.float32,
+                in_channels,
+                attention_matmul_dtype=torch.float16,
+            )
         else:
+            # v4 exported cpsam under fp16 autocast, which fixed the LayerNorm2d overflow only
+            # because `pow` is on autocast's fp32 list, and left GELU in fp16 (+0.012 to +0.017
+            # logits on TensorRT 11.1 and 11.4). The islands in _export_onnx_inner cover all of it.
             _export_onnx(
                 net, onnx_path, batch_size, bsize, device, torch.bfloat16 if bf16 else torch.float16, in_channels
             )
@@ -671,6 +807,36 @@ def _export_and_build(
         # Only the .plan is needed at runtime.
         onnx_path.unlink(missing_ok=True)
     return plan_path
+
+
+def _fp32_export_source(model: Any) -> nn.Module:
+    """``model.net`` with the checkpoint's own fp32 weights, as the source of an engine export.
+
+    ``CellposeModel(use_bfloat16=True)`` casts its net to bf16 when it loads, so exporting
+    ``model.net`` baked bf16-rounded weights into the engine, under a plan name that does
+    not record it; a later fp32 run then loaded that plan from the cache. Cellpose saves
+    checkpoints in fp32, so a net that is not fp32 is reloaded from its checkpoint into a
+    copy, and every engine of a checkpoint comes from the same weights.
+    """
+    net = model.net
+    if all(p.dtype == torch.float32 for p in net.parameters()):
+        return net
+    checkpoint = getattr(model, "pretrained_model", None)
+    if not checkpoint or not hasattr(net, "load_model"):
+        raise RuntimeError(
+            f"The {next(net.parameters()).dtype} net has no checkpoint to reload in fp32 "
+            f"(pretrained_model={checkpoint!r}); load the model with use_bfloat16=False to build its engine."
+        )
+    source = copy.deepcopy(net)
+    if isinstance(getattr(type(source), "dtype", None), property):
+        source.dtype = torch.float32  # Cellpose's setter also updates its `_dtype`
+    else:
+        source.float()
+    source.load_model(checkpoint, device=next(source.parameters()).device)
+    logger.info(
+        "Exporting %s from its fp32 checkpoint (the loaded net is %s)", checkpoint, next(net.parameters()).dtype
+    )
+    return source
 
 
 def _free_vram_mb(device_id: int) -> int | None:
@@ -725,6 +891,7 @@ def compile_model_trt(
     model_name: str = "cpsam",
     in_channels: int | None = None,
     prefer_bf16_engine: bool = False,
+    exact: bool = False,
 ) -> Any:
     """Build or load a TRT engine and replace ``model.net``.
 
@@ -739,13 +906,13 @@ def compile_model_trt(
         TRT bf16       12.365 ms/tile   3.82x
 
     bf16 engines were 0.8-2.0% SLOWER than fp16 across engine-level, end-to-end
-    and net-level runs, and numerically equivalent (object counts matched on 3 of
-    4 real timepoints, foreground IoU 0.996-0.998). So under TensorRT the flag
-    buys nothing; its real value is the 1.95x it gives on the **eager fallback**,
-    which Cellpose applies from ``CellposeModel(use_bfloat16=...)`` and which is
-    reached far more often than it looks (a missing tensorrt install, an
-    unsupported graph, a failed build). Keeping the engine on fp16 while the
-    fallback still honours bf16 makes the setting strictly beneficial.
+    and net-level runs. So under TensorRT the flag buys nothing; it only sets the
+    precision of the **eager fallback**, which Cellpose applies from
+    ``CellposeModel(use_bfloat16=...)``. That speed is not free: on a raw
+    low-irradiance H2B stack eager bf16 segmented 100 nuclei where fp32 and the fp16
+    engine find 113, which is why ``seg_use_bfloat16`` defaults to False. The engine
+    itself is always exported from the checkpoint's fp32 weights
+    (:func:`_fp32_export_source`), whatever precision the eager net was loaded in.
 
     The precision is carried by the exported ONNX dtype (TensorRT 11 is strongly
     typed only); the measurements above predate that and have not been repeated
@@ -781,6 +948,11 @@ def compile_model_trt(
     prefer_bf16_engine : bool
         Build a bf16 engine when ``use_bfloat16`` is also set (unverified on
         TensorRT 11, see :func:`_export_onnx_inner`).
+    exact : bool
+        For a dino backbone, build an fp32 graph with fp16 attention matmuls whose
+        masks match eager fp32 on dim raw stacks too, at about 1.7x the fp16 engine's
+        time (``seg_tensorrt_exact``, see :func:`_export_and_build`). Ignored for
+        cpsam, whose fp16 engine with its fp32 islands already matches, and for bf16.
     """
     if bsize is None or in_channels is None:
         auto_bsize, auto_channels = _trt_shapes_for_backbone(getattr(model, "backbone", None))
@@ -800,15 +972,18 @@ def compile_model_trt(
         warn_trt_unavailable_once("torch.cuda.is_available() is False")
         return model
 
+    backbone = str(getattr(model, "backbone", None) or "")
+    engine_bf16 = bool(use_bfloat16 and prefer_bf16_engine)
+
     try:
         device = torch.device(f"cuda:{device_id}")
         engine_dir = cache_dir / _gpu_cache_subdir(device_id)
-        # The ENGINE's precision, decided once here: `use_bfloat16` governs the
-        # eager fallback, not the engine (see the docstring). Everything below —
-        # the cache key, the export dtype, the log line — follows this single
-        # value, so a cached plan can never be mislabelled.
-        engine_bf16 = bool(use_bfloat16 and prefer_bf16_engine)
-        plan_path = engine_dir / _plan_filename(batch_size, bsize, engine_bf16, model_name, in_channels)
+        # The ENGINE's precision, decided once (engine_bf16 above, engine_exact here):
+        # `use_bfloat16` governs the eager fallback, not the engine (see the docstring).
+        # Everything below -- the cache key, the export, the log line -- follows these
+        # values, so a cached plan can never be mislabelled.
+        engine_exact = bool(exact and backbone.startswith("dino") and not engine_bf16)
+        plan_path = engine_dir / _plan_filename(batch_size, bsize, engine_bf16, model_name, in_channels, engine_exact)
         # A bf16 request may have fallen back to fp16 on a previous run.
         fp16_plan = engine_dir / _plan_filename(batch_size, bsize, False, model_name, in_channels)
 
@@ -831,9 +1006,17 @@ def compile_model_trt(
                         "free VRAM=%s MB)...",
                         free_mb,
                     )
-                    build_args = (model.net, engine_dir, batch_size, bsize, model_name, in_channels, device)
+                    build_args = (
+                        _fp32_export_source(model),
+                        engine_dir,
+                        batch_size,
+                        bsize,
+                        model_name,
+                        in_channels,
+                        device,
+                    )
                     try:
-                        built_plan = _export_and_build(*build_args, bf16=engine_bf16)
+                        built_plan = _export_and_build(*build_args, bf16=engine_bf16, exact=engine_exact)
                     except RuntimeError as exc:
                         if not engine_bf16:
                             record_failed_build(plan_path, free_mb, pick_workspace_mb(free_mb), exc)
@@ -866,8 +1049,8 @@ def compile_model_trt(
         copied_attrs = _copy_cellpose_runtime_attrs(original_net, engine_module)
         model.net = engine_module
         logger.info(
-            f"TRT engine active ({engine_module.dtype} I/O) — model.net replaced with TRTEngineModule "
-            f"(carried {len(copied_attrs)} net attr(s): {sorted(copied_attrs)})"
+            f"TRT engine active ({engine_module.dtype} I/O{', exact' if engine_exact else ''}) — model.net "
+            f"replaced with TRTEngineModule (carried {len(copied_attrs)} net attr(s): {sorted(copied_attrs)})"
         )
         return model
 

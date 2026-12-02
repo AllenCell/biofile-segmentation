@@ -14,7 +14,7 @@
       <a href="../home.html">Step-by-step Workflows</a>
       <span>›</span>
       <span>3D spheroid thickness pipeline with VAST export</span>
-      <span class="version">v2.37.2</span>
+      <span class="version">v2.38.0</span>
     </div>
 
     <div class="eyebrow">BFS2 · training · spheroid · plugin</div>
@@ -45,6 +45,13 @@ VAST network share for downstream analysis.
 <li>A per-colony <code>frac_both</code> fraction of classified cells touching both apical and basal interfaces, plus per-cell interface classifications when enabled. Interpret these with the actual contact definitions and reviewed cell masks; there is no universal fraction cutoff for monolayering.</li>
 <li>An OME-Zarr export of the preprocessed volume copied to your VAST share, with a manifest YAML alongside it for provenance.</li>
 </ul>
+<h2 id="run-the-published-example">Run the published example</h2>
+<p>The example dataset is <code>s3://production.files.allencell.org/643/9cb/7ac/168/b52/9f8/64e/c91/a26/bb3/f9/3500008161_20251118_Nikon1_25.23_40.6.nd2</code>: a 25-scene lumenoid plate with one timepoint per scene, 4 channels (488 = CAAX membrane, 640 = H2B nuclei, Dummy, TL), 305 × 2048 × 2048 voxels at 0.1625 × 0.1625 × 0.5 µm. The recipe binds scene 0 and runs every stage of this guide: cells on the 488 channel and nuclei on 640 with <code>3d_flows</code>, features, the <strong>Spheroid Thickness Metrics</strong> plugin, then a local OME-Zarr export with manifests (<code>post_network_base</code> is blank; set your VAST path to copy it out). It becomes publicly readable when the paper is published; until then it needs AWS credentials (at validation time, October 2026, the bucket already answered anonymous reads from the Allen Institute network).</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>3d-spheroid-thickness-pipeline<span class="w"> </span>my-3d-spheroid-thickness-pipeline
+bfs<span class="w"> </span>batch<span class="w"> </span>my-3d-spheroid-thickness-pipeline/configs/processing_parameters.csv<span class="w"> </span>my-3d-spheroid-thickness-pipeline/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>my-3d-spheroid-thickness-pipeline<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features,plugins,postprocess<span class="w"> </span>--gpu<span class="o">=</span>True
+</code></pre></div>
+<p>In the GUI, open <code>my-3d-spheroid-thickness-pipeline</code> as the project; in the Claude window, ask to use recipe <code>3d-spheroid-thickness-pipeline</code>. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; about 11 minutes): a cell mask with 325 cells and a nuclear mask with about 340 nuclei under <code>segmented/Raw_3d_flows/</code>; <code>plugin_output/spheroid_thickness/tables/spheroid_metrics_all.csv</code> with one colony of 307 classified cells, outer equivalent diameter 104 µm, filled-solid volume 5.97 × 10⁵ µm³ and <code>frac_basal_only</code> 0.95; the classification volume under <code>labels/classification/</code>; and <code>ZarrOut/</code> with five YAML manifests under <code>manifests/</code>. Read the lumen columns with care on this scene: the plugin finds the lumen by hole-filling the cell mask, and this spheroid's cell layer is not closed in the mask (hole-filling finds no cavity even after a 1–2 µm morphological closing), so <code>lumen_fraction</code> is 0.0005 and the thickness and interface fractions describe a filled solid rather than a shell around a lumen. Pick a scene whose shell is closed, or a filled tissue mask, when the lumen geometry is the result you need; the per-cell and outer-geometry columns do not depend on it.</p>
 <h2 id="follow-along-example">Follow-along example</h2>
 <p>Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.</p>
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>examples<span class="w"> </span>prepare<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>3d-spheroid-thickness-pipeline
@@ -229,6 +236,12 @@ bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w
         <tbody>
 
           <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/2c73bf4b5dd33d38d57fc312239398ddc2a5320a">2c73bf4</a></td>
+            <td class="when">2026-10-29</td>
+            <td>docs(workflows): complete the 3d-spheroid-thickness-pipeline guide with its published example</td>
+          </tr>
+
+          <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/9f94197104a1004e5919c9722bfc77195be383ba">9f94197</a></td>
             <td class="when">2026-09-09</td>
             <td>feat(training): complete all recipes with runnable example datasets (#747)</td>
@@ -268,11 +281,11 @@ bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
 
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/3d-spheroid-thickness-pipeline%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/3d-spheroid-thickness-pipeline.html&commit=9f94197104a1004e5919c9722bfc77195be383ba" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/3d-spheroid-thickness-pipeline%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/3d-spheroid-thickness-pipeline.html&commit=2c73bf4b5dd33d38d57fc312239398ddc2a5320a" target="_blank" rel="noopener">Suggest changes</a>
 
       </div>
 
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/9f94197104a1004e5919c9722bfc77195be383ba"><code>9f94197</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/2c73bf4b5dd33d38d57fc312239398ddc2a5320a"><code>2c73bf4</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
 
     </section>
 

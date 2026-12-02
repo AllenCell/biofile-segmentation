@@ -313,10 +313,8 @@ conda activate bfs2-gpu   # or activate the installer's .venv
 # Uninstall existing PyTorch
 pip uninstall torch torchvision
 
-# Install with CUDA 13.2 (default; needs NVIDIA driver R580+)
-pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu132
-# Or CUDA 13.0 fallback (R570-R579 drivers):
-# pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu130
+# Install with CUDA 13.4 (needs NVIDIA driver R580+)
+pip3 install torch==2.15.0 torchvision==0.29.2 --index-url https://download.pytorch.org/whl/cu134
 
 # Verify
 python -c "import torch; print(f'CUDA available: {torch.cuda.is_available()}')"
@@ -334,20 +332,16 @@ Check driver version (this is what actually matters — the CUDA toolkit ships w
 ```bash
 nvidia-smi --query-gpu=driver_version --format=csv,noheader
 
-# Install PyTorch matching the detected driver:
-# R580+ → cu132 (default; full Blackwell perf)
-pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu132
-# R570-R579 → cu130 (fallback)
-pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu130
+# R580+ → cu134 (an R580 driver that reports CUDA 13.0 runs it via minor version compatibility)
+pip3 install torch==2.15.0 torchvision==0.29.2 --index-url https://download.pytorch.org/whl/cu134
 ```
 
 **Supported CUDA / Driver Matrix:**
 
 | NVIDIA Driver | CUDA Wheel | PyTorch Install | Notes |
 |---|---|---|---|
-| ≥ R580 | cu132 | `pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu132` | **Default.** Full Blackwell optimizations for Cellpose 4 |
-| ≥ R570, < R580 | cu130 | `pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu130` | Fallback. Most Blackwell features work; cu132-only kernels unavailable |
-| < R570 | — | upgrade driver to R570+ | CUDA 12.x is no longer supported in this release |
+| ≥ R580 | cu134 | `pip3 install torch==2.15.0 torchvision==0.29.2 --index-url https://download.pytorch.org/whl/cu134` | The only GPU build. R580–R594 drivers report CUDA 13.0 and run it through CUDA 13.x minor version compatibility |
+| < R580 | — | upgrade driver to R580+ | CUDA 12.x drivers are not supported; torch 2.15 publishes no cu130 wheels either |
 
 ### CuPy Installation Issues
 

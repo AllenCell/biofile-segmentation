@@ -1,0 +1,87 @@
+{
+ "recipe_id": "3d-spheroid-thickness-pipeline",
+ "name": "3D spheroid thickness pipeline",
+ "status": "validated",
+ "revision": 1,
+ "exported_at": "2026-10-29T07:04:57",
+ "exported_from": "3d_spheroid_thickness_pipeline",
+ "approved_by": "derekt@DT100426",
+ "approved_at": "2026-10-29T07:04:42",
+ "source_run": "20261029-012808-DT100426-69b4",
+ "fingerprint": {
+  "file_type": "nd2",
+  "n_channels": 4,
+  "channels": [
+   "488",
+   "640",
+   "Dummy",
+   "TL"
+  ],
+  "voxel_um": [
+   0.5,
+   0.1625,
+   0.1625
+  ],
+  "shape_zyx": [
+   305,
+   2048,
+   2048
+  ],
+  "interval_s": null,
+  "objective": null
+ },
+ "env": {
+  "bfs_version": "2.38.0",
+  "bfs_commit": "e1a9e2b3a",
+  "gpu": "NVIDIA RTX PRO 5000 Blackwell + NVIDIA RTX PRO 5000 Blackwell",
+  "cellpose": "4.2.1.1",
+  "torch": "2.14.1+cu132",
+  "tensorrt": "11.1.0.106",
+  "model_files": {}
+ },
+ "stages": [
+  "preprocess",
+  "segment",
+  "features",
+  "plugins",
+  "postprocess"
+ ],
+ "notes": "Spheroid thickness: cells segmented on the 488 membrane channel, nuclei on 640, then the spheroid_thickness plugin and OME-Zarr packaging. Run on scene 0 of plate 3500008161 (329 cells, 1 spheroid). 3D flow smoothing of 1 voxel keeps the nuclei free of shells.",
+ "guidance": [],
+ "validation": {
+  "n_runs_ok": 1,
+  "n_runs_failed": 0,
+  "n_runs_qc_fail": 0,
+  "last_ok": "2026-10-29",
+  "last_ok_env": {
+   "bfs_version": "2.38.0",
+   "bfs_commit": "e1a9e2b3a",
+   "gpu": "NVIDIA RTX PRO 5000 Blackwell + NVIDIA RTX PRO 5000 Blackwell",
+   "cellpose": "4.2.1.1",
+   "torch": "2.14.1+cu132",
+   "tensorrt": "11.1.0.106",
+   "model_files": {}
+  }
+ },
+ "evidence_runs": [
+  "20261029-012808-DT100426-69b4"
+ ],
+ "expected": {
+  "qc": {
+   "segment": {
+    "num_objects": 332.5,
+    "zero_object_masks": 0.0,
+    "masks_measured": 2.0,
+    "masks_total": 2.0
+   }
+  }
+ },
+ "dataset": {
+  "uris": [
+   "s3://production.files.allencell.org/643/9cb/7ac/168/b52/9f8/64e/c91/a26/bb3/f9/3500008161_20251118_Nikon1_25.23_40.6.nd2"
+  ],
+  "public": false,
+  "access": "Readable with AWS credentials until the paper is published, anonymously afterwards."
+ },
+ "doc": "docs/workflows/training/3d-spheroid-thickness-pipeline.md"
+}

@@ -1,7 +1,7 @@
 # Build the cp314t (free-threaded) `tensorrt` bindings-only wheel for Windows.
 #
 # Windows counterpart of tensorrt_linux.sh: compiles NVIDIA's pybind11 sources
-# (NVIDIA/TensorRT tag v11.1, python/, old CMake flow) against the public
+# (NVIDIA/TensorRT tag v11.4, python/, old CMake flow) against the public
 # TensorRT GA zip and packages a bindings-only wheel that pulls
 # tensorrt-cu13-libs from pypi.nvidia.com. CI (build-tensorrt-wheels.yml) and a
 # local build run this same script. No GPU is needed.
@@ -15,9 +15,9 @@
 #     uv provides one; pass -Python to use e.g. the python.org 3.14t install
 #     (`py -3.14t -c "import sys; print(sys.executable)"`).
 param(
-  [string]$TrtVersion = "11.1.0.106",  # = TENSORRT_CP314_VERSION in bfs2_installer.py
-  [string]$TrtCuda = "13.3",           # CUDA token in the GA package name
-  [string]$TrtSrcRef = "v11.1",        # NVIDIA/TensorRT tag with the python/ sources
+  [string]$TrtVersion = "11.4.0.106",  # = TENSORRT_CP314_VERSION in bfs2_installer.py
+  [string]$TrtCuda = "13.4",           # CUDA token in the GA package name
+  [string]$TrtSrcRef = "v11.4",        # NVIDIA/TensorRT tag with the python/ sources
   [string]$Pybind11Ref = "v3.0.4",     # 3.0.x is the first with 3.14t support
   [string]$Python = "",                # free-threaded 3.14 interpreter; default: uv's
   [string]$WorkDir = "",
@@ -70,6 +70,12 @@ $src = Join-Path $WorkDir "trt-src"
 $ext = Join-Path $WorkDir "ext"
 Remove-Item -Recurse -Force $src, $ext -ErrorAction SilentlyContinue
 Invoke-Native git clone "--depth" 1 "--branch" $TrtSrcRef https://github.com/NVIDIA/TensorRT $src
+# TensorRT v11.4 removed the standalone python/ CMake flow configured below
+# (TRT_BUILD_ENABLE_NEW_PYTHON_FLOW=OFF); its bindings build only from the top-level
+# CMakeLists with -DBUILD_PYTHON=ON. Stop here instead of failing deep inside CMake.
+if (-not (Select-String -Quiet -Path (Join-Path $src "python\CMakeLists.txt") -Pattern "TRT_BUILD_ENABLE_NEW_PYTHON_FLOW")) {
+  throw "$TrtSrcRef has no standalone python/ CMake flow; port this script to the top-level BUILD_PYTHON=ON build (see install/wheel_builds/README.md)."
+}
 Invoke-Native git clone "--depth" 1 "--branch" $Pybind11Ref https://github.com/pybind/pybind11 (Join-Path $ext "pybind11")
 
 # --- TensorRT GA zip (headers + import libs) ---------------------------------

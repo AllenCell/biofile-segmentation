@@ -998,6 +998,7 @@ def run_training_seg_eval(
                 batch_size=int(cp_kwargs.get("batch_size", 32)),
                 model_name=_extract_model_name(str(seg_model_path)),
                 in_channels=trt_in_channels,
+                exact=cfg.tensorrt_exact,
             )
             if not isinstance(getattr(seg_model, "net", None), TRTEngineModule):
                 trt_in_channels = None  # fell back to PyTorch, which takes either channel count

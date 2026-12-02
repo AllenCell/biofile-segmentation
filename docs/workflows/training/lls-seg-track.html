@@ -14,7 +14,7 @@
       <a href="../home.html">Step-by-step Workflows</a>
       <span>›</span>
       <span>Lattice light sheet — segmentation and tracking</span>
-      <span class="version">v2.37.2</span>
+      <span class="version">v2.38.0</span>
     </div>
 
     <div class="eyebrow">BFS2 · training · lls · 3d+t</div>
@@ -32,6 +32,13 @@
 <h2 id="what-this-recipe-gives-you">What this recipe gives you</h2>
 <p>A complete workflow for <strong>reconstructed, deskewed</strong> LLS time series: calibrated volumes, 3D nuclear instance masks, a feature table, and trajectories with reviewed lineage links. The recipe starts after reconstruction; it does not deskew raw camera planes.</p>
 <p>The training result includes a reconstruction/calibration record and overlays in three orthogonal views. These matter because a geometrically incorrect volume can still produce plausible-looking XY masks.</p>
+<h2 id="run-the-published-example">Run the published example</h2>
+<p>The example dataset is <code>s3://production.files.allencell.org/064/a0d/912/7b0/14f/92b/740/036/c9d/e1d/66/20260220_H2B lumenoid_concatenated_4 stacks_5min_tp100-399.czi</code>: a deskewed, isotropically resampled lattice light-sheet series of 300 timepoints every 5 min, 2 channels (LLS1_TL, LLS2_EGFP = H2B nuclei), 996 × 1000 × 2105 voxels at 0.145 µm. The recipe binds scene 0, timepoints 1–30. It becomes publicly readable when the paper is published; until then it needs AWS credentials (at validation time, October 2026, the bucket already answered anonymous reads from the Allen Institute network).</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>lls-seg-track<span class="w"> </span>my-lls-seg-track
+bfs<span class="w"> </span>batch<span class="w"> </span>my-lls-seg-track/configs/processing_parameters.csv<span class="w"> </span>my-lls-seg-track/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>my-lls-seg-track<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span>--gpu<span class="o">=</span>True
+</code></pre></div>
+<p>In the GUI, open <code>my-lls-seg-track</code> as the project; in the Claude window, ask to use recipe <code>lls-seg-track</code>. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; about 40 minutes): 30 nuclear masks with 148–187 nuclei per frame (mean 165); <code>features/features.parquet</code> with 4,963 rows of GPU basic features; 393 tracks, 105 spanning all 30 frames, 65 with a recorded parent and 157 lasting two frames or fewer. Two settings differ from the generic starter and travel with the recipe: ROI detection reads the nuclei channel (<code>seg_roi_source_channel_index=1</code>), because channel 0 of these files is empty and the default ROI covered nothing; and CellProfiler measurements are off (<code>feat_cp_enabled=False</code>, one GPU feature slot), because the measurement path cannot hold a 2-gigavoxel frame on a 48 GB GPU and runs several at once in host RAM. Enable <code>feat_cp_enabled</code> only on a cropped region or a smaller volume. The file metadata carries no acquisition interval; the 5 min cadence comes from the filename and is set as <code>frame_interval_min=5</code>.</p>
 <h2 id="follow-along-example">Follow-along example</h2>
 <p>Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.</p>
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>examples<span class="w"> </span>prepare<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>lls-seg-track
@@ -162,6 +169,12 @@ bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs
         <tbody>
 
           <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/358c604a04359a943bd6ce20fa03e10415734c52">358c604</a></td>
+            <td class="when">2026-10-29</td>
+            <td>docs(workflows): complete the lls-seg-track guide with its published example</td>
+          </tr>
+
+          <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/9f94197104a1004e5919c9722bfc77195be383ba">9f94197</a></td>
             <td class="when">2026-09-09</td>
             <td>feat(training): complete all recipes with runnable example datasets (#747)</td>
@@ -195,11 +208,11 @@ bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
 
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/lls-seg-track%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/lls-seg-track.html&commit=9f94197104a1004e5919c9722bfc77195be383ba" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/lls-seg-track%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/lls-seg-track.html&commit=358c604a04359a943bd6ce20fa03e10415734c52" target="_blank" rel="noopener">Suggest changes</a>
 
       </div>
 
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/9f94197104a1004e5919c9722bfc77195be383ba"><code>9f94197</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/358c604a04359a943bd6ce20fa03e10415734c52"><code>358c604</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
 
     </section>
 

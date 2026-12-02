@@ -14,7 +14,7 @@
       <a href="../home.html">Step-by-step Workflows</a>
       <span>›</span>
       <span>3D segmentation and Cell Sorting Kinetics</span>
-      <span class="version">v2.37.2</span>
+      <span class="version">v2.38.0</span>
     </div>
 
     <div class="eyebrow">BFS2 · training · plugin · sorting</div>
@@ -32,6 +32,13 @@
 <p>A working analysis of spatial mixing between <strong>two already classified cell populations</strong>. BFS's <strong>Cell Sorting Kinetics</strong> plugin builds a centroid-neighbor graph for each timepoint and writes sorting index, class counts, cluster summaries, and Moran's I, with optional plots.</p>
 <p>This is spatial organization analysis. It does not gate fluorescence with a JSON expression, physically sort cells, or create phenotype masks. Class assignment comes from reviewed annotations or a validated classifier.</p>
 <p>The training output is <code>plugin_output/cell_sorting_kinetics/tables/sorting_kinetics.csv</code> and optional figures under <code>plots/</code>, together with evidence that the classifications, centroids, and neighbor scale are appropriate.</p>
+<h2 id="run-the-published-example">Run the published example</h2>
+<p>The example dataset is <code>s3://production.files.allencell.org/145/55b/27a/90a/d13/42a/248/75a/bb5/a8c/81/20260126_96well_glass_001_40x_WI_timelapse_B5_2026-01-29.nd2</code>: one well of a 96-well glass plate at 40x water immersion, 24 hourly timepoints, 4 channels (EGFP = nuclei, miRFP670nano3, mCherry, TL), 52 × 256 × 256 voxels at 0.65 × 0.65 × 2.0 µm. The recipe binds all 24 frames of scene 0 and covers preprocess, segment and features; the classify stage and the plugin itself still need a trained classifier and its predictions CSV (see Sample expectations). It becomes publicly readable when the paper is published; until then it needs AWS credentials (at validation time, October 2026, the bucket already answered anonymous reads from the Allen Institute network).</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>seg-cell-sorting-plugin<span class="w"> </span>my-seg-cell-sorting-plugin
+bfs<span class="w"> </span>batch<span class="w"> </span>my-seg-cell-sorting-plugin/configs/processing_parameters.csv<span class="w"> </span>my-seg-cell-sorting-plugin/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>my-seg-cell-sorting-plugin<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features<span class="w"> </span>--gpu<span class="o">=</span>True
+</code></pre></div>
+<p>In the GUI, open <code>my-seg-cell-sorting-plugin</code> as the project; in the Claude window, ask to use recipe <code>seg-cell-sorting-plugin</code>. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; about 4 minutes): 24 nuclear masks with 32–92 nuclei per frame as the colony grows (mean 58); <code>features/features.parquet</code> with 1,389 rows including the <code>gpu_centroid_*_um</code> triplet the plugin reads. Segmentation runs at full resolution (<code>seg_downsample=1</code>): with 0.65 µm pixels the default 2× downsample gave boxy masks and missed nuclei.</p>
 <h2 id="follow-along-example">Follow-along example</h2>
 <p>Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.</p>
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>examples<span class="w"> </span>prepare<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>seg-cell-sorting-plugin
@@ -190,6 +197,12 @@ bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w
         <tbody>
 
           <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ceebf97eb7804a1658e09cd981f2d2b4263cf265">ceebf97</a></td>
+            <td class="when">2026-10-29</td>
+            <td>docs(workflows): complete the seg-cell-sorting-plugin guide with its published example</td>
+          </tr>
+
+          <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/9f94197104a1004e5919c9722bfc77195be383ba">9f94197</a></td>
             <td class="when">2026-09-09</td>
             <td>feat(training): complete all recipes with runnable example datasets (#747)</td>
@@ -223,11 +236,11 @@ bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
 
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/seg-cell-sorting-plugin%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/seg-cell-sorting-plugin.html&commit=9f94197104a1004e5919c9722bfc77195be383ba" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/seg-cell-sorting-plugin%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/seg-cell-sorting-plugin.html&commit=ceebf97eb7804a1658e09cd981f2d2b4263cf265" target="_blank" rel="noopener">Suggest changes</a>
 
       </div>
 
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/9f94197104a1004e5919c9722bfc77195be383ba"><code>9f94197</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/ceebf97eb7804a1658e09cd981f2d2b4263cf265"><code>ceebf97</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
 
     </section>
 

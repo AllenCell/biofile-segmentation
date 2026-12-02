@@ -1575,6 +1575,17 @@ DEFAULT_PARAMS = [
         "Description": "Use TensorRT optimization for faster Cellpose inference",
     },
     {
+        "Parameter": "seg_tensorrt_exact",
+        "Value": "False",
+        "Stage": "segment",
+        "Description": (
+            "TensorRT exact mode for the dino models: build an fp32 engine with fp16 attention whose object "
+            "counts match PyTorch fp32 on dim raw stacks (about +69% segmentation time for cpdino, +23% for "
+            "cpdino-vitb). Off: the fast fp16 engine, which can shift 1-2 borderline nuclei per raw stack; "
+            "denoised stacks match either way"
+        ),
+    },
+    {
         "Parameter": "seg_memfix",
         "Value": "",
         "Stage": "segment",
@@ -1646,11 +1657,13 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "seg_use_bfloat16",
-        "Value": "True",
+        "Value": "False",
         "Stage": "segment",
         "Description": (
-            "Use bfloat16 precision for Cellpose model weights (matches the Cellpose 4 "
-            "default; ~5x higher TFLOPS than fp32 on Blackwell and ~50% less VRAM)"
+            "Run the PyTorch Cellpose network in bfloat16 instead of fp32 when TensorRT is not used "
+            "(about 2x faster and half the weight VRAM). Off so a PyTorch run gives the same masks "
+            "as a TensorRT run: bf16 segmented 100 nuclei where fp32 and TensorRT find 113 on a raw "
+            "low-irradiance stack. TensorRT engines always build from the fp32 checkpoint"
         ),
     },
     {

@@ -15,8 +15,8 @@ name: Build free-threaded (cp314t) Wheels
 # GIL-built libtriton.pyd links against python314.dll, absent from a
 # free-threaded interpreter, so it fails with "DLL load failed" (CI run
 # 28183498244). The `build-triton-windows` job builds a GENUINE cp314t wheel from
-# the OFFICIAL triton-lang/triton-windows repo at tag v3.8.0-windows.post29
-# (triton 3.8.0, matching torch 2.14) via cibuildwheel, then smoke-imports it
+# the OFFICIAL triton-lang/triton-windows repo at tag v3.9.0-windows.post30
+# (triton 3.9.0, matching torch 2.15) via cibuildwheel, then smoke-imports it
 # under 3.14t. Its build logic is install/wheel_builds/triton_windows.ps1, which
 # also runs locally from a VS 2022 developer shell without spending Actions
 # minutes (install/wheel_builds/README.md); `self_hosted: true` runs this job on
@@ -76,13 +76,13 @@ on:
         required: true
         default: "1.3.3"
       triton_windows_ref:
-        description: "triton-lang/triton-windows git ref/tag to build (the official repo; this tag is triton 3.8.0)"
+        description: "triton-lang/triton-windows git ref/tag to build (the official repo; this tag is triton 3.9.0)"
         required: true
-        default: "v3.8.0-windows.post29"
+        default: "v3.9.0-windows.post30"
       triton_version:
         description: "Wheel version the ref must produce (must match TRITON_WINDOWS_VERSION in bfs2_installer.py)"
         required: true
-        default: "3.8.0.post29"
+        default: "3.9.0.post30"
       self_hosted:
         description: "Run build-triton-windows and build-pyside6-* on vars.WINDOWS_RUNNER / vars.LINUX_RUNNER instead of GitHub-hosted runners"
         type: boolean

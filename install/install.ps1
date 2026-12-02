@@ -691,11 +691,11 @@ function Install-PythonWithWinget {
 # -----------------------------------------------------------------------------
 # Function: PyTorch CUDA wheel index for this machine's NVIDIA driver
 # -----------------------------------------------------------------------------
-# cu132 (CUDA 13.2) needs driver R580+; cu130 needs R570+. Both ship torch 2.14.1
-# (PYTORCH_PINS_BY_INDEX in bfs2_installer.py). Drivers older than R570 cannot run
-# CUDA 13.x at all, so that is fatal rather than a fallback.
+# One index, cu134 (CUDA 13.4, torch 2.15.0 = PYTORCH_PINS in bfs2_installer.py). It runs
+# on any driver R580+ via CUDA 13.x minor version compatibility. Drivers older than R580
+# cannot run CUDA 13 at all, so that is fatal rather than a fallback.
 function Get-TorchCudaIndex {
-    $index = "https://download.pytorch.org/whl/cu132"
+    $index = "https://download.pytorch.org/whl/cu134"
     $nvSmi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
     if ($nvSmi) {
         $unsupportedDriverMarker = "Unsupported NVIDIA driver for GPU install"
@@ -704,12 +704,9 @@ function Get-TorchCudaIndex {
             if ($driverLine) {
                 $driverVer = $driverLine.Trim()
                 $driverMajor = [int]($driverVer -split '\.')[0]
-                if ($driverMajor -lt 570) {
-                    Write-Host "    Driver $driverVer < R570 - CUDA 13.x is unsupported. Please upgrade your NVIDIA driver to R570 or newer." -ForegroundColor Red
-                    throw "$unsupportedDriverMarker (requires R570+)."
-                } elseif ($driverMajor -lt 580) {
-                    Write-Host "    Driver $driverVer < R580 - using the cu130 PyTorch index (torch 2.14.1)" -ForegroundColor Cyan
-                    $index = "https://download.pytorch.org/whl/cu130"
+                if ($driverMajor -lt 580) {
+                    Write-Host "    Driver $driverVer < R580 - CUDA 13 is unsupported. Please upgrade your NVIDIA driver to R580 or newer." -ForegroundColor Red
+                    throw "$unsupportedDriverMarker (requires R580+)."
                 }
             }
         } catch {
@@ -719,7 +716,7 @@ function Get-TorchCudaIndex {
             if ($_.Exception.Message -like "*$unsupportedDriverMarker*") {
                 throw
             }
-            Write-Host "    WARNING: Could not parse NVIDIA driver version ($($_.Exception.Message)); defaulting to cu132." -ForegroundColor Yellow
+            Write-Host "    WARNING: Could not parse NVIDIA driver version ($($_.Exception.Message)); using cu134 (needs R580+)." -ForegroundColor Yellow
         }
     }
     return $index
@@ -1357,13 +1354,13 @@ if ($InstallGpu) {
         # No cp314t triton-windows on PyPI; pull the source-built wheel from the
         # freethreaded release and SHA-verify it. Keep the SHA in sync with
         # TRITON_CP314T_SHA256 in bfs2_installer.py.
-        $tritonSha = "8868bd460d2eca5c360b61df3fffe4a3d88795bcbbd1ece53e2eab1d3392ede3"
+        $tritonSha = ""
         if ([string]::IsNullOrWhiteSpace($tritonSha)) {
             Write-Host "  NOTE: no cp314t triton-windows wheel pinned yet; torch.compile/TensorRT are unavailable on 3.14t Windows (falls back to eager)." -ForegroundColor Yellow
         } else {
-            $tritonWheelName = "triton_windows-3.8.0.post29-cp314-cp314t-win_amd64.whl"
+            $tritonWheelName = "triton_windows-3.9.0.post30-cp314-cp314t-win_amd64.whl"
             $tritonWheel = "https://github.com/derekthirstrup/bfs2-wheels/releases/download/freethreaded-wheels-v1/$tritonWheelName"
-            Write-Host "  Pre-installing triton-windows 3.8.0.post29 cp314t (source-built free-threaded wheel)..." -ForegroundColor Cyan
+            Write-Host "  Pre-installing triton-windows 3.9.0.post30 cp314t (source-built free-threaded wheel)..." -ForegroundColor Cyan
             $tmpWheel = Join-Path $env:TEMP $tritonWheelName
             $tritonDownloaded = $true
             try {
@@ -1389,7 +1386,7 @@ if ($InstallGpu) {
         }
     } elseif (($actualPyMinor -in @("3.13", "3.14")) -and $archAMD64) {
         Write-Host "  Installing triton-windows (torch.compile / TensorRT kernel backend)..." -ForegroundColor Cyan
-        & uv pip install "triton-windows==3.8.0.post29" 2>&1 | Write-Host
+        & uv pip install "triton-windows==3.9.0.post30" 2>&1 | Write-Host
         if ($LASTEXITCODE -ne 0) {
             Write-Host "  Warning: triton-windows install failed (non-fatal; torch.compile falls back to eager)." -ForegroundColor Yellow
         }
@@ -1399,18 +1396,25 @@ if ($InstallGpu) {
 }
 
 # ---------------------------------------------------------------------------
-# TensorRT optimization stack (onnx + tensorrt + torch-tensorrt). GPU-only,
-# post-resolve (torch already present). Mirrors _install_tensorrt_stack:
-#   - 3.13 / 3.14 (upstream wheels exist): resolve onnx>=1.17, tensorrt>=11.1,<11.2,
-#     torch-tensorrt>=2.14,<2.15 from PyPI + pypi.nvidia.com + the torch index.
-#   - 3.14t: onnx from PyPI, then BFS-built cp314t wheels for the tensorrt bindings
-#     (_preinstall_tensorrt_py314) and torch-tensorrt (_preinstall_torchtensorrt_py314).
+# TensorRT optimization stack (onnx + tensorrt). GPU-only, post-resolve.
+# Mirrors _install_tensorrt_stack:
+#   - 3.13 / 3.14 (upstream wheels exist): resolve onnx>=1.17, tensorrt>=11.4,<11.5
+#     from PyPI + pypi.nvidia.com.
+#   - 3.14t: onnx from PyPI, then the BFS-built cp314t tensorrt bindings wheel
+#     (_preinstall_tensorrt_py314).
 # NON-FATAL throughout: TRT degrades to plain PyTorch at runtime, so a hiccup
-# never aborts the install. SHAs from TENSORRT_*/TORCH_TENSORRT_* in bfs2_installer.py.
+# never aborts the install. SHA from TENSORRT_CP314T_SHA256 in bfs2_installer.py.
+# torch-tensorrt is not installed until a release supports torch 2.15 + TensorRT
+# 11.4; a copy left by an earlier install is removed, because a torch-tensorrt 2.14
+# binary fails to load against torch 2.15.
 # ---------------------------------------------------------------------------
+& uv pip uninstall torch-tensorrt 2>&1 | Write-Host
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "  Warning: stale torch-tensorrt uninstall failed (non-fatal)." -ForegroundColor Yellow
+}
 if ($InstallGpu -and $archAMD64) {
     if ($actualPyMinor -eq "3.14t") {
-        # onnx HAS cp314t wheels on PyPI; bindings + torch-tensorrt do not.
+        # onnx HAS cp314t wheels on PyPI; the tensorrt bindings do not.
         Write-Host "  Installing onnx (TensorRT stack) from PyPI..." -ForegroundColor Cyan
         & uv pip install "onnx>=1.17" 2>&1 | Write-Host
         if ($LASTEXITCODE -ne 0) {
@@ -1418,18 +1422,18 @@ if ($InstallGpu -and $archAMD64) {
         }
 
         # tensorrt bindings: BFS-built cp314t wheel. Declares Requires-Dist:
-        # tensorrt-cu13-libs==11.1.0.106, so add the NVIDIA index. Bare win_amd64
+        # tensorrt-cu13-libs==11.4.0.106, so add the NVIDIA index. Bare win_amd64
         # platform tag. Keep the SHA in sync with TENSORRT_CP314T_SHA256 in
         # bfs2_installer.py.
         $trtAbi = "cp314t"
-        $trtSha = "4a6e79b5410e7e22bdb0995de48456baa48d5a6b1cf940b33b07150db34be5bf"
-        $trtRelease = "https://github.com/derekthirstrup/bfs2-wheels/releases/download/tensorrt-wheels-v11.1.0.106"
+        $trtSha = ""
+        $trtRelease = "https://github.com/derekthirstrup/bfs2-wheels/releases/download/tensorrt-wheels-v11.4.0.106"
         if ([string]::IsNullOrWhiteSpace($trtSha)) {
             Write-Host "  NOTE: no prebuilt tensorrt wheel for $trtAbi/win_amd64. TensorRT acceleration unavailable on Python $actualPyMinor (falls back to plain PyTorch)." -ForegroundColor Yellow
         } else {
-            $trtWheelName = "tensorrt-11.1.0.106-cp314-${trtAbi}-win_amd64.whl"
+            $trtWheelName = "tensorrt-11.4.0.106-cp314-${trtAbi}-win_amd64.whl"
             $trtWheel = "$trtRelease/$trtWheelName"
-            Write-Host "  Pre-installing tensorrt 11.1.0.106 ($trtAbi/win_amd64)..." -ForegroundColor Cyan
+            Write-Host "  Pre-installing tensorrt 11.4.0.106 ($trtAbi/win_amd64)..." -ForegroundColor Cyan
             $tmpWheel = Join-Path $env:TEMP $trtWheelName
             $trtDownloaded = $true
             try {
@@ -1453,48 +1457,12 @@ if ($InstallGpu -and $archAMD64) {
                 Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
             }
         }
-
-        # torch-tensorrt: BFS-built cp314t wheel. --no-deps: torch + tensorrt already
-        # present. Keep the SHA in sync with TORCH_TENSORRT_SHA256["cp314t"].
-        $ttAbi = "cp314t"
-        $ttSha = "51d77e435ab78938782796eede0636d533b5c831513bc739471d3ddd5a9f4684"
-        if ([string]::IsNullOrWhiteSpace($ttSha)) {
-            Write-Host "  NOTE: no torch-tensorrt wheel for $ttAbi/win_amd64. The label-free TensorRT backend is unavailable on Python $actualPyMinor." -ForegroundColor Yellow
-        } else {
-            $ttWheelName = "torch_tensorrt-2.14.0-cp314-${ttAbi}-win_amd64.whl"
-            $ttWheel = "https://github.com/derekthirstrup/bfs2-wheels/releases/download/torch-tensorrt-wheels-v2.14.0/$ttWheelName"
-            Write-Host "  Pre-installing torch-tensorrt 2.14.0 ($ttAbi/win_amd64)..." -ForegroundColor Cyan
-            $tmpWheel = Join-Path $env:TEMP $ttWheelName
-            $ttDownloaded = $true
-            try {
-                Invoke-WebRequest -Uri $ttWheel -OutFile $tmpWheel -UseBasicParsing
-            } catch {
-                Write-Host "  Warning: torch-tensorrt $ttAbi download failed (non-fatal): $_" -ForegroundColor Yellow
-                $ttDownloaded = $false
-            }
-            if ($ttDownloaded) {
-                $actualSha = (Get-FileHash -Path $tmpWheel -Algorithm SHA256).Hash.ToLower()
-                if ($actualSha -ne $ttSha) {
-                    Write-Host "  Warning: torch-tensorrt $ttAbi SHA256 mismatch — skipping (non-fatal)." -ForegroundColor Yellow
-                    Write-Host "    Expected: $ttSha" -ForegroundColor Yellow
-                    Write-Host "    Actual:   $actualSha" -ForegroundColor Yellow
-                } else {
-                    & uv pip install $tmpWheel --no-deps --extra-index-url "https://pypi.nvidia.com" 2>&1 | Write-Host
-                    if ($LASTEXITCODE -ne 0) {
-                        Write-Host "  Warning: torch-tensorrt $ttAbi install failed (non-fatal)." -ForegroundColor Yellow
-                    }
-                }
-                Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
-            }
-        }
     } else {
-        # py3.13 / 3.14 (upstream wheels exist): resolve the whole stack
-        # from PyPI + the NVIDIA index + the driver-selected torch index (the one
-        # torch itself came from, so the resolve cannot mix CUDA builds).
-        Write-Host "  Installing TensorRT stack (onnx, tensorrt, torch-tensorrt)..." -ForegroundColor Cyan
-        & uv pip install "onnx>=1.17" "tensorrt>=11.1,<11.2" "torch-tensorrt>=2.14,<2.15" `
+        # py3.13 / 3.14 (upstream wheels exist): resolve the stack from PyPI + the
+        # NVIDIA index (tensorrt-cu13-libs/-bindings). Nothing here depends on torch.
+        Write-Host "  Installing TensorRT stack (onnx, tensorrt)..." -ForegroundColor Cyan
+        & uv pip install "onnx>=1.17" "tensorrt>=11.4,<11.5" `
             --extra-index-url "https://pypi.nvidia.com" `
-            --extra-index-url $torchCudaIndex `
             --index-strategy unsafe-best-match 2>&1 | Write-Host
         if ($LASTEXITCODE -ne 0) {
             Write-Host "  Warning: TensorRT stack install failed — continuing without it. Segmentation and label-free will fall back to plain PyTorch (slower, still correct)." -ForegroundColor Yellow
@@ -1621,22 +1589,22 @@ if ($InstallCp3) {
         $ErrorActionPreference = "Continue"
 
         # Install packages - cellpose<4.0 gets Cellpose 3.x
-        & uv pip install --python .venv-cp3 --only-binary numpy,scipy,scikit-image,numba "cellpose>=3.0,<4.0" bioio tifffile numpy psutil 2>&1 | Write-Host
+        & uv pip install --python .venv-cp3 --only-binary numpy,scipy,scikit-image,numba "cellpose>=3.0,<4.0" bioio tifffile numpy psutil requests 2>&1 | Write-Host
         $cp3InstallRC = $LASTEXITCODE
 
         # Install PyTorch for GPU support if requested, from the driver-matched CUDA index.
         if ($InstallGpu) {
             Write-Host "  Installing PyTorch with CUDA for CP3..." -ForegroundColor Cyan
             $TorchIndex = Get-TorchCudaIndex
-            $TorchPkg = "torch==2.14.1"
-            $TorchvisionPkg = "torchvision==0.29.1"
+            $TorchPkg = "torch==2.15.0"
+            $TorchvisionPkg = "torchvision==0.29.2"
             # --reinstall-package: the Cellpose 3 install above already pulled torch from PyPI
-            # (a CPU build on Windows), which satisfies torch==2.14.1, so without it uv keeps the
+            # (a CPU build on Windows), which satisfies torch==2.15.0, so without it uv keeps the
             # CPU wheel and denoising silently runs on the CPU. bfs2_installer.py does the same.
             & uv pip install --python .venv-cp3 $TorchPkg $TorchvisionPkg --index-url $TorchIndex --reinstall-package torch --reinstall-package torchvision 2>&1 | Write-Host
         } else {
             Write-Host "  Installing PyTorch CPU-only for CP3..." -ForegroundColor Cyan
-            & uv pip install --python .venv-cp3 torch==2.14.1 torchvision==0.29.1 2>&1 | Write-Host
+            & uv pip install --python .venv-cp3 torch==2.15.0 torchvision==0.29.2 2>&1 | Write-Host
         }
 
         $cp3TorchRC = $LASTEXITCODE
@@ -1647,7 +1615,7 @@ if ($InstallCp3) {
         # runner logs "TensorRT unavailable" and denoises on plain PyTorch.
         if ($InstallGpu -and $cp3InstallRC -eq 0 -and $cp3TorchRC -eq 0) {
             Write-Host "  Installing TensorRT stack (onnx, tensorrt) in CP3 environment..." -ForegroundColor Cyan
-            & uv pip install --python .venv-cp3 "onnx>=1.17" "tensorrt>=11.1,<11.2" --extra-index-url "https://pypi.nvidia.com" --index-strategy unsafe-best-match 2>&1 | Write-Host
+            & uv pip install --python .venv-cp3 "onnx>=1.17" "tensorrt>=11.4,<11.5" --extra-index-url "https://pypi.nvidia.com" --index-strategy unsafe-best-match 2>&1 | Write-Host
             if ($LASTEXITCODE -ne 0) {
                 Write-Host "  Warning: TensorRT install in .venv-cp3 failed - denoising will run on plain PyTorch (slower, still correct)." -ForegroundColor Yellow
             }

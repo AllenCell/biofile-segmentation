@@ -713,6 +713,7 @@ def run_segmentation(
                         "seg_use_bfloat16": str(getattr(request, "use_bfloat16", False)).lower(),
                         # Model compilation
                         "seg_use_tensorrt": str(getattr(request, "use_tensorrt", True)).lower(),
+                        "seg_tensorrt_exact": str(getattr(request, "tensorrt_exact", False)).lower(),
                         # Opt-in bounded-memory segmentation (empty = off)
                         "seg_memfix": request.memfix,
                         "seg_band_ram_gb": "" if request.band_ram_gb is None else str(request.band_ram_gb),

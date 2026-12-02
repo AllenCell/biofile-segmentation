@@ -14,15 +14,18 @@ cupy-cuda13x>=14.2,<15
 # GPU compression codec
 nvidia-nvcomp-cu13>=5.1
 
+# libcurand for CuPy's random module (torch 2.15 no longer pulls it on Linux)
+cuda-toolkit[curand]==13.* ; platform_system == 'Linux'
+
 # GPU-accelerated machine learning (RAPIDS cuML)
 --extra-index-url https://pypi.nvidia.com
 cuml-cu13>=25.10.0
 
 # Note: PyTorch with CUDA 13.x should be installed via pip:
-#   pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu132
+#   pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu134
 
 # GPU Requirements:
 # - NVIDIA GPU with compute capability >= 6.0 (Pascal or newer)
-# - NVIDIA driver R570 or newer (R580+ for CUDA 13.2 default; R570-R579 uses CUDA 13.0 fallback)
+# - NVIDIA driver R580 or newer (runs the CUDA 13.4 build via CUDA 13.x minor version compatibility)
 # - At least 6GB VRAM recommended
 # - For large 3D volumes, 8GB+ VRAM recommended

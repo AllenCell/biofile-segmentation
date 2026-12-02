@@ -101,6 +101,8 @@ CP3_PACKAGES = [
     "scipy>=1.17,<2",
     "scikit-image>=0.26,<0.27",
     "psutil>=7.2",
+    # denoise_cp3_runner's GPU tiler imports bfs2.io.remote_file_utils -> requests.
+    "requests>=2.32",
 ]
 # The import-critical subset _reinstall_cp3_core_packages repairs one command at a
 # time. Names only: the specs come from CP3_PACKAGES via cp3_package_specs(), so a
@@ -108,24 +110,18 @@ CP3_PACKAGES = [
 # repair path too. Torch is deliberately absent — it has a dedicated, index-aware
 # install step (a bare PyPI `torch` would land a CPU build).
 CP3_REPAIR_PACKAGES = ("tifffile", "numpy", "scipy", "scikit-image", "psutil", "cellpose")
-# Default torch wheel index (CUDA 13.2 — needs NVIDIA driver R580+).
-# Installer detects driver at install time and substitutes cu130 if R570.
-PYTORCH_CU132_INDEX = "https://download.pytorch.org/whl/cu132"
-PYTORCH_CU130_INDEX = "https://download.pytorch.org/whl/cu130"
-PYTORCH_CUDA13_EXTRA_INDEX = PYTORCH_CU132_INDEX  # kept as fallback constant
-CU132_MIN_DRIVER_MAJOR = 580
+# Torch wheel index (CUDA 13.4). One index for every GPU install: CUDA 13.x
+# Minor Version Compatibility lets any NVIDIA driver >= R580 (which reports CUDA
+# 13.0, e.g. the Beaker H200 nodes' 580.105.08) run a 13.4 build, and torch
+# 2.15 publishes no cu130 wheels. Drivers < R580 cannot run CUDA 13 at all, so
+# _select_torch_index refuses them instead of falling back.
+PYTORCH_CU134_INDEX = "https://download.pytorch.org/whl/cu134"
+CUDA13_MIN_DRIVER_MAJOR = 580
 PYTORCH_PACKAGES = ("torch", "torchvision")
 
-# Torch wheel pins per CUDA variant. Both indexes ship matching cp313/cp314/
-# cp314t wheels for torch 2.14.1, so cu130 tracks cu132 rather than lagging a
-# minor. torch-tensorrt>=2.14,<2.15 (installed post-resolve) requires
-# torch>=2.14.0,<2.15, so both variants must stay at 2.14.x for the TensorRT
-# stack to resolve. The dict is kept per-index so the pins can diverge again if
-# upstream availability does.
-PYTORCH_PINS_BY_INDEX = {
-    PYTORCH_CU132_INDEX: ("torch==2.14.1", "torchvision==0.29.1"),
-    PYTORCH_CU130_INDEX: ("torch==2.14.1", "torchvision==0.29.1"),
-}
+# Torch wheel pins; must match pyproject [gpu]. cu134 ships cp313/cp314/cp314t
+# wheels for torch 2.15.0, and torchvision 0.29.2 is one py3-none wheel per OS.
+PYTORCH_PINS = ("torch==2.15.0", "torchvision==0.29.2")
 
 # Upstream pylibCZIrw on PyPI does not yet ship cp314 / cp314t wheels. The
 # derekthirstrup/pylibczirw v6.1.0+py314 fork release publishes both ABIs for
@@ -307,7 +303,7 @@ PYSIDE6_CP314T_SHA256: dict[str, dict[str, str]] = {
 # METADATA reads "License: Apache-2.0 bindings; NVIDIA EULA for
 # separately-provided libs"). The proprietary runtime is NOT in the wheel -- it
 # is a Requires-Dist on tensorrt-cu13-libs, resolved from NVIDIA's own public
-# index at install time. torch-tensorrt is BSD-3 (pytorch/TensorRT).
+# index at install time.
 PUBLIC_WHEEL_REPO = "derekthirstrup/bfs2-wheels"
 
 MAHOTAS_VERSION = "1.4.18"
@@ -454,24 +450,23 @@ FREETHREADED_WHEELS: dict[str, dict[str, object]] = {
 #     absent from a free-threaded interpreter → "DLL load failed", CI run
 #     28183498244). So _preinstall_triton_py314 installs a genuine cp314t wheel
 #     SOURCE-BUILT from the official triton-lang/triton-windows repo at tag
-#     v3.8.0-windows.post29 (triton 3.8.0, the torch 2.14 line) via cibuildwheel
+#     v3.9.0-windows.post30 (triton 3.9.0, the torch 2.15 line) via cibuildwheel
 #     (build-freethreaded-wheels.yml: build-triton-windows, or locally via
 #     install/wheel_builds/) and published to the freethreaded release. Empty
 #     SHA => skip-with-warning (torch.compile/TRT are optional and degrade to
 #     eager, so a missing wheel never aborts the install).
 #   - Linux 3.14t: triton cp314t ships on PyPI — no action.
-TRITON_WINDOWS_VERSION = "3.8.0.post29"
+TRITON_WINDOWS_VERSION = "3.9.0.post30"
 TRITON_CP314T_SHA256: dict[str, str] = {
-    # Source-built from triton-lang/triton-windows @ v3.8.0-windows.post29 by
-    # build-freethreaded-wheels.yml (triton_only, run 37572720976), import-gated
-    # under 3.14t on windows-2022.
-    "win_amd64": "8868bd460d2eca5c360b61df3fffe4a3d88795bcbbd1ece53e2eab1d3392ede3",
+    # PENDING: build-freethreaded-wheels.yml (only=triton-windows, run 40924208284).
+    "win_amd64": "",
 }
 
-# TensorRT optimization stack — onnx + tensorrt + torch-tensorrt. Always
-# installed on GPU installs by _install_tensorrt_stack (see pyproject [tensorrt]
-# for the version pins and rationale). NVIDIA's pip packages live on this index;
-# torch-tensorrt and onnx are on PyPI proper.
+# TensorRT optimization stack — onnx + tensorrt. Always installed on GPU
+# installs by _install_tensorrt_stack (see pyproject [tensorrt] for the version
+# pins and rationale). NVIDIA's pip packages live on this index; onnx is on PyPI
+# proper. torch-tensorrt is not installed until a release supports torch 2.15 +
+# TensorRT 11.4 (see pyproject [tensorrt]); a stale copy is uninstalled.
 NVIDIA_PYPI_INDEX = "https://pypi.nvidia.com"
 
 # Meta's dinov3 backbone for the Cellpose `cpdino` / `cpdino-vitb` models,
@@ -498,53 +493,38 @@ DINOV3_ARCHIVE_URL = f"https://github.com/facebookresearch/dinov3/archive/{DINOV
 # minor) is cupy's own choice; don't tighten it to a specific minor.
 CUPY_CTK_HEADER_SPEC = "cuda-toolkit[cublas,cudart,cufft,curand,cusolver,cusparse,nvrtc]==13.*"
 
-# `onnx`, `tensorrt-cu13-bindings` and `torch-tensorrt` all ship cp313 and cp314
-# wheels upstream (TensorRT 11.1 / torch-tensorrt 2.14), so only free-threaded
-# 3.14t needs wheels from outside PyPI. BFS builds them itself
-# (.github/workflows/build-{tensorrt,torch-tensorrt}-wheels.yml, or locally via
-# install/wheel_builds/) and publishes them to the PUBLIC wheel repo: the .exe
+# `onnx` and `tensorrt-cu13-bindings` ship cp313 and cp314 wheels upstream
+# (TensorRT 11.4), so only free-threaded 3.14t needs a wheel from outside PyPI.
+# BFS builds it itself (.github/workflows/build-tensorrt-wheels.yml, or locally
+# via install/wheel_builds/) and publishes it to the PUBLIC wheel repo: the .exe
 # runs on machines with no GitHub credentials, so a private release 404s there.
 # The wheels are SHA256-pinned below: the installer refuses any whose hash does
 # not match the one reviewed here. CI bundles these exact wheels into the
 # installer (build-installer.yml), so the download is only a fallback.
 #
-# tensorrt cp314t: bindings-only wheel built from NVIDIA/TensorRT OSS v11.1
+# tensorrt cp314t: bindings-only wheel built from NVIDIA/TensorRT OSS v11.4
 # (MSVC builds pass /DPy_GIL_DISABLED=1 so the .pyd links python314t.dll — the
 # original 10.16 win_amd64 asset was a GIL-ABI binary that could never import on
 # 3.14t). Declares Requires-Dist: tensorrt-cu13-libs==<version>, which resolves
 # from pypi.nvidia.com. Bare linux_x86_64 / win_amd64 platform tags.
 # Empty SHA => skip-with-warning until the wheel is built and pinned.
-TENSORRT_CP314_VERSION = "11.1.0.106"
+TENSORRT_CP314_VERSION = "11.4.0.106"
 TENSORRT_CP314T_RELEASE = (
     f"https://github.com/{PUBLIC_WHEEL_REPO}/releases/download/tensorrt-wheels-v{TENSORRT_CP314_VERSION}"
 )
 TENSORRT_CP314T_SHA256: dict[str, str] = {
-    # build-tensorrt-wheels.yml run 37572716341; both import-gated under 3.14t.
-    "linux_x86_64": "e575da12bf525077afcc579283ae6069ea61ddafbeef3a7dd983eb871c927ca9",
-    "win_amd64": "4a6e79b5410e7e22bdb0995de48456baa48d5a6b1cf940b33b07150db34be5bf",
+    # Not built yet: TensorRT v11.4 removed the standalone python CMake flow that
+    # install/wheel_builds/tensorrt_{linux.sh,windows.ps1} use, so
+    # build-tensorrt-wheels.yml run 40924204321 failed at configure. 3.14t skips
+    # the bindings with a warning until the scripts are ported (wheel_builds/README.md).
+    "linux_x86_64": "",
+    "win_amd64": "",
 }
 
-# torch-tensorrt cp314t: upstream disables 3.14t in its release matrix. Built
-# against torch 2.14.1 cp314t+cu132 and the tensorrt cp314t bindings above.
-# Keyed abi_tag -> platform_tag -> sha256. Empty SHA => skip-with-warning (the
-# label-free TRT backend falls back to plain torch).
-TORCH_TENSORRT_VERSION = "2.14.0"
-TORCH_TENSORRT_WHEEL_RELEASE = (
-    f"https://github.com/{PUBLIC_WHEEL_REPO}/releases/download/torch-tensorrt-wheels-v{TORCH_TENSORRT_VERSION}"
-)
-# The platform tag auditwheel gives the repaired wheel; the published asset
-# filename carries it verbatim, so we match it exactly here and in the filename
-# built at install time. auditwheel 6.8 emits the plain `manylinux_2_39_x86_64`
-# for `--plat manylinux_2_39_x86_64` (older releases emitted the compound
-# manylinux_2_38+2_39 tag the 2.12 wheels carry).
-TORCH_TENSORRT_LINUX_PLATFORM_TAG = "manylinux_2_39_x86_64"
-TORCH_TENSORRT_SHA256: dict[str, dict[str, str]] = {
-    # build-torch-tensorrt-wheels.yml runs 37572718912 (Windows) and 37585200713 (Linux).
-    "cp314t": {
-        "manylinux_2_39_x86_64": "433d324f14ca81f98bdbfe20e4b3c87170b3491855774f99b3973a042cd93892",
-        "win_amd64": "51d77e435ab78938782796eede0636d533b5c831513bc739471d3ddd5a9f4684",
-    },
-}
+# torch-tensorrt is not installed (no release supports torch 2.15 + TensorRT
+# 11.4). When torch-tensorrt 2.15 (targeting TensorRT 11.4) is released, restore
+# its cp314t pins here (built by .github/workflows/build-torch-tensorrt-wheels.yml)
+# with the _preinstall_torchtensorrt_py314 step this file had before torch 2.15.
 
 IS_WINDOWS = platform.system() == "Windows"
 IS_LINUX = platform.system() == "Linux"
@@ -895,18 +875,20 @@ class BFS2Installer:
         self._unavailable_dist_names.add(_dist_name(name))
 
     def _select_torch_index(self) -> str:
-        """Pick the PyTorch wheel index based on the installed NVIDIA driver.
+        """Return the PyTorch wheel index after checking the NVIDIA driver can run it.
 
-        Default is cu132 (needs driver R580+ for Blackwell). If nvidia-smi
-        reports a driver major < 580, falls back to cu130 (R570 baseline).
-        If nvidia-smi is unavailable (no GPU, or CLI missing), defaults to cu132
-        on the assumption that the user requested GPU install for a reason.
-        Result is cached for the lifetime of the installer.
+        There is one GPU index (cu134). CUDA 13.x Minor Version Compatibility runs
+        it on any driver >= R580, including the R580 drivers that report CUDA 13.0.
+        A detected driver below R580 cannot run any CUDA 13 build, so this raises
+        instead of installing a torch that would fall back to CPU. If nvidia-smi
+        is unavailable (no GPU, or CLI missing) it returns cu134 on the assumption
+        that the user requested a GPU install for a reason. Cached for the
+        lifetime of the installer.
         """
         if self._torch_index_url is not None:
             return self._torch_index_url
+        self._torch_index_url = PYTORCH_CU134_INDEX
         if not self.gpu:
-            self._torch_index_url = PYTORCH_CU132_INDEX
             return self._torch_index_url
         try:
             result = _run(
@@ -916,29 +898,26 @@ class BFS2Installer:
             if result.returncode == 0 and result.stdout:
                 first_line = result.stdout.strip().splitlines()[0].strip()
                 driver_major = int(first_line.split(".")[0])
-                if driver_major >= CU132_MIN_DRIVER_MAJOR:
-                    self.log(
-                        f"  Detected NVIDIA driver {first_line} (>= R{CU132_MIN_DRIVER_MAJOR}). "
-                        "Using PyTorch CUDA 13.2 wheels."
-                    )
-                    self._torch_index_url = PYTORCH_CU132_INDEX
-                else:
-                    self.log(
-                        f"  Detected NVIDIA driver {first_line} (< R{CU132_MIN_DRIVER_MAJOR}). "
-                        "Falling back to PyTorch CUDA 13.0 wheels — Blackwell perf "
-                        "improvements present only in cu132 will be unavailable. "
-                        f"Update your driver to R{CU132_MIN_DRIVER_MAJOR}+ for cu132."
-                    )
-                    self._torch_index_url = PYTORCH_CU130_INDEX
-                return self._torch_index_url
+            else:
+                driver_major = None
         except (FileNotFoundError, ValueError, IndexError, OSError):
-            pass
-        self.log(
-            "  Could not detect NVIDIA driver via nvidia-smi. "
-            f"Defaulting to PyTorch CUDA 13.2. If your driver is < R{CU132_MIN_DRIVER_MAJOR}, "
-            "torch install will fail — re-run with cu130 by editing PYTORCH_CU132_INDEX."
-        )
-        self._torch_index_url = PYTORCH_CU132_INDEX
+            driver_major = None
+        if driver_major is None:
+            self.log(
+                "  Could not detect NVIDIA driver via nvidia-smi. Defaulting to PyTorch "
+                f"CUDA 13.4 wheels, which need NVIDIA driver R{CUDA13_MIN_DRIVER_MAJOR}+."
+            )
+        elif driver_major < CUDA13_MIN_DRIVER_MAJOR:
+            raise RuntimeError(
+                f"NVIDIA driver {first_line} is older than R{CUDA13_MIN_DRIVER_MAJOR}, which CUDA 13 "
+                f"requires. Update the NVIDIA driver to R{CUDA13_MIN_DRIVER_MAJOR} or newer and re-run "
+                "the installer, or choose a CPU-only install."
+            )
+        else:
+            self.log(
+                f"  Detected NVIDIA driver {first_line} (>= R{CUDA13_MIN_DRIVER_MAJOR}). "
+                "Using PyTorch CUDA 13.4 wheels."
+            )
         return self._torch_index_url
 
     def _ssl_context(self) -> ssl.SSLContext:
@@ -1120,7 +1099,7 @@ class BFS2Installer:
                 "wheels for cp314t-missing deps will be pre-installed: "
                 "pylibCZIrw + opencv-python-headless on "
                 f"all platforms; pywin32 on Windows only{qt_note}. CuPy 14.2 and "
-                "Torch 2.14.1 have upstream cp314t wheels and "
+                "Torch 2.15.0 have upstream cp314t wheels and "
                 "installs normally. Some packages haven't declared "
                 "free-threading safety yet, so CPython will auto-re-enable "
                 "the GIL when they're imported."
@@ -1852,9 +1831,7 @@ class BFS2Installer:
             ]
             if self.gpu:
                 torch_index = self._select_torch_index()
-                # Pin torch/torchvision to the exact versions that match
-                # the chosen CUDA index (both variants: torch 2.14.1).
-                pytorch_requirements = self._torch_specs_for_index(torch_index)
+                pytorch_requirements = list(PYTORCH_PINS)
                 self.log("  Installing PyTorch CUDA packages with uv...")
                 torch_cmd += ["--index-url", torch_index]
             else:
@@ -2814,39 +2791,41 @@ class BFS2Installer:
             )
 
     def _install_tensorrt_stack(self, venv_dir: Path, bfs_dir: Path) -> None:
-        """Always-install the TensorRT optimization stack (onnx, tensorrt, torch-tensorrt).
+        """Always-install the TensorRT optimization stack (onnx, tensorrt).
 
         TensorRT gives ~1.5-2x faster Cellpose inference and powers the
         label-free TRT backend. It is installed as a dedicated post-resolve step
         — not via the locked core deps — because NVIDIA ships `tensorrt-cu13` /
         `tensorrt-cu13-libs` as sdist download-stubs that break `uv pip compile`.
-        This mirrors how torch is handled: its own indices, run after the main
-        resolve, with the CUDA torch already present (torch-tensorrt depends on
-        the installed ``torch>=2.14,<2.15``).
 
         GPU installs only — TRT is a CUDA optimization with no CPU value.
         Failures are NON-FATAL: TRT degrades gracefully to plain torch at
         runtime, so a TRT install hiccup must never abort the BFS install.
 
-        - py3.13 / 3.14: resolve from PyPI (bindings + torch-tensorrt) and
-          pypi.nvidia.com (tensorrt libs).
-        - py3.14t: `onnx` resolves from PyPI; `tensorrt` bindings and
-          `torch-tensorrt` come from BFS-built cp314t wheels (skipped-with-warning
-          until those wheels are published — see the *_CP314T_* constants block).
+        - py3.13 / 3.14: resolve from PyPI (onnx, bindings) and pypi.nvidia.com
+          (tensorrt libs).
+        - py3.14t: `onnx` resolves from PyPI; the `tensorrt` bindings come from a
+          BFS-built cp314t wheel (skipped-with-warning until it is pinned — see
+          the TENSORRT_CP314T_* constants block).
+
+        torch-tensorrt is not installed until a release supports torch 2.15 +
+        TensorRT 11.4. A copy left by an earlier install is removed first: a
+        torch-tensorrt 2.14 binary fails to load against torch 2.15 (its
+        libtorchtrt.so needs a c10 symbol torch 2.15 no longer exports).
         """
+        self._uninstall_stale_torch_tensorrt(venv_dir, bfs_dir)
         if not self.gpu:
             return
 
         specs = self._resolve_extra_requirements(["tensorrt"]) or [
             "onnx>=1.17",
-            "tensorrt>=11.1,<11.2",
-            "torch-tensorrt>=2.14,<2.15",
+            "tensorrt>=11.4,<11.5",
         ]
         venv_py_minor = self._detect_venv_python_minor(venv_dir)
 
         if venv_py_minor == "3.14t":
-            # onnx HAS cp314t wheels on PyPI; bindings + torch-tensorrt do not,
-            # so they route through BFS-built wheels.
+            # onnx HAS cp314t wheels on PyPI; the bindings do not, so they route
+            # through a BFS-built wheel.
             onnx_specs = [s for s in specs if s.strip().lower().startswith("onnx")]
             if onnx_specs:
                 self.log("  Installing onnx (TensorRT stack) from PyPI...")
@@ -2858,25 +2837,20 @@ class BFS2Installer:
                 if result.returncode != 0:
                     self.log(f"  WARNING: onnx install failed (non-fatal): {result.stderr.strip()[:300]}")
             self._preinstall_tensorrt_py314(venv_dir, bfs_dir, venv_py_minor)
-            self._preinstall_torchtensorrt_py314(venv_dir, bfs_dir, venv_py_minor)
             return
 
         # py3.13 / 3.14 path: upstream wheels exist for everything.
-        torch_index = self._select_torch_index() if self.gpu else PYTORCH_CU132_INDEX
-        self.log("  Installing TensorRT stack (onnx, tensorrt, torch-tensorrt)...")
+        self.log("  Installing TensorRT stack (onnx, tensorrt)...")
         cmd = [
             self._uv,
             "pip",
             "install",
             "--python",
             self._venv_python(venv_dir),
-            # NVIDIA index serves tensorrt-cu13[-bindings/-libs]; the torch index
-            # keeps any torch resolution on the +cuXXX build. unsafe-best-match
-            # lets uv pick the best wheel across all three indices.
+            # NVIDIA index serves tensorrt-cu13[-bindings/-libs]; unsafe-best-match
+            # lets uv pick the best wheel across PyPI and that index.
             "--extra-index-url",
             NVIDIA_PYPI_INDEX,
-            "--extra-index-url",
-            torch_index,
             "--index-strategy",
             "unsafe-best-match",
         ] + specs
@@ -2887,6 +2861,20 @@ class BFS2Installer:
                 "Segmentation and label-free will fall back to plain PyTorch "
                 f"(slower, still correct). Details: {result.stderr.strip()[:500]}"
             )
+
+    def _uninstall_stale_torch_tensorrt(self, venv_dir: Path, bfs_dir: Path) -> None:
+        """Remove a torch-tensorrt left by an earlier install (non-fatal; no-op when absent)."""
+        try:
+            result = _run(
+                [self._uv, "pip", "uninstall", "--python", self._venv_python(venv_dir), "torch-tensorrt"],
+                cwd=bfs_dir,
+                log_fn=self.log,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            self.log(f"  WARNING: could not check for a stale torch-tensorrt (non-fatal): {exc}")
+            return
+        if result.returncode != 0:
+            self.log(f"  WARNING: stale torch-tensorrt uninstall failed (non-fatal): {result.stderr.strip()[:300]}")
 
     def _install_cupy_ctk_headers(self, venv_dir: Path, bfs_dir: Path) -> None:
         """Install CUDA Toolkit headers so CuPy's NVRTC JIT works (Windows GPU only).
@@ -3069,63 +3057,6 @@ class BFS2Installer:
                 f"    Cause: {e}"
             )
 
-    def _preinstall_torchtensorrt_py314(self, venv_dir: Path, bfs_dir: Path, venv_py_minor: str) -> None:
-        """Install torch-tensorrt cp314t from the BFS-hosted wheel release.
-
-        Upstream ships cp313/cp314 but disables 3.14t in its matrix, so BFS
-        builds the wheel (.github/workflows/build-torch-tensorrt-wheels.yml or
-        install/wheel_builds/) and publishes it to a release. Only called for 3.14t. SKIPS-with-warning when no SHA is pinned:
-        the label-free TRT backend degrades gracefully to plain torch, so a
-        missing wheel must never abort the base install.
-
-        Installed with --no-deps: torch and `tensorrt` are already present (from
-        the prior install steps), and torch-tensorrt's declared `tensorrt-cu13`
-        deps would otherwise drag in the cp314t-less `tensorrt-cu13-bindings`.
-        """
-        # Windows is win_amd64; the Linux wheel carries the
-        # manylinux_2_39 platform tag auditwheel emits on ubuntu24.04 (glibc 2.39,
-        # matching the BFS Docker base) — the published asset filename contains
-        # it verbatim, so we match it exactly.
-        if IS_WINDOWS and IS_X86_64:
-            platform_tag = "win_amd64"
-        elif IS_LINUX and IS_X86_64:
-            platform_tag = TORCH_TENSORRT_LINUX_PLATFORM_TAG
-        else:
-            self.log("  Skipping torch-tensorrt wheel (no CUDA/wheel for this platform).")
-            return
-
-        abi_tag = "cp314t" if venv_py_minor == "3.14t" else "cp314"
-        expected_sha = TORCH_TENSORRT_SHA256.get(abi_tag, {}).get(platform_tag)
-        if not expected_sha:
-            self.log(
-                f"  NOTE: no torch-tensorrt wheel for {abi_tag}/{platform_tag}. The label-free "
-                f"TensorRT backend is unavailable on Python {venv_py_minor} until one is built "
-                "(.github/workflows/build-torch-tensorrt-wheels.yml) and its SHA256 added to "
-                "TORCH_TENSORRT_SHA256 in bfs2_installer.py."
-            )
-            return
-
-        # Python tag is always cp314 (the interpreter); only the ABI tag differs
-        # (cp314 vs cp314t). Filename: torch_tensorrt-VER-cp314-<abi>-<platform>.whl
-        wheel_filename = f"torch_tensorrt-{TORCH_TENSORRT_VERSION}-cp314-{abi_tag}-{platform_tag}.whl"
-        wheel_url = f"{TORCH_TENSORRT_WHEEL_RELEASE}/{wheel_filename}"
-        self.log(f"  Pre-installing torch-tensorrt {TORCH_TENSORRT_VERSION} ({abi_tag}/{platform_tag})...")
-        try:
-            self._install_fork_wheel(
-                venv_dir,
-                bfs_dir,
-                label="torch-tensorrt",
-                wheel_url=wheel_url,
-                expected_sha=expected_sha,
-                pip_extra_args=["--no-deps", "--extra-index-url", NVIDIA_PYPI_INDEX],
-            )
-        except RuntimeError as e:
-            self.log(
-                "  WARNING: torch-tensorrt wheel install FAILED. The install continues, but\n"
-                "    the label-free TRT compile path is unavailable and will fall back to\n"
-                f"    eager PyTorch at runtime.\n    Cause: {e}"
-            )
-
     def _uv_overrides_text(self) -> str:
         """Return the uv ``--overrides`` body for the dependency resolve.
 
@@ -3274,17 +3205,6 @@ class BFS2Installer:
             self.log(f"  Excluding unavailable-on-this-interpreter deps from resolve: {', '.join(unavailable)}")
         return kept
 
-    def _torch_specs_for_index(self, index_url: str) -> list[str]:
-        """Return the torch/torchvision pip specs that match the chosen index.
-
-        Both the cu132 default and the cu130 fallback pin torch==2.14.1 (each
-        index ships matching cp313/cp314/cp314t wheels), so this returns the same specs
-        today. The per-index lookup remains so the pins can diverge again if
-        upstream wheel availability forces it.
-        """
-        torch_spec, torchvision_spec = PYTORCH_PINS_BY_INDEX.get(index_url, PYTORCH_PINS_BY_INDEX[PYTORCH_CU132_INDEX])
-        return [torch_spec, torchvision_spec]
-
     def _remove_pytorch_packages(self, venv_dir: Path, cwd: Path):
         """Remove torch packages that may have been pulled in transitively as CPU wheels."""
         result = _run(
@@ -3426,9 +3346,7 @@ class BFS2Installer:
         if result.returncode != 0:
             self.log(f"  WARNING: CP3 base install failed: {result.stderr}")
 
-        # Install PyTorch in CP3. When GPU is selected, the index URL is chosen
-        # based on the detected NVIDIA driver — and the torch version follows
-        # from the index (cu130 caps at torch 2.11.0 for cp313).
+        # Install PyTorch in CP3, from the CUDA index when GPU is selected.
         torch_cmd = [
             self._uv,
             "pip",
@@ -3442,11 +3360,11 @@ class BFS2Installer:
             self._remove_pytorch_packages(cp3_dir, bfs_dir)
             self.log("  Installing PyTorch with CUDA for CP3...")
             torch_index = self._select_torch_index()
-            torch_cmd.extend(self._torch_specs_for_index(torch_index))
+            torch_cmd.extend(PYTORCH_PINS)
             torch_cmd.extend(["--index-url", torch_index])
         else:
             self.log("  Installing PyTorch CPU-only for CP3...")
-            torch_cmd.extend(self._torch_specs_for_index(PYTORCH_CU132_INDEX))
+            torch_cmd.extend(PYTORCH_PINS)
 
         result = _run(torch_cmd, cwd=bfs_dir, log_fn=self.log)
         if result.returncode != 0:
@@ -3484,21 +3402,16 @@ class BFS2Installer:
         unavailable" and silently denoises on plain PyTorch — measured 2.1x
         slower (docs/performance-benchmark.md).
 
-        `torch-tensorrt` is deliberately NOT installed: the denoise path uses
-        the explicit ONNX->engine route, not the torch-TRT compiler, and it
-        would drag a second torch resolution into this env.
+        The denoise path uses the explicit ONNX->engine route, so the CP3 env
+        never gets torch-tensorrt.
 
         CP3 is Python 3.12 (CP3_PYTHON), so upstream wheels exist for both —
         no fork wheels, unlike the main env on py3.14/3.14t. Failures are
         non-fatal: TRT degrades to plain torch at runtime.
         """
-        specs = [
-            s
-            for s in (self._resolve_extra_requirements(["tensorrt"]) or [])
-            if not s.strip().lower().startswith("torch-tensorrt")
-        ] or [
+        specs = self._resolve_extra_requirements(["tensorrt"]) or [
             "onnx>=1.17",
-            "tensorrt>=11.1,<11.2",
+            "tensorrt>=11.4,<11.5",
         ]
         self.log("  Installing TensorRT stack (onnx, tensorrt) in CP3 environment...")
         # Non-fatal by construction: TRT is an optimization and denoise degrades to
@@ -3542,7 +3455,7 @@ class BFS2Installer:
         The CP3 base install pulls torch in transitively as a CPU wheel; the
         GPU step is supposed to replace it from the CUDA index. If that replace
         silently no-ops (e.g. an install run without --reinstall, so the CPU
-        ``2.14.1`` already satisfies the pin), denoising falls back to CPU with
+        ``2.15.0`` already satisfies the pin), denoising falls back to CPU with
         no error. ``torch.version.cuda`` is non-None for any CUDA wheel — even
         with no GPU physically present — so it cleanly distinguishes a CPU
         build from a CUDA build. Probe it and surface the exact reinstall
@@ -3556,7 +3469,7 @@ class BFS2Installer:
             self.log(f"  CP3 PyTorch is a CUDA build (cuda {cuda_tag}).")
             return
 
-        torch_spec, torchvision_spec = self._torch_specs_for_index(torch_index)
+        torch_spec, torchvision_spec = PYTORCH_PINS
         self.log(
             "  WARNING: CP3 PyTorch is a CPU-only build, but GPU was requested — "
             "denoising will run on CPU. The CUDA wheel did not replace the "
@@ -3600,7 +3513,7 @@ class BFS2Installer:
         if "torch" in captured:
             specs += (
                 ' "torch>=2.11" "torchvision>=0.26" '
-                "(use --index-url https://download.pytorch.org/whl/cu132 for the GPU build)"
+                "(use --index-url https://download.pytorch.org/whl/cu134 for the GPU build)"
             )
         reinstall = f'"{python}" -m pip install {specs}'
         raise RuntimeError(

@@ -70,7 +70,12 @@ LIBRARY_ENV = "BFS_RECIPE_LIBRARY"
 #: Registry stages a recipe carries. Paths, channel roles (io), calibration (metadata), crop
 #: boxes, pipeline toggles, packaging and display settings belong to a dataset or a run: they are
 #: set from each dataset, never copied from another.
-RECIPE_STAGES = frozenset({"load_data", "preprocessing", "denoise", "segment", "features", "classification", "track"})
+RECIPE_STAGES = frozenset(
+    {"load_data", "preprocessing", "denoise", "segment", "features", "classification", "track", "plugins"}
+)
+#: A plugin's own settings are ``plugin_<id>_<key>`` rows the plugin registers, not the registry; a
+#: recipe whose stages include ``plugins`` carries them with ``plugin_selected``.
+PLUGIN_PARAM_PREFIX = "plugin_"
 #: The crop box a run detected or froze belongs to that dataset.
 DATASET_PARAMS = frozenset(
     {"crop_z_min", "crop_z_max", "crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max", "crop_timepoint"}
@@ -162,6 +167,26 @@ def recipe_param_names() -> frozenset[str]:
     )
 
 
+#: A plugin setting with one of these suffixes names a file of the project the run happened in (a
+#: predictions CSV, a centroid table, a labels folder); carried into another project it would make the
+#: plugin read the previous project's data, so it is an input, not a recipe setting.
+PLUGIN_INPUT_SUFFIXES = ("_file", "_path", "_dir", "_folder")
+
+
+def is_plugin_input(name: str) -> bool:
+    """Whether ``name`` is a plugin's input file (see :data:`PLUGIN_INPUT_SUFFIXES`): neither a recipe
+    setting nor an example setting, it stays with the project it was set in."""
+    return name.startswith(PLUGIN_PARAM_PREFIX) and name.endswith(PLUGIN_INPUT_SUFFIXES)
+
+
+def is_recipe_param(name: str) -> bool:
+    """Whether a recipe carries ``name``: a registered method setting, or a plugin's own setting
+    (not a plugin's input file)."""
+    if name in recipe_param_names():
+        return True
+    return name.startswith(PLUGIN_PARAM_PREFIX) and not is_plugin_input(name)
+
+
 def recipe_differences(recipe_params: dict[str, str], current: dict[str, Any]) -> dict[str, tuple[str, str]]:
     """Recipe settings whose value differs from ``current``: name -> (recipe value, current value).
 
@@ -169,8 +194,8 @@ def recipe_differences(recipe_params: dict[str, str], current: dict[str, Any]) -
     """
     defaults = {r["Parameter"]: r["Value"] for r in DEFAULT_PARAMS}
     differences = {}
-    for name in sorted(recipe_param_names()):
-        if name not in recipe_params:
+    for name in sorted(recipe_params):
+        if not is_recipe_param(name):
             continue
         now = str(current[name]) if name in current else defaults.get(name, "")
         if recipe_params[name] != now:
@@ -203,7 +228,7 @@ def _atomic_write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
     try:
-        tmp.write_text(text, encoding="utf-8")
+        tmp.write_text(text, encoding="utf-8", newline="\n")
         # Retries while another handle briefly holds the destination (a reader, or a virus scanner),
         # which fails a plain os.replace on Windows with WinError 5.
         atomic_replace(tmp, path)
@@ -846,12 +871,14 @@ class MemoryStore:
                 f"The file list cannot be read on another machine{where}. A shipped example must read inputs a reader "
                 "can fetch: point it at their s3:// or https:// URLs and run it again."
             )
-        method_names = recipe_param_names()
-        method = {k: v for k, v in self.recipe_params(recipe_id).items() if k in method_names and k not in drop}
+        method = {k: v for k, v in self.recipe_params(recipe_id).items() if is_recipe_param(k) and k not in drop}
         example = {
             name: value
             for name, value in self.run_params(run["run_id"]).items()
-            if name not in method_names and name not in PROJECT_PARAMS and name not in drop
+            if not is_recipe_param(name)
+            and not is_plugin_input(name)
+            and name not in PROJECT_PARAMS
+            and name not in drop
         }
         local = sorted(name for name, value in {**method, **example}.items() if is_local_path(value))
         if local:
@@ -918,7 +945,6 @@ class MemoryStore:
         starter = load_params_csv(Path(starter_csv))
         if not starter:
             raise RecipeRefused(f"No starter settings in {starter_csv}.")
-        names = recipe_param_names()
         descriptor = {
             "name": name,
             "status": "draft",
@@ -933,7 +959,7 @@ class MemoryStore:
             },
             "doc": doc,
         }
-        _atomic_write(folder / "params.csv", _params_csv_text({k: v for k, v in starter.items() if k in names}))
+        _atomic_write(folder / "params.csv", _params_csv_text({k: v for k, v in starter.items() if is_recipe_param(k)}))
         _atomic_write(folder / "file_list.csv", "path,selected\n" + "".join(f"{u},True\n" for u in inputs))
         _atomic_write(folder / "recipe.json", json.dumps(descriptor, indent=1) + "\n")
         return folder
@@ -963,10 +989,9 @@ class MemoryStore:
         if not recipe_settings:
             raise RecipeRefused(f"{recipe_id} ships no settings ({shipped_params} is missing or empty).")
         example = folder / "example_params.csv"
-        method_names = recipe_param_names()
         updates = {
             **(load_params_csv(example) if example.is_file() else {}),
-            **{k: v for k, v in recipe_settings.items() if k in method_names},
+            **{k: v for k, v in recipe_settings.items() if is_recipe_param(k)},
             "project_root": str(project),
             "input_mode": "CSV File of Paths",
             "file_list_csv": str(files_csv),
@@ -1142,6 +1167,8 @@ __all__ = [
     "params_digest",
     "qc_failures",
     "recipe_differences",
+    "is_plugin_input",
+    "is_recipe_param",
     "recipe_param_names",
     "run_provenance",
     "shipped_guidance",

@@ -6,9 +6,9 @@ name: Build tensorrt Wheels
 # Manual-only (workflow_dispatch); publishes to the public wheel repo; pin the
 # printed SHA256s in TENSORRT_CP314T_SHA256 in install/bfs2_installer.py.
 #
-# The build compiles NVIDIA's own pybind11 sources (NVIDIA/TensorRT tag v11.1,
+# The build compiles NVIDIA's own pybind11 sources (NVIDIA/TensorRT tag v11.4,
 # python/, old CMake flow: TRT_BUILD_ENABLE_NEW_PYTHON_FLOW=OFF,
-# TENSORRT_MODULE=tensorrt) against the public TensorRT 11.1 Enterprise GA
+# TENSORRT_MODULE=tensorrt) against the public TensorRT 11.4 Enterprise GA
 # package and packages a bindings-only wheel that declares tensorrt-cu13-libs
 # as its runtime dep, then imports it under 3.14t as the gate. No GPU needed.
 #
@@ -25,15 +25,15 @@ on:
       trt_version:
         description: "Full TRT version (must match TENSORRT_CP314_VERSION in bfs2_installer.py)"
         required: true
-        default: "11.1.0.106"
+        default: "11.4.0.106"
       trt_cuda:
         description: "CUDA token in the GA package name (TensorRT-Enterprise-<ver>-...-cuda-<this>-Release-external)"
         required: true
-        default: "13.3"
+        default: "13.4"
       trt_src_ref:
         description: "NVIDIA/TensorRT tag holding the python/ binding sources"
         required: true
-        default: "v11.1"
+        default: "v11.4"
       pybind11_ref:
         description: "pybind11 tag (3.0.x is the first with 3.14t support)"
         required: true

@@ -21,6 +21,18 @@ A working segmentation sweep with isolated per-combination outputs, a ranked CSV
 
 The built-in metrics count objects, masks, or feature columns. They are useful for checking output and ranking a proxy; **maximizing object count does not maximize segmentation accuracy**. Selecting a biological operating point requires reviewing masks and, preferably, comparison with independent reference annotations.
 
+## Run the published example
+
+The example dataset is `s3://production.files.allencell.org/643/9cb/7ac/168/b52/9f8/64e/c91/a26/bb3/f9/3500008161_20251118_Nikon1_25.23_40.6.nd2`: a 25-scene lumenoid plate with one timepoint per scene, 4 channels (488 = membrane, 640 = H2B nuclei, Dummy, TL), 305 × 2048 × 2048 voxels at 0.1625 × 0.1625 × 0.5 µm. The recipe binds scene 0 and produces the baseline run the sweep starts from. It becomes publicly readable when the paper is published; until then it needs AWS credentials (at validation time, October 2026, the bucket already answered anonymous reads from the Allen Institute network).
+
+```bash
+bfs recipes prepare tune-grid-search my-tune-grid-search
+bfs batch my-tune-grid-search/configs/processing_parameters.csv my-tune-grid-search/paths_csv/file_list.csv \
+  --output-dir my-tune-grid-search --stages preprocess,segment --gpu=True
+```
+
+In the GUI, open `my-tune-grid-search` as the project; in the Claude window, ask to use recipe `tune-grid-search`. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; about 6 minutes): one nuclear mask with 338 nuclei in the spheroid wall, segmented at 2× downsample with 1-voxel 3D flow smoothing. Without the smoothing 23 of 344 nuclei came out as concentric shells with unlabelled gaps, at half their true volume, which is exactly the kind of defect a sweep ranked on object count does not see. Use this project's saved CSV and `preprocessed/` tree as the baseline for the sweep below.
+
 ## Follow-along example
 
 Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.

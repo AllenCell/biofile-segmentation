@@ -20,14 +20,14 @@
 - **GPU-Accelerated Processing**: Dual-GPU support with per-stage device selection, CUDA-optimized tracking and feature extraction
 - **GUI + Headless Parity**: Optimize parameters interactively in the Streamlit GUI, then run identical settings headlessly on large batches via CLI
 - **Comprehensive Tracking**: Nucleus tracking with mitosis detection, gap closing, a learned division veto, and optional corrective passes (fragment rejoin, merge-split, bead filtering with stage-drift fiducials); scales to a million nuclei per frame
-- **Large Volumes**: preprocessing, out-of-core 3-D segmentation, features, classification and OME-Zarr conversion stream through volumes of 100+ gigavoxels with bounded memory
+- **Large Volumes**: preprocessing, out-of-core 3-D segmentation, features, classification and OME-Zarr conversion stream through volumes of 1000+ gigavoxels with bounded memory
 - **Rich Feature Extraction**: 50+ morphological, intensity, and texture features with CellProfiler measure integration
 - **OME-Zarr Postprocessing**: Auto-discovery and conversion of all output folders (preprocessed, segmented, tracked, label-free) to OME-Zarr with manifest generation
 - **Multi-Format Support**: ND2, CZI, OME-TIFF, standard TIFF, TIFF folders, Zeiss LSM, OME-Zarr and DeltaVision (`.dv`/`.r3d`) out of the box; Leica LIF, 3i Slidebook and ~32 more via opt-in extras (`bfs formats` lists what your install reads)
 - **Scalable Batch Processing**: CSV-driven file lists with per-file scene/timepoint overrides, automatic timepoint clamping for heterogeneous datasets
 - **Measured Performance**: 35–40× faster segmentation than the Cellpose default configuration, with peak VRAM down from 15.6 GB to 8.8–10.7 GB — reproducible via `scripts/benchmark_performance.py` ([results](docs/performance-benchmark.md))
 - **Custom Model Training**: Fine-tune Cellpose segmentation and label-free (brightfield-to-fluorescence) models from the CLI, with sweeps and checkpoint selection
-- **Recipes and Example Datasets**: every training recipe has a runnable synthetic example (`bfs examples`), and `bfs recipes` lists, checks, prepares and exports recipes bound to their example datasets (the 40x spinning-disk recipe ships with BFS2)
+- **Recipes and Example Datasets**: every training recipe has a runnable synthetic example (`bfs examples`), and `bfs recipes` lists, checks, prepares and exports recipes bound to their example datasets (eight recipes ship with BFS2, each bound to its example data: seven validated on that data and one draft)
 - **Background Jobs**: GUI stage runs continue on a server-side job, so reloading or closing the browser tab no longer stops them
 - **Well-Documented**: 800+ parameters with detailed guides and examples (auto-generated from the canonical schema)
 - **Thoroughly Tested**: 12,000+ test functions across unit, integration, GUI, and self-hosted GPU suites
@@ -220,16 +220,15 @@ More examples, including tracking and the REST service:
 |---------|--------|-------|
 | 3.13 | Recommended | Best balance of features and stability; the only version CI tests against |
 | 3.14 | Supported | Latest Python features |
-| 3.14t | Experimental | Free-threading (GIL disabled). Torch 2.14.1 ships `cp314t` wheels. Where PyPI has no `cp314t` wheel, the installer pre-installs a prebuilt one instead of source-building. On **Windows and Linux (x86-64)**: `pylibCZIrw`, `opencv-python-headless`, `centrosome`, `zstandard`, `duckdb`, `numcodecs`, the TensorRT stack (`tensorrt`, `torch-tensorrt`), and PySide6 6.11.2 for the napari viewer (`shiboken6` + `PySide6_Essentials`, source-built for `cp314t`, since Qt for Python publishes only abi3 wheels). **Windows only**: `pywin32`, `mahotas`, `triton`. `cupy-cuda13x` 14.2+ ships `cp314t` wheels and installs from PyPI. On other architectures the napari GUI layer is unavailable on 3.14t, so use 3.13 for GUI work there. Some of these packages have not declared free-threading safety yet, so CPython re-enables the GIL when they are imported. |
+| 3.14t | Experimental | Free-threading (GIL disabled). Torch 2.15.0 ships `cp314t` wheels. Where PyPI has no `cp314t` wheel, the installer pre-installs a prebuilt one instead of source-building. On **Windows and Linux (x86-64)**: `pylibCZIrw`, `opencv-python-headless`, `centrosome`, `zstandard`, `duckdb`, `numcodecs`, and PySide6 6.11.2 for the napari viewer (`shiboken6` + `PySide6_Essentials`, source-built for `cp314t`, since Qt for Python publishes only abi3 wheels). **Windows only**: `pywin32`, `mahotas`. TensorRT 11.4 and triton-windows 3.9 have no prebuilt `cp314t` wheels yet, so the installer skips them with a warning and 3.14t segments without TensorRT. `cupy-cuda13x` 14.2+ ships `cp314t` wheels and installs from PyPI. On other architectures the napari GUI layer is unavailable on 3.14t, so use 3.13 for GUI work there. Some of these packages have not declared free-threading safety yet, so CPython re-enables the GIL when they are imported. |
 
 ### GPU Requirements (Recommended)
 - **GPU**: NVIDIA GPU with 6GB+ VRAM (compute capability >= 6.0)
-- **CUDA**: 13.2 (default — recommended for Blackwell RTX 50 / B100 / B200) or 13.0 (fallback)
+- **CUDA**: PyTorch 2.15.0 CUDA 13.4 wheels (`cu134`), the only GPU build
 - **Drivers**:
-  - **R570+ is the minimum** — this is the lowest NVIDIA driver that supports the CUDA 13.0 runtime (`cu130` fallback build)
-  - **R580+** required for the default CUDA 13.2 build (Blackwell optimizations in Cellpose 4)
-  - CUDA 12.x is not supported in this release. Users on R555–R569 must update before installing — download the latest NVIDIA driver at <https://www.nvidia.com/Download/index.aspx>
-- **Driver detection**: the installer runs `nvidia-smi --query-gpu=driver_version` at install time and picks the correct PyTorch wheel index (`cu132` ≥ R580, `cu130` for R570–R579). Drivers below R570 are unsupported in this release — upgrade first. PyTorch is the same version (2.14.1) on both supported paths.
+  - **R580+ is the minimum.** CUDA 13.x minor version compatibility lets any R580+ driver run the CUDA 13.4 build, including R580 drivers that report CUDA 13.0 (such as the Beaker H200 nodes' 580.105.08)
+  - CUDA 12.x drivers (below R580) are not supported. Update before installing — download the latest NVIDIA driver at <https://www.nvidia.com/Download/index.aspx>
+- **Driver detection**: the installer runs `nvidia-smi --query-gpu=driver_version` at install time and stops with an upgrade message on a driver below R580.
 
 ### No Pre-installed Python Required
 The installer uses `uv` which automatically downloads and manages Python versions.

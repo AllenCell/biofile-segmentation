@@ -70,10 +70,19 @@ def test_orphan_perf_key_stays_unregistered(key):
 
 
 @pytest.mark.unit
-def test_bfloat16_default_matches_the_documented_gui_default():
-    """The Segment page's help text documents bfloat16 ON (Cellpose 4's own default);
-    the registry said False, so a fresh headless project ran fp32."""
-    assert _BY_NAME["seg_use_bfloat16"]["Value"] == "True"
+def test_bfloat16_default_is_off_so_pytorch_matches_tensorrt():
+    """A bf16 PyTorch run segmented 100 nuclei where fp32 and the TensorRT engine find 113
+    (raw low-irradiance H2B stack, cpdino-vitb), so the PyTorch default is fp32 like every
+    engine. The registry, the schema and the Segment page must agree on it."""
+    from pathlib import Path
+
+    from bfs2.config.parameter_schema import SegmentationParameters
+
+    assert _BY_NAME["seg_use_bfloat16"]["Value"] == "False"
+    assert SegmentationParameters().seg_use_bfloat16 is False
+    page = Path(__file__).resolve().parents[2] / "bfs2/ui/streamlit_app/pages/segment.py"
+    widget = page.read_text(encoding="utf-8").split('"seg_use_bfloat16",', 1)[1].split(")", 1)[0]
+    assert "default=False" in widget
 
 
 @pytest.mark.unit

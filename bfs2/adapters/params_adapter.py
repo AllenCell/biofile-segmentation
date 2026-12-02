@@ -649,6 +649,7 @@ def params_to_segmentation_request(
         gpu_auto_tune=_get_param(params, "seg_gpu_auto_tune", True),
         # Model compilation / TRT
         use_tensorrt=_get_param(params, "seg_use_tensorrt", True),
+        tensorrt_exact=_get_param(params, "seg_tensorrt_exact", False),
         use_bfloat16=_get_param(params, "seg_use_bfloat16", False),
         generate_performance_report=_get_param(params, "seg_generate_performance_report", False),
         memfix=str(params.get("seg_memfix") or ""),

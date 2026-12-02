@@ -2,7 +2,7 @@
 # Build the cp314t (free-threaded) `tensorrt` bindings-only wheel for Linux.
 #
 # NVIDIA publishes tensorrt-cu13-bindings for cp313/cp314 but not cp314t, so
-# BFS compiles NVIDIA's own pybind11 sources (NVIDIA/TensorRT tag v11.1,
+# BFS compiles NVIDIA's own pybind11 sources (NVIDIA/TensorRT tag v11.4,
 # python/, old CMake flow) against the public TensorRT GA package and packages a
 # bindings-only wheel that pulls tensorrt-cu13-libs from pypi.nvidia.com.
 #
@@ -11,18 +11,18 @@
 # both CI and a local build run. No GPU is needed (headers + libs only).
 #
 # Environment (defaults match install/bfs2_installer.py):
-#   TRT_VERSION   11.1.0.106  full TensorRT version (= TENSORRT_CP314_VERSION)
-#   TRT_CUDA      13.3        CUDA token in the GA package name
-#   TRT_SRC_REF   v11.1       NVIDIA/TensorRT tag holding the python/ sources
+#   TRT_VERSION   11.4.0.106  full TensorRT version (= TENSORRT_CP314_VERSION)
+#   TRT_CUDA      13.4        CUDA token in the GA package name
+#   TRT_SRC_REF   v11.4       NVIDIA/TensorRT tag holding the python/ sources
 #   PYBIND11_REF  v3.0.4      pybind11 tag (3.0.x is the first with 3.14t support)
 #   SMOKE_TEST    1           install the wheel + tensorrt-cu13-libs and import it
 #   DIST_DIR      /dist       where the wheel is written
 #   WORK_DIR      /work       scratch (sources, GA package, venvs)
 set -euxo pipefail
 
-TRT_VERSION="${TRT_VERSION:-11.1.0.106}"
-TRT_CUDA="${TRT_CUDA:-13.3}"
-TRT_SRC_REF="${TRT_SRC_REF:-v11.1}"
+TRT_VERSION="${TRT_VERSION:-11.4.0.106}"
+TRT_CUDA="${TRT_CUDA:-13.4}"
+TRT_SRC_REF="${TRT_SRC_REF:-v11.4}"
 PYBIND11_REF="${PYBIND11_REF:-v3.0.4}"
 SMOKE_TEST="${SMOKE_TEST:-1}"
 DIST_DIR="${DIST_DIR:-/dist}"
@@ -57,6 +57,13 @@ CMAKE="${WORK}/bvenv/bin/cmake"
 rm -rf "${WORK}/trt-src" "${WORK}/ext"
 git clone --depth 1 --branch "${TRT_SRC_REF}" https://github.com/NVIDIA/TensorRT "${WORK}/trt-src"
 test -f "${WORK}/trt-src/python/scripts/process_wheel_template.py"
+# TensorRT v11.4 removed the standalone python/ CMake flow configured below
+# (TRT_BUILD_ENABLE_NEW_PYTHON_FLOW=OFF); its bindings build only from the top-level
+# CMakeLists with -DBUILD_PYTHON=ON. Stop here instead of failing deep inside CMake.
+if ! grep -q "TRT_BUILD_ENABLE_NEW_PYTHON_FLOW" "${WORK}/trt-src/python/CMakeLists.txt"; then
+  echo "ERROR: ${TRT_SRC_REF} has no standalone python/ CMake flow; port this script to the top-level BUILD_PYTHON=ON build (see install/wheel_builds/README.md)." >&2
+  exit 1
+fi
 git clone --depth 1 --branch "${PYBIND11_REF}" https://github.com/pybind/pybind11 "${WORK}/ext/pybind11"
 test -f "${WORK}/ext/pybind11/include/pybind11/pybind11.h"
 

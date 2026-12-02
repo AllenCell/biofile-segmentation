@@ -228,7 +228,8 @@ Claude the list with every message.
   and TensorRT versions and any custom model file with those of the recipe's last
   successful run. Any change comes with a warning that some re-optimization may be needed.
 - **A recipe holds processing settings only**: cropping method, preprocessing, denoise,
-  segmentation, features, classification and tracking. The input, channel roles,
+  segmentation, features, classification, tracking, and which plugins run with their own
+  settings. The input, channel roles,
   calibration, crop box and pipeline toggles are always set from the data in hand.
   Applying a recipe goes through the same banners and Undo as any change Claude makes.
   With auto-apply on it goes one page and tab at a time in pipeline order, so you watch

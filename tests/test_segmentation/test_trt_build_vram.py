@@ -34,7 +34,7 @@ def test_a_failed_build_is_recorded_and_the_next_run_skips_it(tmp_path: Path, mo
     _fake_environment(monkeypatch, free_mb=5000)
     builds: list[bool] = []
 
-    def failing_build(*_args, bf16):
+    def failing_build(*_args, bf16, **_kw):
         builds.append(bf16)
         raise RuntimeError("TRT engine build failed (returned empty blob)")
 
@@ -56,7 +56,7 @@ def test_a_failed_bf16_retry_is_recorded_too(tmp_path: Path, monkeypatch):
     _fake_environment(monkeypatch, free_mb=5000)
     builds: list[bool] = []
 
-    def failing_build(*_args, bf16):
+    def failing_build(*_args, bf16, **_kw):
         builds.append(bf16)
         raise RuntimeError("out of memory")
 
@@ -81,7 +81,7 @@ def test_a_successful_build_clears_an_old_failure(tmp_path: Path, monkeypatch):
     class _Engine(torch.nn.Module):
         dtype = torch.float16
 
-    monkeypatch.setattr(trt_compile, "_export_and_build", lambda *_a, bf16: plan)
+    monkeypatch.setattr(trt_compile, "_export_and_build", lambda *_a, bf16, **_kw: plan)
     monkeypatch.setattr(trt_compile, "TRTEngineModule", lambda _plan, _device: _Engine())
     model = _model()
 

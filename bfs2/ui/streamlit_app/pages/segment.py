@@ -1851,11 +1851,12 @@ def render_performance_settings(params: dict):
         sm.checkbox(
             "Use BFloat16 Model Weights",
             "seg_use_bfloat16",
-            default=True,
+            default=False,
             help=(
-                "Use bfloat16 precision for Cellpose model weights. "
-                "Default ON — matches Cellpose 4 default (~5x higher TFLOPS than fp32 on Blackwell). "
-                "Also reduces VRAM usage by ~50%."
+                "Run the PyTorch Cellpose network in bfloat16 when TensorRT is not used: about 2x faster "
+                "and half the weight VRAM, but its masks differ from fp32 and TensorRT ones on dim "
+                "stacks. Default OFF so PyTorch and TensorRT runs give the same masks. "
+                "TensorRT engines are always built from the fp32 checkpoint."
             ),
         )
 
@@ -1868,6 +1869,21 @@ def render_performance_settings(params: dict):
                 "First run exports ONNX and builds engine (~2 min), "
                 "cached as .plan file for instant loading on subsequent runs. "
                 "On by default; without tensorrt or a CUDA GPU the run uses plain PyTorch."
+            ),
+        )
+
+        sm.checkbox(
+            "TensorRT Exact Mode (match PyTorch on raw stacks)",
+            "seg_tensorrt_exact",
+            default=False,
+            help=(
+                "Only with TensorRT on, and only for the dino models (cpdino, cpdino-vitb). "
+                "Off (fast, default): an fp16 engine. On dim raw (not denoised) stacks DINOv3's very large "
+                "activations exceed fp16's precision, which can shift borderline nuclei (1-2 per scene in "
+                "tests), so object counts can differ from PyTorch. "
+                "On: an exact engine (fp32 with fp16 attention) whose object counts match PyTorch fp32, at "
+                "about +69% segmentation time for cpdino and +23% for cpdino-vitb. "
+                "Denoised stacks match PyTorch either way; cpsam engines match at full speed regardless."
             ),
         )
 
@@ -3248,6 +3264,7 @@ def run_segmentation_action(params: dict):
                 fragment_max_pct=get_param(params, "seg_fragment_max_pct", 10.0) / 100.0,
                 # Model compilation / TRT
                 use_tensorrt=get_param(params, "seg_use_tensorrt", True),
+                tensorrt_exact=get_param(params, "seg_tensorrt_exact", False),
                 generate_performance_report=get_param(params, "seg_generate_performance_report", False),
                 memfix=str(params.get("seg_memfix") or ""),
                 band_ram_gb=parse_ram_gb(params.get("seg_band_ram_gb")),
