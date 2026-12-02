@@ -170,7 +170,7 @@ dependencies = [
     # source-built at 6.11.2 (PYSIDE6_CP314T_VERSION in install/bfs2_installer.py).
     # A patch release moves the locks too (6.11.3 did), so the cap is the exact
     # version. Bump the cap, those wheels and that constant together.
-    "pyside6>=6.10,!=6.11.0,!=6.11.1,<=6.11.3",
+    "pyside6>=6.10,!=6.11.0,!=6.11.1,<=6.11.2",
 ]
 
 [project.optional-dependencies]

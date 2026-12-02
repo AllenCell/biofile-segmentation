@@ -1,11 +1,11 @@
-# Third-party software notices — BFS2 2.38.0
+# Third-party software notices — BFS2 2.39.0
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
 Generated: 2026-10-30  
 Third-party packages: **258**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=258 sha256=cd63107c940f845439777e59cea0d937d5a38faf3bca81acdb3433eaced2e7d6 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=258 sha256=4e74b287f80524228cef1180277bf46348902c9cb41044864ca523e44070a32f options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -19,10 +19,10 @@ These packages are under the GNU Lesser General Public License:
 - **fastremap** 1.21.0 — LGPL-3.0
 - **fill_voids** 2.1.2 — LGPL-3.0-or-later
 - **pylibCZIrw** 6.1.0 — GNU Lesser General Public License v3 (LGPLv3)
-- **PySide6** 6.11.3 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
-- **PySide6_Addons** 6.11.3 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
-- **PySide6_Essentials** 6.11.3 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
-- **shiboken6** 6.11.3 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+- **PySide6** 6.11.2 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+- **PySide6_Addons** 6.11.2 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+- **PySide6_Essentials** 6.11.2 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+- **shiboken6** 6.11.2 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 
 BFS2 uses each of them as a separate, unmodified, prebuilt library, loaded
 while BFS2 runs. None is modified, compiled into BFS2's own files, or copied
@@ -205,13 +205,13 @@ release, it will be provided on request.
 - scikit-learn 1.9.1 — <https://scikit-learn.org>
 - sse-starlette 3.6.0 — <https://github.com/sysid/sse-starlette>
 - starlette 1.10.0 — <https://github.com/Kludex/starlette>
-- superqt 0.9.0 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/superqt>
+- superqt 0.9.1 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/superqt>
 - threadpoolctl 3.7.0 — <https://github.com/joblib/threadpoolctl>
 - tifffile 2026.10.15 — <https://github.com/cgohlke/tifffile/issues>
 - toolz 1.2.0 — <https://github.com/pytoolz/toolz>
 - uvicorn 0.54.0 — <https://uvicorn.dev/>
 - vispy 0.17.0 — <http://vispy.org>
-- websockets 17.3 — <https://github.com/python-websockets/websockets>
+- websockets 17.4 — <https://github.com/python-websockets/websockets>
 - Werkzeug 3.1.9 — <https://github.com/pallets/werkzeug/>
 - zstandard 0.25.0 — <https://github.com/indygreg/python-zstandard>
 
@@ -242,10 +242,10 @@ release, it will be provided on request.
 
 ### LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only  (4)
 
-- PySide6 6.11.3 — <https://pyside.org>
-- PySide6_Addons 6.11.3 — <https://pyside.org>
-- PySide6_Essentials 6.11.3 — <https://pyside.org>
-- shiboken6 6.11.3 — <https://pyside.org>
+- PySide6 6.11.2 — <https://pyside.org>
+- PySide6_Addons 6.11.2 — <https://pyside.org>
+- PySide6_Essentials 6.11.2 — <https://pyside.org>
+- shiboken6 6.11.2 — <https://pyside.org>
 
 ### LGPL-3.0-or-later  (1)
 
@@ -290,7 +290,7 @@ release, it will be provided on request.
 - elementpath 5.1.4 — <https://github.com/sissaschool/elementpath>
 - executing 2.3.0 — <https://github.com/alexmojaki/executing>
 - fastapi 0.162.0 — <https://github.com/fastapi/fastapi>
-- filelock 4.2.4 — <https://github.com/tox-dev/py-filelock>
+- filelock 4.2.5 — <https://github.com/tox-dev/filelock>
 - fonttools 4.68.0 — <http://github.com/fonttools/fonttools>
 - geff 1.3.1.1.3 — <https://github.com/live-image-tracking-tools/geff>
 - geff-spec 1.3.0 — <https://github.com/live-image-tracking-tools/geff>
@@ -4197,7 +4197,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### filelock 4.2.4 — licenses/LICENSE
+### filelock 4.2.5 — licenses/LICENSE
 
 ```text
 MIT License
@@ -27577,7 +27577,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### PySide6 6.11.3 — licenses/LicenseRef-Qt-Commercial.txt
+### PySide6 6.11.2 — licenses/LicenseRef-Qt-Commercial.txt
 
 ```text
 Licensees holding valid commercial Qt licenses may use this software in
@@ -27590,7 +27590,7 @@ For the latest licensing terms and conditions, see https://www.qt.io/terms-condi
 For further information use the contact form at https://www.qt.io/contact-us.
 ```
 
-### PySide6_Addons 6.11.3 — licenses/LicenseRef-Qt-Commercial.txt
+### PySide6_Addons 6.11.2 — licenses/LicenseRef-Qt-Commercial.txt
 
 ```text
 Licensees holding valid commercial Qt licenses may use this software in
@@ -27603,7 +27603,7 @@ For the latest licensing terms and conditions, see https://www.qt.io/terms-condi
 For further information use the contact form at https://www.qt.io/contact-us.
 ```
 
-### PySide6_Essentials 6.11.3 — licenses/LicenseRef-Qt-Commercial.txt
+### PySide6_Essentials 6.11.2 — licenses/LicenseRef-Qt-Commercial.txt
 
 ```text
 Licensees holding valid commercial Qt licenses may use this software in
@@ -31929,7 +31929,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### shiboken6 6.11.3 — licenses/LicenseRef-Qt-Commercial.txt
+### shiboken6 6.11.2 — licenses/LicenseRef-Qt-Commercial.txt
 
 ```text
 Licensees holding valid commercial Qt licenses may use this software in
@@ -32387,7 +32387,7 @@ structlog
 Copyright 2013 Hynek Schlawack and the structlog contributors
 ```
 
-### superqt 0.9.0 — licenses/LICENSE
+### superqt 0.9.1 — licenses/LICENSE
 
 ```text
 
@@ -39545,7 +39545,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### websockets 17.3 — licenses/LICENSE
+### websockets 17.4 — licenses/LICENSE
 
 ```text
 Copyright (c) Aymeric Augustin and contributors
