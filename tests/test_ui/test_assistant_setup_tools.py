@@ -352,3 +352,159 @@ def test_data_from_another_microscope_keeps_the_tracking_defaults(default_tools,
     params = load_params_csv(default_tools.session.params_csv)
     assert params["track_profile"] == "auto" and params["track_max_gap"] != "6"
     assert "tracking" not in navigated
+
+
+# ---------------------------------------------------------------- tracking profiles chosen by name
+def test_a_tracking_profile_chosen_by_name_writes_its_settings(default_tools, navigated):
+    from bfs2.tracking.profiles import profile_settings
+
+    out = default_tools.bfs_propose_params([_change("track_profile", "Mouse_Organoid")])
+    assert out["ok"], out
+    report = out["tracking_profile"]
+    assert report["profile"] == "mouse_organoid" and report["kept"] == {}
+    params = load_params_csv(default_tools.session.params_csv)
+    assert params["track_profile"] == "mouse_organoid"
+    # every setting of the profile, not just its name: a named profile is never resolved again
+    assert params["track_mitotic_resplit"].lower() == "true" and float(params["track_fragment_max_um3"]) == 150
+    assert set(report["settings"]) <= set(profile_settings("mouse_organoid"))
+    assert "tracking" in navigated, "the Track page opens before its settings change"
+
+
+def test_a_named_profile_keeps_what_the_user_set(default_tools):
+    update_params_in_csv(default_tools.session.params_csv, {"track_max_z_step": "7"})
+    out = default_tools.bfs_propose_params([_change("track_profile", "mouse_organoid_mitotic")])
+    assert out["tracking_profile"]["kept"] == {"track_max_z_step": "7"}
+    params = load_params_csv(default_tools.session.params_csv)
+    assert params["track_max_z_step"] == "7", "a value the user set is never overwritten"
+    assert params["track_reclaim_lag_frames"] == "1" and params["track_profile"] == "mouse_organoid_mitotic"
+
+
+def test_a_value_proposed_with_the_profile_wins_over_it(default_tools):
+    out = default_tools.bfs_propose_params(
+        [_change("track_profile", "mouse_organoid"), _change("track_fragment_max_um3", 200)]
+    )
+    assert "track_fragment_max_um3" not in out["tracking_profile"]["settings"]
+    assert float(load_params_csv(default_tools.session.params_csv)["track_fragment_max_um3"]) == 200
+
+
+def test_switching_profiles_drops_the_previous_profiles_values(default_tools):
+    from bfs2.config._default_params import DEFAULT_PARAMS
+
+    default = {r["Parameter"]: str(r["Value"]) for r in DEFAULT_PARAMS}
+    default_tools.bfs_propose_params([_change("track_profile", "mouse_organoid")])
+    out = default_tools.bfs_propose_params([_change("track_profile", "mouse_organoid_mitotic")])
+    report = out["tracking_profile"]
+    # mouse_organoid's values are not the user's: they are neither kept nor left behind
+    assert report["replaced"] == "mouse_organoid" and "track_mitotic_resplit" not in report["kept"]
+    params = load_params_csv(default_tools.session.params_csv)
+    assert params["track_profile"] == "mouse_organoid_mitotic"
+    assert params["track_mitotic_resplit"].lower() == "false", "the mitotic profile turns the resplit off"
+    assert params["track_reclaim_lag_frames"] == "1"
+    assert params["track_fragment_rejoin"].lower() == default["track_fragment_rejoin"].lower()
+
+
+def test_profiles_proposed_while_auto_apply_is_off_build_on_the_pending_one(default_tools):
+    # Waiting on Home, the first profile is what the second replaces: approving both must give the second
+    # profile's settings, not a mix with the first's (the saved CSV still says auto meanwhile).
+    session = default_tools.session
+    session.set_auto_apply(False)
+    default_tools.bfs_propose_params([_change("track_profile", "mouse_organoid")])
+    out = default_tools.bfs_propose_params([_change("track_profile", "mouse_organoid_mitotic")])
+    assert out["tracking_profile"]["replaced"] == "mouse_organoid"
+    assert load_params_csv(session.params_csv)["track_profile"] == "auto", "nothing is written before approval"
+    session.apply_to_csv([p.id for p in session.pending_proposals()], by="test")
+    params = load_params_csv(session.params_csv)
+    assert params["track_profile"] == "mouse_organoid_mitotic"
+    assert params["track_mitotic_resplit"].lower() == "false" and params["track_reclaim_lag_frames"] == "1"
+
+
+def test_returning_to_auto_turns_the_named_profile_off(default_tools):
+    from bfs2.config._default_params import DEFAULT_PARAMS
+
+    default = {r["Parameter"]: str(r["Value"]) for r in DEFAULT_PARAMS}
+    default_tools.bfs_propose_params([_change("track_profile", "mouse_organoid")])
+    out = default_tools.bfs_propose_params([_change("track_profile", "auto")])
+    assert out["tracking_profile"]["replaced"] == "mouse_organoid"
+    params = load_params_csv(default_tools.session.params_csv)
+    assert params["track_profile"] == "auto"
+    assert params["track_mitotic_resplit"].lower() == default["track_mitotic_resplit"].lower()
+
+
+def test_turning_a_profile_off_reports_the_values_the_user_changed_since(default_tools):
+    default_tools.bfs_propose_params([_change("track_profile", "mouse_organoid")])
+    update_params_in_csv(default_tools.session.params_csv, {"track_fragment_max_um3": "175"})
+    out = default_tools.bfs_propose_params([_change("track_profile", "none")])
+    report = out["tracking_profile"]
+    assert report["kept"] == {"track_fragment_max_um3": "175"} and "kept" in report["note"]
+    assert "track_fragment_max_um3" not in report["settings"]
+    assert float(load_params_csv(default_tools.session.params_csv)["track_fragment_max_um3"]) == 175
+
+
+def test_detection_leaves_a_profile_waiting_on_home_alone(default_tools, metadata, tmp_path):
+    session = default_tools.session
+    session.set_auto_apply(False)
+    default_tools.bfs_propose_params([_change("track_profile", "mouse_organoid")])
+    image = _ome_tiff(tmp_path / "data" / "lattice" / "stitched_TP1.ome.tif", lattice=True)
+    out = default_tools.bfs_propose_params([_change("raw", str(image))])
+    assert "tracking_profile" not in out, "the profile the user chose is pending: no lattice detection over it"
+    session.apply_to_csv([p.id for p in session.pending_proposals()], by="test")
+    assert load_params_csv(session.params_csv)["track_profile"] == "mouse_organoid"
+
+
+def test_detection_keeps_a_user_value_still_waiting_on_home(default_tools, metadata, tmp_path):
+    # Auto-apply off: track_max_gap=4 is queued, not saved. Detection must count it as the user's value; read from
+    # the CSV alone it looked like a default, and the lattice proposal superseded the queued 4 with 6.
+    session = default_tools.session
+    session.set_auto_apply(False)
+    default_tools.bfs_propose_params([_change("track_max_gap", 4)])
+    image = _ome_tiff(tmp_path / "data" / "lattice" / "stitched_TP1.ome.tif", lattice=True)
+    out = default_tools.bfs_propose_params([_change("raw", str(image))])
+    profile = out["tracking_profile"]
+    assert profile["kept"] == {"track_max_gap": "4"} and "track_max_gap" not in profile["settings"]
+    session.apply_to_csv([p.id for p in session.pending_proposals()], by="test")
+    params = load_params_csv(session.params_csv)
+    assert params["track_max_gap"] == "4" and params["track_profile"] == "lattice"
+
+
+def test_an_explicit_auto_records_the_profile_it_resolves_to(default_tools, metadata, tmp_path):
+    from bfs2.config._default_params import DEFAULT_PARAMS
+
+    default = {r["Parameter"]: str(r["Value"]) for r in DEFAULT_PARAMS}
+    image = _ome_tiff(tmp_path / "data" / "lattice" / "stitched_TP1.ome.tif", lattice=True)
+    update_params_in_csv(default_tools.session.params_csv, {"raw": str(image), "track_profile": "none"})
+    out = default_tools.bfs_propose_params([_change("track_profile", "auto")])
+    assert out["tracking_profile"]["recorded_as"] == "lattice"
+    params = load_params_csv(default_tools.session.params_csv)
+    assert params["track_profile"] == "lattice" and float(params["track_search_radius_um"]) == 9.5
+    # recorded, so turning it off finds the lattice settings to restore
+    default_tools.bfs_propose_params([_change("track_profile", "none")])
+    params = load_params_csv(default_tools.session.params_csv)
+    assert params["track_profile"] == "none"
+    assert float(params["track_search_radius_um"]) == float(default["track_search_radius_um"])
+
+
+def test_an_unknown_tracking_profile_is_refused_with_the_choices(default_tools):
+    out = default_tools.bfs_propose_params([_change("track_profile", "organoid")])
+    assert not out["ok"] and "mouse_organoid" in out["error"] and "lattice" in out["error"]
+    assert load_params_csv(default_tools.session.params_csv)["track_profile"] == "auto"
+
+
+def test_turning_a_named_profile_off_restores_its_defaults(default_tools):
+    from bfs2.config._default_params import DEFAULT_PARAMS
+
+    default = {r["Parameter"]: str(r["Value"]) for r in DEFAULT_PARAMS}
+    default_tools.bfs_propose_params([_change("track_profile", "mouse_organoid")])
+    out = default_tools.bfs_propose_params([_change("track_profile", "none")])
+    assert "track_mitotic_resplit" in out["tracking_profile"]["settings"]
+    params = load_params_csv(default_tools.session.params_csv)
+    assert params["track_profile"] == "none"
+    assert params["track_mitotic_resplit"].lower() == default["track_mitotic_resplit"].lower()
+    assert float(params["track_fragment_max_um3"]) == float(default["track_fragment_max_um3"])
+
+
+def test_the_tool_description_names_every_tracking_profile():
+    from bfs2.tracking.auto_tuner import TRACKING_PROFILES
+
+    doc = AssistantTools.bfs_propose_params.__doc__ or ""
+    missing = [k for k in TRACKING_PROFILES if k != "auto" and k not in doc]
+    assert not missing, f"bfs_propose_params does not tell Claude about the profiles {missing}"

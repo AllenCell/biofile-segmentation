@@ -678,6 +678,20 @@ _TRUE = {"true", "1", "yes", "on"}
 _FALSE = {"false", "0", "no", "off"}
 
 
+def _profile_descriptions() -> dict[str, str]:
+    """Each named tracking profile (not ``auto``) and its one-line description."""
+    from bfs2.tracking.auto_tuner import TRACKING_PROFILES
+
+    return {k: str(v.get("description", "")) for k, v in TRACKING_PROFILES.items() if k != "auto"}
+
+
+def _profile_choices() -> set[str]:
+    """The values track_profile takes: a profile name, auto or none."""
+    from bfs2.tracking.profiles import AUTO, NONE
+
+    return {*_profile_descriptions(), AUTO, NONE}
+
+
 class ParamChange(BaseModel):
     """One parameter change Claude proposes to the user."""
 
@@ -1139,6 +1153,34 @@ def _widget_value(kind: str, value: Any) -> Any:
     return tuple(value) if kind == "select_slider" and isinstance(value, list) else value
 
 
+def _settled_pipeline_run(project_root: Path) -> dict[str, Any] | None:
+    """The project's Pipeline-page run record, after filing a detached run whose last stage has ended.
+
+    Without this, a run detached during its last stage stayed "in progress" until the Pipeline page
+    was drawn in full, and refused every press on another page meanwhile.
+    """
+    from bfs2.ui.streamlit_app.pages.pipeline import settle_detached_run
+
+    settle_detached_run(project_root)
+    return pipeline_run(project_root)
+
+
+def _detached_stages_waiting(project_root: Path) -> tuple[str, list[str]] | None:
+    """(finished stage, stages left) when a detached run's stage completed and only the page can go on.
+
+    A stage that failed or stopped leaves nothing to resume: ``settle_detached_run`` files that run.
+    """
+    from bfs2.ui.streamlit_app.pages.pipeline import _job_stage_name, pending_run
+
+    pending = pending_run(project_root)
+    if pending is None or not pending.remaining():
+        return None
+    job = get_job(_job_stage_name(pending.in_flight), project_root)
+    if job is None or job.status != "completed":
+        return None
+    return pending.in_flight, pending.remaining()
+
+
 def press_refusal(button: str, params: dict[str, str], project_root: Path) -> str | None:
     """Why Claude must not press ``button`` now, or None.
 
@@ -1147,10 +1189,20 @@ def press_refusal(button: str, params: dict[str, str], project_root: Path) -> st
     published OME-Zarr stores) are the user's own decision.
     """
     page = BUTTONS[button][0] if button in BUTTONS else TOOL_BUTTONS[button].page
-    run = pipeline_run(project_root)
+    run = _settled_pipeline_run(project_root)
     outcome = None if run is None else run.get("outcome")
     if run is not None and (outcome is None or str(outcome).startswith("detached")):
         stage = run.get("current") or "starting"
+        waiting = _detached_stages_waiting(project_root)
+        if waiting is not None and button != "stop_pipeline":
+            finished, remaining = waiting
+            return (
+                f"A detached Pipeline-page run is waiting: {finished} finished in the background, and the stages "
+                f"left ({', '.join(remaining)}) start only when the Pipeline page is open, once it has checked "
+                f"{finished}'s result. Open it with "
+                "bfs_focus_page(pipeline) and follow it with bfs_job_status, or press stop_pipeline if the user "
+                "does not want those stages."
+            )
         if button == "run_pipeline":
             # A second press would start a second sequence beside the one in flight (or the one that resumes).
             return (
@@ -1403,7 +1455,7 @@ class AssistantTools(DataTools, PlotTools, ViewerTools, BatchTools, GuideTools):
     # ------------------------------------------------------------------ configure
     @structured_errors
     def bfs_propose_params(self, changes: list[ParamChange]) -> dict[str, Any]:
-        """Change parameters. With the user's default setting they are saved at once (status "applied") and shown on their page with the reason and an Undo button; if the user switched that off they wait on Home for Apply or Reject. Every change needs a reason and evidence. Checks names, true/false and numeric values and listed choices (types are inferred from the defaults, so notes flag doubtful cases); nothing is proposed if any change is invalid. Propose only what the user's goal needs: BFS2 then sets the settings that follow from them and from the input's metadata (channel count and names, voxel sizes, anisotropy ratio, label-free channel indices) the way the GUI pages do, and lists them under derived with reasons; tell the user about those too. For lattice light-sheet data it also applies the lattice tracking profile once, as the Track page does, and reports it under tracking_profile (the settings it set and the user's own values it kept)."""
+        """Change parameters. With the user's default setting they are saved at once (status "applied") and shown on their page with the reason and an Undo button; if the user switched that off they wait on Home for Apply or Reject. Every change needs a reason and evidence. Checks names, true/false and numeric values and listed choices (types are inferred from the defaults, so notes flag doubtful cases); nothing is proposed if any change is invalid. Propose only what the user's goal needs: BFS2 then sets the settings that follow from them and from the input's metadata (channel count and names, voxel sizes, anisotropy ratio, label-free channel indices) the way the GUI pages do, and lists them under derived with reasons; tell the user about those too. For lattice light-sheet data it also applies the lattice tracking profile once, as the Track page does, and reports it under tracking_profile (the settings it set and the user's own values it kept). To apply any other tracking profile, propose track_profile set to its name (lattice, mouse_organoid, mouse_organoid_mitotic, spinning_disk, slow_moving, fast_moving, dividing, non_dividing, dense, sparse): BFS2 then writes every setting of that profile still at its default, keeps the user's own values, and reports them the same way. track_profile=none turns a profile off and restores the defaults it replaced."""
         if not changes:
             raise ValueError("No changes given.")
         errors: list[str] = []
@@ -1418,6 +1470,15 @@ class AssistantTools(DataTools, PlotTools, ViewerTools, BatchTools, GuideTools):
             except ValueError as exc:
                 errors.append(str(exc))
                 continue
+            if change.name == "track_profile" and str(value).strip().lower() not in _profile_choices():
+                errors.append(
+                    f"track_profile: {value!r} is not a tracking profile. Choose one of: "
+                    + "; ".join(f"{k} ({d})" for k, d in _profile_descriptions().items())
+                    + "; or auto / none."
+                )
+                continue
+            if change.name == "track_profile":
+                value = str(value).strip().lower()
             if note:
                 notes.append(note)
             prepared.append(
@@ -1434,6 +1495,8 @@ class AssistantTools(DataTools, PlotTools, ViewerTools, BatchTools, GuideTools):
         derived, metadata_note = self._derived_changes(prepared)
         merged = {**self.session.current_params(), **{c["name"]: c["value"] for c in prepared + derived}}
         profile, profile_report = self._tracking_profile_changes(merged, {c["name"] for c in prepared})
+        if any(i["name"] == "track_profile" for i in profile):
+            prepared = [c for c in prepared if c["name"] != "track_profile"]  # auto, resolved to a profile name
         created, kept = self._propose_visibly(prepared + derived + profile)
         applied = self.session.auto_apply
         result: dict[str, Any] = {
@@ -2331,7 +2394,8 @@ class AssistantTools(DataTools, PlotTools, ViewerTools, BatchTools, GuideTools):
         seg = root / "segmented"
         masks = sorted(seg.rglob("*_cp_masks*.tif")) if seg.is_dir() else []
         summary["masks"] = len(masks)
-        summary["tracked_masks"] = sum(1 for _ in seg.rglob("*_tracked.tif")) if seg.is_dir() else 0
+        tracked = root / "tracked"  # tracking writes *_tracked.tif under tracked/<masks>_tracked/<scene>/
+        summary["tracked_masks"] = sum(1 for _ in tracked.rglob("*_tracked.tif")) if tracked.is_dir() else 0
         if 0 < len(masks) <= 40:
             try:
                 summary["segment_metrics"] = score_output("segment", root)[1]
@@ -2699,13 +2763,74 @@ class AssistantTools(DataTools, PlotTools, ViewerTools, BatchTools, GuideTools):
         params: dict[str, str],
         explicit: Collection[str] = (),
     ) -> tuple[list[dict[str, str]], dict[str, Any] | None]:
-        """The tracking profile the input's instrument calls for, as proposals, and what to tell Claude.
+        """The tracking profile changes a proposal implies, as proposals, and what to tell Claude.
 
-        The same decision the Track page and ``bfs batch`` make (:func:`tracking_profile_setup`): only
-        while ``track_profile`` is auto, and only settings still at their registry default, so a value
-        the user set is kept and reported, never overwritten. ``explicit`` names settings this call
-        already sets, which win. Returns no report when no profile applies.
+        ``track_profile`` proposed by name applies that profile; ``none`` turns the previous one off; ``auto``
+        turns it off and lets the instrument decide again. Otherwise this is the decision the Track page and
+        ``bfs batch`` make (:func:`tracking_profile_setup`): only while ``track_profile`` is auto, and only
+        settings still at their registry default, so a value the user set is kept and reported, never
+        overwritten. ``explicit`` names settings this call already sets, which win. Returns no report when no
+        profile applies.
         """
+        from bfs2.tracking.profiles import AUTO, NONE
+
+        chosen = str(params.get("track_profile") or AUTO).strip().lower()
+        if "track_profile" not in explicit:
+            pending = {p.name: str(p.value) for p in self.session.pending_proposals()}
+            if str(pending.get("track_profile", AUTO)).strip().lower() != AUTO:
+                # a profile waiting on Home is the user's choice: detection only runs while the profile is auto
+                return [], None
+            # Detect over the values still waiting on Home too (auto-apply off): a queued user value counts as set,
+            # so it is kept and reported, not replaced by the profile's (a new proposal supersedes the queued one).
+            # What this call sets or derives wins over both.
+            saved = self.session.current_params()
+            changed = {k: v for k, v in params.items() if k in explicit or str(v) != str(saved.get(k, v))}
+            return self._detected_profile_changes({**params, **pending, **changed}, explicit)
+        # Build on what the parameters will be once everything still waiting on Home is approved (auto-apply
+        # off), not on the CSV alone: a profile proposed earlier and not yet approved is the one being replaced.
+        before = self._effective_params()
+        previous = str(before.get("track_profile") or AUTO).strip().lower()
+        eff = {**before, **{k: params[k] for k in explicit if k in params}}
+        if chosen not in (AUTO, NONE):
+            return self._named_profile_changes(chosen, previous, eff, explicit)
+        off_items, off_report = self._profile_off_changes(previous, eff, explicit)
+        if chosen == NONE:
+            return off_items, off_report
+        # auto: the previous profile is off first, then the instrument decides as for a new project
+        det_items, det_report = self._detected_profile_changes(
+            {**eff, **{i["name"]: str(i["value"]) for i in off_items}}, explicit
+        )
+        if det_report is None:
+            return off_items, off_report
+        # auto resolves once and then records the profile it applied, as the run set-up does: the explicit auto
+        # becomes the detected name, so a later track_profile=none knows what to turn off
+        det_items.append(
+            {
+                "name": "track_profile",
+                "stage": _REGISTRY["track_profile"]["Stage"],
+                "value": det_report["profile"],
+                "reason": f"auto resolved to the '{det_report['profile']}' profile ({det_report['reason']}); the project "
+                "now records it, as a run's set-up does.",
+                "evidence": "derived by BFS2 from the input's instrument metadata (same rule as the Track page)",
+            }
+        )
+        det_report["recorded_as"] = det_report["profile"]
+        names = {i["name"] for i in det_items}
+        if off_report:
+            det_report["replaced"] = off_report["replaced"]
+        return [i for i in off_items if i["name"] not in names] + det_items, det_report
+
+    def _effective_params(self) -> dict[str, str]:
+        """The saved parameters with the proposals still waiting on Home over them, in the order made."""
+        params = dict(self.session.current_params())
+        for p in self.session.pending_proposals():
+            params[p.name] = str(p.value)
+        return params
+
+    def _detected_profile_changes(
+        self, params: dict[str, str], explicit: Collection[str]
+    ) -> tuple[list[dict[str, str]], dict[str, Any] | None]:
+        """The profile the input's instrument calls for (lattice light-sheet data), while track_profile is auto."""
         from bfs2.tracking.profiles import raw_input_for_profile, read_profile_metadata, tracking_profile_setup
 
         raw = raw_input_for_profile(params)
@@ -2739,6 +2864,97 @@ class AssistantTools(DataTools, PlotTools, ViewerTools, BatchTools, GuideTools):
             "settings it set, and which of their own values it kept. It turns off with track_profile=none "
             "(the Track page's 'Use the lattice tracking profile' box). The bead filter (track_bead_filter) is "
             "not part of it: ask the user whether the dataset has fiducial beads.",
+        }
+        return items, report
+
+    def _named_profile_changes(
+        self, profile: str, previous: str, params: dict[str, str], explicit: Collection[str]
+    ) -> tuple[list[dict[str, str]], dict[str, Any] | None]:
+        """A tracking profile Claude chose by name, as proposals: every setting of it still at its registry
+        default (the Track page preset's rule), the user's own values kept and reported. Writing only the name
+        would mark the profile applied without changing a setting, since a project naming a profile is never
+        resolved again.
+
+        Switching from another named profile (``previous``) first turns that one off (every setting still at
+        its value goes back to the default), so its values are neither kept as if the user had chosen them nor
+        left behind where the new profile names nothing."""
+        from bfs2.tracking.profiles import apply_profile, profile_reverts, same_setting
+
+        reverts: dict[str, Any] = {}
+        if previous != profile and previous in _profile_descriptions():
+            reverts = {k: v for k, v in profile_reverts(previous, params).items() if k != "track_profile"}
+        base = {**params, **{k: str(v) for k, v in reverts.items()}}
+        setup = apply_profile(profile, base)
+        description = _profile_descriptions().get(profile, "")
+        reason = (
+            f"The '{profile}' tracking profile ({description}), applied as the Track page's preset is: every "
+            "setting it names that is still at its default. Settings already changed from their defaults are kept."
+        )
+        off_reason = f"Switching from the '{previous}' tracking profile: its setting goes back to the default."
+        rows: dict[str, tuple[Any, str, str]] = {
+            k: (v, off_reason, "the registry default of each setting") for k, v in reverts.items()
+        }
+        for key, value in setup.updates.items():
+            rows[key] = (
+                value,
+                reason,
+                f"BFS2 tracking profile '{profile}' (bfs2.tracking.auto_tuner.TRACKING_PROFILES)",
+            )
+        items = [
+            {
+                "name": key,
+                "stage": _REGISTRY[key]["Stage"],
+                "value": coerce_param_value(key, value)[0],
+                "reason": why,
+                "evidence": evidence,
+            }
+            for key, (value, why, evidence) in rows.items()
+            if key in _REGISTRY and key not in explicit and not same_setting(params.get(key), value)
+        ]
+        report = {
+            "profile": profile,
+            "reason": f"chosen by name: {description}",
+            "settings": [i["name"] for i in items],
+            "kept": {k: str(v) for k, v in setup.kept.items()},
+            "note": f"Tell the user the '{profile}' tracking profile was applied, which settings it set and which of "
+            "their own values it kept. It turns off with track_profile=none, which restores the defaults it replaced.",
+        }
+        if reverts:
+            report["replaced"] = previous
+        return items, report
+
+    def _profile_off_changes(
+        self, previous: str, params: dict[str, str], explicit: Collection[str]
+    ) -> tuple[list[dict[str, str]], dict[str, Any] | None]:
+        """Turning the named profile ``previous`` off: every setting still at its value goes back to the registry
+        default (what turning the profile off on the Track page does); a value the user changed since is kept
+        and reported."""
+        from bfs2.tracking.profiles import profile_kept, profile_reverts
+
+        if previous not in _profile_descriptions():
+            return [], None
+        reverts = {k: v for k, v in profile_reverts(previous, params).items() if k != "track_profile"}
+        reason = f"Turning the '{previous}' tracking profile off restores the defaults it replaced."
+        items = [
+            {
+                "name": key,
+                "stage": _REGISTRY[key]["Stage"],
+                "value": coerce_param_value(key, value)[0],
+                "reason": reason,
+                "evidence": "the registry default of each setting",
+            }
+            for key, value in reverts.items()
+            if key in _REGISTRY and key not in explicit
+        ]
+        kept = {k: str(v) for k, v in profile_kept(previous, params).items() if k not in explicit}
+        report = {
+            "profile": str(params.get("track_profile") or ""),
+            "replaced": previous,
+            "reason": f"the '{previous}' profile was turned off",
+            "settings": [i["name"] for i in items],
+            "kept": kept,
+            "note": f"Tell the user the '{previous}' tracking profile was turned off, which settings went back to "
+            "their defaults, and which of their own values (changed after the profile was applied) were kept.",
         }
         return items, report
 
@@ -3005,7 +3221,7 @@ class AssistantTools(DataTools, PlotTools, ViewerTools, BatchTools, GuideTools):
         return {"ok": True, **self._job_view(job, log_lines=log_lines)}
 
     def _pipeline_view(self) -> dict[str, Any] | None:
-        run = pipeline_run(self.project_root)
+        run = _settled_pipeline_run(self.project_root)
         if run is None:
             return None
         end = run.get("finished_at") or time.time()
