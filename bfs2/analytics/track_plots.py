@@ -15,7 +15,7 @@ All functions here are pure (no Dash/server state) so they unit-test directly.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from math import ceil
 
 __all__ = [
@@ -48,6 +48,8 @@ CHART_TYPES = (
 
 # Chart types where each point maps to a track (selection -> napari works).
 _SELECTABLE_TYPES = {"scatter", "line", "line+markers", "trellis", "scatter3d"}
+# Chart types that draw one path per track (see build_figure's untracked fallback).
+_PER_TRACK_TYPES = ("line", "line+markers", "trellis")
 
 # Cap on per-track trajectory traces drawn in the 3D scatter (F26). One Scatter3d
 # trace per track, so an unbounded count would hang the browser on large datasets;
@@ -181,6 +183,11 @@ def _normalize_color_by(color_by: str | None) -> str | None:
 def _custom_data(df, track_col: str) -> list[str] | None:
     """Return the custom_data spec if the track column is present."""
     return [track_col] if track_col in getattr(df, "columns", []) else None
+
+
+def _track_ids_all_null(df, spec: ChartSpec) -> bool:
+    """True when ``df`` has a track column but no row carries a track id (untracked objects)."""
+    return spec.track_col in getattr(df, "columns", []) and bool(df[spec.track_col].isna().all())
 
 
 def _customdata_rows(df, spec: ChartSpec, ycol: str):
@@ -1053,6 +1060,15 @@ def _build_bar(df, spec: ChartSpec):
     import plotly.express as px
 
     color_by = _normalize_color_by(spec.color_by)
+    if _track_ids_all_null(df, spec) and spec.x in df.columns and spec.y in df.columns:
+        # Untracked objects: one bar per X value, split by the color column when it
+        # has values. Grouping by track (or by an all-null class column) would drop
+        # every row, so keep NULL groups too.
+        has_color = color_by in df.columns and color_by != spec.x and bool(df[color_by].notna().any())
+        color = color_by if has_color else None
+        keys = [spec.x, color] if color else [spec.x]
+        agg = df.groupby(keys, as_index=False, dropna=False)[spec.y].mean()
+        return px.bar(agg, x=spec.x, y=spec.y, barmode=spec.barmode, **_color_kwargs(spec, color))
     group = color_by or (spec.track_col if spec.track_col in df.columns else spec.x)
     # Aggregate to a mean per group so bars are meaningful.
     if group in df.columns and spec.y in df.columns:
@@ -1280,6 +1296,11 @@ def build_figure(df, spec: ChartSpec):
         raise ValueError(f"Unknown chart_type '{spec.chart_type}'. Valid types: {', '.join(CHART_TYPES)}.")
     if df is None or len(df) == 0:
         return _empty_figure("No data for the current selection.")
+    # A line/trellis draws one path per track, and groupby drops NULL track ids, so
+    # untracked objects (no tracking results, e.g. a fixed single-timepoint sample)
+    # would render as an empty chart. Draw them as points instead.
+    if spec.chart_type in _PER_TRACK_TYPES and _track_ids_all_null(df, spec):
+        spec = replace(spec, chart_type="scatter")
     # Every chart except stacked_area (fixed x/fraction columns) and scatter3d
     # (resolves its own centroid x/y/z axes) needs a resolvable Y feature; guard
     # the empty/removed-Y case instead of crashing on df[""].

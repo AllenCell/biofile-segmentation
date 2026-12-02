@@ -89,6 +89,7 @@ __all__ = [
     "debug_env_enabled",
     "dv_verbose",
     "set_dv_verbose",
+    "default_chart_controls",
     "default_unified_layout",
     "default_unified_panels",
     "dual_axis_for_y",
@@ -97,6 +98,7 @@ __all__ = [
     "filters_from_view_config",
     "fit_result_text",
     "global_panel_defaults",
+    "grid_items_match_panels",
     "kpi_cards_data",
     "layout_from_view_config",
     "lineage_click_to_group",
@@ -121,6 +123,7 @@ __all__ = [
     "numeric_filters_from_preset",
     "numeric_filters_from_view_config",
     "numeric_filters_to_preset",
+    "object_count_text",
     "outlier_export_filenames",
     "parse_mp4_fps",
     "panel_classifier_options",
@@ -231,6 +234,10 @@ def _cb_log(name: str) -> None:
 
 # Default cap on tracks shown when no explicit selection is made.
 DEFAULT_MAX_TRACKS = 50
+
+# Cap on objects a chart plots for a scene with no tracking results, where every
+# object is its own point (the charts render SVG, so keep this bounded).
+DEFAULT_MAX_OBJECTS = 20_000
 
 # Control-rail (AppShell navbar) widths in px, keyed by the Rail width
 # SegmentedControl values. "wide" is the default (widened from the old 330 so long
@@ -1098,7 +1105,7 @@ def numeric_filters_from_preset(preset: dict | None) -> dict[str, list[float]]:
     return out
 
 
-def builtin_default_view_config() -> dict:
+def builtin_default_view_config(tracked: bool = True) -> dict:
     """Built-in MINIMAL default view config used when no default is saved (pure, F30/F45).
 
     F45: the viewer opens MINIMAL — a SINGLE extra ``line`` panel — instead of a
@@ -1111,9 +1118,13 @@ def builtin_default_view_config() -> dict:
     ``{"i", "type", "x", "y", "w", "h"}`` panels plus an empty ``filters`` block),
     so it round-trips through :func:`panels_from_view_config` /
     :func:`layout_from_view_config` exactly like a user-saved config.
+
+    A project with no tracking results (``tracked=False``) gets an object TABLE
+    panel instead of the per-track line panel, which would have nothing to draw.
     """
+    ptype = "line" if tracked else "table"
     layout = [
-        {"i": "panel-default-1", "type": "line", "x": 0, "y": PANEL_DEFAULT_H, "w": GRID_COLS, "h": PANEL_DEFAULT_H},
+        {"i": "panel-default-1", "type": ptype, "x": 0, "y": PANEL_DEFAULT_H, "w": GRID_COLS, "h": PANEL_DEFAULT_H},
     ]
     return {"layout": layout, "filters": {}}
 
@@ -2363,6 +2374,15 @@ def sync_layout(panels: list[dict] | None, current_layout: list[dict] | None) ->
     return out
 
 
+def grid_items_match_panels(mounted_ids: list[str] | None, panels: list[dict] | None) -> bool:
+    """True when the grid's mounted item ids are exactly the panel ids in ``panels`` (pure).
+
+    A mismatch means the grid is still showing an older panel set: the rebuild
+    for the new set was dropped, so the grid has to rebuild its items.
+    """
+    return {str(i) for i in (mounted_ids or [])} == {str(p.get("id")) for p in (panels or []) if p.get("id")}
+
+
 def serialize_view_config(
     panels: list[dict] | None,
     current_layout: list[dict] | None,
@@ -2581,6 +2601,10 @@ def query_for_spec(
         )
         if c
     ]
+    if not ids:
+        # No tracking results for this scene (e.g. a fixed single-timepoint
+        # sample): plot every filtered object instead of an empty track set.
+        return store.get_object_rows(cols, scene=scene, spec=filter_spec, limit=DEFAULT_MAX_OBJECTS)
     return store.get_track_timeseries(ids, cols, scene=scene, spec=filter_spec)
 
 
@@ -2657,6 +2681,38 @@ def track_count_text(shown: int, total: int, explicit_selection: bool = False) -
     return base
 
 
+def object_count_text(shown: int | None) -> str:
+    """Build the chart badge text for a scene with no tracking results (pure).
+
+    ``shown`` is the number of objects plotted, or ``None`` when the chart's frame
+    is aggregated (histogram/box/stacked area) and has no per-object rows.
+    """
+    if shown is None:
+        return "Showing objects (no tracking results)"
+    shown = max(int(shown), 0)
+    base = f"Showing {shown:,} objects (no tracking results)"
+    if shown >= DEFAULT_MAX_OBJECTS:
+        return f"{base} — capped at {DEFAULT_MAX_OBJECTS:,}; filter to narrow"
+    return base
+
+
+def default_chart_controls(
+    all_cols: list[str], numeric_cols: list[str], primary_y: str | None, tracked: bool
+) -> tuple[str, str | None]:
+    """Pick the opening chart type and X axis (pure).
+
+    Tracked projects open on a per-track line over ``timepoint``. Without
+    tracking results there are no tracks to draw and usually a single timepoint,
+    so open on a feature-vs-feature scatter: X is the first numeric feature that
+    is not the primary Y (falling back to ``timepoint`` / the first column).
+    """
+    fallback_x = "timepoint" if "timepoint" in all_cols else (all_cols[0] if all_cols else None)
+    if tracked:
+        return "line", fallback_x
+    feature_x = next((c for c in numeric_cols if c != primary_y), None)
+    return "scatter", feature_x or fallback_x
+
+
 def table_column_defs(columns: list[str]) -> list[dict]:
     """Build dash-ag-grid ``columnDefs`` for the given columns (pure).
 
@@ -2673,7 +2729,7 @@ def table_column_defs(columns: list[str]) -> list[dict]:
     return defs
 
 
-def table_row_limit(track_ids: list[int] | None) -> int:
+def table_row_limit(track_ids: list[int] | None, tracked: bool = True) -> int:
     """Pick the data-table fetch limit for a track selection (pure).
 
     When the user has narrowed to a small set of tracks (<=
@@ -2682,7 +2738,13 @@ def table_row_limit(track_ids: list[int] | None) -> int:
     track is bounded — a few hundred frames). With no / a broad selection, return
     :data:`TABLE_DEFAULT_LIMIT` and let ag-grid pagination page through the fetched
     rows. Fixes the bug where isolating a track truncated its timeseries at 500.
+
+    A project with no tracking results (``tracked=False``) has no tracks to narrow
+    to, and the table is its main view, so it fetches up to
+    :data:`DEFAULT_MAX_OBJECTS` objects (the same cap the charts use).
     """
+    if not tracked:
+        return DEFAULT_MAX_OBJECTS
     n = len(track_ids or [])
     if 0 < n <= TABLE_NARROW_TRACK_THRESHOLD:
         return TABLE_NARROW_LIMIT
@@ -2706,11 +2768,16 @@ def parse_table_page_size(value: str | int | None) -> int:
     return n if n > 0 else TABLE_PAGE_SIZE
 
 
-def table_columns_for(store, primary_y: str | None, extra_y: tuple[str, ...] = ()) -> list[str]:
-    """Pick the table's display columns: id/scene/time/track keys + selected Ys."""
-    base = [
-        c for c in ("scene_key", "timepoint", "object_id", "track_id", "predicted_class") if c in store.all_columns()
-    ]
+def table_columns_for(store, primary_y: str | None, extra_y: tuple[str, ...] = (), tracked: bool = True) -> list[str]:
+    """Pick the table's display columns: id/scene/time/track keys + selected Ys.
+
+    ``track_id`` is left out for a scene with no tracking results (``tracked=False``),
+    where it would be an empty column on every row.
+    """
+    keys = ["scene_key", "timepoint", "object_id", "track_id", "predicted_class"]
+    if not tracked:
+        keys.remove("track_id")
+    base = [c for c in keys if c in store.all_columns()]
     ys = [c for c in (primary_y, *extra_y) if c and c not in base]
     return [*base, *ys]
 
@@ -2759,6 +2826,12 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
     # numeric column.
     default_primary_y = pick_default_y(numeric_cols)
     default_y = [default_primary_y] if default_primary_y else []
+    # A scene with no tracking results (e.g. fixed single-timepoint samples with only
+    # segmentation + features + classifications) opens on an object scatter and an
+    # object table instead of per-track plots that would have nothing to draw. Judged
+    # on the scene the viewer opens on, so a partly tracked project still fits it.
+    tracked = bool(store.track_ids(default_scene))
+    default_chart_type, default_x = default_chart_controls(all_cols, numeric_cols, default_primary_y, tracked)
     # F1: a "merged object" numeric filter is auto-offered when a merge-named
     # column exists; otherwise the generalized per-feature filters cover it.
     merge_col = find_merge_column(numeric_cols)
@@ -2952,7 +3025,7 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
                 dmc.Select(
                     id="dv-chart-type",
                     data=[{"label": ct, "value": ct} for ct in CHART_TYPES],
-                    value="line",
+                    value=default_chart_type,
                     searchable=True,
                     clearable=False,
                 ),
@@ -2962,7 +3035,7 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
                 dmc.Select(
                     id="dv-x",
                     data=_dropdown_options(all_cols),
-                    value="timepoint" if "timepoint" in all_cols else (all_cols[0] if all_cols else None),
+                    value=default_x,
                     searchable=True,
                     clearable=False,
                 ),
@@ -4293,6 +4366,10 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
             # view config. Seeded with the two primaries so the default view
             # renders the editable chart + lineage.
             dcc.Store(id="dv-panels", data=_default_panels),
+            # The panel ids whose items dv-grid actually has mounted. Written by
+            # _render_grid together with dv-grid.items, so Dash keeps or drops both
+            # as one response (see the launch race noted in _render_grid).
+            dcc.Store(id="dv-grid-item-ids", data=[p["id"] for p in _default_panels]),
             # F38: the id of the currently MAXIMIZED panel (full-view), or
             # None for the normal grid view. Toggled by the per-panel
             # maximize control / the maximized-view close (✕) button; drives
@@ -5249,7 +5326,17 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
             apply_dblclick_highlight(fig, dblclick_highlight, df, spec, is_3d=True)
             return fig, track_count_text(shown, total, explicit_selection=bool(track_ids))
         df = query_for_spec(store, spec, scene, track_ids or None, filter_spec=fspec, max_tracks=cap)
-        shown = plotted_track_count(df, fallback=len(track_ids) or min(cap, total))
+        if total:
+            badge = track_count_text(
+                plotted_track_count(df, fallback=len(track_ids) or min(cap, total)),
+                total,
+                explicit_selection=bool(track_ids),
+            )
+        else:
+            # Only per-object frames (scatter/line fallback) have one row per object;
+            # distribution/stacked-area frames are aggregated or feature-only.
+            per_object = "object_id" in getattr(df, "columns", [])
+            badge = object_count_text(len(df) if per_object else None)
         fig = build_figure(df, spec)
         # F10/F33/F34: overlay the stored regression fit(s) — linear and/or
         # exponential, with in-plot stat annotations — on the chart. F33: keep the
@@ -5260,7 +5347,7 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
         # Persisted double-click highlight: distinct marker + pinned annotation on
         # the just-double-clicked point so it stays visible to compare with napari.
         apply_dblclick_highlight(fig, dblclick_highlight, df, spec, is_3d=False)
-        return fig, track_count_text(shown, total, explicit_selection=bool(track_ids))
+        return fig, badge
 
     # F36: choosing a type from the top "Add panel" menu appends an EXTRA panel of
     # that plot type to the unified panel model (and bumps the id counter). The
@@ -5329,18 +5416,26 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
     @callback(
         Output("dv-grid", "items"),
         Output("dv-grid", "itemLayout"),
+        Output("dv-grid-item-ids", "data"),
         Input("dv-panels", "data"),
         Input("dv-maximized", "data"),
         State("dv-grid", "currentLayout"),
+        State("dv-grid-item-ids", "data"),
     )
-    def _render_grid(panels, maximized, current_layout):
+    def _render_grid(panels, maximized, current_layout, mounted_ids):
         panels = panels or []
         # A maximize/restore changes ONLY the layout — do NOT rebuild items, or the
         # panel graphs remount as figure-less dcc.Graphs and drop their (filtered)
         # figures (the reported "maximize drops the filtered tracks"). Rebuild items
         # only when the panel SET changed (dv-panels), where the figure callbacks
         # re-fire and re-seed.
-        if ctx.triggered_id == "dv-maximized":
+        # At launch the dv-fill-on-load even split resets dv-maximized while the
+        # dv-panels rebuild may still be in flight; Dash then drops that rebuild, and
+        # the default view's extra panel (e.g. the table) never mounted. itemLayout
+        # cannot tell (the even split writes it for whichever panel set it read), so
+        # the mounted ids travel in dv-grid-item-ids with the items themselves, and a
+        # grid whose mounted set is not the current one is rebuilt here instead.
+        if ctx.triggered_id == "dv-maximized" and grid_items_match_panels(mounted_ids, panels):
             if maximized:
                 layout = maximize_item_layout(sync_layout(panels, current_layout), maximized)
             else:
@@ -5348,9 +5443,10 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
                 # (parked) state, so re-tile cleanly rather than restore the parked
                 # layout. The constant 12-col grid applies it in both axes.
                 layout = even_tile_layout([str(p["id"]) for p in panels if p.get("id")])
-            return no_update, layout
-        if current_layout:
-            # The user has dragged/resized — preserve their geometry.
+            return no_update, layout, no_update
+        if current_layout and ctx.triggered_id != "dv-maximized":
+            # The user has dragged/resized — preserve their geometry. (A stale-grid
+            # rebuild above even-tiles instead: its currentLayout is the old set's.)
             layout = sync_layout(panels, current_layout)
         else:
             # No live geometry yet (initial mount — this callback has NO
@@ -5362,7 +5458,7 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
             layout = even_tile_layout([str(p["id"]) for p in panels if p.get("id")])
         layout = maximize_item_layout(layout, maximized)
         items = [_panel_wrapper(p) for p in panels]
-        return items, layout
+        return items, layout, [str(p["id"]) for p in panels if p.get("id")]
 
     # F64: size the grid ROWS to fill the card vertically. Every layout sums to 12
     # rows (default_unified_layout h=12, even_tile_layout total_rows=12), so a FIXED
@@ -5781,7 +5877,10 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
         y_cols = y if isinstance(y, list) else ([y] if y else [])
         primary = y_cols[0] if y_cols else None
         extra = tuple(y_cols[1:])
-        columns = table_columns_for(store, primary, extra)
+        # Per scene, like the charts: an untracked scene of a partly tracked project
+        # gets the object-table columns and limit.
+        scene_tracked = bool(store.track_ids(_normalize_dropdown(scene)))
+        columns = table_columns_for(store, primary, extra, tracked=scene_tracked)
         track_ids = [int(t) for t in (tracks or [])]
         fspec = _filter_spec(
             scene,
@@ -5798,7 +5897,7 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
             min_track_length=min_track_length,
             qc_mode=qc_mode,
         )
-        df = store.get_table_page(columns, spec=fspec, limit=table_row_limit(track_ids))
+        df = store.get_table_page(columns, spec=fspec, limit=table_row_limit(track_ids, scene_tracked))
         col_defs = table_column_defs(columns)
         rows = df.to_dict("records")
         return [col_defs for _ in table_ids], [rows for _ in table_ids]
@@ -7311,7 +7410,7 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
         # No saved default: seed the built-in MINIMAL default (F45) and EVEN-TILE it so
         # the viewer opens with equal x/y tiles (F64). A user-saved default restores its
         # OWN geometry instead.
-        config = saved or builtin_default_view_config()
+        config = saved or builtin_default_view_config(tracked)
         return _apply_view_config(config, force_even=not saved)
 
     # F30: "Set as default" saves the CURRENT full view config under the reserved

@@ -1263,6 +1263,33 @@ class TrackDataStore:
         return self._con.execute(sql, params).fetch_df()
 
     @_memoize_query
+    def get_object_rows(
+        self,
+        columns: list[str],
+        scene: str | None = None,
+        spec: FilterSpec | None = None,
+        limit: int = 20_000,
+    ):
+        """Return selected columns for every filtered OBJECT, tracked or not.
+
+        The untracked counterpart of :meth:`get_track_timeseries`, for projects
+        with no tracking LUT (e.g. fixed single-timepoint samples) where
+        ``track_id`` is NULL on every row and a track-keyed query returns nothing.
+        Always pulls ``track_id``/``timepoint``/``object_id`` plus ``columns``,
+        capped at ``limit`` rows.
+        """
+        identity = ("track_id", "timepoint", "object_id")
+        wanted = [*identity, *[c for c in columns if c not in identity]]
+        _validate_column_names(wanted)
+        select = ", ".join(f'"{c}"' for c in wanted)
+        where, params = self._where(_merge_spec(spec, scene=scene))
+        sql = f"SELECT {select} FROM merged"
+        if where:
+            sql += f" WHERE {where}"
+        sql += " ORDER BY timepoint, object_id LIMIT ?"
+        return self._con.execute(sql, [*params, int(limit)]).fetch_df()
+
+    @_memoize_query
     def get_instance_diagnostics_frame(self, scene: str | None = None):
         """Per-(track, timepoint) frame feeding the lineage-QC instance diagnostics.
 

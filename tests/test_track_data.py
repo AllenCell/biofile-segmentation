@@ -297,6 +297,23 @@ def test_store_merges_track_and_class(tmp_path):
 
 
 @pytest.mark.unit
+def test_get_object_rows_without_tracking_returns_untracked_objects(tmp_path):
+    import shutil
+
+    root = _make_project(tmp_path)
+    shutil.rmtree(root / "tracked")
+    store = TrackDataStore(discover_sources(root))
+    assert store.track_ids() == []
+    df = store.get_object_rows(["volume", "predicted_class"], scene="S0")
+    assert len(df) == 4
+    assert df["track_id"].isna().all()
+    assert {"timepoint", "object_id", "volume", "predicted_class"}.issubset(df.columns)
+    assert len(store.get_object_rows(["volume"], limit=2)) == 2
+    g1 = store.get_object_rows(["predicted_class"], spec=FilterSpec(classes=("G1",)))
+    assert set(g1["predicted_class"]) == {"G1"}
+
+
+@pytest.mark.unit
 def test_store_scene_name_normalization_joins(tmp_path):
     """features scene_id=S0 must join LUT scene_id=Position_S0."""
     store = TrackDataStore(discover_sources(_make_project(tmp_path, lut_scene="Position_S0")))
