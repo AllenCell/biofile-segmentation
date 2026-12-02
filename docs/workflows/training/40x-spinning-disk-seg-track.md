@@ -76,7 +76,7 @@ The starting preset saves raw channels and disables black-reference correction, 
 | `seg_run_nuclei` / `seg_run_cyto` | True / False | Start with one reviewed compartment |
 | `seg_model_nuc` | `cpsam` | Use a verified custom model when appropriate |
 | `seg_nuclei_min_size` | 100 voxels | Inspect small true nuclei before increasing |
-| `track_method` | `hybrid` | Combines the supported linking cues |
+| `track_method` | `overlap` | The one implemented matcher: overlap + distance cost, Hungarian assignment |
 | `track_search_radius` | `auto` | Compare estimated range with observed frame-to-frame motion |
 | `track_gap_frames` | 2 | Reduce when missing detections are rare |
 | `track_min_length` | 1 | Keep short tracks during QC; filter only after reviewing |
@@ -89,7 +89,7 @@ The starting preset saves raw channels and disables black-reference correction, 
 2. **Preprocess:** save raw channels. Inspect the extracted first and last frames. If using a real black reference, select it and confirm channel matching; if using a fixed offset, record that choice. Compare corrections against raw before enabling them for all frames.
 3. **Segment:** select the source you actually produced, choose the nuclear model and **3D Flows**, and run the training subset. Inspect central, shallow, and deep slices. Correct merged or fragmented objects before tuning tracking.
 4. **Features:** select the nuclear mask set and the matching image source and channels. Enable intensity and size/shape; leave texture off for this exercise. Save a CSV for inspection if desired, then Parquet for larger runs. Check that a known mask label has a corresponding feature row.
-5. **Track:** select exactly that nuclear mask source and scene, enable anisotropy, and start with the preset's hybrid/auto-radius settings. Inspect the elapsed acquisition time separately from frame index. Enable division handling for dividing samples; use segmentation evidence to judge candidate parent/daughter links.
+5. **Track:** select exactly that nuclear mask source and scene, enable anisotropy, and start with the preset's overlap/auto-radius settings. Inspect the elapsed acquisition time separately from frame index. Enable division handling for dividing samples; use segmentation evidence to judge candidate parent/daughter links.
 6. **Visualize:** overlay masks and trajectories on raw signal. Follow several isolated and crowded cells from the first to last selected frame, including apparent losses, jumps, and divisions. Record each failure category before changing a setting.
 7. **Pipeline:** save parameters and the selected file list. Choose `preprocess,segment,features,track` for the full run after the short sequence passes. Classification and plugins are separate exercises.
 

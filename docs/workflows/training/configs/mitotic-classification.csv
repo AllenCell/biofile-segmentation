@@ -27,7 +27,7 @@ feat_normalize_channel,False,features,Normalize intensity values per channel
 feature_output_format,parquet,features,"Output format: parquet, csv, hdf5"
 plugin_selected,,plugins,Comma-separated plugin names to run in the plugins stage
 post_network_base,,postprocess,Network base path for copy
-track_method,hybrid,track,"Method: overlap, hungarian, hybrid"
+track_method,overlap,track,"Frame-linking method. overlap (Hungarian assignment on an overlap + distance cost) is the only one implemented; hungarian and hybrid are older names for it and run the same matcher"
 track_search_radius,auto,track,Search radius (auto or pixels)
 track_gap_frames,2,track,Max frames to skip when linking
 track_min_length,1,track,Minimum track length (frames); 1=disabled

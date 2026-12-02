@@ -1095,7 +1095,7 @@ def _run_lf_prediction_cached(
         return None
     model_dir = get_param(params, "label_free_model_dir", "models/labelfree")
     variant = get_param(params, "lf_model_variant", "")
-    backend = get_param(params, "label_free_backend", "pytorch")
+    backend = get_param(params, "label_free_backend", "tensorrt")
 
     # Load brightfield volume
     print(f"[CROP LF] Loading brightfield C={bf_ch}, T={timepoint}, S={scene}")

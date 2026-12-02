@@ -77,7 +77,7 @@ def build_label_free_request_kwargs(params: dict) -> dict:
     """
     return {
         "label_free_enabled": get_param(params, "label_free_enabled", False),
-        "label_free_backend": get_param(params, "label_free_backend", "pytorch"),
+        "label_free_backend": get_param(params, "label_free_backend", "tensorrt"),
         "label_free_model_dir": get_param(params, "label_free_model_dir", "models/labelfree"),
         "label_free_model_variant": get_param(params, "lf_model_variant", ""),
     }
@@ -2563,7 +2563,7 @@ def render_denoise_tab(params: dict):
             sm.checkbox(
                 "Use TensorRT (ONNX→.plan)",
                 "denoise_use_tensorrt",
-                default=False,
+                default=True,
                 help=(
                     "Build an ONNX→TensorRT engine for the denoise net and cache it as a .plan "
                     "(built once ~2 min, loaded instantly thereafter). Takes priority over "
@@ -2817,11 +2817,12 @@ def render_label_free_tab(params: dict):
         "Inference backend",
         "label_free_backend",
         options=["pytorch", "tensorrt"],
-        default="pytorch",
+        default="tensorrt",
         format_func=lambda x: "PyTorch" if x == "pytorch" else "TensorRT",
         horizontal=True,
-        help="TensorRT compiles an optimized engine on first run (cached for reuse). "
-        "PyTorch with AMP is a good default.",
+        help="TensorRT compiles an optimized engine on first run (cached for reuse) and uses it only "
+        "after it matches PyTorch in a verification pass; otherwise, and without a CUDA GPU, "
+        "inference runs on PyTorch.",
     )
 
     # ---- Performance Tuning ----
@@ -3074,7 +3075,7 @@ def render_label_free_tab(params: dict):
                         f"Failed to load brightfield (C{bf_ch}, T{first_tp}, S{selected_scene}) from {bf_load_path}"
                     )
                 else:
-                    lf_backend = get_param(params, "label_free_backend", "pytorch")
+                    lf_backend = get_param(params, "label_free_backend", "tensorrt")
                     # Patch size, batch and overlap must match the preprocessing run: the
                     # model normalizes per patch, so stats from a different patch size
                     # describe a different output distribution than the one being rescaled.

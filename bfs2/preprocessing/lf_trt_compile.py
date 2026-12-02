@@ -763,14 +763,16 @@ def compile_lf_model_trt(
     model_name : str
         Model name for .plan filename.
     """
+    from bfs2.segmentation.trt_compile import warn_trt_unavailable_once
+
     try:
         import tensorrt as trt  # noqa: F401
-    except ImportError:
-        logger.warning("tensorrt not installed — TensorRT optimization disabled. Install with: pip install tensorrt")
+    except ImportError as exc:
+        warn_trt_unavailable_once(f"cannot import tensorrt ({type(exc).__name__}: {exc})")
         return None
 
     if not torch.cuda.is_available():
-        logger.warning("CUDA not available — TensorRT optimization disabled")
+        warn_trt_unavailable_once("torch.cuda.is_available() is False")
         return None
 
     try:

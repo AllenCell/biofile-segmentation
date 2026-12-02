@@ -31,6 +31,7 @@ Usage:
 
 from __future__ import annotations
 
+import dataclasses
 import time
 from collections.abc import Callable
 from datetime import datetime
@@ -661,8 +662,6 @@ def run_segmentation(
                         "seg_stitch_threshold": getattr(request, "stitch_threshold", 0.5),
                         "seg_min_size": request.min_size,
                         "seg_flow3d_smooth": getattr(request, "flow3d_smooth", 2.0),
-                        # Segmentation method (legacy - use nuclei_method as primary)
-                        "seg_method": getattr(request, "nuclei_method", "2d_stitched"),
                         # Processing options
                         "seg_use_gpu": str(request.use_gpu).lower(),
                         "seg_batch_size": getattr(request, "batch_size", 32),
@@ -713,7 +712,7 @@ def run_segmentation(
                         # GPU precision
                         "seg_use_bfloat16": str(getattr(request, "use_bfloat16", False)).lower(),
                         # Model compilation
-                        "seg_use_tensorrt": str(getattr(request, "use_tensorrt", False)).lower(),
+                        "seg_use_tensorrt": str(getattr(request, "use_tensorrt", True)).lower(),
                         # Opt-in bounded-memory segmentation (empty = off)
                         "seg_memfix": request.memfix,
                         "seg_band_ram_gb": "" if request.band_ram_gb is None else str(request.band_ram_gb),
@@ -1339,7 +1338,7 @@ def _intensity_images_for(request, mask_files) -> dict[str, Path]:
     from .tracking.file_utils import default_intensity_image_folder, match_intensity_images
 
     log = _get_logger()
-    if float(getattr(request, "appearance_weight", 0.0) or 0.0) <= 0:
+    if float(getattr(request, "appearance_weight", 0.03) or 0.0) <= 0:
         return {}
     explicit = str(getattr(request, "intensity_image_folder", "") or "").strip()
     folder = Path(explicit) if explicit else default_intensity_image_folder(request.masks_dir)
@@ -1373,6 +1372,42 @@ def _group_tracks_json(tracks_dir, group_result):
     return candidate if candidate.exists() else None
 
 
+def _bead_image_folder(request) -> tuple[Path | None, str]:
+    from .tracking.file_utils import resolve_bead_image_folder
+
+    return resolve_bead_image_folder(
+        str(getattr(request, "bead_image_folder", "") or ""),
+        str(getattr(request, "intensity_image_folder", "") or ""),
+        request.masks_dir,
+    )
+
+
+def bead_filter_problem(request) -> str | None:
+    """What stops the bead filter from running, in words a user can act on; None when it can.
+
+    The switch (``track_bead_filter``) says the sample contains fiducial beads. Two things
+    must then be known: the intensity volumes (resolved automatically, see
+    ``resolve_bead_image_folder``) and the brightness that marks a bead. The latter stays a
+    user value: it is an absolute p99 in the units of the preprocessed volumes, set by the
+    camera, the dye and the denoise rescale, and a ratio to the frame median -- the only
+    data-derived form tried -- missed 17% of the beads on the AICS61 series.
+    """
+    if float(getattr(request, "bead_min_intensity", 0.0) or 0.0) <= 0:
+        return (
+            "track_bead_min_intensity is 0: set the p99 intensity at or above which an object can be "
+            "a bead, in the units of the preprocessed volumes (48000 on the AICS61 lattice denoised "
+            "volumes, where beads measure 51-56k and interphase nuclei stay below ~37k)"
+        )
+    folder, problem = _bead_image_folder(request)
+    if folder is None:
+        return problem
+    from .tracking.file_utils import intensity_volumes_in
+
+    if not intensity_volumes_in(folder):
+        return f"{folder} holds no intensity volumes (*.tif), in itself or in its scene folders"
+    return None
+
+
 def _bead_targets_for_group(tracks_dir, group_result, group_params, request):
     """Bead detections to erase, from this group's own tracks.
 
@@ -1396,17 +1431,19 @@ def _bead_targets_for_group(tracks_dir, group_result, group_params, request):
         extract_timepoint_from_filename,
         find_mask_files,
         group_files_by_position_and_channel,
+        intensity_volumes_in,
     )
 
     log = _get_logger()
+    problem = bead_filter_problem(request)
+    if problem:
+        log.warning("[bead-filter] %s; skipping", problem)
+        return {}
     min_intensity = float(getattr(request, "bead_min_intensity", 0.0) or 0.0)
-    if min_intensity <= 0:
-        log.warning("[bead-filter] bead_filter is on but bead_min_intensity is 0; skipping (the threshold is absolute)")
+    folder, source = _bead_image_folder(request)
+    if folder is None:  # unreachable: bead_filter_problem said it resolves
         return {}
-    folder = str(getattr(request, "bead_image_folder", "") or "").strip()
-    if not folder or not Path(folder).is_dir():
-        log.warning("[bead-filter] bead_image_folder is not a readable directory (%r); skipping", folder)
-        return {}
+    log.info("[bead-filter] intensity volumes from %s (%s)", folder, source)
     json_path = _group_tracks_json(tracks_dir, group_result)
     if json_path is None:
         log.warning("[bead-filter] no tracking_data.json for this group; skipping")
@@ -1426,7 +1463,7 @@ def _bead_targets_for_group(tracks_dir, group_result, group_params, request):
         find_mask_files(Path(request.masks_dir), pattern="*_cp_masks.tif*")
     )
     masks_by_tp = {int(tp): Path(path) for path, tp in mask_groups.get(key, [])}
-    image_files = sorted(Path(folder).glob("*.tif*"))
+    image_files = intensity_volumes_in(folder)
     image_groups = group_files_by_position_and_channel(image_files)
     if len(image_groups) > 1:
         if key not in image_groups:
@@ -1923,12 +1960,28 @@ def run_tracking(
             f"Starting tracking: masks_dir={request.masks_dir}, "
             f"search_radius={request.search_radius}, gpu={request.use_gpu}"
         )
-        _processing_log_path = _write_processing_log(request, "tracking")
 
         # Start tracking the tracking step
         run_logger.start_step("tracking")
+        _processing_log_path = None
 
         try:
+            # The bead switch says the sample has fiducial beads; whether the filter can act is
+            # decided here, once, before any pass runs and before the processing log records the
+            # request. A filter that cannot run is turned off for this run with the reason named --
+            # left on, it skipped silently inside every group AND still cost a full second pass.
+            if getattr(request, "bead_filter", False):
+                bead_problem = bead_filter_problem(request)
+                if bead_problem:
+                    message = (
+                        f"[bead-filter] track_bead_filter is on but cannot run: {bead_problem}. "
+                        "Tracking continues without the bead filter."
+                    )
+                    log.warning(message)
+                    if output_callback:
+                        output_callback(message)
+                    request = dataclasses.replace(request, bead_filter=False)
+            _processing_log_path = _write_processing_log(request, "tracking")
             with performance_timer("tracking_total"):
                 # Validate inputs with descriptive errors
                 if not request.masks_dir.exists():
@@ -2045,13 +2098,14 @@ def run_tracking(
 
                 base_params = {
                     # Linking parameters
+                    "tracking_method": request.tracking_method,
                     "search_radius": request.search_radius,
                     "max_displacement": request.max_displacement,
                     "gap_frames": request.gap_frames,
                     "min_track_length": request.min_track_length,
                     "max_gap_distance": getattr(request, "max_gap_distance", request.max_displacement),
                     "physical_units": getattr(request, "physical_units", False),
-                    "search_radius_um": getattr(request, "search_radius_um", 10.0),
+                    "search_radius_um": getattr(request, "search_radius_um", 25.0),
                     # Output directory options
                     "single_channel": single_channel_mode,  # Omit _C# suffix when True
                     # Anisotropy
@@ -2059,18 +2113,18 @@ def run_tracking(
                     "anisotropy_ratio": getattr(request, "anisotropy_ratio", 1.0),
                     "auto_anisotropy": getattr(request, "auto_anisotropy", True),
                     # Plausibility gates (used by overlap matcher)
-                    "max_jump_factor": getattr(request, "max_jump_factor", 1.8),
-                    "max_z_step": getattr(request, "max_z_step", None),
+                    "max_jump_factor": getattr(request, "max_jump_factor", 1.5),
+                    "max_z_step": getattr(request, "max_z_step", 5.0),
                     "z_scale": getattr(request, "anisotropy_ratio", 1.0),
-                    "dist_weight_in_cost": getattr(request, "dist_weight_in_cost", 0.03),
-                    "min_overlap_fraction": getattr(request, "min_overlap_fraction", 0.05),
+                    "dist_weight_in_cost": getattr(request, "dist_weight_in_cost", 0.10),
+                    "min_overlap_fraction": getattr(request, "min_overlap_fraction", 0.03),
                     # Cost function
                     "cost_function": getattr(request, "cost_function", "iou"),
                     "iou_threshold": request.iou_threshold,
                     # Cost weights
                     "size_weight": request.size_weight,
                     "motion_weight": getattr(request, "motion_weight", 0.0),
-                    "appearance_weight": getattr(request, "appearance_weight", 0.0),
+                    "appearance_weight": getattr(request, "appearance_weight", 0.03),
                     "link_model": getattr(request, "link_model", "default"),
                     "track_ooc": getattr(request, "ooc", False),
                     "track_ooc_ram_gb": getattr(request, "ooc_ram_gb", 8.0),
@@ -2151,11 +2205,11 @@ def run_tracking(
                     "chunk_frames": getattr(request, "chunk_frames", 100),
                     "prefetch": getattr(request, "prefetch", 2),
                     # Output options
-                    "output_format": getattr(request, "output_format", "parquet"),
+                    "output_format": getattr(request, "output_format", "csv"),
                     "save_lineage": getattr(request, "save_lineage", True),
                     "save_tracked_masks": getattr(request, "save_tracked_masks", True),
                     "save_cost_matrix": getattr(request, "save_cost_matrix", False),
-                    "export_geff": getattr(request, "export_geff", False),
+                    "export_geff": getattr(request, "export_geff", True),
                     "track_skip_existing": getattr(request, "skip_existing", False),
                     # Physical calibration (for statistics)
                     "voxel_xy_um": getattr(request, "voxel_xy_um", None),

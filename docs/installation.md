@@ -135,6 +135,13 @@ On GPU installs it also adds the TensorRT stack after the main resolve: `onnx`,
 3.8 for the main environment. These steps are non-fatal: if one fails, inference falls
 back to plain PyTorch at runtime.
 
+TensorRT is on by default for Cellpose segmentation (`seg_use_tensorrt`), Cellpose 3
+denoising (`denoise_use_tensorrt`) and label-free prediction (`label_free_backend=tensorrt`).
+Where it cannot run (a CPU-only install, macOS, no `tensorrt` in the environment, or an
+engine build that fails) the run continues on PyTorch and logs the reason once at WARNING;
+a model placed on the CPU skips TensorRT with an INFO note. CPU-only installs do not get
+the TensorRT stack.
+
 After installation, use the generated launchers:
 - **Windows**: **BFS2** in the Start Menu or on the Desktop (GUI, opens in its own Edge/Chrome app window), or **BFS2 Command Line** in the Start Menu (CLI). `bfs2-ui.bat` and `bfs2-cli.bat --help` still work. Remove BFS2 from **Settings > Apps > BFS2 > Uninstall**.
 - **Linux**: `./bfs2-ui.sh` (GUI) or `./bfs2-cli.sh --help` (CLI)

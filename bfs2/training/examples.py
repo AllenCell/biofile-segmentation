@@ -229,7 +229,7 @@ def _write_project(project: Path, recipe: str) -> dict[str, Any]:
         "feature_output_format": "csv",
         "feat_skip_if_exists": False,
         "track_masks_folder": str(reference_nuclei),
-        "track_method": "hybrid",
+        "track_method": "overlap",
         "track_use_gpu": False,
         "track_search_radius": 8.0,
         "track_gap_frames": 1,

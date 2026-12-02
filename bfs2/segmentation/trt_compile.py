@@ -57,6 +57,17 @@ CONV_TRANSPOSE_FUNCS: frozenset[Callable[..., Any]] = frozenset(
 _compile_locks: dict[str, threading.Lock] = {}
 _compile_locks_dict_lock = threading.Lock()
 
+# TensorRT is on by default, so a machine without it reaches the fallback once per model
+# instance (every slot on every GPU). Say why once per process instead of once per model.
+_unavailable_reasons_logged: set[str] = set()
+
+
+def warn_trt_unavailable_once(reason: str) -> None:
+    """Log at WARNING, once per process and reason, that inference runs on PyTorch."""
+    if reason not in _unavailable_reasons_logged:
+        _unavailable_reasons_logged.add(reason)
+        logger.warning("TensorRT unavailable, running on PyTorch: %s", reason)
+
 
 def _lock_for_compile(
     engine_dir: Path, model_name: str, batch_size: int, bsize: int, in_channels: int = 3
@@ -747,8 +758,8 @@ def compile_model_trt(
         in_channels = auto_channels if in_channels is None else in_channels
     try:
         import tensorrt as trt  # noqa: F401
-    except ImportError:
-        logger.warning("tensorrt not installed — TensorRT optimization disabled. Install with: pip install tensorrt")
+    except ImportError as exc:
+        warn_trt_unavailable_once(f"cannot import tensorrt ({type(exc).__name__}: {exc})")
         return model
 
     if not hasattr(model, "net"):
@@ -756,7 +767,7 @@ def compile_model_trt(
         return model
 
     if not torch.cuda.is_available():
-        logger.warning("CUDA not available — TensorRT optimization disabled")
+        warn_trt_unavailable_once("torch.cuda.is_available() is False")
         return model
 
     try:

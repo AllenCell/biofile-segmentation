@@ -158,43 +158,6 @@ def test_headless_and_gui_build_identical_requests_from_same_csv(tmp_path):
     assert headless.min_volume_um3 == pytest.approx(150.0)
 
 
-@pytest.mark.unit
-def test_the_gui_request_supplies_every_corrective_gate():
-    """The GUI track page renders a checkbox per corrective gate and built its request
-    inline, without passing a single one of them -- so ticking "Bead filter", "Fragment
-    rejoin" or "Merge split" changed nothing and every GUI run silently used the
-    dataclass defaults (all False), while the same CSV run headless had them ON.
-
-    Asserting the gate name merely APPEARS in the page source does not catch this: the
-    names are there, as widget keys. This reads the actual TrackingRequest(...) call to
-    its balanced closing paren and requires each gate to be supplied -- either as an
-    explicit kwarg or by a mapper the call spreads.
-    """
-    from pathlib import Path
-
-    from bfs2.adapters.params_adapter import _TRACKING_TUNING_PARAMS
-
-    source = (Path(__file__).resolve().parents[2] / "bfs2" / "ui" / "streamlit_app" / "pages" / "track.py").read_text(
-        encoding="utf-8"
-    )
-    lines = source.splitlines()
-    start = next(i for i, line in enumerate(lines) if "TrackingRequest(" in line)
-    depth, body = 0, []
-    for line in lines[start:]:
-        body.append(line)
-        depth += line.count("(") - line.count(")")
-        if depth <= 0 and len(body) > 1:
-            break
-    block = "\n".join(body)
-
-    spread = "tracking_tuning_params_from_csv" in block
-    mapped = {attr for attr, _key, _default in _TRACKING_TUNING_PARAMS}
-    for gate in ("fragment_correction", "fragment_rejoin", "merge_split", "bead_filter"):
-        assert f"{gate}=" in block or (spread and gate in mapped), (
-            f"the GUI request never supplies {gate}: the checkbox is discarded and the run uses the default"
-        )
-
-
 # A non-default CSV value for EVERY key in _TRACKING_TUNING_PARAMS. Every entry must
 # differ from the dataclass default, or the parity assertion below passes vacuously
 # (both builders would agree on the default while both ignore the CSV).

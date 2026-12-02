@@ -140,9 +140,14 @@ class TrackingRequestModel(BaseModel):
     masks_dir: str
     output_dir: str | None = None
     channel: str = ""
-    search_radius: float = 50.0
+    # Same defaults as TrackingRequest (and so the registry): "auto" estimates the radius
+    # from the masks, and no track is dropped for being short. Any text other than "auto"
+    # is rejected at submit instead of failing inside the job.
+    search_radius: float | Literal["auto"] = "auto"
+    # TrackingRequest validates it; overlap is the only matcher (hungarian/hybrid are older names for it).
+    tracking_method: Literal["overlap", "hungarian", "hybrid"] = "overlap"
     gap_frames: int = 2
-    min_track_length: int = 3
+    min_track_length: int = 1
     use_gpu: bool = True
     gpu_device: int = 0
     gpu_devices: list[int] | None = None
@@ -640,6 +645,7 @@ async def _run_tracking_job(job_id: str, request: TrackingRequestModel):
             output_dir=Path(request.output_dir).expanduser().resolve() if request.output_dir else None,
             channel=request.channel,
             search_radius=request.search_radius,
+            tracking_method=request.tracking_method,
             gap_frames=request.gap_frames,
             min_track_length=request.min_track_length,
             use_gpu=request.use_gpu,

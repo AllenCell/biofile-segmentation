@@ -748,7 +748,7 @@ class TestCLIBatchLayout:
         assert request.appearance_weight == 0.03
         assert request.intensity_image_folder == ""
         assert request.num_workers == 8
-        assert request.output_format == "parquet"
+        assert request.output_format == "csv"  # the registry's track_output_format, not the old parquet fallback
         assert request.save_lineage is True
         assert request.save_cost_matrix is False
 

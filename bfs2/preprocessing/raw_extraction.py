@@ -9,6 +9,7 @@ import contextlib
 import functools
 import gc
 import logging
+import math
 import os
 import queue
 import threading
@@ -1334,6 +1335,129 @@ def _log_staged_file(out_path: Path, group, seconds: float, index: int) -> None:
     )
 
 
+def _scan_staging_source(src: Path, params: dict[str, Any]) -> tuple[Any, pd.DataFrame]:
+    """Scan a folder-of-TIFFs (or single-TIFF) source with the layout its params describe, as staging sees it."""
+    from bfs2.io.tiff_folder import AUTO_REGEX, TiffFolderLayout, parse_filename, resolve_regex, scan_tiff_folder
+
+    # A blank param means "work it out", not "use the STC preset". Resolving it
+    # to a fixed preset here made AUTO_REGEX unreachable from the staging path,
+    # so a folder whose names no preset matches staged as a single timepoint.
+    regex = (params.get("tiff_filename_regex") or "").strip() or AUTO_REGEX
+    kind = (params.get("tiff_scene_layout") or "auto").strip() or "auto"
+
+    def _parse_float(key: str) -> float | None:
+        val = params.get(key)
+        if val in (None, "", "None"):
+            return None
+        try:
+            parsed = float(val)
+        except (TypeError, ValueError):
+            raise ValueError(
+                f"Invalid {key}={val!r} for TIFF-folder staging. "
+                f"Expected a positive number in microns, e.g. {key}=0.325."
+            ) from None
+        if not math.isfinite(parsed) or parsed <= 0:
+            raise ValueError(f"Invalid {key}={val!r} for TIFF-folder staging. Expected a positive number in microns.")
+        return parsed
+
+    layout = TiffFolderLayout(
+        kind=kind,  # type: ignore[arg-type]
+        regex=regex,
+        voxel_xy_um=_parse_float("voxel_xy_um"),
+        voxel_z_um=_parse_float("voxel_z_um"),
+    )
+
+    if src.is_file():
+        # One TIFF given as the input is the whole source: one scene. Its folder is not
+        # scanned, so neighbouring files are not staged with it. The T/C/Z its name carries
+        # (under the same pattern a folder scan applies) are kept, as that scan would keep
+        # them; a name carrying none leaves the axes inside the file to be split out.
+        regex = resolve_regex(regex, [src.name])
+        parsed = parse_filename(src.name, regex)
+        df = pd.DataFrame(
+            [
+                {
+                    "file_path": str(src),
+                    "scene_key": "",
+                    "scene_idx": 0,
+                    "t": parsed["T"],
+                    "c": parsed["C"],
+                    "z": parsed["Z"],
+                }
+            ]
+        )
+        df.attrs["resolved_regex"] = regex
+        return layout, df
+    df = scan_tiff_folder(src, layout)
+    if df.empty:
+        raise ValueError(f"stage_tiff_folder_to_canonical: scan_tiff_folder returned no rows for {src}")
+    return layout, df
+
+
+def _staging_scene_indices(df: pd.DataFrame, scenes: str | None) -> list[int]:
+    """The scene indices staging selects for a ``scenes`` filter ("all"/blank = every scene)."""
+    all_indices = sorted(df["scene_idx"].unique().tolist())
+    if scenes is None or str(scenes).strip().lower() in ("", "all"):
+        return all_indices
+    try:
+        return [int(s.strip()) for s in str(scenes).split(",") if s.strip()]
+    except ValueError:
+        logger.warning("Could not parse scenes=%r; staging all scenes", scenes)
+        return all_indices
+
+
+def _is_tiff_folder_source(path: Path) -> bool:
+    """True for a local folder of TIFFs, or one TIFF file: the inputs extract_scenes_to_tiff hands to staging."""
+    if path.is_file():
+        return path.suffix.lower() in {".tif", ".tiff"}
+    if not path.is_dir():
+        return False
+    from bfs2.io.metadata_extractor import is_zarr_directory
+
+    if is_zarr_directory(str(path)):
+        return False
+    return any(p.is_file() and p.suffix.lower() in {".tif", ".tiff"} for p in path.rglob("*"))
+
+
+def staged_timepoint_window(
+    raw_path: str | Path, params: dict[str, Any], scenes: str | None = None
+) -> tuple[int, int] | None:
+    """The ``T`` numbers the staged copy carries for the source window ``tp_range``.
+
+    ``tp_range`` counts 1..N over the SOURCE's timepoints and is applied once, by the
+    step that reads the source: TIFF-folder staging or ND2/CZI extraction. The staged
+    files keep a ``T`` in their names that is not that count -- extraction writes the
+    1-based index, so the window is unchanged, but staging keeps the folder's own
+    numbering (``stitched_TP100`` ... is T0100 ...), so window 97-108 is T0196-T0207.
+    Later stages read the staged copy and must select by these numbers; counting the
+    window 1..N again over the 12 staged files selects nothing.
+
+    Returns ``None`` when no window is set.
+    """
+    from bfs2.io.tiff_folder import resolve_absolute_timepoint
+
+    from .denoise import parse_timepoint_range
+
+    tp_range = params.get("tp_range") or params.get("timepoint_range")
+    if not tp_range or str(tp_range).strip().lower() in ("", "all"):
+        return None
+    window = parse_timepoint_range(tp_range)
+    if window is None or not _is_tiff_folder_source(Path(str(raw_path))):
+        return window
+
+    _layout, df = _scan_staging_source(Path(str(raw_path)), params)
+    staged_t: set[int] = set()
+    for scene_idx in _staging_scene_indices(df, scenes):
+        scene_df = df[df["scene_idx"] == scene_idx]
+        present = {int(v) for v in scene_df["t"].dropna()}
+        for logical_t in range(window[0], window[1] + 1):
+            absolute = resolve_absolute_timepoint(scene_df, scene_idx, logical_t)
+            # No T in the names: the file holds the time axis and staging numbers it 1..N.
+            if not present or absolute in present:
+                staged_t.add(absolute)
+    return (min(staged_t), max(staged_t)) if staged_t else window
+
+
 def stage_tiff_folder_to_canonical(
     raw_path: str,
     output_dir: Path,
@@ -1369,65 +1493,24 @@ def stage_tiff_folder_to_canonical(
     import tifffile
 
     from bfs2.io.tiff_folder import (
-        AUTO_REGEX,
-        TiffFolderLayout,
         load_zstack_from_tiff_folder,
         read_tiff_axis_sizes,
         resolve_absolute_timepoint,
-        scan_tiff_folder,
     )
 
     src = Path(raw_path)
-    if not src.is_dir():
-        raise ValueError(f"stage_tiff_folder_to_canonical: not a directory: {raw_path}")
+    if not (src.is_dir() or (src.is_file() and src.suffix.lower() in (".tif", ".tiff"))):
+        raise ValueError(f"stage_tiff_folder_to_canonical: not a directory or a TIFF file: {raw_path}")
 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    raw_path_stem = src.name
+    # A single file stages under its own stem, the name bfs batch looks its scenes up by
+    # (cli._scene_file_stem); a folder under the folder's name.
+    raw_path_stem = scene_stem(str(src)) if src.is_file() else src.name
 
-    # A blank param means "work it out", not "use the STC preset". Resolving it
-    # to a fixed preset here made AUTO_REGEX unreachable from the staging path,
-    # so a folder whose names no preset matches staged as a single timepoint.
-    regex = (params.get("tiff_filename_regex") or "").strip() or AUTO_REGEX
-    kind = (params.get("tiff_scene_layout") or "auto").strip() or "auto"
-
-    def _parse_float(key: str) -> float | None:
-        val = params.get(key)
-        if val in (None, "", "None"):
-            return None
-        try:
-            parsed = float(val)
-        except (TypeError, ValueError):
-            raise ValueError(
-                f"Invalid {key}={val!r} for TIFF-folder staging. "
-                f"Expected a positive number in microns, e.g. {key}=0.325."
-            ) from None
-        if parsed <= 0:
-            raise ValueError(f"Invalid {key}={val!r} for TIFF-folder staging. Expected a positive number in microns.")
-        return parsed
-
-    layout = TiffFolderLayout(
-        kind=kind,  # type: ignore[arg-type]
-        regex=regex,
-        voxel_xy_um=_parse_float("voxel_xy_um"),
-        voxel_z_um=_parse_float("voxel_z_um"),
-    )
-
-    df = scan_tiff_folder(src, layout)
-    if df.empty:
-        raise ValueError(f"stage_tiff_folder_to_canonical: scan_tiff_folder returned no rows for {src}")
-
-    # Resolve which scenes to stage.
-    all_indices = sorted(df["scene_idx"].unique().tolist())
-    if scenes is None or str(scenes).strip().lower() in ("", "all"):
-        selected_indices = all_indices
-    else:
-        try:
-            selected_indices = [int(s.strip()) for s in str(scenes).split(",") if s.strip()]
-        except ValueError:
-            logger.warning("Could not parse scenes=%r; staging all scenes", scenes)
-            selected_indices = all_indices
+    layout, df = _scan_staging_source(src, params)
+    selected_indices = _staging_scene_indices(df, scenes)
 
     # Per-file metadata to embed in the staged copy.
     # Explicit overrides on the layout take precedence; otherwise we read
@@ -1493,16 +1576,16 @@ def stage_tiff_folder_to_canonical(
     # which is only the same thing when the filenames happen to start at 1. On a
     # stitched series numbered TP100..TP299, "1-2" selected nothing at all and
     # the stage produced no files, silently.
+    # Parsed by the shared parser, which raises on a value it cannot read: falling
+    # back to "all timepoints" turned a list-valued tp_range into staging every frame.
+    from .denoise import parse_timepoint_range
+
     selected_logical_timepoints: set[int] | None = None
     tp_range = params.get("tp_range") or params.get("timepoint_range")
     if tp_range and str(tp_range).strip().lower() not in ("", "all"):
-        try:
-            start_str, _, end_str = str(tp_range).partition("-")
-            start = int(start_str)
-            end = int(end_str) if end_str else start
-            selected_logical_timepoints = set(range(start, end + 1))
-        except ValueError:
-            selected_logical_timepoints = None
+        window = parse_timepoint_range(tp_range)
+        if window is not None:
+            selected_logical_timepoints = set(range(window[0], window[1] + 1))
 
     z_present = df["z"].notna().any()
     staged_scenes: list[Path] = []

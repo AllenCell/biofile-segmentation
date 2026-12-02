@@ -133,15 +133,14 @@ def test_shutdown_postprocess_executor_noop_when_not_started():
 def test_maybe_compile_model_returns_model_untouched_when_trt_off():
     """With seg_use_tensorrt off there is nothing to do — and no import of tensorrt.
 
-    This is the path every CPU/CI run takes, and after the torch.compile removal
-    it is the ONLY early exit, so a regression here would silently try to build a
-    TRT engine on machines without tensorrt.
+    TensorRT is on by default (a missing row means on, see
+    tests/test_config/test_tensorrt_defaults.py), so this explicit opt-out and the
+    CPU-device exit are what keep a run off the TensorRT import.
     """
     import bfs2.segmentation.orchestrator as mod
 
     sentinel = object()
     assert mod._maybe_compile_model(sentinel, {"seg_use_tensorrt": "False"}) is sentinel
-    assert mod._maybe_compile_model(sentinel, {}) is sentinel
 
 
 @pytest.mark.unit

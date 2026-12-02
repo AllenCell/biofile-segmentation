@@ -10,12 +10,9 @@ from bfs2.utils.folder_naming import (
     get_crop_suffix_from_params,
     get_display_name,
     get_input_source_display_name,
-    get_preproc_folder_from_params,
     get_preproc_folder_name,
-    get_seg_folder_from_params,
     get_seg_folder_name,
     get_step_input_options,
-    get_track_folder_from_params,
     get_track_folder_name,
     parse_folder_name,
     resolve_preprocessing_paths,
@@ -86,44 +83,6 @@ def test_get_preproc_folder_name_unknown_mode_defaults_to_fixed():
 
 
 # =============================================================================
-# get_preproc_folder_from_params
-# =============================================================================
-
-
-@pytest.mark.unit
-def test_get_preproc_folder_from_params_basic():
-    params = {"blackref_mode": "none"}
-    assert get_preproc_folder_from_params(params) == "Raw"
-
-
-@pytest.mark.unit
-def test_get_preproc_folder_from_params_string_booleans():
-    params = {
-        "blackref_mode": "offset",
-        "z_attenuation": "true",
-        "denoise": "false",
-    }
-    assert get_preproc_folder_from_params(params) == "FixedOffsetCorrected_AttenuationCorrected"
-
-
-@pytest.mark.unit
-def test_get_preproc_folder_from_params_crop_enabled():
-    params = {"blackref_mode": "none", "crop_enabled": True}
-    assert get_preproc_folder_from_params(params) == "Raw_Crop"
-
-
-@pytest.mark.unit
-def test_get_preproc_folder_from_params_empty_dict():
-    assert get_preproc_folder_from_params({}) == "FixedOffsetCorrected"
-
-
-@pytest.mark.unit
-def test_get_preproc_folder_from_params_string_yes_no():
-    params = {"blackref_mode": "image", "denoise": "yes", "z_attenuation": "no"}
-    assert get_preproc_folder_from_params(params) == "BROffsetCorrected_Denoised"
-
-
-# =============================================================================
 # get_seg_folder_name
 # =============================================================================
 
@@ -136,37 +95,8 @@ def test_get_seg_folder_name_2d():
 
 @pytest.mark.unit
 def test_get_seg_folder_name_3d():
-    result = get_seg_folder_name("Raw_Denoised", "3d_flow")
-    assert result == "Raw_Denoised_3d_flow"
-
-
-# =============================================================================
-# get_seg_folder_from_params
-# =============================================================================
-
-
-@pytest.mark.unit
-def test_get_seg_folder_from_params_default():
-    params = {"blackref_mode": "none"}
-    assert get_seg_folder_from_params(params) == "Raw_2d_stitched"
-
-
-@pytest.mark.unit
-def test_get_seg_folder_from_params_3d_flow():
-    params = {"blackref_mode": "offset", "seg_method": "3d_flow"}
-    assert get_seg_folder_from_params(params) == "FixedOffsetCorrected_3d_flow"
-
-
-@pytest.mark.unit
-def test_get_seg_folder_from_params_normalizes_method():
-    params = {"blackref_mode": "none", "seg_method": "3D-Flow"}
-    assert get_seg_folder_from_params(params) == "Raw_3d_flow"
-
-
-@pytest.mark.unit
-def test_get_seg_folder_from_params_defaults_to_2d_stitched():
-    params = {"blackref_mode": "none", "seg_method": "something_else"}
-    assert get_seg_folder_from_params(params) == "Raw_2d_stitched"
+    result = get_seg_folder_name("Raw_Denoised", "3d_flows")
+    assert result == "Raw_Denoised_3d_flows"
 
 
 # =============================================================================
@@ -178,17 +108,6 @@ def test_get_seg_folder_from_params_defaults_to_2d_stitched():
 def test_get_track_folder_name_appends_tracked():
     result = get_track_folder_name("FixedOffsetCorrected_2d_stitched")
     assert result == "FixedOffsetCorrected_2d_stitched_tracked"
-
-
-# =============================================================================
-# get_track_folder_from_params
-# =============================================================================
-
-
-@pytest.mark.unit
-def test_get_track_folder_from_params_full_chain():
-    params = {"blackref_mode": "image", "seg_method": "3d_flow"}
-    assert get_track_folder_from_params(params) == "BROffsetCorrected_3d_flow_tracked"
 
 
 # =============================================================================
@@ -209,8 +128,21 @@ def test_get_display_name_cropped_variant():
 
 @pytest.mark.unit
 def test_get_display_name_segmentation_folder():
-    result = get_display_name("FixedOffsetCorrected_3d_flow")
-    assert result == "Fixed Offset Corrected -> 3d_flow"
+    result = get_display_name("FixedOffsetCorrected_3d_flows")
+    assert result == "Fixed Offset Corrected -> 3d_flows"
+
+
+@pytest.mark.unit
+def test_get_display_name_cropped_3d_flows_folder_as_the_orchestrator_names_it():
+    """The orchestrator writes ``<preproc>_3d_flows``; the Track page labels its masks with this."""
+    assert (
+        get_display_name("FixedOffsetCorrected_Denoised_Crop_3d_flows")
+        == "Fixed Offset Corrected Denoised (Cropped) -> 3d_flows"
+    )
+    assert (
+        get_display_name("FixedOffsetCorrected_Denoised_Crop_3d_flows_tracked")
+        == "Fixed Offset Corrected Denoised (Cropped) -> 3d_flows (tracked)"
+    )
 
 
 @pytest.mark.unit
@@ -248,12 +180,12 @@ def test_parse_folder_name_raw():
 
 @pytest.mark.unit
 def test_parse_folder_name_full_chain():
-    result = parse_folder_name("FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flow_tracked")
+    result = parse_folder_name("FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows_tracked")
     assert result["blackref_mode"] == "offset"
     assert result["z_attenuation"] is True
     assert result["denoise"] is True
     assert result["crop"] is True
-    assert result["seg_method"] == "3d_flow"
+    assert result["seg_method"] == "3d_flows"
     assert result["tracked"] is True
 
 
@@ -268,6 +200,14 @@ def test_parse_folder_name_br_with_attenuation():
 def test_parse_folder_name_seg_method_2d():
     result = parse_folder_name("Raw_2d_stitched")
     assert result["seg_method"] == "2d_stitched"
+    assert result["tracked"] is False
+
+
+@pytest.mark.unit
+def test_parse_folder_name_seg_method_3d_flows():
+    result = parse_folder_name("Raw_3d_flows")
+    assert result["seg_method"] == "3d_flows"
+    assert result["blackref_mode"] == "none"
     assert result["tracked"] is False
 
 
@@ -357,6 +297,24 @@ def test_scan_seg_directories_finds_tracked(tmp_path: Path):
     dir_names = [r[1] for r in result]
     assert "Raw_2d_stitched" in dir_names
     assert "Raw_2d_stitched_tracked" in dir_names
+
+
+@pytest.mark.unit
+def test_scan_seg_directories_finds_3d_flows_dirs(tmp_path: Path):
+    (tmp_path / "BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows").mkdir()
+    (tmp_path / "BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows_tracked").mkdir()
+
+    result = scan_seg_directories(tmp_path)
+    assert result == [
+        (
+            "Black Ref + Attenuation + Denoised (Cropped) -> 3d_flows",
+            "BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows",
+        ),
+        (
+            "Black Ref + Attenuation + Denoised (Cropped) -> 3d_flows (tracked)",
+            "BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows_tracked",
+        ),
+    ]
 
 
 @pytest.mark.unit

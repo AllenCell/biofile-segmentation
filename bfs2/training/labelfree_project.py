@@ -64,7 +64,7 @@ class SegEvalConfig:
     # (and took ~10 min/scene -- benchmark variant A -- instead of ~1).
     downsample: int = 1
     use_bfloat16: bool = False
-    use_tensorrt: bool = False
+    use_tensorrt: bool = True
     # Extra ``eval_3d_flows`` kwargs per compartment (thresholds, flow smoothing, niter,
     # normalize, batch_size), composed exactly as ``run_segmentation_pipeline`` does.
     nuclei_cellpose_kwargs: dict[str, Any] = field(default_factory=dict)
@@ -112,8 +112,9 @@ def discover_seg_eval_config(project_dir: Path) -> SegEvalConfig:
         except ValueError:
             return default
 
-    def _flag(key: str) -> bool:
-        return str(params.get(key, "")).strip().lower() in {"true", "1", "yes", "on"}
+    def _flag(key: str, default: bool = False) -> bool:
+        raw = str(params.get(key, "")).strip().lower()
+        return raw in {"true", "1", "yes", "on"} if raw else default
 
     anisotropy = (
         _num("seg_anisotropy_override_value", 1.0)
@@ -131,7 +132,7 @@ def discover_seg_eval_config(project_dir: Path) -> SegEvalConfig:
         nuclei_channel_index=int(_num("nuclei_channel_index", 1)),
         downsample=max(1, int(_num("seg_downsample", 2))),
         use_bfloat16=_flag("seg_use_bfloat16"),
-        use_tensorrt=_flag("seg_use_tensorrt"),
+        use_tensorrt=_flag("seg_use_tensorrt", True),  # the segment stage's default
         nuclei_cellpose_kwargs=cellpose_eval_kwargs(params, "nuclei"),
         cell_cellpose_kwargs=cellpose_eval_kwargs(params, "cell"),
         voxel_xy_um=_num("voxel_xy_um", 0.15),

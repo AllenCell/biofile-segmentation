@@ -22,10 +22,12 @@ from bfs2.config.params_io import resolve_merged_nuclei_channel_index
 from bfs2.segmentation.channel_utils import nuclei_mask_stem
 from bfs2.types.requests import TILE_GRIDS
 from bfs2.utils.folder_naming import (
+    AUTO_INPUT_SOURCE,
     PREPROC_DISPLAY_NAMES,
     PREPROC_SOURCE_FOLDERS,
     get_seg_folder_name,
     is_label_free_source,
+    resolve_seg_input_source,
 )
 from bfs2.utils.scene_selection import get_selected_scene_keys
 from bfs2.utils.stop_flag import is_stop_requested
@@ -183,6 +185,53 @@ def _save_param_if_changed(params: dict, name: str, value: object) -> None:
     current_normalized = current_text.lower() if current_text.lower() in {"true", "false"} else current_text
     if current_normalized != normalized:
         set_param(name, normalized, save=True)
+
+
+def _scene_timepoint_window(dataset_df: pd.DataFrame | None, scene_name: str, params: dict) -> tuple[int, int] | None:
+    """The staged timepoint window ``bfs batch`` would segment ``scene_name`` with.
+
+    bfs batch segments each file-list row with that row's ``tp_start``/``tp_end`` and scene
+    over the project params (``staged_segmentation_window``). The row here is the one whose
+    scene folder is ``scene_name``; a row with no scene owns every ``{stem}_S*`` folder of its
+    file, as in bfs batch. A flat input ("main") or a one-row list uses its first row; a scene
+    no row owns gets the project window, never an unrelated row's.
+    """
+    from bfs2.cli import _batch_scene_selection
+    from bfs2.segmentation.orchestrator import staged_segmentation_window
+    from bfs2.utils.path_utils import scene_stem
+
+    def _project_window() -> tuple[int, int] | None:
+        return staged_segmentation_window(str(get_param(params, "raw", "") or ""), params)
+
+    if dataset_df is None or len(dataset_df) == 0 or "path" not in dataset_df.columns:
+        return _project_window()
+
+    def _owns_scene(row) -> bool:
+        stem = scene_stem(str(row["path"]))
+        scene = _batch_scene_selection(row)
+        if scene is None:
+            return scene_name.startswith(f"{stem}_S")
+        try:
+            return scene_name == f"{stem}_S{int(float(str(scene)))}"
+        except ValueError:
+            return False
+
+    matches = [row for _, row in dataset_df.iterrows() if _owns_scene(row)]
+    if matches:
+        row = matches[0]
+    elif scene_name == "main" or len(dataset_df) == 1:
+        row = dataset_df.iloc[0]
+    else:
+        return _project_window()
+    row_params = dict(params)
+    for col in ("tp_start", "tp_end"):
+        value = row.get(col)
+        if value is not None and bool(pd.notna(value)) and str(value).strip():
+            row_params[col] = str(value)
+    scene = _batch_scene_selection(row)
+    if scene is not None:
+        row_params["scene"] = scene
+    return staged_segmentation_window(str(row["path"]), row_params)
 
 
 def _resolve_nellie_runtime_params(params: dict) -> dict:
@@ -449,6 +498,17 @@ def render_input_model_settings(params: dict):
                 set_param("lf_cell_channel_index", str(_n_real + 1), save=True)
                 _lf_cell_available = str(_n_real + 1)
 
+    # "auto" (the registered default) follows the preprocessing this project has enabled.
+    input_sources.insert(0, AUTO_INPUT_SOURCE)
+
+    def _source_label(key: str):
+        def _label(value: str) -> str:
+            if value != AUTO_INPUT_SOURCE:
+                return value
+            return f"Auto: {resolve_seg_input_source({**params, key: AUTO_INPUT_SOURCE}, key)}"
+
+        return _label
+
     # Check if cell segmentation is enabled to show separate input sources
     run_cyto_current = get_param(params, "seg_run_cyto", False)
 
@@ -464,25 +524,21 @@ def render_input_model_settings(params: dict):
                 "Nuclei Input Source",
                 "seg_nuclei_input_source",
                 options=input_sources,
-                default="Raw Denoised",
-                help="Preprocessed images for nuclei segmentation (typically denoised for fluorescent channels)",
+                default=AUTO_INPUT_SOURCE,
+                format_func=_source_label("seg_nuclei_input_source"),
+                help="Preprocessed images for nuclei segmentation (typically denoised for fluorescent channels). "
+                "Auto follows the preprocessing enabled for this project.",
             )
 
         with input_cols[1]:
-            # Default cell source to non-denoised version of nuclei source
-            current_nuclei_source = get_param(params, "seg_nuclei_input_source", "Raw Denoised")
-            if current_nuclei_source not in input_sources:
-                current_nuclei_source = "Raw Denoised"
-            default_cell_source = current_nuclei_source.replace(" Denoised", "").replace(" + Denoised", "")
-            if default_cell_source not in input_sources:
-                default_cell_source = "Fixed Offset Corrected"
-
             sm.selectbox(
                 "Cell Input Source",
                 "seg_cell_input_source",
                 options=input_sources,
-                default=default_cell_source,
-                help="Preprocessed images for cell segmentation (brightfield typically doesn't need denoising)",
+                default=AUTO_INPUT_SOURCE,
+                format_func=_source_label("seg_cell_input_source"),
+                help="Preprocessed images for cell segmentation (brightfield typically doesn't need denoising). "
+                "Auto follows the preprocessing enabled for this project, without denoising.",
             )
 
     else:
@@ -491,8 +547,10 @@ def render_input_model_settings(params: dict):
             "Segmentation Input Source",
             "seg_nuclei_input_source",
             options=input_sources,
-            default="Raw Denoised",
-            help="Select which preprocessed images to use for segmentation",
+            default=AUTO_INPUT_SOURCE,
+            format_func=_source_label("seg_nuclei_input_source"),
+            help="Select which preprocessed images to use for segmentation. Auto follows the preprocessing "
+            "enabled for this project.",
         )
 
     # Auto-detect crop from Load Data settings
@@ -1728,12 +1786,12 @@ def render_performance_settings(params: dict):
         sm.checkbox(
             "Use TensorRT Optimization",
             "seg_use_tensorrt",
-            default=False,
+            default=True,
             help=(
                 "Build a TensorRT engine for ~1.7-2.2x faster Cellpose inference. "
                 "First run exports ONNX and builds engine (~2 min), "
                 "cached as .plan file for instant loading on subsequent runs. "
-                "Requires: pip install tensorrt"
+                "On by default; without tensorrt or a CUDA GPU the run uses plain PyTorch."
             ),
         )
 
@@ -2464,8 +2522,13 @@ def run_segmentation_action(params: dict):
     # Get separate input sources for nuclei and cell segmentation
     run_nuclei = get_param(params, "seg_run_nuclei", True)
     run_cyto = get_param(params, "seg_run_cyto", False)
-    nuclei_input_source = get_widget_param(params, "seg_nuclei_input_source", "Raw Denoised")
-    cell_input_source = get_widget_param(params, "seg_cell_input_source", "Fixed Offset Corrected")
+    nuclei_input_source = resolve_seg_input_source(
+        {**params, "seg_nuclei_input_source": get_widget_param(params, "seg_nuclei_input_source", AUTO_INPUT_SOURCE)}
+    )
+    cell_input_source = resolve_seg_input_source(
+        {**params, "seg_cell_input_source": get_widget_param(params, "seg_cell_input_source", AUTO_INPUT_SOURCE)},
+        "seg_cell_input_source",
+    )
 
     # Auto-detect crop based on crop_enabled from Load Data
     crop_enabled_val = get_param(params, "crop_enabled", "false")
@@ -2796,34 +2859,10 @@ def run_segmentation_action(params: dict):
     if skip_existing and seg_output_dir.exists() and any(seg_output_dir.rglob("*.tif*")):
         st.info("Skip-if-exists enabled — scenes with existing output will be skipped individually.")
 
-    # Parse timepoint range — prefer per-file tp_start/tp_end from dataset CSV,
-    # fall back to global tp_range param
-    from bfs2.preprocessing.denoise import parse_timepoint_range
-    from bfs2.segmentation.orchestrator import extract_timepoint_from_filename
+    # Each scene's timepoint window is selected per scene below, by the same rule as bfs batch.
+    from bfs2.segmentation.orchestrator import extract_timepoint_from_filename, files_in_timepoint_window
 
-    tp_start, tp_end = None, None
-    _tp_source = "none"
     dataset_df = get_state("dataset_paths")
-    if dataset_df is not None and "tp_start" in dataset_df.columns:
-        # Use first row's tp_start/tp_end (per-file range from Load Data)
-        _first_row = dataset_df.iloc[0] if len(dataset_df) > 0 else None
-        if _first_row is not None:
-            _tp_s = _first_row.get("tp_start")
-            _tp_e = _first_row.get("tp_end")
-            if pd.notna(_tp_s) and str(_tp_s).strip():
-                tp_start = int(float(_tp_s))
-                tp_end = int(float(_tp_e)) if pd.notna(_tp_e) and str(_tp_e).strip() else tp_start
-                _tp_source = "dataset_csv"
-    if tp_start is None:
-        # Fall back to global tp_range param
-        tp_range_str = get_param(params, "tp_range", "")
-        tp_range = parse_timepoint_range(tp_range_str)
-        if tp_range:
-            tp_start, tp_end = tp_range
-            _tp_source = "params"
-
-    if tp_start is not None:
-        st.info(f"Timepoint range: {tp_start} to {tp_end} (from {_tp_source})")
 
     # Channel pattern for filtering files
     nuclei_channel_pattern = f"_C{nuclei_idx}_"
@@ -3157,7 +3196,7 @@ def run_segmentation_action(params: dict):
                 fix_fragments_after=get_param(params, "seg_fix_fragments_after", False),
                 fragment_max_pct=get_param(params, "seg_fragment_max_pct", 10.0) / 100.0,
                 # Model compilation / TRT
-                use_tensorrt=get_param(params, "seg_use_tensorrt", False),
+                use_tensorrt=get_param(params, "seg_use_tensorrt", True),
                 generate_performance_report=get_param(params, "seg_generate_performance_report", False),
                 memfix=str(params.get("seg_memfix") or ""),
                 band_ram_gb=parse_ram_gb(params.get("seg_band_ram_gb")),
@@ -3268,25 +3307,15 @@ def run_segmentation_action(params: dict):
 
         channel_files = nuclei_files  # For backwards compatibility with rest of code
 
-        # Filter by timepoint range if specified
-        if tp_start is not None or tp_end is not None:
-            filtered_files = []
-            for f in channel_files:
-                tp = extract_timepoint_from_filename(f.name)
-                if tp is None:
-                    # Include files without timepoint pattern
-                    filtered_files.append(f)
-                    continue
-                if tp_start is not None and tp < tp_start:
-                    continue
-                if tp_end is not None and tp > tp_end:
-                    continue
-                filtered_files.append(f)
-            channel_files = filtered_files
+        seg_window = _scene_timepoint_window(dataset_df, scene_name, params)
+        if seg_window is not None:
+            channel_files = files_in_timepoint_window(channel_files, seg_window)
+            cyto_files = files_in_timepoint_window(cyto_files, seg_window)
+            st.caption(f"  {scene_name}: timepoint window staged T{seg_window[0]:04d}-T{seg_window[1]:04d}")
 
         if not channel_files:
             discovery_failures.append((scene_name, "No files after timepoint filtering"))
-            st.warning(f"  {scene_name}: No files match timepoint range {tp_start}-{tp_end}")
+            st.warning(f"  {scene_name}: No files match timepoint window {seg_window}")
             continue
 
         # Sort files for consistent ordering

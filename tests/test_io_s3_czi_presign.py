@@ -334,6 +334,22 @@ def test_redact_url_replaces_url_and_bare_query():
     assert "s3://b/a.czi" in out
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("path", "shown"),
+    [
+        (f"https://b.s3.amazonaws.com/a.czi?{_SECRET}#frag", "https://b.s3.amazonaws.com/a.czi"),
+        (f"s3://bucket/key/a.nd2?{_SECRET}", "s3://bucket/key/a.nd2"),
+        ("https://user:pw@host.example/a.czi", "https://host.example/a.czi"),
+        ("s3://bucket/a.nd2", "s3://bucket/a.nd2"),
+        ("/data/run?1/a.nd2", "/data/run?1/a.nd2"),
+        (r"C:\data\a.nd2", r"C:\data\a.nd2"),
+    ],
+)
+def test_url_for_display_drops_query_fragment_and_userinfo_but_keeps_local_paths(path, shown):
+    assert rfu.url_for_display(path) == shown
+
+
 # --- CZIReader boundary ------------------------------------------------------
 
 

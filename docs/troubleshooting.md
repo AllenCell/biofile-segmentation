@@ -778,7 +778,8 @@ for file in files:
 Check `python -c "import torch; print(torch.cuda.is_available())"` in the main
 environment. `seg_use_tensorrt` (default `True`), `seg_roi_enable` (default `True`) and
 `seg_downsample` (default `2`) are the largest segmentation levers; for denoise,
-`denoise_use_tensorrt`. See [Performance Benchmark](performance-benchmark.md) for
+`denoise_use_tensorrt` (default `True`); for label-free prediction, `label_free_backend`
+(default `tensorrt`). See [Performance Benchmark](performance-benchmark.md) for
 measured speedups.
 
 **2. Denoise GPUs sit near idle**

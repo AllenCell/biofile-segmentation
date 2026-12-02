@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 
 from bfs2.config.params_io import get_param
 from bfs2.types.requests import BOUNDARY_MODES, as_literal
+from bfs2.utils.folder_naming import resolve_seg_input_source
 from bfs2.utils.order_stats import exact_percentiles
 from bfs2.utils.path_utils import safe_path_exists, win_safe_path
 from bfs2.utils.timer import performance_timer
@@ -533,10 +534,16 @@ def _maybe_compile_model(
     only ever added warmup cost — 129.4s vs 105.8s for plain PyTorch at
     otherwise identical settings (docs/performance-benchmark.md).
     """
-    use_tensorrt = str(params.get("seg_use_tensorrt", "False")).lower() == "true"
+    use_tensorrt = str(params.get("seg_use_tensorrt", "True")).lower() == "true"
     use_bfloat16 = str(params.get("seg_use_bfloat16", "False")).lower() == "true"
 
     if not use_tensorrt:
+        return model
+    device_type = getattr(getattr(model, "device", None), "type", None)
+    if device_type is not None and device_type != "cuda":
+        # TensorRT is on by default. A CPU run on a machine that also has a GPU would
+        # otherwise build a CUDA engine for a model whose inputs stay on the CPU.
+        logger.info("%s runs on %s: TensorRT needs a CUDA device; using PyTorch.", model_name, device_type)
         return model
 
     from bfs2.segmentation.trt_compile import compile_model_trt
@@ -5048,6 +5055,41 @@ def extract_timepoint_from_filename(filename: str) -> int | None:
     return None
 
 
+def staged_segmentation_window(raw_path: str | Path, params: dict[str, Any]) -> tuple[int, int] | None:
+    """The staged ``T`` numbers a segmentation run selects, or ``None`` for all.
+
+    The window is the file list's ``tp_start``/``tp_end`` when both are set (the preprocess
+    stage's ``PreprocessRequest.timepoints``), else ``tp_range``; ``params["scene"]`` names
+    the scene. Preprocessing applies it once, where the source is read; segmentation reads
+    the staged copy, so it selects by the numbers the staged files carry
+    (``staged_timepoint_window``) and a timepoint staged by an earlier, wider run is not
+    segmented again. ``bfs batch`` and the GUI Segment page both select through this.
+    """
+    from bfs2.preprocessing.denoise import parse_timepoint_range
+    from bfs2.preprocessing.raw_extraction import staged_timepoint_window
+
+    tp_start, tp_end = params.get("tp_start"), params.get("tp_end")
+    window = f"{int(float(tp_start))}-{int(float(tp_end))}" if tp_start and tp_end else params.get("tp_range")
+    if not window:
+        return None
+    if not str(raw_path).strip():
+        # No source to map through (a GUI project with no raw path): the window as written.
+        return parse_timepoint_range(window)
+    return staged_timepoint_window(raw_path, {**params, "tp_range": window}, params.get("scene"))
+
+
+def files_in_timepoint_window(files: list[Path], window: tuple[int, int] | None) -> list[Path]:
+    """``files`` whose ``T`` lies in ``window``; a file with no ``T`` in its name is kept."""
+    if window is None:
+        return list(files)
+    kept = []
+    for f in files:
+        t = extract_timepoint_from_filename(f.name)
+        if t is None or window[0] <= t <= window[1]:
+            kept.append(f)
+    return kept
+
+
 def _scene_from_filename(name: str) -> str:
     """Return the '_S<n>' scene token (uppercased) from a filename, or ''.
 
@@ -5269,7 +5311,7 @@ def run_segmentation_batch(
     # Same three inputs the CLI batch loop and the GUI resolve with, so the headless
     # path cannot pick a different folder than the GUI does. Shared by the nuclei and
     # cyto lookups: both channels live in the same stage folder.
-    input_source = str(params.get("seg_nuclei_input_source", "") or "")
+    input_source = resolve_seg_input_source(params)
     use_cropped = (
         str(params.get("crop_enabled", "False")).lower() == "true"
         or str(params.get("seg_use_cropped", "False")).lower() == "true"
@@ -5855,6 +5897,7 @@ def apply_fragment_merge(masks, params: dict, label: str = "nuclei", intensity_p
         return masks
 
     from bfs2.config.voxel_sampling import resolve_voxel_sampling
+    from bfs2.utils.xp import HAS_CUPY
 
     from .fragment_merge import merge_oversegmented_nuclei
 
@@ -5882,12 +5925,15 @@ def apply_fragment_merge(masks, params: dict, label: str = "nuclei", intensity_p
         masks,
         min_volume_abs=min_volume_abs,
         union_volume_max=union_volume_max,
-        use_gpu=True,
+        # GPU when a CUDA device is usable, NumPy otherwise (same labels either way).
+        # Hard-coding True raised cudaErrorNoDevice on a CPU-only host with cupy installed.
+        use_gpu=HAS_CUPY,
         max_rounds=max(1, int(get_param(params, "seg_merge_rounds", 1) or 1)),
     )
     info = audit.as_dict()
     logger.info(
-        f"[fragment-merge] {label}: {info['labels_in']} -> {info['labels_out']} labels "
+        f"[fragment-merge] {label} on {'GPU' if HAS_CUPY else 'CPU'}: "
+        f"{info['labels_in']} -> {info['labels_out']} labels "
         f"(A={info['rule_a_merges']} B={info['rule_b_merges']} C={info['rule_c_merges']} "
         f"D={info['rule_d_merges']}, below {min_volume_um3:g} um3 dropped={info['labels_filtered']})"
     )
@@ -6231,9 +6277,11 @@ def segment_batch_from_csv(
                 # Create output root directory: project/{preproc}_{method}/
                 output_root = output_base_dir.parent / f"{preproc_name}_{seg_method}"
 
-                # Determine backend for performance tracking
-                _use_trt = str(params.get("seg_use_tensorrt", "False")).lower() == "true"
-                _backend = "tensorrt" if _use_trt else "pytorch"
+                # What was ASKED for. The backend actually used is read off the loaded
+                # models below: a CPU run, or any model whose engine failed to build, runs
+                # PyTorch, and labelling those timings "tensorrt" mis-attributed them.
+                _use_trt = str(params.get("seg_use_tensorrt", "True")).lower() == "true"
+                _requested_backend = "tensorrt" if _use_trt else "pytorch"
                 _nuc_model_name = params.get("seg_model_nuc", "cpsam")
                 _cyto_model_name = params.get("seg_model_cyto", "cpsam")
 
@@ -6259,7 +6307,8 @@ def segment_batch_from_csv(
                     scenes=len(scene_subfolders),
                     nuclei_model=_nuc_model_name,
                     cyto_model=_cyto_model_name,
-                    backend=_backend,
+                    backend=_pools_backend(shared_nuclei_pool, shared_cyto_pool),
+                    requested_backend=_requested_backend,
                     method=seg_method,
                     tp_start=row_tp_start,
                     tp_end=row_tp_end,
@@ -6542,6 +6591,25 @@ def validate_segmentation_config(params: dict[str, Any], input_dir: str | Path |
 
 
 # ==================== MODEL POOL ====================
+
+
+def model_backend(model: Any) -> str:
+    """The backend a loaded Cellpose model runs: ``tensorrt`` once its net is the engine module."""
+    return "tensorrt" if type(getattr(model, "net", None)).__name__ == "TRTEngineModule" else "pytorch"
+
+
+def _pools_backend(*pools: dict[int, Any] | None) -> str:
+    """The backend the pooled models actually run, for performance records.
+
+    ``mixed`` when some engines built and others fell back; ``unknown`` when no pool was
+    pre-loaded (each batch then loads its own models, which this cannot see).
+    """
+    backends = {
+        model_backend(model) for pool in pools if pool for q in pool.values() for model in list(getattr(q, "queue", ()))
+    }
+    if not backends:
+        return "unknown"
+    return backends.pop() if len(backends) == 1 else "mixed"
 
 
 def preload_segmentation_models(

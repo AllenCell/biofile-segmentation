@@ -24,16 +24,11 @@ align_transform_path,configs/channel_alignment.json,denoise,Per-barcode channel-
 align_interp_order,1,denoise,Interpolation order for the channel-alignment warp (1 = linear)
 align_edge_crop,True,denoise,Crop all channels to their common valid FOV after warping (no zero rim)
 align_crop_siblings,True,denoise,Propagate the bead-aligned edge-crop to the other preprocessing outputs so all share dims
-const_raw_max,2000,denoise,Raw max (constant mode)
-const_p99,8000,denoise,99th percentile (constant mode)
-const_out_min,0,denoise,Output min (constant mode)
-const_out_max,65535,denoise,Output max (constant mode)
 cp3_env_type,uv,denoise,Environment type: conda|uv|venv|direct
 cp3_env_name,bfs2-cp3,denoise,CP3 Conda environment name (if env_type=conda)
 cp3_env_path,.venv-cp3,denoise,CP3 venv/uv path (if env_type=uv or venv)
 cp3_python,,denoise,CP3 Python executable path (if env_type=direct)
 seg_structure_enable,False,segment,Enable structure segmentation (Nellie)
-seg_nellie_label_level,organelle,segment,Nellie label level: organelle|branch
 seg_use_denoised,False,segment,Use denoised output as input
 seg_use_raw,True,segment,Use raw output directory as input
 seg_model_nuc,,segment,"Cellpose nuclei model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), or empty for the built-in 'cpsam' default"
@@ -41,10 +36,7 @@ seg_model_cyto,,segment,"Cellpose cell model: absolute path to a custom weights 
 cellpose_model_dir,models/segmentation_models,segment,Root folder for bundled Cellpose models (relative to repo root)
 cellpose_variant,,segment,Selected Cellpose model variant folder under cellpose_model_dir (empty = flat layout)
 classification_model_dir,models/classification,classify,Root folder for bundled classification .pkl models (relative to repo root)
-classification_model,,classify,Selected classifier: bare name resolved via classification_model_dir or absolute .pkl path
-seg_workers,1,segment,Max workers
 seg_downsample,2,segment,Downsample factor
-seg_method,3d_flows,segment,2d_stitched|3d_flows|both
 seg_run_nuclei,True,segment,Run nuclei segmentation
 seg_run_cyto,False,segment,Run cytoplasm segmentation
 seg_filter_cyto_by_nuclei,False,segment,Filter cytoplasm by nuclei masks
@@ -56,7 +48,6 @@ seg_roi_min_size,5000,segment,ROI minimum size (voxels)
 seg_roi_threshold_method,percentile,segment,otsu|percentile|manual
 seg_roi_percentile_value,95.0,segment,ROI percentile threshold value
 seg_roi_padding,"1,10,10",segment,"ROI padding (z,y,x)"
-seg_roi_skip_first,True,segment,Skip first Z slice in ROI detection
 seg_roi_top_z_include_margin,2,segment,Top Z include margin
 seg_save_roi_visualization,True,segment,Save ROI visualization
 seg_save_roi_binary_mask,True,segment,Save ROI binary mask
@@ -107,14 +98,14 @@ seg_crop_percentile_high,90.0,segment,Crop percentile high
 seg_crop_sharpen_radius,0,segment,Crop sharpen radius
 seg_crop_smooth_radius,0,segment,Crop smooth radius
 seg_crop_tile_norm_blocksize,0,segment,Crop tile norm blocksize
-seg_crop_tile_norm_smooth3d,0,segment,Crop tile norm smooth 3D
 seg_min_z_slices,4,segment,Minimum Z slices per object
 seg_min_object_volume,5000,segment,Minimum object volume
 seg_use_gpu_filtering,True,segment,Use GPU for object filtering
 seg_skip_if_exists,False,segment,Skip if output exists
 seg_verbose_logging,True,segment,Enable verbose logging
 seg_debug_mode,True,segment,Enable debug mode
-track_method,hybrid,track,"Method: overlap, hungarian, hybrid"
+track_profile,auto,track,"Tracking profile for this dataset. auto: when tracking is set up for a run, detect it from the acquisition -- Zeiss Lattice Lightsheet data (CZI Microscope 'Lattice Lightsheet' / AcquisitionMode 'LatticeLightsheet', also carried into stitched OME-TIFFs) or dataset_modality=lattice_lightsheet gets the 'lattice' profile, the Figure 5 lattice settings, written into every tracking setting still at its default; a setting you changed is kept. Anything else is left on the defaults. Once applied this row holds the profile name and the CSV is used as written. none: never apply a profile automatically (turning the profile off on the Track page also restores the defaults it replaced)."
+track_method,overlap,track,"Frame-linking method. overlap (Hungarian assignment on an overlap + distance cost) is the only one implemented; hungarian and hybrid are older names for it and run the same matcher"
 track_search_radius,auto,track,Search radius (auto or pixels)
 track_search_radius_um,25.0,track,Search radius in micrometers (physical units)
 track_max_gap_dist,100.0,track,Max gap closing distance (pixels)
@@ -167,9 +158,9 @@ track_fragment_rejoin,false,track,"After tracking, rejoin the pieces a prophase 
 track_appearance_weight,0.03,track,"Weight of the intensity appearance term: the change in a nucleus's mean and std intensity between frames, in units of the frame's spread of those values across nuclei, capped at 1. Breaks near-ties the masks cannot (at 0.03 it can only change a link whose geometric cost margin is under 0.03); larger weights broke more links than they fixed on the CTC training data. Acts only when intensity images are found; 0 disables it."
 track_link_model,default,track,"Learned scorer that may veto a division the tracking gates admitted: a small gradient-boosted tree model over the candidate's geometry, sizes, signal, border contact, track history, appearance, link costs and local density, trained on the Cell Tracking Challenge ground truth (scripts/train_tracking_scorer.py). It only refuses candidates the gates already admit, so it never creates a division. 'default' uses the model shipped with BFS2, a path uses that model JSON, 'none' switches it off."
 track_intensity_image_folder,,track,"Folder of the intensity volumes the masks were segmented from, matched to the masks by name (<stem>_cp_masks.tif <- <stem>.tif), for the appearance term. Empty uses the project's preprocessed folder for these masks (segmented/<P>_<method> -> preprocessed/<P>)."
-track_bead_filter,false,track,"After tracking, remove fiducial beads -- keeping the best track_bead_keep_fiducials of them as stage-drift references -- and TRACK AGAIN. A detection is removed only when its whole TRACK is bright and small: at least track_bead_min_run consecutive frames above track_bead_min_intensity and under track_bead_max_um3, and at least 80% of that track's own detections bead-like. One frame cannot separate a bead from an anaphase daughter -- both measure p99 48-55k at 326-548 um3 -- and neither can the run length alone; the track must also live track_bead_min_track_frames and move under track_bead_max_motion_um. Needs track_bead_image_folder. Measures intensity only for candidate labels the tracks already allow, plus a second tracking pass."
-track_bead_image_folder,,track,"Folder of intensity volumes matching the masks by timepoint, required by track_bead_filter. Tracking otherwise reads only masks, and the bead test needs the raw brightness. Empty disables the filter rather than guessing a folder."
-track_bead_min_intensity,0,track,"Absolute p99 intensity at or above which an object may be a bead. Absolute, NOT a ratio to the frame median: the ratio form missed 17% of bead detections on a real series, because a frame crowded with mitotic chromatin lifts the median. Must be set per acquisition; 0 disables the filter."
+track_bead_filter,false,track,"This dataset contains fiducial beads: filter them out of tracking. A property of the SAMPLE, unrelated to the Load Data bead_path (the bead stack for channel alignment), which tracking never reads. After tracking, beads are removed -- keeping the best track_bead_keep_fiducials as stage-drift references -- and the masks are TRACKED AGAIN. A detection is removed only when its whole TRACK is bright and small: at least track_bead_min_run consecutive frames above track_bead_min_intensity and under track_bead_max_um3, and at least 80% of that track's own detections bead-like. One frame cannot separate a bead from an anaphase daughter -- both measure p99 48-55k at 326-548 um3 -- and neither can the run length alone; the track must also live track_bead_min_track_frames and move under track_bead_max_motion_um. Reads the intensity volumes the masks were segmented from (see track_bead_image_folder) and needs track_bead_min_intensity; when either is missing the run says so and tracks without it."
+track_bead_image_folder,,track,"Folder of intensity volumes for the bead filter, matching the masks by timepoint. Blank (the usual case): track_intensity_image_folder, else the project's preprocessed folder the masks were segmented from (segmented/<P>_<method> -> preprocessed/<P>). Not the Load Data bead_path: that is the channel-alignment bead stack, a separate acquisition."
+track_bead_min_intensity,0,track,"Absolute p99 intensity at or above which an object may be a bead, in the units of the preprocessed volumes (48000 on the AICS61 lattice denoised data: beads 51-56k, interphase nuclei below ~37k). Set per dataset, not derived: it depends on the camera, the dye and the denoise rescale, and the one data-derived form tried, a ratio to the frame median, missed 17% of bead detections because a frame crowded with mitotic chromatin lifts the median. 0 with track_bead_filter on: the run says the threshold is missing and tracks without the filter."
 track_bead_min_track_frames,10,track,"Frames a track must live before it can be called a bead. A bright+small RUN is NOT enough: on an annotated series confirmed anaphase nuclei stayed bright and small for 6 frames, so a run rule alone deleted eight real nuclei, six of them mitotic. A fiducial bead is a fixed marker that persists; confirmed beads ran 16-200 frames while 7 of 8 non-beads lasted 3-8. Tuned for precision over recall."
 track_bead_max_motion_um,2.5,track,"Mean centroid step in microns per frame above which an object moves like a nucleus rather than a fixed fiducial marker. Applied together with track_bead_min_track_frames. This decides what IS a bead; track_bead_fiducial_max_drift_um decides which beads are kept."
 track_bead_keep_fiducials,5,track,"Beads KEPT as stage-drift references instead of erased. Deleting every bead destroys the fixed markers downstream drift correction depends on. The best few are retained: full length, least drift, furthest from any nucleus, nearest the coverslip (z minimum). 0 restores the old behaviour of erasing all of them. Retained fiducials are excluded from tracking_statistics.csv, which reports nuclei only."
@@ -209,11 +200,7 @@ track_metrics,"track_length,velocity",visualization,Track-statistics figure: met
 feat_channels,0,features,Channels to measure
 voxel_xy_um,,metadata,XY pixel size in micrometers
 voxel_z_um,,metadata,Z step size in micrometers
-seg_multichannel_input,False,segment,"Keep input as 4D multi-channel (True) or reduce to 3D single-channel (False)"
-seg_input_channel_handling,select,segment,4D→3D reduction method: select|max
-seg_input_channel_axis,1,segment,"Channel axis for 4D inputs (0 = C-first, 1 = Z-first; auto-detected if not set)"
 seg_input_channel_index,1,segment,Channel index to pick when seg_input_channel_handling=select
-seg_composite_channel_axis,1,segment,Channel axis when assembling composite multi-channel inputs for Cellpose
 seg_roi_source,channel,segment,ROI source: auto|nuclei|cyto|channel|max
 seg_roi_source_channel_index,1,segment,Channel index for ROI detection when seg_roi_source=channel
 seg_cyto_channel_index,0,segment,Cytoplasm channel index (segment-stage override of cyto_channel_index)

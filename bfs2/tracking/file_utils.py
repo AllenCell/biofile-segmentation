@@ -694,6 +694,51 @@ def default_intensity_image_folder(masks_dir: str | Path) -> Path | None:
     return max(candidates, key=lambda p: len(p.name)) if candidates else None
 
 
+def resolve_bead_image_folder(
+    bead_image_folder: str, intensity_image_folder: str, masks_dir: str | Path
+) -> tuple[Path | None, str]:
+    """The intensity volumes the bead filter reads: ``(folder, where it came from)``.
+
+    Turning the filter on is meant to be enough, so the folder falls back from the
+    explicit ``track_bead_image_folder`` to ``track_intensity_image_folder`` (the
+    appearance term's images) to the project's own preprocessed folder for these masks.
+    It never reads ``bead_path``: that is the Load Data bead STACK for channel alignment,
+    a separate acquisition, not the volumes the masks were segmented from.
+
+    Returns ``(None, problem)`` when nothing resolves. An explicit folder that is not a
+    directory is a problem too, never silently replaced by a guess.
+    """
+    explicit = str(bead_image_folder or "").strip()
+    if explicit:
+        if Path(explicit).is_dir():
+            return Path(explicit), "track_bead_image_folder"
+        return None, f"track_bead_image_folder={explicit!r} is not a readable directory"
+    intensity = str(intensity_image_folder or "").strip()
+    if intensity and Path(intensity).is_dir():
+        return Path(intensity), "track_intensity_image_folder"
+    default = default_intensity_image_folder(masks_dir)
+    if default is not None:
+        return default, "the preprocessed folder these masks were segmented from"
+    return None, (
+        f"no intensity volumes found for {masks_dir}: the masks are not in a BFS project's "
+        "segmented/ folder, so the preprocessed images they came from cannot be found, and "
+        "neither track_bead_image_folder nor track_intensity_image_folder names a folder"
+    )
+
+
+def intensity_volumes_in(folder: str | Path) -> list[Path]:
+    """The TIFF volumes in ``folder``: its own, or when it holds none, those of its scene folders.
+
+    A project's preprocessed folder keeps each scene in a subfolder, while a folder the
+    user names is usually one scene's volumes directly. Masks are never included.
+    """
+    root = Path(folder)
+    own = sorted(p for p in root.glob("*.tif*") if _MASK_SUFFIX not in p.name)
+    if own:
+        return own
+    return sorted(p for p in root.rglob("*.tif*") if p.is_file() and _MASK_SUFFIX not in p.name)
+
+
 def match_intensity_images(mask_files: Sequence[str | Path], image_folder: str | Path) -> dict[str, Path]:
     """Map each mask file (by ``str`` path) to the intensity volume it was segmented from.
 

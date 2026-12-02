@@ -740,13 +740,14 @@ def _apply_post_merge_volume_filter(
 
 
 def _resolve_backend(use_gpu: bool) -> tuple[Any, bool]:
-    if use_gpu:
-        try:
-            import cupy as cp
+    # HAS_CUPY is the process-wide probe, not the import: cupy imports fine on a host
+    # with no CUDA device and only fails on the first array (cudaErrorNoDevice).
+    from bfs2.utils.xp import HAS_CUPY, get_array_module
 
-            return cp, True
-        except ImportError:
-            logger.info("CuPy unavailable; merge_oversegmented_nuclei falling back to NumPy")
+    if use_gpu and HAS_CUPY:
+        return get_array_module("gpu"), True
+    if use_gpu:
+        logger.debug("No usable CUDA device; merge_oversegmented_nuclei running on NumPy")
     return np, False
 
 

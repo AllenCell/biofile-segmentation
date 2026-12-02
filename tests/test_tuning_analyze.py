@@ -17,7 +17,7 @@ class TestDiscoverRequired:
     def test_discovers_known_required_from_cli_source(self):
         req = discover_required_params()
         # Keys we hit live as headless-required, by stage:
-        assert "seg_nuclei_input_source" in req["segment"]
+        assert "seg_nuclei_flow_threshold" in req["segment"]
         assert "post_output_dir_name" in req["postprocess"]
         assert "cls_model_type" in req["classify"]
         # allow_empty=True calls must be excluded:
@@ -33,6 +33,8 @@ class TestDiscoverRequired:
         assert "feat_input_source" not in req["features"]
         assert "post_manifest_name" not in req["postprocess"]
         assert "anisotropy_ratio" not in req["segment"]
+        # Blank means the registry default, auto: the folder the enabled preprocessing writes.
+        assert "seg_nuclei_input_source" not in req["segment"]
 
     def test_indent_classification_against_synthetic_source(self):
         src = (

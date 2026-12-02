@@ -827,7 +827,7 @@ def process_position_group(
     )
     max_gap_length = int(params.get("max_gap_length", params.get("gap_frames", params.get("track_max_gap", 3))))
     global_window = int(params.get("global_window", params.get("track_global_window", 6)))
-    max_jump_factor = params.get("max_jump_factor", params.get("track_max_jump_factor", 1.8))
+    max_jump_factor = params.get("max_jump_factor", params.get("track_max_jump_factor", 1.5))
     max_z_step_raw = params.get("max_z_step", None)
     z_scale = _resolve_z_scale(params)
 
@@ -858,11 +858,11 @@ def process_position_group(
                 f"max_z_step={max_z_step_raw} used as voxels (voxel_z_um not set or invalid). "
                 "Set voxel_z_um for physical-units consistency."
             )
-    dist_weight_in_cost = params.get("dist_weight_in_cost", params.get("track_dist_weight_in_cost", 0.03))
-    min_overlap_fraction = params.get("min_overlap_fraction", params.get("track_min_overlap_fraction", 0.05))
-    size_weight = float(params.get("size_weight", params.get("track_size_weight", 0.2)))
+    dist_weight_in_cost = params.get("dist_weight_in_cost", params.get("track_dist_weight_in_cost", 0.10))
+    min_overlap_fraction = params.get("min_overlap_fraction", params.get("track_min_overlap_fraction", 0.03))
+    size_weight = float(params.get("size_weight", params.get("track_size_weight", 0.3)))
     motion_weight = float(params.get("motion_weight", params.get("track_motion_weight", 0.0)))
-    appearance_weight = float(params.get("appearance_weight", params.get("track_appearance_weight", 0.0)))
+    appearance_weight = float(params.get("appearance_weight", params.get("track_appearance_weight", 0.03)))
     # Intensity volume per mask path, resolved once per run by api.run_tracking. A frame
     # without one gets no intensity statistics, which switches the appearance term off
     # for that frame pair only.

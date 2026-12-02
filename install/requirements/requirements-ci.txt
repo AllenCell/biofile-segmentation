@@ -33,13 +33,13 @@ bioio-ome-zarr==3.8.1
 bioio-tifffile==1.3.1
 tifffile==2026.9.20
 imagecodecs==2026.8.16
-ImageIO==2.38.0
+ImageIO==2.38.1
 nd2==0.12.0
 pylibCZIrw==6.1.0
 roifile==2026.9.22
 
 # Zarr and OME support
-zarr==3.4.0
+zarr==3.4.1
 numcodecs==0.17.0
 ome-types==0.6.3
 ome-zarr==0.21.0
@@ -74,7 +74,7 @@ pydantic_core==2.41.5
 fire==0.7.1
 
 # Service + analytics runtime deps for critical endpoint tests
-fastapi==0.142.4
+fastapi==0.143.0
 uvicorn==0.54.0
 duckdb==1.5.6
 

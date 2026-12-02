@@ -932,6 +932,22 @@ def _parse_tp_count(params: dict[str, Any]) -> int:
         return 1
 
 
+def _params_for_staged_input(params: dict[str, Any], window: tuple[int, int] | None) -> dict[str, Any]:
+    """Params for a stage that reads the staged copy, after staging/extraction applied ``tp_range``.
+
+    ``window`` is ``staged_timepoint_window`` of the source: the staged files' own ``T``
+    numbers. The returned copy carries it as ``tp_range`` plus ``TP_RANGE_STAGED_KEY`` so
+    the stage selects exactly those files instead of counting the window 1..N a second
+    time over a folder that already holds only the window. Unchanged when no window is
+    set or the params already describe the staged copy.
+    """
+    from .denoise import TP_RANGE_STAGED_KEY
+
+    if window is None or params.get(TP_RANGE_STAGED_KEY):
+        return params
+    return {**params, "tp_range": f"{window[0]}-{window[1]}", TP_RANGE_STAGED_KEY: True}
+
+
 def _scene_preprocessing_complete(
     scene_dir: Path,
     channels: set[int] | None,
@@ -1264,9 +1280,9 @@ def run_preprocessing_pipeline(
     output_dir: Path,
     channels: list[str] | None = None,
     scene: str | None = None,
-    # str | list[int]: parse_timepoint_range accepts both, and the API layer
-    # passes PreprocessRequest.timepoints, which is a list[int].
-    timepoint_range: str | list[int] | None = None,
+    # PreprocessRequest.timepoints (1-based, contiguous); rendered once below as the
+    # "start-end" tp_range string that every stage parses.
+    timepoint_range: list[int] | None = None,
     # Output options
     save_raw: bool = False,
     # Black reference settings
@@ -1285,7 +1301,7 @@ def run_preprocessing_pipeline(
     crop_percentage: int = 115,
     # Label-free prediction
     label_free_enabled: bool = False,
-    label_free_backend: str = "pytorch",
+    label_free_backend: str = "tensorrt",
     label_free_model_dir: str = "models/labelfree",
     label_free_model_variant: str = "",
     # Callbacks
@@ -1390,7 +1406,9 @@ def run_preprocessing_pipeline(
     if scene:
         params["scene"] = scene
     if timepoint_range:
-        params["tp_range"] = timepoint_range
+        from .denoise import format_timepoint_range
+
+        params["tp_range"] = format_timepoint_range(timepoint_range)
 
     # Stash project_root so per-scene / per-stage loops can poll the Stop flag at
     # the SAME location the UI writes it (issue #242). The UI always passes
@@ -1448,14 +1466,13 @@ def run_preprocessing_pipeline(
                 progress_callback=progress_callback,
             )
         elif isinstance(input_path, Path) and (input_path.is_dir() or _is_tiff_file(input_path)):
-            # TIFF directory (or single OME-TIFF/TIFF file): process the directory.
-            # Issue #8: a single .tif/.tiff/.ome.tif/.ome.tiff file is coerced to
-            # its parent directory and routed through the TIFF-directory handling,
-            # mirroring the batch path (_process_file).
-            tiff_dir = input_path.parent if input_path.is_file() else input_path
-            logger.info(f"Processing TIFF directory: {tiff_dir}")
+            # TIFF directory, or a single .tif/.tiff/.ome.tif/.ome.tiff file. A single
+            # file is staged on its own, under its own stem: handing its folder over
+            # staged every TIFF beside it under the folder's name, where bfs batch's
+            # segment stage (which looks scenes up by the file's stem) found none.
+            logger.info(f"Processing TIFF input: {input_path}")
             return _process_tiff_directory(
-                tiff_dir=tiff_dir,
+                tiff_dir=input_path,
                 output_dir=output_dir,
                 params=params,
                 black_reference=black_reference,
@@ -1534,7 +1551,7 @@ def _process_csv_row(
     denoise: bool,
     denoise_model: str,
     label_free_enabled: bool = False,
-    label_free_backend: str = "pytorch",
+    label_free_backend: str = "tensorrt",
     label_free_model_dir: str = "models/labelfree",
     label_free_model_variant: str = "",
 ) -> dict[str, Any]:
@@ -1648,13 +1665,11 @@ def _process_csv_row(
             file_stem=scene_stem(str(file_path)),
         )
     else:
-        # Assume TIFF path
+        # Assume TIFF path: a folder of TIFFs, or one TIFF file staged on its own.
         tiff_path = Path(file_path)
-        if tiff_path.is_file():
-            tiff_path = tiff_path.parent
         # Scene folders are named {tiff_stem}_S{n}; capture it before the staging/narrowing below
         # reassigns tiff_path, so the align step can match this file's scenes.
-        tiff_stem = tiff_path.name
+        tiff_stem = scene_stem(str(tiff_path)) if tiff_path.is_file() else tiff_path.name
 
         # Detect raw acquisition folders (TIFs not yet in BFS2 canonical layout)
         # and stage them into output_dir/Raw/{stem}_S{n}/ first. The canonical
@@ -1670,7 +1685,7 @@ def _process_csv_row(
         is_canonical = is_canonical_scene_dir or bool(canonical_children)
 
         if not is_canonical:
-            from .raw_extraction import stage_tiff_folder_to_canonical
+            from .raw_extraction import stage_tiff_folder_to_canonical, staged_timepoint_window
 
             # Thread the per-row TIFF layout (tiff_layout_json) into staging params
             # so the staged scenes match what filelist generation parsed. Without
@@ -1709,8 +1724,12 @@ def _process_csv_row(
                 params=staging_params,
                 scenes=file_scene,
             )
+            # Staging applied the window; every later stage of this row reads the staged copy.
+            file_params = _params_for_staged_input(
+                file_params, staged_timepoint_window(tiff_path, staging_params, file_scene)
+            )
             # Pick the staged directory for this scene (or all-scene parent).
-            stem = tiff_path.name
+            stem = tiff_stem
             if file_scene and str(file_scene).strip().lower() not in ("", "all"):
                 try:
                     s_idx = int(str(file_scene).split(",")[0])
@@ -2309,8 +2328,13 @@ def _process_single_stage(
             dn_folder = get_output_folder_name_with_crop(output_base, file_params)
             dn_output = output_dir / dn_folder
 
-            # Build denoise params
-            denoise_params = dict(file_params)
+            # Build denoise params. The extraction stage applied tp_range to the source;
+            # this stage reads its output, so it selects by the staged files' numbering.
+            from .raw_extraction import staged_timepoint_window
+
+            denoise_params = _params_for_staged_input(
+                dict(file_params), staged_timepoint_window(file_path, file_params, scenes)
+            )
             denoise_params["denoise_model"] = denoise_model
             cp3_python = file_params.get("cp3_python", "")
             cp3_env_name = file_params.get("cp3_env_name", "bfs2-cp3")
@@ -2596,7 +2620,7 @@ def _process_csv_batch(
     denoise: bool,
     denoise_model: str,
     label_free_enabled: bool = False,
-    label_free_backend: str = "pytorch",
+    label_free_backend: str = "tensorrt",
     label_free_model_dir: str = "models/labelfree",
     label_free_model_variant: str = "",
     progress_callback=None,
@@ -2907,7 +2931,12 @@ def _process_csv_batch(
                         )
 
                 # Group scenes by GPU assignment (round-robin)
-                denoise_params_batch = dict(params) if params else {}
+                from .raw_extraction import staged_timepoint_window
+
+                # One source file for every row here (the stage-by-stage condition).
+                denoise_params_batch = _params_for_staged_input(
+                    dict(params) if params else {}, staged_timepoint_window(df[path_col].iloc[0], params or {})
+                )
                 denoise_params_batch["denoise_model"] = denoise_model
                 cp3_python_batch = params.get("cp3_python", "")
                 cp3_env_batch = params.get("cp3_env_name", "bfs2-cp3")
@@ -3118,8 +3147,14 @@ def _process_csv_batch(
                 # Discover scene dirs in raw input, filtered to selected scenes from CSV
                 scene_subdirs = _filter_scene_subdirs(raw_input_dir, _lf_selected_scene_names(df, path_col))
 
-                # Parse timepoint range for filtering
-                lf_tp_range = params.get("tp_range", "")
+                # Parse timepoint range for filtering. raw_input_dir is the staged copy, whose
+                # files carry their source's own T numbers; map the window when there is one source.
+                from .raw_extraction import staged_timepoint_window
+
+                lf_window = (
+                    staged_timepoint_window(df[path_col].iloc[0], params) if df[path_col].nunique() == 1 else None
+                )
+                lf_tp_range = _params_for_staged_input(params, lf_window).get("tp_range", "")
                 lf_tp_min, lf_tp_max = None, None
                 if lf_tp_range and str(lf_tp_range).strip():
                     try:
@@ -3721,7 +3756,7 @@ def _process_single_raw_file(
     denoise: bool,
     denoise_model: str,
     label_free_enabled: bool = False,
-    label_free_backend: str = "pytorch",
+    label_free_backend: str = "tensorrt",
     label_free_model_dir: str = "models/labelfree",
     label_free_model_variant: str = "",
     scene_override: str | None = None,
@@ -4575,8 +4610,12 @@ def _process_single_raw_file(
         folder_name = get_output_folder_name_with_crop(base_folder, params)
         dn_output = output_dir / folder_name
 
-        # Build params dict for denoise
-        denoise_params = dict(params) if params else {}
+        # Build params dict for denoise. Extraction applied tp_range; denoise reads its output.
+        from .raw_extraction import staged_timepoint_window
+
+        denoise_params = _params_for_staged_input(
+            dict(params) if params else {}, staged_timepoint_window(raw_path, params or {})
+        )
         denoise_params["denoise_model"] = denoise_model
 
         # Get CP3 environment settings from params
@@ -4713,6 +4752,8 @@ def _is_canonical_tiff_layout(tiff_dir: Path) -> bool:
         # misses .tiff and .TIF acquisitions entirely.
         return any(f.suffix.lower() in (".tif", ".tiff") and _CANONICAL_TIFF_RE.search(f.name) for f in d.glob("*"))
 
+    if tiff_dir.is_file():
+        return False  # a single TIFF is a source to stage, whatever its name
     if _has_canonical(tiff_dir):
         return True
     return any(d.is_dir() and _has_canonical(d) for d in tiff_dir.glob("*_S*"))
@@ -4937,7 +4978,7 @@ def _process_tiff_directory(
     denoise: bool,
     denoise_model: str,
     label_free_enabled: bool = False,
-    label_free_backend: str = "pytorch",
+    label_free_backend: str = "tensorrt",
     label_free_model_dir: str = "models/labelfree",
     label_free_model_variant: str = "",
     progress_callback=None,
@@ -4972,6 +5013,16 @@ def _process_tiff_directory(
         # must read the uncorrected raw TIFFs.
         staged_raw_input = _ensure_canonical_tiff_input(tiff_dir, output_dir, params)
         current_input = staged_raw_input
+        # Staging applied tp_range to the source; the stages below read the staged copy.
+        # An input that was already canonical was not windowed here, so it keeps tp_range.
+        if staged_raw_input != tiff_dir:
+            from .raw_extraction import staged_timepoint_window
+
+            staged_params = _params_for_staged_input(
+                params, staged_timepoint_window(tiff_dir, params, params.get("scene", "all") if params else "all")
+            )
+        else:
+            staged_params = params
 
         # Stage 1: Black Reference / Pixel Offset
         if black_reference:
@@ -5195,8 +5246,8 @@ def _process_tiff_directory(
                 lf_raw_input = staged_raw_input
                 logger.info(f"Label-free prediction using raw input: {lf_raw_input}")
 
-                # Parse timepoint range for filtering
-                lf_tp_range = params.get("tp_range", "") if params else ""
+                # Parse timepoint range for filtering (the staged files' own T numbers)
+                lf_tp_range = staged_params.get("tp_range", "") if staged_params else ""
                 lf_tp_min, lf_tp_max = None, None
                 if lf_tp_range and str(lf_tp_range).strip():
                     try:
@@ -5546,7 +5597,7 @@ def _process_tiff_directory(
             dn_output = output_dir / folder_name
 
             # Build params dict for denoise if not provided
-            denoise_params = dict(params) if params else {}
+            denoise_params = dict(staged_params) if staged_params else {}
             denoise_params["denoise_model"] = denoise_model
 
             # Get CP3 environment settings from params

@@ -40,7 +40,7 @@ class TestRequestTypes:
             output_dir=tmp_path,
         )
 
-        assert request.search_radius == 50.0
+        assert request.search_radius == "auto"  # the registry's track_search_radius
         assert request.gap_frames == 2
         assert request.min_track_length == 1
 

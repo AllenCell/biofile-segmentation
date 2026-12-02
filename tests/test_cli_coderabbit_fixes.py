@@ -85,8 +85,8 @@ def test_classify_empty_strings_clear_packaged_defaults(monkeypatch, tmp_path):
         cli_parity,
         "_default_params",
         lambda: {
-            "classification_model": "/stale/default/classifier.pkl",
-            "classification_annotations_path": "/stale/default/annotations.csv",
+            "cls_model_file": "/stale/default/classifier.pkl",
+            "cls_annotations_file": "/stale/default/annotations.csv",
             "project_root": str(tmp_path / "project"),
         },
     )
@@ -109,8 +109,8 @@ def test_classify_empty_strings_clear_packaged_defaults(monkeypatch, tmp_path):
 
     assert exit_code == 0
     params = captured["params"]
-    assert params["classification_model"] == ""
-    assert params["classification_annotations_path"] == ""
+    assert params["cls_model_file"] == ""
+    assert params["cls_annotations_file"] == ""
 
 
 @pytest.mark.unit

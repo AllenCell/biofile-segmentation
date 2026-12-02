@@ -103,7 +103,7 @@ class TestLabelFreeSettings:
 
         s = LabelFreeSettings()
         assert s.enabled is False
-        assert s.backend == "pytorch"
+        assert s.backend == "tensorrt"
         assert s.device == "cuda:0"
         assert s.use_amp is True
         assert s.trt_precision == "fp16"

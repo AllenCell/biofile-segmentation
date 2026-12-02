@@ -157,3 +157,71 @@ def test_explicit_zero_weights_survive_into_the_request(tmp_path):
     assert captured["request"].size_weight == 0.0
     assert captured["request"].max_gap_fraction == 0.0
     assert captured["request"].global_window == 0
+
+
+LATTICE_META = {"Microscope": "Lattice Lightsheet"}
+
+
+@pytest.mark.unit
+def test_batch_tracking_detects_lattice_data_from_the_file_list_input(tmp_path):
+    """Tracking is project-scoped, so it gets no input_path; with a blank `raw` row the
+    detector must still see the file list's first input, or lattice data is never found."""
+    project, variant = _segmented_tree(tmp_path, "Denoised_3d_flows")
+    params = _track_params(tmp_path, raw="")
+    captured: dict = {}
+
+    def _capture(request, *args, **kwargs):
+        captured["request"] = request
+        return MagicMock(success=True, num_tracks=0)
+
+    seen: list = []
+
+    def _metadata(source):
+        seen.append(source)
+        return LATTICE_META if source == "/data/stitched_TP100.ome.tif" else {}
+
+    with (
+        patch("bfs2.cli.run_tracking", side_effect=_capture),
+        patch("bfs2.tracking.profiles.read_profile_metadata", side_effect=_metadata),
+    ):
+        BFS2CLI()._run_batch_pipeline(
+            input_path="",
+            output_dir=str(project),
+            stages=["track"],
+            params=params,
+            gpu=False,
+            verbose=False,
+            masks_path_hint=variant,
+            profile_input_hint="/data/stitched_TP100.ome.tif",
+        )
+
+    assert seen == ["/data/stitched_TP100.ome.tif"]
+    request = captured["request"]
+    assert request.physical_units is True
+    assert request.search_radius_um == 9.5
+    assert request.min_track_length == 3
+    assert params["track_profile"] == "auto", "the caller's dict (the next project's) is untouched"
+
+
+@pytest.mark.unit
+def test_a_project_scoped_stage_hands_the_first_input_to_profile_detection(tmp_path):
+    seen: dict = {}
+
+    def _fake(self, **kwargs):
+        seen.update(kwargs)
+        return True
+
+    with patch.object(BFS2CLI, "_run_batch_pipeline", _fake):
+        BFS2CLI()._run_project_scoped_stage(
+            "track",
+            output_dir=str(tmp_path),
+            file_infos=[{"input_path": "/data/a.czi", "params": {}}, {"input_path": "/data/b.czi", "params": {}}],
+            params={},
+            gpu=False,
+            verbose=False,
+            selected_scene_keys=None,
+            failures=[],
+        )
+
+    assert seen["input_path"] == ""
+    assert seen["profile_input_hint"] == "/data/a.czi"

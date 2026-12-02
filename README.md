@@ -243,7 +243,7 @@ The installer uses `uv` which automatically downloads and manages Python version
 **Denoising** (Cellpose 3)
 - Dynamic or constant intensity rescaling, with an optional dynamic baseline that follows drift from a reference timepoint
 - Cross-project normalisation: `bfs denoise_profile` samples a file list, a scene range or several project roots and matches the denoise constants across them (`denoise_profile_*` parameters)
-- TensorRT inference, and an optional GPU tiler (`denoise_gpu_tiler`, default off) that moves Cellpose's tiling and averaging off the CPU
+- TensorRT inference (`denoise_use_tensorrt`, default on), and an optional GPU tiler (`denoise_gpu_tiler`, default off) that moves Cellpose's tiling and averaging off the CPU
 - Multi-channel support
 - Parallel processing across timepoints
 
@@ -266,7 +266,7 @@ The installer uses `uv` which automatically downloads and manages Python version
 **Label-Free Prediction**
 - Brightfield-to-fluorescence virtual staining (nuclei and cell membrane)
 - CytoDL-trained MONAI DynUNet models
-- PyTorch and TensorRT inference backends
+- TensorRT (`label_free_backend=tensorrt`, the default) and PyTorch inference backends. An engine is used only after it matches PyTorch in a verification pass
 - Per-channel rescaling with configurable min/max
 - Virtual channels (C2: nuclei, C3: cell) available throughout pipeline
 
