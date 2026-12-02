@@ -385,14 +385,11 @@ def gpu_available():
     bool
         True if CuPy can be imported and GPU is available
     """
-    try:
-        import cupy as cp
+    # bfs2.utils.xp already imports CuPy and runs a kernel to prove the CUDA
+    # runtime works (issue #236); reuse its answer instead of re-probing.
+    from bfs2.utils.xp import HAS_CUPY
 
-        # Try to allocate small array to verify GPU works
-        _ = cp.zeros((10, 10))
-        return True
-    except (ImportError, Exception):
-        return False
+    return HAS_CUPY
 
 
 @pytest.fixture
