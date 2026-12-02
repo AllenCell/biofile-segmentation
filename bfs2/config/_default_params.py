@@ -709,9 +709,9 @@ DEFAULT_PARAMS = [
     {"Parameter": "denoise_model", "Value": "denoise_cyto3", "Stage": "denoise", "Description": "Denoise model name"},
     {
         "Parameter": "denoise_method",
-        "Value": "dynamic",
+        "Value": "selfcal",
         "Stage": "denoise",
-        "Description": "Rescaling method: dynamic or constant",
+        "Description": "Rescaling method: selfcal, dynamic, constant (selfcal: per-position recast computed in one pass and held across timepoints)",
     },
     {
         "Parameter": "denoise_eval_mode",
@@ -886,6 +886,44 @@ DEFAULT_PARAMS = [
         "Value": "",
         "Stage": "denoise",
         "Description": "Denoise subprocess CUDA_VISIBLE_DEVICES override (empty = derive from gpu_device)",
+    },
+    # Self-calibrated recast (denoise_method=selfcal). Read by bfs2.preprocessing.denoise_parallel; the
+    # defaults match its fallbacks there.
+    {
+        "Parameter": "selfcal_black_k",
+        "Value": "3.0",
+        "Stage": "denoise",
+        "Description": "Self-calibrated black point: out_min = modal background + k x background-noise sigma (higher clips more dim background)",
+    },
+    {
+        "Parameter": "selfcal_headroom",
+        "Value": "0.2",
+        "Stage": "denoise",
+        "Description": "Self-calibrated out_max headroom: out_max = masked P99.99 x (1 + headroom) (higher keeps bright mitotic nuclei below saturation)",
+    },
+    {
+        "Parameter": "selfcal_bright_k",
+        "Value": "3.0",
+        "Stage": "denoise",
+        "Description": "Self-calibrated debris mask brightness: mask = mode + k x (p90 - mode); masked objects do not set out_max",
+    },
+    {
+        "Parameter": "selfcal_area_max_um2",
+        "Value": "20.0",
+        "Stage": "denoise",
+        "Description": "Self-calibrated debris mask: largest compact bright object (um^2) excluded from out_max",
+    },
+    {
+        "Parameter": "selfcal_black_point_frac",
+        "Value": "0.1",
+        "Stage": "denoise",
+        "Description": "Self-calibrated black point cap as a fraction of out_max",
+    },
+    {
+        "Parameter": "selfcal_black_k_sweep",
+        "Value": "",
+        "Stage": "denoise",
+        "Description": "Comma-separated black point k values: writes one extra uint16 stack per k for inspection",
     },
     {
         "Parameter": "denoise_recast_use_tile_levels",
@@ -3842,6 +3880,12 @@ DEFAULT_PARAMS = [
         "Value": "",
         "Stage": "pipeline",
         "Description": "Comma-separated scenes to process (empty = all)",
+    },
+    {
+        "Parameter": "recipe_id",
+        "Value": "",
+        "Stage": "pipeline",
+        "Description": "Recipe or preset these processing settings came from (set when one is applied; recorded with any setting changed since in the OME-Zarr provenance)",
     },
     # State persistence
     {

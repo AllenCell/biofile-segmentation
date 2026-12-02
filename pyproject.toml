@@ -118,7 +118,10 @@ dependencies = [
     # GUI. The floor tracks the version requirements-ci.txt pins (and therefore
     # the version CI imports BFS.py against), so a resolve cannot land on a
     # streamlit older than the one the suite has actually run on.
-    "streamlit>=1.62",
+    "streamlit>=1.64",
+    # Claude assistant on the Home page: the loopback MCP server the local Claude
+    # Code CLI calls (bfs2/ui/assistant). MIT, pulls uvicorn/starlette (BSD).
+    "mcp>=2.2,<3",
 
     # Compression
     "zstandard>=0.23",

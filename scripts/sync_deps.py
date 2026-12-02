@@ -257,6 +257,7 @@ def generate_env_bfs2_cpu(core: dict[str, str], opt: dict) -> str:
 
           # GUI and visualization
           - streamlit{core.get("streamlit", "")}
+          - mcp{core.get("mcp", "")}
           - magicgui{core.get("magicgui", "")}
           - vispy{core.get("vispy", "")}
           - napari-ome-zarr{core.get("napari-ome-zarr", "")}
@@ -437,6 +438,7 @@ def generate_env_bfs2_gpu(core: dict[str, str], opt: dict, variant: str = "cu132
 
           # GUI and visualization
           - streamlit{core.get("streamlit", "")}
+          - mcp{core.get("mcp", "")}
           - magicgui{core.get("magicgui", "")}
           - vispy{core.get("vispy", "")}
           - napari-ome-zarr{core.get("napari-ome-zarr", "")}
@@ -700,11 +702,20 @@ def compile_lock(py_version: str, platform_tag: str, extras: list[str] | None = 
     # index") only considers each package's first-seen index, so resolution
     # fails when our pin (e.g. tqdm>=4.67) is newer than what pytorch carries.
     # Trust both indexes to consider best match across them.
+    #
+    # --python <ver>+gil: --python-version alone still resolves against whichever
+    # interpreter uv FINDS for that version, and on a machine with a free-threaded
+    # build installed that is 3.14t -- so the py314 locks demanded cp314t wheels
+    # that pyside6 does not publish and the whole sync failed, on main as well as
+    # on any branch. The locks target the GIL build; ask for it explicitly (uv
+    # downloads it when absent).
     cmd = [
         "uv",
         "pip",
         "compile",
         "pyproject.toml",
+        "--python",
+        f"{py_version}+gil",
         "--python-version",
         py_version,
         "--python-platform",
@@ -715,6 +726,9 @@ def compile_lock(py_version: str, platform_tag: str, extras: list[str] | None = 
         "unsafe-best-match",
         "--emit-index-url",
         "--quiet",
+        # A FORCE_COLOR in the caller's environment otherwise writes ANSI codes into the lockfile.
+        "--color",
+        "never",
     ]
     for extra in extras or LOCK_EXTRAS:
         cmd.extend(["--extra", extra])

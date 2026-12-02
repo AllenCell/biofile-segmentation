@@ -34,6 +34,7 @@ from bfs2.utils.path_utils import is_url_path, safe_is_dir, safe_path_exists, sc
 from bfs2.utils.scene_selection import coerce_bool_series
 from bfs2.utils.xp import HAS_CUPY
 
+from ..assistant_panel import apply_assistant_preview_scene, pressed_by_assistant
 from ..params import (
     get_cached_params_csv_path,
     get_param,
@@ -321,18 +322,6 @@ def _scene_display_label(scene_name: str, estimated_well_id: str | None = None) 
     if not well_text or well_text.lower() == "nan":
         return str(scene_name)
     return f"{scene_name} [{well_text}]"
-
-
-def _on_input_mode_change():
-    """Callback when input_mode radio changes - persists to params CSV."""
-    input_mode = st.session_state.get("input_mode", "Single Path")
-    set_param("input_mode", input_mode)
-    if input_mode == "Single Path":
-        # A file-list CSV is valid only for batch mode. Clear the single-path
-        # input so switching back from CSV mode does not leave an unusable CSV
-        # path in the file/directory field.
-        set_param("raw", "")
-        st.session_state["raw_path_input"] = ""
 
 
 def _expand_paths_to_per_scene_rows(df: pd.DataFrame) -> pd.DataFrame:
@@ -1842,6 +1831,16 @@ def scan_directory_for_files(directory: str) -> pd.DataFrame:
     return _expand_paths_to_per_scene_rows(skeleton)
 
 
+def _on_input_mode_radio_changed() -> None:
+    """Persist a user's input-mode click; switching to Single Path clears a file-list path from raw."""
+    if st.session_state.get("_widget_callbacks_paused", False):
+        return
+    input_mode = st.session_state.get("_ld_input_mode_radio", "Single Path")
+    set_param("input_mode", input_mode)
+    if input_mode == "Single Path":
+        set_param("raw", "")
+
+
 def render_load_data_page():
     """Render the Load Data page."""
     st.subheader("Load Data")
@@ -1852,7 +1851,6 @@ def render_load_data_page():
     _csv_input_mode = get_param(params, "input_mode", "Single Path")
     if _csv_input_mode not in _input_mode_options:
         _csv_input_mode = "Single Path"
-    _input_mode_index = _input_mode_options.index(_csv_input_mode)
 
     # Top controls
     top_col1, top_col2 = st.columns([3, 1])
@@ -1860,19 +1858,17 @@ def render_load_data_page():
         # Use a separate widget key to avoid Streamlit's widget-state caching
         # fighting with our programmatic session_state updates.  The canonical
         # value lives in params["input_mode"], not in a widget key.
+        # Mirror the saved mode (it can change elsewhere, e.g. from the Claude assistant); a user
+        # click reaches the param through the callback. See render_single_path_mode.
+        if st.session_state.get("_ld_input_mode_radio") != _csv_input_mode:
+            st.session_state["_ld_input_mode_radio"] = _csv_input_mode
         input_mode = st.radio(
             "Input Mode",
             options=_input_mode_options,
-            index=_input_mode_index,
             key="_ld_input_mode_radio",
             horizontal=True,
+            on_change=_on_input_mode_radio_changed,
         )
-        # Persist any user change back to the canonical param
-        if input_mode != _csv_input_mode:
-            set_param("input_mode", input_mode)
-            if input_mode == "Single Path":
-                set_param("raw", "")
-                st.session_state["raw_path_input"] = ""
 
     if input_mode == "CSV File of Paths":
         saved_csv_path = str(get_param(params, "file_list_csv", "") or "").strip()
@@ -1914,20 +1910,35 @@ def render_load_data_page():
         render_csv_mode(params)
 
 
+def _on_raw_path_edited() -> None:
+    """The user typed a new input path: save it and drop the previous file's caches."""
+    if st.session_state.get("_widget_callbacks_paused", False):
+        return
+    set_param("raw", st.session_state.get("raw_path_input", ""))
+    # Clear all caches and state when switching files - ensures fresh metadata/preview
+    clear_file_caches()
+    clear_dataset_state()
+
+
 def render_single_path_mode(params: dict):
     """Render UI for single path input mode."""
     current_raw = get_param(params, "raw", "")
+    # A file list is not an input image: clear it, and say why the box emptied.
+    rejected_csv = ""
     if isinstance(current_raw, str) and current_raw.lower().endswith(".csv"):
-        current_raw = ""
+        rejected_csv, current_raw = current_raw, ""
         if get_param(params, "raw", "") != "":
             set_param("raw", "")
-        st.session_state["raw_path_input"] = ""
-    raw_path = st.text_input("Input Path (ND2/CZI/OME-TIFF file or directory)", value=current_raw, key="raw_path_input")
-    if raw_path != current_raw:
-        set_param("raw", raw_path)
-        # Clear all caches and state when switching files - ensures fresh metadata/preview
-        clear_file_caches()
-        clear_dataset_state()
+    # The saved param is the source of truth and the box only mirrors it: a user edit reaches the
+    # param through the callback (which runs before this), so any remaining difference is a change
+    # made elsewhere (the Claude assistant, a loaded params CSV). Comparing the box with the param
+    # and saving the box instead wrote a stale value back over such a change -- the browser resends
+    # the old box value with every rerun, so deleting the key server-side cannot fix it.
+    if st.session_state.get("raw_path_input") != current_raw:
+        st.session_state["raw_path_input"] = current_raw
+    raw_path = st.text_input(
+        "Input Path (ND2/CZI/OME-TIFF file or directory)", key="raw_path_input", on_change=_on_raw_path_edited
+    )
 
     # Black Reference Path input (required for BR correction)
     current_br = get_state("br_path_input", "")
@@ -1983,15 +1994,14 @@ def render_single_path_mode(params: dict):
             if csv_path:
                 dataset_df.to_csv(csv_path, index=False)
 
+    if rejected_csv:
+        st.warning(
+            f"The path '{Path(rejected_csv).name}' is a CSV file. Switch to 'CSV File of Paths' mode to process "
+            "file lists."
+        )
+        return
     if not raw_path:
         st.info("Enter a path to a microscopy file or directory above")
-        return
-
-    # Check if the path is a CSV file (likely a file paths list, not an image)
-    if raw_path.lower().endswith(".csv"):
-        st.warning(
-            f"The path '{Path(raw_path).name}' is a CSV file. Switch to 'CSV File of Paths' mode to process file lists."
-        )
         return
 
     # Check for zarr directory first - treat as single dataset, not a directory to scan
@@ -4360,10 +4370,17 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
     # Buttons for single scene and all scenes
     btn_col1, btn_col2 = st.columns(2)
     with btn_col1:
-        calc_single = st.button("Calculate Crop (This Scene)", key="calc_crop_btn")
+        calc_single = st.button("Calculate Crop (This Scene)", key="calc_crop_btn") or pressed_by_assistant(
+            "calc_crop_btn"
+        )
     with btn_col2:
         calc_all = (
-            st.button("Calculate All Scenes", key="calc_crop_all_btn", type="primary") if num_scenes > 1 else False
+            (
+                st.button("Calculate All Scenes", key="calc_crop_all_btn", type="primary")
+                or pressed_by_assistant("calc_crop_all_btn")
+            )
+            if num_scenes > 1
+            else False
         )
 
     if calc_single or calc_all:
@@ -5132,9 +5149,13 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict, selected_
     # Buttons row: Test on this file, Apply to all files
     btn_col1, btn_col2 = st.columns(2)
     with btn_col1:
-        test_crop_clicked = st.button("Crop (This File)", key="csv_calc_crop_btn")
+        test_crop_clicked = st.button("Crop (This File)", key="csv_calc_crop_btn") or pressed_by_assistant(
+            "csv_calc_crop_btn"
+        )
     with btn_col2:
-        apply_all_clicked = st.button("Apply to All Files", key="csv_crop_all_btn", type="primary")
+        apply_all_clicked = st.button(
+            "Apply to All Files", key="csv_crop_all_btn", type="primary"
+        ) or pressed_by_assistant("csv_crop_all_btn")
 
     if apply_all_clicked:
         action_params = _sync_load_data_widget_params(save=True)
@@ -5739,9 +5760,11 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
         scenes = meta.get("scenes", [])
         if len(scenes) > 1:
             scene_opts = [f"{i}: {name}" for i, name in enumerate(scenes)]
+            apply_assistant_preview_scene(scene_opts)
             scene_sel = st.selectbox("Scene", scene_opts, 0, key="preview_scene")
             preview_scene = int(scene_sel.split(":")[0])
         else:
+            apply_assistant_preview_scene([])
             preview_scene = 0
 
         # Timepoint
@@ -5871,7 +5894,9 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
     btn_col1, btn_col2 = st.columns(2)
 
     with btn_col1:
-        load_clicked = st.button("Load Preview", key="load_preview_btn", type="primary")
+        load_clicked = st.button("Load Preview", key="load_preview_btn", type="primary") or pressed_by_assistant(
+            "load_preview_btn"
+        )
 
     # Auto-update preview when parameters change (e.g., timepoint slider).
     # U2: debounce the (potentially full-stack) reload by comparing a single

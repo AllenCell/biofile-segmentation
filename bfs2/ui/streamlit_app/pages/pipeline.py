@@ -20,7 +20,7 @@ import pandas as pd
 import streamlit as st
 
 from ..background_jobs import JobState, get_job
-from ..params import get_param, get_params, set_param
+from ..params import batch_update_params, get_param, get_params, reload_params_from_csv, set_param
 from ..script_control import SCRIPT_CONTROL_EXCEPTIONS as _SCRIPT_CONTROL_EXCEPTIONS
 from ..stage_context import apply_force_rerun, widgets_offscreen
 from ..stage_context import force_rerun as force_rerun_scope
@@ -43,6 +43,7 @@ def render_pipeline_page():
     """Render the Pipeline page."""
     st.subheader("Pipeline Configuration")
 
+    render_presets()
     params = get_params()
     project_root = Path(get_state("project_root", "project"))
 
@@ -350,6 +351,76 @@ def render_directory_scan(params: dict, project_root: Path):
                 st.warning("No files found matching pattern")
     elif scan_dir:
         st.error("Directory not found")
+
+
+_PRESET_KEY = "pipeline_preset_choice"
+_PRESET_FEEDBACK_KEY = "_pipeline_preset_feedback"
+
+
+def render_presets() -> None:
+    """Presets: recipes the user validated that have since run cleanly, applied here without Claude.
+
+    Applying writes the preset's processing settings and ``recipe_id``; the input, channel
+    roles, calibration and crop box stay, and the run's OME-Zarr outputs record the recipe.
+    """
+    from bfs2.recipes import RECIPE_PARAM, MemoryStore, RecipeRefused, recipe_differences
+
+    store = MemoryStore()
+    try:
+        presets = store.presets()
+    except OSError as exc:
+        st.caption(f"Presets: the recipe store at {store.root} cannot be read ({exc}).")
+        return
+    params = get_params()
+    current = params.get(RECIPE_PARAM, "")
+    label = f"Presets ({len(presets)})" + (f"; settings from {current}" if current else "")
+    feedback = st.session_state.pop(_PRESET_FEEDBACK_KEY, None)
+    with st.expander(label, expanded=feedback is not None):
+        if feedback:
+            (st.success if feedback[0] == "success" else st.error)(feedback[1])
+        st.caption(
+            "Settings saved from successful runs that you validated in the Claude window and that have "
+            f"since run cleanly. Applying one sets the processing settings only: set the input, channels and "
+            f"calibration for your data. Store: {store.root}"
+        )
+        if not presets:
+            st.info("No presets yet. Validated recipes become presets once they have run cleanly again.")
+            return
+        by_id = {p["recipe_id"]: p for p in presets}
+        if st.session_state.get(_PRESET_KEY) not in by_id:
+            st.session_state[_PRESET_KEY] = next(iter(by_id))
+        choice = st.selectbox("Preset", list(by_id), key=_PRESET_KEY, format_func=lambda i: f"{i}: {by_id[i]['data']}")
+        chosen = by_id[choice]
+        stats = chosen["validation"]
+        st.caption(f"{stats['n_runs_ok']} run(s) ok, last ok {stats['last_ok']}. {chosen['notes']}")
+        if chosen["warning"]:
+            st.warning(chosen["warning"])
+        try:
+            differences = recipe_differences(store.recipe_params(choice), params)
+        except (OSError, ValueError) as exc:
+            st.error(f"The preset's settings cannot be read: {exc}")
+            return
+        if differences:
+            st.dataframe(
+                pd.DataFrame([{"Setting": n, "Now": now, "Preset": value} for n, (value, now) in differences.items()]),
+                hide_index=True,
+                width="stretch",
+            )
+        else:
+            st.caption("The current settings already match this preset.")
+        if st.button("Apply preset", key="pipeline_preset_apply", type="primary"):
+            try:
+                updates = {name: value for name, (value, _now) in differences.items()}
+                updates[RECIPE_PARAM] = choice
+                batch_update_params(updates, save=True, backup=True)
+                reload_params_from_csv()
+                st.session_state[_PRESET_FEEDBACK_KEY] = (
+                    "success",
+                    f"Applied {choice}: {len(differences)} setting(s) changed. A backup of the CSV was kept.",
+                )
+            except (OSError, ValueError, RecipeRefused) as exc:
+                st.session_state[_PRESET_FEEDBACK_KEY] = ("error", f"{choice} was not applied: {exc}")
+            st.rerun()
 
 
 def render_steps_tab(params: dict):

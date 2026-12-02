@@ -3260,6 +3260,46 @@ class BFS2CLI:
 
         print(f"bfs2 {__version__}")
 
+    def presets(self, apply: str = "", params_csv: str = "") -> None:
+        """List presets, or apply one to a parameters file.
+
+        A preset is a recipe (settings saved from a successful run) that the user validated
+        in the Claude window and that has since run cleanly: at least ``min_runs_ok`` runs ok
+        and no failures, set under ``preset`` in the recipe store's ``config.json``
+        (``BFS_MEMORY_DIR``, default ``~/.bfs/memory``). Applying one writes its processing
+        settings and ``recipe_id`` into the CSV, keeping a backup; the input, channel roles,
+        calibration and crop box stay as they are. Run ``bfs batch`` as usual afterwards: the
+        OME-Zarr outputs record the recipe and any setting changed since.
+
+        Examples:
+            bfs presets
+            bfs presets --apply lumenoid_40x --params-csv project/configs/processing_parameters.csv
+        """
+        from .recipes import MemoryStore
+
+        store = MemoryStore()
+        if apply:
+            if not params_csv:
+                raise ValueError("--apply needs --params-csv, the parameters file to write the preset into.")
+            if apply not in {p["recipe_id"] for p in store.presets()}:
+                raise ValueError(f"{apply!r} is not a preset. Run `bfs presets` to list them.")
+            changed = store.apply_to_params_csv(apply, params_csv)
+            print(f"Applied preset {apply} to {params_csv}: {len(changed)} setting(s) changed.")
+            for name in changed:
+                print(f"  {name}")
+            return
+        presets = store.presets()
+        print(f"\nPresets in {store.root}")
+        if not presets:
+            print("  None yet: a recipe becomes a preset once it is validated and has run cleanly.")
+            return
+        for preset in presets:
+            stats = preset["validation"]
+            print(f"  {preset['recipe_id']}: {preset['data']}")
+            print(f"    {stats['n_runs_ok']} run(s) ok, last ok {stats['last_ok']}. {preset['notes']}".rstrip())
+            if preset["warning"]:
+                print(f"    Warning: {preset['warning']}")
+
     def formats(self) -> None:
         """Show which microscope formats this install can read."""
         from .io.formats import (
@@ -3560,6 +3600,7 @@ class BFS2CLI:
         include_image_zarrs: bool = True,
         include_mask_zarrs: bool = True,
         indent: str = "",
+        run_provenance: dict | None = None,
         # --- Parameters matching GUI convert_folder call ---
         selected_tiff_targets: list[str] | None = None,
         channels: str | None = None,
@@ -3835,6 +3876,8 @@ class BFS2CLI:
                     kw["voxel_xy_um"] = voxel_xy_um
                 if voxel_z_um is not None:
                     kw["voxel_z_um"] = voxel_z_um
+                if run_provenance:
+                    kw["run_provenance"] = run_provenance
                 summary = convert_folder(**kw)
                 # convert_folder reports per-position/per-file failures in its
                 # summary and does not raise, so ignoring the return value
@@ -6197,8 +6240,11 @@ class BFS2CLI:
             _post_log_path = self._write_simple_processing_log(output_path, "postprocessing", _post_params, params)
             _post_start = time.perf_counter()
 
+            from .recipes import run_provenance
+
             ok = self._do_postprocess(
                 project_path=output_path,
+                run_provenance=run_provenance(params),
                 output_dir_name=require_param("post_output_dir_name"),
                 xy_chunk=_xy_chunk,
                 z_chunk=_z_chunk,

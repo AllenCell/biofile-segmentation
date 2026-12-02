@@ -2501,6 +2501,7 @@ def build_single_level_ome_metadata(
 def build_bfs_provenance(
     *,
     pipeline_steps: list[str] | None = None,
+    run_provenance: dict[str, Any] | None = None,
     source_file: str | None = None,
     acquisition_date: str | None = None,
     instrument: str | None = None,
@@ -2520,6 +2521,9 @@ def build_bfs_provenance(
     block: dict[str, Any] = {"version": _get_bfs_version()}
     if pipeline_steps:
         block["pipeline_steps"] = list(pipeline_steps)
+    if run_provenance:
+        # Which parameters, recipe and logged run produced this store (bfs2.recipes.run_provenance).
+        block["run"] = dict(run_provenance)
     if source_file is not None:
         block["source_file"] = source_file
     if acquisition_date is not None:
@@ -3640,6 +3644,7 @@ def convert_folder(
     shard_z_blocks: int | None = None,
     source_image_path: str | None = None,
     pipeline_steps: list[str] | None = None,
+    run_provenance: dict[str, Any] | None = None,
 ) -> ConvertFolderSummary:
     """
     Convert all matching files in a folder to OME-Zarr.
@@ -3780,6 +3785,7 @@ def convert_folder(
             shard_z_blocks=shard_z_blocks,
             source_image_path=source_image_path,
             pipeline_steps=pipeline_steps,
+            run_provenance=run_provenance,
             channel_metadata=channel_metadata,
             acquisition_metadata=acquisition_metadata,
         )
@@ -4025,6 +4031,7 @@ def _convert_position_folders(
     shard_z_blocks: int | None = None,
     source_image_path: str | None = None,
     pipeline_steps: list[str] | None = None,
+    run_provenance: dict[str, Any] | None = None,
     channel_metadata: list[dict[str, Any]] | None = None,
     acquisition_metadata: dict[str, Any] | None = None,
 ) -> ConvertFolderSummary:
@@ -4079,6 +4086,7 @@ def _convert_position_folders(
                 shard_z_blocks=shard_z_blocks,
                 source_image_path=source_image_path,
                 pipeline_steps=pipeline_steps,
+                run_provenance=run_provenance,
                 channel_metadata=channel_metadata,
                 acquisition_metadata=acquisition_metadata,
             )
@@ -4125,6 +4133,7 @@ def _convert_position_folders(
             shard_z_blocks=shard_z_blocks,
             source_image_path=source_image_path,
             pipeline_steps=pipeline_steps,
+            run_provenance=run_provenance,
             channel_metadata=channel_metadata,
             acquisition_metadata=acquisition_metadata,
         )
@@ -4211,6 +4220,7 @@ def _convert_position_worker(
     shard_z_blocks: int | None = None,
     source_image_path: str | None = None,
     pipeline_steps: list[str] | None = None,
+    run_provenance: dict[str, Any] | None = None,
     channel_metadata: list[dict[str, Any]] | None = None,
     acquisition_metadata: dict[str, Any] | None = None,
 ) -> tuple[str, bool, str]:
@@ -4280,6 +4290,7 @@ def _convert_position_worker(
                 shard_z_blocks=shard_z_blocks,
                 source_image_path=source_image_path,
                 pipeline_steps=pipeline_steps,
+                run_provenance=run_provenance,
                 channel_metadata=channel_metadata,
                 acquisition_metadata=acquisition_metadata,
                 source_channels=orig_channels,
@@ -4407,6 +4418,7 @@ def _convert_position_to_zarr(
     shard_z_blocks: int | None = None,
     source_image_path: str | None = None,
     pipeline_steps: list[str] | None = None,
+    run_provenance: dict[str, Any] | None = None,
     channel_metadata: list[dict[str, Any]] | None = None,
     acquisition_metadata: dict[str, Any] | None = None,
     source_channels: list[int] | None = None,
@@ -4892,6 +4904,7 @@ def _convert_position_to_zarr(
     acq = acquisition_metadata or {}
     bfs_block = build_bfs_provenance(
         pipeline_steps=pipeline_steps,
+        run_provenance=run_provenance,
         source_file=source_image_path,
         acquisition_date=acq.get("acquisition_date"),
         instrument=acq.get("instrument"),

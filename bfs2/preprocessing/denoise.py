@@ -459,8 +459,13 @@ _DENOISE_OUTPUT_FILENAME_RE = re.compile(r"_C(\d+)_T(\d+)\.(?:ome\.)?tiff?$", re
 def enumerate_existing_denoise_outputs(
     output_dir: Path,
     channels: list[int],
+    *,
+    strict: bool = False,
 ) -> set[tuple[int, int]]:
     """Return the set of ``(channel, timepoint)`` pairs already on disk.
+
+    An unreadable folder is logged and skipped, or with ``strict`` raises ``OSError``: a caller
+    that deletes something when no output is found must not mistake a failed scan for an empty one.
 
     Replaces N per-(channel, timepoint) globs with one directory scan per
     candidate folder. On a slow share (e.g. SMB-mounted F:\\) this turns the
@@ -492,6 +497,8 @@ def enumerate_existing_denoise_outputs(
         try:
             entries = list(check_dir.iterdir())
         except OSError as exc:
+            if strict:
+                raise
             logger.warning(f"[denoise] enumerate failed for {check_dir}: {exc}")
             continue
         for entry in entries:
@@ -803,6 +810,35 @@ def resolve_denoise_input_path(
     return None
 
 
+def _scene_output_complete(entry: dict[str, Any], channels_spec: str, channel_count: int | None) -> bool:
+    """Whether every (channel, timepoint) of a scene's input has a denoised output.
+
+    The input's own timepoints decide: the ``_T####`` files a TIFF folder holds for each channel,
+    or 1..T from a file's metadata. Anything that cannot be determined counts as incomplete, so
+    the scene runs rather than being skipped.
+    """
+    from .denoise_parallel import all_timepoints, get_available_channels_from_tiff_dir, tiff_dir_timepoints
+
+    raw = Path(str(entry["raw_path"]))
+    if channels_spec.lower() == "all":
+        # A TIFF folder names its channels; channel_count in the parameters may belong to another input.
+        found = sorted(get_available_channels_from_tiff_dir(raw)) if raw.is_dir() else []
+        channels = found or (list(range(channel_count)) if channel_count else [])
+    else:
+        try:
+            channels = [int(c) for c in channels_spec.split(",") if c.strip()]
+        except ValueError:
+            return False
+    if not channels:
+        return False
+    if raw.is_dir():
+        wanted = {(ch, tp) for ch in channels for tp in tiff_dir_timepoints(raw, ch)}
+    else:
+        timepoints = all_timepoints(str(raw), entry.get("scene_idx"))
+        wanted = {(ch, tp) for ch in channels for tp in timepoints}
+    return bool(wanted) and wanted <= enumerate_existing_denoise_outputs(Path(entry["output_dir"]), channels)
+
+
 def _resolve_all_channel_indices(raw_path: str, params: dict[str, Any]) -> list[int]:
     """Resolve concrete channel indices for a ``channels="all"`` selection.
 
@@ -912,7 +948,12 @@ def build_denoise_command(
         raise FileNotFoundError(f"CP3 runner script not found: {runner_script}")
 
     # Determine rescaling mode (case-insensitive check)
-    denoise_method = str(params.get("denoise_method", "dynamic")).strip().lower()
+    denoise_method = str(params.get("denoise_method", "selfcal")).strip().lower()
+    if "self" in denoise_method or "per-position" in denoise_method or "per position" in denoise_method:
+        raise ValueError(
+            "The self-calibrated recast (denoise_method=selfcal) runs through the parallel denoise runner; "
+            "call denoise_cp3, which routes it there, instead of build_denoise_command."
+        )
     is_constant_mode = "constant" in denoise_method
 
     # Parse common parameters
@@ -1225,6 +1266,24 @@ def denoise_cp3(
             expected_channel_count = cc
     except (TypeError, ValueError):
         expected_channel_count = None
+
+    # Determine if we have multiple tasks (multiple channels OR multiple timepoints)
+    has_multiple_channels = "," in channels_spec or channels_spec.lower() == "all"
+    has_multiple_timepoints = tp_range is not None and tp_range[0] != tp_range[1]
+
+    # Self-calibrated recast exists only in the parallel runner: the sequential command below
+    # knows dynamic and constant, and would silently run a selfcal request as dynamic.
+    denoise_mode = str(params.get("denoise_method", "selfcal")).strip().lower()
+    is_selfcal = "self" in denoise_mode or "per-position" in denoise_mode or "per position" in denoise_mode
+    # Use parallel processing if enabled and we have multiple (channel, timepoint) combinations
+    routes_parallel = is_selfcal or (use_parallel and (has_multiple_channels or has_multiple_timepoints))
+    # With no tp_range the check below cannot know the input's timepoints and passes on one output
+    # per channel. The parallel runner discovers them and skips each existing (channel, timepoint)
+    # on its own, so leave skip-if-exists to it.
+    if skip_if_exists and tp_range is None and routes_parallel:
+        skip_if_exists = False
+        logger.info("[denoise] No tp_range: skip-if-exists is checked per timepoint by the parallel runner")
+
     if skip_if_exists and (expected_channel_count is not None or channels_spec.lower() != "all"):
         if check_denoise_output_exists(
             output_dir, channels_spec, tp_range, expected_channel_count=expected_channel_count
@@ -1277,12 +1336,7 @@ def denoise_cp3(
                 output_callback("[Denoise] Output already exists - skipping (skip_if_exists enabled)")
             return 0, output_dir
 
-    # Determine if we have multiple tasks (multiple channels OR multiple timepoints)
-    has_multiple_channels = "," in channels_spec or channels_spec.lower() == "all"
-    has_multiple_timepoints = tp_range is not None and tp_range[0] != tp_range[1]
-
-    # Use parallel processing if enabled and we have multiple (channel, timepoint) combinations
-    if use_parallel and (has_multiple_channels or has_multiple_timepoints):
+    if routes_parallel:
         logger.info(f"Using parallel denoising with {max_workers} workers")
         logger.info(f"  Multiple channels: {has_multiple_channels}, Multiple timepoints: {has_multiple_timepoints}")
         if output_callback:
@@ -1757,9 +1811,15 @@ def denoise_cp3_batched(
                 expected_channel_count = len(_resolve_all_channel_indices(entry["raw_path"], params))
             except Exception:
                 expected_channel_count = None
-        if skip and check_denoise_output_exists(
-            out_dir, channels_spec, tp_range, expected_channel_count=expected_channel_count
-        ):
+        if tp_range is None:
+            # check_denoise_output_exists cannot know the input's timepoints without a range and
+            # passes on one output per channel, so a partial scene would be skipped as complete.
+            complete = skip and _scene_output_complete(entry, channels_spec, expected_channel_count)
+        else:
+            complete = skip and check_denoise_output_exists(
+                out_dir, channels_spec, tp_range, expected_channel_count=expected_channel_count
+            )
+        if complete:
             logger.info(f"[Denoise batch] Skipping {out_dir.name} (complete output exists)")
             results.append((0, out_dir))
         else:

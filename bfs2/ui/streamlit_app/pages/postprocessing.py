@@ -18,6 +18,7 @@ from typing import Any, TypedDict, cast
 import streamlit as st
 
 from bfs2.postprocessing.manifest_generator import scan_zarr_outputs
+from bfs2.recipes import run_provenance
 from bfs2.utils.channel_naming import parse_channel_index
 from bfs2.utils.path_utils import is_zarr_staging_path, join_paths, to_posix_path
 
@@ -1872,6 +1873,8 @@ def _prepare_zarr_conversion(
             filtered_targets.append(target)
 
     total = len(filtered_targets)
+    # Read here, on the script thread: the worker cannot reach the session's parameters.
+    provenance = run_provenance(dict(get_params()))
 
     def _conversion_worker(job: JobState) -> dict:
         """The folder loop, on the background thread. No Streamlit calls in here.
@@ -1956,6 +1959,7 @@ def _prepare_zarr_conversion(
                     shard_z_blocks=shard_z_blocks,
                     source_image_path=source_image_path,
                     pipeline_steps=pipeline_steps,
+                    run_provenance=provenance,
                 )
                 n_converted = result.get("success", result.get("total", 0))
                 # convert_folder reports per-position/per-file failures in its

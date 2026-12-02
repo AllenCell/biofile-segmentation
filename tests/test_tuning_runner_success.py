@@ -72,6 +72,15 @@ def test_failed_run_printing_the_failure_summary_is_not_ok(monkeypatch):
     assert "3 failed" in tail
 
 
+def test_stage_runner_uses_the_given_cli_command(monkeypatch):
+    """Test that a caller can name the interpreter's CLI instead of a `bfs` on PATH."""
+    seen = _fake_run(monkeypatch, returncode=0)
+
+    _default_stage_runner("p.csv", "d.csv", "segment", "/out", True, command=["python", "-m", "bfs2.cli_entry"])
+
+    assert seen["cmd"][:4] == ["python", "-m", "bfs2.cli_entry", "batch"]
+
+
 def test_successful_run_is_ok(monkeypatch):
     """Test that a zero exit is reported as success."""
     _fake_run(monkeypatch, returncode=0, stdout=SUCCESS_SUMMARY)

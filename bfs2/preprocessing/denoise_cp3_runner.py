@@ -462,6 +462,82 @@ def _bg_noise_sigma(out: np.ndarray, bg_mode: float) -> float:
     return float(1.4826 * np.median(np.abs(bg - float(bg_mode))))
 
 
+def _list_tiff_files(folder: Path, stem: str, *, recursive: bool = False) -> list[Path]:
+    """``stem.tif`` and ``stem.tiff`` files in ``folder``, sorted: both spellings are TIFF inputs."""
+    find = folder.rglob if recursive else folder.glob
+    return sorted({*find(f"{stem}.tif"), *find(f"{stem}.tiff")})
+
+
+def _files_by_timepoint(tiff_files: list[Path]) -> list[tuple[int, Path]]:
+    """One channel's inputs as ``(timepoint, path)``, in file order.
+
+    A channel's output is named by its timepoint, so two inputs with the same timepoint
+    (``a_C0_T0001.tif`` and ``b_C0_T0001.tif``, or one image as ``.tif`` and ``.ome.tiff``) would
+    be denoised to the same file. Raises ValueError naming both rather than guessing which is right.
+    """
+    seen: dict[int, Path] = {}
+    out: list[tuple[int, Path]] = []
+    for tiff_file in tiff_files:
+        # Match canonical `_T0001.tif` AND single-channel OME-TIFF `_T0001.ome.tif`.
+        match = re.search(r"_T(\d+)\.(?:ome\.)?tiff?$", tiff_file.name, flags=re.IGNORECASE)
+        if not match:
+            print(f"[CP3 Runner] Skipping file (no timepoint): {tiff_file.name}", flush=True)
+            continue
+        t_idx = int(match.group(1))
+        if t_idx in seen:
+            raise ValueError(
+                f"{seen[t_idx].name} and {tiff_file.name} in {tiff_file.parent} are both timepoint {t_idx} "
+                "and would be denoised to the same output. Remove or move one of them."
+            )
+        seen[t_idx] = tiff_file
+        out.append((t_idx, tiff_file))
+    return out
+
+
+#: Per scene output folder: the selfcal recast each channel froze, so a resumed run that starts at
+#: a later timepoint keeps the recast the earlier timepoints were written with.
+SELFCAL_SIDECAR = "selfcal_recast.json"
+
+
+def _load_selfcal_recast(path: Path, ch: int, settings: dict) -> dict:
+    """The recast a previous run froze for ``ch``, if it was made with the same settings."""
+    import json
+
+    try:
+        entry = json.loads(path.read_text(encoding="utf-8"))[str(ch)]
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    if not isinstance(entry, dict) or entry.get("settings") != settings:
+        return {}
+    frozen: dict = {}
+    if "raw_max" in entry:
+        frozen["raw_max"] = float(entry["raw_max"])
+    if "components" in entry:
+        frozen["components"] = tuple(float(v) for v in entry["components"])
+    return frozen
+
+
+def _save_selfcal_recast(path: Path, ch: int, frozen: dict, settings: dict) -> None:
+    """Record ``ch``'s frozen recast beside the scene's outputs (atomic replace; a failure only warns)."""
+    import json
+
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    data[str(ch)] = {"settings": settings, **{k: list(v) if isinstance(v, tuple) else v for k, v in frozen.items()}}
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError as exc:
+        print(f"[CP3 Runner] Could not record the selfcal recast in {path}: {exc}", flush=True)
+        tmp.unlink(missing_ok=True)
+
+
 def _sweep_output_path(output_path, k) -> Path:  # pragma: no cover - trivial path arithmetic
     """Sibling of ``output_path`` with the denoise step dir suffixed ``_k{k}`` (e.g.
     ``..._Denoised_Crop/<scene>/<f>.tif`` -> ``..._Denoised_Crop_k3/<scene>/<f>.tif``), so a k-sweep
@@ -941,6 +1017,9 @@ class ThreadedDenoiser:
         # noise tail). selfcal_black_k_sweep (list) writes one uint16 stack per k for inspection.
         self.selfcal_black_k: float = 3.0
         self.selfcal_black_k_sweep: list[float] = []
+        # The model and inference options the recast was measured through (denoise_model, eval_mode,
+        # norm, ...): part of the sidecar's compatibility key, set by main() like the fields above.
+        self.selfcal_inference: dict[str, Any] = {}
         self._selfcal_lock = Lock()
         self._selfcal_cache: dict[tuple[str, int], dict[str, Any]] = {}
 
@@ -1260,12 +1339,48 @@ class ThreadedDenoiser:
                 entry["slice_p99"].extend(np.percentile(vol, 99, axis=(1, 2)).tolist())
             entry["bytes"], entry["seen"] = _accumulate_for_stats(entry["flats"], entry["bytes"], vol, entry["seen"])
 
-    def _selfcal_freeze(self, scene_key: str, ch: int, field: str, value):  # pragma: no cover
+    def _selfcal_settings(self, params: dict) -> dict:
+        """Everything the frozen recast depends on besides the image: a recorded recast made with
+        other settings is recomputed, not reused."""
+        return {
+            "raw_max_mult": float(params.get("raw_max_mult", 3.13)),
+            "out_max_pct": float(params.get("out_max_pct", 99.99)),
+            "headroom": float(self.selfcal_headroom),
+            "bright_k": float(self.selfcal_bright_k),
+            "area_max": int(self.selfcal_area_max),
+            "black_point_frac": float(self.selfcal_black_point_frac),
+            "black_k": float(self.selfcal_black_k),
+            "bfloat16": self.use_bfloat16,
+            **self.selfcal_inference,
+        }
+
+    def _selfcal_freeze(
+        self,
+        scene_key: str,
+        ch: int,
+        field: str,
+        value,
+        *,
+        sidecar: Path | None = None,
+        settings: dict | None = None,
+    ):
         """Freeze one selfcal recast field for a (scene, channel): store ``value`` if this is the
         first timepoint to set it, else return the already-frozen value — keeping a position's recast
-        constant across timepoints. ``value`` is computed by the caller OUTSIDE this short lock."""
+        constant across timepoints. ``value`` is computed by the caller OUTSIDE this short lock.
+
+        With ``sidecar`` the frozen values are also recorded beside the scene's outputs and read back
+        by a later run, so resuming at a later timepoint keeps the earlier timepoints' recast.
+        """
         with self._selfcal_lock:
-            return self._selfcal_cache.setdefault((scene_key, ch), {}).setdefault(field, value)
+            entry = self._selfcal_cache.get((scene_key, ch))
+            if entry is None:
+                entry = _load_selfcal_recast(sidecar, ch, settings or {}) if sidecar is not None else {}
+                self._selfcal_cache[(scene_key, ch)] = entry
+            if field not in entry:
+                entry[field] = value
+                if sidecar is not None:
+                    _save_selfcal_recast(sidecar, ch, entry, settings or {})
+            return entry[field]
 
     def process_task(
         self,
@@ -1339,7 +1454,14 @@ class ThreadedDenoiser:
                 raw_max = dyn_mult * _median_per_slice_p99(vol)
                 if mode == "selfcal":  # pragma: no cover - GPU path
                     # Freeze raw_max per position so input scaling is constant across timepoints.
-                    raw_max = self._selfcal_freeze(task.scene_key or str(task.output_path), ch, "raw_max", raw_max)
+                    raw_max = self._selfcal_freeze(
+                        task.scene_key or str(task.output_path),
+                        ch,
+                        "raw_max",
+                        raw_max,
+                        sidecar=Path(task.output_path).parent / SELFCAL_SIDECAR,
+                        settings=self._selfcal_settings(params),
+                    )
                 rescaled_f32, scale = self._rescale_input_constant(vol, raw_max)
                 use_out_min, use_out_max = None, None  # computed post-denoise
                 pre_normalized = True
@@ -1390,7 +1512,14 @@ class ThreadedDenoiser:
                 key = task.scene_key or str(task.output_path)
                 # Freeze the recast COMPONENTS (mode, noise-sigma, out_max) per position so every k in
                 # a sweep — and every timepoint — derives out_min from the same frozen values.
-                bg_mode, sigma_bg, omax = self._selfcal_freeze(key, ch, "components", (bg_mode0, sigma0, omax0))
+                bg_mode, sigma_bg, omax = self._selfcal_freeze(
+                    key,
+                    ch,
+                    "components",
+                    (bg_mode0, sigma0, omax0),
+                    sidecar=Path(task.output_path).parent / SELFCAL_SIDECAR,
+                    settings=self._selfcal_settings(params),
+                )
                 is_setter = (bg_mode, sigma_bg, omax) == (bg_mode0, sigma0, omax0)
                 cap = self.selfcal_black_point_frac * omax
 
@@ -1647,7 +1776,7 @@ def _resolve_all_channels(raw: str) -> list[int]:
         p = Path(raw)
         if p.is_dir():
             found: set[int] = set()
-            for tif in p.rglob("*.tif"):
+            for tif in _list_tiff_files(p, "*", recursive=True):
                 # Mirrors bfs2/utils/channel_naming.py (not imported: this runner is
                 # spawned standalone in the CP3 env). Last token, and the lookahead
                 # rejects the plate well name (_C11_49) so row-C wells parse correctly.
@@ -2194,10 +2323,10 @@ def main():
         # input directory holds single-channel OME-TIFFs (e.g. `*_T<num>.ome.tif`)
         # that don't embed `_C<ch>` in the filename.
         pattern = f"*_C{ch}_T*.tif"
-        tiff_files = sorted(dir_path.glob(pattern))
+        tiff_files = _list_tiff_files(dir_path, f"*_C{ch}_T*")
         if not tiff_files:
             fallback = "*_T*.tif"
-            tiff_files = sorted(dir_path.glob(fallback))
+            tiff_files = _list_tiff_files(dir_path, "*_T*")
             if tiff_files:
                 print(
                     f"[CP3 Runner] Strict glob {pattern!r} matched 0 files; "
@@ -2211,16 +2340,7 @@ def main():
         print(f"[CP3 Runner] Found {len(tiff_files)} TIFF files for channel {ch}", flush=True)
 
         # Parse timepoint from filename and filter by range
-        for tiff_file in tiff_files:
-            # Extract timepoint from filename (e.g., filename_C0_T0001.tif -> 1)
-            # Match canonical `_T0001.tif` AND single-channel OME-TIFF `_T0001.ome.tif`.
-            match = re.search(r"_T(\d+)\.(?:ome\.)?tiff?$", tiff_file.name, flags=re.IGNORECASE)
-            if not match:
-                print(f"[CP3 Runner] Skipping file (no timepoint): {tiff_file.name}", flush=True)
-                continue
-
-            t_idx = int(match.group(1))
-
+        for t_idx, tiff_file in _files_by_timepoint(tiff_files):
             # Filter by timepoint range
             if tp_range is not None:
                 if t_idx < tp_range[0] or t_idx > tp_range[1]:
@@ -2267,10 +2387,10 @@ def main():
         # single-channel OME-TIFFs without `_C<ch>_` in their names are still
         # discoverable by worker threads.
         pattern = f"*_C{ch}_T*.tif"
-        tiff_files = sorted(dir_path.glob(pattern))
+        tiff_files = _list_tiff_files(dir_path, f"*_C{ch}_T*")
         if not tiff_files:
             fallback = "*_T*.tif"
-            tiff_files = sorted(dir_path.glob(fallback))
+            tiff_files = _list_tiff_files(dir_path, "*_T*")
             if tiff_files:
                 print(
                     f"[CP3 Runner] Strict glob {pattern!r} matched 0 files; "
@@ -2282,12 +2402,7 @@ def main():
                 return
 
         print(f"[CP3 Runner] Found {len(tiff_files)} TIFF files for channel {ch}", flush=True)
-        for tiff_file in tiff_files:
-            # Match canonical `_T0001.tif` AND single-channel OME-TIFF `_T0001.ome.tif`.
-            match = re.search(r"_T(\d+)\.(?:ome\.)?tiff?$", tiff_file.name, flags=re.IGNORECASE)
-            if not match:
-                continue
-            t_idx = int(match.group(1))
+        for t_idx, tiff_file in _files_by_timepoint(tiff_files):
             if tp_range is not None and (t_idx < tp_range[0] or t_idx > tp_range[1]):
                 continue
             if not _matches_shard(t_idx):
@@ -2728,6 +2843,13 @@ def main():
             denoiser.selfcal_bright_k = float(args.selfcal_bright_k)  # pragma: no cover
             denoiser.selfcal_area_max = int(args.selfcal_area_max)  # pragma: no cover
             denoiser.selfcal_black_k = float(args.selfcal_black_k)  # pragma: no cover
+            denoiser.selfcal_inference = {  # pragma: no cover
+                "denoise_model": str(args.denoise_model),
+                "eval_mode": str(args.eval_mode),
+                "norm": str(args.norm),
+                "p_low": float(args.p_low),
+                "p_high": float(args.p_high),
+            }
             # Validated to a list of finite non-negative floats in the selfcal validation block above;
             # for non-selfcal modes it is the raw string (unused), so parse defensively.
             denoiser.selfcal_black_k_sweep = (  # pragma: no cover

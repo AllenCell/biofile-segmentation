@@ -183,6 +183,11 @@ def _resolve_conda_env_name(env_name: str) -> tuple[str, bool] | tuple[None, boo
     return None, False
 
 
+def _list_tiff_files(folder: Path, stem: str) -> list[Path]:
+    """``stem.tif`` and ``stem.tiff`` files in ``folder``: the CP3 runner reads both spellings."""
+    return sorted({*folder.glob(f"{stem}.tif"), *folder.glob(f"{stem}.tiff")})
+
+
 def get_available_channels_from_tiff_dir(tiff_dir: Path) -> set[int]:
     """
     Detect which channels are available in a TIFF directory.
@@ -204,14 +209,47 @@ def get_available_channels_from_tiff_dir(tiff_dir: Path) -> set[int]:
         return set()
 
     channels_found = set()
-    pattern = re.compile(r"_C(\d+)_T\d+\.tif", re.IGNORECASE)
+    # The same names the CP3 runner reads: _T####.tif and single-file OME-TIFF _T####.ome.tif.
+    pattern = re.compile(r"_C(\d+)_T\d+\.(?:ome\.)?tiff?$", re.IGNORECASE)
 
-    for tiff_file in tiff_dir.glob("*.tif"):
+    for tiff_file in _list_tiff_files(tiff_dir, "*"):
         match = pattern.search(tiff_file.name)
         if match:
             channels_found.add(int(match.group(1)))
 
     return channels_found
+
+
+_TIMEPOINT_RE = re.compile(r"_T(\d+)\.(?:ome\.)?tiff?$", re.IGNORECASE)
+
+
+def tiff_dir_timepoints(tiff_dir: Path, ch: int) -> set[int]:
+    """The 1-based timepoints the CP3 runner will find for channel ``ch`` in a TIFF folder.
+
+    Mirrors the runner's discovery: ``*_C{ch}_T*.tif`` first, and when that matches nothing, the
+    channel-less ``*_T*.tif`` files of a single-channel OME-TIFF folder; the timepoint is read from
+    ``_T####.tif`` or ``_T####.ome.tif``.
+    """
+    files = _list_tiff_files(tiff_dir, f"*_C{ch}_T*") or _list_tiff_files(tiff_dir, "*_T*")
+    return {int(m.group(1)) for f in files if (m := _TIMEPOINT_RE.search(f.name))}
+
+
+def all_timepoints(raw_path: str, scene_idx: int | None) -> list[int]:
+    """Every 1-based timepoint of an input: the ``_T####`` indices of a TIFF folder, or 1..T from
+    the file's metadata. Empty when neither can be read."""
+    input_path = Path(raw_path)
+    if input_path.is_dir():
+        return sorted(
+            {int(m.group(1)) for f in _list_tiff_files(input_path, "*_T*") if (m := _TIMEPOINT_RE.search(f.name))}
+        )
+    try:
+        from bfs2.io.metadata_extractor import extract_metadata
+
+        count = int(extract_metadata(raw_path, scene=scene_idx).n_timepoints or 0)
+    except Exception as exc:  # noqa: BLE001 - reported by the caller as "cannot determine"
+        logger.warning(f"[Parallel Denoise] Could not read the timepoint count of {raw_path}: {exc}")
+        return []
+    return list(range(1, count + 1))
 
 
 def get_expected_output_filename(raw_path: str, channel: int, timepoint: int, scene_idx: int | None) -> str:
@@ -715,6 +753,20 @@ def denoise_all_channels_task(
         import time as _time
 
         stdout_lines = []
+        # Outputs count only if this run wrote them: with skip-if-exists off an old file is still on
+        # disk, and counting it would pass a rewrite that failed. Record every output's modification
+        # time now; one that existed must have changed. A rewrite that lands on the same coarse
+        # timestamp (FAT, some SMB shares) then reads as missing, which fails loud rather than silent.
+        out_dirs = [Path(output_dir), *(Path(entry["out"]) for entry in scene_manifest or [])]
+        # None: the file existed but its time could not be read, so no run can prove it rewrote it.
+        before_run: dict[Path, int | None] = {}
+        for out_dir in out_dirs:
+            if out_dir.is_dir():
+                for tif in out_dir.glob("*.tif"):
+                    try:
+                        before_run[tif] = tif.stat().st_mtime_ns
+                    except OSError:
+                        before_run[tif] = None
         proc = subprocess.Popen(
             args=popen_args,
             shell=use_shell,
@@ -797,12 +849,22 @@ def denoise_all_channels_task(
 
         # Always verify output files, regardless of subprocess exit code.
         # The subprocess may crash during shutdown even after writing most files.
+        def _written(path: Path) -> bool:
+            try:
+                mtime = path.stat().st_mtime_ns
+            except OSError:
+                return False
+            if path not in before_run:
+                return True
+            prior = before_run[path]
+            return prior is not None and mtime != prior
+
         files_found = 0
         if scene_manifest and len(scene_manifest) > 1:
             for entry in scene_manifest:
                 scene_out = Path(entry["out"])
                 scene_tifs = list(scene_out.glob("*.tif"))
-                files_found += len([f for f in scene_tifs if "_C" in f.name])
+                files_found += len([f for f in scene_tifs if "_C" in f.name and _written(f)])
             expected_total = len(channels) * len(timepoints_for_task) * len(scene_manifest)
         else:
             output_dir_path = Path(output_dir)
@@ -815,7 +877,7 @@ def denoise_all_channels_task(
                         if (tp - 1 - tp_offset) % tp_stride != 0:
                             continue
                         expected_filename = get_expected_output_filename(raw_path, ch, tp, scene_idx)
-                        if (output_dir_path / expected_filename).exists():
+                        if _written(output_dir_path / expected_filename):
                             files_found += 1
                 expected_total = sum(
                     1 for ch_tps in channel_tasks.values() for tp in ch_tps if (tp - 1 - tp_offset) % tp_stride == 0
@@ -824,7 +886,7 @@ def denoise_all_channels_task(
                 for ch in channels:
                     for tp in timepoints_for_task:
                         expected_filename = get_expected_output_filename(raw_path, ch, tp, scene_idx)
-                        if (output_dir_path / expected_filename).exists():
+                        if _written(output_dir_path / expected_filename):
                             files_found += 1
                 expected_total = len(channels) * len(timepoints_for_task)
 
@@ -991,6 +1053,62 @@ def resolve_timepoints_for_range(input_path: Path, tp_range: tuple[int, int]) ->
     return selected
 
 
+def discard_stale_selfcal_recasts(
+    scene_dirs: list[Path], channels: list[int], timepoints: list[int], *, skip_existing: bool
+) -> list[str]:
+    """Forget a channel's frozen selfcal recast only when no output written with it survives this run.
+
+    A timelapse must keep one recast per (scene, channel) so its intensity range stays fixed, and the
+    sidecar is how a later run (a resume, or a rerun of some timepoints) keeps it. It is matched on
+    settings only, so it cannot tell the images changed: a channel whose every output this run
+    rewrites (skip-if-exists off and all of them inside ``timepoints``, or none on disk) must measure
+    it afresh. If any output of that channel survives (outside the rerun range, or kept by
+    skip-if-exists), its recast stays, or the rerun timepoints would drift from the rest.
+
+    The sidecar sits beside the outputs, in the scene folder or its ``Denoised`` subfolder (where
+    ``enumerate_existing_denoise_outputs`` looks). Returns ``"<sidecar> channel <ch>"`` per recast dropped.
+    """
+    from .denoise_cp3_runner import SELFCAL_SIDECAR
+
+    rerun = set(timepoints)
+    dropped: list[str] = []
+    for scene_dir in scene_dirs:
+        # Strict: a scan that failed must not read as "no output survives" and discard a recast still
+        # in use (a share that dropped mid-run).
+        try:
+            existing = enumerate_existing_denoise_outputs(scene_dir, channels, strict=True)
+        except OSError as exc:
+            raise RuntimeError(
+                f"Could not read the denoise outputs in {scene_dir} ({exc}), so BFS2 cannot tell which "
+                "survive this run. Check the drive is reachable, then re-run denoise."
+            ) from exc
+        survivors = {ch for ch, tp in existing if skip_existing or tp not in rerun}
+        for sidecar in (scene_dir / SELFCAL_SIDECAR, scene_dir / "Denoised" / SELFCAL_SIDECAR):
+            if not sidecar.is_file():
+                continue
+            try:
+                data = json.loads(sidecar.read_text(encoding="utf-8"))
+                stale = [key for key in data if int(key) in channels and int(key) not in survivors]
+                if not stale:
+                    continue
+                for key in stale:
+                    del data[key]
+                if data:
+                    tmp = sidecar.with_name(f".{sidecar.name}.{os.getpid()}.tmp")
+                    tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+                    os.replace(tmp, sidecar)
+                else:
+                    sidecar.unlink()
+            except (OSError, ValueError, TypeError, AttributeError) as exc:
+                # Left in place, the runner would silently reuse it for the new images.
+                raise RuntimeError(
+                    f"Could not update the selfcal recast {sidecar} ({exc}). Delete it by hand to "
+                    "recompute every timepoint, then re-run denoise."
+                ) from exc
+            dropped += [f"{sidecar} channel {key}" for key in stale]
+    return dropped
+
+
 def denoise_cp3_parallel(
     raw_path: str,
     output_dir: str,
@@ -1112,7 +1230,7 @@ def denoise_cp3_parallel(
 
     # Parse parameters (case-insensitive check). "self"/"self-cal"/"per-position" -> one-pass
     # self-calibrating constant (selfcal); "constant" -> fixed const_ch recast; else dynamic.
-    mode = str(params.get("denoise_method", "dynamic")).strip().lower()
+    mode = str(params.get("denoise_method", "selfcal")).strip().lower()
     is_selfcal = "self" in mode or "per-position" in mode or "per position" in mode
     is_constant = ("constant" in mode) and not is_selfcal
     mode_str = "selfcal" if is_selfcal else ("constant" if is_constant else "dynamic")
@@ -1219,30 +1337,86 @@ def denoise_cp3_parallel(
             )
         )
     else:
-        # No timepoint range specified - process timepoint 0 only as safe default
-        timepoints = [0]
-        logger.warning("  No tp_range specified, defaulting to timepoint [0]")
-        if output_callback:
-            output_callback("[WARNING] No timepoint range specified, defaulting to [0]")
+        # No range: every timepoint of the input. The old fallback, [0], was no timepoint at all
+        # (timepoints here are 1-based, and the runner filters its 1-based indices against this
+        # set), so a run with no tp_range denoised nothing and still reported success.
+        found = all_timepoints(raw_path, scene_idx)
+        if not found:
+            msg = (
+                f"Could not determine the timepoints of {raw_path}; set tp_range (for example '1-10') "
+                "in the parameters, or tp_start/tp_end in the file list, and re-run."
+            )
+            logger.error(f"[Parallel Denoise] {msg}")
+            if output_callback:
+                output_callback(f"[ERROR] {msg}")
+            return 1, Path(output_dir)
+        timepoints = found
+        logger.info(f"  No tp_range specified: all {len(timepoints)} timepoint(s) of the input")
+
+    # A batch shares one timepoint plan (one --tp_start/--tp_end for every scene), read above from the
+    # first scene only. A scene with more timepoints would be cut short and still report success, so
+    # scenes whose timepoints differ are denoised one at a time, each on its own plan.
+    if scene_manifest and len(scene_manifest) > 1:
+        plans = [
+            resolve_timepoints_for_range(Path(entry["raw"]), tp_range)
+            if tp_range
+            else all_timepoints(entry["raw"], entry.get("scene_idx"))
+            for entry in scene_manifest
+        ]
+        if any(plan != timepoints for plan in plans):
+            logger.warning(
+                f"[Parallel Denoise] The {len(scene_manifest)} batched scenes do not share their timepoints "
+                f"({sorted({len(plan) for plan in plans})} per scene); denoising them one at a time."
+            )
+            exit_code = 0
+            for entry in scene_manifest:
+                code, _ = denoise_cp3_parallel(
+                    raw_path=entry["raw"],
+                    output_dir=entry["out"],
+                    params=params,
+                    scene_idx=entry.get("scene_idx"),
+                    cp3_python=cp3_python,
+                    cp3_env_name=cp3_env_name,
+                    max_workers=max_workers,
+                    output_callback=output_callback,
+                    gpu_devices=gpu_devices,
+                )
+                exit_code = exit_code or code
+            return exit_code, Path(output_dir)
 
     # Build channel-based task list (one task per channel, processing all timepoints)
     # This is more memory efficient: each subprocess loads the model ONCE and reuses it
-    total_timepoints = len(channels) * len(timepoints)
+    total_timepoints = 0
 
     # For each channel, determine which timepoints need processing.
     # One directory scan instead of N per-(channel, tp) globs — turns a slow-share
     # pre-flight from O(N) round-trips into O(1).
     channel_tasks = {}  # channel -> list of timepoints to process
     skipped_count = 0
-    existing_outputs = enumerate_existing_denoise_outputs(output_dir_path, list(channels))
+    # With skip-if-exists off, a rerun must recompute every output: new settings would
+    # otherwise leave the old outputs in place and report success.
+    skip_existing = str(params.get("denoise_skip_if_exists", "True")).strip().lower() in ("true", "1", "yes")
+    existing_outputs = enumerate_existing_denoise_outputs(output_dir_path, list(channels)) if skip_existing else set()
     logger.info(
         f"[Parallel Denoise] Pre-flight scan: {len(existing_outputs)} TIFF(s) already present "
         f"under {output_dir_path.resolve()}"
+        + ("" if skip_existing else " (skip-if-exists off: existing outputs are recomputed)")
     )
+    scene_dirs = [output_dir_path, *(Path(entry["out"]) for entry in scene_manifest or [])]
+    for dropped in discard_stale_selfcal_recasts(scene_dirs, list(channels), timepoints, skip_existing=skip_existing):
+        logger.info(f"[Parallel Denoise] Every output is being recomputed, so is its selfcal recast: {dropped}")
 
+    # Timepoints read from a TIFF folder's filenames are a union over channels; plan each channel
+    # only on the files it has, or a missing (channel, timepoint) file is a task the runner can
+    # never produce and the run ends partial.
+    per_channel = (
+        {ch: tiff_dir_timepoints(input_path, ch) for ch in channels} if input_path.is_dir() and not tp_range else None
+    )
     for ch in channels:
-        tps_to_process = [tp for tp in timepoints if (ch, tp) not in existing_outputs]
-        skipped_count += len(timepoints) - len(tps_to_process)
+        ch_timepoints = [tp for tp in timepoints if per_channel is None or tp in per_channel[ch]]
+        tps_to_process = [tp for tp in ch_timepoints if (ch, tp) not in existing_outputs]
+        total_timepoints += len(ch_timepoints)
+        skipped_count += len(ch_timepoints) - len(tps_to_process)
         if tps_to_process:
             channel_tasks[ch] = tps_to_process
 
@@ -1271,7 +1445,9 @@ def denoise_cp3_parallel(
     if output_callback:
         output_callback(task_analysis_msg)
 
-    total_msg = f"  Total timepoints: {total_timepoints} ({len(channels)} channels x {len(timepoints)} timepoints)"
+    total_msg = (
+        f"  Total timepoints: {total_timepoints} ({len(channels)} channels, up to {len(timepoints)} timepoints each)"
+    )
     logger.info(total_msg)
     if output_callback:
         output_callback(total_msg)

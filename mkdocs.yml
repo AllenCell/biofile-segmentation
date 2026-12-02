@@ -32,6 +32,7 @@ nav:
       - Installation: installation.md
       - Code Signing and SmartScreen: code-signing.md
       - Quick Start: quickstart.md
+      - Ask Claude (GUI assistant): claude-assistant.md
       - Troubleshooting: troubleshooting.md
   - Workflows:
       - Overview: workflows/index.md

@@ -65,15 +65,25 @@ def derive_params_csv(base_csv: str | Path, overrides: dict[str, str], out_csv: 
 
 
 def _default_stage_runner(
-    params_csv: str, dataset_csv: str, stage: str, output_dir: str, gpu: bool, *, timeout: float | None = None
+    params_csv: str,
+    dataset_csv: str,
+    stage: str,
+    output_dir: str,
+    gpu: bool,
+    *,
+    timeout: float | None = None,
+    command: Sequence[str] = ("bfs",),
 ) -> tuple[bool, str]:
     """Run one stage via ``bfs batch`` as a subprocess (isolated output dir).
 
     ``timeout`` (seconds) bounds a single combo so one hung run can't block the
-    whole sweep; on expiry the combo is reported failed.
+    whole sweep; on expiry the combo is reported failed. ``command`` is how to
+    invoke the CLI; the GUI passes this interpreter running ``bfs2.cli.main``
+    (``AssistantTools._batch_command``) because a GUI-launched process need not have
+    ``bfs`` on PATH.
     """
     cmd = [
-        "bfs",
+        *command,
         "batch",
         params_csv,
         dataset_csv,

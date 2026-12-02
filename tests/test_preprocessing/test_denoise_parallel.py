@@ -1,5 +1,6 @@
 """Unit tests for denoise parallel orchestration safeguards."""
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -545,9 +546,10 @@ def test_denoise_all_channels_task_timeout_with_all_files_reports_success(tmp_pa
 
     channels = [0, 1]
     tp = 1
-    for ch in channels:
-        expected = denoise_parallel.get_expected_output_filename(str(input_dir), ch, tp, scene_idx=None)
-        (out_dir / expected).touch()
+    outputs = [
+        out_dir / denoise_parallel.get_expected_output_filename(str(input_dir), ch, tp, scene_idx=None)
+        for ch in channels
+    ]
 
     killed: dict[str, bool] = {"called": False}
 
@@ -560,6 +562,8 @@ def test_denoise_all_channels_task_timeout_with_all_files_reports_success(tmp_pa
 
     class _HangProc:
         def __init__(self, **_kwargs):
+            for output in outputs:  # written by this run, before it hangs on shutdown
+                output.touch()
             self.stdout = _HangStdout()
             self.returncode = -9  # set once killed
 
@@ -975,9 +979,8 @@ def test_progressing_stream_survives_beyond_old_fixed_budget(tmp_path, monkeypat
 
     out_dir = tmp_path / "out"
     out_dir.mkdir(parents=True)
-    # Make all expected output files exist so verification reports success.
-    expected = denoise_parallel.get_expected_output_filename(str(tmp_path), 0, 1, scene_idx=None)
-    (out_dir / expected).touch()
+    # The run writes every expected output, so verification reports success.
+    output = out_dir / denoise_parallel.get_expected_output_filename(str(tmp_path), 0, 1, scene_idx=None)
 
     class _ProgressStdout:
         def __init__(self):
@@ -1001,6 +1004,7 @@ def test_progressing_stream_survives_beyond_old_fixed_budget(tmp_path, monkeypat
 
     class _ProgressProc:
         def __init__(self, **_kwargs):
+            output.touch()
             self.stdout = _ProgressStdout()
             self.returncode = 0
 
@@ -1446,8 +1450,15 @@ def test_denoise_all_channels_task_reports_through_logging_not_print(
     _scripted_proc(monkeypatch, ["[CP3 Runner] boom: CUDA error\n"])
 
     if produce_output:
-        expected = denoise_parallel.get_expected_output_filename(str(tmp_path / "sample.nd2"), 0, 1, None)
-        (out_dir / expected).write_bytes(b"")
+        output = out_dir / denoise_parallel.get_expected_output_filename(str(tmp_path / "sample.nd2"), 0, 1, None)
+        scripted = subprocess.Popen
+
+        def launch_and_write(**kwargs):
+            proc = scripted(**kwargs)
+            output.write_bytes(b"")  # written by this run
+            return proc
+
+        monkeypatch.setattr(subprocess, "Popen", launch_and_write)
 
     with caplog.at_level("INFO", logger="bfs2.preprocessing.denoise_parallel"):
         rc, _msg, files_found = _run_task(tmp_path, out_dir)
@@ -1470,3 +1481,259 @@ def test_denoise_all_channels_task_reports_through_logging_not_print(
         assert "Subprocess output:" in text
         assert any(r.levelname == "ERROR" and "Subprocess output:" in r.getMessage() for r in caplog.records)
         assert "Subprocess output:" not in stdout
+
+
+def _recast_scene(folder, outputs, channels=(0, 1)):
+    """A scene folder holding denoised outputs ``[(ch, tp), ...]`` and a recast for ``channels``."""
+    import json
+
+    from bfs2.preprocessing.denoise_cp3_runner import SELFCAL_SIDECAR
+
+    folder.mkdir(parents=True, exist_ok=True)
+    for ch, tp in outputs:
+        (folder / f"img_C{ch}_T{tp:04d}.tif").write_bytes(b"x")
+    sidecar = folder / SELFCAL_SIDECAR
+    sidecar.write_text(json.dumps({str(ch): {"raw_max": 100.0 + ch} for ch in channels}), encoding="utf-8")
+    return sidecar
+
+
+def _recast_channels(sidecar):
+    import json
+
+    return sorted(json.loads(sidecar.read_text(encoding="utf-8"))) if sidecar.exists() else None
+
+
+@pytest.mark.unit
+def test_a_partial_rerun_keeps_the_timelapse_recast_of_the_timepoints_it_leaves(tmp_path):
+    """Rerunning T1-T2 of a T1-T4 timelapse (skip-if-exists off) must not re-measure the recast:
+    T3-T4 keep theirs, so the rerun timepoints would land on a different intensity range."""
+    sidecar = _recast_scene(tmp_path / "s", [(0, t) for t in range(1, 5)] + [(1, 1), (1, 2)])
+    dropped = denoise_parallel.discard_stale_selfcal_recasts([tmp_path / "s"], [0, 1], [1, 2], skip_existing=False)
+    assert _recast_channels(sidecar) == ["0"], "channel 0 keeps T3-T4, so it keeps its recast"
+    assert dropped == [f"{sidecar} channel 1"], "channel 1's every output is rewritten"
+
+
+@pytest.mark.unit
+def test_a_full_recompute_measures_every_recast_afresh(tmp_path):
+    sidecar = _recast_scene(tmp_path / "s", [(0, 1), (0, 2), (1, 1), (1, 2)])
+    denoise_parallel.discard_stale_selfcal_recasts([tmp_path / "s"], [0, 1], [1, 2], skip_existing=False)
+    assert _recast_channels(sidecar) is None, "nothing survives, so the sidecar goes"
+
+
+@pytest.mark.unit
+def test_a_resume_keeps_the_recast_its_outputs_were_written_with(tmp_path):
+    kept = _recast_scene(tmp_path / "kept" / "Denoised", [(0, 1)], channels=(0,))
+    fresh = _recast_scene(tmp_path / "fresh", [], channels=(0,))
+    dropped = denoise_parallel.discard_stale_selfcal_recasts(
+        [tmp_path / "kept", tmp_path / "fresh"], [0], [1, 2], skip_existing=True
+    )
+    assert _recast_channels(kept) == ["0"], "outputs in Denoised/ count, like the pre-flight scan"
+    assert _recast_channels(fresh) is None and dropped == [f"{fresh} channel 0"], "no output: nothing to match"
+
+
+@pytest.mark.unit
+def test_a_channel_this_run_does_not_process_keeps_its_recast(tmp_path):
+    sidecar = _recast_scene(tmp_path / "s", [(0, 1)])
+    denoise_parallel.discard_stale_selfcal_recasts([tmp_path / "s"], [0], [1], skip_existing=False)
+    assert _recast_channels(sidecar) == ["1"]
+
+
+@pytest.mark.unit
+def test_discard_stale_selfcal_recasts_refuses_to_run_on_a_recast_it_cannot_update(tmp_path, monkeypatch):
+    _recast_scene(tmp_path, [], channels=(0,))
+
+    def locked(self, *args, **kwargs):
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(Path, "unlink", locked)
+    with pytest.raises(RuntimeError, match="Delete it by hand"):
+        denoise_parallel.discard_stale_selfcal_recasts([tmp_path], [0], [1], skip_existing=False)
+
+
+def _manifest_run(tmp_path, monkeypatch, timepoints_by_raw):
+    """Run a manifest batch with no tp_range; returns the exit code and every runner launch."""
+    calls: list[dict] = []
+
+    def fake_all_channels_task(**kwargs):
+        calls.append(kwargs)
+        return 0, "ok", 1
+
+    monkeypatch.setattr(denoise_parallel, "denoise_all_channels_task", fake_all_channels_task)
+    monkeypatch.setattr(denoise_parallel, "_resolve_conda_env_name", lambda env_name: (env_name, False))
+    monkeypatch.setattr(denoise_parallel, "all_timepoints", lambda raw, scene: timepoints_by_raw[raw])
+    monkeypatch.setattr(
+        "bfs2.utils.gpu_scheduler.autotune_gpu_slots_per_device",
+        lambda requested_slots, n_workers=None, device=None, vram_per_slot_gb=8.0: requested_slots,
+    )
+    params = {
+        "denoise_method": "constant",
+        "denoise_channels": "0",
+        "tp_range": "",
+        "denoise_eval_mode": "3d",
+        "const_ch0_raw_max": 650,
+        "const_ch0_out_min": 0.055,
+        "const_ch0_out_max": 1.0,
+        "cp3_env_type": "conda",
+    }
+    manifest = [
+        {"raw": raw, "out": str(tmp_path / f"out_{i}"), "scene_idx": 0} for i, raw in enumerate(timepoints_by_raw)
+    ]
+    exit_code, _ = denoise_parallel.denoise_cp3_parallel(
+        raw_path=manifest[0]["raw"],
+        output_dir=manifest[0]["out"],
+        params=params,
+        scene_idx=0,
+        gpu_devices=[0],
+        scene_manifest=manifest,
+    )
+    return exit_code, calls
+
+
+@pytest.mark.unit
+def test_a_batch_whose_scenes_differ_in_timepoints_runs_each_scene_on_its_own_plan(tmp_path, monkeypatch):
+    """The batch read its timepoints from the first scene only, so a second scene with T1-T2 was cut to T1."""
+    exit_code, calls = _manifest_run(tmp_path, monkeypatch, {"a.nd2": [1], "b.nd2": [1, 2]})
+    assert exit_code == 0
+    assert [(c["raw_path"], c.get("scene_manifest"), c["tp_start"], c["tp_end"]) for c in calls] == [
+        ("a.nd2", None, 1, 1),
+        ("b.nd2", None, 1, 2),
+    ]
+
+
+@pytest.mark.unit
+def test_a_batch_whose_scenes_share_their_timepoints_stays_one_batch(tmp_path, monkeypatch):
+    exit_code, calls = _manifest_run(tmp_path, monkeypatch, {"a.nd2": [1, 2], "b.nd2": [1, 2]})
+    assert exit_code == 0 and len(calls) == 1 and len(calls[0]["scene_manifest"]) == 2
+
+
+@pytest.mark.unit
+def test_an_unreadable_scene_folder_stops_before_touching_its_recast(tmp_path, monkeypatch):
+    """An unreadable folder must not read as "no output survives" and discard a recast still in use."""
+    sidecar = _recast_scene(tmp_path / "s", [(0, 1)], channels=(0,))
+    real_iterdir = Path.iterdir
+
+    def flaky(self):
+        if self == tmp_path / "s":
+            raise OSError("the share dropped")
+        return real_iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", flaky)
+    with pytest.raises(RuntimeError, match="cannot tell which survive"):
+        denoise_parallel.discard_stale_selfcal_recasts([tmp_path / "s"], [0], [1], skip_existing=False)
+    assert _recast_channels(sidecar) == ["0"]
+
+
+@pytest.mark.unit
+def test_an_old_output_does_not_pass_for_a_rewrite_that_never_happened(tmp_path, monkeypatch):
+    """With skip-if-exists off the old file is still there: a runner that exits 0 without rewriting
+    it must not be reported as complete."""
+    input_dir = tmp_path / "sample_S0"
+    input_dir.mkdir()
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    old = out_dir / denoise_parallel.get_expected_output_filename(str(input_dir), 0, 1, scene_idx=None)
+    old.touch()
+    # written just before this run (inside any timestamp slack), and never rewritten by it
+
+    def run(rewrite):
+        class _Stdout:
+            def readline(self):
+                return ""
+
+            def close(self):
+                return None
+
+        class _Runner:
+            def __init__(self, **_kwargs):
+                if rewrite:
+                    # The runner writes the output during this run (a clearly later time, so the
+                    # test does not depend on the filesystem's timestamp resolution).
+                    later = old.stat().st_mtime_ns + 5_000_000_000
+                    os.utime(old, ns=(later, later))
+                self.stdout = _Stdout()
+                self.returncode = 0
+
+            def poll(self):
+                return 0
+
+            def wait(self, timeout=None):
+                return 0
+
+            def kill(self):
+                return None
+
+        monkeypatch.setattr(subprocess, "Popen", lambda **kwargs: _Runner(**kwargs))
+        return denoise_parallel.denoise_all_channels_task(
+            raw_path=str(input_dir),
+            output_dir=str(out_dir),
+            channels=[0],
+            tp_start=1,
+            tp_end=1,
+            mode="constant",
+            norm="none",
+            p_low=1.0,
+            p_high=99.0,
+            channel_params={0: (1000, 0.0, 1.0)},
+            cp3_python=sys.executable,
+        )
+
+    exit_code, message, n_processed = run(rewrite=False)
+    assert exit_code != 0 and n_processed == 0, message
+    exit_code, message, n_processed = run(rewrite=True)
+    assert exit_code == 0 and n_processed == 1, message
+
+
+@pytest.mark.unit
+def test_an_output_whose_time_could_not_be_read_before_the_run_never_counts_as_rewritten(tmp_path, monkeypatch):
+    input_dir = tmp_path / "sample_S0"
+    input_dir.mkdir()
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    output = out_dir / denoise_parallel.get_expected_output_filename(str(input_dir), 0, 1, scene_idx=None)
+    output.write_bytes(b"old")
+    real_stat = Path.stat
+    launched = {"yes": False}
+
+    def stat_fails_before_launch(self, *args, **kwargs):
+        if self == output and not launched["yes"]:
+            raise PermissionError("locked by the share")
+        return real_stat(self, *args, **kwargs)
+
+    class _Stdout:
+        def readline(self):
+            return ""
+
+        def close(self):
+            return None
+
+    class _Runner:
+        def __init__(self, **_kwargs):
+            launched["yes"] = True  # readable from here on, and never rewritten
+            self.stdout = _Stdout()
+            self.returncode = 0
+
+        def poll(self):
+            return 0
+
+        def wait(self, timeout=None):
+            return 0
+
+        def kill(self):
+            return None
+
+    monkeypatch.setattr(Path, "stat", stat_fails_before_launch)
+    monkeypatch.setattr(subprocess, "Popen", lambda **kwargs: _Runner(**kwargs))
+    exit_code, message, n_processed = denoise_parallel.denoise_all_channels_task(
+        raw_path=str(input_dir),
+        output_dir=str(out_dir),
+        channels=[0],
+        tp_start=1,
+        tp_end=1,
+        mode="constant",
+        norm="none",
+        p_low=1.0,
+        p_high=99.0,
+        channel_params={0: (1000, 0.0, 1.0)},
+        cp3_python=sys.executable,
+    )
+    assert exit_code != 0 and n_processed == 0, message
