@@ -128,6 +128,56 @@ The plate columns are added to the main feature table (Parquet or CSV). The
 `split_by_scene` files and the per-compartment sidecar tables keep only the id
 columns; join them to `plate_sites.csv` on `scene_id`.
 
+### 3-D embeddings with CellDINO-3D
+
+For z-stacks, the embedding family can write one CellDINO-3D vector per segmented 3-D
+object. Install the package with `pip install bfs2[celldino3d]` (it brings torch), then
+put the model directory CellDINO-3D writes (`celldino3d.inference.api.write_bfs_model_dir`)
+under `emb_model_dir`:
+
+```yaml
+# <emb_model_dir>/celldino3d_mitotic_v1/config.yaml
+name: celldino3d_mitotic_v1
+backend: celldino3d            # a config without backend is a DeepCellMorpho one
+weights: checkpoint.pt         # leave out for a randomly initialised backbone (seed: 0)
+embed_dim: 384
+canonical_size: [48, 64, 64]   # Z, Y, X voxels at target_spacing_um
+target_spacing_um: [0.5, 0.5, 0.5]
+bbox_margin: 0.25
+zero_outside_mask: true
+normalization:
+  percentiles: [1.0, 99.0]
+channels: 1                    # model inputs: 1 = intensity, 2 = intensity + object mask
+```
+
+Set `emb_enabled` = `TRUE`, `emb_models` = `celldino3d_mitotic_v1` and `emb_level` = `object`.
+CellDINO-3D embeds objects only, so `emb_level` = `fov` (the default) is refused before
+anything is measured.
+
+For each scene and timepoint, BFS reads the mask of the primary compartment and the
+channel that compartment was segmented on. The mask's filename records that channel
+(`<scene>_C1_T0001_cp_masks.tif` means C1, merged and label-free channels included),
+and `emb_channel_order` can name another channel instead. The image comes from the
+features stage's input folder (`feat_input_source`). BFS clips
+the channel to the configured percentiles over the segmented voxels and scales it
+to [0, 1]. It then cuts each object's box, grown by `bbox_margin`, and resamples it
+from `voxel_z_um` / `voxel_xy_um` to `target_spacing_um`. Both voxel sizes must be
+set. The box is padded or cropped to `canonical_size`, and the intensity outside the
+object is zeroed. The CLS token, L2-normalised, becomes the `emb_<name>_<i>` columns.
+
+The normalisation, the crop and the embedding all come from
+`celldino3d.inference.api`, the same code `celldino3d extract` runs. A BFS vector
+matches extract's vector for the same object when three things hold. Both read the
+same intensity folder: the features stage's input folder must be the preprocessing
+chain `prepare-dataset` used. Both embed in the same precision. Under bf16 the result
+also depends a little on batch composition, so set `emb_batch_size` to extract's
+batch size, or run both in fp32 (`precision: fp32`). Extract skips objects smaller
+than its `min_voxels`; BFS embeds every object in the feature table.
+
+[CellDINO-3D embeddings](celldino3d-embeddings.md) is the full guide: how the two repositories fit
+together, installing, the model-directory contract, running, verifying against `extract`, and
+troubleshooting.
+
 ## 3. Profile the plate
 
 `bfs profile <project>` (or `--stages ...,profiling` in `bfs batch`, or the Profile page)

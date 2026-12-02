@@ -370,6 +370,17 @@ embeddings = [
     "deepcellmorpho @ git+https://github.com/derekthirstrup/DeepCellMorpho@fc8715c3044769348a6aef39949e21dec8d6d724",
 ]
 
+# 3-D per-object self-supervised embeddings (bfs2/features/embedding_backends/celldino3d.py,
+# a model directory whose config.yaml says `backend: celldino3d`): CellDINO-3D (BSD-3-Clause),
+# which brings torch. Kept OUT of `all` like `embeddings` (a VCS source); imported lazily.
+# derekthirstrup/CellDINO-3D is a PRIVATE repo: resolving this extra needs GitHub credentials
+# (an SSH key or a token git can use). The SHA needs 76a0d08 or later on branch
+# feat/train-40x-h2b (model-dir checkpoint format, random-init cls_token); 25661cb also centres
+# each crop on the object's largest component, zero-padded past the volume edge.
+celldino3d = [
+    "celldino3d @ git+https://github.com/derekthirstrup/CellDINO-3D.git@25661cbe1fabf483f25cb72f06a0e67b39912d3b",
+]
+
 # TensorRT optimization stack (~1.5-2x faster Cellpose inference; also powers
 # the label-free TRT backend). NOT optional in practice — the installer ALWAYS
 # installs this stack on GPU installs via a dedicated post-resolve step

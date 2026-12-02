@@ -18,7 +18,7 @@ BFS2 installs three console scripts, defined in `pyproject.toml` `[project.scrip
 |---|---|
 | Pipeline stages | `preprocess`, `segment`, `features`, `classify`, `track`, `postprocess`, `pipeline` (several stages on one input), `batch` (a params CSV plus a file list), `run` (build the file list from a file, then run `batch`) |
 | Parameters and recipes | `params` (alias `parameters`), `presets`, `recipes list/check/prepare/draft/export`, `memory where/export/merge` (the Claude assistant's memory), `tune grid/analyze` |
-| Post-segmentation and QC | `merge_fragments`, `review_sheets`, `align` (bead camera/channel alignment), `classify_multi` (one classifier pooled across projects) |
+| Post-segmentation and QC | `merge_fragments`, `review_sheets`, `align` (bead camera/channel alignment), `classify_multi` (one classifier pooled across projects), `classifier-benchmark` (feature sets head to head on annotations) |
 | Training | `train`, `train_sweep` (Cellpose), `make_train_crops`, `review_train_crops`, `stage_train_crops` (curate fine-tuning crops), `train_labelfree`, `train_labelfree_select` (label-free), `examples prepare/dry_run` |
 | Acquisition and intensity checks | `profile_timing`, `denoise_profile` |
 | luxar (Gaussian splats) | `luxar_tracks`, `luxar_qc` |
@@ -1292,6 +1292,38 @@ applies per-batch normalisation only when that measurement calls for it (`--batc
 ```bash
 bfs classify_multi --measure-only --projects "/proj/3500008816,/proj/3500008817"
 bfs classify_multi --projects "/proj/a,/proj/b" --output /models/pooled.pkl
+```
+
+### `bfs classifier-benchmark` - feature sets head to head on annotations
+
+Scores named feature sets on the SAME scene-grouped folds (`StratifiedGroupKFold` on `scene_id`,
+`--repeats` x `--folds`, so a scene is never split between train and test) with three read-outs per
+set: `--model-type` through `ClassifierTrainer` (the gold model's hyperparameters when
+`--gold-model` is given), a logistic-regression linear probe, and a kNN (k=10, cosine). Median
+imputation and standardisation are fitted on each training fold.
+
+Sets: `gpu`, `cp`, `emb` (every `emb_*` column), `emb:<model>` (one model's `emb_<model>_<i>`),
+`all`, `gold` (exactly the `feature_names` of `--gold-model`), and `a+b` unions. `--extra-tables`
+joins CSV/parquet tables keyed `(scene_id, timepoint, object_id)` onto the feature table, which is
+how embeddings computed outside BFS enter the comparison; an object a set cannot describe is dropped
+from every set. `--merge-classes default` scores interphase / mitotic / apoptotic instead of the
+annotated stages (or pass `class=coarse,...`).
+
+Outputs under `--output-dir`: `summary.csv` (set x model x metric: mean, sd, corrected resampled-t
+95% CI over folds, plus `bootstrap_ci_*` for reference; accuracy, balanced accuracy, macro F1,
+per-class precision and recall), `folds.csv`, `pairwise.csv` (paired per-fold differences with the
+corrected-t CI and `p_corrected_t`, bootstrap CIs for reference, exact McNemar `mcnemar_p` on the
+held-out predictions), `predictions.parquet`, `confusion_<set>.png` and `report.md`. The PNGs need matplotlib
+(`bfs2[benchmark]`) and the parquet file pyarrow (`bfs2[analytics]`); the command checks both before
+any fold runs. The mitotic baseline is in
+[Mitotic classifier benchmark](workflows/mitotic-classifier-benchmark.md).
+
+```bash
+bfs classifier-benchmark annotations/mitotic_annotations.json features/BROffsetCorrected_AttenuationCorrected_Crop_features.csv \
+  --feature-sets gold,gpu,cp,gpu+cp,all --gold-model models/random_forest_classifier.pkl --output-dir reports/benchmark
+bfs classifier-benchmark annotations/mitotic_annotations.json features/BROffsetCorrected_AttenuationCorrected_Crop_features.csv \
+  --feature-sets gpu+cp,emb:celldino3d_mitotic_v1,emb:celldino3d_random,all \
+  --extra-tables embeddings_trained.parquet,embeddings_random.parquet --merge-classes default
 ```
 
 ### `bfs tune` - parameter sweeps and checks

@@ -19,6 +19,7 @@ import csv
 import functools
 import logging
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -453,6 +454,40 @@ class CSVParityBFS2CLI:
         return self._base.profile(project, params_csv=params_csv, verbose=verbose, **overrides)
 
     profile.__doc__ = _BaseBFS2CLI.profile.__doc__
+
+    def classifier_benchmark(
+        self,
+        annotations: str,
+        features: str,
+        feature_sets: str | Sequence[str] = "gpu+cp",
+        output_dir: str = "classifier_benchmark",
+        gold_model: str = "",
+        extra_tables: str | Sequence[str] = "",
+        merge_classes: str | Sequence[str] = "",
+        model_type: str = "random_forest",
+        folds: int = 5,
+        repeats: int = 5,
+        seed: int = 0,
+        n_bootstrap: int = 10000,
+    ) -> int:
+        # Fire only routes commands defined on the console class, and builds `--help` from this
+        # signature and docstring, so both mirror BFS2CLI.classifier_benchmark.
+        return self._base.classifier_benchmark(
+            annotations,
+            features,
+            feature_sets=feature_sets,
+            output_dir=output_dir,
+            gold_model=gold_model,
+            extra_tables=extra_tables,
+            merge_classes=merge_classes,
+            model_type=model_type,
+            folds=folds,
+            repeats=repeats,
+            seed=seed,
+            n_bootstrap=n_bootstrap,
+        )
+
+    classifier_benchmark.__doc__ = _BaseBFS2CLI.classifier_benchmark.__doc__
 
     def denoise_profile(self, *args: Any, **kwargs: Any) -> int:
         """Delegate the ``denoise_profile`` cross-project normalisation CLI to ``BFS2CLI``.
