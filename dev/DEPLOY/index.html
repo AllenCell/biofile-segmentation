@@ -2118,6 +2118,122 @@
     </li>
     </ul>
                   </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../docker-beaker/">Docker & Beaker Batch Runs</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../docker-beaker/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../docker-beaker/#overview">Overview</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../docker-beaker/#prerequisites">Prerequisites</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#for-local-docker">For Local Docker</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#for-beaker">For Beaker</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../docker-beaker/#docker-image">Docker Image</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#pull-pre-built-image">Pull Pre-Built Image</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#build-locally">Build Locally</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#image-architecture">Image Architecture</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#models-bake-into-image-vs-mount-at-runtime">Models: bake into image vs. mount at runtime</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#cellpose-built-in-models-cpsam-cpsam_v2-cpdino-cpdino-vitb">Cellpose built-in models (cpsam, cpsam_v2, cpdino, cpdino-vitb)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#using-the-pre-baked-full-image-models-already-inside">Using the pre-baked full image (models already inside)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#expected-models-folder-layout">Expected models folder layout</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#testing-the-models-mount-bake-end-to-end">Testing the models mount / bake end-to-end</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#baking-models-into-an-image-example">Baking models into an image (example)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#baking-models-when-ci-builds-the-image-github-actions">Baking models when CI builds the image (GitHub Actions)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#passing-models-to-a-beaker-job">Passing models to a Beaker job</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#private-images-on-beaker">Private images on Beaker</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../docker-beaker/#running-locally-with-docker">Running Locally with Docker</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#quick-start">Quick Start</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#docker-compose">Docker Compose</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#s3-cloud-data">S3 / Cloud Data</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#gpu-selection">GPU Selection</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../docker-beaker/#running-on-beaker">Running on Beaker</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#beaker-setup">Beaker Setup</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#tester-quick-start-full-image-public-emt-example-copypaste">Tester quick-start — full image + public EMT example (copy/paste)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#single-node-job">Single-Node Job</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#multi-node-jobs-dataset-sharding">Multi-Node Jobs (Dataset Sharding)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#preemptible-jobs-low-priority">Preemptible Jobs (Low Priority)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#data-sources">Data Sources</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#monitoring-jobs">Monitoring Jobs</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../docker-beaker/#checkpoint-resume-system">Checkpoint &amp; Resume System</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#how-it-works">How It Works</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#resume-after-crash-or-preemption">Resume After Crash or Preemption</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#checkpoint-files">Checkpoint Files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#clearing-checkpoints">Clearing Checkpoints</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../docker-beaker/#using-gantry-quick-iteration">Using Gantry (Quick Iteration)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../docker-beaker/#cicd-automated-docker-builds">CI/CD: Automated Docker Builds</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../docker-beaker/#configuration-reference">Configuration Reference</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#bfs-beaker-spec-options">bfs beaker spec Options</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#bfs-batch-sharding-options">bfs batch Sharding Options</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#environment-variables">Environment Variables</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../docker-beaker/#troubleshooting">Troubleshooting</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#docker-gpu-not-available">Docker: GPU not available</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#docker-out-of-shared-memory">Docker: Out of shared memory</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#beaker-job-stuck-in-pending">Beaker: Job stuck in "pending"</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#beaker-job-keeps-getting-preempted">Beaker: Job keeps getting preempted</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#checkpoint-want-to-reprocess-a-specific-file">Checkpoint: Want to reprocess a specific file</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#s3-authentication-errors">S3: Authentication errors</a>
+    </li>
+        </ul>
+    </li>
+    </ul>
+                  </li>
                   <li class="toctree-l1"><a class="reference internal" href="../TESTING/">Testing Reference</a>
     <ul>
     <li class="toctree-l2"><a class="reference internal" href="../TESTING/#quick-start-30-seconds">Quick Start (30 seconds)</a>
@@ -2977,50 +3093,6 @@
     </li>
     </ul>
                   </li>
-                  <li class="toctree-l1"><a class="reference internal" href="../PUBLIC_RELEASE_CODE_REVIEW/">Code Review</a>
-    <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../PUBLIC_RELEASE_CODE_REVIEW/#findings">Findings</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../PUBLIC_RELEASE_CODE_REVIEW/#residual-risks">Residual Risks</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../PUBLIC_RELEASE_CODE_REVIEW/#recommended-cleanup-order">Recommended Cleanup Order</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../PUBLIC_RELEASE_CODE_REVIEW/#notes-for-merge-planning">Notes For Merge Planning</a>
-    </li>
-    </ul>
-                  </li>
-                  <li class="toctree-l1"><a class="reference internal" href="../STATE_AUDIT/">State Audit</a>
-    <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../STATE_AUDIT/#executive-summary">Executive Summary</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../STATE_AUDIT/#current-architecture">Current Architecture</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../STATE_AUDIT/#data-flow-current-broken">Data Flow (Current - Broken)</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../STATE_AUDIT/#csv-format">CSV Format</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../STATE_AUDIT/#state-stores-current-too-many">State Stores (Current - Too Many)</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../STATE_AUDIT/#initialization-flow">Initialization Flow</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../STATE_AUDIT/#anti-pattern-details">Anti-Pattern Details</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../STATE_AUDIT/#save-buttons">Save Buttons</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../STATE_AUDIT/#widget-collectors-widget_collectorspy">Widget Collectors (widget_collectors.py)</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../STATE_AUDIT/#key-functions-in-paramspy">Key Functions in params.py</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../STATE_AUDIT/#key-functions-in-statepy">Key Functions in state.py</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../STATE_AUDIT/#cli-parity">CLI Parity</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../STATE_AUDIT/#files-to-modify">Files to Modify</a>
-    </li>
-    </ul>
-                  </li>
               </ul>
               <ul>
                 <li class="toctree-l1"><a class="reference internal" href="../about/">About</a>
@@ -3411,7 +3483,7 @@
           </div><footer>
     <div class="rst-footer-buttons" role="navigation" aria-label="Footer Navigation">
         <a href="../self-hosted-runners/" class="btn btn-neutral float-left" title="Self-Hosted CI Runners"><span class="icon icon-circle-arrow-left"></span> Previous</a>
-        <a href="../TESTING/" class="btn btn-neutral float-right" title="Testing Reference">Next <span class="icon icon-circle-arrow-right"></span></a>
+        <a href="../docker-beaker/" class="btn btn-neutral float-right" title="Docker & Beaker Batch Runs">Next <span class="icon icon-circle-arrow-right"></span></a>
     </div>
 
   <hr/>
@@ -3442,7 +3514,7 @@
       <span><a href="../self-hosted-runners/" style="color: #fcfcfc">&laquo; Previous</a></span>
     
     
-      <span><a href="../TESTING/" style="color: #fcfcfc">Next &raquo;</a></span>
+      <span><a href="../docker-beaker/" style="color: #fcfcfc">Next &raquo;</a></span>
     
   </span>
 </div>
