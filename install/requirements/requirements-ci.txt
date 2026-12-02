@@ -16,25 +16,25 @@
 
 # Core scientific computing
 numpy==2.5.5
-pandas==3.1.1
+pandas==3.1.2
 scipy==1.18.1
 scikit-image==0.26.0
 scikit-learn==1.9.1
 
 # Image I/O
 opencv-python-headless==5.1.0.95
-bioio==3.7.1
-bioio-base==3.6.0
+bioio==4.0.1
+bioio-base==4.0.2
 bioio-nd2==3.0.0
 bioio-ome-tiff==2.0.0
 bioio-dv==2.0.0
 mrc==0.4.0
-bioio-ome-zarr==4.0.0
+bioio-ome-zarr==4.1.0
 bioio-tifffile==2.0.0
-tifffile==2026.11.16
+tifffile==2026.11.26
 imagecodecs==2026.11.11
 ImageIO==2.38.2
-nd2==0.12.0
+nd2==0.12.1
 pylibCZIrw==6.1.0
 roifile==2026.11.6
 
@@ -52,7 +52,7 @@ distributed==2026.11.0
 
 # Data handling
 h5py==3.15.1
-lxml==6.1.3
+lxml==6.2.1
 xarray==2026.9.0
 pyarrow==26.0.1
 
@@ -75,13 +75,13 @@ fire==0.7.1
 
 # Service + analytics runtime deps for critical endpoint tests
 fastapi==0.165.0
-uvicorn==0.54.0
+uvicorn==0.55.0
 duckdb==2.0.1
 
 # Interactive Data Viewer (Dash dashboard) - pywebview omitted (GUI-only, not
 # importable headless; gated behind lazy import in dashboard/launch.py).
 plotly==7.2.0
-dash==4.5.1
+dash==4.5.2
 # Polished Data Viewer UI deps (DMC 2.x / Mantine 8, icons, ag-grid table,
 # draggable/resizable panel grid). Pure-Python, importable headless so CI can
 # test the analytics helpers. Pins track install/requirements/locked/* — the
@@ -121,7 +121,7 @@ cp_measure==0.2.0
 
 # Streamlit for GUI tests (lightweight, no GPU deps)
 # Must match requirements.txt version for BFS.py import compatibility
-streamlit==1.67.0
+streamlit==1.68.0
 
 # Claude assistant (bfs2/ui/assistant): loopback MCP server + client in its tests
 mcp==2.3.0
