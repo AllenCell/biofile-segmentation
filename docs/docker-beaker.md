@@ -127,7 +127,7 @@ CUDA 13.x supports **Minor Version Compatibility**: any driver `>= 580` can run 
 | **Windows WSL2 / 580+**       | ✅ MVC    | Forward compat via MVC |
 | **Linux < 580 / Windows < 580** | ❌ | Upgrade driver required |
 
-The BFS2 Dockerfile sets `ENV NVIDIA_REQUIRE_CUDA="cuda>=13.2"` to override the base image's strict driver allowlist (which only lists 535/570/580/590 tested branches and would reject 595+ on strict evaluation). The override relies on NVIDIA's MVC guarantee so any driver ≥ 580 is accepted.
+The BFS2 Dockerfile sets `ENV NVIDIA_REQUIRE_CUDA="cuda>=13.0"` to override the base image's strict driver allowlist (which only lists 535/570/580/590 tested branches and would reject 595+ on strict evaluation). The override relies on NVIDIA's MVC guarantee so any driver ≥ 580 is accepted. It must be 13.0, not 13.2: the runtime checks it against the CUDA version the host driver reports, and a 580-series driver reports 13.0, so `cuda>=13.2` refused those hosts (including the AI Hub H200 nodes, driver 580.105.08) before the container started. An image built before this fix can be run on them by setting `NVIDIA_REQUIRE_CUDA=cuda>=13.0` in the job's environment.
 
 Check your host driver:
 ```bash
