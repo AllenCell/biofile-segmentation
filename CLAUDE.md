@@ -208,6 +208,79 @@ each worker reported the incident.
   then the full `git diff`) and verify only the assigned changes are present**; drop any leftover
   stash entries only after checking their content equals what was committed.
 
+### `import bfs2` can resolve to a DIFFERENT checkout — verify it before trusting any measurement (CRITICAL)
+The `bfs2` conda env has an **editable** install whose `.pth` points at whichever clone was
+`pip install -e`'d, not necessarily the one you are editing. `import bfs2` from any cwd outside the
+repo (a `/tmp` harness, a git worktree, the `bfs` console script) then loads the *other* tree, so a
+before/after run measures code you never changed and reports "no regression" for a fix that never ran.
+Hit repeatedly during the #740 fix round: several workers produced a full set of AFTER numbers,
+noticed `bfs2.__file__` pointed elsewhere, and had to discard and redo the run.
+- **Run every `python -m pytest` / `python -c` / `python - < script` from the repo (or worktree) root**
+  — cwd wins on `sys.path` — and print `bfs2.__file__` once per harness, asserting it starts with the
+  tree under test. `python /tmp/harness.py` does NOT do this; `python - < /tmp/harness.py` from the
+  root does.
+- **Never verify a local change through the `bfs` console script**: it resolves through the installed
+  entry point, i.e. the other checkout.
+- Check with `python -c "import bfs2; print(bfs2.__file__)"`, and `pip show bfs2 | grep -i editable`
+  to see where the install actually points.
+
+### The local env is NOT the CI env — pin-skew bugs pass here and red CI (CRITICAL)
+`install/requirements/requirements-ci.txt` pins **`pandas==3.0.5`** while `pyproject.toml` allows
+`pandas>=2.2,<4`, so a conda env sitting on 2.3.x runs different pandas than every CI job. A guard
+added in #742 passed locally and failed **both** Test (Linux) and Test (Windows):
+```python
+sorted(series.astype(str).unique())   # scene ids, one of them missing
+# pandas 2.3.3 -> ['S0', 'None']  both str, sorts fine
+# pandas 3.0.5 -> ['S0', nan]     str + float -> TypeError: '<' not supported
+```
+`astype(str)` **no longer stringifies NA in pandas 3** — it leaves a float `nan` in the array. Use
+`sorted(str(v) for v in series.unique())`, or `nunique(dropna=False)` when you are counting.
+- **Before claiming a change is green, run the touched tests against a second dependency set.** The
+  2.33.0 Windows install at `C:\dev\BFS2_<version>_3.13\BFS\.venv` carries the CI-era pins
+  (pandas 3.0.5) and is the cheapest second target — see the memory note for the WSLENV recipe.
+- **Windows filename rules bite test fixtures, not just production paths.** A fixture directory named
+  `Python -> Install` (exercising a POSIX path containing `" -> "`) is unrepresentable on Windows:
+  `>` is reserved, and `mkdir` fails with `OSError: [WinError 123] The filename, directory name, or
+  volume label syntax is incorrect`. Mark such a case `@pytest.mark.skipif(sys.platform == "win32")`
+  rather than reshaping the scenario.
+
+### A regression test that passes on the pre-fix tree is not a test — run it there first
+Non-negotiable for every new test in a fix PR: **check out the pre-fix code and watch the test fail.**
+The #742 review round shipped one that could never fail. It asserted that a genuine `predict_proba`
+error propagates instead of being swallowed, using a `random_forest` fixture — but
+`RandomForestClassifier.predict()` is implemented as `proba = self.predict_proba(X)`, so the injected
+failure raised inside `predict()`, one line *above* the branch under test, on both the fixed and the
+broken tree. Switching the fixture to `logistic_regression` (whose `predict` goes through
+`decision_function`) made it a real guard.
+- **Check what the fixture's own implementation calls** before stubbing a method on it.
+- **Use a pre-fix worktree** (`git worktree add <scratch> <base>`) whenever the module imports local
+  siblings: `git show <base>:<module> > /tmp/before.py` loads that one file, but its `from bfs2...`
+  imports still resolve to the *current* tree, so you end up testing pre-fix code against post-fix
+  dependencies and can get a false pass. The single-file copy is only safe for a self-contained
+  module whose local dependencies are unchanged.
+
+### numpy dtype promotion — two traps that silently double memory or lose labels
+- **`np.min_scalar_type()` returns an UNSIGNED dtype for every non-negative integer** (it is signed
+  only for negatives, float for floats), and label ids are always non-negative — so folding it into
+  `np.result_type()` widens signed arrays that never overflow:
+  `result_type(int16, int16, min_scalar_type(300))` is **int32**, and
+  `result_type(int64, min_scalar_type(2**32+7))` is **float64** — an integer label array turned into
+  floats. Widen only when the natural dtype cannot hold the value:
+  ```python
+  dtype = np.result_type(a.dtype, b.dtype)
+  if max_id > np.iinfo(dtype).max:
+      dtype = np.result_type(dtype, np.min_scalar_type(max_id))
+  ```
+- **A per-file property must be promoted across ALL files, never read from file 0.**
+  `omezarr_converter` took the output dtype from the first TIFF, so a tracked-mask series that starts
+  uint16 (ids still under 65535) and becomes uint32 later published a uint16 store and wrapped every
+  later id back to zero. `visualization/dask_loaders._stack_metadata` already had this right
+  (`np.promote_types` over every file); copy that. Read `tf.pages[0].dtype`, not
+  `get_tiff_metadata()` — the latter walks all 996 IFDs (2.0 s vs 12 ms per real lattice file).
+- **numpy slice assignment casts UNSAFELY and silently**: `a[box] = wider` wraps without raising, so a
+  widened crop written back into a caller's fixed-dtype volume deletes objects
+  (`65536 -> 0`). Promote the destination first.
+
 ### Branch Naming
 - **NEVER use random/auto-generated branch names** (e.g., `claude/trusting-borg`, `claude/merry-otter`, `claude/focused-faraday-0EN1C`, `claude/release-please-pr-failure-XsW8Y`)
 - Always use descriptive branch names following the PR title format: `<type>/<short-description>`
@@ -1114,6 +1187,8 @@ Before calling `gh pr merge`, verify:
   *Observed on PR #641 (2026-08-10), not documented — treat as anecdote, not contract*: a rejected `review` request bumped the stated countdown **29 → 57 minutes**; a retry **+18 min past** the stated window was still rejected while **~+41 min past** was accepted; and the summary comment's body is only rewritten when CodeRabbit *acts*, so once throttled it sits frozen at the last countdown and is **stale, not evidence** of the current state. These are why guessing from the countdown is unreliable — and why the quota check above replaces the guess entirely.
   If the quota check reports capacity and `review` is still refused, stop retrying and raise it with the user: the remedies are waiting or an org admin enabling usage-based reviews ($0.25/file), and re-requesting is neither.
 - **Force-pushing a rebase costs a full re-review — don't rebase a PR that's only waiting on CodeRabbit.** Rewritten SHAs break GitHub's incremental comparison, so the bot posts "GitHub couldn't provide a complete incremental comparison … performing a full review instead" and re-reviews every file from scratch — slower, and it spends another review against the same quota that may already be throttling you. Rebase to resolve a real conflict or to pick up required main commits; if the branch is `MERGEABLE`/`CLEAN` and you're just waiting on review, leave the SHAs alone. Corollary: after any force-push, re-verify the review with the live-body check above — prior `✅ Addressed in commit <sha>` markers now point at SHAs that no longer exist.
+- **Pushing while a review is in flight cancels it — `@coderabbitai review` then reports "Action not completed / Head commit changed" and NOTHING is reviewed.** Land your fixes, wait for the push to settle, and only then request the review; if you push again, request it again. Verify which commit was actually reviewed rather than trusting the green check: `gh api repos/<owner>/<repo>/pulls/<PR#>/reviews --jq '.[] | select(.user.login=="coderabbitai[bot]") | "\(.submitted_at) \(.state) on \(.commit_id[0:8])"'` — the newest entry must name the current head.
+- **Expect several rounds on one thread, each narrower than the last.** On #742 the bot re-raised the same defect class four times as the fix tightened (custom identifier excluded from features -> also guard `normalize()` -> also guard `impute_missing()` -> also guard when feature selection later drops the column). Each round was a real hole. Read the new comment as a *different* case, not a repeat, before replying "already fixed".
 
 Skipping this is how a PR ends up with an unfixed bug shipped to main and a follow-up "fix(...): address CodeRabbit findings from #N" PR. Don't do this. If the user says "merge it", check the above first; if anything is open, surface it and ask.
 
