@@ -342,6 +342,93 @@ class TestDetectMitosisByVolume:
         assert result == 0
 
 
+def _established(label_id: int, centroid: tuple[float, float, float], area: int, track_id: int, last_t: int):
+    """A nucleus with a steady history through ``last_t``; returns the track (last element = the frame at ``last_t``)."""
+    return [_make_nucleus(label_id, t, centroid, area=area, track_id=track_id) for t in range(1, last_t + 1)]
+
+
+def _condensing_mother_frames():
+    """Track 1 (interphase 1000, condensed to 300 at t5) among six steady 1000-voxel nuclei, at t5 and t6."""
+    mother_track = _established(1, (10.0, 100.0, 100.0), 1000, 1, 4)
+    mother = _make_nucleus(1, 5, (10.0, 100.0, 100.0), area=300, track_id=1)
+    mother_track.append(mother)
+    tracks: dict[int, list[Nucleus]] = {1: mother_track}
+    prev, curr = [mother], []
+    for i in range(2, 8):
+        track = _established(i, (10.0, 200.0 + i * 30, 200.0), 1000, i, 6)
+        tracks[i] = track
+        prev.append(track[4])
+        curr.append(track[5])
+    return tracks, mother, prev, curr
+
+
+@pytest.mark.unit
+def test_detect_mitosis_by_volume_never_divides_a_mother_that_continues_into_a_neighbour():
+    """A condensed mother still on her own track plus an established neighbour is not a division.
+
+    The detector used to take the two nearest nuclei whoever they were: on the Figure 5 lattice
+    series 25 of its 26 calls were the mother's own continuation plus an established neighbour,
+    mostly one to five frames before the real division, which cut the neighbour's track.
+    """
+    from bfs2.tracking.mitosis_detection import detect_mitosis_by_volume
+
+    tracks, mother, prev, curr = _condensing_mother_frames()
+    continuation = _make_nucleus(1, 6, (10.0, 95.0, 100.0), area=500, track_id=1)
+    tracks[1].append(continuation)
+    neighbour_track = _established(30, (10.0, 108.0, 100.0), 500, 30, 6)
+    tracks[30] = neighbour_track
+    neighbour = neighbour_track[-1]
+    prev.append(neighbour_track[-2])
+    curr += [continuation, neighbour]
+
+    assert detect_mitosis_by_volume(prev, curr, tracks, {}, [100], avg_diameter=20.0, z_scale=1.0) == 0
+    assert mother.children_ids == []
+    assert neighbour.track_id == 30 and neighbour.parent_id is None and tracks[30][-1] is neighbour
+
+
+@pytest.mark.unit
+def test_detect_mitosis_by_volume_leaves_a_mother_that_continues_undivided_beside_two_newborns():
+    """A mother still on her own track is not divided, even with two newborns beside her.
+
+    Dividing her would give a track that both continues and has two daughters. She is either
+    still condensing or a continuation-plus-newborn split, which detect_division_by_splitting decides.
+    """
+    from bfs2.tracking.mitosis_detection import detect_mitosis_by_volume
+
+    tracks, mother, prev, curr = _condensing_mother_frames()
+    continuation = _make_nucleus(1, 6, (10.0, 100.0, 100.0), area=300, track_id=1)
+    tracks[1].append(continuation)
+    d1 = _make_nucleus(10, 6, (10.0, 92.0, 100.0), area=500, track_id=20)
+    d2 = _make_nucleus(11, 6, (10.0, 108.0, 100.0), area=500, track_id=21)
+    tracks[20], tracks[21] = [d1], [d2]
+    curr += [continuation, d1, d2]
+
+    assert detect_mitosis_by_volume(prev, curr, tracks, {}, [100], avg_diameter=20.0, z_scale=1.0) == 0
+    assert mother.children_ids == []
+    assert d1.parent_id is None and d2.parent_id is None
+
+
+@pytest.mark.unit
+def test_detect_mitosis_by_volume_takes_newborn_daughters_past_a_nearer_neighbour():
+    """The daughters are the two newborn tracks, not the established neighbour sitting closer to the mother."""
+    from bfs2.tracking.mitosis_detection import detect_mitosis_by_volume
+
+    tracks, mother, prev, curr = _condensing_mother_frames()
+    neighbour_track = _established(30, (10.0, 103.0, 100.0), 500, 30, 6)
+    tracks[30] = neighbour_track
+    neighbour = neighbour_track[-1]
+    prev.append(neighbour_track[-2])
+    d1 = _make_nucleus(10, 6, (10.0, 92.0, 100.0), area=500, track_id=20)
+    d2 = _make_nucleus(11, 6, (10.0, 110.0, 100.0), area=500, track_id=21)
+    tracks[20], tracks[21] = [d1], [d2]
+    curr += [neighbour, d1, d2]
+
+    assert detect_mitosis_by_volume(prev, curr, tracks, {}, [100], avg_diameter=20.0, z_scale=1.0) == 1
+    assert d1.parent_id == 1 and d2.parent_id == 1
+    assert sorted(mother.children_ids) == sorted([d1.track_id, d2.track_id])
+    assert neighbour.track_id == 30 and neighbour.parent_id is None and tracks[30][-1] is neighbour
+
+
 @pytest.mark.unit
 class TestEstimateNormalVolume:
     """Tests for _estimate_normal_volume helper."""
