@@ -318,6 +318,26 @@ def test_plugins_stage_checkpoints_nothing_when_none_selected(tmp_path, capsys):
 
 
 @pytest.mark.unit
+def test_a_stale_checkpoint_that_cannot_be_removed_fails_its_stage_not_the_batch(tmp_path, monkeypatch, capsys):
+    """A failed marker removal is that stage's failure: the stage does not run, the next one does."""
+    import bfs2.utils.checkpoint as checkpoint_module
+
+    real_remove = checkpoint_module.remove_checkpoint
+
+    def refuse_for_features(output_dir, stage, file_stem):
+        if stage == "features":
+            raise PermissionError("marker is read-only")
+        return real_remove(output_dir, stage, file_stem)
+
+    monkeypatch.setattr(checkpoint_module, "remove_checkpoint", refuse_for_features)
+    code, calls, _out = _run(tmp_path, monkeypatch, "features,track", n_files=2)
+
+    assert code == 1
+    assert _counts(calls) == {"track": 1}
+    assert "could not remove the previous features checkpoint" in capsys.readouterr().out
+
+
+@pytest.mark.unit
 def test_editing_params_invalidates_the_checkpoint(tmp_path, monkeypatch):
     """A checkpoint recorded under different params must not skip the stage.
 
@@ -403,3 +423,196 @@ def test_shared_input_params_invalidate_every_stage(tmp_path, monkeypatch):
 
     cli.batch(str(params), str(filelist), stages="segment,track", output_dir=str(out), gpu=False)
     assert _counts(calls) == {"segment": 1, "track": 1}
+
+
+def _windowed_list(tmp_path: Path, tp_end: int) -> tuple[Path, Path, Path]:
+    """A recipe-shaped one-row file list: one file, one scene, timepoints 1..tp_end."""
+    params = tmp_path / "configs" / "processing_parameters.csv"
+    ensure_default_params(params)
+    raw = tmp_path / "lattice.czi"
+    raw.write_bytes(b"")
+    filelist = tmp_path / "paths_csv" / "file_list.csv"
+    filelist.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame({"path": [str(raw)], "selected": [True], "tp_start": [1], "tp_end": [tp_end], "scene": [0]}).to_csv(
+        filelist, index=False
+    )
+    return params, filelist, tmp_path / "project"
+
+
+_WINDOWED_STAGES = "preprocess,segment,features,track"
+
+
+@pytest.mark.unit
+def test_wider_timepoint_range_reruns_the_project_scoped_stages(tmp_path, monkeypatch):
+    """Widening a row from T1-T30 to T1-T300 (same file, scene and file-list path) re-ran
+    preprocess and segment on all 300 timepoints, while features and track keyed only
+    on the stems and the global params, reported SKIPPED and kept the 30-frame results.
+
+    The list is edited in place: two differently named lists already differ in
+    ``file_list_csv``, which batch() hashes for every stage.
+    """
+    params, filelist, out = _windowed_list(tmp_path, tp_end=30)
+    cli = BFS2CLI()
+    calls: list[dict] = []
+    monkeypatch.setattr(cli, "_run_batch_pipeline", lambda **kw: (calls.append(kw), {"success": True})[1])
+
+    assert cli.batch(str(params), str(filelist), stages=_WINDOWED_STAGES, output_dir=str(out), gpu=False) == 0
+    df = pd.read_csv(filelist)
+    df["tp_end"] = [300]
+    df.to_csv(filelist, index=False)
+    calls.clear()
+    assert cli.batch(str(params), str(filelist), stages=_WINDOWED_STAGES, output_dir=str(out), gpu=False) == 0
+
+    assert _counts(calls) == {"preprocess": 1, "segment": 1, "features": 1, "track": 1}
+
+
+@pytest.mark.unit
+def test_identical_rerun_with_a_timepoint_range_still_skips_every_stage(tmp_path, monkeypatch):
+    params, filelist, out = _windowed_list(tmp_path, tp_end=30)
+    cli = BFS2CLI()
+    calls: list[dict] = []
+    monkeypatch.setattr(cli, "_run_batch_pipeline", lambda **kw: (calls.append(kw), {"success": True})[1])
+
+    assert cli.batch(str(params), str(filelist), stages=_WINDOWED_STAGES, output_dir=str(out), gpu=False) == 0
+    calls.clear()
+    assert cli.batch(str(params), str(filelist), stages=_WINDOWED_STAGES, output_dir=str(out), gpu=False) == 0
+
+    assert calls == [], "an unchanged rerun must resume every stage"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("column", "first", "second"), [("crop_z_min", 3, 7), ("channels", "0", "0,1")])
+def test_other_row_selections_rerun_the_project_scoped_stages(tmp_path, monkeypatch, column, first, second):
+    params, filelist, out = _project(tmp_path, n_files=2)
+    cli = BFS2CLI()
+    calls: list[dict] = []
+    monkeypatch.setattr(cli, "_run_batch_pipeline", lambda **kw: (calls.append(kw), {"success": True})[1])
+
+    df = pd.read_csv(filelist)
+    df[column] = [first, first]
+    df.to_csv(filelist, index=False)
+    assert cli.batch(str(params), str(filelist), stages="features,track", output_dir=str(out), gpu=False) == 0
+    df[column] = [first, second]
+    df.to_csv(filelist, index=False)
+    calls.clear()
+    assert cli.batch(str(params), str(filelist), stages="features,track", output_dir=str(out), gpu=False) == 0
+
+    assert _counts(calls) == {"features": 1, "track": 1}
+
+
+@pytest.mark.unit
+def test_a_file_list_without_row_selections_keeps_its_project_checkpoint(tmp_path, monkeypatch):
+    """Upgrading must not re-run finished project stages: a marker written before the
+    row selection entered the key (stems + global params only) is still honoured."""
+    from bfs2.cli import _batch_checkpoint_stem, _params_config_hash, _project_checkpoint_stem
+    from bfs2.config.params_io import load_params_csv
+
+    params, filelist, out = _project(tmp_path, n_files=3)
+    # batch() points these at the file list before hashing.
+    global_params = {
+        **load_params_csv(params),
+        "input_mode": "CSV File of Paths",
+        "file_list_csv": str(filelist),
+        "raw": str(filelist),
+    }
+    infos = [{"checkpoint_stem": _batch_checkpoint_stem(f"pos{i:03d}", "0")} for i in range(3)]
+    for stage in ("features", "track"):
+        write_checkpoint(
+            out, stage, _project_checkpoint_stem(infos), config_hash=_params_config_hash(global_params, stage)
+        )
+
+    cli = BFS2CLI()
+    calls: list[dict] = []
+    monkeypatch.setattr(cli, "_run_batch_pipeline", lambda **kw: (calls.append(kw), {"success": True})[1])
+    assert cli.batch(str(params), str(filelist), stages="features,track", output_dir=str(out), gpu=False) == 0
+
+    assert calls == []
+
+
+@pytest.mark.unit
+def test_project_config_hash_scopes_row_overrides_like_the_per_file_stages():
+    """A row value counts for a stage exactly when the same value in the CSV would, so a
+    denoise-only override (const_ch*) leaves features and track keyed as before."""
+    from bfs2.cli import _params_config_hash, _project_config_hash
+
+    params = {"voxel_xy_um": "0.145", "track_max_gap_dist": "5.0"}
+    plain = [{"checkpoint_stem": "a_S0", "row_overrides": {}}, {"checkpoint_stem": "b_S0"}]
+    denoise_only = [{"checkpoint_stem": "a_S0", "row_overrides": {"const_ch0_out_min": "120"}}]
+    windowed = [{"checkpoint_stem": "a_S0", "row_overrides": {"tp_start": "1", "tp_end": "30"}}]
+
+    for stage in PROJECT_SCOPED_STAGES:
+        assert _project_config_hash(params, plain, stage) == _params_config_hash(params, stage)
+        assert _project_config_hash(params, denoise_only, stage) == _params_config_hash(params, stage)
+        assert _project_config_hash(params, windowed, stage) != _params_config_hash(params, stage)
+
+
+@pytest.mark.unit
+def test_a_project_stage_after_an_upstream_failure_is_not_checkpointed(tmp_path, monkeypatch):
+    """Preprocess failed for the widened row, so features and track ran on its old
+    T1-T30 outputs. Checkpointing that pass under the run's hash certified T1-T300 as
+    done, and the retry that finished preprocess and segment then skipped both."""
+    params, filelist, out = _windowed_list(tmp_path, tp_end=30)
+    cli = BFS2CLI()
+    calls: list[dict] = []
+    failing = {"preprocess"}
+
+    def fake_run_batch_pipeline(**kwargs):
+        calls.append(kwargs)
+        return False if kwargs["stages"][0] in failing else {"success": True}
+
+    monkeypatch.setattr(cli, "_run_batch_pipeline", fake_run_batch_pipeline)
+    failing.clear()
+    assert cli.batch(str(params), str(filelist), stages=_WINDOWED_STAGES, output_dir=str(out), gpu=False) == 0
+
+    df = pd.read_csv(filelist)
+    df["tp_end"] = [300]
+    df.to_csv(filelist, index=False)
+    failing.add("preprocess")
+    calls.clear()
+    assert cli.batch(str(params), str(filelist), stages=_WINDOWED_STAGES, output_dir=str(out), gpu=False) == 1
+    # The project stages still run on what exists, as before; only their marker is withheld.
+    assert _counts(calls) == {"preprocess": 1, "features": 1, "track": 1}
+
+    failing.clear()
+    calls.clear()
+    assert cli.batch(str(params), str(filelist), stages=_WINDOWED_STAGES, output_dir=str(out), gpu=False) == 0
+    assert _counts(calls) == {"preprocess": 1, "segment": 1, "features": 1, "track": 1}
+
+
+@pytest.mark.unit
+def test_a_withheld_project_stage_drops_the_previous_selections_checkpoint(tmp_path, monkeypatch):
+    """Both rows were widened from T1-T30 to T1-T300 and pos001's preprocess failed, so
+    features and track re-ran over pos000's T1-T300 masks with their marker withheld.
+    The T1-T30 marker stayed in place, and restoring T1-T30 matched it: both stages were
+    skipped while their outputs still held the T1-T300 pass."""
+    params, filelist, out = _project(tmp_path, n_files=2)
+    cli = BFS2CLI()
+    calls: list[dict] = []
+    failing: set[tuple[str, str]] = set()
+
+    def fake_run_batch_pipeline(**kwargs):
+        calls.append(kwargs)
+        stage = kwargs["stages"][0]
+        return False if (stage, Path(kwargs["input_path"]).stem) in failing else {"success": True}
+
+    monkeypatch.setattr(cli, "_run_batch_pipeline", fake_run_batch_pipeline)
+
+    def run_with(tp_end: int) -> int:
+        df = pd.read_csv(filelist)
+        df["tp_start"] = [1, 1]
+        df["tp_end"] = [tp_end, tp_end]
+        df.to_csv(filelist, index=False)
+        calls.clear()
+        return cli.batch(str(params), str(filelist), stages=_WINDOWED_STAGES, output_dir=str(out), gpu=False)
+
+    assert run_with(30) == 0
+    failing.add(("preprocess", "pos001"))
+    assert run_with(300) == 1
+    assert _counts(calls) == {"preprocess": 2, "segment": 1, "features": 1, "track": 1}
+    for stage in ("features", "track"):
+        assert not list((out / ".checkpoints" / stage).glob("*.done")), f"{stage} kept the T1-T30 marker"
+
+    failing.clear()
+    assert run_with(30) == 0
+    # pos001 never got past its T1-T30 preprocess and segment markers, so only pos000 re-runs those.
+    assert _counts(calls) == {"preprocess": 1, "segment": 1, "features": 1, "track": 1}

@@ -9,6 +9,7 @@ Lines: 690-2090
 """
 
 import importlib.util
+import inspect
 import json
 import logging
 import math
@@ -545,6 +546,34 @@ class NucleusTracker:
         self.daughter_max_distance_factor = float(daughter_max_distance_factor)
         self.daughter_volume_ratio_max = float(daughter_volume_ratio_max)
         self.min_track_length_for_mitosis = int(min_track_length_for_mitosis)
+        # The sliding-window path (global_window > 0, the registry default) never sets
+        # avg_diameter, so detect_mitosis_by_volume, the only reader of the four settings
+        # below, never runs there: its divisions come from swap_if_better,
+        # detect_division_by_splitting and the corrective passes, and its gates are based
+        # on the search radius. Setting avg_diameter on that path was measured on the
+        # Figure 5 lattice series (T100-T299) and regressed it from 106/106 confirmed
+        # divisions with 1 false call to 83/106 with 4: the volume detector reads a
+        # mother's prophase condensation as a division a frame or more early and takes an
+        # established neighbour as the second daughter. So the path stays as it is and
+        # says when a setting the caller changed will not apply.
+        if self.global_window > 0 and self.enable_mitosis:
+            defaults = inspect.signature(NucleusTracker.__init__).parameters
+            ignored = [
+                f"track_{name}={getattr(self, name)}"
+                for name in (
+                    "mitosis_volume_percentile",
+                    "daughter_max_distance_factor",
+                    "daughter_volume_ratio_max",
+                    "min_track_length_for_mitosis",
+                )
+                if getattr(self, name) != defaults[name].default
+            ]
+            if ignored:
+                logger.warning(
+                    f"{', '.join(ignored)} will not apply: volume-based mitosis detection runs only "
+                    f"with track_global_window 0, and this run uses the sliding-window tracker "
+                    f"(track_global_window {self.global_window})."
+                )
         self.enable_division_splitting = bool(enable_division_splitting)
         self.link_max_volume_ratio = float(link_max_volume_ratio)
         # s(t)/s(t-1) of every continuation linked so far: the acquisition's signal noise,
@@ -1067,7 +1096,8 @@ class NucleusTracker:
         """
         self.window_timepoints.append(timepoint)
 
-        # First frame in window
+        # First frame in window. avg_diameter is deliberately left unset on this path
+        # (see the measured regression noted in __init__).
         if len(self.window_timepoints) == 1:
             for n in current_nuclei:
                 if n.track_id is None:

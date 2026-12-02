@@ -12,6 +12,7 @@ from bfs2.utils.checkpoint import (
     clear_checkpoints,
     has_checkpoint,
     read_checkpoint,
+    remove_checkpoint,
     write_checkpoint,
 )
 
@@ -185,3 +186,21 @@ class TestConfigHashStaleness:
     def test_caller_without_a_hash_ignores_the_recorded_one(self, tmp_path: Path):
         write_checkpoint(tmp_path, "track", "f1", config_hash="abc123")
         assert has_checkpoint(tmp_path, "track", "f1") is True
+
+
+@pytest.mark.unit
+class TestRemoveCheckpoint:
+    """Removing one marker leaves its siblings alone."""
+
+    def test_remove_existing(self, tmp_path: Path):
+        write_checkpoint(tmp_path, "features", "f1", config_hash="abc")
+        write_checkpoint(tmp_path, "features", "f2", config_hash="abc")
+        write_checkpoint(tmp_path, "track", "f1", config_hash="abc")
+
+        assert remove_checkpoint(tmp_path, "features", "f1") is True
+        assert not has_checkpoint(tmp_path, "features", "f1")
+        assert has_checkpoint(tmp_path, "features", "f2")
+        assert has_checkpoint(tmp_path, "track", "f1")
+
+    def test_remove_missing(self, tmp_path: Path):
+        assert remove_checkpoint(tmp_path, "features", "f1") is False
