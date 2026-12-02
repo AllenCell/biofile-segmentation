@@ -1,11 +1,11 @@
-# Third-party software notices — BFS2 2.36.0
+# Third-party software notices — BFS2 2.37.0
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
-Generated: 2026-10-08  
+Generated: 2026-10-09  
 Third-party packages: **259**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=259 sha256=e292b69db3bc732574172c34e08daec925e24862ed712a8f7943a55b0d4d0a38 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=259 sha256=540756ed96799baead58c5c8f602deb9398efd230c1fb337d628fc08eef59929 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -196,7 +196,7 @@ release, it will be provided on request.
 - psutil 7.2.2 — <https://github.com/giampaolo/psutil>
 - psygnal 0.16.1 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/psygnal>
 - pyconify 0.2.1 — <https://github.com/pyapp-kit/pyconify>
-- pycparser 3.1 — <https://github.com/eliben/pycparser>
+- pycparser 3.11 — <https://github.com/eliben/pycparser>
 - python-dotenv 1.2.4 — <https://github.com/theskumar/python-dotenv>
 - pyzmq 27.2.0 — <https://pyzmq.readthedocs.org>
 - resource-backed-dask-array 0.1.0 — <https://github.com/tlambert03/resource-backed-dask-array>
@@ -24964,7 +24964,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### pycparser 3.1 — licenses/LICENSE
+### pycparser 3.11 — licenses/LICENSE
 
 ```text
 pycparser -- A C parser in Python
