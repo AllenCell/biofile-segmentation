@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8" />
     <meta http-equiv="X-UA-Compatible" content="IE=edge" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="author" content="BFS2 Development Team" /><link rel="canonical" href="https://allencell.github.io/biofile-segmentation/dev/workflows/training/labelfree-finetune-cell/" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="author" content="Derek Thirstrup" /><link rel="canonical" href="https://allencell.github.io/biofile-segmentation/dev/workflows/training/labelfree-finetune-cell/" />
       <link rel="shortcut icon" href="../../../img/favicon.ico" />
     <title>Label-free fine-tune — cell (ACM v2) - BFS2 Documentation</title>
     <link rel="stylesheet" href="../../../css/theme.css" />
@@ -94,6 +94,10 @@
     <li class="toctree-l2"><a class="reference internal" href="../../../installation/#installation-overview">Installation Overview</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../../installation/#standalone-installer-recommended">Standalone Installer (Recommended)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#windows-unblock-the-download-if-the-build-is-unsigned">Windows: unblock the download if the build is unsigned</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../../installation/#optional-zeiss-czi-plugin-support">Optional: Zeiss CZI plugin support</a>
         <ul>
@@ -214,6 +218,48 @@
     <li class="toctree-l2"><a class="reference internal" href="../../../installation/#uninstalling">Uninstalling</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../../installation/#support">Support</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../../code-signing/">Code Signing and SmartScreen</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../../code-signing/#the-failure-this-exists-to-fix">The failure this exists to fix</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../code-signing/#immediate-workaround-for-testers">Immediate workaround for testers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../code-signing/#if-unblocking-does-not-help">If unblocking does not help</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../code-signing/#1-version-resource-automatic">1. Version resource (automatic)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../code-signing/#2-obtaining-a-certificate">2. Obtaining a certificate</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../code-signing/#it-has-to-go-through-the-institute-not-an-individual">It has to go through the institute, not an individual</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../code-signing/#ask-it-two-questions-first">Ask IT two questions first</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../code-signing/#route-a-azure-artifact-signing-public-trust">Route A — Azure Artifact Signing, Public Trust</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../code-signing/#route-b-app-control-wdac-on-managed-machines">Route B — App Control / WDAC on managed machines</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../code-signing/#route-c-ev-certificate-on-a-cloud-hsm">Route C — EV certificate on a cloud HSM</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../code-signing/#what-not-to-buy">What not to buy</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../code-signing/#3-authenticode-signing-needs-a-certificate">3. Authenticode signing (needs a certificate)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../code-signing/#option-a-pfx-certificate">Option A — PFX certificate</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../code-signing/#option-b-azure-artifact-signing">Option B — Azure Artifact Signing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../code-signing/#verifying-a-signed-build">Verifying a signed build</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../code-signing/#reputation-and-what-signing-does-not-fix">Reputation, and what signing does not fix</a>
     </li>
     </ul>
                   </li>
@@ -764,6 +810,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-nuclei/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-nuclei/#best-result-n_l1gb_nogate">Best result — n_l1gb_nogate</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-nuclei/#data-requirements-what-we-learned-actually-works">Data requirements (what we learned actually works)</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-nuclei/#project-layout-the-trainer-autodiscovers">Project layout the trainer autodiscovers</a>
@@ -772,7 +820,11 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-nuclei/#choosing-the-loss-function-read-this-before-anything-fancy">Choosing the loss function (read this before anything fancy)</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-nuclei/#the-per-tile-cnr-gate-loses-for-nuclei-at-min4-and-longer-training-does-not-fix-it">The per-tile CNR gate LOSES for nuclei at min=4 — and longer training does not fix it</a>
+    <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-nuclei/#the-per-tile-cnr-gate-is-neutral-for-nuclei-and-the-threshold-is-what-matters">The per-tile CNR gate is neutral for nuclei — and the threshold is what matters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-nuclei/#how-many-stacks-do-you-actually-need-the-knee-is-16">How many stacks do you actually need? The knee is ~16</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-nuclei/#making-the-mitotic-cell-visible-the-2026-09-sweep">Making the mitotic cell visible — the 2026-09 sweep</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-nuclei/#mask-size-vs-volumetric-accuracy-cellprob_threshold">Mask size vs volumetric accuracy: cellprob_threshold</a>
     </li>
@@ -808,6 +860,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="#best-result-and-it-depends-which-metric-you-need">Best result — and it depends which metric you need</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="#data-requirements-transfers-from-the-nuclei-experiments">Data requirements (transfers from the nuclei experiments)</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#project-layout-the-trainer-autodiscovers">Project layout the trainer autodiscovers</a>
@@ -827,6 +881,8 @@
     <li class="toctree-l3"><a class="reference internal" href="#the-out_max_percentile-lever-lower-it-dont-raise-it">The out_max_percentile lever — LOWER it, don't raise it</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#the-per-tile-cnr-gate-wins-for-cell-and-it-is-the-new-recommended-default">The per-tile CNR gate WINS for cell — and it is the new recommended default</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#how-many-stacks-see-the-nuclei-page">How many stacks? See the nuclei page</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#cell-specific-dependency-note">Cell-specific dependency note</a>
     </li>
@@ -3002,6 +3058,91 @@
 <li>With <code>--seg-eval</code>, an <strong>instance-level</strong> accuracy report on the held-out volumes (<code>accuracy_vs_iou.csv</code>) using the project's cell Cellpose model.</li>
 <li>A <strong>raw vs preprocessed</strong> comparison telling you whether z-attenuation is a training-data or preprocessing-pipeline property for your scope.</li>
 </ul>
+<p><a id="best-result"></a></p>
+<h2 id="best-result-and-it-depends-which-metric-you-need">Best result — and it depends which metric you need<a class="headerlink" href="#best-result-and-it-depends-which-metric-you-need" title="Permanent link">&para;</a></h2>
+<p>Cell has <strong>two</strong> winners from the 2026-08 sweep, and they are not the same run. Both are scored on
+the same pinned holdout; the difference is the loss/gate recipe versus the white point used at
+scoring time.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>run</th>
+<th>AP@0.5</th>
+<th>AP@0.75</th>
+<th>mAP 0.5:0.9</th>
+<th>detected</th>
+<th>mean IoU</th>
+<th>Pearson</th>
+<th>wall-clock</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>best boundaries</strong></td>
+<td><code>c_l1gbdice_tilegate</code> @ 99.5</td>
+<td>0.6790</td>
+<td><strong>0.2081</strong></td>
+<td>0.3455</td>
+<td>80.1%</td>
+<td><strong>0.6046</strong></td>
+<td><strong>0.7312</strong></td>
+<td>8.96 h</td>
+</tr>
+<tr>
+<td><strong>best overall / detection</strong></td>
+<td><code>c_l1gbdice_nogate</code> re-scored @ <strong>97</strong></td>
+<td><strong>0.7155</strong></td>
+<td>0.1937</td>
+<td><strong>0.3556</strong></td>
+<td><strong>81.8%</strong></td>
+<td>0.6046</td>
+<td>0.7262</td>
+<td>8.54 h + 2 min re-score</td>
+</tr>
+</tbody>
+</table>
+<p>Take the <strong>per-tile gate</strong> run when boundary fidelity is what you need (AP@0.75 is cell's weak
+axis). Take the <strong>97 white point</strong> when you want detection and the best average.</p>
+<p><img alt="AP against IoU threshold for the best nuclei and best cell runs; cell falls from 0.679 at IoU 0.5 to 0.208 at 0.75" src="../assets/labelfree-sweep-2026-08/ap-vs-iou-best.png" /></p>
+<p>Cell finds its objects nearly as well as nuclei (AP@0.5 0.679 vs 0.729) and then loses them fast as
+the threshold tightens — the curve <em>is</em> the boundary problem, and it is why <code>l1grad_boundary +
+dice</code> is worth far more here (+61% mAP, AP@0.75 3.7×) than the ~1% it buys for nuclei.</p>
+<p><img alt="AP against out_max_percentile; AP@0.75 peaks at 97 and falls off in both directions while AP@0.5 keeps rising toward 95" src="../assets/labelfree-sweep-2026-08/whitepoint-cell.png" /></p>
+<p>An inverted U peaking at <strong>97</strong>, worth +0.0142 AP@0.75 (+7.9%) over 99.5 <strong>for the price of one
+re-score, no retraining</strong>. Note the two curves disagree: AP@0.5 keeps improving down to 95 while
+AP@0.75 turns over at 97, because harder clipping makes objects brighter and blobbier — easier to
+find, harder to delineate.</p>
+<h3 id="the-exact-recipe-the-boundary-best-run">The exact recipe (the boundary-best run)<a class="headerlink" href="#the-exact-recipe-the-boundary-best-run" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="w">  </span>--project-dirs<span class="w"> </span>/mnt/f/no_batch_norm_trainingset,/mnt/f/CAAX_FineTuning<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">  </span>--init<span class="w"> </span>.../models/labelfree/Nikon_40x_WI_case1/cell/epoch_707.ckpt<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="w">  </span>--compartment<span class="w"> </span>cell<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="w">  </span>--fl-source<span class="w"> </span>BROffsetCorrected_AttenuationCorrected_Denoised_Crop<span class="w"> </span>--use-aligned<span class="w"> </span>auto<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="w">  </span>--input-suffix<span class="w"> </span>_input.tif<span class="w"> </span>--target-suffix<span class="w"> </span>_target.tif<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="w">  </span>--model-name<span class="w"> </span>c_l1gbdice_tilegate<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="w">  </span>--loss<span class="w"> </span>l1grad_boundary<span class="w"> </span>--grad-weight<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span>--grad-z-weight<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="w">  </span>--boundary-weight-alpha<span class="w"> </span><span class="m">3</span>.0<span class="w"> </span>--boundary-weight-sigma<span class="w"> </span><span class="m">2</span>.0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="w">  </span>--dice-weight<span class="w"> </span><span class="m">0</span>.3<span class="w"> </span>--tversky-alpha<span class="w"> </span><span class="m">0</span>.3<span class="w"> </span>--tversky-beta<span class="w"> </span><span class="m">0</span>.7<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="w">  </span>--dice-foreground-pctl<span class="w"> </span><span class="m">70</span>.0<span class="w"> </span>--tversky-gate<span class="w"> </span>mask<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="w">  </span>--tile-cnr-gate<span class="w"> </span>True<span class="w"> </span>--tile-cnr-min<span class="w"> </span><span class="m">2</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="w">  </span>--patch-sampling<span class="w"> </span>tile<span class="w"> </span>--tile-overlap<span class="w"> </span><span class="m">0</span><span class="w"> </span>--batch-size<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="w">  </span>--n-epochs<span class="w"> </span><span class="m">100</span><span class="w"> </span>--learning-rate<span class="w"> </span><span class="m">0</span>.0001<span class="w"> </span>--weight-decay<span class="w"> </span><span class="m">0</span>.0001<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="w">  </span>--lr-schedule<span class="w"> </span>cosine<span class="w"> </span>--warmup-frac<span class="w"> </span><span class="m">0</span>.04<span class="w"> </span>--lr-peak<span class="w"> </span><span class="m">0</span>.0002<span class="w"> </span>--min-lr-ratio<span class="w"> </span><span class="m">0</span>.005<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="w">  </span>--augment<span class="w"> </span>True<span class="w"> </span>--aug-gamma<span class="w"> </span><span class="m">0</span>.9,1.5<span class="w"> </span>--aug-flip<span class="w"> </span>True<span class="w"> </span>--aug-rot90<span class="w"> </span>True<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="w">  </span>--oversample-fraction<span class="w"> </span><span class="m">0</span>.3<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="w">  </span>--early-stop-patience<span class="w"> </span><span class="m">10</span><span class="w"> </span>--early-stop-min-delta<span class="w"> </span><span class="m">0</span>.0001<span class="w"> </span>--eval-every-n-epochs<span class="w"> </span><span class="m">2</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="w">  </span>--overlap<span class="w"> </span><span class="m">0</span>.25<span class="w"> </span>--sw-batch-size<span class="w"> </span><span class="m">4</span><span class="w"> </span>--gpu-resident-stacks<span class="w"> </span>True<span class="w"> </span>--prefetch<span class="w"> </span>True<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a><span class="w">  </span>--gpu<span class="w"> </span>True<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">1</span><span class="w"> </span>--seed<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a><span class="w">  </span>--seg-eval<span class="w"> </span>True<span class="w"> </span>--seg-eval-out-max-percentile<span class="w"> </span><span class="m">99</span>.5<span class="w">   </span><span class="c1"># then re-score at 97</span>
+</code></pre></div>
+<p>Note the cell checkpoint's <code>roi_size</code> is <code>[16,256,256]</code> — <strong>leave it alone</strong>; overriding it to the
+nuclei geometry was tested at a matched crop budget and gained nothing.</p>
+<blockquote>
+<p><strong>The obvious next run has not been done:</strong> the per-tile gate and the 97 white point are
+independent — one is a training flag, the other a scoring flag — so <code>c_l1gbdice_tilegate</code>
+re-scored at 97 should beat both rows above. It costs one re-score and no training.</p>
+</blockquote>
 <h2 id="data-requirements-transfers-from-the-nuclei-experiments">Data requirements (transfers from the nuclei experiments)<a class="headerlink" href="#data-requirements-transfers-from-the-nuclei-experiments" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -3034,15 +3175,15 @@
 </tbody>
 </table>
 <h2 id="project-layout-the-trainer-autodiscovers">Project layout the trainer autodiscovers<a class="headerlink" href="#project-layout-the-trainer-autodiscovers" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>/path/to/project/
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>├── configs/processing_parameters.csv   # cyto_channel_index, nuclei_channel_index, bf_channel_index, voxel_z_um, seg_model_cyto
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>├── preprocessed/
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>│   ├── Raw_Crop/                        # --fl-source raw  → cropped-but-otherwise-raw fluorescence
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>│   │   ├── S0/  S0_C0.tif  S0_C1.tif  …
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>│   │   └── S1/  …
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>│   └── BROffsetCorrected_AttenuationCorrected_Denoised_Crop/   # --fl-source preprocessed
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>│       └── …
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>└── segmented/                           # gold masks: --seg-eval / oversample / l1(grad)_boundary / tversky-gate
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>/path/to/project/
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>├── configs/processing_parameters.csv   # cyto_channel_index, nuclei_channel_index, bf_channel_index, voxel_z_um, seg_model_cyto
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>├── preprocessed/
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>│   ├── Raw_Crop/                        # --fl-source raw  → cropped-but-otherwise-raw fluorescence
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>│   │   ├── S0/  S0_C0.tif  S0_C1.tif  …
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>│   │   └── S1/  …
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>│   └── BROffsetCorrected_AttenuationCorrected_Denoised_Crop/   # --fl-source preprocessed
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>│       └── …
+<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a>└── segmented/                           # gold masks: --seg-eval / oversample / l1(grad)_boundary / tversky-gate
 </code></pre></div>
 <ul>
 <li><strong>Input</strong> channel = <code>bf_channel_index</code> (brightfield/DIC). <strong>Target</strong> channel = <code>cyto_channel_index</code> (fluorescent membrane/cytoplasm).</li>
@@ -3050,27 +3191,26 @@
 <li>Multiple <code>--project-dirs</code> are pooled, then split by <code>--test-split</code> (<code>--seed</code> makes the split deterministic).</li>
 </ul>
 <h2 id="quick-start-the-recommended-recipe">Quick start — the recommended recipe<a class="headerlink" href="#quick-start-the-recommended-recipe" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span>--project-dirs<span class="w"> </span><span class="s2">"/path/to/project"</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span>--compartment<span class="w"> </span>cell<span class="w"> </span>--fl-source<span class="w"> </span>preprocessed<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span>--init<span class="w"> </span>/path/to/acm_v2.ckpt<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">  </span>--model-name<span class="w"> </span>lf_cell_prep<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">  </span>--loss<span class="w"> </span>l1grad_boundary<span class="w"> </span>--grad-weight<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span>--grad-z-weight<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="w">  </span>--boundary-weight-alpha<span class="w"> </span><span class="m">3</span>.0<span class="w"> </span>--boundary-weight-sigma<span class="w"> </span><span class="m">2</span>.0<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="w">  </span>--dice-weight<span class="w"> </span><span class="m">0</span>.3<span class="w"> </span>--tversky-alpha<span class="w"> </span><span class="m">0</span>.3<span class="w"> </span>--tversky-beta<span class="w"> </span><span class="m">0</span>.7<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="w">  </span>--dice-foreground-pctl<span class="w"> </span><span class="m">70</span>.0<span class="w"> </span>--tversky-gate<span class="w"> </span>mask<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="w">  </span>--n-epochs<span class="w"> </span><span class="m">100</span><span class="w"> </span>--batch-size<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a><span class="w">  </span>--learning-rate<span class="w"> </span><span class="m">0</span>.0001<span class="w"> </span>--lr-schedule<span class="w"> </span>cosine<span class="w"> </span>--warmup-frac<span class="w"> </span><span class="m">0</span>.04<span class="w"> </span>--lr-peak<span class="w"> </span><span class="m">0</span>.0002<span class="w"> </span>--min-lr-ratio<span class="w"> </span><span class="m">0</span>.005<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a><span class="w">  </span>--patch-sampling<span class="w"> </span>tile<span class="w"> </span>--tile-overlap<span class="w"> </span><span class="m">0</span><span class="w"> </span>--overlap<span class="w"> </span><span class="m">0</span>.25<span class="w"> </span>--sw-batch-size<span class="w"> </span><span class="m">4</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="w">  </span>--augment<span class="w"> </span>True<span class="w"> </span>--aug-gamma<span class="w"> </span><span class="s2">"'0.9,1.5'"</span><span class="w"> </span>--aug-flip<span class="w"> </span>True<span class="w"> </span>--aug-rot90<span class="w"> </span>True<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a><span class="w">  </span>--seg-eval<span class="w"> </span>True<span class="w"> </span>--seg-eval-out-max-percentile<span class="w"> </span><span class="m">97</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a><span class="w">  </span>--eval-every-n-epochs<span class="w"> </span><span class="m">2</span><span class="w"> </span>--early-stop-patience<span class="w"> </span><span class="m">10</span><span class="w"> </span>--snapshot-every-n-epochs<span class="w"> </span><span class="m">10</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a><span class="w">  </span>--cnr-gate<span class="w"> </span>True<span class="w"> </span>--cnr-gate-min<span class="w"> </span><span class="m">5</span><span class="w"> </span>--cnr-gate-min-good-fraction<span class="w"> </span><span class="m">0</span>.2<span class="w"> </span>--cnr-gate-fl-source<span class="w"> </span>raw<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a><span class="w">  </span>--holdout-stems<span class="w"> </span><span class="s2">"scene_a,scene_b,scene_c"</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a><span class="w">  </span>--seed<span class="w"> </span><span class="m">0</span><span class="w"> </span>--gpu<span class="w"> </span>True<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">0</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span>--project-dirs<span class="w"> </span><span class="s2">"/path/to/project"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span>--compartment<span class="w"> </span>cell<span class="w"> </span>--fl-source<span class="w"> </span>preprocessed<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span>--init<span class="w"> </span>/path/to/acm_v2.ckpt<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="w">  </span>--model-name<span class="w"> </span>lf_cell_prep<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="w">  </span>--loss<span class="w"> </span>l1grad_boundary<span class="w"> </span>--grad-weight<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span>--grad-z-weight<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="w">  </span>--boundary-weight-alpha<span class="w"> </span><span class="m">3</span>.0<span class="w"> </span>--boundary-weight-sigma<span class="w"> </span><span class="m">2</span>.0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="w">  </span>--dice-weight<span class="w"> </span><span class="m">0</span>.3<span class="w"> </span>--tversky-alpha<span class="w"> </span><span class="m">0</span>.3<span class="w"> </span>--tversky-beta<span class="w"> </span><span class="m">0</span>.7<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="w">  </span>--dice-foreground-pctl<span class="w"> </span><span class="m">70</span>.0<span class="w"> </span>--tversky-gate<span class="w"> </span>mask<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="w">  </span>--n-epochs<span class="w"> </span><span class="m">100</span><span class="w"> </span>--batch-size<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a><span class="w">  </span>--learning-rate<span class="w"> </span><span class="m">0</span>.0001<span class="w"> </span>--lr-schedule<span class="w"> </span>cosine<span class="w"> </span>--warmup-frac<span class="w"> </span><span class="m">0</span>.04<span class="w"> </span>--lr-peak<span class="w"> </span><span class="m">0</span>.0002<span class="w"> </span>--min-lr-ratio<span class="w"> </span><span class="m">0</span>.005<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a><span class="w">  </span>--patch-sampling<span class="w"> </span>tile<span class="w"> </span>--tile-overlap<span class="w"> </span><span class="m">0</span><span class="w"> </span>--overlap<span class="w"> </span><span class="m">0</span>.25<span class="w"> </span>--sw-batch-size<span class="w"> </span><span class="m">4</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a><span class="w">  </span>--augment<span class="w"> </span>True<span class="w"> </span>--aug-gamma<span class="w"> </span><span class="m">0</span>.9,1.5<span class="w"> </span>--aug-flip<span class="w"> </span>True<span class="w"> </span>--aug-rot90<span class="w"> </span>True<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a><span class="w">  </span>--seg-eval<span class="w"> </span>True<span class="w"> </span>--seg-eval-out-max-percentile<span class="w"> </span><span class="m">97</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-15" name="__codelineno-2-15" href="#__codelineno-2-15"></a><span class="w">  </span>--eval-every-n-epochs<span class="w"> </span><span class="m">2</span><span class="w"> </span>--early-stop-patience<span class="w"> </span><span class="m">10</span><span class="w"> </span>--snapshot-every-n-epochs<span class="w"> </span><span class="m">10</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-16" name="__codelineno-2-16" href="#__codelineno-2-16"></a><span class="w">  </span>--cnr-gate<span class="w"> </span>True<span class="w"> </span>--cnr-gate-min<span class="w"> </span><span class="m">5</span><span class="w"> </span>--cnr-gate-min-good-fraction<span class="w"> </span><span class="m">0</span>.2<span class="w"> </span>--cnr-gate-fl-source<span class="w"> </span>raw<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-17" name="__codelineno-2-17" href="#__codelineno-2-17"></a><span class="w">  </span>--holdout-stems<span class="w"> </span><span class="s2">"scene_a,scene_b,scene_c"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-18" name="__codelineno-2-18" href="#__codelineno-2-18"></a><span class="w">  </span>--seed<span class="w"> </span><span class="m">0</span><span class="w"> </span>--gpu<span class="w"> </span>True<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">0</span>
 </code></pre></div>
 <blockquote>
-<p>⚠️ <strong>Pass <code>--aug-gamma "'0.9,1.5'"</code> with the literal inner quotes</strong> — Fire parses a bare <code>0.9,1.5</code> into a tuple, which the parser rejects. The same trap applies to <strong><code>--roi-size</code></strong> if you ever override it (<code>--roi-size "'64,160,160'"</code>); a bare <code>64,160,160</code> is a valid Python tuple literal, so Fire builds a tuple and the parser then does <code>int("(64")</code> and exits.</p>
 <p><strong><code>--loss l1grad_boundary --dice-weight 0.3</code> is the measured best for cell</strong>, not <code>l1</code> — mAP +61% and AP@0.75 3.7× on a converged, pinned comparison. It needs gold masks (for the rim weights and the <code>mask</code> Tversky gate); without them use <code>--loss l1</code> and expect ~62% of the mAP (0.2076 vs 0.3336) and only ~27% of the AP@0.75 (0.0488 vs 0.1788) — the boundary metric is what collapses, not the average. See <a href="#what-we-measured-for-cell-final_loss_sweep">What we measured</a>. An earlier version of this page recommended <code>l1</code> for cell — that verdict came from a data-starved regime where AP@0.75 was floored at ~0.02 and the losses were indistinguishable.</p>
 <p>⚠️ <strong><code>--cnr-gate-min-good-fraction 0.2</code>, not the <code>0.3</code> default.</strong> The default is calibrated for nuclei and drops 62% of a membrane dataset — see <a href="#the-low-cnr-crop-gate-cnr-gate-retune-it-for-membrane">the crop gate</a>. This is the flag most likely to silently starve a cell run.</p>
 <p>⚠️ <strong><code>--early-stop-patience</code> counts <em>evaluated</em> epochs, not epochs</strong> — the real patience is <code>patience × eval-every</code>, so the default <code>--eval-every-n-epochs 5</code> turns <code>--early-stop-patience 12</code> into 60 epochs and early stopping never fires in a 60-epoch run. See the <a href="../labelfree-finetune-nuclei/#quick-start-the-recommended-recipe">nuclei recipe</a> for the full explanation.</p>
@@ -3131,6 +3271,11 @@
 <p>See the nuclei recipe's <a href="../labelfree-finetune-nuclei/#choosing-the-loss-function-read-this-before-anything-fancy">loss section</a> for the full why (the SSIM-divergence saga and the boundary-conformance ceiling).</p>
 <h3 id="what-we-measured-for-cell-final_loss_sweep">What we measured for cell (<code>final_loss_sweep</code>)<a class="headerlink" href="#what-we-measured-for-cell-final_loss_sweep" title="Permanent link">&para;</a></h3>
 <p>30-epoch fine-tunes from <code>Nikon_40x_WI_case1/cell/epoch_707.ckpt</code>, <code>--fl-source BROffsetCorrected_AttenuationCorrected_Denoised_Crop</code>, seg-eval at <code>out_max_percentile 99.5</code>.</p>
+<p>Every arm table below carries a <strong>wall-clock</strong> column: <code>total_runtime_s</code> from the run's
+<code>training_report.json</code> — the training loop plus its in-loop held-out and regression evals, on one GPU.
+It excludes the post-run Cellpose seg-eval (another 40–100 min per arm; see
+<a href="#wall-clock-40-of-an-arm-is-not-training">Wall-clock</a>). Arms that shared a GPU with a concurrent
+job read longer than the recipe alone would cost, so compare the column within a table, not across sweeps.</p>
 <p><strong>(a) Fine-tuning works, and it is worth a lot.</strong> <code>--loss l1</code>, 14 stacks, <code>--tile-overlap 0.5</code> (567k crops), against the un-fine-tuned ACM checkpoint on the identical holdout:</p>
 <table>
 <thead>
@@ -3141,6 +3286,7 @@
 <th>mAP 0.5:0.9</th>
 <th>match rate</th>
 <th>mean IoU</th>
+<th>wall-clock</th>
 </tr>
 </thead>
 <tbody>
@@ -3151,6 +3297,7 @@
 <td>0.236</td>
 <td>64.7%</td>
 <td>0.491</td>
+<td>— (eval only)</td>
 </tr>
 <tr>
 <td><strong>fine-tuned, <code>l1</code></strong></td>
@@ -3159,9 +3306,14 @@
 <td><strong>0.302</strong></td>
 <td>68.4%</td>
 <td><strong>0.541</strong></td>
+<td>≈11 h ‡</td>
 </tr>
 </tbody>
 </table>
+<p>‡ That build did not record <code>total_runtime_s</code>; ≈11 h is the span between the run's <code>run.sh</code> and its
+<code>training_report.json</code> timestamps (<code>/mnt/f/no_batch_norm_trainingset/final_loss_sweep/training/c_l1</code>) —
+three times the later <code>c_l1</code> for 18% more crops (567k over 30 epochs vs 483k over 100), because that
+build ran the held-out eval far more often and had none of the later data-loader work.</p>
 <p>AP@0.75 improved <strong>2.6×</strong>. The class-blind numbers above are unaffected by the phenotype LUT, but the per-class breakdown had to be recomputed — see below.</p>
 <p><strong>Per-class recall@0.75</strong> on the same 2068-object holdout, recomputed from the saved per-object table after the scene-key collision was fixed (an earlier version of this page reported interphase 0.138→0.255, mitotic 0.148→0.352, apoptotic 0.148→0.283; <strong>57% of the object labels behind those figures were wrong</strong> — see the warning below):</p>
 <table>
@@ -3220,6 +3372,7 @@
 <th>detected</th>
 <th>mean IoU</th>
 <th>Pearson</th>
+<th>wall-clock</th>
 </tr>
 </thead>
 <tbody>
@@ -3231,6 +3384,7 @@
 <td>74.9%</td>
 <td>0.5334</td>
 <td>0.5966</td>
+<td>3.36 h</td>
 </tr>
 <tr>
 <td><code>l1grad_boundary</code></td>
@@ -3240,6 +3394,7 @@
 <td>79.2%</td>
 <td>0.5863</td>
 <td>0.7147</td>
+<td>3.46 h</td>
 </tr>
 <tr>
 <td><strong><code>l1grad_boundary</code> + <code>--dice-weight 0.3</code></strong> ⭐</td>
@@ -3249,6 +3404,7 @@
 <td><strong>80.0%</strong></td>
 <td><strong>0.5906</strong></td>
 <td><strong>0.7280</strong></td>
+<td>3.84 h</td>
 </tr>
 </tbody>
 </table>
@@ -3269,6 +3425,7 @@
 <th>detected</th>
 <th>mean IoU</th>
 <th>best epoch</th>
+<th>wall-clock</th>
 </tr>
 </thead>
 <tbody>
@@ -3280,6 +3437,7 @@
 <td>80.0%</td>
 <td><strong>0.5906</strong></td>
 <td>92</td>
+<td>3.84 h</td>
 </tr>
 <tr>
 <td>from scratch, same arch</td>
@@ -3289,6 +3447,7 @@
 <td>77.2%</td>
 <td>0.5507</td>
 <td><strong>98</strong></td>
+<td>3.63 h</td>
 </tr>
 </tbody>
 </table>
@@ -3307,6 +3466,7 @@
 <th>mAP</th>
 <th>mean IoU</th>
 <th>best test loss</th>
+<th>wall-clock</th>
 </tr>
 </thead>
 <tbody>
@@ -3318,6 +3478,7 @@
 <td><strong>0.3336</strong></td>
 <td>0.5906</td>
 <td>0.65642</td>
+<td>3.84 h</td>
 </tr>
 <tr>
 <td><code>64×160×160</code>, matched budget</td>
@@ -3327,6 +3488,7 @@
 <td>0.3265</td>
 <td>0.5927</td>
 <td><strong>0.64492</strong></td>
+<td>5.74 h</td>
 </tr>
 <tr>
 <td><code>64×160×160</code>, 100-epoch cap</td>
@@ -3336,6 +3498,7 @@
 <td>0.3045</td>
 <td>0.5788</td>
 <td>0.65899</td>
+<td>3.19 h</td>
 </tr>
 </tbody>
 </table>
@@ -3660,7 +3823,10 @@ raises crops/min without doing more work. Both GPUs sustain ~46–47 Mvox/s rega
 </tr>
 </tbody>
 </table>
-<p>"Duty cycle" = pure gradient-step time / wall-clock. <code>--seg-eval</code> dominates the remainder.</p>
+<p>"Duty cycle" = pure gradient-step time / wall-clock. <code>--seg-eval</code> dominates the remainder.
+The <code>total</code> here is the only figure that includes the Cellpose seg-eval. Every other table in this
+document reports <code>total_runtime_s</code> per arm — training + in-loop evals only — so its wall-clock is the
+first three columns of this table, not the total.</p>
 <h3 id="convergence">Convergence<a class="headerlink" href="#convergence" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
@@ -3826,7 +3992,7 @@ PSNR) is diagnostic colour. Budget for it — seg-eval is ~30% of an arm's wall-
 <a href="#wall-clock-40-of-an-arm-is-not-training">Wall-clock</a>) and it is the part you cannot skip.</p>
 <h3 id="pin-the-holdout-or-your-sweep-is-uninterpretable">Pin the holdout, or your sweep is uninterpretable<a class="headerlink" href="#pin-the-holdout-or-your-sweep-is-uninterpretable" title="Permanent link">&para;</a></h3>
 <p><code>--test-split</code> draws a <em>random</em> split, and <code>--seed</code> only makes it reproducible <strong>for a fixed input set</strong> — add or remove one stack and it silently re-rolls. In this sweep the cell holdouts ended up fully disjoint between the two generations, with each generation's holdout sitting in the other's <em>training</em> set, so no cross-generation cell comparison was possible at all. Name the holdout explicitly for anything you intend to compare:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>--holdout-stems<span class="w"> </span><span class="s2">"scene_a_S0_T0001,scene_b_S0_T0001"</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>--holdout-stems<span class="w"> </span><span class="s2">"scene_a_S0_T0001,scene_b_S0_T0001"</span>
 </code></pre></div>
 <p><code>training_set.csv</code> records the split actually used — <strong>diff it across runs before trusting a comparison table.</strong></p>
 <h3 id="two-cnr-gates-whole-stack-and-per-tile">Two CNR gates: whole-stack and per-tile<a class="headerlink" href="#two-cnr-gates-whole-stack-and-per-tile" title="Permanent link">&para;</a></h3>
@@ -4018,7 +4184,7 @@ did not help — see below.</p>
 </table>
 <p>Nuclear signal is compact and bright. Membrane signal is thin, spread over a large surface, and falls off far faster with depth — so the same threshold that waves nuclei through decimates cell. Left at the default, a cell run quietly trains on a third of the data you gave it, which is exactly the data-starved regime that made the earlier sweep uninterpretable.</p>
 <p><strong>What we used: <code>--cnr-gate-min-good-fraction 0.2</code>.</strong> The cell distribution has a real gap between 0.179 and 0.210, so a 0.2 cutoff lands <em>between</em> clusters instead of slicing through one:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>--cnr-gate<span class="w"> </span>True<span class="w"> </span>--cnr-gate-min<span class="w"> </span><span class="m">5</span><span class="w"> </span>--cnr-gate-min-good-fraction<span class="w"> </span><span class="m">0</span>.2<span class="w"> </span>--cnr-gate-fl-source<span class="w"> </span>raw
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>--cnr-gate<span class="w"> </span>True<span class="w"> </span>--cnr-gate-min<span class="w"> </span><span class="m">5</span><span class="w"> </span>--cnr-gate-min-good-fraction<span class="w"> </span><span class="m">0</span>.2<span class="w"> </span>--cnr-gate-fl-source<span class="w"> </span>raw
 </code></pre></div>
 <p>That keeps 24 of 42 volumes (25 with the one unevaluable stack) and rejects exactly the volumes the gate exists to reject — the rejected ones carry <strong>255–296</strong> mask-bearing z-slices, the kept ones <strong>122–228</strong>. <code>good_z_fraction</code> tracks stack depth almost monotonically, so "rejected" and "deep, badly attenuated" are very nearly the same set.</p>
 <table>
@@ -4060,6 +4226,7 @@ one flag against an otherwise identical arm — and <strong>it did not help eith
 <th>AP@0.75</th>
 <th>mAP</th>
 <th>mean IoU</th>
+<th>wall-clock</th>
 </tr>
 </thead>
 <tbody>
@@ -4070,6 +4237,7 @@ one flag against an otherwise identical arm — and <strong>it did not help eith
 <td>0.1788</td>
 <td>0.3336</td>
 <td>0.5906</td>
+<td>3.84 h</td>
 </tr>
 <tr>
 <td><strong>cell</strong>, gate off</td>
@@ -4078,6 +4246,7 @@ one flag against an otherwise identical arm — and <strong>it did not help eith
 <td><strong>0.1796</strong></td>
 <td><strong>0.3450</strong></td>
 <td><strong>0.5953</strong></td>
+<td>8.54 h</td>
 </tr>
 <tr>
 <td><strong>nuclei</strong>, gate on (0.30)</td>
@@ -4086,6 +4255,7 @@ one flag against an otherwise identical arm — and <strong>it did not help eith
 <td>0.4543</td>
 <td>0.4633</td>
 <td>0.6587</td>
+<td>3.52 h</td>
 </tr>
 <tr>
 <td><strong>nuclei</strong>, gate off</td>
@@ -4094,6 +4264,7 @@ one flag against an otherwise identical arm — and <strong>it did not help eith
 <td><strong>0.4879</strong></td>
 <td><strong>0.4693</strong></td>
 <td>0.6578</td>
+<td>3.65 h</td>
 </tr>
 </tbody>
 </table>
@@ -4521,18 +4692,18 @@ against your own <code>crop_cnr_gate.csv</code> and <code>training_set.csv</code
 </tbody>
 </table>
 <h2 id="train-it-raw-vs-preprocessed">Train it — raw vs preprocessed<a class="headerlink" href="#train-it-raw-vs-preprocessed" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="c1"># (A) raw fluorescence — model learns z-attenuation</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span><span class="s2">"/path/to/project"</span><span class="w"> </span>--compartment<span class="w"> </span>cell<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">  </span>--fl-source<span class="w"> </span>raw<span class="w"> </span>--init<span class="w"> </span>/path/to/acm_v2.ckpt<span class="w"> </span>--model-name<span class="w"> </span>lf_cell_raw<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">0</span>
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="c1"># (B) preprocessed fluorescence — z-attenuation corrected upstream</span>
-<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span><span class="s2">"/path/to/project"</span><span class="w"> </span>--compartment<span class="w"> </span>cell<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="w">  </span>--fl-source<span class="w"> </span>preprocessed<span class="w"> </span>--init<span class="w"> </span>/path/to/acm_v2.ckpt<span class="w"> </span>--model-name<span class="w"> </span>lf_cell_prep<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">1</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="c1"># (A) raw fluorescence — model learns z-attenuation</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span><span class="s2">"/path/to/project"</span><span class="w"> </span>--compartment<span class="w"> </span>cell<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">  </span>--fl-source<span class="w"> </span>raw<span class="w"> </span>--init<span class="w"> </span>/path/to/acm_v2.ckpt<span class="w"> </span>--model-name<span class="w"> </span>lf_cell_raw<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">0</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="c1"># (B) preprocessed fluorescence — z-attenuation corrected upstream</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span><span class="s2">"/path/to/project"</span><span class="w"> </span>--compartment<span class="w"> </span>cell<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="w">  </span>--fl-source<span class="w"> </span>preprocessed<span class="w"> </span>--init<span class="w"> </span>/path/to/acm_v2.ckpt<span class="w"> </span>--model-name<span class="w"> </span>lf_cell_prep<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">1</span>
 </code></pre></div>
 <p><strong>Why two runs?</strong> Membrane signal dims with depth. Run (A) reproduces that falloff from brightfield end-to-end; run (B) trains a flat-in-z target and leaves attenuation to preprocessing. Comparing the two <code>eval_metrics.csv</code> tables tells you <strong>where z-attenuation lives</strong> for your microscope.</p>
 <p><strong>From scratch</strong> (random init; only with a large dataset):</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span><span class="s2">"/path/to/project"</span><span class="w"> </span>--compartment<span class="w"> </span>cell<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="w">  </span>--init<span class="w"> </span>scratch<span class="w"> </span>--model-name<span class="w"> </span>lf_cell_scratch<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">0</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span><span class="s2">"/path/to/project"</span><span class="w"> </span>--compartment<span class="w"> </span>cell<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">  </span>--init<span class="w"> </span>scratch<span class="w"> </span>--model-name<span class="w"> </span>lf_cell_scratch<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">0</span>
 </code></pre></div>
 <h2 id="fine-tune-vs-train-from-scratch">Fine-tune vs train from scratch<a class="headerlink" href="#fine-tune-vs-train-from-scratch" title="Permanent link">&para;</a></h2>
 <p><strong>Fine-tune unless you have no usable checkpoint.</strong> Measured on this dataset — same
@@ -4540,13 +4711,13 @@ architecture, patch, gate, holdout, loss and 482,600-crop budget, differing only
 weights — pretraining bought <strong>+27% mAP</strong> and <strong>3.4× AP@0.75</strong> (see
 <a href="#what-we-measured-for-cell-final_loss_sweep">(c) Pretrained weights</a>).</p>
 <p><code>--from-scratch</code> has two forms, and the difference matters:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="c1"># (A) RECOMMENDED for a controlled comparison: keep the checkpoint's architecture and</span>
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="c1">#     roi_size, randomise only the weights. This is what makes it an apples-to-apples control.</span>
-<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>…<span class="w"> </span>--init<span class="w"> </span>/path/to/acm_v2.ckpt<span class="w"> </span>--from-scratch<span class="w"> </span>True<span class="w"> </span>--model-name<span class="w"> </span>lf_cell_scratch
-<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>
-<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="c1"># (B) No checkpoint at all: random-init the DEFAULT label-free DynUNet, which brings its own</span>
-<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="c1">#     architecture AND patch size. Use only when you have no checkpoint to borrow a shape from.</span>
-<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>…<span class="w"> </span>--from-scratch<span class="w"> </span>True<span class="w"> </span>--model-name<span class="w"> </span>lf_cell_scratch
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="c1"># (A) RECOMMENDED for a controlled comparison: keep the checkpoint's architecture and</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="c1">#     roi_size, randomise only the weights. This is what makes it an apples-to-apples control.</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>…<span class="w"> </span>--init<span class="w"> </span>/path/to/acm_v2.ckpt<span class="w"> </span>--from-scratch<span class="w"> </span>True<span class="w"> </span>--model-name<span class="w"> </span>lf_cell_scratch
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="c1"># (B) No checkpoint at all: random-init the DEFAULT label-free DynUNet, which brings its own</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="c1">#     architecture AND patch size. Use only when you have no checkpoint to borrow a shape from.</span>
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>…<span class="w"> </span>--from-scratch<span class="w"> </span>True<span class="w"> </span>--model-name<span class="w"> </span>lf_cell_scratch
 </code></pre></div>
 <p>Form (A) logs <code>scratch (arch from epoch_707.ckpt)</code> and inherits the checkpoint's <code>roi_size</code>, so
 its crops/epoch match the fine-tune exactly. Form (B) changes the patch size too, which — as
@@ -4696,9 +4867,9 @@ collapses, i.e. it is specifically boundary precision that breaks. Cellpose runs
 which is why the curves do far more damage than any white point.</p>
 <p><strong>Re-scoring costs no training.</strong> Point <code>--init</code> at a finished checkpoint and ask for zero epochs —
 the epoch loop is skipped, the weights load as-is, and the eval runs:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--init<span class="w"> </span>&lt;run&gt;/&lt;run&gt;_epoch&lt;NNN&gt;.ckpt<span class="w"> </span>--n-epochs<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\\</span>
-<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="w">  </span>--model-name<span class="w"> </span>&lt;run&gt;_rescore<span class="w"> </span>--seg-eval<span class="w"> </span>True<span class="w"> </span><span class="se">\\</span>
-<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="w">  </span>--seg-eval-out-max-percentile<span class="w"> </span><span class="m">97</span>.0<span class="w"> </span>--seg-eval-save-float32<span class="w"> </span>True<span class="w">   </span><span class="c1"># ...same flags as the arm</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--init<span class="w"> </span>&lt;run&gt;/&lt;run&gt;_epoch&lt;NNN&gt;.ckpt<span class="w"> </span>--n-epochs<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\\</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="w">  </span>--model-name<span class="w"> </span>&lt;run&gt;_rescore<span class="w"> </span>--seg-eval<span class="w"> </span>True<span class="w"> </span><span class="se">\\</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="w">  </span>--seg-eval-out-max-percentile<span class="w"> </span><span class="m">97</span>.0<span class="w"> </span>--seg-eval-save-float32<span class="w"> </span>True<span class="w">   </span><span class="c1"># ...same flags as the arm</span>
 </code></pre></div>
 <p>Pass <code>--seg-eval-save-float32 True</code>: without the float32 stacks the distribution <em>above</em> the clip
 point is unrecoverable, so you cannot tell how far the saturated voxels extend. Re-score at your
@@ -4721,6 +4892,7 @@ discarding a whole volume the way <code>--cnr-gate</code> does. On cell it is th
 <th>mAP</th>
 <th>mean IoU</th>
 <th>crops/epoch</th>
+<th>wall-clock</th>
 </tr>
 </thead>
 <tbody>
@@ -4731,6 +4903,7 @@ discarding a whole volume the way <code>--cnr-gate</code> does. On cell it is th
 <td><strong>0.3455</strong></td>
 <td><strong>0.6046</strong></td>
 <td>7,878</td>
+<td>8.96 h</td>
 </tr>
 <tr>
 <td><code>c_l1gbdice_nogate</code> (no gating)</td>
@@ -4739,21 +4912,38 @@ discarding a whole volume the way <code>--cnr-gate</code> does. On cell it is th
 <td>0.3450</td>
 <td>0.5953</td>
 <td>10,731</td>
+<td>8.54 h</td>
 </tr>
 </tbody>
 </table>
-<p><strong>+15.9% AP@0.75 on 20% FEWER crops.</strong> The crop-budget confound that ruins most such comparisons
+<p><strong>+15.9% AP@0.75 on 26.6% FEWER crops per epoch</strong> (7,878 vs 10,731; 20.2% fewer at plateau, 787,800 vs 987,252 — the two denominators are not interchangeable). The crop-budget confound that ruins most such comparisons
 works <em>against</em> this one and it won anyway, which makes it the strongest result in the sweep. The
 trade is legible: gross detection at IoU 0.5 drops ~0.027 while boundary precision rises sharply and
 mAP holds — dropping edge-less crops costs you some detections and sharpens the ones you keep. For
 cell, whose weak axis IS boundary localisation, that is the right trade.</p>
 <blockquote>
-<p>⚠️ <strong>The threshold is the whole story, and it is compartment-specific.</strong> Cell at
-<code>--tile-cnr-min 2</code> keeps ~80% of measurable tiles and gains 15.9%. Nuclei at <code>--tile-cnr-min 4</code>
-keeps ~52% and <em>loses</em> 16.8% — see the nuclei recipe. Retention, not the threshold number, is
-what to match: run <code>--tile-cnr-min 0</code> first (report-only, writes <code>tile_cnr_gate.csv</code>) and pick a
-threshold that keeps most tiles.</p>
+<p>⚠️ <strong>Set the threshold by RETENTION, not by copying the number — and the payoff is
+compartment-specific.</strong> Cell at <code>--tile-cnr-min 2</code> keeps ~80% of measurable tiles and gains
+<strong>+15.9%</strong> AP@0.75. The same threshold on nuclei keeps <strong>92.4%</strong> and is neutral (−2.6%), while
+<code>--tile-cnr-min 4</code> there keeps only ~52% and loses <strong>16.8%</strong> — of which roughly nine tenths is
+crop starvation, not gating (see <a href="../labelfree-finetune-nuclei/#the-per-tile-cnr-gate-is-neutral-for-nuclei-and-the-threshold-is-what-matters">the nuclei recipe</a>).
+So the gate pays where there is genuinely edge-less data to discard: cell membrane is thin and
+spread over a large surface, nuclei are compact and bright. Run <code>--tile-cnr-min 0</code> first
+(report-only, writes <code>tile_cnr_gate.csv</code>), read your own retention, and keep most tiles.</p>
+<p>ℹ️ <strong>Mask size also biases volume, independently of the contrast stretch.</strong> On nuclei, the
+predicted masks come out ~3% UNDER gold volume at the default <code>cellprob_threshold</code>, and volume
+agreement is best at <code>-2</code> while AP@0.75 is best at <code>0</code> — a bias invisible in AP tables that
+propagates into every volume-derived feature. That sweep has not been repeated for cell; if you
+report cell volumes, measure it on your own holdout before trusting them. See
+<a href="../labelfree-finetune-nuclei/#mask-size-vs-volumetric-accuracy-cellprob_threshold">the nuclei recipe</a>.</p>
 </blockquote>
+<h2 id="how-many-stacks-see-the-nuclei-page">How many stacks? See the nuclei page<a class="headerlink" href="#how-many-stacks-see-the-nuclei-page" title="Permanent link">&para;</a></h2>
+<p>The stack-count study (<code>N</code> ∈ {4, 16, 64, 200}, crop-matched, fine-tune vs scratch) was run on
+nuclei — see <a href="../labelfree-finetune-nuclei/#how-many-stacks-do-you-actually-need">How many stacks do you actually need?</a>.
+Its headline (a knee near 16 stacks, and stacks not being substitutable by crops) is about dataset
+diversity rather than compartment, so it is the best starting estimate for cell too. It has <strong>not</strong>
+been repeated on membrane, and cell's failure mode is boundary placement rather than detection, so
+verify on your own data before treating 16 as sufficient here.</p>
 <h2 id="cell-specific-dependency-note">Cell-specific dependency note<a class="headerlink" href="#cell-specific-dependency-note" title="Permanent link">&para;</a></h2>
 <p>The ACM family has multiple released backbones: <strong><code>acm_v2</code></strong> uses a plain <code>monai DynUNet</code> (torch + monai only — the no-extra-deps path, like the Nikon <code>cell/epoch_707.ckpt</code>). <strong><code>acm_v3</code>/<code>acm_v4</code></strong> use <code>cyto_dl</code> backbones (<code>ZAwareDynUNet</code>/<code>HieraMAE</code>) and require <strong><code>cyto_dl</code> installed</strong> to fine-tune. From-scratch always uses the plain DynUNet, so it needs no extra deps.</p>
 <h2 id="outputs">Outputs<a class="headerlink" href="#outputs" title="Permanent link">&para;</a></h2>
@@ -4828,17 +5018,38 @@ threshold that keeps most tiles.</p>
 <li><strong>Pick the loss:</strong> use <code>--loss l1grad_boundary --dice-weight 0.3</code> (Tversky α 0.3 / β 0.7, <code>--tversky-gate mask</code>) — measured +61% mAP and 3.7× AP@0.75 over <code>l1</code> on a converged, pinned comparison. Falls back to <code>--loss l1</code> if you have no gold masks.</li>
 <li><strong>Run the raw-vs-preprocessed pair</strong> to decide where z-attenuation lives for your optics.</li>
 <li><strong>Set <code>--seg-eval-out-max-percentile 97</code></strong> — measured optimum, +7.9% AP@0.75 over 99.5 for one re-score. Do NOT sweep upward; the curve falls monotonically above 97 (see the lever section).</li>
+<li><strong>Turn on <code>--tile-cnr-gate --tile-cnr-min 2</code></strong> — the largest single gain measured for cell: <strong>+15.9% AP@0.75</strong> on 26.6% fewer crops per epoch. Dry-run <code>--tile-cnr-min 0</code> first (report-only) and pick a threshold that keeps ~80% of measurable tiles; retention, not the threshold number, is what transfers (see the per-tile gate section).</li>
 <li><strong>Deploy</strong> the winner, then validate on a fresh scene.</li>
 </ol>
 <h2 id="deploy">Deploy<a class="headerlink" href="#deploy" title="Permanent link">&para;</a></h2>
-<p>Point the label-free preprocessing step at the winning checkpoint (set the label-free model path to <code>&lt;output_dir&gt;/training/&lt;model_name&gt;/&lt;model_name&gt;_epoch&lt;NNN&gt;.ckpt</code>). The fine-tuned model predicts the membrane/cytoplasm channel from brightfield exactly like the bundled ACM, feeding straight into cell segmentation.</p>
+<p>Point the label-free preprocessing step at the winning checkpoint (set the label-free model path to <code>&lt;output_dir&gt;/training/&lt;model_name&gt;/&lt;model_name&gt;_epoch&lt;NNN&gt;.ckpt</code>). The checkpoint embeds its own architecture (<code>hyper_parameters.backbone</code>), so it loads <strong>without</strong> the sibling <code>config.yaml</code> — you can copy the single <code>.ckpt</code> elsewhere and it still works.</p>
+<p>For an older checkpoint that lacks it, the two paths behave differently:</p>
+<table>
+<thead>
+<tr>
+<th>path</th>
+<th>without <code>hyper_parameters.backbone</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>inference</strong> (label-free preprocessing)</td>
+<td>Falls back to deriving the architecture from weight shapes. That cannot recover <code>strides</code> — they are invisible in a <code>state_dict</code> — so it assumes <code>[1, 2, 2, …]</code>, correct for the released models and wrong for anything else. Keep the <code>config.yaml</code> alongside if the model is not one of those.</td>
+</tr>
+<tr>
+<td><strong>fine-tuning</strong> (<code>--init &lt;ckpt&gt;</code>)</td>
+<td><strong>Refuses.</strong> <code>read_checkpoint_arch</code> raises <code>ValueError</code>; there is no derivation on this path, so a legacy checkpoint cannot be fine-tuned from directly.</td>
+</tr>
+</tbody>
+</table>
+<p>The fine-tuned model predicts the membrane/cytoplasm channel from brightfield exactly like the bundled ACM, feeding straight into cell segmentation.</p>
 <h2 id="verification-checklist">Verification checklist<a class="headerlink" href="#verification-checklist" title="Permanent link">&para;</a></h2>
 <ul>
 <li>[ ] The run reports non-zero staged train/test volumes (autodiscovery found cell pairs from <code>cyto_channel_index</code>).</li>
 <li>[ ] <code>train_loss</code> <strong>descends</strong> over epochs (no climbing/divergence).</li>
 <li>[ ] <code>eval_metrics.csv</code> Pearson is healthy (≳0.7).</li>
 <li>[ ] With <code>--seg-eval</code>, <code>accuracy_vs_iou.csv</code> AP@0.5 is meaningfully above zero.</li>
-<li>[ ] The chosen <code>&lt;model_name&gt;_epoch&lt;NNN&gt;.ckpt</code> loads in the label-free preprocessing path without an architecture mismatch.</li>
+<li>[ ] The chosen <code>&lt;model_name&gt;_epoch&lt;NNN&gt;.ckpt</code> loads in the label-free preprocessing path without an architecture mismatch (it should load standalone; a missing-weights error means the architecture does not match those weights).</li>
 </ul>
 <h2 id="common-pitfalls">Common pitfalls<a class="headerlink" href="#common-pitfalls" title="Permanent link">&para;</a></h2>
 <ul>
@@ -4848,7 +5059,6 @@ threshold that keeps most tiles.</p>
 <li><strong>Tuning the loss before the crop budget</strong> — <code>--tile-overlap 0</code> vs <code>0.5</code> was a 10× difference in crops seen and swamped every loss effect measured.</li>
 <li><strong>Comparing <code>train_loss</code> across losses</strong> — different objectives, so absolute values mean nothing against each other. Rank on AP/IoU.</li>
 <li><strong>Reaching for <code>l1_msssim</code> first</strong> — it diverges; use <code>l1_grad</code> for an edge-aware loss.</li>
-<li><strong><code>--aug-gamma 0.9,1.5</code> unquoted</strong> — Fire turns it into a tuple; use <code>--aug-gamma "'0.9,1.5'"</code>.</li>
 <li><strong>Wrong channel indices</strong> — swapped <code>bf_channel_index</code>/<code>cyto_channel_index</code> trains the model backwards.</li>
 <li><strong><code>acm_v3</code>/<code>acm_v4</code> without <code>cyto_dl</code></strong> — fine-tuning those backbones needs <code>cyto_dl</code>; use <code>acm_v2</code> or from-scratch otherwise.</li>
 <li><strong>Mixing fluorescence sources</strong> — evaluate each model on the same source (raw/preprocessed) it was trained on.</li>
@@ -4872,7 +5082,7 @@ threshold that keeps most tiles.</p>
 
   <div role="contentinfo">
     <!-- Copyright etc -->
-      <p>Copyright &copy; 2025 BFS2 Development Team</p>
+      <p>Copyright &copy; 2025-2026 Allen Institute for Cell Science</p>
   </div>
 
   Built with <a href="https://www.mkdocs.org/">MkDocs</a> using a <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a> provided by <a href="https://readthedocs.org">Read the Docs</a>.
