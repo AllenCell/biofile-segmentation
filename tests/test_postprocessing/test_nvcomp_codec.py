@@ -212,6 +212,20 @@ def test_cpu_zstd_uses_the_zstandard_package_when_present(monkeypatch):
 
 
 @pytest.mark.unit
+def test_cpu_zstd_copies_a_device_array_to_the_host_first():
+    """The GPU decoder's output reaches the CPU fallback after a failed encode."""
+    host = np.arange(64, dtype=np.uint16)
+
+    class _DeviceArray:
+        __cuda_array_interface__ = {}
+
+        def get(self):
+            return host
+
+    assert numcodecs.Zstd().decode(M._cpu_zstd(_DeviceArray(), level=1)) == host.tobytes()
+
+
+@pytest.mark.unit
 def test_nvcomp_zstd_compat_encode_falls_back_to_cpu_when_the_gpu_rejects_the_buffer(monkeypatch, caplog):
     class _RejectingCodec:
         def encode(self, arrays):
@@ -462,3 +476,85 @@ def test_staging_buffer_is_sector_aligned_and_exact(nbytes):
     assert buf.ctypes.data % M.PAYLOAD_ALIGNMENT == 0
     buf[:] = 7  # writable, and the slack behind the view keeps the base alive
     assert int(buf[-1]) == 7
+
+
+@pytest.mark.unit
+def test_as_uint8_view_keeps_a_device_array_on_the_device():
+    """A GPU-decoded volume must be viewed in place, never copied to the host."""
+
+    class _DeviceArray:
+        __cuda_array_interface__ = {"shape": (4,), "typestr": "<u2", "version": 3, "data": (0, False)}
+
+        def __init__(self):
+            self.calls = []
+
+        def view(self, dtype):
+            self.calls.append(("view", dtype))
+            return self
+
+        def reshape(self, shape):
+            self.calls.append(("reshape", shape))
+            return self
+
+    arr = _DeviceArray()
+
+    assert M._as_uint8_view(arr) is arr
+    assert arr.calls == [("view", np.uint8), ("reshape", -1)]
+
+
+@pytest.mark.unit
+def test_decode_zstd_strips_on_gpu_rebuilds_and_converts_the_volume(monkeypatch):
+    """Strips -> one upload -> batch decode -> device volume of the target dtype.
+
+    cupy and nvCOMP are faked with host arrays, which pins the data flow the
+    real devices see: per-strip views of ONE packed buffer, a batch decode, a
+    concatenation in strip order, the source dtype's reshape, then the cast.
+    """
+    vol = np.arange(2 * 3 * 4, dtype=np.uint32).reshape(2, 3, 4)
+    zstd = numcodecs.Zstd(level=1)
+    strips = [zstd.encode(np.ascontiguousarray(plane)) for plane in vol]  # one frame per plane
+    payload = np.frombuffer(b"".join(strips), np.uint8)
+    sizes = [len(strip) for strip in strips]
+
+    class _Device:
+        def __init__(self, d):
+            self.d = d
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def synchronize(self):
+            pass
+
+    seen = {}
+
+    class _Codec:
+        def decode(self, arrays):
+            seen["n_views"] = len(arrays)
+            return [np.frombuffer(zstd.decode(bytes(a)), np.uint8) for a in arrays]
+
+    fake_cupy = type(
+        "C",
+        (),
+        {
+            "cuda": type("cuda", (), {"Device": _Device}),
+            "asarray": staticmethod(np.asarray),
+            "concatenate": staticmethod(np.concatenate),
+            "ascontiguousarray": staticmethod(np.ascontiguousarray),
+        },
+    )
+    monkeypatch.setattr(M, "_get_cupy", lambda: fake_cupy)
+    monkeypatch.setattr(M, "_set_cuda_device", lambda d: None)
+    monkeypatch.setattr(M, "get_nvcomp_codec", lambda d, ucs: _Codec())
+    monkeypatch.setattr(
+        M, "nvcomp", type("N", (), {"as_arrays": staticmethod(lambda views: [np.asarray(v) for v in views])})
+    )
+
+    out = M.decode_zstd_strips_on_gpu(payload, sizes, (2, 3, 4), np.dtype(np.uint32), np.dtype(np.uint16), device_id=1)
+
+    assert seen["n_views"] == 2
+    assert out.dtype == np.uint16 and out.shape == (2, 3, 4)
+    np.testing.assert_array_equal(out, vol.astype(np.uint16))

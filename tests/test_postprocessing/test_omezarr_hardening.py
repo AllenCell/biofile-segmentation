@@ -8,6 +8,7 @@ back as the fill value — zeros — while the conversion reported success.
 from __future__ import annotations
 
 import json
+import logging
 import sys
 import threading
 from pathlib import Path
@@ -944,3 +945,388 @@ def test_a_failed_launch_reaps_the_workers_already_running(two_device_run):
     assert first.waited, "and reaped, or it keeps writing chunks into a store the caller removes"
     assert len(created_logs) == 2, "one log per attempted launch"
     assert not any(Path(name).exists() for name in created_logs), "no log survives, including the failed launch's"
+
+
+# =============================================================================
+# zstd-strip pass-through: the source TIFF's frames ARE the chunk
+# =============================================================================
+
+
+def _write_zstd_stack(path, vol, **kw):
+    import tifffile
+
+    # minisblack: a leading dim of <=4 is otherwise read as samples per pixel
+    # (one RGBA-style page), which is not a Z stack and is rightly rejected.
+    tifffile.imwrite(path, vol, compression="zstd", photometric="minisblack", **kw)
+
+
+@pytest.mark.unit
+def test_tiff_zstd_strips_accepts_a_plain_zstd_stack_and_the_strips_decode_to_it(tmp_path):
+    """The concatenated strips must decode, through the array's codec, to the exact volume."""
+    pytest.importorskip("imagecodecs")
+    vol = np.random.default_rng(0).integers(0, 900, size=(6, 40, 52), dtype=np.uint16)
+    _write_zstd_stack(tmp_path / "s.tif", vol)
+
+    strips = M._tiff_zstd_strips(str(tmp_path / "s.tif"))
+
+    assert strips is not None
+    assert strips.shape == (6, 40, 52) and strips.dtype == np.dtype(np.uint16)
+    assert strips.nbytes == vol.nbytes
+    assert sum(strips.sizes) == strips.payload.nbytes and len(strips.sizes) >= 6
+    pre = M._precompressed_payload(strips)
+    assert pre.payload is strips.payload, "the packed strips are the chunk; nothing is copied again"
+    assert pre.payload.ctypes.data % 4096 == 0, "payloads are written unbuffered, so they must be aligned"
+    decoded = np.frombuffer(numcodecs.Zstd().decode(pre.payload.tobytes()), np.uint16).reshape(vol.shape)
+    np.testing.assert_array_equal(decoded, vol)
+
+
+@pytest.mark.unit
+def test_compact_runs_closes_the_gaps_in_place():
+    """Runs read with their IFD gaps end up back to back at the buffer start."""
+    rng = np.random.default_rng(3)
+    buf = rng.integers(0, 256, size=64, dtype=np.uint8)
+    span_start = 100
+    runs = [(104, 10), (120, 20), (150, 5)]  # file offsets; gaps of 6 and 10 bytes
+    expected = np.concatenate([buf[4:14], buf[20:40], buf[50:55]])
+
+    assert M._compact_runs(buf, runs, span_start) == 35
+    np.testing.assert_array_equal(buf[:35], expected)
+
+
+@pytest.mark.unit
+def test_read_file_falls_back_to_buffered_reads_when_the_unbuffered_open_fails(tmp_path, monkeypatch, caplog):
+    """A share or device that refuses NO_BUFFERING still converts, and says so once."""
+    payload = bytes(range(256)) * 4
+    (tmp_path / "f.bin").write_bytes(payload)
+    monkeypatch.setattr(M.sys, "platform", "win32")
+    monkeypatch.setattr(M, "_read_span_unbuffered", lambda *a: (_ for _ in ()).throw(OSError(87, "no")))
+    monkeypatch.setattr(M, "_unbuffered_read_warned", False)
+    buf = M._staging_buffer(None, 4096)
+
+    with caplog.at_level(logging.WARNING, logger=M.logger.name):
+        assert M._read_file(str(tmp_path / "f.bin"), buf) == 1024
+        assert M._read_file(str(tmp_path / "f.bin"), buf) == 1024
+
+    assert bytes(buf[:1024]) == payload
+    assert sum("Unbuffered read" in r.message for r in caplog.records) == 1
+
+
+@pytest.mark.unit
+def test_tiff_zstd_strips_rejects_a_file_truncated_after_its_header(tmp_path):
+    """A strip run past the end of the file must not become a chunk of zeros."""
+    pytest.importorskip("imagecodecs")
+    vol = np.random.default_rng(5).integers(0, 900, size=(6, 40, 52), dtype=np.uint16)
+    _write_zstd_stack(tmp_path / "s.tif", vol)
+    whole = (tmp_path / "s.tif").read_bytes()
+    assert M._tiff_zstd_strips(str(tmp_path / "s.tif")) is not None
+    (tmp_path / "s.tif").write_bytes(whole[: len(whole) - 64])
+
+    assert M._tiff_zstd_strips(str(tmp_path / "s.tif")) is None
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("n", [1, 100, 255, 256, 300, 70_000, 300_000, 5_000_000])
+def test_zstd_frame_content_sizes_match_the_zstandard_parser(n):
+    """Every header form the writer produces (1-, 2- and 4-byte size fields) is read back."""
+    zstandard = pytest.importorskip("zstandard")
+    frames = [numcodecs.Zstd(level=1).encode(np.random.default_rng(n).integers(0, 9, n, dtype=np.uint8))]
+    frames.append(zstandard.ZstdCompressor(level=3).compress(b"x" * n))
+    payload = np.frombuffer(b"".join(frames), np.uint8)
+    starts = np.array([0, len(frames[0])])
+
+    got = M._zstd_frame_content_sizes(payload, starts)
+
+    expected = [zstandard.get_frame_parameters(f).content_size for f in frames]
+    assert got.tolist() == expected == [n, n]
+
+
+@pytest.mark.unit
+def test_zstd_frame_content_sizes_reports_unknown_and_non_frames():
+    zstandard = pytest.importorskip("zstandard")
+    streamed = zstandard.ZstdCompressor().compressobj()
+    unknown = streamed.compress(b"y" * 1000) + streamed.flush()  # streaming: no content size in the header
+    payload = np.frombuffer(unknown + b"not a frame", np.uint8)
+
+    got = M._zstd_frame_content_sizes(payload, np.array([0, len(unknown)]))
+
+    assert zstandard.get_frame_parameters(unknown).content_size == zstandard.CONTENTSIZE_UNKNOWN
+    assert got.tolist() == [-1, -1]
+
+
+@pytest.mark.unit
+def test_tiff_zstd_strips_rejects_a_strip_that_decodes_to_the_wrong_length(tmp_path):
+    """A valid zstd frame of the wrong size would pass every metadata check and shift the volume."""
+    pytest.importorskip("imagecodecs")
+    import tifffile
+
+    vol = np.random.default_rng(7).integers(0, 900, size=(3, 40, 52), dtype=np.uint16)
+    _write_zstd_stack(tmp_path / "s.tif", vol)
+    with tifffile.TiffFile(tmp_path / "s.tif") as tif:
+        page = tif.pages[0]
+        offset, count = int(page.dataoffsets[0]), int(page.databytecounts[0])
+    short = numcodecs.Zstd(level=1).encode(np.ascontiguousarray(vol[0, :-1]))  # one row short
+    assert len(short) <= count
+    raw = bytearray((tmp_path / "s.tif").read_bytes())
+    raw[offset : offset + len(short)] = short  # the bytecount stays; the frame now decodes to fewer rows
+    (tmp_path / "s.tif").write_bytes(bytes(raw))
+
+    assert M._tiff_zstd_strips(str(tmp_path / "s.tif")) is None
+
+
+@pytest.mark.unit
+def test_tiff_zstd_strips_declines_strips_stored_out_of_file_order(tmp_path, monkeypatch):
+    """Compaction shifts runs left in place; a strip stored before its predecessor would be clobbered first.
+
+    The layout must be declined *before* ``_compact_runs`` touches the buffer:
+    once a run has been shifted over a later run's bytes, whether the damage is
+    caught depends on the frame failing to decode, which is luck, not a check.
+    """
+    pytest.importorskip("imagecodecs")
+    import struct
+
+    import tifffile
+
+    vol = np.random.default_rng(3).integers(0, 900, size=(2, 40, 52), dtype=np.uint16)
+    _write_zstd_stack(tmp_path / "s.tif", vol, rowsperstrip=20)
+    raw = bytearray((tmp_path / "s.tif").read_bytes())
+    with tifffile.TiffFile(tmp_path / "s.tif") as tif:
+        page = tif.pages[0]
+        assert len(page.dataoffsets) == 2, "the fixture needs two strips per page"
+        (o0, o1), (c0, c1) = (map(int, page.dataoffsets), map(int, page.databytecounts))
+        assert o0 + c0 == o1, "tifffile writes a page's strips back to back"
+        # Store strip 1's bytes first, then strip 0's, and point the tags at the
+        # new places: the image is unchanged, but strip 0 now sits after strip 1.
+        raw[o0 : o0 + c1], raw[o0 + c1 : o1 + c1] = raw[o1 : o1 + c1], raw[o0 : o0 + c0]
+        tag = page.tags["StripOffsets"]
+        code = {"SHORT": "H", "LONG": "I", "LONG8": "Q"}[tag.dtype_name]
+        struct.pack_into(f"<2{code}", raw, tag.valueoffset, o0 + c1, o0)
+    (tmp_path / "s.tif").write_bytes(bytes(raw))
+    # Still a valid TIFF that decodes to the same volume.
+    np.testing.assert_array_equal(tifffile.imread(tmp_path / "s.tif"), vol)
+
+    compacted: list[list[tuple[int, int]]] = []
+    real_compact = M._compact_runs
+    monkeypatch.setattr(
+        M, "_compact_runs", lambda buf, runs, span: compacted.append(runs) or real_compact(buf, runs, span)
+    )
+    assert M._tiff_zstd_strips(str(tmp_path / "s.tif")) is None
+    assert compacted == [], f"out-of-order strips reached _compact_runs: {compacted}"
+
+
+@pytest.mark.unit
+def test_tiff_zstd_strips_declines_a_file_with_a_broken_ifd_chain(tmp_path):
+    """Malformed metadata hands the file to the normal decode instead of failing the reader."""
+    pytest.importorskip("imagecodecs")
+    vol = np.random.default_rng(8).integers(0, 900, size=(3, 40, 52), dtype=np.uint16)
+    _write_zstd_stack(tmp_path / "s.tif", vol)
+    raw = bytearray((tmp_path / "s.tif").read_bytes())
+    raw[4:8] = (len(raw) + 4096).to_bytes(4, "little")  # first IFD offset past the end of the file
+    (tmp_path / "s.tif").write_bytes(bytes(raw))
+
+    assert M._tiff_zstd_strips(str(tmp_path / "s.tif")) is None
+
+
+@pytest.mark.unit
+def test_memfile_read_past_the_end_returns_nothing():
+    fh = M._MemFile(memoryview(b"abc"), "mem")
+    assert fh.seek(10) == 10
+    assert fh.readinto(bytearray(4)) == 0
+
+
+@pytest.mark.unit
+def test_memfile_seeks_and_reads_like_a_file():
+    data = bytes(range(64))
+    fh = M._MemFile(memoryview(data), "mem")
+    assert fh.read(4) == data[:4]
+    assert fh.seek(10) == 10 and fh.read(3) == data[10:13]
+    assert fh.seek(-2, 2) == 62 and fh.read() == data[62:]
+    assert fh.seek(-1, 1) == 63 and fh.tell() == 63
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("label", "kw"),
+    [
+        ("uncompressed", {"compression": None}),
+        ("predictor", {"predictor": True}),
+        ("tiled", {"tile": (16, 16)}),
+        ("big-endian", {"byteorder": ">"}),
+    ],
+)
+def test_tiff_zstd_strips_rejects_layouts_whose_strips_are_not_the_volume(tmp_path, label, kw):
+    """A strip that is not a plain zstd frame of C-ordered rows would decode to garbage."""
+    import tifffile
+
+    pytest.importorskip("imagecodecs")
+    vol = np.random.default_rng(1).integers(0, 900, size=(3, 32, 32), dtype=np.uint16)
+    kw = {"compression": "zstd", "photometric": "minisblack", **kw}
+    tifffile.imwrite(tmp_path / "s.tif", vol, **kw)
+
+    assert M._tiff_zstd_strips(str(tmp_path / "s.tif")) is None, label
+
+
+def _zstd_sources(tmp_path, n_t, dtype=np.uint16):
+    """ZSTD-compressed sources laid out like _write_sources, returning (organized, volumes)."""
+    rng = np.random.default_rng(2)
+    organized, volumes = {}, {}
+    for t in range(n_t):
+        vol = rng.integers(0, 900, size=(4, 16, 16)).astype(dtype)
+        path = tmp_path / f"c0_t{t}.tif"
+        _write_zstd_stack(path, vol)
+        organized[(0, t)] = str(path)
+        volumes[t] = vol
+    return organized, volumes
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("have_nvcomp", [True, False], ids=["gpu-path", "cpu-path"])
+def test_zstd_sources_bypass_decode_and_compression_entirely(tmp_path, monkeypatch, have_nvcomp):
+    """Test that a zstd TIFF's strips are written as the chunk with nothing decoded or encoded.
+
+    imread is made to raise and the compressor to raise: if either ran, the
+    pass-through did not happen. The chunks must still read back exactly.
+    """
+    pytest.importorskip("imagecodecs")
+    pytest.importorskip("zstandard")  # the array codec is a bare zstd frame only with it installed
+    zarr = pytest.importorskip("zarr")
+    organized, volumes = _zstd_sources(tmp_path, n_t=3)
+    root = zarr.open_group(str(tmp_path / "out.zarr"), mode="w")
+    arr = M.create_zarr_array(
+        root,
+        "0",
+        shape=(3, 1, 4, 16, 16),
+        chunks=(1, 1, 4, 16, 16),
+        dtype=np.dtype(np.uint16),
+        clevel=1,
+        compression_backend="blosc",
+    )
+
+    def _boom(*a, **k):
+        raise AssertionError("pass-through must not decode or compress")
+
+    import tifffile
+
+    monkeypatch.setattr(tifffile, "imread", _boom)
+    monkeypatch.setattr(M, "HAVE_NVCOMP", have_nvcomp)
+    monkeypatch.setattr(M, "encode_batch_on_gpu", _boom, raising=False)
+    monkeypatch.setattr(M, "encode_on_gpu", _boom, raising=False)
+    monkeypatch.setattr(M.numcodecs.Zstd, "encode", _boom)
+    monkeypatch.setattr(M, "HAVE_ZSTANDARD", False)
+
+    M._direct_store_compressed(
+        organized=organized,
+        zarr_array=arr,
+        shape_5d=(3, 1, 4, 16, 16),
+        dtype=np.dtype(np.uint16),
+        threads=2,
+        nvcomp_device_ids=[0],
+        batch_size=2,
+    )
+
+    for t, vol in volumes.items():
+        np.testing.assert_array_equal(arr[t, 0], vol, err_msg=f"t={t}")
+
+
+@pytest.mark.unit
+def test_a_zstd_source_needing_a_dtype_change_is_decoded_on_the_device(tmp_path, monkeypatch):
+    """A uint32 mask downcast to uint16 cannot pass through; its strips go to the GPU decoder."""
+    pytest.importorskip("imagecodecs")
+    pytest.importorskip("zstandard")  # the array codec is a bare zstd frame only with it installed
+    zarr = pytest.importorskip("zarr")
+    organized, volumes = _zstd_sources(tmp_path, n_t=2, dtype=np.uint32)
+    root = zarr.open_group(str(tmp_path / "out.zarr"), mode="w")
+    arr = M.create_zarr_array(
+        root,
+        "0",
+        shape=(2, 1, 4, 16, 16),
+        chunks=(1, 1, 4, 16, 16),
+        dtype=np.dtype(np.uint16),
+        clevel=1,
+        compression_backend="blosc",
+    )
+    decoded_calls: list = []
+    zstd = numcodecs.Zstd(level=1)
+
+    def _fake_gpu_decode(payload, sizes, shape, source_dtype, target_dtype, device_id):
+        decoded_calls.append((shape, source_dtype, target_dtype, device_id))
+        assert sum(sizes) == payload.nbytes
+        return np.frombuffer(zstd.decode(payload.tobytes()), source_dtype).reshape(shape).astype(target_dtype)
+
+    import tifffile
+
+    def _no_cpu_decode(*a, **k):
+        raise AssertionError("no CPU decode")
+
+    monkeypatch.setattr(tifffile, "imread", _no_cpu_decode)
+    monkeypatch.setattr(M, "HAVE_NVCOMP", True)
+    monkeypatch.setattr(M, "decode_zstd_strips_on_gpu", _fake_gpu_decode)
+    monkeypatch.setattr(
+        M,
+        "encode_batch_on_gpu",
+        lambda bufs, **_kw: [zstd.encode(np.ascontiguousarray(b)) for b in bufs],
+        raising=False,
+    )
+
+    M._direct_store_compressed(
+        organized=organized,
+        zarr_array=arr,
+        shape_5d=(2, 1, 4, 16, 16),
+        dtype=np.dtype(np.uint16),
+        threads=2,
+        nvcomp_device_ids=[0],
+        batch_size=2,
+    )
+
+    assert decoded_calls == [((4, 16, 16), np.dtype(np.uint32), np.dtype(np.uint16), 0)] * 2
+    for t, vol in volumes.items():
+        np.testing.assert_array_equal(arr[t, 0], vol.astype(np.uint16), err_msg=f"t={t}")
+
+
+@pytest.mark.unit
+def test_a_failed_device_decode_falls_back_to_the_cpu_and_still_converts(tmp_path, monkeypatch, caplog):
+    """No cupy, or a poisoned nvCOMP, must cost speed, not the conversion."""
+    pytest.importorskip("imagecodecs")
+    pytest.importorskip("zstandard")  # the array codec is a bare zstd frame only with it installed
+    zarr = pytest.importorskip("zarr")
+    organized, volumes = _zstd_sources(tmp_path, n_t=2, dtype=np.uint32)
+    root = zarr.open_group(str(tmp_path / "out.zarr"), mode="w")
+    arr = M.create_zarr_array(
+        root,
+        "0",
+        shape=(2, 1, 4, 16, 16),
+        chunks=(1, 1, 4, 16, 16),
+        dtype=np.dtype(np.uint16),
+        clevel=1,
+        compression_backend="blosc",
+    )
+    zstd = numcodecs.Zstd(level=1)
+
+    def _no_device(*a, **k):
+        raise RuntimeError("GPU decode needs cupy")
+
+    import tifffile
+
+    monkeypatch.setattr(tifffile, "imread", lambda *a, **k: pytest.fail("the strips were already read"))
+    monkeypatch.setattr(M, "HAVE_NVCOMP", True)
+    monkeypatch.setattr(M, "decode_zstd_strips_on_gpu", _no_device)
+    monkeypatch.setattr(
+        M,
+        "encode_batch_on_gpu",
+        lambda bufs, **_kw: [zstd.encode(np.ascontiguousarray(b)) for b in bufs],
+        raising=False,
+    )
+
+    with caplog.at_level(logging.WARNING, logger=M.logger.name):
+        M._direct_store_compressed(
+            organized=organized,
+            zarr_array=arr,
+            shape_5d=(2, 1, 4, 16, 16),
+            dtype=np.dtype(np.uint16),
+            threads=2,
+            nvcomp_device_ids=[0],
+            batch_size=2,
+        )
+
+    assert sum("Device decode failed" in r.message for r in caplog.records) == 2
+    for t, vol in volumes.items():
+        np.testing.assert_array_equal(arr[t, 0], vol.astype(np.uint16), err_msg=f"t={t}")
