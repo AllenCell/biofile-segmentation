@@ -317,6 +317,13 @@ DIVISION_PARENT_VOLUME_MAX_UM3 = 1400.0
 #: sits near 2.0x (p99 of all objects is 1.95x). 1.75x separates them with margin at both
 #: ends. The absolute ceiling is kept as the fallback for callers with no physical volumes.
 DIVISION_PARENT_VOLUME_MAX_RATIO = 1.75
+#: Smaller daughter / larger daughter. Conservation and the one-frame drop cannot tell a
+#: division from a piece breaking off an object, because a shed piece conserves volume too.
+#: Measured on the reviewed lattice H2B series (REVIEW2_FULL, 105 rewires): every division
+#: that survives to the output has a first-frame balance of 0.54-1.00, while apoptotic
+#: debris shedding a fragment sat at 0.25 (track 60, T205) and 0.27 (track 282, T191) --
+#: and rewiring those ended the debris track and left its remainder to be deleted as short.
+DIVISION_DAUGHTER_BALANCE_MIN = 0.40
 #: ...and the ratio is only trusted with this many nuclei in the frame. Below it the median
 #: is not a population statistic -- on a one-object frame the median IS the object being
 #: tested, so it would lift its own ceiling and admit itself.
@@ -338,6 +345,7 @@ def detect_division_by_splitting(
     drop_max: float = 0.80,
     conservation_min: float = 0.60,
     conservation_max: float = 1.40,
+    daughter_balance_min: float = DIVISION_DAUGHTER_BALANCE_MIN,
 ) -> int:
     """Rewire divisions that the assignment step split into a continuation + a new track.
 
@@ -367,7 +375,9 @@ def detect_division_by_splitting(
       continuing track loses more than 30% in only 0.6% of 38,107 frame pairs;
     * the two pieces together conserve it (``conservation_min``..``conservation_max``
       of the parent's previous volume) -- material does not appear or vanish
-      across one 5-minute frame.
+      across one 5-minute frame;
+    * the two pieces are comparable in size (``daughter_balance_min``) -- a small piece
+      breaking off an object conserves volume too, but it is not a sister nucleus.
 
     Both pieces then become daughter tracks of the parent, which is what the
     caller could not get before: the continuation kept the parent's id, so a
@@ -526,6 +536,11 @@ def detect_division_by_splitting(
                         f"{tag}:conservation({conservation:.2f} outside {conservation_min}-{conservation_max})",
                     )
                 )
+                continue
+
+            balance = min(cont.area, newborn.area) / max(cont.area, newborn.area)
+            if balance < daughter_balance_min:
+                refused.append((sep_dbg, f"{tag}:balance({balance:.2f}<{daughter_balance_min})"))
                 continue
 
             if best is None or separation < best[0]:
@@ -841,3 +856,344 @@ def link_unique_breaks(
     if linked:
         logger.info("Relinked %d broken track(s) to their only possible continuation", linked)
     return linked
+
+
+#: A nucleus the segmentation fused into a neighbour for a frame or two: its track ends, the
+#: neighbour's volume jumps by exactly its volume, and it re-emerges beside the neighbour as
+#: a new track. Reviewed on the AICS61 series: 134 ended at T136 (827 um3), 94 read 2359 and
+#: 2362 against 1483 + 827 = 2310 over T137-T138, and 134 came back at T139 as a new track of
+#: 825 um3, 8.8 um away. Tracker gap closing cannot bridge it -- the nucleus IS present, as
+#: part of another label -- and the gap is past the continuation merge's reach.
+MERGE_HIDDEN_MAX_FRAMES = 2
+MERGE_HIDDEN_MAX_DIST_UM = 12.0
+MERGE_HIDDEN_CONSERVATION = (0.85, 1.15)
+MERGE_HIDDEN_HOST_RECOVERY = (0.75, 1.25)
+#: A host that comes apart as a "division" must, like the vanished nucleus, have been a
+#: nucleus for this many frames before the merge. A mitotic nucleus flickering between whole
+#: and pieces fits the volumes exactly (AICS61 133 at T214-T219, whose 3-frame piece 360 it
+#: "hid" before dividing into 372 + 374) and is refused only by this.
+MERGE_HIDDEN_SPLIT_MIN_HISTORY = 5
+
+
+def rejoin_merge_hidden_tracks(
+    tracks_dict: dict[int, list[Nucleus]],
+    *,
+    voxel_xy_um: float,
+    voxel_z_um: float | None = None,
+    max_frames: int = MERGE_HIDDEN_MAX_FRAMES,
+    max_dist_um: float = MERGE_HIDDEN_MAX_DIST_UM,
+    volume_band: tuple[float, float] = RELINK_VOLUME_BAND,
+    conservation: tuple[float, float] = MERGE_HIDDEN_CONSERVATION,
+    host_recovery: tuple[float, float] = MERGE_HIDDEN_HOST_RECOVERY,
+    moved_timepoints: set[int] | None = None,
+) -> dict[int, int]:
+    """Give a nucleus that re-emerges from under a merge its old id back.
+
+    Needs a host whose volume, on every hidden frame, is its own plus the vanished nucleus's
+    (``conservation``) and returns to its own once the nucleus re-emerges
+    (``host_recovery``), and a mutually unique end/birth pair. Dry run over the corrected
+    AICS61 run: exactly the reviewed pair. Returns ``{born track id: old track id}``; the
+    born track's detections are moved into the old one, so the masks must follow: their
+    timepoints are added to ``moved_timepoints``.
+
+    The host can come apart as a two-daughter "division" in the very frame the nucleus
+    re-emerges: AICS61 480 hid under its neighbour 479 over T283-T284 (1307/1321 um3 against
+    792 + 484) and came back at T285 as 489 (503 um3) beside 488 (780 um3), both linked as
+    479's daughters. The daughter that recovers the host's own volume is then the host's
+    continuation: the re-emerged daughter rejoins the vanished track and its sister is folded
+    into the host, both returned in the remap.
+    """
+    if not tracks_dict or not math.isfinite(voxel_xy_um) or voxel_xy_um <= 0:
+        return {}
+    vz = voxel_xy_um if voxel_z_um is None or not math.isfinite(voxel_z_um) or voxel_z_um <= 0 else voxel_z_um
+    scale = np.asarray([vz, voxel_xy_um, voxel_xy_um], dtype=float)
+    ordered = {int(t): sorted(ns, key=lambda n: int(n.timepoint)) for t, ns in tracks_dict.items() if ns}
+    if not ordered:
+        return {}
+    first_tp = min(int(ns[0].timepoint) for ns in ordered.values())
+    last_tp = max(int(ns[-1].timepoint) for ns in ordered.values())
+    at: dict[int, dict[int, Nucleus]] = {}
+    for tid, ns in ordered.items():
+        for n in ns:
+            at.setdefault(int(n.timepoint), {})[tid] = n
+
+    def vol(n: Nucleus) -> float:
+        v = float(getattr(n, "volume_um3", 0.0) or 0.0)
+        return v if math.isfinite(v) and v > 0 else 0.0
+
+    def dist(a: Nucleus, b: Nucleus) -> float:
+        return float(np.linalg.norm((np.asarray(a.centroid, float) - np.asarray(b.centroid, float)) * scale))
+
+    ends = [
+        t
+        for t, ns in ordered.items()
+        if int(ns[-1].timepoint) < last_tp and not any(getattr(n, "children_ids", None) for n in ns)
+    ]
+
+    def split_host(b: int) -> tuple[int, int] | None:
+        """``(host, sister)`` when ``b`` is one of exactly two daughters its parent ended into."""
+        p = getattr(ordered[b][0], "parent_id", None)
+        if p is None or int(p) not in ordered or int(ordered[int(p)][-1].timepoint) != int(ordered[b][0].timepoint) - 1:
+            return None
+        kids = {int(c) for n in ordered[int(p)] for c in (getattr(n, "children_ids", None) or [])}
+        sisters = [k for k in kids - {b} if k in ordered and ordered[k][0].timepoint == ordered[b][0].timepoint]
+        return (int(p), sisters[0]) if b in kids and len(kids) == 2 and len(sisters) == 1 else None
+
+    births = [
+        t
+        for t, ns in ordered.items()
+        if int(ns[0].timepoint) > first_tp
+        and (not any(getattr(n, "parent_id", None) for n in ns) or split_host(t) is not None)
+    ]
+
+    def hidden_under_host(e: int, b: int) -> bool:
+        tail, head = ordered[e][-1], ordered[b][0]
+        te, tb = int(tail.timepoint), int(head.timepoint)
+        if not 2 <= tb - te <= max_frames + 1 or dist(tail, head) > max_dist_um:
+            return False
+        if vol(tail) <= 0 or not volume_band[0] <= vol(head) / vol(tail) <= volume_band[1]:
+            return False
+        split = split_host(b)
+        if split and min(len(ordered[e]), sum(1 for n in ordered[split[0]] if int(n.timepoint) <= te)) < (
+            MERGE_HIDDEN_SPLIT_MIN_HISTORY
+        ):
+            return False
+        hosts = []
+        for h, before in at[te].items():
+            hidden = [at.get(tp, {}).get(h) for tp in range(te + 1, tb)]
+            after = ordered[split[1]][0] if split and h == split[0] else at.get(tb, {}).get(h)
+            if h == e or after is None or any(g is None for g in hidden) or vol(before) <= 0:
+                continue
+            if min(dist(g, tail) for g in hidden if g is not None) > max_dist_um:
+                continue
+            fused = vol(before) + vol(tail)
+            if all(conservation[0] <= vol(g) / fused <= conservation[1] for g in hidden if g is not None) and (
+                host_recovery[0] <= vol(after) / vol(before) <= host_recovery[1]
+            ):
+                hosts.append(h)
+        return len(hosts) == 1 and (split is None or hosts[0] == split[0])
+
+    pairs = [(e, b) for e in ends for b in births if hidden_under_host(e, b)]
+    paired_births = {b for _, b in pairs}
+    remap: dict[int, int] = {}
+
+    def move(src: int, dst: int) -> list[Nucleus]:
+        moved = tracks_dict.pop(src)
+        for n in moved:
+            n.track_id = dst
+        for k in {int(c) for n in moved for c in (getattr(n, "children_ids", None) or [])}:
+            for m in tracks_dict.get(k, ()):
+                if getattr(m, "parent_id", None) == src:
+                    m.parent_id = dst
+        tracks_dict[dst] = sorted([*tracks_dict[dst], *moved], key=lambda n: int(n.timepoint))
+        remap[src] = dst
+        if moved_timepoints is not None:
+            moved_timepoints.update(int(n.timepoint) for n in moved)
+        return moved
+
+    # In birth order, each end resolved to the track that holds it by then: a nucleus hidden
+    # twice (134 -> 185 -> 200) is joined into 185 after 185 has already joined 134.
+    for e, b in sorted(pairs, key=lambda p: int(ordered[p[1]][0].timepoint)):
+        if sum(1 for x, _ in pairs if x == e) != 1 or sum(1 for _, y in pairs if y == b) != 1:
+            continue
+        split = split_host(b)
+        if split is not None and split[1] in paired_births:
+            continue
+        while e in remap:
+            e = remap[e]
+        if split is not None:
+            # Undo the host's false division: the sister is the host carrying on.
+            host, sister = split
+            while host in remap:
+                host = remap[host]
+            for n in tracks_dict[host]:
+                n.children_ids = [c for c in (getattr(n, "children_ids", None) or []) if c not in (b, sister)]
+            # Both are the host's daughters by construction; match either id the host has
+            # held, since an earlier rejoin may already have renamed it.
+            for n in (*tracks_dict[b], *tracks_dict[sister]):
+                if getattr(n, "parent_id", None) in (split[0], host):
+                    n.parent_id = None
+            move(sister, host)
+            logger.info(
+                "T%d: host %s's split into %s + %s was the merge coming apart -- %s continues %s",
+                int(ordered[b][0].timepoint),
+                host,
+                sister,
+                b,
+                sister,
+                host,
+            )
+        te_last = max(int(n.timepoint) for n in tracks_dict[e])
+        moved = move(b, e)
+        # The frames it spent inside the host are not missing detections; the gap gate of
+        # the quality filter must not count them (it deleted 480, a real daughter, for it).
+        moved[0].hidden_before = int(moved[0].timepoint) - te_last - 1
+        logger.info(
+            "T%d: nucleus of track %s re-emerged from a merge as %s -- rejoined",
+            int(moved[0].timepoint),
+            e,
+            b,
+        )
+    return remap
+
+
+#: Two neighbours dividing in the same frame can have their daughters crossed: on AICS61 at
+#: T182, 71 (719 um3) was linked to 271 and 268 while its own second daughter 269 was left
+#: parentless, and 268 was 88's daughter -- 88 (906 um3, also mitotic) was carried on as a
+#: plain continuation into its other daughter (474 um3). True sisters sit either side of
+#: their parent: 71's real pair has its midpoint 2.3 um from 71 against 4.5 um for the
+#: crossed one, and 88's continuation plus 268 conserve its volume (1.04x) with the
+#: midpoint 3.8 um from it. Dry run over five runs of the series: this pair and no other.
+SISTER_MIDPOINT_UM = 4.0
+SISTER_IMPROVEMENT_UM = 1.5
+SISTER_MAX_DIST_UM = 12.0
+SISTER_CONSERVATION = (0.6, 1.4)
+SISTER_MAX_DROP = 0.8
+
+
+def repair_crossed_sisters(
+    tracks_dict: dict[int, list[Nucleus]],
+    *,
+    voxel_xy_um: float,
+    voxel_z_um: float | None = None,
+    next_track_id: int,
+) -> list[tuple[int, int, int]]:
+    """Give a division's stolen daughter back to the neighbour it came from.
+
+    For a division P -> {A, X} at t, an ORPHAN newborn O at t makes a better sister pair
+    with A (midpoint within ``SISTER_MIDPOINT_UM`` of P and ``SISTER_IMPROVEMENT_UM``
+    closer than A + X), A + O conserve P, and exactly one other track Q, present at t-1
+    and t, lost at least 20% of its volume at t and conserves it together with X, their
+    midpoint within ``SISTER_MIDPOINT_UM`` of Q. Then P -> {A, O}, and Q is split at t
+    into a daughter track that, with X, forms Q's division. Any of P's detections from t
+    on (it cannot continue past its own division) become their own track. An orphan that
+    two parents would both take goes to the one whose new pair centres closer on it.
+
+    Returns the track moves ``[(old id, new id, from timepoint)]`` for the written masks.
+    """
+    if not tracks_dict or not math.isfinite(voxel_xy_um) or voxel_xy_um <= 0:
+        return []
+    vz = voxel_xy_um if voxel_z_um is None or not math.isfinite(voxel_z_um) or voxel_z_um <= 0 else voxel_z_um
+    scale = np.asarray([vz, voxel_xy_um, voxel_xy_um], dtype=float)
+
+    def pos(n: Nucleus) -> np.ndarray:
+        return np.asarray(n.centroid, dtype=float) * scale
+
+    def vol(n: Nucleus) -> float:
+        v = float(getattr(n, "volume_um3", 0.0) or 0.0)
+        return v if math.isfinite(v) and v > 0 else 0.0
+
+    ordered = {int(t): sorted(ns, key=lambda n: int(n.timepoint)) for t, ns in tracks_dict.items() if ns}
+    if not ordered:
+        return []
+    first_tp = min(int(ns[0].timepoint) for ns in ordered.values())
+    at: dict[int, dict[int, Nucleus]] = {}
+    for tid, ns in ordered.items():
+        for n in ns:
+            at.setdefault(int(n.timepoint), {})[tid] = n
+    orphans = {
+        tid for tid, ns in ordered.items() if int(ns[0].timepoint) > first_tp and not getattr(ns[0], "parent_id", None)
+    }
+
+    plans = []
+    for p, ns in ordered.items():
+        kids = sorted({int(k) for n in ns for k in (getattr(n, "children_ids", None) or [])})
+        if len(kids) != 2 or any(k not in ordered for k in kids):
+            continue
+        t = min(int(ordered[k][0].timepoint) for k in kids)
+        parent = at.get(t - 1, {}).get(p)
+        if parent is None or vol(parent) <= 0:
+            continue
+        heads = {k: ordered[k][0] for k in kids}
+        crossed = float(np.linalg.norm((pos(heads[kids[0]]) + pos(heads[kids[1]])) / 2 - pos(parent)))
+        found = []
+        for keep, stolen in ((kids[0], kids[1]), (kids[1], kids[0])):
+            a, x = heads[keep], heads[stolen]
+            for o in orphans:
+                head = ordered[o][0]
+                if int(head.timepoint) != t or np.linalg.norm(pos(head) - pos(parent)) > SISTER_MAX_DIST_UM:
+                    continue
+                mid = float(np.linalg.norm((pos(a) + pos(head)) / 2 - pos(parent)))
+                if mid > SISTER_MIDPOINT_UM or mid > crossed - SISTER_IMPROVEMENT_UM:
+                    continue
+                if not SISTER_CONSERVATION[0] <= (vol(a) + vol(head)) / vol(parent) <= SISTER_CONSERVATION[1]:
+                    continue
+                claimers = []
+                for q, before in at.get(t - 1, {}).items():
+                    now = at.get(t, {}).get(q)
+                    if q == p or now is None or vol(before) <= 0:
+                        continue
+                    if vol(now) / vol(before) > SISTER_MAX_DROP:
+                        continue
+                    if not SISTER_CONSERVATION[0] <= (vol(now) + vol(x)) / vol(before) <= SISTER_CONSERVATION[1]:
+                        continue
+                    if np.linalg.norm((pos(now) + pos(x)) / 2 - pos(before)) <= SISTER_MIDPOINT_UM:
+                        claimers.append(q)
+                if len(claimers) == 1:
+                    found.append((mid, (t, p, keep, stolen, o, claimers[0])))
+        if len(found) == 1:
+            plans.append(found[0])
+
+    # Two parents can each pair the same orphan with a daughter of theirs, and it can only be
+    # one parent's: the pair that centres closer on its parent keeps it. An exact tie leaves
+    # the orphan alone, so the choice never falls to the track numbering.
+    rivals: dict[int, list[float]] = {}
+    for mid, plan in plans:
+        rivals.setdefault(plan[4], []).append(mid)
+    chosen = [plan for mid, plan in plans if mid == min(rivals[plan[4]]) and rivals[plan[4]].count(mid) == 1]
+
+    moves: list[tuple[int, int, int]] = []
+
+    def split(tid: int, tp: int) -> int | None:
+        nonlocal next_track_id
+        head = [n for n in tracks_dict[tid] if int(n.timepoint) < tp]
+        tail = [n for n in tracks_dict[tid] if int(n.timepoint) >= tp]
+        if not head or not tail:
+            return None
+        new = next_track_id
+        next_track_id += 1
+        tracks_dict[tid], tracks_dict[new] = head, tail
+        for n in tail:
+            n.track_id = new
+        tail[0].parent_id = None
+        for k in {int(c) for n in tail for c in (getattr(n, "children_ids", None) or [])}:
+            for m in tracks_dict.get(k, ()):
+                if getattr(m, "parent_id", None) == tid:
+                    m.parent_id = new
+        moves.append((tid, new, tp))
+        return new
+
+    def adopt(parent: int, child: int) -> None:
+        last = max(tracks_dict[parent], key=lambda n: int(n.timepoint))
+        first = min(tracks_dict[child], key=lambda n: int(n.timepoint))
+        first.parent_id = parent
+        first.parent_object_number = last.label_id
+        first.parent_image_number = last.timepoint
+        last.children_ids = [*(getattr(last, "children_ids", None) or []), child]
+
+    for t, p, keep, stolen, o, q in chosen:
+        if o not in tracks_dict or stolen not in tracks_dict or q not in tracks_dict:
+            continue
+        daughter = split(q, t)  # first: nothing about P changes unless Q can be split
+        if daughter is None:
+            continue
+        for n in tracks_dict[p]:
+            if getattr(n, "children_ids", None):
+                n.children_ids = [k for k in n.children_ids if k != stolen]
+        split(p, t)  # anything P still held after its own division
+        adopt(p, o)
+        adopt(q, daughter)
+        first = min(tracks_dict[stolen], key=lambda n: int(n.timepoint))
+        first.parent_id = None
+        adopt(q, stolen)
+        logger.info(
+            "T%d: crossed sisters -- track %s divides into %s + %s, track %s into %s + %s",
+            t,
+            p,
+            keep,
+            o,
+            q,
+            daughter,
+            stolen,
+        )
+    return moves

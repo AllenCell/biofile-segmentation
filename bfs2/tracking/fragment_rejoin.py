@@ -612,8 +612,10 @@ class FragmentRejoiner:
 #: how far ahead the planner looks for the re-merge.
 SPLIT_REJOIN_MAX_FRAMES = 4
 #: The re-formed object must carry the pieces' combined volume. A single daughter after a
-#: real division carries about half of it.
-SPLIT_REJOIN_VOLUME_BAND = (0.75, 1.25)
+#: real division carries about half of it. The floor sits below 0.75 because a nucleus
+#: condensing towards metaphase keeps shrinking while it re-forms: prophase nucleus 123
+#: split at T225 into 584 + 782 um3 and re-formed at T226 as 1014 (0.74).
+SPLIT_REJOIN_VOLUME_BAND = (0.70, 1.25)
 #: Smallest share of the pieces' combined volume any one piece may hold. Apoptotic debris
 #: and specks sitting against a nucleus (42-117 um3 beside ~1300 on the AICS61 series) are
 #: not halves of it.
@@ -697,9 +699,18 @@ def plan_split_rejoins(
             if total0 <= 0 or min(vol(d) for d in ds) < min_piece_share * total0:
                 continue
             span = []
+            # A piece whose track jumps more than its own diameter in one frame has been
+            # continued onto a DIFFERENT object (the tracker or the break relinker took the
+            # id elsewhere): the piece itself is gone from that frame on. Reviewed at T225,
+            # where piece 398 of prophase nucleus 123 was relinked 14.7 um onto half of 116.
+            left: dict[int, int] = {}
             for k in range(0, max_frames):
-                alive = [t for t in pieces if t in at.get(tp + k, {})]
-                nxt = [t for t in pieces if t in at.get(tp + k + 1, {})]
+                alive = [t for t in pieces if t in at.get(tp + k, {}) and t not in left]
+                for t in alive:
+                    d_now, d_next = at[tp + k][t], at.get(tp + k + 1, {}).get(t)
+                    if d_next is not None and float(np.linalg.norm(c(d_next) - c(d_now))) > 2.0 * radius_vox(d_now):
+                        left[t] = tp + k + 1
+                nxt = [t for t in pieces if t in at.get(tp + k + 1, {}) and t not in left]
                 if len(alive) < 2:
                     break
                 total = sum(vol(at[tp + k][t]) for t in alive)
@@ -716,6 +727,7 @@ def plan_split_rejoins(
                         for t in pieces
                         if t != nxt[0]
                         for d in ordered[t]
+                        if int(d["timepoint"]) < left.get(t, merged_tp + reemerge_frames + 1)
                     )
                     if not reemerges and lo <= vol(survivor) / total <= hi:
                         for frame, labels in span:

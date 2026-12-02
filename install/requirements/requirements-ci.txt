@@ -33,8 +33,8 @@ bioio-ome-zarr==3.8.1
 bioio-tifffile==1.3.1
 tifffile==2026.9.20
 imagecodecs==2026.8.16
-ImageIO==2.37.4
-nd2==0.11.3
+ImageIO==2.38.0
+nd2==0.12.0
 pylibCZIrw==6.1.0
 roifile==2026.9.22
 
@@ -53,7 +53,7 @@ distributed==2026.8.0
 # Data handling
 h5py==3.15.1
 lxml==6.1.3
-xarray==2026.7.0
+xarray==2026.9.0
 pyarrow==25.0.1
 
 # Visualization (minimal - no PyQt for headless CI)
@@ -74,9 +74,9 @@ pydantic_core==2.41.5
 fire==0.7.1
 
 # Service + analytics runtime deps for critical endpoint tests
-fastapi==0.141.1
+fastapi==0.142.2
 uvicorn==0.54.0
-duckdb==1.5.5
+duckdb==1.5.6
 
 # Interactive Data Viewer (Dash dashboard) - pywebview omitted (GUI-only, not
 # importable headless; gated behind lazy import in dashboard/launch.py).

@@ -640,15 +640,32 @@ def measure_bead_like_candidates(
 BEAD_SPLIT_DIM_RATIO = 0.5
 
 
-def division_children(tracks: dict) -> dict[int, list[dict]]:
-    """``{parent track id: [first detection of each child track]}`` for every recorded division."""
+#: A bead still fused with a nucleus when it comes off reads too big for a bead at the
+#: separation itself (453 at T242: 902 um3, then 660, 437, 484), and the nucleus child can
+#: read bright in that first frame (371 at T214: 44k, then 16k, 25k, 26k). So each child is
+#: also judged over its first few detections: median p99 and smallest volume.
+BEAD_SPLIT_WINDOW = 5
+
+#: ...but a window also lets through a real division whose second daughter carries the
+#: bead (136 at T210: 364 at 55k, 674 um3). The nucleus child tells them apart. When a bead
+#: comes off, the nucleus keeps most of the parent: 0.77-0.78 of its last volume on the
+#: reviewed cases, and 0.55 and 0.51 on 364@T214 and 371@T242. A division leaves each
+#: daughter about half (361 at T210: 0.42). The bead child must also be bright in its first
+#: frame, which keeps 133 at T219 (share 0.49, but its daughter fused with the bead a frame
+#: later). Of the divisions in the AICS61 run's first and final passes, the windowed rule
+#: matches only 364@T214 and 371@T242.
+BEAD_SPLIT_NUCLEUS_SHARE = 0.45
+
+
+def division_children(tracks: dict, window: int = 1) -> dict[int, list[list[dict]]]:
+    """``{parent track id: [first ``window`` detections of each child track]}`` per division."""
     by_id = {int(t): sorted(v, key=lambda d: int(d["timepoint"])) for t, v in tracks.items() if v}
-    out: dict[int, list[dict]] = {}
+    out: dict[int, list[list[dict]]] = {}
     for tid, dets in by_id.items():
         kids = sorted({int(k) for d in dets for k in (d.get("children_ids") or []) if k})
-        firsts = [by_id[k][0] for k in kids if k in by_id]
-        if len(firsts) >= 2:
-            out[tid] = firsts
+        heads = [by_id[k][:window] for k in kids if k in by_id]
+        if len(heads) >= 2:
+            out[tid] = heads
     return out
 
 
@@ -660,38 +677,110 @@ def plan_bead_split_divisions(
     voxel_volume_um3: float,
     max_volume_um3: float = BEAD_MAX_UM3,
     dim_ratio: float = BEAD_SPLIT_DIM_RATIO,
+    window: int = BEAD_SPLIT_WINDOW,
+    nucleus_share: float = BEAD_SPLIT_NUCLEUS_SHARE,
 ) -> dict[int, set[int]]:
     """``{timepoint: {label}}`` of bead children to detach from the divisions they fake.
 
-    ``p99`` maps ``(timepoint, label)`` of each child's first detection to its intensity
-    percentile.
+    ``p99`` maps ``(timepoint, label)`` of each child's first ``window`` detections to its
+    intensity percentile. A division is a bead coming off when exactly one child is
+    bead-bright and bead-sized and every other child is at most ``dim_ratio`` of it --
+    judged on the first detections alone, or over the ``window`` when the nucleus child
+    also keeps ``nucleus_share`` of the parent.
     """
-    out: dict[int, set[int]] = {}
-    for firsts in division_children(tracks).values():
-        keyed = [((int(d["timepoint"]), int(d["label_id"])), d) for d in firsts]
-        bright = [
-            (k, d)
-            for k, d in keyed
-            if (p99.get(k) or 0) >= min_intensity and int(d.get("area") or 0) * voxel_volume_um3 < max_volume_um3
-        ]
+
+    def key(d: dict) -> tuple[int, int]:
+        return (int(d["timepoint"]), int(d["label_id"]))
+
+    def um3(d: dict) -> float:
+        return int(d.get("area") or 0) * voxel_volume_um3
+
+    def bead_child(heads: list[list[dict]], bright_of, small_of) -> int | None:
+        bright = [i for i, h in enumerate(heads) if (bright_of(h) or 0) >= min_intensity and small_of(h)]
         if len(bright) != 1:
-            continue
-        (bk, _bd) = bright[0]
-        others = [p99.get(k) for k, _d in keyed if k != bk]
-        if others and all(v is not None and v <= dim_ratio * p99[bk] for v in others):
-            out.setdefault(bk[0], set()).add(bk[1])
+            return None
+        ref = bright_of(heads[bright[0]])
+        others = [bright_of(h) for i, h in enumerate(heads) if i != bright[0]]
+        return bright[0] if all(v is not None and v <= dim_ratio * ref for v in others) else None
+
+    def windowed_p99(h: list[dict]) -> float | None:
+        vals = [p99.get(key(d)) for d in h]
+        vals = [v for v in vals if v is not None]
+        return float(np.median(vals)) if vals else None
+
+    last = {int(t): max(v, key=lambda d: int(d["timepoint"])) for t, v in tracks.items() if v}
+    out: dict[int, set[int]] = {}
+    for parent, heads in division_children(tracks, window).items():
+        i = bead_child(heads, lambda h: p99.get(key(h[0])), lambda h: um3(h[0]) < max_volume_um3)
+        if i is None:
+            # A bead is bright from the frame it comes off; a daughter that fuses with a
+            # bead LATER is not (133 at T219: 385 read 25k at birth, then 54k).
+            i = bead_child(
+                heads,
+                windowed_p99,
+                lambda h: min(um3(d) for d in h) < max_volume_um3 and (p99.get(key(h[0])) or 0) >= min_intensity,
+            )
+            parent_um3 = um3(last[parent])
+            if i is not None and not all(
+                um3(h[0]) >= nucleus_share * parent_um3 for j, h in enumerate(heads) if j != i
+            ):
+                i = None
+        if i is not None:
+            tp, label = key(heads[i][0])
+            out.setdefault(tp, set()).add(label)
     return out
 
 
-def detach_bead_children(tracks_dict: dict, plan: dict[int, set[int]]) -> int:
+def absorb_track(tracks_dict: dict, parent: int, child: int) -> int:
+    """Move ``child``'s detections into ``parent`` (its only continuation). Returns where they start.
+
+    The continuation merge cannot be relied on for this when a bead is involved: a
+    bead-fused parent reads far bigger than the bare nucleus that continues it (364@T214:
+    1141 um3 -> 629), which is outside its volume band, so the link stays unfolded and the
+    short bead-fused segment is then deleted as a short track.
+    """
+    moved = tracks_dict.pop(child)
+    for n in tracks_dict[parent]:
+        if getattr(n, "children_ids", None) and child in n.children_ids:
+            n.children_ids = [k for k in n.children_ids if k != child]
+    for n in moved:
+        n.track_id = parent
+    first = min(moved, key=lambda n: int(n.timepoint))
+    first.parent_id = None
+    first.parent_object_number = None
+    first.parent_image_number = None
+    for k in {int(c) for n in moved for c in (getattr(n, "children_ids", None) or [])}:
+        for m in tracks_dict.get(k, ()):
+            if getattr(m, "parent_id", None) == child:
+                m.parent_id = parent
+    tracks_dict[parent] = sorted([*tracks_dict[parent], *moved], key=lambda n: int(n.timepoint))
+    return int(first.timepoint)
+
+
+def _only_child(tracks_dict: dict, tid: int) -> int | None:
+    kids = {int(k) for n in tracks_dict.get(tid, ()) for k in (getattr(n, "children_ids", None) or [])}
+    if len(kids) != 1:
+        return None
+    (kid,) = kids
+    dets = tracks_dict.get(kid)
+    if not dets or getattr(min(dets, key=lambda n: int(n.timepoint)), "parent_id", None) != tid:
+        return None
+    return kid
+
+
+def detach_bead_children(
+    tracks_dict: dict, plan: dict[int, set[int]], moves: list[tuple[int, int, int]] | None = None
+) -> int:
     """Remove the planned bead children from their parents' lineage. Returns how many.
 
-    Leaves the parent linked to its other child only; the continuation merge then folds
-    that single link, so the nucleus keeps its id instead of "dividing" into itself and a bead.
+    The parent is left with its nucleus child only. With ``moves`` given, that child is
+    absorbed into the parent (see :func:`absorb_track`) and each ``(child, parent, from
+    timepoint)`` is appended, for the written masks to follow; without it the continuation
+    merge is left to fold the link.
     """
     if not plan:
         return 0
-    detached = 0
+    detached: list[tuple[int, int]] = []
     for tid, nuclei in tracks_dict.items():
         if not nuclei:
             continue
@@ -706,6 +795,282 @@ def detach_bead_children(tracks_dict: dict, plan: dict[int, set[int]]) -> int:
         first.parent_id = None
         first.parent_object_number = None
         first.parent_image_number = None
-        detached += 1
+        detached.append((int(first.timepoint), int(parent)))
         logger.info("T%d: detached bead %s from parent track %s -- not a division", first.timepoint, tid, parent)
-    return detached
+    if moves is not None:
+        # In time order, following each absorbed track to the one that now holds it: 371 is
+        # absorbed into 364 at T214 before its own bead comes off at T242.
+        owner: dict[int, int] = {}
+        for _tp, parent in sorted(detached):
+            while parent in owner:
+                parent = owner[parent]
+            kid = _only_child(tracks_dict, parent) if parent in tracks_dict else None
+            if kid is not None:
+                moves.append((kid, parent, absorb_track(tracks_dict, parent, kid)))
+                owner[kid] = parent
+    return len(detached)
+
+
+#: A bead can also HIDE a lineage event the tracker never records as one. Two shapes, both
+#: on the AICS61 series:
+#:
+#: * handoff -- a nucleus fused with a bead separates from it and the track follows the bead
+#:   (96 at T232: 1588 um3 at 55k -> a 820 um3 bead piece still at 56k that shrinks to
+#:   298, and a dim 756 um3 parentless nucleus beside it). The nucleus loses its id.
+#: * hidden division -- a mitosis whose second daughter fuses with a bead the frame it forms,
+#:   so the fused object reads bead-bright and the division is never linked (137 at T200 and
+#:   439 at T237, both confirmed by the reviewer). The two daughters sit either side of the
+#:   parent: their midpoint 1.4-2.6 um from it, 14-16 um apart, the free one 0.42-0.45 of it.
+#:
+#: Dry run over every parentless track of the corrected run (25) and of an uncorrected first
+#: pass (104): the rules below match exactly those three events.
+HIDDEN_MAX_DIST_UM = 12.0
+HIDDEN_MIDPOINT_UM = 4.0
+HIDDEN_SEPARATION_UM = (6.0, 20.0)
+HIDDEN_DAUGHTER_SHARE = (0.25, 0.75)
+HANDOFF_CONSERVATION = (0.8, 1.2)
+#: Candidate neighbours for the fused daughter are read this far from the free one.
+_HIDDEN_SEARCH_UM = 25.0
+
+
+def _by_track(tracks: dict) -> dict[int, list[dict]]:
+    return {int(t): sorted(v, key=lambda d: int(d["timepoint"])) for t, v in tracks.items() if v}
+
+
+def _parentless_heads(by_id: dict[int, list[dict]]) -> list[tuple[int, dict]]:
+    """Tracks born after the first frame with no parent: ``[(track id, first detection)]``."""
+    if not by_id:
+        return []
+    t0 = min(int(v[0]["timepoint"]) for v in by_id.values())
+    return [
+        (t, v[0]) for t, v in by_id.items() if int(v[0]["timepoint"]) > t0 and not any(d.get("parent_id") for d in v)
+    ]
+
+
+def bead_lineage_candidates(
+    tracks: dict, scale_um: tuple[float, float, float]
+) -> dict[int, dict[int, tuple[tuple[float, ...], int]]]:
+    """``{timepoint: {label: (centroid, area)}}`` to measure for :func:`plan_bead_hidden_lineage`."""
+    by_id = _by_track(tracks)
+    at: dict[int, dict[int, dict]] = {}
+    for tid, dets in by_id.items():
+        for d in dets:
+            at.setdefault(int(d["timepoint"]), {})[tid] = d
+    scale = np.asarray(scale_um, float)
+    out: dict[int, dict[int, tuple[tuple[float, ...], int]]] = {}
+
+    def want(d: dict) -> None:
+        out.setdefault(int(d["timepoint"]), {})[int(d["label_id"])] = (
+            tuple(float(c) for c in d["centroid"][:3]),
+            int(d["area"]),
+        )
+
+    for _tid, head in _parentless_heads(by_id):
+        t = int(head["timepoint"])
+        c = np.asarray(head["centroid"][:3], float) * scale
+        want(head)
+        for d in at.get(t - 1, {}).values():
+            if np.linalg.norm(np.asarray(d["centroid"][:3], float) * scale - c) <= HIDDEN_MAX_DIST_UM:
+                want(d)
+        for tid, d in at.get(t, {}).items():
+            if np.linalg.norm(np.asarray(d["centroid"][:3], float) * scale - c) <= _HIDDEN_SEARCH_UM:
+                want(d)
+                if tid in at.get(t - 1, {}):
+                    want(at[t - 1][tid])
+    return out
+
+
+def plan_bead_hidden_lineage(
+    tracks: dict,
+    p99: dict[tuple[int, int], float | None],
+    *,
+    min_intensity: float,
+    scale_um: tuple[float, float, float],
+    voxel_volume_um3: float,
+    max_volume_um3: float = BEAD_MAX_UM3,
+    dim_ratio: float = BEAD_SPLIT_DIM_RATIO,
+    window: int = BEAD_SPLIT_WINDOW,
+) -> list[dict]:
+    """Handoffs and hidden divisions, keyed by segmentation label so pass 2 can find them.
+
+    ``{"kind": "handoff", "t", "bead", "nucleus"}``: the track holding label ``bead`` at
+    ``t`` is a bead from ``t`` on; its nucleus continues as label ``nucleus``.
+    ``{"kind": "division", "t", "parent", "free", "fused"}``: label ``parent`` at ``t - 1``
+    divided into ``free`` and the daughter fused into ``fused`` at ``t``.
+    """
+    by_id = _by_track(tracks)
+    at: dict[int, dict[int, dict]] = {}
+    for tid, dets in by_id.items():
+        for d in dets:
+            at.setdefault(int(d["timepoint"]), {})[tid] = d
+    scale = np.asarray(scale_um, float)
+    last = {t: int(v[-1]["timepoint"]) for t, v in by_id.items()}
+
+    def pos(d: dict) -> np.ndarray:
+        return np.asarray(d["centroid"][:3], float) * scale
+
+    def um3(d: dict) -> float:
+        return int(d.get("area") or 0) * voxel_volume_um3
+
+    def bright(d: dict) -> float | None:
+        return p99.get((int(d["timepoint"]), int(d["label_id"])))
+
+    plan: list[dict] = []
+    for o, head in _parentless_heads(by_id):
+        t = int(head["timepoint"])
+        p_free = bright(head)
+        if p_free is None or p_free >= min_intensity:
+            continue
+        near_before = {
+            tid: d for tid, d in at.get(t - 1, {}).items() if np.linalg.norm(pos(d) - pos(head)) <= HIDDEN_MAX_DIST_UM
+        }
+        handoffs = []
+        for a, da in near_before.items():
+            now = at.get(t, {}).get(a)
+            if now is None or a == o:
+                continue
+            p_before, p_now = bright(da), bright(now)
+            if p_before is None or p_now is None or p_before < min_intensity or p_now < min_intensity:
+                continue
+            if p_free > dim_ratio * p_now:
+                continue
+            if not HANDOFF_CONSERVATION[0] <= (um3(now) + um3(head)) / max(um3(da), 1e-9) <= HANDOFF_CONSERVATION[1]:
+                continue
+            history = [um3(d) for d in by_id[a] if int(d["timepoint"]) < t]
+            ahead = [um3(d) for d in by_id[a] if t <= int(d["timepoint"]) < t + window]
+            if float(np.median(history)) >= max_volume_um3 and min(ahead) < max_volume_um3:
+                handoffs.append(
+                    {"kind": "handoff", "t": t, "bead": int(now["label_id"]), "nucleus": int(head["label_id"])}
+                )
+        if len(handoffs) == 1:
+            plan.extend(handoffs)
+            continue
+        divisions = []
+        for pid, dp in near_before.items():
+            p_parent = bright(dp)
+            if pid == o or p_parent is None or p_parent >= min_intensity or dp.get("children_ids"):
+                continue
+            share = um3(head) / max(um3(dp), 1e-9)
+            if not HIDDEN_DAUGHTER_SHARE[0] <= share <= HIDDEN_DAUGHTER_SHARE[1]:
+                continue
+            for q, dq in at.get(t, {}).items():
+                if q == o or (bright(dq) or 0) < min_intensity:
+                    continue
+                if q != pid:
+                    was = at.get(t - 1, {}).get(q)
+                    if last[pid] != t - 1 or was is None or (bright(was) or 0) < min_intensity:
+                        continue
+                mid = float(np.linalg.norm((pos(dq) + pos(head)) / 2 - pos(dp)))
+                sep = float(np.linalg.norm(pos(dq) - pos(head)))
+                if mid <= HIDDEN_MIDPOINT_UM and HIDDEN_SEPARATION_UM[0] <= sep <= HIDDEN_SEPARATION_UM[1]:
+                    divisions.append(
+                        {
+                            "kind": "division",
+                            "t": t,
+                            "parent": int(dp["label_id"]),
+                            "free": int(head["label_id"]),
+                            "fused": int(dq["label_id"]),
+                        }
+                    )
+        if len(divisions) == 1:
+            plan.extend(divisions)
+    return sorted(plan, key=lambda e: e["t"])
+
+
+def apply_bead_hidden_lineage(tracks_dict: dict, plan: list[dict], next_track_id: int) -> list[tuple[int, int, int]]:
+    """Apply a :func:`plan_bead_hidden_lineage` plan to live tracks, in time order.
+
+    Returns the track moves ``[(old id, new id, from timepoint)]`` in the order made --
+    splits, and continuations absorbed into their track: the written masks must move each
+    ``old`` label to ``new`` from that timepoint on.
+    """
+    idx = {(int(n.timepoint), int(n.label_id)): n for ns in tracks_dict.values() for n in ns}
+    splits: list[tuple[int, int, int]] = []
+
+    def split(tid: int, tp: int) -> int:
+        nonlocal next_track_id
+        dets = tracks_dict[tid]
+        head = [n for n in dets if int(n.timepoint) < tp]
+        if not head:
+            return tid
+        new = next_track_id
+        next_track_id += 1
+        tail = [n for n in dets if int(n.timepoint) >= tp]
+        tracks_dict[tid], tracks_dict[new] = head, tail
+        for n in tail:
+            n.track_id = new
+        for k in {int(c) for n in tail for c in (getattr(n, "children_ids", None) or [])}:
+            for m in tracks_dict.get(k, ()):
+                if getattr(m, "parent_id", None) == tid:
+                    m.parent_id = new
+        splits.append((tid, new, tp))
+        return new
+
+    def orphan_head(n) -> bool:
+        first = min(tracks_dict[n.track_id], key=lambda x: int(x.timepoint))
+        return first is n and not getattr(n, "parent_id", None)
+
+    def link(parent: int, child: int) -> None:
+        tail = max(tracks_dict[parent], key=lambda x: int(x.timepoint))
+        first = min(tracks_dict[child], key=lambda x: int(x.timepoint))
+        first.parent_id = parent
+        first.parent_object_number = tail.label_id
+        first.parent_image_number = tail.timepoint
+        tail.children_ids = [*(getattr(tail, "children_ids", None) or []), child]
+
+    for e in plan:
+        t = int(e["t"])
+        if e["kind"] == "handoff":
+            bead, nucleus = idx.get((t, int(e["bead"]))), idx.get((t, int(e["nucleus"])))
+            if bead is None or nucleus is None or not orphan_head(nucleus) or bead.track_id == nucleus.track_id:
+                continue
+            owner = int(bead.track_id)
+            if split(owner, t) == owner:
+                continue
+            nucleus_track = int(nucleus.track_id)
+            splits.append((nucleus_track, owner, absorb_track(tracks_dict, owner, nucleus_track)))
+            logger.info("T%d: bead left nucleus track %s; its nucleus (track %s) keeps the id", t, owner, nucleus_track)
+        else:
+            parent = idx.get((t - 1, int(e["parent"])))
+            free, fused = idx.get((t, int(e["free"]))), idx.get((t, int(e["fused"])))
+            if parent is None or free is None or fused is None or not orphan_head(free):
+                continue
+            pid, owner = int(parent.track_id), int(fused.track_id)
+            if any(getattr(n, "children_ids", None) for n in tracks_dict[pid] if int(n.timepoint) < t):
+                continue
+            if owner != pid and (
+                any(int(n.timepoint) >= t for n in tracks_dict[pid])
+                or (not any(int(n.timepoint) < t for n in tracks_dict[owner]) and not orphan_head(fused))
+            ):
+                continue
+            daughter = split(owner, t)
+            link(pid, int(free.track_id))
+            link(pid, daughter)
+            kid = _only_child(tracks_dict, daughter)
+            if kid is not None:
+                splits.append((kid, daughter, absorb_track(tracks_dict, daughter, kid)))
+            logger.info(
+                "T%d: division of track %s hidden by a bead -- daughters %s and %s (fused)",
+                t,
+                pid,
+                free.track_id,
+                daughter,
+            )
+    return splits
+
+
+def split_remaps(splits: list[tuple[int, int, int]], timepoints) -> dict[int, dict[int, int]]:
+    """``{timepoint: {old label: new label}}`` that moves the written masks with ``splits``."""
+    out: dict[int, dict[int, int]] = {}
+    for tp in timepoints:
+        remap: dict[int, int] = {}
+        for old, new, start in splits:
+            if int(tp) < start:
+                continue
+            for k, v in remap.items():
+                if v == old:
+                    remap[k] = new
+            remap.setdefault(old, new)
+        if remap:
+            out[int(tp)] = remap
+    return out

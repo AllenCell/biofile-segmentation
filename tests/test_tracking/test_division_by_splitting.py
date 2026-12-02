@@ -234,3 +234,48 @@ def test_a_continuing_track_that_shrinks_with_no_newborn_is_not_a_division():
     n, _ = _run(pop + [parent], [cont], tracks)
 
     assert n == 0
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("parent_um3", "cont_um3", "newborn_um3"),
+    [
+        # T191: apoptotic debris (track 282, 480 um3) shedding a 74 um3 piece. Rewiring it
+        # ended the debris track at T190 and handed the rest of the object to short
+        # "daughter" tracks that the filter then deleted (and, in an earlier run, left
+        # dangling children_ids behind).
+        (480.0, 272.0, 73.6),
+        # T205: long-lived debris (track 60, ~313 um3 for 105 frames) shedding a 65 um3
+        # piece; the rewire split it into 60 + a single-child relabel 349.
+        (419.5, 264.6, 64.8),
+    ],
+)
+def test_debris_shedding_a_small_piece_is_not_a_division(parent_um3, cont_um3, newborn_um3):
+    """Conservation and the drop both pass for a piece breaking off; only the balance
+    between the two 'daughters' says it is not mitosis. Real daughters are near-equal."""
+    pop = _population(8, 880.0)
+    parent = _nuc(1, 10, (600.0, 522.0, 438.0), int(parent_um3 / 0.003048), 3)
+    cont = _nuc(1, 11, (584.0, 511.0, 438.0), int(cont_um3 / 0.003048), 3)
+    newborn = _nuc(2, 11, (598.0, 557.0, 386.0), int(newborn_um3 / 0.003048), 72)
+    tracks = {3: [parent, cont], 72: [newborn]}
+
+    n, _ = _run(pop + [parent], [cont, newborn], tracks)
+
+    assert n == 0
+    assert cont.track_id == 3, "the debris must keep its own track id"
+    assert not parent.children_ids and newborn.parent_id is None
+
+
+@pytest.mark.unit
+def test_the_least_balanced_real_division_is_still_rewired():
+    """The most unequal division that survives on the reviewed series (T278: 1110 um3
+    -> 743 + 404, balance 0.54) must stay above the balance floor."""
+    pop = _population(8, 900.0)
+    parent = _nuc(1, 10, (50.0, 50.0, 50.0), int(1110 / 0.003048), 3)
+    cont = _nuc(1, 11, (45.0, 45.0, 45.0), int(743 / 0.003048), 3)
+    newborn = _nuc(2, 11, (58.0, 58.0, 58.0), int(404 / 0.003048), 72)
+    tracks = {3: [parent, cont], 72: [newborn]}
+
+    n, _ = _run(pop + [parent], [cont, newborn], tracks)
+
+    assert n == 1

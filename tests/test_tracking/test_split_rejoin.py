@@ -125,3 +125,53 @@ def test_the_applier_joins_each_group_under_its_smallest_label():
     assert (rejoiner.apply(mask, 4) == mask).all(), "only the planned frame is touched"
     assert (rejoiner.apply(mask, 5)[:, :, :8] == 11).all()
     assert rejoiner.summary()["split_nuclei_rejoined"] == 1
+
+
+def _prophase_123_shape():
+    """123 split at T225 into 584 + 782 um3 and re-formed at T226 as 1014 while condensing
+    towards metaphase. The break relinker continued piece 398 onto half of neighbour 116,
+    14.7 um away, so 398's track carries on -- as a different object."""
+    tracks = {
+        123: _series(
+            1,
+            [
+                (223, 1678, (542.0, 453.0, 614.0)),
+                (224, 1648, (550.0, 465.0, 611.0)),
+                (225, 584, (553.0, 469.0, 604.0)),
+                (226, 1014, (533.0, 481.0, 620.0)),
+                (227, 996, (533.0, 485.0, 617.0)),
+                (228, 971, (530.0, 469.0, 619.0)),
+            ],
+        ),
+        398: _series(
+            2,
+            [
+                (225, 782, (560.0, 470.0, 651.0)),
+                (226, 825, (596.0, 547.0, 596.0)),
+                (227, 821, (596.0, 497.0, 595.0)),
+                (228, 735, (589.0, 492.0, 595.0)),
+            ],
+        ),
+    }
+    return tracks
+
+
+@pytest.mark.unit
+def test_a_piece_whose_track_jumps_onto_another_object_is_rejoined():
+    assert plan_split_rejoins(_prophase_123_shape()) == {225: [{1, 2}]}
+
+
+@pytest.mark.unit
+def test_a_division_whose_daughter_track_jumps_away_is_not_rejoined():
+    """The departure rule ends the jumping daughter; the one left carries half, not all."""
+    here = (300.0, 300.0, 300.0)
+    tracks = {
+        5: _series(1, [(99, 900, here), (100, 470, (300.0, 300.0, 275.0)), (101, 480, (300.0, 300.0, 270.0))]),
+        6: [
+            _det(100, 2, 430, (300.0, 300.0, 325.0), parent=5),
+            _det(101, 2, 450, (300.0, 400.0, 400.0), parent=5),
+            _det(102, 2, 470, (300.0, 400.0, 400.0), parent=5),
+        ],
+    }
+
+    assert plan_split_rejoins(tracks) == {}
