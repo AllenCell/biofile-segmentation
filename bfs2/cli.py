@@ -25,7 +25,7 @@ import signal
 import sys
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
@@ -520,18 +520,8 @@ def _param_stage_index() -> dict[str, str]:
     return {str(row["Parameter"]): str(row.get("Stage", "")) for row in DEFAULT_PARAMS if row.get("Parameter")}
 
 
-def _params_config_hash(params: dict, stage: str) -> str:
-    """Hash the params ``stage`` reads, so edited parameters invalidate its checkpoint.
-
-    Without this a stage that once completed is skipped on every re-run no matter what
-    the CSV now says, and the only recovery is deleting ``.checkpoints/`` by hand.
-
-    Scoped per stage: hashing the whole dict would make an edit to one stage's
-    parameter re-run every OTHER stage too, so tweaking a tracking value would discard
-    finished preprocessing and segmentation on a resume.
-    """
-    from .io.manifest import hash_dict
-
+def _stage_scoped_params(params: dict, stage: str) -> dict[str, str]:
+    """The entries of ``params`` that ``stage``'s checkpoint depends on."""
     index = _param_stage_index()
     own = _STAGE_PARAM_GROUPS.get(stage, frozenset())
     relevant: dict[str, str] = {}
@@ -544,7 +534,56 @@ def _params_config_hash(params: dict, stage: str) -> str:
             declared = "plugins" if name.startswith("plugin_") else "io"
         if declared in own or declared in _SHARED_PARAM_STAGES:
             relevant[name] = str(value)
-    return hash_dict(relevant)
+    return relevant
+
+
+def _params_config_hash(params: dict, stage: str) -> str:
+    """Hash the params ``stage`` reads, so edited parameters invalidate its checkpoint.
+
+    Without this a stage that once completed is skipped on every re-run no matter what
+    the CSV now says, and the only recovery is deleting ``.checkpoints/`` by hand.
+
+    Scoped per stage: hashing the whole dict would make an edit to one stage's
+    parameter re-run every OTHER stage too, so tweaking a tracking value would discard
+    finished preprocessing and segmentation on a resume.
+    """
+    from .io.manifest import hash_dict
+
+    return hash_dict(_stage_scoped_params(params, stage))
+
+
+def _project_config_hash(params: dict, file_infos: list[dict], stage: str) -> str:
+    """Config hash for a project-scoped stage: the global params plus each row's selection.
+
+    The per-file stages hash each row's own params (global + per-row columns), so a
+    row's ``tp_start``/``tp_end``, ``channels``, ``crop_*`` and ``br_path`` are in their
+    keys. A project-scoped stage runs once with the GLOBAL params, but what it measures
+    or tracks is whatever those per-file stages produced for each row, so the row
+    selection belongs in its key too. Hashing only the global params meant that widening
+    a file list's row from T1-T30 to T1-T300 (same file, scene and list path, as when a
+    recipe's one-scene test list is widened for the full run) re-ran preprocess and
+    segment on all 300 timepoints while features and track reported "SKIPPED
+    (checkpointed)" and kept the 30-frame results: their stems and global params had
+    not changed. Two differently named lists escaped it only because ``batch()`` puts the
+    list's path in ``file_list_csv``, which every stage hashes.
+
+    Each row's overrides are scoped by ``_stage_scoped_params``, the rule the per-file
+    stages use, so a per-row value counts for a stage exactly when the same value in the
+    CSV would. The scene is not repeated here: it is already in each row's stem. A file
+    list whose rows override nothing keeps the hash it had before this was added, so
+    upgrading does not re-run finished stages.
+    """
+    import json
+
+    from .io.manifest import hash_dict
+
+    base = _params_config_hash(params, stage)
+    rows = sorted(
+        json.dumps([str(info.get("checkpoint_stem", "")), scoped], sort_keys=True)
+        for info in file_infos
+        if (scoped := _stage_scoped_params(info.get("row_overrides", {}), stage))
+    )
+    return hash_dict({"params": base, "rows": rows}) if rows else base
 
 
 def _project_checkpoint_stem(file_infos: list[dict]) -> str:
@@ -5387,13 +5426,17 @@ class BFS2CLI:
         for _idx, row in dataset_df.iterrows():
             file_path = str(row[path_column])
             file_params = params.copy()
+            # Kept apart from file_params so the project-scoped stages, which run on the
+            # global params, can still key their checkpoints on this row's selection.
+            row_overrides: dict[str, str] = {}
             for col in per_row_columns:
                 if col in row.index and bool(pd.notna(row[col])):
                     value = row[col]
                     if isinstance(value, float) and value.is_integer():
-                        file_params[col] = str(int(value))
+                        row_overrides[col] = str(int(value))
                     else:
-                        file_params[col] = str(value)
+                        row_overrides[col] = str(value)
+            file_params.update(row_overrides)
             # Batch scene selection reads the 'scene' param, but GUI-generated file
             # lists carry a per-scene 'scene_index' column (one row per scene) and no
             # 'scene' column — without deriving it, a 1-scene GUI file list would still
@@ -5408,6 +5451,7 @@ class BFS2CLI:
                     "output_dir": str(Path(output_dir)),
                     "checkpoint_stem": _batch_checkpoint_stem(file_stem, _scene),
                     "params": file_params,
+                    "row_overrides": row_overrides,
                     "stem": file_stem,
                     "masks_path": None,
                     "features_path": None,
@@ -5415,7 +5459,7 @@ class BFS2CLI:
                 }
             )
 
-        failed_files = set()
+        failed_files: set[int] = set()
         project_stage_failures: list[str] = []
         stopped = False
         last_processed_idx = -1
@@ -5467,6 +5511,7 @@ class BFS2CLI:
                     verbose=verbose,
                     selected_scene_keys=selected_scene_keys,
                     failures=project_stage_failures,
+                    failed_files=failed_files,
                 )
                 continue
 
@@ -5680,21 +5725,25 @@ class BFS2CLI:
         verbose: bool,
         selected_scene_keys: list[str] | None,
         failures: list[str],
+        failed_files: Collection[int] = (),
     ) -> bool:
         """Run one whole-project stage exactly once. Returns True if the run was stopped.
 
         Uses the GLOBAL params, not ``file_infos[0]["params"]``: the per-row overrides
         (``tp_*``, ``crop_*``, ``channels``, ``scene``, ``const_ch*``) are
         position-specific, and applying position 0's crop box or timepoint window to a
-        whole-project pass is silently wrong. Every key these stages read is global.
+        whole-project pass is silently wrong. Every key these stages read is global; the
+        overrides enter only the checkpoint key (``_project_config_hash``).
 
         A failure is recorded against the run, not against individual files — adding to
         ``failed_files`` would poison-pill those files out of the remaining per-file
-        stages, cancelling e.g. tracking because classification failed.
+        stages, cancelling e.g. tracking because classification failed. ``failed_files``
+        (rows that failed an earlier per-file stage of this run) is only read here, to
+        withhold the checkpoint.
         """
         import time
 
-        from .utils.checkpoint import has_checkpoint, write_checkpoint
+        from .utils.checkpoint import has_checkpoint, remove_checkpoint, write_checkpoint
         from .utils.stop_flag import StopProcessing, is_stop_requested
 
         print(f"\n{'=' * 60}")
@@ -5705,8 +5754,20 @@ class BFS2CLI:
         # would make an incremental rerun (same output dir, positions appended to the
         # file list) skip the stage entirely and silently leave the new positions out.
         checkpoint_stem = _project_checkpoint_stem(file_infos)
-        if has_checkpoint(output_dir, stage, checkpoint_stem, config_hash=_params_config_hash(params, stage)):
+        config_hash = _project_config_hash(params, file_infos, stage)
+        if has_checkpoint(output_dir, stage, checkpoint_stem, config_hash=config_hash):
             print("  SKIPPED (checkpointed)")
+            return False
+        # A marker still here was written under another configuration, such as an earlier
+        # timepoint window (the stem does not carry the hash). This pass replaces the outputs
+        # it certified, so if the pass then fails, is stopped or withholds its own marker,
+        # going back to that configuration must not match it and skip.
+        try:
+            remove_checkpoint(output_dir, stage, checkpoint_stem)
+        except OSError as exc:
+            # Running anyway would leave that marker to certify the outputs this pass replaces.
+            print(f"    Error: could not remove the previous {stage} checkpoint: {exc}")
+            failures.append(stage)
             return False
 
         # Segmentation hands back per-scene dirs; the consumers narrow to the variant.
@@ -5761,11 +5822,19 @@ class BFS2CLI:
             failures.append(stage)
             return False
 
+        if failed_files:
+            # Those rows' preprocess or segment outputs are stale or missing, so this pass
+            # read old inputs. A marker under this run's hash would certify their new
+            # selection as done, and the retry that completes them would skip this stage
+            # and keep the stale results. Same rule as the "skipped" branch above.
+            print(f"  Not checkpointed: {len(failed_files)} file(s) failed an earlier stage; {stage} re-runs next time")
+            return is_stop_requested()
+
         write_checkpoint(
             output_dir,
             stage,
             checkpoint_stem,
-            config_hash=_params_config_hash(params, stage),
+            config_hash=config_hash,
             duration_seconds=time.time() - started,
         )
         return is_stop_requested()

@@ -582,10 +582,10 @@ _116 parameter(s) in stage `track`._
 | `phenotype_split_confidence` | `0.5` | Minimum prediction confidence for phenotype splitting |
 | `track_allow_division` | `True` | Enable tracking of dividing cells |
 | `track_mitosis_cost_threshold` | `0.7` | Mitosis: both parent→daughter link costs must be below this to call a division (lower = stricter) |
-| `track_daughter_max_distance_factor` | `2.0` | Mitosis: max daughter-from-parent distance as a factor of the base link distance |
-| `track_daughter_volume_ratio_max` | `3.0` | Mitosis: max allowed volume ratio between the two daughters |
-| `track_mitosis_volume_percentile` | `25.0` | Mitosis: percentile of a track's volumes defining its normal pre-division volume |
-| `track_min_track_length_for_mitosis` | `3` | Mitosis: a parent must persist at least this many frames before it may divide |
+| `track_daughter_max_distance_factor` | `2.0` | Mitosis: max daughter-from-parent distance as a factor of the base link distance; used only with track_global_window 0 (the sliding-window tracker runs no volume mitosis detection) |
+| `track_daughter_volume_ratio_max` | `3.0` | Mitosis: max allowed volume ratio between the two daughters; used only with track_global_window 0 (the sliding-window tracker runs no volume mitosis detection) |
+| `track_mitosis_volume_percentile` | `25.0` | Mitosis: percentile of a track's volumes defining its normal pre-division volume; used only with track_global_window 0 (the sliding-window tracker runs no volume mitosis detection) |
+| `track_min_track_length_for_mitosis` | `3` | Mitosis: a parent must persist at least this many frames before it may divide; used only with track_global_window 0 (the sliding-window tracker runs no volume mitosis detection) |
 | `track_mitosis_phenotype_validation` | `False` | Mitosis: use the classifier phenotype (metaphase/anaphase) as an orthogonal check to recover under-segmented daughters / reject volume-only false divisions (reuses phenotype_split_predictions) |
 | `track_min_length` | `1` | Minimum track length (frames); 1=disabled |
 | `track_max_length` | `0` | Maximum track length (0=unlimited) |

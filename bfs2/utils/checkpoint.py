@@ -133,6 +133,15 @@ def write_checkpoint(
     return cp_path
 
 
+def remove_checkpoint(output_dir: str | Path, stage: str, file_stem: str) -> bool:
+    """Remove one file+stage marker. Returns True if a marker was removed."""
+    try:
+        _checkpoint_path(output_dir, stage, file_stem).unlink()
+    except FileNotFoundError:
+        return False
+    return True
+
+
 def read_checkpoint(output_dir: str | Path, stage: str, file_stem: str) -> dict[str, Any] | None:
     """Read a checkpoint's metadata, or None if it doesn't exist/is invalid."""
     cp = _checkpoint_path(output_dir, stage, file_stem)
