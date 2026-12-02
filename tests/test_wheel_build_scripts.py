@@ -250,6 +250,10 @@ def test_pyside6_build_matches_the_installer_pin():
     assert _script_default("pyside6_linux.sh", r'PYSIDE_VERSION="\$\{PYSIDE_VERSION:-([^}]+)\}"') == version
     assert _script_default("pyside6_linux.sh", r'PYSIDE_REF="\$\{PYSIDE_REF:-([^}]+)\}"') == ft["pyside6_ref"]
     assert _script_default("pyside6_linux.sh", r'PYSIDE_COMMIT="\$\{PYSIDE_COMMIT:-([^}]+)\}"') == commit
+    # The Qt SDK the wheels bundle must be the pyside tag's own: the first 6.12.0 build
+    # defaulted to Qt 6.11.2 and shipped "PySide6 6.12.0 Qt 6.11.2" through every gate.
+    assert _script_default("pyside6_windows.ps1", r'\[string\]\$QtVersion = "([^"]+)"') == version
+    assert _script_default("pyside6_linux.sh", r'QT_VERSION="\$\{QT_VERSION:-([^}]+)\}"') == version
     # The Windows smoke venv takes the pywin32 wheel the installer pins (napari needs it).
     pywin32 = _script_default("pyside6_windows.ps1", r'\$Pywin32Sha256 = "([0-9a-f]{64})"')
     assert f'"win_amd64": "{pywin32}"' in _installer_text()

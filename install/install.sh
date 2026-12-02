@@ -808,17 +808,17 @@ fi
 # Non-fatal like the blocks above: on failure the Qt stack leaves the resolve.
 qt_preinstalled=0
 if [ "$ACTUAL_PY_MINOR" = "3.14t" ] && [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ]; then
-    pyside_version="6.11.2"
+    pyside_version="6.12.0"
     pyside_base="https://github.com/derekthirstrup/bfs2-wheels/releases/download/freethreaded-wheels-v1"
     pyside_tag="manylinux_2_34_x86_64"
     echo -e "${BLUE}  Pre-installing PySide6 ${pyside_version} source-built cp314t wheels (shiboken6 + PySide6_Essentials)...${NC}"
     # --no-deps: Essentials' shiboken6==X must not send uv to PyPI's abi3 shiboken6.
     if install_verified_wheel "shiboken6_cp314t" \
             "${pyside_base}/shiboken6-${pyside_version}-cp314-cp314t-${pyside_tag}.whl" \
-            "84f50a41095ec9093a0c8139b93d2e865b9d9a86371217c1cae9b0abbe8d8463" --no-deps \
+            "092cf428cfa587ad5280ad43fc27ca167dbbe44803e70d31e45abbe1d7cb4c69" --no-deps \
         && install_verified_wheel "pyside6_essentials_cp314t" \
             "${pyside_base}/pyside6_essentials-${pyside_version}-cp314-cp314t-${pyside_tag}.whl" \
-            "8ec071c7161e5c79ed6e14b78e534068da8c503d100d393ad3a699b41fc4ebc1" --no-deps; then
+            "9964d5f2e60523cc627f8ff44d22a3abd5360ea63a888deb21032a6d7215f32b" --no-deps; then
         qt_preinstalled=1
     else
         echo -e "${YELLOW}  WARNING: PySide6 cp314t pre-install failed (non-fatal); continuing headless.${NC}"

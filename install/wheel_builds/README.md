@@ -10,7 +10,7 @@ downloads them from the public release repo `derekthirstrup/bfs2-wheels`:
 | `torch_tensorrt-<ver>-cp314-cp314t-{manylinux_2_39_x86_64,win_amd64}.whl` (not installed for now, see below) | `torch_tensorrt_linux.sh`, `torch_tensorrt_windows.sh` | `torch-tensorrt-wheels-v<ver>` | none until torch-tensorrt returns |
 | `triton_windows-3.9.0.post30-cp314-cp314t-win_amd64.whl` | `triton_windows.ps1` | `freethreaded-wheels-v1` | `TRITON_CP314T_SHA256["win_amd64"]` |
 | `pywin32-312-cp314-cp314t-win_amd64.whl` | none (inline in the `build-pywin32` job; hosted CI only) | `freethreaded-wheels-v1` | `PYWIN32_CP314T_SHA256["win_amd64"]` |
-| `shiboken6-6.11.2-cp314-cp314t-{win_amd64,manylinux_2_34_x86_64}.whl`, `pyside6_essentials-6.11.2-cp314-cp314t-{...}.whl` | `pyside6_windows.ps1`, `pyside6_linux.sh` (+ `pyside6_cp314t.patch`, `pyside6_wheel_gate.py`, `pyside6_smoke.py`) | `freethreaded-wheels-v1` | `PYSIDE6_CP314T_SHA256[<platform tag>]["shiboken6" / "pyside6_essentials"]` |
+| `shiboken6-6.12.0-cp314-cp314t-{win_amd64,manylinux_2_34_x86_64}.whl`, `pyside6_essentials-6.12.0-cp314-cp314t-{...}.whl` | `pyside6_windows.ps1`, `pyside6_linux.sh` (+ `pyside6_cp314t.patch`, `pyside6_wheel_gate.py`, `pyside6_smoke.py`) | `freethreaded-wheels-v1` | `PYSIDE6_CP314T_SHA256[<platform tag>]["shiboken6" / "pyside6_essentials"]` |
 
 The GitHub workflows (`build-tensorrt-wheels.yml`, `build-torch-tensorrt-wheels.yml`,
 `build-freethreaded-wheels.yml` jobs `build-triton-windows` and `build-pyside6-*`) call these same scripts,

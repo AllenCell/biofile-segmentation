@@ -102,15 +102,15 @@ on:
       pyside6_ref:
         description: "pyside-setup tag to build (the official code.qt.io/pyside/pyside-setup)"
         required: true
-        default: "v6.11.2"
+        default: "v6.12.0"
       pyside6_commit:
         description: "Commit the pyside-setup tag must resolve to (refuses a moved tag)"
         required: true
-        default: "24627cd36e1593adf22eb1f2950e4248e7bcc1ec"
+        default: "f50facb83fc3dc5f3240c854668c7a6dd93871b2"
       pyside6_version:
         description: "Wheel version the tag must produce (must match PYSIDE6_CP314T_VERSION in bfs2_installer.py)"
         required: true
-        default: "6.11.2"
+        default: "6.12.0"
       only:
         description: "Build and publish only this package (all = every package)"
         type: choice

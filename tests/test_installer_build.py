@@ -1174,7 +1174,7 @@ def test_pyproject_caps_pyside6_below_the_next_minor_of_the_cp314t_wheels():
     """A re-lock must not move 3.13/3.14 to a PySide6 minor 3.14t has no wheels for.
 
     Main's dependency sync re-locked 6.12.0 the day it was released while the
-    installer ships source-built cp314t wheels at 6.11.2; only a cap in
+    installer ships source-built cp314t wheels at 6.12.0; only a cap in
     pyproject.toml keeps the next sync from doing it again.
     """
     import tomllib

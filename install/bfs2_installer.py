@@ -251,22 +251,22 @@ PYWIN32_CP314T_SHA256: dict[str, str] = {
 # Must satisfy the `pyside6` requirement in pyproject.toml, which excludes the
 # napari-incompatible 6.11.0/6.11.1 (see tests/test_installer_build.py), and
 # matches the py314 locks.
-PYSIDE6_CP314T_VERSION = "6.11.2"
+PYSIDE6_CP314T_VERSION = "6.12.0"
 # Install order: PySide6_Essentials requires shiboken6==PYSIDE6_CP314T_VERSION.
 PYSIDE6_CP314T_DISTS = ("shiboken6", "pyside6_essentials")
 # platform tag -> {wheel-name prefix -> SHA256}. A platform absent here has no
 # Qt binding on 3.14t, and napari leaves the resolve there.
 PYSIDE6_CP314T_SHA256: dict[str, dict[str, str]] = {
-    # Source-built from pyside-setup v6.11.2 (24627cd36e1593adf22eb1f2950e4248e7bcc1ec)
-    # by build-freethreaded-wheels.yml on the self-hosted runners: Linux in run
-    # 37852823819 (only=pyside6), Windows in run 37853578315 (only=pyside6-windows).
+    # Source-built from pyside-setup v6.12.0 (f50facb83fc3dc5f3240c854668c7a6dd93871b2)
+    # by build-freethreaded-wheels.yml (only=pyside6) on the self-hosted runners, run
+    # 42258500901, against the Qt 6.12.0 SDK (smoke: "PySide6 6.12.0 Qt 6.12.0").
     "win_amd64": {
-        "shiboken6": "078fb32cfed3264c96fb2e8c335d2bd13ee43346935f1af488489ec271a7697c",
-        "pyside6_essentials": "5eb96646d88b76d52ac5a3fcb3c8424d441dc32d5447f13dd2ec554b7cbb3be4",
+        "shiboken6": "ca4dc8238766eb75135b09597a7f783fe4fdc6ac531fdb802d831128ada272fe",
+        "pyside6_essentials": "32b8cb62b33fb6c6b9a9f58f628c6386bebc30a4edf4d768222a56ca0607533e",
     },
     "manylinux_2_34_x86_64": {
-        "shiboken6": "84f50a41095ec9093a0c8139b93d2e865b9d9a86371217c1cae9b0abbe8d8463",
-        "pyside6_essentials": "8ec071c7161e5c79ed6e14b78e534068da8c503d100d393ad3a699b41fc4ebc1",
+        "shiboken6": "092cf428cfa587ad5280ad43fc27ca167dbbe44803e70d31e45abbe1d7cb4c69",
+        "pyside6_essentials": "9964d5f2e60523cc627f8ff44d22a3abd5360ea63a888deb21032a6d7215f32b",
     },
 }
 

@@ -1068,10 +1068,10 @@ if (($actualPyMinor -eq "3.14t") -and $archAMD64) {
 # bfs2_installer.py. Mirrors _preinstall_pyside6_py314.
 $qtPreinstalled = $false
 if (($actualPyMinor -eq "3.14t") -and $archAMD64) {
-    $pysideVersion = "6.11.2"
+    $pysideVersion = "6.12.0"
     $pysideShas = [ordered]@{
-        "shiboken6" = "078fb32cfed3264c96fb2e8c335d2bd13ee43346935f1af488489ec271a7697c"
-        "pyside6_essentials" = "5eb96646d88b76d52ac5a3fcb3c8424d441dc32d5447f13dd2ec554b7cbb3be4"
+        "shiboken6" = "ca4dc8238766eb75135b09597a7f783fe4fdc6ac531fdb802d831128ada272fe"
+        "pyside6_essentials" = "32b8cb62b33fb6c6b9a9f58f628c6386bebc30a4edf4d768222a56ca0607533e"
     }
     Write-Host "  Pre-installing PySide6 $pysideVersion source-built cp314t wheels (shiboken6 + PySide6_Essentials, win_amd64)..." -ForegroundColor Cyan
     $pysideFiles = @()
