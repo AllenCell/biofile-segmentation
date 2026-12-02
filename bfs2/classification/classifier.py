@@ -44,8 +44,12 @@ try:
     from cuml.preprocessing import LabelEncoder as cuMLLabelEncoder
 
     HAS_CUML = True
-except ImportError:
+    CUML_UNAVAILABLE_REASON: str | None = None
+except ImportError as exc:
     HAS_CUML = False
+    CUML_UNAVAILABLE_REASON = (
+        f"{exc}. Install cuml-cu13 (Linux only; it needs cupy) to enable the GPU RandomForest backend."
+    )
     cp = None
     cuMLRandomForest = None
     cuMLLabelEncoder = None
@@ -63,7 +67,12 @@ except ImportError:
 
 
 def check_cuml_available() -> bool:
-    """Check if cuML is available for GPU-accelerated classification."""
+    """Check if cuML is available for GPU-accelerated classification.
+
+    This is the only answer any caller may use: a partial install whose
+    ``cuml`` imports but whose estimators do not is False here, and
+    ``CUML_UNAVAILABLE_REASON`` names the import that actually failed.
+    """
     return HAS_CUML
 
 

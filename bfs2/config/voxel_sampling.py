@@ -39,10 +39,12 @@ _PARAM_ANISOTROPY_KEYS: tuple[str, ...] = ("anisotropy_ratio",)
 
 
 def _coerce_positive_float(value: Any) -> float | None:
-    """Return ``value`` parsed as a strictly positive float, or ``None``.
+    """Return ``value`` parsed as a finite, strictly positive float, or ``None``.
 
     Handles the BFS2 params CSV convention where missing values are ``""``,
-    ``"None"``, or absent keys.
+    ``"None"``, or absent keys. Non-finite entries (``nan``/``inf``) count as
+    missing rather than as a calibration: NaN silently defeats the ``<= 0``
+    guard and infinity yields a zero/NaN anisotropy_ratio.
     """
     if value is None:
         return None
@@ -53,7 +55,7 @@ def _coerce_positive_float(value: Any) -> float | None:
         parsed = float(text)
     except (TypeError, ValueError):
         return None
-    if parsed <= 0.0:
+    if not math.isfinite(parsed) or parsed <= 0.0:
         return None
     return parsed
 
@@ -73,6 +75,9 @@ _MISSING_VOXEL_HELP = (
     "anisotropy_ratio (= voxel_z_um / voxel_xy_um) are required for accurate "
     "segmentation and tracking — silent defaults would produce scientifically "
     "wrong results.\n\n"
+    "A value that is blank, non-numeric, non-positive, or non-finite "
+    "(nan/inf) counts as undefined — replace any such entry with a finite "
+    "positive number.\n\n"
     "Provide voxel sampling via one of:\n"
     "  - processing_parameters.csv: set voxel_xy_um and voxel_z_um (or "
     "anisotropy_ratio directly)\n"

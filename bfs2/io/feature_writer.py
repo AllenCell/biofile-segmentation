@@ -317,10 +317,32 @@ class CsvChunkWriter(FeatureTableWriter):
         if df.empty:
             return self.output_path
 
-        # Track columns from first chunk
+        # Track columns from first chunk; later chunks must match it exactly
+        incoming = list(df.columns)
+        if len(set(incoming)) != len(incoming):
+            duplicated = sorted({str(c) for c in incoming if incoming.count(c) > 1})
+            raise ValueError(
+                f"Duplicate column names {duplicated} in a chunk written to {self.output_path}. "
+                f"Columns established by the first chunk: {self._columns}; this chunk has {incoming}. "
+                "Duplicated labels cannot be aligned between chunks and expand into a ragged CSV "
+                "row; rename the columns so every name is unique before writing."
+            )
         if self._first_chunk:
-            self._columns = list(df.columns)
+            self._columns = incoming
             self._first_chunk = False
+        elif incoming != self._columns:
+            missing = [c for c in self._columns if c not in incoming]
+            extra = [c for c in incoming if c not in self._columns]
+            if missing or extra or len(incoming) != len(self._columns):
+                raise ValueError(
+                    f"Chunk columns do not match the first chunk written to {self.output_path}. "
+                    f"Missing: {missing}; unexpected: {extra}. "
+                    f"First chunk had {self._columns}, this chunk has {incoming}. "
+                    "Write every chunk with the same columns, or use a separate writer "
+                    "for a different schema."
+                )
+            # Same columns in a different order: reorder so values stay under their header
+            df = df[self._columns]
 
         self._total_rows += len(df)
 
@@ -419,13 +441,16 @@ def export_parquet_to_csv(
         con = duckdb.connect()
 
         if columns:
-            col_str = ", ".join(columns)
+            col_str = ", ".join('"' + c.replace('"', '""') + '"' for c in columns)
         else:
             col_str = "*"
 
+        safe_pattern = str(Path(parquet_dir) / "*.parquet").replace("'", "''")
+        safe_csv_path = str(csv_path).replace("'", "''")
+
         con.execute(f"""
-            COPY (SELECT {col_str} FROM read_parquet('{parquet_dir}/*.parquet'))
-            TO '{csv_path}' (HEADER, DELIMITER ',')
+            COPY (SELECT {col_str} FROM read_parquet('{safe_pattern}'))
+            TO '{safe_csv_path}' (HEADER, DELIMITER ',')
         """)
 
         return csv_path

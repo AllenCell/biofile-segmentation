@@ -65,8 +65,8 @@ class TrackFilter:
             - valid: bool
             - start_timepoint: int
             - track_length: int
-            - max_displacement: float
-            - mean_displacement: float
+            - max_displacement: float (largest step, per elapsed frame)
+            - mean_displacement: float (mean step, per elapsed frame)
             - displacement_cv: float (coefficient of variation)
             - total_displacement: float (start to end)
             - area_mean: float
@@ -75,6 +75,7 @@ class TrackFilter:
         results: dict[str, dict] = {}
         all_positions: list[list[float]] = []
         all_areas: list[float] = []
+        all_timepoints: list[int] = []
         boundaries: list[tuple[str, int, int, int, int]] = []
         idx = 0
 
@@ -106,6 +107,7 @@ class TrackFilter:
             boundaries.append((tid, start, end, int(tps[0]), int(len(positions))))
             all_positions.extend(positions)
             all_areas.extend(areas)
+            all_timepoints.extend(tps)
             idx = end
 
         if not all_positions:
@@ -115,7 +117,13 @@ class TrackFilter:
         xp = self.xp
         pos = xp.array(all_positions, dtype=xp.float32)
         areas = xp.array(all_areas, dtype=xp.float32)
-        disp = xp.linalg.norm(pos[1:] - pos[:-1], axis=1)
+        tps_arr = xp.array(all_timepoints, dtype=xp.float32)
+        # Gap closing links observations across missing frames, so a step can span
+        # several frames: divide by the elapsed frames before any per-frame rule.
+        # A non-positive delta means duplicated timepoints in one track; count it
+        # as a single frame rather than dividing by zero.
+        elapsed_frames = xp.maximum(tps_arr[1:] - tps_arr[:-1], 1.0)
+        disp = xp.linalg.norm(pos[1:] - pos[:-1], axis=1) / elapsed_frames
 
         for tid, start, end, start_tp, track_len in boundaries:
             try:
@@ -127,7 +135,8 @@ class TrackFilter:
                     max_d = float(xp.max(d))
                     mean_d = float(xp.mean(d))
                     std_d = float(xp.std(d))
-                    cv_d = (std_d / mean_d) if mean_d > 0 else float("inf")
+                    # A stationary track has zero mean AND zero spread: no variation.
+                    cv_d = (std_d / mean_d) if mean_d > 0 else 0.0
                     total_d = float(xp.linalg.norm(tp_pos[-1] - tp_pos[0]))
                 else:
                     max_d = mean_d = cv_d = total_d = 0.0

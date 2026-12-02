@@ -163,14 +163,24 @@ def _render_catalog_pool_panel(project_root: Path) -> None:
             st.info(f"Pool active. Training/Predict tabs will use: {get_state('cls_features_path')}")
 
 
-def check_cuml_available():
-    """Check if cuML is available for GPU classification."""
-    try:
-        import cuml  # noqa: F401
+def check_cuml_available() -> bool:
+    """Check if cuML is available for GPU classification.
 
-        return True
-    except ImportError:
-        return False
+    Delegates to the engine probe so the page cannot advertise a backend the
+    classifier refuses: a partial install (``cuml`` imports, its
+    RandomForest/LabelEncoder do not) satisfied a bare ``import cuml`` here
+    while ``LabelClassifier`` silently fell back to sklearn.
+    """
+    from bfs2.classification.classifier import check_cuml_available as engine_check_cuml_available
+
+    return engine_check_cuml_available()
+
+
+def cuml_unavailable_reason() -> str | None:
+    """The import that made the cuML backend unusable, for the status line."""
+    from bfs2.classification.classifier import CUML_UNAVAILABLE_REASON
+
+    return CUML_UNAVAILABLE_REASON
 
 
 def check_sklearn_available():
@@ -547,7 +557,12 @@ def render_classification_page():
         if CUML_AVAILABLE:
             st.success("GPU RandomForest (cuML)")
         else:
-            st.info("GPU RandomForest unavailable (cuML - Linux)")
+            reason = cuml_unavailable_reason()
+            st.info(
+                f"GPU RandomForest unavailable (cuML - Linux): {reason}"
+                if reason
+                else "GPU RandomForest unavailable (cuML - Linux)"
+            )
     with col_status2:
         if GPU_RIDGE_AVAILABLE:
             st.success("GPU Ridge (sklearn 1.8 + CuPy)")
@@ -791,13 +806,17 @@ def _render_pool_result(result: dict, manifest, project_root: Path, measure_only
     if "error" in effect:
         st.warning(f"Batch effect could not be measured: {effect['error']}")
     elif effect:
-        col1, col2, col3 = st.columns(3)
+        col1, col2, col3, col4 = st.columns(4)
         col1.metric("Random-split accuracy", f"{effect['random_split']['accuracy']:.3f}")
-        col2.metric("Leave-one-plate-out", f"{effect['leave_one_plate_out']['mean_accuracy']:.3f}")
+        col2.metric("Leave-one-plate-out (pooled)", f"{effect['leave_one_plate_out']['pooled_accuracy']:.3f}")
         col3.metric("Gap", f"{effect['accuracy_gap']:.3f}")
+        col4.metric("Leave-one-plate-out (plate mean)", f"{effect['leave_one_plate_out']['mean_accuracy']:.3f}")
         st.caption(
             "Random-split puts rows from every plate in every fold, so it flatters the model. "
-            "Leave-one-plate-out is the real deployment case. The gap is the batch effect."
+            "Leave-one-plate-out is the real deployment case. The gap is the batch effect: "
+            "random-split minus the pooled score, both row-weighted over the same rows. "
+            "The plate mean weights every plate equally instead, so it does not subtract from "
+            "the baseline."
         )
     st.info(result["batch_normalize_decision"])
 

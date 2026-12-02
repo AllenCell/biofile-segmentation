@@ -567,12 +567,19 @@ def get_file_extension(path: str) -> str:
         path: Local path or URL
 
     Returns:
-        Lowercase file extension without the dot
+        Lowercase file extension without the dot, or "" when the final path
+        component carries none
     """
     # Remove query parameters if present
     clean_path = path.split("?")[0]
-    # Get extension
-    return clean_path.lower().split(".")[-1]
+    # Only the LAST path component can carry the extension: splitting the whole
+    # string on "." returns a directory or host fragment for an extensionless
+    # path ("F:\...\tif_error_example" -> the whole path, "folder.v1/sample" ->
+    # "v1/sample"), which then matches nothing and never reads as "no extension".
+    name = re.split(r"[/\\]", clean_path)[-1]
+    if "." not in name:
+        return ""
+    return name.lower().rsplit(".", 1)[-1]
 
 
 def nd2_readable_by_bioio(path: str) -> bool:

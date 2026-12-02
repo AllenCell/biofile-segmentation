@@ -1135,10 +1135,11 @@ def create_app() -> FastAPI:
         project_dir: str = Query(..., description="Project directory"),
     ):
         """List all analysis runs in a project."""
+        project_root = confine_path(project_dir, service_root(), "project_dir")
         try:
             from bfs2.analytics import FeatureCatalog
 
-            catalog = FeatureCatalog(project_dir)
+            catalog = FeatureCatalog(project_root)
             return catalog.get_summary()
         except ImportError:
             raise HTTPException(
@@ -1155,10 +1156,13 @@ def create_app() -> FastAPI:
         limit: int = 1000,
     ):
         """Query features for a specific run."""
+        # Outside the try: the blanket `except Exception` below would turn the
+        # 403 into a 400 and hide the rejection.
+        project_root = confine_path(project_dir, service_root(), "project_dir")
         try:
             from bfs2.analytics import FeatureCatalog, FeatureQuery
 
-            catalog = FeatureCatalog(project_dir)
+            catalog = FeatureCatalog(project_root)
             query = FeatureQuery(catalog)
 
             cols = columns.split(",") if columns else None
@@ -1190,10 +1194,11 @@ def create_app() -> FastAPI:
         project_dir: str = Query(..., description="Project directory"),
     ):
         """Get summary statistics for a run."""
+        project_root = confine_path(project_dir, service_root(), "project_dir")
         try:
             from bfs2.analytics import FeatureCatalog, FeatureQuery
 
-            catalog = FeatureCatalog(project_dir)
+            catalog = FeatureCatalog(project_root)
             query = FeatureQuery(catalog)
 
             return query.summary_statistics(run_id)
@@ -1210,6 +1215,12 @@ def create_app() -> FastAPI:
     # ------------------------------------------------------------------
 
     def _open_global(catalog_dir: str | None):
+        # A client-supplied catalog_dir is confined like every other path; it
+        # also anchors the export endpoint's write guard, so an unconfined one
+        # let a client write anywhere. Omitting it resolves the server-owned
+        # global catalog (BFS2_CATALOG_DIR / config / ~/.bfs2/catalog), which is
+        # deliberately allowed to sit outside the service root.
+        catalog_root = confine_path(catalog_dir, service_root(), "catalog_dir") if catalog_dir else None
         try:
             from bfs2.analytics.catalog import HAS_DUCKDB, FeatureCatalog
         except ImportError:
@@ -1218,7 +1229,7 @@ def create_app() -> FastAPI:
             ) from None
         if not HAS_DUCKDB:
             raise HTTPException(status_code=501, detail="DuckDB not installed. Install with: pip install duckdb")
-        return FeatureCatalog.from_global(catalog_dir or None)
+        return FeatureCatalog.from_global(catalog_root)
 
     @app.get("/api/v1/catalog/runs")
     async def catalog_list_runs(
@@ -1248,6 +1259,7 @@ def create_app() -> FastAPI:
     @app.post("/api/v1/catalog/runs")
     async def catalog_register_run(body: RegisterRunModel, catalog_dir: str | None = Query(None)):
         """Register a feature directory with the global catalog."""
+        validate_request_paths(body)
         catalog = _open_global(catalog_dir)
         try:
             info = catalog.register_run(

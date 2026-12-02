@@ -1891,7 +1891,7 @@ class BFS2Installer:
             return None
 
         pattern = re.compile(
-            r"^cpython-" + re.escape(base_version) + r"(?:\.\d+)?(\+freethreaded)?-",
+            r"^cpython-" + re.escape(base_version) + r"(?:\.\d+)?(\+freethreaded)?-\S*\s+(.+)$",
         )
         for line in (result.stdout or "").splitlines():
             line = line.strip()
@@ -1901,16 +1901,25 @@ class BFS2Installer:
             line_is_freethreaded = m.group(1) is not None
             if line_is_freethreaded != is_freethreaded:
                 continue
-            # Last whitespace-separated token is typically the interpreter
-            # path; uv may also print "<id>    <Downloadable>" for non-
-            # installed entries, but --only-installed excludes those.
-            for token in reversed(line.split()):
-                p = Path(token)
-                try:
+            # Everything after the (whitespace-free) distribution id is the
+            # interpreter path, which on Windows routinely contains spaces
+            # ("C:\\Program Files\\Python Install\\python.exe"), so it must
+            # NOT be split on whitespace. uv appends " -> <target>" for
+            # symlinked entries; keep the left side, since the target may be
+            # relative to the link's directory ("python3 -> python3.13").
+            candidate = m.group(2).strip()
+            p = Path(candidate)
+            try:
+                if p.is_file():
+                    return str(p)
+                # A POSIX path may itself contain " -> ", so only strip the
+                # symlink suffix once the complete candidate is not a file.
+                if " -> " in candidate:
+                    p = Path(candidate.rsplit(" -> ", 1)[0].strip())
                     if p.is_file():
                         return str(p)
-                except OSError:
-                    continue
+            except OSError:
+                continue
         return None
 
     def _warn_if_venv_variant_mismatch(self, venv_dir: Path, requested: str) -> None:

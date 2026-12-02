@@ -152,6 +152,25 @@ def test_the_group_comparison_reaches_the_ui_and_the_cli():
 
 
 @pytest.mark.unit
+def test_the_batch_effect_tiles_show_the_score_the_gap_is_computed_from():
+    """The Gap tile is baseline minus the POOLED leave-one-plate-out score.
+
+    Showing the plate mean next to it gave three tiles that do not subtract
+    (two real plates: 0.877 - 0.825 = 0.052 against a Gap tile reading 0.079).
+    The plate mean stays, on its own tile, labelled as a plate mean.
+    """
+    from bfs2.ui.streamlit_app.pages import classification
+
+    source = inspect.getsource(classification._render_pool_result)
+
+    assert "\"Leave-one-plate-out (pooled)\", f\"{effect['leave_one_plate_out']['pooled_accuracy']:.3f}\"" in source
+    assert "\"Leave-one-plate-out (plate mean)\", f\"{effect['leave_one_plate_out']['mean_accuracy']:.3f}\"" in source
+    assert 'col2.metric("Leave-one-plate-out",' not in source, (
+        "an unlabelled plate mean beside a pooled-derived gap reads as a wrong Gap tile"
+    )
+
+
+@pytest.mark.unit
 def test_evaluation_reports_are_named_after_the_model():
     """`reports/classifier` was a second, anonymous copy of the run's report.
 

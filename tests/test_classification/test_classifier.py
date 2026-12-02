@@ -68,6 +68,18 @@ class TestModuleAvailability:
         result = check_cuml_available()
         assert isinstance(result, bool)
 
+    @pytest.mark.unit
+    def test_check_cuml_available_records_the_import_that_failed(self):
+        """The UI status line shows this reason, so it must name the import and the fix."""
+        from bfs2.classification import classifier as clf
+
+        if clf.check_cuml_available():
+            assert clf.CUML_UNAVAILABLE_REASON is None
+        else:
+            reason = clf.CUML_UNAVAILABLE_REASON
+            assert reason is not None
+            assert "Install cuml-cu13" in reason
+
 
 @pytest.mark.unit
 class TestLabelClassifier:

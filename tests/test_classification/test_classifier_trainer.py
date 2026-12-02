@@ -162,6 +162,40 @@ class TestClassifierTrainer:
         assert len(confidences) == len(X)
         assert all(0 <= c <= 1 for c in confidences)
 
+    @pytest.mark.unit
+    def test_predict_with_confidence_non_zero_based_ids_maps_through_classes(self):
+        """Test that the no-proba fallback maps predictions through model.classes_."""
+        from sklearn.linear_model import RidgeClassifierCV
+
+        X = np.array([[0.0], [0.1], [0.2], [10.0], [10.1], [10.2]])
+        trainer = ClassifierTrainer(model_type="random_forest")
+        # Class ids from CellAnnotationManager start at 1, and RidgeClassifierCV
+        # has no predict_proba, so this exercises the one-hot fallback.
+        trainer.model = RidgeClassifierCV(cv=2).fit(X, np.array([1, 1, 1, 2, 2, 2]))
+        trainer.class_names = ["healthy", "apoptotic"]
+
+        predictions, confidences, probabilities = trainer.predict_with_confidence(X)
+
+        assert probabilities.shape == (6, 2)
+        assert np.array_equal(trainer.model.classes_[probabilities.argmax(axis=1)], predictions)
+        assert np.array_equal(probabilities.sum(axis=1), np.ones(6))
+        assert np.array_equal(confidences, np.ones(6))
+
+    @pytest.mark.unit
+    def test_predict_with_confidence_propagates_predict_proba_failure(self, sample_data):
+        """Test that a real predict_proba failure is not disguised as no-proba support."""
+        X, y = sample_data
+        trainer = ClassifierTrainer(model_type="logistic_regression")
+        trainer.fit(X, y)
+
+        def boom(_X):
+            raise ValueError("synthetic predict_proba failure")
+
+        trainer.model.predict_proba = boom
+
+        with pytest.raises(ValueError, match="synthetic predict_proba failure"):
+            trainer.predict_with_confidence(X)
+
     def test_feature_importance(self, sample_data):
         """Test feature importance extraction."""
         X, y = sample_data

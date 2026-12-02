@@ -1249,6 +1249,89 @@ def test_convert_position_mask_dtype_uses_global_max_not_first_file(tmp_path):
 
 
 @pytest.mark.unit
+def test_convert_position_mask_dtype_promotes_across_mixed_file_dtypes(tmp_path):
+    """A series that turns uint32 partway through publishes uint32, not uint16.
+
+    That is exactly the shape a tracked-mask series has: the tracker writes
+    uint16 while its ids fit 16 bits and uint32 from the timepoint it passes
+    65535. Taking the array dtype from the FIRST file declared uint16 for the
+    whole store, so 65536 wrapped to 0 and 70000 to 4464 at publication.
+    """
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import _convert_position_to_zarr
+
+    vol_t0 = np.zeros((2, 8, 8), dtype=np.uint16)
+    vol_t0[0, 0, 0] = 100
+    vol_t1 = np.zeros((2, 8, 8), dtype=np.uint32)
+    vol_t1[0, 0, 0] = 65_536
+    vol_t1[1, 4, 4] = 70_000
+
+    tifffile.imwrite(str(tmp_path / "t0.tif"), vol_t0)
+    tifffile.imwrite(str(tmp_path / "t1.tif"), vol_t1)
+
+    _convert_position_to_zarr(
+        organized={(0, 0): str(tmp_path / "t0.tif"), (0, 1): str(tmp_path / "t1.tif")},
+        out_path=tmp_path / "mixed.zarr",
+        chunk_mode="fixed",
+        xy_chunk=8,
+        z_chunk=2,
+        clevel=0,
+        compression_backend="blosc",
+        threads=1,
+        is_mask=True,
+    )
+
+    root = zarr.open_group(str(tmp_path / "mixed.zarr"), mode="r")
+    assert root["0"].dtype == np.uint32, "a later uint32 timepoint must widen the store"
+    arr = np.asarray(root["0"])  # (t, c, z, y, x)
+    assert int(arr[0, 0, 0, 0, 0]) == 100
+    assert int(arr[1, 0, 0, 0, 0]) == 65_536
+    assert int(arr[1, 0, 1, 4, 4]) == 70_000
+
+
+@pytest.mark.unit
+def test_convert_position_mixed_dtypes_still_downcast_when_labels_fit(tmp_path):
+    """A uint16+uint32 series whose global range fits 16-bit still stores uint16.
+
+    The promotion widens the *declared* dtype; the global-range scan is what
+    decides the stored one, so a Cellpose-style uint32 mask with small ids must
+    not bloat the store just because a sibling file is a different width.
+    """
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import _convert_position_to_zarr
+
+    vol_t0 = np.zeros((2, 8, 8), dtype=np.uint16)
+    vol_t0[0, 0, 0] = 100
+    vol_t1 = np.zeros((2, 8, 8), dtype=np.uint32)
+    vol_t1[0, 0, 0] = 600
+
+    tifffile.imwrite(str(tmp_path / "t0.tif"), vol_t0)
+    tifffile.imwrite(str(tmp_path / "t1.tif"), vol_t1)
+
+    _convert_position_to_zarr(
+        organized={(0, 0): str(tmp_path / "t0.tif"), (0, 1): str(tmp_path / "t1.tif")},
+        out_path=tmp_path / "narrow.zarr",
+        chunk_mode="fixed",
+        xy_chunk=8,
+        z_chunk=2,
+        clevel=0,
+        compression_backend="blosc",
+        threads=1,
+        is_mask=True,
+    )
+
+    root = zarr.open_group(str(tmp_path / "narrow.zarr"), mode="r")
+    assert root["0"].dtype == np.uint16
+    arr = np.asarray(root["0"])
+    assert int(arr[0, 0, 0, 0, 0]) == 100
+    assert int(arr[1, 0, 0, 0, 0]) == 600
+
+
+@pytest.mark.unit
 def test_generate_pyramid_levels_empty_when_single_level():
     """_generate_pyramid_levels returns empty list when only level 0 exists."""
     import zarr

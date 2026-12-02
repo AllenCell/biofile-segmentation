@@ -15,6 +15,7 @@ import pytest
 # alternative is a collection ERROR rather than a skip if that changes.
 pytest.importorskip("sklearn")
 
+from sklearn.dummy import DummyClassifier  # noqa: E402
 from sklearn.tree import DecisionTreeClassifier  # noqa: E402
 
 from bfs2.classification.cross_validation import (
@@ -161,3 +162,49 @@ def test_a_single_class_holdout_is_skipped_not_scored():
 
     assert "C" not in result["per_batch"]
     assert result["skipped"]["C"] == "held-out plate has a single class"
+
+
+@pytest.mark.unit
+def test_the_gap_is_zero_for_a_predictor_that_cannot_learn_a_batch_effect():
+    """Plates of 10 and 90 rows with different class mixes, one constant rule.
+
+    Subtracting the mean of per-plate accuracies from the row-weighted
+    baseline reported a 0.32 "batch effect" here, out of the weighting alone.
+    """
+    frame = pd.DataFrame(
+        {
+            "dataset_id": ["small"] * 10 + ["large"] * 90,
+            "f0": np.arange(100, dtype=float),
+            "y": [0] + [1] * 9 + [0] * 81 + [1] * 9,
+        }
+    )
+
+    report = batch_effect_report(
+        frame[["f0"]].to_numpy(),
+        frame["y"].to_numpy(),
+        frame["dataset_id"],
+        lambda: DummyClassifier(strategy="constant", constant=0),
+    )
+
+    assert report["accuracy_gap"] == pytest.approx(0.0)
+    assert report["balanced_accuracy_gap"] == pytest.approx(0.0)
+    assert report["leave_one_plate_out"]["pooled_accuracy"] == pytest.approx(0.82)
+    per_batch = report["leave_one_plate_out"]["per_batch"]
+    assert per_batch["small"]["accuracy"] == pytest.approx(0.1)
+    assert per_batch["large"]["accuracy"] == pytest.approx(0.9)
+    assert per_batch["small"]["class_counts"] == {"0": 1, "1": 9}
+
+
+@pytest.mark.unit
+def test_a_skipped_plate_is_left_out_of_the_baseline_too():
+    """Both sides of the gap have to score the same rows."""
+    frame = _separable(plates=("A", "B"), seed=31)
+    # Under MIN_ROWS_PER_FOLD, so leave-one-plate-out skips it — and its lone
+    # class-2 row makes stratified k-fold impossible if the baseline scores it.
+    tiny = pd.DataFrame({"dataset_id": ["tiny"] * 4, "f0": [1.0, 2, 3, 4], "y": [2, 0, 1, 0]})
+    frame = pd.concat([frame, tiny], ignore_index=True)
+
+    report = batch_effect_report(frame[["f0"]].to_numpy(), frame["y"].to_numpy(), frame["dataset_id"], _factory)
+
+    assert "tiny" in report["leave_one_plate_out"]["skipped"]
+    assert report["leave_one_plate_out"]["n_rows_scored"] == 80

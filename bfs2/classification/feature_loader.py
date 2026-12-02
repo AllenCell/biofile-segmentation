@@ -159,6 +159,10 @@ class FeatureLoader:
         """
         self.data = data.copy()
         self.scaler: Any | None = None
+        # Columns whose values impute_missing()/normalize() rewrote in place; an
+        # identifier column that was still a feature then is no longer joinable,
+        # even if feature selection later dropped it from feature_columns.
+        self._transformed_columns: set[str] = set()
         self._imputer: SimpleImputer | None = None
 
         # Detect or use provided ID columns
@@ -184,6 +188,7 @@ class FeatureLoader:
             "timepoint",
             "position",
             "scene_id",
+            "dataset_id",
             "channel",
             "file",
             "source",
@@ -399,6 +404,7 @@ class FeatureLoader:
         X = self.data[self.feature_columns].values
         X_imputed = self._imputer.fit_transform(X)
         self.data[self.feature_columns] = X_imputed
+        self._transformed_columns.update(self.feature_columns)
 
         n_missing = np.isnan(X).sum()
         logger.info(f"Imputed {n_missing} missing values")
@@ -445,6 +451,7 @@ class FeatureLoader:
         X = self.data[self.feature_columns].values
         X_scaled = self.scaler.fit_transform(X)
         self.data[self.feature_columns] = X_scaled
+        self._transformed_columns.update(self.feature_columns)
 
         return self
 
@@ -565,6 +572,7 @@ class FeatureLoader:
         object_id_col: str = None,
         timepoint_col: str = "timepoint",
         scene_id_col: str = "scene_id",
+        dataset_id_col: str = "dataset_id",
         exclude_unlabeled: bool = True,
         timepoint_offset: int | None = None,
         # Backwards compatibility alias
@@ -583,6 +591,9 @@ class FeatureLoader:
             Column name for timepoint in features
         scene_id_col : str
             Column name for scene identifier (used if present in both)
+        dataset_id_col : str
+            Column name for the dataset/project identifier (used if present in
+            both and the annotations name a dataset)
         exclude_unlabeled : bool
             Exclude samples with "unlabeled" class
         timepoint_offset : int, optional
@@ -621,6 +632,20 @@ class FeatureLoader:
 
         # Determine which column is in annotation data
         ann_id_col = "object_id" if "object_id" in ann_df.columns else "track_id"
+
+        # The dataset discriminator is an identifier, never a feature. The default
+        # name is excluded by _detect_id_columns; a custom name (a barcode column,
+        # say) would otherwise be trained on and, after normalize(), no longer join.
+        if dataset_id_col in self._transformed_columns:
+            raise ValueError(
+                f"'{dataset_id_col}' was treated as a feature and has already been imputed or normalized, "
+                "so it can no longer be matched against the annotations' dataset ids. Construct the "
+                f"FeatureLoader with id_columns=[..., '{dataset_id_col}'] (or exclude it from "
+                "feature_columns) before calling impute_missing() or normalize()."
+            )
+        if dataset_id_col in self.feature_columns:
+            self.feature_columns.remove(dataset_id_col)
+            logger.info(f"Excluded '{dataset_id_col}' from feature columns: it identifies the dataset")
 
         # Ensure column types match
         if object_id_col in self.data.columns:
@@ -668,6 +693,29 @@ class FeatureLoader:
             join_cols.append(scene_id_col)
             logger.debug(f"Including scene_id column '{scene_id_col}' in join")
 
+        # dataset_id extends the same logic one level out: two pooled projects
+        # routinely hold the same (scene_id, object_id, timepoint), so joining
+        # without it labels one project's cells from the other project's
+        # annotations and multiplies every colliding example. Only join on it
+        # when both sides carry it and the annotations actually name a dataset,
+        # so a single-project table joins exactly as it did before. Both sides
+        # are normalized to strings because a blank cell reads as NaN on the
+        # feature side and "" on the annotation side. The feature side is
+        # normalized on a local copy: writing it back would change the dtype of
+        # the loader's own data (int64 barcode -> object), which then breaks
+        # BatchClassifier.predict's np.isnan on a reused loader.
+        features = self.data
+        ann_dataset = ann_df[dataset_id_col].fillna("").astype(str) if dataset_id_col in ann_df.columns else None
+        use_dataset_id = (
+            dataset_id_col in self.data.columns and ann_dataset is not None and bool((ann_dataset != "").any())
+        )
+        if use_dataset_id:
+            ann_df = ann_df.copy()
+            ann_df[dataset_id_col] = ann_dataset
+            features = self.data.assign(**{dataset_id_col: self.data[dataset_id_col].fillna("").astype(str)})
+            join_cols.append(dataset_id_col)
+            logger.debug(f"Including dataset_id column '{dataset_id_col}' in join")
+
         # Handle object-level annotations (timepoint=-1)
         # Expand to all timepoints for that object
         object_level = ann_df[ann_df[timepoint_col] == -1].copy()
@@ -690,6 +738,13 @@ class FeatureLoader:
 
             if expanded_rows:
                 expanded_df = pd.DataFrame(expanded_rows)
+                if len(timepoint_level) > 0:
+                    # A timepoint-specific annotation wins over the object-level
+                    # fallback, as CellAnnotationManager.get_annotation resolves
+                    # it; without this the two collide on the join key and the
+                    # ambiguity check below rejects a legal annotation set.
+                    covered = pd.MultiIndex.from_frame(timepoint_level[join_cols])
+                    expanded_df = expanded_df[~pd.MultiIndex.from_frame(expanded_df[join_cols]).isin(covered)]
                 ann_df = pd.concat([timepoint_level, expanded_df], ignore_index=True)
             else:
                 ann_df = timepoint_level
@@ -738,9 +793,38 @@ class FeatureLoader:
         # Filter to only columns that exist in ann_df
         merge_cols = [c for c in merge_cols if c in ann_df.columns]
 
+        # One label per join key. Exact duplicates are harmless (the same cell
+        # annotated twice), but a key carrying two different labels is
+        # ambiguous, and merging it multiplies every feature row it touches
+        # into several training examples with contradictory labels.
+        ann_merge = ann_df[merge_cols].drop_duplicates()
+        ambiguous = ann_merge[ann_merge.duplicated(subset=join_cols, keep=False)]
+        if len(ambiguous) > 0:
+            example = ambiguous[(ambiguous[join_cols] == ambiguous.iloc[0][join_cols]).all(axis=1)]
+            # Naming dataset_id only helps when the conflicting annotations come
+            # from different projects; inside one dataset it is wrong advice.
+            if dataset_id_col in join_cols:
+                spans_datasets = False
+            elif dataset_id_col in ann_df.columns:
+                conflicting = ann_df.merge(ambiguous[join_cols].drop_duplicates(), on=join_cols)
+                spans_datasets = bool(conflicting.groupby(join_cols, dropna=False)[dataset_id_col].nunique().max() > 1)
+            else:
+                spans_datasets = True
+            remedy = (
+                f"Pooled annotations from several projects need a '{dataset_id_col}' column on both the features "
+                f"table and the annotations so each project's cells stay distinct; otherwise drop the conflicting "
+                f"annotations or train each project separately."
+                if spans_datasets
+                else "Drop or correct the conflicting annotations so each key carries one class_label/class_id."
+            )
+            raise ValueError(
+                f"{len(ambiguous)} annotations share a join key {join_cols} but carry conflicting class "
+                f"labels/ids, e.g. {example.to_dict('records')}. {remedy}"
+            )
+
         # Merge features with annotations
-        merged = self.data.merge(
-            ann_df[merge_cols],
+        merged = features.merge(
+            ann_merge,
             on=join_cols,
             how="inner",
         )
@@ -763,6 +847,9 @@ class FeatureLoader:
             if use_scene_id:
                 logger.warning(f"Feature scene_ids: {self.data[scene_id_col].unique().tolist()}")
                 logger.warning(f"Annotation scene_ids: {ann_df[scene_id_col].unique().tolist()}")
+            if use_dataset_id:
+                logger.warning(f"Feature dataset_ids: {features[dataset_id_col].unique().tolist()}")
+                logger.warning(f"Annotation dataset_ids: {ann_df[dataset_id_col].unique().tolist()}")
             return np.array([]), np.array([]), np.array([])
 
         X = merged[self.feature_columns].values

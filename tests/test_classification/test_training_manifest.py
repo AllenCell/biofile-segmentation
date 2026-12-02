@@ -16,6 +16,7 @@ from bfs2.classification.training_manifest import (
     TrainingSource,
     assemble_training_table,
     describe_assembly,
+    load_source,
     reconcile_feature_columns,
 )
 
@@ -122,3 +123,76 @@ def test_id_columns_are_kept_and_not_treated_as_features(two_projects):
 
     assert "object_id" not in shared
     assert "object_id" in pooled.columns
+
+
+def _write_source(tmp_path, labels):
+    """One project's features CSV plus a matching annotations CSV."""
+    n = len(labels)
+    features_csv = tmp_path / "features.csv"
+    annotations_csv = tmp_path / "annotations.csv"
+    pd.DataFrame({"object_id": range(1, n + 1), "timepoint": [1] * n, "volume": [10.0 + i for i in range(n)]}).to_csv(
+        features_csv, index=False
+    )
+    pd.DataFrame({"object_id": range(1, n + 1), "timepoint": [1] * n, "class_label": labels}).to_csv(
+        annotations_csv, index=False
+    )
+    return TrainingSource(dataset_id="plateA", features_csv=str(features_csv), annotations_file=str(annotations_csv))
+
+
+@pytest.mark.unit
+def test_the_unlabeled_sentinel_is_not_pooled_as_a_class(tmp_path):
+    """'unlabeled' means no label; pooled encoding would make it a prediction class."""
+    frame = load_source(_write_source(tmp_path, ["A", "B", "unlabeled"]))
+
+    assert set(frame["class_label"]) == {"A", "B"}
+    assert len(frame) == 2
+
+
+@pytest.mark.unit
+def test_real_class_labels_survive_loading(tmp_path):
+    frame = load_source(_write_source(tmp_path, ["A", "B"]))
+
+    assert set(frame["class_label"]) == {"A", "B"}
+    assert len(frame) == 2
+
+
+@pytest.mark.unit
+def test_a_source_whose_annotations_are_all_unlabeled_raises(tmp_path):
+    with pytest.raises(ValueError, match="are 'unlabeled'"):
+        load_source(_write_source(tmp_path, ["unlabeled", "unlabeled"]))
+
+
+@pytest.mark.unit
+def test_the_statistics_population_is_every_feature_row_not_the_labelled_ones(tmp_path):
+    from bfs2.classification.training_manifest import load_population_frames
+
+    for name, offset in (("plateA", 0.0), ("plateB", 10.0)):
+        (tmp_path / name).mkdir()
+        pd.DataFrame(
+            {"object_id": range(50), "volume": [10.0 + offset] * 50, "int_mean": [5.0] * 50, "extra": [1.0] * 50}
+        ).to_csv(tmp_path / name / "features.csv", index=False)
+
+    manifest = TrainingManifest(
+        sources=[
+            TrainingSource(dataset_id="plateA", features_csv=str(tmp_path / "plateA" / "features.csv")),
+            TrainingSource(dataset_id="plateB", features_csv=str(tmp_path / "plateB" / "features.csv")),
+        ]
+    )
+
+    population = load_population_frames(manifest, ["volume", "int_mean"])
+
+    assert population["dataset_id"].value_counts().to_dict() == {"plateA": 50, "plateB": 50}
+    assert sorted(population.columns) == ["dataset_id", "int_mean", "volume"], "only the feature columns are read"
+
+
+@pytest.mark.unit
+def test_a_features_csv_missing_a_pooled_feature_says_what_to_do(tmp_path):
+    from bfs2.classification.training_manifest import load_population_frames
+
+    pd.DataFrame({"object_id": [1, 2], "volume": [10.0, 11.0]}).to_csv(tmp_path / "features.csv", index=False)
+    manifest = TrainingManifest(
+        sources=[TrainingSource(dataset_id="plateA", features_csv=str(tmp_path / "features.csv"))]
+    )
+
+    with pytest.raises(ValueError, match="batch_normalize=False"):
+        load_population_frames(manifest, ["volume", "int_mean"])

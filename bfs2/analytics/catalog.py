@@ -107,6 +107,12 @@ class DatasetInfo:
     columns: list[str] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
     tags: list[str] = field(default_factory=list)
+    files: list[Path] = field(default_factory=list)
+    """Exact parquet files the run was registered with.
+
+    Empty for a directory registration, whose view globs the directory so
+    chunks written after registration are still included.
+    """
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -119,6 +125,7 @@ class DatasetInfo:
             "columns": self.columns,
             "metadata": self.metadata,
             "tags": list(self.tags),
+            "files": [str(f) for f in self.files],
         }
 
     @classmethod
@@ -133,6 +140,7 @@ class DatasetInfo:
             columns=data.get("columns", []),
             metadata=data.get("metadata", {}),
             tags=list(data.get("tags", [])),
+            files=[Path(f) for f in data.get("files", [])],
         )
 
 
@@ -257,20 +265,26 @@ class FeatureCatalog:
 
     def _register_all_datasets(self) -> None:
         for run_id, info in self._datasets.items():
-            self._register_dataset_with_duckdb(run_id, info.path)
+            self._register_dataset_with_duckdb(run_id, info)
 
-    def _register_dataset_with_duckdb(self, run_id: str, path: Path) -> None:
+    def _register_dataset_with_duckdb(self, run_id: str, info: DatasetInfo) -> None:
         if self._connection is None:
             return
 
         if not _RUN_ID_RE.match(run_id):
             raise ValueError(f"Invalid run_id: {run_id}. Must contain only alphanumeric, underscore, or hyphen.")
 
-        parquet_pattern = path / "*.parquet"
-        safe_pattern = str(parquet_pattern).replace("'", "''")
+        if info.files:
+            # Scope the view to exactly the registered files; sibling parquet
+            # files in the same directory belong to other runs.
+            sources = ", ".join("'" + str(f).replace("'", "''") + "'" for f in info.files)
+            read_expr = f"read_parquet([{sources}])"
+        else:
+            safe_pattern = str(info.path / "*.parquet").replace("'", "''")
+            read_expr = f"read_parquet('{safe_pattern}')"
         self._connection.execute(f"""
             CREATE OR REPLACE VIEW "{run_id}" AS
-            SELECT * FROM read_parquet('{safe_pattern}')
+            SELECT * FROM {read_expr}
         """)
 
     def register_run(
@@ -314,9 +328,11 @@ class FeatureCatalog:
                 )
             parquet_files = [features_path]
             dataset_path = features_path.parent
+            scoped_files = [features_path]
         else:
             parquet_files = list(features_path.glob("*.parquet"))
             dataset_path = features_path
+            scoped_files = []
 
         if not parquet_files:
             raise ValueError(
@@ -325,10 +341,20 @@ class FeatureCatalog:
             )
 
         existing = self._datasets.get(run_id)
-        if existing is not None and existing.path.resolve() != dataset_path.resolve() and not force:
-            raise ValueError(
-                f"run_id {run_id!r} is already registered with path {existing.path}. Pass force=True to overwrite."
-            )
+        if existing is not None and not force:
+            # A different directory, or a different explicit file scope, is a
+            # conflict. An entry without a file scope (a directory registration,
+            # or one written before file scopes existed) may be re-registered
+            # with the same directory so the view can narrow to its own file.
+            same_dir = existing.path.resolve() == dataset_path.resolve()
+            same_scope = not existing.files or {f.resolve() for f in existing.files} == {
+                f.resolve() for f in scoped_files
+            }
+            if not (same_dir and same_scope):
+                registered = existing.files[0] if len(existing.files) == 1 else existing.path
+                raise ValueError(
+                    f"run_id {run_id!r} is already registered with {registered}. Pass force=True to overwrite."
+                )
 
         total_bytes = sum(f.stat().st_size for f in parquet_files)
         total_rows = 0
@@ -357,13 +383,14 @@ class FeatureCatalog:
             columns=columns,
             metadata=metadata or {},
             tags=normalized_tags,
+            files=scoped_files,
         )
 
         self._datasets[run_id] = info
         self._save_catalog()
 
         if self._connection is not None:
-            self._register_dataset_with_duckdb(run_id, dataset_path)
+            self._register_dataset_with_duckdb(run_id, info)
 
         return info
 

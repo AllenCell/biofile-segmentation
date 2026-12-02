@@ -362,7 +362,11 @@ def harmonize_crop_pair(
     )
     changed = int(np.count_nonzero(harmonized_nuclei != nuclei_crop) + np.count_nonzero(harmonized_cells != cell_crop))
 
-    out_nuclei, out_cells = nuclei_mask.copy(), cell_mask.copy()
+    # Harmonisation can allocate ids above what the caller's dtype represents, and
+    # numpy slice assignment casts unsafely -- a widened crop would wrap into the
+    # full-volume mask, deleting one object and colliding the rest with ids 1..n.
+    out_nuclei = nuclei_mask.astype(np.result_type(nuclei_mask.dtype, harmonized_nuclei.dtype))
+    out_cells = cell_mask.astype(np.result_type(cell_mask.dtype, harmonized_cells.dtype))
     out_nuclei[box] = harmonized_nuclei
     out_cells[box] = harmonized_cells
     logger.info(

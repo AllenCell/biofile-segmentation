@@ -242,6 +242,25 @@ class TrainOutcome:
     volumetric_plots: list[Path] = field(default_factory=list)
 
 
+def staging_name(pair: SourcePair) -> str:
+    """Readable, collision-resistant staging/eval identifier for one source pair.
+
+    Includes the pair's subfolder under its dataset dir, so scenes that share a filename
+    stem (``data/sceneA/sample`` and ``data/sceneB/sample``) do not stage to the same
+    slice filenames and silently overwrite each other.
+    """
+    if pair.dataset_dir is None:
+        return pair.stem
+    source = pair.image_paths[0] if pair.image_paths else pair.mask_path
+    rel: tuple[str, ...] = ()
+    if source is not None:
+        try:
+            rel = source.parent.relative_to(pair.dataset_dir).parts
+        except ValueError:  # image lives outside dataset_dir (separate masks_dir tree)
+            rel = ()
+    return "_".join([pair.dataset_dir.name, *rel, pair.stem])
+
+
 def _split_pairs(pairs: list[SourcePair], test_split: float, seed: int) -> tuple[list[SourcePair], list[SourcePair]]:
     """Split source pairs into (train, test) at the volume level."""
     if not pairs:
@@ -279,6 +298,44 @@ def prepare_staging(request, output_root: Path) -> StagingInfo:
             f"No (image, mask) pairs found in {[str(d) for d in request.dataset_dirs]}. "
             f"Check mask_suffix={request.mask_suffix!r} and image suffixes."
         )
+
+    # A dataset dir listed more than once (as str and Path, or with a trailing slash)
+    # yields the same source files twice: that is a duplicate entry, not a name collision.
+    staged_names: dict[str, SourcePair] = {}
+    seen_sources: set[tuple[Path, tuple[Path, ...]]] = set()
+    unique_pairs: list[SourcePair] = []
+    for pair in pairs:
+        source_key = (pair.mask_path.resolve(), tuple(p.resolve() for p in pair.image_paths))
+        if source_key in seen_sources:
+            continue
+        seen_sources.add(source_key)
+        unique_pairs.append(pair)
+        name = staging_name(pair)
+        clash = staged_names.setdefault(name, pair)
+        if clash is not pair:
+            if clash.mask_path == pair.mask_path:
+                raise ValueError(
+                    f"Mask {pair.mask_path} stages as {name!r} twice: once with images "
+                    f"{', '.join(str(p) for p in clash.image_paths)} and once with "
+                    f"{', '.join(str(p) for p in pair.image_paths)}; their staged slices would overwrite "
+                    "each other. If the same directory appears more than once in dataset_dirs, "
+                    "remove the duplicate; otherwise pass dataset_dirs whose directory names "
+                    "differ (the staged name is <dataset dir name>_<subfolders>_<stem>)."
+                )
+            raise ValueError(
+                f"Source pairs {clash.mask_path} (images {', '.join(str(p) for p in clash.image_paths)}) "
+                f"and {pair.mask_path} (images {', '.join(str(p) for p in pair.image_paths)}) both stage "
+                f"as {name!r}; their staged slices would overwrite each other. The staged name is "
+                "<dataset dir name>_<subfolders>_<stem> joined with '_', so rename one of the "
+                "folders or files above, or pass dataset_dirs whose directory names differ."
+            )
+    if len(unique_pairs) < len(pairs):
+        logger.info(
+            "Dropped %d duplicate source pair(s): the same directory is listed more than once in %s.",
+            len(pairs) - len(unique_pairs),
+            [str(d) for d in request.dataset_dirs],
+        )
+    pairs = unique_pairs
 
     train_pairs, test_pairs = _split_pairs(pairs, request.test_split, request.seed)
     train_dir = output_root / "train"
@@ -329,7 +386,7 @@ def prepare_staging(request, output_root: Path) -> StagingInfo:
 
     def _prep(pair: SourcePair):
         image, mask = load_pair_volumes(pair, request.compartment)
-        name = f"{pair.dataset_dir.name}_{pair.stem}" if pair.dataset_dir else pair.stem
+        name = staging_name(pair)
         label_class_map = _resolve_label_class_map(pair, request) if use_classes else None
         return name, image, mask, label_class_map
 
@@ -976,7 +1033,7 @@ def _volumetric_eval(
                 "mask_path": str(pair.mask_path) if pair.mask_path else "",
                 "image_paths": [str(p) for p in pair.image_paths],
                 "dataset_dir": str(pair.dataset_dir) if pair.dataset_dir else "",
-                "name": f"{pair.dataset_dir.name}_{pair.stem}" if pair.dataset_dir else pair.stem,
+                "name": staging_name(pair),
             }
 
         shards = _shard([_vp(p) for p in pairs], len(devices))
@@ -1037,7 +1094,7 @@ def _volumetric_eval(
             # different threshold -- the filter would be applied twice, to an
             # already-filtered prediction. The worker path does the same.
             scored = drop_small_objects(pred, int(getattr(request, "eval_min_pred_size", 0) or 0))
-            name = f"{pair.dataset_dir.name}_{pair.stem}" if pair.dataset_dir else pair.stem
+            name = staging_name(pair)
             row = np.asarray(metrics.average_precision([mask], [scored], threshold=thresholds)[0])
             ap_rows.append(np.atleast_2d(row)[0])
             frame = per_object_eval(

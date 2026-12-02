@@ -614,3 +614,188 @@ def test_staged_slice_pairs_pairs_images_with_masks(tmp_path):
     pairs = _staged_slice_pairs(tmp_path, "_masks.tif")
     names = sorted((Path(i).name, Path(m).name) for i, m in pairs)
     assert names == [("a.tif", "a_masks.tif"), ("b.tif", "b_masks.tif")]
+
+
+@pytest.mark.unit
+def test_staging_name_includes_subfolder_under_dataset_dir(tmp_path):
+    """Two scenes sharing a stem get distinct staging names via their subfolder."""
+    from bfs2.training.trainer import staging_name
+
+    data = tmp_path / "data"
+    a = SourcePair(
+        stem="sample",
+        mask_path=data / "sceneA" / "sample_masks.tif",
+        image_paths=[data / "sceneA" / "sample.tif"],
+        dataset_dir=data,
+    )
+    b = SourcePair(
+        stem="sample",
+        mask_path=data / "sceneB" / "sample_masks.tif",
+        image_paths=[data / "sceneB" / "sample.tif"],
+        dataset_dir=data,
+    )
+    assert staging_name(a) == "data_sceneA_sample"
+    assert staging_name(b) == "data_sceneB_sample"
+    # Flat layout (pair directly in the dataset dir) keeps the original name.
+    flat = SourcePair(
+        stem="sample",
+        mask_path=data / "sample_masks.tif",
+        image_paths=[data / "sample.tif"],
+        dataset_dir=data,
+    )
+    assert staging_name(flat) == "data_sample"
+    assert staging_name(SourcePair(stem="sample", mask_path=None, image_paths=[], dataset_dir=None)) == "sample"
+
+
+@pytest.mark.unit
+def test_prepare_staging_keeps_same_stem_scenes_separate(tmp_path):
+    """Same-stem pairs in different scene folders must not overwrite each other."""
+    data = tmp_path / "data"
+    for scene, value in (("sceneA", 100), ("sceneB", 200)):
+        folder = data / scene
+        folder.mkdir(parents=True)
+        mask = np.zeros((3, 16, 16), dtype=np.uint16)
+        mask[:, 2:8, 2:8] = 1
+        tifffile.imwrite(str(folder / "sample_masks.tif"), mask)
+        tifffile.imwrite(str(folder / "sample.tif"), np.full(mask.shape, value, dtype=np.uint16))
+
+    request = TrainingRequest(
+        dataset_dirs=[data],
+        output_dir=tmp_path / "out",
+        planes=("YX",),
+        min_objects_per_slice=1,
+        test_split=0.0,
+        num_workers=1,
+    )
+    staging = prepare_staging(request, tmp_path / "out")
+
+    images = [p for p in staging.train_dir.glob("*.tif") if not p.name.endswith("_masks.tif")]
+    assert len(images) == staging.n_train_slices == 6
+    assert {int(tifffile.imread(str(p)).max()) for p in images} == {100, 200}
+
+
+@pytest.mark.unit
+def test_prepare_staging_rejects_colliding_dataset_dir_names(tmp_path):
+    """Two dataset dirs with the same basename and stem raise instead of overwriting."""
+    dirs = []
+    for parent in ("expA", "expB"):
+        folder = tmp_path / parent / "data"
+        folder.mkdir(parents=True)
+        mask = np.zeros((3, 16, 16), dtype=np.uint16)
+        mask[:, 2:8, 2:8] = 1
+        tifffile.imwrite(str(folder / "sample_masks.tif"), mask)
+        tifffile.imwrite(str(folder / "sample.tif"), np.full(mask.shape, 100, dtype=np.uint16))
+        dirs.append(folder)
+
+    request = TrainingRequest(
+        dataset_dirs=dirs,
+        output_dir=tmp_path / "out",
+        planes=("YX",),
+        min_objects_per_slice=1,
+        test_split=0.0,
+        num_workers=1,
+    )
+    with pytest.raises(ValueError, match="both stage as 'data_sample'"):
+        prepare_staging(request, tmp_path / "out")
+
+
+@pytest.mark.unit
+def test_prepare_staging_ignores_a_dataset_dir_listed_twice(tmp_path):
+    """The same directory listed twice is a duplicate entry, not a name collision."""
+    folder = tmp_path / "data" / "scene"
+    folder.mkdir(parents=True)
+    mask = np.zeros((5, 16, 16), dtype=np.uint16)
+    mask[:, 2:8, 2:8] = 1
+    tifffile.imwrite(str(folder / "sample_masks.tif"), mask, photometric="minisblack")
+    tifffile.imwrite(str(folder / "sample.tif"), np.full(mask.shape, 100, dtype=np.uint16), photometric="minisblack")
+
+    def _stage(dirs, out_name):
+        request = TrainingRequest(
+            dataset_dirs=dirs,
+            output_dir=tmp_path / out_name,
+            planes=("YX",),
+            min_objects_per_slice=1,
+            test_split=0.0,
+            num_workers=1,
+        )
+        staging = prepare_staging(request, tmp_path / out_name)
+        return staging, sorted(p.name for p in staging.train_dir.glob("*.tif"))
+
+    once, once_files = _stage([tmp_path / "data"], "once")
+    # str with a trailing slash and Path point at the same directory
+    twice, twice_files = _stage([str(tmp_path / "data") + "/", tmp_path / "data"], "twice")
+
+    assert twice.n_source_volumes == once.n_source_volumes == 1
+    assert twice.n_train_slices == once.n_train_slices
+    assert twice_files == once_files
+
+
+@pytest.mark.unit
+def test_prepare_staging_collision_message_names_both_sources(tmp_path):
+    """A genuine collision names both source paths and the staged-name scheme."""
+    data = tmp_path / "amb"
+    for folder, stem in (("S1", "foo_bar"), ("S1_foo", "bar")):
+        (data / folder).mkdir(parents=True)
+        mask = np.zeros((5, 16, 16), dtype=np.uint16)
+        mask[:, 2:8, 2:8] = 1
+        tifffile.imwrite(str(data / folder / f"{stem}_masks.tif"), mask, photometric="minisblack")
+        tifffile.imwrite(
+            str(data / folder / f"{stem}.tif"),
+            np.full(mask.shape, 100, dtype=np.uint16),
+            photometric="minisblack",
+        )
+
+    request = TrainingRequest(
+        dataset_dirs=[data],
+        output_dir=tmp_path / "out",
+        planes=("YX",),
+        min_objects_per_slice=1,
+        test_split=0.0,
+        num_workers=1,
+    )
+    with pytest.raises(ValueError) as excinfo:
+        prepare_staging(request, tmp_path / "out")
+
+    message = str(excinfo.value)
+    assert "amb_S1_foo_bar" in message
+    assert str(data / "S1" / "foo_bar_masks.tif") in message
+    assert str(data / "S1_foo" / "bar_masks.tif") in message
+    assert str(data / "S1" / "foo_bar.tif") in message
+    assert str(data / "S1_foo" / "bar.tif") in message
+    assert "<dataset dir name>_<subfolders>_<stem>" in message
+
+
+@pytest.mark.unit
+def test_prepare_staging_same_mask_collision_names_the_duplicate_remedy(tmp_path):
+    """Two dataset dirs sharing a basename against one masks_dir get the duplicate remedy."""
+    masks_dir = tmp_path / "masks" / "variant"
+    (masks_dir / "scene").mkdir(parents=True)
+    mask = np.zeros((5, 16, 16), dtype=np.uint16)
+    mask[:, 2:8, 2:8] = 1
+    tifffile.imwrite(str(masks_dir / "scene" / "sample_masks.tif"), mask, photometric="minisblack")
+    dirs = []
+    for parent, value in (("expA", 100), ("expB", 200)):
+        folder = tmp_path / parent / "variant" / "scene"
+        folder.mkdir(parents=True)
+        tifffile.imwrite(
+            str(folder / "sample.tif"), np.full(mask.shape, value, dtype=np.uint16), photometric="minisblack"
+        )
+        dirs.append(tmp_path / parent / "variant")
+
+    request = TrainingRequest(
+        dataset_dirs=dirs,
+        masks_dir=masks_dir,
+        output_dir=tmp_path / "out",
+        planes=("YX",),
+        min_objects_per_slice=1,
+        test_split=0.0,
+        num_workers=1,
+    )
+    with pytest.raises(ValueError) as excinfo:
+        prepare_staging(request, tmp_path / "out")
+
+    message = str(excinfo.value)
+    assert "stages as 'variant_scene_sample' twice" in message
+    assert "remove the duplicate" in message
+    assert str(dirs[0] / "scene" / "sample.tif") in message
+    assert str(dirs[1] / "scene" / "sample.tif") in message

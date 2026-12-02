@@ -24,6 +24,7 @@ Usage:
         predictions_df=predictions_df,
         next_track_id=next_track_id,
         split_transitions=split_transitions,
+        lut_df=lut_df,  # object_id_to_track_id table for label-space predictions
     )
 """
 
@@ -100,27 +101,54 @@ def get_track_phenotype_sequence(
 ) -> list[str | None]:
     """Get the phenotype sequence for a track across timepoints.
 
+    Duplicate predictions for the same timepoint are resolved by highest
+    ``confidence``. Equally confident predictions that disagree are
+    contradictory and resolve to None (treated as missing), so the result never
+    depends on the order the rows happen to arrive in. Identical duplicates are
+    kept as that phenotype.
+
     Parameters
     ----------
     track_id : int
         Track ID to look up
     predictions_df : pd.DataFrame
-        Predictions DataFrame with object_id, timepoint, predicted_class
+        Predictions DataFrame with object_id, timepoint, predicted_class and
+        optionally confidence
     timepoints : list[int]
         List of timepoints in the track
 
     Returns
     -------
     list[str | None]
-        List of phenotype labels, None for missing predictions
+        List of phenotype labels, None for missing or contradictory predictions
     """
     track_preds = predictions_df[predictions_df["object_id"] == track_id]
-    # Deterministically dedupe so duplicate timepoints don't make the result
-    # depend on row order: keep the first prediction per timepoint.
-    track_preds = track_preds.drop_duplicates(subset="timepoint", keep="first")
-    pred_by_time = dict(zip(track_preds["timepoint"], track_preds["predicted_class"], strict=False))
+    phenotypes = track_preds["predicted_class"].tolist()
+    pred_timepoints = track_preds["timepoint"].tolist()
+    if "confidence" in track_preds.columns:
+        # NaN confidence never wins against a real one, and ties with itself.
+        confidences = [float("-inf") if pd.isna(c) else float(c) for c in track_preds["confidence"]]
+    else:
+        confidences = [0.0] * len(pred_timepoints)
 
-    return [pred_by_time.get(t) for t in timepoints]
+    # timepoint -> (winning confidence, phenotype or None when contradictory)
+    best: dict[int, tuple[float, str | None]] = {}
+    for timepoint, phenotype, confidence in zip(pred_timepoints, phenotypes, confidences, strict=False):
+        if pd.isna(phenotype):
+            continue
+        previous = best.get(timepoint)
+        if previous is None or confidence > previous[0]:
+            best[timepoint] = (confidence, phenotype)
+        elif confidence == previous[0] and phenotype != previous[1]:
+            logger.warning(
+                f"Contradictory predictions for object {track_id} at t={timepoint} "
+                f"({previous[1]} vs {phenotype}, both at confidence {confidence}). "
+                "Treating this timepoint as missing; deduplicate the predictions "
+                "or rerun classification so one prediction per (object_id, timepoint) remains."
+            )
+            best[timepoint] = (confidence, None)
+
+    return [best[t][1] if t in best else None for t in timepoints]
 
 
 def find_phenotype_transitions(
@@ -174,6 +202,7 @@ def split_tracks_on_phenotype_transition(
     next_track_id: int,
     split_transitions: list[tuple[str, str]] | None = None,
     min_confidence: float = 0.5,
+    lut_df: pd.DataFrame | None = None,
 ) -> tuple[dict[int, list], int]:
     """Split tracks at phenotype transition points.
 
@@ -190,6 +219,9 @@ def split_tracks_on_phenotype_transition(
         If None, splits on any phenotype change.
     min_confidence : float
         Minimum confidence threshold for predictions to be considered.
+    lut_df : pd.DataFrame, optional
+        object_id_to_track_id LUT for resolving label_ids to track_ids. Required
+        for label-space predictions, i.e. predictions with no ``track_id`` column.
 
     Returns
     -------
@@ -208,14 +240,16 @@ def split_tracks_on_phenotype_transition(
     >>> # Split tracks when cells transition from mitotic to interphase
     >>> split_transitions = [("mitotic", "interphase")]
     >>> new_tracks, new_id = split_tracks_on_phenotype_transition(
-    ...     tracks, predictions_df, next_id, split_transitions
+    ...     tracks, predictions_df, next_id, split_transitions, lut_df=lut_df
     ... )
     """
+    resolved_preds = _resolve_predictions_to_track_ids(predictions_df, {int(tid) for tid in tracks}, lut_df)
+
     # Filter predictions by confidence
-    if "confidence" in predictions_df.columns:
-        high_conf_preds = predictions_df[predictions_df["confidence"] >= min_confidence]
+    if "confidence" in resolved_preds.columns:
+        high_conf_preds = resolved_preds[resolved_preds["confidence"] >= min_confidence]
     else:
-        high_conf_preds = predictions_df
+        high_conf_preds = resolved_preds
 
     new_tracks = {}
     split_count = 0
@@ -361,67 +395,148 @@ def _resolve_predictions_to_track_ids(
     track_ids: set[int],
     lut_df: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
-    """Resolve prediction object_ids to track_ids if needed.
+    """Resolve prediction object_ids to track_ids.
 
-    Auto-detects whether predictions ``object_id`` column already contains
-    track_ids or label_ids. If the predictions' object_ids don't match any
-    track_ids in the tracking data, joins with the LUT on
-    (timepoint, object_id) to add a ``track_id`` column.
+    Predictions declare their ID namespace explicitly: a ``track_id`` column
+    means the rows are already in track space and are used as they are, while
+    an ``object_id`` alone is a segmentation label that must be resolved
+    through the LUT. Numeric overlap between the two namespaces is never taken
+    as evidence of identity - label_ids and track_ids both start at 1, so
+    almost every dataset overlaps by coincidence.
 
     Parameters
     ----------
     predictions_df : pd.DataFrame
-        Predictions with ``object_id`` and ``timepoint`` columns.
+        Predictions with ``object_id`` and ``timepoint`` columns, and a
+        ``track_id`` column when they are already in track space.
     track_ids : set[int]
         Set of track_ids present in the tracking data.
     lut_df : pd.DataFrame, optional
         object_id_to_track_id LUT with ``timepoint``, ``object_id``,
-        ``track_id`` columns. Required if predictions use label_ids.
+        ``track_id`` columns. Required for label-space predictions.
 
     Returns
     -------
     pd.DataFrame
-        Predictions with an ``object_id`` column containing track_ids.
+        Predictions with an ``object_id`` column containing track_ids. Rows
+        that no track claims are dropped.
+
+    Raises
+    ------
+    ValueError
+        If label-space predictions cannot be resolved because no usable LUT
+        was supplied.
     """
-    pred_ids = set(predictions_df["object_id"].dropna().astype(int).unique())
-    overlap = pred_ids & track_ids
+    if "track_id" in predictions_df.columns:
+        # Declared track-space predictions: the LUT does not apply to them.
+        declared = predictions_df[predictions_df["track_id"].notna()].copy()
+        n_dropped = len(predictions_df) - len(declared)
+        if n_dropped:
+            logger.warning(f"Dropped {n_dropped} predictions with no track_id value")
+        declared["object_id"] = declared["track_id"].astype(int)
+        declared = declared.drop(columns=["track_id"])
+        _warn_on_unknown_track_ids(declared, track_ids)
+        return declared
 
-    # If there's meaningful overlap, predictions already use track_ids
-    if overlap and len(overlap) / max(len(pred_ids), 1) > 0.1:
-        logger.debug(f"Predictions object_ids overlap {len(overlap)}/{len(pred_ids)} track_ids - treating as track_ids")
-        return predictions_df
-
-    # Need LUT to resolve label_ids -> track_ids
     if lut_df is None:
-        logger.warning(
-            "Predictions object_ids don't match track_ids and no LUT provided. Predictions will be used as-is."
+        raise ValueError(
+            f"Predictions carry no track_id column, so their object_ids are segmentation "
+            f"label_ids that need this tracking run's object_id_to_track_id.csv to resolve "
+            f"against {len(track_ids)} tracks, but no LUT was supplied. Re-run tracking for "
+            "this position so object_id_to_track_id.csv is written next to tracking_data.json, "
+            "or use predictions that already carry a track_id column."
         )
-        return predictions_df
 
-    logger.info("Resolving prediction label_ids to track_ids via LUT")
     required_lut_cols = {"timepoint", "object_id", "track_id"}
-    if not required_lut_cols.issubset(set(lut_df.columns)):
-        logger.warning(f"LUT missing required columns {required_lut_cols - set(lut_df.columns)}")
-        return predictions_df
+    missing_lut_cols = required_lut_cols - set(lut_df.columns)
+    if missing_lut_cols:
+        raise ValueError(
+            f"LUT is missing required columns {sorted(missing_lut_cols)}; it has "
+            f"{sorted(lut_df.columns)}. Re-run tracking for this position so a complete "
+            "object_id_to_track_id.csv is written, then run phenotype splitting again."
+        )
 
-    # Join predictions with LUT on (timepoint, object_id) to get track_id
+    # A multi-scene predictions file (all_predictions.csv) repeats every
+    # (timepoint, object_id) once per position, so the scene has to take part in the
+    # join or the foreign scenes' rows land on this scene's tracks.
+    merge_keys = ["timepoint", "object_id"]
+    if "scene_id" in predictions_df.columns and "scene_id" not in lut_df.columns:
+        raise ValueError(
+            "Predictions carry a scene_id column but the LUT does not, so a prediction from "
+            "another scene could resolve to one of this scene's tracks. Re-run tracking for this "
+            "position so object_id_to_track_id.csv is written with scene_id, or pass the "
+            "single-scene predictions file for this position."
+        )
+    if "scene_id" not in predictions_df.columns and "scene_id" in lut_df.columns:
+        lut_scene_ids = lut_df["scene_id"]
+        lut_scene_count = int(lut_scene_ids.nunique(dropna=False))
+        if lut_scene_count > 1 or lut_scene_ids.isna().any():
+            raise ValueError(
+                f"Predictions carry no scene_id column but the LUT covers {lut_scene_count} scene value(s) "
+                f"({sorted(str(v) for v in lut_scene_ids.unique())[:5]}), so one prediction could resolve to a "
+                "track in more than one scene. Pass the single-scene LUT for the position the predictions "
+                "belong to (every row carrying the same scene_id), or predictions that carry scene_id."
+            )
+    if "scene_id" in predictions_df.columns and "scene_id" in lut_df.columns:
+        merge_keys = ["scene_id", *merge_keys]
+        pred_scenes = set(predictions_df["scene_id"].dropna().unique())
+        lut_scenes = set(lut_df["scene_id"].dropna().unique())
+        if pred_scenes and lut_scenes and not (pred_scenes & lut_scenes):
+            raise ValueError(
+                f"No prediction scene_id matches this tracking run: predictions cover "
+                f"{sorted(pred_scenes)[:5]} while the LUT covers {sorted(lut_scenes)}. "
+                "Select the predictions produced for this position, or re-run classification "
+                "on it."
+            )
+        foreign_scenes = pred_scenes - lut_scenes
+        if foreign_scenes:
+            logger.warning(
+                f"Predictions cover {len(foreign_scenes)} scene(s) this tracking run does not "
+                f"(e.g. {sorted(foreign_scenes)[:5]}); their rows are dropped."
+            )
+
+    logger.info(f"Resolving prediction label_ids to track_ids via LUT on {merge_keys}")
     merged = predictions_df.merge(
-        lut_df[["timepoint", "object_id", "track_id"]],
-        on=["timepoint", "object_id"],
+        lut_df[[*merge_keys, "track_id"]],
+        on=merge_keys,
         how="left",
     )
 
-    # Replace object_id with track_id where available
+    # An unresolved row belongs to no track; keeping its label_id would make it
+    # masquerade as the track that happens to share the number.
     resolved_mask = merged["track_id"].notna()
-    n_resolved = resolved_mask.sum()
+    n_resolved = int(resolved_mask.sum())
     n_total = len(merged)
     logger.info(f"Resolved {n_resolved}/{n_total} predictions to track_ids")
+    if n_total and not n_resolved:
+        raise ValueError(
+            f"None of the {n_total} predictions resolved to a track: no row matched the LUT "
+            f"on {merge_keys}. Predictions cover timepoints "
+            f"{predictions_df['timepoint'].min()}-{predictions_df['timepoint'].max()} and the "
+            f"LUT {lut_df['timepoint'].min()}-{lut_df['timepoint'].max()}. Check that the "
+            "predictions were classified from this tracking run's segmentation masks, and "
+            "re-run classification on this position if they were not."
+        )
+    if n_resolved < n_total:
+        logger.warning(f"Dropped {n_total - n_resolved} predictions whose {merge_keys} is not in the LUT")
 
-    if n_resolved > 0:
-        merged.loc[resolved_mask, "object_id"] = merged.loc[resolved_mask, "track_id"].astype(int)
-    merged = merged.drop(columns=["track_id"])
+    resolved = merged[resolved_mask].copy()
+    resolved["object_id"] = resolved["track_id"].astype(int)
+    resolved = resolved.drop(columns=["track_id"])
+    _warn_on_unknown_track_ids(resolved, track_ids)
 
-    return merged
+    return resolved
+
+
+def _warn_on_unknown_track_ids(resolved_preds: pd.DataFrame, track_ids: set[int]) -> None:
+    """Warn when resolved predictions reference track_ids the tracking data lacks."""
+    unknown = set(resolved_preds["object_id"].astype(int).unique()) - track_ids
+    if unknown:
+        logger.warning(
+            f"{len(unknown)} resolved track_ids are absent from the tracking data "
+            f"(e.g. {sorted(unknown)[:5]}); those predictions cannot split any track. "
+            "Check that the predictions and the LUT come from this tracking run."
+        )
 
 
 def _regenerate_lut_from_json(tracking_data: dict, output_path: Path) -> None:

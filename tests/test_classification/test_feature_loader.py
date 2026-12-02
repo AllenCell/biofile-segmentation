@@ -237,3 +237,239 @@ class TestFeatureLoader:
         )
         assert loader is not None
         assert len(loader.feature_columns) > 0
+
+    @pytest.fixture
+    def pooled_features_df(self):
+        """Two projects pooled into one table, sharing scene/object/timepoint."""
+        return pd.DataFrame(
+            {
+                "dataset_id": ["A", "B"],
+                "scene_id": ["S0", "S0"],
+                "object_id": [1, 1],
+                "timepoint": [1, 1],
+                "int_mean": [10.0, 20.0],
+            }
+        )
+
+    @pytest.mark.unit
+    def test_get_training_data_pooled_datasets_joins_within_dataset(self, pooled_features_df):
+        """Test that a pooled join keeps each project's annotations on its own cells."""
+        labels = pd.DataFrame(
+            {
+                "dataset_id": ["A", "B"],
+                "scene_id": ["S0", "S0"],
+                "object_id": [1, 1],
+                "timepoint": [1, 1],
+                "class_label": ["healthy", "apoptotic"],
+                "class_id": [0, 1],
+            }
+        )
+
+        X, y, _ = FeatureLoader(pooled_features_df).get_training_data(labels, timepoint_offset=0)
+
+        assert len(X) == 2
+        assert sorted(y.tolist()) == [0, 1]
+        # Dataset A's cell keeps A's signal and A's label.
+        assert dict(zip([row[0] for row in X], y.tolist(), strict=True)) == {10.0: 0, 20.0: 1}
+
+    @pytest.mark.unit
+    def test_get_training_data_ambiguous_annotations_raise(self, pooled_features_df):
+        """Test that annotations colliding on the join key are rejected, not multiplied."""
+        labels = pd.DataFrame(
+            {
+                "scene_id": ["S0", "S0"],
+                "object_id": [1, 1],
+                "timepoint": [1, 1],
+                "class_label": ["healthy", "apoptotic"],
+                "class_id": [0, 1],
+            }
+        )
+
+        with pytest.raises(ValueError, match="conflicting class"):
+            FeatureLoader(pooled_features_df).get_training_data(labels, timepoint_offset=0)
+
+    @pytest.mark.unit
+    def test_get_training_data_single_dataset_unchanged(self, sample_features_df, sample_annotations):
+        """Test that an unpooled table joins exactly as it did without dataset_id."""
+        ann_df = sample_annotations.to_dataframe()
+        assert (ann_df["dataset_id"] == "").all()
+
+        X, y, sample_ids = FeatureLoader(sample_features_df).get_training_data(ann_df)
+
+        assert len(X) == 4
+        assert sorted(sample_ids[:, 0].tolist()) == [1, 1, 2, 2]
+
+    @pytest.fixture
+    def numeric_dataset_features_df(self):
+        """Two projects pooled with the plate barcode as a numeric dataset_id."""
+        return pd.DataFrame(
+            {
+                "dataset_id": [3500007355, 3500007355, 3500007356, 3500007356],
+                "scene_id": ["S0", "S0", "S0", "S0"],
+                "object_id": [1, 2, 1, 2],
+                "timepoint": [1, 1, 1, 1],
+                "int_mean": [10.0, 11.0, 20.0, 21.0],
+            }
+        )
+
+    @pytest.fixture
+    def numeric_dataset_labels(self):
+        """Annotations naming the same barcodes as strings, as the managers store them."""
+        return pd.DataFrame(
+            {
+                "dataset_id": ["3500007355", "3500007355", "3500007356", "3500007356"],
+                "scene_id": ["S0", "S0", "S0", "S0"],
+                "object_id": [1, 2, 1, 2],
+                "timepoint": [1, 1, 1, 1],
+                "class_label": ["healthy", "apoptotic", "apoptotic", "healthy"],
+                "class_id": [0, 1, 1, 0],
+            }
+        )
+
+    @pytest.mark.unit
+    def test_normalize_then_get_training_data_joins_numeric_dataset_id(
+        self, numeric_dataset_features_df, numeric_dataset_labels
+    ):
+        """Test that a numeric dataset_id is an ID column, so normalize() cannot scale it away."""
+        loader = FeatureLoader(numeric_dataset_features_df)
+        assert "dataset_id" in loader.id_columns
+        assert "dataset_id" not in loader.feature_columns
+
+        loader.normalize(method="standard")
+        X, y, _ = loader.get_training_data(numeric_dataset_labels, timepoint_offset=0)
+
+        assert len(X) == 4
+        assert sorted(y.tolist()) == [0, 0, 1, 1]
+
+    @pytest.mark.unit
+    def test_get_training_data_leaves_loader_data_dtypes_untouched(
+        self, numeric_dataset_features_df, numeric_dataset_labels
+    ):
+        """Test that the dataset join key is built on a copy, so a reused loader still predicts."""
+        loader = FeatureLoader(numeric_dataset_features_df)
+
+        X, _, _ = loader.get_training_data(numeric_dataset_labels, timepoint_offset=0)
+
+        assert len(X) == 4
+        assert pd.api.types.is_integer_dtype(loader.data["dataset_id"])
+        # BatchClassifier.predict extracts the feature columns and calls np.isnan on them.
+        assert not np.isnan(loader.data[loader.feature_columns].values).any()
+
+    @pytest.mark.unit
+    def test_get_training_data_object_level_yields_to_timepoint_annotation(self):
+        """Test that a timepoint-specific annotation overrides the object-level fallback."""
+        manager = AnnotationManager(class_names=["healthy", "mitotic"])
+        manager.annotate_object(object_id=1, class_label="healthy")
+        manager.annotate(object_id=1, timepoint=2, class_label="mitotic")
+        features = pd.DataFrame(
+            {
+                "object_id": [1, 1, 1],
+                "timepoint": [1, 2, 3],
+                "int_mean": [1.0, 2.0, 3.0],
+            }
+        )
+
+        loader = FeatureLoader(features)
+        X, y, sample_ids = loader.get_training_data(manager, timepoint_offset=0)
+
+        class_names = loader.get_training_class_names()
+        labels = {int(tp): class_names[int(c)] for tp, c in zip(sample_ids[:, 1], y, strict=True)}
+        assert len(X) == 3
+        assert labels == {1: "healthy", 2: "mitotic", 3: "healthy"}
+
+    @pytest.mark.unit
+    def test_custom_dataset_id_column_is_excluded_from_features(self):
+        """A barcode column named by dataset_id_col is an identifier: never trained on, never normalized."""
+        features = pd.DataFrame(
+            {
+                "plate_barcode": [3500007355, 3500007355, 3500007356, 3500007356],
+                "object_id": [1, 2, 1, 2],
+                "timepoint": [1, 1, 1, 1],
+                "int_mean": [1.0, 2.0, 3.0, 4.0],
+            }
+        )
+        labels = pd.DataFrame(
+            {
+                "plate_barcode": ["3500007355", "3500007355", "3500007356", "3500007356"],
+                "object_id": [1, 2, 1, 2],
+                "timepoint": [1, 1, 1, 1],
+                "class_label": ["a", "b", "a", "b"],
+                "class_id": [0, 1, 0, 1],
+            }
+        )
+        loader = FeatureLoader(features)
+        assert "plate_barcode" in loader.feature_columns  # not a known id name at construction
+        X, y, _ = loader.get_training_data(labels, dataset_id_col="plate_barcode", timepoint_offset=0)
+        assert loader.feature_columns == ["int_mean"]
+        assert X.shape == (4, 1)
+        assert loader.data["plate_barcode"].dtype.kind == "i"
+
+    def test_normalize_before_a_custom_dataset_id_column_is_named_raises_with_the_remedy(self):
+        """Scaling the barcode first would break the join silently; the loader says how to construct itself."""
+        features = pd.DataFrame(
+            {
+                "plate_barcode": [3500007355, 3500007355, 3500007356, 3500007356],
+                "object_id": [1, 2, 1, 2],
+                "timepoint": [1, 1, 1, 1],
+                "int_mean": [1.0, 2.0, 3.0, 4.0],
+            }
+        )
+        labels = pd.DataFrame(
+            {
+                "plate_barcode": ["3500007355", "3500007355", "3500007356", "3500007356"],
+                "object_id": [1, 2, 1, 2],
+                "timepoint": [1, 1, 1, 1],
+                "class_label": ["a", "b", "a", "b"],
+                "class_id": [0, 1, 0, 1],
+            }
+        )
+        loader = FeatureLoader(features)
+        loader.normalize(method="standard")
+        with pytest.raises(ValueError, match="id_columns=\\[..., 'plate_barcode'\\]"):
+            loader.get_training_data(labels, dataset_id_col="plate_barcode", timepoint_offset=0)
+
+        imputed = FeatureLoader(features.assign(int_mean=[1.0, np.nan, 3.0, 4.0]))
+        imputed.impute_missing()
+        with pytest.raises(ValueError, match="imputed or normalized"):
+            imputed.get_training_data(labels, dataset_id_col="plate_barcode", timepoint_offset=0)
+
+        # Dropping the column from feature_columns after the transform does not un-scale its values.
+        selected = FeatureLoader(features)
+        selected.normalize(method="standard")
+        selected.feature_columns = ["int_mean"]
+        with pytest.raises(ValueError, match="imputed or normalized"):
+            selected.get_training_data(labels, dataset_id_col="plate_barcode", timepoint_offset=0)
+
+        declared = FeatureLoader(features, id_columns=["plate_barcode", "object_id", "timepoint"])
+        declared.normalize(method="standard")
+        X, y, _ = declared.get_training_data(labels, dataset_id_col="plate_barcode", timepoint_offset=0)
+        assert X.shape == (4, 1)
+        assert declared.data["plate_barcode"].dtype.kind == "i"
+
+    def test_get_training_data_ambiguity_inside_one_dataset_omits_dataset_remedy(self):
+        """Test that the conflict message only offers dataset_id when the conflict spans datasets."""
+        features = pd.DataFrame(
+            {
+                "dataset_id": ["A", "A"],
+                "scene_id": ["S0", "S0"],
+                "object_id": [1, 2],
+                "timepoint": [1, 1],
+                "int_mean": [1.0, 2.0],
+            }
+        )
+        labels = pd.DataFrame(
+            {
+                "dataset_id": ["A", "A"],
+                "scene_id": ["S0", "S0"],
+                "object_id": [1, 1],
+                "timepoint": [1, 1],
+                "class_label": ["healthy", "apoptotic"],
+                "class_id": [0, 1],
+            }
+        )
+
+        with pytest.raises(ValueError, match="conflicting class") as excinfo:
+            FeatureLoader(features).get_training_data(labels, timepoint_offset=0)
+
+        assert "dataset_id' column" not in str(excinfo.value)
+        assert "Drop or correct the conflicting annotations" in str(excinfo.value)

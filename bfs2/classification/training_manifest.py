@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -298,6 +299,24 @@ def load_source(source: TrainingSource) -> pd.DataFrame:
             "segmentation run than the one that was annotated."
         )
 
+    # "unlabeled" is the reserved sentinel for "this cell has no label", not a
+    # biological class, and single-project training drops it
+    # (FeatureLoader.get_training_data, exclude_unlabeled=True). Pooled training
+    # encodes classes as sorted(set(class_label)), so a sentinel row surviving to
+    # here becomes a prediction class the model is trained to emit.
+    unlabeled = merged[LABEL_COLUMN].astype(str) == "unlabeled"
+    n_unlabeled = int(unlabeled.sum())
+    if n_unlabeled:
+        merged = merged.loc[~unlabeled]
+        logger.info(f"{source.dataset_id}: excluded {n_unlabeled} 'unlabeled' row(s) — the sentinel is not a class")
+    if merged.empty:
+        raise ValueError(
+            f"Dataset {source.dataset_id!r}: all {n_unlabeled} matched annotation(s) are 'unlabeled', "
+            "which is the sentinel for an un-annotated cell, so there is nothing to train on. "
+            "Annotate some cells with a real class, or point this dataset at the annotations file "
+            "that has them."
+        )
+
     merged[DATASET_COLUMN] = source.dataset_id
     logger.info(f"{source.dataset_id}: {len(merged)} labelled rows from {len(features)} feature rows")
     return merged
@@ -306,6 +325,45 @@ def load_source(source: TrainingSource) -> pd.DataFrame:
 def load_manifest_frames(manifest: TrainingManifest) -> dict[str, pd.DataFrame]:
     """Load every source in a manifest. Keyed by dataset_id."""
     return {source.dataset_id: load_source(source) for source in manifest.sources}
+
+
+def load_population_frames(manifest: TrainingManifest, feature_columns: Sequence[str]) -> pd.DataFrame:
+    """Every feature row of every source, tagged by ``dataset_id``.
+
+    This is the population per-batch statistics are estimated from.
+    :func:`load_source` returns only the rows an annotator happened to label,
+    and a median over those is not the median of the plate that
+    ``BatchClassifier`` normalises against when it predicts — so a model whose
+    statistics came from the labelled subset is asked to predict in
+    coordinates it was never trained in.
+
+    Only ``feature_columns`` are read, so this costs a column subset of each
+    features CSV rather than a second copy of it.
+    """
+    columns = list(feature_columns)
+    parts: list[pd.DataFrame] = []
+    for source in manifest.sources:
+        path = Path(source.features_csv)
+        if not path.exists():
+            raise FileNotFoundError(f"Features CSV not found for dataset {source.dataset_id!r}: {path}")
+        available = set(pd.read_csv(path, nrows=0).columns)
+        missing = [c for c in columns if c not in available]
+        if missing:
+            raise ValueError(
+                f"Dataset {source.dataset_id!r}: {path.name} has no {missing[:5]} column(s), so its "
+                "per-batch statistics cannot be estimated from the same population a prediction run "
+                "uses. Pool projects built from one feature configuration, or train with "
+                "batch_normalize=False."
+            )
+        part = pd.read_csv(path, usecols=columns)
+        part[DATASET_COLUMN] = source.dataset_id
+        parts.append(part)
+    population = pd.concat(parts, ignore_index=True)
+    logger.info(
+        f"Read {len(population)} feature row(s) from {len(manifest.sources)} project(s) "
+        "as the per-batch statistics population"
+    )
+    return population
 
 
 def check_prerequisites(frames: dict[str, pd.DataFrame]) -> dict[str, Any]:

@@ -492,6 +492,65 @@ class TestNucleiByCell:
         )
         assert int(result_nuclei.max()) == 300, "cell ID 300 must survive under expand, not wrap to 44"
 
+    @pytest.mark.parametrize("dtype,max_id", [(np.uint8, 255), (np.uint16, 65535)])
+    def test_cell_by_nuclei_keep_unmatched_id_above_input_dtype_max(self, dtype, max_id):
+        """keep_unmatched allocates IDs ABOVE the largest nucleus ID, which the input
+        dtypes need not represent (nucleus 255 + one unmatched cell = 256 in uint8).
+        The LUT must be widened for the allocated ID instead of raising OverflowError.
+        """
+        nuclei_masks = np.array([[[max_id, 0]]], dtype=dtype)
+        cyto_masks = np.array([[[1, 2]]], dtype=dtype)
+
+        result_nuclei, result_cyto = harmonize_nuclei_cell_masks_fast(
+            nuclei_masks.copy(),
+            cyto_masks.copy(),
+            relabel_mode="cell_by_nuclei",
+            boundary_mode="none",
+            keep_unmatched=True,
+            ensure_sequential=False,
+            use_gpu=False,
+        )
+        # Cell 1 matches the nucleus; cell 2 is unmatched and gets max_id + 1.
+        assert sorted(np.unique(result_cyto[result_cyto > 0]).tolist()) == [max_id, max_id + 1]
+        assert int(result_nuclei.max()) == max_id
+
+        seq_nuclei, seq_cyto = harmonize_nuclei_cell_masks_fast(
+            nuclei_masks.copy(),
+            cyto_masks.copy(),
+            relabel_mode="cell_by_nuclei",
+            boundary_mode="none",
+            keep_unmatched=True,
+            ensure_sequential=True,
+            use_gpu=False,
+        )
+        assert len(np.unique(seq_cyto[seq_cyto > 0])) == 2, "both cells must survive the sequential relabel"
+        assert int(seq_nuclei.max()) == 1
+
+    @pytest.mark.parametrize(
+        "dtype,nuc_id,keep_unmatched",
+        [(np.int16, 1000, False), (np.int16, 1000, True), (np.int32, 70000, True)],
+    )
+    def test_cell_by_nuclei_keeps_signed_dtype_when_no_id_overflows(self, dtype, nuc_id, keep_unmatched):
+        """np.min_scalar_type is always UNSIGNED, so folding it into result_type
+        unconditionally widens a signed mask that overflows nothing (int16 -> int32,
+        int32 -> int64, doubling the array). Widen only when the ID does not fit.
+        """
+        nuclei_masks = np.array([[[nuc_id, 0]]], dtype=dtype)
+        cyto_masks = np.array([[[1, 2]]], dtype=dtype)
+
+        _result_nuclei, result_cyto = harmonize_nuclei_cell_masks_fast(
+            nuclei_masks.copy(),
+            cyto_masks.copy(),
+            relabel_mode="cell_by_nuclei",
+            boundary_mode="none",
+            keep_unmatched=keep_unmatched,
+            ensure_sequential=False,
+            use_gpu=False,
+        )
+        assert result_cyto.dtype == dtype, f"{nuc_id} fits in {np.dtype(dtype).name}; nothing should have been widened"
+        expected = [nuc_id, nuc_id + 1] if keep_unmatched else [nuc_id]
+        assert sorted(np.unique(result_cyto[result_cyto > 0]).tolist()) == expected
+
 
 def _volume_with_nucleus_spilling_into_neighbor_cell():
     """Build (nuclei, cyto, blob_slice): nucleus 1 fills Cell 1 and spills a blob

@@ -4098,6 +4098,69 @@ class TestResolveUvPythonPath:
         with patch.object(inst_mod, "_run", return_value=ok):
             assert installer._resolve_uv_python_path("3.14") is None
 
+    @pytest.mark.parametrize(
+        "requested,dist_id",
+        [
+            ("3.14", "cpython-3.14.5-windows-x86_64-none"),
+            ("3.14t", "cpython-3.14.5+freethreaded-windows-x86_64-none"),
+        ],
+    )
+    def test_list_path_with_spaces_resolves(self, tmp_path, monkeypatch, requested, dist_id):
+        """A Windows interpreter under "Python Install\\python.exe" must resolve.
+
+        Splitting the line on whitespace treats "Install\\python.exe" as the
+        whole filename and loses the interpreter entirely.
+        """
+        installer = self._installer(tmp_path, monkeypatch)
+        listed = tmp_path / "Python Install" / "python.exe"
+        listed.parent.mkdir(parents=True)
+        listed.write_text("")
+
+        def fake_run(cmd, *a, **k):
+            stdout = f"{dist_id}    {listed}" if "list" in cmd else ""
+            return subprocess.CompletedProcess(args=cmd, returncode=0, stdout=stdout, stderr="")
+
+        with patch.object(inst_mod, "_run", side_effect=fake_run):
+            assert installer._resolve_uv_python_path(requested) == str(listed)
+
+    def test_symlinked_entry_returns_the_listed_path_not_the_target(self, tmp_path, monkeypatch):
+        """uv prints "<path> -> <target>" and the target may be relative.
+
+        Verbatim shape of a real `uv python list --only-installed` line. Reading
+        the last token yields the bare name "python3.13", which resolves against
+        the current directory (a bogus match here) and, when it does not exist,
+        sends `uv venv --python` back to loose discovery.
+        """
+        installer = self._installer(tmp_path, monkeypatch)
+        listed = tmp_path / "envs" / "bfs2" / "bin" / "python3"
+        listed.parent.mkdir(parents=True)
+        listed.write_text("")
+        decoy = tmp_path / "python3.13"
+        decoy.write_text("")
+        monkeypatch.chdir(tmp_path)
+
+        def fake_run(cmd, *a, **k):
+            stdout = f"cpython-3.13.13-linux-x86_64-gnu    {listed} -> python3.13" if "list" in cmd else ""
+            return subprocess.CompletedProcess(args=cmd, returncode=0, stdout=stdout, stderr="")
+
+        with patch.object(inst_mod, "_run", side_effect=fake_run):
+            assert installer._resolve_uv_python_path("3.13") == str(listed)
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="'>' cannot appear in a Windows path")
+    def test_posix_path_containing_an_arrow_is_checked_whole_before_stripping(self, tmp_path, monkeypatch):
+        """A directory may legitimately be named with " -> "; the full path wins over the symlink split."""
+        installer = self._installer(tmp_path, monkeypatch)
+        listed = tmp_path / "Python -> Install" / "python3.14"
+        listed.parent.mkdir(parents=True)
+        listed.write_text("")
+
+        def fake_run(cmd, *a, **k):
+            stdout = f"cpython-3.14.4-linux-x86_64-gnu    {listed}" if "list" in cmd else ""
+            return subprocess.CompletedProcess(args=cmd, returncode=0, stdout=stdout, stderr="")
+
+        with patch.object(inst_mod, "_run", side_effect=fake_run):
+            assert installer._resolve_uv_python_path("3.14") == str(listed)
+
 
 @pytest.mark.unit
 class TestFindSystemPython:

@@ -3,7 +3,7 @@
 import pytest
 
 from bfs2.tracking.nucleus_tracker import Nucleus
-from bfs2.tracking.track_postprocessing import filter_tracks_by_rules
+from bfs2.tracking.track_postprocessing import TrackFilter, filter_tracks_by_rules
 
 
 def _make_nucleus(label_id, timepoint, centroid=(5.0, 5.0, 5.0), area=1000, parent_id=None):
@@ -217,3 +217,60 @@ class TestFilterTracksByRules:
         kept, counts = _run({})
         assert kept == {}
         assert all(v == 0 for v in counts.values())
+
+
+def _points(timepoints, xs, area=100):
+    """Build TrackFilter input points: (z, y, x) centroids at the given timepoints."""
+    return [
+        {"centroid": [0.0, 0.0, float(x)], "area": area, "timepoint": int(tp)}
+        for tp, x in zip(timepoints, xs, strict=True)
+    ]
+
+
+# Rule kwargs shared by the TrackFilter tests: late-starting tracks, 5 px/frame allowed.
+_RULES = {
+    "min_track_length_later": 4,
+    "early_timepoint_threshold": 10,
+    "max_displacement_per_frame": 5.0,
+    "max_total_displacement": 500.0,
+    "max_area_cv": 1.0,
+    "max_displacement_cv": 2.0,
+}
+
+
+@pytest.mark.unit
+class TestTrackFilterMetrics:
+    def _metrics(self, points):
+        return TrackFilter(use_gpu=False).compute_metrics({"1": points})["1"]
+
+    def test_stationary_track_has_zero_displacement_cv_and_is_kept(self):
+        """A perfectly stationary track is not erratic: cv 0, not removed."""
+        m = self._metrics(_points(range(20, 30), [1.0] * 10))
+        assert m["displacement_cv"] == 0.0
+        assert TrackFilter.rule_filter(m, **_RULES) == (False, "valid")
+
+    def test_gapped_track_displacement_is_per_elapsed_frame_and_is_kept(self):
+        """1 px/frame across 10-frame gaps stays under a 5 px/frame limit."""
+        m = self._metrics(_points(range(20, 70, 10), range(0, 50, 10)))
+        assert m["max_displacement"] == pytest.approx(1.0)
+        assert m["mean_displacement"] == pytest.approx(1.0)
+        assert m["total_displacement"] == pytest.approx(40.0)
+        assert TrackFilter.rule_filter(m, **_RULES) == (False, "valid")
+
+    def test_gapped_track_exceeding_per_frame_limit_is_still_removed(self):
+        """Dividing by elapsed frames must not disarm the gate: 10 px/frame over a gap is removed."""
+        m = self._metrics(_points(range(20, 70, 10), range(0, 500, 100)))
+        assert m["max_displacement"] == pytest.approx(10.0)
+        assert TrackFilter.rule_filter(m, **_RULES)[0] is True
+
+    def test_variable_motion_still_removed_as_erratic(self):
+        """Genuinely variable per-frame motion keeps a high cv and is removed."""
+        m = self._metrics(_points(range(20, 27), [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 4.0]))
+        assert m["displacement_cv"] > _RULES["max_displacement_cv"]
+        assert TrackFilter.rule_filter(m, **_RULES)[0] is True
+
+    def test_duplicate_timepoints_count_as_one_elapsed_frame(self):
+        """A repeated timepoint must not divide by zero; the step counts as one frame."""
+        m = self._metrics(_points([20, 20, 21, 22], [0.0, 3.0, 6.0, 9.0]))
+        assert m["max_displacement"] == pytest.approx(3.0)
+        assert TrackFilter.rule_filter(m, **_RULES) == (False, "valid")

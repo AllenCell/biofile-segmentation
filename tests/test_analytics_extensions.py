@@ -298,6 +298,32 @@ class TestRegisterCollision:
         cat.register_run("run_a", p_b, force=True)
         assert cat.get_run("run_a").path == p_b
 
+    def test_register_run_with_different_file_in_same_dir_raises_unless_force(self, tmp_path):
+        """A different file scope under the same run_id is a conflict, not a silent re-scope."""
+        d = tmp_path / "features"
+        d.mkdir()
+        pd.DataFrame({"signal": [1]}).to_parquet(d / "a.parquet", index=False)
+        pd.DataFrame({"signal": [2]}).to_parquet(d / "b.parquet", index=False)
+        cat = FeatureCatalog(tmp_path / "cat")
+        cat.register_run("run", d / "a.parquet")
+        cat.register_run("run", d / "a.parquet")  # same file: idempotent
+        with pytest.raises(ValueError, match="already registered with .*a.parquet"):
+            cat.register_run("run", d / "b.parquet")
+        with pytest.raises(ValueError, match="already registered"):
+            cat.register_run("run", d)  # widening to the directory needs force too
+        cat.register_run("run", d / "b.parquet", force=True)
+        assert cat.get_run("run").files == [d / "b.parquet"]
+
+    def test_register_run_narrows_a_directory_registration_to_one_file(self, tmp_path):
+        """An entry without a file scope (directory, or pre-scope catalog) may narrow to its own file."""
+        d = tmp_path / "features"
+        d.mkdir()
+        pd.DataFrame({"signal": [1]}).to_parquet(d / "a.parquet", index=False)
+        cat = FeatureCatalog(tmp_path / "cat")
+        cat.register_run("run", d)
+        cat.register_run("run", d / "a.parquet")  # no force needed
+        assert cat.get_run("run").files == [d / "a.parquet"]
+
 
 # ---------------------------------------------------------------------------
 # Union modes on get_all_features
@@ -485,6 +511,39 @@ class TestAutoRegister:
 
         cat = FeatureCatalog.from_global()
         assert cat.get_run("auto_run") is not None
+
+    def test_auto_register_features_with_single_file_result_queries_only_that_file(self, tmp_path, monkeypatch):
+        """Verifies a parquet-file FeatureResult registers that file, not every parquet beside it."""
+        from types import SimpleNamespace
+
+        monkeypatch.setenv(ENV_CATALOG_DIR, str(tmp_path / "cat"))
+        features_dir = tmp_path / "out" / "features"
+        features_dir.mkdir(parents=True)
+        named = features_dir / "Raw_Crop_features.parquet"
+        pd.DataFrame({"object_id": [1, 2], "area": [10.0, 20.0]}).to_parquet(named, index=False)
+        pd.DataFrame({"object_id": [3, 4], "area": [30.0, 40.0]}).to_parquet(
+            features_dir / "Denoised_Crop_features.parquet", index=False
+        )
+
+        request = SimpleNamespace(
+            run_id="single_file_run",
+            analysis_id="exp_001",
+            output_dir=tmp_path / "out",
+            channels=[0],
+        )
+        result = SimpleNamespace(success=True, features_path=named, manifest_path=None)
+
+        from bfs2.api import _auto_register_features
+
+        info = _auto_register_features(request, result, None)
+        assert info is not None
+        assert info.num_files == 1
+        assert info.files == [named]
+        assert info.path == features_dir
+
+        df = FeatureQuery(FeatureCatalog.from_global()).filter_features("single_file_run").to_dataframe()
+        assert sorted(df["object_id"].tolist()) == [1, 2]
+        assert df["area"].sum() == 30.0
 
     def test_auto_register_features_when_result_failed_skips_and_returns_none(self, tmp_path, monkeypatch):
         """Verifies the hook is a no-op when result.success is False."""

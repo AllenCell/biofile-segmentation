@@ -36,6 +36,17 @@ from .track_postprocessing import run_post_filter
 logger = logging.getLogger(__name__)
 
 
+def _tracked_mask_dtype(max_track_id: int) -> type[np.uint16] | type[np.uint32]:
+    """Smallest unsigned dtype that stores ``max_track_id`` without wrapping.
+
+    Tracked masks carry *track* ids, which keep growing over a long series, while
+    ``NucleusTracker.build_tracked_mask`` returns uint32. A blanket uint16 cast
+    therefore wraps every id above 65535 (65536 -> 0, 65537 -> 1), dropping objects
+    to background and aliasing others onto an existing track.
+    """
+    return np.uint16 if max_track_id <= np.iinfo(np.uint16).max else np.uint32
+
+
 def _coerce_bool(raw: object, default: bool = False) -> bool:
     """Coerce a param value (bool, or CSV/UI string) to bool.
 
@@ -216,7 +227,8 @@ def _save_debug_masks(
 
                 try:
                     mask = tifffile.imread(str(tracked_path))
-                    merged_mask = np.where(np.isin(mask, list(track_ids)), mask, 0).astype(np.uint16)
+                    merged_mask = np.where(np.isin(mask, list(track_ids)), mask, 0)
+                    merged_mask = merged_mask.astype(_tracked_mask_dtype(int(merged_mask.max())))
                     out_path = merged_dir / f"T{tp:03d}_merged.tif"
                     tifffile.imwrite(win_safe_path(out_path), merged_mask, compression="lzw")
                     merged_count += 1
@@ -268,7 +280,8 @@ def _save_debug_masks(
 
             try:
                 mask = tifffile.imread(str(tracked_path))
-                mitosis_mask = np.where(np.isin(mask, list(track_ids)), mask, 0).astype(np.uint16)
+                mitosis_mask = np.where(np.isin(mask, list(track_ids)), mask, 0)
+                mitosis_mask = mitosis_mask.astype(_tracked_mask_dtype(int(mitosis_mask.max())))
                 out_path = mitosis_dir / f"T{tp:03d}_mitosis.tif"
                 tifffile.imwrite(win_safe_path(out_path), mitosis_mask, compression="lzw")
                 mitosis_count += 1
@@ -361,7 +374,12 @@ def _relabel_tracked_masks(
             for old, new in remap.items():
                 if 0 < old <= m:
                     lut[old] = new
-            tifffile.imwrite(win_safe_path(tmp_path), lut[mask].astype(np.uint16), compression="lzw")
+            relabeled = lut[mask]
+            tifffile.imwrite(
+                win_safe_path(tmp_path),
+                relabeled.astype(_tracked_mask_dtype(int(relabeled.max()))),
+                compression="lzw",
+            )
             tmp_path.replace(tracked_path)  # atomic; original stays intact if imwrite failed
         except Exception as e:
             tmp_path.unlink(missing_ok=True)
@@ -801,7 +819,9 @@ def process_position_group(
 
                         # Save tracked mask (async: submitted to the background writer)
                         _submit_tracked_mask(
-                            win_safe_path(tracked_mask_path), tracked_mask.astype(np.uint16), tp_commit
+                            win_safe_path(tracked_mask_path),
+                            tracked_mask.astype(_tracked_mask_dtype(int(tracked_mask.max()))),
+                            tp_commit,
                         )
 
             # Clean up mask to save memory
@@ -848,7 +868,9 @@ def process_position_group(
                             tracked_mask_path = position_output_dir / f"{tracked_base_name}.tif"
 
                             _submit_tracked_mask(
-                                win_safe_path(tracked_mask_path), tracked_mask.astype(np.uint16), tp_commit
+                                win_safe_path(tracked_mask_path),
+                                tracked_mask.astype(_tracked_mask_dtype(int(tracked_mask.max()))),
+                                tp_commit,
                             )
         except Exception as e:
             # Anything still queued in the window was never committed or
@@ -922,6 +944,7 @@ def process_position_group(
                     predictions_df=predictions_df,
                     split_transitions=split_transitions,
                     min_confidence=min_conf,
+                    scene_id=position_output_dir.name,
                 )
                 if num_splits > 0:
                     logger.info(f"Phenotype split {num_splits} tracks")
