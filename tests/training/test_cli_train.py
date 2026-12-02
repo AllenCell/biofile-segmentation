@@ -220,6 +220,23 @@ def test_cli_train_channel_flag_reaches_request(tmp_path, monkeypatch):
 
 
 @pytest.mark.unit
+def test_cli_train_planes_accepts_fire_tuple(tmp_path, monkeypatch):
+    """Fire turns `--planes YX,YZ,XZ` into a tuple before train sees it."""
+    captured = {}
+
+    def fake_run_training(request, progress_callback=None):
+        captured["req"] = request
+        raise RuntimeError("stop")
+
+    monkeypatch.setattr("bfs2.cli.run_training", fake_run_training)
+
+    with pytest.raises(RuntimeError, match="stop"):
+        BFS2CLI().train(dataset_dirs=str(tmp_path / "d"), planes=("YX", "YZ", "xz"))
+
+    assert captured["req"].planes == ("YX", "YZ", "XZ")
+
+
+@pytest.mark.unit
 def test_cli_train_channel_default_is_none(tmp_path, monkeypatch):
     """Test that the default --channel -1 maps to channel=None (auto/no filter)."""
     captured = {}

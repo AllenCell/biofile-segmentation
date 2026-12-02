@@ -506,6 +506,39 @@ def test_finetune_binds_gpu_with_torch_only(tmp_path, monkeypatch):
 
 
 @pytest.mark.unit
+def test_finetune_passes_min_objects_per_slice_as_min_train_masks(tmp_path, monkeypatch):
+    """Cellpose's own min_train_masks (default 5) must not override the staging filter."""
+    import bfs2.training.trainer as tr
+
+    train_calls: dict = {}
+    _install_fake_cellpose(monkeypatch, ["cpsam"], {}, train_calls)
+    _install_fake_torch(monkeypatch, cuda_available=False)
+    monkeypatch.setattr(tr, "warmup_cublas_before_cupy", lambda d, use_gpu=True: None)
+    monkeypatch.setattr(tr, "_plot_loss_curve", lambda *a, **k: None)
+    monkeypatch.setattr(tr, "_average_precision", lambda *a, **k: {})
+    staging = tr.StagingInfo(
+        train_dir=tmp_path / "train",
+        test_dir=tmp_path / "test",
+        n_source_volumes=1,
+        n_train_volumes=1,
+        n_test_volumes=0,
+        n_train_slices=1,
+        n_test_slices=0,
+    )
+    request = TrainingRequest(
+        dataset_dirs=[tmp_path],
+        output_dir=tmp_path / "out",
+        use_gpu=False,
+        min_objects_per_slice=1,
+        eval_mode="slice",
+    )
+
+    tr.finetune(request, staging, tmp_path / "out")
+
+    assert train_calls["kwargs"]["min_train_masks"] == 1
+
+
+@pytest.mark.unit
 def test_finetune_trains_on_precomputed_flows_and_evaluates_on_masks(tmp_path, monkeypatch):
     """train_seg gets [labels, fg, dy, dx] stacks for both splits; the AP eval still gets the masks.
 

@@ -158,6 +158,20 @@ def test_collect_pairs_auto_detects_channel_from_project(tmp_path):
 
 
 @pytest.mark.unit
+def test_collect_pairs_untokenized_folder_inside_project_is_unfiltered(tmp_path):
+    """Staged crops inside a project carry no _C<n>_ token, so the project's channel must not drop them."""
+    _write_params_csv(tmp_path, {"nuclei_channel_index": "0"})
+    data = tmp_path / "finetune" / "train_v1"
+    data.mkdir(parents=True)
+    _write_volume(data / "crop_T0007.tif")
+    _write_volume(data / "crop_T0007_masks.tif")
+
+    pairs = collect_pairs([data], compartment="nuclei")
+
+    assert {p.stem for p in pairs} == {"crop_T0007"}
+
+
+@pytest.mark.unit
 def test_collect_pairs_no_channel_no_project_is_unfiltered(tmp_path):
     """Test that without an explicit channel or project, all pairs are kept (regression)."""
     for ch in (0, 1):

@@ -10,6 +10,7 @@ composited into a 2-channel volume for Cellpose cytoplasm models).
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -24,6 +25,8 @@ from bfs2.segmentation.channel_utils import (
 from bfs2.utils.logging_setup import get_logger
 
 logger = get_logger(__name__)
+
+_CHANNEL_TOKEN_RE = re.compile(r"_C\d+_")
 
 
 def resolve_dataset_channel_token(dataset_dir: Path, compartment: str, channel: int | None) -> str:
@@ -162,6 +165,11 @@ def collect_pairs(
         # dataset_dir to find the image. Otherwise masks are co-located with images.
         mask_root = Path(masks_dir) if masks_dir else dataset_dir
         all_masks = sorted(mask_root.rglob(f"*{mask_suffix}") if recursive else mask_root.glob(f"*{mask_suffix}"))
+        if token and channel is None and not any(_CHANNEL_TOKEN_RE.search(m.name) for m in all_masks):
+            # A folder whose files carry no _C<n>_ token holds one channel (e.g. staged training
+            # crops inside a project), so the project's channel index has nothing to select.
+            logger.info("No _C<n>_ channel tokens in %s; the project's channel %s is not applied.", mask_root, token)
+            token = ""
         if token:
             mask_paths = [m for m in all_masks if token in m.name]
             logger.info(
