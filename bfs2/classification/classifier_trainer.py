@@ -32,6 +32,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from bfs2.utils.xp import HAS_CUPY
+
 logger = logging.getLogger(__name__)
 
 # Check for sklearn availability
@@ -79,13 +81,13 @@ except ImportError:
     KNeighborsClassifier = None
     SVC = None
 
-# Check for CuPy availability (for GPU-accelerated Ridge classifier)
+# Check for CuPy availability (for GPU-accelerated Ridge classifier). HAS_CUPY
+# is the shared probe, not the import: on a host with no usable device the
+# import alone made "ridge_gpu" the ONLY Ridge entry in AVAILABLE_CLASSIFIERS
+# (the CPU "ridge" is registered in the elif below) and then failed at fit().
 try:
     import cupy as cp
-
-    HAS_CUPY = True
 except ImportError:
-    HAS_CUPY = False
     cp = None
 
 # Check if GPU Ridge classifier is available (sklearn 1.8+ with CuPy)

@@ -31,6 +31,7 @@ from bfs2.io.formats import (
 from bfs2.io.metadata_extractor import get_zarr_parent_if_resolution_level, is_zarr_directory
 from bfs2.utils.path_utils import is_url_path, safe_is_dir, safe_path_exists, scene_stem
 from bfs2.utils.scene_selection import coerce_bool_series
+from bfs2.utils.xp import HAS_CUPY
 
 from ..params import (
     get_cached_params_csv_path,
@@ -509,14 +510,15 @@ try:
 except Exception:
     PIL_AVAILABLE = False
 
-# Check for CuPy availability for GPU max projection
+# Check for CuPy availability for GPU max projection. HAS_CUPY (imported at the
+# top) is the shared probe, not the import: the projection below calls
+# cp.asarray without a try/except, so on a host with no usable device the
+# preview raised instead of falling back -- and the sidebar still reported
+# "(GPU available)".
 try:
     import cupy as cp
-
-    HAS_CUPY = True
 except Exception:
     cp = None
-    HAS_CUPY = False
 
 
 def sync_metadata_to_params() -> None:

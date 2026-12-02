@@ -35,6 +35,8 @@ from typing import Any
 
 import numpy as np
 
+from bfs2.utils.xp import HAS_CUPY
+
 logger = logging.getLogger(__name__)
 
 # Check for cuML availability
@@ -43,8 +45,12 @@ try:
     from cuml.ensemble import RandomForestClassifier as cuMLRandomForest
     from cuml.preprocessing import LabelEncoder as cuMLLabelEncoder
 
-    HAS_CUML = True
-    CUML_UNAVAILABLE_REASON: str | None = None
+    # cuML is GPU-only, and importing it does not prove a device is usable, so
+    # require the shared probe too rather than failing later inside fit().
+    HAS_CUML = HAS_CUPY
+    CUML_UNAVAILABLE_REASON: str | None = (
+        None if HAS_CUPY else "CuPy is installed but no usable CUDA device was found; using the CPU backend."
+    )
 except ImportError as exc:
     HAS_CUML = False
     CUML_UNAVAILABLE_REASON = (

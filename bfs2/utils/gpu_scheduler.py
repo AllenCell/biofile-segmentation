@@ -20,15 +20,17 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+# The shared probe, not the import: cupy imports fine on a host with no usable
+# device and only fails on the first kernel launch, which made every scheduler
+# entry point attempt a device call and fall through its except clause.
+from bfs2.utils.xp import HAS_CUPY as _HAVE_CUPY
+
 logger = logging.getLogger(__name__)
 
 try:
     import cupy as cp  # type: ignore
-
-    _HAVE_CUPY = True
 except Exception:
     cp = None  # type: ignore
-    _HAVE_CUPY = False
 
 try:
     import torch  # type: ignore

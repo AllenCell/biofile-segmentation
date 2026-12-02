@@ -42,14 +42,15 @@ __all__ = [
     "clear_memory",
 ]
 
-# Check for CuPy
+# Check for CuPy. HAS_CUPY is the shared probe: cupy imports fine on a host
+# with no usable device and only fails on the first kernel launch, so gating on
+# the import made get_available_memory(gpu=True) report through a raise.
+from bfs2.utils.xp import HAS_CUPY
+
 try:
     import cupy as cp
-
-    HAS_CUPY = True
 except ImportError:
     cp = None
-    HAS_CUPY = False
 
 
 def get_available_memory(gpu: bool = False) -> int:
