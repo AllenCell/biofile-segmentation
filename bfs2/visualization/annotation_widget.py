@@ -2803,10 +2803,66 @@ def create_predictions_viewer_widget(
     # annotation repaint leaked in here as a click and came straight back.
     state._painting_layers = _painting_layers
 
-    def apply_prediction_colors():
-        """Apply prediction-based coloring to the labels layer."""
+    def _all_labels_layers():
+        """Every Labels layer, primary first — cell AND nuclei, like the summary."""
+        import napari as _napari
+
+        found = [ly for ly in viewer.layers if isinstance(ly, _napari.layers.Labels)]
+        return ordered_labels_layers(found, _get_labels_layer())
+
+    def _paint_labels_layers(color_map, secondary_default) -> bool:
+        """Paint ``color_map`` on the primary layer and on every other Labels layer.
+
+        Cell and nuclei masks share object ids, so the same per-label colours
+        give each nucleus its cell's predicted class. Painting the primary
+        alone left the nuclei layer at its own colours while the annotation
+        summary coloured both. Secondaries get ``secondary_default`` for
+        unlisted labels and stash their original on the layer
+        (``_bfs2_original_colormap``), the convention the summary restores from.
+
+        Returns True if the primary layer took the colormap.
+        """
         from napari.utils.colormaps import DirectLabelColormap
 
+        primary = _get_labels_layer()
+        secondary_map = dict(color_map)
+        secondary_map[None] = np.array(secondary_default, dtype=np.float32)
+        primary_applied = False
+        with _painting_layers():
+            for layer in _all_labels_layers():
+                is_primary = layer is primary
+                if not is_primary and getattr(layer, "_bfs2_original_colormap", None) is None:
+                    layer._bfs2_original_colormap = layer.colormap
+                target_map = color_map if is_primary else secondary_map
+                try:
+                    new_colormap = DirectLabelColormap(color_dict=target_map)
+                    # A fresh colormap starts with use_selection=False, and the
+                    # layer's colormap setter does not carry show_selected_label
+                    # over, so the 3D isolation set just before would be lost.
+                    new_colormap.use_selection = bool(getattr(layer, "show_selected_label", False))
+                    new_colormap.selection = int(getattr(layer, "selected_label", 0) or 0)
+                    layer.colormap = new_colormap
+                except Exception as cmap_err:
+                    print(f"[DEBUG] DirectLabelColormap failed on {layer.name}: {cmap_err}")
+                    # Fallback for older napari where DirectLabelColormap
+                    # signature / acceptance differs — setting the .color
+                    # property with the same dict still works.
+                    try:
+                        layer.color = target_map
+                    except Exception as color_err:
+                        print(f"[WARN] Prediction colour fallback failed on {layer.name}: {color_err}")
+                        continue
+                primary_applied = primary_applied or is_primary
+                # Force a repaint so the colormap takes effect without a
+                # manual canvas interaction.
+                try:
+                    layer.refresh()
+                except Exception as refresh_err:
+                    logger.debug(f"refresh() failed on {layer.name}: {refresh_err}")
+        return primary_applied
+
+    def apply_prediction_colors():
+        """Apply prediction-based coloring to every labels layer."""
         current_ll = _get_labels_layer()
         if current_ll is None:
             return
@@ -2870,7 +2926,8 @@ def create_predictions_viewer_widget(
             # still see the mask outline of cells the classifier didn't
             # label (typically "uncertain" rows that were filtered out) and
             # distinguish them from classified cells at a glance.
-            color_map[None] = np.array([0.45, 0.45, 0.45, 0.85], dtype=np.float32)
+            unpredicted = (0.45, 0.45, 0.45, 0.85)
+            color_map[None] = np.array(unpredicted, dtype=np.float32)
 
             scene_info = f", scene={current_scene}" if has_scene_id and current_scene else ""
             print(
@@ -2878,36 +2935,8 @@ def create_predictions_viewer_widget(
                 f"classified objects at t={storage_t}{scene_info}"
             )
 
-            # Apply colormap — same two-step pattern as
-            # highlight_selected_objects on the annotation-summary side so
-            # the two panes behave identically.
-            applied = False
-            try:
-                direct_cmap = DirectLabelColormap(color_dict=color_map)
-                with _painting_layers():
-                    current_ll.colormap = direct_cmap
-                applied = True
+            if _paint_labels_layers(color_map, unpredicted):
                 print(f"[INFO] Applied prediction coloring for {len(filtered)} cells at t={storage_t}{scene_info}")
-            except Exception as cmap_err:
-                print(f"[DEBUG] DirectLabelColormap failed: {cmap_err}")
-                # Fallback for older napari where DirectLabelColormap
-                # signature / acceptance differs — setting the .color
-                # property with the same dict still works.
-                try:
-                    with _painting_layers():
-                        current_ll.color = color_map
-                    applied = True
-                    print("[INFO] Applied prediction coloring via color dict fallback")
-                except Exception as color_err:
-                    print(f"[WARN] Prediction colormap fallback also failed: {color_err}")
-
-            # Force a repaint so the colormap actually takes effect on
-            # screen without needing a manual canvas interaction.
-            if applied:
-                try:
-                    current_ll.refresh()
-                except Exception as refresh_err:
-                    logger.debug(f"labels_layer.refresh() failed: {refresh_err}")
 
         except Exception as e:
             print(f"[ERROR] Failed to apply prediction colors: {e}")
@@ -2916,13 +2945,20 @@ def create_predictions_viewer_widget(
             traceback.print_exc()
 
     def restore_original_colors():
-        """Restore the original colormap."""
+        """Restore the original colormaps, nuclei layer included."""
         try:
             current_ll = _get_labels_layer()
             if _original_colormap[0] is not None and current_ll is not None:
                 with _painting_layers():
                     current_ll.colormap = _original_colormap[0]
                 print("[INFO] Restored original colors")
+            for layer in _all_labels_layers():
+                original = getattr(layer, "_bfs2_original_colormap", None)
+                if layer is current_ll or original is None:
+                    continue
+                with _painting_layers():
+                    layer.colormap = original
+                layer._bfs2_original_colormap = None
         except Exception as e:
             print(f"[WARN] Could not restore original colormap: {e}")
 
@@ -3062,7 +3098,6 @@ def create_predictions_viewer_widget(
         tables paint masks identically.
         """
         import numpy as np
-        from napari.utils.colormaps import DirectLabelColormap
 
         current_ll = _get_labels_layer()
         if current_ll is None or not selected_object_ids:
@@ -3097,22 +3132,11 @@ def create_predictions_viewer_widget(
             if _original_colormap[0] is None:
                 _original_colormap[0] = current_ll.colormap
 
-            with _painting_layers():
-                try:
-                    direct_cmap = DirectLabelColormap(color_dict=color_map)
-                    current_ll.colormap = direct_cmap
-                    _showing_selected_rows[0] = True
-                    print(f"[INFO] Predictions: applied DirectLabelColormap with {len(color_map) - 1} colors + default")
-                except Exception as cmap_err:
-                    print(f"[DEBUG] DirectLabelColormap failed: {cmap_err}")
-                    # Fallback: set the color property directly (older napari)
-                    try:
-                        current_ll.color = color_map
-                        _showing_selected_rows[0] = True
-                        print("[INFO] Predictions: applied color dict directly")
-                    except Exception as color_err:
-                        print(f"[WARN] Predictions: color dict fallback failed: {color_err}")
+            if _paint_labels_layers(color_map, _UNSELECTED_RGBA_SECONDARY):
+                _showing_selected_rows[0] = True
+                print(f"[INFO] Predictions: applied DirectLabelColormap with {len(color_map) - 1} colors + default")
 
+            with _painting_layers():
                 # Inside the guard: this is the write that re-emits
                 # events.selected_label and drove the feedback loop. Applied to
                 # EVERY Labels layer — in 3D each draws only its own selected
@@ -3396,13 +3420,29 @@ def create_predictions_viewer_widget(
         # annotation panel learned about a prediction click only through the
         # `selected_label` write, and that write is guarded now, so it has to
         # be explicit. navigate=False because Z was handled above.
+        # Single-row only: the summary mirrors one object, and when that object
+        # is annotated it highlights it and mirrors it straight back here —
+        # clearing a select-all down to its first row and repainting over the
+        # class colours just applied.
         _mirror = getattr(state, "_select_summary_row", None)
-        if _mirror is not None and selected_object_ids:
+        if _mirror is not None and selected_object_ids and is_single_selection:
             try:
                 with _painting_layers():
                     _mirror(current_scene, selected_object_ids[0], first_timepoint, navigate=False)
             except Exception as mirror_err:
                 print(f"[WARN] Could not mirror selection into the annotation summary: {mirror_err}")
+        elif not is_single_selection:
+            # Clear the summary instead, as its own no-match path does, so it
+            # does not keep showing an object outside this selection.
+            _summary_native = getattr(state, "_annotations_table_native", None)
+            if _summary_native is not None:
+                state._pending_row_selection = None
+                state._protected_row = None
+                _forget = getattr(state, "_forget_highlight", None)
+                if _forget is not None:
+                    _forget()
+                with _painting_layers():
+                    _summary_native.clearSelection()
 
     # Store the selection handler in state so it can be connected after widget is docked
     # This mirrors how the annotation summary table works - connection happens in create_full_annotation_interface
