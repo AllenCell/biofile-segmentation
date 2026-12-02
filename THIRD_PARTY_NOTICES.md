@@ -1,11 +1,11 @@
-# Third-party software notices — BFS2 2.42.0
+# Third-party software notices — BFS2 2.42.1
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
 Generated: 2026-11-21  
 Third-party packages: **266**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=266 sha256=be8abe166eab68957768e2c091f786f6790955a6c2989412b963115888f49a46 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=266 sha256=d45449e3205fd782fa454f418241ae222c01ad927ff020d443f53388c756a9bc options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -86,7 +86,7 @@ release, it will be provided on request.
 - streamlit 1.67.0 — <https://streamlit.io>
 - tornado 6.6.1 — <https://github.com/tornadoweb/tornado>
 - tzdata 2026.6 — <https://github.com/python/tzdata>
-- watchdog 7.1.0 — <https://github.com/gorakhargosh/watchdog/>
+- watchdog 7.1.1 — <https://github.com/gorakhargosh/watchdog/>
 - xarray 2026.9.0 — <https://xarray.dev/>
 - yarl 1.25.1 — <https://matrix.to/#/#aio-libs:matrix.org>
 
@@ -40462,7 +40462,7 @@ The examples code in the examples directory can be considered public
 domain, unless otherwise indicated in the corresponding source file.
 ```
 
-### watchdog 7.1.0 — licenses/AUTHORS
+### watchdog 7.1.1 — licenses/AUTHORS
 
 ```text
 Original Project Lead:
@@ -40532,7 +40532,7 @@ from the following projects:
 - get_FILE_NOTIFY_INFORMATION - http://blog.gmane.org/gmane.comp.python.ctypes/month=20070901
 ```
 
-### watchdog 7.1.0 — licenses/COPYING
+### watchdog 7.1.1 — licenses/COPYING
 
 ```text
 Copyright 2018-2026 Mickaël Schoentgen & contributors
@@ -40553,7 +40553,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### watchdog 7.1.0 — licenses/LICENSE
+### watchdog 7.1.1 — licenses/LICENSE
 
 ```text
 

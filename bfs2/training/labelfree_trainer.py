@@ -151,6 +151,16 @@ def _split_pairs(
         held = [s for s in holdout_stems if s]
         test = [p for p in pairs if any(s in p.stem for s in held)]
         train = [p for p in pairs if not any(s in p.stem for s in held)]
+        # A pinned holdout that pins nothing would silently train on the stacks meant to be held out.
+        unmatched = [s for s in held if not any(s in p.stem for p in pairs)]
+        if not test:
+            raise ValueError(
+                f"holdout_stems={held!r} matched none of the {len(pairs)} discovered pair(s), so nothing "
+                f"would be held out. Example stems: {[p.stem for p in pairs[:3]]!r}. Check the spelling, "
+                f'or pass the list as one quoted string: --holdout-stems "a;b".'
+            )
+        if unmatched:
+            logger.warning(f"holdout_stems entries matched no discovered pair and hold out nothing: {unmatched!r}")
         return train, test
     rng = np.random.default_rng(seed)
     order = rng.permutation(len(pairs))

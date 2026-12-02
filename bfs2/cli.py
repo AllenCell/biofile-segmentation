@@ -1681,11 +1681,11 @@ class BFS2CLI:
             print("Error: dataset_dirs is required")
             sys.exit(1)
 
-        dirs = [Path(d.strip()) for d in str(dataset_dirs).split(",") if d.strip()]
+        dirs = [Path(d.strip()) for d in _fire_text(dataset_dirs).split(",") if d.strip()]
         plane_tuple = tuple(p.upper() for p in _comma_items(planes))
-        skip_class_rules = [r.strip() for r in str(skip_class).split(",") if r.strip()]
-        boost_class_rules = [r.strip() for r in str(boost_class).split(",") if r.strip()]
-        class_fraction_rules = [r.strip() for r in str(frac_class).split(",") if r.strip()]
+        skip_class_rules = [r.strip() for r in _fire_text(skip_class).split(",") if r.strip()]
+        boost_class_rules = [r.strip() for r in _fire_text(boost_class).split(",") if r.strip()]
+        class_fraction_rules = [r.strip() for r in _fire_text(frac_class).split(",") if r.strip()]
 
         request = TrainingRequest(
             dataset_dirs=dirs,
@@ -2047,8 +2047,8 @@ class BFS2CLI:
         Returns:
             Exit code (0 = success, 1 = failure).
         """
-        projects = [Path(d.strip()) for d in str(project_dirs).split(",") if d.strip()]
-        dirs = [Path(d.strip()) for d in str(dataset_dirs).split(",") if d.strip()]
+        projects = [Path(d.strip()) for d in _fire_text(project_dirs).split(",") if d.strip()]
+        dirs = [Path(d.strip()) for d in _fire_text(dataset_dirs).split(",") if d.strip()]
         if not projects and not dirs and not training_csv:
             print("Error: provide project_dirs (and/or training_csv) or dataset_dirs")
             sys.exit(1)
@@ -2092,7 +2092,7 @@ class BFS2CLI:
             gamma_tuple = gamma_vals
 
         # Accept class-fraction rules as a comma- or semicolon-separated string.
-        rules_list = [r.strip() for r in re.split(r"[,;]", str(class_fraction_rules)) if r.strip()]
+        rules_list = [r.strip() for r in re.split(r"[,;]", _fire_text(class_fraction_rules)) if r.strip()]
 
         if from_scratch:
             label = f"scratch_{ckpt_path.stem}" if ckpt_path is not None else "scratch"
@@ -2218,8 +2218,8 @@ class BFS2CLI:
             cache_normalized_stacks=cache_normalized_stacks,
             eval_every_n_epochs=eval_every_n_epochs,
             test_split=test_split,
-            holdout_stems=[h.strip() for h in re.split(r"[,;]", str(holdout_stems)) if h.strip()],
-            include_stems=[h.strip() for h in re.split(r"[,;]", str(include_stems)) if h.strip()],
+            holdout_stems=[h.strip() for h in re.split(r"[,;]", _fire_text(holdout_stems)) if h.strip()],
+            include_stems=[h.strip() for h in re.split(r"[,;]", _fire_text(include_stems)) if h.strip()],
             cnr_gate=cnr_gate,
             cnr_gate_min=cnr_gate_min,
             cnr_gate_min_good_fraction=cnr_gate_min_good_fraction,
@@ -2429,8 +2429,8 @@ class BFS2CLI:
         Returns:
             Exit code (0 = success, 1 = failure).
         """
-        projects = [Path(d.strip()) for d in str(project_dirs).split(",") if d.strip()]
-        ckpt_list = [Path(c.strip()) for c in str(ckpts).split(",") if c.strip()]
+        projects = [Path(d.strip()) for d in _fire_text(project_dirs).split(",") if d.strip()]
+        ckpt_list = [Path(c.strip()) for c in _fire_text(ckpts).split(",") if c.strip()]
         try:
             devices = _parse_gpu_devices_param_raw(gpu_devices) or []
         except ValueError as exc:
@@ -2478,7 +2478,7 @@ class BFS2CLI:
         candidates = cross_loss_candidates(candidates, loss_specs)
 
         # Accept class-fraction rules as a comma- or semicolon-separated string.
-        rules_list = [r.strip() for r in re.split(r"[,;]", str(class_fraction_rules)) if r.strip()]
+        rules_list = [r.strip() for r in re.split(r"[,;]", _fire_text(class_fraction_rules)) if r.strip()]
 
         # Shared recipe request; per-candidate base_ckpt/from_scratch are set in the sweep.
         request = LabelFreeTrainingRequest(
@@ -2611,8 +2611,8 @@ class BFS2CLI:
             mitotic_center_pad=mitotic_center_pad,
             shallow_centered_fraction=shallow_centered_fraction,
             boundary_weight_sigma=boundary_weight_sigma,
-            holdout_stems=[h.strip() for h in re.split(r"[,;]", str(holdout_stems)) if h.strip()],
-            include_stems=[h.strip() for h in re.split(r"[,;]", str(include_stems)) if h.strip()],
+            holdout_stems=[h.strip() for h in re.split(r"[,;]", _fire_text(holdout_stems)) if h.strip()],
+            include_stems=[h.strip() for h in re.split(r"[,;]", _fire_text(include_stems)) if h.strip()],
             cnr_gate=cnr_gate,
             cnr_gate_min=cnr_gate_min,
             cnr_gate_min_good_fraction=cnr_gate_min_good_fraction,
@@ -2689,8 +2689,8 @@ class BFS2CLI:
 
         from .training.sweep import run_sweep
 
-        dirs = [Path(d.strip()) for d in str(dataset_dirs).split(",") if d.strip()]
-        size_list = [float(s.strip()) for s in str(sizes).split(",") if s.strip()]
+        dirs = [Path(d.strip()) for d in _fire_text(dataset_dirs).split(",") if d.strip()]
+        size_list = [float(s.strip()) for s in _fire_text(sizes).split(",") if s.strip()]
         devices = _parse_gpu_devices(gpu_devices, fallback=0) if gpu_devices else None
         plane_tuple = tuple(p.upper() for p in _comma_items(planes))
 
@@ -2942,7 +2942,7 @@ class BFS2CLI:
         if isinstance(stages, (list, tuple)):
             stage_list = [s.strip() for s in stages]
         else:
-            stage_list = [s.strip() for s in str(stages).split(",")]
+            stage_list = [s.strip() for s in _fire_text(stages).split(",")]
         if isinstance(channels, (list, tuple)):
             channel_list = [c.strip() for c in channels]
         else:
@@ -5330,7 +5330,7 @@ class BFS2CLI:
         if isinstance(stages, (list, tuple)):
             stage_list = [s.strip() for s in stages]
         else:
-            stage_list = [s.strip() for s in str(stages).split(",")]
+            stage_list = [s.strip() for s in _fire_text(stages).split(",")]
         stage_list = [s for s in stage_list if s]
 
         # Reject typos here rather than silently running nothing: an unrecognized
@@ -8367,7 +8367,7 @@ class TuneCommands:
         if isinstance(stages, (list, tuple)):
             stage_list = [str(s).strip() for s in stages if str(s).strip()]
         else:
-            stage_list = [s.strip() for s in str(stages).split(",") if s.strip()]
+            stage_list = [s.strip() for s in _fire_text(stages).split(",") if s.strip()]
         findings = analyze_params(
             params_csv,
             stages=stage_list,
