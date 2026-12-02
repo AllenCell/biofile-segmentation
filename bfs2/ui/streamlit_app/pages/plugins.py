@@ -24,6 +24,7 @@ from ..params import get_params, set_param
 from ..stage_jobs import active_job, render_job_panel, start_or_attach, stop_active_job
 from ..state import get_state, set_state
 from ..state_manager import sm
+from ..ui_kit import page_header, run_bar, subsection
 
 if TYPE_CHECKING:
     from bfs2.plugins.base import BFS2Plugin, PluginWidget
@@ -386,11 +387,13 @@ def render_plugins_page() -> None:
     """Render the dedicated Plugins page."""
     from bfs2.plugins import builtin_plugins_dir, discover_all_plugins
 
-    st.title("Plugins")
-    st.caption(
-        "Run custom plugins as a dedicated pipeline stage. Plugin outputs are "
-        "written under `<project>/plugin_output/<plugin_id>/` and packaged into "
-        "OME-Zarr + the project manifest by the subsequent Postprocessing stage."
+    page_header(
+        "Plugins",
+        subtitle=(
+            "Run custom plugins as a dedicated pipeline stage. Plugin outputs are "
+            "written under `<project>/plugin_output/<plugin_id>/` and packaged into "
+            "OME-Zarr + the project manifest by the subsequent Postprocessing stage."
+        ),
     )
 
     project_root = Path(get_state("project_root", "project"))
@@ -473,7 +476,7 @@ def render_plugins_page() -> None:
                     for col_name, col_desc in metric_defs.items():
                         st.markdown(f"**`{col_name}`** — {col_desc}")
 
-            st.markdown("**Parameters:**")
+            subsection("Parameters")
             widget_params: dict[str, Any] = {}
             all_widgets = plugin.get_widgets_for_render(project_root)
             normal_widgets = [w for w in all_widgets if not getattr(w, "advanced", False)]
@@ -495,12 +498,24 @@ def render_plugins_page() -> None:
 
     st.divider()
 
+    any_validation_error = any(err for err in plugin_validation_errors.values())
+    run_label = f"Run {len(selected_names)} Plugin(s)" if len(selected_names) > 1 else f"Run {selected_names[0]}"
+    render_job_panel("plugins", project_root, label="plugin run")
+    bar = run_bar(
+        "run_plugin_btn",
+        run_label=run_label,
+        save_key="save_plugin_btn",
+        save_label="Save plugin settings",
+        stop_key="stop_plugin_btn",
+        stop_label="Stop Plugins",
+        run_disabled=any_validation_error,
+    )
     # Explicit save: widgets already persist on change, but this snapshots the
     # current selection AND every displayed value -- including auto-seeded
     # defaults the user never edited (voxel spacing, auto-detected tracking
     # JSON) -- to processing_parameters.csv in one atomic write, so a reload or
     # a headless `bfs` run uses exactly what is shown here.
-    if st.button("💾 Save plugin settings", width="stretch", key="save_plugin_btn"):
+    if bar.save:
         from ..params import batch_update_params
 
         updates = _serialize_plugin_params_for_save(selected_names, plugin_widget_params, plugins)
@@ -509,24 +524,10 @@ def render_plugins_page() -> None:
             f"Saved plugin selection and {len(updates) - 1} parameter(s). "
             "Reload and headless `bfs` runs will use these settings."
         )
-
-    any_validation_error = any(err for err in plugin_validation_errors.values())
-    run_label = f"Run {len(selected_names)} Plugin(s)" if len(selected_names) > 1 else f"Run {selected_names[0]}"
-    render_job_panel("plugins", project_root, label="plugin run")
-    run_col, stop_col = st.columns(2)
-    with stop_col:
-        if st.button("Stop Plugins", key="stop_plugin_btn", width="stretch"):
-            stop_active_job("plugins", project_root)
-            st.warning("Stop requested - the run will stop after the current plugin completes")
-    with run_col:
-        run_clicked = st.button(
-            run_label,
-            type="primary",
-            width="stretch",
-            disabled=any_validation_error,
-            key="run_plugin_btn",
-        )
-    if run_clicked:
+    if bar.stop:
+        stop_active_job("plugins", project_root)
+        st.warning("Stop requested - the run will stop after the current plugin completes")
+    if bar.run:
         if active_job("plugins", project_root) is not None:
             st.warning("A plugin run is already in progress for this project; its progress is shown above.")
         else:

@@ -32,8 +32,9 @@ from typing import Any
 # the script the moment the websocket closes, whatever this is set to -- so
 # long stage loops run on a background job thread (background_jobs.py) and the
 # TTL is what lets a reloaded page find the same session and re-attach to the
-# job. Kept in sync with .streamlit/config.toml, which covers the CWD-based
-# launchers.
+# job. Kept in sync with .streamlit/config.toml and bfs2/ui/.streamlit/config.toml
+# (the latter, beside the entrypoint, also carries the theme and enables static
+# font serving).
 _DISCONNECTED_SESSION_TTL_SECONDS = 86400
 
 _DEFAULT_PORT = 8501

@@ -1,10 +1,12 @@
 # Streamlit server settings for the BFS2 UI.
 #
-# Read from the *current working directory* at server start, which is the
-# install root for the generated .bat/.ps1 launchers (they `cd` there first)
-# and the repo root for `streamlit run BFS.py`. The console-script launcher
-# (`bfs2-ui`) cannot rely on CWD, so it passes the same override on the
-# command line -- see bfs2/ui/streamlit_launcher.py::_build_command.
+# Read from the *current working directory* at server start: the repo root for
+# `streamlit run BFS.py`. The packaged entrypoint (`bfs2-ui` and the installer
+# launchers) reads bfs2/ui/.streamlit/config.toml instead, which is canonical for
+# the theme; the [theme*] sections at the bottom of this file mirror it
+# (tests/test_ui/test_theme_config.py keeps them identical). There is no static/
+# directory beside BFS.py, so the Inter fonts fall back to the system stack here;
+# run `streamlit run bfs2/ui/streamlit_entrypoint.py` for the bundled fonts.
 
 [server]
 # How long a disconnected browser session's *state* survives before Streamlit
@@ -20,3 +22,101 @@
 # (bfs2/ui/streamlit_app/background_jobs.py); the 24h TTL is what lets the
 # reloaded page find the same session and re-attach to that job.
 disconnectedSessionTTL = 86400
+
+[theme]
+baseRadius = "0.5rem"
+showWidgetBorder = true
+showSidebarBorder = false
+font = "Inter, Segoe UI, system-ui, sans-serif"
+headingFontSizes = ["2rem", "1.375rem", "1.125rem", "1rem", "0.875rem", "0.8125rem"]
+headingFontWeights = [700, 600, 600, 600, 600, 600]
+
+[[theme.fontFaces]]
+family = "Inter"
+url = "app/static/fonts/Inter-Regular.woff2"
+weight = "400"
+style = "normal"
+
+[[theme.fontFaces]]
+family = "Inter"
+url = "app/static/fonts/Inter-Medium.woff2"
+weight = "500"
+style = "normal"
+
+[[theme.fontFaces]]
+family = "Inter"
+url = "app/static/fonts/Inter-SemiBold.woff2"
+weight = "600"
+style = "normal"
+
+[[theme.fontFaces]]
+family = "Inter"
+url = "app/static/fonts/Inter-Bold.woff2"
+weight = "700"
+style = "normal"
+
+[theme.light]
+primaryColor = "#0E7490"
+backgroundColor = "#F1F5F9"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#0F172A"
+borderColor = "#7C8BA1"
+linkColor = "#0E7490"
+redColor = "#DC2626"
+greenColor = "#059669"
+redTextColor = "#B91C1C"
+orangeTextColor = "#9A3412"
+greenTextColor = "#065F46"
+yellowTextColor = "#854D0E"
+blueTextColor = "#1D4ED8"
+violetTextColor = "#6D28D9"
+grayTextColor = "#475569"
+chartCategoricalColors = ["#0E7490", "#6366F1", "#D946EF", "#059669", "#D97706", "#E11D48"]
+
+[theme.dark]
+primaryColor = "#22D3EE"
+backgroundColor = "#081428"
+secondaryBackgroundColor = "#0F1D3A"
+textColor = "#E2E8F0"
+borderColor = "#5A6A96"
+linkColor = "#22D3EE"
+redColor = "#DC2626"
+greenColor = "#059669"
+redTextColor = "#F87171"
+orangeTextColor = "#FFBD45"
+greenTextColor = "#34D399"
+yellowTextColor = "#FDE047"
+blueTextColor = "#93C5FD"
+violetTextColor = "#C4B5FD"
+grayTextColor = "#CBD5E1"
+chartCategoricalColors = ["#22D3EE", "#2DD4BF", "#E879F9", "#818CF8", "#FBBF24", "#F87171"]
+
+[theme.light.sidebar]
+primaryColor = "#22D3EE"
+backgroundColor = "#081428"
+secondaryBackgroundColor = "#0F1D3A"
+textColor = "#F1F5F9"
+borderColor = "#5A6A96"
+linkColor = "#22D3EE"
+redTextColor = "#F87171"
+orangeTextColor = "#FDBA74"
+yellowTextColor = "#FDE047"
+greenTextColor = "#34D399"
+blueTextColor = "#93C5FD"
+violetTextColor = "#C4B5FD"
+grayTextColor = "#CBD5E1"
+
+[theme.dark.sidebar]
+primaryColor = "#22D3EE"
+backgroundColor = "#0B1733"
+secondaryBackgroundColor = "#13224A"
+textColor = "#E2E8F0"
+borderColor = "#6070A0"
+linkColor = "#22D3EE"
+redTextColor = "#F87171"
+orangeTextColor = "#FDBA74"
+yellowTextColor = "#FDE047"
+greenTextColor = "#34D399"
+blueTextColor = "#93C5FD"
+violetTextColor = "#C4B5FD"
+grayTextColor = "#CBD5E1"

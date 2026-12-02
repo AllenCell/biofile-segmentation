@@ -815,10 +815,18 @@ def _is_python_discovery_failure(output: str) -> bool:
 # for 24h so a reloaded page can re-attach to the background stage job it
 # started; it does not keep a script alive (Streamlit stops the script the
 # moment the websocket closes). The generated launchers run
-# `python -m streamlit run`, which reads .streamlit/config.toml relative to the
-# CWD; that file is not shipped in the wheel, so the override is passed on the
-# command line instead.
+# `python -m streamlit run` on the packaged bfs2/ui/streamlit_entrypoint.py, so
+# Streamlit reads the wheel's bfs2/ui/.streamlit/config.toml (theme) and serves
+# bfs2/ui/static (Inter fonts); the TTL is still passed on the command line.
 _STREAMLIT_TTL_FLAG = "--server.disconnectedSessionTTL 86400"
+
+
+def _packaged_streamlit_entrypoint(bfs_dir: Path) -> Path | None:
+    """The installed ``bfs2/ui/streamlit_entrypoint.py`` in ``bfs_dir``'s venv, or None."""
+    tail = Path("site-packages") / "bfs2" / "ui" / "streamlit_entrypoint.py"
+    venv = bfs_dir / ".venv"
+    candidates = [venv / "Lib" / tail] if IS_WINDOWS else sorted(venv.glob(f"lib/python*/{tail.as_posix()}"))
+    return next((c for c in candidates if c.is_file()), None)
 
 
 class BFS2Installer:
@@ -4029,7 +4037,18 @@ class BFS2Installer:
         self.log(f"  Created: {desktop}")
 
     def _write_streamlit_launcher(self, bfs_dir: Path) -> Path:
-        """Write a root-level BFS.py wrapper so Streamlit runs with package imports intact."""
+        """Return the script the UI launchers run.
+
+        Streamlit reads ``.streamlit/config.toml`` and serves ``static/`` from the main script's
+        directory, so the launchers run the packaged ``bfs2/ui/streamlit_entrypoint.py``, which has
+        the theme and the Inter fonts beside it. A root-level BFS.py wrapper (no theme, no fonts)
+        is written only when that file cannot be found in the venv.
+        """
+        packaged = _packaged_streamlit_entrypoint(bfs_dir)
+        if packaged is not None:
+            self.log(f"  UI launchers run: {packaged}")
+            return packaged
+        self.log("  WARNING: packaged streamlit_entrypoint.py not found; writing an unthemed BFS.py wrapper")
         launcher = bfs_dir / "BFS.py"
         launcher.write_text(
             "from bfs2.ui.streamlit_app.app import main\n\nif __name__ == '__main__':\n    main()\n",

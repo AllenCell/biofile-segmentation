@@ -31,9 +31,11 @@ import streamlit as st
 
 from bfs2.config.params_io import update_params_in_csv
 
+from .assistant_layout import chat_pane, inject_assistant_css, reading_column
 from .params import batch_update_params, get_cached_params_csv_path, reload_params_from_csv
 from .stage_jobs import render_job_panel
 from .state import get_state, set_state
+from .ui_kit import BadgeKind, advanced_expander, page_header, section, status_badge
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +69,18 @@ _JOB_LABELS = {
     "assistant_tune": "Claude's tuning sweep",
     "assistant_preprocess": "Claude's preprocessing check",
     "assistant_autotune": "Claude's tracking auto-tune",
+}
+_REQUEST_BADGES: dict[str, tuple[str, BadgeKind]] = {
+    "queued": ("Queued", "neutral"),
+    "routing": ("Working", "running"),
+    "answered": ("Answered", "success"),
+    "failed": ("Failed", "error"),
+}
+_JOB_BADGES: dict[str, tuple[str, BadgeKind]] = {
+    "running": ("Running", "running"),
+    "completed": ("Done", "success"),
+    "failed": ("Failed", "error"),
+    "stopped": ("Stopped", "warning"),
 }
 _INPUT_KEYS = frozenset({"raw", "input_mode", "file_list_csv"})
 _PROMPT_KEY = "assistant_prompt"
@@ -258,6 +272,16 @@ def _check_sign_in(router: Any) -> None:
 
 
 # ------------------------------------------------------------------ conversation
+def _request_badge(status: str) -> tuple[str, BadgeKind]:
+    """Badge text and kind for a request's status."""
+    return _REQUEST_BADGES.get(status, (status.capitalize(), "neutral"))
+
+
+def _job_badge(status: str) -> tuple[str, BadgeKind]:
+    """Badge text and kind for a background job's status."""
+    return _JOB_BADGES.get(status, (status.capitalize(), "neutral"))
+
+
 def _meta_line(request: dict[str, Any]) -> str:
     summary = request.get("summary") or {}
     parts = [
@@ -278,8 +302,11 @@ def _render_request(request: dict[str, Any]) -> None:
         st.markdown(request["text"])
     with st.chat_message("assistant"):
         notes = request.get("notes") or []
+        badge_text, badge_kind = _request_badge(request["status"])
         if request["status"] in ("queued", "routing"):
-            st.markdown("**Claude is working...**" if request["status"] == "routing" else "*Waiting for Claude...*")
+            with st.container(horizontal=True, vertical_alignment="center"):
+                status_badge(badge_text, badge_kind)
+                st.markdown("**Claude is working...**" if request["status"] == "routing" else "*Waiting for Claude...*")
             for note in notes[-6:]:
                 st.caption(note)
             return
@@ -288,10 +315,12 @@ def _render_request(request: dict[str, Any]) -> None:
         else:
             st.error(request.get("error") or "Claude could not answer.")
         if notes:
-            with st.expander(f"Steps ({len(notes)})"):
+            with st.expander(f"Steps ({len(notes)})", icon=":material/format_list_bulleted:"):
                 for note in notes:
                     st.caption(note)
-        st.caption(_meta_line(request))
+        with st.container(horizontal=True, vertical_alignment="center"):
+            status_badge(badge_text, badge_kind)
+            st.caption(_meta_line(request))
 
 
 def _render_conversation(router: Any, *, limit: int, always_poll: bool, follow_navigation: bool) -> None:
@@ -313,7 +342,9 @@ def _render_proposals(router: Any) -> None:
         return
     from bfs2.ui.assistant.tools import PARAM_STAGE_PAGES
 
-    st.markdown(f"**Claude proposes {len(proposals)} change(s).** Nothing is saved until you apply it.")
+    with st.container(horizontal=True, vertical_alignment="center"):
+        status_badge("Waiting for you", "warning")
+        st.markdown(f"**Claude proposes {len(proposals)} change(s).** Nothing is saved until you apply it.")
     frame = pd.DataFrame(
         [
             {
@@ -340,11 +371,18 @@ def _render_proposals(router: Any) -> None:
     chosen = [str(i) for i in edited.loc[edited["Apply"], "id"]]
     apply_col, reject_col, _ = st.columns([1, 1, 3])
     if apply_col.button(
-        f"Apply {len(chosen)} selected", type="primary", disabled=not chosen, key="assistant_apply", width="stretch"
+        f"Apply {len(chosen)} selected",
+        type="primary",
+        icon=":material/check:",
+        disabled=not chosen,
+        key="assistant_apply",
+        width="stretch",
     ):
         apply_proposals(router, chosen)
         st.rerun()
-    if reject_col.button("Reject selected", disabled=not chosen, key="assistant_reject", width="stretch"):
+    if reject_col.button(
+        "Reject selected", icon=":material/close:", disabled=not chosen, key="assistant_reject", width="stretch"
+    ):
         router.session.take_proposals(chosen, "rejected")
         st.rerun()
 
@@ -411,14 +449,21 @@ def _render_changes_table(router: Any, changes: list[dict[str, Any]], *, key: st
     )
     chosen = [str(i) for i in edited.loc[edited["Undo"], "id"]]
     undo_col, keep_col, _ = st.columns([1, 1, 3])
-    if undo_col.button(f"Undo {len(chosen)} selected", disabled=not chosen, key=f"{key}_undo", width="stretch"):
+    if undo_col.button(
+        f"Undo {len(chosen)} selected",
+        type="primary",
+        icon=":material/undo:",
+        disabled=not chosen,
+        key=f"{key}_undo",
+        width="stretch",
+    ):
         restored, skipped = router.session.undo_changes(chosen)
         message = f"Restored {len(restored)} setting(s)."
         if skipped:
             message += f" Left {', '.join(skipped)} alone: changed again since Claude set it."
         st.session_state[_FEEDBACK_KEY] = ("success", message)
         st.rerun()
-    if keep_col.button("Keep, hide these", key=f"{key}_keep", width="stretch"):
+    if keep_col.button("Keep, hide these", icon=":material/check:", key=f"{key}_keep", width="stretch"):
         router.session.dismiss_changes([c["id"] for c in changes])
         st.rerun()
 
@@ -449,13 +494,18 @@ def render_page_changes(page: str) -> None:
 def _render_jobs(router: Any, project_root: Path) -> None:
     from .background_jobs import get_job
 
-    for stage, label in _JOB_LABELS.items():
-        job = get_job(stage, project_root)
-        if job is None:
-            continue
+    jobs = [(stage, label, get_job(stage, project_root)) for stage, label in _JOB_LABELS.items()]
+    jobs = [(stage, label, job) for stage, label, job in jobs if job is not None]
+    if not jobs:
+        return
+    section("Claude's jobs")
+    for stage, label, job in jobs:
+        with st.container(horizontal=True, vertical_alignment="center"):
+            status_badge(*_job_badge(job.status))
+            st.markdown(f"**{label}**")
         render_job_panel(stage, project_root, label=label, stoppable=stage != "assistant_autotune")
         if job.is_active and stage != "assistant_autotune":
-            if st.button("Stop Processing", key=f"stop_{stage}"):
+            if st.button("Stop Processing", key=f"stop_{stage}", icon=":material/stop:"):
                 router.tools.stop(stage)
                 st.rerun()
         if not job.is_active and job.result.get("log"):
@@ -471,7 +521,7 @@ def _render_controls(router: Any, info: dict[str, Any], *, prompt_box: bool) -> 
         st.session_state["assistant_model"] = session.model or ""
     if st.session_state.get("assistant_effort") not in efforts:
         st.session_state["assistant_effort"] = session.effort or ""
-    cols = st.columns([2, 2, 1, 1, 1] if prompt_box else [2, 2, 1, 1], vertical_alignment="bottom")
+    cols = st.columns([3, 3, 2, 2, 2] if prompt_box else [2, 2, 1, 1], vertical_alignment="bottom")
     cols[0].selectbox(
         "Model",
         models,
@@ -493,6 +543,7 @@ def _render_controls(router: Any, info: dict[str, Any], *, prompt_box: bool) -> 
         rest[0].button(
             "Send",
             type="primary",
+            icon=":material/send:",
             key="assistant_send",
             width="stretch",
             disabled=not info["cli_found"],
@@ -502,7 +553,11 @@ def _render_controls(router: Any, info: dict[str, Any], *, prompt_box: bool) -> 
         rest = rest[1:]
     if session.busy():
         if rest[0].button(
-            "Stop", key="assistant_stop", width="stretch", help="Stop Claude's reply; its background jobs keep running."
+            "Stop",
+            key="assistant_stop",
+            icon=":material/stop:",
+            width="stretch",
+            help="Stop Claude's reply; its background jobs keep running.",
         ):
             router.cancel()
     else:
@@ -517,6 +572,7 @@ def _render_controls(router: Any, info: dict[str, Any], *, prompt_box: bool) -> 
     if rest[1].button(
         "New chat",
         key="assistant_new",
+        icon=":material/add_comment:",
         width="stretch",
         help="Start a new conversation; Claude forgets the previous messages.",
     ):
@@ -550,9 +606,11 @@ def _open_router() -> Any:
 # ------------------------------------------------------------------ Home
 def render_assistant_panel() -> None:
     """Home: launch the Claude window, pick model and effort, and a compact chat (latest exchange)."""
+    inject_assistant_css()
     with st.container(border=True):
         title_col, launch_col = st.columns([3, 1], vertical_alignment="center")
-        title_col.subheader("Ask Claude to set up your analysis")
+        with title_col:
+            section("Ask Claude to set up your analysis")
         project_root = get_state("project_root", "")
         router = _open_router()
         if router is None:
@@ -563,6 +621,7 @@ def render_assistant_panel() -> None:
             "Open Claude window",
             claude_window_url(str(project_root)),
             type="primary",
+            icon=":material/open_in_new:",
             width="stretch",
             help="Opens the full conversation in a new tab. Put it beside this one to watch Claude change the pages.",
         )
@@ -574,7 +633,8 @@ def render_assistant_panel() -> None:
         requests = router.session.snapshot()["requests"]
         if len(requests) > 1:
             st.caption(f"Latest of {len(requests)} messages; the Claude window shows the whole conversation.")
-        _render_conversation(router, limit=1, always_poll=False, follow_navigation=True)
+        with chat_pane("home"):
+            _render_conversation(router, limit=1, always_poll=False, follow_navigation=True)
         _render_proposals(router)
         _render_jobs(router, Path(project_root))
         st.caption("Examples:")
@@ -615,7 +675,7 @@ def _render_recipes() -> None:
         return
     to_review = sum(1 for r in recipes if r.get("status") == "candidate")
     label = f"Recipes ({len(recipes)}" + (f", {to_review} to review)" if to_review else ")")
-    with st.expander(label, expanded=bool(to_review)):
+    with advanced_expander(label, expanded=bool(to_review)):
         st.caption(
             f"Settings saved from successful runs, which Claude reuses for the same kind of data in later sessions. "
             f"Claude saves candidates; only you can validate one. Store: {store.root} "
@@ -682,7 +742,7 @@ def _render_notes(project_root: Path) -> None:
     except OSError as exc:
         st.caption(f"Notes: cannot be read ({exc}).")
         return
-    with st.expander(f"Notes Claude keeps ({len(notes)})", expanded=False):
+    with advanced_expander(f"Notes Claude keeps ({len(notes)})"):
         st.caption(
             "Claude reads these with every message, so you do not re-explain things in a new session. It saves one "
             "when you correct it or explain how you work; add or delete them here. This project's notes: "
@@ -725,7 +785,7 @@ def _render_problem_report(router: Any) -> None:
     """Bundle what Claude did into one zip the user hands to whoever fixes BFS2."""
     from bfs2.ui.assistant.report import build_problem_report
 
-    with st.expander("Report a problem", expanded=False):
+    with advanced_expander("Report a problem"):
         st.caption(
             "Describe what went wrong. BFS2 writes one zip with your description, this conversation, every setting "
             "Claude changed, its notes, the parameters file, recent app logs and Claude Code's transcripts. It stays "
@@ -763,32 +823,40 @@ def open_claude_window_project() -> None:
 def render_claude_window() -> None:
     """The Claude tab: the whole conversation, every change with Undo, Claude's jobs, and a pinned prompt."""
     project_root = get_state("project_root", "")
-    st.title("Claude for BFS2")
-    router = _open_router()
-    if router is None:
-        if not project_root:
-            st.info("Open this window from the Home page of a BFS2 project.")
-        return
-    info = router.describe()
-    st.caption(f"Project: {project_root}. {info['hint']}")
-    _render_controls(router, info, prompt_box=True)
-    st.text_area(
-        "Message to Claude",
-        key=_PROMPT_KEY,
-        height=160,
-        placeholder="Describe your images and what you want to measure, or ask about a setting.",
-    )
-    _feedback()
-    _render_conversation(router, limit=30, always_poll=True, follow_navigation=False)
-    _render_proposals(router)
-    changes = router.session.applied_changes()
-    if changes:
-        with st.expander(f"Settings Claude changed ({len(changes)})", expanded=False):
-            _render_changes_table(router, changes, key="window_changes", show_page=True)
-    _render_jobs(router, Path(project_root))
-    _render_recipes()
-    _render_notes(Path(project_root))
-    _render_problem_report(router)
+    inject_assistant_css()
+    with reading_column():
+        header = st.container()
+        router = _open_router()
+        if router is None:
+            with header:
+                page_header("Claude for BFS2")
+            if not project_root:
+                st.info("Open this window from the Home page of a BFS2 project.")
+            return
+        info = router.describe()
+        with header:
+            page_header("Claude for BFS2", subtitle=f"Project: {project_root}. {info['hint']}")
+        if not router.session.snapshot()["requests"]:
+            st.caption("No messages yet. Describe your images below and Claude's reply appears here.")
+        with chat_pane("window"):
+            _render_conversation(router, limit=30, always_poll=True, follow_navigation=False)
+        _render_proposals(router)
+        st.text_area(
+            "Message to Claude",
+            key=_PROMPT_KEY,
+            height=120,
+            placeholder="Describe your images and what you want to measure, or ask about a setting.",
+        )
+        _render_controls(router, info, prompt_box=True)
+        _feedback()
+        _render_jobs(router, Path(project_root))
+        changes = router.session.applied_changes()
+        if changes:
+            with advanced_expander(f"Settings Claude changed ({len(changes)})"):
+                _render_changes_table(router, changes, key="window_changes", show_page=True)
+        _render_recipes()
+        _render_notes(Path(project_root))
+        _render_problem_report(router)
 
 
 # ------------------------------------------------------------------ watcher
@@ -812,19 +880,24 @@ def render_assistant_watcher(current_page: str) -> None:
             now = session.snapshot()
             latest = now["requests"][-1] if now["requests"] else None
             if latest is not None or now["proposals"]:
-                st.subheader("Claude")
+                section("Claude")
             if latest is not None and latest["status"] in ("queued", "routing"):
-                st.info("Claude is working on your request.")
+                status_badge("Claude is working", "running")
                 if latest["notes"]:
                     st.caption(latest["notes"][-1])
             elif latest is not None and latest["status"] == "answered":
                 finished = datetime.fromtimestamp(latest.get("finished_at") or latest["created_at"]).strftime("%H:%M")
                 text = latest["answer"] or ""
+                status_badge("Answered", "success")
                 st.caption(f"Replied at {finished}: {text[:220]}{'...' if len(text) > 220 else ''}")
+            elif latest is not None and latest["status"] == "failed":
+                status_badge("Request failed", "error")
             if now["proposals"]:
-                st.warning(f"{len(now['proposals'])} proposed change(s) wait for you on Home.")
+                status_badge(f"{len(now['proposals'])} change(s) wait on Home", "warning")
         _rerun_if_changed(session, seen, follow_navigation=True)
 
+    if current_page != "home":
+        inject_assistant_css()
     st.fragment(run_every=2)(body)()
     if not session.snapshot()["requests"]:
         return
@@ -852,7 +925,12 @@ def render_assistant_watcher(current_page: str) -> None:
             set_state("current_page", suggested)
             st.rerun()
     if current_page != "home":
-        st.link_button("Open Claude window", claude_window_url(str(get_state("project_root", ""))), width="stretch")
+        st.link_button(
+            "Open Claude window",
+            claude_window_url(str(get_state("project_root", ""))),
+            icon=":material/open_in_new:",
+            width="stretch",
+        )
 
 
 __all__ = [

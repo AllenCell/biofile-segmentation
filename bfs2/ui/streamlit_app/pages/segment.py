@@ -35,6 +35,7 @@ from ..perf_helpers import dir_mtime_token, directory_has_tifs
 from ..stage_jobs import active_job, attach_to_job, render_job_panel, start_or_attach, stop_active_job
 from ..state import add_completed_stage, get_state, restore_completed_stages_from_disk, set_state
 from ..state_manager import sm
+from ..ui_kit import advanced_expander, page_header, run_bar, section, subsection
 
 logger = logging.getLogger(__name__)
 
@@ -261,7 +262,7 @@ def _resolve_nellie_runtime_params(params: dict) -> dict:
 
 def render_segment_page():
     """Render the Segmentation page."""
-    st.subheader("Segmentation")
+    page_header("Segment", "Segment nuclei and cells with Cellpose, then merge, filter and harmonize the masks.")
 
     params = get_params()
 
@@ -294,22 +295,22 @@ def render_segment_page():
     if raw_path:
         st.info(f"Input: {Path(raw_path).name}")
 
-    # Debug mode and skip existing at top
-    col_top1, col_top2 = st.columns(2)
-    with col_top1:
-        sm.checkbox(
-            "Debug Mode",
-            "seg_debug_mode",
-            default=False,
-            help="Enable verbose debug output",
-        )
-    with col_top2:
-        sm.checkbox(
-            "Skip if Exists",
-            "seg_skip_if_exists",
-            default=False,
-            help="Skip processing files that already have segmentation output",
-        )
+    with advanced_expander():
+        col_top1, col_top2 = st.columns(2)
+        with col_top1:
+            sm.checkbox(
+                "Debug Mode",
+                "seg_debug_mode",
+                default=False,
+                help="Enable verbose debug output",
+            )
+        with col_top2:
+            sm.checkbox(
+                "Skip if Exists",
+                "seg_skip_if_exists",
+                default=False,
+                help="Skip processing files that already have segmentation output",
+            )
 
     # Create tabs for organized settings
     tabs = st.tabs(
@@ -319,8 +320,8 @@ def render_segment_page():
             "Preprocessing",
             "Merged Detection",
             "Filtering",
-            "Performance",
             "Structure Segmentation",
+            "Performance",
         ]
     )
 
@@ -344,57 +345,61 @@ def render_segment_page():
     with tabs[4]:
         render_filtering_settings(params)
 
-    # ==================== PERFORMANCE ====================
-    with tabs[5]:
-        render_performance_settings(params)
-
     # ==================== STRUCTURE SEGMENTATION ====================
-    with tabs[6]:
+    with tabs[5]:
         render_structure_segmentation_settings(params)
+
+    # ==================== PERFORMANCE ====================
+    with tabs[6]:
+        render_performance_settings(params)
 
     # ==================== RUN BUTTON ====================
     st.divider()
 
     render_job_panel("segmentation", project_root, label="segmentation")
 
-    col1, col2, col3 = st.columns(3)
+    save_clicked, run_clicked, stop_clicked = run_bar(
+        "run_seg",
+        run_label="Save & Run Segmentation",
+        save_key="save_params_seg",
+        save_label="Save Parameters",
+        stop_key="stop_seg",
+        stop_label="Stop Processing",
+    )
 
-    with col1:
-        if st.button("Save Parameters", key="save_params_seg", width="stretch"):
-            from ..params import batch_update_params
-            from ..widget_collectors import collect_segment_widgets
+    if save_clicked:
+        from ..params import batch_update_params
+        from ..widget_collectors import collect_segment_widgets
 
+        widget_values = collect_segment_widgets()
+        batch_update_params(widget_values, save=True, backup=True)
+        st.success("Parameters saved")
+
+    if run_clicked:
+        from bfs2.utils.stop_flag import clear_stop
+
+        from ..params import batch_update_params
+        from ..widget_collectors import collect_segment_widgets
+
+        if active_job("segmentation", project_root) is not None:
+            st.warning("Segmentation is already running for this project; its progress is shown above.")
+        else:
             widget_values = collect_segment_widgets()
             batch_update_params(widget_values, save=True, backup=True)
-            st.success("Parameters saved")
+            clear_stop(project_root)  # Clear any stale stop flag
+            run_segmentation_action(params)
 
-    with col2:
-        if st.button("Save & Run Segmentation", type="primary", width="stretch"):
-            from bfs2.utils.stop_flag import clear_stop
+    if stop_clicked:
+        from bfs2.utils.stop_flag import request_stop
 
-            from ..params import batch_update_params
-            from ..widget_collectors import collect_segment_widgets
-
-            if active_job("segmentation", project_root) is not None:
-                st.warning("Segmentation is already running for this project; its progress is shown above.")
-            else:
-                widget_values = collect_segment_widgets()
-                batch_update_params(widget_values, save=True, backup=True)
-                clear_stop(project_root)  # Clear any stale stop flag
-                run_segmentation_action(params)
-
-    with col3:
-        if st.button("Stop Processing", key="stop_seg", width="stretch"):
-            from bfs2.utils.stop_flag import request_stop
-
-            request_stop(project_root)
-            stop_active_job("segmentation", project_root)
-            st.warning("Stop requested - processing will stop after current task completes")
+        request_stop(project_root)
+        stop_active_job("segmentation", project_root)
+        st.warning("Stop requested - processing will stop after current task completes")
 
 
 def render_input_model_settings(params: dict):
     """Render input selection and model settings."""
-    st.markdown("### Input Selection")
+    section("Input Selection")
 
     # Input source options
     input_sources = [
@@ -498,7 +503,7 @@ def render_input_model_settings(params: dict):
     st.divider()
 
     # Segmentation modes at top
-    st.markdown("### Segmentation Modes")
+    section("Segmentation Modes")
     mode_cols = st.columns(4)
 
     with mode_cols[0]:
@@ -563,7 +568,7 @@ def render_input_model_settings(params: dict):
     # ==================== NUCLEI SETTINGS ====================
     if run_nuclei_current and col_nuc is not None:
         with col_nuc:
-            st.markdown("### Nuclei Segmentation")
+            section("Nuclei Segmentation")
 
             _discovered_nuc = list_cellpose_models("nuclei", _cellpose_model_dir, variant=_cellpose_variant)
             _nuc_options = ensure_option_for_value(
@@ -599,7 +604,7 @@ def render_input_model_settings(params: dict):
                 help="2D stitched: segment each Z slice then stitch. 3D flows: native 3D segmentation.",
             )
 
-            st.markdown("#### Nuclei Cellpose Parameters")
+            subsection("Nuclei Cellpose Parameters")
 
             sm.number_input(
                 "Nuclei Flow Threshold",
@@ -720,7 +725,7 @@ def render_input_model_settings(params: dict):
     # ==================== CELL SETTINGS ====================
     if run_cyto_current and col_cell is not None:
         with col_cell:
-            st.markdown("### Cell Segmentation")
+            section("Cell Segmentation")
 
             _discovered_cell = list_cellpose_models("cell", _cellpose_model_dir, variant=_cellpose_variant)
             _cell_options = ensure_option_for_value(
@@ -756,7 +761,7 @@ def render_input_model_settings(params: dict):
                 help="2D stitched: segment each Z slice then stitch. 3D flows: native 3D segmentation.",
             )
 
-            st.markdown("#### Cell Cellpose Parameters")
+            subsection("Cell Cellpose Parameters")
 
             sm.number_input(
                 "Cell Flow Threshold",
@@ -864,11 +869,11 @@ def render_input_model_settings(params: dict):
 
     # ==================== MASK HARMONIZATION (when both enabled) ====================
     if run_cyto_current and run_nuclei_current:
-        st.markdown("### Nuclei/Cell Mask Harmonization")
+        section("Nuclei/Cell Mask Harmonization")
 
         # Load from saved masks option - for iterating on harmonization without re-running Cellpose
         sm.checkbox(
-            "⚡ Load from Saved Masks (Skip Cellpose)",
+            "Load from Saved Masks (Skip Cellpose)",
             "seg_load_from_seg_crops",
             default=False,
             help=(
@@ -880,7 +885,7 @@ def render_input_model_settings(params: dict):
 
         if sm.get("seg_load_from_seg_crops"):
             st.info(
-                "🔄 **Harmonization Iteration Mode**: Cellpose will be skipped. "
+                "**Harmonization Iteration Mode**: Cellpose will be skipped. "
                 "Masks will be loaded from PreprocessCrops folder and harmonization/fragment fixing will be applied."
             )
 
@@ -953,7 +958,7 @@ def render_input_model_settings(params: dict):
             )
 
         # Fragment fixing options
-        st.markdown("#### Disconnected Fragment Fixing")
+        subsection("Disconnected Fragment Fixing")
         st.caption(
             "Fix 2D fragments caused by Cellpose flow artifacts. Fragments are reassigned "
             "to Z-connected neighbors (priority) or perimeter neighbors (fallback)."
@@ -1002,7 +1007,7 @@ def render_input_model_settings(params: dict):
     # Nuclei fragment merging runs on nuclei masks with or without cytoplasm,
     # so it lives outside the dual-mode harmonization block.
     if run_nuclei_current:
-        st.markdown("### Nuclei Fragment Merging")
+        section("Nuclei Fragment Merging")
         merge_cols = st.columns(3)
         with merge_cols[0]:
             sm.checkbox(
@@ -1056,7 +1061,7 @@ def render_input_model_settings(params: dict):
         st.divider()
 
     # ==================== SHARED SETTINGS ====================
-    st.markdown("### Shared Settings")
+    section("Shared Settings")
 
     shared_cols = st.columns(3)
 
@@ -1148,7 +1153,7 @@ def render_input_model_settings(params: dict):
 
 def render_roi_settings(params: dict):
     """Render ROI detection settings."""
-    st.markdown("### ROI Detection Configuration")
+    section("ROI Detection Configuration")
 
     roi_cols = st.columns(4)
 
@@ -1268,7 +1273,7 @@ def render_roi_settings(params: dict):
 
     # Multi-ROI Configuration
     with st.expander("Multi-ROI (Multi-Colony) Configuration"):
-        st.markdown("**Multi-Colony Detection**")
+        st.caption("Multi-Colony Detection")
         multi_cols = st.columns(3)
 
         with multi_cols[0]:
@@ -1309,14 +1314,14 @@ def render_preprocessing_settings(params: dict):
     if run_nuclei:
         method_label = "2D Stitched" if nuc_method == "2d_stitched" else "3D Flows"
         with st.expander(f"Nuclei Preprocessing ({method_label})", expanded=True):
-            st.markdown(f"**Contrast stretch for nuclei segmentation using {method_label} method**")
+            st.caption(f"Contrast stretch for nuclei segmentation using {method_label} method")
             _render_compartment_preprocessing(params, "nuclei", nuc_method)
 
     # ==================== CELL PREPROCESSING ====================
     if run_cell:
         method_label = "2D Stitched" if cell_method == "2d_stitched" else "3D Flows"
         with st.expander(f"Cell Preprocessing ({method_label})", expanded=run_cell):
-            st.markdown(f"**Contrast stretch for cell segmentation using {method_label} method**")
+            st.caption(f"Contrast stretch for cell segmentation using {method_label} method")
             _render_compartment_preprocessing(params, "cell", cell_method)
 
 
@@ -1455,7 +1460,7 @@ def _render_compartment_preprocessing(params: dict, compartment: str, method: st
 def render_merged_settings(params: dict):
     """Render merged nuclei detection settings."""
 
-    st.markdown("### Merged Nuclei Detection")
+    section("Merged Nuclei Detection")
     st.caption("Detection and Re-segmentation of Merged Nuclei")
 
     merge_cols = st.columns(3)
@@ -1597,7 +1602,7 @@ def render_merged_settings(params: dict):
 
 def render_filtering_settings(params: dict):
     """Render object filtering settings."""
-    st.markdown("### Post-Segmentation Object Filtering")
+    section("Post-Segmentation Object Filtering")
 
     filter_cols = st.columns(4)
 
@@ -1620,7 +1625,7 @@ def render_filtering_settings(params: dict):
 
 def render_performance_settings(params: dict):
     """Render performance and I/O settings."""
-    st.markdown("### Performance and I/O Settings")
+    section("Performance and I/O Settings")
 
     # GPU setting for Cellpose model (main GPU toggle)
     sm.checkbox(
@@ -1736,7 +1741,7 @@ def render_performance_settings(params: dict):
     with st.expander("Debug Configuration"):
         sm.checkbox("Verbose Logging", "seg_verbose_logging", default=True)
 
-        st.markdown("**Debug Output**")
+        st.caption("Debug Output")
 
         sm.checkbox(
             "Save Preprocessed Crops",
@@ -1755,7 +1760,7 @@ def render_performance_settings(params: dict):
 
 def render_structure_segmentation_settings(params: dict):
     """Render structure (organelle) segmentation settings using Nellie."""
-    st.markdown("### Structure Segmentation")
+    section("Structure Segmentation")
     st.caption("Organelle-level segmentation using Nellie (runs alongside Cellpose nuclei/cell segmentation)")
 
     sm.checkbox(

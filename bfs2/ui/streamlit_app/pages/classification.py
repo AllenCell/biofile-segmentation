@@ -14,7 +14,7 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 import streamlit as st
@@ -46,6 +46,10 @@ from ..params import get_param, get_params, set_param
 from ..stage_jobs import active_job, render_job_panel, start_or_attach
 from ..state import add_completed_stage, get_state, is_stage_completed, restore_completed_stages_from_disk, set_state
 from ..state_manager import sm
+from ..ui_kit import media_frame, media_size, page_header, run_bar, section, subsection
+
+if TYPE_CHECKING:
+    from matplotlib.figure import Figure
 
 
 def _render_catalog_pool_panel(project_root: Path) -> None:
@@ -161,6 +165,38 @@ def _render_catalog_pool_panel(project_root: Path) -> None:
 
         if get_state("cls_features_pool_active", False):
             st.info(f"Pool active. Training/Predict tabs will use: {get_state('cls_features_path')}")
+
+
+def _theme_type() -> str:
+    try:
+        return "dark" if st.context.theme.type == "dark" else "light"
+    except Exception:
+        return "light"
+
+
+_FIGURE_INK = {"light": "#0F172A", "dark": "#E2E8F0"}
+_CURVE_COLORS = {"light": ("blue", "green"), "dark": ("#60A5FA", "#4ADE80")}
+
+
+def _apply_figure_theme(fig: Figure, theme_type: str) -> str:
+    """Make ``fig`` transparent with text, ticks, spines and legend in the app's ink colour; returns that colour."""
+    ink = _FIGURE_INK[theme_type]
+    fig.patch.set_alpha(0)
+    for axes in fig.axes:
+        axes.set_facecolor("none")
+        axes.title.set_color(ink)
+        axes.xaxis.label.set_color(ink)
+        axes.yaxis.label.set_color(ink)
+        axes.tick_params(colors=ink)
+        for spine in axes.spines.values():
+            spine.set_color(ink)
+        legend = axes.get_legend()
+        if legend is not None:
+            legend.get_frame().set_facecolor("none")
+            legend.get_frame().set_edgecolor(ink)
+            for text in legend.get_texts():
+                text.set_color(ink)
+    return ink
 
 
 def check_cuml_available() -> bool:
@@ -515,8 +551,7 @@ def get_default_mitotic_classes():
 
 def render_classification_page():
     """Render the Classification page."""
-    st.subheader("Classification")
-    st.markdown("Train classifiers and predict cell phenotypes using extracted features.")
+    page_header("Classify", "Train classifiers and predict cell phenotypes using extracted features.")
 
     params = get_params()
     project_root = Path(get_state("project_root", "project"))
@@ -638,7 +673,7 @@ def render_pool_projects_tab(params: dict, project_root: Path):
     here can verify. Making it a distinct, explicit action keeps pooling from
     happening by accident.
     """
-    st.subheader("Pool Training Data Across Projects")
+    section("Pool Training Data Across Projects")
     st.caption(
         "Combine annotated cells from several project roots into one classifier. "
         "Each project keeps its identity (`dataset_id`), which is what makes the "
@@ -745,7 +780,7 @@ def render_pool_projects_tab(params: dict, project_root: Path):
     # `if not st.button(): return` erased the results the moment the user
     # touched anything else — including the Save button below, which was
     # therefore unreachable. Run on click, persist, and render from state.
-    if st.button("Run", type="primary", key="cls_pool_run"):
+    if run_bar("cls_pool_run").run:
         set_state("cls_pool_result", None)
     elif get_state("cls_pool_result") is not None:
         stored = get_state("cls_pool_result")
@@ -811,7 +846,7 @@ def _render_pool_result(result: dict, manifest, project_root: Path, measure_only
             + "; ".join(f"{name}: {len(cols)}" for name, cols in assembly["dropped_features"].items())
         )
 
-    st.markdown("#### Does this model travel to an unseen plate?")
+    subsection("Does this model travel to an unseen plate?")
     effect = result.get("batch_effect") or {}
     if "error" in effect:
         st.warning(f"Batch effect could not be measured: {effect['error']}")
@@ -832,7 +867,7 @@ def _render_pool_result(result: dict, manifest, project_root: Path, measure_only
 
     groups = result.get("feature_groups") or {}
     if groups and "error" not in groups:
-        st.markdown("#### Which features travel?")
+        subsection("Which features travel?")
         st.caption(
             "The same leave-one-plate-out score, run on shape features and on intensity/texture "
             "features separately. If morphology holds up while intensity collapses, dropping the "
@@ -906,7 +941,7 @@ def _render_pool_result(result: dict, manifest, project_root: Path, measure_only
 
 def render_annotation_template_tab(params: dict, project_root: Path):
     """Render annotation template selection tab."""
-    st.markdown("### Annotation Template")
+    section("Annotation Template")
     st.caption("Select or customize the annotation classes for classification")
 
     # Check for existing annotation files
@@ -968,7 +1003,7 @@ def render_annotation_template_tab(params: dict, project_root: Path):
 
         current_shortcuts = generate_shortcuts(st.session_state.cls_custom_class_list)
 
-        st.markdown("**Edit Classes:**")
+        subsection("Edit Classes")
 
         # Show classes with remove buttons
         classes_to_remove = []
@@ -1013,7 +1048,7 @@ def render_annotation_template_tab(params: dict, project_root: Path):
 
     # Display all classes with shortcuts and color pickers
     st.divider()
-    st.markdown("**Annotation Classes, Colors & Keyboard Shortcuts:**")
+    subsection("Annotation Classes, Colors & Keyboard Shortcuts")
 
     # Initialize class colors from session state or defaults
     class_colors = get_state("cls_class_colors", {})
@@ -1084,13 +1119,13 @@ def _parse_voxel(value: object, default: float) -> float:
 
 def render_launch_annotator_tab(params: dict, project_root: Path):  # pragma: no cover
     """Render Napari annotator launch tab."""
-    st.markdown("### Launch Napari Annotator")
+    section("Launch Napari Annotator")
     st.caption("Launch Napari with the annotation widget to interactively label cells for training")
 
     class_names = get_state("cls_class_names", get_default_mitotic_classes())
 
     # Source Selection
-    st.markdown("**Data Sources**")
+    subsection("Data Sources")
     col_src1, col_src2 = st.columns(2)
 
     with col_src1:
@@ -1159,7 +1194,7 @@ def render_launch_annotator_tab(params: dict, project_root: Path):  # pragma: no
     tracking_dir = (project_root / tracking_rel) if tracking_rel else None
 
     # Annotation file settings
-    st.markdown("**Annotation Settings**")
+    subsection("Annotation Settings")
 
     annotations_dir = project_root / "annotations"
     annotations_dir.mkdir(exist_ok=True)
@@ -1211,7 +1246,7 @@ def render_launch_annotator_tab(params: dict, project_root: Path):  # pragma: no
 
     # Option to load predictions for viewing
     st.divider()
-    st.markdown("**View Predictions (Optional)**")
+    subsection("View Predictions (Optional)")
 
     predictions_file_path = None
     prediction_files = scan_prediction_files(project_root)
@@ -1234,7 +1269,7 @@ def render_launch_annotator_tab(params: dict, project_root: Path):  # pragma: no
 
     st.divider()
 
-    if st.button("Launch Napari Annotator", key="launch_napari_annotator", type="primary"):
+    if run_bar("launch_napari_annotator", run_label="Launch Napari Annotator").run:
         if not mask_dirs:
             st.error("No mask directory available for annotation")
         elif not image_dirs:
@@ -1416,7 +1451,7 @@ def _render_sheet_reviewer_panel(project_root: Path, image_dirs=None, mask_dirs=
     )
 
     st.markdown("---")
-    st.markdown("### Review Contact Sheets")
+    section("Review Contact Sheets")
     st.caption(
         "Step through an exported sheet, correct classes with the annotator's own shortcuts, "
         "flag bad masks, and append the corrections to a NEW timestamped annotation file. "
@@ -1516,7 +1551,7 @@ def _render_sheet_reviewer_panel(project_root: Path, image_dirs=None, mask_dirs=
 
 def render_training_data_tab(params: dict, project_root: Path):
     """Render training data loading tab."""
-    st.markdown("### Training Data")
+    section("Training Data")
 
     _render_catalog_pool_panel(project_root)
 
@@ -1608,7 +1643,7 @@ def render_training_data_tab(params: dict, project_root: Path):
 
 def render_train_model_tab(params: dict, project_root: Path, cuml_available: bool, available_classifiers: dict):
     """Render model training tab."""
-    st.markdown("### Model Configuration")
+    section("Model Configuration")
 
     # Build classifier options
     classifier_options = []
@@ -1652,7 +1687,7 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
 
     # Feature Selection Options (like CellProfiler Analyst)
     st.divider()
-    st.markdown("### Feature Selection")
+    section("Feature Selection")
     st.caption("Train on top N most important features (requires initial training to determine importance)")
 
     col_fs1, col_fs2, col_fs3 = st.columns([1, 1, 1])
@@ -1711,12 +1746,12 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
         st.caption(f"{available_classifiers[model_type]['description']}")
 
     st.divider()
-    st.markdown("### Train Classifier")
+    section("Train Classifier")
 
     col1, col2, col3, col4 = st.columns(4)
 
     with col1:
-        train_button = st.button("Train Classifier", type="primary", key="cls_train_button")
+        train_button = run_bar("cls_train_button", run_label="Train Classifier").run
 
     with col2:
         evaluate_button = st.button(
@@ -1817,7 +1852,7 @@ def show_evaluation_popup(project_root: Path):
     # Create evaluation display in an expander
     with st.expander("Model Evaluation", expanded=True):
         # Summary metrics
-        st.markdown("### Performance Summary")
+        subsection("Performance Summary")
 
         col1, col2, col3, col4 = st.columns(4)
         with col1:
@@ -1834,10 +1869,11 @@ def show_evaluation_popup(project_root: Path):
         st.markdown("---")
 
         # Two column layout for confusion matrix and ROC curves
+        media_size("cls_eval")
         col_cm, col_roc = st.columns(2)
 
         with col_cm:
-            st.markdown("### Confusion Matrix")
+            subsection("Confusion Matrix")
             try:
                 import numpy as np
 
@@ -1863,7 +1899,9 @@ def show_evaluation_popup(project_root: Path):
                     ax.set_ylabel("True")
                     ax.set_title("Confusion Matrix")
                     plt.tight_layout()
-                    st.pyplot(fig)
+                    _apply_figure_theme(fig, _theme_type())
+                    with media_frame("cls_eval_cm", size_key="cls_eval"):
+                        st.pyplot(fig)
                     plt.close()
                 except ImportError:
                     st.caption("Install matplotlib and seaborn for heatmap visualization")
@@ -1871,13 +1909,14 @@ def show_evaluation_popup(project_root: Path):
                 st.error(f"Error displaying confusion matrix: {e}")
 
         with col_roc:
-            st.markdown("### ROC Curves")
+            subsection("ROC Curves")
             roc_data = trainer.get_roc_curve_data()
 
             if roc_data:
                 try:
                     import matplotlib.pyplot as plt
 
+                    theme_type = _theme_type()
                     fig, ax = plt.subplots(figsize=(8, 6))
 
                     # Plot ROC curve for each class
@@ -1892,7 +1931,7 @@ def show_evaluation_popup(project_root: Path):
                         )
 
                     # Diagonal line
-                    ax.plot([0, 1], [0, 1], "k--", lw=1, label="Random (AUC = 0.5)")
+                    ax.plot([0, 1], [0, 1], "--", color=_FIGURE_INK[theme_type], lw=1, label="Random (AUC = 0.5)")
                     ax.set_xlim([0.0, 1.0])
                     ax.set_ylim([0.0, 1.05])
                     ax.set_xlabel("False Positive Rate")
@@ -1901,7 +1940,9 @@ def show_evaluation_popup(project_root: Path):
                     ax.legend(loc="lower right", fontsize=8)
                     ax.grid(True, alpha=0.3)
                     plt.tight_layout()
-                    st.pyplot(fig)
+                    _apply_figure_theme(fig, theme_type)
+                    with media_frame("cls_eval_roc", size_key="cls_eval"):
+                        st.pyplot(fig)
                     plt.close()
                 except ImportError:
                     st.caption("Install matplotlib for ROC curve visualization")
@@ -1914,7 +1955,7 @@ def show_evaluation_popup(project_root: Path):
         st.markdown("---")
 
         # Per-class metrics table
-        st.markdown("### Per-Class Metrics")
+        subsection("Per-Class Metrics")
         n_classes = min(
             len(result.class_names) if result.class_names else 0,
             len(result.precision) if result.precision is not None else 0,
@@ -1937,7 +1978,7 @@ def show_evaluation_popup(project_root: Path):
 
         # Feature importance
         st.markdown("---")
-        st.markdown("### Feature Importances")
+        subsection("Feature Importances")
         importance_df = trainer.get_feature_importance_df()
         if importance_df is not None:
             # The chart stays capped — 50+ bars is unreadable — but the table
@@ -1970,7 +2011,7 @@ def show_evaluation_popup(project_root: Path):
 
 def render_predict_tab(params: dict, project_root: Path):
     """Render prediction tab."""
-    st.markdown("### Apply Predictions")
+    section("Apply Predictions")
 
     models_dir = project_root / "models"
     models_dir.mkdir(exist_ok=True)
@@ -2032,7 +2073,7 @@ def render_predict_tab(params: dict, project_root: Path):
         )
 
     with col2:
-        predict_button = st.button("Predict All Cells", key="cls_predict_button", type="primary")
+        predict_button = run_bar("cls_predict_button", run_label="Predict All Cells").run
 
     render_job_panel("classifier_prediction", project_root, label="batch prediction")
     if predict_button and active_job("classifier_prediction", project_root) is not None:
@@ -2047,7 +2088,7 @@ def render_predict_tab(params: dict, project_root: Path):
 
 def render_model_management_tab(params: dict, project_root: Path):
     """Render model export/import tab."""
-    st.markdown("### Model Management")
+    section("Model Management")
     st.caption("Export trained models for reuse or import models from other projects")
 
     models_dir = project_root / "models"
@@ -2056,7 +2097,7 @@ def render_model_management_tab(params: dict, project_root: Path):
     col_save, col_load = st.columns(2)
 
     with col_save:
-        st.markdown("**Export Model**")
+        subsection("Export Model")
         model_files_export = list(models_dir.glob("*.pkl")) + list(models_dir.glob("*.joblib"))
 
         if model_files_export:
@@ -2085,7 +2126,7 @@ def render_model_management_tab(params: dict, project_root: Path):
             st.info("No trained models available to export.")
 
     with col_load:
-        st.markdown("**Import Model**")
+        subsection("Import Model")
         uploaded_model = st.file_uploader(
             "Upload Model File (.pkl or .joblib)",
             type=["pkl", "joblib"],
@@ -2225,6 +2266,8 @@ def compute_and_show_feature_curve(params, project_root, model_type, cv_folds, n
                 import matplotlib.pyplot as plt
                 import numpy as np
 
+                theme_type = _theme_type()
+                cv_color, balanced_color = _CURVE_COLORS[theme_type]
                 fig, ax = plt.subplots(figsize=(10, 6))
 
                 n_features = curve_data["n_features"]
@@ -2233,17 +2276,25 @@ def compute_and_show_feature_curve(params, project_root, model_type, cv_folds, n
                 balanced_acc = curve_data["balanced_accuracy"]
 
                 # Plot CV accuracy with error band
-                ax.plot(n_features, cv_mean, "b-o", label="CV Accuracy", linewidth=2, markersize=6)
+                ax.plot(n_features, cv_mean, "-o", color=cv_color, label="CV Accuracy", linewidth=2, markersize=6)
                 ax.fill_between(
                     n_features,
                     [m - s for m, s in zip(cv_mean, cv_std, strict=False)],
                     [m + s for m, s in zip(cv_mean, cv_std, strict=False)],
                     alpha=0.2,
-                    color="blue",
+                    color=cv_color,
                 )
 
                 # Plot balanced accuracy
-                ax.plot(n_features, balanced_acc, "g--s", label="Balanced Accuracy", linewidth=2, markersize=5)
+                ax.plot(
+                    n_features,
+                    balanced_acc,
+                    "--s",
+                    color=balanced_color,
+                    label="Balanced Accuracy",
+                    linewidth=2,
+                    markersize=5,
+                )
 
                 # Find optimal point (elbow/saturation)
                 max_acc_idx = np.argmax(cv_mean)
@@ -2271,7 +2322,9 @@ def compute_and_show_feature_curve(params, project_root, model_type, cv_folds, n
                     ax.set_xscale("log")
 
                 plt.tight_layout()
-                st.pyplot(fig)
+                _apply_figure_theme(fig, theme_type)
+                with media_frame("cls_feature_curve", size_key="cls_feature_curve"):
+                    st.pyplot(fig)
                 plt.close()
 
                 # Show data table
@@ -2718,7 +2771,7 @@ def _render_training_summary(job: JobState) -> None:
             if "roc_auc_macro" in metrics:
                 st.metric("ROC AUC (Macro)", f"{metrics['roc_auc_macro']:.3f}")
     if r.get("per_class"):
-        st.markdown("#### Per-Class Metrics")
+        subsection("Per-Class Metrics")
         st.dataframe(pd.DataFrame(r["per_class"]), hide_index=True)
     if r.get("top_features"):
         with st.expander("Top Features Selected"):
@@ -2912,7 +2965,7 @@ def _render_prediction_summary(job: JobState) -> None:
 
     # Show scene distribution WITH class counts
     if "scene_id" in predictions.columns:
-        st.markdown("#### Class Distribution by Scene")
+        subsection("Class Distribution by Scene")
         scene_class_counts = predictions.groupby(["scene_id", "predicted_class"]).size().unstack(fill_value=0)
         # Ensure all classes are represented, in class_names order
         for cls in class_names:
@@ -2930,12 +2983,12 @@ def _render_prediction_summary(job: JobState) -> None:
 
     # Show timepoint distribution if available
     if "timepoint" in predictions.columns and predictions["timepoint"].nunique() > 1:
-        st.markdown("#### Class Distribution by Timepoint")
+        subsection("Class Distribution by Timepoint")
         tp_class_counts = predictions.groupby(["timepoint", "predicted_class"]).size().unstack(fill_value=0)
         tp_class_counts["Total"] = tp_class_counts.sum(axis=1)
         st.dataframe(tp_class_counts, width="stretch")
 
     # Overall class distribution
-    st.markdown("#### Overall Predicted Class Distribution")
+    subsection("Overall Predicted Class Distribution")
     st.bar_chart(predictions["predicted_class"].value_counts())
     st.success(f"Predictions saved to: {r.get('predictions_path')}")

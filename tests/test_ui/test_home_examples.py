@@ -139,7 +139,8 @@ def test_debug_controls_remain_available_but_collapsed(home):
     home.session_state["params"]["debug_mode"] = "True"
     home.run()
     assert not home.exception
-    debug = next(expander for expander in home.expander if expander.label == "Debug: Auto-Reload Settings")
+    # AppTest lists an expander that carries an icon under ``status``, not ``expander``.
+    debug = next(block for block in (*home.expander, *home.status) if block.label == "Debug: Auto-Reload Settings")
     assert not debug.proto.expanded
     assert home.button(key="load_debug_params")
 

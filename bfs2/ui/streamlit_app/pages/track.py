@@ -20,6 +20,7 @@ from ..params import get_param, get_params, set_param
 from ..stage_jobs import active_job, attach_to_job, render_job_panel, start_or_attach, stop_active_job
 from ..state import add_completed_stage, get_state, is_stage_completed, set_state
 from ..state_manager import sm
+from ..ui_kit import advanced_expander, page_header, run_bar, section, subsection
 
 
 @st.cache_resource(ttl=30)
@@ -580,7 +581,7 @@ These filters run **after** tracking to remove poor-quality tracks.
 
 def render_track_page():
     """Render the Tracking page."""
-    st.subheader("Tracking")
+    page_header("Track", "Link segmented nuclei across timepoints into tracks and lineages.")
 
     params = get_params()
 
@@ -648,56 +649,63 @@ def render_track_page():
 
     render_job_panel("tracking", project_root, label="tracking")
 
-    col1, col2, col3, col4, col5 = st.columns(5)
+    bar = run_bar(
+        "run_track",
+        run_label="Save & Run Tracking",
+        save_key="save_params_track",
+        save_label="Save Parameters",
+        stop_key="stop_track",
+        stop_label="Stop Processing",
+    )
 
-    with col1:
-        if st.button("Save Parameters", key="save_params_track", width="stretch"):
-            from ..params import save_params_csv_simple
+    if bar.save:
+        from ..params import save_params_csv_simple
 
+        save_params_csv_simple()
+        st.success("Parameters saved")
+
+    if bar.run:
+        from bfs2.utils.stop_flag import clear_stop
+
+        from ..params import save_params_csv_simple
+
+        if active_job("tracking", project_root) is not None:
+            st.warning("Tracking is already running for this project; its progress is shown above.")
+        else:
             save_params_csv_simple()
-            st.success("Parameters saved")
+            clear_stop(project_root)  # Clear any stale stop flag
+            run_tracking_action(params)
 
-    with col2:
-        if st.button("Save & Run Tracking", type="primary", width="stretch"):
-            from bfs2.utils.stop_flag import clear_stop
+    if bar.stop:
+        from bfs2.utils.stop_flag import request_stop
 
-            from ..params import save_params_csv_simple
+        request_stop(project_root)
+        stop_active_job("tracking", project_root)
+        st.warning("Stop requested - processing will stop after current task completes")
 
-            if active_job("tracking", project_root) is not None:
-                st.warning("Tracking is already running for this project; its progress is shown above.")
-            else:
-                save_params_csv_simple()
-                clear_stop(project_root)  # Clear any stale stop flag
-                run_tracking_action(params)
+    with advanced_expander():
+        col_skip, col_debug = st.columns(2)
 
-    with col3:
-        if st.button("Stop Processing", key="stop_track", width="stretch"):
-            from bfs2.utils.stop_flag import request_stop
+        with col_skip:
+            sm.checkbox(
+                "Skip if exists",
+                "track_skip_existing",
+                default=False,
+                help="Skip if tracking output already exists",
+            )
 
-            request_stop(project_root)
-            stop_active_job("tracking", project_root)
-            st.warning("Stop requested - processing will stop after current task completes")
-
-    with col4:
-        sm.checkbox(
-            "Skip if exists",
-            "track_skip_existing",
-            default=False,
-            help="Skip if tracking output already exists",
-        )
-
-    with col5:
-        sm.checkbox(
-            "Debug Mode",
-            "track_debug",
-            default=False,
-            help="Save intermediate outputs for debugging",
-        )
+        with col_debug:
+            sm.checkbox(
+                "Debug Mode",
+                "track_debug",
+                default=False,
+                help="Save intermediate outputs for debugging",
+            )
 
 
 def render_mask_folder_selection(params: dict, project_root: Path):
     """Render the input mask folder selection UI."""
-    st.markdown("### Input Mask Selection")
+    section("Input Mask Selection")
     st.caption("Select which segmentation output to use for tracking")
 
     # Scan for available mask directories
@@ -876,25 +884,19 @@ def render_auto_tune_section(params: dict, project_root: Path):
                 anisotropy_ratio = None
 
         # Action buttons: full Auto-Tune (mask analysis + profile) vs. preset-only
-        col_btn1, col_btn2, col_btn3 = st.columns([1, 1, 1])
-        with col_btn1:
-            run_autotune = st.button(
-                "Auto-Tune",
-                type="primary",
-                width="stretch",
-                key="autotune_run_btn",
-            )
-        with col_btn2:
-            apply_preset = st.button(
-                "Apply Preset Only",
-                width="stretch",
-                key="autotune_apply_preset_btn",
-                help=(
-                    "Stamp this profile's static settings into the CSV without "
-                    "running mask analysis. Use this when you already know the "
-                    "dataset type (e.g. lattice, spinning_disk)."
-                ),
-            )
+        at_bar = run_bar(
+            "autotune_run_btn",
+            run_label="Auto-Tune",
+            save_key="autotune_apply_preset_btn",
+            save_label="Apply Preset Only",
+            save_help=(
+                "Stamp this profile's static settings into the CSV without "
+                "running mask analysis. Use this when you already know the "
+                "dataset type (e.g. lattice, spinning_disk)."
+            ),
+        )
+        run_autotune = at_bar.run
+        apply_preset = at_bar.save
 
         render_job_panel("auto_tuning", project_root, label="auto-tuning", stoppable=False)
         if run_autotune and active_job("auto_tuning", project_root) is not None:
@@ -1042,7 +1044,7 @@ def _render_autotune_results(params: dict):
             voxel_xy_um = None
 
     st.markdown("---")
-    st.markdown("### Estimated Parameters")
+    section("Estimated Parameters")
 
     # Organize parameters by source
     static_params = []
@@ -1064,12 +1066,12 @@ def _render_autotune_results(params: dict):
 
     with col1:
         if static_params:
-            st.markdown("**From Mask Analysis (Static)**")
+            subsection("From Mask Analysis (Static)")
             for name, est in static_params:
                 _render_parameter_estimate(name, est, voxel_xy_um)
 
         if dynamic_params:
-            st.markdown("**From Motion Analysis (Dynamic)**")
+            subsection("From Motion Analysis (Dynamic)")
             for name, est in dynamic_params:
                 _render_parameter_estimate(name, est, voxel_xy_um)
 
@@ -1154,7 +1156,7 @@ def _render_autotune_results(params: dict):
 
 def _render_refine_from_results_section(params: dict, project_root: Path):
     """Render the section to refine parameters from completed tracking results."""
-    st.markdown("### Refine from Tracking Results")
+    section("Refine from Tracking Results")
     st.caption("Analyzes completed tracking results to suggest targeted fixes.")
     st.markdown("""
     After tracking completes, analyze the results to find parameter improvements.
@@ -1306,7 +1308,7 @@ def _render_refinement_results(result, params: dict):
 
     # Suggestions
     if result.suggestions:
-        st.markdown("**Suggested Parameter Changes:**")
+        subsection("Suggested Parameter Changes")
 
         for suggestion in result.suggestions:
             priority_icon = (
@@ -1530,7 +1532,7 @@ def _apply_autotune_params(result, params: dict, high_confidence_only: bool = Fa
 
 def render_linking_tab(params: dict):
     """Render linking parameters tab."""
-    st.markdown("### Basic Linking Parameters")
+    section("Basic Linking Parameters")
 
     # Auto-estimate button
     project_root = Path(get_state("project_root", "project"))
@@ -1935,7 +1937,7 @@ def render_linking_tab(params: dict):
             )
 
     st.divider()
-    st.markdown("### Anisotropy Correction")
+    section("Anisotropy Correction")
 
     sm.checkbox(
         "Enable Anisotropy Correction",
@@ -1964,7 +1966,7 @@ def render_linking_tab(params: dict):
 
 def render_cost_weights_tab(params: dict):
     """Render cost weight configuration tab."""
-    st.markdown("### Cost Function")
+    section("Cost Function")
     st.code(
         "cost = d/R + dist_weight × (1 - IoU) + size_weight × |a1-a2|/max(a1,a2)"
         " + motion_weight × ||candidate - predicted|| / R",
@@ -1977,7 +1979,7 @@ def render_cost_weights_tab(params: dict):
     )
 
     st.divider()
-    st.markdown("### Plausibility Gates")
+    section("Plausibility Gates")
     st.caption("Weights and constraints for the cost function")
 
     col1, col2 = st.columns(2)
@@ -2064,7 +2066,7 @@ def render_cost_weights_tab(params: dict):
             st.warning("Z-Scale not set — load an image to populate from metadata.")
 
     st.divider()
-    st.markdown("### Matcher Strategy")
+    section("Matcher Strategy")
 
     sm.number_input(
         "Global Window Size",
@@ -2083,7 +2085,7 @@ def render_cost_weights_tab(params: dict):
 
 def render_division_merge_tab(params: dict):
     """Render division (mitosis) handling tab."""
-    st.markdown("### Cell Division (Mitosis)")
+    section("Cell Division (Mitosis)")
 
     sm.checkbox(
         "Allow Cell Division",
@@ -2099,7 +2101,7 @@ def render_division_merge_tab(params: dict):
             "below the mitosis cost threshold, both are assigned as daughter tracks with "
             "lineage linkage to the parent."
         )
-        st.markdown("#### Mitosis-precision gates")
+        subsection("Mitosis-precision gates")
         st.caption(
             "Tighten these to reduce falsely-called divisions (volume-conservation "
             "violations); loosen to catch more true divisions."
@@ -2151,7 +2153,7 @@ def render_division_merge_tab(params: dict):
                 step=5.0,
                 help="Percentile of a track's volumes defining its normal pre-division volume.",
             )
-        st.markdown("#### Phenotype validation (orthogonal to volume)")
+        subsection("Phenotype validation (orthogonal to volume)")
         sm.checkbox(
             "Validate divisions with the mitotic classifier",
             "track_mitosis_phenotype_validation",
@@ -2166,7 +2168,7 @@ def render_division_merge_tab(params: dict):
     else:
         st.caption("Division detection disabled. All new nuclei start independent tracks.")
 
-    st.markdown("#### Fragmentation cleanup (continuation merge)")
+    subsection("Fragmentation cleanup (continuation merge)")
     st.caption(
         "Fold single-child, volume-conserving relabels (track fragmentation) back "
         "into one track. Real ~0.5 half-divisions are left alone."
@@ -2220,7 +2222,7 @@ def render_division_merge_tab(params: dict):
 
 def render_postfilter_tab(params: dict):
     """Render post-filtering options tab."""
-    st.markdown("### Track Length Filtering")
+    section("Track Length Filtering")
 
     col1, col2 = st.columns(2)
 
@@ -2279,7 +2281,7 @@ def render_postfilter_tab(params: dict):
         )
 
     st.divider()
-    st.markdown("### Temporal Filtering")
+    section("Temporal Filtering")
 
     col3, col4 = st.columns(2)
 
@@ -2314,7 +2316,7 @@ def render_postfilter_tab(params: dict):
         )
 
     st.divider()
-    st.markdown("### Quality Filtering")
+    section("Quality Filtering")
 
     col5, col6 = st.columns(2)
 
@@ -2342,7 +2344,7 @@ def render_postfilter_tab(params: dict):
         )
 
     st.divider()
-    st.markdown("### Outlier Step Splitting")
+    section("Outlier Step Splitting")
     st.caption(
         "Splits a track at any frame where the inter-frame step exceeds "
         "k_sigma × the track's own median step. Useful for catching ID swaps "
@@ -2378,7 +2380,7 @@ def render_postfilter_tab(params: dict):
 
 def render_performance_tab(params: dict):
     """Render performance settings tab."""
-    st.markdown("### GPU Settings")
+    section("GPU Settings")
 
     col1, col2 = st.columns(2)
 
@@ -2436,7 +2438,7 @@ def render_performance_tab(params: dict):
             )
 
     st.divider()
-    st.markdown("### CPU Parallelism")
+    section("CPU Parallelism")
 
     sm.number_input(
         "Worker Threads",
@@ -2447,7 +2449,7 @@ def render_performance_tab(params: dict):
     )
 
     st.divider()
-    st.markdown("### Output Options")
+    section("Output Options")
 
     _fmt_options = ["parquet", "csv", "hdf5"]
     sm.selectbox(
@@ -2476,7 +2478,7 @@ def render_performance_tab(params: dict):
     )
 
     st.divider()
-    st.markdown("### Debug Mask Export")
+    section("Debug Mask Export")
     st.caption("Save isolated masks for napari inspection of detection events.")
 
     sm.checkbox(
@@ -2618,12 +2620,11 @@ def render_phenotype_splitting_tab(params: dict):
     )
 
     # --- Run button ---
-    if st.button(
-        "Run Phenotype Splitting",
-        key="run_pheno_split",
-        type="primary",
-        disabled=split_transitions is None,
-    ):
+    if run_bar(
+        "run_pheno_split",
+        run_label="Run Phenotype Splitting",
+        run_disabled=split_transitions is None,
+    ).run:
         if selected_tracking is None:
             st.error("No tracking output selected")
             return

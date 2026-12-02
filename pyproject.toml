@@ -15,6 +15,9 @@ exclude = ["tests*", "configs*", "scripts*", "install*"]
 [tool.setuptools.package-data]
 "bfs2.tools" = ["wrappers/windows/*.bat", "wrappers/linux/*.sh"]
 "bfs2.ui.streamlit_app" = ["assets/*.png"]
+# The theme config and Inter fonts sit beside streamlit_entrypoint.py: Streamlit reads .streamlit/ and
+# serves static/ from the main script's directory, so every packaged launch path gets both.
+"bfs2.ui" = [".streamlit/config.toml", "static/fonts/*"]
 # Shipped recipes: settings, example file lists and evidence the assistant and `bfs recipes` read.
 "bfs2" = ["recipe_library/*/*.json", "recipe_library/*/*.csv"]
 

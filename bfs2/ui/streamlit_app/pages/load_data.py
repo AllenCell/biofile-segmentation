@@ -15,6 +15,7 @@ import os
 import sys
 import threading
 import time
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -58,6 +59,7 @@ from ..perf_helpers import (
 )
 from ..state import add_completed_stage, get_state, set_state
 from ..state_manager import sm
+from ..ui_kit import advanced_expander, media_frame, page_header, section
 
 logger = logging.getLogger(__name__)
 
@@ -1445,6 +1447,21 @@ def get_cached_preview_slice(
         return None
 
 
+def _preview_role_channels(params: dict, channel_options: list[int], num_real_channels: int) -> tuple[int, ...]:
+    """Nuclei, secondary nuclei and cell channels configured on this page, in that order.
+
+    Read from the saved params (the ``*_sel`` widget keys are cleared by
+    ``sync_widget_state_from_params``). Label-free virtual channels are never
+    included: each one checked triggers a prediction.
+    """
+    roles: list[int] = []
+    for key in ("nuclei_channel_index", "nuclei_channel_index_secondary", "cyto_channel_index"):
+        ch = coerce_channel_index(get_param(params, key, -1), -1)
+        if ch in channel_options and ch < num_real_channels and ch not in roles:
+            roles.append(ch)
+    return tuple(roles)
+
+
 def _get_preview_channel_labels(meta: dict, params: dict) -> tuple[list[int], dict[int, str], int]:
     """Build preview channel options including label-free virtual channels."""
     real_channel_names = meta.get("channels", [])
@@ -1484,16 +1501,19 @@ def _resolve_preview_channel_seed(
     channel_options: list[int],
     channel_labels: dict[int, str],
     num_real_channels: int,
+    role_channels: Sequence[int] = (),
 ) -> list[int]:
     """Pick which preview channels to pre-check for the current image.
 
-    Prefers this image's own remembered selection, then the last selection used
-    on any image (so switching which image is inspected keeps the same channels
-    checked), each filtered to the current image's valid options. Falls back to
-    fluorescence-channel defaults only when neither yields a valid channel.
+    Prefers this image's own remembered selection (recorded for the current
+    nuclei/cell channels, so changing them discards it), then the configured
+    nuclei/cell ``role_channels``, then the last selection used on any image (so
+    switching which image is inspected keeps the same channels checked), each
+    filtered to the current image's valid options. Falls back to
+    fluorescence-channel defaults only when none yields a valid channel.
     """
     skip_names = {"dummy", "tl", "bf", "brightfield", "dic"}
-    for candidate in (persisted_selection, last_selection):
+    for candidate in (persisted_selection, role_channels, last_selection):
         if candidate:
             valid = [ch for ch in candidate if ch in channel_options]
             if valid:
@@ -1853,7 +1873,7 @@ def _on_input_mode_radio_changed() -> None:
 
 def render_load_data_page():
     """Render the Load Data page."""
-    st.subheader("Load Data")
+    page_header("Load Data", "Choose the images to analyse, check their metadata and set the channels to process.")
     params = get_params()
 
     # Read input_mode from params (CSV is the source of truth).
@@ -1862,23 +1882,20 @@ def render_load_data_page():
     if _csv_input_mode not in _input_mode_options:
         _csv_input_mode = "Single Path"
 
-    # Top controls
-    top_col1, top_col2 = st.columns([3, 1])
-    with top_col1:
-        # Use a separate widget key to avoid Streamlit's widget-state caching
-        # fighting with our programmatic session_state updates.  The canonical
-        # value lives in params["input_mode"], not in a widget key.
-        # Mirror the saved mode (it can change elsewhere, e.g. from the Claude assistant); a user
-        # click reaches the param through the callback. See render_single_path_mode.
-        if st.session_state.get("_ld_input_mode_radio") != _csv_input_mode:
-            st.session_state["_ld_input_mode_radio"] = _csv_input_mode
-        input_mode = st.radio(
-            "Input Mode",
-            options=_input_mode_options,
-            key="_ld_input_mode_radio",
-            horizontal=True,
-            on_change=_on_input_mode_radio_changed,
-        )
+    # Use a separate widget key to avoid Streamlit's widget-state caching
+    # fighting with our programmatic session_state updates.  The canonical
+    # value lives in params["input_mode"], not in a widget key.
+    # Mirror the saved mode (it can change elsewhere, e.g. from the Claude assistant); a user
+    # click reaches the param through the callback. See render_single_path_mode.
+    if st.session_state.get("_ld_input_mode_radio") != _csv_input_mode:
+        st.session_state["_ld_input_mode_radio"] = _csv_input_mode
+    input_mode = st.radio(
+        "Input Mode",
+        options=_input_mode_options,
+        key="_ld_input_mode_radio",
+        horizontal=True,
+        on_change=_on_input_mode_radio_changed,
+    )
 
     if input_mode == "CSV File of Paths":
         saved_csv_path = str(get_param(params, "file_list_csv", "") or "").strip()
@@ -1892,26 +1909,24 @@ def render_load_data_page():
             if candidate_csv.exists():
                 _load_file_list_csv_into_state(candidate_csv, show_feedback=False)
 
-    with top_col2:
+    with advanced_expander():
         # Debug Mode (default on) drives terminal verbosity app-wide; the actual
         # console-level switch is applied in app.render_current_page so it holds on
         # every step page, not only here.
         sm.checkbox("Debug Mode", "debug_mode", default=True)
 
-    # ND2 Reader selector (in sidebar for less clutter)
-    with st.sidebar:
-        with st.expander("ND2 Reader Settings", expanded=False):
-            current_reader = get_state("nd2_reader_mode") or "nd2_direct"
-            reader_mode = st.radio(
-                "ND2 Reader",
-                options=["nd2_direct", "bioio"],
-                index=0 if current_reader == "nd2_direct" else 1,
-                key="nd2_reader_select",
-                help="nd2_direct: Faster, uses nd2 library directly. bioio: Uses bioio-nd2 plugin (slower but more compatible).",
-            )
-            if reader_mode != current_reader:
-                set_state("nd2_reader_mode", reader_mode)
-                st.rerun()
+        current_reader = get_state("nd2_reader_mode") or "nd2_direct"
+        reader_mode = st.radio(
+            "ND2 Reader",
+            options=["nd2_direct", "bioio"],
+            index=0 if current_reader == "nd2_direct" else 1,
+            key="nd2_reader_select",
+            horizontal=True,
+            help="nd2_direct: Faster, uses nd2 library directly. bioio: Uses bioio-nd2 plugin (slower but more compatible).",
+        )
+        if reader_mode != current_reader:
+            set_state("nd2_reader_mode", reader_mode)
+            st.rerun()
 
     # Main content
     if input_mode == "Single Path":
@@ -2380,7 +2395,7 @@ def render_timelapse_interval_widget(meta: dict, params: dict) -> None:
         st.caption(f"Interval auto-detected from file metadata: {detected:.3f} min/frame — override above if needed.")
     else:
         st.caption(
-            "⚠ No timelapse interval in the file metadata. Enter it manually for physical "
+            "No timelapse interval in the file metadata. Enter it manually for physical "
             "time units; leaving it blank labels frames by index."
         )
     # An empty widget clears the param rather than writing a number nobody chose.
@@ -2393,24 +2408,40 @@ def render_timelapse_interval_widget(meta: dict, params: dict) -> None:
         set_param("frame_interval_min", str(float(value)))
 
 
+def dims_axis_order(dims: object) -> str:
+    """Compact axis order such as ``"TCZYX"`` from a metadata ``dims`` value.
+
+    bioio's ``str(Dimensions)`` is ``"<Dimensions [T: 3, C: 3, Z: 8, Y: 128, X: 128]>"``, which the
+    metric card rendered verbatim as a large, truncated string. Any other value is shown as given.
+    """
+    text = str(dims).strip()
+    if text.startswith("<Dimensions [") and text.endswith("]>"):
+        parts = text[len("<Dimensions [") : -2].split(",")
+        axes = [part.split(":")[0].strip() for part in parts]
+        if axes and all(len(axis) == 1 for axis in axes):
+            return "".join(axes)
+    return text
+
+
 def render_metadata_section(meta: dict, params: dict, file_path: str = ""):
     """Render metadata display."""
-    st.markdown("#### Metadata")
-    col1, col2 = st.columns(2)
-    with col1:
-        st.metric("Dimensions", meta.get("dims", "N/A"))
-        st.metric("Timepoints", meta.get("num_timepoints", 1))
-        st.metric("Scenes", meta.get("num_scenes", 1))
-    with col2:
-        st.metric("Channels", meta.get("num_channels", 0))
-        st.metric("Z Slices", meta.get("num_z", 1))
-        if "anisotropy_ratio" in meta:
-            st.metric("Anisotropy", f"{meta['anisotropy_ratio']:.2f}")
-        # Time interval display (if available from ND2 metadata) - show in minutes
-        time_interval_ms = meta.get("time_interval_ms")
-        if time_interval_ms is not None and time_interval_ms > 0:
-            interval_min = time_interval_ms / 60000
-            st.metric("Time Interval", f"{interval_min:.1f} min")
+    section("Metadata")
+    with st.container(border=True):
+        col1, col2 = st.columns(2)
+        with col1:
+            st.metric("Dimensions", dims_axis_order(meta.get("dims", "N/A")))
+            st.metric("Timepoints", meta.get("num_timepoints", 1))
+            st.metric("Scenes", meta.get("num_scenes", 1))
+        with col2:
+            st.metric("Channels", meta.get("num_channels", 0))
+            st.metric("Z Slices", meta.get("num_z", 1))
+            if "anisotropy_ratio" in meta:
+                st.metric("Anisotropy", f"{meta['anisotropy_ratio']:.2f}")
+            # Time interval display (if available from ND2 metadata) - show in minutes
+            time_interval_ms = meta.get("time_interval_ms")
+            if time_interval_ms is not None and time_interval_ms > 0:
+                interval_min = time_interval_ms / 60000
+                st.metric("Time Interval", f"{interval_min:.1f} min")
 
     # Timelapse interval widget (min/frame) — defaults from metadata, persists
     # to frame_interval_min for the Data Viewer / spheroid plugin (F32).
@@ -2848,7 +2879,7 @@ def _sync_metadata_to_all_files(params: dict):
 def render_processing_params(meta: dict, params: dict, file_path: str = ""):
     """Render processing parameters section."""
     st.markdown("---")
-    st.markdown("#### Processing Parameters")
+    section("Processing Parameters")
 
     # Use file-specific widget keys to avoid Streamlit session state collisions
     # when switching between files in CSV mode
@@ -3200,7 +3231,7 @@ def render_crop_dimensions_table(file_path: str, meta: dict):
     total_scenes = len(display_df)
     status = f" ({num_calculated}/{total_scenes} calculated)" if total_scenes > 1 else ""
 
-    st.markdown(f"#### ROI Crop Dimensions{status} (Original: {orig_z}x{orig_y}x{orig_x})")
+    section(f"ROI Crop Dimensions{status} (Original: {orig_z}x{orig_y}x{orig_x})")
     st.caption("`crop_*_max` values are stop-exclusive bounds, matching Python slicing.")
     st.dataframe(
         display_df,
@@ -3542,6 +3573,29 @@ def _generate_crop_histogram_data(
         )
 
 
+def _style_figure_for_theme(fig) -> None:
+    """Make a matplotlib figure readable on the app background in light and dark mode."""
+    try:
+        theme_type = st.context.theme.type
+    except Exception:  # noqa: BLE001 - theme is unavailable outside a browser session
+        theme_type = None
+    color = "#E2E8F0" if theme_type == "dark" else "#0F172A"
+    fig.patch.set_alpha(0)
+    for ax in fig.axes:
+        ax.patch.set_alpha(0)
+        ax.tick_params(which="both", colors=color)
+        for label in (ax.title, ax.xaxis.label, ax.yaxis.label):
+            label.set_color(color)
+        for spine in ax.spines.values():
+            spine.set_color(color)
+        legend = ax.get_legend()
+        if legend is not None:
+            legend.get_frame().set_facecolor("none")
+            legend.get_frame().set_edgecolor(color)
+            for text in legend.get_texts():
+                text.set_color(color)
+
+
 def _display_crop_histogram(
     state_key: str,
     channel_names: list[str],
@@ -3575,7 +3629,7 @@ def _display_crop_histogram(
         matplotlib.use("Agg")
 
         # --- Dual-channel histogram plot ---
-        fig_hist, ax = plt.subplots(figsize=(10, 4))
+        fig_hist, ax = plt.subplots(figsize=(8, 4.5))
 
         # Nuclei histogram (magenta)
         nuc_bin_edges = nuc_data["bin_edges"]
@@ -3680,7 +3734,9 @@ def _display_crop_histogram(
         ax.set_title(f"Intensity Histogram{br_label}")
         ax.legend(fontsize=8, loc="upper right")
         fig_hist.tight_layout()
-        st.pyplot(fig_hist)
+        _style_figure_for_theme(fig_hist)
+        with media_frame("load_crop_histogram", "S"):
+            st.pyplot(fig_hist)
         plt.close(fig_hist)
 
         # --- Threshold summary table ---
@@ -3830,18 +3886,24 @@ def _display_crop_histogram(
             axes[1].axis("on")
 
             plt.tight_layout()
-            st.pyplot(fig)
 
-            # Save ROI visualization if enabled
+            # Save before theming: the file keeps matplotlib's opaque defaults.
+            saved_name = ""
             if save_outputs and project_root is not None and save_base_name:
                 try:
                     bbox_dir = project_root / "LoadData" / "3DBoundingBox"
                     bbox_dir.mkdir(parents=True, exist_ok=True)
                     save_path = bbox_dir / f"{save_base_name}_{_panel_name}_roi.png"
                     fig.savefig(str(save_path), dpi=150, bbox_inches="tight")
-                    st.caption(f"Saved: {save_path.name}")
+                    saved_name = save_path.name
                 except Exception as _save_err:
                     print(f"[CROP] Failed to save ROI visualization: {_save_err}")
+
+            _style_figure_for_theme(fig)
+            with media_frame(f"load_roi_{_panel_name}", "S"):
+                st.pyplot(fig)
+            if saved_name:
+                st.caption(f"Saved: {saved_name}")
 
             plt.close(fig)
         except ImportError:
@@ -3910,7 +3972,7 @@ def _display_crop_histogram(
 def render_crop_settings(file_path: str, params: dict, meta: dict):
     """Render crop settings UI."""
     st.markdown("---")
-    st.markdown("#### 3D Bounding Box Cropping")
+    section("3D Bounding Box Cropping")
 
     sm.checkbox("Enable 3D Bounding Box Cropping", "crop_enabled", default=False)
     crop_enabled = sm.get("crop_enabled")
@@ -4682,7 +4744,7 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
 def render_crop_settings_csv(file_path: str, params: dict, meta: dict, selected_scene: int = 0):
     """Render crop settings UI for CSV mode (with unique keys)."""
     st.markdown("---")
-    st.markdown("#### 3D Bounding Box Cropping")
+    section("3D Bounding Box Cropping")
 
     sm.checkbox("Enable 3D Bounding Box Cropping", "csv_crop_enabled_cb", default=False, param_name="crop_enabled")
     crop_enabled = sm.get("csv_crop_enabled_cb")
@@ -5766,7 +5828,7 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
         st.info("Preview requires bioio")
         return
 
-    st.markdown("#### Image Preview")
+    section("Image Preview")
 
     # Preview controls
     col1, col2 = st.columns(2)
@@ -5872,15 +5934,16 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
     # Default: check fluorescence channels (skip Dummy/TL/BF)
     st.markdown("**Channels:**")
     channel_options, channel_labels, num_real_channels = _get_preview_channel_labels(meta, params)
+    role_channels = _preview_role_channels(params, channel_options, num_real_channels)
     ch_cols = st.columns(min(max(len(channel_options), 1), 3))
     preview_channel_state_by_file = st.session_state.setdefault("preview_selected_channels_by_file", {})
-    preview_channel_context = (file_path, tuple(channel_options))
-    persisted_selection = preview_channel_state_by_file.get(file_path)
+    preview_channel_context = (file_path, tuple(channel_options), role_channels)
+    persisted_selection = preview_channel_state_by_file.get((file_path, role_channels))
     last_selection = st.session_state.get("preview_selected_channels_last")
 
     if st.session_state.get("_preview_channel_widget_context") != preview_channel_context:
         default_selected_channels = _resolve_preview_channel_seed(
-            persisted_selection, last_selection, channel_options, channel_labels, num_real_channels
+            persisted_selection, last_selection, channel_options, channel_labels, num_real_channels, role_channels
         )
         for ch_idx in channel_options:
             st.session_state[f"prev_ch_{ch_idx}"] = ch_idx in default_selected_channels
@@ -5894,7 +5957,7 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
             if st.checkbox(ch_name, key=cb_key):
                 selected_channels.append(ch_idx)
 
-    preview_channel_state_by_file[file_path] = list(selected_channels)
+    preview_channel_state_by_file[(file_path, role_channels)] = list(selected_channels)
     if selected_channels:
         st.session_state["preview_selected_channels_last"] = list(selected_channels)
 
@@ -6056,9 +6119,12 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
         elapsed = (time.perf_counter() - t_start) * 1000
         crop_str = " (Cropped)" if crop_enabled and crop_coords else ""
         z_str = "MaxGPU" if "GPU" in z_mode else ("Max" if "Max" in z_mode else f"Z={preview_z}")
-        st.image(
-            pil_img, caption=f"T={preview_tp_display}, {len(selected_channels)}ch, {z_str}{crop_str}", width="stretch"
-        )
+        with media_frame("load_preview", "L"):
+            st.image(
+                pil_img,
+                caption=f"T={preview_tp_display}, {len(selected_channels)}ch, {z_str}{crop_str}",
+                width="stretch",
+            )
         st.caption(f"Loaded in {elapsed:.0f}ms")
 
     elif "preview_image" in st.session_state:
@@ -6066,11 +6132,12 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
         crop_str = " (Cropped)" if info.get("cropped") else ""
         z_mode_info = info.get("z_mode", "")
         z_str = "MaxGPU" if "GPU" in z_mode_info else ("Max" if "Max" in z_mode_info else f"Z={info.get('z', 0)}")
-        st.image(
-            st.session_state["preview_image"],
-            caption=f"T={info.get('tp', 0)}, {len(info.get('channels', []))}ch, {z_str}{crop_str}",
-            width="stretch",
-        )
+        with media_frame("load_preview", "L"):
+            st.image(
+                st.session_state["preview_image"],
+                caption=f"T={info.get('tp', 0)}, {len(info.get('channels', []))}ch, {z_str}{crop_str}",
+                width="stretch",
+            )
 
     # Save preview and open in viewer
     if "preview_image" in st.session_state:
@@ -6467,7 +6534,7 @@ def render_tiff_folder_setup(directory: str, params: dict) -> bool:
         st.caption(f"Voxel autodetected from {detected['source']} — override above if needed.")
     else:
         st.caption(
-            "⚠ Voxel sizes not found in TIFF metadata. Enter XY and Z explicitly — "
+            "Voxel sizes not found in TIFF metadata. Enter XY and Z explicitly — "
             "values are required for accurate segmentation and tracking. There are "
             "no defaults: wrong sampling silently corrupts results."
         )

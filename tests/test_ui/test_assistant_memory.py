@@ -443,7 +443,7 @@ def test_the_user_validates_a_candidate_in_the_claude_window(tmp_path):
         at.query_params["project"] = str(tmp_path)
         at.run()
         assert not at.exception
-        assert any(e.label == "Recipes (2, 2 to review)" for e in at.expander)
+        assert any(e.label == "Recipes (2, 2 to review)" for e in at.status)
         at.selectbox(key="assistant_recipe_choice").set_value(weak).run()
         at.button(key="assistant_recipe_validate").click().run()
         assert any("was not validated" in e.value and "below the minimum" in e.value for e in at.error)
@@ -454,7 +454,7 @@ def test_the_user_validates_a_candidate_in_the_claude_window(tmp_path):
         assert "@" in store.get_recipe(good)["approved_by"]
         at.button(key="assistant_recipe_retire").click().run()
         assert store.get_recipe(good)["status"] == "retired"
-        assert any(e.label == "Recipes (1, 1 to review)" for e in at.expander)
+        assert any(e.label == "Recipes (1, 1 to review)" for e in at.status)
     finally:
         assistant._routers.pop(key, None)
 

@@ -108,7 +108,7 @@ def test_the_panel_offers_models_efforts_examples_and_a_prompt(setup):
     at, router, _csv = setup
     at.run()
     assert not at.exception
-    assert any(sub.value == "Ask Claude to set up your analysis" for sub in at.subheader)
+    assert any(head.value == "Ask Claude to set up your analysis" for head in at.header)
     model = at.selectbox(key="assistant_model")
     assert model.options == ["CLI default", *MODEL_CHOICES]
     at.button(key="assistant_example_Segment nuclei").click().run()
@@ -262,16 +262,16 @@ def test_the_sidebar_follows_claude_on_other_pages(setup):
     at, router, _csv = setup
     at.session_state["current_page"] = "segmentation"
     at.run()
-    assert not at.subheader  # nothing to show yet
+    assert not at.header  # nothing to show yet
     request = router.session.submit_request("go", model=None, effort=None)
     router.session.claim_next_request()
     router.session.answer_request(request["id"], "Done: proposed two settings.")
     _propose(router)
     at.run()
     assert not at.exception
-    assert any(sub.value == "Claude" for sub in at.subheader)
+    assert any(head.value == "Claude" for head in at.header)
     assert any("Done: proposed two settings." in c.value for c in at.caption)
-    assert any("1 proposed change(s)" in w.value for w in at.warning)
+    assert any("1 change(s) wait on Home" in md.value and "orange-badge" in md.value for md in at.markdown)
 
 
 def test_without_a_project_the_panel_asks_for_one():
@@ -461,7 +461,7 @@ def test_the_claude_window_shows_the_whole_conversation_and_takes_no_navigation(
     assert not at.exception
     assert any(t.value == "Claude for BFS2" for t in at.title)
     assert [md.value for md in at.markdown if md.value.startswith("answer")] == ["answer 0", "answer 1", "answer 2"]
-    assert any("Settings Claude changed (1)" in e.label for e in at.expander)
+    assert any("Settings Claude changed (1)" in e.label for e in at.status)
     assert session.take_navigation() == "segmentation", "only the BFS tab follows Claude's page changes"
     assert not at.chat_input, "the prompt sits under the model and effort pickers, not at the bottom"
     prompt = at.text_area(key="assistant_prompt")
@@ -488,7 +488,7 @@ def test_the_claude_window_lists_adds_and_deletes_notes(setup, tmp_path, monkeyp
     at, _router, root = _open_window(setup)
     saved = add_note(root, "Reuse the crop box from the local file list for the S3 copy.", "project", by="claude")
     at.run()
-    assert any(e.label == "Notes Claude keeps (1)" for e in at.expander)
+    assert any(e.label == "Notes Claude keeps (1)" for e in at.status)
     at.button(key="assistant_note_add").click().run()
     assert any("needs text" in e.value for e in at.error) and len(list_notes(root)) == 1
     at.text_input(key="assistant_note_text").set_value("I always preview two scenes.")

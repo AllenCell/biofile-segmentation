@@ -17,6 +17,7 @@ Usage:
 from __future__ import annotations
 
 from pathlib import Path
+from typing import NamedTuple
 
 import streamlit as st
 
@@ -48,6 +49,7 @@ from .state import (
     sync_widget_state_from_params,
 )
 from .state_manager import sm
+from .ui_kit import advanced_expander, inject_global_css, page_header, section, status_badge
 
 # Also the taskbar/window icon when the launcher opens BFS2 as an app window.
 PAGE_ICON = Path(__file__).with_name("assets") / "bfs2_icon.png"
@@ -61,6 +63,7 @@ def configure_page():
         layout="wide",
         initial_sidebar_state="expanded",
     )
+    inject_global_css()
 
 
 @st.cache_resource
@@ -104,17 +107,66 @@ def _detect_gpu_status() -> tuple[str, str, bool]:
     return torch_status, cupy_status, gpu_available
 
 
+class NavPage(NamedTuple):
+    label: str
+    icon: str
+    page_key: str
+
+
+NAV_GROUPS: tuple[tuple[str, tuple[NavPage, ...]], ...] = (
+    (
+        "Get started",
+        (
+            NavPage("Home", "home", "home"),
+            NavPage("Learn & Examples", "school", "examples"),
+        ),
+    ),
+    (
+        "Analyze",
+        (
+            NavPage("Load Data", "upload_file", "load_data"),
+            NavPage("Preprocess", "auto_fix_high", "preprocessing"),
+            NavPage("Segment", "bubble_chart", "segmentation"),
+            NavPage("Features", "query_stats", "features"),
+            NavPage("Classify", "category", "classification"),
+            NavPage("Track", "route", "tracking"),
+            NavPage("Plugins", "extension", "plugins"),
+            NavPage("Postprocess", "inventory_2", "postprocessing"),
+        ),
+    ),
+    (
+        "Review & automate",
+        (
+            NavPage("Visualize", "visibility", "visualization"),
+            NavPage("Pipeline", "account_tree", "pipeline"),
+            NavPage("Settings", "settings", "settings"),
+        ),
+    ),
+)
+
+
+def nav_button_icon(icon: str, completed: bool) -> str:
+    return ":material/check_circle:" if completed else f":material/{icon}:"
+
+
+def abbreviate_path(path: str, limit: int = 32) -> str:
+    """Keep the tail of a long path, cut at a folder boundary, so it fits the sidebar in two lines."""
+    if len(path) <= limit:
+        return path
+    tail = path[-limit:]
+    cut = min((i for i in (tail.find("/"), tail.find("\\")) if i >= 0), default=-1)
+    return f"...{tail[cut:] if cut >= 0 else tail}"
+
+
 def render_sidebar():
     """Render the sidebar navigation with project management."""
+    if PAGE_ICON.is_file():
+        st.logo(str(PAGE_ICON), size="large")
     with st.sidebar:
-        st.title("BFS2")
+        st.markdown("**BFS2**")
         st.caption("Bioimage Feature Suite 2.0")
 
-        st.divider()
-
         # ==================== PROJECT SETTINGS ====================
-        st.subheader("Project")
-
         # Project root directory - only update if changed
         current_project = get_state("project_root", "project")
 
@@ -131,23 +183,33 @@ def render_sidebar():
         if "sidebar_project_root" not in st.session_state:
             st.session_state["sidebar_project_root"] = current_project
 
-        st.text_input("Project Root", key="sidebar_project_root", help="Directory for all output files")
-        project_root = st.session_state.get("sidebar_project_root", current_project)
-
         # Without a project root, every parameter is read from (and written to) a
         # blank CSV under the install directory. That is indistinguishable from a
         # project whose values happen to be unset, which is how a session ended up
         # reading defaults while appearing to be configured.
         from .params import using_fallback_project_root
 
-        if using_fallback_project_root(project_root):
-            st.warning(
-                "**No project loaded.** Parameters are being read from a scratch file under the "
-                "install directory, not from a project. Voxel sizes, filename pattern and input "
-                "path will all read blank. Set a Project Root above, or import a "
-                "processing_parameters.csv, before configuring Load Data.",
-                icon="⚠️",
+        project_card = st.container(border=True)
+        with project_card:
+            project_summary = st.container()
+            change_project = st.expander(
+                "Change project", expanded=using_fallback_project_root(current_project), icon=":material/folder_open:"
             )
+        with change_project:
+            st.text_input("Project Root", key="sidebar_project_root", help="Directory for all output files")
+        project_root = st.session_state.get("sidebar_project_root", current_project)
+
+        with project_summary:
+            st.markdown(f"**{Path(project_root).name or project_root}**" if project_root else "**No project**")
+            st.caption(abbreviate_path(str(project_root)), help=str(project_root))
+            if using_fallback_project_root(project_root):
+                st.warning(
+                    "**No project loaded.** Parameters are being read from a scratch file under the "
+                    "install directory, not from a project. Voxel sizes, filename pattern and input "
+                    "path will all read blank. Set a Project Root above, or import a "
+                    "processing_parameters.csv, before configuring Load Data.",
+                    icon=":material/warning:",
+                )
         if project_root != current_project:
             set_state("project_root", project_root)
             save_last_project_root(project_root)
@@ -179,7 +241,8 @@ def render_sidebar():
             # prevents navigation buttons from working.
 
         # Browse directory functionality
-        with st.expander("Browse Directory", expanded=False):
+        with change_project:
+            st.caption("Browse folders")
             browse_path = get_state(
                 "browse_dir_path", str(Path(current_project).parent if current_project else Path.cwd())
             )
@@ -190,44 +253,41 @@ def render_sidebar():
                 browse_dir = Path.cwd()
                 set_state("browse_dir_path", str(browse_dir))
 
-            st.caption(f"Current: {browse_dir}")
+            st.caption(f"Current: {abbreviate_path(str(browse_dir))}", help=str(browse_dir))
 
             # Navigation buttons
-            nav_col1, nav_col2 = st.columns(2)
-            with nav_col1:
-                if st.button("↑ Parent", key="browse_parent", width="stretch"):
-                    parent = browse_dir.parent
-                    if parent.exists():
-                        set_state("browse_dir_path", str(parent))
-                        st.rerun()
-            with nav_col2:
-                if st.button("Select This", key="browse_select", type="primary", width="stretch"):
-                    # Use pending value pattern to avoid widget-key error
-                    # The pending value will be applied before the text_input widget on next rerun
-                    set_state("_pending_project_root", str(browse_dir))
-                    # Also update non-widget project_root state now so init_params
-                    # reads the new CSV location (not the previous project's).
-                    set_state("project_root", str(browse_dir))
-                    save_last_project_root(str(browse_dir))
-                    st.session_state.pop("_missing_last_project_root", None)
-                    # Capture before the reset clears it — see the typed-input flow.
-                    carried_file_list = get_state("csv_filepath")
-                    # Clear all project-specific state from previous project
-                    reset_project_state()
-                    # Reinitialize params from the new project location
-                    from .params import ensure_project_dir_synced, init_params, set_param
-
-                    # Pre-empt stale project_root rows in the target CSV,
-                    # mirroring the typed-input flow above.
-                    ensure_project_dir_synced(str(browse_dir), file_list_csv=carried_file_list)
-                    init_params()
-                    set_param("project_root", str(browse_dir), save=True)
-                    # Auto-detect completed stages from the new project directory
-                    restore_completed_stages_from_disk(str(browse_dir))
-                    # Force sync so widget state matches the new project's CSV values
-                    fresh_params = get_params()
-                    sync_widget_state_from_params(fresh_params)
+            if st.button("Parent", key="browse_parent", icon=":material/arrow_upward:", width="stretch"):
+                parent = browse_dir.parent
+                if parent.exists():
+                    set_state("browse_dir_path", str(parent))
                     st.rerun()
+            if st.button("Select This", key="browse_select", type="primary", width="stretch"):
+                # Use pending value pattern to avoid widget-key error
+                # The pending value will be applied before the text_input widget on next rerun
+                set_state("_pending_project_root", str(browse_dir))
+                # Also update non-widget project_root state now so init_params
+                # reads the new CSV location (not the previous project's).
+                set_state("project_root", str(browse_dir))
+                save_last_project_root(str(browse_dir))
+                st.session_state.pop("_missing_last_project_root", None)
+                # Capture before the reset clears it — see the typed-input flow.
+                carried_file_list = get_state("csv_filepath")
+                # Clear all project-specific state from previous project
+                reset_project_state()
+                # Reinitialize params from the new project location
+                from .params import ensure_project_dir_synced, init_params, set_param
+
+                # Pre-empt stale project_root rows in the target CSV,
+                # mirroring the typed-input flow above.
+                ensure_project_dir_synced(str(browse_dir), file_list_csv=carried_file_list)
+                init_params()
+                set_param("project_root", str(browse_dir), save=True)
+                # Auto-detect completed stages from the new project directory
+                restore_completed_stages_from_disk(str(browse_dir))
+                # Force sync so widget state matches the new project's CSV values
+                fresh_params = get_params()
+                sync_widget_state_from_params(fresh_params)
+                st.rerun()
 
             # List subdirectories
             try:
@@ -249,61 +309,68 @@ def render_sidebar():
             except PermissionError:
                 st.warning("Permission denied")
 
-        # Create project directory if needed
-        project_path = Path(project_root)
-        if st.button("Create Project Dir", key="create_proj_btn"):
-            from .params import ensure_project_dir_synced
+            # Create project directory if needed
+            project_path = Path(project_root)
+            if st.button("Create Project Dir", key="create_proj_btn", icon=":material/create_new_folder:"):
+                from .params import ensure_project_dir_synced
 
-            ensure_project_dir_synced(project_root, file_list_csv=get_state("csv_filepath"))
-            st.success(f"Created: {project_path}")
-
-        # Parameters CSV management
-        st.divider()
-        st.subheader("Parameters")
+                ensure_project_dir_synced(project_root, file_list_csv=get_state("csv_filepath"))
+                st.success(f"Created: {project_path}")
 
         # Use configs subfolder for processing_parameters.csv
         configs_path = project_path / "configs"
         params_path = configs_path / "processing_parameters.csv"
 
-        # Import CSV via file uploader (drag & drop support)
-        uploaded_csv = st.file_uploader(
-            "Import Parameters CSV",
-            type=["csv"],
-            key="sidebar_csv_uploader",
-            help="Upload a processing_parameters.csv file (must have Parameter, Value columns)",
-        )
-        if uploaded_csv is not None:
-            # Only process if not already processed
-            upload_key = f"processed_{uploaded_csv.name}_{uploaded_csv.size}"
-            if not get_state(upload_key):
-                try:
-                    import pandas as pd
+        # Parameters CSV management: one collapsed expander so the nav buttons below fit a 1080p sidebar
+        with st.expander("Parameters", icon=":material/tune:"):
+            parameter_actions = st.container()
+            # Import CSV via file uploader (drag & drop support)
+            uploaded_csv = st.file_uploader(
+                "Import Parameters CSV",
+                type=["csv"],
+                key="sidebar_csv_uploader",
+                help="Upload a processing_parameters.csv file (must have Parameter, Value columns)",
+            )
+            if uploaded_csv is not None:
+                # Only process if not already processed
+                upload_key = f"processed_{uploaded_csv.name}_{uploaded_csv.size}"
+                if not get_state(upload_key):
+                    try:
+                        import pandas as pd
 
-                    df = pd.read_csv(uploaded_csv)
+                        df = pd.read_csv(uploaded_csv)
 
-                    # Validate this is a processing_parameters CSV (must have Parameter and Value columns)
-                    required_cols = {"Parameter", "Value"}
-                    if not required_cols.issubset(set(df.columns)):
-                        st.error(
-                            f"Invalid parameters CSV. Must have 'Parameter' and 'Value' columns. "
-                            f"Found: {list(df.columns)[:5]}..."
-                        )
-                    else:
-                        # Ensure configs directory exists
-                        configs_path.mkdir(parents=True, exist_ok=True)
-                        from .params import save_params_csv as save_csv_func
+                        # Validate this is a processing_parameters CSV (must have Parameter and Value columns)
+                        required_cols = {"Parameter", "Value"}
+                        if not required_cols.issubset(set(df.columns)):
+                            st.error(
+                                f"Invalid parameters CSV. Must have 'Parameter' and 'Value' columns. "
+                                f"Found: {list(df.columns)[:5]}..."
+                            )
+                        else:
+                            # Ensure configs directory exists
+                            configs_path.mkdir(parents=True, exist_ok=True)
+                            from .params import save_params_csv as save_csv_func
 
-                        save_csv_func(params_path, df.to_dict(orient="records"))
-                        load_params_csv(str(params_path))
-                        set_state("params_csv_path", str(params_path))
-                        set_state(upload_key, True)
-                        st.success("Parameters imported!")
-                except Exception as e:
-                    st.error(f"Import failed: {e}")
+                            save_csv_func(params_path, df.to_dict(orient="records"))
+                            load_params_csv(str(params_path))
+                            set_state("params_csv_path", str(params_path))
+                            set_state(upload_key, True)
+                            st.success("Parameters imported!")
+                    except Exception as e:
+                        st.error(f"Import failed: {e}")
 
-        col1, col2 = st.columns(2)
-        with col1:
-            if st.button("Load", key="load_csv_btn", help="Load from project folder"):
+        with parameter_actions:
+            action_row = st.container(horizontal=True)
+            with action_row:
+                load_clicked = st.button(
+                    "Load", key="load_csv_btn", help="Load from project folder", icon=":material/folder_open:"
+                )
+                save_clicked = st.button(
+                    "Save", key="save_csv_btn", help="Save to project folder", icon=":material/save:"
+                )
+
+            if load_clicked:
                 # Try configs subfolder first, then project root for backwards compatibility
                 loaded_path = None
                 if params_path.exists():
@@ -321,8 +388,7 @@ def render_sidebar():
                 else:
                     st.warning("No CSV found")
 
-        with col2:
-            if st.button("Save", key="save_csv_btn", help="Save to project folder"):
+            if save_clicked:
                 # Ensure configs directory exists
                 configs_path.mkdir(parents=True, exist_ok=True)
                 # Ensure project_root is saved to the CSV
@@ -332,64 +398,45 @@ def render_sidebar():
                 save_params_csv(str(params_path))
                 st.success("Saved to configs/")
 
-        # Export/download button - check both locations
-        export_path = None
-        if params_path.exists():
-            export_path = params_path
-        elif (project_path / "processing_parameters.csv").exists():
-            export_path = project_path / "processing_parameters.csv"
+            # Export/download button - check both locations
+            export_path = None
+            if params_path.exists():
+                export_path = params_path
+            elif (project_path / "processing_parameters.csv").exists():
+                export_path = project_path / "processing_parameters.csv"
 
-        if export_path:
-            try:
-                st.download_button(
-                    "Export CSV",
-                    data=export_path.read_text(),
-                    file_name="processing_parameters.csv",
-                    mime="text/csv",
-                    key="export_csv_btn",
-                )
-            except Exception:
-                pass
-
-        st.divider()
+            if export_path:
+                with action_row:
+                    try:
+                        st.download_button(
+                            "Export",
+                            data=export_path.read_text(),
+                            file_name="processing_parameters.csv",
+                            mime="text/csv",
+                            key="export_csv_btn",
+                            icon=":material/download:",
+                        )
+                    except Exception:
+                        pass
 
         # ==================== NAVIGATION ====================
-        st.subheader("Navigation")
-
-        # Correct pipeline order
-        pages = [
-            ("Home", "home"),
-            ("Learn & Examples", "examples"),
-            ("Load Data", "load_data"),
-            ("Preprocess", "preprocessing"),
-            ("Segment", "segmentation"),
-            ("Features", "features"),
-            ("Classify", "classification"),
-            ("Track", "tracking"),
-            ("Plugins", "plugins"),
-            ("Postprocess", "postprocessing"),
-            ("Visualize", "visualization"),
-            ("Pipeline", "pipeline"),
-        ]
-
         current_page = get_state("current_page", "home")
 
-        for label, page_key in pages:
-            if page_key == "home":
-                st.caption("Get started")
-            elif page_key == "load_data":
-                st.caption("Analyze")
-            elif page_key == "visualization":
-                st.caption("Review & automate")
-            # Show completion status
-            completed = is_stage_completed(page_key) or is_stage_completed(page_key.replace("_", ""))
-            icon = " [done]" if completed else ""
-            btn_type = "primary" if page_key == current_page else "secondary"
-
-            if st.button(f"{label}{icon}", key=f"nav_{page_key}", type=btn_type):
-                if page_key != current_page:
-                    set_state("current_page", page_key)
-                    st.rerun()
+        for group, pages in NAV_GROUPS:
+            st.caption(group)
+            with st.container(gap="xxsmall"):
+                for label, icon, page_key in pages:
+                    completed = is_stage_completed(page_key) or is_stage_completed(page_key.replace("_", ""))
+                    if st.button(
+                        label,
+                        key=f"nav_{page_key}",
+                        type="primary" if page_key == current_page else "secondary",
+                        icon=nav_button_icon(icon, completed),
+                        width="stretch",
+                    ):
+                        if page_key != current_page:
+                            set_state("current_page", page_key)
+                            st.rerun()
 
         if project_root:
             render_sidebar_jobs(Path(project_root), current_page=current_page)
@@ -397,32 +444,19 @@ def render_sidebar():
 
         st.divider()
 
-        # ==================== STATUS ====================
-        st.subheader("Status")
-
-        # Show completed stages
-        completed_stages = [s for s in STAGES if is_stage_completed(s)]
-
-        if completed_stages:
-            st.success(f"Completed: {len(completed_stages)}/{len(STAGES)}")
-            for stage in completed_stages:
-                st.caption(f"[done] {stage.title()}")
-        else:
-            st.info("No stages completed")
-
-        # GPU status
-        st.divider()
+        # ==================== SYSTEM ====================
+        st.caption("System")
+        completed_count = sum(1 for stage in STAGES if is_stage_completed(stage))
         torch_status, cupy_status, gpu_available = _detect_gpu_status()
-
-        if gpu_available:
-            st.success("GPU: Available")
-        else:
-            st.warning("GPU: Not available")
+        with st.container(horizontal=True):
+            status_badge(
+                f"{completed_count}/{len(STAGES)} stages",
+                "success" if completed_count == len(STAGES) else "info" if completed_count else "neutral",
+            )
+            status_badge("GPU available" if gpu_available else "No GPU", "success" if gpu_available else "neutral")
         st.caption(torch_status)
         st.caption(cupy_status)
 
-        # Version info
-        st.divider()
         try:
             from bfs2 import __version__
 
@@ -433,8 +467,11 @@ def render_sidebar():
 
 def render_home_page():
     """Render the home page."""
-    st.title("From microscopy images to measurable biology")
-    st.write("BFS2 · Restore images, segment cells, and explore their shape, behavior and organization.")
+    page_header(
+        "Home",
+        subtitle="From microscopy images to measurable biology: restore images, segment cells, and explore "
+        "their shape, behavior and organization.",
+    )
 
     params = get_params()
     project_root = get_state("project_root", "")
@@ -471,7 +508,7 @@ def render_home_page():
 
     render_assistant_panel()
 
-    st.subheader("What would you like to do?")
+    section("What would you like to do?")
     data_col, examples_col, results_col = st.columns(3)
     with data_col, st.container(border=True):
         st.subheader("Analyze your images")
@@ -492,9 +529,9 @@ def render_home_page():
             set_state("current_page", "visualization")
             st.rerun()
 
-    st.subheader("Featured workflow")
+    section("Featured workflow")
     with st.container(border=True):
-        st.markdown("### Measure 3D spheroid wall thickness")
+        st.subheader("Measure 3D spheroid wall thickness")
         st.write("Follow a spheroid from image restoration and cell segmentation to shell and lumen measurements.")
         st.caption("3D · Written guide · Downloadable example bundle awaiting validation")
         st.link_button(
@@ -517,7 +554,7 @@ def render_home_page():
     debug_mode = get_param(params, "debug_mode", False)
 
     if debug_mode:
-        with st.expander("Debug: Auto-Reload Settings", expanded=False):
+        with advanced_expander("Debug: Auto-Reload Settings"):
             st.caption("Quickly reload previous parameter and filelist CSVs during debugging")
 
             sm.checkbox(
@@ -586,22 +623,22 @@ def render_home_page():
 
 def render_settings_page():
     """Render settings page."""
-    st.title("Settings")
+    page_header("Settings")
 
-    st.subheader("GPU Settings")
+    section("GPU Settings")
     st.checkbox(
         "Enable GPU acceleration",
         value=True,
     )
 
-    st.subheader("Logging")
+    section("Logging")
     st.selectbox(
         "Log level",
         ["DEBUG", "INFO", "WARNING", "ERROR"],
         index=1,
     )
 
-    st.subheader("Output")
+    section("Output")
     st.selectbox(
         "Default feature output format",
         ["parquet", "csv"],

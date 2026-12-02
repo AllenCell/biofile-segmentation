@@ -8,6 +8,7 @@ for creating publication-ready visualizations.
 from __future__ import annotations
 
 import glob
+import hashlib
 import json
 import math
 from dataclasses import replace
@@ -38,6 +39,7 @@ from ..params import get_param, get_params, set_param
 from ..perf_helpers import dir_mtime_token, quick_preview_bounds
 from ..state import get_state
 from ..state_manager import sm
+from ..ui_kit import media_frame, page_header, section, subsection
 
 
 def _positive_float(value: object) -> float | None:
@@ -628,7 +630,9 @@ def resolve_project_root(raw: object) -> Path:
 
 def render_visualize_page():
     """Render the Visualization page."""
-    st.subheader("Visualization")
+    page_header(
+        "Visualize", subtitle="Inspect images and masks in napari, preview slices, and export figures and movies."
+    )
 
     params = get_params()
     # Resolve here, once: every tab globs the project tree, and the export
@@ -661,7 +665,7 @@ def render_visualize_page():
 
 def render_napari_tab(params: dict, project_root: Path):
     """Render Napari viewer tab."""
-    st.markdown("### Launch Napari Viewer")
+    section("Launch Napari Viewer")
     st.caption("Uses the BFS2 visualization module with position selector and track filter widgets")
 
     # ==================== DATA SOURCE TYPE ====================
@@ -741,7 +745,7 @@ def render_napari_tab(params: dict, project_root: Path):
                 st.error(f"Error scanning network path: {e}")
 
     # ==================== DATA SOURCES ====================
-    st.markdown("**Data Sources**")
+    subsection("Data Sources")
     col_src1, col_src2 = st.columns(2)
 
     def _is_zarr_option(name: str) -> bool:
@@ -940,7 +944,7 @@ def render_napari_tab(params: dict, project_root: Path):
     annotation_classes = ""
 
     if enable_annotations:
-        st.markdown("**Annotation Template**")
+        subsection("Annotation Template")
 
         # Clear any previously-selected annotation file; only the "Load from
         # Annotation File" source below re-sets it. This is read by the Data
@@ -1039,7 +1043,7 @@ def render_napari_tab(params: dict, project_root: Path):
 
             current_shortcuts = generate_shortcuts(st.session_state.viz_custom_class_list)
 
-            st.markdown("**Edit Classes:**")
+            subsection("Edit Classes")
 
             # Show classes with remove buttons
             classes_to_remove = []
@@ -1049,7 +1053,7 @@ def render_napari_tab(params: dict, project_root: Path):
                     shortcut = current_shortcuts.get(cls_name, "")
                     st.text(f"  [{shortcut}] {cls_name}" if shortcut else f"  [ ] {cls_name}")
                 with col_rm:
-                    if st.button("✕", key=f"viz_remove_{i}", help=f"Remove {cls_name}"):
+                    if st.button("", key=f"viz_remove_{i}", icon=":material/close:", help=f"Remove {cls_name}"):
                         classes_to_remove.append(cls_name)
 
             for cls in classes_to_remove:
@@ -1079,7 +1083,7 @@ def render_napari_tab(params: dict, project_root: Path):
             shortcuts = current_shortcuts
 
         # ==================== SAVE TEMPLATE ====================
-        st.markdown("**Save Annotation Template**")
+        subsection("Save Annotation Template")
         col_save1, col_save2, col_save3 = st.columns([2, 1, 1])
 
         with col_save1:
@@ -1122,7 +1126,7 @@ def render_napari_tab(params: dict, project_root: Path):
                     st.warning("No classes defined to save")
 
         # Display all classes with shortcuts
-        st.markdown("**Annotation Classes & Keyboard Shortcuts:**")
+        subsection("Annotation Classes & Keyboard Shortcuts")
         num_cols = min(3, len(class_names)) if class_names else 1
         cols = st.columns(num_cols)
         for i, cls_name in enumerate(class_names):
@@ -1136,7 +1140,7 @@ def render_napari_tab(params: dict, project_root: Path):
         st.caption(f"Total: {len(class_names)} classes. Press the shortcut key in Napari to quickly assign a class.")
 
         # Annotation file settings
-        st.markdown("**Annotation File Settings**")
+        subsection("Annotation File Settings")
         col_ann1, col_ann2 = st.columns(2)
 
         with col_ann1:
@@ -1160,7 +1164,7 @@ def render_napari_tab(params: dict, project_root: Path):
         set_param("viz_custom_classes", annotation_classes, save=True)
 
         # ==================== EXPORT ANNOTATIONS FOR TRAINING ====================
-        st.markdown("**Export Annotations for Classifier Training**")
+        subsection("Export Annotations for Classifier Training")
         st.caption("Export annotations in normalized format compatible with classification training")
 
         col_exp1, col_exp2 = st.columns(2)
@@ -1311,7 +1315,7 @@ def render_napari_tab(params: dict, project_root: Path):
 
 def render_preview_tab(params: dict, project_root: Path):
     """Render quick preview tab."""
-    st.markdown("### Quick Preview")
+    section("Quick Preview")
     st.info("View 2D slices without launching Napari")
 
     available_data = get_available_data(params, project_root)
@@ -1391,11 +1395,17 @@ def render_preview_tab(params: dict, project_root: Path):
 
         if st.button("Load Preview", width="stretch"):
             render_preview_image(source_path, source_type, z_slice, channel, timepoint, show_colorbar, use_log_scale)
+        else:
+            last_preview = st.session_state.get(_PREVIEW_STATE_KEY)
+            if last_preview and last_preview["signature"] == _preview_signature(
+                source_path, z_slice, channel, timepoint, use_log_scale
+            ):
+                _show_preview(last_preview["image"], last_preview["caption"], last_preview["detail"])
 
 
 def render_export_tab(params: dict, project_root: Path):
     """Render export options tab."""
-    st.markdown("### Export Visualizations")
+    section("Export Visualizations")
 
     available_data = get_available_data(params, project_root)
 
@@ -1492,7 +1502,7 @@ def render_export_tab(params: dict, project_root: Path):
 
 def render_figures_tab(params: dict, project_root: Path):
     """Render publication figures tab."""
-    st.markdown("### Publication Figures")
+    section("Publication Figures")
 
     figure_type_options = [
         "Cell Count Over Time",
@@ -1581,6 +1591,10 @@ def render_figures_tab(params: dict, project_root: Path):
 
     if st.button("Generate Figure", type="primary", width="stretch"):
         generate_figure(figure_type, params, project_root)
+    else:
+        last_figure = st.session_state.get(_FIGURE_STATE_KEY)
+        if last_figure and last_figure["signature"] == _figure_signature(figure_type, params, project_root):
+            _show_generated_figure(last_figure["fig"], last_figure["saved_to"])
 
 
 # ==================== HELPER FUNCTIONS ====================
@@ -1694,7 +1708,7 @@ def get_formats_for_type(export_type: str) -> list:
 
 def render_max_projection_options(params: dict):
     """Render max projection export options."""
-    st.markdown("#### Max Projection Options")
+    subsection("Max Projection Options")
 
     col1, col2 = st.columns(2)
 
@@ -1734,7 +1748,7 @@ def render_max_projection_options(params: dict):
 
 def render_zstack_movie_options(params: dict):
     """Render Z-stack movie options."""
-    st.markdown("#### Z-Stack Movie Options")
+    subsection("Z-Stack Movie Options")
 
     col1, col2 = st.columns(2)
 
@@ -1765,7 +1779,7 @@ def render_zstack_movie_options(params: dict):
 
 def render_track_overlay_options(params: dict):
     """Render track overlay video options."""
-    st.markdown("#### Track Overlay Options")
+    subsection("Track Overlay Options")
 
     col1, col2 = st.columns(2)
 
@@ -1805,7 +1819,7 @@ def render_track_overlay_options(params: dict):
 
 def render_feature_heatmap_options(params: dict, project_root: Path):
     """Render feature heatmap options."""
-    st.markdown("#### Feature Heatmap Options")
+    subsection("Feature Heatmap Options")
 
     # Try to load feature names
     feature_names = []
@@ -1875,7 +1889,7 @@ def render_feature_heatmap_options(params: dict, project_root: Path):
 
 def render_montage_options(params: dict):
     """Render montage options."""
-    st.markdown("#### Montage Options")
+    subsection("Montage Options")
 
     col1, col2 = st.columns(2)
 
@@ -1910,7 +1924,7 @@ def render_montage_options(params: dict):
 
 def render_timepoint_series_options(params: dict):
     """Render timepoint series options."""
-    st.markdown("#### Timepoint Series Options")
+    subsection("Timepoint Series Options")
 
     col1, col2 = st.columns(2)
 
@@ -1935,7 +1949,7 @@ def render_timepoint_series_options(params: dict):
 
 def render_cell_count_figure_options(params: dict):
     """Render cell count figure options."""
-    st.markdown("#### Cell Count Options")
+    subsection("Cell Count Options")
 
     col1, col2 = st.columns(2)
 
@@ -1958,7 +1972,7 @@ def render_cell_count_figure_options(params: dict):
 
 def render_track_stats_figure_options(params: dict):
     """Render track statistics figure options."""
-    st.markdown("#### Track Statistics Options")
+    subsection("Track Statistics Options")
 
     track_metrics_options = ["track_length", "displacement", "velocity", "msd", "directionality"]
     sm.multiselect(
@@ -1971,7 +1985,7 @@ def render_track_stats_figure_options(params: dict):
 
 def render_feature_dist_figure_options(params: dict, project_root: Path):
     """Render feature distribution figure options."""
-    st.markdown("#### Feature Distribution Options")
+    subsection("Feature Distribution Options")
 
     # Load feature names if possible
     feature_names = []
@@ -2033,7 +2047,7 @@ def render_feature_dist_figure_options(params: dict, project_root: Path):
 
 def render_classification_figure_options(params: dict):
     """Render classification figure options."""
-    st.markdown("#### Classification Summary Options")
+    subsection("Classification Summary Options")
 
     class_plot_options = ["pie", "bar", "stacked_bar", "confusion_matrix"]
     sm.selectbox(
@@ -2046,7 +2060,7 @@ def render_classification_figure_options(params: dict):
 
 def render_spatial_figure_options(params: dict):
     """Render spatial distribution figure options."""
-    st.markdown("#### Spatial Distribution Options")
+    subsection("Spatial Distribution Options")
 
     spatial_proj_options = ["xy", "xz", "yz", "3d"]
     sm.selectbox(
@@ -2708,10 +2722,30 @@ napari.run()
         st.error(f"Failed to launch Napari subprocess: {e}")
 
 
+_PREVIEW_STATE_KEY = "viz_preview_last"
+
+
+def _preview_signature(source_path: str, z_slice: int, channel: int, timepoint: int, use_log: bool) -> tuple:
+    """Everything the slice depends on, including when the source was last written."""
+    try:
+        written = Path(source_path).stat().st_mtime_ns
+    except OSError:
+        written = None
+    return (str(source_path), written, z_slice, channel, timepoint, use_log)
+
+
+def _show_preview(image: np.ndarray, caption: str, detail: str) -> None:
+    with media_frame("viz_preview"):
+        st.image(image)
+    st.caption(f"{caption} | {detail}")
+
+
 def render_preview_image(
     source_path: str, source_type: str, z_slice: int, channel: int, timepoint: int, show_colorbar: bool, use_log: bool
 ):
     """Render a 2D preview image."""
+    # A failed render must not let the next rerun redraw the previous slice as if it were this one.
+    st.session_state.pop(_PREVIEW_STATE_KEY, None)
     try:
         import numpy as np
 
@@ -2759,8 +2793,16 @@ def render_preview_image(
             (slice_data - slice_data.min()) / (slice_data.max() - slice_data.min() + 1e-8) * 255
         ).astype(np.uint8)
 
-        st.image(slice_normalized, caption=f"Z={z_slice}, C={channel}, T={timepoint}")
-        st.caption(f"Shape: {data.shape} | Slice range: [{slice_data.min():.1f}, {slice_data.max():.1f}]")
+        caption = f"Z={z_slice}, C={channel}, T={timepoint}"
+        detail = f"Shape: {data.shape} | Slice range: [{slice_data.min():.1f}, {slice_data.max():.1f}]"
+        # Kept so resizing the frame (a rerun) redraws the slice instead of dropping it.
+        st.session_state[_PREVIEW_STATE_KEY] = {
+            "signature": _preview_signature(source_path, z_slice, channel, timepoint, use_log),
+            "image": slice_normalized,
+            "caption": caption,
+            "detail": detail,
+        }
+        _show_preview(slice_normalized, caption, detail)
 
     except ImportError:
         st.error("tifffile not installed. Install with: pip install tifffile")
@@ -3949,8 +3991,80 @@ def export_timepoint_series(request: TimepointSeriesExportRequest) -> None:
     st.info(f"Exported {len(indices)} frames to: {output_dir}")
 
 
+_FIGURE_STATE_KEY = "viz_figure_last"
+
+
+def _figure_signature(figure_type: str, params: dict, project_root: Path) -> str:
+    """Hash of the figure type, project, every parameter and the analysis outputs it reads.
+
+    Changing any option, or rerunning features or tracking, hides the stale figure.
+    """
+    payload = json.dumps(
+        {
+            "type": figure_type,
+            "root": str(project_root),
+            "params": params,
+            "inputs": {
+                "features": dir_mtime_token(project_root / "features"),
+                "tracked": dir_mtime_token(project_root / "tracked"),
+            },
+        },
+        sort_keys=True,
+        default=str,
+    )
+    return hashlib.sha1(payload.encode("utf-8")).hexdigest()
+
+
+_DARK_FIGURE_TEXT = "#E2E8F0"
+_DARK_FIGURE_PANEL = "#0F1D3A"
+
+
+def _dark_screen_copy(fig):
+    """Return a recoloured deep copy of ``fig`` that reads on the dark theme.
+
+    Only the on-screen copy is recoloured; the exported PNG is written from the untouched figure.
+    """
+    import copy
+
+    from matplotlib.colors import to_hex
+
+    screen = copy.deepcopy(fig)
+    screen.set_facecolor(_DARK_FIGURE_PANEL)
+    for ax in screen.axes:
+        ax.set_facecolor(_DARK_FIGURE_PANEL)
+        for spine in ax.spines.values():
+            spine.set_color(_DARK_FIGURE_TEXT)
+        ax.tick_params(which="both", colors=_DARK_FIGURE_TEXT)
+        ax.xaxis.label.set_color(_DARK_FIGURE_TEXT)
+        ax.yaxis.label.set_color(_DARK_FIGURE_TEXT)
+        ax.title.set_color(_DARK_FIGURE_TEXT)
+        for text in ax.texts:
+            if to_hex(text.get_color()) == "#000000":
+                text.set_color(_DARK_FIGURE_TEXT)
+        legend = ax.get_legend()
+        if legend is not None:
+            legend.get_frame().set(facecolor=_DARK_FIGURE_PANEL, edgecolor=_DARK_FIGURE_TEXT)
+            legend.get_title().set_color(_DARK_FIGURE_TEXT)
+            for text in legend.get_texts():
+                text.set_color(_DARK_FIGURE_TEXT)
+    for text in screen.texts:
+        text.set_color(_DARK_FIGURE_TEXT)
+    return screen
+
+
+def _show_generated_figure(fig, saved_to: Path) -> None:
+    try:
+        dark = st.context.theme.type == "dark"
+    except Exception:  # noqa: BLE001 - theme is unavailable outside a browser session
+        dark = False
+    with media_frame("viz_figure"):
+        st.pyplot(_dark_screen_copy(fig) if dark else fig)
+    st.success(f"Figure saved to: {saved_to}")
+
+
 def generate_figure(figure_type: str, params: dict, project_root: Path):
     """Generate publication figure with user-specified settings."""
+    st.session_state.pop(_FIGURE_STATE_KEY, None)
     with st.spinner(f"Generating {figure_type} figure..."):
         try:
             import matplotlib.pyplot as plt
@@ -3976,15 +4090,20 @@ def generate_figure(figure_type: str, params: dict, project_root: Path):
                 )
 
             plt.tight_layout()
-            st.pyplot(fig)
 
             # Save figure
             save_path = project_root / "figures" / f"{figure_type.lower().replace(' ', '_')}.png"
             save_path.parent.mkdir(parents=True, exist_ok=True)
             fig.savefig(str(save_path), dpi=dpi, bbox_inches="tight")
-            st.success(f"Figure saved to: {save_path}")
-
             plt.close(fig)
+
+            # Kept so resizing the frame (a rerun) redraws the figure instead of dropping it.
+            st.session_state[_FIGURE_STATE_KEY] = {
+                "signature": _figure_signature(figure_type, params, project_root),
+                "fig": fig,
+                "saved_to": save_path,
+            }
+            _show_generated_figure(fig, save_path)
 
         except ImportError as e:
             st.error(f"Missing dependency: {e}. Install with: pip install matplotlib")
