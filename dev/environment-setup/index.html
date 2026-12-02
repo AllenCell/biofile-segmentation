@@ -798,6 +798,8 @@
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/40x-spinning-disk-seg-track/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/40x-spinning-disk-seg-track/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/40x-spinning-disk-seg-track/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/40x-spinning-disk-seg-track/#sample-expectations">Sample expectations</a>
@@ -866,6 +868,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#sample-expectations">Sample expectations</a>
@@ -926,6 +930,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-cell/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-cell/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-cell/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-cell/#sample-expectations">Sample expectations</a>
@@ -982,6 +988,8 @@
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/lls-seg-track/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/lls-seg-track/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/lls-seg-track/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/lls-seg-track/#sample-expectations">Sample expectations</a>
@@ -1026,6 +1034,8 @@
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/seg-cell-sorting-plugin/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/seg-cell-sorting-plugin/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/seg-cell-sorting-plugin/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/seg-cell-sorting-plugin/#sample-expectations">Sample expectations</a>
@@ -1050,6 +1060,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/3d-spheroid-thickness-pipeline/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/3d-spheroid-thickness-pipeline/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/3d-spheroid-thickness-pipeline/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/3d-spheroid-thickness-pipeline/#sample-expectations">Sample expectations</a>
@@ -1071,6 +1083,8 @@
                 <li class="toctree-l2"><a class="reference internal" href="../workflows/training/tune-grid-search/">Pipeline tuning (grid search)</a>
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/tune-grid-search/#what-this-recipe-gives-you">What this recipe gives you</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/tune-grid-search/#run-the-published-example">Run the published example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/tune-grid-search/#follow-along-example">Follow-along example</a>
     </li>
@@ -3770,8 +3784,8 @@ step if you don't use organelle/structure segmentation.</p>
 <a id="__codelineno-25-3" name="__codelineno-25-3" href="#__codelineno-25-3"></a><span class="c1"># Uninstall existing</span>
 <a id="__codelineno-25-4" name="__codelineno-25-4" href="#__codelineno-25-4"></a>pip<span class="w"> </span>uninstall<span class="w"> </span>torch<span class="w"> </span>torchvision
 <a id="__codelineno-25-5" name="__codelineno-25-5" href="#__codelineno-25-5"></a>
-<a id="__codelineno-25-6" name="__codelineno-25-6" href="#__codelineno-25-6"></a><span class="c1"># Reinstall with CUDA 13.2 (default — R580+ drivers, Blackwell-optimized)</span>
-<a id="__codelineno-25-7" name="__codelineno-25-7" href="#__codelineno-25-7"></a>pip3<span class="w"> </span>install<span class="w"> </span><span class="nv">torch</span><span class="o">==</span><span class="m">2</span>.14.1<span class="w"> </span><span class="nv">torchvision</span><span class="o">==</span><span class="m">0</span>.29.1<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu132
+<a id="__codelineno-25-6" name="__codelineno-25-6" href="#__codelineno-25-6"></a><span class="c1"># Reinstall with CUDA 13.4 (R580+ drivers)</span>
+<a id="__codelineno-25-7" name="__codelineno-25-7" href="#__codelineno-25-7"></a>pip3<span class="w"> </span>install<span class="w"> </span><span class="nv">torch</span><span class="o">==</span><span class="m">2</span>.15.0<span class="w"> </span><span class="nv">torchvision</span><span class="o">==</span><span class="m">0</span>.29.2<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu134
 <a id="__codelineno-25-8" name="__codelineno-25-8" href="#__codelineno-25-8"></a>
 <a id="__codelineno-25-9" name="__codelineno-25-9" href="#__codelineno-25-9"></a><span class="c1"># Verify</span>
 <a id="__codelineno-25-10" name="__codelineno-25-10" href="#__codelineno-25-10"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import torch; print(torch.cuda.is_available())"</span>
@@ -3780,12 +3794,10 @@ step if you don't use organelle/structure segmentation.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a><span class="c1"># Check driver version (the toolkit ships with the wheel)</span>
 <a id="__codelineno-26-2" name="__codelineno-26-2" href="#__codelineno-26-2"></a>nvidia-smi<span class="w"> </span>--query-gpu<span class="o">=</span>driver_version<span class="w"> </span>--format<span class="o">=</span>csv,noheader
 <a id="__codelineno-26-3" name="__codelineno-26-3" href="#__codelineno-26-3"></a>
-<a id="__codelineno-26-4" name="__codelineno-26-4" href="#__codelineno-26-4"></a><span class="c1"># Pick the wheel index based on driver major version:</span>
-<a id="__codelineno-26-5" name="__codelineno-26-5" href="#__codelineno-26-5"></a><span class="c1"># - R580+ → cu132 (default; full Blackwell perf for Cellpose 4)</span>
-<a id="__codelineno-26-6" name="__codelineno-26-6" href="#__codelineno-26-6"></a>pip3<span class="w"> </span>install<span class="w"> </span><span class="nv">torch</span><span class="o">==</span><span class="m">2</span>.14.1<span class="w"> </span><span class="nv">torchvision</span><span class="o">==</span><span class="m">0</span>.29.1<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu132
-<a id="__codelineno-26-7" name="__codelineno-26-7" href="#__codelineno-26-7"></a><span class="c1"># - R570-R579 → cu130 (fallback)</span>
-<a id="__codelineno-26-8" name="__codelineno-26-8" href="#__codelineno-26-8"></a>pip3<span class="w"> </span>install<span class="w"> </span><span class="nv">torch</span><span class="o">==</span><span class="m">2</span>.14.1<span class="w"> </span><span class="nv">torchvision</span><span class="o">==</span><span class="m">0</span>.29.1<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu130
-<a id="__codelineno-26-9" name="__codelineno-26-9" href="#__codelineno-26-9"></a><span class="c1"># - Older → upgrade the driver first; CUDA 12.x is no longer supported.</span>
+<a id="__codelineno-26-4" name="__codelineno-26-4" href="#__codelineno-26-4"></a><span class="c1"># R580+ runs the cu134 build (CUDA 13.x minor version compatibility, so an R580</span>
+<a id="__codelineno-26-5" name="__codelineno-26-5" href="#__codelineno-26-5"></a><span class="c1"># driver that reports CUDA 13.0 is fine):</span>
+<a id="__codelineno-26-6" name="__codelineno-26-6" href="#__codelineno-26-6"></a>pip3<span class="w"> </span>install<span class="w"> </span><span class="nv">torch</span><span class="o">==</span><span class="m">2</span>.15.0<span class="w"> </span><span class="nv">torchvision</span><span class="o">==</span><span class="m">0</span>.29.2<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu134
+<a id="__codelineno-26-7" name="__codelineno-26-7" href="#__codelineno-26-7"></a><span class="c1"># Older → upgrade the driver first; CUDA 12.x drivers are not supported.</span>
 </code></pre></div></p>
 <hr />
 <h2 id="advanced-configuration">Advanced Configuration<a class="headerlink" href="#advanced-configuration" title="Permanent link">&para;</a></h2>
@@ -3863,7 +3875,7 @@ installs.</p>
 <a id="__codelineno-31-14" name="__codelineno-31-14" href="#__codelineno-31-14"></a><span class="w">      </span><span class="c1"># The pyside6 extra selects napari's LGPL Qt binding; plain `napari`</span>
 <a id="__codelineno-31-15" name="__codelineno-31-15" href="#__codelineno-31-15"></a><span class="w">      </span><span class="c1"># ships none, and napari[all]/napari[pyqt] would pull GPL-3.0 PyQt6.</span>
 <a id="__codelineno-31-16" name="__codelineno-31-16" href="#__codelineno-31-16"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">napari[pyside6]&gt;=0.9,&lt;0.10</span>
-<a id="__codelineno-31-17" name="__codelineno-31-17" href="#__codelineno-31-17"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">PySide6&gt;=6.10,!=6.11.0,!=6.11.1,&lt;6.12</span>
+<a id="__codelineno-31-17" name="__codelineno-31-17" href="#__codelineno-31-17"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">PySide6&gt;=6.10,!=6.11.0,!=6.11.1,&lt;=6.11.2</span>
 </code></pre></div>
 <h3 id="installenvironmentsenvironment-bfs2-gpuyml">install/environments/environment-bfs2-gpu.yml<a class="headerlink" href="#installenvironmentsenvironment-bfs2-gpuyml" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">bfs2-gpu</span>
@@ -3875,15 +3887,13 @@ installs.</p>
 <a id="__codelineno-32-7" name="__codelineno-32-7" href="#__codelineno-32-7"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">numpy&gt;=2.4,&lt;3</span>
 <a id="__codelineno-32-8" name="__codelineno-32-8" href="#__codelineno-32-8"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pip</span>
 <a id="__codelineno-32-9" name="__codelineno-32-9" href="#__codelineno-32-9"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">pip</span><span class="p">:</span>
-<a id="__codelineno-32-10" name="__codelineno-32-10" href="#__codelineno-32-10"></a><span class="w">      </span><span class="c1"># torch/torchvision come from the CUDA 13.2 wheel index (R580+ drivers).</span>
-<a id="__codelineno-32-11" name="__codelineno-32-11" href="#__codelineno-32-11"></a><span class="w">      </span><span class="c1"># environment-bfs2-gpu-cu130.yml is the same file against cu130, for</span>
-<a id="__codelineno-32-12" name="__codelineno-32-12" href="#__codelineno-32-12"></a><span class="w">      </span><span class="c1"># R570-R579 drivers.</span>
-<a id="__codelineno-32-13" name="__codelineno-32-13" href="#__codelineno-32-13"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">--extra-index-url https://download.pytorch.org/whl/cu132</span>
-<a id="__codelineno-32-14" name="__codelineno-32-14" href="#__codelineno-32-14"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cupy-cuda13x&gt;=14.2,&lt;15</span><span class="w">     </span><span class="c1"># GPU acceleration (CUDA 13.x)</span>
-<a id="__codelineno-32-15" name="__codelineno-32-15" href="#__codelineno-32-15"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cellpose&gt;=4.2.1.1,&lt;5</span>
-<a id="__codelineno-32-16" name="__codelineno-32-16" href="#__codelineno-32-16"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">streamlit&gt;=1.62</span>
-<a id="__codelineno-32-17" name="__codelineno-32-17" href="#__codelineno-32-17"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">napari[pyside6]&gt;=0.9,&lt;0.10</span>
-<a id="__codelineno-32-18" name="__codelineno-32-18" href="#__codelineno-32-18"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">PySide6&gt;=6.10,!=6.11.0,!=6.11.1,&lt;6.12</span>
+<a id="__codelineno-32-10" name="__codelineno-32-10" href="#__codelineno-32-10"></a><span class="w">      </span><span class="c1"># torch/torchvision come from the CUDA 13.4 wheel index (R580+ drivers).</span>
+<a id="__codelineno-32-11" name="__codelineno-32-11" href="#__codelineno-32-11"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">--extra-index-url https://download.pytorch.org/whl/cu134</span>
+<a id="__codelineno-32-12" name="__codelineno-32-12" href="#__codelineno-32-12"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cupy-cuda13x&gt;=14.2,&lt;15</span><span class="w">     </span><span class="c1"># GPU acceleration (CUDA 13.x)</span>
+<a id="__codelineno-32-13" name="__codelineno-32-13" href="#__codelineno-32-13"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cellpose&gt;=4.2.1.1,&lt;5</span>
+<a id="__codelineno-32-14" name="__codelineno-32-14" href="#__codelineno-32-14"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">streamlit&gt;=1.62</span>
+<a id="__codelineno-32-15" name="__codelineno-32-15" href="#__codelineno-32-15"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">napari[pyside6]&gt;=0.9,&lt;0.10</span>
+<a id="__codelineno-32-16" name="__codelineno-32-16" href="#__codelineno-32-16"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">PySide6&gt;=6.10,!=6.11.0,!=6.11.1,&lt;=6.11.2</span>
 </code></pre></div>
 <hr />
 <h2 id="best-practices">Best Practices<a class="headerlink" href="#best-practices" title="Permanent link">&para;</a></h2>

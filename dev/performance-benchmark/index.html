@@ -798,6 +798,8 @@
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/40x-spinning-disk-seg-track/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/40x-spinning-disk-seg-track/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/40x-spinning-disk-seg-track/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/40x-spinning-disk-seg-track/#sample-expectations">Sample expectations</a>
@@ -866,6 +868,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#sample-expectations">Sample expectations</a>
@@ -926,6 +930,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-cell/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-cell/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-cell/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-cell/#sample-expectations">Sample expectations</a>
@@ -982,6 +988,8 @@
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/lls-seg-track/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/lls-seg-track/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/lls-seg-track/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/lls-seg-track/#sample-expectations">Sample expectations</a>
@@ -1026,6 +1034,8 @@
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/seg-cell-sorting-plugin/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/seg-cell-sorting-plugin/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/seg-cell-sorting-plugin/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/seg-cell-sorting-plugin/#sample-expectations">Sample expectations</a>
@@ -1050,6 +1060,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/3d-spheroid-thickness-pipeline/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/3d-spheroid-thickness-pipeline/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/3d-spheroid-thickness-pipeline/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/3d-spheroid-thickness-pipeline/#sample-expectations">Sample expectations</a>
@@ -1071,6 +1083,8 @@
                 <li class="toctree-l2"><a class="reference internal" href="../workflows/training/tune-grid-search/">Pipeline tuning (grid search)</a>
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/tune-grid-search/#what-this-recipe-gives-you">What this recipe gives you</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/tune-grid-search/#run-the-published-example">Run the published example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/tune-grid-search/#follow-along-example">Follow-along example</a>
     </li>
@@ -4088,7 +4102,10 @@ experiences on a first run.</p>
   table as the evidence.</li>
 <li><strong>Kept but redundant under TensorRT:</strong> <code>seg_use_bfloat16</code> is the best
   PyTorch-only lever (1.8×, −18% VRAM) but adds nothing once TensorRT is on,
-  and nothing at all for CP3 denoise.</li>
+  and nothing at all for CP3 denoise. It is off by default because its masks
+  differ from fp32 and TensorRT ones on dim stacks (100 nuclei where both find
+  113 on a raw low-irradiance H2B stack); TensorRT engines are always built from
+  the fp32 checkpoint whatever it is set to.</li>
 </ul>
 <h2 id="prerequisites-for-tensorrt">Prerequisites for TensorRT<a class="headerlink" href="#prerequisites-for-tensorrt" title="Permanent link">&para;</a></h2>
 <ul>

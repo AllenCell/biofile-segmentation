@@ -19,7 +19,7 @@ seg_nuclei_method,3d_flows,segment,"Nuclei segmentation method: 2d_stitched, 3d_
 seg_nuclei_input_source,Raw (no preprocessing),segment,Input source for nuclei segmentation (denoised for fluorescent)
 seg_nuclei_min_size,100,segment,Nuclei minimum size (voxels)
 seg_use_denoised,False,segment,Segment from denoised outputs when available
-feat_cp_enabled,True,features,Enable CellProfiler measurements
+feat_cp_enabled,False,features,Enable CellProfiler measurements
 cp_enable_intensity,True,features,"CP: Intensity statistics (mean, std, quartiles)"
 cp_enable_sizeshape,True,features,CP: Size and shape morphology
 cp_enable_texture,False,features,CP: Haralick texture (GLCM) - slow
@@ -34,3 +34,5 @@ track_min_length,1,track,Minimum track length (frames); 1=disabled
 track_anisotropy,True,track,Enable anisotropy correction
 track_allow_division,True,track,Enable tracking of dividing cells
 track_output_format,csv,track,"Output format: parquet, csv, hdf5"
+seg_roi_source_channel_index,1,segment,Channel index for ROI detection
+feat_gpu_slots,1,features,Concurrent GPU slots

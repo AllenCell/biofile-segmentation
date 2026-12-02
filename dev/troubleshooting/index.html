@@ -798,6 +798,8 @@
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/40x-spinning-disk-seg-track/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/40x-spinning-disk-seg-track/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/40x-spinning-disk-seg-track/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/40x-spinning-disk-seg-track/#sample-expectations">Sample expectations</a>
@@ -866,6 +868,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#sample-expectations">Sample expectations</a>
@@ -926,6 +930,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-cell/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-cell/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-cell/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-cell/#sample-expectations">Sample expectations</a>
@@ -982,6 +988,8 @@
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/lls-seg-track/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/lls-seg-track/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/lls-seg-track/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/lls-seg-track/#sample-expectations">Sample expectations</a>
@@ -1026,6 +1034,8 @@
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/seg-cell-sorting-plugin/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/seg-cell-sorting-plugin/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/seg-cell-sorting-plugin/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/seg-cell-sorting-plugin/#sample-expectations">Sample expectations</a>
@@ -1050,6 +1060,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/3d-spheroid-thickness-pipeline/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/3d-spheroid-thickness-pipeline/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/3d-spheroid-thickness-pipeline/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/3d-spheroid-thickness-pipeline/#sample-expectations">Sample expectations</a>
@@ -1071,6 +1083,8 @@
                 <li class="toctree-l2"><a class="reference internal" href="../workflows/training/tune-grid-search/">Pipeline tuning (grid search)</a>
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/tune-grid-search/#what-this-recipe-gives-you">What this recipe gives you</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/tune-grid-search/#run-the-published-example">Run the published example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/tune-grid-search/#follow-along-example">Follow-along example</a>
     </li>
@@ -3623,13 +3637,11 @@ CP3 interpreter (e.g. <code>.venv-cp3/bin/python</code> or
 <a id="__codelineno-29-3" name="__codelineno-29-3" href="#__codelineno-29-3"></a><span class="c1"># Uninstall existing PyTorch</span>
 <a id="__codelineno-29-4" name="__codelineno-29-4" href="#__codelineno-29-4"></a>pip<span class="w"> </span>uninstall<span class="w"> </span>torch<span class="w"> </span>torchvision
 <a id="__codelineno-29-5" name="__codelineno-29-5" href="#__codelineno-29-5"></a>
-<a id="__codelineno-29-6" name="__codelineno-29-6" href="#__codelineno-29-6"></a><span class="c1"># Install with CUDA 13.2 (default; needs NVIDIA driver R580+)</span>
-<a id="__codelineno-29-7" name="__codelineno-29-7" href="#__codelineno-29-7"></a>pip3<span class="w"> </span>install<span class="w"> </span><span class="nv">torch</span><span class="o">==</span><span class="m">2</span>.14.1<span class="w"> </span><span class="nv">torchvision</span><span class="o">==</span><span class="m">0</span>.29.1<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu132
-<a id="__codelineno-29-8" name="__codelineno-29-8" href="#__codelineno-29-8"></a><span class="c1"># Or CUDA 13.0 fallback (R570-R579 drivers):</span>
-<a id="__codelineno-29-9" name="__codelineno-29-9" href="#__codelineno-29-9"></a><span class="c1"># pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu130</span>
-<a id="__codelineno-29-10" name="__codelineno-29-10" href="#__codelineno-29-10"></a>
-<a id="__codelineno-29-11" name="__codelineno-29-11" href="#__codelineno-29-11"></a><span class="c1"># Verify</span>
-<a id="__codelineno-29-12" name="__codelineno-29-12" href="#__codelineno-29-12"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import torch; print(f'CUDA available: {torch.cuda.is_available()}')"</span>
+<a id="__codelineno-29-6" name="__codelineno-29-6" href="#__codelineno-29-6"></a><span class="c1"># Install with CUDA 13.4 (needs NVIDIA driver R580+)</span>
+<a id="__codelineno-29-7" name="__codelineno-29-7" href="#__codelineno-29-7"></a>pip3<span class="w"> </span>install<span class="w"> </span><span class="nv">torch</span><span class="o">==</span><span class="m">2</span>.15.0<span class="w"> </span><span class="nv">torchvision</span><span class="o">==</span><span class="m">0</span>.29.2<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu134
+<a id="__codelineno-29-8" name="__codelineno-29-8" href="#__codelineno-29-8"></a>
+<a id="__codelineno-29-9" name="__codelineno-29-9" href="#__codelineno-29-9"></a><span class="c1"># Verify</span>
+<a id="__codelineno-29-10" name="__codelineno-29-10" href="#__codelineno-29-10"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import torch; print(f'CUDA available: {torch.cuda.is_available()}')"</span>
 </code></pre></div></p>
 <h3 id="cuda-version-mismatch">CUDA Version Mismatch<a class="headerlink" href="#cuda-version-mismatch" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
@@ -3639,11 +3651,8 @@ CP3 interpreter (e.g. <code>.venv-cp3/bin/python</code> or
 Check driver version (this is what actually matters — the CUDA toolkit ships with the wheel):
 <div class="highlight"><pre><span></span><code><a id="__codelineno-31-1" name="__codelineno-31-1" href="#__codelineno-31-1"></a>nvidia-smi<span class="w"> </span>--query-gpu<span class="o">=</span>driver_version<span class="w"> </span>--format<span class="o">=</span>csv,noheader
 <a id="__codelineno-31-2" name="__codelineno-31-2" href="#__codelineno-31-2"></a>
-<a id="__codelineno-31-3" name="__codelineno-31-3" href="#__codelineno-31-3"></a><span class="c1"># Install PyTorch matching the detected driver:</span>
-<a id="__codelineno-31-4" name="__codelineno-31-4" href="#__codelineno-31-4"></a><span class="c1"># R580+ → cu132 (default; full Blackwell perf)</span>
-<a id="__codelineno-31-5" name="__codelineno-31-5" href="#__codelineno-31-5"></a>pip3<span class="w"> </span>install<span class="w"> </span><span class="nv">torch</span><span class="o">==</span><span class="m">2</span>.14.1<span class="w"> </span><span class="nv">torchvision</span><span class="o">==</span><span class="m">0</span>.29.1<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu132
-<a id="__codelineno-31-6" name="__codelineno-31-6" href="#__codelineno-31-6"></a><span class="c1"># R570-R579 → cu130 (fallback)</span>
-<a id="__codelineno-31-7" name="__codelineno-31-7" href="#__codelineno-31-7"></a>pip3<span class="w"> </span>install<span class="w"> </span><span class="nv">torch</span><span class="o">==</span><span class="m">2</span>.14.1<span class="w"> </span><span class="nv">torchvision</span><span class="o">==</span><span class="m">0</span>.29.1<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu130
+<a id="__codelineno-31-3" name="__codelineno-31-3" href="#__codelineno-31-3"></a><span class="c1"># R580+ → cu134 (an R580 driver that reports CUDA 13.0 runs it via minor version compatibility)</span>
+<a id="__codelineno-31-4" name="__codelineno-31-4" href="#__codelineno-31-4"></a>pip3<span class="w"> </span>install<span class="w"> </span><span class="nv">torch</span><span class="o">==</span><span class="m">2</span>.15.0<span class="w"> </span><span class="nv">torchvision</span><span class="o">==</span><span class="m">0</span>.29.2<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu134
 </code></pre></div></p>
 <p><strong>Supported CUDA / Driver Matrix:</strong></p>
 <table>
@@ -3658,21 +3667,15 @@ Check driver version (this is what actually matters — the CUDA toolkit ships w
 <tbody>
 <tr>
 <td>≥ R580</td>
-<td>cu132</td>
-<td><code>pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu132</code></td>
-<td><strong>Default.</strong> Full Blackwell optimizations for Cellpose 4</td>
+<td>cu134</td>
+<td><code>pip3 install torch==2.15.0 torchvision==0.29.2 --index-url https://download.pytorch.org/whl/cu134</code></td>
+<td>The only GPU build. R580–R594 drivers report CUDA 13.0 and run it through CUDA 13.x minor version compatibility</td>
 </tr>
 <tr>
-<td>≥ R570, &lt; R580</td>
-<td>cu130</td>
-<td><code>pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu130</code></td>
-<td>Fallback. Most Blackwell features work; cu132-only kernels unavailable</td>
-</tr>
-<tr>
-<td>&lt; R570</td>
+<td>&lt; R580</td>
 <td>—</td>
-<td>upgrade driver to R570+</td>
-<td>CUDA 12.x is no longer supported in this release</td>
+<td>upgrade driver to R580+</td>
+<td>CUDA 12.x drivers are not supported; torch 2.15 publishes no cu130 wheels either</td>
 </tr>
 </tbody>
 </table>

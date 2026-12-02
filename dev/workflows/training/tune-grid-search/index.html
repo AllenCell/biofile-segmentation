@@ -798,6 +798,8 @@
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../40x-spinning-disk-seg-track/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../40x-spinning-disk-seg-track/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../40x-spinning-disk-seg-track/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../40x-spinning-disk-seg-track/#sample-expectations">Sample expectations</a>
@@ -866,6 +868,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-nuclei/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-nuclei/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-nuclei/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-nuclei/#sample-expectations">Sample expectations</a>
@@ -926,6 +930,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-cell/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-cell/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-cell/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-cell/#sample-expectations">Sample expectations</a>
@@ -982,6 +988,8 @@
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../lls-seg-track/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../lls-seg-track/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../lls-seg-track/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../lls-seg-track/#sample-expectations">Sample expectations</a>
@@ -1026,6 +1034,8 @@
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../seg-cell-sorting-plugin/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../seg-cell-sorting-plugin/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../seg-cell-sorting-plugin/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../seg-cell-sorting-plugin/#sample-expectations">Sample expectations</a>
@@ -1050,6 +1060,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../3d-spheroid-thickness-pipeline/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../3d-spheroid-thickness-pipeline/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../3d-spheroid-thickness-pipeline/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../3d-spheroid-thickness-pipeline/#sample-expectations">Sample expectations</a>
@@ -1071,6 +1083,8 @@
                 <li class="toctree-l2 current"><a class="reference internal current" href="#">Pipeline tuning (grid search)</a>
     <ul class="current">
     <li class="toctree-l3"><a class="reference internal" href="#what-this-recipe-gives-you">What this recipe gives you</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#run-the-published-example">Run the published example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#follow-along-example">Follow-along example</a>
     </li>
@@ -3395,10 +3409,17 @@
 <h2 id="what-this-recipe-gives-you">What this recipe gives you<a class="headerlink" href="#what-this-recipe-gives-you" title="Permanent link">&para;</a></h2>
 <p>A working segmentation sweep with isolated per-combination outputs, a ranked CSV/Parquet report, and a candidate configuration to inspect in the GUI. The exercise tunes nuclear minimum size and cell-probability threshold on a small, fixed dataset.</p>
 <p>The built-in metrics count objects, masks, or feature columns. They are useful for checking output and ranking a proxy; <strong>maximizing object count does not maximize segmentation accuracy</strong>. Selecting a biological operating point requires reviewing masks and, preferably, comparison with independent reference annotations.</p>
+<h2 id="run-the-published-example">Run the published example<a class="headerlink" href="#run-the-published-example" title="Permanent link">&para;</a></h2>
+<p>The example dataset is <code>s3://production.files.allencell.org/643/9cb/7ac/168/b52/9f8/64e/c91/a26/bb3/f9/3500008161_20251118_Nikon1_25.23_40.6.nd2</code>: a 25-scene lumenoid plate with one timepoint per scene, 4 channels (488 = membrane, 640 = H2B nuclei, Dummy, TL), 305 × 2048 × 2048 voxels at 0.1625 × 0.1625 × 0.5 µm. The recipe binds scene 0 and produces the baseline run the sweep starts from. It becomes publicly readable when the paper is published; until then it needs AWS credentials (at validation time, October 2026, the bucket already answered anonymous reads from the Allen Institute network).</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>tune-grid-search<span class="w"> </span>my-tune-grid-search
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>bfs<span class="w"> </span>batch<span class="w"> </span>my-tune-grid-search/configs/processing_parameters.csv<span class="w"> </span>my-tune-grid-search/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">  </span>--output-dir<span class="w"> </span>my-tune-grid-search<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment<span class="w"> </span>--gpu<span class="o">=</span>True
+</code></pre></div>
+<p>In the GUI, open <code>my-tune-grid-search</code> as the project; in the Claude window, ask to use recipe <code>tune-grid-search</code>. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; about 6 minutes): one nuclear mask with 338 nuclei in the spheroid wall, segmented at 2× downsample with 1-voxel 3D flow smoothing. Without the smoothing 23 of 344 nuclei came out as concentric shells with unlabelled gaps, at half their true volume, which is exactly the kind of defect a sweep ranked on object count does not see. Use this project's saved CSV and <code>preprocessed/</code> tree as the baseline for the sweep below.</p>
 <h2 id="follow-along-example">Follow-along example<a class="headerlink" href="#follow-along-example" title="Permanent link">&para;</a></h2>
 <p>Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>bfs<span class="w"> </span>examples<span class="w"> </span>prepare<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>tune-grid-search
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>tune-grid-search
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>bfs<span class="w"> </span>examples<span class="w"> </span>prepare<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>tune-grid-search
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>tune-grid-search
 </code></pre></div>
 <p>The generated <code>bfs-examples/tune-grid-search/</code> folder contains the actual OME-TIFF images, reference masks, annotations, a ready-to-use <code>paths_csv/file_list.csv</code>, and a complete <code>configs/processing_parameters.csv</code>. Paths, channels and voxel spacing are filled in for this machine. Read its <code>README.md</code> for the matching GUI steps and inspect the JSON/CSV report in <code>bfs-examples/</code> after running.</p>
 <p>Four nuclei in a calibrated test volume. The check measures the reference objects, expands a 3 × 3 segmentation grid and writes nine complete candidate CSVs under tuning/. It validates the candidate parameters without running nine neural segmentations. The candidates.csv score column remains empty; no winner or biological accuracy is claimed.</p>
@@ -3431,20 +3452,20 @@
 </ol>
 <h2 id="cli-alternative">CLI alternative<a class="headerlink" href="#cli-alternative" title="Permanent link">&para;</a></h2>
 <p>Check the saved baseline:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>bfs<span class="w"> </span>tune<span class="w"> </span>analyze<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span>--dataset-csv<span class="w"> </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span>--stages<span class="w"> </span>segment
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>bfs<span class="w"> </span>tune<span class="w"> </span>analyze<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span>--dataset-csv<span class="w"> </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span>--stages<span class="w"> </span>segment
 </code></pre></div>
 <p>Run the nine-combination sweep:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>bfs<span class="w"> </span>tune<span class="w"> </span>grid<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span>--stage<span class="w"> </span>segment<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span>--grid<span class="w"> </span><span class="s2">"seg_nuclei_min_size=50,100,200;seg_nuclei_cellprob_threshold=-1,0,1"</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="w">  </span>--metric<span class="w"> </span>num_objects<span class="w"> </span>--maximize<span class="o">=</span>True<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="w">  </span>--reuse-preprocess<span class="w"> </span>/path/to/project/preprocessed<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="w">  </span>--scratch<span class="w"> </span>/path/to/project/tuning/segment_trial_01<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="w">  </span>--out<span class="w"> </span>/path/to/project/tuning/segment_trial_01.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="w">  </span>--write-best<span class="w"> </span>/path/to/project/configs/count_winner_candidate.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="w">  </span>--max-combos<span class="w"> </span><span class="m">9</span><span class="w"> </span>--gpu<span class="o">=</span>True
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>bfs<span class="w"> </span>tune<span class="w"> </span>grid<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span>--stage<span class="w"> </span>segment<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">  </span>--grid<span class="w"> </span><span class="s2">"seg_nuclei_min_size=50,100,200;seg_nuclei_cellprob_threshold=-1,0,1"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">  </span>--metric<span class="w"> </span>num_objects<span class="w"> </span>--maximize<span class="o">=</span>True<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="w">  </span>--reuse-preprocess<span class="w"> </span>/path/to/project/preprocessed<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="w">  </span>--scratch<span class="w"> </span>/path/to/project/tuning/segment_trial_01<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="w">  </span>--out<span class="w"> </span>/path/to/project/tuning/segment_trial_01.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="w">  </span>--write-best<span class="w"> </span>/path/to/project/configs/count_winner_candidate.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="w">  </span>--max-combos<span class="w"> </span><span class="m">9</span><span class="w"> </span>--gpu<span class="o">=</span>True
 </code></pre></div>
 <table>
 <thead>

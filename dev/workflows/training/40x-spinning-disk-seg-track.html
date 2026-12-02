@@ -14,7 +14,7 @@
       <a href="../home.html">Step-by-step Workflows</a>
       <span>›</span>
       <span>40x 3D spinning-disk confocal — segmentation and tracking</span>
-      <span class="version">v2.37.2</span>
+      <span class="version">v2.38.0</span>
     </div>
 
     <div class="eyebrow">BFS2 · training · confocal · 3d+t</div>
@@ -62,6 +62,13 @@
 </tbody>
 </table>
 <p>Object labels identify instances within a frame. Track IDs link observations across frames; a count of mask labels is not a count of trajectories.</p>
+<h2 id="run-the-published-example">Run the published example</h2>
+<p>The example dataset is <code>s3://production.files.allencell.org/ea0/9d0/c0e/a07/45a/ed9/041/7a9/14b/d6c/07/3500008201_20251202_Nikon1_6.3_10.2.nd2</code>: a Nikon spinning-disk time series of 4 scenes × 120 timepoints every 360 s, 4 channels (488, 640 = H2B nuclei, Dummy, TL), 153 × 1952 × 1952 voxels at 0.1625 × 0.1625 × 1.0 µm. The recipe binds scene 0, timepoints 1–30. It becomes publicly readable when the paper is published; until then it needs AWS credentials (at validation time, October 2026, the bucket already answered anonymous reads from the Allen Institute network).</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>40x-spinning-disk-seg-track<span class="w"> </span>my-40x-spinning-disk-seg-track
+bfs<span class="w"> </span>batch<span class="w"> </span>my-40x-spinning-disk-seg-track/configs/processing_parameters.csv<span class="w"> </span>my-40x-spinning-disk-seg-track/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>my-40x-spinning-disk-seg-track<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span>--gpu<span class="o">=</span>True
+</code></pre></div>
+<p>In the GUI, open <code>my-40x-spinning-disk-seg-track</code> as the project; in the Claude window, ask to use recipe <code>40x-spinning-disk-seg-track</code>. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; about two hours including extraction): 30 nuclear masks under <code>segmented/Raw_3d_flows/</code> with 318–359 nuclei per frame (mean 341); <code>features/features.parquet</code> with 10,238 rows; <code>tracked/Raw_3d_flows_tracked/&lt;scene&gt;/tracking_data.json</code> with 641 tracks, 202 of them spanning all 30 frames and 132 with a recorded parent. Segmentation runs at 2× downsample with 1-voxel 3D flow smoothing (<code>seg_nuclei_flow3d_smooth_xy/z=1.0</code>); without it about 7% of the nuclei come out as concentric shells with unlabelled gaps between them. The brightest condensed nuclei are not segmented, and 138 tracks last two frames or fewer, so review divisions and short tracks as the checklist asks.</p>
 <h2 id="follow-along-example">Follow-along example</h2>
 <p>Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.</p>
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>examples<span class="w"> </span>prepare<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>40x-spinning-disk-seg-track
@@ -240,6 +247,12 @@ bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs
         <tbody>
 
           <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/45ecea8c165f351627e0578faf36bb28679f4a78">45ecea8</a></td>
+            <td class="when">2026-10-29</td>
+            <td>feat(recipes): validate the recipe library against public example datasets (#862)</td>
+          </tr>
+
+          <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/4cafb14f7f735cdeb6fb9aaf7acde11488eba8f1">4cafb14</a></td>
             <td class="when">2026-10-08</td>
             <td>fix(cli): honour ignored CLI flags, TensorRT by default, lattice tracking profile, and one source of truth for tracking defaults (#815)</td>
@@ -279,11 +292,11 @@ bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
 
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/40x-spinning-disk-seg-track%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/40x-spinning-disk-seg-track.html&commit=4cafb14f7f735cdeb6fb9aaf7acde11488eba8f1" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/40x-spinning-disk-seg-track%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/40x-spinning-disk-seg-track.html&commit=45ecea8c165f351627e0578faf36bb28679f4a78" target="_blank" rel="noopener">Suggest changes</a>
 
       </div>
 
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/4cafb14f7f735cdeb6fb9aaf7acde11488eba8f1"><code>4cafb14</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/45ecea8c165f351627e0578faf36bb28679f4a78"><code>45ecea8</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
 
     </section>
 

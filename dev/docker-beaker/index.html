@@ -798,6 +798,8 @@
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/40x-spinning-disk-seg-track/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/40x-spinning-disk-seg-track/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/40x-spinning-disk-seg-track/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/40x-spinning-disk-seg-track/#sample-expectations">Sample expectations</a>
@@ -866,6 +868,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#sample-expectations">Sample expectations</a>
@@ -926,6 +930,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-cell/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-cell/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-cell/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-cell/#sample-expectations">Sample expectations</a>
@@ -982,6 +988,8 @@
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/lls-seg-track/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/lls-seg-track/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/lls-seg-track/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/lls-seg-track/#sample-expectations">Sample expectations</a>
@@ -1026,6 +1034,8 @@
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/seg-cell-sorting-plugin/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/seg-cell-sorting-plugin/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/seg-cell-sorting-plugin/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/seg-cell-sorting-plugin/#sample-expectations">Sample expectations</a>
@@ -1050,6 +1060,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/3d-spheroid-thickness-pipeline/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/3d-spheroid-thickness-pipeline/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/3d-spheroid-thickness-pipeline/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/3d-spheroid-thickness-pipeline/#sample-expectations">Sample expectations</a>
@@ -1071,6 +1083,8 @@
                 <li class="toctree-l2"><a class="reference internal" href="../workflows/training/tune-grid-search/">Pipeline tuning (grid search)</a>
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/tune-grid-search/#what-this-recipe-gives-you">What this recipe gives you</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/tune-grid-search/#run-the-published-example">Run the published example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/tune-grid-search/#follow-along-example">Follow-along example</a>
     </li>
@@ -3517,7 +3531,7 @@
 </table>
 <p>NVIDIA lists <strong>N/A for Windows</strong> on all CUDA 13.x releases because Windows users run cross-cut driver branches (e.g. R595) that aren't tied to specific toolkit GA releases. For Windows / WSL2, NVIDIA's R595 branch driver (e.g. <strong>595.97 "optimized for Blackwell"</strong>, released 2026-03-24) is the recommended path.</p>
 <h5 id="minor-version-compatibility-mvc">Minor Version Compatibility (MVC)<a class="headerlink" href="#minor-version-compatibility-mvc" title="Permanent link">&para;</a></h5>
-<p>CUDA 13.x supports <strong>Minor Version Compatibility</strong>: any driver <code>&gt;= 580</code> can run any CUDA 13.x toolkit, including 13.2, without upgrading the driver. This is guaranteed by NVIDIA's compatibility contract:</p>
+<p>CUDA 13.x supports <strong>Minor Version Compatibility</strong>: any driver <code>&gt;= 580</code> can run any CUDA 13.x toolkit, including the CUDA 13.4 PyTorch wheels (<code>cu134</code>) the image ships, without upgrading the driver. This is guaranteed by NVIDIA's compatibility contract:</p>
 <table>
 <thead>
 <tr>
@@ -3570,6 +3584,7 @@
 </tbody>
 </table>
 <p>The BFS2 Dockerfile sets <code>ENV NVIDIA_REQUIRE_CUDA="cuda&gt;=13.0"</code> to override the base image's strict driver allowlist (which only lists 535/570/580/590 tested branches and would reject 595+ on strict evaluation). The override relies on NVIDIA's MVC guarantee so any driver ≥ 580 is accepted. It must be 13.0, not 13.2: the runtime checks it against the CUDA version the host driver reports, and a 580-series driver reports 13.0, so <code>cuda&gt;=13.2</code> refused those hosts (including the AI Hub H200 nodes, driver 580.105.08) before the container started. An image built before this fix can be run on them by setting <code>NVIDIA_REQUIRE_CUDA=cuda&gt;=13.0</code> in the job's environment.</p>
+<p>There is no separate CUDA 13.0 build for these hosts: PyTorch 2.15 publishes no <code>cu130</code> wheels, and the <code>cu134</code> build needs none. NVIDIA lists two limits of minor version compatibility (<a href="https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html">CUDA Compatibility: minor version compatibility</a>): code that must be JIT-compiled from PTX by the driver will not run on an older driver, and a few toolkit features return <code>cudaErrorCallRequiresNewerDriver</code>. The <code>cu134</code> torch wheels carry compiled kernels (SASS) for sm_75, sm_80, sm_86, sm_90 (H100/H200), sm_100 and sm_120, so the driver never has to JIT them.</p>
 <p>Check your host driver:
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="c1"># Linux</span>
 <a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>nvidia-smi<span class="w"> </span>--query-gpu<span class="o">=</span>driver_version<span class="w"> </span>--format<span class="o">=</span>csv,noheader
@@ -3670,8 +3685,8 @@ they need (cuBLAS, cuFFT, NVRTC, cuDNN, ...) from the <code>nvidia-*</code> whee
 <p><strong>Dual Python environments:</strong>
 - <code>.venv</code> — Main: Cellpose 4, CuPy, PyTorch, all pipeline stages
 - <code>.venv-cp3</code> — Denoising: Cellpose 3 (called as subprocess for denoise models)</p>
-<p>Both venvs use the image's <code>PYTHON_VERSION</code> (3.13 by default). <code>.venv</code> pins PyTorch 2.14.1+cu132
-through the <code>gpu</code> extra; <code>.venv-cp3</code> installs <code>cellpose&gt;=3.0,&lt;4.0</code> from the cu132 index without
+<p>Both venvs use the image's <code>PYTHON_VERSION</code> (3.13 by default). <code>.venv</code> pins PyTorch 2.15.0+cu134
+through the <code>gpu</code> extra; <code>.venv-cp3</code> installs <code>cellpose&gt;=3.0,&lt;4.0</code> from the cu134 index without
 pinning torch, so it gets whichever torch version Cellpose 3 resolves to.
 Both venvs include TensorRT; see <a href="#tensorrt-in-the-image">TensorRT in the image</a>.
 Files that are byte-identical in both venvs (the shared torch, CUDA and TensorRT libraries,
@@ -3692,16 +3707,16 @@ about 10 GB) are stored once as hardlinks.</p>
 TensorRT backend has the packages it needs. Segmentation and denoise still fall back to
 PyTorch if their engine cannot be built or saved (see the engine cache below):</p>
 <ul>
-<li><code>.venv</code> installs <code>bfs2[headless,label-free,tensorrt]</code>: <code>onnx</code>, <code>tensorrt</code> 11.1 and
-  <code>torch-tensorrt</code> 2.14.</li>
+<li><code>.venv</code> installs <code>bfs2[headless,label-free,tensorrt]</code>: <code>onnx</code> and <code>tensorrt</code> 11.4.
+  <code>torch-tensorrt</code> is not installed until a release supports PyTorch 2.15 and TensorRT
+  11.4; the label-free TensorRT backend builds its engines through ONNX without it.</li>
 <li><code>.venv-cp3</code> installs <code>onnx</code> and <code>tensorrt</code> only. The denoise path builds its engine
   from ONNX and never uses <code>torch-tensorrt</code>. <code>onnx</code> is held below 1.19 there because
   Cellpose 3 caps NumPy below 2.1, and newer <code>onnx</code> needs an <code>ml_dtypes</code> that requires
   NumPy 2.1 on Python 3.13.</li>
 </ul>
-<p>The build fails if <code>tensorrt</code> or <code>onnx</code> cannot be imported in either venv, or if
-<code>torch_tensorrt</code> is missing from <code>.venv</code>. (<code>import torch_tensorrt</code> queries the GPU, so the
-build only checks that the package is installed.)</p>
+<p>The build fails if <code>tensorrt</code> or <code>onnx</code> cannot be imported in either venv, if <code>.venv</code>'s
+torch is not the CUDA 13.4 build, or if a <code>torch_tensorrt</code> is present in <code>.venv</code>.</p>
 <p><strong>Engine cache.</strong> TensorRT engines are built on the first run on a given GPU model and
 saved in <code>BFS2_TRT_CACHE_DIR</code>, which the image sets to <code>/var/cache/bfs2/trt</code>. Every engine
 kind uses it:</p>

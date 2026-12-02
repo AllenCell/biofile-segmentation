@@ -798,6 +798,8 @@
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../40x-spinning-disk-seg-track/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../40x-spinning-disk-seg-track/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../40x-spinning-disk-seg-track/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../40x-spinning-disk-seg-track/#sample-expectations">Sample expectations</a>
@@ -866,6 +868,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-nuclei/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-nuclei/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-nuclei/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-nuclei/#sample-expectations">Sample expectations</a>
@@ -926,6 +930,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-cell/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-cell/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-cell/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-cell/#sample-expectations">Sample expectations</a>
@@ -982,6 +988,8 @@
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../lls-seg-track/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../lls-seg-track/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../lls-seg-track/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../lls-seg-track/#sample-expectations">Sample expectations</a>
@@ -1026,6 +1034,8 @@
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../seg-cell-sorting-plugin/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../seg-cell-sorting-plugin/#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../seg-cell-sorting-plugin/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../seg-cell-sorting-plugin/#sample-expectations">Sample expectations</a>
@@ -1050,6 +1060,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="#run-the-published-example">Run the published example</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#sample-expectations">Sample expectations</a>
@@ -1071,6 +1083,8 @@
                 <li class="toctree-l2"><a class="reference internal" href="../tune-grid-search/">Pipeline tuning (grid search)</a>
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../tune-grid-search/#what-this-recipe-gives-you">What this recipe gives you</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../tune-grid-search/#run-the-published-example">Run the published example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../tune-grid-search/#follow-along-example">Follow-along example</a>
     </li>
@@ -3412,10 +3426,17 @@
 <li>A per-colony <code>frac_both</code> fraction of classified cells touching both apical and basal interfaces, plus per-cell interface classifications when enabled. Interpret these with the actual contact definitions and reviewed cell masks; there is no universal fraction cutoff for monolayering.</li>
 <li>An OME-Zarr export of the preprocessed volume copied to your VAST share, with a manifest YAML alongside it for provenance.</li>
 </ul>
+<h2 id="run-the-published-example">Run the published example<a class="headerlink" href="#run-the-published-example" title="Permanent link">&para;</a></h2>
+<p>The example dataset is <code>s3://production.files.allencell.org/643/9cb/7ac/168/b52/9f8/64e/c91/a26/bb3/f9/3500008161_20251118_Nikon1_25.23_40.6.nd2</code>: a 25-scene lumenoid plate with one timepoint per scene, 4 channels (488 = CAAX membrane, 640 = H2B nuclei, Dummy, TL), 305 × 2048 × 2048 voxels at 0.1625 × 0.1625 × 0.5 µm. The recipe binds scene 0 and runs every stage of this guide: cells on the 488 channel and nuclei on 640 with <code>3d_flows</code>, features, the <strong>Spheroid Thickness Metrics</strong> plugin, then a local OME-Zarr export with manifests (<code>post_network_base</code> is blank; set your VAST path to copy it out). It becomes publicly readable when the paper is published; until then it needs AWS credentials (at validation time, October 2026, the bucket already answered anonymous reads from the Allen Institute network).</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>3d-spheroid-thickness-pipeline<span class="w"> </span>my-3d-spheroid-thickness-pipeline
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>bfs<span class="w"> </span>batch<span class="w"> </span>my-3d-spheroid-thickness-pipeline/configs/processing_parameters.csv<span class="w"> </span>my-3d-spheroid-thickness-pipeline/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">  </span>--output-dir<span class="w"> </span>my-3d-spheroid-thickness-pipeline<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features,plugins,postprocess<span class="w"> </span>--gpu<span class="o">=</span>True
+</code></pre></div>
+<p>In the GUI, open <code>my-3d-spheroid-thickness-pipeline</code> as the project; in the Claude window, ask to use recipe <code>3d-spheroid-thickness-pipeline</code>. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; about 11 minutes): a cell mask with 325 cells and a nuclear mask with about 340 nuclei under <code>segmented/Raw_3d_flows/</code>; <code>plugin_output/spheroid_thickness/tables/spheroid_metrics_all.csv</code> with one colony of 307 classified cells, outer equivalent diameter 104 µm, filled-solid volume 5.97 × 10⁵ µm³ and <code>frac_basal_only</code> 0.95; the classification volume under <code>labels/classification/</code>; and <code>ZarrOut/</code> with five YAML manifests under <code>manifests/</code>. Read the lumen columns with care on this scene: the plugin finds the lumen by hole-filling the cell mask, and this spheroid's cell layer is not closed in the mask (hole-filling finds no cavity even after a 1–2 µm morphological closing), so <code>lumen_fraction</code> is 0.0005 and the thickness and interface fractions describe a filled solid rather than a shell around a lumen. Pick a scene whose shell is closed, or a filled tissue mask, when the lumen geometry is the result you need; the per-cell and outer-geometry columns do not depend on it.</p>
 <h2 id="follow-along-example">Follow-along example<a class="headerlink" href="#follow-along-example" title="Permanent link">&para;</a></h2>
 <p>Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>bfs<span class="w"> </span>examples<span class="w"> </span>prepare<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>3d-spheroid-thickness-pipeline
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>3d-spheroid-thickness-pipeline
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>bfs<span class="w"> </span>examples<span class="w"> </span>prepare<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>3d-spheroid-thickness-pipeline
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>3d-spheroid-thickness-pipeline
 </code></pre></div>
 <p>The generated <code>bfs-examples/3d-spheroid-thickness-pipeline/</code> folder contains the actual OME-TIFF images, reference masks, annotations, a ready-to-use <code>paths_csv/file_list.csv</code>, and a complete <code>configs/processing_parameters.csv</code>. Paths, channels and voxel spacing are filled in for this machine. Read its <code>README.md</code> for the matching GUI steps and inspect the JSON/CSV report in <code>bfs-examples/</code> after running.</p>
 <p>A closed synthetic shell with an inner radius of 6 µm and an outer radius of 9.5 µm. The check measures shell/lumen geometry, requires the shell volume to match the reference voxels, and checks mean wall thickness within one Z voxel of 3.5 µm. It also exports OME-Zarr, reopens the result and compares all four channels and physical spacing with the original extracted images.</p>
@@ -3522,10 +3543,10 @@
 </ol>
 <h2 id="cli-alternative">CLI alternative<a class="headerlink" href="#cli-alternative" title="Permanent link">&para;</a></h2>
 <p>Use the saved <strong>project</strong> CSV after configuring the full source chain, label input, export targets, and optional network destination:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,plugins,postprocess<span class="w"> </span>--gpu<span class="o">=</span>True
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,plugins,postprocess<span class="w"> </span>--gpu<span class="o">=</span>True
 </code></pre></div>
 <p><code>bfs batch</code> reads <code>post_network_base</code> from the CSV; it does not accept a <code>--network-base</code> flag. For a local-only run, leave that CSV value blank. Inspect the local export before copying a large project to a share. In PowerShell, paste the command on one line instead of using Bash continuation characters.</p>
 <h2 id="verification-checklist">Verification checklist<a class="headerlink" href="#verification-checklist" title="Permanent link">&para;</a></h2>
