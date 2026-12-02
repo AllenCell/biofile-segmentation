@@ -344,7 +344,21 @@ jobs:
     # module-level state and monkeypatched globals behave as they do serially.
     # --maxfail=5 replaces -x: -x surfaced one failure per CI round trip, which
     # is punishing on a 7k-test suite.
+    #
+    # One BLAS/OpenMP/numba thread per worker. xdist already puts a worker on
+    # every logical CPU, and each worker's numpy/OpenMP pools otherwise size
+    # themselves to every CPU too -- workers x CPUs threads. Measured with this
+    # exact command on the 32-thread self-hosted runner (2 runs each way): 223 s
+    # -> 170 s, peak load average 84-90 -> 54, native threads across the 32
+    # workers 11-21k -> 4-8k. Same set and same reasoning as
+    # structure_segmentation._THREAD_ENV.
     - name: Run tests with coverage
+      env:
+        OMP_NUM_THREADS: '1'
+        OPENBLAS_NUM_THREADS: '1'
+        MKL_NUM_THREADS: '1'
+        NUMEXPR_NUM_THREADS: '1'
+        NUMBA_NUM_THREADS: '1'
       run: |
         pytest tests/ -m "not slow and not gpu and not requires_cellpose and not gui" \
           -n logical --dist loadfile \
@@ -523,6 +537,12 @@ jobs:
         # That is worse here than on a hosted runner: this shell is on the
         # workstation, not a VM that is destroyed after the job.
         PYTEST_WORKERS: ${{ vars.WINDOWS_PYTEST_WORKERS || 'logical' }}
+        # One BLAS/OpenMP/numba thread per xdist worker -- see Test (Linux).
+        OMP_NUM_THREADS: '1'
+        OPENBLAS_NUM_THREADS: '1'
+        MKL_NUM_THREADS: '1'
+        NUMEXPR_NUM_THREADS: '1'
+        NUMBA_NUM_THREADS: '1'
       run: |
         if ($env:PYTEST_WORKERS -notmatch '^(logical|auto|[0-9]+)$') {
           throw "WINDOWS_PYTEST_WORKERS must be 'logical', 'auto', or a non-negative integer; got '$($env:PYTEST_WORKERS)'"
