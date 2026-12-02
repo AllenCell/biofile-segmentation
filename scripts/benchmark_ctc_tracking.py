@@ -64,6 +64,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from bfs2.tracking.ctc_export import write_ctc_results  # noqa: E402
 from bfs2.tracking.frame_stream import read_frame  # noqa: E402
+from bfs2.tracking.ooc_frames import VolumeSource  # noqa: E402
 from bfs2.tracking.sparse_labels import SparseLabels  # noqa: E402
 
 logger = logging.getLogger("benchmark_ctc")
@@ -249,7 +250,11 @@ def run_bfs(
     }
     tracked = {_frame_index(p.with_name(p.name.replace("_tracked", ""))): p for p in group.glob("*_tracked.tif")}
 
-    def load_mask(t: int) -> SparseLabels:
+    out_of_core = str(params.get("track_ooc", "")).strip().lower() in ("true", "1", "yes")
+
+    def load_mask(t: int) -> SparseLabels | VolumeSource:
+        if t in tracked and out_of_core:  # the tracked mask's file, relabelled a slab at a time
+            return VolumeSource(tracked[t])
         if t in tracked:  # the tracked mask's foreground, read a block of planes at a time
             return read_frame(tracked[t], keep_dtype=True).sparse
         with tifffile.TiffFile(files[t]) as tf:  # no tracked mask: an empty frame of the input's shape

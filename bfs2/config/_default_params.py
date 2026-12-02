@@ -3502,6 +3502,25 @@ DEFAULT_PARAMS = [
     },
     {"Parameter": "track_debug", "Value": "False", "Stage": "track", "Description": "Debug mode for tracking"},
     {
+        "Parameter": "track_ooc",
+        "Value": "False",
+        "Stage": "track",
+        "Description": (
+            "Out-of-core tracking for frames too large for memory: each frame is read a z-slab at a time "
+            "together with the frame before it, and the tracker keeps only per-object tables (sizes, "
+            "centroids, overlaps between consecutive frames), so memory follows the number of objects "
+            "rather than the number of voxels. Tracks, lineage and tracked masks are the same as without it. "
+            "The corrective second passes (bead filter, fragment correction, rejoin, merge split) work on "
+            "each object's bounding box, read from the file on demand."
+        ),
+    },
+    {
+        "Parameter": "track_ooc_ram_gb",
+        "Value": "8.0",
+        "Stage": "track",
+        "Description": "Host memory (GB) for the z-slabs an out-of-core tracking pass holds at once (track_ooc).",
+    },
+    {
         "Parameter": "track_dump_diagnostics",
         "Value": "False",
         "Stage": "track",

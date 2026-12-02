@@ -142,6 +142,10 @@ def incomplete_tiff_reason(path: str | Path, expected_shape: tuple[int, ...] | N
     return None
 
 
+#: Write buffer of a file written straight to disk (``_write_whole`` of a ``stream_to_file`` volume).
+STREAM_FILE_BUFFER_BYTES = 64 << 20
+
+
 def _write_whole(path: str | Path, data, **kwargs: Any) -> None:
     """Encode in memory, then write the finished file in ONE call.
 
@@ -150,6 +154,15 @@ def _write_whole(path: str | Path, data, **kwargs: Any) -> None:
     ~1.3 s per mask against ~0.4 s for the same bytes written at once. The bytes are
     identical either way; only the number of filesystem calls changes.
     """
+    if getattr(data, "stream_to_file", False):
+        # An out-of-core frame (bfs2.tracking.ooc_frames.StreamedPlanes): its compressed file can be
+        # larger than the memory budget, so it goes to the file through a large buffer instead, which
+        # keeps the number of filesystem calls small. The same bytes.
+        from bfs2.tracking.frame_stream import write_tiff
+
+        with open(path, "wb", buffering=STREAM_FILE_BUFFER_BYTES) as fh:
+            write_tiff(fh, data, **kwargs)
+        return
     buf = io.BytesIO()
     if hasattr(data, "block"):
         # A volume produced a block of planes at a time (bfs2.tracking.frame_stream.SparsePlanes):

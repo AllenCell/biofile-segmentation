@@ -1073,7 +1073,9 @@ def release_prior_claim(prev_n, curr_n, tracks_dict: dict) -> None:
 DENSE_COMPONENT_MAX_NUCLEI = 4096
 
 
-def assign_with_no_link_option(cost_matrix: np.ndarray, cost_threshold: float) -> tuple[np.ndarray, np.ndarray]:
+def assign_with_no_link_option(
+    cost_matrix: np.ndarray, cost_threshold: float, points: tuple[np.ndarray, np.ndarray] | None = None
+) -> tuple[np.ndarray, np.ndarray]:
     """Minimum-cost links where leaving a nucleus unlinked is itself an option.
 
     ``linear_sum_assignment`` on the bare ``(n_prev, n_curr)`` matrix must match
@@ -1096,13 +1098,19 @@ def assign_with_no_link_option(cost_matrix: np.ndarray, cost_threshold: float) -
     n_prev, n_curr = cost.shape
     if isinstance(cost, SparseCost):
         rows, cols, values = cost.below(cost_threshold)
-        return assign_pairs_with_no_link_option(n_prev, n_curr, rows, cols, values, cost_threshold)
+        return assign_pairs_with_no_link_option(n_prev, n_curr, rows, cols, values, cost_threshold, points=points)
     rows, cols = np.nonzero(cost < cost_threshold)
-    return assign_pairs_with_no_link_option(n_prev, n_curr, rows, cols, cost[rows, cols], cost_threshold)
+    return assign_pairs_with_no_link_option(n_prev, n_curr, rows, cols, cost[rows, cols], cost_threshold, points=points)
 
 
 def assign_pairs_with_no_link_option(
-    n_prev: int, n_curr: int, rows: np.ndarray, cols: np.ndarray, costs: np.ndarray, cost_threshold: float
+    n_prev: int,
+    n_curr: int,
+    rows: np.ndarray,
+    cols: np.ndarray,
+    costs: np.ndarray,
+    cost_threshold: float,
+    points: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """``assign_with_no_link_option`` for a cost given only at the pairs ``(rows, cols)``.
 
@@ -1118,6 +1126,13 @@ def assign_pairs_with_no_link_option(
     instead (``_solve_augmented_sparse``): nuclei packed closer than the search radius chain into
     one component spanning the field, and on a tiled CTC Fluo-N3DH-CE frame of 32,500 nuclei one
     of 28,700 took ``linear_sum_assignment`` minutes on a 6.6 GB augmented matrix.
+
+    With ``points`` (the previous and current nuclei's positions, ``(n, d)`` arrays whose last two
+    columns are y and x), a component of more than ``TILED_COMPONENT_MIN_NUCLEI`` nuclei is first
+    solved in overlapping spatial tiles (``_solve_component_tiled``): LAPJVsp grew with the square of
+    a component that spans a contiguous field (65 s at 200,000 nuclei, ~30 min at a million), the
+    tiles grow linearly. Their combined links are kept only when an optimality certificate proves
+    them optimal for the whole component; otherwise it is solved whole, as without ``points``.
 
     The optimum's cost is the same; among exactly tied optima the chosen one can differ from a
     solve of the whole matrix.
@@ -1145,9 +1160,21 @@ def assign_pairs_with_no_link_option(
         edges = edge_order[edge_bounds[c] : edge_bounds[c + 1]]
         edge_rows, edge_cols = local[rows[edges]], local[n_prev + cols[edges]]
         if nodes.size > DENSE_COMPONENT_MAX_NUCLEI:
-            r, k = _solve_augmented_sparse(
-                prev_nodes.size, curr_nodes.size, edge_rows, edge_cols, costs[edges], cost_threshold
-            )
+            solved = None
+            if points is not None and nodes.size > TILED_COMPONENT_MIN_NUCLEI:
+                solved = _solve_component_tiled(
+                    edge_rows,
+                    edge_cols,
+                    costs[edges],
+                    np.asarray(points[0])[prev_nodes],
+                    np.asarray(points[1])[curr_nodes],
+                    cost_threshold,
+                )
+            if solved is None:
+                solved = _solve_augmented_sparse(
+                    prev_nodes.size, curr_nodes.size, edge_rows, edge_cols, costs[edges], cost_threshold
+                )
+            r, k = solved
         else:
             sub = np.full((prev_nodes.size, curr_nodes.size), np.inf)
             sub[edge_rows, edge_cols] = costs[edges]
@@ -1157,6 +1184,155 @@ def assign_pairs_with_no_link_option(
     all_rows, all_cols = np.concatenate(out_rows), np.concatenate(out_cols)
     order = np.argsort(all_rows, kind="stable")
     return all_rows[order], all_cols[order]
+
+
+#: A larger component, when the nuclei's positions are known, is solved in overlapping tiles first.
+TILED_COMPONENT_MIN_NUCLEI = 20_000
+#: Previous nuclei in the core of one tile (its window adds a margin around it).
+TILE_CORE_NUCLEI = 2_000
+#: Relaxation sweeps the optimality certificate may take before the tiled links are given up.
+CERTIFICATE_MAX_SWEEPS = 200
+
+
+def _centroid_points(prev_nuclei: list, curr_nuclei: list) -> tuple[np.ndarray, np.ndarray] | None:
+    """Both frames' centroids for ``assign_with_no_link_option(points=...)``; None when a frame is empty or a centroid missing."""
+    if not prev_nuclei or not curr_nuclei:
+        return None
+    if any(n.centroid is None for n in prev_nuclei) or any(n.centroid is None for n in curr_nuclei):
+        return None
+    return (
+        np.array([n.centroid for n in prev_nuclei], dtype=np.float64).reshape(len(prev_nuclei), -1),
+        np.array([n.centroid for n in curr_nuclei], dtype=np.float64).reshape(len(curr_nuclei), -1),
+    )
+
+
+def _solve_component_tiled(
+    rows: np.ndarray,
+    cols: np.ndarray,
+    costs: np.ndarray,
+    prev_pts: np.ndarray,
+    curr_pts: np.ndarray,
+    cost_threshold: float,
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """The no-link assignment of one component from overlapping y/x tiles, or None when not proven optimal.
+
+    Each tile's window -- its core plus a margin of twice the longest link's y/x extent -- is solved
+    exactly on its own links, and the links of the previous nuclei in the core are kept. A previous
+    nucleus whose window cut a better partner off would leave the combination suboptimal, and two
+    windows can give one current nucleus to two previous ones; ``_no_link_optimal`` proves the
+    combination optimal for the whole component, or it is discarded.
+    """
+    n_prev, n_curr = prev_pts.shape[0], curr_pts.shape[0]
+    prev_yx = np.asarray(prev_pts, dtype=np.float64).reshape(n_prev, -1)[:, -2:]
+    curr_yx = np.asarray(curr_pts, dtype=np.float64).reshape(n_curr, -1)[:, -2:]
+    if not (np.isfinite(prev_yx).all() and np.isfinite(curr_yx).all()):
+        return None
+    margin = 2.0 * float(np.abs(prev_yx[rows] - curr_yx[cols]).max()) + 1.0
+    lo = np.minimum(prev_yx.min(axis=0), curr_yx.min(axis=0))
+    span = np.maximum(prev_yx.max(axis=0), curr_yx.max(axis=0)) - lo + 1.0
+    side = max(4.0 * margin, float(np.sqrt(span[0] * span[1] * TILE_CORE_NUCLEI / n_prev)))
+    tile = np.floor((prev_yx - lo) / side).astype(np.int64)
+    n_tiles = tile.max(axis=0) + 1
+    if int(n_tiles[0]) * int(n_tiles[1]) < 2:
+        return None
+    tile_id = tile[:, 0] * n_tiles[1] + tile[:, 1]
+    out_rows, out_cols = [], []
+    for t in np.unique(tile_id):
+        y0, x0 = lo + side * np.array([t // n_tiles[1], t % n_tiles[1]])
+
+        def window(yx: np.ndarray, y0=y0, x0=x0) -> np.ndarray:
+            return (
+                (yx[:, 0] >= y0 - margin)
+                & (yx[:, 0] < y0 + side + margin)
+                & (yx[:, 1] >= x0 - margin)
+                & (yx[:, 1] < x0 + side + margin)
+            )
+
+        in_prev, in_curr = window(prev_yx), window(curr_yx)
+        edges = in_prev[rows] & in_curr[cols]
+        local_prev, local_curr = np.cumsum(in_prev) - 1, np.cumsum(in_curr) - 1
+        r, k = assign_pairs_with_no_link_option(
+            int(in_prev.sum()),
+            int(in_curr.sum()),
+            local_prev[rows[edges]],
+            local_curr[cols[edges]],
+            costs[edges],
+            cost_threshold,
+        )
+        r, k = np.flatnonzero(in_prev)[r], np.flatnonzero(in_curr)[k]
+        core = tile_id[r] == t
+        out_rows.append(r[core])
+        out_cols.append(k[core])
+    r, k = np.concatenate(out_rows), np.concatenate(out_cols)
+    if np.unique(k).size != k.size:
+        logger.info("Tiled assignment: two tiles linked one nucleus; solving the component whole")
+        return None
+    if not _no_link_optimal(n_prev, n_curr, rows, cols, costs, r, k, cost_threshold):
+        logger.info("Tiled assignment not provably optimal; solving the component whole")
+        return None
+    order = np.argsort(r, kind="stable")
+    return r[order], k[order]
+
+
+def _no_link_optimal(
+    n_prev: int,
+    n_curr: int,
+    rows: np.ndarray,
+    cols: np.ndarray,
+    costs: np.ndarray,
+    link_rows: np.ndarray,
+    link_cols: np.ndarray,
+    cost_threshold: float,
+) -> bool:
+    """True when the links ``(link_rows, link_cols)`` are an optimum of the no-link assignment on ``(rows, cols, costs)``.
+
+    The assignment is a min-cost flow (source -> previous -> current -> sink, the source-sink bypass
+    standing for "no link", a link worth ``cost_threshold - cost``), and a flow is optimal exactly
+    when its residual network has no negative cycle. Bellman-Ford from the source, all edges
+    relaxed at once per sweep, settles in a few sweeps when there is none; a negative cycle, or
+    more than ``CERTIFICATE_MAX_SWEEPS`` sweeps, gives False.
+    """
+    rows, cols = np.asarray(rows, np.int64), np.asarray(cols, np.int64)
+    gain = float(cost_threshold) - np.asarray(costs, np.float64)
+    linked = np.isin(rows * n_curr + cols, np.asarray(link_rows, np.int64) * n_curr + np.asarray(link_cols, np.int64))
+    if int(linked.sum()) != len(link_rows):
+        return False  # a link that is not a candidate pair
+    prev_linked = np.zeros(n_prev, bool)
+    prev_linked[link_rows] = True
+    curr_linked = np.zeros(n_curr, bool)
+    curr_linked[link_cols] = True
+    source, sink = n_prev + n_curr, n_prev + n_curr + 1
+    prev_ids, curr_ids = np.arange(n_prev), n_prev + np.arange(n_curr)
+    tail = np.concatenate(
+        [
+            np.where(linked, n_prev + cols, rows),  # a link is undone current -> previous
+            np.where(prev_linked, prev_ids, source),
+            np.where(curr_linked, sink, curr_ids),
+            [source, sink],
+        ]
+    )
+    head = np.concatenate(
+        [
+            np.where(linked, rows, n_prev + cols),
+            np.where(prev_linked, source, prev_ids),
+            np.where(curr_linked, curr_ids, sink),
+            [sink, source],
+        ]
+    )
+    weight = np.concatenate([np.where(linked, gain, -gain), np.zeros(n_prev + n_curr), [0.0, 0.0]])
+    order = np.argsort(head, kind="stable")
+    tail, head, weight = tail[order], head[order], weight[order]
+    starts = np.flatnonzero(np.r_[True, head[1:] != head[:-1]])
+    heads = head[starts]
+    dist = np.full(n_prev + n_curr + 2, np.inf)
+    dist[source] = 0.0
+    for _ in range(CERTIFICATE_MAX_SWEEPS):
+        best = np.minimum.reduceat(dist[tail] + weight, starts)
+        better = best < dist[heads]
+        if not better.any():
+            return True
+        dist[heads[better]] = best[better]
+    return False
 
 
 def _solve_augmented_sparse(
@@ -1284,7 +1460,9 @@ def solve_assignment(
     """
     if observe_costs is not None:
         observe_costs(cost_matrix)
-    rows, cols = assign_with_no_link_option(cost_matrix, cost_threshold)
+    rows, cols = assign_with_no_link_option(
+        cost_matrix, cost_threshold, points=_centroid_points(prev_nuclei, curr_nuclei)
+    )
 
     matched_prev: set[int] = set()
     matched_curr: set[int] = set()
@@ -1673,6 +1851,42 @@ def swap_if_better(
     next_track_id_container[0] = next_track_id
 
 
+# Distances distance_rescue holds at once (pairs of unmatched nuclei): the whole
+# unmatched x unmatched matrix grew with the square of the nuclei per frame.
+RESCUE_CHUNK_PAIRS = 1 << 22
+
+
+def _nearest_both_ways(prev_pts_list: list, curr_pts_list: list, z_scale: float, xp) -> tuple:
+    """``(argmin, min)`` of each row and ``argmin`` of each column of the (prev, curr) distance matrix.
+
+    The float32 distances of the whole matrix, computed by ``xp`` (numpy or cupy) a block of rows
+    at a time with the same element-wise expression, and reduced on the host with numpy's argmin:
+    the same values and first-index tie-break as the whole matrix gave, in bounded memory.
+    """
+    prev_pts = xp.asarray(prev_pts_list, dtype=xp.float32)
+    curr_pts = xp.asarray(curr_pts_list, dtype=xp.float32)
+    n_prev, n_curr = prev_pts.shape[0], curr_pts.shape[0]
+    rows_per_block = max(1, RESCUE_CHUNK_PAIRS // n_curr)
+    row_arg, row_min = np.empty(n_prev, np.intp), np.empty(n_prev, np.float32)
+    col_arg, col_min = np.zeros(n_curr, np.intp), np.full(n_curr, np.inf, np.float32)
+    cols = np.arange(n_curr)
+    for start in range(0, n_prev, rows_per_block):
+        diffs = prev_pts[start : start + rows_per_block, None, :] - curr_pts[None, :, :]
+        diffs[:, :, 0] *= z_scale  # anisotropy correction on z
+        dists = xp.sqrt(xp.sum(diffs * diffs, axis=2))
+        dists = cp.asnumpy(dists) if xp is not np else dists
+        del diffs
+        stop = start + dists.shape[0]
+        row_arg[start:stop] = np.argmin(dists, axis=1)
+        row_min[start:stop] = dists[np.arange(dists.shape[0]), row_arg[start:stop]]
+        block_arg = np.argmin(dists, axis=0)
+        block_min = dists[block_arg, cols]
+        better = block_min < col_min  # strictly: on a tie the earlier row keeps it, as argmin does
+        col_arg[better] = block_arg[better] + start
+        col_min[better] = block_min[better]
+    return row_arg, row_min, col_arg
+
+
 def distance_rescue(
     prev_nuclei: list,
     curr_nuclei: list,
@@ -1752,27 +1966,15 @@ def distance_rescue(
     if not (prev_pts_list and curr_pts_list):
         return
 
-    # Compute distances with anisotropy correction (GPU if available)
+    # Each unmatched previous nucleus's nearest unmatched current one and the reverse, with
+    # anisotropy correction (GPU if available).
     if USE_GPU:
         try:
-            prev_pts = cp.asarray(prev_pts_list, dtype=cp.float32)
-            curr_pts = cp.asarray(curr_pts_list, dtype=cp.float32)
-            diffs = prev_pts[:, None, :] - curr_pts[None, :, :]
-            diffs[:, :, 0] *= z_scale  # anisotropy correction on z
-            dists = cp.sqrt(cp.sum(diffs * diffs, axis=2))
-            dists_np = cp.asnumpy(dists)
+            row_nearest, row_dist, nearest_prev_for_curr = _nearest_both_ways(prev_pts_list, curr_pts_list, z_scale, cp)
         except Exception:
-            prev_pts = np.asarray(prev_pts_list, dtype=np.float32)
-            curr_pts = np.asarray(curr_pts_list, dtype=np.float32)
-            diffs = prev_pts[:, None, :] - curr_pts[None, :, :]
-            diffs[:, :, 0] *= z_scale  # anisotropy correction on z
-            dists_np = np.sqrt(np.sum(diffs * diffs, axis=2))
+            row_nearest, row_dist, nearest_prev_for_curr = _nearest_both_ways(prev_pts_list, curr_pts_list, z_scale, np)
     else:
-        prev_pts = np.asarray(prev_pts_list, dtype=np.float32)
-        curr_pts = np.asarray(curr_pts_list, dtype=np.float32)
-        diffs = prev_pts[:, None, :] - curr_pts[None, :, :]
-        diffs[:, :, 0] *= z_scale  # anisotropy correction on z
-        dists_np = np.sqrt(np.sum(diffs * diffs, axis=2))
+        row_nearest, row_dist, nearest_prev_for_curr = _nearest_both_ways(prev_pts_list, curr_pts_list, z_scale, np)
 
     next_track_id = next_track_id_container[0]
 
@@ -1808,11 +2010,9 @@ def distance_rescue(
     # accepted when the chosen current nucleus also picks this previous nucleus
     # as ITS nearest (column argmin), i.e. the pair are mutual nearest
     # neighbors. This is the second-pass filter from the finding.
-    nearest_prev_for_curr = np.argmin(dists_np, axis=0)
-
     for ip, prev_idx in enumerate(indices_prev):
-        jc = int(np.argmin(dists_np[ip]))
-        dist_val = float(dists_np[ip, jc])
+        jc = int(row_nearest[ip])
+        dist_val = float(row_dist[ip])
 
         if dist_val > proximity_gate:
             continue

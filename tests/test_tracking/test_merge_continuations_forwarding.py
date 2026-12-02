@@ -221,6 +221,8 @@ _TUNING_CSV_FIXTURE: dict[str, str] = {
     "track_merge_split_min_own_median": "1.6",
     "track_appearance_weight": "0.07",
     "track_link_model": "none",
+    "track_ooc": "TRUE",
+    "track_ooc_ram_gb": "2.5",
     "track_intensity_image_folder": "/tmp/preprocessed",
     "track_bead_filter": "TRUE",
     "track_bead_image_folder": "/tmp/beads",

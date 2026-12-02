@@ -541,6 +541,14 @@ class RelabelledStack:
         return np.asarray(self.lut_fn(block)).astype(self.dtype, copy=False)
 
 
+class RowRelabelledStack(RelabelledStack):
+    """A ``RelabelledStack`` that also gives rows of a plane, so ``write_tiff`` never holds a plane larger than its block."""
+
+    def rows(self, z: int, y0: int, y1: int) -> np.ndarray:
+        block = file_utils.decode_rows(self.stack, z, z + 1, y0, y1)[0]
+        return np.asarray(self.lut_fn(block)).astype(self.dtype, copy=False)
+
+
 @functools.cache
 def _compression_tag(compression):
     """The TIFF compression tag tifffile writes for ``compression`` (a name, an alias or a tag)."""
@@ -574,8 +582,20 @@ def write_tiff(target, source, compression=None, compressionargs=None, workers: 
         whole = source.dense() if len(shape) != 3 else np.concatenate([source.block(*r) for r in ranges])
         tifffile.imwrite(target, whole, compression=compression, compressionargs=args or None, **kwargs)
         return
+    row_bytes = shape[2] * dtype.itemsize
     if compression and not kwargs and dtype.kind in "ui":
         data = _compressed_strips(source, _compression_tag(compression), args, ranges, workers)
+    elif (
+        not compression
+        and not kwargs
+        and hasattr(source, "rows")
+        and shape[1] * row_bytes > file_utils.STREAM_GROUP_BYTES
+    ):
+        # Uncompressed planes larger than a stream block (an out-of-core frame's): tifffile writes the
+        # pixels contiguously and checks only the total bytes, so groups of rows give the same file.
+        group = max(1, file_utils.STREAM_GROUP_BYTES // row_bytes)
+        items = [(z, g, min(g + group, shape[1])) for z in range(shape[0]) for g in range(0, shape[1], group)]
+        data = file_utils.ordered_map(lambda item: source.rows(*item), items, workers)
     else:
         data = (
             plane for block in file_utils.ordered_map(lambda r: source.block(*r), ranges, workers) for plane in block
@@ -603,5 +623,29 @@ def _compressed_strips(source, tag, args: dict, ranges, workers: int):
             out.extend(compressor(plane[s : s + per_strip], **args) for s in starts)
         return out
 
+    row_bytes = source.shape[2] * np.dtype(source.dtype).itemsize
+    if hasattr(source, "rows") and rows * row_bytes > file_utils.STREAM_GROUP_BYTES:
+        # A plane larger than a stream block (an out-of-core frame's): encoded a group of whole strips at a time,
+        # the same strips in the same order, so a writer holds a few groups of rows, never a plane.
+        group = max(per_strip, file_utils.STREAM_GROUP_BYTES // row_bytes // per_strip * per_strip)
+        items = [(z, g, min(g + group, rows)) for z in range(source.shape[0]) for g in range(0, rows, group)]
+
+        def encode_rows(item):
+            z, g0, g1 = item
+            block = source.rows(z, g0, g1)
+            out = []
+            for s in range(g0, g1, per_strip):
+                strip = block[s - g0 : s - g0 + per_strip]
+                if strip.any():
+                    out.append(compressor(strip, **args))
+                else:
+                    if s not in empty:
+                        empty[s] = compressor(np.zeros_like(strip), **args)
+                    out.append(empty[s])
+            return out
+
+        for strips in file_utils.ordered_map(encode_rows, items, workers):
+            yield from strips
+        return
     for strips in file_utils.ordered_map(encode, ranges, workers):
         yield from strips

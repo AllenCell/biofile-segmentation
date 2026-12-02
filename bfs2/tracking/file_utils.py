@@ -399,6 +399,99 @@ def decode_planes(stack: StripStack, first: int, last: int, out: np.ndarray) -> 
                     empty[c] = bytes(data)
 
 
+class StripCache:
+    """Decoded strips of one stack, ``(page, strip) -> rows``, least recently used dropped past ``max_bytes``.
+
+    Box reads of a frame (the out-of-core corrective passes) visit neighbouring boxes in turn, and
+    each would otherwise decode the same strips again.
+    """
+
+    def __init__(self, max_bytes: int) -> None:
+        from collections import OrderedDict
+
+        self.max_bytes, self.nbytes = int(max_bytes), 0
+        self._items: OrderedDict[tuple[int, int], np.ndarray] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, key: tuple[int, int]) -> np.ndarray | None:
+        with self._lock:
+            rows = self._items.get(key)
+            if rows is not None:
+                self._items.move_to_end(key)
+            return rows
+
+    def put(self, key: tuple[int, int], rows: np.ndarray) -> None:
+        with self._lock:
+            if key in self._items:
+                return
+            self._items[key] = rows
+            self.nbytes += rows.nbytes
+            while self.nbytes > self.max_bytes and self._items:
+                _, old = self._items.popitem(last=False)
+                self.nbytes -= old.nbytes
+
+
+def decode_rows(
+    stack: StripStack, first: int, last: int, y0: int, y1: int, cache: StripCache | None = None
+) -> np.ndarray:
+    """Rows ``y0:y1`` of planes ``first:last`` of ``stack``, decoding only the strips that hold them.
+
+    The values ``decode_planes`` gives for those rows: the same strips, decoded the same way.
+    ``cache`` keeps decoded strips for the next box.
+    """
+    height, width = stack.shape[1:]
+    rps = stack.rows_per_strip
+    s0, s1 = y0 // rps, (y1 - 1) // rps + 1
+    out = np.zeros((last - first, (s1 - s0) * rps, width), dtype=stack.dtype)
+    fh = None
+    try:
+        for p in range(first, last):
+            page = out[p - first]
+            missing = []
+            for s in range(s0, s1):
+                rows = None if cache is None else cache.get((p, s))
+                if rows is None:
+                    missing.append(s)
+                else:
+                    page[(s - s0) * rps : (s - s0) * rps + rows.shape[0]] = rows
+            if not missing:
+                continue
+            if fh is None:
+                fh = open(stack.path, "rb", buffering=0)
+            m0, m1 = missing[0], missing[-1] + 1
+            offsets, counts = stack.offsets[p][m0:m1], stack.counts[p][m0:m1]
+            lo, hi = int(offsets.min()), int((offsets + counts).max())
+            fh.seek(lo)
+            buf = bytearray(hi - lo)
+            view, got = memoryview(buf), 0
+            while got < len(buf):  # a raw read may return fewer bytes than asked
+                n = fh.readinto(view[got:])
+                if not n:
+                    raise OSError(f"{stack.path}: file ends at {lo + got}, strips run to {hi}")
+                got += n
+            source = memoryview(buf)
+            with _DECODE_SLOTS:
+                for s in missing:
+                    o, c = int(stack.offsets[p][s]), int(stack.counts[p][s])
+                    n_rows = min(rps, height - s * rps)
+                    rows = page[(s - s0) * rps : (s - s0) * rps + n_rows]
+                    target = rows.reshape(-1).view(np.uint8)
+                    data = source[o - lo : o - lo + c]
+                    try:
+                        if stack.decode_into is None:
+                            raise ValueError
+                        stack.decode_into(data, target)
+                    except ValueError:  # another codec, or a strip whose size is not its rows'
+                        segment = np.asarray(stack.keyframe.decode(bytes(data), s)[0]).reshape(-1, width)
+                        rows[:] = segment[:n_rows]
+                    if cache is not None:
+                        cache.put((p, s), rows.copy())
+    finally:
+        if fh is not None:
+            fh.close()
+    return out[:, y0 - s0 * rps : y1 - s0 * rps]
+
+
 def ordered_map(fn, items, workers: int):
     """``fn(item)`` for each of ``items``, run ``workers`` at a time and yielded in order.
 
@@ -511,6 +604,15 @@ def _label_props(sparse):
 def _mask_props(file_path):
     """``regionprops(tifffile.imread(file_path))``'s area, centroid and bbox, without the dense mask."""
     return _label_props(_read_sparse(file_path))
+
+
+def _mask_props_out_of_core(file_path, ram_bytes: float | None = None):
+    """``_mask_props`` of a mask scanned a z-slab at a time, never holding its foreground."""
+    from .ooc_frames import label_props_from_scan, scan_frame
+
+    if ram_bytes is None:
+        return label_props_from_scan(scan_frame(file_path, keep_dtype=True))
+    return label_props_from_scan(scan_frame(file_path, keep_dtype=True, ram_bytes=ram_bytes))
 
 
 def load_single_mask(file_path: str, debug_mode: bool = False) -> np.ndarray | None:
@@ -647,6 +749,8 @@ def estimate_search_radius(
     sample_size: int = 5,
     anisotropy_ratio: float | None = None,
     z_scale: float | None = None,
+    out_of_core: bool = False,
+    ram_bytes: float | None = None,
 ) -> float:
     """Estimate a reasonable search radius based on average nucleus diameter.
 
@@ -675,6 +779,11 @@ def estimate_search_radius(
         Z/XY anisotropy ratio (z_spacing / xy_pixel_size). If provided,
         Z extent is scaled to XY-equivalent pixels for proper 3D tracking.
         Typical values: 2-4 for confocal microscopy.
+    out_of_core : bool, optional
+        Measure each mask a z-slab at a time (``ooc_frames``, the same props) instead of
+        holding its foreground.
+    ram_bytes : float, optional
+        Host-memory budget of each out-of-core scan (``track_ooc_ram_gb``); default ``scan_frame``'s.
 
     Returns
     -------
@@ -705,7 +814,7 @@ def estimate_search_radius(
 
     for file_path in sample_files:
         try:
-            props = _mask_props(file_path)
+            props = _mask_props_out_of_core(file_path, ram_bytes) if out_of_core else _mask_props(file_path)
             counts = [int(p.area) for p in props]
             voxel_counts += counts
             if len(props) > 1 and detections_are_markers(counts):
