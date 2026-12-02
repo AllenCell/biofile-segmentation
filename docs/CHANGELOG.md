@@ -5,6 +5,18 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.42.2](https://github.com/AllenCell/biofile-segmentation/compare/v2.42.1...v2.42.2) (2026-11-25)
+
+
+### Fixed
+
+* **cli:** parse comma-list arguments that Fire has already split into a tuple ([#938](https://github.com/AllenCell/biofile-segmentation/issues/938)) ([b78e835](https://github.com/AllenCell/biofile-segmentation/commit/b78e835f4ea9403c6142a28716f0ccdcfbb188d0))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([f5d5386](https://github.com/AllenCell/biofile-segmentation/commit/f5d53863967ab5ea17186e394683c75a0e696463))
+
 ## [2.42.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.42.0...v2.42.1) (2026-11-21)
 
 
