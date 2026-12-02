@@ -16,6 +16,7 @@ Supported flows:
 from __future__ import annotations
 
 import csv
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,9 @@ from bfs2.api import load_params_csv
 from bfs2.cli import BFS2CLI as _BaseBFS2CLI
 from bfs2.cli import _looks_like_absolute_path
 from bfs2.config._default_params import DEFAULT_PARAMS
+from bfs2.config.voxel_sampling import VOXEL_METADATA_KEYS, voxel_file_updates, voxel_follows_file
+
+logger = logging.getLogger(__name__)
 
 _PARAM_ALIASES: dict[str, str] = {
     "project_dir": "project_root",
@@ -85,6 +89,67 @@ _VOXEL_SAMPLING_KEYS: tuple[str, ...] = (
     "voxel_size_z_um",
     "anisotropy_ratio",
 )
+
+
+def _refresh_file_derived_voxels(params: dict[str, Any], input_path: str) -> None:
+    """Re-read voxel sizes from ``input_path`` where the CSV's came from another file.
+
+    A GUI-saved CSV records what the image data it was saved from reported
+    (``voxel_*_um_from_file``). Running it on a different input must not carry
+    that file's sampling over, so values still equal to their record follow
+    ``input_path``'s metadata; user overrides and legacy CSVs (no record) are
+    left alone. The ratio is derived and is recomputed from the result (#792).
+    """
+    if not any(voxel_follows_file(params, key) for key, _ in VOXEL_METADATA_KEYS):
+        return
+    from bfs2.io.metadata_extractor import extract_metadata
+
+    try:
+        meta = extract_metadata(input_path)
+        file_meta = {"voxel_size_x_um": meta.voxel_size_x_um, "voxel_size_z_um": meta.voxel_size_z_um}
+    except Exception as exc:  # noqa: BLE001 -- the stage's own resolver reports missing sampling
+        # A TIFF folder that carries only one axis makes extract_metadata raise. Keeping
+        # the CSV's values then would run on the other file's sampling for BOTH axes, so
+        # take the axis the folder does report and let the missing one clear.
+        tiff_meta = _tiff_folder_voxels(input_path) if Path(input_path).is_dir() else None
+        if tiff_meta is None:
+            # Nothing readable: the file-derived values measure another file, so reusing
+            # them is a guess. Clear them (overrides stay) and let the stage's resolver
+            # ask for sampling; the records stay, since nothing was read.
+            cleared = [key for key, _ in VOXEL_METADATA_KEYS if voxel_follows_file(params, key) and params.get(key)]
+            logger.warning(
+                "Could not read voxel sizes from %s (%s); cleared %s, which came from %s.",
+                input_path,
+                exc,
+                ", ".join(cleared) or "nothing",
+                params.get("raw") or "the params CSV's input",
+            )
+            for key in cleared:
+                params[key] = ""
+            file_meta = {}
+        else:
+            file_meta = tiff_meta
+    params.update(voxel_file_updates(file_meta, params, clear_unknown=True))
+    try:
+        params["anisotropy_ratio"] = str(float(params["voxel_z_um"]) / float(params["voxel_xy_um"]))
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        params["anisotropy_ratio"] = ""
+
+
+def _tiff_folder_voxels(folder: str) -> dict[str, float | None] | None:
+    """Voxel sizes the first TIFF of ``folder`` reports, or ``None`` when it reports neither."""
+    from bfs2.io.tiff_folder import TiffFolderLayout, read_tiff_voxel_sizes, scan_tiff_folder
+
+    try:
+        first = Path(scan_tiff_folder(Path(folder), TiffFolderLayout()).iloc[0]["file_path"])
+        detected = read_tiff_voxel_sizes(first)
+    except Exception as exc:  # noqa: BLE001 -- the caller falls back to the CSV's values
+        logger.debug("Could not read TIFF voxel sizes from %s: %s", folder, exc)
+        return None
+    voxel_xy = detected.get("x") or detected.get("y")
+    if voxel_xy is None and detected.get("z") is None:
+        return None
+    return {"voxel_size_x_um": voxel_xy, "voxel_size_z_um": detected.get("z")}
 
 
 def _has_voxel_sampling(params: dict[str, Any]) -> bool:
@@ -653,6 +718,8 @@ class CSVParityBFS2CLI:
             )
 
         if input_path:
+            if str(input_path).strip() != saved_raw:
+                _refresh_file_derived_voxels(params, str(input_path))
             params["raw"] = str(input_path)
             params["input_mode"] = "Single Path"
 
