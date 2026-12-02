@@ -29,6 +29,7 @@ import pandas as pd
 
 from bfs2.config.parameter_schema import CropParameters
 from bfs2.io.metadata_extractor import extract_metadata
+from bfs2.io.plate_metadata import PLATE_COLUMNS, file_plate_values
 from bfs2.io.scene_resolver import resolve_selected_scenes
 from bfs2.preprocessing.crop import calculate_test_crop_coords
 from bfs2.utils.path_utils import win_safe_path
@@ -62,6 +63,8 @@ CSV_COLUMN_ORDER: list[str] = [
     # Per-row bead calibration stack path (channel-alignment source); blank when
     # the dataset has no beads block.
     "bead_path",
+    # Plate position of the scene (bfs2.io.plate_metadata); blank outside plate screens.
+    *PLATE_COLUMNS,
 ]
 
 _CROP_COLUMNS: tuple[str, ...] = (
@@ -96,6 +99,8 @@ class FilelistInputRow:
     pre_selected: bool | None = None
     crop_coords: tuple[int, int, int, int, int, int] | None = None
     tiff_layout_json: str | None = None  # serialized TiffFolderLayout for folder-of-TIFs rows
+    # Metadata_* plate columns given in the skeleton; copied onto every scene row of the file.
+    plate_metadata: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -119,8 +124,8 @@ ProgressCallback = Callable[[int, int, str], None]
 
 
 def _is_blank(value: Any) -> bool:
-    """True for ``None``, ``NaN``, or empty/whitespace-only strings."""
-    if value is None:
+    """True for ``None``, ``NaN``, ``pd.NA`` (a blank ``string``-dtype cell), or empty/whitespace-only strings."""
+    if value is None or value is pd.NA:
         return True
     if isinstance(value, float) and pd.isna(value):
         return True
@@ -366,7 +371,8 @@ def _read_skeleton_csv(paths_csv: Path) -> list[FilelistInputRow]:
 
     Required column: ``path``. Other columns optional; empty cells map to ``None``.
     """
-    df = pd.read_csv(paths_csv)
+    # Plate columns as text: a barcode 0012345 read as a number loses its zeros.
+    df = pd.read_csv(paths_csv, dtype=dict.fromkeys(PLATE_COLUMNS, "string"))
     if "path" not in df.columns:
         raise ValueError(
             f"Skeleton CSV {paths_csv} is missing required 'path' column. Found columns: {list(df.columns)}"
@@ -387,6 +393,9 @@ def _read_skeleton_csv(paths_csv: Path) -> list[FilelistInputRow]:
                 pre_selected=_coerce_bool_or_none(raw.get("selected")),
                 crop_coords=_coerce_crop_coords(raw.to_dict()),
                 tiff_layout_json=_coerce_str_or_none(raw.get("tiff_layout_json")),
+                plate_metadata={
+                    col: value for col in PLATE_COLUMNS if (value := _coerce_str_or_none(raw.get(col))) is not None
+                },
             )
         )
     return rows
@@ -446,6 +455,7 @@ def _expand_single_file(
 
     rows: list[dict[str, Any]] = []
     crop_errors: list[tuple[str, int, str]] = []
+    plate_values = file_plate_values(file_row.plate_metadata, n_scenes, file_path)
 
     # One reader / folder scan per file, shared across all scenes (I14/I20).
     loader_cache: dict[str, Any] = {}
@@ -494,6 +504,7 @@ def _expand_single_file(
                     "crop_x_min": coords[4] if coords else pd.NA,
                     "crop_x_max": coords[5] if coords else pd.NA,
                     "tiff_layout_json": _layout_to_json(effective_layout),
+                    **plate_values,
                 }
             )
     finally:

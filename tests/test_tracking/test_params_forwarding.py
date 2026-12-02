@@ -976,3 +976,18 @@ def test_a_pass_one_that_held_edits_back_is_never_the_final_result():
     run = lambda **t: calls.append(dict(t)) or {"pass": 2}  # noqa: E731
     out = _apply_corrective_passes({"pass": 1}, "d", {}, _Req(), run, planners=empty, pass_one_held_back=True)
     assert out == {"pass": 2} and calls == [{}]
+
+
+@pytest.mark.unit
+def test_physical_units_on_2d_masks_need_no_z_step(request_for, tmp_path):
+    """A 2-D image reports no Z step; tracking its single-plane masks in um still builds."""
+    import numpy as np
+    import tifffile
+
+    scene = tmp_path / "masks" / "site_S0"
+    scene.mkdir(parents=True)
+    tifffile.imwrite(scene / "site_S0_C0_T0001_cp_masks.tif", np.zeros((1, 16, 16), dtype=np.uint16))
+    assert request_for(voxel_z_um="").z_scale == pytest.approx(1.0)
+    tifffile.imwrite(scene / "site_S0_C0_T0001_cp_masks.tif", np.zeros((4, 16, 16), dtype=np.uint16))
+    with pytest.raises(ValueError, match="Z anisotropy is unknown"):
+        request_for(voxel_z_um="")

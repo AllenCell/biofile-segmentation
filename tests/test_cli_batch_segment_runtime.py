@@ -242,3 +242,61 @@ def test_batch_segment_preloads_again_for_a_second_output_dir_with_tensorrt(tmp_
         )
 
     assert preloaded_for == [str(root) for root in roots]
+
+
+@pytest.mark.unit
+def test_batch_segment_reads_cells_from_their_source_and_a_2d_scene_with_2d_stitching(tmp_path, monkeypatch):
+    """Two fixes on one headless run of a 2-D time-lapse.
+
+    The cell channel was looked up beside the nuclei, in the denoised folder that holds
+    only the nuclei channel, so cells were skipped with "Cyto: C1 (0 files)". And a
+    single-plane input left at 3d_flows segmented nothing, since 3-D flows on one plane
+    returns an empty mask; it now runs 2D+stitching and writes segmented/<x>_2d_stitched.
+    """
+    import numpy as np
+    import tifffile
+
+    from bfs2 import cli
+    from bfs2.segmentation import orchestrator
+    from bfs2.types.results import SegmentationResult
+
+    project_root = tmp_path / "project"
+    denoised = project_root / "preprocessed" / "Raw_Denoised" / "sample_S0"
+    raw = project_root / "preprocessed" / "Raw" / "sample_S0"
+    for folder, channels in ((denoised, (0,)), (raw, (0, 1))):
+        folder.mkdir(parents=True)
+        for c in channels:
+            tifffile.imwrite(folder / f"sample_S0_C{c}_T0001.tif", np.zeros((1, 8, 8), dtype=np.uint16))
+    requests = []
+
+    def fake_run_segmentation(request, **_kwargs):
+        requests.append(request)
+        return SegmentationResult(success=False, error_message="not run in this test")
+
+    monkeypatch.setattr(orchestrator, "preload_segmentation_models", lambda params, **_kw: ({}, {}))
+    monkeypatch.setattr(cli, "run_segmentation", fake_run_segmentation)
+
+    cli.BFS2CLI()._run_batch_pipeline(
+        input_path=str(tmp_path / "sample.nd2"),
+        output_dir=str(project_root),
+        stages=["segment"],
+        params=_batch_segment_params(
+            seg_nuclei_input_source="Raw Denoised",
+            seg_cell_input_source="Raw (no preprocessing)",
+            seg_run_cyto="true",
+            nuclei_channel_index="0",
+            cyto_channel_index="1",
+            seg_use_cropped="false",
+            crop_enabled="false",
+            seg_nuclei_method="3d_flows",
+            seg_cell_method="3d_flows",
+        ),
+        gpu=False,
+        verbose=False,
+    )
+
+    (request,) = requests
+    assert request.cyto_input_override.parent == raw
+    assert request.nuclei_method == "2d_stitched"
+    assert request.cell_method == "2d_stitched"
+    assert request.output_dir.parent.name == "Raw_Denoised_2d_stitched"

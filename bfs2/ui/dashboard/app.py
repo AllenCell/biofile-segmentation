@@ -1054,11 +1054,14 @@ def y_unit_for_column(column: str | None) -> str:
     volume-vs-time linear fit). The µm³ volume column (matched by the
     ``gpu_volume_um3`` substring, case-insensitively, regardless of the
     preprocessing suffix — the same rule :func:`pick_default_y` uses) yields
-    ``"um^3"``; every other column yields ``""`` (dimensionless), so the fit just
-    reports a bare slope. Robust to ``None``/empty.
+    ``"um^3"``, and the µm² area a 2-D image reports instead (``gpu_area_um2``)
+    yields ``"um^2"``; every other column yields ``""`` (dimensionless), so the fit
+    just reports a bare slope. Robust to ``None``/empty.
     """
     if column and "gpu_volume_um3" in str(column).lower():
         return "um^3"
+    if column and "gpu_area_um2" in str(column).lower():
+        return "um^2"
     return ""
 
 

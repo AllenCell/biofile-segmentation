@@ -442,7 +442,7 @@ def eval_2d_stitched(
     For Cellpose 4+, the deprecated 'channels' parameter is not used.
     For multichannel input, ensure volume is ordered as (Z, C, Y, X) with cyto at C=0, nuclei at C=1.
     For volumes with <3 slices, use stitch_threshold=0.0.
-    For single-slice volumes, z_axis should be None.
+    A single plane (a 2-D image) is a one-slice stack: pass it as (1, Y, X) and get (1, Y, X) masks back.
 
     Examples
     --------
@@ -460,8 +460,8 @@ def eval_2d_stitched(
             "Silent defaults were removed — wrong sampling silently corrupts segmentation."
         )
     try:
-        # Determine z_axis parameter
-        z_axis = 0 if volume.shape[0] > 1 else None
+        # Z is axis 0 even for one slice: Cellpose rejects z_axis=None for any 3-D array.
+        z_axis = 0
 
         logger.info(f"Starting 2D+stitching segmentation on volume shape: {volume.shape}, dtype: {volume.dtype}")
         logger.info(
@@ -533,6 +533,9 @@ def eval_2d_stitched(
             if memfix.enabled("alloc"):
                 release_torch_cuda_cache()
 
+        if masks.ndim == 2:
+            # Cellpose squeezes a one-slice stack to (Y, X); callers index masks as (Z, Y, X).
+            masks = masks[np.newaxis]
         logger.info(f"2D+stitching segmentation complete. Found {masks.max()} objects")
         return masks, flows, styles
 

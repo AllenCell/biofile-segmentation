@@ -72,3 +72,26 @@ def test_load_data_reads_the_channel_names_claude_derives_from_a_tiff_and_from_i
     assert page["ch0_name"] == "Channel_0", page
     assert page == channel_metadata_updates(ui_metadata(extract_metadata(str(image))))
     assert page == channel_metadata_updates(get_cached_metadata(str(tmp_path))), "the file and its folder agree"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("num_z", "expected"), [(1, "2d_stitched"), (8, "3d_flows")])
+def test_metadata_section_segments_a_single_plane_file_with_2d_stitching(num_z, expected):
+    """A 2-D file's project segments with 2D+stitching; a stack keeps the 3d_flows default."""
+
+    def script():
+        import streamlit as st
+
+        from bfs2.ui.streamlit_app.pages.load_data import render_metadata_section
+        from bfs2.ui.streamlit_app.params import get_params, set_param
+
+        set_param("seg_nuclei_method", "3d_flows")
+        set_param("seg_cell_method", "3d_flows")
+        render_metadata_section({"dims": "TCZYX", "num_z": st.session_state["_num_z"]}, get_params())
+        st.text(f"{get_params()['seg_nuclei_method']},{get_params()['seg_cell_method']}")
+
+    at = AppTest.from_function(script, default_timeout=30)
+    at.session_state["_num_z"] = num_z
+    at.run()
+    assert not at.exception, at.exception
+    assert at.text[-1].value == f"{expected},{expected}"

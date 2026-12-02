@@ -3341,6 +3341,11 @@ def test_y_unit_for_column_volume_is_um3():
 
 
 @pytest.mark.unit
+def test_y_unit_for_column_2d_area_is_um2():
+    assert y_unit_for_column("gpu_area_um2_C0_nuclei") == "um^2"
+
+
+@pytest.mark.unit
 def test_y_unit_for_column_non_volume_is_blank():
     assert y_unit_for_column("area") == ""
     assert y_unit_for_column(None) == ""

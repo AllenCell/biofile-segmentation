@@ -267,3 +267,41 @@ class TestExpandPathsToPerSceneRows:
         }
         missing = required - set(result.columns)
         assert not missing, f"missing columns: {missing}"
+
+
+@pytest.mark.unit
+def test_skeleton_plate_columns_reach_every_scene_row():
+    """The GUI expander carries plate cells like the CLI one, and refuses one well for many scenes."""
+    from bfs2.ui.streamlit_app.pages import load_data
+
+    skeleton = pd.DataFrame([{"path": "/p.nd2", "selected": True, "Metadata_Plate": "0012345", "Metadata_Well": "b3"}])
+    patches = (
+        patch.object(load_data, "safe_path_exists", return_value=True),
+        patch.object(load_data, "is_url_path", return_value=False),
+        patch.object(load_data, "get_state", return_value="nd2_direct"),
+    )
+    one_scene = {"num_scenes": 1, "scene_names": ["S0"]}
+    with patches[0], patches[1], patches[2], patch.object(load_data, "get_cached_metadata", return_value=one_scene):
+        result = load_data._expand_paths_to_per_scene_rows(skeleton)
+    assert result.loc[0, "Metadata_Plate"] == "0012345"
+    assert result.loc[0, "Metadata_Well"] == "B03"
+
+    three = {"num_scenes": 3, "scene_names": ["A", "B", "C"]}
+    with patches[0], patches[1], patches[2], patch.object(load_data, "get_cached_metadata", return_value=three):
+        with pytest.raises(ValueError, match="3 scenes"):
+            load_data._expand_paths_to_per_scene_rows(skeleton)
+
+
+@pytest.mark.unit
+def test_a_file_list_that_cannot_expand_returns_false_instead_of_raising(tmp_path, monkeypatch):
+    """One Metadata_Well for a multi-scene file raises ValueError during expansion; the
+    page loader reports it and returns False rather than ending the script run."""
+    from bfs2.ui.streamlit_app.pages import load_data
+
+    def refuse(_df):
+        raise ValueError("Metadata_Well A01 is given for a.czi, which holds 3 scenes")
+
+    monkeypatch.setattr(load_data, "_expand_paths_to_per_scene_rows", refuse)
+    csv_path = tmp_path / "files.csv"
+    csv_path.write_text("path,Metadata_Well\na.czi,A01\n", encoding="utf-8")
+    assert load_data._load_file_list_csv_into_state(csv_path, show_feedback=False) is False

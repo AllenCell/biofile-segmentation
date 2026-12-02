@@ -987,9 +987,7 @@ def run_training_seg_eval(
             from bfs2.segmentation.trt_compile import TRTEngineModule, compile_model_trt
 
             cp_kwargs = cfg.cell_cellpose_kwargs if request.compartment == "cell" else cfg.nuclei_cellpose_kwargs
-            trt_in_channels = _trt_in_channels(
-                "cyto" if use_cell_composite else "nuclei", getattr(seg_model, "backbone", None)
-            )
+            trt_in_channels = _trt_in_channels("cyto" if use_cell_composite else "nuclei")
             seg_model = compile_model_trt(
                 seg_model,
                 cache_dir=_trt_cache_for(str(seg_model_path), True, ""),

@@ -23,7 +23,12 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from bfs2.config.param_resolution import channel_metadata_updates, label_free_channel_indices, voxel_param_updates
+from bfs2.config.param_resolution import (
+    channel_metadata_updates,
+    label_free_channel_indices,
+    plane_count_method_updates,
+    voxel_param_updates,
+)
 from bfs2.config.params_io import resolve_merged_nuclei_channel_index
 from bfs2.config.voxel_sampling import (
     FILE_REPORTED_NO_VALUE,
@@ -37,6 +42,7 @@ from bfs2.io.formats import (
     missing_plugin_hint,
 )
 from bfs2.io.metadata_extractor import get_zarr_parent_if_resolution_level, is_zarr_directory
+from bfs2.io.plate_metadata import PLATE_COLUMNS, file_plate_values
 from bfs2.utils.path_utils import is_url_path, safe_is_dir, safe_path_exists, scene_stem
 from bfs2.utils.scene_selection import coerce_bool_series
 from bfs2.utils.xp import HAS_CUPY
@@ -386,6 +392,7 @@ def _expand_paths_to_per_scene_rows(df: pd.DataFrame) -> pd.DataFrame:
 
         file_selected = bool(row.get("selected", True)) if pd.notna(row.get("selected", True)) else True
         valid_flag = bool(row.get("valid", True)) if pd.notna(row.get("valid", True)) else True
+        plate_values = file_plate_values(row.to_dict(), num_scenes, file_path)
         for scene_idx in range(num_scenes):
             scene_name = scene_names[scene_idx] if scene_idx < len(scene_names) else f"Scene {scene_idx}"
             well_id = estimated_well_ids[scene_idx] if scene_idx < len(estimated_well_ids) else None
@@ -407,6 +414,7 @@ def _expand_paths_to_per_scene_rows(df: pd.DataFrame) -> pd.DataFrame:
                     "crop_y_max": pd.NA,
                     "crop_x_min": pd.NA,
                     "crop_x_max": pd.NA,
+                    **plate_values,
                 }
             )
 
@@ -418,7 +426,8 @@ def _expand_paths_to_per_scene_rows(df: pd.DataFrame) -> pd.DataFrame:
 def _load_file_list_csv_into_state(csv_path: Path, *, show_feedback: bool = False) -> bool:
     """Load a saved file-list CSV into the current Streamlit dataset state."""
     try:
-        df = pd.read_csv(csv_path)
+        # Plate columns as text: a barcode 0012345 read as a number loses its zeros.
+        df = pd.read_csv(csv_path, dtype=dict.fromkeys(PLATE_COLUMNS, "string"))
     except Exception as exc:
         if show_feedback:
             st.error(f"Failed to load {csv_path.name}: {exc}")
@@ -453,8 +462,13 @@ def _load_file_list_csv_into_state(csv_path: Path, *, show_feedback: bool = Fals
     # expanded CSVs (with populated scene_index) are passed through unchanged.
     needs_expansion = "scene_index" not in df.columns or df["scene_index"].isna().any()
     if needs_expansion:
-        with st.spinner(f"Enumerating scenes for {len(df)} file(s)..."):
-            expanded_df = _expand_paths_to_per_scene_rows(df)
+        try:
+            with st.spinner(f"Enumerating scenes for {len(df)} file(s)..."):
+                expanded_df = _expand_paths_to_per_scene_rows(df)
+        except ValueError as exc:  # e.g. one Metadata_Well given for a file holding several scenes
+            if show_feedback:
+                st.error(f"Could not load the file list {csv_path.name}: {exc}")
+            return False
         if expanded_df is not df:
             df = expanded_df
             # Persist the expanded schema (scene_index + crop columns) even
@@ -2403,6 +2417,12 @@ def render_metadata_section(meta: dict, params: dict, file_path: str = ""):
 
     # Always update channel count and names from current file's metadata
     for key, value in channel_metadata_updates(meta).items():
+        set_param(key, value)
+
+    # A single-plane file segments with 2D+stitching. Only here, for the one file of
+    # single-file mode: a 2-D row of a multi-file project must not switch its 3-D files,
+    # which segmentation instead resolves per scene.
+    for key, value in plane_count_method_updates(meta.get("num_z"), get_params()).items():
         set_param(key, value)
 
     # Pixel sizes

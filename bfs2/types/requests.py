@@ -1731,6 +1731,13 @@ class FeatureRequest(BaseRequest):
     # scene subdirectories whose name is in this list. None = all.
     selected_scene_keys: list[str] | None = None
 
+    # Plate metadata (bfs2.io.plate_metadata): a site table mapping scene_id to
+    # Metadata_Source/Batch/Plate/Well/Site, and an optional per-well perturbation
+    # table joined on plate + well. Empty = no plate columns.
+    plate_metadata_csv: str = ""
+    plate_annotations: str = ""
+    plate_annotation_columns: str = ""
+
     def __post_init__(self):
         super().__post_init__()
         if isinstance(self.masks_dir, str):

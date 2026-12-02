@@ -176,6 +176,29 @@ def channel_metadata_updates(meta: dict | None) -> dict[str, str]:
     return updates
 
 
+# ---------------------------------------------------------------- segmentation method
+#: The method each compartment's key must hold for a single-plane input.
+SINGLE_PLANE_SEG_METHODS: dict[str, str] = {"seg_nuclei_method": "2d_stitched", "seg_cell_method": "2d_stitched"}
+
+
+def plane_count_method_updates(num_z: Any, params: dict[str, Any]) -> dict[str, str]:
+    """The segmentation methods to switch for an input with ``num_z`` planes.
+
+    A 2-D image is a z-stack with one plane, and only 2D+stitching segments it:
+    Cellpose's 3-D flows on one plane return an empty mask without an error (cpsam
+    on a Cell Painting site: 0 nuclei, against 163 with 2D+stitching). A
+    single-plane input therefore switches both methods to ``2d_stitched``; a stack,
+    or an unknown plane count, keeps what the project chose (``3d_flows`` by default).
+    """
+    try:
+        planes = int(num_z)
+    except (TypeError, ValueError):
+        return {}
+    if planes != 1:
+        return {}
+    return {key: value for key, value in SINGLE_PLANE_SEG_METHODS.items() if _text(params, key) != value}
+
+
 def ui_metadata(image_metadata: Any) -> dict[str, Any]:
     """The Load Data page's metadata dict from :class:`bfs2.io.metadata_extractor.ImageMetadata`."""
     return {
@@ -186,7 +209,17 @@ def ui_metadata(image_metadata: Any) -> dict[str, Any]:
         "voxel_size_y_um": image_metadata.voxel_size_y_um,
         "voxel_size_z_um": image_metadata.voxel_size_z_um,
         "time_interval_ms": image_metadata.time_interval_ms,
+        "num_z": metadata_plane_count(image_metadata),
     }
+
+
+def metadata_plane_count(image_metadata: Any) -> int | None:
+    """Z planes per stack from :class:`bfs2.io.metadata_extractor.ImageMetadata`; None when it has no Z axis."""
+    dims = str(getattr(image_metadata, "dims", "") or "")
+    shape = tuple(getattr(image_metadata, "shape", ()) or ())
+    if "Z" not in dims or len(dims) != len(shape):
+        return None
+    return int(shape[dims.index("Z")])
 
 
 # ---------------------------------------------------------------- all rules
@@ -209,6 +242,9 @@ PARAM_DEPENDENCIES: dict[str, str] = {
     "lf_cell_channel_index": "Set automatically to channel_count + 1 when label-free is used.",
     "nuclei_channel_index": "Required by segmentation and tracking unless the nuclei input is Label-Free: "
     "a choice of which acquired channel holds the nuclei (no automatic value).",
+    "seg_nuclei_method": "Set automatically to 2d_stitched when the input has one Z plane (3-D flows on a "
+    "single plane finds nothing); a stack keeps the chosen method, 3d_flows by default.",
+    "seg_cell_method": "Set automatically to 2d_stitched when the input has one Z plane, as seg_nuclei_method.",
     "seg_nuclei_input_source": "auto (the default) reads the folder the enabled preprocessing writes; a named "
     "source must be one it will write (e.g. 'Raw Denoised' needs denoise_enabled); bfs_check_setup checks it.",
     "seg_cell_input_source": "auto (the default) reads the folder the enabled preprocessing writes, never the "
@@ -240,6 +276,10 @@ def resolve_dependent_params(params: dict[str, Any], metadata: dict[str, Any] | 
             voxel_file_updates(metadata, merged, clear_unknown=False),
             "Voxel size read from the input's metadata, as Load Data does.",
         )
+        record(
+            plane_count_method_updates(metadata.get("num_z"), merged),
+            "The input has one Z plane, and only 2D+stitching segments a single plane.",
+        )
     xy, z = resolved_voxel_sizes(metadata, merged)
     if xy and z:
         # Without both voxels a typed ratio is the only Z information; leave it alone.
@@ -260,11 +300,14 @@ def resolve_dependent_params(params: dict[str, Any], metadata: dict[str, Any] | 
 __all__ = [
     "CHANNEL_NAME_SLOTS",
     "PARAM_DEPENDENCIES",
+    "SINGLE_PLANE_SEG_METHODS",
     "DerivedParam",
     "channel_metadata_updates",
     "label_free_channel_indices",
     "label_free_channel_updates",
     "label_free_in_use",
+    "metadata_plane_count",
+    "plane_count_method_updates",
     "resolve_dependent_params",
     "resolved_voxel_sizes",
     "ui_metadata",

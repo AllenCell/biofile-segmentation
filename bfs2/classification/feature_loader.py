@@ -44,6 +44,8 @@ DEFAULT_EXCLUDE_PATTERNS = [
     r".*_channel$",
     r".*_file.*",
     r"^Unnamed.*",
+    # Plate position and perturbation (bfs2.io.plate_metadata): annotations, never features.
+    r"^Metadata_",
 ]
 
 # Feature groups for organization

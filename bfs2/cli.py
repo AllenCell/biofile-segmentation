@@ -903,7 +903,7 @@ def _resolve_features_raw_dir(
     variant that was segmented — otherwise the raw images and masks don't align and
     features finds 0 objects. So when ``masks_dir`` is known, prefer the preprocessed
     dir matching its variant (segmentation dir names carry a ``_3d_flows`` /
-    ``_masks`` seg suffix; strip it to recover the preprocessing variant, e.g.
+    ``_2d_stitched`` / ``_masks`` seg suffix; strip it to recover the preprocessing variant, e.g.
     ``…_Denoised_Crop``).
 
     Otherwise fall back to ``feat_input_source`` — which may be a ``|``-separated
@@ -919,7 +919,8 @@ def _resolve_features_raw_dir(
         # (segmentation passes the scene dir; the features-only fallback passes the
         # variant dir). Take the variant = first path component under segmented/.
         variant = _segmentation_variant_dir(output_path, masks_dir).name
-        variant = re.sub(r"_(3d|2d)_flows$|_flows$|_masks$", "", variant)
+        # get_seg_folder_name appends the method: "_3d_flows" or "_2d_stitched".
+        variant = re.sub(r"_(3d|2d)_flows$|_2d_stitched$|_flows$|_masks$", "", variant)
         matched = output_path / "preprocessed" / variant
         if matched.is_dir():
             return matched
@@ -5040,6 +5041,9 @@ class BFS2CLI:
 
                 print(f"\n  [{file_idx + 1}/{total_files}] {stage}: {info['checkpoint_stem']}")
                 _file_start = time.time()
+                # Hashed before the run: segmentation switches a single-plane input's method in
+                # these params, and a resume hashes the configured value.
+                config_hash = _params_config_hash(info["params"], stage)
                 try:
                     result = self._run_batch_pipeline(
                         input_path=info["input_path"],
@@ -5067,7 +5071,7 @@ class BFS2CLI:
                             output_dir,
                             stage,
                             info["checkpoint_stem"],
-                            config_hash=_params_config_hash(info["params"], stage),
+                            config_hash=config_hash,
                             duration_seconds=time.time() - _file_start,
                         )
                     elif not result:
@@ -5080,7 +5084,7 @@ class BFS2CLI:
                             output_dir,
                             stage,
                             info["checkpoint_stem"],
-                            config_hash=_params_config_hash(info["params"], stage),
+                            config_hash=config_hash,
                             duration_seconds=time.time() - _file_start,
                         )
                 except StopProcessing:
@@ -5576,42 +5580,6 @@ class BFS2CLI:
             nuclei_cellprob_threshold = require_param_float("seg_nuclei_cellprob_threshold")
             nuclei_min_size = require_param_int("seg_nuclei_min_size")
             nuclei_stitch_threshold = require_param_float("seg_nuclei_stitch_threshold")
-            # Without an explicit override, derive the ratio through the shared
-            # resolver instead of require_param: a blank anisotropy_ratio cell is
-            # recoverable from voxel_z_um / voxel_xy_um. This is the same precedence
-            # bfs2.segmentation.orchestrator and params_adapter already apply, so the
-            # CLI and the in-process path can't disagree on Z anisotropy, and the
-            # resolver raises an actionable error only when no sampling exists at all.
-            # optional_param_bool, not require_param_bool: the row is registered and migration
-            # backfills it, but an EXISTING project CSV can still carry a blank cell, and a
-            # blank override is "not overriding" — not a reason to abort the stage.
-            if optional_param_bool("seg_anisotropy_override", default=False):
-                anisotropy = require_param_float("seg_anisotropy_override_value")
-            else:
-                from bfs2.config.voxel_sampling import resolve_anisotropy_ratio
-
-                anisotropy = resolve_anisotropy_ratio(params)
-            # Parity with the GUI (segment.py): default both methods to "3d_flows"
-            # when the CSV omits them (silent, no require_param abort), while still
-            # honoring the legacy "seg_method" key for nuclei. The GUI defaults
-            # cell_method independently rather than inheriting nuclei_method.
-            nuclei_method = optional_param("seg_nuclei_method", "seg_method", default="3d_flows") or "3d_flows"
-            cell_method = optional_param("seg_cell_method", default="3d_flows") or "3d_flows"
-            nuc_method_suffix = "stitch" if nuclei_method == "2d_stitched" else "flow"
-            nuc_preproc_prefix = f"seg_{nuc_method_suffix}_"
-            cell_method_suffix = "stitch" if cell_method == "2d_stitched" else "flow"
-            cell_preproc_prefix = f"seg_cell_{cell_method_suffix}_"
-
-            # Build segmentation output dir matching GUI structure:
-            # {project_root}/segmented/{preproc_folder}_{method}/{scene}/
-            from bfs2.utils.folder_naming import get_seg_folder_name
-
-            _preproc_folder = target_folder or "LabelFree"
-            if use_cropped:
-                _preproc_folder = f"{_preproc_folder}_Crop"
-            seg_folder_name = get_seg_folder_name(_preproc_folder, nuclei_method)
-            seg_output_dir = output_path / "segmented" / seg_folder_name
-
             # Get cytoplasm channel index
             if using_lf_nuclei:
                 cyto_idx = int(
@@ -5636,7 +5604,19 @@ class BFS2CLI:
             structure_channels: list[int] = []
 
             nuclei_files = sorted(f for f in seg_input_path.glob("*.tif") if nuclei_pattern in f.name)
-            cyto_files = sorted(f for f in seg_input_path.glob("*.tif") if cyto_pattern in f.name)
+            # Cells read seg_cell_input_source, which need not be the nuclei folder: auto never
+            # takes the denoised one, and denoise usually writes only the nuclei channel, so
+            # looking for the cell channel beside the nuclei found nothing and skipped cells.
+            cyto_input_path = seg_input_path
+            if optional_param_bool("seg_run_cyto", default=False) and preproc_dir.is_dir():
+                cell_source = resolve_seg_input_source(params, "seg_cell_input_source")
+                cell_folder = _source_to_folder.get(cell_source, cell_source)
+                crop_first = (f"{cell_folder}_Crop", cell_folder)
+                for name in crop_first if use_cropped else crop_first[::-1]:
+                    if cell_folder and (preproc_dir / name / seg_input_path.name).is_dir():
+                        cyto_input_path = preproc_dir / name / seg_input_path.name
+                        break
+            cyto_files = sorted(f for f in cyto_input_path.glob("*.tif") if cyto_pattern in f.name)
             from bfs2.segmentation.orchestrator import files_in_timepoint_window, staged_segmentation_window
 
             seg_window = staged_segmentation_window(input_path, params)
@@ -5648,6 +5628,49 @@ class BFS2CLI:
             if not nuclei_files:
                 print(f"  No nuclei files matching {nuclei_pattern} in {seg_input_path}")
                 return False
+
+            # A single-plane input segments with 2D+stitching whatever the CSV says: 3-D flows
+            # on one plane returns an empty mask without an error. Resolved before the methods
+            # are read, so the output folder, the requests and every later stage agree.
+            from bfs2.segmentation.orchestrator import single_plane_method_updates
+            from bfs2.utils.tiff_writer import tiff_plane_count
+
+            params.update(single_plane_method_updates(params, nuclei_files[0]))
+            # Without an explicit override, derive the ratio through the shared
+            # resolver instead of require_param: a blank anisotropy_ratio cell is
+            # recoverable from voxel_z_um / voxel_xy_um. This is the same precedence
+            # bfs2.segmentation.orchestrator and params_adapter already apply, so the
+            # CLI and the in-process path can't disagree on Z anisotropy, and the
+            # resolver raises an actionable error only when no sampling exists at all.
+            # optional_param_bool, not require_param_bool: the row is registered and migration
+            # backfills it, but an EXISTING project CSV can still carry a blank cell, and a
+            # blank override is "not overriding" — not a reason to abort the stage.
+            if optional_param_bool("seg_anisotropy_override", default=False):
+                anisotropy = require_param_float("seg_anisotropy_override_value")
+            else:
+                from bfs2.config.voxel_sampling import resolve_anisotropy_ratio
+
+                anisotropy = resolve_anisotropy_ratio(params, n_planes=tiff_plane_count(nuclei_files[0]))
+            # Parity with the GUI (segment.py): default both methods to "3d_flows"
+            # when the CSV omits them (silent, no require_param abort), while still
+            # honoring the legacy "seg_method" key for nuclei. The GUI defaults
+            # cell_method independently rather than inheriting nuclei_method.
+            nuclei_method = optional_param("seg_nuclei_method", "seg_method", default="3d_flows") or "3d_flows"
+            cell_method = optional_param("seg_cell_method", default="3d_flows") or "3d_flows"
+            nuc_method_suffix = "stitch" if nuclei_method == "2d_stitched" else "flow"
+            nuc_preproc_prefix = f"seg_{nuc_method_suffix}_"
+            cell_method_suffix = "stitch" if cell_method == "2d_stitched" else "flow"
+            cell_preproc_prefix = f"seg_cell_{cell_method_suffix}_"
+
+            # Build segmentation output dir matching GUI structure:
+            # {project_root}/segmented/{preproc_folder}_{method}/{scene}/
+            from bfs2.utils.folder_naming import get_seg_folder_name
+
+            _preproc_folder = target_folder or "LabelFree"
+            if use_cropped:
+                _preproc_folder = f"{_preproc_folder}_Crop"
+            seg_folder_name = get_seg_folder_name(_preproc_folder, nuclei_method)
+            seg_output_dir = output_path / "segmented" / seg_folder_name
 
             # Scene output dir = segmented/{folder}/{scene_name}/
             scene_name = seg_input_path.name  # e.g., STEM_S0
@@ -5696,6 +5719,7 @@ class BFS2CLI:
                 print(f"  Segmentation output: {scene_output_dir}")
                 print(
                     f"  Nuclei: C{nuclei_idx} ({len(nuclei_files)} files), Cyto: C{cyto_idx} ({len(cyto_files)} files)"
+                    + (f" from {cyto_input_path.parent.name}" if cyto_input_path != seg_input_path else "")
                 )
                 print(f"  Method: {nuclei_method}")
 
@@ -6492,8 +6516,11 @@ class BFS2CLI:
                 from bfs2.config.voxel_sampling import resolve_track_z_scale
 
                 # Side effect only: resolve_track_z_scale RAISES when neither voxel
-                # sampling nor a usable anisotropy_ratio exists -- never a silent 1.0.
-                resolve_track_z_scale(params)
+                # sampling nor a usable anisotropy_ratio exists -- never a silent 1.0
+                # on a stack (single-plane masks have no Z distances to scale).
+                from bfs2.utils.tiff_writer import mask_plane_count
+
+                resolve_track_z_scale(params, n_planes=mask_plane_count(masks_dir))
                 # Same precedence as the GUI's _get_tracking_mask_channel_index
                 # (ui/streamlit_app/pages/track.py): an explicit
                 # track_mask_channel_index wins, then lf_nuclei_channel_index when the

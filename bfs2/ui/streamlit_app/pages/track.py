@@ -2940,6 +2940,7 @@ def run_tracking_action(params: dict):
     from bfs2.adapters import params_to_tracking_request
     from bfs2.api import run_tracking
     from bfs2.config.voxel_sampling import resolve_track_z_scale
+    from bfs2.utils.tiff_writer import mask_plane_count
 
     from ..params import batch_update_params, reload_params_from_csv
     from ..stage_context import apply_force_rerun
@@ -3034,7 +3035,7 @@ def run_tracking_action(params: dict):
         # identical CSV run headless.
         # The adapter falls back to an isotropic z_scale of 1.0 in pixel mode when no
         # voxel sampling is set; the page refuses instead (raises into the st.error below).
-        resolve_track_z_scale(params)
+        resolve_track_z_scale(params, n_planes=mask_plane_count(project_root / masks_folder))
         request = dataclasses.replace(
             params_to_tracking_request(params, masks_dir=project_root / masks_folder, output_dir=track_output_dir),
             nuclei_channel_index=nuclei_ch_idx if nuclei_ch_idx is not None else _resolved_channel_index,

@@ -58,6 +58,8 @@ from typing import Any
 
 import pandas as pd
 
+from bfs2.io.plate_metadata import PLATE_COLUMNS, normalize_well
+
 # Channel-role classification is the canonical registration-alignment vocabulary; it lives in
 # bfs2 (single source of truth) and is re-imported here so this tool and the pipeline never diverge.
 from bfs2.preprocessing.channel_alignment import CHANNEL_ROLE_SETS, classify_channel
@@ -90,6 +92,8 @@ CSV_COLUMN_ORDER: list[str] = [
     "crop_x_max",
     "tiff_layout_json",
     "bead_path",
+    # Plate position of the scene (bfs2.io.plate_metadata); blank outside plate screens.
+    *PLATE_COLUMNS,
 ]
 
 VARIANTS: tuple[str, ...] = ("windows", "linux", "beaker")
@@ -699,6 +703,7 @@ def build_filelist_dataframe(
     tp_start: int = 1,
     tp_end: int = 1,
     n_selected: int | None = None,
+    barcode: str = "",
 ) -> pd.DataFrame:
     """Build a full-schema filelist DataFrame, one row per position.
 
@@ -707,7 +712,9 @@ def build_filelist_dataframe(
     the ``channels_to_process`` value written to every row. ``tp_start``/``tp_end``
     are the 1-based timepoint range (these plates are single-timepoint, so both
     default to 1). ``n_selected`` marks only the first N rows ``selected=True``
-    (``None`` = all selected) -- handy for a small end-to-end test run.
+    (``None`` = all selected) -- handy for a small end-to-end test run. The plate
+    columns carry ``barcode`` as ``Metadata_Plate``, the FMS well label as
+    ``Metadata_Well`` and the position number as ``Metadata_Site``.
     """
     if not positions:
         raise ValueError("Refusing to build an empty filelist (no positions for this barcode).")
@@ -730,6 +737,9 @@ def build_filelist_dataframe(
         row["tp_start"] = tp_start
         row["tp_end"] = tp_end
         row["channels"] = channels
+        row["Metadata_Plate"] = barcode
+        row["Metadata_Well"] = normalize_well(pos.well_label) if pos.well_label else ""
+        row["Metadata_Site"] = pos.position or ""
         rows.append(row)
     return pd.DataFrame(rows, columns=CSV_COLUMN_ORDER)
 
@@ -745,6 +755,7 @@ def write_filelist_csv(
     tp_start: int = 1,
     tp_end: int = 1,
     n_selected: int | None = None,
+    barcode: str = "",
 ) -> Path:
     """Render + write one variant's filelist CSV. Returns the path written."""
     df = build_filelist_dataframe(
@@ -756,6 +767,7 @@ def write_filelist_csv(
         tp_start=tp_start,
         tp_end=tp_end,
         n_selected=n_selected,
+        barcode=barcode,
     )
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -1056,6 +1068,7 @@ def main(argv: list[str] | None = None) -> int:
             tp_start=args.tp_start,
             tp_end=args.tp_end,
             n_selected=args.select_first,
+            barcode=dataset.barcode,
         )
         print(f"  [{variant}] wrote {out}  (path e.g. {render_position_path(positions[0], variant)})")
 

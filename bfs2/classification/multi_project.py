@@ -96,11 +96,14 @@ def _coerce_batch_normalize(value: str | bool) -> bool:
 
 
 def _feature_columns(frame: pd.DataFrame) -> list[str]:
-    """Numeric columns that are not identifiers."""
+    """Numeric columns that are not identifiers or plate metadata (``Metadata_*``)."""
     return [
         c
         for c in frame.columns
-        if c not in ID_COLUMNS and not c.endswith("_ann") and pd.api.types.is_numeric_dtype(frame[c])
+        if c not in ID_COLUMNS
+        and not c.endswith("_ann")
+        and not c.startswith("Metadata_")
+        and pd.api.types.is_numeric_dtype(frame[c])
     ]
 
 

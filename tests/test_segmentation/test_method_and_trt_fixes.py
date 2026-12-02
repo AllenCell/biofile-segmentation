@@ -585,31 +585,39 @@ class TestTrtEngineChannelsMatchTheMethod:
     def test_3d_flows_requests_a_single_channel_engine(self):
         """Test that 3d_flows builds a 1-channel engine.
 
-        cpsam sees 3 channels on the 2D+stitch path because cellpose builds a
-        composite, but 3d_flows evals the raw single-channel volume. The engine
-        was built 3-channel and TensorRT rejected it at runtime: "Set dimensions
-        are [32,1,256,256]. Expected dimensions are [-1,3,256,256]". It was never
+        3d_flows evals the raw single-channel volume. The engine was built
+        3-channel and TensorRT rejected it at runtime: "Set dimensions are
+        [32,1,256,256]. Expected dimensions are [-1,3,256,256]". It was never
         seen because the adapter bug meant 3d_flows never reached TensorRT.
         """
         from bfs2.segmentation.orchestrator import _trt_in_channels
 
-        assert _trt_in_channels("nuclei", "sam_vitl", "3d_flows") == 1
+        assert _trt_in_channels("nuclei") == 1
 
     @pytest.mark.unit
-    def test_2d_stitched_still_derives_from_the_backbone(self):
-        """Test that the 2D path keeps its backbone-derived channel count."""
+    def test_2d_stitched_nuclei_request_a_single_channel_engine(self):
+        """Test that 2D+stitch nuclei build a 1-channel engine too.
+
+        The stitched eval routes through Cellpose's ``_convert_image_3d``, which never
+        pads, so a 3-channel engine rejected every batch ([32,1,256,256] vs
+        [-1,3,256,256]) on single-plane and multi-slice volumes alike.
+        """
         from bfs2.segmentation.orchestrator import _trt_in_channels
 
-        assert _trt_in_channels("nuclei", "sam_vitl", "2d_stitched") is None
-        assert _trt_in_channels("nuclei", "sam_vitl", None) is None
+        assert _trt_in_channels("nuclei") == 1
 
     @pytest.mark.unit
-    def test_the_cyto_composite_rule_is_unchanged(self):
-        """Test that a dino cyto engine stays 2-channel regardless of method."""
+    def test_2d_stitched_cyto_requests_a_two_channel_engine(self):
+        """Test that a cpsam cyto engine is 2-channel on 2D+stitch too.
+
+        The stitched cyto eval hands the (nuclei, cyto) composite to ``_convert_image_3d``,
+        which never pads to 3, so the 3-channel engine the old rule derived for cpsam
+        rejected every cell batch on a real Cell Painting site ([32,2,256,256] vs
+        [-1,3,256,256]) and failed the whole scene.
+        """
         from bfs2.segmentation.orchestrator import _trt_in_channels
 
-        assert _trt_in_channels("cyto", "dino_vitl", "3d_flows") == 2
-        assert _trt_in_channels("cyto", "dino_vitl", "2d_stitched") == 2
+        assert _trt_in_channels("cyto") == 2
 
     @pytest.mark.unit
     def test_the_plan_filename_distinguishes_channel_counts(self):

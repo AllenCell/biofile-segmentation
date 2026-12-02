@@ -74,7 +74,6 @@ def test_a_failed_task_is_recorded_rather_than_only_logged(monkeypatch, capsys):
         1,  # channel_threads
         False,  # free_gpu_between_tp
         "nuclei",  # mask_type
-        1.0,  # voxel_um3
         1.0,  # voxel_xy_um
         1.0,  # voxel_z_um
         "",  # source_suffix

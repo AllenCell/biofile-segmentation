@@ -37,6 +37,14 @@ def test_aligns_raw_dir_to_masks_variant(tmp_path):
     )
 
 
+def test_aligns_raw_dir_to_a_2d_stitched_masks_variant(tmp_path):
+    # segmentation names its folder <preproc>_2d_stitched; a 2-D plate (Raw) must map back to preprocessed/Raw
+    (tmp_path / "preprocessed/Raw").mkdir(parents=True)
+    masks_dir = tmp_path / "segmented/Raw_2d_stitched"
+    masks_dir.mkdir(parents=True)
+    assert _resolve_features_raw_dir(tmp_path, "", masks_dir) == tmp_path / "preprocessed/Raw"
+
+
 def test_aligns_when_masks_dir_is_a_scene_subdir(tmp_path):
     # a fresh run passes masks_dir as the per-scene subdir under the variant dir,
     # not the variant dir itself — the variant must still be recovered.

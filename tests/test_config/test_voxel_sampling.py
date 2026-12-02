@@ -211,3 +211,24 @@ def test_missing_voxel_help_names_non_finite_values_as_undefined() -> None:
     """The message must tell a user whose CSV holds 'inf' what to replace."""
     with pytest.raises(ValueError, match=r"non-finite \(nan/inf\)"):
         resolve_voxel_sampling({"voxel_xy_um": "inf", "voxel_z_um": "inf"})
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("resolver", ["resolve_anisotropy_ratio", "resolve_track_z_scale"])
+def test_a_single_plane_input_needs_no_z_step(resolver):
+    """A 2-D image has no Z step and no Z neighbours, so its ratio cannot matter: 1.0."""
+    import bfs2.config.voxel_sampling as vs
+
+    params = {"voxel_xy_um": "0.65", "voxel_z_um": "", "anisotropy_ratio": ""}
+    assert getattr(vs, resolver)(params, n_planes=1) == 1.0
+    with pytest.raises(ValueError, match="Pixel sampling is undefined"):
+        getattr(vs, resolver)(params, n_planes=12)
+    with pytest.raises(ValueError, match="Pixel sampling is undefined"):
+        getattr(vs, resolver)(params)
+
+
+@pytest.mark.unit
+def test_a_single_plane_input_still_uses_a_known_ratio():
+    from bfs2.config.voxel_sampling import resolve_anisotropy_ratio
+
+    assert resolve_anisotropy_ratio({"voxel_xy_um": "0.5", "voxel_z_um": "2.0"}, n_planes=1) == 4.0

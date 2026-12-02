@@ -276,5 +276,28 @@ def test_every_eval_caps_its_batch_at_the_models_fitted_batch(name):
     assert seen and set(seen) == {4}
 
 
+@pytest.mark.unit
+def test_eval_2d_stitched_single_plane_is_a_one_slice_stack():
+    """A 2-D image as (1, Y, X): Z is still axis 0, and the masks come back (1, Y, X).
+
+    Cellpose 4 rejects z_axis=None for a 3-D array ("z_axis must be specified"), and
+    squeezes a one-slice stack to (Y, X), so every 2-D site of a plate failed.
+    """
+    import numpy as np
+
+    from bfs2.segmentation import cellpose_wrapper
+
+    seen = []
+
+    class _Model:
+        def eval(self, volume, **kwargs):
+            seen.append(kwargs["z_axis"])
+            return np.ones(volume.shape[1:], np.uint16), None, None  # Cellpose's squeezed masks
+
+    masks, _, _ = cellpose_wrapper.eval_2d_stitched(_Model(), np.zeros((1, 8, 8), np.float32), anisotropy=1.0)
+    assert seen == [0]
+    assert masks.shape == (1, 8, 8)
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

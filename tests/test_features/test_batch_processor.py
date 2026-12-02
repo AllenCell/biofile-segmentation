@@ -8,6 +8,7 @@ from bfs2.features.batch_processor import (
     _coalesce_duplicate_rows_by_keys,
     _derive_compartment_label,
     _estimate_cp_job_bytes_from_mask,
+    _feature_voxel_sizes,
     _normalize_gpu_devices,
     _postprocess_gpu_df,
     _sanitize_metric_list,
@@ -609,9 +610,7 @@ class TestPostprocessGpuDf:
                 "gpu_voxels_C0_nuclei": [1000, 2000],
             }
         )
-        result = _postprocess_gpu_df(
-            df, scene_id=None, voxel_um3=0.125, voxel_xy_um=0.5, voxel_z_um=0.5, source_suffix=""
-        )
+        result = _postprocess_gpu_df(df, scene_id=None, voxel_xy_um=0.5, voxel_z_um=0.5, source_suffix="")
         # Old columns removed
         assert "gpu_centroid_z_C0_nuclei" not in result.columns
         # New columns present with correct values
@@ -634,9 +633,7 @@ class TestPostprocessGpuDf:
                 "gpu_centroid_x_C0_nuclei": [30.0],
             }
         )
-        result = _postprocess_gpu_df(
-            df, scene_id=None, voxel_um3=1.0, voxel_xy_um=1.0, voxel_z_um=1.0, source_suffix=""
-        )
+        result = _postprocess_gpu_df(df, scene_id=None, voxel_xy_um=1.0, voxel_z_um=1.0, source_suffix="")
         np.testing.assert_allclose(result["gpu_centroid_z_um_C0_nuclei"], [100.0])
         np.testing.assert_allclose(result["gpu_centroid_y_um_C0_nuclei"], [50.0])
         np.testing.assert_allclose(result["gpu_centroid_x_um_C0_nuclei"], [30.0])
@@ -656,9 +653,7 @@ class TestPostprocessGpuDf:
                 "gpu_bbox_xmax_C0_nuclei": [12.0],
             }
         )
-        result = _postprocess_gpu_df(
-            df, scene_id=None, voxel_um3=0.125, voxel_xy_um=0.5, voxel_z_um=0.5, source_suffix=""
-        )
+        result = _postprocess_gpu_df(df, scene_id=None, voxel_xy_um=0.5, voxel_z_um=0.5, source_suffix="")
         assert "gpu_bbox_zmin_C0_nuclei" not in result.columns
         assert "gpu_bbox_zmin_um_C0_nuclei" in result.columns
         np.testing.assert_allclose(result["gpu_bbox_zmin_um_C0_nuclei"], [5.0])
@@ -678,11 +673,40 @@ class TestPostprocessGpuDf:
                 "gpu_voxels_C0_nuclei": [1000],
             }
         )
-        result = _postprocess_gpu_df(
-            df, scene_id=None, voxel_um3=0.125, voxel_xy_um=0.5, voxel_z_um=0.5, source_suffix=""
-        )
+        result = _postprocess_gpu_df(df, scene_id=None, voxel_xy_um=0.5, voxel_z_um=0.5, source_suffix="")
         assert "gpu_volume_um3_C0_nuclei" in result.columns
         np.testing.assert_allclose(result["gpu_volume_um3_C0_nuclei"], [125.0])
+
+    @pytest.mark.unit
+    def test_an_unknown_z_step_reports_area_not_a_made_up_volume(self):
+        """A single-plane image has no Z step: its size is an area, and it has no Z position columns."""
+        df = pd.DataFrame(
+            {
+                "timepoint": [1],
+                "object_id": [1],
+                "gpu_voxels_C0_nuclei": [1000],
+                "gpu_centroid_z_C0_nuclei": [0.0],
+                "gpu_centroid_y_C0_nuclei": [50.0],
+            }
+        )
+        result = _postprocess_gpu_df(df, scene_id=None, voxel_xy_um=0.5, voxel_z_um=None, source_suffix="")
+        assert "gpu_volume_um3_C0_nuclei" not in result.columns
+        np.testing.assert_allclose(result["gpu_area_um2_C0_nuclei"], [250.0])
+        assert not [c for c in result.columns if "centroid_z" in c or "bbox_z" in c]
+        np.testing.assert_allclose(result["gpu_centroid_y_um_C0_nuclei"], [25.0])
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize(
+        ("xy", "z", "expected"),
+        [
+            (0.65, None, (0.65, None)),
+            ("0.65", "", (0.65, None)),
+            (None, 2.0, (1.0, 2.0)),
+            (0.5, float("nan"), (0.5, None)),
+        ],
+    )
+    def test_feature_voxel_sizes_never_invent_a_z_step(self, xy, z, expected):
+        assert _feature_voxel_sizes(xy, z) == expected
 
     @pytest.mark.unit
     def test_source_suffix_applied_after_conversion(self):
@@ -696,9 +720,7 @@ class TestPostprocessGpuDf:
                 "gpu_centroid_x_C0_nuclei": [30.0],
             }
         )
-        result = _postprocess_gpu_df(
-            df, scene_id=None, voxel_um3=1.0, voxel_xy_um=1.0, voxel_z_um=1.0, source_suffix="_FixedOffset"
-        )
+        result = _postprocess_gpu_df(df, scene_id=None, voxel_xy_um=1.0, voxel_z_um=1.0, source_suffix="_FixedOffset")
         assert "gpu_centroid_z_um_C0_nuclei_FixedOffset" in result.columns
         assert "gpu_centroid_y_um_C0_nuclei_FixedOffset" in result.columns
         assert "gpu_centroid_x_um_C0_nuclei_FixedOffset" in result.columns
