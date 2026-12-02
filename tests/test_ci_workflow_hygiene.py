@@ -708,3 +708,33 @@ def test_every_full_dependency_sync_first_installs_the_lock_interpreters():
                 if _runs_full_sync(run) and not installed:
                     offenders.append(f"{path.name}:{job_name}:{step.get('name', '?')}")
     assert offenders == [], f"full sync without the lock interpreters installed first: {offenders}"
+
+
+def test_secret_scan_workflow_verifies_the_gitleaks_download_and_avoids_the_licensed_action():
+    """`gitleaks/gitleaks-action` needs a paid license on org-owned repos and this
+    workflow is mirrored to AllenCell, so the job must run the binary directly --
+    and pin the tarball by SHA-256 so a changed download fails instead of running."""
+    lines = (WORKFLOW_DIR / "secret-scan.yml").read_text(encoding="utf-8").splitlines()
+    text = "\n".join(line for line in lines if not line.lstrip().startswith("#"))
+    assert "gitleaks/gitleaks-action" not in text
+    assert re.search(r'GITLEAKS_SHA256:\s*"[0-9a-f]{64}"', text)
+    assert "sha256sum --check" in text
+    assert "paths:" not in text, "a path filter would skip, not enforce, the scan"
+
+
+def test_gitleaks_allowlists_need_path_and_match_and_cover_one_rule():
+    """Keep the allowlist narrow. Gitleaks defaults an allowlist to OR, so a `paths`
+    entry alone would hide every finding in that file, and `regexTarget = "line"`
+    would let unrelated text on a line suppress a real secret. Each entry must
+    therefore be scoped to the one rule whose 25 historical hits were verified as
+    non-secrets, require a path AND a regex, and test the regex against the match."""
+    import tomllib
+
+    config = tomllib.loads((WORKFLOW_DIR.parents[1] / ".gitleaks.toml").read_text(encoding="utf-8"))
+    assert config["extend"]["useDefault"] is True
+    assert config["allowlists"], "expected at least one allowlist"
+    for allowlist in config["allowlists"]:
+        assert allowlist["targetRules"] == ["generic-api-key"], allowlist["description"]
+        assert allowlist["condition"] == "AND", allowlist["description"]
+        assert allowlist["regexTarget"] == "match", allowlist["description"]
+        assert allowlist["paths"] and allowlist["regexes"], allowlist["description"]

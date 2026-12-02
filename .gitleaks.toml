@@ -1,0 +1,56 @@
+# gitleaks configuration. Extends the default ruleset; every allowlist below is
+# deliberately narrow so a real secret still fires:
+#   - scoped to the one rule that produced the false positives (generic-api-key),
+#   - condition = "AND": the finding must be in the listed path AND match the regex,
+#   - regexTarget = "match": the regex is tested against the finding's own text, never
+#     the rest of its line, so unrelated text on the same line cannot suppress it.
+#
+# The full-history scan (3,972 commits, gitleaks 8.30.1) produced 25 findings, all
+# from `generic-api-key`, and all verified by hand to be non-secrets.
+title = "BFS2 gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Streamlit widget / session-state keys, e.g. st.checkbox(..., key=\"seg_stitch_norm3d\")"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = [
+  '''^BFS(_legacy)?\.py$''',
+  '''^bfs2/ui/streamlit_app/.*\.py$''',
+]
+regexes = ['''\bkey="[a-z][a-z0-9_]*"''']
+
+[[allowlists]]
+description = "np.bincount over a variable named `keys` (tracking_metrics.py)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^tracking_scripts/tracking_metrics\.py$''']
+regexes = ['''\bkeys,''']
+
+[[allowlists]]
+description = "tach.toml module-dependency list containing \"bfs2.api\""
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^tach\.toml$''']
+regexes = ['''bfs2\.api"''']
+
+[[allowlists]]
+description = "SHA-256 file hashes keyed by source path in the validation results"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^docs/reviews/validation-results\.json$''']
+regexes = ['''\.py": "[0-9a-f]{64}"''']
+
+[[allowlists]]
+description = "PR audit export: the `api` scope label in a title/label row"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^bfs_pr_audit\.csv$''']
+regexes = ['''api","''']
