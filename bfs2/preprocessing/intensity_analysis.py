@@ -408,10 +408,65 @@ def analyze_all_channels(
     return results
 
 
+#: Page backgrounds the theme-aware figures are drawn on (``backgroundColor`` of ``[theme.light]`` /
+#: ``[theme.dark]`` in ``bfs2/ui/.streamlit/config.toml``). The figures are filled with this colour, so
+#: they blend into the page and their text, markers and legend are legible against it.
+THEME_BACKGROUND = {"light": "#F1F5F9", "dark": "#081428"}
+THEME_TEXT = {"light": "#0F172A", "dark": "#E2E8F0"}
+_THEME_AXIS = {"light": "#64748B", "dark": "#94A3B8"}
+# Named colours the legacy plots use that fall below 3:1 against the dark page background.
+_DARK_SERIES = {
+    "steelblue": "#60A5FA",
+    "blue": "#60A5FA",
+    "purple": "#C084FC",
+    "darkred": "#FCA5A5",
+    "green": "#4ADE80",
+    "darkgreen": "#16A34A",
+}
+
+
+def _series_color(name: str, theme: str | None) -> str:
+    return _DARK_SERIES.get(name, name) if theme == "dark" else name
+
+
+def _apply_figure_theme(fig: Any, ax: Any, theme: str | None) -> None:
+    """Fill ``fig`` with the ``theme`` page background and make its text, axes, grid and legend readable on it.
+
+    The fill is opaque rather than transparent on purpose: Streamlit only learns of a theme switch on the
+    next rerun, so a transparent figure keeps its old text colour on the new page (light text on a light
+    page) until then, while a filled one stays legible as a panel.
+
+    ``None`` leaves the figure exactly as drawn.
+    """
+    if theme is None:
+        return
+    if theme not in THEME_TEXT:
+        raise ValueError(f"Unknown figure theme {theme!r}. Valid themes: {', '.join(THEME_TEXT)} (or None).")
+    text, axis, background = THEME_TEXT[theme], _THEME_AXIS[theme], THEME_BACKGROUND[theme]
+    fig.patch.set_facecolor(background)
+    ax.set_facecolor(background)
+    ax.tick_params(which="both", colors=text)
+    for label in (ax.xaxis.label, ax.yaxis.label, ax.title, *ax.texts):
+        label.set_color(text)
+    for spine in ax.spines.values():
+        spine.set_color(axis)
+    ax.grid(True, color=axis, alpha=0.3, linewidth=0.5)
+    ax.set_axisbelow(True)
+    legend = ax.get_legend()
+    if legend is not None:
+        legend.get_frame().set_facecolor(background)
+        legend.get_frame().set_edgecolor(axis)
+        legend.get_frame().set_alpha(0.85)
+        for label in legend.get_texts():
+            label.set_color(text)
+
+
 def create_intensity_histogram_figure(
     stats: dict[str, Any],
     current_raw_max: int | None = None,
     channel_name: str | None = None,
+    *,
+    theme: str | None = None,
 ) -> Any:
     """
     Create matplotlib histogram figure with percentile markers.
@@ -424,6 +479,9 @@ def create_intensity_histogram_figure(
         Current raw_max setting to display as vertical line
     channel_name : str, optional
         Channel name for title
+    theme : {"light", "dark"}, optional
+        Draw on that page theme's background colour with text and markers readable on it.
+        ``None`` (default) keeps the plain matplotlib appearance.
 
     Returns
     -------
@@ -442,6 +500,7 @@ def create_intensity_histogram_figure(
             va="center",
             transform=ax.transAxes,
         )
+        _apply_figure_theme(fig, ax, theme)
         return fig
 
     fig, ax = plt.subplots(figsize=(6, 3))
@@ -452,7 +511,7 @@ def create_intensity_histogram_figure(
     bin_width = bin_centers[1] - bin_centers[0] if len(bin_centers) > 1 else 1
 
     # Bar chart with log scale for counts
-    ax.bar(bin_centers, counts, width=bin_width * 0.9, alpha=0.7, color="steelblue")
+    ax.bar(bin_centers, counts, width=bin_width * 0.9, alpha=0.7, color=_series_color("steelblue", theme))
     ax.set_yscale("log")
 
     # Get overall stats for markers
@@ -464,15 +523,21 @@ def create_intensity_histogram_figure(
     # Mark percentiles with vertical lines
     ax.axvline(p99, color="orange", linestyle="--", linewidth=1.5, label=f"P99: {p99:,}")
     ax.axvline(p999, color="red", linestyle="--", linewidth=1.5, label=f"P99.9: {p999:,}")
-    ax.axvline(max_val, color="darkred", linestyle=":", linewidth=1.5, label=f"Max: {max_val:,}")
+    ax.axvline(max_val, color=_series_color("darkred", theme), linestyle=":", linewidth=1.5, label=f"Max: {max_val:,}")
 
     # Mark current raw_max if provided
     if current_raw_max:
-        ax.axvline(current_raw_max, color="green", linestyle="-", linewidth=2, label=f"Raw Max: {current_raw_max:,}")
+        ax.axvline(
+            current_raw_max,
+            color=_series_color("green", theme),
+            linestyle="-",
+            linewidth=2,
+            label=f"Raw Max: {current_raw_max:,}",
+        )
 
     # Mark recommended (P99 × 2)
     rec = stats["recommendations"]["recommended"]
-    ax.axvline(rec, color="blue", linestyle="-.", linewidth=1.5, label=f"Rec (P99×2): {rec:,}")
+    ax.axvline(rec, color=_series_color("blue", theme), linestyle="-.", linewidth=1.5, label=f"Rec (P99×2): {rec:,}")
 
     ax.set_xlabel("Pixel Intensity")
     ax.set_ylabel("Count (log)")
@@ -494,6 +559,7 @@ def create_intensity_histogram_figure(
     ax.set_xlim(left=0, right=x_right_limit)
 
     plt.tight_layout()
+    _apply_figure_theme(fig, ax, theme)
     return fig
 
 
@@ -502,6 +568,8 @@ def create_output_histogram_figure(
     current_out_min: float | None = None,
     current_out_max: float | None = None,
     channel_name: str | None = None,
+    *,
+    theme: str | None = None,
 ) -> tuple[Any, dict[str, Any]]:
     """
     Create matplotlib histogram figure for denoised output with out_min/out_max markers.
@@ -516,6 +584,9 @@ def create_output_histogram_figure(
         Current out_max setting to display as vertical line
     channel_name : str, optional
         Channel name for title
+    theme : {"light", "dark"}, optional
+        Draw on that page theme's background colour with text and markers readable on it.
+        ``None`` (default) keeps the plain matplotlib appearance.
 
     Returns
     -------
@@ -534,6 +605,7 @@ def create_output_histogram_figure(
             va="center",
             transform=ax.transAxes,
         )
+        _apply_figure_theme(fig, ax, theme)
         return fig, {}
 
     fig, ax = plt.subplots(figsize=(6, 3))
@@ -576,19 +648,29 @@ def create_output_histogram_figure(
     p999 = overall["p99.9_max"]
 
     # Mark mode (most common value - good for background/out_min)
-    ax.axvline(mode_val, color="purple", linestyle="-", linewidth=2, label=f"Mode: {mode_val:,}")
+    ax.axvline(mode_val, color=_series_color("purple", theme), linestyle="-", linewidth=2, label=f"Mode: {mode_val:,}")
 
     # Mark min, max, p99.9 with vertical lines
-    ax.axvline(min_val, color="blue", linestyle=":", linewidth=1.5, label=f"Min: {min_val:,}")
+    ax.axvline(min_val, color=_series_color("blue", theme), linestyle=":", linewidth=1.5, label=f"Min: {min_val:,}")
     ax.axvline(p999, color="orange", linestyle="--", linewidth=1.5, label=f"P99.9: {p999:,}")
     ax.axvline(max_val, color="red", linestyle="--", linewidth=1.5, label=f"Max: {max_val:,}")
 
     # Mark current out_min/out_max if provided
     if current_out_min is not None:
-        ax.axvline(current_out_min, color="green", linestyle="-", linewidth=2, label=f"Out Min: {current_out_min:,.0f}")
+        ax.axvline(
+            current_out_min,
+            color=_series_color("green", theme),
+            linestyle="-",
+            linewidth=2,
+            label=f"Out Min: {current_out_min:,.0f}",
+        )
     if current_out_max is not None:
         ax.axvline(
-            current_out_max, color="darkgreen", linestyle="-", linewidth=2, label=f"Out Max: {current_out_max:,.0f}"
+            current_out_max,
+            color=_series_color("darkgreen", theme),
+            linestyle="-",
+            linewidth=2,
+            label=f"Out Max: {current_out_max:,.0f}",
         )
 
     ax.set_xlabel("Pixel Intensity")
@@ -603,6 +685,7 @@ def create_output_histogram_figure(
     ax.set_xlim(left=0)
 
     plt.tight_layout()
+    _apply_figure_theme(fig, ax, theme)
     return fig, pixel_stats
 
 
@@ -645,6 +728,8 @@ def create_float_histogram_figure(
     current_out_min: float | None = None,
     current_out_max: float | None = None,
     channel_name: str | None = None,
+    *,
+    theme: str | None = None,
 ) -> tuple[Any, dict[str, Any]]:
     """
     Create matplotlib histogram figure for denoised float output.
@@ -659,6 +744,9 @@ def create_float_histogram_figure(
         Current out_max float threshold
     channel_name : str, optional
         Channel name for title
+    theme : {"light", "dark"}, optional
+        Draw on that page theme's background colour with text and markers readable on it.
+        ``None`` (default) keeps the plain matplotlib appearance.
 
     Returns
     -------
@@ -670,6 +758,7 @@ def create_float_histogram_figure(
     if "histogram" not in stats:
         fig, ax = plt.subplots(figsize=(6, 3))
         ax.text(0.5, 0.5, "No histogram data available", ha="center", va="center", transform=ax.transAxes)
+        _apply_figure_theme(fig, ax, theme)
         return fig, {}
 
     fig, ax = plt.subplots(figsize=(6, 3))
@@ -751,18 +840,30 @@ def create_float_histogram_figure(
     p999 = stats.get("p99.9", max_val)
 
     # Mark mode, percentiles, and range
-    ax.axvline(mode_val, color="purple", linestyle="-", linewidth=2, label=f"Mode: {mode_val:.4f}")
-    ax.axvline(min_val, color="blue", linestyle=":", linewidth=1.5, label=f"Min: {min_val:.4f}")
+    ax.axvline(
+        mode_val, color=_series_color("purple", theme), linestyle="-", linewidth=2, label=f"Mode: {mode_val:.4f}"
+    )
+    ax.axvline(min_val, color=_series_color("blue", theme), linestyle=":", linewidth=1.5, label=f"Min: {min_val:.4f}")
     ax.axvline(p99, color="orange", linestyle="--", linewidth=1.5, label=f"P99: {p99:.4f}")
     ax.axvline(p999, color="darkorange", linestyle="-.", linewidth=1.5, label=f"P99.9: {p999:.4f}")
     ax.axvline(max_val, color="red", linestyle="--", linewidth=1.5, label=f"Max: {max_val:.4f}")
 
     # Mark current out_min/out_max if provided
     if current_out_min is not None:
-        ax.axvline(current_out_min, color="green", linestyle="-", linewidth=2, label=f"Out Min: {current_out_min:.4f}")
+        ax.axvline(
+            current_out_min,
+            color=_series_color("green", theme),
+            linestyle="-",
+            linewidth=2,
+            label=f"Out Min: {current_out_min:.4f}",
+        )
     if current_out_max is not None:
         ax.axvline(
-            current_out_max, color="darkgreen", linestyle="-", linewidth=2, label=f"Out Max: {current_out_max:.4f}"
+            current_out_max,
+            color=_series_color("darkgreen", theme),
+            linestyle="-",
+            linewidth=2,
+            label=f"Out Max: {current_out_max:.4f}",
         )
 
     ax.set_xlabel("Float Intensity (denoised)")
@@ -793,6 +894,7 @@ def create_float_histogram_figure(
     ax.set_xlim(left=x_left_limit, right=x_right_limit)
 
     plt.tight_layout()
+    _apply_figure_theme(fig, ax, theme)
     return fig, pixel_stats
 
 

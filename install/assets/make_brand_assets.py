@@ -8,7 +8,8 @@ Run this only when changing the artwork:
 
 Inter (SIL OFL 1.1) is at https://github.com/rsms/inter/releases; the TTFs are
 under ``extras/ttf/`` in the release zip. Only rendered pixels are committed,
-never the font files.
+never the font files -- the one exception is the app's Latin-subset Inter woff2 set in
+``bfs2/ui/static/fonts/`` (with its OFL.txt), which the Streamlit UI serves itself.
 """
 
 from __future__ import annotations

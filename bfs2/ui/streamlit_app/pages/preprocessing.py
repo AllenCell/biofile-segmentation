@@ -26,6 +26,7 @@ from ..params import DEFAULT_PARAMS, get_cached_params_csv_path, get_param, get_
 from ..stage_jobs import active_job, attach_to_job, render_job_panel, start_or_attach, stop_active_job
 from ..state import add_completed_stage, get_state, restore_completed_stages_from_disk, set_state
 from ..state_manager import sm
+from ..ui_kit import advanced_expander, media_frame, media_size, page_header, run_bar, section, subsection
 
 # Display value mappings for radio buttons (param values -> display text)
 BLACKREF_MODE_DISPLAY = {"offset": "Fixed Pixel Offset", "image": "Image Subtraction"}
@@ -36,6 +37,12 @@ DENOISE_METHOD_DISPLAY = {
 }
 
 _PARAM_DEFAULTS = {entry["Parameter"]: entry["Value"] for entry in DEFAULT_PARAMS}
+
+
+def _figure_theme() -> str | None:
+    """The page theme ("light" or "dark") for the histogram builders, or None when Streamlit cannot say."""
+    theme_type = getattr(getattr(st.context, "theme", None), "type", None)
+    return theme_type if theme_type in ("light", "dark") else None
 
 
 @st.cache_resource(ttl=30)
@@ -540,6 +547,7 @@ def render_float_output_rescaling(
     output_scene_name: str,
     params: dict,
     project_root: Path,
+    size_key: str | None = None,
 ):
     """Render float output histogram + recommendation buttons + number inputs for one channel.
 
@@ -563,6 +571,9 @@ def render_float_output_rescaling(
         Processing parameters dict.
     project_root : Path
         Project root for saving plots.
+    size_key : str, optional
+        ``media_size`` control shared with other histograms; when omitted the histogram frame
+        renders its own size control.
     """
     output_header = f"**Output Float Stats** - {output_scene_name}" if output_scene_name else "**Output Float Stats**"
     st.markdown(output_header)
@@ -591,9 +602,10 @@ def render_float_output_rescaling(
                 current_out_max = float(get_param(params, f"{param_prefix}{ch}_out_max", 1.0))
 
                 fig, pixel_stats = create_float_histogram_figure(
-                    output_stats, current_out_min, current_out_max, f"{ch_name} Float Output"
+                    output_stats, current_out_min, current_out_max, f"{ch_name} Float Output", theme=_figure_theme()
                 )
-                st.pyplot(fig)
+                with media_frame(f"{state_prefix}_float_ch{ch}", "S", size_key=size_key):
+                    st.pyplot(fig)
 
                 # Pixel distribution stats
                 if pixel_stats and pixel_stats.get("total", 0) > 0:
@@ -714,7 +726,7 @@ def render_constant_rescaling_ui(params: dict, paths: dict, channels_to_denoise:
     """
 
     st.markdown("---")
-    st.markdown("#### Constant Rescaling Parameters")
+    subsection("Constant Rescaling Parameters")
     st.caption(
         "Analyze intensities to determine optimal rescaling values. Input analysis helps set raw_max; output analysis helps set out_min/out_max."
     )
@@ -806,7 +818,7 @@ def render_constant_rescaling_ui(params: dict, paths: dict, channels_to_denoise:
                 # st.toast survives the st.rerun() below; a plain st.success() would vanish on the rerun.
                 st.toast(
                     f"Applied per-plate optimized contrast to {n_ch} channel(s) (matches headless batch-norm).",
-                    icon="✅",
+                    icon=":material/check_circle:",
                 )
                 st.rerun()
 
@@ -869,7 +881,7 @@ def render_constant_rescaling_ui(params: dict, paths: dict, channels_to_denoise:
         available_scenes = all_scene_dirs
 
     # ---- Analysis Controls ----
-    st.markdown("##### Intensity Analysis")
+    subsection("Intensity Analysis")
 
     ctrl_col1, ctrl_col2, ctrl_col3 = st.columns([1, 1, 1])
     with ctrl_col1:
@@ -1006,6 +1018,11 @@ def render_constant_rescaling_ui(params: dict, paths: dict, channels_to_denoise:
     output_scene_name = get_state("output_intensity_scene", "")
 
     # ---- Display Results Per Channel ----
+    if any(
+        (input_results and input_results.get(ch)) or (output_results and output_results.get(ch))
+        for ch in channels_to_denoise
+    ):
+        media_size("denoise_hist", "S")
     for ch in channels_to_denoise:
         ch_name = channel_names.get(ch, f"Channel {ch}")
         input_stats = input_results.get(ch) if input_results else None
@@ -1016,7 +1033,7 @@ def render_constant_rescaling_ui(params: dict, paths: dict, channels_to_denoise:
             continue
 
         st.markdown("---")
-        st.markdown(f"##### {ch_name} (Ch{ch})")
+        subsection(f"{ch_name} (Ch{ch})")
 
         # Side-by-side layout for input and output
         plot_col1, plot_col2 = st.columns(2)
@@ -1044,8 +1061,11 @@ def render_constant_rescaling_ui(params: dict, paths: dict, channels_to_denoise:
                         from bfs2.preprocessing.intensity_analysis import create_intensity_histogram_figure
 
                         current_raw_max = int(get_param(params, f"const_ch{ch}_raw_max", 2000))
-                        fig = create_intensity_histogram_figure(input_stats, current_raw_max, f"{ch_name} Input")
-                        st.pyplot(fig)
+                        fig = create_intensity_histogram_figure(
+                            input_stats, current_raw_max, f"{ch_name} Input", theme=_figure_theme()
+                        )
+                        with media_frame(f"denoise_input_ch{ch}", "S", size_key="denoise_hist"):
+                            st.pyplot(fig)
 
                         # Save button for input plot
                         if st.button("Save", key=f"save_input_plot_ch{ch}", help="Save plot to preprocessed folder"):
@@ -1110,6 +1130,7 @@ def render_constant_rescaling_ui(params: dict, paths: dict, channels_to_denoise:
                     output_scene_name=output_scene_name,
                     params=params,
                     project_root=project_root,
+                    size_key="denoise_hist",
                 )
             elif output_stats and "error" not in output_stats:
                 # Legacy uint16 stats path
@@ -1133,9 +1154,10 @@ def render_constant_rescaling_ui(params: dict, paths: dict, channels_to_denoise:
                         from bfs2.preprocessing.intensity_analysis import create_output_histogram_figure
 
                         fig, pixel_stats = create_output_histogram_figure(
-                            output_stats, current_out_min, current_out_max, f"{ch_name} Output"
+                            output_stats, current_out_min, current_out_max, f"{ch_name} Output", theme=_figure_theme()
                         )
-                        st.pyplot(fig)
+                        with media_frame(f"denoise_output_ch{ch}", "S", size_key="denoise_hist"):
+                            st.pyplot(fig)
 
                         if pixel_stats and pixel_stats.get("total", 0) > 0:
                             below_pct = pixel_stats.get("below_min_pct", 0)
@@ -1202,7 +1224,7 @@ def render_constant_rescaling_ui(params: dict, paths: dict, channels_to_denoise:
 
     # ---- Per-Channel Parameter Inputs ----
     st.markdown("---")
-    st.markdown("##### Per-Channel Rescaling Settings")
+    subsection("Per-Channel Rescaling Settings")
 
     for ch in channels_to_denoise:
         ch_name = channel_names.get(ch, f"Channel {ch}")
@@ -1249,7 +1271,7 @@ def render_constant_rescaling_ui(params: dict, paths: dict, channels_to_denoise:
 
 def render_preprocessing_page():
     """Render the Preprocessing page."""
-    st.subheader("Preprocessing")
+    page_header("Preprocess", "Black reference, z-attenuation, denoising and label-free prediction.")
 
     params = get_params()
     _sync_preprocessing_widget_state_from_params(params)
@@ -1332,26 +1354,20 @@ def render_preprocessing_page():
     else:
         st.info(f"Input: {Path(raw_path).name}")
 
-    # Top controls row - Save Raw on left, Debug on right
-    top_col1, top_col2 = st.columns(2)
-    with top_col1:
-        raw_col1, raw_col2 = st.columns(2)
-        with raw_col1:
-            sm.checkbox(
-                "Save Raw TIFFs",
-                "save_raw",
-                default=False,
-                help="Extract and save raw TIFFs before preprocessing",
-            )
-        with raw_col2:
-            sm.checkbox(
-                "Skip if exists",
-                "raw_skip_if_exists",
-                default=True,
-                help="Skip raw extraction if output already exists",
-            )
+    sm.checkbox(
+        "Save Raw TIFFs",
+        "save_raw",
+        default=False,
+        help="Extract and save raw TIFFs before preprocessing",
+    )
 
-    with top_col2:
+    with advanced_expander():
+        sm.checkbox(
+            "Skip if exists",
+            "raw_skip_if_exists",
+            default=True,
+            help="Skip raw extraction if output already exists",
+        )
         sm.checkbox(
             "Debug Mode",
             "debug_mode_preproc",
@@ -1396,7 +1412,7 @@ def render_preprocessing_page():
 
 def render_black_reference_tab(params: dict):
     """Render Black Reference correction settings."""
-    st.markdown("### Black Reference Correction")
+    section("Black Reference Correction")
 
     col1, col2 = st.columns([2, 1])
     with col1:
@@ -1497,7 +1513,7 @@ def render_black_reference_tab(params: dict):
 
 def render_z_attenuation_tab(params: dict):
     """Render Z-Attenuation & Photobleaching settings."""
-    st.markdown("### Z-Attenuation & Photobleaching Correction")
+    section("Z-Attenuation & Photobleaching Correction")
 
     col1, col2 = st.columns([2, 1])
     with col1:
@@ -1608,7 +1624,7 @@ def render_z_attenuation_tab(params: dict):
     )
 
     # Z Model settings
-    st.markdown("**Z-Axis Correction**")
+    subsection("Z-Axis Correction")
     zcol1, zcol2 = st.columns(2)
 
     with zcol1:
@@ -2001,7 +2017,7 @@ def run_generate_alignment(project_root: Path, params: dict) -> dict:
 
 def render_denoise_tab(params: dict):
     """Render Cellpose 3 Denoising settings."""
-    st.markdown("### Cellpose 3 Denoising")
+    section("Cellpose 3 Denoising")
 
     col1, col2 = st.columns([2, 1])
     with col1:
@@ -2521,7 +2537,7 @@ def render_denoise_tab(params: dict):
 
 def render_label_free_tab(params: dict):
     """Render Label-Free Prediction settings."""
-    st.markdown("### Label-Free Prediction")
+    section("Label-Free Prediction")
     st.caption("Generate synthetic fluorescence channels from brightfield using CytoDL-trained models.")
 
     def _on_label_free_enabled_change():
@@ -2717,7 +2733,7 @@ def render_label_free_tab(params: dict):
         return
 
     # ---- Constant Rescaling UI ----
-    st.markdown("#### Label-Free Constant Rescaling")
+    subsection("Label-Free Constant Rescaling")
     st.caption("Analyze float model output to set out_min/out_max thresholds for each model (nuclei, cell).")
 
     project_root = Path(get_state("project_root", "project"))
@@ -2997,26 +3013,31 @@ def render_label_free_tab(params: dict):
     lf_stats = get_state("lf_float_stats")
     lf_stats_scene = get_state("lf_float_stats_scene", "")
 
+    if lf_stats:
+        media_size("lf_hist", "S")
     for model_idx, model_name in LF_MODELS.items():
-        st.markdown(f"##### {model_name.title()} Model (ch{model_idx})")
+        subsection(f"{model_name.title()} Model (ch{model_idx})")
         model_stats = lf_stats.get(model_idx) if lf_stats else None
-        render_float_output_rescaling(
-            ch=model_idx,
-            ch_name=f"LF {model_name.title()}",
-            param_prefix="lf_ch",
-            state_prefix="lf",
-            output_stats=model_stats,
-            output_scene_name=lf_stats_scene,
-            params=params,
-            project_root=project_root,
-        )
+        model_col, _ = st.columns(2)
+        with model_col:
+            render_float_output_rescaling(
+                ch=model_idx,
+                ch_name=f"LF {model_name.title()}",
+                param_prefix="lf_ch",
+                state_prefix="lf",
+                output_stats=model_stats,
+                output_scene_name=lf_stats_scene,
+                params=params,
+                project_root=project_root,
+                size_key="lf_hist",
+            )
 
 
 def render_performance_tab(params: dict):
     """Render performance/parallelism settings."""
-    st.markdown("### Performance Settings")
+    section("Performance Settings")
 
-    st.markdown("**Thread Pools**")
+    subsection("Thread Pools")
     st.caption("Configure parallel workers for different operation types.")
 
     # I/O Workers - for downloads, file reading/writing
@@ -3052,7 +3073,7 @@ def render_performance_tab(params: dict):
         help="Thread pool size for denoise subprocess. More threads = better GPU utilization via I/O pipelining.",
     )
 
-    st.markdown("**Multi-GPU Scheduler**")
+    subsection("Multi-GPU Scheduler")
     st.caption("Used by GPU preprocessing stages (z-attenuation and denoise).")
 
     gpus = _cached_detect_gpus()
@@ -3118,7 +3139,7 @@ def render_performance_tab(params: dict):
     )
 
     st.markdown("---")
-    st.markdown("**Stage Parallelism**")
+    subsection("Stage Parallelism")
     st.caption("Control how many files/scenes are processed concurrently at each pipeline stage.")
 
     # Parallel Scenes - how many scenes processed concurrently per stage
@@ -3167,7 +3188,7 @@ def render_run_section(params: dict):
         # Find existing preprocessed folders
         preproc_folders = sorted([d.name for d in preprocessed_dir.iterdir() if d.is_dir()])
         if preproc_folders:
-            st.markdown("#### Continue from Existing Data")
+            subsection("Continue from Existing Data")
             st.caption("Select starting point - enabled stages will chain automatically from here")
 
             input_source = st.selectbox(
@@ -3187,41 +3208,46 @@ def render_run_section(params: dict):
     # Save and run buttons
     render_job_panel("preprocessing", project_root, label="preprocessing")
 
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        if st.button("Save Parameters", key="save_params_preproc"):
-            from ..params import batch_update_params
-            from ..widget_collectors import collect_preprocess_widgets
+    save_clicked, run_clicked, stop_clicked = run_bar(
+        "run_preproc_btn",
+        run_label="Save & Run Preprocessing",
+        save_key="save_params_preproc",
+        save_label="Save Parameters",
+        stop_key="stop_preproc",
+        stop_label="Stop Processing",
+        run_disabled=not enabled_stages,
+    )
+    if not enabled_stages:
+        st.warning("No preprocessing stages enabled")
 
+    if save_clicked:
+        from ..params import batch_update_params
+        from ..widget_collectors import collect_preprocess_widgets
+
+        widget_values = collect_preprocess_widgets()
+        batch_update_params(widget_values, save=True, backup=True)
+        st.success("Parameters saved to CSV")
+
+    if run_clicked:
+        from bfs2.utils.stop_flag import clear_stop
+
+        from ..params import batch_update_params
+        from ..widget_collectors import collect_preprocess_widgets
+
+        if active_job("preprocessing", project_root) is not None:
+            st.warning("Preprocessing is already running for this project; its progress is shown above.")
+        else:
             widget_values = collect_preprocess_widgets()
             batch_update_params(widget_values, save=True, backup=True)
-            st.success("Parameters saved to CSV")
+            clear_stop(project_root)  # Clear any stale stop flag
+            run_preprocessing_action(params)
 
-    with col2:
-        if enabled_stages:
-            if st.button("Save & Run Preprocessing", type="primary", key="run_preproc_btn"):
-                from bfs2.utils.stop_flag import clear_stop
+    if stop_clicked:
+        from bfs2.utils.stop_flag import request_stop
 
-                from ..params import batch_update_params
-                from ..widget_collectors import collect_preprocess_widgets
-
-                if active_job("preprocessing", project_root) is not None:
-                    st.warning("Preprocessing is already running for this project; its progress is shown above.")
-                else:
-                    widget_values = collect_preprocess_widgets()
-                    batch_update_params(widget_values, save=True, backup=True)
-                    clear_stop(project_root)  # Clear any stale stop flag
-                    run_preprocessing_action(params)
-        else:
-            st.warning("No preprocessing stages enabled")
-
-    with col3:
-        if st.button("Stop Processing", key="stop_preproc"):
-            from bfs2.utils.stop_flag import request_stop
-
-            request_stop(project_root)
-            stop_active_job("preprocessing", project_root)
-            st.warning("Stop requested - processing will stop after current task completes")
+        request_stop(project_root)
+        stop_active_job("preprocessing", project_root)
+        st.warning("Stop requested - processing will stop after current task completes")
 
 
 def run_preprocessing_action(params: dict):

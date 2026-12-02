@@ -23,6 +23,7 @@ from ..perf_helpers import dir_mtime_token, scan_channel_indices
 from ..stage_jobs import active_job, attach_to_job, render_job_panel, start_or_attach, stop_active_job
 from ..state import add_completed_stage, get_state, is_stage_completed, restore_completed_stages_from_disk, set_state
 from ..state_manager import sm
+from ..ui_kit import advanced_expander, page_header, run_bar, section, subsection
 
 
 def _detect_all_gpu_ids() -> list[int]:
@@ -495,7 +496,7 @@ def scan_segmentation_outputs(project_root: Path) -> list[tuple[str, str, str]]:
 
 def render_features_page():
     """Render the Features page."""
-    st.subheader("Feature Extraction")
+    page_header("Features", "Extract per-object measurements from the segmentation masks.")
 
     params = get_params()
     project_root = Path(get_state("project_root", "project"))
@@ -551,52 +552,60 @@ def render_features_page():
 
     render_job_panel("features", project_root, label="feature extraction")
 
-    col1, col2, col3, col4, col5 = st.columns(5)
+    bar = run_bar(
+        "run_feat",
+        run_label="Save & Run Features",
+        save_key="save_params_feat",
+        save_label="Save Parameters",
+        stop_key="stop_feat",
+        stop_label="Stop Processing",
+        run_disabled=not can_run,
+    )
 
-    with col1:
-        if st.button("Save Parameters", key="save_params_feat", width="stretch"):
-            from ..params import save_params_csv_simple
+    if bar.save:
+        from ..params import save_params_csv_simple
 
+        save_params_csv_simple()
+        st.success("Parameters saved")
+
+    if bar.run:
+        from bfs2.utils.stop_flag import clear_stop
+
+        from ..params import save_params_csv_simple
+
+        if active_job("features", project_root) is not None:
+            st.warning("Feature extraction is already running for this project; its progress is shown above.")
+        else:
             save_params_csv_simple()
-            st.success("Parameters saved")
+            # Clear any stale stop flag before starting
+            clear_stop(project_root)
+            run_features_action(params)
 
-    with col2:
-        if st.button("Save & Run Features", type="primary", width="stretch", disabled=not can_run):
-            from bfs2.utils.stop_flag import clear_stop
+    if bar.stop:
+        from bfs2.utils.stop_flag import request_stop
 
-            from ..params import save_params_csv_simple
+        request_stop(project_root)
+        stop_active_job("features", project_root)
+        st.warning("Stop requested - processing will stop after current task completes")
 
-            if active_job("features", project_root) is not None:
-                st.warning("Feature extraction is already running for this project; its progress is shown above.")
-            else:
-                save_params_csv_simple()
-                # Clear any stale stop flag before starting
-                clear_stop(project_root)
-                run_features_action(params)
+    with advanced_expander():
+        col_skip, col_debug = st.columns(2)
 
-    with col3:
-        if st.button("Stop Processing", key="stop_feat", width="stretch"):
-            from bfs2.utils.stop_flag import request_stop
+        with col_skip:
+            sm.checkbox(
+                "Skip if exists",
+                "feat_skip_if_exists",
+                default=False,
+                help="Skip if feature output already exists",
+            )
 
-            request_stop(project_root)
-            stop_active_job("features", project_root)
-            st.warning("Stop requested - processing will stop after current task completes")
-
-    with col4:
-        sm.checkbox(
-            "Skip if exists",
-            "feat_skip_if_exists",
-            default=False,
-            help="Skip if feature output already exists",
-        )
-
-    with col5:
-        sm.checkbox(
-            "Debug Mode",
-            "feat_debug",
-            default=False,
-            help="Save intermediate outputs for debugging",
-        )
+        with col_debug:
+            sm.checkbox(
+                "Debug Mode",
+                "feat_debug",
+                default=False,
+                help="Save intermediate outputs for debugging",
+            )
 
 
 def _parse_multiselect_default(stored_value: str, valid_options: list[str], fallback: str) -> list[str]:
@@ -636,7 +645,7 @@ def _parse_multiselect_default(stored_value: str, valid_options: list[str], fall
 
 def render_measurements_tab(params: dict):
     """Render measurement selection tab."""
-    st.markdown("### GPU Basic Measurements (Fast)")
+    section("GPU Basic Measurements (Fast)")
     st.caption("Fast per-object statistics computed directly on GPU using CuPy bincount operations")
 
     sm.checkbox(
@@ -672,7 +681,7 @@ def render_measurements_tab(params: dict):
             )
 
     st.divider()
-    st.markdown("### CellProfiler Measurements")
+    section("CellProfiler Measurements")
     st.caption(
         "CellProfiler-compatible measurements using cp_measure package. "
         "All shape, texture, and advanced intensity metrics require this."
@@ -697,7 +706,7 @@ def render_measurements_tab(params: dict):
             )
 
         # ================== INTENSITY MEASUREMENTS ==================
-        st.markdown("#### Intensity Measurements")
+        subsection("Intensity Measurements")
 
         col_i1, col_i2 = st.columns(2)
 
@@ -718,7 +727,7 @@ def render_measurements_tab(params: dict):
             )
 
         # ================== SIZE & SHAPE MEASUREMENTS ==================
-        st.markdown("#### Size & Shape Measurements")
+        subsection("Size & Shape Measurements")
 
         col_s1, col_s2, col_s3, col_s4 = st.columns(4)
 
@@ -755,7 +764,7 @@ def render_measurements_tab(params: dict):
             )
 
         # ================== TEXTURE MEASUREMENTS ==================
-        st.markdown("#### Texture Measurements")
+        subsection("Texture Measurements")
 
         col_t1, col_t2 = st.columns(2)
 
@@ -776,7 +785,7 @@ def render_measurements_tab(params: dict):
             )
 
         # ================== NEIGHBOR MEASUREMENTS ==================
-        st.markdown("#### Neighbor & Spatial Measurements")
+        subsection("Neighbor & Spatial Measurements")
         st.caption("Measures relationships between objects based on touching/proximity")
 
         col_n1, col_n2 = st.columns(2)
@@ -799,7 +808,7 @@ def render_measurements_tab(params: dict):
 
         # Neighbor configuration - only show when neighbors enabled
         if sm.get("cp_enable_neighbors") or sm.get("cp_enable_overlap"):
-            st.markdown("##### Neighbor/Overlap Configuration")
+            subsection("Neighbor/Overlap Configuration")
             neighbor_col1, neighbor_col2 = st.columns(2)
 
             with neighbor_col1:
@@ -860,7 +869,7 @@ def render_measurements_tab(params: dict):
                     )
 
         # ================== COLOCALIZATION ==================
-        st.markdown("#### Colocalization (requires 2+ channels)")
+        subsection("Colocalization (requires 2+ channels)")
         st.caption("Measures correlation between intensity patterns in different channels")
 
         col_c1, col_c2, col_c3, col_c4 = st.columns(4)
@@ -898,10 +907,10 @@ def render_measurements_tab(params: dict):
             )
 
         # ================== ADVANCED PARAMETERS ==================
-        with st.expander("Advanced CP Parameters", expanded=False):
+        with advanced_expander("Advanced CP Parameters"):
             # Texture parameters
             if sm.get("cp_enable_texture"):
-                st.markdown("**Texture Parameters**")
+                subsection("Texture Parameters")
                 tex_col1, tex_col2 = st.columns(2)
 
                 with tex_col1:
@@ -924,7 +933,7 @@ def render_measurements_tab(params: dict):
 
             # Granularity parameters
             if sm.get("cp_enable_granularity"):
-                st.markdown("**Granularity Parameters**")
+                subsection("Granularity Parameters")
                 gran_col1, gran_col2 = st.columns(2)
 
                 with gran_col1:
@@ -959,7 +968,7 @@ def render_measurements_tab(params: dict):
 
             # Zernike parameters
             if sm.get("cp_enable_zernike") or sm.get("cp_enable_radial_zernikes"):
-                st.markdown("**Zernike Parameters**")
+                subsection("Zernike Parameters")
                 zern_col1, zern_col2 = st.columns(2)
                 with zern_col1:
                     sm.number_input(
@@ -982,7 +991,7 @@ def render_measurements_tab(params: dict):
 
             # Radial distribution parameters
             if sm.get("cp_enable_radial_distribution"):
-                st.markdown("**Radial Distribution Parameters**")
+                subsection("Radial Distribution Parameters")
                 rad_col1, rad_col2 = st.columns(2)
 
                 with rad_col1:
@@ -1004,7 +1013,7 @@ def render_measurements_tab(params: dict):
                     )
 
             # Size/shape parameters
-            st.markdown("**Size/Shape Parameters**")
+            subsection("Size/Shape Parameters")
             shape_col1, shape_col2 = st.columns(2)
 
             with shape_col1:
@@ -1032,7 +1041,7 @@ def render_measurements_tab(params: dict):
                 or sm.get("cp_enable_costes")
                 or sm.get("cp_enable_rwc")
             ):
-                st.markdown("**Colocalization Parameters**")
+                subsection("Colocalization Parameters")
                 sm.number_input(
                     "Threshold Percentile",
                     "cp_coloc_threshold",
@@ -1053,7 +1062,7 @@ def render_channels_tab(params: dict):
         st.info("3D bounding box crop is enabled - showing cropped outputs")
 
     # ==================== INPUT SOURCE SELECTION ====================
-    st.markdown("### Input Source")
+    section("Input Source")
     st.caption("Select which preprocessing output to use as input for feature extraction")
 
     available_preproc_dirs = scan_preprocessing_directories(project_root)
@@ -1150,7 +1159,7 @@ def render_channels_tab(params: dict):
 
     # ==================== MASK SELECTION ====================
     st.divider()
-    st.markdown("### Segmentation Masks")
+    section("Segmentation Masks")
     st.caption("Select which segmentation/tracking outputs to measure features on")
 
     # Scan for available segmentation outputs
@@ -1274,7 +1283,7 @@ def render_channels_tab(params: dict):
 
     # ==================== CHANNEL SELECTION ====================
     st.divider()
-    st.markdown("### Channel Selection")
+    section("Channel Selection")
 
     # Detect the union of channel indices across all selected sources. This
     # handles label-free virtual indices (e.g., C3, C4 when n_real=3), which
@@ -1327,7 +1336,7 @@ def render_channels_tab(params: dict):
         )
 
     st.divider()
-    st.markdown("### Channel-Specific Settings")
+    section("Channel-Specific Settings")
 
     col1, col2 = st.columns(2)
 
@@ -1350,7 +1359,7 @@ def render_channels_tab(params: dict):
 
 def render_timepoint_tab(params: dict):
     """Render timepoint range selection tab."""
-    st.markdown("### Timepoint Range")
+    section("Timepoint Range")
 
     # Try to detect timepoints from selected input source
 
@@ -1437,7 +1446,7 @@ def render_timepoint_tab(params: dict):
 
 def render_output_tab(params: dict):
     """Render output settings tab."""
-    st.markdown("### Output Format")
+    section("Output Format")
 
     col1, col2 = st.columns(2)
 
@@ -1488,7 +1497,7 @@ def render_output_tab(params: dict):
         )
 
     st.divider()
-    st.markdown("### Multi-Compartment Output")
+    section("Multi-Compartment Output")
     st.caption("How to handle features from multiple compartments (nuclei, cytoplasm, cell)")
 
     compartment_options = [
@@ -1516,7 +1525,7 @@ def render_output_tab(params: dict):
         )
 
     st.divider()
-    st.markdown("### Physical Calibration")
+    section("Physical Calibration")
     st.caption("Voxel sizes from Load Data metadata (read-only)")
 
     # Get values from load data params
@@ -1560,7 +1569,7 @@ def render_output_tab(params: dict):
 
 def render_performance_tab(params: dict):
     """Render performance settings tab."""
-    st.markdown("### GPU Settings")
+    section("GPU Settings")
 
     col1, col2 = st.columns(2)
 
@@ -1652,7 +1661,7 @@ def render_performance_tab(params: dict):
         )
 
     st.divider()
-    st.markdown("### CPU Parallelism")
+    section("CPU Parallelism")
 
     col3, col4 = st.columns(2)
 

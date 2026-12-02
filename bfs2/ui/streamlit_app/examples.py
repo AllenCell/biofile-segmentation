@@ -8,6 +8,8 @@ import streamlit as st
 
 from bfs2 import __version__
 
+from .ui_kit import page_header, section
+
 DOCS_BASE_URL = f"https://allencell.github.io/biofile-segmentation/{__version__}"
 
 
@@ -97,8 +99,7 @@ WORKFLOW_GUIDES = (
 
 
 def render_examples_page():
-    st.title("Learn & Examples")
-    st.write("Choose a scientific goal and follow its written workflow alongside BFS.")
+    page_header("Learn & Examples", subtitle="Choose a scientific goal and follow its written workflow alongside BFS.")
     st.caption(f"Guides for BFS {__version__}. Workflow guidance and model training are listed separately below.")
     st.info(
         "Every guide below has a generated example pack. `bfs examples prepare bfs-examples` writes one, "
@@ -109,6 +110,7 @@ def render_examples_page():
     st.code("bfs examples prepare bfs-examples\nbfs examples dry-run bfs-examples", language="bash")
     st.link_button("Start with the GUI basics", f"{DOCS_BASE_URL}/workflows/gui-to-batch.html")
 
+    section("Workflow guides")
     audiences = ("Explore all workflows", "Run pretrained models", "Train or fine-tune a model", "Reproduce a pipeline")
     if st.session_state.get("examples_audience") not in audiences:
         st.session_state["examples_audience"] = audiences[0]

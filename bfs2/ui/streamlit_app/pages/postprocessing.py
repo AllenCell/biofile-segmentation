@@ -27,6 +27,7 @@ from ..params import get_param, get_params, save_params_csv_simple, set_param
 from ..stage_jobs import active_job, render_job_panel, start_or_attach, stop_active_job
 from ..state import add_completed_stage, get_state
 from ..state_manager import sm
+from ..ui_kit import page_header, run_bar, section, subsection
 
 logger = logging.getLogger(__name__)
 
@@ -834,6 +835,10 @@ def _discover_packaging_artifacts(project_root: Path) -> list[PackageItem]:
 
 def render_postprocessing_page():
     """Render the Postprocessing page."""
+    page_header(
+        "Postprocess",
+        subtitle="Convert results to OME-Zarr, copy them to the network and generate manifests.",
+    )
     params = get_params()
     project_root = Path(get_state("project_root", ""))
 
@@ -842,7 +847,7 @@ def render_postprocessing_page():
         return
 
     # ==================== OME-ZARR CONVERSION ====================
-    st.header("OME-Zarr Conversion")
+    section("OME-Zarr Conversion")
 
     tiff_folders = _discover_tiff_folders(project_root)
 
@@ -857,7 +862,7 @@ def render_postprocessing_page():
         st.caption("No TIFF folders found yet. Checked folder types will be converted when they are produced.")
     else:
         # Show available folders
-        st.markdown("**Available TIFF Folders:**")
+        subsection("Available TIFF Folders")
         for f in tiff_folders:
             st.markdown(f"- {f['name']} ({f['file_count']} files) - {f['folder_type']}")
 
@@ -918,7 +923,7 @@ def render_postprocessing_page():
             st.caption("Each entry converts all TIFFs beneath it, preserving its nested position structure.")
 
         # --- Conversion Parameters ---
-        st.markdown("**Conversion Parameters**")
+        subsection("Conversion Parameters")
 
         row1_c1, row1_c2, row1_c3 = st.columns(3)
         with row1_c1:
@@ -1056,7 +1061,7 @@ def render_postprocessing_page():
             )
 
         # --- Pyramid & Sharding ---
-        st.markdown("**Pyramid & Sharding**")
+        subsection("Pyramid & Sharding")
         pyr_c1, pyr_c2, pyr_c3, pyr_c4 = st.columns(4)
         with pyr_c1:
             sm.checkbox(
@@ -1111,7 +1116,7 @@ def render_postprocessing_page():
         selected_channel_indices: list[int] = []
 
         if available_channels:
-            st.markdown("**Channels to Include**")
+            subsection("Channels to Include")
             saved_channel_indices = _parse_index_csv(get_param(params, "post_selected_channel_indices", ""))
             if not saved_channel_indices:
                 saved_channel_indices = [opt["index"] for opt in available_channels]
@@ -1199,7 +1204,7 @@ def render_postprocessing_page():
         voxel_xy = get_param(params, "voxel_xy_um", None)
         voxel_z = get_param(params, "voxel_z_um", None)
 
-        st.markdown("**Voxel Size (microns)** — *from Load Data metadata*")
+        subsection("Voxel Size (microns)", help="Read from the Load Data metadata; set it on the Load Data page.")
         vox_c1, vox_c2 = st.columns(2)
         with vox_c1:
             st.number_input(
@@ -1261,15 +1266,17 @@ def render_postprocessing_page():
 
         # --- Convert Button ---
         render_job_panel("zarr_conversion", project_root, label="OME-Zarr conversion")
-        convert_col, stop_col = st.columns(2)
-        with stop_col:
-            if st.button("Stop Conversion", key="btn_stop_convert_zarr", width="stretch"):
-                stop_active_job("zarr_conversion", project_root)
-                stop_active_job("postprocessing", project_root)
-                st.warning("Stop requested - conversion will stop after the current folder completes")
-        with convert_col:
-            convert_clicked = st.button("Convert to OME-Zarr", type="primary", key="btn_convert_zarr", width="stretch")
-        if convert_clicked:
+        convert_bar = run_bar(
+            "btn_convert_zarr",
+            run_label="Convert to OME-Zarr",
+            stop_key="btn_stop_convert_zarr",
+            stop_label="Stop Conversion",
+        )
+        if convert_bar.stop:
+            stop_active_job("zarr_conversion", project_root)
+            stop_active_job("postprocessing", project_root)
+            st.warning("Stop requested - conversion will stop after the current folder completes")
+        if convert_bar.run:
             busy = _postprocess_busy(project_root)
             if busy is not None:
                 st.warning(f"{busy.capitalize()} is already running for this project; finish or stop it first.")
@@ -1317,12 +1324,12 @@ def render_postprocessing_page():
     st.divider()
 
     # ==================== NETWORK COPY & MANIFEST GENERATION ====================
-    st.header("Network Copy & Manifest Generation")
+    section("Network Copy & Manifest Generation")
 
     zarr_folders = _discover_zarr_folders(project_root)
 
     # Show available zarr directories
-    st.markdown("**Available Zarr Directories:**")
+    subsection("Available Zarr Directories")
     if not zarr_folders:
         st.caption("No zarr directories found yet.")
     else:
@@ -1368,7 +1375,7 @@ def render_postprocessing_page():
         help="Empty selection means every zarr whose category (image/mask) is checked above.",
     )
 
-    st.markdown("**Artifact Packaging**")
+    subsection("Artifact Packaging")
     artifact_items = _discover_packaging_artifacts(project_root)
 
     # Always show artifact type checkboxes so pipeline can be configured before results exist
@@ -1443,7 +1450,7 @@ def render_postprocessing_page():
         selected_artifact_items = []
 
     # --- Network Destination ---
-    st.markdown("**Network Destination**")
+    subsection("Network Destination")
 
     sm.text_input(
         "Network Base Path",
@@ -1584,97 +1591,94 @@ def render_postprocessing_page():
             )
 
     st.divider()
-    btn_s1, btn_s2 = st.columns(2)
+    run_all_bar = run_bar(
+        "btn_run_all_postproc",
+        run_label="Run All Postprocessing",
+        save_key="save_params_postproc",
+        save_label="Save Parameters",
+    )
+    if run_all_bar.save:
+        save_params_csv_simple()
+        st.success("Parameters saved to processing_parameters.csv")
 
-    with btn_s1:
-        if st.button("Save Parameters", key="save_params_postproc", width="stretch"):
-            save_params_csv_simple()
-            st.success("Parameters saved to processing_parameters.csv")
-
-    with btn_s2:
-        if st.button(
-            "Run All Postprocessing",
-            key="btn_run_all_postproc",
-            type="primary",
-            width="stretch",
-        ):
-            busy = _postprocess_busy(project_root)
-            if busy is not None:
-                st.warning(f"{busy.capitalize()} is already running for this project; finish or stop it first.")
-                st.stop()
-            save_params_csv_simple()
-            # Step 1: OME-Zarr conversion — abort early if channel selection invalid
-            if available_channels and not selected_channel_indices:
-                st.error("Select at least one channel before starting conversion.")
-                st.stop()
-            _conversion_plan = _prepare_zarr_conversion(
-                project_root=project_root,
-                all_targets=tiff_targets,
-                selected_targets=_resolve_tiff_targets(tiff_targets, sm.get("post_selected_tiff_targets", [])),
-                output_dir_name=sm.get("post_output_dir_name", "ZarrOut"),
-                chunk_mode=chunk_mode,
-                xy_chunk=int(sm.get("post_xy_chunk", 1024)),
-                z_chunk=int(sm.get("post_z_chunk", 8)),
-                use_full_xy_chunk=bool(sm.get("post_full_xy_chunk", False)),
-                use_full_z_chunk=bool(sm.get("post_full_z_chunk", False)),
-                channels=(
-                    "all"
-                    if not available_channels or len(selected_channel_indices) == len(available_channels)
-                    else ",".join(str(idx) for idx in selected_channel_indices)
-                ),
-                channel_name_map={int(opt["index"]): str(opt["name"]) for opt in available_channels},
-                clevel=int(sm.get("post_clevel", 1)),
-                compression_backend=compression_backend,
-                nvcomp_devices=nvcomp_devices,
-                threads=int(sm.get("post_threads", 16)),
-                workers=int(sm.get("post_workers", 4)),
-                prefetch_readers=int(sm.get("post_prefetch_readers", 4)),
-                gpu_batch_size=int(sm.get("post_gpu_batch_size", 8)),
-                zarr_format=zarr_format_val,
-                voxel_xy=float(voxel_xy) if voxel_xy else None,
-                voxel_z=float(voxel_z) if voxel_z else None,
-                layer_name_components=sm.get("post_layer_name_components", ["Subfolder", "Position"]),
-                # Same pyramid/sharding settings as the standalone Convert button:
-                # Run All used to drop them and silently convert without either.
-                pyramid_levels=(int(sm.get("post_pyramid_levels", 0)) or -1)
-                if sm.get("post_pyramid_enabled", False)
-                else 0,
-                enable_sharding=bool(sm.get("post_sharding_enabled", False)),
-                shard_z_blocks=int(sm.get("post_shard_z_blocks", 0)) or None,
-                source_image_path=(get_param(params, "raw", "") or None),
-                overwrite=bool(sm.get("post_overwrite", False)),
-            )
-            # Step 2: Network copy (only when a network base is set)
-            _network_base = sm.get("post_network_base", "")
-            _copy_plan = (
-                _prepare_network_copy(
-                    project_root=project_root,
-                    package_items=selected_package_items,
-                    dataset_name=_manifest_name,
-                    network_base=_network_base,
-                    overwrite=bool(sm.get("post_overwrite", False)),
-                    n_workers=int(sm.get("post_copy_workers", 8)),
-                )
-                if _network_base
-                else None
-            )
-            # Step 3: Manifest generation
-            _manifest_plan = _prepare_manifest_generation(
+    if run_all_bar.run:
+        busy = _postprocess_busy(project_root)
+        if busy is not None:
+            st.warning(f"{busy.capitalize()} is already running for this project; finish or stop it first.")
+            st.stop()
+        save_params_csv_simple()
+        # Step 1: OME-Zarr conversion — abort early if channel selection invalid
+        if available_channels and not selected_channel_indices:
+            st.error("Select at least one channel before starting conversion.")
+            st.stop()
+        _conversion_plan = _prepare_zarr_conversion(
+            project_root=project_root,
+            all_targets=tiff_targets,
+            selected_targets=_resolve_tiff_targets(tiff_targets, sm.get("post_selected_tiff_targets", [])),
+            output_dir_name=sm.get("post_output_dir_name", "ZarrOut"),
+            chunk_mode=chunk_mode,
+            xy_chunk=int(sm.get("post_xy_chunk", 1024)),
+            z_chunk=int(sm.get("post_z_chunk", 8)),
+            use_full_xy_chunk=bool(sm.get("post_full_xy_chunk", False)),
+            use_full_z_chunk=bool(sm.get("post_full_z_chunk", False)),
+            channels=(
+                "all"
+                if not available_channels or len(selected_channel_indices) == len(available_channels)
+                else ",".join(str(idx) for idx in selected_channel_indices)
+            ),
+            channel_name_map={int(opt["index"]): str(opt["name"]) for opt in available_channels},
+            clevel=int(sm.get("post_clevel", 1)),
+            compression_backend=compression_backend,
+            nvcomp_devices=nvcomp_devices,
+            threads=int(sm.get("post_threads", 16)),
+            workers=int(sm.get("post_workers", 4)),
+            prefetch_readers=int(sm.get("post_prefetch_readers", 4)),
+            gpu_batch_size=int(sm.get("post_gpu_batch_size", 8)),
+            zarr_format=zarr_format_val,
+            voxel_xy=float(voxel_xy) if voxel_xy else None,
+            voxel_z=float(voxel_z) if voxel_z else None,
+            layer_name_components=sm.get("post_layer_name_components", ["Subfolder", "Position"]),
+            # Same pyramid/sharding settings as the standalone Convert button:
+            # Run All used to drop them and silently convert without either.
+            pyramid_levels=(int(sm.get("post_pyramid_levels", 0)) or -1)
+            if sm.get("post_pyramid_enabled", False)
+            else 0,
+            enable_sharding=bool(sm.get("post_sharding_enabled", False)),
+            shard_z_blocks=int(sm.get("post_shard_z_blocks", 0)) or None,
+            source_image_path=(get_param(params, "raw", "") or None),
+            overwrite=bool(sm.get("post_overwrite", False)),
+        )
+        # Step 2: Network copy (only when a network base is set)
+        _network_base = sm.get("post_network_base", "")
+        _copy_plan = (
+            _prepare_network_copy(
                 project_root=project_root,
                 package_items=selected_package_items,
-                manifest_output=sm.get("post_manifest_output", str(project_root / "manifest_logs" / "manifests")),
-                manifest_format=sm.get("post_manifest_format", "yaml"),
-                manifest_name=_manifest_name,
-                network_base=sm.get("post_network_base", ""),
-                manifest_grouping=sm.get("post_manifest_grouping", "per_scene"),
-                params=params,
+                dataset_name=_manifest_name,
+                network_base=_network_base,
+                overwrite=bool(sm.get("post_overwrite", False)),
+                n_workers=int(sm.get("post_copy_workers", 8)),
             )
-            # One job for the whole sequence: a lost browser session between
-            # steps must not drop the later ones, and the stage is only marked
-            # complete when every step ran clean.
-            _plans = [p for p in (_conversion_plan, _copy_plan, _manifest_plan) if p is not None]
-            if _plans:
-                _run_postprocess_sequence(project_root, _plans)
+            if _network_base
+            else None
+        )
+        # Step 3: Manifest generation
+        _manifest_plan = _prepare_manifest_generation(
+            project_root=project_root,
+            package_items=selected_package_items,
+            manifest_output=sm.get("post_manifest_output", str(project_root / "manifest_logs" / "manifests")),
+            manifest_format=sm.get("post_manifest_format", "yaml"),
+            manifest_name=_manifest_name,
+            network_base=sm.get("post_network_base", ""),
+            manifest_grouping=sm.get("post_manifest_grouping", "per_scene"),
+            params=params,
+        )
+        # One job for the whole sequence: a lost browser session between
+        # steps must not drop the later ones, and the stage is only marked
+        # complete when every step ran clean.
+        _plans = [p for p in (_conversion_plan, _copy_plan, _manifest_plan) if p is not None]
+        if _plans:
+            _run_postprocess_sequence(project_root, _plans)
 
 
 # =============================================================================

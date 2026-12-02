@@ -27,6 +27,7 @@ from ..stage_context import force_rerun as force_rerun_scope
 from ..stage_jobs import active_job, finish_render, render_job_panel, start_or_attach, stop_active_job
 from ..state import STAGES, add_completed_stage, get_state, is_stage_completed, reset_all_stages, set_state
 from ..state_manager import sm
+from ..ui_kit import page_header, section, subsection
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +42,7 @@ def _as_bool(value: str | bool | None, default: bool = True) -> bool:
 
 def render_pipeline_page():
     """Render the Pipeline page."""
-    st.subheader("Pipeline Configuration")
+    page_header("Pipeline", subtitle="Choose the input data, pick the steps to run and start the pipeline.")
 
     render_presets()
     params = get_params()
@@ -69,7 +70,7 @@ def render_pipeline_page():
 
 def render_data_selection_tab(params: dict, project_root: Path):
     """Render data selection and CSV path management tab."""
-    st.markdown("### Input Mode")
+    section("Input Mode")
 
     input_modes = ["Single Path", "CSV File of Paths", "Directory Scan"]
     sm.selectbox(
@@ -94,7 +95,7 @@ def render_data_selection_tab(params: dict, project_root: Path):
 
 def render_single_path_selection(params: dict):
     """Render single path selection."""
-    st.markdown("### Single Input File")
+    section("Single Input File")
 
     sm.text_input(
         "Input File Path",
@@ -141,7 +142,7 @@ def render_single_path_selection(params: dict):
 
 def render_csv_path_selection(params: dict, project_root: Path):
     """Render CSV file path selection with scene filtering."""
-    st.markdown("### CSV File of Paths")
+    section("CSV File of Paths")
 
     # CSV file upload/path
     sm.text_input(
@@ -185,7 +186,7 @@ def render_csv_path_selection(params: dict, project_root: Path):
     dataset_paths = get_state("dataset_paths")
     if dataset_paths is not None and isinstance(dataset_paths, pd.DataFrame) and not dataset_paths.empty:
         st.divider()
-        st.markdown("### Scene Selection")
+        subsection("Scene Selection")
 
         # Detect column types
         path_col = None
@@ -228,7 +229,7 @@ def render_csv_path_selection(params: dict, project_root: Path):
 
         # Filter by scene if column exists
         if scene_col:
-            st.markdown("#### Filter by Scene")
+            subsection("Filter by Scene")
             unique_scenes = sorted(dataset_paths[scene_col].unique())
 
             # Delete key before create to avoid key/default conflict
@@ -293,7 +294,7 @@ def render_csv_path_selection(params: dict, project_root: Path):
 
 def render_directory_scan(params: dict, project_root: Path):
     """Render directory scanning options."""
-    st.markdown("### Directory Scan")
+    section("Directory Scan")
 
     sm.text_input(
         "Directory to Scan",
@@ -425,7 +426,7 @@ def render_presets() -> None:
 
 def render_steps_tab(params: dict):
     """Render pipeline steps configuration tab."""
-    st.markdown("### Pipeline Steps")
+    section("Pipeline Steps")
     st.info("Enable/disable processing steps and adjust their order")
 
     # Define all steps
@@ -440,7 +441,7 @@ def render_steps_tab(params: dict):
     ]
 
     for param_name, step_name, description in steps:
-        col1, col2 = st.columns([0.15, 0.85])
+        col1, col2 = st.columns([0.05, 0.95], vertical_alignment="center")
 
         # Default disabled for classify, plugins; enabled for others
         default_disabled = param_name in (
@@ -475,7 +476,7 @@ def render_steps_tab(params: dict):
         st.divider()
 
     # Quick presets
-    st.markdown("### Quick Presets")
+    section("Quick Presets")
 
     col1, col2, col3 = st.columns(3)
 
@@ -508,10 +509,10 @@ def render_steps_tab(params: dict):
 
 def render_run_tab(params: dict, project_root: Path):
     """Render pipeline execution tab."""
-    st.markdown("### Run Pipeline")
+    section("Run Pipeline")
 
     # Summary
-    st.markdown("#### Configuration Summary")
+    subsection("Configuration Summary")
 
     col1, col2 = st.columns(2)
 
@@ -623,7 +624,7 @@ def render_run_tab(params: dict, project_root: Path):
 
 def render_progress_tab(params: dict, project_root: Path):
     """Render pipeline progress tab."""
-    st.markdown("### Pipeline Progress")
+    section("Pipeline Progress")
 
     # Overall progress
     completed = sum(1 for s in STAGES if is_stage_completed(s))
@@ -634,7 +635,7 @@ def render_progress_tab(params: dict, project_root: Path):
 
     # Per-stage status
     st.divider()
-    st.markdown("#### Stage Status")
+    subsection("Stage Status")
 
     stage_names = {
         "load_data": "Load Data",
@@ -647,7 +648,7 @@ def render_progress_tab(params: dict, project_root: Path):
     }
 
     for stage in STAGES:
-        col1, col2, col3 = st.columns([0.4, 0.4, 0.2])
+        col1, col2, col3 = st.columns([0.3, 0.5, 0.2], vertical_alignment="center")
 
         with col1:
             st.write(stage_names.get(stage, stage.title()))
@@ -666,7 +667,7 @@ def render_progress_tab(params: dict, project_root: Path):
 
     # Logs
     st.divider()
-    st.markdown("#### Recent Logs")
+    subsection("Recent Logs")
 
     log_messages = get_state("log_messages", [])
     if log_messages:
