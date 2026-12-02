@@ -926,6 +926,325 @@ def test_summarize_outputs_counts_the_tracked_masks_tracking_writes(tools):
     assert tools.bfs_summarize_outputs()["tracked_masks"] == 3
 
 
+def _detections(times, parent=None, children_at=None, children=()):
+    return [
+        {
+            "timepoint": t,
+            "parent_id": parent if i == 0 else None,
+            "children_ids": list(children) if t == children_at else [],
+        }
+        for i, t in enumerate(times)
+    ]
+
+
+def _write_tracking(scene, tracks):
+    scene.mkdir(parents=True, exist_ok=True)
+    (scene / "tracking_data.json").write_text(json.dumps({"tracks": tracks, "next_track_id": 99}), encoding="utf-8")
+
+
+def test_summarize_outputs_counts_tracks_frames_and_divisions(tools):
+    # Seen live: asked how many tracks a run made, Claude answered that its tools do not count tracks.
+    _write_tracking(
+        tools.project_root / "tracked" / "Raw_3d_flows_tracked" / "a_S0",
+        {
+            "1": _detections([1, 2, 3], children_at=3, children=(2, 3)),  # divides at t3
+            "2": _detections([4], parent=1),  # its daughters
+            "3": _detections([4], parent=1),
+            "4": _detections([1, 2, 3, 4]),  # the only track present at every frame
+            "5": _detections([1, 2, 4]),  # a gap at t3
+        },
+    )
+    out = tools.bfs_summarize_outputs()
+    assert out["tracking"] == [
+        {
+            "path": "tracked/Raw_3d_flows_tracked/a_S0/tracking_data.json",
+            "tracks": 5,
+            "frames": 4,
+            "spanning_all_frames": 1,
+            "with_parent": 2,
+            "dividing": 1,
+        }
+    ]
+    assert "tracking_note" not in out
+
+
+def test_summarize_outputs_caps_the_tracking_files_it_parses_and_says_so(tools, monkeypatch):
+    from bfs2.ui.assistant import results
+
+    monkeypatch.setattr(results, "MAX_TRACKING_FILES", 2)
+    tracked = tools.project_root / "tracked" / "Raw_tracked"
+    _write_tracking(tracked / "a_S0", {"1": _detections([1, 2])})
+    (tracked / "b_S1").mkdir(parents=True)
+    (tracked / "b_S1" / "tracking_data.json").write_text("{not json", encoding="utf-8")
+    _write_tracking(tracked / "c_S2", {"1": _detections([1])})
+    out = tools.bfs_summarize_outputs()
+    assert [e["path"].split("/")[2] for e in out["tracking"]] == ["a_S0", "b_S1"]
+    assert out["tracking"][0]["tracks"] == 1 and out["tracking"][0]["spanning_all_frames"] == 1
+    assert "error" in out["tracking"][1], "an unreadable file is reported, not dropped"
+    assert out["tracking_note"].startswith("3 tracking_data.json files; counted the first 2")
+
+
+def _write_plugin(root, plugin_id, manifest, tables=None):
+    folder = root / "plugin_output" / plugin_id
+    (folder / "tables").mkdir(parents=True)
+    for name, frame in (tables or {}).items():
+        frame.to_csv(folder / "tables" / name, index=False)
+    (folder / "manifest.json").write_text(json.dumps({"plugin_id": plugin_id, **manifest}), encoding="utf-8")
+    return folder
+
+
+def _predictions():
+    return pd.DataFrame(
+        {
+            "cell_id": [f"cell{i:02d}" for i in range(12)],  # text with 12 distinct values: not counted
+            "timepoint": [1, 2] * 6,  # numbers: not counted
+            "predicted_class": ["miRFP670nano3"] * 7 + ["EGFP"] * 4 + [None],
+        }
+    )
+
+
+def test_summarize_outputs_reports_each_plugin_with_its_tables_and_population_split(tools, monkeypatch):
+    # Seen live: Claude could not report the Cell Sorting Kinetics population split from its tables.
+    root = tools.project_root
+    tables = [{"path": f"tables/{n}"} for n in ("intensity_predictions.csv", "sorting_kinetics.csv")]
+    _write_plugin(
+        root,
+        "cell_sorting_kinetics",
+        {
+            "success": True,
+            "error_message": None,
+            "summary": {"timepoints_analyzed": 2, "class_A": "EGFP"},
+            "artifacts": {
+                "tables": [
+                    *tables,
+                    {"path": "tables/gone.csv"},
+                    {"path": "../../outside.csv"},
+                    {"path": "tables/t.json"},
+                ],
+                "plots": [{"path": "plots/a.png"}],
+            },
+        },
+        {
+            "intensity_predictions.csv": _predictions(),
+            "sorting_kinetics.csv": pd.DataFrame({"timepoint": [1, 2], "sorting_index": [0.1, 0.2]}),
+        },
+    )
+    (root / "outside.csv").write_text("a\n1\n", encoding="utf-8")
+    (root / "plugin_output" / "cell_sorting_kinetics" / "tables" / "t.json").write_text("{}", encoding="utf-8")
+    big = {"n": 3, "per_lag": {str(i): i / 7 for i in range(400)}, "detail": "x" * 5000}
+    failed_dir = _write_plugin(
+        root,
+        "failed_plugin",
+        {
+            "success": False,
+            "error_message": "boom",
+            "summary": big,
+            "artifacts": {"tables": [{"path": "tables/e.csv"}]},
+        },
+    )
+    (failed_dir / "tables" / "e.csv").write_text("", encoding="utf-8")
+    (_write_plugin(root, "unreadable", {}) / "manifest.json").write_text("{", encoding="utf-8")
+    sorting, failed, unreadable = tools.bfs_summarize_outputs()["plugins"]
+    assert unreadable["manifest"] == "plugin_output/unreadable/manifest.json" and "error" in unreadable
+    assert sorting["plugin_id"] == "cell_sorting_kinetics" and sorting["success"] is True
+    assert sorting["error_message"] is None and sorting["summary"] == {"timepoints_analyzed": 2, "class_A": "EGFP"}
+    assert sorting["manifest"] == "plugin_output/cell_sorting_kinetics/manifest.json"
+    predictions, kinetics, gone, outside, not_a_table = sorting["tables"]
+    assert predictions == {
+        "path": "plugin_output/cell_sorting_kinetics/tables/intensity_predictions.csv",
+        "rows": 12,
+        "columns": 3,
+        "value_counts": {"predicted_class": {"miRFP670nano3": 7, "EGFP": 4}},
+        "missing_value_counts": {"predicted_class": 1},
+    }
+    assert kinetics["rows"] == 2 and kinetics["columns"] == 2 and kinetics["value_counts"] == {}
+    assert "missing" in gone["error"]
+    assert "outside" in outside["error"], "a table listed outside the plugin's folder is not read"
+    assert "not a .csv" in not_a_table["note"]
+    assert failed["success"] is False and failed["error_message"] == "boom"
+    assert [t["path"] for t in failed["tables"]] == ["plugin_output/failed_plugin/tables/e.csv"]
+    assert "error" in failed["tables"][0], "a table that cannot be read is reported, not dropped"
+    assert failed["summary"] == {"n": 3, "omitted": ["per_lag", "detail"]}, "a long summary keeps what fits"
+
+    from bfs2.ui.assistant import results
+
+    monkeypatch.setattr(results, "MAX_PLUGIN_TABLES", 3)
+    monkeypatch.setattr(results, "MAX_SUMMARY_TABLE_BYTES", 10)
+    sorting = tools.bfs_summarize_outputs()["plugins"][0]
+    assert len(sorting["tables"]) == 3 and sorting["tables_note"].startswith("5 tables; summarized the first 3")
+    assert "bfs_read_table" in sorting["tables"][0]["note"], "a large table is left to bfs_read_table"
+
+
+def test_summarize_outputs_reports_a_manifest_of_the_wrong_shape_and_summarizes_the_rest(tools):
+    # Seen in review: a manifest holding [] parsed, then raised AttributeError and ended the whole summary.
+    root = tools.project_root
+    _write_plugin(root, "good", {"success": True})
+    for name, text in (
+        ("a_list", "[]"),
+        ("b_artifacts", '{"artifacts": ["t.csv"]}'),
+        ("c_tables", '{"artifacts": {"tables": "t.csv"}}'),
+        ("d_entry", '{"artifacts": {"tables": ["t.csv"]}}'),
+    ):
+        (_write_plugin(root, name, {}) / "manifest.json").write_text(text, encoding="utf-8")
+    out = tools.bfs_summarize_outputs()
+    assert out["ok"] and out["tracking"] == [], out
+    *bad, good = out["plugins"]
+    assert good["plugin_id"] == "good" and good["success"] is True
+    assert [p["manifest"].split("/")[1] for p in bad] == ["a_list", "b_artifacts", "c_tables", "d_entry"]
+    assert "not a JSON object" in bad[0]["error"] and all("artifacts" in p["error"] for p in bad[1:])
+
+
+def test_read_table_returns_rows_columns_first_rows_and_value_counts(tools):
+    root = tools.project_root
+    _write_plugin(root, "p", {"success": True}, {"predictions.csv": _predictions()})
+    out = tools.bfs_read_table("plugin_output/p/tables/predictions.csv", max_rows=2)
+    assert out["ok"] and out["path"] == "plugin_output/p/tables/predictions.csv"
+    assert out["rows"] == 12 and out["n_columns"] == 3
+    assert out["columns"] == ["cell_id", "timepoint", "predicted_class"]
+    assert out["first_rows"] == [
+        {"cell_id": "cell00", "timepoint": 1, "predicted_class": "miRFP670nano3"},
+        {"cell_id": "cell01", "timepoint": 2, "predicted_class": "miRFP670nano3"},
+    ]
+    assert out["value_counts"] == {"predicted_class": {"miRFP670nano3": 7, "EGFP": 4}}
+    assert out["missing_value_counts"] == {"predicted_class": 1}
+
+    picked = tools.bfs_read_table(str(root / "plugin_output/p/tables/predictions.csv"), 1, ("cell_id",))
+    assert picked["first_rows"] == [{"cell_id": "cell00"}] and picked["value_counts"] == {}
+    assert picked["rows"] == 12 and picked["n_columns"] == 3, "the totals describe the whole table"
+    unknown = tools.bfs_read_table("plugin_output/p/tables/predictions.csv", columns=("nope",))
+    assert not unknown["ok"] and "cell_id" in unknown["error"], "the error lists the columns there are"
+
+
+def test_read_table_returns_numbers_as_the_table_holds_them(tools):
+    # to_json rounds to 10 decimals by default, and Claude quotes numbers exactly as a tool returns them.
+    pd.DataFrame({"x": [1.234567890123, 0.1]}).to_csv(tools.project_root / "precise.csv", index=False)
+    assert [r["x"] for r in tools.bfs_read_table("precise.csv")["first_rows"]] == [1.234567890123, 0.1]
+
+
+def test_read_table_returns_floats_that_need_17_digits_exactly(tools):
+    # to_json writes at most 15 significant digits, so 0.1 + 0.2 came back 0.3. Parquet, because the
+    # CSV float parser is not round-trip exact before pandas 3.1.
+    pytest.importorskip("pyarrow")
+    pd.DataFrame(
+        {
+            "x": [0.1 + 0.2, float("nan")],
+            "f32": pd.Series([0.1, 2.5], dtype="float32"),
+            "nullable": pd.Series([0.1 + 0.2, None], dtype="Float64"),
+            "t": pd.to_datetime(["2026-11-18 01:02:03", None]),
+        }
+    ).to_parquet(tools.project_root / "exact.parquet")
+    first, second = tools.bfs_read_table("exact.parquet")["first_rows"]
+    assert first["x"] == 0.30000000000000004 and json.dumps(first["x"]) == "0.30000000000000004"
+    assert first["f32"] == 0.1, "a float32 reads as the shortest text that is that float32"
+    assert first["nullable"] == 0.30000000000000004
+    assert first["t"].startswith("2026-11-18T01:02:03"), "timestamps stay ISO 8601"
+    assert second == {"x": None, "f32": 2.5, "nullable": None, "t": None}, "missing values stay null"
+
+
+def test_read_table_reads_parquet_and_a_trials_table(tools, monkeypatch, tmp_path_factory):
+    pytest.importorskip("pyarrow")
+    trial = tools.project_root / "assistant_trials" / "t1" / "plugin_output" / "p" / "tables"
+    trial.mkdir(parents=True)
+    _predictions().to_parquet(trial / "predictions.parquet")
+    (trial.parent / "manifest.json").write_text(
+        json.dumps({"plugin_id": "p", "artifacts": {"tables": [{"path": "tables/predictions.parquet"}]}}),
+        encoding="utf-8",
+    )
+    # Both tools read a relative output_dir under the project, wherever the server was started.
+    monkeypatch.chdir(tmp_path_factory.mktemp("elsewhere"))
+    listed = tools.bfs_summarize_outputs("assistant_trials/t1")["plugins"][0]["tables"][0]["path"]
+    out = tools.bfs_read_table(listed, 0, output_dir="assistant_trials/t1")
+    assert out["ok"] and out["rows"] == 12 and out["first_rows"] == []
+    assert out["path"] == "assistant_trials/t1/plugin_output/p/tables/predictions.parquet"
+    assert out["value_counts"]["predicted_class"]["EGFP"] == 4
+
+
+def test_read_table_bounds_a_wide_table_and_refuses_a_huge_one(tools, monkeypatch):
+    from bfs2.ui.assistant import results
+
+    wide = pd.DataFrame({f"f{i:03d}": [float(i)] * 60 for i in range(400)})
+    wide.to_csv(tools.project_root / "wide.csv", index=False)
+    out = tools.bfs_read_table("wide.csv", max_rows=500)
+    assert out["n_columns"] == 400 and len(out["columns"]) == 300
+    assert 0 < len(out["first_rows"]) < 60 and len(json.dumps(out["first_rows"])) <= results.MAX_ROWS_CHARS
+    assert "first 300 of 400 columns" in out["note"] and "pass columns" in out["note"]
+    monkeypatch.setattr(results, "MAX_TABLE_BYTES", 10)
+    refused = tools.bfs_read_table("wide.csv")
+    assert not refused["ok"] and "bfs_query_features" in refused["error"]
+
+
+def test_a_long_plugin_summary_with_many_left_out_entries_stays_within_its_budget():
+    from bfs2.ui.assistant import results
+
+    summary = {"fits": "x" * 3000, **{f"entry_{i:04d}": "y" * 5000 for i in range(1000)}}
+    bounded = results._bounded_summary(summary)
+    assert bounded["fits"] == "x" * 3000
+    assert bounded["omitted"][0] == "entry_0000"
+    assert len(bounded["omitted"]) + bounded["omitted_more"] == 1000
+    assert len(json.dumps(bounded)) <= results.MAX_PLUGIN_SUMMARY_CHARS
+
+
+def test_value_counts_cover_at_most_max_counted_columns():
+    from bfs2.ui.assistant import results
+
+    frame = pd.DataFrame({f"c{i:02d}": ["a", "b"] for i in range(results.MAX_COUNTED_COLUMNS + 5)})
+    counts, _, omitted = results.value_counts(frame)
+    assert list(counts) == [f"c{i:02d}" for i in range(results.MAX_COUNTED_COLUMNS)] and omitted == []
+    assert counts["c00"] == {"a": 1, "b": 1}
+
+
+def test_value_counts_count_missing_values_apart_from_a_text_that_reads_missing(tools):
+    # Seen in review: a null and a literal "<missing>" shared one key, so one count overwrote the other.
+    from bfs2.ui.assistant import results
+
+    pd.DataFrame({"label": ["<missing>", "<missing>", None, "a"]}).to_csv(tools.project_root / "nulls.csv", index=False)
+    out = tools.bfs_read_table("nulls.csv", max_rows=0)
+    assert out["value_counts"] == {"label": {"<missing>": 2, "a": 1}}
+    assert out["missing_value_counts"] == {"label": 1}
+    # None and NaN in one object column are two value_counts entries; both are missing.
+    counts, missing, _ = results.value_counts(pd.DataFrame({"c": pd.Series(["a", None, float("nan")], dtype=object)}))
+    assert counts == {"c": {"a": 1}} and missing == {"c": 2}
+
+
+def test_read_table_leaves_out_counts_of_long_texts_and_names_them(tools):
+    # One distinct value is low cardinality, but a million-character value must not become a key.
+    pd.DataFrame({"note": ["x" * 5000] * 3, "label": ["a", "b", "a"]}).to_csv(
+        tools.project_root / "long.csv", index=False
+    )
+    out = tools.bfs_read_table("long.csv", max_rows=0)
+    assert out["value_counts"] == {"label": {"a": 2, "b": 1}} and out["value_counts_omitted"] == ["note"]
+    assert "value_counts_omitted_more" not in out
+
+
+def test_read_table_bounds_the_names_of_the_columns_it_leaves_uncounted(tools):
+    # A column left out for its long texts does not count towards MAX_COUNTED_COLUMNS, so without a
+    # budget a table of many such columns returned every one of their names.
+    from bfs2.ui.assistant import results
+
+    pd.DataFrame({f"note_{i:04d}": ["x" * 1100] for i in range(200)}).to_csv(
+        tools.project_root / "notes.csv", index=False
+    )
+    out = tools.bfs_read_table("notes.csv", max_rows=0)
+    assert out["value_counts"] == {} and out["value_counts_omitted"][0] == "note_0000"
+    assert len(out["value_counts_omitted"]) + out["value_counts_omitted_more"] == 200
+    assert len(json.dumps(out["value_counts_omitted"])) <= results.OMITTED_NAMES_CHARS
+
+
+def test_read_table_refuses_anything_outside_the_project_or_not_a_table(tools, tmp_path_factory):
+    outside = tmp_path_factory.mktemp("elsewhere") / "other.csv"
+    outside.write_text("a\n1\n", encoding="utf-8")
+    for call in (
+        {"path": str(outside)},
+        {"path": f"../{outside.parent.name}/{outside.name}"},
+        {"path": outside.name, "output_dir": str(outside.parent)},
+    ):
+        out = tools.bfs_read_table(**call)
+        assert not out["ok"] and "outside the project folder" in out["error"], call
+    (tools.project_root / "notes.txt").write_text("a\n1\n", encoding="utf-8")
+    assert "not a table" in tools.bfs_read_table("notes.txt")["error"]
+    assert "does not exist" in tools.bfs_read_table("gone.csv")["error"]
+
+
 def test_contrast_metrics_measure_clipping_per_step_and_channel(tmp_path):
     step = tmp_path / "preprocessed" / "Raw_Denoised" / "a_S0"
     step.mkdir(parents=True)

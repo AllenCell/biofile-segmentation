@@ -178,7 +178,8 @@ before segmenting: denoise defaults to the self-calibrated recast (denoise_metho
 parameters); sweep those when bright nuclei saturate or dim nuclei are clipped, and offer the batch-norm \
 Constant Rescaling recast it returns when positions or plates must share one intensity scale. Use bfs_tune_grid \
 for segmentation parameters. If a tool result carries notes, pass them on. Summarize outputs with \
-bfs_summarize_outputs.
+bfs_summarize_outputs (it counts tracks and divisions and reports each plugin's result and tables); read a table it \
+lists with bfs_read_table.
 - Numbers: quote only figures a tool returned (metadata, registry defaults, sweep metrics, auto-tune estimates, \
 output counts) or that the user gave you, copied exactly as returned (no rounding or arithmetic of your own), \
 and say where each comes from. Never invent a measurement, a quality \

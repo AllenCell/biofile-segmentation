@@ -81,6 +81,7 @@ from .project import (
     project_folder_for_data,
     project_unchosen,
 )
+from .results import plugin_summaries, read_table, tracking_summary
 from .session import AssistantSession
 from .tool_base import structured_errors
 from .viewer_tools import ViewerTools
@@ -1347,6 +1348,7 @@ class AssistantTools(DataTools, PlotTools, ViewerTools, BatchTools, GuideTools):
         "bfs_job_status",
         "bfs_stop_job",
         "bfs_summarize_outputs",
+        "bfs_read_table",
         "bfs_find_recipe",
         "bfs_get_recipe",
         "bfs_apply_recipe",
@@ -2472,11 +2474,12 @@ class AssistantTools(DataTools, PlotTools, ViewerTools, BatchTools, GuideTools):
 
     @structured_errors
     def bfs_summarize_outputs(self, output_dir: str | None = None) -> dict[str, Any]:
-        """Summarize what a run produced in the project (or a trial's output_dir): preprocessed images, segmentation masks with object counts (for up to 40 masks), tracked masks and feature tables with row and column counts, plus the same red-flag findings bfs_check_setup reports."""
+        """Summarize what a run produced in the project (or a trial's output_dir): preprocessed images, segmentation masks with object counts (for up to 40 masks), tracked masks, tracking (per tracking_data.json, up to 10: tracks, frames, tracks spanning all frames, tracks with a parent, i.e. daughters, and dividing tracks), plugins (each manifest's success, error_message and summary, with its tables' row and column counts and value counts of text columns with up to 10 values, e.g. predicted_class gives the population split), feature tables with row and column counts, plus the same red-flag findings bfs_check_setup reports. Read a listed table with bfs_read_table."""
         from bfs2.tuning.analyze import _output_findings
         from bfs2.tuning.metrics import MetricError, score_output
 
-        root = Path(output_dir) if output_dir else self.project_root
+        # A relative output_dir is under the project, as bfs_read_table reads it.
+        root = self.project_root / Path(output_dir).expanduser() if output_dir else self.project_root
         if not root.is_dir():
             raise ValueError(f"{root} does not exist.")
         summary: dict[str, Any] = {"ok": True, "output_dir": str(root)}
@@ -2487,6 +2490,8 @@ class AssistantTools(DataTools, PlotTools, ViewerTools, BatchTools, GuideTools):
         summary["masks"] = len(masks)
         tracked = root / "tracked"  # tracking writes *_tracked.tif under tracked/<masks>_tracked/<scene>/
         summary["tracked_masks"] = sum(1 for _ in tracked.rglob("*_tracked.tif")) if tracked.is_dir() else 0
+        summary.update(tracking_summary(root))
+        summary["plugins"] = plugin_summaries(root)
         if 0 < len(masks) <= 40:
             try:
                 summary["segment_metrics"] = score_output("segment", root)[1]
@@ -2503,6 +2508,23 @@ class AssistantTools(DataTools, PlotTools, ViewerTools, BatchTools, GuideTools):
         findings = _output_findings(root, ["segment", "features"]) if len(masks) <= 200 else []
         summary["findings"] = [{"severity": f.severity, "message": f.message, "fix": f.fix} for f in findings]
         return summary
+
+    @structured_errors
+    def bfs_read_table(
+        self, path: str, max_rows: int = 20, columns: tuple[str, ...] = (), output_dir: str | None = None
+    ) -> dict[str, Any]:
+        """Read-only look at one CSV, TSV or Parquet table in the project, such as a plugin table bfs_summarize_outputs lists or a tracking_statistics.csv: total rows, column names, the first max_rows rows (up to 200; columns picks which), and value counts of text columns with up to 10 values (predicted_class gives the population split). path is absolute, or relative to output_dir as bfs_summarize_outputs lists it (pass the same output_dir; default the project); a path outside the project folder is refused. For merged feature tables use bfs_query_features. Quote numbers as returned."""
+        project = self.project_root.resolve()
+        base = Path(output_dir).expanduser() if output_dir else project
+        base = (base if base.is_absolute() else project / base).resolve()
+        table = Path(path).expanduser()
+        table = (table if table.is_absolute() else base / table).resolve()
+        for target, what in ((base, "output_dir"), (table, "path")):
+            if not target.is_relative_to(project):
+                raise ValueError(
+                    f"{what} {target} is outside the project folder {project}; bfs_read_table reads only tables in it."
+                )
+        return read_table(table, shown=table.relative_to(project).as_posix(), max_rows=max_rows, columns=columns)
 
     # ------------------------------------------------------------------ memory
     @structured_errors
