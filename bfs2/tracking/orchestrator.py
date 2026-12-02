@@ -28,7 +28,7 @@ from bfs2.utils.gpu_scheduler import (
     format_gpu_runtime_summary,
     resolve_gpu_devices,
 )
-from bfs2.utils.path_utils import win_safe_path
+from bfs2.utils.path_utils import atomic_replace, win_safe_path
 from bfs2.utils.tiff_writer import STREAM_FILE_BUFFER_BYTES, needs_bigtiff
 
 from .file_utils import (
@@ -638,7 +638,9 @@ def _relabel_one_tracked_mask(
             write_tiff(buf, source, compression=source_compression, workers=RELABEL_READ_WORKERS)
             with buf.getbuffer() as view:  # released before buf can be collected
                 Path(win_safe_path(tmp_path)).write_bytes(view)
-        tmp_path.replace(tracked_path)  # atomic; original stays intact if the write failed
+        # atomic, and the original stays intact if the write failed. Not Path.replace: on Windows the rename fails
+        # with WinError 5 while anything (a virus scanner, a viewer) holds the destination open.
+        atomic_replace(tmp_path, tracked_path)
         after = np.unique(lut[present])
         return after[after != 0]
     except Exception as e:
@@ -687,7 +689,7 @@ def _relabel_one_dense(tracked_path, tmp_path, source_compression, remap, keep_o
     tifffile.imwrite(buf, relabeled, compression=source_compression, bigtiff=needs_bigtiff(relabeled.nbytes))
     with buf.getbuffer() as view:
         Path(win_safe_path(tmp_path)).write_bytes(view)
-    tmp_path.replace(tracked_path)
+    atomic_replace(tmp_path, tracked_path)
     after = np.unique(lut[present])
     return after[after != 0]
 

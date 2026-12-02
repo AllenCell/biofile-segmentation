@@ -48,6 +48,41 @@ def test_streamed_relabel_writes_the_dense_relabel_file(tmp_path, monkeypatch, d
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("streamed", [True, False], ids=["strip-stack", "dense"])
+def test_relabel_survives_a_destination_briefly_held_open_on_windows(tmp_path, monkeypatch, streamed):
+    """Windows refuses a rename onto a file another handle has open (WinError 5, e.g. a virus scanner): retry it."""
+    import os
+    import types
+
+    from bfs2.utils import path_utils
+
+    mask = _tracked()
+    labels = np.unique(mask)[1:]
+    path = _write(tmp_path / "a_T0001_tracked.tif", mask)
+    refused = []
+
+    def replace(src, dst):
+        if not refused:
+            refused.append(dst)
+            raise PermissionError(5, "Access is denied", str(dst))
+        os.replace(src, dst)
+
+    monkeypatch.setattr(path_utils, "os", types.SimpleNamespace(name="nt", replace=replace, path=os.path))
+    monkeypatch.setattr(path_utils.time, "sleep", lambda s: None)
+    remap = {int(labels[0]): int(labels[1])}
+    if streamed:
+        got = _relabel_one_tracked_mask(path, remap, None, 0, labels=labels)
+    else:
+        with tifffile.TiffFile(path) as tf:
+            compression = tf.pages[0].compression
+        got = _relabel_one_dense(path, path.with_name("t.tmp"), compression, remap, None, 0)
+    assert refused, "the first rename was refused"
+    assert got is not None
+    np.testing.assert_array_equal(got, np.unique(tifffile.imread(path))[1:])
+    assert int(labels[0]) not in got
+
+
+@pytest.mark.unit
 def test_streamed_relabel_skips_a_file_without_remapped_labels(tmp_path):
     mask = _tracked()
     path = _write(tmp_path / "a_T0001_tracked.tif", mask)
