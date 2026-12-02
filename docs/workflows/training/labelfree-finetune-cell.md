@@ -111,11 +111,11 @@ The 200-epoch arm is the same recipe on twice the budget; it holds the best boun
 but at a matched white point it is worth **less than the run-to-run spread** on mAP for 2.8× the GPU,
 and [(e)](#e-how-long-the-cell-crop-curve) shows the curve is flat from ~130 epochs.
 
-> ⚠️ **Read the AP@0.5 / AP@0.75 split in this table with care.** Eight late snapshots of a *single*
-> run — same weights lineage, same seed, same holdout — separate into [two clusters](#two-ap-states)
-> that differ by 0.048 AP@0.5 and 0.064 AP@0.75 in opposite directions while their mAP differs by
-> 0.0003. Differences of that size between two single checkpoints are not evidence about the recipe;
-> **mAP is the column to rank on**, and the rows above span just 0.010 mAP.
+> ⚠️ **Every number in this table is a single scoring run, and the eval is not reproducible.**
+> Re-scoring one unchanged checkpoint five times spans **0.018 mAP**, with AP@0.5 and AP@0.75 swinging
+> ~0.05 in opposite directions between runs — see [(f)](#two-ap-states). The rows above span 0.010 mAP,
+> which is *inside* that. Treat the ranking as unresolved, prefer mAP over either AP column, and score
+> your own candidates several times before choosing between them.
 
 ![AP against IoU threshold for the best nuclei and best cell runs; cell falls from 0.679 at IoU 0.5 to 0.208 at 0.75](assets/labelfree-sweep-2026-08/ap-vs-iou-best.png)
 
@@ -168,7 +168,7 @@ nuclei geometry was tested at a matched crop budget and gained nothing.
 | Question | Practical answer |
 |---|---|
 | How many volumes? | ~20+ 3D scenes for a usable fine-tune. The 2026-08 sweep pooled **two projects** to reach 43 volumes (25 surviving the CNR gate, 21 training) — `--project-dirs` accepts a comma-separated list and pools them before the split. More independent scenes/timepoints help recall at depth. |
-| How many epochs? | **100 with early stopping** is a sound default, and the curve has now been measured: scoring 20 snapshots of a 200-epoch run puts the knee at **~1.0M crops (~130 epochs)** on 39 stacks, with mAP moving <0.005 over the following 70 epochs — see [(e)](#e-how-long-the-cell-crop-curve). Past 130 epochs you are buying wall-clock, not accuracy. Read your own curve anyway. At `--tile-overlap 0` on 21 stacks the `16×256×256` cell arms bottomed at epoch **82–98** and then crept up ~0.1–1%, so 100 bracketed the minimum without wasting much. The `64×160×160` arms are the exception and show why the number is not portable: changing the patch changes the crop budget, so `c_l1gbdice_roi64` bottomed at 72 (of 92) and the matched-budget `c_l1gbdice_roi64m` needed 126 (of 168). Earlier 30-epoch runs were still descending when they stopped. The saved checkpoint holds the best-test-loss weights **when a holdout exists**, so overshooting costs time, not quality; with no held-out set there is no test loss to select on and you get the final epoch instead (the run report's `Weights:` line says which case you are in). Set `--eval-every-n-epochs 2 --early-stop-patience 10` together — see the patience trap below. |
+| How many epochs? | **100 with early stopping** is a sound default, and the curve has now been measured: scoring 20 snapshots of a 200-epoch run puts the knee at **~1.0M crops (~130 epochs)** on 39 stacks, with mAP moving <0.005 over the following 70 epochs — see [(e)](#e-how-long-the-cell-crop-curve). Past that the curve is flat, and the completed 100-epoch arms already sit level with plateau mAP, so the extra budget buys wall-clock rather than accuracy. Read your own curve anyway. At `--tile-overlap 0` on 21 stacks the `16×256×256` cell arms bottomed at epoch **82–98** and then crept up ~0.1–1%, so 100 bracketed the minimum without wasting much. The `64×160×160` arms are the exception and show why the number is not portable: changing the patch changes the crop budget, so `c_l1gbdice_roi64` bottomed at 72 (of 92) and the matched-budget `c_l1gbdice_roi64m` needed 126 (of 168). Earlier 30-epoch runs were still descending when they stopped. The saved checkpoint holds the best-test-loss weights **when a holdout exists**, so overshooting costs time, not quality; with no held-out set there is no test loss to select on and you get the final epoch instead (the run report's `Weights:` line says which case you are in). Set `--eval-every-n-epochs 2 --early-stop-patience 10` together — see the patience trap below. |
 | How many **crops**? | The number that actually matters, and it is *not* the stack count — see [Crop budget](#crop-budget-tile-overlap-is-the-highest-leverage-flag). |
 | Crop size? | **Leave it at the cell checkpoint's `roi_size` (`[16,256,256]`).** Overriding it to the nuclei geometry (`64,160,160`) was tested at a matched crop budget and gave no benefit — see [(d) Patch geometry](#what-we-measured-for-cell-final_loss_sweep). Note `--roi-size` silently changes crops/epoch, so any patch comparison must match on crops, not epochs. |
 | Gold masks needed? | Only for `--seg-eval` (instance metrics), `--oversample-fraction`, `l1_boundary`/`l1grad_boundary`, and `--tversky-gate mask`. The model trains from the fluorescence target alone. |
@@ -348,15 +348,17 @@ Both gaps here are small — 0.007 mAP, 0.012 AP@0.75 on 808 objects, comparable
 
 *Within* this curve the plateau is +0.009 mAP over its own epoch-100 snapshot — but that is inflated by the anneal caveat below, and the number to budget against is the **completed** 100-epoch arm. `c_l1gbdice_tilegate` was therefore re-scored at 97 so the two can be compared at the same white point, in both directions:
 
-| | 100 epochs (`c_l1gbdice_tilegate`) | 200 epochs (`…_ep200`) | Δ |
-|---|---|---|---|
-| mAP @ **97** | 0.3448 | 0.3493 | **+0.0044** |
-| mAP @ **99.5** | 0.3455 | 0.3430 | **−0.0025** |
-| AP@0.75 @ 99.5 (same cluster) | 0.2081 | 0.2189 | +0.0108 |
+| recipe | | 100 epochs | 200 epochs | Δ |
+|---|---|---|---|---|
+| `l1grad_boundary`+dice, α/β 0.3/0.7 | mAP @ **97** | 0.3448 | 0.3493 | **+0.0044** |
+| | mAP @ **99.5** | 0.3455 | 0.3430 | **−0.0025** |
+| | AP@0.75 @ 99.5 (same cluster) | 0.2081 | 0.2189 | +0.0108 |
+| same, α/β **0.5/0.5** (`c_ab_even`) | mAP @ **97** | 0.3532 | 0.3556 | **+0.0024** |
+| | mAP @ **99.5** | 0.3472 | 0.3486 | **+0.0014** |
 
-(Δ is computed before rounding — 0.349266 − 0.344835 — so it can differ by 0.0001 from subtracting the two displayed cells.)
+(Δ is computed before rounding, so it can differ by 0.0001 from subtracting the two displayed cells.)
 
-**Doubling the budget moves mAP by less than the 0.0048 [within-run checkpoint spread](#two-ap-states), and the sign flips with the white point.** On mAP the second hundred epochs buy nothing resolvable for 2.8× the wall-clock. The one effect that survives at a matched white point *and* a matched cluster is a modest boundary gain: +0.011 AP@0.75 at 99.5. Train to ~130 epochs if you have the GPU; do not expect 200 to pay.
+**Doubling the budget moves mAP by less than the single-run [reproducibility floor](#two-ap-states) in all four matched comparisons**, on two independent recipes, and on the 0.3/0.7 pair the sign even flips with the white point. The second hundred epochs buy nothing resolvable for **2.6–2.8×** the wall-clock (24.7 h against 9.0 h for the 0.3/0.7 pair, 31.9 h against 12.3 h for 0.5/0.5). (An earlier version of this section credited a +0.011 AP@0.75 gain at 99.5 as surviving; at a ~0.05 run-to-run swing on that metric it does not, and it is withdrawn.) This is the one conclusion on the page that the reproducibility problem *strengthens*: it was already a null result, and the null is now better supported. Note what this does *not* license: no dedicated 130-epoch run exists, and the epoch-130 point is a snapshot of a schedule annealing over 200, so it is not a prescription to train for 130. The practical reading is the opposite and simpler — the **completed** 100-epoch arms already score level with the plateau (0.3448 and 0.3532 at 97, against a 0.3450–0.3498 plateau — the first is 0.0002 under its floor, far inside the [reproducibility floor](#two-ap-states)), so `--n-epochs 100` with early stopping stays the recommendation and the second hundred epochs are the part that does not pay.
 
 > ⚠️ **The anneal spans the whole budget, so early points understate a dedicated short run.** The cosine reaches its floor at epoch 200, so the epoch-100 snapshot here sat at a much higher LR than the *completed* 100-epoch arm did at its end, and scores lower than it (0.3369 vs 0.3455 mAP). Read the curve for the location of the knee, not as a prediction of what an *N*-epoch run would score. The completed 100-epoch `c_l1gbdice_tilegate` is the calibration point.
 
@@ -364,23 +366,64 @@ The finished 200-epoch arm restored epoch **188** (best test loss 0.65154, again
 
 <a id="two-ap-states"></a>
 
-**(f) A single checkpoint's AP@0.5 / AP@0.75 split is NOT a property of the recipe.** This is the most important thing the crop curve measured, and it changes how every AP table on this page should be read. Take the eight snapshots of that *one* run from epoch 130 on — same weights lineage, same data, same seed, same holdout, same white point, differing only in which epoch was saved — and they fall into **two clean clusters**:
+**(f) The seg-eval is not reproducible, and that — not the checkpoint — is what the two AP "clusters" were.**
 
-| cluster | epochs | AP@0.5 | AP@0.75 | mAP 0.5:0.9 | detected | mean IoU |
+> ⚠️ **This section previously reported the AP@0.5 / AP@0.75 split as a stable property of a given
+> checkpoint-and-white-point, and told you to average several checkpoints per arm. That was wrong,
+> and the remedy it prescribed does not work.** Re-scoring one checkpoint repeatedly, changing
+> nothing at all, reproduces the same split. Corrected below.
+
+Take **one** checkpoint — `c_ab_even` epoch 100 — and score it five times on the pinned 808-object
+holdout at white point 97. Identical weights every time (all 148 tensors verified byte-equal against
+the arm's own final checkpoint, same architecture, same `inference_args`):
+
+| run | flags | GPU | mAP | AP@0.5 | AP@0.75 | mean IoU |
 |---|---|---|---|---|---|---|
-| **A** — blobbier masks | 130, 140, 160, 180, 200 | 0.7145 | 0.1658 | 0.3467 | 78.6% | 0.5883 |
-| **B** — tighter masks | 150, 170, 190 | 0.6662 | 0.2296 | 0.3470 | 81.6% | 0.6187 |
+| A | `--gpu-resident-stacks False` | 0 | 0.345844 | 0.6786 | 0.2181 | 0.6156 |
+| B | identical to A | 0 | **0.335221** | **0.7205** | **0.1515** | **0.5851** |
+| C | identical to A | 1 | 0.345844 | 0.6786 | 0.2181 | 0.6156 |
+| D | identical to A | 1 | 0.345844 | 0.6786 | 0.2181 | 0.6156 |
+| E | `--gpu-resident-stacks True` | 0 | 0.353202 | 0.6985 | 0.2168 | 0.6113 |
 
-The clusters are separated, not a continuum: mean IoU is 0.587–0.591 in A and 0.618–0.620 in B with nothing in the 0.027 gap between, and the AP@0.5 and AP@0.75 ranges do not overlap either. **A and B differ by 0.048 AP@0.5 and 0.064 AP@0.75 in opposite directions — and by 0.0003 mAP.**
+Three findings, in order of how much they should change what you do:
 
-Two consequences, both load-bearing:
+1. **The same weights and the same flags give different answers.** Runs A, B and C differ only in
+   being separate invocations. A and C agree to the last digit — across *different GPUs* — so the
+   eval is capable of bit-reproducibility; B is the same command on the same GPU as A and lands
+   0.0106 mAP away. Roughly one run in three diverged in this test.
+2. **What B produced is exactly the "cluster" this page used to describe.** B differs from A by
+   +0.042 AP@0.5, −0.067 AP@0.75 and −0.031 mean IoU. The two clusters previously reported across
+   *different checkpoints* differ by 0.048, 0.064 and 0.030. That is the same phenomenon, and the
+   earlier reading attributed it to the checkpoints only because each was scored once.
+3. **`--gpu-resident-stacks` changes the number too** (run E, +0.0074 mAP over A), reproducibly.
+   Pin it across every arm you intend to compare; this page's older single-checkpoint re-scores used
+   `True` and the snapshot sweeps used `False`, which is not a like-for-like comparison.
 
-1. **Compare recipes on mAP.** Across those eight checkpoints mAP spans 0.0048 end to end (0.3450–0.3498) while the AP@0.5/AP@0.75 split swings by ~0.05 in each direction. Any single-checkpoint claim of the form "recipe X finds more cells and delineates them worse" is, at this effect size, a claim about which cluster X's best epoch happened to land in. The α/β result in (g) is exactly that mistake, caught.
-2. **The cluster is a property of the *scored prediction*, not of the weights.** `c_ab_tight` sits in A when scored at 99.5 (AP@0.5 0.7150 / AP@0.75 0.1598, mean IoU 0.5815) and in B when the *same checkpoint* is re-scored at 97 (0.6814 / 0.2235, mean IoU 0.6151). The white point moved it across the gap. `c_l1gbdice_tilegate` — this page's own boundary-best run — does the same thing in the other direction: at 99.5 it sits in B (AP@0.75 0.2081, mean IoU 0.6046) and at 97 in A (0.1582, 0.5894), while its mAP moves 0.0007. `c_ab_control` barely moves under the same change (0.7228 → 0.7220). So the split reflects where a given prediction's intensity distribution falls relative to Cellpose's thresholds — the same "brighter and blobbier: easier to find, harder to delineate" axis as [the white-point lever](#the-out_max_percentile-lever-lower-it-dont-raise-it) — and both the checkpoint and the white point can move it.
+**The practical noise floor for a single scoring run on this holdout is therefore ~0.018 mAP**
+(0.335221 to 0.353202 across the five runs above), not the 0.0048 this page previously quoted from
+the spread of one run's late snapshots. And the distribution is not a tidy bell around a mean — it
+sits at a small number of discrete outcomes, so averaging three runs is not obviously well behaved
+either.
 
-> **What this does not overturn.** The large, ordered results on this page were measured across gaps far wider than 0.05 AP and were consistent on *both* AP axes at once, which a cluster flip cannot produce: fine-tuning versus none ((a), AP@0.75 2.6×), `l1grad_boundary+dice` versus `l1` ((b), mAP +61%, AP@0.75 3.7×), pretrained versus scratch ((c), AP@0.75 0.179 vs 0.052). Those stand. What is now known to be under-powered is any single-arm comparison whose whole story is a ~0.05 trade between AP@0.5 and AP@0.75 with mAP flat — including the **+15.9% AP@0.75 / −0.027 AP@0.5** framing of [the per-tile gate](#the-per-tile-cnr-gate-wins-for-cell-and-it-is-the-new-recommended-default). The gate's *mAP* advantage was ~0.000 even as originally reported, and its crop-efficiency argument (same mAP on 26.6% fewer crops/epoch) is untouched; but "sharper boundaries for fewer detections" should be treated as unproven until it is measured across several checkpoints per arm.
+**Why it happens (mechanism not confirmed).** Label-free inference runs under
+`torch.amp.autocast(float16)` with no seeding and no deterministic-algorithm flags, so half-precision
+kernel selection is free to vary between invocations. The float prediction then goes through a
+percentile contrast stretch and Cellpose thresholding, either of which can turn a small float
+difference into a different mask boundary. `use_amp` exists on the request object but is **not**
+exposed as a `bfs train_labelfree` flag, so this could not be tested by toggling it; confirming the
+mechanism needs that flag added first.
 
-**How to measure it properly, cheaply:** snapshot every ~10 epochs (`--snapshot-every-n-epochs 10`), score 3–5 late snapshots per arm, and report the per-arm mean and range rather than the single best-test-loss checkpoint. Scoring is ~2 min per snapshot on an idle GPU (40–100 min if it shares one with training), so this costs far less than the training it qualifies.
+**What this means for every table on this page.** Any difference below ~0.02 mAP measured from single
+scoring runs is not resolvable, which covers most of the one-flag comparisons here — the α/β sweep in
+(g), the epoch-budget deltas in (e), the per-tile gate's boundary trade, and the white-point transfer
+note. It does **not** touch the large results — fine-tuning versus none, `l1grad_boundary+dice` versus
+`l1`, pretrained versus scratch — which are 0.06 to 0.26 mAP and move both AP axes together. Where a
+conclusion was already "no resolvable difference", such as (e)'s verdict that the second hundred
+epochs do not pay, this strengthens it rather than undermining it.
+
+**Until the harness is fixed, score every arm you intend to compare at least three times** and report
+the range, not one number; pin `--gpu-resident-stacks`; and rank on mAP, which is still the least
+volatile of these metrics but is not stable either.
 
 <a id="g-tversky-alpha-beta"></a>
 
@@ -391,22 +434,53 @@ Two consequences, both load-bearing:
 | 0.3 / 0.7 (the default) | 92 | **0.64384** | 0.7228 | 0.1571 | 0.3459 | 78.2% | 0.5849 | 11.52 h |
 | 0.5 / 0.5 | 100 | 0.65969 | 0.6825 | 0.2117 | **0.3472** | 80.2% | 0.6038 | 12.34 h |
 | 0.7 / 0.3 | 92 | 0.65225 | 0.7150 | 0.1598 | 0.3435 | 77.5% | 0.5815 | 11.49 h |
+| 0.5 / 0.5, **200 epochs** | 176 | 0.65090 | 0.6629 | **0.2200** | **0.3486** | 79.5% | **0.6118** | 31.86 h |
 
-and the same three checkpoints re-scored at the cell white point **97**:
+and the same checkpoints re-scored at the cell white point **97**:
 
 | Tversky α / β | AP@0.5 | AP@0.75 | mAP | detected | mean IoU |
 |---|---|---|---|---|---|
 | 0.3 / 0.7 (the default) | 0.7220 | 0.1552 | 0.3410 | 79.0% | 0.5855 |
 | 0.5 / 0.5 | 0.6985 | 0.2168 | **0.3532** | 81.8% | 0.6113 |
 | 0.7 / 0.3 | 0.6814 | **0.2235** | 0.3511 | 81.6% | 0.6151 |
+| 0.5 / 0.5, **200 epochs** (`c_ab_even_ep200`) | **0.7289** | 0.1842 | **0.3556** | 79.5% | 0.5913 |
 
-**Verdict: keep `0.3 / 0.7`, but this is "not resolved", not "no effect".** The mAP spread is 0.0037 at 99.5 — below the 0.0048 [within-run checkpoint spread](#two-ap-states), i.e. indistinguishable — and 0.0122 at 97, which is *above* it, with the default finishing **last** behind both alternatives. The two readings disagree on the ordering as well: at 99.5 the default beats `0.7/0.3`, at 97 it loses to both. Every arm here is a single best-test-loss checkpoint, which (f) shows is exactly the sampling that cannot separate 0.01-scale mAP differences.
+The fourth row is the 0.5/0.5 recipe re-run on the doubled budget of [(e)](#e-how-long-the-cell-crop-curve) — added because it is a second, independent draw of the same α/β setting rather than another epoch of the same run.
 
-So: no α/β setting has been shown to beat the default, and none has been shown not to. Keep `0.3 / 0.7` — it is what every other result on this page was measured with, so changing it would invalidate the comparisons — and do not spend a sweep of your own on this knob. If you want to settle it, the test is (f)'s: 3–5 late snapshots per arm, ranked on mean mAP. `0.5 / 0.5` leading at 97, the recommended cell white point, is the specific thing worth re-testing that way.
+**Verdict: keep `0.3 / 0.7`. The evidence that it was the *worst* setting did not survive being measured properly, and nothing has replaced it.**
 
-The nuclei page probed the same three settings from a different angle — its per-phenotype section swept them against the mitotic under-segmentation and found "no direction, all inside the noise" (see [the nuclei recipe](labelfree-finetune-nuclei.md)). Neither compartment has produced a reason to move off the default.
+> ⚠️ **This section previously called the default "the weakest setting measured at 97" and "this
+> page's largest open question", from the single-checkpoint table above. Scoring four late
+> checkpoints per arm reverses the ranking outright, and [(f)](#two-ap-states) shows why neither
+> number is trustworthy on its own.**
 
-The AP@0.5 and AP@0.75 columns *look* like a large, ordered α/β effect and are a textbook instance of (f): at 97 the two β extremes (0.7 and 0.3) land in **different** clusters while the middle setting shares a cluster with one of them, so nothing is monotone in β. Had only the default and `0.5/0.5` been run, the same table would have read as "+0.06 AP@0.75 from balancing α/β" — a finding that the third arm and the snapshot clusters together refute.
+Four late snapshots per arm (epochs 70/80/90/100, matched across arms), each scored once at 97:
+
+| Tversky α / β | ep70 | ep80 | ep90 | ep100 | **mean** | single ckpt (the table above) |
+|---|---|---|---|---|---|---|
+| 0.3 / 0.7 (the default) | 0.3431 | 0.3448 | 0.3461 | 0.3439 | **0.3445** | 0.3410 (ranked *last*) |
+| 0.5 / 0.5 | 0.3289 | 0.3289 | 0.3385 | 0.3458 | 0.3355 | 0.3532 (ranked *first*) |
+| 0.7 / 0.3 | 0.3256 | 0.3369 | 0.3435 | 0.3435 | 0.3374 | 0.3511 |
+
+On the means the default is now **first** rather than last. On a matched epoch it wins at 70, 80 and
+90 and ties at 100, where all three sit within **0.0024** mAP of each other — so the readable pattern
+is not that α/β changes where you converge, but that the default converges soonest.
+
+**Do not treat that as the new answer either.** Every cell in the table is a single scoring run, and
+(f) puts the floor for that at ~0.018 mAP — larger than the 0.0089 gap between the arm means and far
+larger than the 0.0024 at epoch 100. The reversal is strong evidence the *original* claim was an
+artefact; it is not evidence for its opposite. Two things do argue the default is at worst harmless:
+its four checkpoints are unusually tight (0.0030 spread against 0.0170 and 0.0180 for the others), and
+it is never behind at a matched epoch.
+
+So: **keep `0.3 / 0.7`.** It is what every other result on this page was measured with, no setting has
+been shown to beat it, and the one table that suggested otherwise reversed under better sampling.
+Settling this properly needs the repeat-scoring protocol in (f) — three or more scoring runs per
+checkpoint — which is a harness fix away, not a training run away.
+
+The nuclei page probed the same three settings from a different angle — its per-phenotype section swept them against the mitotic under-segmentation and found "no direction, all inside the noise" (see [the nuclei recipe](labelfree-finetune-nuclei.md)). That result is about mitotic recall, not overall mAP, so it neither confirms nor contradicts what the 97 column shows here.
+
+The AP@0.5 and AP@0.75 columns *look* like a large, ordered α/β effect and are a textbook instance of (f): at 97 the two β extremes (0.7 and 0.3) land in **different** clusters while the middle setting shares a cluster with one of them, so nothing is monotone in β. Had only the default and the 100-epoch `0.5/0.5` been run, the same table would have read as "+0.06 AP@0.75 from balancing α/β" — a finding the third arm and the snapshot clusters together refute, and which the 200-epoch `0.5/0.5` row inverts outright: same α/β, and its AP@0.75 (0.1842) is *below* the default's 100-epoch sibling while its mAP is the highest of the four.
 
 ## Reproducing this: the exact run parameters
 
@@ -495,6 +569,7 @@ first three columns of this table, not the total.
 | `c_ab_control` (α/β 0.3/0.7) | 100 | 92 | no | 0.64384 | 0.64539 | +0.2% |
 | `c_ab_even` (α/β 0.5/0.5) | 100 | 100 | no | 0.65969 | 0.65969 | +0.0% |
 | `c_ab_tight` (α/β 0.7/0.3) | 100 | 92 | no | 0.65225 | 0.65380 | +0.2% |
+| `c_ab_even_ep200` (α/β 0.5/0.5, 200 ep) | 200 | 176 | no | 0.65090 | 0.65383 | +0.4% |
 
 Test loss is comparable only WITHIN a loss function — the objectives differ in scale.
 the saved checkpoint is the best-epoch restore, so a late rise costs nothing.
@@ -833,8 +908,9 @@ harder to *delineate*. Take 97 when boundary fidelity matters (it is cell's weak
 > `c_l1gbdice_nogate` re-scored. Running the same 99.5 → 97 move on `c_l1gbdice_tilegate` gives the
 > **opposite** sign on the boundary metric: AP@0.75 **0.2081 → 0.1582** (−0.050) where nogate gained
 > +0.014, with mAP flat both times (0.3455 → 0.3448 here, +0.011 there). In the language of
-> [(f)](#two-ap-states) the white point moved that checkpoint from cluster B into cluster A. So
-> **97 is not a universal cell constant** — it is where *this* arm's predictions happened to sit.
+> **this comparison is not safe**: a 0.050 AP@0.75 swing is the size [(f)](#two-ap-states) sees between
+> two runs of one unchanged checkpoint, and each of these is a single run. The honest statement is that
+> **97 has only been established for the arm it was swept on**, not that it fails elsewhere.
 > Re-score your own checkpoint at 97 and 99.5 before picking; it is two evals and it is free. Rank
 > the result on mAP, which is the axis the clusters leave alone.
 
