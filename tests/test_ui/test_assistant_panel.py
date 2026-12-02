@@ -559,7 +559,10 @@ def test_only_a_bfs_tab_counts_as_listening_and_as_drawing_claudes_settings(setu
         bfs.session_state[key] = at.session_state[key]
     bfs.run()
     assert not bfs.exception, bfs.exception
-    assert session.tab_listening()
+    # Whether the BFS tab polled at all, not how recently: tab_listening's default
+    # 6 s window is the product's staleness rule, and a loaded CI runner can spend
+    # longer than that between the tab's poll and this line (failed once on #888).
+    assert session.tab_listening(within=float("inf"))
     assert session.drawn_revision() == session.params_revision, "the BFS tab reloaded and drew the change"
 
 

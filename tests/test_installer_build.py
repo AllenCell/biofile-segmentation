@@ -1458,6 +1458,20 @@ class TestDevInstallersPyside6Cp314t:
 
 
 @pytest.mark.unit
+def test_install_sh_never_downloads_a_wheel_to_a_mktemp_filename():
+    """uv parses a wheel's filename, so ``mktemp ...XXXXXX.whl`` cannot be installed.
+
+    install_verified_wheel was fixed for this, and the pylibCZIrw cp314/cp314t
+    pre-install kept the old pattern, so install.sh exited on 3.14 and 3.14t
+    ("The wheel filename "pylibczirw_cp314.UctlrQ.whl" is invalid: Must have a version").
+    """
+    text = (Path(__file__).resolve().parent.parent / "install" / "install.sh").read_text(encoding="utf-8")
+    code = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+    offenders = [line.strip() for line in code if re.search(r"mktemp\b[^)]*\.whl", line)]
+    assert not offenders, f"download to a temp DIRECTORY under the real wheel name instead: {offenders}"
+
+
+@pytest.mark.unit
 @pytest.mark.skipif(sys.platform == "win32" or not Path("/bin/bash").exists(), reason="needs a POSIX bash")
 def test_install_sh_verified_wheel_keeps_the_wheel_filename(tmp_path):
     """uv refuses a wheel whose filename does not parse, so the temp copy must keep the real name.

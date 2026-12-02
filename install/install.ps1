@@ -1355,7 +1355,7 @@ if ($InstallGpu) {
         # No cp314t triton-windows on PyPI; pull the source-built wheel from the
         # freethreaded release and SHA-verify it. Keep the SHA in sync with
         # TRITON_CP314T_SHA256 in bfs2_installer.py.
-        $tritonSha = ""
+        $tritonSha = "6c970aeb3f3696df5f57dd6e17056c0fc61f7ea19aa8655bbacab773f7858787"
         if ([string]::IsNullOrWhiteSpace($tritonSha)) {
             Write-Host "  NOTE: no cp314t triton-windows wheel pinned yet; torch.compile/TensorRT are unavailable on 3.14t Windows (falls back to eager)." -ForegroundColor Yellow
         } else {

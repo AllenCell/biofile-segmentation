@@ -76,7 +76,9 @@ _MIN_TRT_FOR_FP16_CONV_TRANSPOSE: tuple[int, int] = (11, 4)
 def _fp32_export_funcs() -> frozenset[Callable[..., Any]]:
     """The ops an fp16 export keeps in fp32 for the installed TensorRT (see _MIN_TRT_FOR_FP16_CONV_TRANSPOSE)."""
     try:
-        import tensorrt as trt
+        from bfs2.utils.trt_import import import_tensorrt
+
+        trt = import_tensorrt()
 
         major, minor = (int(v) for v in str(trt.__version__).split(".")[:2])
     except (ImportError, AttributeError, ValueError):
@@ -379,7 +381,9 @@ class LFTRTEngineModule(nn.Module):
 
     def __init__(self, plan_path: str | Path, device: torch.device):
         super().__init__()
-        import tensorrt as trt
+        from bfs2.utils.trt_import import import_tensorrt
+
+        trt = import_tensorrt()
 
         from bfs2.utils.trt_logger import get_trt_logger
 
@@ -608,7 +612,9 @@ def _build_trt_engine_3d(
     Precision comes from the ONNX dtypes (:func:`_export_onnx_3d`); TensorRT 11 has
     no precision builder flags or per-layer precision.
     """
-    import tensorrt as trt
+    from bfs2.utils.trt_import import import_tensorrt
+
+    trt = import_tensorrt()
 
     from bfs2.utils.trt_cache import build_with_timing_cache
     from bfs2.utils.trt_logger import get_trt_logger
@@ -859,7 +865,9 @@ def compile_lf_model_trt(
     from bfs2.segmentation.trt_compile import warn_trt_unavailable_once
 
     try:
-        import tensorrt as trt  # noqa: F401
+        from bfs2.utils.trt_import import import_tensorrt
+
+        import_tensorrt()
     except ImportError as exc:
         warn_trt_unavailable_once(f"cannot import tensorrt ({type(exc).__name__}: {exc})")
         return None
