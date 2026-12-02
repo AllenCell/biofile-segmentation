@@ -32,10 +32,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, get_args
 
-from mcp.types import CallToolResult
 from pydantic import BaseModel, ConfigDict
 
-from .tool_base import ToolMixin, content_result, structured_content_errors
+from .tool_base import CallToolResult, ToolMixin, content_result, structured_content_errors
 
 if TYPE_CHECKING:
     import pandas as pd

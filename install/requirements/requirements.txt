@@ -39,6 +39,7 @@ annotated-types==0.8.0
     # via
     #   geff-spec
     #   pydantic
+    #   zarr-metadata
 antlr4-python3-runtime==4.9.3
     # via
     #   hydra-core
@@ -76,7 +77,7 @@ bioio-dv==1.2.0
     # via bfs2 (pyproject.toml)
 bioio-nd2==2.6.0
     # via bfs2 (pyproject.toml)
-bioio-ome-tiff==1.4.1
+bioio-ome-tiff==1.5.0
     # via bfs2 (pyproject.toml)
 bioio-ome-zarr==3.8.1
     # via bfs2 (pyproject.toml)
@@ -120,7 +121,7 @@ cloudpickle==3.1.2
     #   dask
     #   distributed
     #   joblib
-cmake==4.4.4
+cmake==4.4.5
     # via pylibczirw
 comm==0.2.3
     # via
@@ -136,7 +137,7 @@ cuda-bindings==13.5.0
     # via
     #   cupti-python
     #   torch
-cuda-pathfinder==1.8.6
+cuda-pathfinder==1.9.0
     # via
     #   bfs2 (pyproject.toml)
     #   cuda-bindings
@@ -163,7 +164,7 @@ dash-dynamic-grid-layout==0.1.3
     # via bfs2 (pyproject.toml)
 dash-iconify==0.1.2
     # via bfs2 (pyproject.toml)
-dash-mantine-components==2.8.1
+dash-mantine-components==3.0.0
     # via bfs2 (pyproject.toml)
 dask==2026.8.0
     # via
@@ -197,7 +198,7 @@ elementpath==5.1.4
     # via xmlschema
 executing==2.3.0
     # via stack-data
-fastapi==0.162.4
+fastapi==0.162.7
     # via bfs2 (pyproject.toml)
 fastremap==1.21.0
     # via
@@ -265,7 +266,7 @@ idna==3.20
     #   httpx2
     #   requests
     #   yarl
-imagecodecs==2026.10.10
+imagecodecs==2026.11.11
     # via
     #   bfs2 (pyproject.toml)
     #   bioio-ome-tiff
@@ -319,6 +320,7 @@ jmespath==1.1.0
 joblib==1.6.0
     # via
     #   bfs2 (pyproject.toml)
+    #   pynndescent
     #   scikit-learn
 jsonschema==4.26.0
     # via
@@ -336,7 +338,7 @@ jupyter-core==5.9.1
     #   ipykernel
     #   jupyter-client
     #   qtconsole
-kaleido==1.5.0
+kaleido==1.5.1
     # via bfs2 (pyproject.toml)
 kerchunk==0.2.10
     # via tifffile
@@ -350,6 +352,10 @@ lazy-loader==0.6
     # via
     #   napari
     #   scikit-image
+llvmlite==0.50.0
+    # via
+    #   numba
+    #   pynndescent
 locket==1.0.0
     # via
     #   distributed
@@ -461,6 +467,10 @@ npe2==0.10.2
     # via
     #   napari
     #   napari-plugin-manager
+numba==0.68.1
+    # via
+    #   pynndescent
+    #   umap-learn
 numcodecs==0.17.1
     # via
     #   --override (workspace)
@@ -499,6 +509,7 @@ numpy==2.5.4
     #   napari-svg
     #   nd2
     #   nellie
+    #   numba
     #   numcodecs
     #   ome-zarr
     #   ome-zarr-models
@@ -515,6 +526,7 @@ numpy==2.5.4
     #   tifffile
     #   torchvision
     #   transformnd
+    #   umap-learn
     #   vispy
     #   xarray
     #   zarr
@@ -728,9 +740,9 @@ pydantic-extra-types==2.11.1
     #   napari
     #   npe2
     #   ome-types
-pydantic-settings==2.16.2
+pydantic-settings==2.16.3
     # via napari
-pydantic-zarr==0.10.0
+pydantic-zarr==0.11.0
     # via ome-zarr-models
 pydeck==0.9.3
     # via streamlit
@@ -748,6 +760,8 @@ pyjwt==2.15.1
     # via mcp
 pylibczirw==6.1.0
     # via bfs2 (pyproject.toml)
+pynndescent==0.7.0
+    # via umap-learn
 pyopengl==3.1.10
     # via napari
 pyparsing==3.3.3
@@ -859,7 +873,10 @@ scikit-image==0.26.0
     #   nellie
     #   ome-zarr
 scikit-learn==1.9.1
-    # via bfs2 (pyproject.toml)
+    # via
+    #   bfs2 (pyproject.toml)
+    #   pynndescent
+    #   umap-learn
 scipy==1.18.1
     # via
     #   bfs2 (pyproject.toml)
@@ -868,8 +885,10 @@ scipy==1.18.1
     #   cp-measure
     #   napari
     #   nellie
+    #   pynndescent
     #   scikit-image
     #   scikit-learn
+    #   umap-learn
 segment-anything==1.0
     # via cellpose
 semver==3.1.1
@@ -902,7 +921,7 @@ streamlit==1.67.0
     # via bfs2 (pyproject.toml)
 structlog==26.1.0
     # via bfs2 (pyproject.toml)
-superqt==0.9.1
+superqt==0.9.2
     # via
     #   magicgui
     #   napari
@@ -915,7 +934,7 @@ termcolor==3.3.0
     # via fire
 threadpoolctl==3.8.0
     # via scikit-learn
-tifffile==2026.11.8
+tifffile==2026.11.12
     # via
     #   bfs2 (pyproject.toml)
     #   bioio-ome-tiff
@@ -954,6 +973,7 @@ tqdm==4.70.1
     #   bfs2 (pyproject.toml)
     #   cellpose
     #   napari
+    #   umap-learn
 traitlets==5.16.1
     # via
     #   ipykernel
@@ -972,7 +992,7 @@ truststore==0.10.5
     # via
     #   httpcore2
     #   httpx2
-typer==0.29.0
+typer==0.29.1
     # via
     #   geff
     #   npe2
@@ -998,6 +1018,7 @@ typing-extensions==4.16.0
     #   pydantic-core
     #   pydantic-extra-types
     #   pydantic-settings
+    #   pydantic-zarr
     #   pywebview
     #   resource-backed-dask-array
     #   streamlit
@@ -1007,6 +1028,7 @@ typing-extensions==4.16.0
     #   typing-inspection
     #   xsdata
     #   zarr
+    #   zarr-metadata
 typing-inspection==0.4.5
     # via
     #   fastapi
@@ -1015,6 +1037,8 @@ typing-inspection==0.4.5
     #   pydantic-settings
 ujson==6.1.0
     # via kerchunk
+umap-learn==0.6.0
+    # via bfs2 (pyproject.toml)
 urllib3==2.8.0
     # via
     #   botocore
@@ -1077,6 +1101,8 @@ zarr==3.4.2
     #   ome-zarr
     #   ome-zarr-models
     #   tifffile
+zarr-metadata==0.8.0
+    # via pydantic-zarr
 zict==3.0.0
     # via distributed
 zipp==4.1.2

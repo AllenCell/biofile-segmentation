@@ -8,7 +8,10 @@ editing only its own file. A mixin subclasses :class:`ToolMixin`, names its tool
 :meth:`ToolMixin.figure_reply`). A mixin never imports ``tools.py``, which imports the mixins.
 
 mcp reads a tool's return annotation from its module's globals when the tool is registered, so a
-module whose tools return ``CallToolResult`` imports it at run time, not under ``TYPE_CHECKING``.
+module whose tools return ``CallToolResult`` imports it at run time, not under ``TYPE_CHECKING``: from
+here. The package must still import when mcp cannot (on Windows it loads pywin32, which can fail), so
+a project switch works and ``AssistantRouter.unavailable`` can say why Claude cannot start; only
+``server.py``, which imports mcp itself, registers the tools.
 """
 
 from __future__ import annotations
@@ -19,9 +22,15 @@ import json
 import logging
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
-from mcp.types import CallToolResult, ContentBlock, ImageContent, TextContent
+if TYPE_CHECKING:
+    from mcp.types import CallToolResult, ContentBlock, ImageContent, TextContent
+else:
+    try:
+        from mcp.types import CallToolResult, ContentBlock, ImageContent, TextContent
+    except ImportError:  # AssistantRouter.unavailable() reports why
+        CallToolResult = ContentBlock = ImageContent = TextContent = None
 
 from .session import AssistantSession
 
