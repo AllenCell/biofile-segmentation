@@ -23,6 +23,7 @@ import streamlit as st
 from .params import get_param, get_params, set_param
 from .params import load_params_csv_simple as load_params_csv
 from .params import save_params_csv_simple as save_params_csv
+from .stage_jobs import render_sidebar_jobs
 from .state import (
     STAGES,
     get_state,
@@ -350,6 +351,9 @@ def render_sidebar():
                 if page_key != current_page:
                     set_state("current_page", page_key)
                     st.rerun()
+
+        if project_root:
+            render_sidebar_jobs(Path(project_root), current_page=current_page)
 
         st.divider()
 

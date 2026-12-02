@@ -8,6 +8,7 @@ and user plugins. Wires UI controls to the real backend in bfs2.postprocessing.
 from __future__ import annotations
 
 import logging
+import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -176,6 +177,7 @@ def _param_as_bool(params: dict[str, str], key: str, default: bool = False) -> b
 # =============================================================================
 
 
+@st.cache_data(ttl=30, show_spinner=False)
 def _discover_tiff_folders(project_root: Path) -> list[TiffFolder]:
     """Scan project_root for subdirectories containing TIFF files.
 
@@ -253,6 +255,30 @@ def _discover_tiff_folders(project_root: Path) -> list[TiffFolder]:
     return folders
 
 
+def _tiff_counts_by_dir(folder_path: Path) -> dict[Path, tuple[int, int]]:
+    """One walk of *folder_path*: every directory -> (direct TIFF count, descendant TIFF count).
+
+    The previous shape re-walked each subtree once per directory and once more
+    per child (``rglob`` inside ``rglob``), which is quadratic in the number of
+    position folders and cost 9 s for 25 positions on a network-style mount.
+    Nothing is pruned here: hidden and QC folders are skipped when targets are
+    emitted, but their TIFFs still count toward their parents exactly as the
+    ``rglob`` counts did.
+    """
+    direct: dict[Path, int] = {folder_path: 0}
+    for root, dirnames, filenames in os.walk(folder_path):
+        root_path = Path(root)
+        for name in dirnames:
+            direct.setdefault(root_path / name, 0)
+        direct[root_path] = sum(1 for name in filenames if name.lower().endswith((".tif", ".tiff")))
+    descendant = dict(direct)
+    for dir_path in sorted(direct, key=lambda d: len(d.parts), reverse=True):
+        if dir_path != folder_path:
+            descendant[dir_path.parent] += descendant[dir_path]
+    return {dir_path: (direct[dir_path], descendant[dir_path]) for dir_path in direct}
+
+
+@st.cache_data(ttl=30, show_spinner=False)
 def _discover_tiff_targets(tiff_folders: list[TiffFolder]) -> list[TiffTarget]:
     """Expand top-level TIFF folders into recursive conversion targets.
 
@@ -271,28 +297,18 @@ def _discover_tiff_targets(tiff_folders: list[TiffFolder]) -> list[TiffTarget]:
         dir_infos: list[_DirInfo] = []
 
         _skip_folders = {"sensorqc", "preprocesscrops", "roi_viz", "qc", "thumbnails", "preview", "__pycache__"}
-        for dir_path in [folder_path, *sorted(p for p in folder_path.rglob("*") if p.is_dir())]:
+        counts = _tiff_counts_by_dir(folder_path)
+        children: dict[Path, list[Path]] = {}
+        for dir_path in counts:
+            if dir_path != folder_path:
+                children.setdefault(dir_path.parent, []).append(dir_path)
+        for dir_path in sorted(counts):
             rel_path = dir_path.relative_to(folder_path)
             if any(part.startswith(".") or part.lower() in _skip_folders for part in rel_path.parts):
                 continue
-            direct_tif_count = sum(
-                1 for f in dir_path.glob("*") if f.is_file() and f.suffix.lower() in (".tif", ".tiff")
-            )
-            descendant_tif_count = sum(
-                1 for f in dir_path.rglob("*") if f.is_file() and f.suffix.lower() in (".tif", ".tiff")
-            )
+            direct_tif_count, descendant_tif_count = counts[dir_path]
             if descendant_tif_count == 0:
                 continue
-
-            child_dirs_with_tifs = []
-            for child in sorted(dir_path.iterdir()):
-                if not child.is_dir():
-                    continue
-                child_tif_count = sum(
-                    1 for f in child.rglob("*") if f.is_file() and f.suffix.lower() in (".tif", ".tiff")
-                )
-                if child_tif_count > 0:
-                    child_dirs_with_tifs.append(child)
 
             dir_infos.append(
                 {
@@ -300,7 +316,7 @@ def _discover_tiff_targets(tiff_folders: list[TiffFolder]) -> list[TiffTarget]:
                     "rel_path": "." if rel_path == Path(".") else str(rel_path),
                     "direct_tif_count": direct_tif_count,
                     "descendant_tif_count": descendant_tif_count,
-                    "has_child_tiff_dirs": bool(child_dirs_with_tifs),
+                    "has_child_tiff_dirs": any(counts[child][1] > 0 for child in children.get(dir_path, [])),
                 }
             )
 

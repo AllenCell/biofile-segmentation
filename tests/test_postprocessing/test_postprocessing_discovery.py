@@ -735,3 +735,56 @@ def test_discover_zarr_folders_skips_incomplete_staging_trees(tmp_path):
 
     assert [f["name"] for f in folders] == ["ZarrOut"]
     assert [f["zarr_count"] for f in folders] == [1], "the staging store was counted as an output"
+
+
+@pytest.mark.unit
+def test_tiff_discovery_is_cached_like_the_zarr_and_artifact_discovery():
+    """The Postprocess page re-ran the TIFF walk on every rerun (9 s for 25 positions on a slow mount)."""
+    from bfs2.ui.streamlit_app.pages.postprocessing import _discover_tiff_folders, _discover_tiff_targets
+
+    assert hasattr(_discover_tiff_folders, "clear") and hasattr(_discover_tiff_targets, "clear")
+
+
+@pytest.mark.unit
+def test_tiff_counts_by_dir_matches_the_recursive_counts_including_skipped_folders(tmp_path):
+    """One walk must reproduce what the per-directory rglob counts said, QC folders included."""
+    from bfs2.ui.streamlit_app.pages.postprocessing import _tiff_counts_by_dir
+
+    root = tmp_path / "preprocessed" / "Raw_Crop"
+    for pos in ("S0", "S1"):
+        (root / pos).mkdir(parents=True)
+        (root / pos / f"{pos}_C0_T0001.tif").write_bytes(b"x")
+        (root / pos / f"{pos}_C1_T0001.tif").write_bytes(b"x")
+    (root / "SensorQC").mkdir()
+    (root / "SensorQC" / "qc.tif").write_bytes(b"x")
+    (root / "notes.txt").write_bytes(b"x")
+    (root / "empty").mkdir()
+
+    counts = _tiff_counts_by_dir(root)
+    expected = {
+        d: (
+            sum(1 for f in d.glob("*") if f.is_file() and f.suffix.lower() in (".tif", ".tiff")),
+            sum(1 for f in d.rglob("*") if f.is_file() and f.suffix.lower() in (".tif", ".tiff")),
+        )
+        for d in [root, *(p for p in root.rglob("*") if p.is_dir())]
+    }
+    assert counts == expected
+    assert counts[root] == (0, 5), "the QC folder's TIFF still counts toward the parent, as rglob did"
+
+
+@pytest.mark.unit
+def test_tiff_targets_skip_qc_folders_but_keep_their_files_in_the_parent_count(tmp_path):
+    from bfs2.ui.streamlit_app.pages.postprocessing import _discover_tiff_targets
+
+    root = tmp_path / "preprocessed" / "Raw_Crop"
+    (root / "S0").mkdir(parents=True)
+    (root / "S0" / "S0_C0_T0001.tif").write_bytes(b"x")
+    (root / "SensorQC").mkdir()
+    (root / "SensorQC" / "qc.tif").write_bytes(b"x")
+    folders = [{"name": "Raw_Crop", "path": str(root), "file_count": 2, "folder_type": "image"}]
+    _discover_tiff_targets.clear()
+    targets = _discover_tiff_targets(folders)  # type: ignore[arg-type]
+    labels = [t["label"] for t in targets]
+    assert labels == ["Raw_Crop/*", "Raw_Crop/S0"], labels
+    assert [t["mode"] for t in targets] == ["all", "leaf"]
+    assert targets[1]["file_count"] == 1

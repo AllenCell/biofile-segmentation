@@ -170,6 +170,14 @@ def get_job(stage: str, project_root: Path | str) -> JobState | None:
         return _registry.get(job_key(stage, project_root))
 
 
+def jobs_for_project(project_root: Path | str) -> list[JobState]:
+    """Every registered job for this project, running or finished, newest first."""
+    suffix = f":{Path(project_root).resolve()}"
+    with _registry_lock:
+        jobs = [job for key, job in _registry.items() if key.endswith(suffix)]
+    return sorted(jobs, key=lambda job: job.started_at, reverse=True)
+
+
 def _run(job: JobState, target: Callable[..., dict[str, Any] | None], args: tuple) -> None:
     try:
         result = target(job, *args)

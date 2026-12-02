@@ -99,7 +99,16 @@ def init_params() -> dict[str, str]:
     """Initialize parameters from CSV or defaults."""
     csv_path = get_params_csv_path()
     project_root = Path(st.session_state.get("project_root", "project"))
-    params = ensure_default_params(csv_path)
+    ensure_default_params(csv_path)
+    # Same healing the sidebar Load button runs: a CSV carrying a legacy display
+    # label (post_zarr_format "v3") otherwise reaches the widget unmatched, which
+    # falls back to its first option and silently converts as v2. A failed
+    # migration must not keep the project from opening; the CSV is loaded as is.
+    try:
+        migrate_params_csv(csv_path)
+    except Exception:  # noqa: BLE001 - reported, then the unmigrated CSV is used
+        logger.exception("Parameter CSV migration failed for %s; loading it unmigrated", csv_path)
+    params = load_params_csv(csv_path)
 
     st.session_state["params"] = params
     st.session_state["params_csv_path"] = csv_path

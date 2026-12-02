@@ -380,6 +380,12 @@ finished, with no log line: `StopException` derives from `BaseException`.
   finishes (`render_pending_run`). Its classify/plugins/postprocess CLI fallback runs as one job
   (`_run_fallback_stage`, key `pipeline_<stage>`). Still in the script run by design: the visualize exports
   (seconds, and ~15 tests pin `run_export` as synchronous).
+- **A reload lands on Home, and a job's panel only renders on its own page.** The sidebar lists every running or
+  not-yet-shown job for the project with an "Open <page>" button (`stage_jobs.render_sidebar_jobs`; new job stages
+  must be added to `JOB_PAGES`, a test enforces it). Keep buttons that call `st.rerun()` OUT of a `run_every`
+  fragment: an app rerun requested from inside one left every timed fragment on the next page frozen (seen live).
+  Text that must track a running job (counts, elapsed) goes inside the fragment, not above it — drawn once outside,
+  it read `1/25 done` for a whole 40-minute run.
 - **Fallback:** catch `SCRIPT_CONTROL_EXCEPTIONS` (`bfs2/ui/streamlit_app/script_control.py`) around
   any `st.*` polling loop, log where the job was, re-raise. Never `except Exception` for this.
 - **Read the JSONL across files, by timestamp.** `configure_logging` opens a new file whenever a rerun

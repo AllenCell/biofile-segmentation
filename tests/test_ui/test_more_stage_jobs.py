@@ -244,10 +244,13 @@ def test_training_and_prediction_workers_make_no_streamlit_calls():
 
 
 class _RecordingSt:
-    """Records st.* calls a summary renderer makes."""
+    """Records st.* calls a summary renderer makes; ``st.fragment`` runs the body inline."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
+
+    def fragment(self, **_k):
+        return lambda fn: fn
 
     def __getattr__(self, name):
         def _call(msg="", *_a, **_k):
