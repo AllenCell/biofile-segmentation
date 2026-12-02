@@ -130,7 +130,7 @@ The installer provides a GUI where you choose:
 It automatically downloads `uv`, clones BFS2, creates both `.venv` (main) and `.venv-cp3` (denoising) environments, and creates launch scripts.
 
 After installation, use the generated launchers:
-- **Windows**: `bfs2-ui.bat` (GUI) or `bfs2-cli.bat --help` (CLI)
+- **Windows**: **BFS2** in the Start Menu or on the Desktop (GUI, opens in its own Edge/Chrome app window), or **BFS2 Command Line** in the Start Menu (CLI). `bfs2-ui.bat` and `bfs2-cli.bat --help` still work. Remove BFS2 from **Settings > Apps > BFS2 > Uninstall**.
 - **Linux**: `./bfs2-ui.sh` (GUI) or `./bfs2-cli.sh --help` (CLI)
 
 > **CLI mode**: Run the installer without a GUI: `./BFS2-Installer --no-gui --python 3.13 --install-dir ~/BFS2`

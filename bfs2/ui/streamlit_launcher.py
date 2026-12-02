@@ -4,15 +4,26 @@ Issue #242: closing the GUI window must tear down the whole launcher → streaml
 → worker process tree instead of orphaning it. We start the child in its own
 process group / Job Object and register termination handlers so that when this
 launcher exits (window closed, Ctrl-C, SIGTERM) the entire tree dies with it.
+
+The UI opens in its own app window (Edge, then Chrome/Chromium, ``--app=<url>``:
+no tabs or address bar) rather than a browser tab, falling back to the default
+browser. ``BFS2_UI_WINDOW=tab`` restores Streamlit's own tab.
 """
 
 from __future__ import annotations
 
 import atexit
 import os
+import shutil
 import signal
+import socket
 import subprocess
 import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+import webbrowser
 from pathlib import Path
 from typing import Any
 
@@ -25,8 +36,149 @@ from typing import Any
 # launchers.
 _DISCONNECTED_SESSION_TTL_SECONDS = 86400
 
+_DEFAULT_PORT = 8501
+# Streamlit answers this once the server is up, before any script run.
+_HEALTH_PATH = "/_stcore/health"
+# Cold start imports torch/cellpose on first page load, not before health, so
+# the server itself is up in seconds; this only bounds a wedged start.
+_READY_TIMEOUT_SECONDS = 180.0
 
-def _build_command() -> list[str]:
+# Chromium browsers that support --app, in preference order. Edge first: it
+# ships with Windows 10/11, so it is the one that is always there.
+_WINDOWS_APP_BROWSERS = (
+    ("ProgramFiles(x86)", r"Microsoft\Edge\Application\msedge.exe"),
+    ("ProgramFiles", r"Microsoft\Edge\Application\msedge.exe"),
+    ("LOCALAPPDATA", r"Microsoft\Edge\Application\msedge.exe"),
+    ("ProgramFiles", r"Google\Chrome\Application\chrome.exe"),
+    ("ProgramFiles(x86)", r"Google\Chrome\Application\chrome.exe"),
+    ("LOCALAPPDATA", r"Google\Chrome\Application\chrome.exe"),
+)
+_PATH_APP_BROWSERS = (
+    "msedge",
+    "microsoft-edge",
+    "microsoft-edge-stable",
+    "chrome",
+    "google-chrome",
+    "google-chrome-stable",
+    "chromium",
+    "chromium-browser",
+)
+
+
+def _free_port(preferred: int = _DEFAULT_PORT) -> int:
+    """Return ``preferred`` if nothing is listening on it, else an OS-assigned port.
+
+    The port has to be known up front to build the app window's URL, and an
+    explicit ``--server.port`` that is taken makes Streamlit fail rather than
+    move on -- so a second BFS2 window must not reuse the first one's port.
+    """
+    if _port_is_free(preferred):
+        return preferred
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _port_is_free(port: int) -> bool:
+    """True if nothing is bound to ``port`` on localhost."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        try:
+            sock.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+
+
+def _user_port(argv: list[str]) -> int | None:
+    """The ``--server.port`` the user passed, in either ``--k v`` or ``--k=v`` form."""
+    for i, arg in enumerate(argv):
+        if arg.startswith("--server.port="):
+            return int(arg.split("=", 1)[1])
+        if arg == "--server.port" and i + 1 < len(argv):
+            return int(argv[i + 1])
+    return None
+
+
+def _app_window_plan(argv: list[str]) -> tuple[list[str], str | None]:
+    """Decide whether to open our own app window.
+
+    Returns the extra ``streamlit run`` options and the URL to open, or
+    ``([], None)`` to leave Streamlit's own behaviour alone: when the user asked
+    for a tab (``BFS2_UI_WINDOW=tab``) or passed ``--server.headless`` (a remote
+    or scripted launch that wants no window at all).
+    """
+    if os.environ.get("BFS2_UI_WINDOW", "app").strip().lower() == "tab":
+        return [], None
+    if any(arg.startswith("--server.headless") for arg in argv):
+        return [], None
+    extra = ["--server.headless", "true"]  # we open the window; Streamlit must not open a tab too
+    port = _user_port(argv)
+    if port is None:
+        port = _free_port()
+        extra += ["--server.port", str(port)]
+    elif not _port_is_free(port):
+        # Streamlit will fail to bind, but whatever already holds the port may
+        # answer the health check first -- often another BFS2 -- and the window
+        # would open on that. Stay headless and open nothing.
+        return extra, None
+    return extra, f"http://localhost:{port}"
+
+
+def _find_app_browser() -> str | None:
+    """Path to Edge, else Chrome/Chromium, or None when neither is installed."""
+    if sys.platform == "win32":
+        for env_var, relative in _WINDOWS_APP_BROWSERS:
+            base = os.environ.get(env_var)
+            if base and (Path(base) / relative).is_file():
+                return str(Path(base) / relative)
+    for name in _PATH_APP_BROWSERS:
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+
+def _wait_until_ready(proc: subprocess.Popen[Any], url: str, timeout: float = _READY_TIMEOUT_SECONDS) -> bool:
+    """Poll Streamlit's health endpoint; False if the server died or never came up."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            return False
+        try:
+            with urllib.request.urlopen(url + _HEALTH_PATH, timeout=2) as response:
+                if response.status == 200:
+                    return True
+        except (urllib.error.URLError, OSError):
+            pass
+        time.sleep(0.5)
+    return False
+
+
+def _open_app_window(url: str) -> None:
+    """Open ``url`` as an app window, or in the default browser if no Chromium is found."""
+    browser = _find_app_browser()
+    if browser is not None:
+        try:
+            subprocess.Popen(
+                [browser, f"--app={url}"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return
+        except OSError:
+            pass
+    webbrowser.open(url)
+
+
+def _open_when_ready(proc: subprocess.Popen[Any], url: str) -> None:
+    """Open the window once the server answers; skip it if the server died."""
+    if _wait_until_ready(proc, url) or proc.poll() is None:
+        # Still running after the timeout: open anyway, a slow start beats no window.
+        _open_app_window(url)
+
+
+def _build_command(extra: list[str] | None = None) -> list[str]:
     """Build the ``streamlit run`` command for the packaged entrypoint.
 
     The TTL override is passed on the command line rather than left to
@@ -34,7 +186,8 @@ def _build_command() -> list[str]:
     current working directory, and the ``bfs2-ui`` console script inherits
     whatever CWD the shortcut had (typically the user's home) -- the same
     CWD-independence problem ``BFS2_MODELS_DIR`` solves in :func:`_build_env`.
-    A user-supplied value in ``sys.argv`` wins, since it is appended after.
+    ``extra`` (the app-window options) and a user-supplied value in
+    ``sys.argv`` both come after it, and ``sys.argv`` last so the user wins.
     """
     entrypoint = Path(__file__).resolve().with_name("streamlit_entrypoint.py")
     return [
@@ -45,6 +198,7 @@ def _build_command() -> list[str]:
         str(entrypoint),
         "--server.disconnectedSessionTTL",
         str(_DISCONNECTED_SESSION_TTL_SECONDS),
+        *(extra or []),
         *sys.argv[1:],
     ]
 
@@ -205,8 +359,10 @@ def _terminate_tree(proc: subprocess.Popen[Any]) -> None:
 
 def main() -> None:
     """Run the packaged Streamlit app and tear down the tree when we exit."""
-    cmd = _build_command()
-    proc = _spawn_in_new_group(cmd)
+    extra, url = _app_window_plan(sys.argv[1:])
+    proc = _spawn_in_new_group(_build_command(extra))
+    if url is not None:
+        threading.Thread(target=_open_when_ready, args=(proc, url), daemon=True).start()
     # Keep the Job Object handle bound for main()'s lifetime: dropping it would let
     # GC close the job and KILL_ON_JOB_CLOSE would terminate the children immediately.
     job = _assign_to_job_object(proc)  # noqa: F841 - intentionally kept alive

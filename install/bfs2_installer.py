@@ -38,6 +38,13 @@ from tkinter import filedialog, messagebox, scrolledtext, ttk
 # Constants
 # ---------------------------------------------------------------------------
 APP_NAME = "BFS2"
+APP_TAGLINE = "3D nuclei and cell segmentation, feature extraction, classification, and tracking workflow app"
+# Shown as "Publisher" in Settings > Apps. Must equal build_installer.COMPANY_NAME,
+# which must equal the signing certificate's subject (a test pins the first pair).
+PUBLISHER = "Derek Thirstrup"
+# Per-user (HKCU), so registering needs no administrator rights -- like the install.
+UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\BFS2"
+UNINSTALLER_NAME = "uninstall-bfs2.ps1"
 # Populated at build time by build_installer.py (fallback for dev runs)
 BFS2_VERSION = "__VERSION__"
 BFS2_REPO_URL = "https://github.com/AllenCell/biofile-segmentation.git"
@@ -826,6 +833,7 @@ class BFS2Installer:
         dev: bool = False,
         models_path: str | Path | None = None,
         log_fn=None,
+        shortcuts: bool = True,
     ):
         self.install_dir = Path(install_dir).resolve()
         self.python_version = python_version
@@ -833,6 +841,7 @@ class BFS2Installer:
         self.install_cp3 = install_cp3
         self.dev = dev
         self.models_path = Path(models_path).expanduser() if models_path else None
+        self.shortcuts = shortcuts
         self.log = log_fn or print
         self._uv: str | None = None
         self._using_bundled_source = False
@@ -1026,6 +1035,8 @@ class BFS2Installer:
         if self.install_cp3:
             steps.append(("Creating CP3 environment", self._step_create_cp3_env))
         steps.append(("Creating launch scripts", self._step_create_launchers))
+        if IS_WINDOWS:
+            steps.append(("Registering BFS2 in Settings > Apps", self._step_register_windows_app))
         steps.append(("Verifying installation", self._step_verify))
 
         for i, (desc, fn) in enumerate(steps, 1):
@@ -3889,6 +3900,82 @@ class BFS2Installer:
         )
         self.log(f"  Created: {ui_ps1}")
 
+        self._install_windows_icon(bfs_dir)
+        if self.shortcuts:
+            self._create_windows_shortcuts(bfs_dir)
+
+    def _install_windows_icon(self, bfs_dir: Path) -> None:
+        """Copy bfs2.ico into the install for the shortcuts and the Settings > Apps entry."""
+        icon_src = _brand_asset("bfs2.ico")
+        if icon_src is None:
+            return
+        try:
+            shutil.copy2(icon_src, bfs_dir / "bfs2.ico")
+        except OSError as exc:
+            self.log(f"  WARNING: could not copy the BFS2 icon (non-fatal): {exc}")
+
+    def _step_register_windows_app(self):
+        """List BFS2 in Settings > Apps, with an Uninstall button that runs our uninstaller.
+
+        NON-FATAL: an install that cannot write the registry still works; it just
+        has to be removed by hand (or with install/uninstall.ps1).
+        """
+        bfs_dir = self.install_dir / "BFS"
+        uninstaller = bfs_dir / UNINSTALLER_NAME
+        try:
+            # UTF-8 with BOM: Windows PowerShell 5.1 reads a BOM-less script as
+            # the ANSI codepage, which would mangle a non-ASCII install path.
+            uninstaller.write_text(_uninstall_script(bfs_dir, self.install_dir), encoding="utf-8-sig")
+            self.log("  Measuring install size...")
+            icon = bfs_dir / "bfs2.ico"
+            values = _uninstall_registry_values(
+                bfs_dir=bfs_dir,
+                uninstaller=uninstaller,
+                icon=icon if icon.is_file() else None,
+                size_kb=_dir_size_kb(bfs_dir),
+                version=BFS2_VERSION if BFS2_VERSION != "__VERSION__" else "",
+                url=BFS2_REPO_URL.removesuffix(".git"),
+                install_date=time.strftime("%Y%m%d"),
+            )
+            _write_uninstall_key(values)
+        except OSError as exc:
+            self.log(f"  WARNING: could not register BFS2 in Settings > Apps (non-fatal): {exc}")
+            return
+        self.log(f"  Registered: Settings > Apps > {APP_NAME} (Uninstall runs {uninstaller})")
+
+    def _create_windows_shortcuts(self, bfs_dir: Path):
+        """Add BFS2 to the Start Menu and the Desktop, with the BFS2 icon.
+
+        The shortcuts target the venv's ``bfs2-ui.exe`` directly: pip's console
+        launcher embeds the venv interpreter, so nothing has to be activated, and
+        ``bfs2.ui.streamlit_launcher`` pins the models dir and the session TTL
+        itself, so the working directory does not matter either. The console
+        window starts minimized; closing it stops the app (the launcher tears
+        down the whole process tree).
+
+        Best-effort: a machine where PowerShell or WScript.Shell is locked down
+        still gets a working install, launched from ``bfs2-ui.exe``.
+        """
+        icon = bfs_dir / "bfs2.ico"
+        try:
+            script = _windows_shortcut_script(
+                ui_exe=bfs_dir / ".venv" / "Scripts" / "bfs2-ui.exe",
+                cli_bat=bfs_dir / "bfs2-cli.bat",
+                working_dir=bfs_dir,
+                icon=icon if icon.is_file() else None,
+            )
+            result = _run(
+                ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+                log_fn=lambda _msg: None,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            self.log(f"  WARNING: could not create shortcuts (non-fatal): {exc}")
+            return
+        if result.returncode != 0:
+            self.log(f"  WARNING: could not create shortcuts (non-fatal): {(result.stdout or '').strip()}")
+            return
+        self.log("  Created: Start Menu > BFS2 (BFS2, BFS2 Command Line) and a BFS2 Desktop shortcut")
+
     def _copy_windows_console_launcher(self, bfs_dir: Path, launcher_name: str):
         """Copy pip-generated Windows console launcher files from the venv into the install root."""
         scripts_dir = bfs_dir / ".venv" / "Scripts"
@@ -4004,95 +4091,451 @@ class BFS2Installer:
             self.log(f"  To use CLI:    {bfs_dir / 'bfs2-cli.sh'} --help")
 
 
+def _ps_quote(value: str | Path) -> str:
+    """Quote a value as a PowerShell single-quoted literal (no expansion at all)."""
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def _windows_shortcut_script(*, ui_exe: Path, cli_bat: Path, working_dir: Path, icon: Path | None) -> str:
+    """PowerShell that writes the Start Menu and Desktop shortcuts.
+
+    Folder paths come from ``[Environment]::GetFolderPath`` rather than
+    ``%USERPROFILE%\\Desktop``, which is wrong whenever OneDrive or Group Policy
+    redirects the Desktop. Re-running overwrites the shortcuts in place.
+    WindowStyle 7 starts the UI's server console minimized; 1 is a normal window.
+    """
+    icon_line = f"$l.IconLocation = {_ps_quote(f'{icon},0')}; " if icon is not None else ""
+    return (
+        "$ErrorActionPreference = 'Stop'\n"
+        "$shell = New-Object -ComObject WScript.Shell\n"
+        "function New-BfsLink($path, $target, $description, $style) {\n"
+        "  $l = $shell.CreateShortcut($path); $l.TargetPath = $target; "
+        f"$l.WorkingDirectory = {_ps_quote(working_dir)}; {icon_line}"
+        "$l.Description = $description; $l.WindowStyle = $style; $l.Save()\n"
+        "}\n"
+        "$menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'BFS2'\n"
+        "New-Item -ItemType Directory -Force -Path $menu | Out-Null\n"
+        f"New-BfsLink (Join-Path $menu 'BFS2.lnk') {_ps_quote(ui_exe)} {_ps_quote(APP_TAGLINE)} 7\n"
+        f"New-BfsLink (Join-Path $menu 'BFS2 Command Line.lnk') {_ps_quote(cli_bat)} "
+        "'BFS2 command line (bfs batch, bfs --help)' 1\n"
+        "New-BfsLink (Join-Path ([Environment]::GetFolderPath('Desktop')) 'BFS2.lnk') "
+        f"{_ps_quote(ui_exe)} {_ps_quote(APP_TAGLINE)} 7\n"
+    )
+
+
+def _dir_size_kb(path: Path) -> int:
+    """Total size of the files under ``path`` in KiB (Settings > Apps' EstimatedSize)."""
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(root, name)).st_size
+            except OSError:
+                continue
+    return total // 1024
+
+
+def _uninstall_registry_values(
+    *,
+    bfs_dir: Path,
+    uninstaller: Path,
+    icon: Path | None,
+    size_kb: int,
+    version: str,
+    url: str,
+    install_date: str,
+) -> dict[str, str | int]:
+    """The Uninstall-key values Settings > Apps reads; str is REG_SZ, int is REG_DWORD."""
+    command = f'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{uninstaller}"'
+    values: dict[str, str | int] = {
+        "DisplayName": APP_NAME,
+        "Publisher": PUBLISHER,
+        "Comments": APP_TAGLINE,
+        "InstallLocation": str(bfs_dir),
+        "InstallDate": install_date,
+        "UninstallString": command,
+        "QuietUninstallString": command + " -Quiet",
+        "URLInfoAbout": url,
+        "NoModify": 1,
+        "NoRepair": 1,
+        # REG_DWORD: a multi-terabyte install would overflow it, so clamp.
+        "EstimatedSize": min(size_kb, 0xFFFFFFFF),
+    }
+    if version:
+        values["DisplayVersion"] = version
+    if icon is not None:
+        values["DisplayIcon"] = str(icon)
+    return values
+
+
+def _write_uninstall_key(values: dict[str, str | int]) -> None:
+    """Write ``values`` under HKCU\\UNINSTALL_KEY (Windows only)."""
+    import winreg
+
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY, 0, winreg.KEY_SET_VALUE) as key:
+        for name, value in values.items():
+            kind = winreg.REG_DWORD if isinstance(value, int) else winreg.REG_SZ
+            winreg.SetValueEx(key, name, 0, kind, value)
+
+
+def _uninstall_script(bfs_dir: Path, install_dir: Path) -> str:
+    """PowerShell run by Settings > Apps > BFS2 > Uninstall.
+
+    Removes only what the installer created: ``<install>\\BFS`` (the venvs, the
+    uv Python and cache all live inside it), the shortcuts that point into it,
+    and the registry entry -- then ``<install>`` itself only if that left it
+    empty, because a user may have pointed the installer at a folder that holds
+    other things. The registry entry goes last, so a removal that fails part
+    way stays listed and can simply be run again.
+    """
+    registry_path = "HKCU:\\" + UNINSTALL_KEY
+    # Raw: every backslash below is PowerShell's (paths, the \\?\ long-path prefix).
+    return rf"""param([switch]$Quiet)
+$ErrorActionPreference = 'Continue'
+$BfsDir = {_ps_quote(bfs_dir)}
+$InstallDir = {_ps_quote(install_dir)}
+$Key = {_ps_quote(registry_path)}
+Add-Type -AssemblyName System.Windows.Forms
+function Show-Message($text, $buttons, $icon) {{
+  if ($Quiet) {{ return 'Yes' }}
+  return [string][System.Windows.Forms.MessageBox]::Show($text, 'Uninstall {APP_NAME}', $buttons, $icon)
+}}
+function Test-InBfsDir($path) {{
+  return $path -and $path.StartsWith($BfsDir + '\', [StringComparison]::OrdinalIgnoreCase)
+}}
+
+$answer = Show-Message "Remove {APP_NAME} from`n$BfsDir ?`n`nProjects and data saved outside this folder are not touched." 'YesNo' 'Question'
+if ($answer -ne 'Yes') {{ exit 1 }}
+# Nothing below may run with its working directory inside the folder it deletes.
+Set-Location -LiteralPath $env:TEMP
+
+# 1. Stop BFS2: anything running from the install folder (the UI server, its
+#    Python workers, a CLI run) holds files open and would block the delete.
+Get-Process | Where-Object {{ Test-InBfsDir $_.Path }} | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Seconds 2
+
+# 2. Shortcuts, but only ones that point into this install.
+$shell = New-Object -ComObject WScript.Shell
+$menu = Join-Path ([Environment]::GetFolderPath('Programs')) '{APP_NAME}'
+$links = @(Get-ChildItem -LiteralPath $menu -Filter *.lnk -ErrorAction SilentlyContinue)
+$links += @(Get-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Desktop')) '{APP_NAME}.lnk') -ErrorAction SilentlyContinue)
+foreach ($link in $links) {{
+  if (Test-InBfsDir $shell.CreateShortcut($link.FullName).TargetPath) {{
+    Remove-Item -LiteralPath $link.FullName -Force -ErrorAction SilentlyContinue
+  }}
+}}
+if ((Test-Path -LiteralPath $menu) -and -not (Get-ChildItem -LiteralPath $menu -Force)) {{
+  Remove-Item -LiteralPath $menu -Force -ErrorAction SilentlyContinue
+}}
+
+# 3. Files. rd with the \\?\ prefix removes paths past MAX_PATH (deep venv
+#    paths), which Windows PowerShell 5.1's Remove-Item cannot.
+$rdPath = if ($BfsDir.StartsWith('\\')) {{ $BfsDir }} else {{ '\\?\' + $BfsDir }}
+& cmd.exe /c rd /s /q "$rdPath"
+if ((Test-Path -LiteralPath $InstallDir) -and -not (Get-ChildItem -LiteralPath $InstallDir -Force)) {{
+  Remove-Item -LiteralPath $InstallDir -Force -ErrorAction SilentlyContinue
+}}
+
+if (Test-Path -LiteralPath $BfsDir) {{
+  Show-Message "Some files in`n$BfsDir`ncould not be removed. Close any program using them (a terminal, Explorer, an editor) and run Uninstall again from Settings > Apps." 'OK' 'Warning' | Out-Null
+  exit 2
+}}
+
+# 4. The Settings > Apps entry, last.
+Remove-Item -LiteralPath $Key -Recurse -Force -ErrorAction SilentlyContinue
+Show-Message '{APP_NAME} was removed.' 'OK' 'Information' | Out-Null
+exit 0
+"""
+
+
 # ---------------------------------------------------------------------------
 # GUI (tkinter)
 # ---------------------------------------------------------------------------
+# Palette shared with install/assets/make_brand_assets.py (icon and splash).
+BRAND_NAVY = "#081428"
+BRAND_INDIGO = "#1E2963"
+BRAND_CYAN = "#22D3EE"
+BRAND_ACCENT = "#0891B2"
+BRAND_ACCENT_ACTIVE = "#0E7490"
+BRAND_MUTED = "#94A3B8"
+BRAND_BG = "#F1F5F9"
+BRAND_CARD = "#FFFFFF"
+BRAND_BORDER = "#CBD5E1"
+BRAND_TEXT = "#0F172A"
+BRAND_ERROR = "#DC2626"
+BRAND_SUCCESS = "#059669"
+
+# run_all() logs "[i/N] <step>..." at the start of every step; the GUI reads
+# that line to drive its progress bar rather than threading a callback through.
+_STEP_LINE_RE = re.compile(r"^\[(\d+)/(\d+)\]\s+(.*?)\.{3}$")
+
+
+def _brand_asset(name: str) -> Path | None:
+    """Locate a brand asset in the PyInstaller bundle, or next to the source."""
+    bundle = getattr(sys, "_MEIPASS", None)
+    candidates = [Path(bundle) / "brand" / name] if bundle else []
+    candidates.append(Path(__file__).resolve().parent / "assets" / name)
+    return next((p for p in candidates if p.is_file()), None)
+
+
+def _parse_step_line(msg: str) -> tuple[int, int, str] | None:
+    """Return (step, total, description) for a run_all() step header, else None."""
+    m = _STEP_LINE_RE.match(msg.strip())
+    if not m:
+        return None
+    return int(m.group(1)), int(m.group(2)), m.group(3)
+
+
+def _hex_blend(a: str, b: str, t: float) -> str:
+    """Linear blend between two #RRGGBB colours."""
+    ca = [int(a[i : i + 2], 16) for i in (1, 3, 5)]
+    cb = [int(b[i : i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(ca, cb, strict=True))
+
+
+def _enable_windows_dpi_awareness() -> None:
+    """Render crisp text on scaled displays instead of a bitmap-stretched blur."""
+    if not IS_WINDOWS:
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except (AttributeError, OSError):
+        pass
+
+
 class InstallerGUI:
     """Tkinter-based installer GUI."""
 
     def __init__(self):
+        _enable_windows_dpi_awareness()
         self.root = tk.Tk()
         self.root.title(f"{APP_NAME} Installer")
-        self.root.geometry("700x600")
+        self._scale = max(self.root.winfo_fpixels("1i") / 96.0, 1.0)
+        self.root.geometry(f"{self._px(760)}x{self._px(720)}")
+        self.root.minsize(self._px(640), self._px(600))
         self.root.resizable(True, True)
+        self.root.configure(background=BRAND_BG)
+
+        logo_path = _brand_asset("bfs2_logo_64.png")
+        self._logo = tk.PhotoImage(file=str(logo_path)) if logo_path else None
+        if self._logo is not None:
+            self.root.iconphoto(True, self._logo)
 
         self._install_running = False
+        self._apply_style()
         self._build_ui()
+
+    def _px(self, n: float) -> int:
+        return round(n * self._scale)
+
+    def _apply_style(self):
+        family = "Segoe UI" if IS_WINDOWS else "TkDefaultFont"
+        self._font = (family, 10)
+        self._font_bold = (family, 10, "bold")
+        style = ttk.Style(self.root)
+        style.theme_use("clam")
+        style.configure(".", background=BRAND_BG, foreground=BRAND_TEXT, font=self._font)
+        style.configure("TFrame", background=BRAND_BG)
+        style.configure("Card.TFrame", background=BRAND_CARD)
+        style.configure("Section.TLabel", background=BRAND_BG, foreground=BRAND_TEXT, font=self._font_bold)
+        style.configure("Card.TLabel", background=BRAND_CARD)
+        style.configure("Status.TLabel", background=BRAND_BG, foreground=BRAND_TEXT, font=self._font_bold)
+        style.configure("Hint.TLabel", background=BRAND_BG, foreground=BRAND_MUTED)
+        style.configure("TEntry", fieldbackground=BRAND_CARD, bordercolor=BRAND_BORDER, padding=4)
+        style.map("TEntry", bordercolor=[("focus", BRAND_ACCENT)], lightcolor=[("focus", BRAND_ACCENT)])
+        for widget in ("TCheckbutton", "TRadiobutton"):
+            style.configure(widget, background=BRAND_CARD, indicatorbackground=BRAND_CARD, focuscolor=BRAND_CARD)
+            style.map(
+                widget,
+                background=[("active", BRAND_CARD)],
+                indicatorbackground=[("selected", BRAND_ACCENT), ("pressed", BRAND_BG)],
+                indicatorforeground=[("selected", BRAND_CARD)],
+            )
+        style.configure("TButton", padding=(self._px(12), self._px(5)), bordercolor=BRAND_BORDER)
+        style.configure(
+            "Accent.TButton",
+            background=BRAND_ACCENT,
+            foreground="#FFFFFF",
+            bordercolor=BRAND_ACCENT,
+            font=self._font_bold,
+            padding=(self._px(20), self._px(6)),
+        )
+        style.map(
+            "Accent.TButton",
+            background=[("disabled", BRAND_BORDER), ("active", BRAND_ACCENT_ACTIVE)],
+            foreground=[("disabled", BRAND_MUTED)],
+        )
+        style.configure(
+            "Brand.Horizontal.TProgressbar",
+            troughcolor="#E2E8F0",
+            background=BRAND_ACCENT,
+            bordercolor="#E2E8F0",
+            lightcolor=BRAND_ACCENT,
+            darkcolor=BRAND_ACCENT,
+            thickness=self._px(8),
+        )
+
+    def _build_header(self):
+        """Dark banner with the mark, product name and version, matching the splash."""
+        height = self._px(112)
+        header = tk.Canvas(self.root, height=height, highlightthickness=0, background=BRAND_NAVY)
+        header.pack(fill="x")
+        version_text = BFS2_VERSION if BFS2_VERSION != "__VERSION__" else "dev"
+        family = self._font[0]
+
+        def _draw(_event=None):
+            header.delete("all")
+            width = header.winfo_width()
+            for y in range(height):
+                header.create_line(0, y, width, y, fill=_hex_blend(BRAND_INDIGO, BRAND_NAVY, y / height))
+            x = self._px(24)
+            if self._logo is not None:
+                header.create_image(x, height // 2, image=self._logo, anchor="w")
+                x += self._logo.width() + self._px(16)
+            header.create_text(
+                x,
+                height // 2 - self._px(4),
+                text=f"{APP_NAME} Installer",
+                anchor="sw",
+                fill="#F1F5F9",
+                font=(family, 18, "bold"),
+            )
+            right = width - self._px(24)
+            header.create_text(
+                right,
+                height // 2 - self._px(4),
+                text=f"v{version_text}",
+                anchor="se",
+                fill=BRAND_CYAN,
+                font=(family, 10, "bold"),
+            )
+            # Wrapped, not clipped: the tagline is wider than the header at 10pt.
+            header.create_text(
+                x,
+                height // 2 + self._px(4),
+                anchor="nw",
+                fill=BRAND_MUTED,
+                font=(family, 10),
+                width=right - x,
+                text="3D nuclei and cell segmentation, feature extraction,\nclassification, and tracking workflow app",
+            )
+
+        header.bind("<Configure>", _draw)
 
     def _build_ui(self):
         root = self.root
+        self._build_header()
 
-        # Title
-        title = ttk.Label(root, text=f"{APP_NAME} Installer", font=("", 16, "bold"))
-        title.pack(pady=(15, 5))
+        # Packed before the body so a short window squeezes the log, not the buttons.
+        btn_frame = ttk.Frame(root, padding=(self._px(20), self._px(8), self._px(20), self._px(16)))
+        btn_frame.pack(side="bottom", fill="x")
+        ttk.Label(btn_frame, text="Installs per user; no administrator rights needed.", style="Hint.TLabel").pack(
+            side="left"
+        )
+        self.install_btn = ttk.Button(btn_frame, text="Install", style="Accent.TButton", command=self._start_install)
+        self.install_btn.pack(side="right")
+        self.quit_btn = ttk.Button(btn_frame, text="Quit", command=self._quit)
+        self.quit_btn.pack(side="right", padx=self._px(8))
 
-        version_text = BFS2_VERSION if BFS2_VERSION != "__VERSION__" else "dev"
-        subtitle = ttk.Label(root, text=f"Version {version_text}")
-        subtitle.pack(pady=(0, 15))
+        body = ttk.Frame(root, padding=(self._px(20), self._px(16), self._px(20), self._px(8)))
+        body.pack(fill="both", expand=True)
 
-        # Options frame
-        opts = ttk.LabelFrame(root, text="Installation Options", padding=10)
-        opts.pack(fill="x", padx=20, pady=5)
+        # Options card
+        opts = self._card(body, "Installation Options", padding=self._px(12))
+        opts.columnconfigure(1, weight=1)
+        row_pad = {"pady": self._px(4)}
 
         # Install directory
-        dir_frame = ttk.Frame(opts)
-        dir_frame.pack(fill="x", pady=3)
-        ttk.Label(dir_frame, text="Install to:").pack(side="left")
+        ttk.Label(opts, text="Install to", style="Card.TLabel").grid(row=0, column=0, sticky="w", **row_pad)
         self.dir_var = tk.StringVar(value=self._default_install_dir())
-        ttk.Button(dir_frame, text="Browse...", command=self._browse_dir).pack(side="right")
-        self.dir_entry = ttk.Entry(dir_frame, textvariable=self.dir_var, width=45)
-        self.dir_entry.pack(side="left", padx=5, fill="x", expand=True)
+        self.dir_entry = ttk.Entry(opts, textvariable=self.dir_var)
+        self.dir_entry.grid(row=0, column=1, sticky="ew", padx=self._px(8), **row_pad)
         self._bind_path_entry(self.dir_entry)
+        ttk.Button(opts, text="Browse...", command=self._browse_dir).grid(row=0, column=2, columnspan=2, sticky="ew")
 
         # Models folder / zip (optional)
-        models_frame = ttk.Frame(opts)
-        models_frame.pack(fill="x", pady=3)
-        ttk.Label(models_frame, text="Models (folder or .zip, optional):").pack(side="left")
+        ttk.Label(opts, text="Models (optional)", style="Card.TLabel").grid(row=1, column=0, sticky="w", **row_pad)
         self.models_var = tk.StringVar(value="")
-        ttk.Button(models_frame, text="Zip...", command=self._browse_models_zip).pack(side="right", padx=(4, 0))
-        ttk.Button(models_frame, text="Folder...", command=self._browse_models_dir).pack(side="right")
-        self.models_entry = ttk.Entry(models_frame, textvariable=self.models_var, width=35)
-        self.models_entry.pack(side="left", padx=5, fill="x", expand=True)
+        self.models_entry = ttk.Entry(opts, textvariable=self.models_var)
+        self.models_entry.grid(row=1, column=1, sticky="ew", padx=self._px(8), **row_pad)
         self._bind_path_entry(self.models_entry)
+        ttk.Button(opts, text="Folder...", command=self._browse_models_dir).grid(row=1, column=2, sticky="ew")
+        ttk.Button(opts, text="Zip...", command=self._browse_models_zip).grid(
+            row=1, column=3, sticky="ew", padx=(self._px(4), 0)
+        )
 
         # Python version
-        py_frame = ttk.Frame(opts)
-        py_frame.pack(fill="x", pady=3)
-        ttk.Label(py_frame, text="Python version:").pack(side="left")
+        ttk.Label(opts, text="Python version", style="Card.TLabel").grid(row=2, column=0, sticky="w", **row_pad)
+        py_frame = ttk.Frame(opts, style="Card.TFrame")
+        py_frame.grid(row=2, column=1, columnspan=3, sticky="w", padx=self._px(8), **row_pad)
         self.py_var = tk.StringVar(value=DEFAULT_PYTHON)
         for v in PYTHON_VERSIONS:
-            ttk.Radiobutton(py_frame, text=v, variable=self.py_var, value=v).pack(side="left", padx=10)
+            ttk.Radiobutton(py_frame, text=v, variable=self.py_var, value=v).pack(side="left", padx=(0, self._px(16)))
 
         # Checkboxes
+        ttk.Separator(opts).grid(row=3, column=0, columnspan=4, sticky="ew", pady=self._px(8))
         self.gpu_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(opts, text="GPU support (NVIDIA CUDA)", variable=self.gpu_var).pack(anchor="w", pady=2)
-
         self.cp3_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(opts, text="CP3 denoising environment (Cellpose 3)", variable=self.cp3_var).pack(
-            anchor="w", pady=2
-        )
-
         self.dev_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(opts, text="Development tools (pytest, ruff, mypy)", variable=self.dev_var).pack(
-            anchor="w", pady=2
+        self.shortcuts_var = tk.BooleanVar(value=IS_WINDOWS)
+        options = [
+            ("GPU support (NVIDIA CUDA)", self.gpu_var),
+            ("CP3 denoising environment (Cellpose 3)", self.cp3_var),
+            ("Development tools (pytest, ruff, mypy)", self.dev_var),
+        ]
+        if IS_WINDOWS:
+            options.append(("Desktop and Start Menu shortcuts", self.shortcuts_var))
+        for row, (text, var) in enumerate(
+            options,
+            start=4,
+        ):
+            ttk.Checkbutton(opts, text=text, variable=var).grid(
+                row=row, column=0, columnspan=4, sticky="w", pady=self._px(2)
+            )
+
+        # Progress
+        progress_frame = ttk.Frame(body)
+        progress_frame.pack(fill="x", pady=(self._px(16), 0))
+        self.status_var = tk.StringVar(value="Ready to install.")
+        self.status_label = ttk.Label(progress_frame, textvariable=self.status_var, style="Status.TLabel")
+        self.status_label.pack(anchor="w")
+        self.progress = ttk.Progressbar(
+            progress_frame, style="Brand.Horizontal.TProgressbar", mode="determinate", maximum=100
         )
+        self.progress.pack(fill="x", pady=(self._px(6), 0))
 
         # Log output
-        log_frame = ttk.LabelFrame(root, text="Installation Log", padding=5)
-        log_frame.pack(fill="both", expand=True, padx=20, pady=10)
+        log_frame = self._card(body, "Installation Log", padding=0, expand=True)
 
-        self.log_text = scrolledtext.ScrolledText(log_frame, height=15, font=("Consolas", 9))
+        self.log_text = scrolledtext.ScrolledText(
+            log_frame,
+            height=12,
+            font=("Consolas" if IS_WINDOWS else "TkFixedFont", 9),
+            background=BRAND_NAVY,
+            foreground="#CBD5E1",
+            insertbackground="#CBD5E1",
+            selectbackground=BRAND_ACCENT,
+            relief="flat",
+            borderwidth=0,
+            padx=self._px(10),
+            pady=self._px(8),
+        )
         self.log_text.pack(fill="both", expand=True)
 
-        # Buttons
-        btn_frame = ttk.Frame(root)
-        btn_frame.pack(fill="x", padx=20, pady=(0, 15))
+    def _card(self, parent, title: str, *, padding: int, expand: bool = False) -> ttk.Frame:
+        """A section heading over a white, 1px-bordered panel; returns the panel."""
+        ttk.Label(parent, text=title, style="Section.TLabel").pack(anchor="w", pady=(self._px(8), self._px(4)))
+        border = tk.Frame(parent, background=BRAND_CARD, highlightthickness=1, highlightbackground=BRAND_BORDER)
+        border.pack(fill="both" if expand else "x", expand=expand)
+        inner = ttk.Frame(border, style="Card.TFrame", padding=padding)
+        inner.pack(fill="both", expand=True)
+        return inner
 
-        self.install_btn = ttk.Button(btn_frame, text="Install", command=self._start_install)
-        self.install_btn.pack(side="right", padx=5)
-
-        self.quit_btn = ttk.Button(btn_frame, text="Quit", command=self._quit)
-        self.quit_btn.pack(side="right", padx=5)
+    def _set_status(self, text: str, color: str = BRAND_TEXT) -> None:
+        self.status_var.set(text)
+        ttk.Style(self.root).configure("Status.TLabel", foreground=color)
 
     def _default_install_dir(self) -> str:
         return str(Path.home() / "BFS2")
@@ -4135,6 +4578,11 @@ class InstallerGUI:
     def _log(self, msg: str):
         self.log_text.insert("end", msg + "\n")
         self.log_text.see("end")
+        step = _parse_step_line(msg)
+        if step is not None:
+            index, total, desc = step
+            self.progress.configure(value=100 * (index - 1) / total)
+            self._set_status(f"Step {index} of {total}: {desc}")
         self.root.update_idletasks()
 
     def _log_threadsafe(self, msg: str):
@@ -4147,6 +4595,8 @@ class InstallerGUI:
         self._install_running = True
         self.install_btn.configure(state="disabled")
         self.log_text.delete("1.0", "end")
+        self.progress.configure(value=0)
+        self._set_status("Starting installation...")
 
         installer = BFS2Installer(
             install_dir=self.dir_var.get(),
@@ -4156,6 +4606,7 @@ class InstallerGUI:
             dev=self.dev_var.get(),
             models_path=self.models_var.get().strip() or None,
             log_fn=self._log_threadsafe,
+            shortcuts=self.shortcuts_var.get(),
         )
 
         def _run_install():
@@ -4168,6 +4619,11 @@ class InstallerGUI:
     def _install_done(self, success: bool):
         self._install_running = False
         self.install_btn.configure(state="normal")
+        if success:
+            self.progress.configure(value=100)
+            self._set_status("Installation complete.", BRAND_SUCCESS)
+        else:
+            self._set_status("Installation failed. See the log below for details.", BRAND_ERROR)
         if success:
             messagebox.showinfo("Success", "BFS2 installed successfully!")
         else:
@@ -4209,6 +4665,11 @@ def cli_main():
         "(optional; skipped if not provided)",
     )
     parser.add_argument("--no-gui", action="store_true", help="Run in CLI mode (no GUI)")
+    parser.add_argument(
+        "--no-shortcuts",
+        action="store_true",
+        help="Windows: skip the Desktop and Start Menu shortcuts",
+    )
 
     args = parser.parse_args()
 
@@ -4219,6 +4680,7 @@ def cli_main():
         install_cp3=not args.no_cp3,
         dev=args.dev,
         models_path=args.models_path,
+        shortcuts=not args.no_shortcuts,
     )
     success = installer.run_all()
     sys.exit(0 if success else 1)
@@ -4227,7 +4689,17 @@ def cli_main():
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
+def _close_splash() -> None:
+    """Dismiss the bootloader's splash screen (Windows builds only)."""
+    try:
+        import pyi_splash  # type: ignore[import-not-found]
+    except ImportError:
+        return
+    pyi_splash.close()
+
+
 def main():
+    _close_splash()
     # If --no-gui flag is present, use CLI mode
     if "--no-gui" in sys.argv:
         cli_main()
