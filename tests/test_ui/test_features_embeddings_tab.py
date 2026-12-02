@@ -224,13 +224,13 @@ def test_comma_list_rows_hydrate_as_lists_for_their_multiselects(monkeypatch):
 
     from bfs2.ui.streamlit_app import state as state_mod
 
-    for key in list(st.session_state.keys()):
-        del st.session_state[key]
-    st.session_state["_params_widget_reload_required"] = True  # the sync only runs after a CSV (re)load
+    # A private dict, restored on teardown: clearing the process-wide session_state leaked into later tests.
+    session_state: dict = {"_params_widget_reload_required": True}  # the sync only runs after a CSV (re)load
+    monkeypatch.setattr(st, "session_state", session_state)
     params = {"emb_models": "cd3d, dinov2", "cls_feature_families": "gpu,emb:cd3d"}
     state_mod.sync_widget_state_from_params(params)
-    assert st.session_state["emb_models"] == ["cd3d", "dinov2"]
-    assert st.session_state["cls_feature_families"] == ["gpu", "emb:cd3d"]
+    assert session_state["emb_models"] == ["cd3d", "dinov2"]
+    assert session_state["cls_feature_families"] == ["gpu", "emb:cd3d"]
 
 
 def test_models_token_changes_when_a_config_is_edited_in_place(tmp_path):
