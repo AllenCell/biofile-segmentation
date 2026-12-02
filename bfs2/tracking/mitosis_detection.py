@@ -902,6 +902,93 @@ def _signal_above_background(n: Nucleus) -> float | None:
     return signal if signal > 0 else None
 
 
+def repair_terminal_merge_daughters(tracks: dict, candidates: set[int], *, search_radius: float, z_scale: float) -> int:
+    """Replace a bright neighbour only when a merge-hidden daughter passes division gates.
+
+    This is restricted to an orphan born alongside an already linked sister and
+    then merging into the other assigned daughter. Integrated fluorescence must
+    refute that assigned pair and support the replacement; geometry alone cannot
+    choose among these adjacent nuclei. Ambiguous competing replacements abstain.
+    """
+    from copy import deepcopy
+
+    first = {tid: min(rows, key=lambda n: n.timepoint) for tid, rows in tracks.items() if rows}
+    proposals = []
+    for tid in sorted(candidates):
+        daughter = first.get(tid)
+        if daughter is None or daughter.parent_id is not None or daughter.planar:
+            continue
+        evidence = getattr(max(tracks[tid], key=lambda n: n.timepoint), "terminal_merge", None)
+        if not evidence or evidence["observed_timepoint"] != daughter.timepoint:
+            continue
+        hosts = [
+            n
+            for n in first.values()
+            if n.timepoint == daughter.timepoint and n.label_id == evidence["host_previous_object_id"]
+        ]
+        if len(hosts) != 1 or hosts[0].parent_id not in tracks:
+            continue
+        host = hosts[0]
+        parent_id = host.parent_id
+        mother = max(tracks[parent_id], key=lambda n: n.timepoint)
+        children = mother.children_ids
+        if len(children) != 2 or host.track_id not in children or mother.timepoint != daughter.timepoint - 1:
+            continue
+        sister_id = next(t for t in children if t != host.track_id)
+        sister = first.get(sister_id)
+        if sister is None or sister.timepoint != daughter.timepoint or sister.parent_id != parent_id:
+            continue
+        signals = [_signal_above_background(n) for n in (host, sister, daughter)]
+        sh, ss, sd = signals
+        if sh is None or ss is None or sd is None:
+            continue
+        if (
+            max(sh, ss) / min(sh, ss) <= DIVISION_SISTER_RATIO_MAX
+            or max(sd, ss) / min(sd, ss) > DIVISION_SISTER_RATIO_MAX
+        ):
+            continue
+        # Reuse the normal image, volume and geometry gates on an isolated proposal.
+        history, cont, newborn = deepcopy((sorted(tracks[parent_id], key=lambda n: n.timepoint), sister, daughter))
+        cont.track_id = parent_id
+        cont.parent_id = None
+        for n in history:
+            n.children_ids = []
+        local = {parent_id: [*history, cont], tid: [newborn]}
+        detected = detect_division_by_splitting(
+            [history[-1]],
+            [cont, newborn],
+            local,
+            {},
+            [max(tracks) + 1],
+            search_radius=search_radius,
+            z_scale=z_scale,
+        )
+        if detected == 1 and cont.parent_id == parent_id and newborn.parent_id == parent_id:
+            proposals.append((mother, host, daughter))
+    repaired = 0
+    for mother, host, daughter in proposals:
+        if sum(m.track_id == mother.track_id for m, _, _ in proposals) != 1:
+            continue
+        mother.children_ids = [daughter.track_id if t == host.track_id else t for t in mother.children_ids]
+        host.parent_id = host.parent_object_number = host.parent_image_number = None
+        daughter.parent_id = mother.track_id
+        daughter.parent_object_number = mother.label_id
+        daughter.parent_image_number = mother.timepoint
+        daughter.terminal_merge["parent_repair"] = {
+            "parent_object_id": mother.label_id,
+            "displaced_object_id": host.label_id,
+        }
+        logger.info(
+            "T%s: merge-hidden daughter label %s replaces label %s for parent label %s using fluorescence balance",
+            daughter.timepoint,
+            daughter.label_id,
+            host.label_id,
+            mother.label_id,
+        )
+        repaired += 1
+    return repaired
+
+
 def _division_geometry(mother: Nucleus, cont: Nucleus, newborn: Nucleus, z_scale: float) -> tuple[float, float]:
     """``(centring, along)`` of a candidate division: how far the daughters' midpoint lies
     from ``mother`` (z-scaled pixels), and where ``mother`` projects onto the axis from

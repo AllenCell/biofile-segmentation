@@ -1,0 +1,82 @@
+{
+  "scope": "Every original tracked-mask label in complete T210 and T211 volumes, including every label missing from JSON.",
+  "reconstructed_observations": [
+    {
+      "track_id": 349,
+      "timepoint": 210,
+      "area": 132552,
+      "centroid": [
+        563.616784356328,
+        624.1268935964754,
+        421.2894260365743
+      ],
+      "segmentation_overlaps": {
+        "208": 132552
+      }
+    },
+    {
+      "track_id": 351,
+      "timepoint": 210,
+      "area": 162840,
+      "centroid": [
+        584.4948906902481,
+        452.2316629820683,
+        422.86433308769347
+      ],
+      "segmentation_overlaps": {
+        "206": 162840
+      }
+    },
+    {
+      "track_id": 307,
+      "timepoint": 210,
+      "area": 26288,
+      "centroid": [
+        594.9175289105295,
+        461.51339013998785,
+        473.23341448569687
+      ],
+      "segmentation_overlaps": {
+        "213": 26288
+      }
+    },
+    {
+      "track_id": 307,
+      "timepoint": 211,
+      "area": 30912,
+      "centroid": [
+        596.26966873706,
+        465.33643892339546,
+        477.7116977225673
+      ],
+      "segmentation_overlaps": {
+        "209": 30912
+      }
+    }
+  ],
+  "candidates": {
+    "349": {
+      "status": "segmentation_merge_candidate",
+      "observed_timepoint": 210,
+      "observed_object_id": 208,
+      "merged_timepoint": 211,
+      "merged_object_id": 181,
+      "host_previous_object_id": 182,
+      "observed_overlap_fraction": 0.6631661536604503,
+      "host_overlap_fraction": 0.7151852924145917,
+      "combined_volume_ratio": 0.7662270084387232
+    },
+    "351": {
+      "status": "segmentation_merge_candidate",
+      "observed_timepoint": 210,
+      "observed_object_id": 206,
+      "merged_timepoint": 211,
+      "merged_object_id": 204,
+      "host_previous_object_id": 204,
+      "observed_overlap_fraction": 0.707442888725129,
+      "host_overlap_fraction": 0.8790423839950892,
+      "combined_volume_ratio": 0.9566679716695733
+    }
+  },
+  "track_ids_reviewed": 207
+}

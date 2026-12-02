@@ -184,6 +184,8 @@ class Nucleus:
         # Cut by the edge of the imaged volume: the measured area is then only a
         # lower bound on the nucleus, which the growth gate must not treat as real.
         self.touches_border = False
+        # Evidence of a terminal segmentation fusion; never an inferred parent edge.
+        self.terminal_merge: dict[str, Any] | None = None
         # Intensity statistics of the nucleus's voxels in the matching intensity image, set by
         # extract_nuclei_from_mask when one is supplied; the appearance cost term needs both.
         self.intensity_mean: float | None = None
@@ -2093,6 +2095,7 @@ class NucleusTracker:
         for track_id, nuclei_list in self.tracks.items():
             track_data["tracks"][str(track_id)] = [
                 {
+                    **({"terminal_merge": n.terminal_merge} if getattr(n, "terminal_merge", None) else {}),
                     "timepoint": n.timepoint,
                     "object_id": n.label_id,  # Renamed from label_id for consistency with features
                     "label_id": n.label_id,  # Keep for backwards compatibility

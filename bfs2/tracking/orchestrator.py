@@ -555,11 +555,12 @@ def _run_relabel_jobs(
         after = _relabel_one_tracked_mask(
             path, remap, keep_old_ids, orphan_floor, labels=known, stream_to_file=stream_to_file
         )
-        if labels_by_tp is not None and tp is not None:
-            if after is None:
+        if after is None:
+            if labels_by_tp is not None and tp is not None:
                 labels_by_tp.pop(tp, None)
-            else:
-                labels_by_tp[tp] = after
+            raise RuntimeError(f"Failed to relabel tracked mask {path}; final export aborted")
+        if labels_by_tp is not None and tp is not None:
+            labels_by_tp[tp] = after
 
     # Files are independent, and decode / LUT / zstd each release the GIL for most of
     # their time, so they run side by side. Measured on the AICS61 series the sequential
@@ -708,6 +709,61 @@ def _apply_tracked_mask_corrections(
             jobs.append((tracked_path, corrections[int(m_tp.group(1))], int(m_tp.group(1))))
     _run_relabel_jobs(jobs, None, 0, max_workers, labels_by_tp, stream_to_file)
     return len(jobs)
+
+
+def _reconcile_final_masks(
+    directory, tracks, written_labels, file_list, complete, *, stream_to_file=False, failed_timepoints=()
+):
+    """Remove excluded IDs and reject missing observations before publishing metadata."""
+    (directory / "tracking_mask_consistency.json").unlink(missing_ok=True)
+    if not complete:
+        raise RuntimeError("Cannot export consistent tracking: tracked-mask series is incomplete")
+    expected = {int(tp): set() for _, tp in file_list if tp not in failed_timepoints}
+    for tid, points in tracks.items():
+        for n in points:
+            expected.setdefault(int(n.timepoint), set()).add(int(tid))
+    paths = {}
+    for path in directory.glob("*_tracked.tif*"):
+        match = re.search(r"_T(\d+)", path.stem)
+        if match:
+            paths[int(match.group(1))] = path
+    corrections = {}
+    audit = []
+    for tp, ids in expected.items():
+        if tp not in paths:
+            raise RuntimeError(f"Missing tracked mask at T{tp}")
+        present = written_labels.get(tp)
+        if present is None:
+            stack = strip_stack(paths[tp])
+            present = _tracked_labels(stack) if stack is not None else np.unique(read_tiff_volume(paths[tp]))
+        present = set(map(int, present)) - {0}
+        missing = ids - present
+        if missing:
+            raise RuntimeError(f"Tracked-mask/JSON mismatch at T{tp}: missing IDs {sorted(missing)}")
+        excluded = present - ids
+        if excluded:
+            corrections[tp] = dict.fromkeys(excluded, 0)
+            audit.append({"timepoint": tp, "excluded_track_ids": sorted(excluded)})
+    if corrections:
+        _apply_tracked_mask_corrections(
+            directory, corrections, labels_by_tp=written_labels, stream_to_file=stream_to_file
+        )
+        for tp in corrections:
+            actual = written_labels.get(tp)
+            if actual is None or set(map(int, actual)) != expected[tp]:
+                raise RuntimeError(f"Tracked-mask reconciliation failed at T{tp}")
+    (directory / "tracking_mask_consistency.json").write_text(
+        json.dumps(
+            {
+                "status": "incomplete" if failed_timepoints else "verified",
+                "labels_consistent": True,
+                "failed_timepoints": list(failed_timepoints),
+                "frames": len(expected),
+                "excluded_labels": audit,
+            },
+            indent=2,
+        )
+    )
 
 
 def _compose_remaps(base: dict[int, int], extra: dict[int, int]) -> dict[int, int]:
@@ -1224,14 +1280,15 @@ def process_position_group(
 
     written_labels: dict[int, np.ndarray] = {}
 
-    def _tracked_planes(tp_commit: int, commit_mask) -> SparsePlanes | StreamedPlanes | None:
-        """The frame's tracked mask (track ids) as planes for the writer, in the dtype it is saved in; None without nuclei.
+    def _tracked_planes(tp_commit: int, commit_mask) -> SparsePlanes | StreamedPlanes:
+        """The frame's tracked mask (track ids) as planes for the writer, in the dtype it is saved in.
 
         An out-of-core frame (``FrameTables``) is relabelled from its file a slab at a time (``StreamedPlanes``).
+        A frame with no tracked nuclei is still written, all zero: the series must hold one file per timepoint.
         """
         lut = tracker.tracked_mask_lut(tp_commit, commit_mask)
         if lut is None:
-            return None
+            lut = np.zeros(int(commit_mask.max()) + 1, dtype=np.uint16)
         planes: Any = StreamedPlanes if isinstance(commit_mask, FrameTables) else SparsePlanes
         sparse = commit_mask if isinstance(commit_mask, FrameTables) else as_sparse(commit_mask)
         if lut.dtype == np.uint16:  # every id the frame can hold fits, so the frame is saved as uint16
@@ -1659,7 +1716,7 @@ def process_position_group(
                 if commit_mask is not None:
                     tracked_planes = _tracked_planes(tp_commit, commit_mask)
 
-                    if write_outputs and save_tracked_masks and tracked_planes is not None and tifffile is not None:
+                    if write_outputs and save_tracked_masks and tifffile is not None:
                         # Generate output filename
                         try:
                             commit_path = next(fp for fp, tp in file_list if tp == tp_commit)
@@ -1749,7 +1806,7 @@ def process_position_group(
                     if commit_mask is not None:
                         tracked_planes = _tracked_planes(tp_commit, commit_mask)
 
-                        if write_outputs and save_tracked_masks and tracked_planes is not None and tifffile is not None:
+                        if write_outputs and save_tracked_masks and tifffile is not None:
                             base_name = Path(commit_path).stem
                             if base_name.endswith("_cp_masks"):
                                 tracked_base_name = base_name[:-9] + "_tracked"
@@ -2021,6 +2078,37 @@ def process_position_group(
                 logger.warning(f"Merge-hidden rejoin failed: {e}")
                 logger.debug(traceback.format_exc())
 
+    # A short observation can end because segmentation fused it into a neighbour.
+    # Preserve evidence before either length-based cleanup can erase that history.
+    from .terminal_merge import find_terminal_merges
+
+    merge_min_length = max(flt_min_len, _flt_int("min_daughter_track_length", 2) if enable_mitosis else 1)
+    evidence_files = [(path, tp) for path, tp in file_list if tp not in failed_timepoints]
+    terminal_merges = {}
+    if write_outputs:
+        try:
+            terminal_merges = find_terminal_merges(tracker.tracks, evidence_files, merge_min_length)
+        except Exception as e:
+            logger.warning(f"Terminal-merge detection failed; no short tracks are protected from cleanup: {e}")
+            logger.debug(traceback.format_exc())
+    for tid, evidence in terminal_merges.items():
+        max(tracker.tracks[tid], key=lambda n: n.timepoint).terminal_merge = evidence
+
+    if enable_mitosis and terminal_merges:
+        from .mitosis_detection import repair_terminal_merge_daughters
+
+        # Optional: a failed repair keeps the detected evidence, so cleanup still protects those daughters.
+        try:
+            repair_terminal_merge_daughters(
+                tracker.tracks,
+                set(terminal_merges),
+                search_radius=tracker.search_radius,
+                z_scale=tracker.z_scale,
+            )
+        except Exception as e:
+            logger.warning(f"Terminal-merge daughter repair failed; detected merge evidence is kept: {e}")
+            logger.debug(traceback.format_exc())
+
     # Post-tracking mitosis cleanup
     if enable_mitosis:
         try:
@@ -2029,6 +2117,7 @@ def process_position_group(
             birth_order_raw = params.get("track_division_birth_order", False)
             cleanup_stats = clean_mitotic_lineages(
                 tracks_dict=tracker.tracks,
+                terminal_merge_candidates=set(terminal_merges),
                 min_daughter_track_length=int(params.get("min_daughter_track_length", 2)),
                 max_daughters_per_parent=2,
                 min_daughter_volume_um3=min_volume_um3,
@@ -2135,9 +2224,8 @@ def process_position_group(
 
     # WPS-H7: track quality post-filters. Runs AFTER mitosis cleanup (so the
     # division-artifact gate sees the cleaned lineage) and BEFORE statistics are
-    # computed (so stats/tracking_data.json reflect the filtered set). NOTE: the
-    # per-timepoint tracked-mask TIFFs were already written earlier in this loop,
-    # so they are NOT retroactively filtered — this affects analysis tables only.
+    # computed (so stats/tracking_data.json reflect the filtered set). The final
+    # export reconciliation below removes excluded labels from the written masks.
     # The whole block is skipped unless at least one gate is enabled, so it is a
     # true no-op at disabled defaults.
     if write_outputs and any_filter_enabled and tracker.tracks:
@@ -2160,6 +2248,7 @@ def process_position_group(
                 tracker.tracks,
                 image_shape=image_shape,
                 min_track_length=flt_min_len,
+                terminal_merge_candidates=set(terminal_merges),
                 max_track_length=flt_max_len,
                 min_displacement=flt_min_disp,
                 max_displacement=flt_max_disp,
@@ -2204,14 +2293,10 @@ def process_position_group(
                 )
 
     if pending_relabels:
-        try:
-            n_files = _apply_tracked_mask_corrections(
-                position_output_dir, pending_relabels, labels_by_tp=written_labels, stream_to_file=track_ooc
-            )
-            logger.info("Relabeled %d tracked mask(s) for every rename made after their frame was written", n_files)
-        except Exception as e:
-            logger.warning(f"Relabeling tracked masks after lineage corrections failed: {e}")
-            logger.debug(traceback.format_exc())
+        n_files = _apply_tracked_mask_corrections(
+            position_output_dir, pending_relabels, labels_by_tp=written_labels, stream_to_file=track_ooc
+        )
+        logger.info("Relabeled %d tracked mask(s) for every rename made after their frame was written", n_files)
 
     # Compact the ids once every deletion has happened -- mitosis rewiring,
     # fragment correction, the continuation merge and the quality filters all
@@ -2257,8 +2342,7 @@ def process_position_group(
                         )
                         tracker.tracks = apply_track_id_remap(tracker.tracks, {v: k for k, v in id_remap.items()})
         except Exception as e:
-            logger.warning(f"Track-id compaction failed: {e}")
-            logger.debug(traceback.format_exc())
+            raise RuntimeError("Track-id compaction failed; final export aborted") from e
 
     # A curated lineage replaces the tracker's, last of all, so every output below -- statistics,
     # tracking_data.json, the LUT and the GEFF -- is written from it by the usual writers. Never on
@@ -2275,6 +2359,18 @@ def process_position_group(
             masks_complete=tracked_masks_complete,
             written_labels=written_labels,
             stream_to_file=track_ooc,
+        )
+
+    # Reconcile after every rename/override, before publishing final metadata.
+    if writes_tracked_masks:
+        _reconcile_final_masks(
+            position_output_dir,
+            tracker.tracks,
+            written_labels,
+            file_list,
+            tracked_masks_complete,
+            stream_to_file=track_ooc,
+            failed_timepoints=failed_timepoints,
         )
 
     # Get statistics
