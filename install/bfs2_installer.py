@@ -476,8 +476,11 @@ FREETHREADED_WHEELS: dict[str, dict[str, object]] = {
 #   - Linux 3.14t: triton cp314t ships on PyPI — no action.
 TRITON_WINDOWS_VERSION = "3.9.0.post30"
 TRITON_CP314T_SHA256: dict[str, str] = {
-    # PENDING: build-freethreaded-wheels.yml (only=triton-windows, run 40924208284).
-    "win_amd64": "",
+    # build-freethreaded-wheels.yml (only=triton-windows, run 40924208284). Verified on
+    # native Windows 3.14t with torch 2.15.0+cu134: a triton.jit kernel and a
+    # torch.compile (inductor) graph both ran on GPU and matched eager. Unpinned, it
+    # broke every Windows installer build since v2.39.0: the staging SHA gate refused it.
+    "win_amd64": "6c970aeb3f3696df5f57dd6e17056c0fc61f7ea19aa8655bbacab773f7858787",
 }
 
 # TensorRT optimization stack — onnx + tensorrt. Always installed on GPU

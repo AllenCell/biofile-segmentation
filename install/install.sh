@@ -590,13 +590,16 @@ if [ "$ACTUAL_PY_MINOR" = "3.14" ] || [ "$ACTUAL_PY_MINOR" = "3.14t" ]; then
         exit 1
     elif [ -n "$pylibczirw_plat" ]; then
         pylibczirw_url="${BFS_PYLIBCZIRW_CP314_RELEASE}/pylibczirw-${BFS_PYLIBCZIRW_CP314_VERSION}-cp314-${pylibczirw_abi}-${pylibczirw_plat}.whl"
-        # Portable mktemp: GNU and BSD/macOS both accept an explicit path
-        # template with trailing X's. `-t` is deprecated on GNU and treats
-        # the arg as a prefix on BSD (dropping the .whl extension).
-        tmp_wheel=$(mktemp "${TMPDIR:-/tmp}/pylibczirw_${pylibczirw_abi}.XXXXXX.whl")
+        # A temp DIRECTORY holding the wheel under its real filename: uv parses the
+        # name for version and tags, so a mktemp-suffixed file ("pylibczirw_cp314.
+        # XXXXXX.whl") is rejected ("Must have a version") and the install exits.
+        # Same pattern as install_verified_wheel. Positional template, not -t
+        # (BSD reads -t as a prefix).
+        pylibczirw_tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/pylibczirw_${pylibczirw_abi}.XXXXXX")
+        tmp_wheel="${pylibczirw_tmp_dir}/$(basename "$pylibczirw_url")"
         echo -e "${BLUE}  Pre-installing pylibCZIrw ${BFS_PYLIBCZIRW_CP314_VERSION} (${pylibczirw_abi} wheel from fork)...${NC}"
         if ! curl -sSfL "$pylibczirw_url" -o "$tmp_wheel"; then
-            rm -f "$tmp_wheel"
+            rm -rf "$pylibczirw_tmp_dir"
             echo -e "${RED}  ERROR: pylibCZIrw ${pylibczirw_abi} wheel download failed (url: $pylibczirw_url)${NC}"
             exit 1
         fi
@@ -607,7 +610,7 @@ if [ "$ACTUAL_PY_MINOR" = "3.14" ] || [ "$ACTUAL_PY_MINOR" = "3.14t" ]; then
             actual_sha=$(shasum -a 256 "$tmp_wheel" | awk '{print $1}')
         fi
         if [ "$actual_sha" != "$expected_sha" ]; then
-            rm -f "$tmp_wheel"
+            rm -rf "$pylibczirw_tmp_dir"
             echo -e "${RED}  ERROR: pylibCZIrw ${pylibczirw_abi} SHA256 mismatch — refusing to install.${NC}"
             echo -e "${RED}    Expected: $expected_sha${NC}"
             echo -e "${RED}    Actual:   $actual_sha${NC}"
@@ -615,11 +618,11 @@ if [ "$ACTUAL_PY_MINOR" = "3.14" ] || [ "$ACTUAL_PY_MINOR" = "3.14t" ]; then
         fi
         echo -e "${GREEN}  SHA256 verified${NC}"
         if ! uv pip install "$tmp_wheel"; then
-            rm -f "$tmp_wheel"
+            rm -rf "$pylibczirw_tmp_dir"
             echo -e "${RED}  ERROR: pylibCZIrw ${pylibczirw_abi} pre-install failed${NC}"
             exit 1
         fi
-        rm -f "$tmp_wheel"
+        rm -rf "$pylibczirw_tmp_dir"
     fi
 fi
 

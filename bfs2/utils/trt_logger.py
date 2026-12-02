@@ -20,7 +20,9 @@ def get_trt_logger() -> Any:
     global _logger
     with _lock:
         if _logger is None:
-            import tensorrt as trt
+            from bfs2.utils.trt_import import import_tensorrt
+
+            trt = import_tensorrt()
 
             _logger = trt.Logger(trt.Logger.WARNING)
         return _logger

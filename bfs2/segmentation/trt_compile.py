@@ -436,7 +436,9 @@ class TRTEngineModule(nn.Module):
 
     def __init__(self, plan_path: str | Path, device: torch.device):
         super().__init__()
-        import tensorrt as trt
+        from bfs2.utils.trt_import import import_tensorrt
+
+        trt = import_tensorrt()
 
         self._device = device
         from bfs2.utils.trt_logger import get_trt_logger
@@ -703,7 +705,9 @@ def _build_trt_engine(
     TensorRT 11 (the flag is kept as a deprecated no-op) and is set explicitly so the
     same graph is not silently re-typed by an older TensorRT.
     """
-    import tensorrt as trt
+    from bfs2.utils.trt_import import import_tensorrt
+
+    trt = import_tensorrt()
 
     from bfs2.utils.trt_cache import build_with_timing_cache
     from bfs2.utils.trt_logger import get_trt_logger
@@ -959,7 +963,9 @@ def compile_model_trt(
         bsize = auto_bsize if bsize is None else bsize
         in_channels = auto_channels if in_channels is None else in_channels
     try:
-        import tensorrt as trt  # noqa: F401
+        from bfs2.utils.trt_import import import_tensorrt
+
+        import_tensorrt()
     except ImportError as exc:
         warn_trt_unavailable_once(f"cannot import tensorrt ({type(exc).__name__}: {exc})")
         return model
