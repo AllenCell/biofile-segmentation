@@ -20,7 +20,11 @@ jobs:
     name: Sync dependency files on main
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # Was 5. Regenerating THIRD_PARTY_NOTICES.md unpacks the Windows lock's GPU
+    # stack: measured 45 s and ~4.8 GB on a fresh cache (2026-09-27). Hosted
+    # runners download slower, so this is a cap with headroom, not the expected
+    # time -- and the regeneration only runs when --check says the lock moved.
+    timeout-minutes: 20
     permissions:
       contents: write
 
@@ -39,11 +43,27 @@ jobs:
       - name: Run dependency sync
         run: python scripts/sync_deps.py
 
+      - name: Regenerate third-party notices if the Windows lock moved
+        run: |
+          # THIRD_PARTY_NOTICES.md must describe the lock committed beside it, and
+          # Lint's --check enforces that on every PR. Regenerate only when --check
+          # says it no longer does: unpacking the lock's GPU stack is several GB.
+          #
+          # If regeneration fails this step fails, and the job pushes NOTHING --
+          # not even the regenerated locks. A new lock committed without its
+          # notice would fail every open PR's Lint until someone intervened, so a
+          # transient failure here must leave main exactly as it was. The final
+          # --check proves the pair is consistent before anything is committed.
+          if ! python scripts/generate_third_party_notices.py --check; then
+            python scripts/generate_third_party_notices.py --from-lock
+            python scripts/generate_third_party_notices.py --check
+          fi
+
       - name: Check for changes
         id: changes
         run: |
-          git status --short --untracked-files=all install/environments install/requirements install/fork_wheel_pins.sh
-          if git status --porcelain --untracked-files=all -- install/environments/ install/requirements/ install/fork_wheel_pins.sh | grep -q .; then
+          git status --short --untracked-files=all install/environments install/requirements install/fork_wheel_pins.sh THIRD_PARTY_NOTICES.md
+          if git status --porcelain --untracked-files=all -- install/environments/ install/requirements/ install/fork_wheel_pins.sh THIRD_PARTY_NOTICES.md | grep -q .; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -54,8 +74,8 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add install/environments/ install/requirements/ install/fork_wheel_pins.sh
-          git commit -m "chore: sync dependency files from pyproject.toml"
+          git add install/environments/ install/requirements/ install/fork_wheel_pins.sh THIRD_PARTY_NOTICES.md
+          git commit -m "chore: sync dependency files and third-party notices from pyproject.toml"
           git push
 
   # Pre-merge: when Dependabot bumps a pin in pyproject.toml it does NOT

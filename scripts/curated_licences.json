@@ -15,18 +15,34 @@
     "",
     "A curated entry NEVER overrides a package's own declaration -- it applies",
     "only where the metadata is silent. Verify against the package's own",
-    "LICENSE file, not a summary, and paste the URL you actually read."
+    "LICENSE file, not a summary, and paste the URL you actually read.",
+    "",
+    "Cite the LICENSE at the pinned release's TAG, not at main: main can relicense",
+    "after the release this entry describes. Where a project publishes no tags, cite",
+    "the exact PyPI release whose artifact carries the licence file."
   ],
+  "clr-loader==0.3.1": {
+    "license": "MIT",
+    "source": "https://github.com/pythonnet/clr-loader/blob/v0.3.1/LICENSE"
+  },
   "cp_measure==0.2.0": {
     "license": "MIT",
-    "source": "https://github.com/afermg/cp_measure/blob/main/LICENSE"
+    "source": "https://github.com/afermg/cp_measure/blob/v0.2.0/LICENSE"
+  },
+  "kaleido==1.4.0": {
+    "license": "MIT",
+    "source": "https://github.com/plotly/Kaleido/blob/v1.4.0/LICENSE"
+  },
+  "logistro==2.0.1": {
+    "license": "MIT",
+    "source": "https://github.com/geopozo/logistro/blob/v2.0.1/LICENSE"
   },
   "nellie==1.0.4": {
     "license": "CC-BY-4.0",
-    "source": "https://github.com/aelefebv/nellie/blob/main/LICENSE"
+    "source": "https://github.com/aelefebv/nellie/blob/v1.0.4/LICENSE"
   },
   "segment-anything==1.0": {
     "license": "Apache-2.0",
-    "source": "https://github.com/facebookresearch/segment-anything/blob/main/LICENSE"
+    "source": "https://pypi.org/project/segment-anything/1.0/"
   }
 }

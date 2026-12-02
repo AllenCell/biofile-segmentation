@@ -152,6 +152,16 @@ jobs:
         # manually (or by a scheduled job) — see scripts/sync_deps.py.
         python scripts/sync_deps.py --check --skip-locks
 
+    - name: Verify third-party notices match the Windows lock
+      run: |
+        # Offline and deterministic: compares the pin set THIRD_PARTY_NOTICES.md
+        # recorded when it was generated against install/requirements/locked/
+        # py313-windows.txt as committed. No live resolve, for the reason above.
+        # sync-main regenerates the notice in the same commit as the locks, so
+        # this fails only when a PR edits the lock without regenerating the
+        # notice -- the failure prints the exact command.
+        python scripts/generate_third_party_notices.py --check
+
     - name: Run ruff linter
       run: ruff check bfs2/ --output-format=github
 

@@ -233,6 +233,19 @@ each worker reported the incident.
   then the full `git diff`) and verify only the assigned changes are present**; drop any leftover
   stash entries only after checking their content equals what was committed.
 
+### To read another ref's file, `git show <ref>:<path>` -- never `git checkout <ref> -- .`
+`git checkout <ref> -- <pathspec>` is not a read: it overwrites the working tree with `<ref>`'s
+version of every matching path **and stages the result**. With `.` as the pathspec, that is the
+whole tree. It was run once to "look at main" from inside a developer's feature-branch checkout:
+161 files (121 modified, 40 added) were silently replaced by main's versions and staged, on a
+branch whose HEAD never moved -- so `git log` looked fine, and the checkout had been reported clean
+minutes earlier. Recovered only because every changed path was verified byte-identical to main
+before `git reset --hard HEAD`; had any held uncommitted work, it would have been gone.
+- **Read with `git show <ref>:<path>`, `git diff <ref> -- <path>` or `git grep <pat> <ref>`** --
+  none of them touch the working tree or the index.
+- **Do edits in a worktree** (`git worktree add <scratch> -b <type>/<name> origin/main`), never in
+  the checkout the user is working in.
+
 ### `import bfs2` can resolve to a DIFFERENT checkout — verify it before trusting any measurement (CRITICAL)
 The `bfs2` conda env has an **editable** install whose `.pth` points at whichever clone was
 `pip install -e`'d, not necessarily the one you are editing. `import bfs2` from any cwd outside the
