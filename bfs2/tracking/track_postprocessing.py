@@ -355,6 +355,7 @@ def filter_tracks_by_rules(
     remove_division_artifacts: bool,
     n_timepoints: int,
     edge_margin_vox: float = 0.0,
+    series_bounds: tuple[int, int] | None = None,
 ) -> tuple[dict, dict]:
     """Quality-filter tracks in-memory. Returns ``(kept_tracks, removed_counts)``.
 
@@ -389,6 +390,9 @@ def filter_tracks_by_rules(
         Count of distinct frames in this group (for the incomplete gate).
     edge_margin_vox : float, optional
         Voxel band from any border that counts as edge, by default 0.0.
+    series_bounds : tuple[int, int], optional
+        First and last timepoint of the recording, for the boundary exemption of the
+        length gate; by default the earliest and latest detection.
 
     Returns
     -------
@@ -419,6 +423,12 @@ def filter_tracks_by_rules(
     else:
         z_max = y_max = x_max = 1
 
+    if series_bounds is not None:
+        series_start, series_end = int(series_bounds[0]), int(series_bounds[1])
+    else:
+        all_tps = [int(n.timepoint) for ns in tracks.values() for n in ns]
+        series_start, series_end = (min(all_tps), max(all_tps)) if all_tps else (0, 0)
+
     kept: dict = {}
     for tid, nuclei in tracks.items():
         if not nuclei:
@@ -428,9 +438,17 @@ def filter_tracks_by_rules(
         start_tp, end_tp = tps[0], tps[-1]
         length = len(pts)  # observed (non-gap) frames
         span = end_tp - start_tp + 1  # frames covered including gaps
+        # A division cut short by the series boundary: a parent already in mitosis when
+        # the recording starts, or a daughter born in its last frames. It is short because
+        # the acquisition is, and dropping it orphans the division's other half (AICS61:
+        # 124 at T100 and 77 at T100-T101 divided into 139/140 and 141/142, and both
+        # daughters became parentless tracks).
+        truncated_lineage = (start_tp == series_start and any(getattr(p, "children_ids", None) for p in pts)) or (
+            end_tp == series_end and getattr(pts[0], "parent_id", None)
+        )
 
         # --- length gates ---
-        if min_track_length > 1 and length < min_track_length:
+        if min_track_length > 1 and length < min_track_length and not truncated_lineage:
             counts["short"] += 1
             continue
         if max_track_length > 0 and length > max_track_length:
@@ -460,7 +478,9 @@ def filter_tracks_by_rules(
 
         # --- gap fraction: (span - observed) / span ---
         if 0.0 <= max_gap_fraction < 1.0 and span > 0:
-            gap_frac = (span - length) / span
+            # Frames a nucleus spent inside a neighbour's merged label are not gaps.
+            hidden = sum(int(getattr(p, "hidden_before", 0) or 0) for p in pts)
+            gap_frac = (span - length - hidden) / span
             if gap_frac > max_gap_fraction:
                 counts["gappy"] += 1
                 continue

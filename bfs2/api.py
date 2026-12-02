@@ -1459,17 +1459,30 @@ def _bead_targets_for_group(tracks_dir, group_result, group_params, request):
     # applied after division recovery in pass 2.
     from concurrent.futures import ThreadPoolExecutor as _Pool
 
-    from .tracking.bead_filter import division_children, label_percentiles, plan_bead_split_divisions
+    from .tracking.bead_filter import (
+        BEAD_SPLIT_WINDOW,
+        bead_lineage_candidates,
+        division_children,
+        label_percentiles,
+        plan_bead_hidden_lineage,
+        plan_bead_split_divisions,
+    )
 
     by_tp: dict[int, dict[int, tuple[tuple[float, ...], int]]] = {}
-    for firsts in division_children(tracks).values():
-        for d in firsts:
+    for heads in division_children(tracks, BEAD_SPLIT_WINDOW).values():
+        for d in (d for h in heads for d in h):
             tp = int(d["timepoint"])
             if tp in masks_by_tp and tp in images_by_tp:
                 by_tp.setdefault(tp, {})[int(d["label_id"])] = (
                     tuple(float(c) for c in d["centroid"][:3]),
                     int(d["area"]),
                 )
+    # ...and the lineage a bead hid (a handoff, or a division with a bead-fused daughter),
+    # measured in the same sweep.
+    scale_um = (voxel_z_um, voxel_xy_um, voxel_xy_um)
+    for tp, labels in bead_lineage_candidates(tracks, scale_um).items():
+        if tp in masks_by_tp and tp in images_by_tp:
+            by_tp.setdefault(tp, {}).update(labels)
     with _Pool(max_workers=4) as pool:
         measured = pool.map(
             lambda tp: (tp, label_percentiles(masks_by_tp[tp], images_by_tp[tp], by_tp[tp])), sorted(by_tp)
@@ -1479,6 +1492,20 @@ def _bead_targets_for_group(tracks_dir, group_result, group_params, request):
         tracks, child_p99, min_intensity=min_intensity, voxel_volume_um3=voxel_volume_um3, max_volume_um3=bead_max_um3
     )
     group_params["_bead_split_children"] = bead_split
+    hidden = plan_bead_hidden_lineage(
+        tracks,
+        child_p99,
+        min_intensity=min_intensity,
+        scale_um=scale_um,
+        voxel_volume_um3=voxel_volume_um3,
+        max_volume_um3=bead_max_um3,
+    )
+    group_params["_bead_hidden_lineage"] = hidden
+    log.info(
+        "[bead-filter] %d handoff(s) and %d division(s) hidden by a bead",
+        sum(e["kind"] == "handoff" for e in hidden),
+        sum(e["kind"] == "division" for e in hidden),
+    )
     log.info(
         "[bead-filter] %d division(s) are a bead separating from a nucleus (of %d measured)",
         sum(len(v) for v in bead_split.values()),
@@ -1678,7 +1705,15 @@ def corrective_passes_enabled(request) -> bool:
 
 
 def _apply_corrective_passes(
-    result, tracks_dir, group_params, request, run_group, planners=None, *, pass_one_wrote_masks=True
+    result,
+    tracks_dir,
+    group_params,
+    request,
+    run_group,
+    planners=None,
+    *,
+    pass_one_wrote_masks=True,
+    pass_one_held_back=False,
 ):
     """Re-track this group once per enabled corrective pass, accumulating targets.
 
@@ -1723,14 +1758,17 @@ def _apply_corrective_passes(
             continue
         if targets:
             carried[stage] = targets
-    # A bead-split plan and retained fiducials ride in group_params, not in the targets:
-    # both are only honoured by pass 2 (pass 1 ran before planning), so both need it.
-    if not carried and not group_params.get("_bead_split_children") and not group_params.get("_bead_fiducial_labels"):
+    # Bead-split and hidden-lineage plans and retained fiducials ride in group_params, not in
+    # the targets: all are only honoured by pass 2 (pass 1 ran before planning), so all need it.
+    if not carried and not any(
+        group_params.get(k) for k in ("_bead_split_children", "_bead_hidden_lineage", "_bead_fiducial_labels")
+    ):
         # Pass 1 skips the tracked masks whenever a corrective pass is expected, since
         # pass 2 rewrites every one of them. When every plan comes back empty there is no
         # pass 2 to write them, so run it anyway with no targets: same masks, same tracker,
-        # the same output a single pass would have produced.
-        return result if pass_one_wrote_masks else run_group()
+        # the same output a single pass would have produced. Likewise when pass 1 held
+        # edits back for the planners: its result lacks them.
+        return result if pass_one_wrote_masks and not pass_one_held_back else run_group()
     return run_group(**carried)
 
 
@@ -2090,9 +2128,14 @@ def run_tracking(
                         skip_pass_one_masks = (
                             corrective_passes_enabled(request) and _resolve_mask_flags(group_params)[0]
                         )
-                        pass_one_params = (
-                            dict(group_params, save_tracked_masks=False) if skip_pass_one_masks else group_params
-                        )
+                        # Every pass 1 of a corrective run is a planning pass, whatever the
+                        # mask flag: ``_planning_pass`` holds back the edits that would hide
+                        # from the planners the very events pass 2 corrects (a merge-hidden
+                        # rejoin), so that pass 1 is never the final result.
+                        planning_pass = corrective_passes_enabled(request)
+                        pass_one_params = dict(group_params, _planning_pass=True) if planning_pass else group_params
+                        if skip_pass_one_masks:
+                            pass_one_params["save_tracked_masks"] = False
                         result = process_position_group(
                             position_key=position_key,
                             file_list=file_list,
@@ -2118,6 +2161,7 @@ def run_tracking(
                                 **targets,
                             ),
                             pass_one_wrote_masks=not skip_pass_one_masks,
+                            pass_one_held_back=planning_pass,
                         )
 
                 completed_groups = 0

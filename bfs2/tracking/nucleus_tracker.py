@@ -132,6 +132,9 @@ class Nucleus:
         # Frame-to-frame parent linkage (CellProfiler compatible)
         self.parent_object_number: int | None = None  # label_id in previous frame
         self.parent_image_number: int | None = None  # timepoint of parent
+        # Frames this nucleus spent inside a neighbour's merged label just before this
+        # detection (set by rejoin_merge_hidden_tracks); the gap gate does not count them.
+        self.hidden_before: int = 0
 
         # Per-frame trajectory (3D) - computed by GPU batch after tracking
         self.trajectory_x: float | None = None

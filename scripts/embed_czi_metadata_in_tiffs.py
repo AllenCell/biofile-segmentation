@@ -857,7 +857,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--backup-dir",
         type=Path,
-        help="Where to save each file's previous OME-XML (default: <tiff-dir>/.ome_xml_backup)",
+        help=(
+            "Where to save each file's previous OME-XML "
+            "(default: <out-dir>/.ome_xml_backup with --out-dir, else <tiff-dir>/.ome_xml_backup)"
+        ),
     )
     parser.add_argument(
         "--out-dir", type=Path, help="Copy each TIFF here and patch the copy, leaving the source untouched"

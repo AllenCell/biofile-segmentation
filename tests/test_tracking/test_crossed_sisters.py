@@ -1,0 +1,111 @@
+"""Two neighbours dividing in the same frame, with their daughters crossed.
+
+AICS61 at T182: 71 (719 um3) was linked to 271 and 268 while its own second daughter 269
+was left parentless, and 268 was the daughter of 88 (906 um3), which the tracker carried on
+as a plain continuation into its other daughter. Positions below are those events' own
+(voxel = 1 um here, so the geometry reads directly in um).
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from bfs2.tracking.mitosis_detection import repair_crossed_sisters
+from bfs2.tracking.nucleus_tracker import Nucleus
+
+
+def _n(tid, tp, um3, at, parent=None, kids=()):
+    n = Nucleus(label_id=tid * 1000 + tp, mask=None, timepoint=tp, centroid=at, area=int(um3))
+    n.track_id, n.parent_id, n.children_ids, n.volume_um3 = tid, parent, list(kids), float(um3)
+    return n
+
+
+def _scene(claimer_drop=474.0):
+    p71, p88 = (0.0, 0.0, 0.0), (0.0, -10.0, 0.0)
+    return {
+        71: [_n(71, 180, 740, p71), _n(71, 181, 719, p71, kids=[271, 268])],
+        88: [_n(88, 181, 906, p88), _n(88, 182, claimer_drop, (0.0, -10.0, 3.8)), _n(88, 183, 480, (0.0, -10.0, 3.8))],
+        271: [_n(271, 182, 413, (-4.0, 3.0, -3.0), parent=71), _n(271, 183, 420, (-4.0, 3.0, -3.0))],
+        268: [_n(268, 182, 469, (0.0, -10.0, -3.8), parent=71), _n(268, 183, 480, (0.0, -10.0, -3.8))],
+        269: [_n(269, 182, 378, (4.0, -3.0, 3.0)), _n(269, 183, 390, (4.0, -3.0, 3.0))],
+    }
+
+
+def _run(tracks):
+    return repair_crossed_sisters(tracks, voxel_xy_um=1.0, voxel_z_um=1.0, next_track_id=900)
+
+
+def _kids(tracks, tid):
+    return sorted(k for n in tracks[tid] for k in n.children_ids)
+
+
+@pytest.mark.unit
+def test_crossed_sisters_are_given_back_to_their_own_parents():
+    tracks = _scene()
+    assert _run(tracks) == [(88, 900, 182)]
+    assert _kids(tracks, 71) == [269, 271]
+    assert _kids(tracks, 88) == [268, 900]
+    assert tracks[269][0].parent_id == 71 and tracks[268][0].parent_id == 88 and tracks[900][0].parent_id == 88
+    assert [n.timepoint for n in tracks[88]] == [181]
+
+
+@pytest.mark.unit
+def test_no_neighbour_to_claim_the_daughter_leaves_the_division_alone():
+    """Without a neighbour that lost the stolen daughter's volume, 268 cannot be placed."""
+    tracks = _scene(claimer_drop=880.0)
+    assert _run(tracks) == []
+    assert _kids(tracks, 71) == [268, 271]
+    assert tracks[269][0].parent_id is None
+
+
+@pytest.mark.unit
+def test_detections_the_parent_kept_after_its_division_become_their_own_track():
+    """71 had picked up a bead at T185-T186, after its daughters were born."""
+    tracks = _scene()
+    tracks[71].append(_n(71, 185, 336, (6.0, -2.0, -3.0)))
+    assert _run(tracks) == [(88, 900, 182), (71, 901, 182)]
+    assert [n.timepoint for n in tracks[71]] == [180, 181]
+    assert [n.timepoint for n in tracks[901]] == [185] and tracks[901][0].parent_id is None
+
+
+def _rival(keep_z=8.0):
+    """A second division at T181, 50 -> {251, 252}, whose daughter 251 also pairs with orphan 269.
+
+    251 + 269 centre 0.5 um from 50 (``keep_z=8``) against 0 um for 271 + 269 around 71, and
+    252 is the volume neighbour 60 lost at T182, just as 268 is 88's. ``keep_z=9`` makes the
+    two pairs centre equally well.
+    """
+    p50 = (8.0, -6.0, 6.0)
+    return {
+        50: [_n(50, 180, 740, p50), _n(50, 181, 719, p50, kids=[251, 252])],
+        60: [_n(60, 181, 906, (8.0, 4.0, 6.0)), _n(60, 182, 474, (8.0, 4.0, 9.8)), _n(60, 183, 480, (8.0, 4.0, 9.8))],
+        251: [_n(251, 182, 413, (12.0, -9.0, keep_z), parent=50), _n(251, 183, 420, (12.0, -9.0, keep_z))],
+        252: [_n(252, 182, 469, (8.0, 4.0, 2.2), parent=50), _n(252, 183, 480, (8.0, 4.0, 2.2))],
+    }
+
+
+def _claimants(tracks, child):
+    return sorted(tid for tid, ns in tracks.items() for n in ns if child in n.children_ids)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("rival_first", [False, True])
+def test_an_orphan_two_parents_want_goes_to_the_parent_its_pair_centres_on(rival_first):
+    """One orphan, two parents: the closer-centred pair wins, whichever parent is visited first."""
+    tracks = {**_rival(), **_scene()} if rival_first else {**_scene(), **_rival()}
+    moves = _run(tracks)
+    assert _claimants(tracks, 269) == [71] and tracks[269][0].parent_id == 71
+    assert moves == [(88, 900, 182)]
+    assert _kids(tracks, 71) == [269, 271] and _kids(tracks, 88) == [268, 900]
+    assert _kids(tracks, 50) == [251, 252] and [n.timepoint for n in tracks[60]] == [181, 182, 183]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("rival_first", [False, True])
+def test_an_orphan_two_parents_want_equally_is_left_alone(rival_first):
+    """Nothing but the track numbering could choose between them, so neither division moves."""
+    tracks = {**_rival(keep_z=9.0), **_scene()} if rival_first else {**_scene(), **_rival(keep_z=9.0)}
+    moves = _run(tracks)
+    assert _claimants(tracks, 269) == [] and tracks[269][0].parent_id is None
+    assert moves == []
+    assert _kids(tracks, 71) == [268, 271] and _kids(tracks, 50) == [251, 252]

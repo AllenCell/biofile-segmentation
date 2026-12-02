@@ -1,11 +1,11 @@
 # Third-party software notices — BFS2 2.34.0
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
-Generated: 2026-09-28  
-Third-party packages: **259**
+Generated: 2026-09-30  
+Third-party packages: **260**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=259 sha256=8241c6e7bc4b59593fe289a6da33de5a2683eefd1b52b8c14871c0ac14a740ed options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=260 sha256=2f665991d7ec8e9b3cd4850b354fb57d7eba9a91f6bc740f20394772dc1a1fad options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -68,7 +68,7 @@ release, it will be provided on request.
 - importlib_metadata 9.0.1 — <https://github.com/python/importlib_metadata>
 - janus 2.0.0 — declared as "Apache 2" — <https://gitter.im/aio-libs/Lobby>
 - monai 1.6.1 — declared as "Apache License 2.0" — <https://project-monai.github.io/>
-- msgpack 1.2.2 — <https://msgpack.org/>
+- msgpack 1.2.3 — <https://msgpack.org/>
 - multidict 6.9.1 — declared as "Apache License 2.0" — <https://matrix.to/#/#aio-libs:matrix.org>
 - opencv-python-headless 5.0.0.93 — declared as "Apache 2.0" — <https://github.com/opencv/opencv-python>
 - opentelemetry-api 1.45.0 — <https://github.com/open-telemetry/opentelemetry-python/tree/main/opentelemetry-api>
@@ -84,7 +84,7 @@ release, it will be provided on request.
 - tornado 6.5.10 — <https://github.com/tornadoweb/tornado>
 - tzdata 2026.4 — <https://github.com/python/tzdata>
 - watchdog 6.0.0 — <https://github.com/gorakhargosh/watchdog/>
-- xarray 2026.7.0 — <https://xarray.dev/>
+- xarray 2026.9.0 — <https://xarray.dev/>
 - yarl 1.25.1 — <https://matrix.to/#/#aio-libs:matrix.org>
 
 ### Apache-2.0 AND MIT  (1)
@@ -97,7 +97,7 @@ release, it will be provided on request.
 
 ### Apache-2.0 OR BSD-3-Clause  (1)
 
-- cryptography 50.0.1 — <https://github.com/pyca/cryptography>
+- cryptography 50.0.2 — <https://github.com/pyca/cryptography>
 
 ### BSD (clause count not declared)  (39)
 
@@ -143,7 +143,7 @@ release, it will be provided on request.
 
 ### BSD-2-Clause  (7)
 
-- ImageIO 2.37.4 — <https://github.com/imageio/imageio>
+- ImageIO 2.38.0 — <https://github.com/imageio/imageio>
 - imageio-ffmpeg 0.6.0 — <https://github.com/imageio/imageio-ffmpeg>
 - locket 1.0.0 — <http://github.com/mwilliamson/locket.py>
 - ome-zarr 0.19.2 — <https://github.com/ome/ome-zarr-py>
@@ -151,7 +151,7 @@ release, it will be provided on request.
 - tblib 3.2.2 — <https://github.com/ionelmc/python-tblib>
 - wrapt 2.5.0 — <https://github.com/GrahamDumpleton/wrapt>
 
-### BSD-3-Clause  (56)
+### BSD-3-Clause  (57)
 
 - app-model 0.5.1 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/app-model>
 - click 8.5.0 — <https://github.com/pallets/click/>
@@ -176,14 +176,15 @@ release, it will be provided on request.
 - MarkupSafe 3.0.3 — <https://github.com/pallets/markupsafe/>
 - matplotlib-inline 0.2.2 — <https://github.com/ipython/matplotlib-inline>
 - mrc 0.4.0 — <https://github.com/tlambert03/mrc>
-- msgspec 0.21.1 — <https://jcristharif.com/msgspec/>
-- napari 0.9.1 — <https://napari.org>
+- msgspec 0.22.0 — <https://msgspec.dev>
+- napari 0.9.2 — <https://napari.org>
 - napari-console 0.1.4 — <https://github.com/napari/napari-console>
 - napari-matplotlib 3.0.2 — <https://github.com/matplotlib/napari-matplotlib/issues>
 - napari-ome-zarr 0.10.0 — <https://github.com/ome/napari-ome-zarr/issues>
 - napari-plugin-manager 0.1.11 — <https://github.com/napari/napari-plugin-manager>
+- napari-resources 1.0.1 — <https://github.com/napari/napari-resources>
 - napari-svg 0.2.1 — declared as "BSD-3" — <https://github.com/napari/napari-svg>
-- nd2 0.11.3 — declared as "BSD 3-Clause License" — <https://github.com/tlambert03/nd2>
+- nd2 0.12.0 — declared as "BSD 3-Clause License" — <https://github.com/tlambert03/nd2>
 - networkx 3.7 — <https://networkx.org/>
 - npe2 0.9.0 — <https://github.com/napari/npe2>
 - pooch 1.9.0 — <https://www.fatiando.org/pooch>
@@ -197,7 +198,7 @@ release, it will be provided on request.
 - resource-backed-dask-array 0.1.0 — <https://github.com/tlambert03/resource-backed-dask-array>
 - roifile 2026.9.22 — <https://github.com/cgohlke/roifile/issues>
 - scikit-learn 1.9.1 — <https://scikit-learn.org>
-- sse-starlette 3.4.11 — <https://github.com/sysid/sse-starlette>
+- sse-starlette 3.5.0 — <https://github.com/sysid/sse-starlette>
 - starlette 1.7.0 — <https://github.com/Kludex/starlette>
 - superqt 0.8.2 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/superqt>
 - threadpoolctl 3.7.0 — <https://github.com/joblib/threadpoolctl>
@@ -205,7 +206,7 @@ release, it will be provided on request.
 - toolz 1.1.0 — <https://github.com/pytoolz/toolz>
 - torch 2.12.1+cu132 — <https://pytorch.org>
 - uvicorn 0.54.0 — <https://uvicorn.dev/>
-- vispy 0.16.2 — <http://vispy.org>
+- vispy 0.17.0 — <http://vispy.org>
 - websockets 16.1.1 — <https://github.com/python-websockets/websockets>
 - Werkzeug 3.1.9 — <https://github.com/pallets/werkzeug/>
 - zstandard 0.25.0 — <https://github.com/indygreg/python-zstandard>
@@ -267,7 +268,7 @@ release, it will be provided on request.
 - blinker 1.9.0 — declared as "MIT License" — <https://github.com/pallets-eco/blinker/>
 - bottle 0.13.4 — <https://github.com/bottlepy/bottle>
 - build 1.6.1 — <https://build.pypa.io>
-- charset-normalizer 3.5.1 — <https://github.com/jawah/charset_normalizer>
+- charset-normalizer 3.5.2 — <https://github.com/jawah/charset_normalizer>
 - choreographer 1.4.0 — <https://github.com/plotly/choreographer>
 - clr_loader 0.3.1 — not declared by the package; read from <https://github.com/pythonnet/clr-loader/blob/v0.3.1/LICENSE> — <https://github.com/pythonnet/clr-loader>
 - cp_measure 0.2.0 — not declared by the package; read from <https://github.com/afermg/cp_measure/blob/v0.2.0/LICENSE> — <https://github.com/afermg/cp_measure>
@@ -281,12 +282,12 @@ release, it will be provided on request.
 - Deprecated 3.0.0 — <https://github.com/laurent-laporte-pro/deprecated>
 - docstring_parser 0.18.0 — <https://github.com/rr-/docstring_parser>
 - donfig 0.8.1.post1 — <https://github.com/pytroll/donfig>
-- duckdb 1.5.5 — declared as "MIT License" — <https://github.com/duckdb/duckdb-python>
+- duckdb 1.5.6 — declared as "MIT License" — <https://github.com/duckdb/duckdb-python>
 - elementpath 5.1.4 — <https://github.com/sissaschool/elementpath>
 - executing 2.2.1 — <https://github.com/alexmojaki/executing>
-- fastapi 0.141.1 — <https://github.com/fastapi/fastapi>
-- filelock 4.0.4 — <https://github.com/tox-dev/py-filelock>
-- fonttools 4.66.0 — <http://github.com/fonttools/fonttools>
+- fastapi 0.142.2 — <https://github.com/fastapi/fastapi>
+- filelock 4.0.7 — <https://github.com/tox-dev/py-filelock>
+- fonttools 4.66.1 — <http://github.com/fonttools/fonttools>
 - geff 1.3.1.1.3 — <https://github.com/live-image-tracking-tools/geff>
 - geff-spec 1.3.0 — <https://github.com/live-image-tracking-tools/geff>
 - h11 0.16.0 — <https://github.com/python-hyper/h11>
@@ -314,7 +315,7 @@ release, it will be provided on request.
 - ome-zarr-models 1.8.1 — declared as "MIT License" — <https://github.com/ome-zarr-models/ome-zarr-models-py>
 - parso 0.8.7 — <https://github.com/davidhalter/parso>
 - pip 26.2.1 — <https://pip.pypa.io/>
-- platformdirs 4.12.0 — <https://github.com/tox-dev/platformdirs>
+- platformdirs 4.12.2 — <https://github.com/tox-dev/platformdirs>
 - plotly 7.1.0 — <https://plotly.com/python/>
 - proxy_tools 0.1.0 — <http://github.com/jtushman/proxy_tools>
 - pure_eval 0.2.4 — <http://github.com/alexmojaki/pure_eval>
@@ -323,10 +324,10 @@ release, it will be provided on request.
 - pydantic-settings 2.15.0 — <https://github.com/pydantic/pydantic-settings>
 - pydantic-zarr 0.10.0 — <https://github.com/zarr-developers/pydantic-zarr>
 - pydantic_core 2.41.5 — <https://github.com/pydantic/pydantic-core>
-- PyJWT 2.15.0 — <https://github.com/jpadilla/pyjwt>
+- PyJWT 2.15.1 — <https://github.com/jpadilla/pyjwt>
 - pyparsing 3.3.3 — <https://github.com/pyparsing/pyparsing/>
 - pyproject_hooks 1.3.3 — <https://github.com/pypa/pyproject-hooks>
-- pythonnet 3.1.0 — <https://pythonnet.github.io/>
+- pythonnet 3.2.0 — <https://pythonnet.github.io/>
 - PyYAML 6.0.3 — <https://github.com/yaml/pyyaml/issues>
 - QtPy 2.4.3 — <https://github.com/spyder-ide/qtpy>
 - referencing 0.37.0 — <https://github.com/python-jsonschema/referencing>
@@ -2409,7 +2410,7 @@ documentation is licensed as follows:
     DEALINGS IN THE SOFTWARE.
 ```
 
-### charset-normalizer 3.5.1 — licenses/LICENSE
+### charset-normalizer 3.5.2 — licenses/LICENSE
 
 ```text
 MIT License
@@ -2931,7 +2932,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### cryptography 50.0.1 — licenses/LICENSE
+### cryptography 50.0.2 — licenses/LICENSE
 
 ```text
 This software is made available under the terms of *either* of the licenses
@@ -2939,7 +2940,7 @@ found in LICENSE.APACHE or LICENSE.BSD. Contributions to cryptography are made
 under the terms of *both* these licenses.
 ```
 
-### cryptography 50.0.1 — licenses/LICENSE.APACHE
+### cryptography 50.0.2 — licenses/LICENSE.APACHE
 
 ```text
 
@@ -3146,7 +3147,7 @@ under the terms of *both* these licenses.
    limitations under the License.
 ```
 
-### cryptography 50.0.1 — licenses/LICENSE.BSD
+### cryptography 50.0.2 — licenses/LICENSE.BSD
 
 ```text
 Copyright (c) Individual contributors.
@@ -4105,7 +4106,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### duckdb 1.5.5 — licenses/LICENSE
+### duckdb 1.5.6 — licenses/LICENSE
 
 ```text
 Copyright 2018-2026 Stichting DuckDB Foundation
@@ -4169,7 +4170,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### fastapi 0.141.1 — licenses/LICENSE
+### fastapi 0.142.2 — licenses/LICENSE
 
 ```text
 The MIT License (MIT)
@@ -4371,7 +4372,7 @@ permanent authorization for you to choose that version for the
 Library.
 ```
 
-### filelock 4.0.4 — licenses/LICENSE
+### filelock 4.0.7 — licenses/LICENSE
 
 ```text
 MIT License
@@ -5279,7 +5280,7 @@ SOFTWARE AND DOCUMENTATION, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
 DAMAGE.
 ```
 
-### fonttools 4.66.0 — licenses/LICENSE
+### fonttools 4.66.1 — licenses/LICENSE
 
 ```text
 MIT License
@@ -5305,7 +5306,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### fonttools 4.66.0 — licenses/LICENSE.external
+### fonttools 4.66.1 — licenses/LICENSE.external
 
 ```text
 FontTools includes the following font projects for testing purposes, which are
@@ -6540,7 +6541,7 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### ImageIO 2.37.4 — licenses/LICENSE
+### ImageIO 2.38.0 — licenses/LICENSE
 
 ```text
 Copyright (c) 2014-2026, imageio developers
@@ -9504,7 +9505,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### msgpack 1.2.2 — licenses/COPYING
+### msgpack 1.2.3 — licenses/COPYING
 
 ```text
 Copyright (C) 2008-2011 INADA Naoki <songofacandy@gmail.com>
@@ -9522,7 +9523,7 @@ Copyright (C) 2008-2011 INADA Naoki <songofacandy@gmail.com>
    limitations under the License.
 ```
 
-### msgspec 0.21.1 — licenses/LICENSE
+### msgspec 0.22.0 — licenses/LICENSE
 
 ```text
 Copyright (c) 2021, Jim Crist-Harif
@@ -9760,7 +9761,7 @@ Apache License
    limitations under the License.
 ```
 
-### napari 0.9.1 — licenses/LICENSE
+### napari 0.9.2 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -9980,6 +9981,40 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+### napari-resources 1.0.1 — licenses/LICENSE
+
+```text
+BSD 3-Clause License
+
+Copyright (c) 2025, Napari
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+* Neither the name of the copyright holder nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
 ### napari-svg 0.2.1 — LICENSE
 
 ```text
@@ -10063,7 +10098,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### nd2 0.11.3 — licenses/LICENSE
+### nd2 0.12.0 — licenses/LICENSE
 
 ```text
 Copyright (c) 2021 Talley Lambert
@@ -22595,7 +22630,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### platformdirs 4.12.0 — licenses/LICENSE
+### platformdirs 4.12.2 — licenses/LICENSE
 
 ```text
 MIT License
@@ -26038,7 +26073,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### PyJWT 2.15.0 — licenses/AUTHORS.rst
+### PyJWT 2.15.1 — licenses/AUTHORS.rst
 
 ```text
 Authors
@@ -26050,7 +26085,7 @@ Originally written and maintained by `Jeff Lindsay <https://github.com/progrium>
 A full list of contributors can be found on GitHub’s `overview <https://github.com/jpadilla/pyjwt/graphs/contributors>`_.
 ```
 
-### PyJWT 2.15.0 — licenses/LICENSE
+### PyJWT 2.15.1 — licenses/LICENSE
 
 ```text
 The MIT License (MIT)
@@ -27323,7 +27358,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    limitations under the License.
 ```
 
-### pythonnet 3.1.0 — licenses/AUTHORS.md
+### pythonnet 3.2.0 — licenses/AUTHORS.md
 
 ```text
 # Credits
@@ -27420,7 +27455,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 -   Kerbiter ([@Metadorius](https://github.com/Metadorius))
 ```
 
-### pythonnet 3.1.0 — licenses/LICENSE
+### pythonnet 3.2.0 — licenses/LICENSE
 
 ```text
 MIT License
@@ -31476,7 +31511,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### sse-starlette 3.4.11 — licenses/AUTHORS
+### sse-starlette 3.5.0 — licenses/AUTHORS
 
 ```text
 sysid <sysid@gmx.de>
@@ -31491,7 +31526,7 @@ issmirnov <smirnov_i@tass.ru>
 Cyprien <courtot.c@gmail.com>
 ```
 
-### sse-starlette 3.4.11 — licenses/LICENSE
+### sse-starlette 3.5.0 — licenses/LICENSE
 
 ```text
 Copyright © 2020, [sysid](https://sysid.github.io/).
@@ -42894,7 +42929,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### vispy 0.16.2 — licenses/LICENSE.txt
+### vispy 0.17.0 — licenses/LICENSE.txt
 
 ```text
 Vispy licensing terms
@@ -43320,7 +43355,7 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### xarray 2026.7.0 — licenses/LICENSE
+### xarray 2026.9.0 — licenses/LICENSE
 
 ```text
 Apache License

@@ -889,3 +889,90 @@ def test_label_free_masks_select_the_virtual_nuclei_channel(tmp_path, folder, pa
     token, so the primary channel finds no masks."""
     request = params_to_tracking_request(params, masks_dir=tmp_path / folder, output_dir=tmp_path / "out")
     assert request.nuclei_channel_index == expected
+
+
+@pytest.mark.unit
+def test_a_hidden_lineage_plan_alone_still_triggers_the_second_pass():
+    """Handoffs and hidden divisions live in group_params and only pass 2 applies them."""
+    from bfs2.api import _apply_corrective_passes
+
+    calls = []
+
+    class _Req:
+        bead_filter = True
+        fragment_correction = False
+        fragment_rejoin = False
+        merge_split = False
+
+    def bead_planner(_tracks_dir, _result, group_params, _request):
+        group_params["_bead_hidden_lineage"] = [{"kind": "handoff", "t": 5, "bead": 11, "nucleus": 12}]
+        return {}
+
+    result = _apply_corrective_passes(
+        {"stats": {}, "pass": 1},
+        "tracks_dir",
+        {},
+        _Req(),
+        run_group=lambda **t: calls.append(dict(t)) or {"stats": {}, "pass": 2},
+        planners={"bead_targets": bead_planner},
+    )
+    assert calls == [{}] and result["pass"] == 2
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("save_masks", ["TRUE", "FALSE"])
+def test_pass_one_of_a_corrective_run_is_a_planning_pass_whatever_the_mask_flag(tmp_path, monkeypatch, save_masks):
+    """With tracked masks off (the fast tuning mode) pass 1 used to be an ordinary pass, so it
+    ran the merge-hidden rejoin and hid from merge-split the very merges pass 2 splits."""
+    import numpy as np
+    import tifffile
+
+    import bfs2.tracking.orchestrator as orch
+    from bfs2.api import run_tracking
+
+    masks = tmp_path / "masks"
+    masks.mkdir()
+    tifffile.imwrite(masks / "data_P0_C1_T001_cp_masks.tif", np.ones((2, 4, 4), np.uint16))
+    seen: list[dict] = []
+
+    class _Stop(Exception):
+        pass
+
+    def _capture(**kwargs):
+        seen.append(dict(kwargs["params"]))
+        raise _Stop
+
+    monkeypatch.setattr(orch, "process_position_group", _capture)
+    request = params_to_tracking_request(
+        {
+            "track_merge_split": "TRUE",
+            "track_save_tracked_masks": save_masks,
+            "voxel_xy_um": "0.5",
+            "voxel_z_um": "1.0",
+            "track_use_gpu": "False",
+        },
+        masks,
+        tmp_path / "out",
+        "C1",
+    )
+    run_tracking(request)
+
+    assert seen and seen[0].get("_planning_pass") is True
+    assert seen[0].get("save_tracked_masks") is False
+
+
+@pytest.mark.unit
+def test_a_pass_one_that_held_edits_back_is_never_the_final_result():
+    from bfs2.api import _apply_corrective_passes
+
+    class _Req:
+        bead_filter = True
+        fragment_correction = False
+        fragment_rejoin = False
+        merge_split = False
+
+    calls = []
+    empty = {k: (lambda *a: {}) for k in ("bead_targets", "fragment_targets", "rejoin_targets", "split_targets")}
+    run = lambda **t: calls.append(dict(t)) or {"pass": 2}  # noqa: E731
+    out = _apply_corrective_passes({"pass": 1}, "d", {}, _Req(), run, planners=empty, pass_one_held_back=True)
+    assert out == {"pass": 2} and calls == [{}]

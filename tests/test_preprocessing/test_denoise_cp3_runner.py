@@ -1172,3 +1172,28 @@ def test_main_reads_the_window_through_requested_tp_range():
     import inspect
 
     assert "tp_range = requested_tp_range(args.tp_start, args.tp_end)" in inspect.getsource(runner.main)
+
+
+@pytest.mark.unit
+def test_denoise_volume_gpu_tiled_puts_repo_root_on_sys_path_before_import(monkeypatch):
+    """The runner is spawned as a bare script in the CP3 env, where `bfs2` is not
+    installed and sys.path[0] is the runner's own directory. `--gpu_tiler` without
+    `--use_tensorrt` then reached `from bfs2.preprocessing.denoise_tiled_gpu import`
+    with no repo root on sys.path; the ModuleNotFoundError was caught by
+    process_task and the timepoint silently produced no output."""
+    from pathlib import Path
+
+    repo_root = str(Path(runner.__file__).resolve().parents[2])
+    monkeypatch.setattr(sys, "path", [p for p in sys.path if p != repo_root])
+
+    class _ReachedNet(Exception):
+        pass
+
+    class _Model:
+        @property
+        def net(self):
+            raise _ReachedNet
+
+    with pytest.raises(_ReachedNet):
+        runner._denoise_volume_gpu_tiled(_Model(), np.zeros((1, 4, 4), dtype=np.float32), 1, 1)
+    assert repo_root in sys.path

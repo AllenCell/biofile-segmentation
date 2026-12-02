@@ -249,3 +249,101 @@ def test_statistics_csvs_carry_the_compacted_track_ids(tmp_path):
     assert json_ids == {1, 2}
     csv_ids = set(pd.read_csv(next(out.rglob("tracking_statistics.csv")))["track_id"].astype(int))
     assert csv_ids == json_ids
+
+
+@pytest.mark.integration
+def test_a_track_split_by_a_hidden_division_moves_its_written_labels(tmp_path):
+    # The hidden-division edit splits a track after its masks are on disk; the later frames'
+    # label must follow the new track id or the masks and tracking_data.json disagree.
+    pytest.importorskip("tifffile")
+    import json
+
+    import numpy as np
+    import tifffile
+
+    from bfs2.tracking.orchestrator import process_position_group
+
+    file_list = []
+    for t in range(4):
+        m = np.zeros((4, 32, 32), np.uint16)
+        m[1:3, 5:9, 5:9] = 1
+        if t >= 2:
+            m[1:3, 20:24, 20:24] = 2
+        p = tmp_path / f"S0_T{t:03d}_cp_masks.tif"
+        tifffile.imwrite(p, m, photometric="minisblack")
+        file_list.append((str(p), t))
+    out = tmp_path / "out"
+    out.mkdir()
+    params = {
+        "use_gpu": False,
+        "write_outputs": True,
+        "save_tracked_masks": True,
+        "search_radius": 30.0,
+        "voxel_xy_um": "0.16",
+        "voxel_z_um": "0.5",
+        "tracking_method": "overlap",
+        "mask_writer_workers": 1,
+        "_bead_hidden_lineage": [{"kind": "division", "t": 2, "parent": 1, "free": 2, "fused": 1}],
+    }
+    process_position_group(position_key=("S0", "C0"), file_list=file_list, output_dir=out, params=params)
+    tracks = json.loads(next(out.rglob("tracking_data.json")).read_text())["tracks"]
+    owner = {(int(d["timepoint"]), int(d["label_id"])): int(t) for t, v in tracks.items() for d in v}
+    parent, daughter, free = owner[(1, 1)], owner[(2, 1)], owner[(2, 2)]
+    assert len({parent, daughter, free}) == 3
+    assert {int(d["parent_id"]) for d in tracks[str(daughter)] if d.get("parent_id")} == {parent}
+    assert {int(d["parent_id"]) for d in tracks[str(free)] if d.get("parent_id")} == {parent}
+    for t in range(4):
+        written = tifffile.imread(next(out.rglob(f"S0_T{t:03d}_tracked.tif*")))
+        assert int(written[1, 6, 6]) == (parent if t < 2 else daughter)
+
+
+def _merge_hidden_masks(tmp_path):
+    """Nucleus 2 is fused into the larger nucleus 1's label at T2 and re-emerges at T3."""
+    import numpy as np
+    import tifffile
+
+    file_list = []
+    for t in range(5):
+        m = np.zeros((4, 32, 32), np.uint16)
+        m[1:3, 5:11, 5:11] = 1
+        m[1:3, 6:9, 13:16] = 1 if t == 2 else 2
+        p = tmp_path / f"S0_T{t:03d}_cp_masks.tif"
+        tifffile.imwrite(p, m, photometric="minisblack")
+        file_list.append((str(p), t))
+    return file_list
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("planning_pass", [False, True])
+def test_a_nucleus_reemerging_from_a_merge_keeps_its_id_in_the_masks(tmp_path, planning_pass):
+    pytest.importorskip("tifffile")
+    import json
+
+    import tifffile
+
+    from bfs2.tracking.orchestrator import process_position_group
+
+    file_list = _merge_hidden_masks(tmp_path)
+    out = tmp_path / "out"
+    out.mkdir()
+    params = {
+        "use_gpu": False,
+        "write_outputs": True,
+        "save_tracked_masks": True,
+        "search_radius": 30.0,
+        "voxel_xy_um": "0.16",
+        "voxel_z_um": "0.5",
+        "tracking_method": "overlap",
+        "gap_closing": False,
+        "min_track_length": 1,
+        "track_merge_continuations": True,
+        "mask_writer_workers": 1,
+        "_planning_pass": planning_pass,
+    }
+    process_position_group(position_key=("S0", "C0"), file_list=file_list, output_dir=out, params=params)
+    tracks = json.loads(next(out.rglob("tracking_data.json")).read_text())["tracks"]
+    owner = {(int(d["timepoint"]), int(d["label_id"])): int(t) for t, v in tracks.items() for d in v}
+    assert (owner[(1, 2)] == owner[(3, 2)]) is not planning_pass
+    for t in (3, 4):
+        written = tifffile.imread(next(out.rglob(f"S0_T{t:03d}_tracked.tif*")))
+        assert int(written[1, 7, 14]) == owner[(t, 2)]

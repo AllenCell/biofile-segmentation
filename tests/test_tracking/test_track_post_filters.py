@@ -274,3 +274,52 @@ class TestTrackFilterMetrics:
         m = self._metrics(_points([20, 20, 21, 22], [0.0, 3.0, 6.0, 9.0]))
         assert m["max_displacement"] == pytest.approx(3.0)
         assert TrackFilter.rule_filter(m, **_RULES) == (False, "valid")
+
+
+@pytest.mark.unit
+def test_a_short_parent_already_dividing_in_the_first_frame_is_kept():
+    """AICS61: 124 exists only at T100, where the recording starts, and divides into 139/140."""
+    parent = _track([100])
+    parent[0].children_ids = [2, 3]
+    tracks = {1: parent, 2: _track(range(101, 110), parent_id=1), 3: _track(range(101, 110), parent_id=1)}
+    kept, counts = _run(tracks, min_track_length=3)
+    assert set(kept) == {1, 2, 3} and counts["short"] == 0
+
+
+@pytest.mark.unit
+def test_a_short_daughter_born_at_the_end_of_the_series_is_kept():
+    parent = _track(range(100, 108))
+    parent[-1].children_ids = [2]
+    tracks = {1: parent, 2: _track([108, 109], parent_id=1)}
+    kept, _ = _run(tracks, min_track_length=3)
+    assert set(kept) == {1, 2}
+
+
+@pytest.mark.unit
+def test_a_short_track_without_lineage_at_the_boundary_is_still_removed():
+    tracks = {1: _track([100]), 2: _track(range(100, 110)), 3: _track([108, 109])}
+    kept, counts = _run(tracks, min_track_length=3)
+    assert set(kept) == {2} and counts["short"] == 2
+
+
+@pytest.mark.unit
+def test_the_boundary_exemption_uses_the_recording_bounds_not_the_detections():
+    """A short dividing track at T105 is at the boundary only if the recording starts there."""
+    parent = _track([105])
+    parent[0].children_ids = [2]
+    tracks = {1: parent, 2: _track(range(106, 115), parent_id=1)}
+    kept, _ = _run(tracks, min_track_length=3, series_bounds=(100, 114))
+    assert set(kept) == {2}
+    kept, _ = _run(tracks, min_track_length=3, series_bounds=(105, 114))
+    assert set(kept) == {1, 2}
+
+
+@pytest.mark.unit
+def test_frames_hidden_inside_a_merge_are_not_counted_as_gaps():
+    """AICS61 480 (T278-T282, then T285 after hiding inside 479) was deleted as gappy."""
+    track = _track([278, 279, 280, 281, 282, 285])
+    kept, counts = _run({1: track}, max_gap_fraction=0.2)
+    assert kept == {} and counts["gappy"] == 1
+    track[-1].hidden_before = 2
+    kept, _ = _run({1: track}, max_gap_fraction=0.2)
+    assert set(kept) == {1}

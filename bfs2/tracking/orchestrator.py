@@ -1264,15 +1264,83 @@ def process_position_group(
             if debug_mode:
                 logger.debug(traceback.format_exc())
 
-    # Divisions planned in pass 1 as a nucleus shedding a bead: detach the bead child so the
-    # nucleus is left with one link, which the continuation merge folds.
+    # Divisions planned in pass 1 as a nucleus shedding a bead: detach the bead child and
+    # absorb the nucleus child into the parent. Then the lineage a bead hid: a nucleus whose
+    # track followed the bead off it, and divisions whose second daughter fused with a bead.
+    # Then sisters crossed between two neighbouring divisions. All move labels between
+    # tracks, so the written masks follow; with an incomplete series that relabel cannot be
+    # done, so the moves are not made (the detach still is).
+    can_move = tracked_masks_complete or not writes_tracked_masks
+    track_moves: list[tuple[int, int, int]] = []
     if params.get("_bead_split_children"):
         try:
             from .bead_filter import detach_bead_children
 
-            detach_bead_children(tracker.tracks, params["_bead_split_children"])
+            detach_bead_children(
+                tracker.tracks, params["_bead_split_children"], moves=track_moves if can_move else None
+            )
         except Exception as e:
             logger.warning(f"Bead-split detach failed: {e}")
+            logger.debug(traceback.format_exc())
+    if params.get("_bead_hidden_lineage") and can_move:
+        try:
+            from .bead_filter import apply_bead_hidden_lineage
+
+            next_id = max([int(getattr(tracker, "next_track_id", 1)), *(int(t) + 1 for t in tracker.tracks)])
+            track_moves.extend(apply_bead_hidden_lineage(tracker.tracks, params["_bead_hidden_lineage"], next_id))
+            tracker.next_track_id = max([next_id, *(int(t) + 1 for t in tracker.tracks)])
+        except Exception as e:
+            logger.warning(f"Bead-hidden lineage failed: {e}")
+            logger.debug(traceback.format_exc())
+    # Two neighbours dividing in the same frame with their daughters crossed.
+    if can_move and voxel_xy_raw not in (None, ""):
+        try:
+            from .mitosis_detection import repair_crossed_sisters
+
+            next_id = max([int(getattr(tracker, "next_track_id", 1)), *(int(t) + 1 for t in tracker.tracks)])
+            track_moves.extend(
+                repair_crossed_sisters(
+                    tracker.tracks,
+                    voxel_xy_um=float(voxel_xy_raw),
+                    voxel_z_um=(
+                        float(params.get("voxel_z_um")) if params.get("voxel_z_um") not in (None, "") else None
+                    ),
+                    next_track_id=next_id,
+                )
+            )
+            tracker.next_track_id = max([next_id, *(int(t) + 1 for t in tracker.tracks)])
+        except Exception as e:
+            logger.warning(f"Crossed-sister repair failed: {e}")
+            logger.debug(traceback.format_exc())
+    # A "division" whose daughter carries on as a neighbour that ended the same frame.
+    if can_move and voxel_xy_raw not in (None, ""):
+        try:
+            from .false_division import detach_neighbour_pieces, return_daughters_to_ended_neighbours
+
+            vz_um = float(params.get("voxel_z_um")) if params.get("voxel_z_um") not in (None, "") else None
+            track_moves.extend(
+                return_daughters_to_ended_neighbours(tracker.tracks, voxel_xy_um=float(voxel_xy_raw), voxel_z_um=vz_um)
+            )
+            track_moves.extend(
+                detach_neighbour_pieces(tracker.tracks, voxel_xy_um=float(voxel_xy_raw), voxel_z_um=vz_um)
+            )
+        except Exception as e:
+            logger.warning(f"False-division repair failed: {e}")
+            logger.debug(traceback.format_exc())
+    if track_moves and writes_tracked_masks:
+        try:
+            from .bead_filter import split_remaps
+
+            start = min(tp for _old, _new, tp in track_moves)
+            involved = {t for old, new, _tp in track_moves for t in (old, new)}
+            moved = {int(n.timepoint) for t in involved for n in tracker.tracks.get(t, ()) if int(n.timepoint) >= start}
+            by_remap: dict[tuple, set[int]] = {}
+            for tp, remap in split_remaps(track_moves, moved).items():
+                by_remap.setdefault(tuple(sorted(remap.items())), set()).add(tp)
+            for remap_items, tps in by_remap.items():
+                _relabel_tracked_masks(position_output_dir, dict(remap_items), affected_timepoints=tps)
+        except Exception as e:
+            logger.warning(f"Relabeling masks after bead lineage moves failed: {e}")
             logger.debug(traceback.format_exc())
 
     # A track that ends and the one newborn that must be its continuation (a centroid jump
@@ -1294,6 +1362,30 @@ def process_position_group(
         except Exception as e:
             logger.warning(f"Break relinking failed: {e}")
             logger.debug(traceback.format_exc())
+
+        # A nucleus fused into a neighbour for a frame or two comes back under a new id; give
+        # it the old one. Moves whole tracks, so the written masks follow. Not in a planning
+        # pass: pass 2's merge-split plans from exactly these ends and births, and splits them.
+        if not params.get("_planning_pass") and (tracked_masks_complete or not writes_tracked_masks):
+            try:
+                from .mitosis_detection import rejoin_merge_hidden_tracks
+
+                rejoin_voxel_xy = float(voxel_xy_raw) if voxel_xy_raw not in (None, "") else None
+                if rejoin_voxel_xy and rejoin_voxel_xy > 0:
+                    rejoin_moved: set[int] = set()
+                    rejoined = rejoin_merge_hidden_tracks(
+                        tracker.tracks,
+                        voxel_xy_um=rejoin_voxel_xy,
+                        voxel_z_um=(
+                            float(params.get("voxel_z_um")) if params.get("voxel_z_um") not in (None, "") else None
+                        ),
+                        moved_timepoints=rejoin_moved,
+                    )
+                    if rejoined and writes_tracked_masks:
+                        _relabel_tracked_masks(position_output_dir, rejoined, affected_timepoints=rejoin_moved)
+            except Exception as e:
+                logger.warning(f"Merge-hidden rejoin failed: {e}")
+                logger.debug(traceback.format_exc())
 
     # Post-tracking mitosis cleanup
     if enable_mitosis:
@@ -1415,6 +1507,7 @@ def process_position_group(
                 remove_incomplete=flt_remove_incomplete,
                 remove_division_artifacts=flt_remove_div,
                 n_timepoints=n_timepoints,
+                series_bounds=(min(tp for _, tp in file_list), max(tp for _, tp in file_list)) if file_list else None,
             )
             tracker.tracks = kept
             logger.info(f"Track post-filter: kept {len(kept)}/{before_n} tracks; removed={removed_counts}")
