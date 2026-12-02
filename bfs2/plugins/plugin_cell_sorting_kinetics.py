@@ -27,6 +27,8 @@ from __future__ import annotations
 
 import csv
 import logging
+import re
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +38,28 @@ from bfs2.plugins.base import BFS2Plugin, PluginResult, PluginWidget
 from bfs2.utils.xp import HAS_CUPY, asnumpy, get_array_module
 
 logger = logging.getLogger(__name__)
+
+#: Where each object's class comes from: a classifier's predictions CSV, or the ratio of two
+#: channel intensities in the features table.
+CLASS_SOURCES = ("predictions", "intensity")
+#: Per-object intensity statistics the intensity class source reads, in order of preference. Each
+#: is a signal level within one object, so the ratio of two channels compares marker amounts.
+INTENSITY_STATISTICS = (
+    "gpu_int_mean",
+    "gpu_int_median",
+    "gpu_int_sum",
+    "cp_Intensity_MeanIntensity",
+    "cp_Intensity_MedianIntensity",
+    "cp_Intensity_IntegratedIntensity",
+)
+#: Each channel is divided by this percentile of its positive values per timepoint. A median would
+#: fall inside whichever population is larger, putting that population's ratio near 1 (uncertain);
+#: the 90th percentile stays at a channel's bright level while its population is >= 10% of a frame.
+INTENSITY_SCALE_PERCENTILE = 90.0
+#: The per-channel centroid columns BFS's features stage writes (``batch_processor._postprocess_gpu_df``).
+_CHANNEL_CENTROID = re.compile(
+    r"^gpu_centroid_(?P<axis>[zyx])_um_C(?P<channel>\d+)_(?P<compartment>[A-Za-z][A-Za-z0-9]*)(?P<chain>_.+)?$"
+)
 
 
 class CellSortingKineticsPlugin(BFS2Plugin):
@@ -60,6 +84,19 @@ class CellSortingKineticsPlugin(BFS2Plugin):
     def get_widgets(self) -> list[PluginWidget]:
         return [
             PluginWidget(
+                key="class_source",
+                label="Class Source",
+                widget_type="selectbox",
+                default="predictions",
+                options=list(CLASS_SOURCES),
+                help=(
+                    "predictions: read each object's class from the Classification CSV. "
+                    "intensity: assign class A or B per object from the ratio of two channel "
+                    "intensities in the features table, each normalized per timepoint; the derived "
+                    "predictions are written to tables/intensity_predictions.csv."
+                ),
+            ),
+            PluginWidget(
                 key="classification_file",
                 label="Classification CSV",
                 widget_type="file_path",
@@ -67,7 +104,7 @@ class CellSortingKineticsPlugin(BFS2Plugin):
                 help=(
                     "Path to classification predictions CSV. "
                     "Expected columns: object_id, timepoint, predicted_class, confidence. "
-                    "Relative paths resolved from project root."
+                    "Relative paths resolved from project root. Not used when Class Source is intensity."
                 ),
             ),
             PluginWidget(
@@ -118,7 +155,8 @@ class CellSortingKineticsPlugin(BFS2Plugin):
                 default="",
                 help=(
                     "Name of cell type A (must match predicted_class). "
-                    "Leave empty to auto-detect the two most frequent classes."
+                    "Leave empty to auto-detect the two most frequent classes "
+                    "(intensity class source: C<channel A>)."
                 ),
             ),
             PluginWidget(
@@ -128,7 +166,42 @@ class CellSortingKineticsPlugin(BFS2Plugin):
                 default="",
                 help=(
                     "Name of cell type B (must match predicted_class). "
-                    "Leave empty to auto-detect the two most frequent classes."
+                    "Leave empty to auto-detect the two most frequent classes "
+                    "(intensity class source: C<channel B>)."
+                ),
+            ),
+            PluginWidget(
+                key="intensity_channel_a",
+                label="Class A Intensity Channel",
+                widget_type="number_input",
+                default=0,
+                min_value=0,
+                max_value=63,
+                step=1,
+                help="Intensity class source: channel index whose signal marks class A (feature columns *_C<index>_*)",
+            ),
+            PluginWidget(
+                key="intensity_channel_b",
+                label="Class B Intensity Channel",
+                widget_type="number_input",
+                default=1,
+                min_value=0,
+                max_value=63,
+                step=1,
+                help="Intensity class source: channel index whose signal marks class B (feature columns *_C<index>_*)",
+            ),
+            PluginWidget(
+                key="intensity_margin",
+                label="Intensity Ratio Margin",
+                widget_type="number_input",
+                default=0.5,
+                min_value=0.0,
+                max_value=10.0,
+                step=0.05,
+                help=(
+                    "Intensity class source: an object whose normalized A/B ratio lies between "
+                    "1/(1+margin) and 1+margin is 'uncertain' and excluded. 0.5 means one channel "
+                    "must be 1.5x the other."
                 ),
             ),
             PluginWidget(
@@ -197,8 +270,11 @@ class CellSortingKineticsPlugin(BFS2Plugin):
         params: dict[str, Any],
         input_images: dict[str, Path],
     ) -> str | None:
-        if not params.get("classification_file", "").strip():
-            return "Classification CSV path is required"
+        class_source = params.get("class_source", "predictions")
+        if class_source not in CLASS_SOURCES:
+            return f"Class source must be one of {list(CLASS_SOURCES)}, got {class_source!r}"
+        if class_source == "predictions" and not params.get("classification_file", "").strip():
+            return "Classification CSV path is required (or set Class Source to intensity)"
         if not params.get("features_file", "").strip():
             return "Features CSV/Parquet path is required"
         return None
@@ -209,19 +285,49 @@ class CellSortingKineticsPlugin(BFS2Plugin):
         project_root: Path,
         input_images: dict[str, Path],
     ) -> PluginResult:
+        error = self.validate_inputs(params, input_images)
+        if error:
+            return PluginResult(success=False, error_message=error)
         neighbor_distance = float(params["neighbor_distance"])
         min_probability = float(params["min_probability"])
         n_permutations = int(params["n_permutations"])
         class_a = params.get("class_a", "").strip()
         class_b = params.get("class_b", "").strip()
         use_gpu = bool(params.get("use_gpu", True)) and HAS_CUPY
+        class_source = params.get("class_source", "predictions")
+        layout = self.output_layout(project_root)
+        output_paths: dict[str, Path] = {}
+        intensity_summary: dict[str, Any] = {}
 
         # Resolve file paths (relative to project root)
-        classification_path = _resolve_path(params["classification_file"], project_root)
         features_path = _resolve_path(params["features_file"], project_root)
 
         # Load and merge data
         try:
+            if class_source == "intensity":
+                channel_a = int(params.get("intensity_channel_a", 0))
+                channel_b = int(params.get("intensity_channel_b", 1))
+                class_a = class_a or f"C{channel_a}"
+                class_b = class_b or f"C{channel_b}"
+                predictions, intensity_columns = _classify_by_intensity(
+                    _read_features(features_path),
+                    channel_a,
+                    channel_b,
+                    float(params.get("intensity_margin", 0.5)),
+                    class_a,
+                    class_b,
+                )
+                # The run reads back the file it wrote, exactly as a classifier's predictions CSV.
+                layout.ensure("tables")
+                classification_path = layout.tables / "intensity_predictions.csv"
+                predictions.to_csv(classification_path, index=False)
+                output_paths["intensity_predictions_csv"] = classification_path
+                intensity_summary = {
+                    "intensity_columns": ", ".join(intensity_columns),
+                    "n_uncertain": int((predictions["predicted_class"] == "uncertain").sum()),
+                }
+            else:
+                classification_path = _resolve_path(params["classification_file"], project_root)
             merged_df, class_a, class_b = _load_and_merge(
                 classification_path,
                 features_path,
@@ -292,7 +398,6 @@ class CellSortingKineticsPlugin(BFS2Plugin):
             )
 
         # Write output
-        layout = self.output_layout(project_root)
         layout.ensure("tables")
         out_path = layout.tables / "sorting_kinetics.csv"
 
@@ -302,9 +407,10 @@ class CellSortingKineticsPlugin(BFS2Plugin):
             writer.writeheader()
             writer.writerows(results_rows)
 
-        output_paths: dict[str, Path] = {"kinetics_csv": out_path}
+        output_paths["kinetics_csv"] = out_path
 
         # Generate figures if requested
+        fig_paths: dict[str, Path] = {}
         output_mode = params.get("output_mode", "CSV + Graphs")
         if output_mode != "CSV Only":
             dpi = int(params.get("figure_dpi", "150"))
@@ -322,20 +428,21 @@ class CellSortingKineticsPlugin(BFS2Plugin):
         # Summary for UI
         first = results_rows[0]
         last = results_rows[-1]
-        n_figures = len(output_paths) - 1  # subtract CSV
 
         return PluginResult(
             success=True,
             output_paths=output_paths,
             summary={
                 "timepoints_analyzed": len(results_rows),
+                "class_source": class_source,
+                **intensity_summary,
                 "class_A": class_a,
                 "class_B": class_b,
                 "sorting_index_start": first["sorting_index"],
                 "sorting_index_end": last["sorting_index"],
                 "gpu_used": use_gpu,
                 "coordinate_units": merged_df.attrs["coordinate_units"],
-                "figures_generated": n_figures,
+                "figures_generated": len(fig_paths),
                 "output_dir": str(layout.root),
             },
         )
@@ -373,6 +480,13 @@ def _load_and_merge(
         raise FileNotFoundError(f"Classification file not found: {classification_path}")
 
     cls_df = pd.read_csv(classification_path)
+    if "predicted_class" in cls_df:
+        # Class names are read verbatim: "0" and "1" would otherwise come back as integers, and "NA" or
+        # "None" as missing values. Only a blank cell is missing; the other columns keep pandas' defaults.
+        # A second read, because pandas 3 applies the missing-value tokens to a converter's output too.
+        cls_df["predicted_class"] = pd.read_csv(
+            classification_path, usecols=["predicted_class"], dtype=str, keep_default_na=False, na_values=[""]
+        )["predicted_class"]
 
     # Validate required columns
     required_cls = {"object_id", "timepoint", "predicted_class"}
@@ -380,14 +494,7 @@ def _load_and_merge(
     if missing:
         raise ValueError(f"Classification CSV missing columns: {missing}. Found: {list(cls_df.columns)}")
 
-    # Load features
-    if not features_path.exists():
-        raise FileNotFoundError(f"Features file not found: {features_path}")
-
-    if features_path.suffix == ".parquet":
-        feat_df = pd.read_parquet(features_path)
-    else:
-        feat_df = pd.read_csv(features_path)
+    feat_df = _read_features(features_path)
 
     # A recipe run is one field of view and one mask compartment. Repeated IDs
     # would multiply rows in a many-to-many join and create false neighbors.
@@ -419,9 +526,13 @@ def _load_and_merge(
             centroid_map = dict(zip(columns, ("cz", "cy", "cx"), strict=True))
             break
     else:
-        raise ValueError(
-            "Features file missing centroid column triplet; provide all Z/Y/X columns in the same coordinate units"
-        )
+        channel_columns = _channel_centroid_columns(feat_df.columns, _segmentation_channel(features_path))
+        if channel_columns is None:
+            raise ValueError(
+                "Features file missing centroid column triplet; provide all Z/Y/X columns in the same coordinate units"
+            )
+        coordinate_units = "um"
+        centroid_map = dict(zip(channel_columns, ("cz", "cy", "cx"), strict=True))
     feat_df = feat_df.rename(columns=centroid_map)
     if not np.isfinite(feat_df[["cz", "cy", "cx"]].to_numpy(dtype=float)).all():
         raise ValueError("Centroid coordinates must be finite")
@@ -485,6 +596,182 @@ def _load_and_merge(
     )
 
     return merged, class_a, class_b
+
+
+def _read_features(features_path: Path) -> Any:
+    """Read a features CSV or Parquet table."""
+    import pandas as pd
+
+    if not features_path.exists():
+        raise FileNotFoundError(f"Features file not found: {features_path}")
+    if features_path.suffix == ".parquet":
+        return pd.read_parquet(features_path)
+    return pd.read_csv(features_path)
+
+
+def _segmentation_channel(features_path: Path) -> int | None:
+    """The channel the measured masks were segmented from, or None when nothing records it.
+
+    Read from the parameter snapshot the features stage copies beside its table
+    (``processing_parameters_<ts>.csv``, the newest not after the table): the merged channel in
+    dual-nuclei mode, otherwise ``nuclei_channel_index``.
+    """
+    from datetime import datetime
+
+    from bfs2.analytics.provenance_diff import select_snapshot
+    from bfs2.config.params_io import get_param, load_params_csv, resolve_merged_nuclei_channel_index
+
+    snapshot = select_snapshot(
+        sorted(features_path.parent.glob("processing_parameters_*.csv")),
+        datetime.fromtimestamp(features_path.stat().st_mtime),
+    )
+    if snapshot is None:
+        return None
+    params = load_params_csv(snapshot)
+    merged = resolve_merged_nuclei_channel_index(params)
+    if merged is not None:
+        return merged
+    channel = get_param(params, "nuclei_channel_index", -1)
+    return channel if isinstance(channel, int) and channel >= 0 else None
+
+
+def _channel_centroid_columns(columns: Iterable[str], segmentation_channel: int | None) -> list[str] | None:
+    """Pick one ``gpu_centroid_{z,y,x}_um_C<n>_<compartment>[_<image chain>]`` triplet, or None if there is none.
+
+    BFS measures a centroid per channel, weighted by that channel's intensity inside the mask, so the
+    channels disagree slightly. The nuclei compartment is preferred; any other single compartment and
+    image chain is accepted, more than one is refused. Within it the segmentation channel is used when
+    measured, otherwise the lowest channel.
+    """
+    triplets: dict[tuple[int, str, str], dict[str, str]] = {}
+    for name in columns:
+        match = _CHANNEL_CENTROID.match(str(name))
+        if match:
+            key = (int(match["channel"]), match["compartment"], match["chain"] or "")
+            triplets.setdefault(key, {})[match["axis"]] = str(name)
+    complete = {key: axes for key, axes in triplets.items() if len(axes) == 3}
+    if not complete:
+        return None
+    locations = {(compartment, chain) for _, compartment, chain in complete}
+    if any(compartment == "nuclei" for compartment, _ in locations):
+        locations = {location for location in locations if location[0] == "nuclei"}
+    if len(locations) > 1:
+        shown = ", ".join(sorted(f"{compartment}{chain}" for compartment, chain in locations))
+        raise ValueError(
+            f"Features table has centroid triplets for {len(locations)} compartments or image sources ({shown}); "
+            "use a features table measured on one compartment and image source"
+        )
+    ((compartment, chain),) = locations
+    channels = sorted(channel for channel, comp, chn in complete if (comp, chn) == (compartment, chain))
+    if segmentation_channel in channels:
+        channel, reason = segmentation_channel, "the segmentation channel"
+    else:
+        channel = channels[0]
+        recorded = "none recorded" if segmentation_channel is None else f"C{segmentation_channel} not measured"
+        reason = f"lowest measured channel; segmentation channel {recorded}"
+    axes = complete[(channel, compartment, chain)]
+    logger.info("Centroids from %s, %s, %s (%s)", axes["z"], axes["y"], axes["x"], reason)
+    return [axes["z"], axes["y"], axes["x"]]
+
+
+def _find_intensity_columns(columns: Iterable[str], channel_a: int, channel_b: int) -> tuple[str, str]:
+    """Return the per-object intensity columns of ``channel_a`` and ``channel_b``.
+
+    A column is ``<statistic>_C<channel>[_<compartment>[_<image chain>]]``, the names
+    ``bfs2/features`` writes. The first statistic in :data:`INTENSITY_STATISTICS` measured for
+    both channels with the same compartment and image chain is used.
+    """
+    names = [str(column) for column in columns]
+    for statistic in INTENSITY_STATISTICS:
+        pattern = re.compile(rf"^{re.escape(statistic)}_C(\d+)(_.+)?$")
+        by_channel: dict[tuple[int, str], str] = {}
+        for name in names:
+            match = pattern.match(name)
+            if match:
+                by_channel[(int(match.group(1)), match.group(2) or "")] = name
+        shared = sorted(
+            {rest for channel, rest in by_channel if channel == channel_a}
+            & {rest for channel, rest in by_channel if channel == channel_b}
+        )
+        if len(shared) > 1:
+            pairs = [f"{by_channel[(channel_a, rest)]} / {by_channel[(channel_b, rest)]}" for rest in shared]
+            raise ValueError(
+                f"Features table has {len(shared)} {statistic} column pairs for C{channel_a}/C{channel_b} "
+                f"({'; '.join(pairs)}); use a features table measured on one compartment and image source"
+            )
+        if shared:
+            return by_channel[(channel_a, shared[0])], by_channel[(channel_b, shared[0])]
+    found = sorted(name for name in names if name.startswith(tuple(f"{s}_C" for s in INTENSITY_STATISTICS)))
+    shown = ", ".join(found[:20]) + (f", ... (+{len(found) - 20} more)" if len(found) > 20 else "")
+    raise ValueError(
+        f"Features table has no intensity columns for both C{channel_a} and C{channel_b} "
+        f"(looked for {', '.join(f'{s}_C<n>_*' for s in INTENSITY_STATISTICS)}). "
+        f"Intensity columns found: {shown or 'none'}. Measure both channels in the Features stage, "
+        "or set the class A/B intensity channels to channels the table has."
+    )
+
+
+def _classify_by_intensity(
+    features: Any,
+    channel_a: int,
+    channel_b: int,
+    margin: float,
+    class_a: str,
+    class_b: str,
+) -> tuple[Any, tuple[str, str]]:
+    """Assign each object to ``class_a`` or ``class_b`` from the ratio of two channel intensities.
+
+    Each channel is divided by the :data:`INTENSITY_SCALE_PERCENTILE` percentile of its positive
+    values in the same timepoint, so a uniform brightness change of one channel (laser power,
+    exposure, bleaching) does not move the split; a channel with no positive value in a frame
+    keeps its zeros. An object whose normalized A/B ratio lies within
+    ``[1 / (1 + margin), 1 + margin]``, or that has no positive signal in either channel, is
+    ``uncertain``. ``confidence`` is the larger channel's share of the two normalized values.
+
+    Returns:
+        (predictions with object_id, timepoint, predicted_class, confidence; the two columns used)
+    """
+    import pandas as pd
+
+    if channel_a == channel_b:
+        raise ValueError(f"Class A and class B intensity channels must differ (both are C{channel_a})")
+    if margin < 0:
+        raise ValueError(f"Intensity ratio margin must be >= 0, got {margin}")
+    missing = {"object_id", "timepoint"} - set(features.columns)
+    if missing:
+        raise ValueError(f"Features table missing join columns: {sorted(missing)}")
+    columns = _find_intensity_columns(features.columns, channel_a, channel_b)
+
+    quantile = INTENSITY_SCALE_PERCENTILE / 100.0
+    normalized = []
+    for column in columns:
+        values = pd.to_numeric(features[column], errors="coerce").clip(lower=0)
+        scale = values.where(values > 0).groupby(features["timepoint"]).transform(lambda s: s.quantile(quantile))
+        # A frame with no positive value in this channel holds only zeros and missing values there; any
+        # positive scale keeps the zeros zero (the other channel decides) and the missing values missing.
+        normalized.append((values / scale.fillna(1.0)).to_numpy(dtype=float))
+    a, b = normalized
+    with np.errstate(divide="ignore", invalid="ignore"):
+        log_ratio = np.log(a) - np.log(b)
+        confidence = np.maximum(a, b) / (a + b)
+    threshold = float(np.log1p(margin))
+    predicted = np.select([log_ratio > threshold, log_ratio < -threshold], [class_a, class_b], default="uncertain")
+    predictions = pd.DataFrame(
+        {
+            "object_id": features["object_id"].to_numpy(),
+            "timepoint": features["timepoint"].to_numpy(),
+            "predicted_class": predicted,
+            "confidence": np.round(confidence, 6),
+        }
+    )
+    logger.info(
+        "Intensity classes from %s vs %s (margin %.3g): %s",
+        columns[0],
+        columns[1],
+        margin,
+        predictions["predicted_class"].value_counts().to_dict(),
+    )
+    return predictions, columns
 
 
 def _build_neighbor_graph(

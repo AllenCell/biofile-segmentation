@@ -293,17 +293,21 @@ Creates composite images with mask contour overlays for visual QC and figures.
 
 ### 3. Cell Sorting Kinetics (`plugin_cell_sorting_kinetics.py`)
 
-Measures spatial organization of two classified populations over time. Use one scene and one mask compartment with unique `(object_id, timepoint)` keys. Every classified object must have a matching feature row. A complete `gpu_centroid_*_um` triplet is preferred; otherwise a complete voxel-coordinate triplet is used. The result records `coordinate_units` and `neighbor_distance`. For anisotropic volumes, use calibrated physical coordinates. This analysis does not establish a sorting mechanism.
+Measures spatial organization of two classified populations over time. Use one scene and one mask compartment with unique `(object_id, timepoint)` keys. Every classified object must have a matching feature row. A complete `gpu_centroid_*_um` triplet is preferred; otherwise a complete voxel-coordinate triplet is used. BFS's own features table has neither: it carries one intensity-weighted triplet per channel and compartment (`gpu_centroid_{z,y,x}_um_C<n>_<compartment>`), and the plugin then reads the nuclei compartment (another single compartment is accepted, two or more are refused) from the channel the masks were segmented from, as recorded in the `processing_parameters_<ts>.csv` snapshot beside the table (the merged channel in dual-nuclei mode, otherwise `nuclei_channel_index`), or else from the lowest measured channel. The result records `coordinate_units` and `neighbor_distance`. For anisotropic volumes, use calibrated physical coordinates. This analysis does not establish a sorting mechanism.
 
 **Widgets:**
+- Class source (`predictions` / `intensity`)
 - Classification CSV and Features CSV/Parquet file paths
 - Neighbor distance threshold, min classification confidence
 - Permutations for H_random, class A/B names (auto-detected if empty)
+- Class A/B intensity channels and intensity ratio margin (intensity class source)
 - GPU toggle, output mode (CSV Only / CSV + Graphs)
 - Individual graph toggles (sorting index, cluster metrics, Moran's I, cell counts, dashboard)
 - Figure DPI
 
-**Output:** `plugin_output/cell_sorting_kinetics/tables/sorting_kinetics.csv` + optional PNG figures in `plots/`.
+**Intensity class source.** When the two populations carry different markers and no classifier exists, set `class_source` to `intensity`; the plugin then needs only the features table. Each object's intensity in `intensity_channel_a` (default 0) and `intensity_channel_b` (default 1) is read from the first statistic measured for both channels, in the order `gpu_int_mean`, `gpu_int_median`, `gpu_int_sum`, `cp_Intensity_MeanIntensity`, `cp_Intensity_MedianIntensity`, `cp_Intensity_IntegratedIntensity` (columns `<statistic>_C<n>_<compartment>[_<image chain>]`). Each channel is divided by the 90th percentile of its positive values in the same timepoint, so a uniform brightness change of one channel (laser power, exposure, bleaching) does not move the split. An object is class A when its normalized A/B ratio is above 1 + `intensity_margin` (default 0.5), class B below 1 / (1 + margin), and `uncertain` (excluded) in between or without signal. Empty class names become `C<channel>`. The derived predictions are written to `tables/intensity_predictions.csv` with the predictions-CSV columns; `confidence` is the larger channel's share of the two normalized values, so `min_probability` above 0.5 tightens the margin. Measure features on offset-free (background-corrected or denoised) images: a camera offset pulls every ratio toward 1. A population under about 10% of a frame lowers its channel's scale to background and makes the other population uncertain. A table with both channels measured on two compartments or image sources is refused, as is one missing either channel; the error lists the intensity columns the table has.
+
+**Output:** `plugin_output/cell_sorting_kinetics/tables/sorting_kinetics.csv` (and `intensity_predictions.csv` with the intensity class source) + optional PNG figures in `plots/`.
 
 Follow the [complete sorting exercise](workflows/training/seg-cell-sorting-plugin.md) for input preparation and validation.
 
