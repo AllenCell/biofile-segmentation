@@ -37,12 +37,15 @@ def _dense_reference(mask, image, prev_idx):
     mask16 = mask.astype(np.uint16)
     sparse = SparseLabels.from_dense(mask16)
     flat = image.reshape(-1)
+    # read_frame histograms HISTOGRAM_DTYPES (8- and 16-bit) only and returns image_hist=None otherwise,
+    # so a reference for a float32 image viewed as uint32 (2**32 int64 bins, 32 GiB) is never compared.
+    bins = 1 << (8 * image.dtype.itemsize) if image.dtype in frame_stream.HISTOGRAM_DTYPES else None
     return {
         "sparse": sparse,
         "border": _border_labels(mask16, np),
         "values": flat[sparse.idx],
         "at_prev": flat[prev_idx],
-        "hist": np.bincount(flat, minlength=1 << (8 * image.dtype.itemsize)),
+        "hist": np.bincount(flat, minlength=bins) if bins else None,
     }
 
 
