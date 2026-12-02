@@ -119,6 +119,7 @@ _TRACKING_TUNING_PARAMS: tuple[tuple[str, str, Any], ...] = (
     ("division_recovery_conservation_lo", "track_division_recovery_conservation_lo", 0.60),
     ("division_recovery_conservation_hi", "track_division_recovery_conservation_hi", 1.25),
     ("division_recovery_ratio_max", "track_division_recovery_ratio_max", 1.5),
+    ("division_birth_order", "track_division_birth_order", False),
     ("compact_ids", "track_compact_ids", False),
     # Corrective second passes. These were mapped in params_to_tracking_request (the
     # `bfs batch` path) but NOT in the GUI track page, which builds its request inline
@@ -134,6 +135,9 @@ _TRACKING_TUNING_PARAMS: tuple[tuple[str, str, Any], ...] = (
     ("merge_split", "track_merge_split", False),
     ("merge_split_min_history", "track_merge_split_min_history", 5),
     ("merge_split_min_own_median", "track_merge_split_min_own_median", 1.4),
+    ("mitotic_resplit", "track_mitotic_resplit", False),
+    ("mitotic_resplit_image_folder", "track_mitotic_resplit_image_folder", ""),
+    ("lineage_override_csv", "track_lineage_override_csv", ""),
     ("appearance_weight", "track_appearance_weight", 0.03),
     ("link_model", "track_link_model", "default"),
     ("ooc", "track_ooc", False),
@@ -858,6 +862,7 @@ def params_to_tracking_request(
         division_recovery_conservation_lo=float(_get_param(params, "track_division_recovery_conservation_lo", 0.60)),
         division_recovery_conservation_hi=float(_get_param(params, "track_division_recovery_conservation_hi", 1.25)),
         division_recovery_ratio_max=float(_get_param(params, "track_division_recovery_ratio_max", 1.5)),
+        division_birth_order=_get_param(params, "track_division_birth_order", False),
         compact_ids=_get_param(params, "track_compact_ids", False),
         # Post-filtering (Post-Filtering tab). cli.py forwards these 10 keys into
         # the TrackingRequest already; the adapter path (params_to_pipeline_request)
@@ -920,6 +925,9 @@ def params_to_tracking_request(
         # guard is meant to be disabled. Non-finite values are normalised at the consumer,
         # which also covers a TrackingRequest built directly.
         merge_split_min_own_median=float(_get_param(params, "track_merge_split_min_own_median", 1.4)),
+        mitotic_resplit=_get_param(params, "track_mitotic_resplit", False),
+        mitotic_resplit_image_folder=str(_get_param(params, "track_mitotic_resplit_image_folder", "") or ""),
+        lineage_override_csv=str(_get_param(params, "track_lineage_override_csv", "") or ""),
         appearance_weight=float(_get_param(params, "track_appearance_weight", 0.03)),
         link_model=str(_get_param(params, "track_link_model", "default") or "default"),
         ooc=_get_param(params, "track_ooc", False),

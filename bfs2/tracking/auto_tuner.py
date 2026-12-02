@@ -339,6 +339,31 @@ TRACKING_PROFILES: dict[str, _ProfileEntry] = {
             "track_output_format": "parquet",
         },
     },
+    "mouse_organoid": {
+        "description": "Mouse intestinal organoid H2B light-sheet, ~10 min interval, 2 um z steps",
+        # The validated configuration of the W1-P11 roi00 organoid series (Liberali lab), scored
+        # against a hand-verified T7-400 lineage: every value that run used and the registry does
+        # not, plus the mitotic resplit. Applied only when chosen (track_profile =
+        # mouse_organoid, or 'Apply Preset Only' on the Track page), never detected.
+        "settings": {
+            "track_fragment_correction": True,
+            "track_fragment_rejoin": True,
+            "track_link_model": "none",
+            "track_merge_split": True,
+            "track_max_z_step": 10.0,
+            "track_mitosis_cost_threshold": 0.9,
+            "track_daughter_max_distance_factor": 3.0,
+            "track_min_volume_um3": 100,
+            "track_merge_continuations": True,
+            "track_division_recovery": True,
+            # The continuation merge and the T1-T6 block leave mothers holding daughters from
+            # two events here; see clean_mitotic_lineages(drop_daughters_born_early=...).
+            "track_division_birth_order": True,
+            # Cellpose hands a mitotic nucleus's condensed chromatin to its interphase
+            # neighbour on this data; see bfs2.tracking.mitotic_resplit.
+            "track_mitotic_resplit": True,
+        },
+    },
     "spinning_disk": {
         "description": "Spinning-disk confocal 3D, thicker Z slices, typical 2-5 min interval",
         "settings": {

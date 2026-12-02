@@ -251,3 +251,33 @@ def test_a_preflight_that_raises_fails_the_run_instead_of_escaping_it(tmp_path, 
 
     assert result.success is False
     assert "share went away" in result.error_message
+
+
+@pytest.mark.integration
+def test_a_mitotic_resplit_that_cannot_run_costs_no_second_pass(tmp_path, monkeypatch):
+    """The mitotic gate is checked before pass 1 like the bead switch: off, with the reason named."""
+    import bfs2.api as api
+    from bfs2.tracking import orchestrator
+
+    masks_dir = _project(tmp_path / "project")
+    out = tmp_path / "tracked"
+    passes: list[int] = []
+    original = orchestrator.process_position_group
+
+    def counting(*args, **kwargs):
+        passes.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(orchestrator, "process_position_group", counting)
+    monkeypatch.setattr(api, "mitotic_resplit_problem", lambda request: "no intensity volumes resolve")
+    messages: list[str] = []
+    result = api.run_tracking(
+        params_to_tracking_request(_params(track_mitotic_resplit="True"), masks_dir, out),
+        output_callback=messages.append,
+    )
+
+    assert result.success, result.error_message
+    assert len(passes) == 1, "a mitotic gate that cannot act must not cost a second tracking pass"
+    assert any("track_mitotic_resplit is on but cannot run: no intensity volumes resolve" in m for m in messages), (
+        messages
+    )

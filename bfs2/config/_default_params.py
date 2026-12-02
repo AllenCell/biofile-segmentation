@@ -2838,6 +2838,47 @@ DEFAULT_PARAMS = [
         ),
     },
     {
+        "Parameter": "track_mitotic_resplit",
+        "Value": "false",
+        "Stage": "track",
+        "Description": (
+            "After tracking, give a mitotic nucleus back the chromatin the segmentation handed to a "
+            "touching interphase neighbour, then TRACK AGAIN. The tracks show it: a bright track loses "
+            "volume while a neighbour within 15 um swells by about as much, for the few frames of the "
+            "mitosis. Their masks are re-divided on the image: the neighbour is seeded by its own "
+            "footprint in the frame before, the chromatin outside it goes back to the mitotic nucleus, "
+            "a second separate chromatin mass becomes a new object (a daughter) and dim haze is "
+            "dropped. Built on a mouse intestinal organoid H2B light-sheet series (~10 min, 2 um z "
+            "steps); on in the mouse_organoid profile only. Reads the image the masks were segmented "
+            "from (see track_mitotic_resplit_image_folder). Costs a second tracking pass."
+        ),
+    },
+    {
+        "Parameter": "track_lineage_override_csv",
+        "Value": "",
+        "Stage": "track",
+        "Description": (
+            "A curated object_id_to_track_id.csv (BFS's own format: scene_id, timepoint, object_id, "
+            "track_id, parent_id). After tracking and the corrective passes, the tracker's assignment of "
+            "detections to tracks and the track parents are replaced by it, and every output -- tracked "
+            "masks, tracking_data.json, the LUT, the statistics, the GEFF -- is rebuilt from it. Every row "
+            "must name a detection the run has, or the override is refused and the run's own tracking is "
+            "kept; run detections it does not cover keep their run identity, renumbered above its largest "
+            "track id. Blank = off."
+        ),
+    },
+    {
+        "Parameter": "track_mitotic_resplit_image_folder",
+        "Value": "",
+        "Stage": "track",
+        "Description": (
+            "Folder of the intensity volumes the masks were segmented from, for the mitotic resplit, "
+            "matched to the masks by name. Blank (the usual case): track_intensity_image_folder, else "
+            "the project's preprocessed folder the masks were segmented from "
+            "(segmented/<P>_<method> -> preprocessed/<P>)."
+        ),
+    },
+    {
         "Parameter": "track_fragment_max_frames",
         "Value": "5",
         "Stage": "track",
@@ -3734,6 +3775,16 @@ DEFAULT_PARAMS = [
         "Description": (
             "Division recovery: max volume ratio between the two daughters; sister nuclei are "
             "near-equal (measured 1.00-1.35)"
+        ),
+    },
+    {
+        "Parameter": "track_division_birth_order",
+        "Value": "False",
+        "Stage": "track",
+        "Description": (
+            "Mitosis cleanup: a mother left with more than two daughters first loses the ones born "
+            "while she was still alive (she did not divide into them), instead of keeping the two "
+            "longest, which can keep one daughter from each of two events and break the real division"
         ),
     },
     # Tracking - I/O and Output

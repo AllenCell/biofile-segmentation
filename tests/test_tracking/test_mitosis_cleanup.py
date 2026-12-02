@@ -161,6 +161,77 @@ class TestCleanMitoticLineages:
         assert stats["orphaned_refs_cleaned"] == 1
 
 
+def _mother_with_two_events():
+    """W1-P11 founder 4: the T3-T13 mother holds two long daughters from T6 (born while it
+    lived) and the two from its real T14 division, which are shorter."""
+    return _make_tracks(
+        [
+            (3, None, range(3, 14), 1000),
+            (4, 3, range(6, 30), 900),
+            (5, 3, range(6, 324), 900),
+            (8, 3, range(14, 108), 500),
+            (9, 3, range(14, 42), 500),
+        ]
+    )
+
+
+@pytest.mark.unit
+def test_clean_mitotic_lineages_birth_order_keeps_the_division_after_the_mother_ends():
+    """Daughters born while their mother lived go first, so the T14 pair survives."""
+    tracks = _mother_with_two_events()
+    tracks[3][-1].children_ids = [4, 5, 8, 9]
+
+    stats = clean_mitotic_lineages(tracks, drop_daughters_born_early=True)
+
+    assert {k for k, ns in tracks.items() if ns[0].parent_id == 3} == {8, 9}
+    assert tracks[4][0].parent_id is None and tracks[5][0].parent_id is None
+    assert stats["removed_born_early"] == 2
+    assert stats["removed_multiway"] == 0
+    assert tracks[3][-1].children_ids == [8, 9]
+
+
+@pytest.mark.unit
+def test_clean_mitotic_lineages_without_birth_order_keeps_the_two_longest():
+    """The default ranking is unchanged: the two longest daughters, here one from each event."""
+    tracks = _mother_with_two_events()
+
+    stats = clean_mitotic_lineages(tracks)
+
+    assert {k for k, ns in tracks.items() if ns[0].parent_id == 3} == {5, 8}
+    assert "removed_born_early" not in stats
+    assert stats["removed_multiway"] == 2
+
+
+@pytest.mark.unit
+def test_clean_mitotic_lineages_birth_order_leaves_a_two_daughter_division_alone():
+    """A mother with two daughters is not a multi-way split, whenever they were born."""
+    tracks = _make_tracks([(3, None, range(3, 14), 1000), (4, 3, range(6, 30), 900), (8, 3, range(14, 40), 500)])
+
+    stats = clean_mitotic_lineages(tracks, drop_daughters_born_early=True)
+
+    assert tracks[4][0].parent_id == 3 and tracks[8][0].parent_id == 3
+    assert stats["removed_born_early"] == 0
+
+
+@pytest.mark.unit
+def test_clean_mitotic_lineages_birth_order_still_ranks_three_daughters_after_the_mother():
+    """Three daughters all born after the mother ended: the length ranking still decides."""
+    tracks = _make_tracks(
+        [
+            (3, None, range(3, 14), 1000),
+            (7, 3, range(14, 20), 500),
+            (8, 3, range(14, 108), 500),
+            (9, 3, range(14, 42), 500),
+        ]
+    )
+
+    stats = clean_mitotic_lineages(tracks, drop_daughters_born_early=True)
+
+    assert {k for k, ns in tracks.items() if ns[0].parent_id == 3} == {8, 9}
+    assert stats["removed_born_early"] == 0
+    assert stats["removed_multiway"] == 1
+
+
 @pytest.mark.unit
 def test_extract_nuclei_min_volume():
     """Verify min_volume_um3 filtering in extract_nuclei_from_mask."""

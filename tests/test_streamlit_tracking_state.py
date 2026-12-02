@@ -52,12 +52,14 @@ def test_every_corrective_gate_has_a_toggle():
         and isinstance(node.args[1].value, str)
     }
 
-    for gate in (
-        "track_fragment_correction",
-        "track_bead_filter",
-        "track_fragment_rejoin",
-        "track_merge_split",
-    ):
+    from bfs2.api import CORRECTIVE_PASSES
+
+    # Every gate the corrective pass runs, not a hand-kept list: one added later is covered too.
+    gates = [f"track_{flag}" for _stage, flag in CORRECTIVE_PASSES]
+    assert {"track_fragment_correction", "track_bead_filter", "track_fragment_rejoin", "track_merge_split"} <= set(
+        gates
+    )
+    for gate in gates:
         assert gate in checkbox_keys, (
             f"{gate} is not the key of any sm.checkbox call on the tracking page -- "
             "a bare mention in the source is not a control"

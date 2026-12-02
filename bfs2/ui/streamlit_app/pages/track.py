@@ -1100,6 +1100,7 @@ def render_auto_tune_section(params: dict, project_root: Path):
             "dense - High cell density",
             "sparse - Low cell density",
             "lattice - Lattice lightsheet 3D, ~5-min interval",
+            "mouse_organoid - Mouse organoid H2B light-sheet, ~10-min interval",
             "spinning_disk - Spinning-disk confocal 3D",
         ]
 
@@ -2014,6 +2015,39 @@ def render_linking_tab(params: dict):
                 "(0.87-1.24x their own median, against 1.57-2.68x for every confirmed split). 0 disables it."
             ),
         )
+
+    sm.checkbox(
+        "Mitotic resplit (second tracking pass)",
+        "track_mitotic_resplit",
+        default=False,
+        help=(
+            "After tracking, give a mitotic nucleus back the chromatin the segmentation handed to a touching "
+            "interphase neighbour, then track AGAIN. A bright track loses volume while a neighbour swells by "
+            "about as much; their masks are re-divided on the image, seeded by each neighbour's footprint in "
+            "the frame before. A second chromatin mass becomes a daughter and dim haze is dropped. Built on "
+            "mouse organoid H2B light-sheet data (on in the mouse_organoid profile)."
+        ),
+    )
+    if sm.get("track_mitotic_resplit"):
+        sm.text_input(
+            "Mitotic resplit intensity folder (blank = found automatically)",
+            "track_mitotic_resplit_image_folder",
+            default="",
+            help=(
+                "Folder of the intensity volumes the masks were segmented from. Leave blank: the tracking "
+                "intensity folder, else the preprocessed folder these masks were segmented from."
+            ),
+        )
+
+    sm.text_input(
+        "Lineage override (curated object_id_to_track_id.csv; blank = off)",
+        "track_lineage_override_csv",
+        default="",
+        help=(
+            "A curated object_id_to_track_id.csv (BFS's own format); the tracker's assignment is replaced "
+            "by it and every output is rebuilt from it."
+        ),
+    )
 
     if sm.get("track_physical_units") and not voxel_xy_um:
         st.warning("Pixel size not set. Load an image with metadata to auto-populate voxel_xy_um for physical units.")

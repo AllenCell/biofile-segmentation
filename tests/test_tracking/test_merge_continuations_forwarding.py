@@ -182,6 +182,9 @@ _TUNING_CSV_FIXTURE: dict[str, str] = {
     "track_merge_split": "TRUE",
     "track_merge_split_min_history": "7",
     "track_merge_split_min_own_median": "1.6",
+    "track_mitotic_resplit": "TRUE",
+    "track_mitotic_resplit_image_folder": "/tmp/mitotic",
+    "track_lineage_override_csv": "/tmp/curated/object_id_to_track_id.csv",
     "track_appearance_weight": "0.07",
     "track_link_model": "none",
     "track_ooc": "TRUE",
@@ -202,6 +205,7 @@ _TUNING_CSV_FIXTURE: dict[str, str] = {
     "track_division_recovery_conservation_lo": "0.55",
     "track_division_recovery_conservation_hi": "1.3",
     "track_division_recovery_ratio_max": "1.6",
+    "track_division_birth_order": "TRUE",
     "track_compact_ids": "TRUE",
 }
 

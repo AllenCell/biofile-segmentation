@@ -558,6 +558,7 @@ def clean_mitotic_lineages(
     min_daughter_track_length: int = 2,
     max_daughters_per_parent: int = 2,
     min_daughter_volume_um3: float = 0.0,
+    drop_daughters_born_early: bool = False,
 ) -> dict[str, int]:
     """Remove spurious mitotic linkages from tracking results.
 
@@ -566,6 +567,13 @@ def clean_mitotic_lineages(
        the daughter reaches the last frame of the series
     2. Multi-way splits (>2 daughters per parent, biology allows only 2)
     3. Daughters below minimum volume threshold
+
+    With ``drop_daughters_born_early``, a multi-way split first loses the daughters born
+    while their parent was still alive: a mother that goes on living did not divide into
+    them. Keeping the longest daughters instead mixes two events into one: on the W1-P11
+    mouse organoid the T3-T13 progenitor-block track held two daughters from T6, while it
+    lived, and the two from its real T14 division, and kept one of each -- so founder 4's
+    division, the root of its whole subtree, came out with a single daughter.
 
     Parameters
     ----------
@@ -577,6 +585,9 @@ def clean_mitotic_lineages(
         Maximum daughters per parent. Keep best N by volume. Default 2.
     min_daughter_volume_um3 : float
         Minimum first-frame volume (µm³) for a daughter. Default 0 (no filter).
+    drop_daughters_born_early : bool
+        In a multi-way split, detach the daughters born on or before the parent's last
+        frame before ranking the rest. Default False.
 
     Returns
     -------
@@ -584,6 +595,8 @@ def clean_mitotic_lineages(
         Counts of removed/cleaned items.
     """
     stats = {"removed_short": 0, "removed_multiway": 0, "removed_small": 0, "orphaned_refs_cleaned": 0}
+    if drop_daughters_born_early:
+        stats["removed_born_early"] = 0
 
     # Build parent -> daughters index
     parent_to_daughters: dict[int, list[int]] = {}
@@ -624,8 +637,18 @@ def clean_mitotic_lineages(
         if len(surviving) <= max_daughters_per_parent:
             continue
 
-        # Score daughters: prefer tracks with longer duration and volume closest to parent/2
         parent_track = tracks_dict.get(parent_tid, [])
+        if drop_daughters_born_early and parent_track:
+            parent_end = parent_track[-1].timepoint
+            early = [d for d in surviving if tracks_dict[d][0].timepoint <= parent_end]
+            for dtid in early:
+                tracks_to_remove.add(dtid)
+                stats["removed_born_early"] += 1
+            surviving = [d for d in surviving if d not in early]
+            if len(surviving) <= max_daughters_per_parent:
+                continue
+
+        # Score daughters: prefer tracks with longer duration and volume closest to parent/2
         ref_vol = parent_track[-1].area if parent_track else 0
 
         def _make_score(pv):
