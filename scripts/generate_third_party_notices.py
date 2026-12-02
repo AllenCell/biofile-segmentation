@@ -6,9 +6,23 @@ the copyright notice and licence text travel with the software, in source *and*
 binary form. BFS2 ships only its own LICENSE, so every release channel is short
 of that today. This script closes the gap.
 
-Two modes, and the difference matters:
+Modes, and the differences matter:
 
-``--from-env PYTHON`` (preferred, and what a release must use)
+``--from-lock [LOCK]`` (what the committed THIRD_PARTY_NOTICES.md uses)
+    Unpacks every package a committed ``uv pip compile`` lock pins -- for the
+    platform recorded in its header, default
+    ``install/requirements/locked/py313-windows.txt`` -- into a temporary
+    directory, then reads it as ``--from-env`` would. Nothing is imported, so a
+    Linux runner builds a Windows notice; this was verified byte-identical to the
+    same set read from a real Windows install. The output records which lock it
+    describes, so ``--check`` can tell when it no longer does.
+
+``--check [LOCK]`` (offline, writes nothing)
+    Exit 1 if the notice's recorded pin set differs from LOCK as committed, and
+    name every pin that moved. Deterministic: no resolve, no network. Lint runs
+    it on every PR; sync-main regenerates the notice with the locks.
+
+``--from-env PYTHON`` (complete, for an environment that already exists)
     Reads the installed distributions of that interpreter. Every wheel carries
     its licence files in ``*.dist-info/`` (``licenses/`` since PEP 639, a bare
     ``LICENSE`` before it), so this recovers the real text -- including the
@@ -30,10 +44,12 @@ the container image genuinely carries the binaries.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import subprocess
 import sys
+import tempfile
 import urllib.request
 from collections import defaultdict
 from datetime import date
@@ -241,23 +257,220 @@ def apply_curated_licences(packages: list[dict], curated: dict[str, dict[str, st
     return applied
 
 
-def collect_from_env(python: str) -> tuple[list[dict], list[str]]:
+# The notice is anchored to a committed lockfile rather than a live resolve.
+# A live resolve moves whenever anything upstream publishes a release, so a
+# freshness check against one goes red on unrelated PRs -- the reason
+# sync_deps.py's CI check skips the locks. The lock only changes when
+# sync-main regenerates it, and sync-main regenerates this file in the same
+# commit, so the two cannot drift without a check failing.
+DEFAULT_LOCK = REPO / "install" / "requirements" / "locked" / "py313-windows.txt"
+
+_PIN_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==([^\s;]+)\s*(;.*)?$")
+_MANIFEST_RE = re.compile(
+    r"^<!-- source-lock: (?P<path>\S+) pins=(?P<pins>\d+) "
+    r"sha256=(?P<digest>[0-9a-f]{64}) options=(?P<options>[0-9a-f]{64}) -->$",
+    re.M,
+)
+_PLATFORM_LABELS = {
+    "x86_64-pc-windows-msvc": "Windows x86_64",
+    "x86_64-unknown-linux-gnu": "Linux x86_64",
+    "x86_64-manylinux_2_28": "Linux x86_64",
+}
+
+
+def normalize_name(name: str) -> str:
+    """PEP 503 name normalisation, so "PyJWT" and "pyjwt" are one package."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def read_lock(path: Path) -> tuple[dict[str, str], dict[str, str]]:
+    """Pins of a `uv pip compile` lockfile, and the options it was compiled with.
+
+    The options come from the command line uv writes into the header, which is
+    the only record of the platform the pins were resolved for -- a notice built
+    for any other platform would describe wheels this lock never selects.
+    """
+    pins: dict[str, str] = {}
+    options: dict[str, str] = {}
+    extras: list[str] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("#") and "uv pip compile" in stripped:
+            words = stripped.lstrip("#").split()
+            for i, word in enumerate(words[:-1]):
+                if word in ("--python-version", "--python-platform", "--index-strategy"):
+                    options[word[2:]] = words[i + 1]
+                elif word == "--extra":
+                    extras.append(words[i + 1])
+            continue
+        match = _PIN_RE.match(stripped)
+        if not match:
+            continue
+        if match.group(3):
+            sys.exit(
+                f"error: {path} pins {stripped!r} with an environment marker. A lock\n"
+                f"compiled for one --python-platform has none; this file is not one."
+            )
+        pins[normalize_name(match.group(1))] = match.group(2)
+    if extras:
+        options["extras"] = ", ".join(extras)
+    return pins, options
+
+
+def pins_digest(pins: dict[str, str]) -> str:
+    """Order-independent fingerprint of a pin set."""
+    body = "\n".join(sorted(f"{normalize_name(n)}=={v}" for n, v in pins.items()))
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+def options_digest(options: dict[str, str]) -> str:
+    """Fingerprint of the options a lock was compiled with.
+
+    The channel caption is derived from them (platform, Python, extras), so a
+    change to any of them can leave every pin in place and still make the
+    caption false -- dropping an extra that contributed no packages, say.
+    """
+    body = "\n".join(f"{key}={value}" for key, value in sorted(options.items()))
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+def lock_channel(lock: Path, options: dict[str, str]) -> str:
+    """Human-readable channel label derived from the lock itself."""
+    platform = _PLATFORM_LABELS.get(options.get("python-platform", ""), options.get("python-platform", "?"))
+    extras = f"; extras: {options['extras']}" if options.get("extras") else ""
+    return f"locked install set, {platform}, Python {options.get('python-version', '?')}{extras}"
+
+
+def _repo_relative(path: Path) -> str:
+    try:
+        return path.resolve().relative_to(REPO).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def _notice_pins(text: str) -> dict[str, str]:
+    """name -> version from the notice's "Packages by licence" section only.
+
+    Licence texts below that section contain their own "- " bullets ("- the
+    names of its contributors ..."), so the section boundary matters.
+    """
+    start = text.find("## Packages by licence")
+    end = text.find("## Licence texts", start if start >= 0 else 0)
+    section = text[start : end if end >= 0 else len(text)] if start >= 0 else ""
+    return {
+        normalize_name(m.group(1)): m.group(2)
+        for m in re.finditer(r"^- ([A-Za-z0-9][A-Za-z0-9._-]*) (\S+)", section, re.M)
+    }
+
+
+def describe_pin_mismatch(expected: dict[str, str], actual: dict[str, str]) -> str:
+    """Every way ``actual`` differs from ``expected``; empty when they agree.
+
+    Names missing, extra and re-versioned packages alike: a refusal that only
+    lists what is missing reads "missing: []" when the difference is an extra
+    package or a version, and gives the person fixing it nothing to go on.
+    """
+    missing = sorted(set(expected) - set(actual))
+    extra = sorted(set(actual) - set(expected))
+    moved = sorted(f"{n} {expected[n]} -> {actual[n]}" for n in set(expected) & set(actual) if expected[n] != actual[n])
+    parts = [
+        f"{label}: {', '.join(items[:10])}{' ...' if len(items) > 10 else ''}"
+        for label, items in (("missing", missing), ("extra", extra), ("version", moved))
+        if items
+    ]
+    return "; ".join(parts)
+
+
+def check_notice(notice: Path, lock: Path) -> list[str]:
+    """Why ``notice`` no longer describes ``lock``; empty when it still does.
+
+    Offline and deterministic: it compares the pin set recorded when the notice
+    was generated against the lock as committed now.
+    """
+    if not notice.exists():
+        return [f"{_repo_relative(notice)} does not exist"]
+    text = notice.read_text(encoding="utf-8")
+    manifest = _MANIFEST_RE.search(text)
+    if manifest is None:
+        return [f"{_repo_relative(notice)} records no source lock; regenerate it with --from-lock"]
+    pins, options = read_lock(lock)
+    problems = []
+    if manifest["path"] != _repo_relative(lock):
+        problems.append(f"it was generated from {manifest['path']}, not {_repo_relative(lock)}")
+    if manifest["digest"] != pins_digest(pins):
+        recorded = _notice_pins(text)
+        added = sorted(set(pins) - set(recorded))
+        removed = sorted(set(recorded) - set(pins))
+        changed = sorted(f"{n} {recorded[n]} -> {pins[n]}" for n in set(pins) & set(recorded) if pins[n] != recorded[n])
+        problems.append(f"{_repo_relative(lock)} has changed since the notice was generated")
+        problems += [f"  added:   {n}=={pins[n]}" for n in added]
+        problems += [f"  removed: {n}" for n in removed]
+        problems += [f"  changed: {c}" for c in changed]
+    if manifest["options"] != options_digest(options):
+        problems.append(
+            f"{_repo_relative(lock)} compile options have changed since the notice was "
+            "generated, so its channel caption may no longer describe the lock"
+        )
+    return problems
+
+
+def unpack_lock(lock: Path, target: Path, options: dict[str, str]) -> None:
+    """Unpack every package the lock pins into ``target``, for the lock's platform.
+
+    Nothing is imported afterwards, so a Linux runner can unpack Windows wheels:
+    only their metadata and licence files are read. uv picks the lock's
+    platform's wheel wherever one exists. A package that publishes only an sdist
+    (antlr4-python3-runtime, via hydra-core) is built here exactly as it would be
+    on a user's machine; its METADATA and licence files come from the sdist, not
+    the build platform. Those are reported, so a source build is never silent.
+    """
+    cmd = [
+        "uv",
+        "pip",
+        "install",
+        "--no-deps",
+        "--target",
+        str(target),
+        "-r",
+        str(lock),
+    ]
+    for key in ("python-version", "python-platform", "index-strategy"):
+        if options.get(key):
+            cmd += [f"--{key}", options[key]]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0:
+        sys.exit(f"error: could not unpack {_repo_relative(lock)}\n{result.stderr.strip()}")
+    built = sorted(re.findall(r"^\s*Built (\S+)", result.stderr, re.M))
+    if built:
+        print(f"note: built from sdist (no wheel published): {', '.join(built)}", file=sys.stderr)
+
+
+def collect_from_env(python: str, site_dir: Path | None = None) -> tuple[list[dict], list[str]]:
     """Installed distributions of `python`, with licence text read from dist-info.
 
     Runs inside the target interpreter because that is the only place the
     environment's own ``importlib.metadata`` view is authoritative -- BFS2's
     venvs are not this script's venv.
+
+    With ``site_dir``, only that directory is searched instead of the
+    interpreter's sys.path. That is how a notice for another platform is built:
+    its wheels are unpacked into a target directory (``uv pip install --target
+    --python-platform ...``), and reading their metadata and licence files needs
+    no interpreter of that platform, because nothing is imported.
     """
     probe = r"""
-import json, pathlib
+import json, pathlib, sys
 from importlib.metadata import distributions
 
 FIRST_PARTY = {"bfs2"}
-MAX_TEXT_BYTES = 200_000
+# A guard against a pathological file (a mis-named binary), not a size budget.
+# torch's +cu132 wheel ships one 434,792-byte LICENSE bundling the CUDA and
+# third-party notices it requires be reproduced; 200 KB refused it.
+MAX_TEXT_BYTES = 1_000_000
 PREFERRED_URL_LABELS = ("homepage", "home-page", "source", "repository", "code")
 
 out, skipped = [], []
-for dist in distributions():
+for dist in (distributions(path=sys.argv[1:]) if sys.argv[1:] else distributions()):
     meta = dist.metadata
     name = meta["Name"]
     if not name:
@@ -317,7 +530,8 @@ for dist in distributions():
     })
 print(json.dumps({"packages": out, "skipped": skipped}))
 """
-    result = subprocess.run([python, "-c", probe], capture_output=True, text=True)
+    extra = [str(site_dir)] if site_dir is not None else []
+    result = subprocess.run([python, "-c", probe, *extra], capture_output=True, text=True)
     if result.returncode != 0:
         sys.exit(f"error: could not read the environment at {python}\n{result.stderr.strip()}")
     payload = json.loads(result.stdout)
@@ -400,7 +614,14 @@ def collect_from_resolve(path: Path, cache_path: Path | None) -> list[dict]:
     return packages
 
 
-def render(packages: list[dict], *, channel: str, bfs2_version: str, complete: bool) -> str:
+def render(
+    packages: list[dict],
+    *,
+    channel: str,
+    bfs2_version: str,
+    complete: bool,
+    source_lock: tuple[str, dict[str, str], dict[str, str]] | None = None,
+) -> str:
     packages = sorted(packages, key=lambda p: p["name"].lower())
     by_license: dict[str, list[dict]] = defaultdict(list)
     for pkg in packages:
@@ -418,6 +639,15 @@ def render(packages: list[dict], *, channel: str, bfs2_version: str, complete: b
     add(f"Channel: **{channel}**  ")
     add(f"Generated: {date.today().isoformat()}  ")
     add(f"Third-party packages: **{len(packages)}**")
+    if source_lock is not None:
+        lock_path, lock_pins, lock_options = source_lock
+        add("")
+        add(f"Generated from `{lock_path}`, which pins every package listed here.")
+        # Read by --check. Invisible when rendered; do not edit by hand.
+        add(
+            f"<!-- source-lock: {lock_path} pins={len(lock_pins)} sha256={pins_digest(lock_pins)} "
+            f"options={options_digest(lock_options)} -->"
+        )
     add("")
     add("BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers")
     add("the third-party packages this channel installs. Each remains under its own")
@@ -520,6 +750,23 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument(
+        "--from-lock",
+        metavar="LOCK",
+        type=Path,
+        nargs="?",
+        const=DEFAULT_LOCK,
+        help="unpack a committed uv lock's wheels for its platform and read them (complete output); "
+        f"default {_repo_relative(DEFAULT_LOCK)}",
+    )
+    source.add_argument(
+        "--check",
+        metavar="LOCK",
+        type=Path,
+        nargs="?",
+        const=DEFAULT_LOCK,
+        help="exit 1 if the notice no longer matches LOCK's pins; offline, writes nothing",
+    )
+    source.add_argument(
         "--from-env", metavar="PYTHON", help="interpreter whose installed packages to read (complete output)"
     )
     source.add_argument(
@@ -528,10 +775,32 @@ def main() -> int:
         type=Path,
         help="pinned name==version list; licences come from PyPI (inventory only)",
     )
-    parser.add_argument("--channel", required=True, help='release channel this covers, e.g. "container image (linux)"')
+    parser.add_argument(
+        "--channel",
+        help='release channel this covers, e.g. "container image (linux)"; derived from the lock with --from-lock',
+    )
     parser.add_argument("-o", "--output", type=Path, default=REPO / "THIRD_PARTY_NOTICES.md")
     parser.add_argument("--license-cache", type=Path, help="JSON cache of name==version -> licence, for --from-resolve")
     args = parser.parse_args()
+
+    if args.check is not None:
+        problems = check_notice(args.output, args.check)
+        if not problems:
+            print(f"{_repo_relative(args.output)} matches {_repo_relative(args.check)}")
+            return 0
+        print(f"error: {_repo_relative(args.output)} is stale:", file=sys.stderr)
+        for line in problems:
+            print(f"  {line}", file=sys.stderr)
+        print(
+            "\nsync-main regenerates the notice together with the locks after a\n"
+            "pyproject.toml change lands on main, so a PR normally never needs to.\n"
+            "If this PR regenerates the lock itself, regenerate the notice with it:\n"
+            f"  python scripts/generate_third_party_notices.py --from-lock {_repo_relative(args.check)}",
+            file=sys.stderr,
+        )
+        return 1
+    if args.channel is None and args.from_lock is None:
+        parser.error("--channel is required unless --from-lock derives it from the lock")
 
     version = "unknown"
     pyproject = (REPO / "pyproject.toml").read_text(encoding="utf-8")
@@ -539,22 +808,37 @@ def main() -> int:
     if match:
         version = match.group(1)
 
-    if args.from_env:
+    source_lock = None
+    if args.from_lock is not None:
+        lock_pins, options = read_lock(args.from_lock)
+        if "python-platform" not in options:
+            sys.exit(f"error: {_repo_relative(args.from_lock)} does not record --python-platform in its header")
+        with tempfile.TemporaryDirectory(prefix="notice-wheels-") as target:
+            unpack_lock(args.from_lock, Path(target), options)
+            packages, skipped = collect_from_env(sys.executable, site_dir=Path(target))
+        mismatch = describe_pin_mismatch(lock_pins, {normalize_name(p["name"]): p["version"] for p in packages})
+        if mismatch:
+            sys.exit(f"error: the unpacked set differs from the lock ({mismatch}); refusing to write")
+        complete = not skipped
+        source_lock = (_repo_relative(args.from_lock), lock_pins, options)
+        args.channel = args.channel or lock_channel(args.from_lock, options)
+    elif args.from_env:
         packages, skipped = collect_from_env(args.from_env)
         complete = not skipped
-        if skipped:
-            # Silently dropping a licence file and still calling the result
-            # complete is the one failure this file must not have.
-            print(
-                f"warning: {len(skipped)} licence file(s) could not be read, so this\n"
-                "notice is marked incomplete. Resolve these and regenerate:",
-                file=sys.stderr,
-            )
-            for item in skipped:
-                print(f"  {item}", file=sys.stderr)
     else:
         packages = collect_from_resolve(args.from_resolve, args.license_cache)
+        skipped = []
         complete = False
+    if skipped:
+        # Silently dropping a licence file and still calling the result
+        # complete is the one failure this file must not have.
+        print(
+            f"warning: {len(skipped)} licence file(s) could not be read, so this\n"
+            "notice is marked incomplete. Resolve these and regenerate:",
+            file=sys.stderr,
+        )
+        for item in skipped:
+            print(f"  {item}", file=sys.stderr)
 
     if not packages:
         sys.exit("error: no packages found; refusing to write an empty notice file")
@@ -562,7 +846,7 @@ def main() -> int:
     curated = apply_curated_licences(packages, load_curated_licences())
 
     args.output.write_text(
-        render(packages, channel=args.channel, bfs2_version=version, complete=complete),
+        render(packages, channel=args.channel, bfs2_version=version, complete=complete, source_lock=source_lock),
         encoding="utf-8",
         newline="\n",
     )
