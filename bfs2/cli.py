@@ -3642,25 +3642,6 @@ class BFS2CLI:
                         f"omits {len(omitted_children)} TIFF folder(s): {', '.join(omitted_children)}"
                     )
 
-        def _warn_about_unselected_zarr_dirs(labels: list[str]) -> None:
-            available_labels: set[str] = set()
-            for top_level in sorted(project_path.iterdir()):
-                if not top_level.is_dir() or top_level.name.startswith((".", "_")) or top_level.name in _SKIP_DIRS:
-                    continue
-                for candidate in _iter_conversion_dirs(top_level):
-                    rel_name = str(candidate.relative_to(project_path)).replace("\\", "/")
-                    is_mask = _is_mask_folder(rel_name)
-                    if (is_mask and include_mask_folders) or (not is_mask and include_image_folders):
-                        available_labels.add(rel_name)
-
-            selected_labels = set(labels)
-            omitted_labels = sorted(available_labels - selected_labels)
-            if omitted_labels:
-                print(
-                    f"{indent}  Warning: saved zarr-directory selection omits "
-                    f"{len(omitted_labels)} TIFF folder(s): {', '.join(omitted_labels)}"
-                )
-
         def _normalize_selected_zarr_dir(label: str) -> str:
             normalized = str(label).strip().replace("\\", "/").strip("/")
             if not normalized:
@@ -3674,38 +3655,19 @@ class BFS2CLI:
             return normalized.strip("/")
 
         # Resolve conversion targets.
-        # When both include_image_folders and include_mask_folders are True and
-        # no specific zarr dirs are selected, always auto-discover ALL output
-        # folders — the GUI-saved tiff_targets list may be stale or incomplete
-        # for headless batch runs with new files.
-        _use_auto_discovery = include_image_folders and include_mask_folders and not selected_zarr_dirs
+        # When both include_image_folders and include_mask_folders are True,
+        # always auto-discover ALL output folders — the GUI-saved tiff_targets
+        # list may be stale or incomplete for headless batch runs with new files.
+        #
+        # ``selected_zarr_dirs`` deliberately has no say here. It lists zarr
+        # stores that already exist, and the GUI writes it from a packaging
+        # widget, so using it as a conversion-target list meant a project
+        # silently converted only the folders converted on some earlier run.
+        # It still filters what gets packaged and copied, below.
+        _use_auto_discovery = include_image_folders and include_mask_folders
 
         conversion_targets: list[tuple[Path, Path, str]] = []  # (input_dir, output_dir, label)
-        normalized_selected_zarr_dirs = [
-            normalized
-            for normalized in (_normalize_selected_zarr_dir(label) for label in (selected_zarr_dirs or []))
-            if normalized
-        ]
-        if normalized_selected_zarr_dirs:
-            _warn_about_unselected_zarr_dirs(normalized_selected_zarr_dirs)
-            seen_requested_labels: set[str] = set()
-            for normalized_label in normalized_selected_zarr_dirs:
-                if normalized_label in seen_requested_labels:
-                    continue
-                seen_requested_labels.add(normalized_label)
-
-                input_dir = project_path / normalized_label
-                if not input_dir.is_dir() or not _has_any_tiffs(input_dir):
-                    print(f"{indent}  Warning: selected zarr directory has no TIFF source folder: {normalized_label}")
-                    continue
-
-                if input_dir.name in _CONTAINER_DIRS:
-                    for child in _iter_conversion_dirs(input_dir):
-                        rel_child = child.relative_to(project_path)
-                        conversion_targets.append((child, zarr_output_base / rel_child, str(rel_child)))
-                else:
-                    conversion_targets.append((input_dir, zarr_output_base / normalized_label, normalized_label))
-        elif selected_tiff_targets and not _use_auto_discovery:
+        if selected_tiff_targets and not _use_auto_discovery:
             _warn_about_unselected_container_children(selected_tiff_targets)
             for label in selected_tiff_targets:
                 if label.endswith("/*"):

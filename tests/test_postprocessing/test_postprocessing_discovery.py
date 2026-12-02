@@ -459,6 +459,52 @@ def test_resolve_tiff_targets_unknown_labels_filtered_out():
 
 
 # =============================================================================
+# Zarr-directory picker is a PACKAGING control — it must not steer conversion
+# =============================================================================
+
+
+@pytest.mark.unit
+def test_zarr_dir_picker_does_not_filter_conversion_targets():
+    """``_run_zarr_conversion`` must not take a zarr-directory selection.
+
+    It used to, and the filter was invisible: the selection is stored in the
+    CSV, the widget renders blank whenever a saved label no longer matches a
+    discovered store, and the filter still matched because it normalised the
+    ``ZarrOut/`` prefix away before comparing against ``output_rel_dir``. A
+    conversion narrowed to one folder therefore looked, in the UI, exactly like
+    a conversion with nothing selected at all.
+    """
+    import inspect
+
+    from bfs2.ui.streamlit_app.pages.postprocessing import _run_zarr_conversion
+
+    assert "selected_zarr_dirs" not in inspect.signature(_run_zarr_conversion).parameters
+
+
+@pytest.mark.unit
+def test_saved_zarr_dir_selection_stays_empty_when_nothing_was_saved():
+    """No fallback to "everything available".
+
+    The options are stores that already exist, so seeding them all wrote a
+    subset of past outputs into the CSV on the next save — a selection nobody
+    made — which ``bfs batch`` then read back.
+    """
+    from bfs2.ui.streamlit_app.pages.postprocessing import _saved_zarr_dir_selection
+
+    assert _saved_zarr_dir_selection("", ["ZarrOut/preprocessed/Raw_Crop"]) == []
+
+
+@pytest.mark.unit
+def test_saved_zarr_dir_selection_keeps_saved_labels_and_drops_vanished_ones():
+    from bfs2.ui.streamlit_app.pages.postprocessing import _saved_zarr_dir_selection
+
+    available = ["ZarrOut/preprocessed/Raw_Crop", "ZarrOut/segmented/LabelFree_Crop"]
+    saved = "ZarrOut/preprocessed/Raw_Crop|ZarrOut/preprocessed/Deleted_Crop"
+
+    assert _saved_zarr_dir_selection(saved, available) == ["ZarrOut/preprocessed/Raw_Crop"]
+
+
+# =============================================================================
 # Conversion picker: keep #417's nested targets for conversion, but display
 # output-type subfolders one level down (else a single folder/* aggregate).
 # =============================================================================

@@ -32,10 +32,14 @@ pip install bioio bioio-nd2 bioio-czi  # For ND2/CZI files
 from __future__ import annotations
 
 import gc
+import json
 import logging
 import os
 import re
 import shutil
+import subprocess
+import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -69,8 +73,11 @@ from bfs2.utils.zarr_retry import install_zarr_windows_retry
 from .nvcomp_codec import (
     HAVE_NVCOMP,
     HAVE_ZSTANDARD,
+    NVCOMP_PINNED_MIN_BATCHES,
     MultiThreadZstdCodec,
     NvcompZstdCompat,
+    _release_device_memory,
+    cap_batch_for_device_memory,
     encode_batch_on_gpu,
     encode_on_gpu,
 )
@@ -505,6 +512,99 @@ def _is_zarr_v3(zarr_array: zarr.Array) -> bool:
         return False
 
 
+_SECTOR = 4096
+_WRITE_BLOCK = 256 << 20  # bytes per WriteFile call; a multiple of the sector size
+
+if sys.platform == "win32":  # pragma: no cover - exercised by the Windows CI job
+    import ctypes
+    import ctypes.wintypes as _wt
+
+    _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _k32.CreateFileW.restype = _wt.HANDLE
+    _k32.CreateFileW.argtypes = [_wt.LPCWSTR, _wt.DWORD, _wt.DWORD, ctypes.c_void_p, _wt.DWORD, _wt.DWORD, _wt.HANDLE]
+    _k32.WriteFile.argtypes = [_wt.HANDLE, ctypes.c_void_p, _wt.DWORD, ctypes.POINTER(_wt.DWORD), ctypes.c_void_p]
+    _k32.CloseHandle.argtypes = [_wt.HANDLE]
+    _GENERIC_WRITE, _CREATE_ALWAYS = 0x40000000, 2
+    _NO_BUFFERING, _WRITE_THROUGH, _SEQUENTIAL = 0x20000000, 0x80000000, 0x08000000
+    _INVALID_HANDLE = ctypes.c_void_p(-1).value
+
+    def _write_chunk_file_unbuffered(path: Path, payload: Any) -> None:  # pragma: no cover - Windows only
+        view = np.frombuffer(payload, dtype=np.uint8)
+        n = int(view.size)
+        if view.ctypes.data % _SECTOR:
+            aligned = np.empty(n + _SECTOR, dtype=np.uint8)
+            offset = (-aligned.ctypes.data) % _SECTOR
+            aligned = aligned[offset : offset + n]
+            aligned[:] = view
+            view = aligned
+        handle = _k32.CreateFileW(
+            str(path), _GENERIC_WRITE, 0, None, _CREATE_ALWAYS, _NO_BUFFERING | _WRITE_THROUGH | _SEQUENTIAL, None
+        )
+        if not handle or handle == _INVALID_HANDLE:
+            raise OSError(ctypes.get_last_error(), f"CreateFileW({path}) failed")
+        try:
+            done = _wt.DWORD()
+            base = view.ctypes.data
+            whole = n - n % _SECTOR
+            pos = 0
+            while pos < whole:
+                size = min(_WRITE_BLOCK, whole - pos)
+                if not _k32.WriteFile(handle, base + pos, size, ctypes.byref(done), None) or done.value != size:
+                    raise OSError(ctypes.get_last_error(), f"WriteFile({path}) wrote {done.value} of {size}")
+                pos += size
+            if whole < n:
+                tail = np.zeros(2 * _SECTOR, dtype=np.uint8)
+                toff = (-tail.ctypes.data) % _SECTOR
+                tail[toff : toff + (n - whole)] = view[whole:]
+                if (
+                    not _k32.WriteFile(handle, tail.ctypes.data + toff, _SECTOR, ctypes.byref(done), None)
+                    or done.value != _SECTOR
+                ):
+                    raise OSError(ctypes.get_last_error(), f"WriteFile({path}) tail failed")
+        finally:
+            _k32.CloseHandle(handle)
+        if whole < n:
+            # A NO_BUFFERING handle cannot have its pointer at an unaligned offset
+            # (SetFilePointerEx -> ERROR_INVALID_PARAMETER), so the padded sector
+            # is trimmed through an ordinary handle once ours is closed.
+            os.truncate(path, n)
+
+else:
+
+    def _write_chunk_file_unbuffered(path: Path, payload: Any) -> None:
+        raise OSError("unbuffered chunk writes are only implemented on Windows")
+
+
+def _write_chunk_file(path: Path, payload: Any) -> None:
+    """Write one chunk file, bypassing the OS write cache where that matters.
+
+    On Windows the cached path is the converter's ceiling, not the disk. On a
+    4x NVMe HighPoint array (F:), 8 writers through ``write_bytes`` measured
+    1.72 GB/s overall and fell to **0.7 GB/s** once the cache manager began
+    throttling dirty pages -- with the physical disk at queue depth 0.5, i.e.
+    idle -- while the same 48 GiB written with ``FILE_FLAG_NO_BUFFERING |
+    FILE_FLAG_WRITE_THROUGH`` ran at **25.7 GB/s** (queue 3.5), the array's
+    rated speed. A 19.5 GB conversion that took 34.5 s was 32 s of write.
+
+    Unbuffered I/O needs the buffer address, each write size and the file
+    position sector-aligned; payloads come from the codec's 4 KiB-aligned
+    staging buffers, an unaligned payload is copied once, the tail is written
+    from a padded sector, and the file is then truncated to its exact length.
+    Any failure falls back to the cached write so the chunk is never lost.
+    """
+    if sys.platform != "win32":
+        path.write_bytes(payload)
+        return
+    try:
+        _write_chunk_file_unbuffered(path, payload)
+    except OSError as exc:  # pragma: no cover - exercised by the Windows CI job
+        # WARNING, not DEBUG: a silent fallback here doubles the I/O of every
+        # chunk (the unbuffered write has already happened) and hid a bug that
+        # made the "faster" writer slower than the cached one.
+        logger.warning("unbuffered write of %s failed (%s); writing through the cache", path, exc)
+        path.write_bytes(payload)
+
+
 def _chunk_key_path(store_path: Path, chunk_coords: tuple[int, ...], is_v3: bool) -> Path:
     """Build the filesystem path for a chunk file.
 
@@ -578,6 +678,155 @@ def _writes_bare_zstd_frames(zarr_array) -> bool:
     return all(name in _BARE_ZSTD_CODECS for name in compressors)
 
 
+def _partition_round_robin(organized: dict[tuple[int, int], str], n: int) -> list[dict[tuple[int, int], str]]:
+    """Deal ``organized`` out to *n* workers in sorted key order."""
+    parts: list[dict[tuple[int, int], str]] = [{} for _ in range(n)]
+    for i, key in enumerate(sorted(organized)):
+        parts[i % n][key] = organized[key]
+    return parts
+
+
+def _store_root(zarr_array: zarr.Array) -> str | None:
+    """Filesystem root of the array's store, so a subprocess can reopen it."""
+    root = getattr(zarr_array.store, "root", None)
+    return None if root is None else str(root)
+
+
+# The worker inserts the PARENT's package root first on sys.path, so it runs
+# the same omezarr_converter.py the parent is running -- not whichever bfs2 the
+# interpreter would otherwise find. With a checkout imported over an installed
+# release (the copy-into-venv workflow, or a dev sys.path), the child found the
+# release's module and died on ImportError.
+_WORKER_BOOTSTRAP = (
+    "import sys; sys.path.insert(0, sys.argv[1]); "
+    "from bfs2.postprocessing.omezarr_converter import _gpu_partition_worker_main as m; m()"
+)
+_PACKAGE_ROOT = str(Path(__file__).resolve().parents[2])
+
+
+def _direct_store_compressed_per_device(
+    *,
+    organized: dict[tuple[int, int], str],
+    zarr_array: zarr.Array,
+    shape_5d: tuple[int, int, int, int, int],
+    dtype: np.dtype,
+    threads: int,
+    gpu_concurrency: int,
+    device_ids: list[int],
+    batch_size: int,
+) -> None:
+    """Run :func:`_direct_store_compressed` once per device, each in its own process.
+
+    Workers are launched with ``sys.executable -c`` rather than
+    :mod:`multiprocessing`: spawn would re-import the parent's ``__main__``,
+    which under Streamlit is the app script. Each worker's stderr goes to a
+    file, not a pipe -- a chatty worker would otherwise fill the pipe and
+    block while the parent sits in ``wait()`` on a sibling.
+    """
+    store_root = _store_root(zarr_array)
+    parts = _partition_round_robin(organized, len(device_ids))
+    t0 = time.perf_counter()
+    launched: list[tuple[int, subprocess.Popen, Any]] = []
+    # If a later launch fails (Popen, or a BrokenPipeError from a worker that
+    # died before reading its payload), the workers already running would be
+    # orphaned -- still writing chunk files into a store the caller may be
+    # about to remove -- and their log files would leak. Reap them first.
+    try:
+        for device_id, part in zip(device_ids, parts, strict=True):
+            if not part:
+                continue
+            payload = json.dumps(
+                {
+                    "store_root": store_root,
+                    "array_path": zarr_array.path,
+                    "items": [[chan, tp, path] for (chan, tp), path in part.items()],
+                    "shape_5d": list(shape_5d),
+                    "dtype": np.dtype(dtype).str,
+                    "threads": threads,
+                    "gpu_concurrency": gpu_concurrency,
+                    "device_id": device_id,
+                    "batch_size": batch_size,
+                }
+            )
+            log_file = tempfile.NamedTemporaryFile(
+                "w+", prefix=f"bfs2-nvcomp-gpu{device_id}-", suffix=".log", delete=False
+            )
+            try:
+                proc = subprocess.Popen(
+                    [sys.executable, "-c", _WORKER_BOOTSTRAP, _PACKAGE_ROOT],
+                    stdin=subprocess.PIPE,
+                    stdout=log_file,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                )
+            except BaseException:
+                log_file.close()
+                os.unlink(log_file.name)
+                raise
+            # Registered before the payload write: a worker that dies before reading
+            # it raises BrokenPipeError here, and must still be reaped below.
+            launched.append((device_id, proc, log_file))
+            assert proc.stdin is not None
+            proc.stdin.write(payload)
+            proc.stdin.close()
+            logger.info("nvCOMP worker for GPU %d: %d volume(s), pid %d", device_id, len(part), proc.pid)
+    except BaseException:
+        for _device_id, proc, log_file in launched:
+            proc.kill()
+            proc.wait()
+            log_file.close()
+            os.unlink(log_file.name)
+        raise
+
+    failures: list[str] = []
+    for device_id, proc, log_file in launched:
+        proc.wait()
+        log_file.seek(0)
+        lines = log_file.read().splitlines()
+        log_file.close()
+        os.unlink(log_file.name)
+        for line in lines:
+            logger.info("[gpu%d] %s", device_id, line)
+        if proc.returncode != 0:
+            tail = " | ".join(lines[-5:]) if lines else "(no output)"
+            failures.append(f"GPU {device_id} worker (pid {proc.pid}) exited {proc.returncode}: {tail}")
+
+    logger.info(
+        "direct_store_compressed (per-device processes): %d files across %d GPUs in %.1fs",
+        len(organized),
+        len(launched),
+        time.perf_counter() - t0,
+    )
+    if failures:
+        # A failed partition leaves its chunks unwritten, and an unwritten
+        # chunk reads back as zeros -- the same silent hole the single-process
+        # pipeline raises for.
+        raise RuntimeError(
+            "OME-Zarr conversion failed: "
+            + "; ".join(failures)
+            + ". Their chunks would read back as zeros. Rerun with a single device (nvcomp_devices=0) "
+            "to convert in-process, or with compression_backend='blosc' to convert on the CPU."
+        )
+
+
+def _gpu_partition_worker_main() -> None:
+    """Subprocess entry: run the single-device pipeline on one partition of files."""
+    args = json.load(sys.stdin)
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(levelname)s %(name)s %(message)s")
+    array = zarr.open_array(store=args["store_root"], path=args["array_path"], mode="r+")
+    organized = {(int(chan), int(tp)): path for chan, tp, path in args["items"]}
+    _direct_store_compressed(
+        organized=organized,
+        zarr_array=array,
+        shape_5d=tuple(args["shape_5d"]),
+        dtype=np.dtype(args["dtype"]),
+        threads=int(args["threads"]),
+        gpu_concurrency=int(args["gpu_concurrency"]),
+        nvcomp_device_ids=[int(args["device_id"])],
+        batch_size=int(args["batch_size"]),
+    )
+
+
 def _direct_store_compressed(
     organized: dict[tuple[int, int], str],
     zarr_array: zarr.Array,
@@ -595,9 +844,9 @@ def _direct_store_compressed(
     1. **Reader threads** — ``threads`` workers read TIFs in parallel,
        pushing to a bounded queue that applies backpressure when
        ``read_ahead`` volumes are in flight (prevents OOM).
-    2. **GPU batcher** — collects ``batch_size`` volumes, round-robins
-       batches across GPUs via nvcomp batch API, frees numpy arrays
-       immediately after GPU upload.
+    2. **GPU compressors** — one worker per device, each collecting
+       ``batch_size`` volumes from the read queue and compressing them in
+       a single nvcomp batch call.
     3. **Writer threads** — ``threads`` workers write compressed chunk
        files directly to disk, bypassing zarr's codec pipeline.
 
@@ -620,9 +869,13 @@ def _direct_store_compressed(
     n_gpus = len(device_ids)
     use_nvcomp = HAVE_NVCOMP and n_gpus > 0
     if batch_size <= 0:
-        # 4 volumes per batch × 1.81 GB = ~7.2 GB GPU memory per batch.
-        # Fits comfortably in 48 GB even with model caches still loaded.
         batch_size = 4
+
+    # Page-locking the compressor's staging buffer costs ~2.4 s per GiB and has
+    # to happen twice before the pool settles, so it only pays for itself on a
+    # run long enough to amortise it -- see NVCOMP_PINNED_MIN_BATCHES. Short
+    # conversions were measurably slower with it on (16.6 s against 14.8 s over
+    # four batches).
 
     # Resolve store path for direct chunk file writes
     store_path = _resolve_store_path(zarr_array)
@@ -713,7 +966,7 @@ def _direct_store_compressed(
                 chunk_file = _chunk_key_path(store_path, (time_idx, chan_idx, 0, 0, 0), v3_fmt)
                 chunk_file.parent.mkdir(parents=True, exist_ok=True)
                 try:
-                    chunk_file.write_bytes(compressed)
+                    _write_chunk_file(chunk_file, compressed)
                     wrote = True
                 except Exception:
                     logger.warning(
@@ -770,7 +1023,42 @@ def _direct_store_compressed(
         except Exception:
             pass
     gc.collect()
+    # cupy's pool keeps freed blocks; a previous position converted in this
+    # process can leave tens of GB "in use" here, and sizing the batch against
+    # that hoard collapsed the per-device workers to one volume per batch.
+    for dev in device_ids:
+        _release_device_memory(dev)
     logger.info("Freed GPU memory on devices %s before OME-Zarr compression", device_ids)
+
+    # A batch needs ~5.5x its input bytes on the device (nvCOMP's zstd temp
+    # space); the saved batch size was chosen for other volumes. Sized here,
+    # after the release above, so it sees what is really free.
+    batch_size = cap_batch_for_device_memory(
+        batch_size, z_size * y_size * x_size * np.dtype(dtype).itemsize, device_ids
+    )
+    n_batches = -(-total_files // batch_size)
+    stage_pinned = n_batches >= NVCOMP_PINNED_MIN_BATCHES
+
+    # Two or more devices: one PROCESS per GPU, not one thread. With both GPUs
+    # idle, two in-process workers measured 1.03x (native Windows) and 1.04x
+    # (WSL2) even though the encode kernel itself scaled perfectly across the
+    # devices -- every host<->device copy inflated ~2x, pinned or not. Both
+    # environments run the GPUs in WDDM, which schedules copy work per process
+    # context, and barrier-synced processes measured ~1.85x. Volumes never
+    # cross the process boundary: the files are partitioned and each worker
+    # runs this same pipeline on its own device, writing chunk files directly.
+    if n_gpus > 1 and store_path is not None and direct_chunk_writes and _store_root(zarr_array) is not None:
+        _direct_store_compressed_per_device(
+            organized=organized,
+            zarr_array=zarr_array,
+            shape_5d=shape_5d,
+            dtype=dtype,
+            threads=threads,
+            gpu_concurrency=gpu_concurrency,
+            device_ids=device_ids,
+            batch_size=batch_size,
+        )
+        return
 
     _SENTINEL = object()
     read_ahead = batch_size * n_gpus  # bounded: prevents OOM
@@ -837,29 +1125,49 @@ def _direct_store_compressed(
 
         _put(read_q, _SENTINEL)
 
-    # --- Stage 2: GPU batch compressor ---
-    def _compressor_stage() -> None:
+    # --- Stage 2: one GPU batch compressor per device ---
+    # Each device gets its own worker pulling from read_q. The old single thread
+    # picked device_ids[batch % n_gpus], which only alternated devices between
+    # sequential batches: the second GPU idled while the first compressed.
+    #
+    # The workers deliberately share ONE queue rather than each owning a
+    # per-device queue fed by a dispatcher: a shared queue is work-stealing, so
+    # a device that is slower or busy with something else simply takes fewer
+    # batches instead of holding a fixed share hostage. Termination is by
+    # sentinel handoff -- each worker re-enqueues the reader's sentinel for its
+    # siblings -- and the writers' sentinel is sent only after every worker has
+    # joined, so a worker ending on a partial batch cannot drop it.
+    def _compressor_worker(gpu_id: int) -> None:
         nonlocal total_comp_bytes
-        batch_idx = 0
         pending: list[tuple[int, tuple[int, int], np.ndarray]] = []
 
-        def _flush_batch(batch: list, b_idx: int) -> bool:
+        def _flush_batch(batch: list) -> bool:
             """Compress one batch and hand it to the writers. False = unwinding."""
             nonlocal total_comp_bytes
-            gpu_id = device_ids[b_idx % n_gpus]
-            bufs = [np.ascontiguousarray(vol).tobytes() for _, _, vol in batch]
+            # Hand the arrays over as-is. `.tobytes()` here was a second full
+            # copy of every volume -- 0.4 s per GiB of pure memcpy, and double
+            # the peak RAM -- for nothing: the codec takes a zero-copy uint8
+            # view of a C-contiguous array, and `batch` holds these same arrays
+            # alive anyway, so the bytes bought no earlier release either.
+            bufs = [np.ascontiguousarray(vol) for _, _, vol in batch]
+            batch_mb = sum(b.nbytes for b in bufs) / (1024 * 1024)
 
+            batch_failed = False
             try:
-                comp_list = encode_batch_on_gpu(bufs, device_id=gpu_id, level=clevel)
+                comp_list = encode_batch_on_gpu(bufs, device_id=gpu_id, level=clevel, stage_pinned=stage_pinned)
             except Exception as batch_err:
                 logger.warning(
                     "nvCOMP batch encode failed (device=%d, %d bufs, %.0f MB): %s — falling back to sequential.",
                     gpu_id,
                     len(bufs),
-                    sum(len(b) for b in bufs) / (1024 * 1024),
+                    batch_mb,
                     batch_err,
                 )
-                comp_list = [encode_on_gpu(b, device_id=gpu_id, level=clevel) for b in bufs]
+                batch_failed = True
+            if batch_failed:
+                # Outside the except block: its traceback would pin the failed
+                # batch's device buffers for the whole retry (see nvcomp_codec).
+                comp_list = [encode_on_gpu(b, device_id=gpu_id, level=clevel, stage_pinned=stage_pinned) for b in bufs]
 
             # A short comp_list drops chunks silently, and an unwritten chunk reads
             # back as the fill value — zeros — indistinguishable from real black
@@ -882,7 +1190,8 @@ def _direct_store_compressed(
                 )
 
             for (idx, key, _vol), compressed in zip(batch, comp_list, strict=True):
-                total_comp_bytes += len(compressed)
+                with _stats_lock:
+                    total_comp_bytes += len(compressed)
                 if not _put(write_q, (idx, key, compressed)):
                     return False
 
@@ -892,18 +1201,34 @@ def _direct_store_compressed(
         while True:
             item = _get(read_q)
             if item is _SENTINEL:
+                # Hand the sentinel on so every sibling worker sees it too.
+                _put(read_q, _SENTINEL)
                 if pending and not _stop.is_set():
-                    _flush_batch(pending, batch_idx)
-                _put(write_q, _SENTINEL)
+                    _flush_batch(pending)
                 break
 
             pending.append(item)
             if len(pending) >= batch_size:
-                flushed = _flush_batch(pending, batch_idx)
+                flushed = _flush_batch(pending)
                 pending = []
-                batch_idx += 1
                 if not flushed:
                     break
+
+    def _compressor_stage() -> None:
+        workers = [
+            threading.Thread(
+                target=_wrap_stage(partial(_compressor_worker, gpu_id)),
+                name=f"zarr-compressor-gpu{gpu_id}",
+                daemon=True,
+            )
+            for gpu_id in device_ids
+        ]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
+        # The writers get one sentinel, only once every worker has drained.
+        _put(write_q, _SENTINEL)
 
     # --- Stage 3: Parallel writer threads ---
     # Multiple writers drain the write queue concurrently to saturate NVMe
@@ -917,7 +1242,7 @@ def _direct_store_compressed(
             chunk_file = _chunk_key_path(store_path, (time_idx, chan_idx, 0, 0, 0), v3_fmt)
             chunk_file.parent.mkdir(parents=True, exist_ok=True)
             try:
-                chunk_file.write_bytes(compressed)
+                _write_chunk_file(chunk_file, compressed)
                 wrote = True
             except Exception as exc:
                 logger.debug("direct write failed t=%d c=%d: %s", time_idx, chan_idx, exc)

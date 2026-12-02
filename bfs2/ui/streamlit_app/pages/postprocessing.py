@@ -611,6 +611,23 @@ def _apply_dataset_layout(package_items: list[PackageItem], dataset_name: str) -
     return laid_out
 
 
+def _saved_zarr_dir_selection(saved_value: str, available_zarrs: list[str]) -> list[str]:
+    """Widget default for the zarr-directory picker: only what was actually saved.
+
+    Never falls back to ``available_zarrs``. Those options are zarr stores that
+    have *already been converted*, so pre-selecting them all wrote a subset of
+    past outputs into the CSV on the next save — a selection nobody made — and
+    ``bfs batch`` then narrowed later headless runs to whatever had been
+    converted first. Empty already means "all in checked categories" downstream.
+
+    Labels absent from *available_zarrs* are dropped: a session_state value
+    naming a vanished option raises Streamlit's ``InvalidOptionValue``.
+    """
+    return [
+        label.strip() for label in str(saved_value).split("|") if label.strip() and label.strip() in available_zarrs
+    ]
+
+
 def _resolve_tiff_targets(
     tiff_targets: list[TiffTarget],
     selected_labels: list[str],
@@ -1119,7 +1136,7 @@ def render_postprocessing_page():
                 options=gpu_labels,
                 key="post_nvcomp_device_select",
                 on_change=_on_change_gpu_devices,
-                help="Select one or more GPUs for nvCOMP compression.",
+                help="GPU(s) for nvCOMP compression. Each selected device gets its own compressor worker.",
                 disabled=compression_backend != "nvcomp",
             )
             _selected_gpu_labels = sm.get("post_nvcomp_device_select", [])
@@ -1241,9 +1258,6 @@ def render_postprocessing_page():
                 voxel_xy=float(voxel_xy) if voxel_xy else None,
                 voxel_z=float(voxel_z) if voxel_z else None,
                 layer_name_components=sm.get("post_layer_name_components", ["Subfolder", "Position"]),
-                selected_zarr_dirs=[
-                    s.strip() for s in str(get_param(params, "post_selected_zarr_dirs", "")).split("|") if s.strip()
-                ],
                 pyramid_levels=(int(sm.get("post_pyramid_levels", 0)) or -1)
                 if sm.get("post_pyramid_enabled", False)
                 else 0,
@@ -1286,13 +1300,7 @@ def render_postprocessing_page():
     def _on_change_zarr_dirs() -> None:
         set_param("post_selected_zarr_dirs", "|".join(st.session_state["post_selected_zarr_dirs"]), save=True)
 
-    saved_zarr_sel = get_param(params, "post_selected_zarr_dirs", "")
-    if saved_zarr_sel:
-        default_zarrs = [
-            s.strip() for s in str(saved_zarr_sel).split("|") if s.strip() and s.strip() in available_zarrs
-        ]
-    else:
-        default_zarrs = available_zarrs
+    default_zarrs = _saved_zarr_dir_selection(get_param(params, "post_selected_zarr_dirs", ""), available_zarrs)
     if "post_selected_zarr_dirs" not in st.session_state:
         st.session_state["post_selected_zarr_dirs"] = default_zarrs
     else:
@@ -1563,9 +1571,6 @@ def render_postprocessing_page():
                 voxel_xy=float(voxel_xy) if voxel_xy else None,
                 voxel_z=float(voxel_z) if voxel_z else None,
                 layer_name_components=sm.get("post_layer_name_components", ["Subfolder", "Position"]),
-                selected_zarr_dirs=[
-                    s.strip() for s in str(get_param(params, "post_selected_zarr_dirs", "")).split("|") if s.strip()
-                ],
                 source_image_path=(get_param(params, "raw", "") or None),
                 overwrite=bool(sm.get("post_overwrite", False)),
             )
@@ -1624,7 +1629,6 @@ def _run_zarr_conversion(
     voxel_xy: float | None,
     voxel_z: float | None,
     layer_name_components: list[str] | None = None,
-    selected_zarr_dirs: list[str] | None = None,
     pyramid_levels: int = 0,
     enable_sharding: bool = False,
     shard_z_blocks: int | None = None,
@@ -1636,17 +1640,6 @@ def _run_zarr_conversion(
 
     if layer_name_components is None:
         layer_name_components = ["Subfolder", "Position"]
-
-    def _normalize_selected_zarr_dir(label: str) -> str:
-        normalized = str(label).strip().replace("\\", "/").strip("/")
-        if not normalized:
-            return ""
-        output_prefix = f"{output_dir_name}/"
-        if normalized == output_dir_name:
-            return ""
-        if normalized.startswith(output_prefix):
-            normalized = normalized[len(output_prefix) :]
-        return normalized.strip("/")
 
     if not selected_targets:
         st.warning("No folders or subfolders selected for conversion.")
@@ -1692,19 +1685,6 @@ def _run_zarr_conversion(
                 break
         if not skip:
             filtered_targets.append(target)
-
-    normalized_selected_zarr_dirs = {
-        normalized
-        for normalized in (_normalize_selected_zarr_dir(label) for label in (selected_zarr_dirs or []))
-        if normalized
-    }
-    if normalized_selected_zarr_dirs:
-        filtered_targets = [
-            target for target in filtered_targets if str(target["output_rel_dir"]) in normalized_selected_zarr_dirs
-        ]
-        if not filtered_targets:
-            st.warning("Selected zarr directories do not match any TIFF folders available for conversion.")
-            return
 
     total = len(filtered_targets)
     overall_progress = st.progress(0, text="Starting conversion...")

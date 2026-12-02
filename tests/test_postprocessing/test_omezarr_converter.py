@@ -823,10 +823,10 @@ class TestDirectStoreCompressedGpuPath:
         shape_5d = (1, 1, 4, 8, 8)
 
         # Make encode_batch_on_gpu raise so _flush_batch falls back to encode_on_gpu
-        def _fake_encode_batch(bufs, device_id=0, level=1):
+        def _fake_encode_batch(bufs, device_id=0, level=1, **_kw):
             raise RuntimeError("nvcomp unavailable in test")
 
-        def _fake_encode(buf, device_id=0, level=1):
+        def _fake_encode(buf, device_id=0, level=1, **_kw):
             import numcodecs
 
             return numcodecs.Zstd(level=1).encode(buf)
@@ -864,12 +864,12 @@ class TestDirectStoreCompressedGpuPath:
         }
         shape_5d = (2, 1, 4, 8, 8)
 
-        def _fake_encode_batch(bufs, device_id=0, level=1):
+        def _fake_encode_batch(bufs, device_id=0, level=1, **_kw):
             import numcodecs
 
             return [numcodecs.Zstd(level=1).encode(b) for b in bufs]
 
-        def _fake_encode(buf, device_id=0, level=1):
+        def _fake_encode(buf, device_id=0, level=1, **_kw):
             import numcodecs
 
             return numcodecs.Zstd(level=1).encode(buf)
@@ -903,7 +903,7 @@ class TestDirectStoreCompressedGpuPath:
         organized = {(0, 0): str(tmp_path / "fake.tif")}
         shape_5d = (1, 1, 4, 8, 8)
 
-        def _fake_encode_batch(bufs, device_id=0, level=1):
+        def _fake_encode_batch(bufs, device_id=0, level=1, **_kw):
             import numcodecs
 
             return [numcodecs.Zstd(level=1).encode(b) for b in bufs]
