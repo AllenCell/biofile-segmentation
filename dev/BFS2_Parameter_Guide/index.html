@@ -664,6 +664,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../workflows/cell-painting-plates/#2-segment-and-measure">2. Segment and measure</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/cell-painting-plates/#3-profile-the-plate">3. Profile the plate</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="../workflows/cell-painting-plates/#filelists">Filelists</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../workflows/cell-painting-plates/#2-d-images">2-D images</a>
@@ -1171,6 +1173,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#postprocess">Postprocess</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="#profiling">Profiling</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="#state">State</a>
     </li>
     </ul>
@@ -1345,6 +1349,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#csv-backed-single-filestage-mode">CSV-backed single-file/stage mode</a>
         <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#11-profiling-cell-painting-plates">11. Profiling (Cell Painting plates)</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../cli/#precedence-rules-in-csv-backed-mode">Precedence rules in CSV-backed mode</a>
     </li>
         </ul>
@@ -3767,7 +3773,7 @@ missing, the run logs what is missing and tracks without the filter (no second p
 profile does not turn the bead filter on; the AICS61 recipe does, because that sample has beads.</p>
 <!-- BEGIN GENERATED PARAMS -->
 
-<p><em>Total parameters: <strong>829</strong> — io: 22, preprocessing: 93, denoise: 70, segment: 231, track: 115, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1</em></p>
+<p><em>Total parameters: <strong>858</strong> — io: 22, preprocessing: 93, denoise: 70, segment: 231, track: 115, features: 101, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 15, plugins: 1, postprocess: 50, profiling: 18, state: 1</em></p>
 <h2 id="io-input-selection">I/O &amp; Input Selection<a class="headerlink" href="#io-input-selection" title="Permanent link">&para;</a></h2>
 <p><em>22 parameter(s) in stage <code>io</code>.</em></p>
 <table>
@@ -6489,7 +6495,7 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 </tbody>
 </table>
 <h2 id="feature-extraction">Feature Extraction<a class="headerlink" href="#feature-extraction" title="Permanent link">&para;</a></h2>
-<p><em>91 parameter(s) in stage <code>features</code>.</em></p>
+<p><em>101 parameter(s) in stage <code>features</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -6578,6 +6584,56 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 <td><code>track_input_source</code></td>
 <td><code>_(empty)_</code></td>
 <td>Batch features: tracked-directory prefix to read ({name}_tracked; empty = auto)</td>
+</tr>
+<tr>
+<td><code>feat_plate_metadata_csv</code></td>
+<td><code>_(empty)_</code></td>
+<td>Plate site table (plate_sites.csv or a filelist with Metadata_* columns); adds Metadata_Source/Batch/Plate/Well/Site to every object row (empty = off)</td>
+</tr>
+<tr>
+<td><code>feat_plate_annotations</code></td>
+<td><code>_(empty)_</code></td>
+<td>Per-well perturbation table (CSV/Parquet keyed Metadata_Plate + Metadata_Well) joined onto the plate columns; needs feat_plate_metadata_csv (empty = off)</td>
+</tr>
+<tr>
+<td><code>feat_plate_annotation_columns</code></td>
+<td><code>_(empty)_</code></td>
+<td>Comma-separated annotation columns to carry (empty = all non-key columns)</td>
+</tr>
+<tr>
+<td><code>emb_enabled</code></td>
+<td><code>False</code></td>
+<td>Add self-supervised image embeddings (emb_<model>_<i> columns) to the feature table</td>
+</tr>
+<tr>
+<td><code>emb_model_dir</code></td>
+<td><code>models/embeddings</code></td>
+<td>Embedding model folder holding <name>/config.yaml + weights (relative = under the working directory, the project or the install; <code>bfs models fetch-embedding &lt;name&gt;</code> fills it)</td>
+</tr>
+<tr>
+<td><code>emb_models</code></td>
+<td><code>_(empty)_</code></td>
+<td>Comma-separated embedding models to run (empty = every model in emb_model_dir)</td>
+</tr>
+<tr>
+<td><code>emb_level</code></td>
+<td><code>fov</code></td>
+<td>Embedding level: fov (one vector per field of view, replicated onto its objects, plus an embeddings/*_fov_embeddings.parquet sidecar) or object (one masked crop per object, 2-D)</td>
+</tr>
+<tr>
+<td><code>emb_batch_size</code></td>
+<td><code>64</code></td>
+<td>Crops per embedding model forward pass</td>
+</tr>
+<tr>
+<td><code>emb_crop_size</code></td>
+<td><code>0</code></td>
+<td>Object-level crop size in pixels (0 = the model's own crop size)</td>
+</tr>
+<tr>
+<td><code>emb_channel_order</code></td>
+<td><code>_(empty)_</code></td>
+<td>Comma-separated channel indices fed to the model's input channels in order (empty = channels 0..n-1; DINOv2 JUMP expects DNA,ER,RNA,AGP,Mito)</td>
 </tr>
 <tr>
 <td><code>feat_masks_selected</code></td>
@@ -7753,7 +7809,7 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 </tbody>
 </table>
 <h2 id="pipeline">Pipeline<a class="headerlink" href="#pipeline" title="Permanent link">&para;</a></h2>
-<p><em>14 parameter(s) in stage <code>pipeline</code>.</em></p>
+<p><em>15 parameter(s) in stage <code>pipeline</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -7797,6 +7853,11 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 <td><code>pipeline_run_postprocess</code></td>
 <td><code>False</code></td>
 <td>Run postprocessing</td>
+</tr>
+<tr>
+<td><code>pipeline_run_profiling</code></td>
+<td><code>False</code></td>
+<td>Run profiling</td>
 </tr>
 <tr>
 <td><code>pipeline_dry_run</code></td>
@@ -8113,6 +8174,109 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 <td><code>post_include_config_artifacts</code></td>
 <td><code>true</code></td>
 <td>Include config artifacts in packaging</td>
+</tr>
+</tbody>
+</table>
+<h2 id="profiling">Profiling<a class="headerlink" href="#profiling" title="Permanent link">&para;</a></h2>
+<p><em>18 parameter(s) in stage <code>profiling</code>.</em></p>
+<table>
+<thead>
+<tr>
+<th>Parameter</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>prof_feature_table</code></td>
+<td><code>_(empty)_</code></td>
+<td>Feature table to profile (blank = <project>/features/features.parquet)</td>
+</tr>
+<tr>
+<td><code>prof_feature_families</code></td>
+<td><code>all</code></td>
+<td>Feature columns to profile, by prefix: cp, gpu, emb (comma-separated) or all</td>
+</tr>
+<tr>
+<td><code>prof_aggregation_level</code></td>
+<td><code>well</code></td>
+<td>Profile level: site or well (objects -&gt; sites -&gt; wells)</td>
+</tr>
+<tr>
+<td><code>prof_aggregation_statistic</code></td>
+<td><code>median</code></td>
+<td>Aggregation statistic: median or mean</td>
+</tr>
+<tr>
+<td><code>prof_corrections</code></td>
+<td><code>mad</code></td>
+<td>Batch-correction steps, comma-separated from sphering, mad, harmony (always run in the paper's order; the paper uses all three, sphering needs more control wells than features, harmony needs bfs2[harmony])</td>
+</tr>
+<tr>
+<td><code>prof_feature_selection</code></td>
+<td><code>True</code></td>
+<td>pycytominer feature selection on hand-crafted (cp_/gpu_) columns</td>
+</tr>
+<tr>
+<td><code>prof_batch_column</code></td>
+<td><code>Metadata_Batch</code></td>
+<td>Experimental batch column (Harmony variable; retrieval positives differ in it)</td>
+</tr>
+<tr>
+<td><code>prof_control_column</code></td>
+<td><code>Metadata_control_type</code></td>
+<td>Column marking negative-control wells</td>
+</tr>
+<tr>
+<td><code>prof_control_label</code></td>
+<td><code>negcon</code></td>
+<td>Value of the control column for negative controls (sphering reference, never retrieved)</td>
+</tr>
+<tr>
+<td><code>prof_perturbation_column</code></td>
+<td><code>Metadata_broad_sample</code></td>
+<td>Column(s) naming the perturbation, comma-separated; the first non-empty one per well wins</td>
+</tr>
+<tr>
+<td><code>prof_annotation_column</code></td>
+<td><code>Metadata_paper_target</code></td>
+<td>Annotation NSCB retrieves by (gene target)</td>
+</tr>
+<tr>
+<td><code>prof_tasks</code></td>
+<td><code>PNSB,PNSBW,NSCB</code></td>
+<td>Retrieval tasks to score, comma-separated from PNSB, PNSBW, NSCB</td>
+</tr>
+<tr>
+<td><code>prof_null_size</code></td>
+<td><code>100000</code></td>
+<td>copairs mAP null distribution size</td>
+</tr>
+<tr>
+<td><code>prof_fdr_threshold</code></td>
+<td><code>0.05</code></td>
+<td>Benjamini-Hochberg significance level for retrieved groups</td>
+</tr>
+<tr>
+<td><code>prof_map_thresholds</code></td>
+<td><code>0.25,0.5,0.75,0.95</code></td>
+<td>mAP levels at which retrieved groups are counted</td>
+</tr>
+<tr>
+<td><code>prof_engine</code></td>
+<td><code>dense</code></td>
+<td>AP engine: dense (exact, scales to whole screens) or copairs (same numbers)</td>
+</tr>
+<tr>
+<td><code>prof_embedding_methods</code></td>
+<td><code>umap,tsne</code></td>
+<td>2-D maps of the profiles, comma-separated from umap, tsne (blank = none)</td>
+</tr>
+<tr>
+<td><code>prof_seed</code></td>
+<td><code>0</code></td>
+<td>Random seed (mAP null, Harmony, UMAP, t-SNE)</td>
 </tr>
 </tbody>
 </table>

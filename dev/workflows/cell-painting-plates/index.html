@@ -664,6 +664,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#2-segment-and-measure">2. Segment and measure</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="#3-profile-the-plate">3. Profile the plate</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="#filelists">Filelists</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#2-d-images">2-D images</a>
@@ -1171,6 +1173,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../BFS2_Parameter_Guide/#postprocess">Postprocess</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../BFS2_Parameter_Guide/#profiling">Profiling</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="../../BFS2_Parameter_Guide/#state">State</a>
     </li>
     </ul>
@@ -1345,6 +1349,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../cli/#csv-backed-single-filestage-mode">CSV-backed single-file/stage mode</a>
         <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../cli/#11-profiling-cell-painting-plates">11. Profiling (Cell Painting plates)</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../../cli/#precedence-rules-in-csv-backed-mode">Precedence rules in CSV-backed mode</a>
     </li>
         </ul>
@@ -3797,6 +3803,16 @@ feature.</p>
 <p>The plate columns are added to the main feature table (Parquet or CSV). The
 <code>split_by_scene</code> files and the per-compartment sidecar tables keep only the id
 columns; join them to <code>plate_sites.csv</code> on <code>scene_id</code>.</p>
+<h2 id="3-profile-the-plate">3. Profile the plate<a class="headerlink" href="#3-profile-the-plate" title="Permanent link">&para;</a></h2>
+<p><code>bfs profile &lt;project&gt;</code> (or <code>--stages ...,profiling</code> in <code>bfs batch</code>, or the Profile page)
+aggregates objects to sites and wells, corrects batch effects and scores PNSB / PNSBW / NSCB; see
+<a href="../../cli/#11-profiling-cell-painting-plates">the CLI reference</a>. Feature families are chosen by
+prefix, so <code>emb_&lt;model&gt;_&lt;i&gt;</code> columns from the embedding family are picked up with
+<code>prof_feature_families=emb</code> (or <code>all</code>) without further configuration.</p>
+<p>Published well-level embeddings can be scored the same way:
+<code>python scripts/import_published_embeddings.py &lt;jump_cp_source6.pkl&gt; &lt;project&gt;/features/features.parquet</code>
+writes a DeepCellMorpho pickle as a BFS feature table (<code>emb_dinov2_&lt;i&gt;</code> columns, <code>Metadata_Batch</code>,
+<code>Metadata_paper_target</code>, ...).</p>
 <h2 id="filelists">Filelists<a class="headerlink" href="#filelists" title="Permanent link">&para;</a></h2>
 <p>The filelist schema (<code>bfs2/io/filelist_generator.py:CSV_COLUMN_ORDER</code>) carries the
 five plate columns, blank outside plate screens. A skeleton CSV's plate, source and

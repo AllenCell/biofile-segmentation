@@ -664,6 +664,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../workflows/cell-painting-plates/#2-segment-and-measure">2. Segment and measure</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/cell-painting-plates/#3-profile-the-plate">3. Profile the plate</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="../workflows/cell-painting-plates/#filelists">Filelists</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../workflows/cell-painting-plates/#2-d-images">2-D images</a>
@@ -1171,6 +1173,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#postprocess">Postprocess</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#profiling">Profiling</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#state">State</a>
     </li>
     </ul>
@@ -1345,6 +1349,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#csv-backed-single-filestage-mode">CSV-backed single-file/stage mode</a>
         <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#11-profiling-cell-painting-plates">11. Profiling (Cell Painting plates)</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../cli/#precedence-rules-in-csv-backed-mode">Precedence rules in CSV-backed mode</a>
     </li>
         </ul>
@@ -3853,8 +3859,12 @@ present in BFS2's environment, which the <code>claude</code> process inherits.</
 <td>Looks up parameters (name, stage, owning page, value, default, description) and changes them, each with a reason and evidence; invalid names, values or choices are refused (<code>bfs_list_params</code>, <code>bfs_propose_params</code>)</td>
 </tr>
 <tr>
+<td>Page widgets</td>
+<td>Sets the widgets that hold what a page shows rather than a saved setting, as you would: which file-list row Load Data inspects, the preview's scene, timepoint and channels, channel, crop and TIFF layout pickers. It can press a button of that page with them in place, for example to preview each file-list row in turn. A value the widget does not offer is refused and your previous value is restored. Settings a widget change makes the page save are listed on their page with Undo, or wait for your approval on Home when auto-apply is off (<code>bfs_list_widgets</code>, <code>bfs_set_widgets</code>)</td>
+</tr>
+<tr>
 <td>Pages and buttons</td>
-<td>Opens a page (and the tab the button is on) in your BFS2 tab and presses a button there, so you watch it run: the Load Data previews and crop calculations, <strong>Run Pipeline</strong> and <strong>Stop Pipeline</strong>, each stage's Run and Stop, and the preview, analyze and tune actions (<code>bfs_focus_page</code>, <code>bfs_press_button</code>). A Run button that starts stages first passes the same start-of-stage checks as a pipeline run: Claude is refused, with the fixes, when a stage would fail at start or no project folder is chosen. A Run that would replace a stage's existing outputs is not pressed until you agree. Publishing buttons stay yours while they would copy to the network or replace published stores. Claude follows a run with the job status and asks you what a preview shows</td>
+<td>Opens a page (and the tab the button is on) in your BFS2 tab and presses a button there, so you watch it run: the Load Data previews and crop calculations, <strong>Run Pipeline</strong> and <strong>Stop Pipeline</strong>, each stage's Run and Stop, and the preview, analyze and tune actions (<code>bfs_focus_page</code>, <code>bfs_press_button</code>). A Run button that starts stages first passes the same start-of-stage checks as a pipeline run: Claude is refused, with the fixes, when a stage would fail at start or no project folder is chosen. A Run that would replace a stage's existing outputs is not pressed until you agree. Publishing buttons stay yours while they would copy to the network or replace published stores. Claude follows a run with the job status and asks you what a preview shows. It presses the rest of each page's buttons too: Scan Project, the Load Data file-table and scene-selection buttons, the TIFF folder buttons, the Constant Rescaling <strong>Apply</strong> buttons, the pipeline presets and <strong>Save</strong> buttons, the auto-tune and refinement <strong>Apply</strong>, and the Visualize export and figure buttons. Settings a button saves itself are listed on their page with Undo, or wait for your approval on Home when auto-apply is off. Deleting a class, <strong>Reset Progress</strong>, <strong>Copy to Network</strong>, the params-CSV <strong>Load</strong> and buttons that open a desktop window (napari, the sheet reviewer) stay yours</td>
 </tr>
 <tr>
 <td>Check setup</td>
