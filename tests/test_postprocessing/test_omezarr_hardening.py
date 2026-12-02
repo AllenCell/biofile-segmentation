@@ -8,7 +8,11 @@ back as the fill value — zeros — while the conversion reported success.
 from __future__ import annotations
 
 import json
+import sys
+import threading
+from pathlib import Path
 
+import numcodecs
 import numpy as np
 import pytest
 
@@ -314,8 +318,8 @@ def test_writer_failures_abort_instead_of_reporting_success(tmp_path, monkeypatc
     # Drive the GPU pipeline (that is where _writer_stage lives) without a GPU:
     # claim nvcomp is present and hand it a pass-through "encoder".
     monkeypatch.setattr(M, "HAVE_NVCOMP", True)
-    monkeypatch.setattr(M, "encode_batch_on_gpu", lambda bufs, device_id=0, level=1: list(bufs), raising=False)
-    monkeypatch.setattr(M, "encode_on_gpu", lambda buf, device_id=0, level=1: buf, raising=False)
+    monkeypatch.setattr(M, "encode_batch_on_gpu", lambda bufs, device_id=0, level=1, **_kw: list(bufs), raising=False)
+    monkeypatch.setattr(M, "encode_on_gpu", lambda buf, device_id=0, level=1, **_kw: buf, raising=False)
     # No resolvable store path => the direct chunk write is skipped and every
     # item takes the fallback, which the wrapper above makes fail.
     monkeypatch.setattr(M, "_resolve_store_path", lambda _arr: None)
@@ -586,3 +590,357 @@ def test_sharded_pyramid_levels_round_trip(tmp_path):
     for (c, t), vol in volumes.items():
         expected = M.downsample_volume(vol.astype(np.uint16), 2, method="mean")
         assert np.array_equal(lvl1[t, c], expected), f"sharded pyramid round trip corrupted t={t} c={c}"
+
+
+@pytest.mark.unit
+def test_two_devices_get_one_compressor_worker_each_and_every_chunk_lands(tmp_path, monkeypatch):
+    """Test that a two-device run compresses on both devices and stores every chunk.
+
+    The compressor stage used to be one thread picking device_ids[batch % n]
+    -- devices alternated between sequential batches and the second GPU idled.
+    It is now one worker per device sharing the read queue, which introduces
+    two ways to lose data silently: a worker that never sees the sentinel
+    (hangs, or its last partial batch is dropped) and a writer sentinel sent
+    before every worker has drained. Both read back as missing chunks.
+    """
+    import tifffile
+
+    zarr = pytest.importorskip("zarr")
+
+    organized, _ = _write_sources(tmp_path, n_t=5, n_c=1)  # odd count: one worker ends on a partial batch
+
+    root = zarr.open_group(str(tmp_path / "out.zarr"), mode="w")
+    arr = M.create_zarr_array(
+        root,
+        "0",
+        shape=(5, 1, 4, 16, 16),
+        chunks=(1, 1, 4, 16, 16),
+        dtype=np.dtype(np.uint16),
+        clevel=1,
+        compression_backend="blosc",
+    )
+
+    devices_used: list[int] = []
+    zstd = numcodecs.Zstd(level=1)
+    # The queue is work-stealing, so nothing forces both workers to take a
+    # batch: an instant fake encoder lets one worker drain the queue before
+    # the other has started. Hold the first batch until a second worker is
+    # also inside encode, which makes "both devices compressed" deterministic.
+    both_arrived = threading.Barrier(2, timeout=30)
+
+    # Real zstd frames, so the direct chunk writes (not just the reload
+    # fallback) are exercised and read back through the array's codec.
+    def _fake_batch(bufs, device_id=0, level=1, **_kw):
+        devices_used.append(device_id)
+        if len(devices_used) <= 2:
+            both_arrived.wait()
+        return [zstd.encode(np.ascontiguousarray(b)) for b in bufs]
+
+    monkeypatch.setattr(M, "HAVE_NVCOMP", True)
+    monkeypatch.setattr(M, "encode_batch_on_gpu", _fake_batch, raising=False)
+    monkeypatch.setattr(
+        M,
+        "encode_on_gpu",
+        lambda buf, device_id=0, level=1, **_kw: zstd.encode(np.ascontiguousarray(buf)),
+        raising=False,
+    )
+
+    # Two devices normally hand the run to one subprocess per GPU; this test is
+    # about the in-process workers, so make the store look un-reopenable.
+    monkeypatch.setattr(M, "_store_root", lambda _arr: None)
+
+    M._direct_store_compressed(
+        organized=organized,
+        zarr_array=arr,
+        shape_5d=(5, 1, 4, 16, 16),
+        dtype=np.dtype(np.uint16),
+        threads=2,
+        nvcomp_device_ids=[0, 1],
+        batch_size=2,
+    )
+
+    assert set(devices_used) == {0, 1}, f"both devices must compress, saw {devices_used}"
+    for (chan_idx, time_idx), path in organized.items():
+        expected = tifffile.imread(path)
+        np.testing.assert_array_equal(arr[time_idx, chan_idx], expected, err_msg=f"chunk t={time_idx} missing or wrong")
+
+
+@pytest.mark.unit
+def test_partition_round_robin_covers_every_key_exactly_once():
+    organized = {(c, t): f"c{c}_t{t}.tif" for c in range(2) for t in range(5)}
+
+    parts = M._partition_round_robin(organized, 3)
+
+    assert sum(len(p) for p in parts) == len(organized)
+    assert set().union(*parts) == set(organized)
+    assert [len(p) for p in parts] == [4, 3, 3]
+
+
+class _FakeProc:
+    """Stands in for subprocess.Popen: records the payload, writes a log line."""
+
+    launched: list = []
+    returncode_for: dict = {}
+
+    fail_launch_number: int | None = None
+
+    def __init__(self, cmd, stdin=None, stdout=None, stderr=None, text=None):
+        import io
+
+        if _FakeProc.fail_launch_number == len(_FakeProc.launched) + 1:
+            raise OSError("spawn failed")
+        self.killed = False
+        self.cmd = cmd
+        self.pid = 4000 + len(_FakeProc.launched)
+        self._payload = io.StringIO()
+        self._log = stdout
+        self.stdin = self
+        self.returncode = None
+        _FakeProc.launched.append(self)
+
+    def write(self, data):
+        self._payload.write(data)
+
+    def close(self):
+        self.payload = json.loads(self._payload.getvalue())
+
+    def kill(self):
+        self.killed = True
+
+    def wait(self):
+        self.waited = True
+        dev = self.payload["device_id"]
+        self._log.write(f"worker gpu{dev} ran\n")
+        self.returncode = _FakeProc.returncode_for.get(dev, 0)
+        if self.returncode:
+            self._log.write("boom: nvcomp exploded\n")
+        return self.returncode
+
+
+@pytest.fixture
+def two_device_run(tmp_path, monkeypatch):
+    zarr = pytest.importorskip("zarr")
+    organized, _ = _write_sources(tmp_path, n_t=5, n_c=1)
+    root = zarr.open_group(str(tmp_path / "out.zarr"), mode="w")
+    arr = M.create_zarr_array(
+        root,
+        "0",
+        shape=(5, 1, 4, 16, 16),
+        chunks=(1, 1, 4, 16, 16),
+        dtype=np.dtype(np.uint16),
+        clevel=1,
+        compression_backend="blosc",
+    )
+    _FakeProc.launched = []
+    _FakeProc.returncode_for = {}
+    _FakeProc.fail_launch_number = None
+    monkeypatch.setattr(M.subprocess, "Popen", _FakeProc)
+    monkeypatch.setattr(M, "HAVE_NVCOMP", True)
+    return organized, arr
+
+
+@pytest.mark.unit
+def test_two_devices_launch_one_worker_process_each_with_disjoint_partitions(two_device_run):
+    """Test that a multi-device run is split across one subprocess per GPU.
+
+    Volumes must never cross the process boundary, so each worker gets a
+    partition of FILES, and the partitions together must cover every input
+    exactly once -- a dropped or duplicated key is a missing or double-written
+    chunk.
+    """
+    organized, arr = two_device_run
+
+    M._direct_store_compressed(
+        organized=organized,
+        zarr_array=arr,
+        shape_5d=(5, 1, 4, 16, 16),
+        dtype=np.dtype(np.uint16),
+        threads=2,
+        nvcomp_device_ids=[0, 1],
+        batch_size=2,
+    )
+
+    payloads = [p.payload for p in _FakeProc.launched]
+    assert sorted(p["device_id"] for p in payloads) == [0, 1]
+    keys = [tuple(item[:2]) for p in payloads for item in p["items"]]
+    assert sorted(keys) == sorted(organized)
+    for p in payloads:
+        assert p["array_path"] == arr.path
+        assert p["store_root"] == str(arr.store.root)
+        assert p["dtype"] == np.dtype(np.uint16).str
+    cmd = _FakeProc.launched[0].cmd
+    assert cmd[1] == "-c", "workers must not go through multiprocessing spawn"
+    # The worker must run the parent's module, not whichever bfs2 the
+    # interpreter would find: pass the parent's package root explicitly.
+    assert cmd[3] == str(Path(M.__file__).resolve().parents[2])
+    assert "sys.path.insert(0, sys.argv[1])" in cmd[2]
+
+
+@pytest.mark.unit
+def test_a_failed_worker_process_aborts_and_names_the_device(two_device_run):
+    """A worker that dies leaves its partition unwritten -- chunks of zeros."""
+    organized, arr = two_device_run
+    _FakeProc.returncode_for = {1: 3}
+
+    with pytest.raises(RuntimeError) as excinfo:
+        M._direct_store_compressed(
+            organized=organized,
+            zarr_array=arr,
+            shape_5d=(5, 1, 4, 16, 16),
+            dtype=np.dtype(np.uint16),
+            threads=2,
+            nvcomp_device_ids=[0, 1],
+            batch_size=2,
+        )
+
+    message = str(excinfo.value)
+    assert "GPU 1" in message and "exited 3" in message
+    assert "nvcomp exploded" in message, "the worker's last log lines must be in the error"
+    assert "zeros" in message
+
+
+@pytest.mark.unit
+def test_worker_main_reopens_the_array_and_runs_one_device(monkeypatch):
+    import io
+
+    seen = {}
+    monkeypatch.setattr(M, "_direct_store_compressed", lambda **kw: seen.update(kw))
+    monkeypatch.setattr(M.zarr, "open_array", lambda **kw: ("ARRAY", kw))
+    payload = {
+        "store_root": "/s",
+        "array_path": "0",
+        "items": [[0, 3, "a.tif"], [0, 1, "b.tif"]],
+        "shape_5d": [5, 1, 4, 16, 16],
+        "dtype": "<u2",
+        "threads": 2,
+        "gpu_concurrency": 2,
+        "device_id": 1,
+        "batch_size": 2,
+    }
+    monkeypatch.setattr(M.sys, "stdin", io.StringIO(json.dumps(payload)))
+
+    M._gpu_partition_worker_main()
+
+    assert seen["nvcomp_device_ids"] == [1]
+    assert seen["organized"] == {(0, 3): "a.tif", (0, 1): "b.tif"}
+    assert seen["zarr_array"] == ("ARRAY", {"store": "/s", "path": "0", "mode": "r+"})
+    assert seen["shape_5d"] == (5, 1, 4, 16, 16)
+    assert seen["dtype"] == np.dtype("<u2")
+
+
+@pytest.mark.unit
+def test_batch_is_sized_only_after_the_devices_are_released(tmp_path, monkeypatch):
+    """Test that cupy's cached blocks are released before the batch cap is computed.
+
+    The cap reads free device memory. A previous position converted in the
+    same process leaves cupy's pool holding tens of GB of freed-but-cached
+    blocks, and sizing against that collapsed the per-device workers to one
+    volume per batch (observed: 16 single-volume batches where 4 were meant).
+    """
+    zarr = pytest.importorskip("zarr")
+    organized, _ = _write_sources(tmp_path, n_t=2, n_c=1)
+    root = zarr.open_group(str(tmp_path / "out.zarr"), mode="w")
+    arr = M.create_zarr_array(
+        root,
+        "0",
+        shape=(2, 1, 4, 16, 16),
+        chunks=(1, 1, 4, 16, 16),
+        dtype=np.dtype(np.uint16),
+        clevel=1,
+        compression_backend="blosc",
+    )
+    order: list[str] = []
+    zstd = numcodecs.Zstd(level=1)
+    monkeypatch.setattr(M, "HAVE_NVCOMP", True)
+    monkeypatch.setattr(M, "_release_device_memory", lambda dev: order.append(f"release{dev}"))
+    monkeypatch.setattr(M, "cap_batch_for_device_memory", lambda b, v, d: (order.append("cap"), b)[1])
+    monkeypatch.setattr(
+        M,
+        "encode_batch_on_gpu",
+        lambda bufs, **_kw: [zstd.encode(np.ascontiguousarray(b)) for b in bufs],
+        raising=False,
+    )
+    monkeypatch.setattr(M, "encode_on_gpu", lambda buf, **_kw: zstd.encode(np.ascontiguousarray(buf)), raising=False)
+
+    M._direct_store_compressed(
+        organized=organized,
+        zarr_array=arr,
+        shape_5d=(2, 1, 4, 16, 16),
+        dtype=np.dtype(np.uint16),
+        threads=2,
+        nvcomp_device_ids=[0],
+        batch_size=2,
+    )
+
+    assert order == ["release0", "cap"], f"release must precede the cap, saw {order}"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("nbytes", [0, 1, 4095, 4096, 3 * 4096 + 123, (1 << 20) + 5])
+def test_write_chunk_file_round_trips_unaligned_lengths_and_addresses(tmp_path, nbytes):
+    """The cache-bypassing writer must produce a byte-exact file of the exact length.
+
+    Runs the real unbuffered path on the Windows CI job (aligned address from
+    the staging buffer, and an unaligned one from a bytes object) and the
+    cached path elsewhere; both must agree with write_bytes.
+    """
+    from bfs2.postprocessing.nvcomp_codec import _staging_buffer
+
+    rng = np.random.default_rng(nbytes)
+    aligned = _staging_buffer(None, nbytes)
+    aligned[:] = rng.integers(0, 256, size=nbytes, dtype=np.uint8)
+    unaligned = b"\x00" + aligned.tobytes()  # bytes objects are not sector-aligned; this one is offset on purpose
+
+    if sys.platform == "win32":
+        # Call the unbuffered writer itself: the public wrapper falls back to a
+        # cached write on any OSError, which once masked a SetEndOfFile failure
+        # that made every chunk get written twice.
+        M._write_chunk_file_unbuffered(tmp_path / "a.bin", memoryview(aligned))
+        M._write_chunk_file_unbuffered(tmp_path / "b.bin", memoryview(unaligned)[1:])
+    else:
+        with pytest.raises(OSError):
+            M._write_chunk_file_unbuffered(tmp_path / "x.bin", memoryview(aligned))
+        M._write_chunk_file(tmp_path / "a.bin", memoryview(aligned))
+        M._write_chunk_file(tmp_path / "b.bin", memoryview(unaligned)[1:])
+
+    assert (tmp_path / "a.bin").read_bytes() == aligned.tobytes()
+    assert (tmp_path / "b.bin").read_bytes() == aligned.tobytes()
+    assert (tmp_path / "a.bin").stat().st_size == nbytes
+
+
+@pytest.mark.unit
+def test_a_failed_launch_reaps_the_workers_already_running(two_device_run):
+    """A worker that outlives a failed sibling launch keeps writing into a store
+    the caller is about to remove, so every launched worker must be killed,
+    waited for, and have its log file removed before the error propagates."""
+    organized, arr = two_device_run
+    _FakeProc.fail_launch_number = 2
+    created_logs: list[str] = []
+    real_tmp = M.tempfile.NamedTemporaryFile
+
+    def _recording_tmp(*a, **kw):
+        f = real_tmp(*a, **kw)
+        created_logs.append(f.name)
+        return f
+
+    monkeypatch_tmp = pytest.MonkeyPatch()
+    monkeypatch_tmp.setattr(M.tempfile, "NamedTemporaryFile", _recording_tmp)
+
+    with pytest.raises(OSError, match="spawn failed"):
+        M._direct_store_compressed(
+            organized=organized,
+            zarr_array=arr,
+            shape_5d=(5, 1, 4, 16, 16),
+            dtype=np.dtype(np.uint16),
+            threads=2,
+            nvcomp_device_ids=[0, 1],
+            batch_size=2,
+        )
+
+    monkeypatch_tmp.undo()
+    assert len(_FakeProc.launched) == 1
+    first = _FakeProc.launched[0]
+    assert first.killed, "the running worker must be killed"
+    assert first.waited, "and reaped, or it keeps writing chunks into a store the caller removes"
+    assert len(created_logs) == 2, "one log per attempted launch"
+    assert not any(Path(name).exists() for name in created_logs), "no log survives, including the failed launch's"

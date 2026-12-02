@@ -1087,7 +1087,10 @@ class TestCLIBatchLayout:
         assert "LabelFree_Crop" in captured.out
 
     @patch("bfs2.postprocessing.omezarr_converter.convert_folder")
-    def test_do_postprocess_selected_zarr_dirs_override_tiff_targets(self, mock_convert_folder, tmp_path):
+    def test_do_postprocess_selected_zarr_dirs_do_not_narrow_conversion(self, mock_convert_folder, tmp_path):
+        """``selected_zarr_dirs`` lists stores that already exist, so letting it
+        pick conversion targets meant a project converted only what some earlier
+        run had converted — silently, and headlessly."""
         from bfs2.cli import BFS2CLI
 
         project = tmp_path / "project"
@@ -1108,12 +1111,7 @@ class TestCLIBatchLayout:
         ok = cli._do_postprocess(
             project_path=project,
             output_dir_name="ZarrOut",
-            selected_tiff_targets=["preprocessed/Raw_Crop"],
-            selected_zarr_dirs=[
-                "ZarrOut/preprocessed/FixedOffsetCorrected_Denoised_Crop",
-                "ZarrOut/preprocessed/LabelFree_Crop",
-                "ZarrOut/segmented/LabelFree_Crop_3d_flows",
-            ],
+            selected_zarr_dirs=["ZarrOut/preprocessed/FixedOffsetCorrected_Denoised_Crop"],
         )
 
         assert ok is True
@@ -1122,40 +1120,11 @@ class TestCLIBatchLayout:
             for call in mock_convert_folder.call_args_list
         }
         assert converted_inputs == {
+            "preprocessed/Raw_Crop",
             "preprocessed/FixedOffsetCorrected_Denoised_Crop",
             "preprocessed/LabelFree_Crop",
             "segmented/LabelFree_Crop_3d_flows",
         }
-
-    @patch("bfs2.postprocessing.omezarr_converter.convert_folder")
-    def test_do_postprocess_warns_when_selected_zarr_dirs_omit_available_tiff_folders(
-        self,
-        mock_convert_folder,
-        tmp_path,
-        capsys,
-    ):
-        from bfs2.cli import BFS2CLI
-
-        project = tmp_path / "project"
-        pre_lf_crop = project / "preprocessed" / "LabelFree_Crop" / "fileA_S0"
-        tracked_scene = project / "tracked" / "LabelFree_Crop_3d_flows_tracked" / "fileA_S0_C2"
-        pre_lf_crop.mkdir(parents=True)
-        tracked_scene.mkdir(parents=True)
-        (pre_lf_crop / "img_C2_T0001.tif").touch()
-        (tracked_scene / "fileA_S0_C2_tracked.tif").touch()
-
-        cli = BFS2CLI()
-        ok = cli._do_postprocess(
-            project_path=project,
-            output_dir_name="ZarrOut",
-            selected_zarr_dirs=["ZarrOut/preprocessed/LabelFree_Crop"],
-        )
-
-        captured = capsys.readouterr()
-
-        assert ok is True
-        assert "saved zarr-directory selection omits 1 TIFF folder(s)" in captured.out
-        assert "tracked/LabelFree_Crop_3d_flows_tracked" in captured.out
 
 
 class TestDiscoverProjectArtifacts:
@@ -1289,14 +1258,17 @@ class TestAutoDiscoveryFlag:
 
     @pytest.mark.unit
     @patch("bfs2.postprocessing.omezarr_converter.convert_folder")
-    def test_no_auto_discovery_when_zarr_dirs_selected(self, mock_convert_folder, tmp_path):
-        """When selected_zarr_dirs is non-empty, auto-discovery should NOT be used."""
+    def test_auto_discovery_still_runs_when_zarr_dirs_are_selected(self, mock_convert_folder, tmp_path):
+        """A packaging selection must not switch conversion off auto-discovery."""
         from bfs2.cli import BFS2CLI
 
         project = tmp_path / "project"
         raw_dir = project / "preprocessed" / "Raw_Crop" / "fileA_S0"
+        other_dir = project / "preprocessed" / "LabelFree_Crop" / "fileA_S0"
         raw_dir.mkdir(parents=True)
+        other_dir.mkdir(parents=True)
         (raw_dir / "fileA_S0_C0_T0001.tif").touch()
+        (other_dir / "fileA_S0_C2_T0001.tif").touch()
 
         cli = BFS2CLI()
         ok = cli._do_postprocess(
@@ -1308,6 +1280,11 @@ class TestAutoDiscoveryFlag:
         )
 
         assert ok is True
+        converted_inputs = {
+            Path(call.kwargs["input_dir"]).relative_to(project).as_posix()
+            for call in mock_convert_folder.call_args_list
+        }
+        assert converted_inputs == {"preprocessed/Raw_Crop", "preprocessed/LabelFree_Crop"}
 
 
 class TestPostprocessReportsConversionFailures:
