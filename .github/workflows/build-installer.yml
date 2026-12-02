@@ -116,7 +116,7 @@ jobs:
         # The TensorRT bindings ship upstream cp313/cp314 wheels, so only the
         # BFS-built cp314t wheels are staged.
         #
-        # The free-threaded set (zstandard/duckdb/numcodecs/centrosome cp314t) is
+        # The free-threaded set (zstandard/duckdb/centrosome/google-crc32c cp314t) is
         # staged for the same reason.
         #
         # EVERY centrosome entry stages from the -pillow12 tag, because that is
@@ -167,6 +167,10 @@ jobs:
           }
           mkdir -p install/prebuilt_wheels
           # "<repo, or 'self'>|<release tag>|<asset glob>|<runner OS, or 'any'>"
+          # freethreaded-wheels-v1 keeps every version ever published, so its globs
+          # name the pinned version (a `-*-` glob staged duckdb 1.5.3 beside 2.0.0,
+          # and the SHA gate below refuses the unpinned one). A test ties each
+          # version to FREETHREADED_WHEELS.
           # {CONST} in the tag or the glob is read from bfs2_installer.py.
           for entry in \
               "derekthirstrup/bfs2-wheels|mahotas-wheels-v{MAHOTAS_VERSION}|mahotas-*.whl|Windows" \
@@ -177,12 +181,12 @@ jobs:
               "derekthirstrup/opencv-python|v{OPENCV_CP314T_VERSION}+py314|opencv_python_headless-*-cp314-cp314t-win_amd64.whl|Windows" \
               "derekthirstrup/bfs2-wheels|tensorrt-wheels-v{TENSORRT_CP314_VERSION}|tensorrt-*-cp314-cp314t-win_amd64.whl|Windows" \
               "derekthirstrup/bfs2-wheels|tensorrt-wheels-v{TENSORRT_CP314_VERSION}|tensorrt-*-cp314-cp314t-linux_x86_64.whl|Linux" \
-              "derekthirstrup/bfs2-wheels|freethreaded-wheels-v1|zstandard-*-cp314-cp314t-win_amd64.whl|Windows" \
-              "derekthirstrup/bfs2-wheels|freethreaded-wheels-v1|zstandard-*-cp314-cp314t-manylinux*.whl|Linux" \
-              "derekthirstrup/bfs2-wheels|freethreaded-wheels-v1|duckdb-*-cp314-cp314t-win_amd64.whl|Windows" \
-              "derekthirstrup/bfs2-wheels|freethreaded-wheels-v1|duckdb-*-cp314-cp314t-manylinux*.whl|Linux" \
-              "derekthirstrup/bfs2-wheels|freethreaded-wheels-v1|numcodecs-*-cp314-cp314t-win_amd64.whl|Windows" \
-              "derekthirstrup/bfs2-wheels|freethreaded-wheels-v1|numcodecs-*-cp314-cp314t-manylinux*.whl|Linux" \
+              "derekthirstrup/bfs2-wheels|freethreaded-wheels-v1|zstandard-0.25.0-cp314-cp314t-win_amd64.whl|Windows" \
+              "derekthirstrup/bfs2-wheels|freethreaded-wheels-v1|zstandard-0.25.0-cp314-cp314t-manylinux*.whl|Linux" \
+              "derekthirstrup/bfs2-wheels|freethreaded-wheels-v1|duckdb-2.0.0-cp314-cp314t-win_amd64.whl|Windows" \
+              "derekthirstrup/bfs2-wheels|freethreaded-wheels-v1|duckdb-2.0.0-cp314-cp314t-manylinux*.whl|Linux" \
+              "derekthirstrup/bfs2-wheels|freethreaded-wheels-v1|google_crc32c-1.9.0-cp314-cp314t-win_amd64.whl|Windows" \
+              "derekthirstrup/bfs2-wheels|freethreaded-wheels-v1|google_crc32c-1.9.0-cp314-cp314t-manylinux*.whl|Linux" \
               "derekthirstrup/bfs2-wheels|centrosome-wheels-v{CENTROSOME_VERSION}-pillow12|centrosome-*-cp314-cp314t-win_amd64.whl|Windows" \
               "derekthirstrup/bfs2-wheels|centrosome-wheels-v{CENTROSOME_VERSION}-pillow12|centrosome-*-cp314-cp314t-manylinux*.whl|Linux" \
               "derekthirstrup/bfs2-wheels|freethreaded-wheels-v1|triton_windows-{TRITON_WINDOWS_VERSION}-cp314-cp314t-win_amd64.whl|Windows"; do

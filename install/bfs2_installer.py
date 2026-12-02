@@ -338,7 +338,7 @@ MAHOTAS_SHA256: dict[str, dict[str, str]] = {
 # Like mahotas, an unpinned/empty SHA does NOT hard-fail: uv can still
 # source-build where a compiler exists, so we log and fall through. Remove this
 # block once PyPI ships cp314 centrosome wheels.
-CENTROSOME_VERSION = "1.3.3"
+CENTROSOME_VERSION = "1.3.4"
 # The -pillow12 tag, NOT centrosome-wheels-v1.3.3. Upstream centrosome declares
 # pillow>=7.1.0,<12, which pins every install to a Pillow carrying ~25 open
 # advisories (#658/#659); these wheels have that bound rewritten out of their
@@ -358,17 +358,19 @@ CENTROSOME_LINUX_PLATFORM_TAG = "manylinux_2_34_x86_64.manylinux_2_39_x86_64"
 # only Python where a prebuilt upstream wheel exists yet is still unusable beside
 # a patched Pillow. Its manylinux tag is upstream's, which differs from the
 # auditwheel-produced tag on the cp314 wheels.
-CENTROSOME_CP313_LINUX_PLATFORM_TAG = "manylinux2014_x86_64.manylinux_2_17_x86_64"
+CENTROSOME_CP313_LINUX_PLATFORM_TAG = "manylinux_2_24_x86_64.manylinux_2_28_x86_64"
 CENTROSOME_SHA256: dict[str, dict[str, str]] = {
     "cp313": {
-        "win_amd64": "3f5eb5a260c828a5a5f71175048d2ddff608ce4ad0de3b5bc8b84b3942fb6417",
-        CENTROSOME_CP313_LINUX_PLATFORM_TAG: ("7bd5502a7443b3c314bae0e440dcf41f999be324f217e670d42609fd353c86be"),
+        # Upstream's PyPI 1.3.4 cp313 wheels, pillow cap relaxed.
+        "win_amd64": "69d5f794ecff72644f7121e1a26594338af19472d60ab960bcb47f99bd59c41f",
+        CENTROSOME_CP313_LINUX_PLATFORM_TAG: "fcd4a5479dd2ae1abba75101cb46399913cd3b8b8d7c773a22a97eee2402c77a",
     },
     "cp314": {
         # The win_amd64 value is mirrored into install/install.ps1, which
-        # hardcodes its own copy; a test pins them equal.
-        "win_amd64": "ca1851309fa0b30cef2d05297b8e8c4bb489aeee75a0b9ce413b20f3e9945379",
-        CENTROSOME_LINUX_PLATFORM_TAG: ("9845e6bce7f4c87d1c2e1c47f29ccda65eca300d419bfb85cc3a0e5a531a0658"),
+        # hardcodes its own copy; a test pins them equal. build-centrosome-wheels.yml
+        # run 42277303385 (centrosome 1.3.4, pillow cap relaxed in the workflow).
+        "win_amd64": "947db335388f4339bc81934eab99171d0c30b8cf6cc1e9722d78cfa91cc33b17",
+        CENTROSOME_LINUX_PLATFORM_TAG: "c7b8dd44a455b9ee6e656ff7324ce1c375b27346d8fa93ef83b8c6264b6deefc",
     },
 }
 
@@ -405,24 +407,22 @@ FREETHREADED_WHEELS: dict[str, dict[str, object]] = {
             "win_amd64": "cb5073df627ad07b041c72829381fa4e24298da7217ac1e11beeae09c2efd16a",
         },
     },
+    # The same duckdb the py314 locks give 3.13/3.14: 2.0 changed query semantics
+    # BFS depends on (see track_data.py), so 3.14t must not lag behind it.
     "duckdb": {
-        "version": "1.5.3",
-        "linux_tag": "manylinux_2_39_x86_64",
+        "version": "2.0.0",
+        "linux_tag": "manylinux_2_38_x86_64.manylinux_2_39_x86_64",
         "sha256": {
-            "manylinux_2_39_x86_64": "fd343fb728089f47b66bcc10d5ac7f6b3e2b8c5665bb4e0c9ac9d88fc692c23c",
-            "win_amd64": "2a3de392f5cc429f547a7d7ccfdbe20f0a08a986e065544d5147fa57d1b81972",
+            # build-freethreaded-wheels.yml run 42273410748 (only=duckdb).
+            "manylinux_2_38_x86_64.manylinux_2_39_x86_64": "23f3663a03041d7e1262b735801d31b083eaa3cfc04baea3f7c227b2f9f27c48",
+            # Run 42277290416 (only=duckdb, platform=windows), built from C:\t (MAX_PATH).
+            "win_amd64": "632f62745e6bc6514e3fcefd03c5d0900442848255bbf4c1d88c291016ce417f",
         },
     },
-    "numcodecs": {
-        "version": "0.16.5",
-        "linux_tag": "manylinux_2_34_x86_64.manylinux_2_39_x86_64",
-        "sha256": {
-            "manylinux_2_34_x86_64.manylinux_2_39_x86_64": "72e03a5b81deb9c3cd2834cf04fc8dd7efcf1d6e85a1514685f317e142df4d3f",
-            "win_amd64": "9a852761e410035bd01d6f65c5f570263a7436725439b8fdc57dd3dfbb546e22",
-        },
-    },
+    # numcodecs is gone from this table: PyPI ships cp314t wheels from 0.17.1, so
+    # 3.14t resolves the same upstream wheel as 3.13/3.14.
     "centrosome": {
-        "version": "1.3.3",
+        "version": "1.3.4",
         "linux_tag": "manylinux_2_34_x86_64.manylinux_2_39_x86_64",
         # Overrides FREETHREADED_WHEELS_RELEASE for this package only. centrosome's
         # cp314t wheels live under the -pillow12 tag because upstream declares
@@ -431,10 +431,28 @@ FREETHREADED_WHEELS: dict[str, dict[str, object]] = {
         # on freethreaded-wheels-v1.
         "release": CENTROSOME_WHEEL_RELEASE,
         "sha256": {
-            "manylinux_2_34_x86_64.manylinux_2_39_x86_64": (
-                "f91e40e7655cab1b1623c5020a9adeb0b5fc44ac0e97fad0dc1e3f688d87a579"
+            # Run 42273423996 (only=centrosome), pillow cap relaxed afterwards.
+            "manylinux_2_34_x86_64.manylinux_2_39_x86_64": "55d1b0971548fe5cb072594bd0d1953343bbc671c2d24bcbcde5965fd2dc0692",
+            "win_amd64": "20d554650d3851e3cf984544e96ad3be6d54a542c334591868224e808ffc35db",
+        },
+    },
+    # zarr's checksum codec (every sharded-store index). PyPI's cp314t gap is not a
+    # compiler problem: the sdist does not bundle Google's crc32c C library, so a
+    # source build silently falls back to pure Python (~10 MB/s against ~12 GB/s).
+    # Built with the C library from google/crc32c 1.1.2 by
+    # install/wheel_builds/google_crc32c.sh (build-freethreaded-wheels.yml,
+    # only=google-crc32c). The extension does not declare free-threading support,
+    # so CPython re-enables the GIL when it is imported.
+    "google-crc32c": {
+        "version": "1.9.0",
+        "linux_tag": "manylinux1_x86_64.manylinux_2_39_x86_64.manylinux_2_5_x86_64",
+        "sha256": {
+            # build-freethreaded-wheels.yml run 42269513845 (only=google-crc32c, ubuntu-24.04).
+            "manylinux1_x86_64.manylinux_2_39_x86_64.manylinux_2_5_x86_64": (
+                "b75297739f5dc4d2c1d01cb7c5edaefc5eff9769c8af144cbb4f039bbd05428b"
             ),
-            "win_amd64": "0415feb52c57b7f88f8acc7d3b0f2e7abf699f51578fa177282566f747c85569",
+            # Run 42270245913 (only=google-crc32c-windows, windows-2022).
+            "win_amd64": "f828d91277d53c049b1dcf49243869151d85dee9611eecd2d133333c10bcd8a9",
         },
     },
 }
@@ -506,19 +524,20 @@ CUPY_CTK_HEADER_SPEC = "cuda-toolkit[cublas,cudart,cufft,curand,cusolver,cuspars
 # (MSVC builds pass /DPy_GIL_DISABLED=1 so the .pyd links python314t.dll — the
 # original 10.16 win_amd64 asset was a GIL-ABI binary that could never import on
 # 3.14t). Declares Requires-Dist: tensorrt-cu13-libs==<version>, which resolves
-# from pypi.nvidia.com. Bare linux_x86_64 / win_amd64 platform tags.
+# from pypi.nvidia.com: the same libs 3.13/3.14 get from the exact tensorrt pin
+# in pyproject's [tensorrt] extra, so every interpreter builds engines with one
+# libnvinfer. Bare linux_x86_64 / win_amd64 platform tags.
 # Empty SHA => skip-with-warning until the wheel is built and pinned.
 TENSORRT_CP314_VERSION = "11.4.0.106"
 TENSORRT_CP314T_RELEASE = (
     f"https://github.com/{PUBLIC_WHEEL_REPO}/releases/download/tensorrt-wheels-v{TENSORRT_CP314_VERSION}"
 )
 TENSORRT_CP314T_SHA256: dict[str, str] = {
-    # Not built yet: TensorRT v11.4 removed the standalone python CMake flow that
-    # install/wheel_builds/tensorrt_{linux.sh,windows.ps1} use, so
-    # build-tensorrt-wheels.yml run 40924204321 failed at configure. 3.14t skips
-    # the bindings with a warning until the scripts are ported (wheel_builds/README.md).
-    "linux_x86_64": "",
-    "win_amd64": "",
+    # build-tensorrt-wheels.yml run 42275272698 from NVIDIA/TensorRT v11.4 (top-level
+    # CMake build, BUILD_PYTHON=ON); both smoke-imported 11.4.0.106 under 3.14t and
+    # loaded libnvinfer from tensorrt_libs (tensorrt-cu13-libs==11.4.0.106).
+    "linux_x86_64": "ce9a9c685e824dd713ffe3e92ead991ab7d3c53c0560c25c89754ffc1851806e",
+    "win_amd64": "619b82af6a824df7364425a85632a128cb5da1d5f508cf6bf77aaed18753bc8b",
 }
 
 # torch-tensorrt is not installed (no release supports torch 2.15 + TensorRT
@@ -2819,7 +2838,7 @@ class BFS2Installer:
 
         specs = self._resolve_extra_requirements(["tensorrt"]) or [
             "onnx>=1.17",
-            "tensorrt>=11.4,<11.5",
+            f"tensorrt=={TENSORRT_CP314_VERSION}",
         ]
         venv_py_minor = self._detect_venv_python_minor(venv_dir)
 
@@ -3411,7 +3430,7 @@ class BFS2Installer:
         """
         specs = self._resolve_extra_requirements(["tensorrt"]) or [
             "onnx>=1.17",
-            "tensorrt>=11.4,<11.5",
+            f"tensorrt=={TENSORRT_CP314_VERSION}",
         ]
         self.log("  Installing TensorRT stack (onnx, tensorrt) in CP3 environment...")
         # Non-fatal by construction: TRT is an optimization and denoise degrades to

@@ -842,15 +842,11 @@ class TestForkWheelPins:
         error), so presence of the key is not enough — the value must be checked.
         """
         original = sync_deps.INSTALLER_PY.read_text(encoding="utf-8")
+        blanked = re.sub(r'"linux_tag": "[^"]+",', '"linux_tag": "",', original, count=1)
+        # A pattern that matches nothing would make this test pass vacuously.
+        assert blanked != original, "no linux_tag found to blank"
         patched = tmp_path / "bfs2_installer.py"
-        patched.write_text(
-            original.replace(
-                '"linux_tag": "manylinux_2_39_x86_64",',
-                '"linux_tag": "",',
-                1,
-            ),
-            encoding="utf-8",
-        )
+        patched.write_text(blanked, encoding="utf-8")
         monkeypatch.setattr(sync_deps, "INSTALLER_PY", patched)
 
         with pytest.raises(SystemExit, match="linux_tag"):

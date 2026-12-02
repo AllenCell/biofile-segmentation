@@ -59,7 +59,7 @@ dependencies:
       # tensorrt-cu13[-libs] resolve from NVIDIA's index, not PyPI.
       - --extra-index-url https://pypi.nvidia.com
       - onnx>=1.17
-      - tensorrt>=11.4,<11.5
+      - tensorrt==11.4.0.106
 
 # This environment is ONLY for denoising operations.
 # BFS2 calls it as a subprocess via denoise_cp3_runner.py

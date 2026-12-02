@@ -50,9 +50,9 @@ attrs==26.1.0
     #   aiohttp
     #   jsonschema
     #   referencing
-bioio==3.6.0
+bioio==3.7.0
     # via bfs2 (pyproject.toml)
-bioio-base==3.5.0
+bioio-base==3.6.0
     # via
     #   bioio
     #   bioio-dv

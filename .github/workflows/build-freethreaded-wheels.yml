@@ -8,7 +8,15 @@ name: Build free-threaded (cp314t) Wheels
 #
 # Covered (audited 2026-05-31; each tops out at cp314 GIL or cp313 on PyPI,
 # with no cp314t and no abi3 fallback):
-#   zstandard, duckdb, numcodecs, centrosome
+#   zstandard, duckdb, centrosome
+# (numcodecs left this list: PyPI ships cp314t wheels from 0.17.1, which the
+# locks resolve, so 3.14t now takes the same upstream wheel as 3.13/3.14.)
+#
+# Also covered (SOURCE BUILD WITH ITS C LIBRARY): google-crc32c (zarr's checksum
+# codec). Its sdist does not bundle Google's crc32c C library, so a plain source
+# build silently produces the pure-Python fallback. The `build-google-crc32c` job
+# builds google/crc32c at the tag upstream pins, then the extension against it;
+# logic in install/wheel_builds/google_crc32c.sh (also runnable locally).
 #
 # Also covered (SOURCE BUILD): triton-windows. It ships cp313/cp314 (GIL)
 # win_amd64 wheels but no cp314t, and retagging the cp314 wheel does NOT work — a
@@ -64,17 +72,25 @@ on:
         required: true
         default: "0.25.0"
       duckdb_version:
-        description: "duckdb version"
+        description: "duckdb version (must match FREETHREADED_WHEELS and the py314 locks)"
         required: true
-        default: "1.5.3"
-      numcodecs_version:
-        description: "numcodecs version (transitive via zarr)"
-        required: true
-        default: "0.16.5"
+        default: "2.0.0"
       centrosome_version:
-        description: "centrosome version"
+        description: "centrosome version (must match FREETHREADED_WHEELS / CENTROSOME_VERSION)"
         required: true
-        default: "1.3.3"
+        default: "1.3.4"
+      google_crc32c_version:
+        description: "google-crc32c version (must match FREETHREADED_WHEELS in bfs2_installer.py)"
+        required: true
+        default: "1.9.0"
+      crc32c_ref:
+        description: "google/crc32c tag holding the C library (the submodule upstream's wheels pin)"
+        required: true
+        default: "1.1.2"
+      crc32c_commit:
+        description: "Commit the google/crc32c tag must resolve to (refuses a moved tag)"
+        required: true
+        default: "02e65f4fd3065d27b2e29324800ca6d04df16126"
       triton_windows_ref:
         description: "triton-lang/triton-windows git ref/tag to build (the official repo; this tag is triton 3.9.0)"
         required: true
@@ -121,7 +137,21 @@ on:
           - pyside6
           - pyside6-windows
           - pyside6-linux
+          - zstandard
+          - duckdb
+          - centrosome
+          - google-crc32c
+          - google-crc32c-windows
+          - google-crc32c-linux
         default: all
+      platform:
+        description: "zstandard/duckdb/centrosome legs only: build both platforms, or one (a rebuild must not re-publish the other's pinned asset)"
+        type: choice
+        options:
+          - both
+          - linux
+          - windows
+        default: both
       triton_only:
         description: "Same as only=triton-windows (kept for existing dispatches; overrides `only`)"
         type: boolean
@@ -133,28 +163,18 @@ permissions:
 jobs:
   build-linux:
     name: Build linux ${{ matrix.pkg }}
-    if: ${{ !inputs.triton_only && inputs.only == 'all' }}
+    if: ${{ !inputs.triton_only && (inputs.only == 'all' || inputs.only == 'zstandard' || inputs.only == 'duckdb' || inputs.only == 'centrosome') && inputs.platform != 'windows' }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        # dist = the wheel-name prefix (PEP 427 normalizes '-' to '_').
-        include:
-          - pkg: zstandard
-            dist: zstandard
-            version: ${{ inputs.zstandard_version }}
-          - pkg: duckdb
-            dist: duckdb
-            version: ${{ inputs.duckdb_version }}
-          - pkg: numcodecs
-            dist: numcodecs
-            version: ${{ inputs.numcodecs_version }}
-          - pkg: centrosome
-            dist: centrosome
-            version: ${{ inputs.centrosome_version }}
+        # only=<pkg> builds that one package; `all` builds every leg. A plain list,
+        # not include/exclude: GitHub applies `include` AFTER `exclude`, so an
+        # excluded package's include entry would come back as a new leg.
+        pkg: ${{ fromJSON(inputs.only == 'all' && '["zstandard","duckdb","centrosome"]' || format('["{0}"]', inputs.only)) }}
     env:
       PKG: ${{ matrix.pkg }}
-      VER: ${{ matrix.version }}
+      VER: ${{ matrix.pkg == 'duckdb' && inputs.duckdb_version || matrix.pkg == 'centrosome' && inputs.centrosome_version || inputs.zstandard_version }}
     steps:
       - name: Install build tooling
         run: |
@@ -174,7 +194,7 @@ jobs:
           uv venv --python cpython-3.14t /tmp/bvenv
           uv pip install --python /tmp/bvenv/bin/python pip "setuptools>=77" wheel build cython auditwheel patchelf
           mkdir -p /tmp/raw /tmp/dist
-          # --no-binary forces a source build (numcodecs/centrosome need numpy at
+          # --no-binary forces a source build (centrosome needs numpy at
           # build time; install it first so their setup.py can import it).
           uv pip install --python /tmp/bvenv/bin/python "numpy>=2.4"
           /tmp/bvenv/bin/python -m pip wheel "${PKG}==${VER}" --no-deps --no-binary "${PKG}" -w /tmp/raw
@@ -206,7 +226,6 @@ jobs:
           case "$PKG" in
             zstandard) mod=zstandard ;;
             duckdb)    mod=duckdb ;;
-            numcodecs) mod=numcodecs ;;
             centrosome) mod=centrosome.cpmorphology ;;
           esac
           /tmp/smoke/bin/python -c "import importlib; importlib.import_module('${mod}'); print('${mod} import ok')"
@@ -223,7 +242,7 @@ jobs:
 
   build-windows:
     name: Build windows ${{ matrix.pkg }}
-    if: ${{ !inputs.triton_only && inputs.only == 'all' }}
+    if: ${{ !inputs.triton_only && (inputs.only == 'all' || inputs.only == 'zstandard' || inputs.only == 'duckdb' || inputs.only == 'centrosome') && inputs.platform != 'linux' }}
     # Pinned to windows-2022 (MSVC 14.4x), NOT windows-latest. The latest image
     # moved to VS18 / MSVC 14.51, whose STL removed `stdext::checked_array_iterator`
     # — duckdb 1.5.3's vendored fmt still references it, so it builds on 14.4x
@@ -233,18 +252,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - pkg: zstandard
-            version: ${{ inputs.zstandard_version }}
-          - pkg: duckdb
-            version: ${{ inputs.duckdb_version }}
-          - pkg: numcodecs
-            version: ${{ inputs.numcodecs_version }}
-          - pkg: centrosome
-            version: ${{ inputs.centrosome_version }}
+        # only=<pkg> builds that one package; `all` builds every leg. A plain list,
+        # not include/exclude: GitHub applies `include` AFTER `exclude`, so an
+        # excluded package's include entry would come back as a new leg.
+        pkg: ${{ fromJSON(inputs.only == 'all' && '["zstandard","duckdb","centrosome"]' || format('["{0}"]', inputs.only)) }}
     env:
       PKG: ${{ matrix.pkg }}
-      VER: ${{ matrix.version }}
+      VER: ${{ matrix.pkg == 'duckdb' && inputs.duckdb_version || matrix.pkg == 'centrosome' && inputs.centrosome_version || inputs.zstandard_version }}
     steps:
       - uses: astral-sh/setup-uv@v7
 
@@ -256,7 +270,7 @@ jobs:
           PY="$RUNNER_TEMP/bvenv/Scripts/python.exe"
           uv pip install --python "$PY" pip "setuptools>=77" wheel build cython "numpy>=2.4"
 
-          # Only duckdb needs help. The other three (zstandard/numcodecs/
+          # Only duckdb needs help. The other two (zstandard/
           # centrosome) build via setuptools' build_ext, which already handles
           # free-threading exactly like Linux — so leave their environment
           # completely clean (a global CL/LINK only risks breaking them).
@@ -296,6 +310,10 @@ jobs:
           fi
 
           mkdir -p "$GITHUB_WORKSPACE/dist"
+          # Build under a short temp dir: duckdb 2.0's unity-build object paths under
+          # pip's default %TEMP% pass MAX_PATH, and cl.exe fails with
+          # "C1083: Cannot open compiler generated file: '': Invalid argument".
+          export TMP="C:\\t" TEMP="C:\\t"; mkdir -p /c/t
           "$PY" -m pip wheel "${PKG}==${VER}" --no-deps --no-binary "${PKG}" -w "$GITHUB_WORKSPACE/dist"
           ls -la "$GITHUB_WORKSPACE/dist"
           for whl in "$GITHUB_WORKSPACE/dist"/*.whl; do
@@ -318,7 +336,6 @@ jobs:
           case "$PKG" in
             zstandard) mod=zstandard ;;
             duckdb)    mod=duckdb ;;
-            numcodecs) mod=numcodecs ;;
             centrosome) mod=centrosome.cpmorphology ;;
           esac
           # duckdb-windows previously segfaulted here (GIL-vs-free-threaded ABI
@@ -618,8 +635,47 @@ jobs:
             podman unshare chown -R 0:0 "$GITHUB_WORKSPACE"
           fi
 
+  build-google-crc32c:
+    name: Build google-crc32c cp314t with its C library (${{ matrix.os }})
+    if: ${{ !inputs.triton_only && (inputs.only == 'all' || inputs.only == 'google-crc32c' || inputs.only == 'google-crc32c-windows' || inputs.only == 'google-crc32c-linux') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # One platform at a time is selectable, so a rebuild never re-publishes the
+        # other platform's (already pinned) asset.
+        include: ${{ fromJSON(inputs.only == 'google-crc32c-windows' && '[{"os":"windows-2022","platform":"windows"}]' || inputs.only == 'google-crc32c-linux' && '[{"os":"ubuntu-24.04","platform":"linux"}]' || '[{"os":"ubuntu-24.04","platform":"linux"},{"os":"windows-2022","platform":"windows"}]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CRC32C_PY_VERSION: ${{ inputs.google_crc32c_version }}
+      CRC32C_REF: ${{ inputs.crc32c_ref }}
+      CRC32C_COMMIT: ${{ inputs.crc32c_commit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+
+      - name: Set up MSVC (cl.exe for CMake and setuptools)
+        if: ${{ matrix.platform == 'windows' }}
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Build, check and smoke-test the wheel (pin in FREETHREADED_WHEELS)
+        shell: bash
+        run: DIST_DIR="$GITHUB_WORKSPACE/dist" bash install/wheel_builds/google_crc32c.sh
+
+      - name: Upload wheel artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: freethreaded-${{ matrix.platform }}-google-crc32c
+          path: dist/google_crc32c-*.whl
+          if-no-files-found: error
+
   publish:
-    needs: [build-linux, build-windows, build-triton-windows, build-pywin32, build-pyside6-windows, build-pyside6-linux]
+    needs: [build-linux, build-windows, build-triton-windows, build-pywin32, build-pyside6-windows, build-pyside6-linux, build-google-crc32c]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     # contents: write is no longer needed — this job publishes to the PUBLIC
@@ -676,8 +732,10 @@ jobs:
           name: free-threaded (cp314t) prebuilt wheels
           body: |
             Prebuilt cp314t (free-threaded) wheels for compiled deps PyPI does
-            not yet ship a cp314t wheel for: zstandard, duckdb, numcodecs,
-            centrosome (linux + windows). Consumed by the BFS2 installer's
+            not yet ship a cp314t wheel for: zstandard, duckdb,
+            centrosome (linux + windows). google-crc32c is built WITH its C
+            extension, against Google's crc32c C library at tag ${{ inputs.crc32c_ref }}
+            (https://github.com/google/crc32c, commit ${{ inputs.crc32c_commit }}). Consumed by the BFS2 installer's
             `_preinstall_freethreaded` step. Pin the SHA256s above into
             `FREETHREADED_WHEELS` in `install/bfs2_installer.py`.
 

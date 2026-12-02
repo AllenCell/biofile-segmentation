@@ -5,7 +5,7 @@ Generated: 2026-11-06
 Third-party packages: **260**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=260 sha256=0bdf7d61c9458cd452defffe98edbc3e01085d0f4593ef74d66b3f182d09afc9 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=260 sha256=3a64fd5612cf5c60a3aca09c2b6a0b28a861303deccfd144a3d7fb1421a9b9f5 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -109,8 +109,8 @@ release, it will be provided on request.
 
 - altair 6.3.0 — declared as "BSD License" — <https://github.com/vega/altair>
 - antlr4-python3-runtime 4.9.3 — declared as "BSD" — <http://www.antlr.org>
-- bioio 3.6.0 — declared as "BSD License" — <https://github.com/bioio-devs/bioio>
-- bioio-base 3.5.0 — declared as "BSD License" — <https://github.com/bioio-devs/bioio-base>
+- bioio 3.7.0 — declared as "BSD License" — <https://github.com/bioio-devs/bioio>
+- bioio-base 3.6.0 — declared as "BSD License" — <https://github.com/bioio-devs/bioio-base>
 - cachey 0.2.1 — declared as "BSD" — <http://github.com/dask/cachey/>
 - cellpose 4.2.1.1 — declared as "BSD" — <https://github.com/MouseLand/cellpose>
 - centrosome 1.3.4 — declared as "BSD" — <https://github.com/CellProfiler/centrosome>
@@ -1723,7 +1723,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### bioio 3.6.0 — licenses/LICENSE
+### bioio 3.7.0 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -1756,7 +1756,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### bioio-base 3.5.0 — licenses/LICENSE
+### bioio-base 3.6.0 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License

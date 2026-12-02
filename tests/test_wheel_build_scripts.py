@@ -15,6 +15,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
+import types
 import zipfile
 from pathlib import Path
 
@@ -91,6 +93,21 @@ def test_powershell_scripts_are_ascii():
         path.read_bytes().decode("ascii")
 
 
+def test_powershell_scripts_delimit_a_variable_followed_by_a_colon():
+    """`"$Name: text"` is parsed as a drive-qualified variable and fails the whole script.
+
+    No CI job parses these scripts, so the error would surface only on a Windows run.
+    """
+    scopes = ("env", "script", "global", "local", "using", "private", "variable", "function")
+    for path in BUILDS.glob("*.ps1"):
+        bad = [
+            m.group(0)
+            for m in re.finditer(r"\$([A-Za-z_]\w*):(?!:)", path.read_text(encoding="utf-8"))
+            if m.group(1).lower() not in scopes
+        ]
+        assert not bad, f"{path.name}: write ${{Name}}: instead of {bad}"
+
+
 def test_every_script_a_workflow_calls_exists():
     for path in WORKFLOWS.values():
         text = path.read_text(encoding="utf-8")
@@ -123,25 +140,62 @@ def test_build_jobs_offer_self_hosted_and_gate_hosted_only_steps():
                     assert step.get("if") == "${{ !inputs.self_hosted }}", f"{job_name}: {step.get('name')}"
 
 
+def _pyproject_tensorrt_spec() -> str:
+    extras = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]["optional-dependencies"]
+    (spec,) = [r for r in extras["tensorrt"] if re.split(r"[<>=!~;\[ ]", r, maxsplit=1)[0].lower() == "tensorrt"]
+    return spec
+
+
 def test_versions_match_the_installer_pins():
     pins = _installer_constants()
     trt = _dispatch_defaults("build-tensorrt-wheels.yml")
     ft = _dispatch_defaults("build-freethreaded-wheels.yml")
+    trt_version = str(pins["TENSORRT_CP314_VERSION"])
 
     # build-torch-tensorrt-wheels.yml is not checked: the installer pins no
     # torch-tensorrt until a release supports torch 2.15 + TensorRT 11.4.
     assert "TORCH_TENSORRT_VERSION" not in pins
-    assert trt["trt_version"] == pins["TENSORRT_CP314_VERSION"]
+    # 3.13/3.14 resolve pyproject's extra; 3.14t gets the BFS wheel, which requires
+    # tensorrt-cu13-libs==<its version>. Only an exact pin keeps both on one libnvinfer.
+    assert _pyproject_tensorrt_spec() == f"tensorrt=={trt_version}"
+    assert trt["trt_version"] == trt_version
+    # The binding sources must be the tag of the libs they are compiled against.
+    assert trt["trt_src_ref"] == "v" + ".".join(trt_version.split(".")[:2])
     assert ft["triton_version"] == pins["TRITON_WINDOWS_VERSION"]
     base, post = str(pins["TRITON_WINDOWS_VERSION"]).rsplit(".", 1)
     assert ft["triton_windows_ref"] == f"v{base}-windows.{post}"
 
-    assert (
-        _script_default("tensorrt_linux.sh", r'TRT_VERSION="\$\{TRT_VERSION:-([^}]+)\}"')
-        == pins["TENSORRT_CP314_VERSION"]
-    )
-    assert _script_default("tensorrt_windows.ps1", r'\$TrtVersion = "([^"]+)"') == pins["TENSORRT_CP314_VERSION"]
+    for name, linux_var, windows_param in (
+        ("trt_version", "TRT_VERSION", "TrtVersion"),
+        ("trt_cuda", "TRT_CUDA", "TrtCuda"),
+        ("trt_src_ref", "TRT_SRC_REF", "TrtSrcRef"),
+        ("pybind11_ref", "PYBIND11_REF", "Pybind11Ref"),
+    ):
+        assert _script_default("tensorrt_linux.sh", rf'{linux_var}="\$\{{{linux_var}:-([^}}]+)\}}"') == trt[name]
+        assert _script_default("tensorrt_windows.ps1", rf'\${windows_param} = "([^"]+)"') == trt[name]
     assert _script_default("triton_windows.ps1", r'\$Version = "([^"]+)"') == pins["TRITON_WINDOWS_VERSION"]
+
+
+# Install paths that pin the TensorRT stack themselves instead of reading pyproject's
+# extra: the installer's fallbacks, the script installers, the Docker image, and the
+# generated CP3 environment (scripts/sync_deps.py writes it from the extra).
+HARD_CODED_TENSORRT_SPECS = (
+    "install/bfs2_installer.py",
+    "install/install.sh",
+    "install/install.ps1",
+    "Dockerfile",
+    "install/environments/environment-cp3.yml",
+)
+
+
+@pytest.mark.parametrize("rel", HARD_CODED_TENSORRT_SPECS)
+def test_every_hard_coded_tensorrt_spec_is_the_cp314t_wheel_version(rel):
+    """A range here lets 3.13/3.14 drift to a later 11.x patch than the cp314t wheel's libs."""
+    version = str(_installer_constants()["TENSORRT_CP314_VERSION"])
+    text = (REPO / rel).read_text(encoding="utf-8-sig").replace("{TENSORRT_CP314_VERSION}", version)
+    specs = re.findall(r"(?<![\w-])tensorrt(?![\w-])\s*([<>=!~][^\"'\s`]*)", text)
+    assert specs, f"{rel}: no tensorrt requirement found; update HARD_CODED_TENSORRT_SPECS"
+    assert set(specs) == {f"=={version}"}, f"{rel}: {specs}"
 
 
 def test_publish_steps_target_the_release_tags_the_installer_downloads():
@@ -178,9 +232,16 @@ def _job_runs(job: dict, inputs: dict[str, object]) -> bool:
                 "build-pywin32",
                 "build-pyside6-windows",
                 "build-pyside6-linux",
+                "build-google-crc32c",
             },
         ),
         ({"only": "pywin32"}, {"build-pywin32"}),
+        ({"only": "google-crc32c"}, {"build-google-crc32c"}),
+        ({"only": "duckdb"}, {"build-linux", "build-windows"}),
+        ({"only": "duckdb", "platform": "windows"}, {"build-windows"}),
+        ({"only": "centrosome", "platform": "linux"}, {"build-linux"}),
+        ({"only": "google-crc32c-windows"}, {"build-google-crc32c"}),
+        ({"only": "google-crc32c-linux"}, {"build-google-crc32c"}),
         ({"only": "pyside6"}, {"build-pyside6-windows", "build-pyside6-linux"}),
         # One platform at a time, so a rebuild never re-publishes the other's assets.
         ({"only": "pyside6-windows"}, {"build-pyside6-windows"}),
@@ -209,6 +270,54 @@ def test_free_threaded_publish_never_replaces_a_published_asset():
     tag = publish["with"]["tag_name"]
     assert f"releases/tags/{tag}" in guard["run"] and publish["with"]["repository"] in guard["run"]
     assert 'grep -qxF "$name"' in guard["run"] and '[ "$CLASH" = 0 ]' in guard["run"]
+
+
+def test_google_crc32c_build_matches_the_installer_pin():
+    """The script, the dispatch defaults and FREETHREADED_WHEELS name one build."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("bfs2_installer", REPO / "install" / "bfs2_installer.py")
+    inst = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(inst)
+    version = inst.FREETHREADED_WHEELS["google-crc32c"]["version"]
+    ft = _dispatch_defaults("build-freethreaded-wheels.yml")
+    assert ft["google_crc32c_version"] == version
+    assert _script_default("google_crc32c.sh", r'CRC32C_PY_VERSION="\$\{CRC32C_PY_VERSION:-([^}]+)\}"') == version
+    assert _script_default("google_crc32c.sh", r'CRC32C_REF="\$\{CRC32C_REF:-([^}]+)\}"') == ft["crc32c_ref"]
+    commit = _script_default("google_crc32c.sh", r'CRC32C_COMMIT="\$\{CRC32C_COMMIT:-([^}]+)\}"')
+    assert commit == ft["crc32c_commit"] and re.fullmatch(r"[0-9a-f]{40}", commit)
+
+
+@pytest.mark.parametrize(
+    ("only", "platforms"),
+    [
+        ("all", {"linux", "windows"}),
+        ("google-crc32c", {"linux", "windows"}),
+        ("google-crc32c-windows", {"windows"}),
+        ("google-crc32c-linux", {"linux"}),
+    ],
+)
+def test_google_crc32c_matrix_builds_only_the_selected_platform(only, platforms):
+    """A one-platform rebuild must not re-publish the other platform's pinned wheel."""
+    import json
+
+    expr = _workflow("build-freethreaded-wheels.yml")["jobs"]["build-google-crc32c"]["strategy"]["matrix"]["include"]
+    body = expr.strip().removeprefix("${{").removesuffix("}}").strip().removeprefix("fromJSON(").removesuffix(")")
+    branches = re.findall(r"inputs\.only == '([^']+)' && '(\[[^']*\])'", body)
+    default = json.loads(re.findall(r"'(\[[^']*\])'", body)[-1])
+    chosen = next((json.loads(m) for key, m in branches if key == only), default)
+    assert {entry["platform"] for entry in chosen} == platforms
+
+
+def test_google_crc32c_build_refuses_the_pure_python_fallback():
+    """A source build without the C library silently yields pure Python; the build must fail instead."""
+    script = (BUILDS / "google_crc32c.sh").read_text(encoding="utf-8")
+    assert script.startswith("#!/usr/bin/env bash") and "set -euxo pipefail" in script
+    wheel_line = next(line for line in script.splitlines() if "-m pip wheel" in line)
+    assert "|| true" not in wheel_line
+    assert "CRC32C_PURE_PYTHON=0" in script and 'CRC32C_INSTALL_PREFIX="$PREFIX"' in script
+    assert "g.implementation == 'c'" in script
+    assert '"$ACTUAL" != "$CRC32C_COMMIT"' in script
 
 
 def test_pywin32_build_matches_the_installer_pin():
@@ -572,3 +681,164 @@ def test_make_wheel_sh_refuses_an_unfilled_token(tmp_path):
     )
     assert result.returncode != 0
     assert "unfilled ##TOKEN##" in result.stderr
+
+
+def test_tensorrt_scripts_configure_the_same_cmake_build():
+    """Only the Linux script can be run outside Windows, so the Windows one must not drift from it."""
+
+    def cache_options(script: str) -> set[str]:
+        return set(re.findall(r'"?-D([A-Za-z0-9_]+)=', (BUILDS / script).read_text(encoding="utf-8")))
+
+    linux, windows = cache_options("tensorrt_linux.sh"), cache_options("tensorrt_windows.ps1")
+    # Linux: a single-config generator and the image's nvcc. Windows: x86_64 instead of AMD64.
+    assert linux - windows == {"CMAKE_BUILD_TYPE", "CMAKE_CUDA_COMPILER"}
+    assert windows - linux == {"TRT_BUILD_PLATFORM"}
+    assert {"BUILD_PYTHON", "CMAKE_PREFIX_PATH", "Python3_EXECUTABLE", "FETCHCONTENT_SOURCE_DIR_PYBIND11"} <= linux
+    for script in ("tensorrt_linux.sh", "tensorrt_windows.ps1"):
+        text = (BUILDS / script).read_text(encoding="utf-8")
+        assert "TRT_BUILD_ENABLE_NEW_PYTHON_FLOW" not in text, f"{script}: the pre-11.4 standalone flow is gone"
+        assert "tensorrt_bindings_tensorrt_" in text and "tensorrt_smoke.py" in text
+
+
+_SMOKE_NVINFER = "/venv/lib/python3.14t/site-packages/tensorrt_libs/libnvinfer.so.11"
+
+
+def _fake_tensorrt(monkeypatch, version: str, *, plan: bytes | None = b"plan") -> list[str]:
+    """A stand-in tensorrt module so the smoke script's control flow runs without TensorRT."""
+    calls: list[str] = []
+    trt = types.ModuleType("tensorrt")
+    trt.__version__ = version
+    trt.__file__ = "tensorrt/__init__.py"
+    trt.float32 = "float32"
+    trt.ActivationType = types.SimpleNamespace(RELU="relu")
+    trt.NetworkDefinitionCreationFlag = types.SimpleNamespace(STRONGLY_TYPED=0)
+
+    class Logger:
+        WARNING = 2
+
+        def __init__(self, severity):
+            pass
+
+    class Network:
+        def add_input(self, name, dtype, shape):
+            calls.append(f"add_input({name}, {dtype}, {shape})")
+            return name
+
+        def add_activation(self, tensor, kind):
+            calls.append(f"add_activation({tensor}, {kind})")
+            return types.SimpleNamespace(get_output=lambda i: f"{kind}:{i}")
+
+        def mark_output(self, tensor):
+            calls.append(f"mark_output({tensor})")
+
+    class Builder:
+        def __init__(self, logger):
+            calls.append("Builder")
+
+        def create_network(self, flags):
+            calls.append(f"create_network({flags})")
+            return Network()
+
+        def create_builder_config(self):
+            return object()
+
+        def build_serialized_network(self, network, config):
+            calls.append("build_serialized_network")
+            return plan
+
+    class Runtime:
+        def __init__(self, logger):
+            pass
+
+        def deserialize_cuda_engine(self, data):
+            calls.append(f"deserialize_cuda_engine({data!r})")
+            return types.SimpleNamespace(num_io_tensors=2)
+
+    trt.Logger, trt.Builder, trt.Runtime = Logger, Builder, Runtime
+    monkeypatch.setitem(sys.modules, "tensorrt", trt)
+    return calls
+
+
+def _smoke(monkeypatch, *, nvinfer: str | None = _SMOKE_NVINFER, devices: int = 0):
+    smoke = _load_module("tensorrt_smoke")
+    monkeypatch.setattr(smoke, "loaded_library", lambda name: nvinfer)
+    monkeypatch.setattr(smoke, "cuda_device_count", lambda: devices)
+    return smoke
+
+
+def test_tensorrt_smoke_checks_the_import_without_a_gpu(monkeypatch, capsys):
+    calls = _fake_tensorrt(monkeypatch, "11.4.0.106")
+    assert _smoke(monkeypatch).main(["11.4.0.106"]) == 0
+    assert calls == []
+    out = capsys.readouterr().out
+    assert f"loaded from {_SMOKE_NVINFER}" in out and "Builder and engine build skipped" in out
+
+
+def test_tensorrt_smoke_builds_a_tiny_engine_when_a_device_is_visible(monkeypatch, capsys):
+    calls = _fake_tensorrt(monkeypatch, "11.4.0.106")
+    assert _smoke(monkeypatch, devices=1).main(["11.4.0.106"]) == 0
+    assert calls == [
+        "Builder",
+        "create_network(1)",
+        "add_input(x, float32, (1, 8))",
+        "add_activation(x, relu)",
+        "mark_output(relu:0)",
+        "build_serialized_network",
+        "deserialize_cuda_engine(b'plan')",
+    ]
+    assert "tiny engine built, 2 I/O tensors" in capsys.readouterr().out
+
+
+def test_tensorrt_smoke_fails_on_a_version_mismatch(monkeypatch):
+    _fake_tensorrt(monkeypatch, "11.4.1.1")
+    assert _smoke(monkeypatch, devices=1).main(["11.4.0.106"]) == 1
+
+
+@pytest.mark.parametrize("nvinfer", ["/usr/lib/x86_64-linux-gnu/libnvinfer.so.11", None])
+def test_tensorrt_smoke_requires_libnvinfer_from_the_tensorrt_libs_wheel(monkeypatch, nvinfer):
+    """A system libnvinfer would build engines with a different TensorRT than 3.13/3.14 use."""
+    calls = _fake_tensorrt(monkeypatch, "11.4.0.106")
+    assert _smoke(monkeypatch, nvinfer=nvinfer, devices=1).main(["11.4.0.106"]) == 1
+    assert calls == []
+
+
+def test_tensorrt_smoke_refuses_a_failed_engine_build(monkeypatch):
+    _fake_tensorrt(monkeypatch, "11.4.0.106", plan=None)
+    with pytest.raises(RuntimeError, match="build_serialized_network returned None"):
+        _smoke(monkeypatch, devices=1).main(["11.4.0.106"])
+
+
+def test_tensorrt_smoke_needs_a_version_and_a_free_threading_capable_interpreter(monkeypatch):
+    smoke = _load_module("tensorrt_smoke")
+    assert smoke.main([]) == 2
+    monkeypatch.delattr(sys, "_is_gil_enabled", raising=False)
+    assert smoke.main(["11.4.0.106"]) == 1
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="Linux reads /proc/self/maps, Windows asks the loader")
+def test_tensorrt_smoke_loaded_library_finds_what_this_process_loaded():
+    smoke = _load_module("tensorrt_smoke")
+    # Linux: the interpreter's own executable is always mapped, under its resolved name
+    # (a libc name would differ by glibc version: libc.so.6 vs libc-2.31.so).
+    name = "kernel32.dll" if sys.platform == "win32" else os.path.basename(os.path.realpath("/proc/self/exe"))
+    path = smoke.loaded_library(name)
+    assert path is not None and path.lower().endswith(name)
+    assert smoke.loaded_library("libnot_loaded_anywhere.so.99") is None
+
+
+def test_tensorrt_smoke_counts_no_devices_without_a_working_driver(monkeypatch):
+    smoke = _load_module("tensorrt_smoke")
+    monkeypatch.setattr(smoke, "CUDA_DRIVER", "libno_such_cuda_driver.so.1")
+    assert smoke.cuda_device_count() == 0
+
+    def fake_driver(init_rc: int, count: int):
+        def get_count(ref):
+            ref._obj.value = count
+            return 0
+
+        return types.SimpleNamespace(cuInit=lambda flags: init_rc, cuDeviceGetCount=get_count)
+
+    monkeypatch.setattr(smoke.ctypes, "CDLL", lambda name: fake_driver(100, 2))  # CUDA_ERROR_NO_DEVICE
+    assert smoke.cuda_device_count() == 0
+    monkeypatch.setattr(smoke.ctypes, "CDLL", lambda name: fake_driver(0, 2))
+    assert smoke.cuda_device_count() == 2
