@@ -261,9 +261,6 @@ def generate_env_bfs2_cpu(core: dict[str, str], opt: dict) -> str:
           - vispy{core.get("vispy", "")}
           - napari-ome-zarr{core.get("napari-ome-zarr", "")}
 
-          # Tracking
-          - btrack>=0.7
-
           # CLI and utilities
           - fire{core.get("fire", "")}
           - typer>=0.24
@@ -443,9 +440,6 @@ def generate_env_bfs2_gpu(core: dict[str, str], opt: dict, variant: str = "cu132
           - magicgui{core.get("magicgui", "")}
           - vispy{core.get("vispy", "")}
           - napari-ome-zarr{core.get("napari-ome-zarr", "")}
-
-          # Tracking
-          - btrack>=0.7
 
           # CLI and utilities
           - fire{core.get("fire", "")}
@@ -1109,7 +1103,7 @@ def generate_requirements_ci(lock_text: str | None = None) -> str:
     The curation stays hand-maintained and this generator preserves it verbatim
     — which packages appear, their grouping, the comments explaining why torch
     and cupy are excluded. Only the versions are derived. A name with no lockfile
-    entry (btrack, h5py, numba, llvmlite: CPU-only tooling outside LOCK_EXTRAS)
+    entry (h5py, numba, llvmlite: CPU-only tooling outside LOCK_EXTRAS)
     keeps its existing pin, because there is nothing authoritative to copy.
 
     `lock_text` is the newly resolved default lockfile when this run is
