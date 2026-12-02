@@ -369,19 +369,27 @@ class TestSceneDirsRequireATrailingIndex:
         assert [src.name for src, _ in pairs] == ["Raw_S0", "Raw_S1"]
 
 
-def _attenuated_nuclei_volume(nuclei_z_end: int = 60):
-    """Nuclei in slices < ``nuclei_z_end``, intensity e^(-z/10): at z=40 still ~7 sigma over background."""
+def _attenuated_nuclei_volume(
+    nuclei_z_end: int = 60, background: float = 100.0, noise: float = 5.0, specks_per_slice: int = 0
+):
+    """Nuclei in slices < ``nuclei_z_end``, intensity e^(-z/10): at z=40 still ~7 sigma over background.
+
+    ``specks_per_slice`` adds that many compact 3x3 bright specks (bead-like debris) to every slice.
+    """
     import numpy as np
 
     rng = np.random.default_rng(1)
     z_len, h, w = 60, 128, 128
-    vol = rng.normal(100, 5, (z_len, h, w)).astype(np.float32)
+    vol = rng.normal(background, noise, (z_len, h, w)).astype(np.float32)
     yy, xx = np.mgrid[:h, :w]
     for cy in range(12, h, 24):
         for cx in range(12, w, 24):
             disk = (yy - cy) ** 2 + (xx - cx) ** 2 < 36
             for z in range(nuclei_z_end):
                 vol[z][disk] += 2000 * np.exp(-z / 10)
+    for z in range(z_len):
+        for cy, cx in rng.integers(1, h - 1, (specks_per_slice, 2)):
+            vol[z, cy - 1 : cy + 2, cx - 1 : cx + 2] += 1500
     return np.clip(vol, 0, None).astype(np.uint16)
 
 
@@ -398,25 +406,47 @@ def test_debris_clamp_leaves_the_auto_detected_extent_alone():
 
 @pytest.mark.unit
 def test_debris_clamp_still_bounds_an_authoritative_extent():
-    """Test that a trusted extent running past the last nucleus is cut back to it."""
+    """Test that a trusted extent running past the last nucleus (z=29) is cut back.
+
+    The cut lands where the masked signal falls below 10% of its peak (z~25).
+    """
     from bfs2.preprocessing.z_attenuation import compute_z_gain
 
     vol = _attenuated_nuclei_volume(nuclei_z_end=30)
     info, _ = compute_z_gain(vol, 1.0, 99.5, "exp", 100.0, False, debris_mask=True, z_fit_end_index=59)
-    assert 29 <= info["z_fit_end"] < 40
+    assert 20 <= info["z_fit_end"] < 30
 
 
 @pytest.mark.unit
-def test_debris_clamp_keeps_dim_nuclei_inside_an_authoritative_extent():
-    """Test that >10x-attenuated deep nuclei in a trusted extent keep their boost.
+def test_debris_clamp_is_not_cancelled_by_specks_above_the_last_nucleus():
+    """Test that bead-like specks above the nuclei do not hold a trusted extent open.
 
-    Every slice holds nuclei (~7 sigma at z=40), but the masked signal falls
-    below 10% of peak by z~25; the frac floor alone cut the extent there.
+    Shaped like the Fig 5 lattice series: per-slice background 0 and noise ~2.5,
+    so the occupancy threshold is ~12 counts and the specks keep the UNMASKED
+    above-noise fraction over its floor to the top slice. The debris mask removes
+    them from the fit signal; an occupancy floor on the clamp kept z_fit_end at
+    59 and extrapolated a top-slice gain of 24.
     """
     from bfs2.preprocessing.z_attenuation import compute_z_gain
 
-    vol = _attenuated_nuclei_volume()
+    vol = _attenuated_nuclei_volume(nuclei_z_end=30, background=4.0, noise=2.5, specks_per_slice=24)
+    # Precondition: every slice above the last nucleus has >= 1% of pixels above ~12 counts.
+    assert ((vol[30:] > 12).mean(axis=(1, 2)) >= 0.01).all()
+
     info, _ = compute_z_gain(vol, 1.0, 99.5, "exp", 100.0, False, debris_mask=True, z_fit_end_index=59)
+    assert 20 <= info["z_fit_end"] < 30
+    assert info["gain_z"][-1] == pytest.approx(1.0)
+
+
+@pytest.mark.unit
+def test_debris_clamp_off_keeps_the_trusted_extent():
+    """Test that zatt_debris_clamp_fit_end=False, the switch the clamp's warning names, keeps the trusted extent."""
+    from bfs2.preprocessing.z_attenuation import compute_z_gain
+
+    vol = _attenuated_nuclei_volume(nuclei_z_end=30)
+    info, _ = compute_z_gain(
+        vol, 1.0, 99.5, "exp", 100.0, False, debris_mask=True, debris_clamp_fit_end=False, z_fit_end_index=59
+    )
     assert info["z_fit_end"] == 59
 
 

@@ -1907,19 +1907,21 @@ def compute_z_gain(
     # onto bead-and-noise planes (observed: gain 11.89 at z=701).
     #
     # `stat` is the debris-masked signal, so its own object extent is bead-free.
-    # Clamping to it is a no-op whenever the trusted extent was right, and only
-    # bites when the deep slices have no real signal left after masking.
+    # Clamping to it bites only where that signal falls below `debris_clamp_frac`
+    # of its peak.
     #
     # NOT applied to the auto-detected extent: that detector already measured the
     # object extent, and a frac-of-peak floor cuts into dim-but-populated deep
     # slices (a 10x attenuation is exactly what the correction exists for).
     #
-    # The same holds INSIDE an authoritative extent, so the frac floor alone is not
-    # the criterion: a Z-cropped stack with >10x attenuation has its deepest nuclei
-    # below 10% of peak. The clamp only goes as deep as the occupancy detector's
-    # object extent too, i.e. it removes slices with neither masked signal above the
-    # floor NOR above-noise objects. Occupancy is computed only when the frac floor
-    # would bite, so an extent that was right costs no extra pass.
+    # Occupancy is deliberately NOT a floor on this clamp. It is measured on the
+    # UNMASKED volume, so the beads and noise this clamp exists to ignore count as
+    # objects: on the Fig 5 lattice series (background 0, threshold ~10 counts) they
+    # held occupancy over `occ_floor` to the top slice, cancelled the clamp, and gave
+    # gain 11.26 at z=701 (T100) where the frac-only clamp ends the fit at z=568 and
+    # leaves z=701 at gain 1. The cost is that a trusted extent over a stack with
+    # >10x attenuation loses its dimmest deep nuclei; the warning below names the
+    # switch that keeps them.
     if extent_authoritative and debris_mask and debris_clamp_fit_end and z_fit_end > z_fit_start + 2:
         masked_end = compute_z_fit_end(
             stat,
@@ -1930,26 +1932,11 @@ def compute_z_gain(
             frac=float(debris_clamp_frac),
             debounce=int(z_fit_end_debounce),
         )
-        if masked_end < z_fit_end:
-            bg_noise = np.clip(med - qlo, 1e-6, None)
-            occ_thr = float(np.median(bg)) + float(occ_k) * float(np.median(bg_noise))
-            occupied_end = compute_z_fit_end(
-                stat,
-                snr_pre,
-                z_fit_start,
-                z_peak,
-                method="occupancy",
-                occupancy=_occupancy_chunked(arr3d, occ_thr, use_gpu, xy_stride=xy_stride, z_chunk=z_chunk),
-                occ_floor=float(occ_floor),
-                debounce=int(z_fit_end_debounce),
-            )
-            masked_end = max(masked_end, occupied_end)
         # Never clamp the fit below three slices: a two-slice "fit" is not a fit.
         if masked_end < z_fit_end and masked_end >= max(eff_z_lo, z_fit_start) + 2:
             logging.warning(
                 f"[z-attenuation] z_fit_end {z_fit_end} -> {masked_end}: the debris-masked "
-                f"signal falls below {debris_clamp_frac:.0%} of peak and no above-noise objects "
-                f"remain above z={masked_end}, so the slices above it carry no non-debris signal. The larger extent came from "
+                f"signal falls below {debris_clamp_frac:.0%} of peak above z={masked_end}. The larger extent came from "
                 f"a trusted crop or a manual/LLS nuclei range; boosting through it would "
                 f"amplify noise. Set zatt_debris_clamp_fit_end=False to keep the larger extent."
             )
