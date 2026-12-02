@@ -5255,9 +5255,8 @@ class BFS2CLI:
             cyto_pattern = f"_C{cyto_idx}_"
             seg_input_path = Path(seg_input)
             seg_structure_enable = require_param_bool("seg_structure_enable")
-            seg_nellie_label_level = optional_param("seg_nellie_label_level", default="organelle") or "organelle"
             seg_structure_model = (optional_param("seg_structure_model", default="nellie") or "nellie").strip().lower()
-            # Structure seg now runs as a per-scene batch (multi-channel, co-located,
+            # Structure seg now runs as a per-scene batch (multi-channel,
             # round-robin GPU). Resolved below; executed after Cellpose for the scene.
             structure_files: list[Path] = []
             structure_scene_path: Path | None = None
@@ -5434,7 +5433,8 @@ class BFS2CLI:
                         megaseg_overlap=optional_param_float("megaseg_overlap", default=0.25) or 0.25,
                         megaseg_sw_batch_size=optional_param_int("megaseg_sw_batch_size", default=1) or 1,
                         megaseg_roi_size=optional_param("megaseg_roi_size", default="", allow_empty=True) or "",
-                        nellie_label_level=cast("Literal['organelle', 'branch']", seg_nellie_label_level),
+                        nellie_track=optional_param_bool("seg_nellie_track", default=False),
+                        nellie_features=optional_param_bool("seg_nellie_features", default=False),
                         nellie_device=cast(
                             "Literal['auto', 'cpu', 'gpu']",
                             optional_param("seg_nellie_device", default="auto") or "auto",
@@ -5447,15 +5447,19 @@ class BFS2CLI:
                             "seg_nellie_filter_min_radius_um", default=0.25
                         )
                         or 0.25,
-                        nellie_filter_max_radius_um=optional_param_float("seg_nellie_filter_max_radius_um", default=1.0)
-                        or 1.0,
+                        nellie_filter_max_radius_um=optional_param_float(
+                            "seg_nellie_filter_max_radius_um", default=1.75
+                        )
+                        or 1.75,
                         nellie_filter_alpha_sq=optional_param_float("seg_nellie_filter_alpha_sq", default=0.5) or 0.5,
                         nellie_filter_beta_sq=optional_param_float("seg_nellie_filter_beta_sq", default=0.5) or 0.5,
                         nellie_filter_frob_thresh=optional_param_float("seg_nellie_filter_frob_thresh"),
-                        nellie_filter_frob_thresh_division=optional_param_float(
-                            "seg_nellie_filter_frob_thresh_division", default=2.0
-                        )
-                        or 2.0,
+                        # 0 turns Nellie's Frobenius threshold off: only a missing value takes the default.
+                        nellie_filter_frob_thresh_division=(
+                            4.0
+                            if (frob_div := optional_param_float("seg_nellie_filter_frob_thresh_division")) is None
+                            else max(0.0, frob_div)
+                        ),
                         nellie_filter_max_threshold_samples=optional_param_int(
                             "seg_nellie_filter_max_threshold_samples", default=int(1e6)
                         )
@@ -5790,18 +5794,21 @@ class BFS2CLI:
                 print(f"  Segmentation complete: {processed_count}/{len(work_items)} timepoints")
 
                 # ---- Structure segmentation (Nellie / MegaSeg): per-scene batch ----
-                # Co-located with the nuclei/cell masks, multi-channel, round-robin GPU.
+                # Written to segmented/<input folder>_<engine>/<scene>, multi-channel, round-robin GPU.
                 if seg_structure_enable and structure_scene_path is not None and structure_channels:
                     try:
-                        from bfs2.segmentation.structure_segmentation import run_structure_segmentation_batch
+                        from bfs2.segmentation.structure_segmentation import (
+                            run_structure_segmentation_batch,
+                            structure_output_dirs,
+                        )
 
+                        _struct_out = structure_output_dirs(structure_scene_path, seg_structure_model).values()
                         print(
                             f"  Structure segmentation ({seg_structure_model}): "
-                            f"channels {structure_channels} -> {scene_output_dir}"
+                            f"channels {structure_channels} -> {', '.join(map(str, _struct_out))}"
                         )
                         _struct_res = run_structure_segmentation_batch(
                             structure_input_dir=structure_scene_path,
-                            output_dir=scene_output_dir,
                             method=seg_structure_model,
                             channels=structure_channels,
                             params=params,
@@ -5953,15 +5960,24 @@ class BFS2CLI:
                 # first extension that has any match would let an older table beat a newer
                 # one just for being in features/ rather than FEATURES/, or .parquet
                 # rather than .csv.
+                # Prefer the main table: the structure, Nellie and compartment tables are
+                # written after it, so "newest" alone would pick one of them. Any file is
+                # still accepted when none carries the standard name.
+                from bfs2.utils.folder_naming import prefer_main_features_tables
+
                 feat_dirs = [d for d in (output_path / "features", output_path / "FEATURES") if d.exists()]
-                candidates = [path for feat_dir in feat_dirs for path in feat_dir.glob(pattern)]
+                candidates = prefer_main_features_tables(
+                    [path for feat_dir in feat_dirs for path in feat_dir.glob(pattern)]
+                )
                 if not candidates:
-                    candidates = [
-                        path
-                        for feat_dir in feat_dirs
-                        for fallback_pattern in ("*.parquet", "*.csv", "*.h5")
-                        for path in feat_dir.glob(fallback_pattern)
-                    ]
+                    candidates = prefer_main_features_tables(
+                        [
+                            path
+                            for feat_dir in feat_dirs
+                            for fallback_pattern in ("*.parquet", "*.csv", "*.h5")
+                            for path in feat_dir.glob(fallback_pattern)
+                        ]
+                    )
                 if candidates:
                     features_file = str(max(candidates, key=lambda p: p.stat().st_mtime))
 

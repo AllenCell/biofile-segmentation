@@ -94,7 +94,7 @@ def test_measure_structure_skips_timepoint_without_its_compartment_mask(tmp_path
         {"nuc": comp_dir},
         {"nuc": "*_cp_masks*.tif"},
         raw_dir,
-    )
+    ).compartments
 
     assert set(df["timepoint"]) == {0}, "T1 must not borrow the T0 compartment mask"
 
@@ -118,7 +118,7 @@ def _instance_ownership(tmp_path, comp, struct_inst, *, n_expected_cols=None):
         {"nuc": "*_cp_masks*.tif"},
         raw_dir,
         measure_intensity=False,
-    )
+    ).compartments
     col = "struct_nellie_C1_n_objects_nuc"
     return dict(zip(df["object_id"], df[col], strict=True))
 
@@ -209,7 +209,7 @@ def test_instance_volume_stats_use_full_instance_volume(tmp_path):
         voxel_xy_um=1.0,
         voxel_z_um=1.0,
         measure_intensity=False,
-    )
+    ).compartments
     row = df[df["object_id"] == 1].iloc[0]
     assert row["struct_nellie_C1_n_objects_nuc"] == 2
     assert row["struct_nellie_C1_obj_vol_mean_um3_nuc"] == pytest.approx(3.0)
@@ -218,6 +218,6 @@ def test_instance_volume_stats_use_full_instance_volume(tmp_path):
 
 def test_no_structure_masks_returns_empty_frame(tmp_path):
     """Test that a scene with no structure masks yields an empty frame."""
-    out = measure_structure_for_scene("S0", tmp_path / "nope", {}, {}, tmp_path)
+    out = measure_structure_for_scene("S0", tmp_path / "nope", {}, {}, tmp_path).compartments
     assert isinstance(out, pd.DataFrame)
     assert out.empty

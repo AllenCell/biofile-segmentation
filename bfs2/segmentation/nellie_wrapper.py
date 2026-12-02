@@ -1,144 +1,199 @@
 """
 Nellie organelle segmentation adapter for BFS2.
 
-Wraps Nellie's multi-scale filtering, adaptive thresholding, and
-skeletonization pipeline to produce organelle instance labels and/or
-branch skeleton labels.
+Runs Nellie on one timepoint and writes BFS-convention masks:
 
-Nellie pipeline steps:
-    1. FileInfo - Parse image metadata (dimensions, resolution)
-    2. ImInfo   - Load image data via memory-mapped OME-TIFF
-    3. Filter   - Frangi multi-scale filtering
-    4. Label    - Adaptive threshold -> instance labels (organelle level)
-    5. Network  - Skeletonize -> branch labels (sub-organelle level)
+* ``<stem>_nellie_organelle_masks.tif`` — organelle instance labels
+  (``segmented/<input>_nellie_organelle/<scene>/``);
+* ``<stem>_nellie_branch_masks.tif`` — branch skeleton labels
+  (``segmented/<input>_nellie_branch/<scene>/``);
+* with ``extract_features``: Nellie's organelle / branch / image feature
+  tables, ``<stem>_nellie_features_<level>.csv`` in the organelle folder.
+
+Nellie pipeline steps (the same ones, with the same defaults, the napari
+plugin runs):
+    1. FileInfo/ImInfo - metadata + a memory-mapped OME-TIFF input
+    2. Filter   - Frangi multi-scale filtering
+    3. Label    - adaptive threshold -> organelle instance labels
+    4. Network  - skeletonize -> branch labels
+    5. Markers + Hierarchy - feature extraction (optional; Hierarchy reads the
+       distance map Markers writes)
+
+Tracking over time is NOT Nellie's: its whole-series tracking memory-maps every
+intermediate for the entire series and crashes on the GPU in 1.0.4, so
+:mod:`bfs2.segmentation.structure_tracking` links these per-timepoint masks
+instead. Nellie's motility features therefore stay off.
+
+Nellie memory-maps its input, so the timepoint is written once, uncompressed,
+straight to the path Nellie maps — no staged copy for Nellie to re-save.
 """
 
 from __future__ import annotations
 
+import contextlib
 import gc
 import logging
+import re
 import tempfile
+import traceback
+from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 import numpy as np
+import pandas as pd
 import tifffile
 
+from bfs2.segmentation.structure_segmentation import NELLIE_FEATURE_LEVELS, objects_to_drop
 from bfs2.utils.path_utils import win_safe_path
+from bfs2.utils.tiff_writer import imwrite as tiff_imwrite
+from bfs2.utils.tiff_writer import narrow_label_dtype
 
 logger = logging.getLogger(__name__)
 
 
-def _describe_tiff(path: Path) -> str:
-    """Return a short description of a TIFF's shape/axes/dtype metadata."""
+_TP_RE = re.compile(r"_T(\d+)")
+# Matrix elements per chunk of the convex-hull test (128 MB of float64).
+_HULL_CHUNK_ELEMENTS = 1 << 24
+
+
+def _coords_in_hull(gridcoords: np.ndarray, hull_equations: np.ndarray, tolerance: float, *, xp=np) -> np.ndarray:
+    """skimage's ``_check_coords_in_hull`` as chunked matrix products: the same test, the same result.
+
+    skimage loops in Python over every hull facet, taking a 1-D dot product over every
+    voxel of the object's bounding box each time. Nellie calls it once per organelle
+    (organelle solidity), and on Tom20 at the tuned max radius that loop was ~20 s of a
+    ~33 s timepoint. As one matrix product per chunk it is ~2.6x faster on the CPU and
+    ~50x on the GPU (3.6 ms against ~180 ms per organelle), with identical results.
+    """
+    ndim, n = gridcoords.shape
+    a = xp.asarray(hull_equations[:, :ndim])
+    b = xp.asarray(hull_equations[:, ndim:])
+    coords = xp.asarray(gridcoords)
+    inside = xp.empty(n, dtype=bool)
+    step = max(1, _HULL_CHUNK_ELEMENTS // max(1, a.shape[0]))
+    for start in range(0, n, step):
+        inside[start : start + step] = ((a @ coords[:, start : start + step]) + b < tolerance).all(axis=0)
+    return inside if xp is np else xp.asnumpy(inside)
+
+
+@contextlib.contextmanager
+def _fast_convex_hull(device: str):
+    """Swap skimage's convex-hull test for :func:`_coords_in_hull` while Nellie's feature step runs."""
+    import skimage.morphology.convex_hull as convex_hull
+
+    from bfs2.utils.xp import HAS_CUPY, get_array_module
+
+    xp = get_array_module("gpu") if HAS_CUPY and device != "cpu" else np
+
+    def check(gridcoords, hull_equations, tolerance):
+        if xp is not np:
+            try:
+                return _coords_in_hull(gridcoords, hull_equations, tolerance, xp=xp)
+            except Exception as e:  # noqa: BLE001 - a full GPU (out of memory) computes this organelle on the CPU
+                logger.debug("GPU convex-hull test fell back to the CPU: %s", e)
+        return _coords_in_hull(gridcoords, hull_equations, tolerance)
+
+    original = convex_hull._check_coords_in_hull
+    convex_hull._check_coords_in_hull = check
     try:
-        with tifffile.TiffFile(str(path)) as tif:
-            series = tif.series[0] if tif.series else None
-            if series is not None:
-                axes = getattr(series, "axes", "?")
-                shape = getattr(series, "shape", "?")
-                dtype = getattr(series, "dtype", "?")
-                extras = []
-                extras.append(f"is_ome={tif.is_ome}")
-                if tif.ome_metadata:
-                    ome_xml = tif.ome_metadata
-                    for field in ("PhysicalSizeX", "PhysicalSizeY", "PhysicalSizeZ", "TimeIncrement"):
-                        marker = f'{field}="'
-                        marker_idx = ome_xml.find(marker)
-                        if marker_idx == -1:
-                            continue
-                        value_start = marker_idx + len(marker)
-                        value_end = ome_xml.find('"', value_start)
-                        if value_end == -1:
-                            continue
-                        extras.append(f"{field}={ome_xml[value_start:value_end]}")
-                extra_text = f", {', '.join(extras)}" if extras else ""
-                return f"shape={shape}, axes={axes}, dtype={dtype}{extra_text}"
-            arr = tif.asarray()
-            return f"shape={arr.shape}, axes=?, dtype={arr.dtype}"
-    except Exception as exc:
-        return f"unreadable_tiff(error={type(exc).__name__}: {exc})"
+        yield
+    finally:
+        convex_hull._check_coords_in_hull = original
 
 
-def _describe_array(array: np.ndarray) -> str:
-    """Return a short description of an ndarray."""
-    arr = np.asarray(array)
-    return f"shape={arr.shape}, dtype={arr.dtype}, ndim={arr.ndim}"
+def _read_volume(path: Path) -> np.ndarray:
+    """One timepoint as ZYX (or YX), singleton leading axes dropped."""
+    arr = np.asarray(tifffile.imread(str(path)))
+    while arr.ndim > 3 and arr.shape[0] == 1:
+        arr = arr[0]
+    if arr.ndim not in (2, 3):
+        raise ValueError(f"Nellie input {path} has shape {arr.shape}; expected one ZYX or YX timepoint per file")
+    return arr
 
 
-def _normalize_nellie_array(array: np.ndarray, *, label: str) -> tuple[np.ndarray, str]:
-    """Normalize arrays for TIFF writing and derive a valid axes string."""
-    arr = np.asarray(array)
+def _resolve_dim_res(
+    first: Path,
+    ndim: int,
+    voxel_xy_um: float | None,
+    voxel_z_um: float | None,
+    time_increment_s: float | None,
+    temp_dir: Path,
+) -> dict[str, float | None]:
+    """Voxel sizes from the params, else from the file's own metadata (as Nellie reads it)."""
+    dim_res: dict[str, float | None] = {"X": voxel_xy_um, "Y": voxel_xy_um, "Z": voxel_z_um, "T": time_increment_s}
+    needed = ("X", "Y", "Z") if ndim == 3 else ("X", "Y")
+    if any(dim_res[k] is None for k in needed):
+        from nellie.im_info.verifier import FileInfo
 
-    while arr.ndim > 4 and 1 in arr.shape:
-        arr = np.squeeze(arr)
+        probe = FileInfo(str(first), output_dir=str(temp_dir / "probe"), output_naming="stable")
+        try:
+            probe.find_metadata()
+            probe.load_metadata()
+        except Exception as e:  # noqa: BLE001 - fall through to the actionable error below
+            logger.debug("Nellie could not read metadata from %s: %s", first, e)
+        for k in needed:
+            if dim_res[k] is None:
+                dim_res[k] = (getattr(probe, "dim_res", None) or {}).get(k)
+    missing = [k for k in needed if not dim_res[k]]
+    if missing:
+        raise ValueError(
+            f"Nellie needs the physical voxel size, but {first.name} has none for {missing}. "
+            "Set voxel_xy_um and voxel_z_um in the project parameters (Load Data fills them from the raw file)."
+        )
+    if dim_res["T"] is None:
+        dim_res["T"] = 1.0  # Nellie divides by it for velocities; 1 = per frame
+    return dim_res
 
-    axes_by_ndim = {
-        2: "YX",
-        3: "ZYX",
-        4: "TZYX",
+
+def _write_nellie_input(sources: Sequence[Path], dest: Path, dim_res: dict[str, float | None]) -> tuple[int, ...]:
+    """Stream ``sources`` (one timepoint each) into the uncompressed OME-TIFF Nellie memory-maps."""
+    first = _read_volume(sources[0])
+    shape = (len(sources), *first.shape)
+    axes = "TZYX" if first.ndim == 3 else "TYX"
+
+    def planes() -> Iterator[np.ndarray]:
+        for i, src in enumerate(sources):
+            vol = first if i == 0 else _read_volume(src)
+            if vol.shape != first.shape or vol.dtype != first.dtype:
+                raise ValueError(
+                    f"Nellie time series must share shape/dtype: {src.name} is {vol.shape} {vol.dtype}, "
+                    f"{sources[0].name} is {first.shape} {first.dtype}"
+                )
+            yield from (vol if vol.ndim == 3 else [vol])
+
+    metadata: dict[str, object] = {
+        "axes": axes,
+        "PhysicalSizeX": float(dim_res["X"]),  # type: ignore[arg-type]
+        "PhysicalSizeXUnit": "µm",
+        "PhysicalSizeY": float(dim_res["Y"]),  # type: ignore[arg-type]
+        "PhysicalSizeYUnit": "µm",
+        "TimeIncrement": float(dim_res["T"]),  # type: ignore[arg-type]
+        "TimeIncrementUnit": "s",
     }
-    axes = axes_by_ndim.get(arr.ndim)
-    if axes is None:
-        raise ValueError(f"{label} has unsupported shape {arr.shape}; expected 2D/3D/4D data")
-
-    return arr, axes
-
-
-def _stage_ome_input(
-    source_path: Path,
-    staged_path: Path,
-    *,
-    voxel_xy_um: float | None = None,
-    voxel_z_um: float | None = None,
-    time_increment_s: float | None = None,
-) -> Path:
-    """Convert a TIFF to a clean OME-TIFF with explicit axes metadata for Nellie."""
-    staged_data = tifffile.imread(str(source_path))
-    staged_data, staged_axes = _normalize_nellie_array(staged_data, label="Nellie input")
-    # dict[str, Any]: the PhysicalSize* entries below are floats, the axes
-    # and unit entries str.
-    ome_metadata: dict[str, Any] = {"axes": staged_axes}
-    if voxel_xy_um is not None:
-        ome_metadata["PhysicalSizeX"] = float(voxel_xy_um)
-        ome_metadata["PhysicalSizeXUnit"] = "µm"
-        ome_metadata["PhysicalSizeY"] = float(voxel_xy_um)
-        ome_metadata["PhysicalSizeYUnit"] = "µm"
-    if "Z" in staged_axes and voxel_z_um is not None:
-        ome_metadata["PhysicalSizeZ"] = float(voxel_z_um)
-        ome_metadata["PhysicalSizeZUnit"] = "µm"
-    if "T" in staged_axes and time_increment_s is not None:
-        ome_metadata["TimeIncrement"] = float(time_increment_s)
-        ome_metadata["TimeIncrementUnit"] = "s"
-
-    tifffile.imwrite(win_safe_path(staged_path), staged_data, ome=True, metadata=ome_metadata)
-    logger.info(
-        "Staged Nellie OME input: source=%s (%s) -> staged=%s (%s, axes=%s, voxel_xy_um=%s, voxel_z_um=%s, time_increment_s=%s)",
-        source_path,
-        _describe_tiff(source_path),
-        staged_path,
-        _describe_array(staged_data),
-        staged_axes,
-        voxel_xy_um,
-        voxel_z_um,
-        time_increment_s,
+    if axes == "TZYX":
+        metadata["PhysicalSizeZ"] = float(dim_res["Z"])  # type: ignore[arg-type]
+        metadata["PhysicalSizeZUnit"] = "µm"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tifffile.imwrite(
+        win_safe_path(dest),
+        planes(),
+        shape=shape,
+        dtype=first.dtype,
+        bigtiff=True,
+        ome=True,
+        photometric="minisblack",
+        metadata=metadata,
     )
-    return staged_path
-
-
-def _ensure_nellie_output_dirs(file_info: object) -> None:
-    """Create parent directories for Nellie's derived output paths."""
-    for attr_name in ("ome_output_path", "user_output_path_no_ext", "nellie_necessities_output_path_no_ext"):
-        raw_path = getattr(file_info, attr_name, None)
-        if not raw_path:
-            continue
-        Path(raw_path).parent.mkdir(parents=True, exist_ok=True)
+    return shape
 
 
 def run_nellie_segmentation(
     intensity_tiff_path: Path,
-    output_dir: Path | None = None,
-    label_level: Literal["organelle", "branch"] = "organelle",
+    organelle_output_dir: Path,
+    branch_output_dir: Path,
+    *,
+    extract_features: bool = False,
     voxel_xy_um: float | None = None,
     voxel_z_um: float | None = None,
     time_increment_s: float | None = None,
@@ -147,11 +202,11 @@ def run_nellie_segmentation(
     max_chunk_voxels: int = int(1e6),
     filter_remove_edges: bool = False,
     filter_min_radius_um: float = 0.25,
-    filter_max_radius_um: float = 1.0,
+    filter_max_radius_um: float = 1.75,
     filter_alpha_sq: float = 0.5,
     filter_beta_sq: float = 0.5,
     filter_frob_thresh: float | None = None,
-    filter_frob_thresh_division: float = 2.0,
+    filter_frob_thresh_division: float = 4.0,
     filter_max_threshold_samples: int = int(1e6),
     label_threshold: float | None = None,
     label_otsu_thresh_intensity: bool = False,
@@ -162,53 +217,33 @@ def run_nellie_segmentation(
     label_histogram_nbins: int = 256,
     network_min_radius_um: float = 0.20,
     network_max_radius_um: float = 1.0,
-) -> dict[str, Path]:
-    """Run Nellie segmentation on a single-channel intensity TIFF.
-
-    Parameters
-    ----------
-    intensity_tiff_path : Path
-        Path to input intensity TIFF (T,Z,Y,X or Z,Y,X).
-    output_dir : Path, optional
-        Directory for output label TIFFs. Defaults to input parent dir.
-    label_level : {"organelle", "branch"}
-        Which label level to use as the primary output.
-        Both levels are always computed and saved.
+    min_volume_um3: float = 0.1,
+    inside: np.ndarray | None = None,
+) -> dict[str, list[Path]]:
+    """Run Nellie on one timepoint file.
 
     Returns
     -------
-    dict[str, Path]
-        Keys: "organelle", "branch", "selected".
-        "selected" points to whichever level ``label_level`` specifies.
+    dict[str, list[Path]]
+        ``organelle`` / ``branch``: the mask written for this timepoint;
+        ``features``: Nellie's CSV tables (``extract_features``).
     """
     from nellie.im_info.verifier import FileInfo, ImInfo
     from nellie.segmentation.filtering import Filter
     from nellie.segmentation.labelling import Label
     from nellie.segmentation.networking import Network
 
-    intensity_tiff_path = Path(intensity_tiff_path)
-    if not intensity_tiff_path.exists():
+    src = Path(intensity_tiff_path)
+    if not src.exists():
         raise FileNotFoundError(
-            f"Input TIFF not found: {intensity_tiff_path}. Provide an existing .tif/.tiff produced by preprocessing."
+            f"Input TIFF not found: {src}. Provide an existing .tif/.tiff produced by preprocessing."
         )
+    organelle_output_dir = Path(organelle_output_dir)
+    branch_output_dir = Path(branch_output_dir)
+    organelle_output_dir.mkdir(parents=True, exist_ok=True)
+    branch_output_dir.mkdir(parents=True, exist_ok=True)
 
-    valid_label_levels = {"organelle", "branch"}
-    if label_level not in valid_label_levels:
-        raise ValueError(f"Invalid label_level='{label_level}'. Use one of: {sorted(valid_label_levels)}.")
-
-    if output_dir is None:
-        output_dir = intensity_tiff_path.parent
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    logger.info(f"Starting Nellie segmentation: input={intensity_tiff_path}")
-    logger.info(f"Label level: {label_level}")
-    logger.info(
-        "Nellie physical metadata requested: voxel_xy_um=%s, voxel_z_um=%s, time_increment_s=%s",
-        voxel_xy_um,
-        voxel_z_um,
-        time_increment_s,
-    )
+    logger.info("Starting Nellie: %s (features=%s)", src, extract_features)
     logger.info(
         "Nellie tuning: device=%s, low_memory=%s, max_chunk_voxels=%s, "
         "filter(remove_edges=%s, min_radius_um=%s, max_radius_um=%s, alpha_sq=%s, beta_sq=%s, "
@@ -237,31 +272,32 @@ def run_nellie_segmentation(
         network_min_radius_um,
         network_max_radius_um,
     )
-    logger.info("Nellie input TIFF metadata: %s", _describe_tiff(intensity_tiff_path))
 
-    with tempfile.TemporaryDirectory(prefix="bfs2_nellie_") as temp_work_dir_str:
-        temp_work_dir = Path(temp_work_dir_str)
-        logger.info("Nellie working directory: %s", temp_work_dir)
+    outputs: dict[str, list[Path]] = {"organelle": [], "branch": [], "features": []}
+    with tempfile.TemporaryDirectory(prefix="bfs2_nellie_", ignore_cleanup_errors=True) as temp_work_dir_str:
+        # Nellie memory-maps every working file. Release them before the temp dir goes, also when
+        # a step raises: Windows cannot delete a mapped file, and each failure would leave GBs.
+        labeller = networker = im_info = file_info = None
+        try:
+            temp_work_dir = Path(temp_work_dir_str)
+            ndim = _read_volume(src).ndim
+            dim_res = _resolve_dim_res(src, ndim, voxel_xy_um, voxel_z_um, time_increment_s, temp_work_dir)
 
-        def _run_pipeline(nellie_input_path: Path) -> tuple[np.ndarray, np.ndarray]:
-            logger.info("Nellie verifier input: %s | %s", nellie_input_path, _describe_tiff(nellie_input_path))
-            # Step 1: Initialize FileInfo and extract metadata
-            file_info = FileInfo(str(nellie_input_path), output_dir=str(temp_work_dir), output_naming="stable")
-            file_info.find_metadata()
-            file_info.load_metadata()
-            _ensure_nellie_output_dirs(file_info)
-            logger.info(
-                "Nellie internal output paths: ome_output=%s | user_output=%s",
-                getattr(file_info, "ome_output_path", None),
-                getattr(file_info, "user_output_path_no_ext", None),
-            )
-
-            # Step 2: Create ImInfo (loads image data as memory-mapped OME-TIFF)
+            # FileInfo only names Nellie's working files here: the axes and voxel sizes
+            # are already known, and the input is written straight to ome_output_path,
+            # so ImInfo maps it instead of re-saving a second copy.
+            file_info = FileInfo(str(src), output_dir=str(temp_work_dir), output_naming="stable")
+            file_info.axes = "TZYX" if ndim == 3 else "TYX"
+            file_info.dim_res = dim_res
+            file_info.ch = 0
+            file_info.t_start = file_info.t_end = 0
+            file_info.good_axes = file_info.good_dims = True
+            file_info._get_output_path()
+            shape = _write_nellie_input([src], Path(file_info.ome_output_path), dim_res)
+            logger.info("Nellie input: %s %s, voxel sizes %s", file_info.ome_output_path, shape, dim_res)
             im_info = ImInfo(file_info)
 
-            # Step 3: Frangi multi-scale filtering
-            logger.info("Running Nellie Frangi filtering...")
-            filterer = Filter(
+            Filter(
                 im_info,
                 remove_edges=filter_remove_edges,
                 min_radius_um=filter_min_radius_um,
@@ -274,11 +310,7 @@ def run_nellie_segmentation(
                 low_memory=low_memory,
                 max_chunk_voxels=max_chunk_voxels,
                 max_threshold_samples=filter_max_threshold_samples,
-            )
-            filterer.run()
-
-            # Step 4: Adaptive threshold -> instance labels
-            logger.info("Running Nellie labelling (organelle instances)...")
+            ).run()
             labeller = Label(
                 im_info,
                 threshold=label_threshold,
@@ -293,10 +325,44 @@ def run_nellie_segmentation(
                 max_chunk_voxels=max_chunk_voxels,
             )
             labeller.run()
-            organelle = np.array(labeller.instance_label_memmap, copy=True)
 
-            # Step 5: Skeletonize -> branch labels
-            logger.info("Running Nellie networking (branch skeleton)...")
+            # The volume floor and the debris filter act on the organelles BEFORE Nellie's network and
+            # feature steps, so branches, skeletons and every Nellie feature come from the kept objects
+            # only. Nellie's own min radius runs before its final boundary smoothing, which shrinks
+            # objects, so specks under it survive to here. The kept labels are renumbered 1..N: Nellie's
+            # feature step indexes objects by consecutive label and fails on gaps. A volume floor needs a
+            # Z thickness, so a YX image is not filtered (an area is not a volume).
+            axes = "ZYX" if ndim == 3 else "YX"
+            voxel_um3 = float(dim_res["X"]) * float(dim_res["Y"]) * float(dim_res["Z"] or 0) if ndim == 3 else 0.0  # type: ignore[arg-type]
+            min_voxels = int(np.ceil(min_volume_um3 / voxel_um3)) if min_volume_um3 > 0 and voxel_um3 > 0 else 0
+            if min_volume_um3 > 0 and ndim != 3:
+                logger.info("Nellie volume floor (%s um3) not applied to the 2-D image %s", min_volume_um3, src.name)
+            if inside is not None and inside.shape != tuple(shape[1:]):
+                logger.warning(
+                    "Nellie debris filter skipped for %s: compartment mask %s vs image %s",
+                    src.name,
+                    inside.shape,
+                    shape[1:],
+                )
+                inside = None
+            stack = labeller.instance_label_memmap
+            organelles = np.asarray(stack).reshape(shape[1:])
+            drop = objects_to_drop(organelles, min_voxels, inside)
+            if drop.any():
+                renumber = np.zeros(drop.size, dtype=organelles.dtype)
+                kept = np.flatnonzero(~drop)[1:]  # label 0 is never dropped and stays 0
+                renumber[kept] = np.arange(1, kept.size + 1, dtype=organelles.dtype)
+                stack[...] = renumber[organelles].reshape(stack.shape)
+                if hasattr(stack, "flush"):
+                    stack.flush()
+                logger.info(
+                    "Nellie organelle: dropped %d object(s) (under %s um3%s) before networking and features",
+                    int(drop.sum()),
+                    min_volume_um3,
+                    ", or outside the compartment masks" if inside is not None else "",
+                )
+            del organelles
+
             networker = Network(
                 im_info,
                 min_radius_um=network_min_radius_um,
@@ -306,98 +372,58 @@ def run_nellie_segmentation(
                 max_chunk_voxels=max_chunk_voxels,
             )
             networker.run()
-            branch = np.array(networker.skel_relabelled_memmap, copy=True)
-            logger.info(
-                "Nellie raw outputs: organelle=%s | branch=%s",
-                _describe_array(organelle),
-                _describe_array(branch),
-            )
-            del networker, labeller, filterer, im_info, file_info
+
+            # Organelles are already filtered. A branch belongs to a kept organelle but can itself be under
+            # the floor: it leaves the saved branch mask, and its row leaves Nellie's branch table below
+            # (renumbering branches would desynchronise them from Nellie's skeleton and node arrays).
+            dropped: dict[str, np.ndarray] = {}
+            for kind, stack, out_dir in (
+                ("organelle", labeller.instance_label_memmap, organelle_output_dir),
+                ("branch", networker.skel_relabelled_memmap, branch_output_dir),
+            ):
+                path = out_dir / f"{src.stem}_nellie_{kind}_masks.tif"
+                labels = np.asarray(stack).reshape(shape[1:])
+                if kind == "branch":
+                    drop = objects_to_drop(labels, min_voxels)
+                    dropped[kind] = np.flatnonzero(drop)
+                    if drop.any():
+                        labels = np.where(drop[labels], 0, labels)
+                        logger.info("Nellie branch: dropped %d object(s) under %s um3", int(drop.sum()), min_volume_um3)
+                tiff_imwrite(win_safe_path(path), narrow_label_dtype(labels), metadata={"axes": axes})
+                outputs[kind].append(path)
+
+            if extract_features:
+                from nellie.feature_extraction.hierarchical import Hierarchy
+                from nellie.segmentation.mocap_marking import Markers
+
+                # Hierarchy reads the distance map Markers writes; without it it cannot open im_distance.
+                Markers(im_info, device=device, low_memory=low_memory, max_chunk_voxels=max_chunk_voxels).run()
+                with _fast_convex_hull(device):
+                    Hierarchy(im_info, device=device, low_memory=low_memory, enable_motility=False).run()
+                tp = int(m.group(1)) if (m := _TP_RE.search(src.stem)) else 0
+                for level in NELLIE_FEATURE_LEVELS:
+                    src_csv = Path(im_info.pipeline_paths[f"features_{level}"])
+                    if not src_csv.exists():
+                        continue
+                    df = pd.read_csv(src_csv)
+                    # Rows of the objects the floor / debris filter removed from the saved masks.
+                    gone = dropped.get({"organelles": "organelle", "branches": "branch"}.get(level, ""))
+                    if gone is not None and gone.size and "label" in df.columns:
+                        df = df[~df["label"].astype(int).isin(gone)]
+                    df.insert(0, "timepoint", tp)
+                    out = organelle_output_dir / f"{src.stem}_nellie_features_{level}.csv"
+                    df.to_csv(win_safe_path(out), index=False, lineterminator="\n")
+                    outputs["features"].append(out)
+
+        except BaseException as exc:
+            # The failing step's frame (e.g. Label.run) holds the object and its memmaps
+            # for as long as the traceback lives -- past this directory's cleanup. Clear
+            # the finished frames' locals; the error and its line numbers survive.
+            traceback.clear_frames(exc.__traceback__)
+            raise
+        finally:
+            del labeller, networker, im_info, file_info
             gc.collect()
-            return organelle, branch
 
-        staged_input_path: Path | None = None
-        try:
-            organelle_labels, branch_labels = _run_pipeline(intensity_tiff_path)
-        except Exception as exc:
-            if "invalid axes or dimensions" not in str(exc).lower():
-                logger.exception(
-                    "Nellie failed before OME fallback for %s (%s)",
-                    intensity_tiff_path,
-                    _describe_tiff(intensity_tiff_path),
-                )
-                raise
-            staged_input_path = output_dir / f"{intensity_tiff_path.stem}__nellie_input.ome.tif"
-            logger.warning(
-                "Nellie rejected TIFF axes for %s (%s); first error=%s: %s; retrying with staged OME-TIFF %s",
-                intensity_tiff_path,
-                _describe_tiff(intensity_tiff_path),
-                type(exc).__name__,
-                exc,
-                staged_input_path,
-            )
-            _stage_ome_input(
-                intensity_tiff_path,
-                staged_input_path,
-                voxel_xy_um=voxel_xy_um,
-                voxel_z_um=voxel_z_um,
-                time_increment_s=time_increment_s,
-            )
-            try:
-                organelle_labels, branch_labels = _run_pipeline(staged_input_path)
-            except Exception:
-                logger.exception(
-                    "Nellie retry with staged OME-TIFF failed: staged=%s (%s) | original=%s",
-                    staged_input_path,
-                    _describe_tiff(staged_input_path),
-                    intensity_tiff_path,
-                )
-                raise
-
-        # Save outputs with per-input filenames to avoid overwriting when processing multiple files
-        stem = intensity_tiff_path.stem
-        organelle_path = output_dir / f"{stem}_organelle_instance_labels.tif"
-        branch_path = output_dir / f"{stem}_branch_skel_labels.tif"
-        organelle_labels, organelle_axes = _normalize_nellie_array(organelle_labels, label="Organelle labels")
-        branch_labels, branch_axes = _normalize_nellie_array(branch_labels, label="Branch labels")
-        logger.info(
-            "Saving Nellie outputs: organelle=%s (axes=%s) -> %s | branch=%s (axes=%s) -> %s",
-            _describe_array(organelle_labels),
-            organelle_axes,
-            organelle_path,
-            _describe_array(branch_labels),
-            branch_axes,
-            branch_path,
-        )
-
-        tifffile.imwrite(win_safe_path(organelle_path), organelle_labels, metadata={"axes": organelle_axes})
-        tifffile.imwrite(win_safe_path(branch_path), branch_labels, metadata={"axes": branch_axes})
-
-        # Unified structure-mask output following the BFS segmentation convention
-        # (co-located with nuclei/cell masks, measured per compartment by features).
-        # Contains the selected label level's instance labels.
-        nellie_masks_path = output_dir / f"{stem}_nellie_masks.tif"
-        selected_labels = organelle_labels if label_level == "organelle" else branch_labels
-        selected_axes = organelle_axes if label_level == "organelle" else branch_axes
-        tifffile.imwrite(win_safe_path(nellie_masks_path), selected_labels, metadata={"axes": selected_axes})
-
-        if staged_input_path is not None:
-            try:
-                staged_input_path.unlink(missing_ok=True)
-            except Exception as cleanup_err:
-                logger.warning("Failed to remove staged Nellie input %s: %s", staged_input_path, cleanup_err)
-
-        n_organelles = len(np.unique(organelle_labels)) - 1  # exclude background
-        n_branches = len(np.unique(branch_labels)) - 1
-        logger.info(f"Nellie segmentation complete: {n_organelles} organelles, {n_branches} branch segments")
-
-        del organelle_labels, branch_labels
-        gc.collect()
-
-    paths = {
-        "organelle": organelle_path,
-        "branch": branch_path,
-        "masks": nellie_masks_path,
-    }
-    paths["selected"] = paths[label_level]
-    return paths
+    logger.info("Nellie complete: %s (%d feature table(s))", src.name, len(outputs["features"]))
+    return outputs

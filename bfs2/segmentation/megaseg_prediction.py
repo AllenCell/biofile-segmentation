@@ -57,7 +57,8 @@ from bfs2.preprocessing.label_free_prediction import (
 )
 
 # Pure / torch-free helpers (shared so torch-free callers can import them).
-from bfs2.segmentation.structure_segmentation import _resolve_torch_device, structure_mask_filename
+from bfs2.segmentation.structure_segmentation import _resolve_torch_device, drop_objects, structure_mask_filename
+from bfs2.utils.tiff_writer import imwrite as tiff_imwrite
 
 logger = logging.getLogger(__name__)
 
@@ -262,7 +263,9 @@ class MegasegPredictor:
     def predict_prob(self, volume_zyx: np.ndarray) -> np.ndarray:
         """Return the sigmoid structure probability volume, (Z, Y, X) float32 in [0, 1]."""
         logits = self._predict_logits(volume_zyx)
-        return 1.0 / (1.0 + np.exp(-logits, dtype=np.float32))
+        # exp overflows to inf for confident background (logit << 0); 1 / (1 + inf) = 0 is correct.
+        with np.errstate(over="ignore"):
+            return 1.0 / (1.0 + np.exp(-logits, dtype=np.float32))
 
     @torch.no_grad()
     def predict(
@@ -337,12 +340,16 @@ def run_megaseg_segmentation(
     roi_size_override: list[int] | None = None,
     use_amp: bool | None = None,
     predictor: MegasegPredictor | None = None,
+    min_volume_voxels: int = 0,
+    inside: np.ndarray | None = None,
 ) -> dict[str, Path]:
     """Run MegaSeg structure segmentation on a single intensity TIFF.
 
-    Produces a binary structure mask saved into ``output_dir`` (co-located with
-    the nuclei/cell masks) as ``<input_stem>_megaseg_masks.tif`` — the input stem
-    already carries the real FL channel and timepoint.
+    Produces a binary structure mask saved into ``output_dir`` as
+    ``<input_stem>_megaseg_masks.tif`` (zstd) — the input stem already carries the
+    real FL channel and timepoint. Connected objects (3-D face connectivity, as the
+    features step labels them) smaller than ``min_volume_voxels``, or touching no
+    voxel of ``inside`` (the debris filter's compartment foreground), are removed first.
 
     Returns
     -------
@@ -398,12 +405,26 @@ def run_megaseg_segmentation(
                 f"MegaSeg input {intensity_tiff_path} has unsupported shape {volume.shape}; expected 2D/3D/4D"
             )
 
+        # A compartment mask that does not fit loses only the debris filter, never the volume floor.
+        if inside is not None and (mask.ndim != 3 or inside.shape != mask.shape):
+            logger.warning(
+                "MegaSeg debris filter skipped for %s: mask %s vs compartment %s",
+                intensity_tiff_path.name,
+                mask.shape,
+                inside.shape,
+            )
+            inside = None
+        if mask.ndim == 2 and (min_volume_voxels > 1 or inside is not None):
+            logger.info(
+                "MegaSeg volume floor and debris filter not applied to the 2-D image %s", intensity_tiff_path.name
+            )
+        if min_volume_voxels > 1 or inside is not None:
+            if mask.ndim == 3:
+                mask = drop_objects(mask, min_volume_voxels, inside)
+            elif mask.ndim == 4:
+                mask = np.stack([drop_objects(m, min_volume_voxels) for m in mask])
         mask_path = output_dir / structure_mask_filename(intensity_tiff_path.stem, "megaseg")
-        tifffile.imwrite(
-            win_safe_path(mask_path),
-            mask.astype(np.uint8),
-            metadata={"axes": axes},
-        )
+        tiff_imwrite(win_safe_path(mask_path), mask.astype(np.uint8), metadata={"axes": axes})
         logger.info(
             "MegaSeg structure mask saved: %s | shape=%s, foreground_voxels=%s",
             mask_path,

@@ -272,7 +272,7 @@ class TestF28StructureAssignment:
             measure_volume=True,
             measure_intensity=False,
             measure_instances=True,
-        )
+        ).compartments
 
         assert not df.empty
         col = "struct_megaseg_C2_n_objects_cell"

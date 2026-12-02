@@ -46,13 +46,33 @@ def test_a_saved_file_list_path_is_cleared_with_the_reason(at):
     ]
 
 
-def test_a_file_list_typed_into_the_box_says_why_the_box_emptied(at):
+def test_a_file_list_typed_into_the_box_says_why_the_box_emptied(at, monkeypatch):
+    from bfs2.ui.streamlit_app.pages import load_data
+
+    raw_writes = []
+    real_set_param = load_data.set_param
+
+    def recording_set_param(name, value, *args, **kwargs):
+        if name == "raw":
+            raw_writes.append(value)
+        return real_set_param(name, value, *args, **kwargs)
+
+    monkeypatch.setattr(load_data, "set_param", recording_set_param)
     at.run()
     assert not _csv_warnings(at) and any("Enter a path" in i.value for i in at.info)
     at.text_input(key="raw_path_input").set_value("/data/plate_list.csv").run()
     assert not at.exception
     assert at.text_input(key="raw_path_input").value == ""
-    assert _csv_warnings(at), "the box empties, so the page must say why"
+    # Flaky on Windows CI only: the edit callback saves the typed path, yet the page draws no warning.
+    # CI showed raw writes == ["/data/plate_list.csv"], so the params were replaced before the render.
+    # The paused flag is set only by a reload from disk, and this harness never clears it.
+    state = at.session_state
+    assert _csv_warnings(at), (
+        f"the box empties, so the page must say why; raw writes: {raw_writes!r}, "
+        f"reloaded from disk: {state['_widget_callbacks_paused'] if '_widget_callbacks_paused' in state else False}, "
+        f"project_root={state['project_root']!r} vs params_project_root={state['params_project_root']!r}, "
+        f"raw on disk={load_params_csv(state['params_csv_path']).get('raw')!r}"
+    )
 
 
 def test_an_image_path_is_kept(at, tmp_path):

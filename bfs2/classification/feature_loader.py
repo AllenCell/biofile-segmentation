@@ -183,6 +183,7 @@ class FeatureLoader:
         """Auto-detect identifier columns."""
         id_patterns = [
             "track_id",
+            "lineage_id",  # structure tracking: the root track of an organelle's splits
             "object_id",
             "label_id",
             "timepoint",
@@ -197,7 +198,9 @@ class FeatureLoader:
         id_cols = []
         for col in self.data.columns:
             col_lower = col.lower()
-            if any(p in col_lower for p in id_patterns):
+            # parent_<compartment>_id: the nucleus/cell enclosing a structure object
+            # (structure tables). A prefix, not a substring: "apparent_" is a feature.
+            if any(p in col_lower for p in id_patterns) or col_lower.startswith("parent_"):
                 id_cols.append(col)
         return id_cols
 

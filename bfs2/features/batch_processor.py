@@ -41,6 +41,7 @@ import glob
 import math
 import multiprocessing as mp
 import os
+import re
 import sys
 import threading
 import time
@@ -2268,6 +2269,119 @@ def read_existing_scene_timepoints(output_file) -> set[tuple[str, int]]:
         return set()
 
 
+def structure_segmented_root(masks_dir: Path) -> Path:
+    """The project's ``segmented/`` folder, where structure masks live, for the masks being measured.
+
+    The compartment masks may be ``segmented/<masks>`` or tracked ones,
+    ``tracked/<masks>_tracked``; ``masks_dir.parent`` is only right for the first.
+    """
+    masks_dir = Path(masks_dir)
+    for folder in (masks_dir, *masks_dir.parents):
+        if folder.name in ("segmented", "tracked"):
+            return folder.parent / "segmented"
+    return masks_dir.parent
+
+
+def structure_table_path(output_file, method: str, channel: int) -> Path:
+    """Per-structure-object table of one engine/level and channel, beside the main features table."""
+    output_file = Path(output_file)
+    return output_file.with_name(f"{output_file.stem}_structure_{method}_C{int(channel)}.csv")
+
+
+def _write_structure_table(path: Path, new_df: pd.DataFrame, measured: set[tuple[str, int]], retain: bool) -> None:
+    """Write one structure table, keeping rows of timepoints not measured this run when ``retain``."""
+    if retain and safe_path_exists(path):
+        try:
+            old_df = pd.read_csv(win_safe_path(path), dtype={"scene_id": "string"})
+        except Exception as e:
+            # Writing only this run's rows would drop (or, with none, delete) the rows skip-if-exists keeps.
+            raise RuntimeError(
+                f"Could not read existing {Path(path).name} to keep its skipped rows; left as is: {e}"
+            ) from e
+        keep = [
+            (str(sc), int(tp)) not in measured for sc, tp in zip(old_df["scene_id"], old_df["timepoint"], strict=True)
+        ]
+        new_df = pd.concat([old_df[keep], new_df], ignore_index=True)
+    if new_df.empty:
+        if safe_path_exists(path):
+            Path(win_safe_path(path)).unlink()
+            sys.stderr.write(f"[info] Structure objects: none -> removed stale {Path(path).name}\n")
+        return
+    # Engines share one frame, and retained rows come from older tables: track columns an untracked engine
+    # (MegaSeg) never had values in are dropped from the final table, whichever side brought them.
+    untracked = [c for c in ("track_id", "lineage_id") if c in new_df.columns and new_df[c].isna().all()]
+    new_df = new_df.drop(columns=untracked).sort_values(["scene_id", "timepoint", "object_id"], ignore_index=True)
+    _write_feature_csv(new_df, win_safe_path(path), index=False)
+    sys.stderr.write(f"[info] Structure objects: {len(new_df)} rows -> {Path(path).name}\n")
+
+
+def write_structure_object_tables(
+    output_file, objects: pd.DataFrame, measured: set[tuple[str, int]], *, retain_existing: bool
+) -> list[Path]:
+    """Write one per-structure-object table per engine/level and channel.
+
+    Each table is shaped like the nuclei table: keyed ``scene_id, timepoint,
+    object_id`` (``object_id`` = the structure's instance label, the id its
+    tracking LUT uses), with ``parent_<compartment>_id`` linking every row to the
+    enclosing nucleus/cell. That lets classification and the Data Viewer take a
+    structure table like any other object table.
+
+    For the ``(scene_id, timepoint)`` pairs in ``measured``, rows are replaced
+    (with ``retain_existing``, others survive) in every existing structure table,
+    including ones this run produced no rows for; a table left empty is removed.
+    """
+    output_file = Path(output_file)
+    frames: dict[Path, pd.DataFrame] = {}
+    if not objects.empty:
+        for (method, channel), grp in objects.groupby(["method", "channel"], sort=True):
+            frames[structure_table_path(output_file, str(method), int(channel))] = grp.drop(
+                columns=["method", "channel"]
+            ).rename(columns={"structure_id": "object_id"})
+    from bfs2.features.structure_features import STRUCTURE_MASK_SUFFIXES
+
+    # Only real structure tables: a per-scene split whose scene name happens to fit the
+    # glob must not be reconciled (or deleted) as one.
+    table_re = re.compile(
+        rf"^{re.escape(output_file.stem)}_structure_({'|'.join(map(re.escape, STRUCTURE_MASK_SUFFIXES))})_C\d+\.csv$"
+    )
+    for existing in output_file.parent.glob(f"{output_file.stem}_structure_*_C*.csv"):
+        if table_re.match(existing.name):
+            frames.setdefault(existing, pd.DataFrame())
+    # One combined table from earlier builds of this feature: superseded by the split tables.
+    legacy = output_file.with_name(f"{output_file.stem}_structure_objects.csv")
+    if safe_path_exists(legacy):
+        Path(win_safe_path(legacy)).unlink()
+    for path, frame in sorted(frames.items()):
+        _write_structure_table(path, frame, measured, retain_existing)
+    return [p for p in sorted(frames) if safe_path_exists(p)]
+
+
+def write_nellie_feature_tables(output_file, scenes: list[tuple[str, list[Path]]]) -> list[Path]:
+    """Write ``<features>_nellie_<level>.csv`` for every level any scene has; remove stale ones.
+
+    ``scenes`` pairs each scene id with its structure folders in priority order.
+    """
+    from bfs2.features.structure_features import collect_nellie_feature_tables
+    from bfs2.segmentation.structure_segmentation import NELLIE_FEATURE_LEVELS
+
+    output_file = Path(output_file)
+    by_level: dict[str, list[pd.DataFrame]] = {}
+    for scene, dirs in scenes:
+        for level, table in collect_nellie_feature_tables(dirs, scene).items():
+            by_level.setdefault(level, []).append(table)
+    written: list[Path] = []
+    for level in NELLIE_FEATURE_LEVELS:
+        path = output_file.with_name(f"{output_file.stem}_nellie_{level}.csv")
+        if level in by_level:
+            table = pd.concat(by_level[level], ignore_index=True)
+            _write_feature_csv(table, win_safe_path(path), index=False)
+            sys.stderr.write(f"[info] Nellie {level}: {len(table)} rows -> {path.name}\n")
+            written.append(path)
+        elif safe_path_exists(path):
+            Path(win_safe_path(path)).unlink()
+    return written
+
+
 def merge_retained_feature_rows(output_file, new_df: pd.DataFrame) -> pd.DataFrame:
     """Rows already in ``output_file`` plus ``new_df``, newly measured rows winning.
 
@@ -2975,6 +3089,18 @@ def run_feature_extraction_pipeline(
     _struct_voxel_xy = _opt_pos_float("voxel_xy_um", "pixel_size_xy", "voxel_size_xy_um")
     _struct_voxel_z = _opt_pos_float("voxel_z_um", "pixel_size_z", "voxel_size_z_um")
 
+    # Structure folder made from the configured structure input wins when one
+    # engine was run on several inputs.
+    from bfs2.features.structure_features import structure_scene_dirs
+    from bfs2.utils.folder_naming import PREPROC_SOURCE_FOLDERS
+
+    _struct_preferred_input = PREPROC_SOURCE_FOLDERS.get(str(params.get("seg_structure_input_source") or ""))
+    # Structure masks are under the project's segmented/, even when the compartment
+    # masks being measured are tracked ones (tracked/<masks>_tracked).
+    _struct_segmented_root = structure_segmented_root(masks_dir)
+    structure_object_frames: list[pd.DataFrame] = []
+    structure_measured: set[tuple[str, int]] = set()  # (scene_id, timepoint) assembled this run
+
     # --- Assemble per-scene CSVs from flat results ---
     scene_csvs: list[tuple[int, Path]] = []
     scenes_without_primary: list[str] = []
@@ -3018,7 +3144,7 @@ def run_feature_extraction_pipeline(
                     f"[info] Merged {len(comp_data_cols)} '{compartment['label']}' columns for scene {scene}\n"
                 )
 
-        # --- Structure-mask (megaseg/nellie) per-compartment metrics ---
+        # --- Structure-mask (megaseg/nellie) per-compartment metrics + per-object table ---
         if _struct_any_enabled:
             try:
                 from bfs2.features.structure_features import measure_structure_for_scene
@@ -3032,9 +3158,14 @@ def run_feature_extraction_pipeline(
                     if _cdir.exists():
                         _comp_dirs[_comp["label"]] = _cdir
                         _comp_pats[_comp["label"]] = _comp["pattern"]
-                struct_df = measure_structure_for_scene(
+                # segmented/<input>_<engine>/<scene> first; masks saved next to the
+                # nuclei/cell masks by older runs last.
+                _struct_dirs = structure_scene_dirs(
+                    _struct_segmented_root, scene if scene != "default" else None, _struct_preferred_input
+                ) + [_scene_masks_dir]
+                struct_tables = measure_structure_for_scene(
                     scene_id=scene,
-                    scene_struct_dir=_scene_masks_dir,
+                    scene_struct_dir=_struct_dirs,
                     compartment_dirs=_comp_dirs,
                     compartment_patterns=_comp_pats,
                     scene_raw_dir=_scene_raw_dir,
@@ -3044,6 +3175,17 @@ def run_feature_extraction_pipeline(
                     measure_intensity=_struct_intensity,
                     measure_instances=_struct_instances,
                 )
+                struct_df = struct_tables.compartments
+                # Measured (even with no objects): replaces this scene's retained rows.
+                # A failed measurement records nothing, so its old rows survive.
+                if "timepoint" in scene_df.columns:
+                    _tp_vals = pd.to_numeric(scene_df["timepoint"], errors="coerce").dropna().astype(int)
+                    structure_measured.update((str(scene), int(tp)) for tp in _tp_vals.unique())
+                if not struct_tables.objects.empty and "timepoint" in scene_df.columns:
+                    # Only the timepoints measured this run (skip-if-exists keeps the rest).
+                    _tps = set(pd.to_numeric(scene_df["timepoint"], errors="coerce").dropna().astype(int))
+                    _objs = struct_tables.objects
+                    structure_object_frames.append(_objs[_objs["timepoint"].isin(_tps)])
                 if not struct_df.empty:
                     _mk = (
                         ["scene_id", "timepoint", "object_id"]
@@ -3058,7 +3200,9 @@ def run_feature_extraction_pipeline(
                             struct_df[k] = struct_df[k].astype(str)
                     _join_keys = [k for k in _mk if k in struct_df.columns]
                     scene_df = scene_df.merge(struct_df, on=_join_keys, how="left")
-                    scene_df[_scols] = scene_df[_scols].fillna(0.0)
+                    # Aggregates of owned structure objects stay NaN for an object that owns none.
+                    _fill = [c for c in _scols if "_obj_" not in c]
+                    scene_df[_fill] = scene_df[_fill].fillna(0.0)
                     for k in ["object_id", "timepoint"]:
                         if k in scene_df.columns:
                             scene_df[k] = pd.to_numeric(scene_df[k], errors="coerce").astype("int32")
@@ -3393,6 +3537,42 @@ def run_feature_extraction_pipeline(
                     Path(win_safe_path(_csv_path)).unlink()
             except Exception:
                 pass
+
+    # One row per structure object (one-to-many with nuclei/cells): a table per engine and channel.
+    if scene_csvs:
+        try:
+            write_structure_object_tables(
+                output_file,
+                pd.concat(structure_object_frames, ignore_index=True) if structure_object_frames else pd.DataFrame(),
+                structure_measured,
+                retain_existing=bool(existing_scene_timepoints),
+            )
+        except Exception as e:
+            # Not a warning: with feat_skip_if_exists the main table would make the next run
+            # skip these timepoints, so their object rows would never be written.
+            raise RuntimeError(
+                f"Feature extraction wrote {output_file.name} but could not write the structure object tables "
+                f"({output_file.stem}_structure_*.csv): {e}. Fix the cause and rerun with "
+                "feat_skip_if_exists off so all tables are rebuilt together."
+            ) from e
+
+    # Nellie's own feature tables (seg_nellie_features), gathered per scene from the
+    # structure folders. They are complete segmentation outputs, so every scene is read, whatever the feat_struct_* toggles.
+    try:
+        write_nellie_feature_tables(
+            output_file,
+            [
+                (
+                    scene,
+                    structure_scene_dirs(
+                        _struct_segmented_root, scene if scene != "default" else None, _struct_preferred_input
+                    ),
+                )
+                for scene, _smd, _srd in scene_info
+            ],
+        )
+    except Exception as e:  # noqa: BLE001 - the main feature table is already written
+        sys.stderr.write(f"[warn] Failed to collect Nellie feature tables: {e}\n")
 
     # Split output by scene if requested
     split_by_scene = str(params.get("split_by_scene", "false")).lower() in ("true", "1", "yes")

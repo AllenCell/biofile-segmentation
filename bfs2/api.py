@@ -589,9 +589,8 @@ def run_segmentation(
                         "megaseg_sw_batch_size": getattr(request, "megaseg_sw_batch_size", 1),
                         "megaseg_roi_size": getattr(request, "megaseg_roi_size", ""),
                         "seg_structure_channels": getattr(request, "seg_structure_channels", ""),
-                        "seg_nellie_label_level": str(getattr(request, "nellie_label_level", "organelle"))
-                        .strip()
-                        .lower(),
+                        "seg_nellie_track": str(getattr(request, "nellie_track", False)).lower(),
+                        "seg_nellie_features": str(getattr(request, "nellie_features", False)).lower(),
                         "seg_nellie_device": getattr(request, "nellie_device", "auto"),
                         "seg_nellie_low_memory": str(getattr(request, "nellie_low_memory", False)).lower(),
                         "seg_nellie_max_chunk_voxels": getattr(request, "nellie_max_chunk_voxels", int(1e6)),
@@ -599,12 +598,12 @@ def run_segmentation(
                             getattr(request, "nellie_filter_remove_edges", False)
                         ).lower(),
                         "seg_nellie_filter_min_radius_um": getattr(request, "nellie_filter_min_radius_um", 0.25),
-                        "seg_nellie_filter_max_radius_um": getattr(request, "nellie_filter_max_radius_um", 1.0),
+                        "seg_nellie_filter_max_radius_um": getattr(request, "nellie_filter_max_radius_um", 1.75),
                         "seg_nellie_filter_alpha_sq": getattr(request, "nellie_filter_alpha_sq", 0.5),
                         "seg_nellie_filter_beta_sq": getattr(request, "nellie_filter_beta_sq", 0.5),
                         "seg_nellie_filter_frob_thresh": getattr(request, "nellie_filter_frob_thresh", None),
                         "seg_nellie_filter_frob_thresh_division": getattr(
-                            request, "nellie_filter_frob_thresh_division", 2.0
+                            request, "nellie_filter_frob_thresh_division", 4.0
                         ),
                         "seg_nellie_filter_max_threshold_samples": getattr(
                             request, "nellie_filter_max_threshold_samples", int(1e6)

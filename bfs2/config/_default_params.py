@@ -1178,6 +1178,16 @@ DEFAULT_PARAMS = [
         "Description": "Selected FL channels for structure segmentation (comma list, one mask per channel)",
     },
     {
+        "Parameter": "seg_structure_debris_filter",
+        "Value": "cell",
+        "Stage": "segment",
+        "Description": "Drop structure objects (MegaSeg and Nellie) that touch no object of this compartment's "
+        "Cellpose masks before the masks are saved: none, nuclei (for nuclei-only datasets) or cell. Objects "
+        "partly inside are kept. Needs exactly one segmentation folder holding that compartment's masks for the "
+        "scene, and is skipped with a warning otherwise. On Tom20, cell drops ~8% of Nellie organelles, 3.5% of "
+        "the volume.",
+    },
+    {
         "Parameter": "feat_struct_volume",
         "Value": "True",
         "Stage": "features",
@@ -1193,7 +1203,7 @@ DEFAULT_PARAMS = [
         "Parameter": "feat_struct_instances",
         "Value": "True",
         "Stage": "features",
-        "Description": "Count structure instances per compartment + per-object size stats (3D connected components)",
+        "Description": "Per-structure-object tables (<features>_structure_<engine>_C<ch>.csv: shape, intensity, parent nucleus/cell ids) + per-compartment counts and aggregates",
     },
     {
         "Parameter": "seg_structure_model",
@@ -1214,6 +1224,14 @@ DEFAULT_PARAMS = [
         "Description": "MegaSeg sigmoid probability threshold for the binary structure mask",
     },
     {
+        "Parameter": "megaseg_min_volume_um3",
+        "Value": "0.1",
+        "Stage": "segment",
+        "Description": "Drop MegaSeg objects (3-D connected components) smaller than this volume in um3 before the "
+        "mask is saved; 0 keeps every speck. Needs voxel_xy_um / voxel_z_um. On Tom20, 0.1 removes 23-54% of objects "
+        "and <0.25% of the volume (docs/nellie_structure_tuning.md).",
+    },
+    {
         "Parameter": "megaseg_overlap",
         "Value": "0.25",
         "Stage": "segment",
@@ -1232,16 +1250,60 @@ DEFAULT_PARAMS = [
         "Description": "Optional MegaSeg patch size override 'Z,Y,X' (blank uses checkpoint value)",
     },
     {
-        "Parameter": "seg_nellie_label_level",
-        "Value": "organelle",
+        "Parameter": "seg_nellie_track",
+        "Value": "False",
         "Stage": "segment",
-        "Description": "Nellie label level: organelle, branch",
+        "Description": "Track Nellie organelles and branches over time (BFS2 overlap tracker on the per-timepoint "
+        "masks; writes `tracked/<masks>_tracked/<scene>_C<ch>/` like nuclei tracking: `*_tracked.tif`, "
+        "`object_id_to_track_id.csv`, `track_events.csv` with motility in um/min)",
+    },
+    {
+        "Parameter": "seg_nellie_track_min_volume_um3",
+        "Value": "0.1",
+        "Stage": "segment",
+        "Description": "Nellie tracking: objects smaller than this (um3) are not tracked (per-frame segmentation "
+        "flickers at that size, and each speck would start a track)",
+    },
+    {
+        "Parameter": "seg_nellie_track_max_speed_um_min",
+        "Value": "15.0",
+        "Stage": "segment",
+        "Description": "Nellie tracking: max speed (um/min) for linking an object that overlaps nothing; "
+        "times frame_interval_min gives the allowed distance per frame (x frames skipped for a gap)",
+    },
+    {
+        "Parameter": "seg_nellie_track_max_gap",
+        "Value": "1",
+        "Stage": "segment",
+        "Description": "Nellie tracking: frames an object may vanish for and still keep its track (0 = no gap closing)",
+    },
+    {
+        "Parameter": "seg_nellie_track_min_overlap_frac",
+        "Value": "0.0",
+        "Stage": "segment",
+        "Description": "Nellie tracking: an overlap links two objects only if it covers at least this fraction "
+        "of the smaller one (0-1; 0 = any contact)",
+    },
+    {
+        "Parameter": "seg_nellie_features",
+        "Value": "False",
+        "Stage": "segment",
+        "Description": "Export Nellie's own organelle/branch/image features per timepoint (~9 s per timepoint); "
+        "collected into features_nellie_<level>.csv",
     },
     {
         "Parameter": "seg_nellie_device",
         "Value": "auto",
         "Stage": "segment",
         "Description": "Nellie execution backend: auto, cpu, gpu",
+    },
+    {
+        "Parameter": "seg_nellie_workers",
+        "Value": "1",
+        "Stage": "segment",
+        "Description": "Timepoints Nellie segments at once, each in its own process: a number, or auto (by CPU cores "
+        "and ~8 GB of RAM per worker). 1 by default: on a GPU the remaining Nellie steps queue on the device, and 8 "
+        "workers ran no faster than 1 on Tom20. Worth raising for seg_nellie_device=cpu.",
     },
     {
         "Parameter": "seg_nellie_low_memory",
@@ -1269,9 +1331,10 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "seg_nellie_filter_max_radius_um",
-        "Value": "1.0",
+        "Value": "1.75",
         "Stage": "segment",
-        "Description": "Maximum Frangi structure radius in micrometers",
+        "Description": "Maximum Frangi structure radius in micrometers (1.75 tuned on Tom20 mitochondria; the Nellie "
+        "plugin default 1.0 splits dim mitochondria, see docs/nellie_structure_tuning.md)",
     },
     {
         "Parameter": "seg_nellie_filter_alpha_sq",
@@ -1293,9 +1356,10 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "seg_nellie_filter_frob_thresh_division",
-        "Value": "2.0",
+        "Value": "4.0",
         "Stage": "segment",
-        "Description": "Division factor for Nellie auto Frobenius threshold",
+        "Description": "Division factor for Nellie's auto Frobenius threshold: higher keeps dimmer structure, 0 turns "
+        "the threshold off (4 tuned on Tom20; the Nellie plugin default is 2)",
     },
     {
         "Parameter": "seg_nellie_filter_max_threshold_samples",
@@ -1326,6 +1390,15 @@ DEFAULT_PARAMS = [
         "Value": "1",
         "Stage": "segment",
         "Description": "How often Nellie flushes label memmaps to disk",
+    },
+    {
+        "Parameter": "seg_nellie_min_volume_um3",
+        "Value": "0.1",
+        "Stage": "segment",
+        "Description": "Drop Nellie organelle and branch objects smaller than this volume in um3 before the masks are "
+        "saved (3-D images only; a 2-D image has no volume to filter); 0 keeps every speck. seg_nellie_label_min_radius_um does not do this: it runs before Nellie's final "
+        "smoothing, which shrinks objects. On Tom20, 0.1 removes 10-13% of organelles and ~0.1% of the volume. "
+        "Nellie's own feature tables (seg_nellie_features) drop the same objects.",
     },
     {
         "Parameter": "seg_nellie_label_min_radius_um",

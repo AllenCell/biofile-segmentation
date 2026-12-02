@@ -19,7 +19,12 @@ import streamlit as st
 
 from bfs2.config.params_io import resolve_merged_nuclei_channel_index
 from bfs2.segmentation.channel_utils import nuclei_mask_stem
-from bfs2.utils.folder_naming import get_seg_folder_name, is_label_free_source
+from bfs2.utils.folder_naming import (
+    PREPROC_DISPLAY_NAMES,
+    PREPROC_SOURCE_FOLDERS,
+    get_seg_folder_name,
+    is_label_free_source,
+)
 from bfs2.utils.scene_selection import get_selected_scene_keys
 from bfs2.utils.stop_flag import is_stop_requested
 
@@ -242,11 +247,12 @@ def _resolve_nellie_runtime_params(params: dict) -> dict:
         "filter_remove_edges": filter_remove_edges,
         "filter_remove_edges_source": filter_remove_edges_source,
         "filter_min_radius_um": filter_min_radius_um or 0.25,
-        "filter_max_radius_um": filter_max_radius_um or 1.0,
+        "filter_max_radius_um": filter_max_radius_um or 1.75,
         "filter_alpha_sq": filter_alpha_sq or 0.5,
         "filter_beta_sq": filter_beta_sq or 0.5,
         "filter_frob_thresh": filter_frob_thresh,
-        "filter_frob_thresh_division": filter_frob_thresh_division or 2.0,
+        # 0 turns Nellie's Frobenius threshold off: only a missing value takes the default.
+        "filter_frob_thresh_division": 4.0 if filter_frob_thresh_division is None else filter_frob_thresh_division,
         "filter_max_threshold_samples": filter_max_threshold_samples or int(1e6),
         "label_threshold": label_threshold,
         "label_otsu_thresh_intensity": label_otsu_thresh_intensity,
@@ -1845,6 +1851,18 @@ def render_structure_segmentation_settings(params: dict):
         help="Select one or more FL channels by name — one structure mask is produced per channel.",
     )
 
+    sm.selectbox(
+        "Remove Debris Outside",
+        "seg_structure_debris_filter",
+        options=["cell", "nuclei", "none"],
+        default="cell",
+        help="Drop structure objects that touch no cell (or nucleus) before the masks are saved, so they never "
+        "reach tracking or features: outside every compartment they are almost always debris. Objects partly "
+        "inside are kept. Use nuclei for datasets without a cell segmentation, none to keep everything. Uses "
+        "the Cellpose masks already in the project; with no masks, or masks from several segmentation runs, "
+        "it is skipped with a warning.",
+    )
+
     # ---- MegaSeg-specific settings (alternative engine) ----
     if (sm.get("seg_structure_model") or "nellie") == "megaseg":
         with st.expander("MegaSeg Settings", expanded=True):
@@ -1862,7 +1880,20 @@ def render_structure_segmentation_settings(params: dict):
                 max_value=1.0,
                 step=0.05,
                 format="%.2f",
-                help="Sigmoid probability cutoff for the binary structure mask.",
+                help="Sigmoid probability cutoff for the binary structure mask. MegaSeg's probabilities sit near 0 "
+                "and 1, so this barely changes the mask (Tom20: 0.3-0.6 moved total volume under 7%); tune the "
+                "minimum object volume below instead.",
+            )
+            sm.number_input(
+                "Minimum Object Volume (um3)",
+                "megaseg_min_volume_um3",
+                default=0.1,
+                min_value=0.0,
+                step=0.05,
+                format="%.3f",
+                help="Remove connected structure objects smaller than this before the mask is saved (0 keeps "
+                "every speck). The threshold above barely changes MegaSeg's output; this floor removes the 1-25 "
+                "voxel specks. See docs/nellie_structure_tuning.md.",
             )
             sm.selectbox(
                 "MegaSeg Device",
@@ -1896,15 +1927,11 @@ def render_structure_segmentation_settings(params: dict):
                 default="",
                 help="Optional patch size override, e.g. '32,128,128'. Blank uses the checkpoint value.",
             )
-        try:
-            _n_real = int(get_param(params, "channel_count", 1))
-        except (TypeError, ValueError):
-            _n_real = 1
         st.info(
-            "MegaSeg produces a binary structure mask saved to the segmentation mask folder "
-            f"under a synthetic channel index (after the {_n_real} real channel(s), and after any "
-            "label-free virtual channels). The features step measures this structure mask within "
-            "each cell and nucleus compartment."
+            "Structure masks are saved to `segmented/<input folder>_<engine>/<scene>/` "
+            "(e.g. `BROffsetCorrected_AttenuationCorrected_Denoised_Crop_megaseg`), named after the "
+            "FL channel they were segmented from. The features step measures them within each "
+            "cell and nucleus, and writes one row per structure object to a separate table."
         )
         if st.button("Run Structure Segmentation", key="run_structure_seg", type="primary"):
             from bfs2.utils.stop_flag import clear_stop
@@ -1919,19 +1946,94 @@ def render_structure_segmentation_settings(params: dict):
             run_structure_segmentation_action(params)
         return
 
-    label_levels = ["organelle", "branch"]
-    sm.selectbox(
-        "Label Level",
-        "seg_nellie_label_level",
-        options=label_levels,
-        default="organelle",
-        help="organelle: instance labels from adaptive thresholding. branch: skeleton branch labels.",
-    )
-
     st.info(
         "Nellie runs multi-scale Frangi filtering, adaptive labelling, and skeletonization. "
-        "Both organelle and branch labels are always saved; this setting controls "
-        "which is used as the primary output for downstream tracking/features."
+        "Organelle instance labels go to `segmented/<input>_nellie_organelle/`, branch skeleton "
+        "labels to `segmented/<input>_nellie_branch/`; the features step measures both."
+    )
+    sm.checkbox(
+        "Track organelles over time",
+        "seg_nellie_track",
+        default=False,
+        help=(
+            "Links each scene's organelles and branches from timepoint to timepoint by voxel overlap. "
+            "A track is an organelle lineage: a piece that splits off keeps its parent's id, a merge keeps "
+            "the larger one's. Objects that overlap nothing link by nearest centroid, also across short "
+            "dropouts. Writes tracked/<masks>_tracked/<scene>_C<ch>/ like nuclei tracking: *_tracked.tif, "
+            "object_id_to_track_id.csv (joins tracks to the structure feature tables) and track_events.csv "
+            "(predecessor, events, speed/acceleration/directionality in µm/min). About 0.6 s per timepoint."
+        ),
+    )
+    if sm.get("seg_nellie_track"):
+        try:
+            _frame_min = float(get_param(params, "frame_interval_min", "") or 0)
+        except (TypeError, ValueError):
+            _frame_min = 0.0
+        if _frame_min > 0:
+            st.caption(f"Frame interval: {_frame_min * 60:.3g} s ({_frame_min:.4g} min), from Load Data.")
+        else:
+            st.warning(
+                "No frame interval: tracking needs it to turn the speed limit (µm/min) into a distance per "
+                "frame and will be skipped. Load the raw file on Load Data (it reads the interval from the "
+                "metadata) or enter it there."
+            )
+        col_vol, col_speed, col_gap, col_overlap = st.columns(4)
+        with col_vol:
+            sm.number_input(
+                "Min tracked volume (µm³)",
+                "seg_nellie_track_min_volume_um3",
+                default=0.1,
+                min_value=0.0,
+                step=0.05,
+                format="%.3f",
+                help="Objects smaller than this are not tracked: per-frame segmentation flickers at that size "
+                "and each speck would start its own track.",
+            )
+        with col_speed:
+            sm.number_input(
+                "Max speed (µm/min)",
+                "seg_nellie_track_max_speed_um_min",
+                default=15.0,
+                min_value=0.0,
+                step=1.0,
+                format="%.2f",
+                help="Fastest movement allowed when linking an object that overlaps nothing in the previous "
+                "frame. Times the frame interval gives the allowed distance per frame (per frames skipped "
+                "for a gap). 0 links by overlap only (no gap closing)."
+                + (f" Now: {15.0 * _frame_min:.3g} µm per frame at the default." if _frame_min > 0 else ""),
+            )
+        with col_gap:
+            sm.number_input(
+                "Max gap (frames)",
+                "seg_nellie_track_max_gap",
+                default=1,
+                min_value=0,
+                max_value=5,
+                step=1,
+                help="How many frames an object may vanish for (per-frame segmentation drops small organelles) "
+                "and still keep its track. 0 disables gap closing.",
+            )
+        with col_overlap:
+            sm.number_input(
+                "Min overlap fraction",
+                "seg_nellie_track_min_overlap_frac",
+                default=0.0,
+                min_value=0.0,
+                max_value=1.0,
+                step=0.05,
+                format="%.2f",
+                help="An overlap links two objects only when it covers at least this fraction of the smaller "
+                "one, so a sliver of contact cannot carry a track. 0 = any contact.",
+            )
+    sm.checkbox(
+        "Export Nellie features",
+        "seg_nellie_features",
+        default=False,
+        help=(
+            "Runs Nellie's hierarchical feature extraction on every timepoint and saves its organelle, "
+            "branch and image tables (branch length, thickness, tortuosity, ...); the features step "
+            "collects them into features_nellie_<level>.csv. Adds ~9 s per timepoint."
+        ),
     )
 
     with st.expander("Nellie General & Performance", expanded=False):
@@ -1941,6 +2043,15 @@ def render_structure_segmentation_settings(params: dict):
             options=["auto", "cpu", "gpu"],
             default="auto",
             help="Execution backend for Nellie. Use 'auto' unless you need to force CPU for stability or GPU for debugging backend selection.",
+        )
+
+        sm.text_input(
+            "Nellie Workers",
+            "seg_nellie_workers",
+            default="1",
+            help="Timepoints segmented at once, each in its own process: a number, or 'auto' (sized from CPU cores "
+            "and ~8 GB of RAM per worker). Keep 1 on a GPU: the GPU steps queue, and 8 workers ran no faster than 1 "
+            "on Tom20. Raise it when Nellie runs on the CPU.",
         )
 
         sm.checkbox(
@@ -2009,11 +2120,14 @@ def render_structure_segmentation_settings(params: dict):
             sm.number_input(
                 "Max Radius (um)",
                 "seg_nellie_filter_max_radius_um",
-                default=1.0,
+                default=1.75,
                 min_value=0.01,
                 step=0.05,
                 format="%.4f",
-                help="Largest structure radius the Frangi filter should enhance. Increase this if broad tubular or sheet-like structures are being missed.",
+                help="Largest structure radius the Frangi filter enhances. The main lever when dim stretches split one "
+                "mitochondrion into pieces: larger bridges dim necks but merges touching neighbours and adds halo. "
+                "Tom20: 1.0 (Nellie plugin) split 22%, 1.75 (default) 13%, 2.0 12% with more merging. "
+                "See docs/nellie_structure_tuning.md.",
             )
 
             sm.number_input(
@@ -2029,11 +2143,12 @@ def render_structure_segmentation_settings(params: dict):
             sm.number_input(
                 "Frobenius Threshold Division",
                 "seg_nellie_filter_frob_thresh_division",
-                default=2.0,
-                min_value=0.1,
-                step=0.1,
+                default=4.0,
+                min_value=0.0,
+                step=0.5,
                 format="%.4f",
-                help="Scaling factor for Nellie's auto-estimated Frobenius threshold. Increase to be more permissive; decrease to suppress weak responses.",
+                help="Divides Nellie's auto-estimated Frobenius threshold. Higher keeps dimmer structure (and "
+                "some halo); 0 turns the threshold off. See docs/nellie_structure_tuning.md.",
             )
 
     with st.expander("Nellie Labelling", expanded=False):
@@ -2043,7 +2158,9 @@ def render_structure_segmentation_settings(params: dict):
                 "Label Threshold Override",
                 "seg_nellie_label_threshold",
                 default="",
-                help="Optional fixed threshold for converting the filtered image into a semantic mask. Leave blank to use Nellie's default thresholding behavior.",
+                help="Despite the name, a raw-INTENSITY pre-mask: voxels below it are zeroed before Nellie picks its "
+                "own automatic cutoff on the filtered image. It can only remove voxels, never recover dim structure. "
+                "Leave blank unless bright background texture is being segmented.",
             )
 
             sm.text_input(
@@ -2060,7 +2177,22 @@ def render_structure_segmentation_settings(params: dict):
                 min_value=0.01,
                 step=0.05,
                 format="%.4f",
-                help="Removes tiny connected components smaller than a circle/sphere of this radius. Increase to suppress speckle; decrease to preserve small organelles.",
+                help="Removes connected components smaller than a sphere of this radius, but BEFORE Nellie's final "
+                "boundary smoothing, which shrinks objects, so specks below it survive (Tom20: lowering 0.25 to "
+                "0.15 changed nothing). Increase it to suppress larger speckle.",
+            )
+
+            sm.number_input(
+                "Minimum Object Volume (um3)",
+                "seg_nellie_min_volume_um3",
+                default=0.1,
+                min_value=0.0,
+                step=0.05,
+                format="%.3f",
+                help="Drop organelle and branch objects smaller than this before the masks are saved (3-D "
+                "images only; 0 keeps every speck). This is the working speck filter: Minimum Label Radius runs before Nellie's final "
+                "smoothing. Keep it at or above the tracking floor so every saved object can be tracked. Tom20: "
+                "0.1 removes 10-13% of organelles, ~0.1% of the volume.",
             )
 
             sm.number_input(
@@ -2077,7 +2209,9 @@ def render_structure_segmentation_settings(params: dict):
                 "Use Otsu Intensity Threshold",
                 "seg_nellie_label_otsu_thresh_intensity",
                 default=False,
-                help="Switch label thresholding toward Otsu intensity thresholding. Useful when the default thresholding is too permissive or too conservative on your data.",
+                help="Mask the image at an automatic (Otsu) intensity cutoff before Nellie's own threshold. Like the "
+                "override above it can only remove voxels: try it when background is segmented, not when "
+                "structure is missing.",
             )
 
             sm.number_input(
@@ -2142,12 +2276,13 @@ def render_structure_segmentation_settings(params: dict):
 def run_structure_segmentation_action(params: dict):
     """Run ONLY structure segmentation (Nellie / MegaSeg), skipping Cellpose.
 
-    Multi-channel, co-located with the existing nuclei/cell masks, and (for
-    MegaSeg) round-robin across all selected GPUs.
+    Multi-channel, written to ``segmented/<input folder>_<engine>/<scene>``, and
+    (for MegaSeg) round-robin across all selected GPUs.
     """
     from bfs2.segmentation.structure_segmentation import (
         parse_structure_channels,
         run_structure_segmentation_batch,
+        structure_output_dirs,
     )
     from bfs2.utils.gpu_scheduler import resolve_gpu_devices
 
@@ -2161,17 +2296,7 @@ def run_structure_segmentation_action(params: dict):
 
     # Resolve structure input folder name
     structure_source = get_param(params, "seg_structure_input_source", "Raw (no preprocessing)")
-    folder_map = {
-        "Raw (no preprocessing)": "Raw",
-        "Raw Denoised": "Raw_Denoised",
-        "Label Free": "LabelFree",
-        "Label-Free": "LabelFree",
-        "Fixed Offset Corrected": "FixedOffsetCorrected",
-        "Fixed Offset Corrected Denoised": "FixedOffsetCorrected_Denoised",
-        "Black Ref Subtracted": "BROffsetCorrected",
-        "Black Ref Subtracted Denoised": "BROffsetCorrected_Denoised",
-    }
-    structure_folder = folder_map.get(structure_source, "Raw")
+    structure_folder = PREPROC_SOURCE_FOLDERS.get(structure_source, "Raw")
     crop_enabled = str(get_param(params, "crop_enabled", "false")).lower() == "true"
     use_cropped = str(get_param(params, "seg_use_cropped", "false")).lower() == "true" or crop_enabled
     folder_name = f"{structure_folder}_Crop" if use_cropped else structure_folder
@@ -2207,37 +2332,23 @@ def run_structure_segmentation_action(params: dict):
         slots = 1
     megaseg_model_path = get_param(params, "megaseg_model_path", "models/megaseg") or "models/megaseg"
 
-    def _coloc_output(proj_root: Path, scene_name: str) -> Path:
-        """Prefer the existing Cellpose seg scene folder (co-location standard)."""
-        seg_root = proj_root / "segmented"
-        if seg_root.is_dir():
-            for sub in sorted(seg_root.iterdir()):
-                if not sub.is_dir() or sub.name == "structure":
-                    continue
-                cand = sub / scene_name
-                if cand.is_dir() and (
-                    any(cand.glob("*_cp_masks*.tif")) or any(cand.glob("*_tracked*.tif")) or any(cand.glob("*.tif"))
-                ):
-                    return cand
-        return seg_root / "structure" / scene_name
-
     # Build per-scene jobs.
-    jobs: list[tuple[Path, Path, str]] = []  # (scene_input_dir, output_dir, label)
+    jobs: list[tuple[Path, list[Path], str]] = []  # (scene_input_dir, output_dirs, label)
     for in_root, proj_root in input_roots:
         scene_dirs = sorted(d for d in in_root.iterdir() if d.is_dir()) or [in_root]
         for scene_dir in scene_dirs:
             scene_name = scene_dir.name if scene_dir != in_root else "default"
-            jobs.append((scene_dir, _coloc_output(proj_root, scene_name), f"{proj_root.name}/{scene_name}"))
+            out_dirs = list(structure_output_dirs(scene_dir, structure_model).values())
+            jobs.append((scene_dir, out_dirs, f"{proj_root.name}/{scene_name}"))
 
     progress = st.progress(0, text="Running structure segmentation...")
     total_processed = 0
     total_failed = 0
-    for j, (scene_dir, out_dir, label) in enumerate(jobs):
-        st.caption(f"  {label}: {structure_model} on channels {channels} -> {out_dir}")
+    for j, (scene_dir, out_dirs, label) in enumerate(jobs):
+        st.caption(f"  {label}: {structure_model} on channels {channels} -> {', '.join(map(str, out_dirs))}")
         try:
             res = run_structure_segmentation_batch(
                 structure_input_dir=scene_dir,
-                output_dir=out_dir,
                 method=structure_model,
                 channels=channels,
                 params=params,
@@ -2329,21 +2440,7 @@ def run_segmentation_action(params: dict):
 
     st.caption(f"DEBUG: crop_enabled={crop_enabled}, seg_use_cropped={seg_use_cropped}, use_cropped={use_cropped}")
 
-    # Map source names to folder patterns
-    folder_map = {
-        "Raw (no preprocessing)": "Raw",
-        "Raw Denoised": "Raw_Denoised",
-        "Label Free": "LabelFree",  # legacy: older CSVs may use space variant
-        "Label-Free": "LabelFree",
-        "Fixed Offset Corrected": "FixedOffsetCorrected",
-        "Fixed Offset Corrected Denoised": "FixedOffsetCorrected_Denoised",
-        "Fixed Offset + Attenuation Corrected": "FixedOffsetCorrected_AttenuationCorrected",
-        "Fixed Offset + Attenuation + Denoised": "FixedOffsetCorrected_AttenuationCorrected_Denoised",
-        "Black Ref Subtracted": "BROffsetCorrected",
-        "Black Ref Subtracted Denoised": "BROffsetCorrected_Denoised",
-        "Black Ref + Attenuation Corrected": "BROffsetCorrected_AttenuationCorrected",
-        "Black Ref + Attenuation + Denoised": "BROffsetCorrected_AttenuationCorrected_Denoised",
-    }
+    folder_map = PREPROC_SOURCE_FOLDERS
 
     nuclei_folder_name = folder_map.get(nuclei_input_source, "Raw_Denoised")
     cell_folder_name = folder_map.get(cell_input_source, "FixedOffsetCorrected")
@@ -2515,7 +2612,7 @@ def run_segmentation_action(params: dict):
                 st.info(f"Available folders: {', '.join(available)}")
 
                 # Suggest matching input source based on available folders
-                reverse_map = {v: k for k, v in folder_map.items()}
+                reverse_map = PREPROC_DISPLAY_NAMES
                 suggestions = []
                 for folder in available:
                     # Check for exact match or _Crop suffix match
@@ -2648,7 +2745,6 @@ def run_segmentation_action(params: dict):
     # Output to: project/segmented/{preproc}_{method}/{scene}/
     seg_output_folder = get_seg_folder_name(actual_preproc_folder, seg_method)
     seg_output_dir = project_root / "segmented" / seg_output_folder
-    structure_output_root = project_root / "segmented" / "structure"
 
     st.caption(f"Output folder: `segmented/{seg_output_folder}`")
 
@@ -2787,22 +2883,21 @@ def run_segmentation_action(params: dict):
 
     # Read structure segmentation settings
     seg_structure_enable = get_param(params, "seg_structure_enable", False)
-    seg_nellie_label_level = get_param(params, "seg_nellie_label_level", "organelle")
     seg_structure_model = (get_param(params, "seg_structure_model", "nellie") or "nellie").strip().lower()
     from bfs2.segmentation.structure_segmentation import parse_structure_channels
 
     structure_channels = parse_structure_channels(params)
-    # Collected during the per-scene loop; structure seg runs as a co-located
+    # Collected during the per-scene loop; structure seg runs as a
     # batch (multi-channel, round-robin GPU) after Cellpose completes.
-    structure_jobs: dict[str, tuple[Path, Path]] = {}
+    # Keyed by the structure input scene dir: two Cellpose outputs (e.g. nuclei and cell
+    # scenes) resolving to one structure input must not segment it twice.
+    structure_jobs: dict[str, Path] = {}
     nellie_runtime = _resolve_nellie_runtime_params(params)
     try:
         seg_structure_channel_idx = int(get_param(params, "seg_structure_channel_index", 0))
     except (TypeError, ValueError):
         seg_structure_channel_idx = 0
     seg_structure_channel_pattern = f"_C{seg_structure_channel_idx}_"
-    if str(seg_structure_enable).lower() == "true":
-        structure_output_root.mkdir(parents=True, exist_ok=True)
 
     # Resolve structure input folder if enabled
     structure_input_path = None
@@ -2893,7 +2988,6 @@ def run_segmentation_action(params: dict):
                 megaseg_overlap=float(get_param(params, "megaseg_overlap", 0.25) or 0.25),
                 megaseg_sw_batch_size=int(get_param(params, "megaseg_sw_batch_size", 1) or 1),
                 megaseg_roi_size=str(get_param(params, "megaseg_roi_size", "") or ""),
-                nellie_label_level=seg_nellie_label_level,
                 nellie_device=nellie_runtime["device"],
                 nellie_low_memory=nellie_runtime["low_memory"],
                 nellie_max_chunk_voxels=nellie_runtime["max_chunk_voxels"],
@@ -3167,7 +3261,7 @@ def run_segmentation_action(params: dict):
 
         scene_output_dir.mkdir(parents=True, exist_ok=True)
 
-        # Record the per-scene structure job (input scene dir -> co-located output).
+        # Record the per-scene structure job; its masks go to segmented/<input folder>_<kind>/<scene>.
         if seg_structure_enable and structure_channels and structure_input_path:
             _struct_scene_dir = None
             if structure_scene_folders:
@@ -3178,7 +3272,7 @@ def run_segmentation_action(params: dict):
             else:
                 _struct_scene_dir = structure_input_path
             if _struct_scene_dir is not None:
-                structure_jobs[str(scene_output_dir)] = (Path(_struct_scene_dir), scene_output_dir)
+                structure_jobs[str(Path(_struct_scene_dir))] = Path(_struct_scene_dir)
 
         # Build file pairs and add to flattened work item list
         _skipped_count = 0
@@ -3297,17 +3391,16 @@ def run_segmentation_action(params: dict):
         else:
             job.update(current="Fluorescent segmentation complete")
 
-        # ---- Structure segmentation (Nellie / MegaSeg): co-located per-scene batch ----
+        # ---- Structure segmentation (Nellie / MegaSeg): per-scene batch ----
         if not stopped and seg_structure_enable and structure_channels and structure_jobs:
             from bfs2.segmentation.structure_segmentation import run_structure_segmentation_batch
 
             _megaseg_model_path = get_param(params, "megaseg_model_path", "models/megaseg") or "models/megaseg"
             job.update(current=f"Structure segmentation ({seg_structure_model}) on channels {structure_channels}...")
-            for _sin, _sout in structure_jobs.values():
+            for _sin in structure_jobs.values():
                 try:
                     _sres = run_structure_segmentation_batch(
                         structure_input_dir=_sin,
-                        output_dir=_sout,
                         method=seg_structure_model,
                         channels=structure_channels,
                         params=params,
@@ -3316,11 +3409,14 @@ def run_segmentation_action(params: dict):
                         use_gpu=use_gpu,
                         megaseg_model_path=_megaseg_model_path,
                     )
-                    line = f"{_sout.name}: {_sres['processed']} structure mask(s), {_sres['failed']} failed"
+                    _folders = ", ".join(d.parent.name for d in _sres["output_dirs"].values())
+                    line = (
+                        f"{_sin.name}: {_sres['processed']} structure mask(s), {_sres['failed']} failed -> {_folders}"
+                    )
                     job.log("info", line)
                     notes.append(line)
                 except Exception as _serr:  # noqa: BLE001 - one scene's structure seg must not sink the batch
-                    line = f"Structure segmentation failed for {_sout}: {_serr}"
+                    line = f"Structure segmentation failed for {_sin}: {_serr}"
                     job.log("warning", line)
                     notes.append(line)
 

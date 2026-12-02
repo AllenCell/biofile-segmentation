@@ -59,3 +59,17 @@ def test_async_writer_rejects_write_after_close(tmp_path):
     w.close()
     with pytest.raises(RuntimeError, match="closed"):
         w.write(tmp_path / "d.tif", np.zeros((2, 2, 2), dtype=np.uint16))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("dtype", "max_id", "expected"),
+    [(np.int32, 300, np.uint16), (np.int64, 70_000, np.uint32), (np.uint8, 5, np.uint8), (np.int32, -1, np.int32)],
+)
+def test_narrow_label_dtype_picks_smallest_safe_unsigned(dtype, max_id, expected):
+    from bfs2.utils.tiff_writer import narrow_label_dtype
+
+    labels = np.array([0, max_id], dtype=dtype)
+    out = narrow_label_dtype(labels)
+    assert out.dtype == expected
+    assert out.tolist() == labels.tolist()

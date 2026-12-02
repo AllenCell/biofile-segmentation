@@ -362,7 +362,8 @@ class TestRunSegmentation:
             output_dir=tmp_path,
             channel="DAPI",
             seg_structure_enable=True,
-            nellie_label_level="branch",
+            nellie_track=True,
+            nellie_features=True,
             nellie_device="cpu",
             nellie_low_memory=True,
             nellie_max_chunk_voxels=123456,
@@ -397,7 +398,8 @@ class TestRunSegmentation:
 
         assert result.success is True
         seg_params = mock_seg.call_args.kwargs["params"]
-        assert seg_params["seg_nellie_label_level"] == "branch"
+        assert seg_params["seg_nellie_track"] == "true"
+        assert seg_params["seg_nellie_features"] == "true"
         assert seg_params["seg_nellie_device"] == "cpu"
         assert seg_params["seg_nellie_low_memory"] == "true"
         assert seg_params["seg_nellie_max_chunk_voxels"] == 123456
