@@ -68,8 +68,12 @@ table: one row per site with `path` (`<raw_dir>/<plate>_<well>_site<site>`, the 
 its scene folder is named from), `scene_index` 0, `selected`, `scene_id`, the plate
 columns and `channel_names`.
 
-`load_site_image(sites, i)` returns one site as a `(C, 1, Y, X)` array: each
-channel is a single-plane volume, as every 2-D image is in BFS.
+`load_site_image(sites, i)` returns one site as a `(C, Z, Y, X)` array: `Z` is 1 for a
+2-D plate (each channel a single-plane volume, as every 2-D image is in BFS) and the
+number of planes for a z-stack. A z-stack stored as one TIFF per plane lists its planes
+in z order inside the channel's `FileName_Orig<Ch>` cell, joined by `|`
+(`cellpainting_plates.PLANE_SEPARATOR`); `write_plate_scenes` then writes each
+multi-plane channel as one `(Z, Y, X)` TIFF instead of copying a file.
 
 ## 2. Segment and measure
 
@@ -172,3 +176,78 @@ through the same stages as a z-stack:
 JUMP's TIFFs carry no pixel size (only a 96 dpi default tag). BFS refuses to guess
 one: pass `voxel_xy_um` from the microscope's records. When the pixel size is not
 known, run with `--feat_physical_units False` so the feature table stays in pixel units.
+
+## 3-D example: S-BIAD2254 spheroids
+
+BioImage Archive [S-BIAD2254](https://www.ebi.ac.uk/biostudies/BioImages/studies/S-BIAD2254) (Ringers
+et al., Nat Commun 2026, CC0) is the public raw 3-D Cell Painting set: HCT-116 and HT-29 colorectal
+spheroids, one site per well, a z-stack of five channels stored as one 1024x1024 uint16 OME-TIFF per
+plane and channel. Three scripts mirror it and put it on the plate schema:
+
+```bash
+python scripts/fetch_sbiad2254.py                                  # dry run: totals, free space
+python scripts/fetch_sbiad2254.py --download --workers 128         # mirror to E:\cellpainting\sbiad2254
+python scripts/build_sbiad2254_metadata.py                         # wells parquet + site table
+python scripts/verify_sbiad2254_plate.py --plates PB000137         # one plate end to end
+```
+
+`fetch_sbiad2254.py` reads the study's BioStudies file lists
+(`Files/spher_colo52-FileList.json`, `...-Annotations.json` under
+`https://ftp.ebi.ac.uk/biostudies/fire/S-BIAD/254/S-BIAD2254/`), is resumable and size-checks every file
+against the listing (the archive publishes no checksums). The local tree mirrors the archive:
+`spher-colo52/<barcode>_spher-colo52_<cell line>_<layout>/Well-<well>-z<z>-<CHANNEL>.ome.tiff`,
+`results/<barcode>/featICF_{cells,cytoplasm,nuclei}.parquet` (CellProfiler tables) and
+`results/<barcode>/segmentation/{cell,nuclei}_segmented_<well>_<z>.npy` (Cellpose masks). The 10 GB
+`detection_example_dataset/` is skipped unless `--what ...,detection_example`.
+
+`build_sbiad2254_metadata.py` writes two tables to `E:\cellpainting\metadata\`:
+
+- `sbiad2254_wells.parquet`: one row per plate + well with `Metadata_Plate` (barcode), `Metadata_Well`,
+  `Metadata_cmpdname`, `Metadata_cmpd_conc_um`, `Metadata_target`, `Metadata_cell_line`,
+  `Metadata_solvent`, `Metadata_is_control` (the archive's `target == control`: DMSO and water
+  vehicle wells) and pathway / PubChem / InChIKey / Selleck ids. Pass it as `feat_plate_annotations`.
+- `sbiad2254_plate_sites.csv`: one row per site in the LoadData layout `read_load_data_csv` reads
+  (`Metadata_Source` = `sbiad2254`, `Metadata_Batch` = `<cell line>_<layout>`, `Metadata_Site` = `1`,
+  `FileName_Orig<Ch>` with the 16 planes joined by `|`, `PathName_Orig<Ch>`). The archive's channels map
+  HOECHST -> DNA, CONC -> ER, SYTO -> RNA, PHAandWGA -> AGP, MITO -> Mito, so channel 0 is the nuclear stain.
+
+```python
+from bfs2.io.cellpainting_plates import read_load_data_csv, write_plate_scenes
+
+sites = read_load_data_csv(r"E:\cellpainting\metadata\sbiad2254_plate_sites.csv", verify=False)
+sites = sites.select(wells=["B02", "B04"])
+write_plate_scenes(sites, r"E:\projects\sbiad2254\preprocessed\Raw")  # (16, 1024, 1024) per channel
+```
+
+### What the mirror holds (2026-11-04)
+
+| | |
+|---|---|
+| Plates | 6 (PB000137-PB000142): HCT-116 x2, HCT-116 + HT-29 x2, HT-29 x2 |
+| Wells | 1,616 (287 / 287 / 264 / 264 / 254 / 260 per plate), 840 HCT-116 and 776 HT-29 |
+| Sites per well | 1 (one z-stack) |
+| Images | 16 z-planes x 5 channels per well = 80 files, 129,280 in all, 302.8 GB; 1024x1024 uint16, one page each |
+| Pixel size | 0.225312 um in the OME header (20x, NA 0.8); the header carries no z step (`SizeZ=1` per file), so `voxel_z_um` must come from the paper's protocol |
+| Feature tables | 18 Parquet files (cells, cytoplasm, nuclei per plate), 16.6 GB, about 385k rows x 705 columns per table for PB000137 |
+| Masks | 51,712 `.npy` (cell and nuclei, per well and plane), 54.2 GB |
+| Mirror | 181,053 files, 374.24 GB, on `E:\cellpainting\sbiad2254\` |
+| Download | 145.9 min for the first pass at 41.9 MB/s average (128 workers), then 1,690 refused requests re-fetched in two short passes |
+
+PB000137 verified end to end (`verify_sbiad2254_plate.py`): all 32,147 listed files present at the listed
+size, all 22,960 images decode as 1024x1024 uint16, every one of its 287 wells holds 16 planes x 5
+channels, and the site table resolves every plane file and loads a sampled site as `(5, 16, 1024, 1024)`.
+
+### Where the archive differs from the paper and its description
+
+- **1,616 wells, not 1,607**, and **56 compounds** plus two vehicle controls (DMSO in 114 wells, water in 16),
+  not 52 drugs. Names carry CSV-style quotes (`"Olaparib (AZD2281, Ku-0059436)"`), which the builder strips.
+- **16 z-planes per well**, not 12 (the `12planes` profile slices in `processed_profiles/` are a subset).
+- **1024x1024** images, not 1048x1048.
+- **Masks are binary** (`bool`, foreground vs background), not label images: they cannot be used as instance
+  masks without re-labelling, and BFS's own segmentation is the way to get objects.
+- Total is **374 GB** for what the fetch script selects (385 GB with the detection example), above the roughly 300 GB
+  estimated from the file count. The listing has no zipped copies of the plate folders; the two
+  `feature_extraction/CP_*` files have equal size but different content (`--dedupe-report`), so both are kept.
+- With 128 workers the archive server refused new connections for about 1% of requests (WinError 10061, and
+  still while a second small run shared the machine); the same files fetched without trouble once the big run
+  ended. A refused file stays missing, so re-run the same command until it reports nothing left to fetch.

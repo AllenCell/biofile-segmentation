@@ -107,7 +107,7 @@ charset-normalizer==3.5.2
     # via requests
 choreographer==1.4.0
     # via kaleido
-click==8.5.0
+click==8.5.1
     # via
     #   dask
     #   distributed
