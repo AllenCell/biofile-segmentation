@@ -21,8 +21,11 @@ from pathlib import Path
 __all__ = [
     "build_lineage_tree_figure",
     "exact_tracks_bounds",
+    "lineage_ancestors",
     "lineage_layout",
+    "lineage_subgraph",
     "lineage_subtree_bounds",
+    "lineage_tree_group",
     "load_lineage",
     "load_track_time_spans",
     "parent_daughter_group",
@@ -268,6 +271,59 @@ def subtree_for_tracks(graph: dict[int, list[int]], track_ids: list[int]) -> lis
     for tid in track_ids:
         group.update(parent_daughter_group(graph, int(tid)))
     return sorted(group)
+
+
+def _walk(starts: list[int], links: dict[int, list[int]]) -> set[int]:
+    """Every node reachable from ``starts`` along ``links`` (starts included, cycle-safe)."""
+    seen: set[int] = set()
+    stack = list(starts)
+    while stack:
+        node = stack.pop()
+        if node in seen:
+            continue
+        seen.add(node)
+        stack.extend(links.get(node, ()))
+    return seen
+
+
+def lineage_ancestors(graph: dict[int, list[int]], track_ids: list[int]) -> list[int]:
+    """The ``track_ids`` plus every ancestor up to their root(s), sorted.
+
+    ``graph`` is ``{child: [parents]}``; this is the path from each track back to
+    the founder cell(s) of its tree (a merge contributes both parents' ancestry).
+    Ids absent from the graph contribute themselves.
+    """
+    parents = {int(c): [int(p) for p in ps] for c, ps in graph.items()}
+    return sorted(_walk([int(t) for t in track_ids], parents))
+
+
+def lineage_tree_group(graph: dict[int, list[int]], track_ids: list[int]) -> list[int]:
+    """Every track in the whole lineage tree(s) containing ``track_ids``, sorted.
+
+    Walks parents up from each track to its root(s) — the ancestors with no parent
+    — then collects every descendant of those roots, so clicking any leaf of an
+    organoid grown from one founder cell yields the founder's entire tree. A tree
+    never pulls in an unrelated root: only roots reached from ``track_ids`` seed
+    the descent. The parent and child maps are built once (O(n) per call, no
+    per-track graph scans). Ids absent from the graph contribute themselves; a
+    pure cycle with no root descends from its ancestors instead.
+    """
+    parents = {int(c): [int(p) for p in ps] for c, ps in graph.items()}
+    children, _roots, _nodes = _reverse_graph(graph)
+    seeds = [int(t) for t in track_ids]
+    ancestors = _walk(seeds, parents)
+    roots = [n for n in ancestors if not parents.get(n)]
+    return sorted(_walk(roots or sorted(ancestors), children) | set(seeds))
+
+
+def lineage_subgraph(graph: dict[int, list[int]], track_ids: list[int]) -> dict[int, list[int]]:
+    """Restrict ``graph`` to ``track_ids``: ``{track: [parents also kept]}``.
+
+    Every kept track becomes a key (a root maps to ``[]``) so a single-track tree
+    still lays out as one bar.
+    """
+    keep = {int(t) for t in track_ids}
+    return {n: [int(p) for p in graph.get(n, []) if int(p) in keep] for n in sorted(keep)}
 
 
 def union_subtree_bounds(
@@ -581,6 +637,7 @@ def build_lineage_tree_figure(
     x_time_interval_min: float | None = None,
     fit_focus: bool = True,
     fill: bool = False,
+    path_tracks: list[int] | None = None,
 ):
     """Build an interactive dendrogram (Plotly) matching the napari SVG export.
 
@@ -653,6 +710,12 @@ def build_lineage_tree_figure(
     explicit range is set, so ``uirevision`` and autorange govern the view and the
     user can freely pan/zoom out across incidental reruns (the app passes
     ``fit_focus=False`` then). ``uirevision`` is set either way.
+
+    ``path_tracks`` (the full-tree view's clicked track plus its ancestry back to
+    the root, :func:`lineage_ancestors`) draws those tracks' bars and the
+    connectors between them as a thicker accent overlay and enlarges their node
+    markers, so the clicked cell's path to its founder stands out inside the
+    highlighted tree. Ids without a position are ignored.
 
     Returns a ``plotly.graph_objects.Figure`` (plotly imported lazily); an empty
     graph yields an annotated placeholder figure.
@@ -774,6 +837,35 @@ def build_lineage_tree_figure(
         )
     )
 
+    # Full-tree view: the clicked track's ancestry path (bars + the connectors
+    # between path members) as a thicker accent overlay above the base tree.
+    path_set = {int(t) for t in (path_tracks or [])} & positions.keys()
+    if path_set:
+        path_x: list[float | None] = []
+        path_y: list[float | None] = []
+        for node in sorted(path_set):
+            x, gen = positions[node]
+            top, bottom = _y_top_bottom(node, gen)
+            path_x.extend([x, x, None])
+            path_y.extend([top, bottom, None])
+            for parent in graph.get(node, []):
+                p = int(parent)
+                if p in path_set:
+                    px, pgen = positions[p]
+                    _, p_bottom = _y_top_bottom(p, pgen)
+                    path_x.extend([px, x, x, None])
+                    path_y.extend([p_bottom, p_bottom, top, None])
+        fig.add_trace(
+            go.Scatter(
+                x=path_x,
+                y=path_y,
+                mode="lines",
+                line={"color": "#f5a623", "width": 5},
+                hoverinfo="skip",
+                showlegend=False,
+            )
+        )
+
     # Node markers at each segment top: customdata[0] MUST be the track id
     # (the selection contract — same domain as the merged DuckDB table).
     # customdata[1] carries the per-track volume (F50) or None when unknown.
@@ -808,7 +900,11 @@ def build_lineage_tree_figure(
             # F55: render the track id as a persistent visible label, not just on
             # hover, so ids read without mousing over.
             mode="markers+text",
-            marker={"color": colors, "size": 12, "line": {"color": "#0f1117", "width": 1}},
+            marker={
+                "color": colors,
+                "size": [16 if n in path_set else 12 for n in node_ids] if path_set else 12,
+                "line": {"color": "#0f1117", "width": 1},
+            },
             text=[str(n) for n in node_ids],
             textposition="top center",
             textfont={"size": 9, "color": "#e6e8ee"},
