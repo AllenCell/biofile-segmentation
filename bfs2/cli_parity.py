@@ -486,6 +486,11 @@ class CSVParityBFS2CLI:
         """
         return self._base.query(*args, **kwargs)
 
+    @functools.wraps(_BaseBFS2CLI.review_membranes)
+    def review_membranes(self, *args: Any, **kwargs: Any) -> int:
+        """Expose the membrane reviewer to Fire on the composed console."""
+        return self._base.review_membranes(*args, **kwargs)
+
     def review_sheets(self, *args: Any, **kwargs: Any) -> int | None:
         """Delegate the ``review-sheets`` contact-sheet review CLI to ``BFS2CLI``.
 
