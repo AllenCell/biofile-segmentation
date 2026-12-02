@@ -399,3 +399,192 @@ def test_a_nucleus_reemerging_from_a_merge_keeps_its_id_in_the_masks(tmp_path, p
     for t in (3, 4):
         written = tifffile.imread(next(out.rglob(f"S0_T{t:03d}_tracked.tif*")))
         assert int(written[1, 7, 14]) == owner[(t, 2)]
+
+
+@pytest.mark.unit
+def test_corrected_masks_go_beside_the_segmentation_folder_never_over_it():
+    from pathlib import Path
+
+    from bfs2.tracking.orchestrator import corrected_mask_path
+
+    src = Path("/p/segmented/Crop_3d_flows/fused_S0/fused_S0_C0_T0007_cp_masks.tif")
+    assert corrected_mask_path(src) == Path(
+        "/p/segmented/Crop_3d_flows_corrected/fused_S0/fused_S0_C0_T0007_cp_masks.tif"
+    )
+
+
+@pytest.mark.integration
+def test_tracking_writes_the_corrected_masks_including_a_next_frame_split(tmp_path):
+    """T1 and T2 hold one fused object, so the frame before T2 cannot divide it; T3 has the two nuclei apart and
+    divides it instead. The corrected masks are written beside the segmentation folder, the originals untouched."""
+    import numpy as np
+    import tifffile
+
+    from bfs2.tracking.orchestrator import process_position_group
+
+    seg = tmp_path / "segmented" / "Crop_3d_flows" / "S0"
+    seg.mkdir(parents=True)
+    frames = []
+    for t in range(4):
+        m = np.zeros((4, 24, 40), np.uint16)
+        if t in (0, 3):
+            m[1:3, 8:16, 6:16] = 1 if t == 0 else 3
+            m[1:3, 8:16, 16:26] = 2 if t == 0 else 4
+        else:
+            m[1:3, 8:16, 6:26] = 5 if t == 1 else 7
+        p = seg / f"S0_T{t:03d}_cp_masks.tif"
+        tifffile.imwrite(p, m, photometric="minisblack")
+        frames.append((str(p), t))
+    out = tmp_path / "tracked"
+    out.mkdir()
+    params = {
+        "use_gpu": False,
+        "write_outputs": True,
+        "save_tracked_masks": True,
+        "search_radius": 30.0,
+        "voxel_xy_um": "0.16",
+        "voxel_z_um": "0.5",
+        "tracking_method": "overlap",
+        "track_write_corrected_masks": True,
+        "_merge_split_next_seeds": {2: {7: [3, 4]}},
+    }
+    process_position_group(
+        position_key=("S0", "C0"), file_list=frames, output_dir=out, params=params, split_targets={2: {7: [1, 2]}}
+    )
+
+    corrected = tmp_path / "segmented" / "Crop_3d_flows_corrected" / "S0"
+    assert sorted(p.name for p in corrected.glob("*.tif")) == [f"S0_T{t:03d}_cp_masks.tif" for t in range(4)]
+    t2 = tifffile.imread(corrected / "S0_T002_cp_masks.tif")
+    assert 7 not in np.unique(t2) and len([x for x in np.unique(t2) if x]) == 2, "T2 split by T3's nuclei"
+    assert np.array_equal(tifffile.imread(corrected / "S0_T001_cp_masks.tif"), tifffile.imread(frames[1][0]))
+    assert 7 in np.unique(tifffile.imread(frames[2][0])), "the Cellpose masks are never rewritten"
+
+
+def _two_frame_series(tmp_path):
+    import numpy as np
+    import tifffile
+
+    seg = tmp_path / "segmented" / "Crop_3d_flows" / "S0"
+    seg.mkdir(parents=True)
+    frames = []
+    for t in range(2):
+        m = np.zeros((4, 24, 40), np.uint16)
+        m[1:3, 8:16, 6:16] = 1
+        p = seg / f"S0_T{t:03d}_cp_masks.tif"
+        tifffile.imwrite(p, m, photometric="minisblack")
+        frames.append((str(p), t))
+    out = tmp_path / "tracked"
+    out.mkdir()
+    params = {
+        "use_gpu": False,
+        "write_outputs": True,
+        "save_tracked_masks": True,
+        "search_radius": 30.0,
+        "voxel_xy_um": "0.16",
+        "voxel_z_um": "0.5",
+        "tracking_method": "overlap",
+    }
+    return frames, out, params
+
+
+@pytest.mark.integration
+def test_a_false_string_from_a_csv_does_not_turn_on_corrected_mask_writing(tmp_path):
+    from bfs2.tracking.orchestrator import process_position_group
+
+    frames, out, params = _two_frame_series(tmp_path)
+    params["track_write_corrected_masks"] = "false"
+    process_position_group(position_key=("S0", "C0"), file_list=frames, output_dir=out, params=params,
+                           split_targets={1: {}})  # fmt: skip
+    assert not (tmp_path / "segmented" / "Crop_3d_flows_corrected").exists()
+
+
+@pytest.mark.integration
+def test_a_failed_corrected_mask_write_keeps_the_frame_and_marks_the_folder_incomplete(tmp_path, monkeypatch):
+    from bfs2.tracking import orchestrator
+    from bfs2.utils.tiff_writer import AsyncTiffWriter
+
+    real_write = AsyncTiffWriter.write
+
+    def write(self, path, *args, **kwargs):
+        if "Crop_3d_flows_corrected" in str(path):  # not "_corrected": the pytest folder name has it
+            raise OSError("disk full")
+        return real_write(self, path, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncTiffWriter, "write", write)
+    frames, out, params = _two_frame_series(tmp_path)
+    params["track_write_corrected_masks"] = True
+    orchestrator.process_position_group(position_key=("S0", "C0"), file_list=frames, output_dir=out, params=params,
+                                        split_targets={1: {}})  # fmt: skip
+    assert len(list(out.rglob("S0_T*_tracked.tif*"))) == 2, "every frame is still tracked and written"
+    marker = tmp_path / "segmented" / "Crop_3d_flows_corrected" / "S0" / "INCOMPLETE.txt"
+    assert "disk full" in marker.read_text(encoding="utf-8")
+
+
+@pytest.mark.integration
+def test_a_complete_corrected_mask_rerun_clears_an_earlier_incomplete_marker(tmp_path):
+    from bfs2.tracking.orchestrator import process_position_group
+
+    frames, out, params = _two_frame_series(tmp_path)
+    marker = tmp_path / "segmented" / "Crop_3d_flows_corrected" / "S0" / "INCOMPLETE.txt"
+    marker.parent.mkdir(parents=True)
+    marker.write_text("an earlier run failed\n", encoding="utf-8")
+    params["track_write_corrected_masks"] = True
+    process_position_group(position_key=("S0", "C0"), file_list=frames, output_dir=out, params=params,
+                           split_targets={1: {}})  # fmt: skip
+    assert len(list(marker.parent.glob("S0_T*"))) == 2, "both corrected frames were written"
+    assert not marker.exists()
+
+
+@pytest.mark.integration
+def test_the_merge_splitter_follows_the_tracking_gpu_setting(tmp_path, monkeypatch):
+    from bfs2.tracking import merge_split
+    from bfs2.tracking.orchestrator import process_position_group
+
+    seen = {}
+    real_init = merge_split.MergeSplitter.__init__
+
+    def init(self, *args, **kwargs):
+        seen.update(kwargs)
+        real_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(merge_split.MergeSplitter, "__init__", init)
+    frames, out, params = _two_frame_series(tmp_path)
+    process_position_group(position_key=("S0", "C0"), file_list=frames, output_dir=out, params=params,
+                           split_targets={1: {}})  # fmt: skip
+    assert seen.get("use_gpu") is False, "a CPU tracking run keeps the clean cut on the CPU"
+
+
+@pytest.mark.integration
+def test_a_frame_that_fails_to_load_keeps_the_corrected_folder_marked_incomplete(tmp_path):
+    from pathlib import Path
+
+    from bfs2.tracking.orchestrator import process_position_group
+
+    frames, out, params = _two_frame_series(tmp_path)
+    Path(frames[1][0]).write_bytes(b"not a tiff")
+    marker = tmp_path / "segmented" / "Crop_3d_flows_corrected" / "S0" / "INCOMPLETE.txt"
+    params["track_write_corrected_masks"] = True
+    process_position_group(position_key=("S0", "C0"), file_list=frames, output_dir=out, params=params,
+                           split_targets={1: {}})  # fmt: skip
+    assert "T1: frame failed before export" in marker.read_text(encoding="utf-8")
+
+
+@pytest.mark.integration
+def test_a_frame_that_fails_after_its_corrected_export_does_not_mark_the_folder(tmp_path, monkeypatch):
+    from bfs2.tracking import orchestrator
+
+    real = orchestrator.extract_nuclei_from_sparse
+
+    def extract(sparse, timepoint, *args, **kwargs):
+        if timepoint == 1:
+            raise RuntimeError("tracking failed after export")
+        return real(sparse, timepoint, *args, **kwargs)
+
+    monkeypatch.setattr(orchestrator, "extract_nuclei_from_sparse", extract)
+    frames, out, params = _two_frame_series(tmp_path)
+    params["track_write_corrected_masks"] = True
+    orchestrator.process_position_group(position_key=("S0", "C0"), file_list=frames, output_dir=out, params=params,
+                                        split_targets={1: {}})  # fmt: skip
+    folder = tmp_path / "segmented" / "Crop_3d_flows_corrected" / "S0"
+    assert len(list(folder.glob("S0_T*"))) == 2, "both corrected frames were written"
+    assert not (folder / "INCOMPLETE.txt").exists()

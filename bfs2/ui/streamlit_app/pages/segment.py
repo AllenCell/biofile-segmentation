@@ -1081,6 +1081,45 @@ def render_input_model_settings(params: dict):
     # Nuclei fragment merging runs on nuclei masks with or without cytoplasm,
     # so it lives outside the dual-mode harmonization block.
     if run_nuclei_current:
+        section("Nuclei Flow-Bleed Fix")
+        sm.checkbox(
+            "Give flow-bleed voxels back to their nucleus (plane by plane)",
+            "seg_fix_plane_bleed",
+            default=False,
+            help=(
+                "Cellpose's 3-D flows can label a sliver or crescent of one nucleus as its neighbour, in z-planes "
+                "where that neighbour is barely present. Each such plane piece goes back to the nucleus it "
+                "mostly touches when it is small for its own label or a concave crescent pressed into a convex "
+                "neighbour. Unlike the fragment fixing above, it also moves a piece that is its label's only "
+                "piece in that plane, and it runs whether or not cells are segmented. Runs on the GPU when "
+                "available."
+            ),
+        )
+        sm.checkbox(
+            "Mitotic mask correction for strongly anisotropic data",
+            "seg_mitotic_correction",
+            default=False,
+            help=(
+                "For coarse z sampling (e.g. 2 um planes at 0.26 um pixels), where Cellpose cuts mitotic nuclei "
+                "into pieces and fuses nuclei stacked in z: joins a mitotic figure's pieces, gives flow-bleed "
+                "pieces back (includes the fix above), joins a nucleus cut into pieces, splits stacked nuclei and "
+                "re-cuts boundaries along each nucleus's curve. Fitted on a mouse organoid; leave it off for data "
+                "that segments cleanly. CPU, a few seconds per frame."
+            ),
+        )
+        if sm.get("seg_mitotic_correction"):
+            sm.text_input(
+                "Membrane folder for mitotic correction (optional)",
+                "seg_mitotic_correction_membrane_dir",
+                default="",
+                help=(
+                    "Folder of membrane-channel volumes (e.g. denoised CAAX), named like the nuclei input with the "
+                    "nuclei channel token replaced by the cell channel's (_C0_ -> _C1_). With it, seams move onto "
+                    "the membrane and labels holding two cells are split. A relative folder is read from the nuclei "
+                    "input's own folder: '.' uses this run's denoised membrane channel when both channels are "
+                    "denoised. Blank runs the other steps only."
+                ),
+            )
         section("Nuclei Fragment Merging")
         merge_cols = st.columns(3)
         with merge_cols[0]:

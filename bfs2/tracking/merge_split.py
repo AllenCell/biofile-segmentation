@@ -20,6 +20,7 @@ What this deliberately does NOT split:
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -81,6 +82,14 @@ SPLIT_SEED_RELAX_FRACTION = 0.25
 #: from the track's first frame has none -- and on the reviewed series it cost no confirmed
 #: split. Set to 0 to disable the guard if a dataset is dominated by such merges.
 SPLIT_MIN_OWN_MEDIAN_RATIO = 1.4
+#: A merge the previous frame cannot divide (its nuclei are already fused there, or cut short by
+#: an earlier split) may be divided by the NEXT frame's nuclei instead, but only when the merged
+#: object holds at least this fraction of those two nuclei's usual volumes together: volume
+#: conservation. Measured on the Liberali organoid series (cpsam fine-tune, 600 frames): seeding
+#: from the next frame rescued 20 of 88 merges the previous frame could not split; at 0.9 it kept
+#: 14, 12 holding two curated nuclei and 2 newborn sisters still fused at birth, and refused all 5
+#: where the curated lineage has one nucleus (0.57-0.78x).
+SPLIT_NEXT_FRAME_VOLUME_MIN = 0.9
 #: Times the watershed is re-flooded from ellipsoids fitted to the pieces it just made,
 #: rather than to the previous frame's nuclei. See :func:`_refit_pieces`.
 SPLIT_REFIT_ITERATIONS = 2
@@ -194,6 +203,199 @@ def plan_merge_splits(
             # then gets its own event.
             resume_at = last + 1
     return plan
+
+
+def plan_next_frame_seeds(
+    tracks: dict,
+    plan: dict[int, dict[int, list[int]]],
+    *,
+    voxel_um: float,
+    min_history: int = SPLIT_MIN_HISTORY,
+    max_distance_um: float = SPLIT_MAX_DISTANCE_UM,
+    own_median_ratio: float = SPLIT_MIN_OWN_MEDIAN_RATIO,
+    volume_min: float = SPLIT_NEXT_FRAME_VOLUME_MIN,
+) -> dict[int, dict[int, list[int]]]:
+    """For each planned merge, the two nuclei of the NEXT frame that may seed its split instead.
+
+    Same shape and ids as :func:`plan_merge_splits` (``label_id`` in the frame after). A planned
+    object gets next-frame seeds only when that frame holds two established nuclei near it, neither
+    of them itself oversized there (a merge that lasts has nothing clean to seed from), and the
+    merged object is at least ``volume_min`` x their two usual volumes together.
+    """
+    entries_by_track = {int(t): sorted(d, key=lambda x: int(x["timepoint"])) for t, d in tracks.items() if d}
+    by_tp: dict[int, list[tuple[int, dict]]] = {}
+    for tid, dets in entries_by_track.items():
+        for d in dets:
+            by_tp.setdefault(int(d["timepoint"]), []).append((tid, d))
+    track_length = {tid: len(dets) for tid, dets in entries_by_track.items()}
+    track_median = {
+        tid: _median([float(d.get("volume_um3") or 0.0) for d in dets]) for tid, dets in entries_by_track.items()
+    }
+    out: dict[int, dict[int, list[int]]] = {}
+    for tp, labels in plan.items():
+        here = {int(d["label_id"]): d for _, d in by_tp.get(tp, [])}
+        following = by_tp.get(tp + 1, [])
+        frame_median = _median([float(d.get("volume_um3") or 0.0) for _, d in following if d.get("volume_um3")])
+        tid_of = {int(d["label_id"]): tid for tid, d in following}
+        for label in labels:
+            detection = here.get(int(label))
+            if detection is None:
+                continue
+            nearest = _established_predecessors(
+                detection,
+                following,
+                track_length,
+                track_median,
+                min_history=min_history,
+                frame_median=frame_median,
+                voxel_um=voxel_um,
+                max_distance_um=max_distance_um,
+            )
+            seeds = []
+            for succ in nearest:
+                row = next(d for _, d in following if int(d["label_id"]) == succ)
+                if (
+                    own_median_ratio <= 0
+                    or float(row.get("volume_um3") or 0.0) < own_median_ratio * track_median[tid_of[succ]]
+                ):
+                    seeds.append(succ)
+                if len(seeds) == 2:
+                    break
+            if len(seeds) < 2:
+                continue
+            usual = sum(track_median[tid_of[s]] for s in seeds)
+            if float(detection.get("volume_um3") or 0.0) < volume_min * usual:
+                continue
+            out.setdefault(int(tp), {})[int(label)] = seeds
+    return out
+
+
+#: A newborn daughter often fuses into a neighbour's mask right after birth: the neighbour swells by her volume
+#: for a frame or more, then "divides" into its own size plus her. Those swollen frames held both nuclei all
+#: along, so they are split BACKWARD, seeded from the frame the object comes apart in. Swollen means at least
+#: this multiple of the object's volume the frame before the swelling began ...
+BACKWARD_SPLIT_SWELL = 1.3
+#: ... for at most this many frames. On the Liberali organoid series (v5 fine-tune with the mitotic mask
+#: correction, against the gold divisions) 3 and 10 frames find the same divisions -- T13-T272 21/26 with 7
+#: false, held out (T273-T400) 14/15 with 8 false -- and 3 keeps one more founder lineage right at T300.
+BACKWARD_SPLIT_MAX_FRAMES = 3
+#: One child is back to the object's size before the swelling (the neighbour carrying on) ...
+BACKWARD_SPLIT_RECOVERY = (0.75, 1.25)
+#: ... the two children hold the volume of the last swollen frame between them ...
+BACKWARD_SPLIT_CONSERVATION = (0.85, 1.15)
+#: ... and the smaller child is at least this fraction of its frame's median nucleus, not a piece.
+BACKWARD_SPLIT_MIN_PIECE = 0.5
+#: And the swelling must begin as a nucleus beside it divides (a daughter born at the onset or the frame before)
+#: or shrinks to this fraction of its volume or less (a daughter leaving it). Without this gate the held-out
+#: frames lost a division and gained two false ones (13/15 with 10 false).
+BACKWARD_SPLIT_MOTHER_DROP = 0.65
+
+
+def plan_backward_splits(
+    tracks: dict,
+    *,
+    voxel_um: float,
+    swell: float = BACKWARD_SPLIT_SWELL,
+    max_frames: int = BACKWARD_SPLIT_MAX_FRAMES,
+    recovery: tuple[float, float] = BACKWARD_SPLIT_RECOVERY,
+    conservation: tuple[float, float] = BACKWARD_SPLIT_CONSERVATION,
+    min_piece: float = BACKWARD_SPLIT_MIN_PIECE,
+    max_distance_um: float = SPLIT_MAX_DISTANCE_UM,
+) -> dict[int, dict[int, tuple[int, list[tuple[int, int]], list[int]]]]:
+    """Plan the swollen objects to split backward, from a first tracking pass.
+
+    Returns ``{timepoint: {label id: (t1, chain, seeds)}}``: ``t1`` is the frame the object comes apart in,
+    ``seeds`` its two children's label ids there, and ``chain`` its ``(timepoint, label id)`` in each frame
+    between, which the applier splits from ``t1`` back to this frame to carry the seeds here. Ids are
+    ``label_id``, as in :func:`plan_merge_splits`.
+    """
+
+    def volume(d: dict) -> float:
+        return float(d.get("volume_um3") or 0.0)
+
+    entries = {int(t): sorted(d, key=lambda x: int(x["timepoint"])) for t, d in tracks.items() if d}
+    by_tp: dict[int, list[dict]] = {}
+    for dets in entries.values():
+        for d in dets:
+            by_tp.setdefault(int(d["timepoint"]), []).append(d)
+    frame_median = {tp: _median([volume(d) for d in rows if d.get("volume_um3")]) for tp, rows in by_tp.items()}
+    children: dict[int, list[int]] = {}
+    for tid, dets in entries.items():
+        parent = dets[0].get("parent_id")
+        if parent is not None:
+            children.setdefault(int(parent), []).append(tid)
+
+    out: dict[int, dict[int, tuple[int, list[tuple[int, int]], list[int]]]] = {}
+    for host, kids in children.items():
+        if host not in entries or len(kids) != 2:
+            continue
+        heads = [entries[k][0] for k in kids]
+        t1 = int(heads[0]["timepoint"])
+        at = {int(d["timepoint"]): d for d in entries[host]}
+        if int(heads[1]["timepoint"]) != t1 or t1 - 1 not in at:
+            continue
+        # The earliest frame from which the host stayed swollen until it came apart.
+        onsets = [
+            t0
+            for t0 in range(t1 - 1, t1 - 1 - max_frames, -1)
+            if t0 - 1 in at
+            and volume(at[t0 - 1]) > 0
+            and all(t in at and volume(at[t]) >= swell * volume(at[t0 - 1]) for t in range(t0, t1))
+        ]
+        if not onsets:
+            continue
+        t0 = min(onsets)
+        before = volume(at[t0 - 1])
+        a, b = (volume(h) for h in heads)
+        if not any(recovery[0] <= v / before <= recovery[1] for v in (a, b)):
+            continue
+        if not conservation[0] <= (a + b) / volume(at[t1 - 1]) <= conservation[1]:
+            continue
+        if min(a, b) < min_piece * frame_median.get(t1, 0.0):
+            continue
+        if not _division_beside(
+            entries, children, host, at[t0], t0, voxel_um=voxel_um, max_distance_um=max_distance_um
+        ):
+            continue
+        logger.info("Backward split planned: track %s swollen T%d-T%d, comes apart at T%d", host, t0, t1 - 1, t1)
+        seeds = [int(h["label_id"]) for h in heads]
+        for tp in range(t0, t1):
+            chain = [(t, int(at[t]["label_id"])) for t in range(tp + 1, t1)]
+            out.setdefault(tp, {})[int(at[tp]["label_id"])] = (t1, chain, seeds)
+    return out
+
+
+def _division_beside(
+    entries: dict[int, list[dict]],
+    children: dict[int, list[int]],
+    host: int,
+    swollen: dict,
+    t0: int,
+    *,
+    voxel_um: float,
+    max_distance_um: float,
+    drop: float = BACKWARD_SPLIT_MOTHER_DROP,
+) -> bool:
+    """Whether a nucleus within ``max_distance_um`` of the swollen object divided into ``t0`` or ``t0 - 1``, or
+    shrank to ``drop`` of its volume at ``t0``: the event that let a daughter into the host."""
+    centre = np.asarray(swollen.get("centroid") or (0, 0, 0), dtype=float)
+    for mother, dets in entries.items():
+        if mother == host:
+            continue
+        at = {int(d["timepoint"]): d for d in dets}
+        before = at.get(t0 - 1) or at.get(t0 - 2)
+        if before is None:
+            continue
+        distance = np.linalg.norm(np.asarray(before.get("centroid") or (0, 0, 0), dtype=float) - centre)
+        if distance * voxel_um > max_distance_um:
+            continue
+        if any(int(entries[k][0]["timepoint"]) in (t0 - 1, t0) for k in children.get(mother, [])):
+            return True
+        if t0 - 1 in at and t0 in at:
+            v0, v1 = float(at[t0 - 1].get("volume_um3") or 0.0), float(at[t0].get("volume_um3") or 0.0)
+            if v0 > 0 and v1 <= drop * v0:
+                return True
+    return False
 
 
 def _established_predecessors(
@@ -679,20 +881,50 @@ class MergeSplitter:
         cover_min: float = SPLIT_COVER_MIN,
         min_piece_voxels: int = 0,
         min_seed_voxels: int = 0,
+        next_seeds: dict[int, dict[int, list[int]]] | None = None,
+        backward_seeds: dict[int, dict[int, tuple[int, list[tuple[int, int]], list[int]]]] | None = None,
+        clean_cut: bool = False,
+        use_gpu: bool = True,
     ) -> None:
         self.plan = {int(tp): {int(k): [int(x) for x in v] for k, v in labels.items()} for tp, labels in plan.items()}
         self.cover_min = cover_min
         self.min_piece_voxels = int(min_piece_voxels)
         self.min_seed_voxels = int(min_seed_voxels)
+        # From :func:`plan_next_frame_seeds`; tried only when the previous frame cannot divide the object.
+        self.next_seeds = {
+            int(tp): {int(k): [int(x) for x in v] for k, v in labels.items()}
+            for tp, labels in (next_seeds or {}).items()
+        }
+        # From :func:`plan_backward_splits`: swollen objects split from the frame they come apart in.
+        self.backward_seeds = backward_seeds or {}
+        # Give back the plane pieces a cut leaves on the wrong side (``fix_plane_bleed`` on the new pieces only).
+        self.clean_cut = clean_cut
+        # Follows the tracking GPU setting: a CPU run keeps the clean cut on the CPU too.
+        self.use_gpu = use_gpu
         self.splits = 0
+        self.next_frame_splits = 0
+        self.backward_splits = 0
         self.skipped = 0
         self._previous_mask: np.ndarray | None = None
         self._pieces_made: list[int] = []
 
-    def apply(self, mask: np.ndarray, timepoint: int) -> np.ndarray:
-        """Return ``mask`` with this timepoint's planned merges split."""
+    def apply(
+        self,
+        mask: np.ndarray,
+        timepoint: int,
+        next_frame: Callable[[], np.ndarray | None] | None = None,
+        frame_ahead: Callable[[int], np.ndarray | None] | None = None,
+    ) -> np.ndarray:
+        """Return ``mask`` with this timepoint's planned merges split.
+
+        ``next_frame`` returns the following frame's mask as read (uncorrected). It is called only for a
+        label with next-frame seeds that the previous frame could not divide; without it, or when it
+        returns None, those labels stay as the previous-frame attempt left them. ``frame_ahead(k)`` returns
+        the mask as read ``k`` frames on, for the backward splits; without it they are not tried.
+        """
         wanted = self.plan.get(int(timepoint))
         made: list[int] = []
+        failed: list[int] = []
         if wanted and self._previous_mask is not None and self._previous_mask.shape == mask.shape:
             next_id = int(mask.max()) + 1
             for label, preds in sorted(wanted.items()):
@@ -707,6 +939,7 @@ class MergeSplitter:
                         if not preds
                         else f"the plan named only {len(preds)} predecessor(s) (2 needed)",
                     )
+                    failed.append(label)
                     continue
                 mask, new_ids = split_label_by_seeds(
                     mask,
@@ -726,8 +959,10 @@ class MergeSplitter:
                     logger.info("T%d: split merged label %d into %s using %s", timepoint, label, new_ids, seeds)
                 else:
                     self.skipped += 1
+                    failed.append(label)
         elif wanted:
             self.skipped += len(wanted)
+            failed.extend(wanted)
             logger.info(
                 "T%d: %d planned split(s) skipped, no usable previous mask (%s)",
                 timepoint,
@@ -736,9 +971,146 @@ class MergeSplitter:
                 if self._previous_mask is None
                 else f"shape changed {self._previous_mask.shape} -> {mask.shape}",
             )
+        mask = self._split_from_next_frame(mask, int(timepoint), failed, next_frame, made)
+        split_forward = set(wanted or ()) - set(failed)
+        mask = self._split_backward(mask, int(timepoint), frame_ahead, made, split_forward)
+        if self.clean_cut and made and isinstance(mask, np.ndarray):  # dense frames; out-of-core frames stay as cut
+            from bfs2.segmentation.plane_bleed import fix_plane_bleed
+
+            mask, _ = fix_plane_bleed(mask, use_gpu=self.use_gpu, only_labels=made)
         self._previous_mask = mask
         self._pieces_made = made
         return mask
 
+    def _split_from_next_frame(
+        self,
+        mask: np.ndarray,
+        timepoint: int,
+        labels: list[int],
+        next_frame: Callable[[], np.ndarray | None] | None,
+        made: list[int],
+    ) -> np.ndarray:
+        """Split the planned labels the previous frame could not divide, seeded by the next frame's nuclei.
+
+        Each label it splits is removed from ``labels``, so the backward split does not try it again.
+        """
+        planned = self.next_seeds.get(timepoint, {})
+        todo = [label for label in labels if label in planned]
+        if not todo:
+            return mask
+        next_mask = next_frame() if next_frame is not None else None
+        if next_mask is None or next_mask.shape != mask.shape:
+            logger.info("T%d: %d next-frame split(s) not tried, no usable next mask", timepoint, len(todo))
+            return mask
+        next_id = int(mask.max()) + 1
+        for label in todo:
+            mask, new_ids = split_label_by_seeds(
+                mask,
+                label,
+                next_mask,
+                planned[label],
+                next_id=next_id,
+                cover_min=self.cover_min,
+                min_piece_voxels=self.min_piece_voxels,
+                timepoint=timepoint,
+            )
+            if new_ids:
+                self.splits += 1
+                self.next_frame_splits += 1
+                self.skipped -= 1
+                labels.remove(label)  # split after all: no backward split for it
+                made.extend(new_ids)
+                next_id = max(new_ids) + 1
+                logger.info(
+                    "T%d: split merged label %d into %s using the NEXT frame's nuclei %s",
+                    timepoint,
+                    label,
+                    new_ids,
+                    planned[label],
+                )
+        return mask
+
+    def _split_backward(
+        self,
+        mask: np.ndarray,
+        timepoint: int,
+        frame_ahead: Callable[[int], np.ndarray | None] | None,
+        made: list[int],
+        split_forward: set[int],
+    ) -> np.ndarray:
+        """Split the swollen objects planned here, seeded from the frame each one comes apart in.
+
+        The seeds are carried back one frame at a time: the frames between are split (as read) with the
+        children, and their pieces seed the frame before, so the two nuclei are followed through the swelling.
+        """
+        planned = {
+            label: v for label, v in self.backward_seeds.get(timepoint, {}).items() if label not in split_forward
+        }
+        if not planned:
+            return mask
+        if frame_ahead is None:
+            logger.info(
+                "T%d: %d backward split(s) not tried, the frames ahead are not available", timepoint, len(planned)
+            )
+            return mask
+        next_id = int(mask.max()) + 1
+        for label, (t1, chain, seeds) in sorted(planned.items()):
+            seed_mask = frame_ahead(t1 - timepoint)
+            pieces = list(seeds)
+            for tp, chained in reversed(chain):
+                if seed_mask is None:
+                    break
+                frame = frame_ahead(tp - timepoint)
+                if frame is None or frame.shape != mask.shape:
+                    seed_mask = None
+                    break
+                frame, new = split_label_by_seeds(
+                    frame,
+                    chained,
+                    seed_mask,
+                    pieces,
+                    next_id=int(frame.max()) + 1,
+                    cover_min=self.cover_min,
+                    min_piece_voxels=self.min_piece_voxels,
+                    timepoint=tp,
+                )
+                if not new:
+                    seed_mask = None
+                    break
+                seed_mask, pieces = frame, new
+            if seed_mask is None or seed_mask.shape != mask.shape:
+                logger.info("T%d: label %d: NOT split backward, the chain to T%d broke", timepoint, label, t1)
+                continue
+            mask, new_ids = split_label_by_seeds(
+                mask,
+                label,
+                seed_mask,
+                pieces,
+                next_id=next_id,
+                cover_min=self.cover_min,
+                min_piece_voxels=self.min_piece_voxels,
+                timepoint=timepoint,
+            )
+            if new_ids:
+                self.splits += 1
+                self.backward_splits += 1
+                made.extend(new_ids)
+                next_id = max(new_ids) + 1
+                logger.info(
+                    "T%d: split swollen label %d into %s, seeded backward from T%d's %s",
+                    timepoint,
+                    label,
+                    new_ids,
+                    t1,
+                    seeds,
+                )
+        return mask
+
     def summary(self) -> dict[str, Any]:
-        return {"planned_timepoints": len(self.plan), "labels_split": self.splits, "skipped": self.skipped}
+        return {
+            "planned_timepoints": len(self.plan),
+            "labels_split": self.splits,
+            "split_from_next_frame": self.next_frame_splits,
+            "split_backward": self.backward_splits,
+            "skipped": self.skipped,
+        }

@@ -1727,7 +1727,13 @@ def _split_targets_for_group(tracks_dir, group_result, group_params, request):
     import numpy as np
 
     from .config.voxel_sampling import resolve_voxel_sampling
-    from .tracking.merge_split import SPLIT_MIN_PIECE_FRACTION, plan_merge_splits
+    from .tracking.merge_split import (
+        SPLIT_MIN_PIECE_FRACTION,
+        SPLIT_NEXT_FRAME_VOLUME_MIN,
+        plan_backward_splits,
+        plan_merge_splits,
+        plan_next_frame_seeds,
+    )
 
     log = _get_logger()
     json_path = _group_tracks_json(tracks_dir, group_result)
@@ -1747,7 +1753,19 @@ def _split_targets_for_group(tracks_dir, group_result, group_params, request):
         own_median_ratio=_own_median_ratio(request),
     )
     events = sum(1 for tp in targets for preds in targets[tp].values() if preds)
-    if not events:
+    backward = (
+        plan_backward_splits(tracks, voxel_um=voxel_xy_um) if getattr(request, "merge_split_backward", False) else {}
+    )
+    if backward:
+        group_params["_merge_split_backward_seeds"] = backward
+        for tp in backward:
+            targets.setdefault(tp, {})  # so the splitter visits the frame
+        log.info(
+            "[merge-split] %d swollen object(s) planned for a backward split over %d timepoint(s)",
+            sum(len(v) for v in backward.values()),
+            len(backward),
+        )
+    if not events and not backward:
         return {}
 
     # A split must not shave a sliver off a nucleus: every piece has to reach a fraction
@@ -1779,6 +1797,21 @@ def _split_targets_for_group(tracks_dir, group_result, group_params, request):
         int(group_params["_merge_split_min_piece_voxels"]),
         int(group_params["_merge_split_min_seed_voxels"]),
     )
+    if getattr(request, "merge_split_next_frame", False):
+        next_seeds = plan_next_frame_seeds(
+            tracks,
+            targets,
+            voxel_um=voxel_xy_um,
+            min_history=int(getattr(request, "merge_split_min_history", 5) or 5),
+            own_median_ratio=_own_median_ratio(request),
+        )
+        group_params["_merge_split_next_seeds"] = next_seeds
+        log.info(
+            "[merge-split] %d planned object(s) may fall back to the next frame's nuclei (merged volume >= %.1fx "
+            "their usual volumes)",
+            sum(len(v) for v in next_seeds.values()),
+            SPLIT_NEXT_FRAME_VOLUME_MIN,
+        )
     return targets
 
 
@@ -2325,6 +2358,8 @@ def run_tracking(
                     "track_division_birth_order": getattr(request, "division_birth_order", False),
                     "track_sister_refusion_max_frames": getattr(request, "sister_refusion_max_frames", 1),
                     "track_reclaim_stolen_daughters": getattr(request, "reclaim_stolen_daughters", False),
+                    "track_merge_hidden_max_frames": getattr(request, "merge_hidden_max_frames", 2),
+                    "track_merge_hidden_newborn_daughters": getattr(request, "merge_hidden_newborn_daughters", False),
                     # Contiguous track-id renumbering (orchestrator reads track_compact_ids)
                     "track_compact_ids": getattr(request, "compact_ids", False),
                     # Post-filtering
@@ -2338,6 +2373,8 @@ def run_tracking(
                     # stage that silently never runs in either surface.
                     "track_fragment_rejoin": getattr(request, "fragment_rejoin", False),
                     "track_merge_split": getattr(request, "merge_split", False),
+                    "track_merge_split_clean_cut": getattr(request, "merge_split_clean_cut", False),
+                    "track_write_corrected_masks": getattr(request, "write_corrected_masks", False),
                     "track_mitotic_resplit": getattr(request, "mitotic_resplit", False),
                     "track_lineage_override_csv": override_csv,
                     "track_merge_split_min_history": getattr(request, "merge_split_min_history", 5),

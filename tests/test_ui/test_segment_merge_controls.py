@@ -33,3 +33,16 @@ def test_render_input_model_settings_shows_merge_controls_when_nuclei_run(tmp_pa
     number_labels = [n.label for n in at.number_input]
     assert "Drop objects below (um^3)" in number_labels
     assert "Merge pairs summing below (um^3)" in number_labels
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("enabled", [False, True])
+def test_membrane_folder_input_follows_the_mitotic_correction_checkbox(tmp_path, monkeypatch, enabled):
+    monkeypatch.chdir(tmp_path)
+    at = AppTest.from_function(_app, default_timeout=120)
+    at.session_state["params"] = {"seg_run_nuclei": "True", "seg_mitotic_correction": str(enabled)}
+    at.run()
+
+    assert not at.exception, at.exception
+    labels = [t.label for t in at.text_input]
+    assert ("Membrane folder for mitotic correction (optional)" in labels) is enabled

@@ -469,6 +469,41 @@ def test_answering_claudes_question_sends_the_learning_instruction(router, monke
     assert second.index("Learning from the user") < second.index("The user wrote:")
 
 
+def test_the_prompt_carries_a_recipes_guidance_after_the_notes_only_when_it_has_some(router, tmp_path, monkeypatch):
+    from bfs2.config.params_io import update_params_in_csv
+    from bfs2.ui.assistant.router import MAX_GUIDANCE_PROMPT_CHARS, build_prompt
+
+    monkeypatch.setenv("BFS_MEMORY_DIR", str(tmp_path / "memory"))
+    library = tmp_path / "library"
+    monkeypatch.setenv("BFS_RECIPE_LIBRARY", str(library))
+    lessons = ["Check the masks in XZ."] + [f"Lesson {i}: " + "x" * 480 for i in range(10)]
+    for recipe_id, guidance in (("plain", []), ("taught", lessons)):
+        (library / recipe_id).mkdir(parents=True)
+        descriptor = {"name": recipe_id, "status": "draft", "guidance": guidance}
+        (library / recipe_id / "recipe.json").write_text(json.dumps(descriptor), encoding="utf-8")
+    own = tmp_path / "memory" / "recipes" / "own.json"  # a user's own recipe, edited to hold guidance
+    own.parent.mkdir(parents=True)
+    own.write_text(
+        json.dumps({"recipe_id": "own", "status": "candidate", "source": "shipped", "guidance": lessons}),
+        encoding="utf-8",
+    )
+    request = {"id": "r1", "text": "hello"}
+
+    def prompt_for(recipe_id: str) -> str:
+        update_params_in_csv(router.session.params_csv, {"recipe_id": recipe_id})
+        return build_prompt(request, router.session)
+
+    for recipe_id in ("", "plain", "gone", "own"):
+        prompt = prompt_for(recipe_id)
+        assert "Guidance for" not in prompt and f"came from: {recipe_id or 'none'}" in prompt, recipe_id
+    prompt = prompt_for("taught")
+    start = prompt.index("Guidance for taught")
+    assert prompt.index("Notes from earlier sessions") < start < prompt.index("The user wrote:")
+    block = prompt[start : prompt.index("The user wrote:")]
+    assert "- Check the masks in XZ." in block and "Lesson 5:" in block and "Lesson 6:" not in block
+    assert "4 more left out for length" in block and len(block) < MAX_GUIDANCE_PROMPT_CHARS + 300
+
+
 def test_notes_that_cannot_be_read_do_not_fail_the_reply(router, monkeypatch, caplog):
     from bfs2.ui.assistant import router as router_mod
 

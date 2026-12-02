@@ -182,6 +182,10 @@ _TUNING_CSV_FIXTURE: dict[str, str] = {
     "track_merge_split": "TRUE",
     "track_merge_split_min_history": "7",
     "track_merge_split_min_own_median": "1.6",
+    "track_merge_split_next_frame": "TRUE",
+    "track_merge_split_backward": "TRUE",
+    "track_merge_split_clean_cut": "TRUE",
+    "track_write_corrected_masks": "TRUE",
     "track_mitotic_resplit": "TRUE",
     "track_mitotic_resplit_image_folder": "/tmp/mitotic",
     "track_lineage_override_csv": "/tmp/curated/object_id_to_track_id.csv",
@@ -208,6 +212,8 @@ _TUNING_CSV_FIXTURE: dict[str, str] = {
     "track_division_birth_order": "TRUE",
     "track_sister_refusion_max_frames": "10",
     "track_reclaim_stolen_daughters": "TRUE",
+    "track_merge_hidden_max_frames": "7",
+    "track_merge_hidden_newborn_daughters": "TRUE",
     "track_compact_ids": "TRUE",
 }
 

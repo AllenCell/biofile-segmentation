@@ -122,6 +122,8 @@ _TRACKING_TUNING_PARAMS: tuple[tuple[str, str, Any], ...] = (
     ("division_birth_order", "track_division_birth_order", False),
     ("sister_refusion_max_frames", "track_sister_refusion_max_frames", 1),
     ("reclaim_stolen_daughters", "track_reclaim_stolen_daughters", False),
+    ("merge_hidden_max_frames", "track_merge_hidden_max_frames", 2),
+    ("merge_hidden_newborn_daughters", "track_merge_hidden_newborn_daughters", False),
     ("compact_ids", "track_compact_ids", False),
     # Corrective second passes. These were mapped in params_to_tracking_request (the
     # `bfs batch` path) but NOT in the GUI track page, which builds its request inline
@@ -137,6 +139,10 @@ _TRACKING_TUNING_PARAMS: tuple[tuple[str, str, Any], ...] = (
     ("merge_split", "track_merge_split", False),
     ("merge_split_min_history", "track_merge_split_min_history", 5),
     ("merge_split_min_own_median", "track_merge_split_min_own_median", 1.4),
+    ("merge_split_next_frame", "track_merge_split_next_frame", False),
+    ("merge_split_backward", "track_merge_split_backward", False),
+    ("merge_split_clean_cut", "track_merge_split_clean_cut", False),
+    ("write_corrected_masks", "track_write_corrected_masks", False),
     ("mitotic_resplit", "track_mitotic_resplit", False),
     ("mitotic_resplit_image_folder", "track_mitotic_resplit_image_folder", ""),
     ("lineage_override_csv", "track_lineage_override_csv", ""),
@@ -867,6 +873,8 @@ def params_to_tracking_request(
         division_birth_order=_get_param(params, "track_division_birth_order", False),
         sister_refusion_max_frames=_get_int_param(params, "track_sister_refusion_max_frames", 1),
         reclaim_stolen_daughters=_get_param(params, "track_reclaim_stolen_daughters", False),
+        merge_hidden_max_frames=_get_int_param(params, "track_merge_hidden_max_frames", 2),
+        merge_hidden_newborn_daughters=_get_param(params, "track_merge_hidden_newborn_daughters", False),
         compact_ids=_get_param(params, "track_compact_ids", False),
         # Post-filtering (Post-Filtering tab). cli.py forwards these 10 keys into
         # the TrackingRequest already; the adapter path (params_to_pipeline_request)
@@ -929,6 +937,10 @@ def params_to_tracking_request(
         # guard is meant to be disabled. Non-finite values are normalised at the consumer,
         # which also covers a TrackingRequest built directly.
         merge_split_min_own_median=float(_get_param(params, "track_merge_split_min_own_median", 1.4)),
+        merge_split_next_frame=_get_param(params, "track_merge_split_next_frame", False),
+        merge_split_backward=_get_param(params, "track_merge_split_backward", False),
+        merge_split_clean_cut=_get_param(params, "track_merge_split_clean_cut", False),
+        write_corrected_masks=_get_param(params, "track_write_corrected_masks", False),
         mitotic_resplit=_get_param(params, "track_mitotic_resplit", False),
         mitotic_resplit_image_folder=str(_get_param(params, "track_mitotic_resplit_image_folder", "") or ""),
         lineage_override_csv=str(_get_param(params, "track_lineage_override_csv", "") or ""),

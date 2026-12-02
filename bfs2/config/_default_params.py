@@ -2556,6 +2556,44 @@ DEFAULT_PARAMS = [
         "Description": "Maximum fragment size (percent of parent) to merge",
     },
     {
+        "Parameter": "seg_fix_plane_bleed",
+        "Value": "false",
+        "Stage": "segment",
+        "Description": (
+            "Give voxels Cellpose's 3-D flows carried into a neighbouring nucleus back to it, one z-plane at a "
+            "time (segmentation/plane_bleed.fix_plane_bleed). A plane piece goes to the nucleus it mostly "
+            "touches when it is small for its own label or a concave crescent pressed into a convex "
+            "neighbour. Runs on nuclei before fragment merge and harmonization, with or without cells; "
+            "refused by the out-of-core path."
+        ),
+    },
+    {
+        "Parameter": "seg_mitotic_correction",
+        "Value": "false",
+        "Stage": "segment",
+        "Description": (
+            "Repair the nuclei masks of strongly anisotropic data (e.g. 2 um planes at 0.26 um pixels) before "
+            "tracking (segmentation/mitotic_correction.py): join a mitotic figure's pieces, give flow-bleed plane "
+            "pieces back (includes seg_fix_plane_bleed), join a nucleus cut into pieces, split two nuclei stacked "
+            "in z, and re-cut boundaries along the nucleus's own curve. With "
+            "seg_mitotic_correction_membrane_dir it also moves seams onto the membrane and splits labels holding "
+            "two cells. Fitted on a mouse organoid; leave off for data that segments cleanly. CPU; needs the "
+            "nuclei intensity volume; refused by the out-of-core path."
+        ),
+    },
+    {
+        "Parameter": "seg_mitotic_correction_membrane_dir",
+        "Value": "",
+        "Stage": "segment",
+        "Description": (
+            "Folder of membrane-channel volumes (e.g. denoised CAAX) for seg_mitotic_correction, one per "
+            "timepoint, named like the nuclei input with _C<nuclei_channel_index>_ replaced by "
+            "_C<cyto_channel_index>_. A relative folder is read from the nuclei input's own folder, so '.' "
+            "is this run's own denoised membrane channel (denoise both channels). Blank = run only the steps "
+            "that need no membrane."
+        ),
+    },
+    {
         "Parameter": "seg_merge_fragments",
         "Value": "false",
         "Stage": "segment",
@@ -2854,6 +2892,54 @@ DEFAULT_PARAMS = [
             "the dip. On the AICS61 series that shape was every reviewer-confirmed false split (0.87-1.24x "
             "their own median, against 1.57-2.68x for every confirmed split). Lower it and those return; "
             "raise it past about 1.5 and real fusions start being refused. 0 disables the guard."
+        ),
+    },
+    {
+        "Parameter": "track_merge_split_next_frame",
+        "Value": "false",
+        "Stage": "track",
+        "Description": (
+            "When the previous frame cannot divide a planned merge (its nuclei are already fused there, or "
+            "were cut short by an earlier split), divide it with the NEXT frame's two nuclei instead -- only "
+            "if the merged object holds at least 0.9x their usual volumes together (volume conservation) "
+            "and neither is itself oversized in that frame. Needs track_merge_split. On a 600-frame mouse "
+            "organoid series it split 14 of 88 merges the previous frame could not: 12 two-nucleus merges "
+            "and 2 newborn sisters still fused at birth, and refused every single-nucleus case."
+        ),
+    },
+    {
+        "Parameter": "track_merge_split_backward",
+        "Value": "false",
+        "Stage": "track",
+        "Description": (
+            "When a neighbour swells by a nucleus for up to 3 frames and then divides into its own size plus that "
+            "nucleus, split the swollen frames backward from the frame it comes apart in, so a newborn daughter "
+            "that fused into it keeps a mask of her own. Only when the swelling begins as a nucleus beside it "
+            "divides. Needs track_merge_split. On the Liberali mouse organoid (v5 fine-tune + "
+            "seg_mitotic_correction) it raised the gold divisions found T13-T272 from 20/26 with 8 false to 21/26 "
+            "with 7 false, held out unchanged (14/15, 8 false)."
+        ),
+    },
+    {
+        "Parameter": "track_merge_split_clean_cut",
+        "Value": "false",
+        "Stage": "track",
+        "Description": (
+            "After a merge split, give the plane pieces its cut leaves on the wrong side back to the "
+            "nucleus they touch (the plane-bleed rule of seg_fix_plane_bleed, applied to the new pieces "
+            "only). Needs track_merge_split; dense frames only."
+        ),
+    },
+    {
+        "Parameter": "track_write_corrected_masks",
+        "Value": "false",
+        "Stage": "track",
+        "Description": (
+            "Also write the segmentation masks AFTER the tracking corrections (bead removal, mitotic "
+            "resplit, fragment merge and rejoin, merge splits), keeping segmentation label ids, to "
+            "segmented/<segmentation folder>_corrected/<position>/<stem>_cp_masks.tif. The original "
+            "Cellpose masks are never overwritten; point features or harmonization at the corrected "
+            "folder to use them. Written only when a corrective pass runs."
         ),
     },
     {
@@ -3823,6 +3909,24 @@ DEFAULT_PARAMS = [
         "Description": (
             "Mitosis repair: when a neighbour that kept its own size took a dividing mother's second "
             "daughter, give the daughter back, so the mother divides and no daughter keeps her id"
+        ),
+    },
+    {
+        "Parameter": "track_merge_hidden_max_frames",
+        "Value": "2",
+        "Stage": "track",
+        "Description": (
+            "Merge-hidden rejoin: a nucleus the segmentation fused into a neighbour for up to this many "
+            "frames gets its own track back when it re-emerges. The Liberali mouse organoid needs 10"
+        ),
+    },
+    {
+        "Parameter": "track_merge_hidden_newborn_daughters",
+        "Value": "False",
+        "Stage": "track",
+        "Description": (
+            "Merge-hidden rejoin: also give a newborn daughter that fused into a neighbour her own track "
+            "back when the neighbour comes apart, so her mother's division is kept"
         ),
     },
     # Tracking - I/O and Output

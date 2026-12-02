@@ -932,7 +932,8 @@ bfs recipes prepare 40x-spinning-disk-seg-track my-40x        # project + file l
 
 Guide authors also use `bfs recipes draft <guide> --uris s3://...` (start a draft from the
 guide's starter preset) and `bfs recipes export <recipe> --as-id <guide>` (ship a recipe
-they validated, with its evidence). Both write into the `bfs2/recipe_library` of the
+they validated, with its evidence; `--notes-from <project>` adds that project's notes to the
+guidance the assistant follows). Both write into the `bfs2/recipe_library` of the
 checkout that is imported. `bfs assistant_mcp --project <folder>` serves the Claude
 window's tools over stdio for a Claude Code session. See
 [the Claude assistant](claude-assistant.md#recipes-shipped-with-bfs2).

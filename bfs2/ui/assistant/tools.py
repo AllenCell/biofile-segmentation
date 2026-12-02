@@ -50,6 +50,7 @@ from bfs2.recipes import (
     params_digest,
     qc_failures,
     recipe_differences,
+    shipped_guidance,
 )
 from bfs2.ui.streamlit_app.background_jobs import (
     JobAlreadyRunning,
@@ -1839,7 +1840,7 @@ class AssistantTools:
     # ------------------------------------------------------------------ memory
     @structured_errors
     def bfs_find_recipe(self, path: str | None = None, scene: int | None = None) -> dict[str, Any]:
-        """Look up recipes saved in earlier sessions for this data. Fingerprints the input from its metadata (channel count and names, voxel size, stack shape, frame interval; no pixels are read) and returns matching recipes best first. Each has a confidence (strong: the same kind of data within tolerance; weak: the same channel count, with each difference listed), its status (candidate or validated), run counts from the run log, and any environment change since it last ran. Also returns settings recorded as known-bad for this kind of data. Call this before optimizing new data."""
+        """Look up recipes saved in earlier sessions for this data. Fingerprints the input from its metadata (channel count and names, voxel size, stack shape, frame interval; no pixels are read) and returns matching recipes best first. Each has a confidence (strong: the same kind of data within tolerance; weak: the same channel count, with each difference listed), its status (candidate or validated), run counts from the run log, any environment change since it last ran, and a shipped recipe's guidance from its author. Also returns settings recorded as known-bad for this kind of data. Call this before optimizing new data."""
         store = MemoryStore()
         fingerprint = self._fingerprint(path, scene)
         matches = store.match(fingerprint)
@@ -1862,7 +1863,7 @@ class AssistantTools:
 
     @structured_errors
     def bfs_get_recipe(self, recipe_id: str) -> dict[str, Any]:
-        """A saved recipe in full: fingerprint, notes, status, run counts, environment changes since it last ran, and each setting it would change in the current parameters."""
+        """A saved recipe in full: fingerprint, notes, a shipped recipe's guidance, status, run counts, environment changes since it last ran, and each setting it would change in the current parameters."""
         store = MemoryStore()
         recipe = store.get_recipe(recipe_id)
         stats = store.validation(recipe)
@@ -1870,7 +1871,7 @@ class AssistantTools:
         differences = recipe_differences(store.recipe_params(recipe_id), self.session.current_params())
         return {
             "ok": True,
-            "recipe": recipe,
+            "recipe": {**recipe, "guidance": shipped_guidance(recipe)},
             "validation": stats,
             "environment_changes": changes,
             "warning": env_warning(changes),

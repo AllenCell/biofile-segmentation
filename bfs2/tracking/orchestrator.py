@@ -878,6 +878,17 @@ def _apply_lineage_override(
     return report
 
 
+def corrected_mask_path(file_path: str | Path) -> Path:
+    """Where ``track_write_corrected_masks`` writes a frame: beside its segmentation folder, with ``_corrected``.
+
+    ``segmented/<folder>/<position>/<stem>_cp_masks.tif`` -> ``segmented/<folder>_corrected/<position>/<same name>``,
+    so the original Cellpose masks are never overwritten and the copy can be picked like any mask set.
+    """
+    path = Path(file_path)
+    folder = path.parent.parent
+    return folder.with_name(f"{folder.name}_corrected") / path.parent.name / path.name
+
+
 def process_position_group(
     position_key: tuple[str, str],
     file_list: list[tuple[str, int]],
@@ -1383,6 +1394,10 @@ def process_position_group(
             split_targets,
             min_piece_voxels=int(params.get("_merge_split_min_piece_voxels", 0) or 0),
             min_seed_voxels=int(params.get("_merge_split_min_seed_voxels", 0) or 0),
+            next_seeds=params.get("_merge_split_next_seeds") or None,
+            backward_seeds=params.get("_merge_split_backward_seeds") or None,
+            clean_cut=_coerce_bool(params.get("track_merge_split_clean_cut", False)),
+            use_gpu=gpu_device is not None,
         )
 
     # The bead planner's per-label intensity percentiles, taken from each frame while it is in
@@ -1444,15 +1459,49 @@ def process_position_group(
         or bool(fragment_targets)
     )
 
+    # The segmentation masks after the corrections, in segmentation ids, beside the originals
+    # (track_write_corrected_masks): segmented/<folder>_corrected/<position>/<stem>_cp_masks.tif.
+    corrected_writer = None
+    corrected_written = 0
+    corrected_dirs: set[Path] = set()
+    corrected_errors: list[str] = []
+    corrected_sources: set[str] = set()  # frames handed to the corrected writer
+    if _coerce_bool(params.get("track_write_corrected_masks", False)) and needs_dense and write_outputs:
+        if track_ooc:
+            logger.warning("track_write_corrected_masks: not written by the out-of-core tracker; skipping")
+        else:
+            from bfs2.utils.tiff_writer import AsyncTiffWriter
+
+            corrected_writer = AsyncTiffWriter(max_workers=2, compression=str(params.get("mask_compression", "zstd")))
+
+    def _write_corrected(file_path: str, mask) -> None:
+        # An optional export: a failure here is recorded (INCOMPLETE.txt below) and must not fail the frame.
+        nonlocal corrected_written
+        if corrected_writer is None:
+            return
+        target = corrected_mask_path(file_path)
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            corrected_dirs.add(target.parent)
+            # minisblack: a stack of <= 4 planes would otherwise be saved as one RGB(A) page
+            corrected_writer.write(target, np.asarray(mask), photometric="minisblack")
+            corrected_written += 1
+            corrected_sources.add(file_path)
+        except Exception as e:
+            logger.error(f"Corrected-mask export failed for {target.name}: {e}")
+            corrected_errors.append(f"{target.name}: {e}")
+
     def _frame_array(mask):
         return mask if isinstance(mask, LazyLabels) else np.asarray(mask)
 
-    def _correct(mask, timepoint: int):
+    def _correct(mask, timepoint: int, next_frame=None, frame_ahead=None):
         """The corrective passes on one frame, in order: bead erase, mitotic resplit, fragment merge, rejoin,
         merge split.
 
         ``mask`` is the dense frame, or out of core a ``LazyLabels`` one; each pass returns a new frame
-        when it changes it, so an unchanged frame is the object it was given.
+        when it changes it, so an unchanged frame is the object it was given. ``next_frame`` returns the
+        following frame's mask as read, for merge splits seeded by the next frame, and ``frame_ahead(k)`` the
+        mask k frames on, for its backward splits (both None out of core).
         """
         # Fiducial beads, erased IN MEMORY before anything else looks at the frame.
         # Only whole tracks that stayed bright and small are listed; see
@@ -1502,7 +1551,8 @@ def process_position_group(
         # read once. It runs AFTER fragment correction: pieces belong back on
         # their nucleus before we ask which nuclei a merged object contains.
         if splitter is not None:
-            mask = splitter.apply(_frame_array(mask), timepoint)
+            with bind_gpu_device(gpu_device):
+                mask = splitter.apply(_frame_array(mask), timepoint, next_frame=next_frame, frame_ahead=frame_ahead)
         return mask
 
     # The last frame the tracker took, as (timepoint, FrameTables): the next frame is scanned with it.
@@ -1595,6 +1645,7 @@ def process_position_group(
             else read_frame(path).sparse
         )
 
+    file_index = {int(tp): j for j, (_, tp) in enumerate(file_list)}
     for i, (file_path, timepoint) in enumerate(file_list):
         if progress_callback:
             try:
@@ -1633,7 +1684,24 @@ def process_position_group(
                     # the pages holding foreground are ever written (SparseLabels.dense).
                     mask = read_as = fr.sparse.dense()
 
-                    mask = _correct(mask, timepoint)
+                    def _next_frame(i=i):
+                        following = prefetched.get(i + 1)
+                        read = following.result() if following is not None else None
+                        return read.sparse.dense() if read is not None else None
+
+                    def _frame_ahead(k, i=i, timepoint=timepoint):
+                        # The mask as read k frames on, for the merge split's backward seeds. Found by
+                        # timepoint, not list position, so a gap in the series cannot hand over another frame.
+                        j = file_index.get(timepoint + k)
+                        if j is None:
+                            return None
+                        if j == i + 1:
+                            return _next_frame()
+                        read = _read_frame(file_list[j][0])
+                        return read.sparse.dense() if read is not None else None
+
+                    mask = _correct(mask, timepoint, next_frame=_next_frame, frame_ahead=_frame_ahead)
+                    _write_corrected(file_path, mask)
 
                     # Each pass copies the frame before it changes it, so a frame they left alone is
                     # still the array it was read as, and its foreground is the one read.
@@ -1751,11 +1819,12 @@ def process_position_group(
                 # An input out-of-core tracking cannot take: the run fails, not one frame. The prefetched
                 # scan is stopped and the queued tracked-mask writes drained before the error leaves.
                 prefetch_pool.shutdown(wait=True, cancel_futures=True)
-                if mask_writer is not None:
-                    try:
-                        mask_writer.close()
-                    except Exception as close_exc:
-                        logger.error(f"Tracked-mask writing failed while draining the writer: {close_exc}")
+                for writer in (mask_writer, corrected_writer):
+                    if writer is not None:
+                        try:
+                            writer.close()
+                        except Exception as close_exc:
+                            logger.error(f"Mask writing failed while draining the writer: {close_exc}")
                 raise
             failed_timepoints.append(timepoint)
             logger.error(
@@ -1845,6 +1914,36 @@ def process_position_group(
     # *_tracked.tif series is partial — record that so the steps that read the masks
     # back can skip rather than operate on incomplete data. (The loop and flush are
     # each fully try-guarded, so this drain always runs and the writer never leaks.)
+    if corrected_writer is not None:
+        try:
+            corrected_writer.close()
+            logger.info(f"Wrote {corrected_written} corrected segmentation mask(s) (track_write_corrected_masks)")
+        except Exception as e:
+            logger.error(f"Corrected-mask writing failed while draining the writer: {e}")
+            corrected_errors.append(f"writer: {e}")
+        # A frame that failed before export never reached the corrected writer.
+        corrected_missing = corrected_errors + [
+            f"T{tp}: frame failed before export" for path, tp in file_list if path not in corrected_sources
+        ]
+        if corrected_missing:
+            # Leave a marker so nothing downstream reads a partial corrected series as complete.
+            for folder in corrected_dirs:
+                try:
+                    (folder / "INCOMPLETE.txt").write_text(
+                        "track_write_corrected_masks did not finish; this folder is missing frames:\n"
+                        + "\n".join(corrected_missing[:50])
+                        + "\n",
+                        encoding="utf-8",
+                    )
+                except OSError as e:
+                    logger.error(f"Could not mark {folder} as incomplete: {e}")
+        else:
+            # A complete rerun into the same folder must not keep an earlier run's marker.
+            for folder in corrected_dirs:
+                try:
+                    (folder / "INCOMPLETE.txt").unlink(missing_ok=True)
+                except OSError as e:
+                    logger.error(f"Could not clear the stale incomplete marker in {folder}: {e}")
     tracked_masks_complete = not mask_writer_failed
     if mask_writer is not None:
         try:
@@ -2079,6 +2178,8 @@ def process_position_group(
                             float(params.get("voxel_z_um")) if params.get("voxel_z_um") not in (None, "") else None
                         ),
                         moved_timepoints=rejoin_moved,
+                        max_frames=_flt_int("track_merge_hidden_max_frames", 2),
+                        newborn_daughters=_flt_bool("track_merge_hidden_newborn_daughters", False),
                     )
                     if rejoined and writes_tracked_masks:
                         _defer_relabel(rejoined, rejoin_moved)

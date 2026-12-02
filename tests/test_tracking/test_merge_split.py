@@ -307,7 +307,13 @@ def test_splitter_skips_when_it_has_no_previous_frame():
     out = splitter.apply(current, 108)
 
     assert np.array_equal(out, current)
-    assert splitter.summary() == {"planned_timepoints": 1, "labels_split": 0, "skipped": 1}
+    assert splitter.summary() == {
+        "planned_timepoints": 1,
+        "labels_split": 0,
+        "split_from_next_frame": 0,
+        "split_backward": 0,
+        "skipped": 1,
+    }
 
 
 @pytest.mark.unit
@@ -655,3 +661,160 @@ def test_a_fully_covered_object_still_splits():
     _, new_ids = split_label_by_seeds(mask, 7, previous, [1, 2], next_id=100, min_piece_voxels=0)
 
     assert len(new_ids) == 2
+
+
+# --- Next-frame seeds: a merge the previous frame cannot divide, divided by the frame after it ---
+
+
+def _merge_then_separate(merged_volume=1600.0, b_after=800.0):
+    """Tracks 1 and 2 separate for T100-T107, fused into label 1 at T108, separate again at T109."""
+    a = _track(1, 100, [800] * 8, centroid=(10.0, 10.0, 8.0))
+    a.append({"timepoint": 108, "label_id": 1, "volume_um3": merged_volume, "centroid": [10.0, 10.0, 11.0]})
+    a.append({"timepoint": 109, "label_id": 1, "volume_um3": 800.0, "centroid": [10.0, 10.0, 8.0]})
+    a += _track(1, 110, [800] * 4, centroid=(10.0, 10.0, 8.0))
+    b = _track(2, 100, [800] * 8, centroid=(10.0, 10.0, 14.0))
+    b.append({"timepoint": 109, "label_id": 2, "volume_um3": b_after, "centroid": [10.0, 10.0, 14.0]})
+    b += _track(2, 110, [800] * 4, centroid=(10.0, 10.0, 14.0))
+    bystanders = {str(10 + i): _track(10 + i, 100, [800] * 14, centroid=(40.0, 40.0, 40.0)) for i in range(4)}
+    return {"1": a, "2": b, **bystanders}
+
+
+@pytest.mark.unit
+def test_next_frame_seeds_are_planned_when_the_merge_conserves_their_volume():
+    from bfs2.tracking.merge_split import plan_next_frame_seeds
+
+    tracks = _merge_then_separate()
+    plan = plan_merge_splits(tracks, voxel_um=1.0)
+    assert 1 in plan.get(108, {})
+
+    assert plan_next_frame_seeds(tracks, plan, voxel_um=1.0) == {108: {1: [1, 2]}}
+
+
+@pytest.mark.unit
+def test_next_frame_seeds_are_refused_when_the_merge_is_too_small_for_both():
+    from bfs2.tracking.merge_split import plan_next_frame_seeds
+
+    tracks = _merge_then_separate(merged_volume=1300.0)  # 0.81x of 800 + 800
+    plan = plan_merge_splits(tracks, voxel_um=1.0)
+    assert 1 in plan.get(108, {}), "the merge itself is still planned"
+
+    assert plan_next_frame_seeds(tracks, plan, voxel_um=1.0) == {}
+
+
+@pytest.mark.unit
+def test_a_successor_still_oversized_in_the_next_frame_cannot_seed():
+    from bfs2.tracking.merge_split import plan_next_frame_seeds
+
+    tracks = _merge_then_separate(b_after=1600.0)  # 2 is itself a merge at T109
+    plan = plan_merge_splits(tracks, voxel_um=1.0)
+
+    assert plan_next_frame_seeds(tracks, plan, voxel_um=1.0) == {}
+
+
+def _fused_before_separate_after():
+    """The previous frame already fused (only label 1, over both nuclei); the next frame has 3 and 4 apart."""
+    previous, current = _frames()
+    previous[previous == 2] = 1
+    following = np.zeros_like(current)
+    following[2:6, 2:6, 3:9] = 3
+    following[2:6, 2:6, 11:17] = 4
+    return previous, current, following
+
+
+@pytest.mark.unit
+def test_splitter_falls_back_to_the_next_frame_when_the_previous_one_cannot_divide():
+    previous, current, following = _fused_before_separate_after()
+    splitter = MergeSplitter({108: {7: [1, 2]}}, next_seeds={108: {7: [3, 4]}})
+
+    splitter.apply(previous, 107)
+    out = splitter.apply(current.copy(), 108, next_frame=lambda: following)
+
+    assert 7 not in np.unique(out) and len([x for x in np.unique(out) if x]) == 2
+    piece_left = out[2, 2, 3]
+    left, right = out == piece_left, (out > 0) & (out != piece_left)
+    assert (left[following == 3]).all() and not (left[following == 4]).any(), "each piece holds its own seed"
+    assert (right[following == 4]).all() and not (right[following == 3]).any()
+    assert splitter.summary() == {
+        "planned_timepoints": 1,
+        "labels_split": 1,
+        "split_from_next_frame": 1,
+        "split_backward": 0,
+        "skipped": 0,
+    }
+
+
+@pytest.mark.unit
+def test_without_the_next_frame_the_merge_stays_and_says_so(caplog):
+    previous, current, _ = _fused_before_separate_after()
+    splitter = MergeSplitter({108: {7: [1, 2]}}, next_seeds={108: {7: [3, 4]}})
+    splitter.apply(previous, 107)
+
+    with caplog.at_level("INFO", logger="bfs2.tracking.merge_split"):
+        out = splitter.apply(current.copy(), 108)
+
+    assert np.array_equal(out, current)
+    assert splitter.summary()["skipped"] == 1
+    assert "next-frame split(s) not tried, no usable next mask" in caplog.text
+
+
+@pytest.mark.unit
+def test_the_next_frame_is_read_only_when_a_fallback_needs_it():
+    previous, current = _frames()
+    calls = []
+    splitter = MergeSplitter({108: {7: [1, 2]}}, next_seeds={108: {7: [3, 4]}})
+    splitter.apply(previous, 107)
+
+    splitter.apply(current.copy(), 108, next_frame=lambda: calls.append(1))
+
+    assert calls == [], "the previous frame divided it, so the next frame was never read"
+
+
+@pytest.mark.unit
+def test_clean_cut_tidies_only_the_new_pieces(monkeypatch):
+    import bfs2.segmentation.plane_bleed as pb
+
+    seen = []
+
+    def fake(mask, use_gpu=True, only_labels=None):
+        seen.append(sorted(only_labels))
+        return mask, pb.PlaneBleedAudit()
+
+    monkeypatch.setattr(pb, "fix_plane_bleed", fake)
+    previous, current = _frames()
+    splitter = MergeSplitter({108: {7: [1, 2]}}, clean_cut=True)
+    splitter.apply(previous, 107)
+
+    splitter.apply(current.copy(), 108)
+
+    assert seen == [[8, 9]], "only the two pieces the split made"
+
+
+@pytest.mark.unit
+def test_clean_cut_stays_on_the_cpu_when_tracking_does(monkeypatch):
+    import bfs2.segmentation.plane_bleed as pb
+
+    seen = []
+
+    def fake(mask, use_gpu=True, only_labels=None):
+        seen.append(use_gpu)
+        return mask, pb.PlaneBleedAudit()
+
+    monkeypatch.setattr(pb, "fix_plane_bleed", fake)
+    previous, current = _frames()
+    splitter = MergeSplitter({108: {7: [1, 2]}}, clean_cut=True, use_gpu=False)
+    splitter.apply(previous, 107)
+
+    splitter.apply(current.copy(), 108)
+
+    assert seen == [False]
+
+
+@pytest.mark.unit
+def test_a_disabled_own_median_guard_does_not_block_next_frame_seeds():
+    """track_merge_split_min_own_median = 0 means "disabled"; here it is an upper bound, so 0 must lift it."""
+    from bfs2.tracking.merge_split import plan_next_frame_seeds
+
+    tracks = _merge_then_separate(b_after=1600.0)  # oversized at T109: refused while the guard is on
+    plan = plan_merge_splits(tracks, voxel_um=1.0)
+
+    assert plan_next_frame_seeds(tracks, plan, voxel_um=1.0, own_median_ratio=0.0) == {108: {1: [1, 2]}}

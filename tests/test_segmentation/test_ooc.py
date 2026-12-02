@@ -937,6 +937,8 @@ def test_check_supported_accepts_the_study_configs():
         ({"enable_merged": True}, "merged-nuclei"),
         ({"fix_fragments_after": True}, "fragment fixing"),
         ({"reject_hot_specks": True}, "hot-speck rejection"),
+        ({"fix_plane_bleed": True}, "seg_fix_plane_bleed"),
+        ({"mitotic_correction": True}, "seg_mitotic_correction"),
         ({"save_preprocess_crops": True}, "debug crops"),
         ({"multi_roi_enable": True}, "single-ROI"),
         ({"cell": _CELL, "boundary_mode": "shave"}, "boundary mode 'shave'"),
