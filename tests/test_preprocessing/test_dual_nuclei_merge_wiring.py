@@ -10,7 +10,7 @@ import pytest
 import tifffile
 
 from bfs2.config.params_io import (
-    dual_nuclei_configured,
+    dual_nuclei_channels,
     resolve_merged_nuclei_channel_index,
 )
 from bfs2.preprocessing import orchestrator
@@ -43,13 +43,17 @@ def _write_scene(scene_dir: Path, channels: tuple[int, ...], n_timepoints: int =
 
 
 @pytest.mark.unit
-def test_dual_nuclei_configured_requires_two_distinct_channels() -> None:
+def test_dual_nuclei_channels_requires_two_distinct_channels() -> None:
     """Merge flag alone is not enough — both nuclei channels must be set and differ."""
-    assert dual_nuclei_configured(_dual_params()) is True
-    assert dual_nuclei_configured(_dual_params(nuclei_merge_enabled="False")) is False
-    assert dual_nuclei_configured(_dual_params(nuclei_channel_index_secondary="-1")) is False
-    assert dual_nuclei_configured(_dual_params(nuclei_channel_index_secondary="0")) is False
-    assert dual_nuclei_configured(_dual_params(nuclei_channel_index="")) is False
+    assert dual_nuclei_channels(_dual_params()) == (0, 2)
+    assert dual_nuclei_channels(_dual_params(nuclei_merge_enabled="False")) is None
+    assert dual_nuclei_channels(_dual_params(nuclei_channel_index_secondary="-1")) is None
+    assert dual_nuclei_channels(_dual_params(nuclei_channel_index_secondary="0")) is None
+    assert dual_nuclei_channels(_dual_params(nuclei_channel_index="")) is None
+    # A spreadsheet writes 2 as 2.0; 2.5 names no channel, and is not truncated to C2.
+    decimal = _dual_params(nuclei_channel_index="0.0", nuclei_channel_index_secondary="2.0")
+    assert dual_nuclei_channels(decimal) == (0, 2)
+    assert dual_nuclei_channels(_dual_params(nuclei_channel_index_secondary="2.5")) is None
 
 
 @pytest.mark.unit
