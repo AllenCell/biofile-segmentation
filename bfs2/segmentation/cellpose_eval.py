@@ -25,7 +25,10 @@ The network stage stays Cellpose's ``_run_net`` unless the ``band`` token is in 
 ``run_3D`` over bands of y rows with host RAM bounded by a band (``yf`` itself in RAM or
 memory-mapped). Its ``yf`` is Cellpose's bit for bit when the network's output for a tile does not
 depend on the rest of its batch beyond what the batch policy reproduces (default: the batch size);
-see band_run3d.
+see band_run3d. ``anchor`` (``seg_tile_grid`` = ``anchored``) runs the network on the anchored grid over a region
+of the whole volume (:func:`~bfs2.segmentation.band_run3d.run_net_3d_anchored` / ``run_net_2d_anchored``; with
+``seg_tile_grid_halo``, over real context beyond it) and follows the flows in pixel units (``blockwise_dynamics``
+``dynamics="pixel"``).
 
 The 3-D mask stage stays Cellpose's ``follow_flows`` + ``get_masks_torch`` unless the ``block``
 token is in force: then :func:`bfs2.segmentation.blockwise_dynamics.compute_masks_blockwise` builds
@@ -44,6 +47,7 @@ import gc
 import hashlib
 import inspect
 import logging
+import os
 import threading
 import time
 from typing import Any
@@ -149,6 +153,7 @@ def run_cellpose_eval(
     stitch_threshold: float = 0.0,
     min_size: int = 15,
     niter: int | None = None,
+    anchor: band_run3d.Anchor | None = None,
 ) -> np.ndarray:
     """``model.eval(x, ...)[0]`` for one image array, without the flow picture.
 
@@ -156,6 +161,12 @@ def run_cellpose_eval(
     ``normalize`` and eval's defaults for everything BFS does not pass (``resample=True``,
     no diameter, ``augment=False``, ``tile_overlap=0.1``, ``bsize=None``,
     ``max_size_fraction=0.4``). Call it only when :func:`lean_eval_supported` is True.
+
+    ``anchor`` (``seg_tile_grid`` = ``anchored``): ``x`` is the whole volume, normalised as a whole; the network
+    runs on the anchored grid over ``anchor.box`` (the box only, or with ``anchor.context`` every lattice tile over
+    real context: ``seg_tile_grid_halo``), flows are followed in pixel units, the 40 % cut is of the whole volume,
+    and the masks of the box are returned (not squeezed). 2-D stacks run plane by plane, then Cellpose's stitching.
+    Not ``model.eval``'s masks.
     """
     import torch
     from cellpose import dynamics, models, transforms, utils
@@ -189,6 +200,13 @@ def run_cellpose_eval(
         x = transforms.normalize_img(x, **normalize_params)
 
     band_path = do_3D and band_run3d.requested()
+    if anchor is not None:
+        niter = 200 if niter is None or niter == 0 else niter
+        return _anchored_masks(
+            model, x, anchor, batch_size=batch_size, do_3D=do_3D, anisotropy=anisotropy, niter=niter,
+            flow_threshold=flow_threshold, cellprob_threshold=cellprob_threshold, flow3D_smooth=flow3D_smooth,
+            stitch_threshold=stitch_threshold, min_size=min_size, band_tile_rows=band_path,
+        )  # fmt: skip
     if band_path:
         dP, cellprob, _styles = band_run3d.run_net_3d(
             model, x, batch_size=batch_size, augment=False, tile_overlap=0.1, bsize=None, anisotropy=anisotropy
@@ -296,3 +314,72 @@ def run_cellpose_eval(
     if shape[0] > 1:
         models_logger.info("masks created in %2.2fs" % (time.time() - tic))
     return masks.squeeze()
+
+
+def _smoothing_sigma(flow3D_smooth: float | list[float]) -> list[float] | None:
+    """eval's normalisation of ``flow3D_smooth`` to a ZYX sigma list, or None for no smoothing."""
+    if not flow3D_smooth:
+        return None
+    if isinstance(flow3D_smooth, (int, float)):
+        flow3D_smooth = [flow3D_smooth] * 3
+    if isinstance(flow3D_smooth, list) and len(flow3D_smooth) == 1:
+        flow3D_smooth = flow3D_smooth * 3
+    if len(flow3D_smooth) == 3 and any(v > 0 for v in flow3D_smooth):
+        return [float(v) for v in flow3D_smooth]
+    logger.warning(f"Could not do flow smoothing with {flow3D_smooth}; skipping flow3D_smoothing")
+    return None
+
+
+def _anchored_masks(
+    model: Any,
+    x: np.ndarray,
+    anchor: band_run3d.Anchor,
+    *,
+    batch_size: int,
+    do_3D: bool,
+    anisotropy: float | None,
+    niter: int,
+    flow_threshold: float,
+    cellprob_threshold: float,
+    flow3D_smooth: float | list[float],
+    stitch_threshold: float,
+    min_size: int,
+    band_tile_rows: bool,
+) -> np.ndarray:
+    """run_cellpose_eval's anchored branch: masks of ``anchor.box`` from the normalised volume ``x`` (Z, Y, X, C)."""
+    import torch
+    from cellpose import utils
+    from scipy.ndimage import gaussian_filter
+
+    device = model.device if model.device.type != "mps" else torch.device("cpu")
+    if do_3D:
+        rows = int(os.environ.get(band_run3d.BAND_TILE_ROWS_ENV, "") or band_run3d.DEFAULT_BAND_TILE_ROWS)
+        yf = band_run3d.run_net_3d_anchored(
+            model, x, anchor, batch_size=batch_size, tile_overlap=0.1, bsize=None, anisotropy=anisotropy,
+            band_tile_rows=rows if band_tile_rows else None,
+        )  # fmt: skip
+        dP, cellprob = yf[..., :3].transpose(3, 0, 1, 2), yf[..., 3]
+        foreground = cellprob > cellprob_threshold
+        del cellprob
+        sigma = _smoothing_sigma(flow3D_smooth)
+        if sigma is not None:
+            dP = gaussian_filter(dP, [0, *sigma])
+        return blockwise_dynamics.compute_masks_blockwise(
+            blockwise_dynamics.ForegroundFlowSource(dP, foreground), niter=niter,
+            cellprob_threshold=blockwise_dynamics.FOREGROUND_THRESHOLD, min_size=min_size, device=device,
+            dynamics="pixel", big_mask_voxels=anchor.big_mask_voxels,
+        )  # fmt: skip
+    dP2, cellprob = band_run3d.run_net_2d_anchored(model, x, anchor, batch_size=batch_size, tile_overlap=0.1)
+    nimg = cellprob.shape[0]
+    min_size0 = min_size if stitch_threshold == 0 or nimg == 1 else -1
+    masks = np.stack([
+        blockwise_dynamics.pixel_masks_2d(
+            dP2[:, i], cellprob[i] > cellprob_threshold, niter=niter, flow_threshold=flow_threshold,
+            min_size=min_size0, big_mask_voxels=anchor.big_mask_pixels, device=device,
+        )
+        for i in range(nimg)
+    ])  # fmt: skip
+    if stitch_threshold > 0 and nimg > 1:
+        masks = utils.stitch3D(masks, stitch_threshold=stitch_threshold)
+        masks = utils.fill_holes_and_remove_small_masks(masks, min_size=min_size)
+    return masks

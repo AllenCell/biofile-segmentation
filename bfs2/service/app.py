@@ -40,6 +40,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from bfs2.types.requests import TileGrid
+
 # Check for FastAPI
 try:
     from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request
@@ -106,6 +108,8 @@ class SegmentationRequestModel(BaseModel):
     gpu_slots_per_device: int = 1
     gpu_auto_tune: bool = True
     use_3d: bool = True
+    tile_grid: TileGrid = "anchored"  # seg_tile_grid: Cellpose tile placement for 3-D flows
+    tile_grid_halo: bool = False  # seg_tile_grid_halo: anchored over the ROI + halo with real context
 
 
 class TrackingRequestModel(BaseModel):
@@ -567,6 +571,8 @@ async def _run_segmentation_job(job_id: str, request: SegmentationRequestModel):
             gpu_slots_per_device=request.gpu_slots_per_device,
             gpu_auto_tune=request.gpu_auto_tune,
             use_3d=request.use_3d,
+            tile_grid=request.tile_grid,
+            tile_grid_halo=request.tile_grid_halo,
         )
 
         # Progress callback

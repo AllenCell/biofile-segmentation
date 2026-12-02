@@ -98,6 +98,28 @@ def _validate_params_columns(df: pd.DataFrame, csv_path: Path) -> None:
         )
 
 
+#: Rows whose registered default changed. A project CSV written before the change has no such row and silently picks
+#: up the new default, so loading one names the change (once per file and process) with how to keep the old result.
+CHANGED_DEFAULTS = {
+    "seg_tile_grid": (
+        "segmentation now uses the anchored tile grid (seg_tile_grid=anchored, the new default), which changes the "
+        "masks; set seg_tile_grid=cellpose in this CSV to reproduce masks segmented by earlier BFS versions"
+    ),
+}
+_warned_changed_defaults: set[tuple[str, str]] = set()
+
+
+def _warn_changed_defaults(csv_path: Path, params: dict[str, str]) -> None:
+    """Warn once per file and parameter when a project CSV (one with segmentation rows) lacks a CHANGED_DEFAULTS row."""
+    if not any(name.startswith("seg_") for name in params):
+        return
+    for name, change in CHANGED_DEFAULTS.items():
+        key = (str(csv_path), name)
+        if name not in params and key not in _warned_changed_defaults:
+            _warned_changed_defaults.add(key)
+            logger.warning("%s has no %s row: %s", csv_path, name, change)
+
+
 def load_params_csv(csv_path: Path, *, attempts: int = 20, delay: float = 0.02) -> dict[str, str]:
     """Load parameters from CSV file.
 
@@ -129,6 +151,7 @@ def load_params_csv(csv_path: Path, *, attempts: int = 20, delay: float = 0.02) 
                 param_name = str(row.get("Parameter", "")).strip()
                 if param_name:
                     params[param_name] = value
+            _warn_changed_defaults(csv_path, params)
             return params
         except FileNotFoundError:
             return {}
@@ -548,7 +571,9 @@ def migrate_params_csv(csv_path: Path) -> tuple[int, int, int]:
         df = df[df["Parameter"] != "post_zarr_pyramid"]
         existing_params_set = set(df["Parameter"])
 
-    # Add missing parameters from defaults
+    # Add missing parameters from defaults (a project CSV gets a CHANGED_DEFAULTS row here, with the new default:
+    # name the change now, because the loader that runs after the migration will find the row present)
+    _warn_changed_defaults(csv_path, {str(name): "" for name in existing_params_set})
     for default_param in DEFAULT_PARAMS:
         if default_param["Parameter"] not in existing_params_set:
             new_row = pd.DataFrame([default_param])

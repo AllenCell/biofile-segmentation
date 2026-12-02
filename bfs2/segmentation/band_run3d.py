@@ -52,11 +52,50 @@ Why every output voxel is bit-identical to Cellpose's whole-volume ``run_3D``:
      ``batch_size``, on the slot, but not on the mates. That is what TensorRT FP16 showed on the
      lattice (work/segband/PROGRESS.md). It costs about what ``pack`` costs.
    * ``"same_slot"``: every tile keeps its slot. This costs about one forward per Cellpose batch per block.
+   * ``"full"``: packed like ``pack``, and every forward padded to the full ``batch_size``. The anchored grid's
+     policy (below): a tile's batch size never depends on where a pass ends. Exact against itself, not against
+     Cellpose's tail batches. The three passes of a block share batches (one padded tail per block, not three):
+     tiles complete in queue order, so every voxel still gets its YX, then ZY, then ZX output in that order.
 
    No policy can reproduce a network whose output for one tile depends on its batch-mates' values.
 
 Cost: a cut re-runs the straddling tile row (y cut: YX and ZX passes) or tile column (x cut: YX
 and ZY passes). Cuts at tile starts (:func:`tile_aligned_bands`, :func:`plan_blocks`) re-run exactly one.
+
+Anchored mode (``seg_tile_grid`` = ``anchored``, the default; ``cellpose`` is Cellpose's own grid), a translation-equivariant segmentation.
+``make_tiles`` spaces each plane's tiles with ``np.linspace(0, L - bsize, n)`` over the padded crop, so the tile
+layout depends on the crop's size; a GPU network's per-tile output depends on the batch size; the z resize samples
+at positions relative to the crop and its extent. :func:`run_net_3d_anchored` instead:
+
+* tiles on a lattice of stride :func:`anchored_stride` (``bsize * (1 - 2 * tile_overlap)``, rounded) at absolute
+  coordinates of the uncropped (downsampled) volume (:func:`anchored_axis`);
+* resamples z for an anisotropy on an absolute grid: network plane ``j`` is the linear interpolation at input
+  ``(j + 1/2) / a - 1/2`` (cv2's convention, exact rational positions), and back;
+* runs every forward at the full ``batch_size`` (policy ``"full"``).
+
+The rest of the segmentation (cellpose_eval, blockwise_dynamics, orchestrator) follows flows in pixel units and
+takes every statistic of the whole volume: stretch and normalisation percentiles, the 40 % big-mask cut.
+
+Base anchored (``seg_tile_grid_halo`` off, :attr:`Anchor.context` False): the output region is the ROI crop and the
+network sees the crop only (zeros beyond it, z planes beyond it the edge plane), on the lattice tiles from the one
+holding the crop's first row to the first that reaches its last (``trim``: about Cellpose's tile count). The masks
+are then a function of the crop's content, its absolute position modulo the lattice period and the whole volume's
+statistics: content that moves together with its crop by a multiple of the stride (in z with an anisotropy, by a
+``dz`` with ``dz * a`` a multiple of it) gets bit-identical masks, for a network whose output at a fixed batch size
+does not depend on a tile's slot or batch-mates. A crop cut elsewhere around the same content changes the output
+within a tile of the crop faces (those tiles see zeros past the face) and where flow paths cross them.
+
+Halo (``seg_tile_grid_halo`` on, :attr:`Anchor.context` True) removes that: the output region is the ROI grown by
+:data:`DYNAMICS_HALO` network voxels (:func:`anchored_box`), EVERY lattice tile intersecting it runs, over real
+image data from the whole volume (only the volume's own boundary is zero). The output at a voxel is then a function
+of the volume around it and its absolute lattice phase, so any ROI that holds the voxel gives the same flows, and
+the masks are exact for every crop voxel whose flow path stays within the halo. It costs the halo's and the full
+lattice's tiles (2.6-4.8x Cellpose's on the Fig 2 stacks, 3.3x the evaluation time).
+
+Intrinsic, for any tiled network, in both: a shift that is not a multiple of the lattice period moves the tile
+phase, so with ``seg_downsample`` = ds the exact shifts are multiples of ``ds * stride`` at full resolution (a shift
+by ds alone moves the phase), and a shift that is not a multiple of ds changes the sampled content (``v[::ds]``
+from the uncropped origin).
 
 Guard: the Cellpose functions mirrored or relied on here are pinned by version and sha256
 (:data:`MIRRORED_SOURCES`). On any mismatch, or an option outside what is reproduced
@@ -73,6 +112,7 @@ import functools
 import hashlib
 import importlib.util
 import logging
+import math
 import os
 import re
 import shutil
@@ -84,6 +124,7 @@ import uuid
 import weakref
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _dist_version
 from pathlib import Path, PureWindowsPath
@@ -92,6 +133,7 @@ from typing import Any
 import numpy as np
 
 from bfs2.segmentation import memfix
+from bfs2.types.requests import TILE_GRIDS, TileGrid, as_literal
 from bfs2.utils.wsl import is_wsl
 
 logger = logging.getLogger(__name__)
@@ -108,7 +150,10 @@ BAND_TILE_ROWS_ENV = "BFS_SEG_BAND_TILE_ROWS"
 #: ``same_size`` (default), ``pack`` or ``same_slot``; see the module docstring.
 BAND_BATCH_ENV = "BFS_SEG_BAND_BATCH"
 DEFAULT_BAND_TILE_ROWS = 4
-BATCH_POLICIES = ("pack", "same_size", "same_slot")
+BATCH_POLICIES = ("pack", "same_size", "same_slot", "full")
+#: The CSV parameter choosing the tile grid (:data:`TILE_GRIDS`; see the module docstring).
+TILE_GRID_PARAM = "seg_tile_grid"
+TILE_GRID_HALO_PARAM = "seg_tile_grid_halo"
 RAM_BUDGET_FRACTION = 0.25
 MIN_RAM_BUDGET = 1 << 30
 DISK_HEADROOM = 1.2  # a scratch directory needs this much more free space than the file
@@ -234,6 +279,35 @@ def requested() -> bool:
     return memfix.enabled(BAND_TOKEN)
 
 
+def tile_grid_of(params: Any) -> TileGrid:
+    """A run's ``seg_tile_grid`` (empty = ``anchored``, the default), validated."""
+    value = memfix._text((params or {}).get(TILE_GRID_PARAM)).lower() or "anchored"
+    return as_literal(value, TILE_GRIDS, field=TILE_GRID_PARAM)
+
+
+def tile_grid_halo_of(params: Any) -> bool:
+    """A run's ``seg_tile_grid_halo`` (empty = off), validated: the halo is an anchored-mode option only."""
+    text = memfix._text((params or {}).get(TILE_GRID_HALO_PARAM)).lower()
+    if text in ("", "false", "0", "no", "off"):
+        return False
+    if text not in ("true", "1", "yes", "on"):
+        raise ValueError(f"{TILE_GRID_HALO_PARAM}={text!r} is not a boolean (true or false)")
+    if tile_grid_of(params) != "anchored":
+        raise ValueError(
+            f"{TILE_GRID_HALO_PARAM}=true needs {TILE_GRID_PARAM}=anchored (the halo grows the anchored output "
+            f"region); set {TILE_GRID_PARAM}=anchored or turn {TILE_GRID_HALO_PARAM} off."
+        )
+    return True
+
+
+def _anchored_unavailable(problems: list[str]) -> None:
+    if problems:
+        raise RuntimeError(
+            f"{TILE_GRID_PARAM}=anchored needs BFS's run_3D, which is unavailable here ({'; '.join(problems)}). "
+            f"Set {TILE_GRID_PARAM}=cellpose, or install cellpose {CELLPOSE_VERSION}."
+        )
+
+
 # --------------------------------------------------------------------------------------------------
 # Tile grids and block geometry
 # --------------------------------------------------------------------------------------------------
@@ -272,8 +346,66 @@ def _tile_starts(length: int, bsize: int, tile_overlap: float) -> tuple[int, ...
     return tuple(int(s) for s in np.linspace(0, length - size, n).astype(int))
 
 
-def _plane_axes(a: int, b: int, bsize: int, tile_overlap: float) -> tuple[_Axis, _Axis]:
-    """Row and column axes of an ``(a, b)`` plane, padded as ``run_net`` pads it."""
+def anchored_stride(bsize: int, tile_overlap: float) -> int:
+    """The anchored grid's tile stride: ``bsize * (1 - 2 * tile_overlap)`` rounded (overlap clamped as make_tiles does).
+
+    Cellpose's nominal overlap (``tile_overlap`` per side), so about Cellpose's tile count, and every pixel is covered
+    by one or two tiles per axis. ``bsize / 2`` would cost ~2.8x the tiles per plane at the default overlap.
+    """
+    tile_overlap = min(0.5, max(0.05, tile_overlap))
+    return max(1, int(bsize * (1.0 - 2.0 * tile_overlap) + 0.5))
+
+
+def anchored_axis(
+    n: int, origin: int, bsize: int, stride: int, cover: Range | None = None, *, trim: bool = False
+) -> _Axis:
+    """An axis of ``n`` data rows at absolute ``origin``: every lattice tile ``[k * stride, k * stride + bsize)`` that
+    overlaps the rows ``cover`` (default: all ``n``), in padded coordinates that start at the first such tile.
+
+    Every tile holding a covered row is run, so a covered row's output is the blend of all the lattice tiles that
+    contain it, wherever the data starts and ends. The tiles read the data rows under them (real image context
+    beyond ``cover`` when the data extends that far: then ``pad`` is negative) and zeros beyond the data.
+
+    ``trim`` (base anchored mode, the data is the crop): only the tiles from the one holding the first data row to
+    the first that reaches the last. A lattice tile before or after those touches the data only where the next tile
+    inward covers it too, within ``bsize - stride`` of the data's ends, where a crop-only output depends on the crop
+    either way, so it is left out: about Cellpose's tile count, not one more tile per axis.
+    """
+    if not 1 <= stride <= bsize:
+        raise ValueError(f"stride must be in [1, bsize={bsize}], got {stride}")
+    c0, c1 = cover if cover is not None else (0, n)
+    if not 0 <= c0 < c1 <= n:
+        raise ValueError(f"cover {cover} must be a non-empty range inside [0, {n})")
+    if trim:
+        if cover is not None:
+            raise ValueError("a trimmed axis covers all of its data rows: pass no cover")
+        k0 = origin // stride
+        k1 = max(k0, -((bsize - origin - n) // stride))  # ceil((origin + n - bsize) / stride)
+    else:
+        k0 = (origin + c0 - bsize) // stride + 1
+        k1 = (origin + c1 - 1) // stride
+    starts = tuple((k - k0) * stride for k in range(k0, k1 + 1))
+    return _Axis(n, origin - k0 * stride, starts[-1] + bsize, starts, bsize)
+
+
+def _plane_axes(
+    a: int,
+    b: int,
+    bsize: int,
+    tile_overlap: float,
+    origin: tuple[int, int] | None = None,
+    cover: tuple[Range, Range] | None = None,
+    trim: bool = False,
+) -> tuple[_Axis, _Axis]:
+    """Row and column axes of an ``(a, b)`` plane: padded as ``run_net`` pads it, or anchored at ``origin`` (the
+    lattice tiles over the rows / columns ``cover``, or ``trim``-med to the data)."""
+    if origin is not None:
+        stride = anchored_stride(bsize, tile_overlap)
+        ca, cb = cover if cover is not None else (None, None)
+        return (
+            anchored_axis(a, origin[0], bsize, stride, ca, trim=trim),
+            anchored_axis(b, origin[1], bsize, stride, cb, trim=trim),
+        )
     from cellpose import transforms
 
     pa1, pa2, pb1, pb2 = transforms.get_pad_yx(a, b, min_size=(bsize, bsize))
@@ -295,11 +427,31 @@ class _Grids:
     zx: tuple[_Axis, _Axis]
 
     @classmethod
-    def of(cls, Lz: int, Ly: int, Lx: int, bsize: int, tile_overlap: float) -> _Grids:
+    def of(
+        cls,
+        Lz: int,
+        Ly: int,
+        Lx: int,
+        bsize: int,
+        tile_overlap: float,
+        origin: tuple[int, int, int] | None = None,
+        region: tuple[Range, Range, Range] | None = None,
+        trim: bool = False,
+    ) -> _Grids:
+        """Cellpose's grids, or (``origin`` = the network input's absolute ``(z, y, x)``) the anchored ones, over the
+        output ``region`` (z, y, x ranges; default: everything), ``trim``-med to the data (base anchored mode)."""
+        yx = zy = zx = None
+        cyx = czy = czx = None
+        if origin is not None:
+            oz, oy, ox = origin
+            yx, zy, zx = (oy, ox), (oz, ox), (oz, oy)
+            if region is not None:
+                rz, ry, rx = region
+                cyx, czy, czx = (ry, rx), (rz, rx), (rz, ry)
         return cls(
-            _plane_axes(Ly, Lx, bsize, tile_overlap),
-            _plane_axes(Lz, Lx, bsize, tile_overlap),
-            _plane_axes(Lz, Ly, bsize, tile_overlap),
+            _plane_axes(Ly, Lx, bsize, tile_overlap, yx, cyx, trim),
+            _plane_axes(Lz, Lx, bsize, tile_overlap, zy, czy, trim),
+            _plane_axes(Lz, Ly, bsize, tile_overlap, zx, czx, trim),
         )
 
 
@@ -338,7 +490,11 @@ def _aligned_ranges(axis: _Axis, k: int) -> list[Range]:
 
 
 def tile_aligned_bands(
-    Ly: int, Lx: int, bsize: int, tile_overlap: float = 0.1, tile_rows: int = DEFAULT_BAND_TILE_ROWS
+    Ly: int,
+    Lx: int,
+    bsize: int,
+    tile_overlap: float = 0.1,
+    tile_rows: int = DEFAULT_BAND_TILE_ROWS,
 ) -> list[Range]:
     """Bands of ``tile_rows`` y tile rows each, cut at tile starts.
 
@@ -533,7 +689,7 @@ class _Batcher:
 
     def add(self, tile: np.ndarray, job: _PlaneJob, i: int, size: int, slot: int, batch_id: tuple[int, int]) -> None:
         key: object
-        if self.policy == "pack":
+        if self.policy in ("pack", "full"):  # full: packed too, but every forward is padded to batch_size
             key, cap, slotted = None, self.batch_size, False
         elif self.policy == "same_size" and size == self.batch_size:
             key, cap, slotted = size, size, False  # a full batch: refilled with this block's tiles
@@ -980,12 +1136,22 @@ def _run_blocks(
     batch_policy: str,
     stats: dict[str, int],
     stage: Callable[[tuple[int, ...]], Any],
+    origin: tuple[int, int, int] | None = None,
+    region: tuple[Range, Range, Range] | None = None,
+    trim: bool = False,
 ) -> tuple[Any, np.ndarray]:
-    """``run_3D`` over ``source`` block by block (then ``resize_image_3d`` to ``z_out`` planes if given)."""
+    """``run_3D`` over ``source`` block by block (then ``resize_image_3d`` to ``z_out`` planes if given).
+
+    ``origin``: tile on the anchored grid, ``source`` index 0 at absolute ``origin`` (see the module docstring).
+    ``region`` (anchored only, no ``z_out``): output only these (z, y, x) ranges of ``source``; ``out`` is shaped
+    like the region and ``plan`` covers its y and x ranges. The tiles read ``source`` around it. ``trim``: the
+    lattice tiles trimmed to ``source`` (:func:`anchored_axis`; base anchored mode, no ``region``).
+    """
     from cellpose import transforms
 
     Lz, Ly, Lx, nchan = source.shape
-    g = _Grids.of(Lz, Ly, Lx, bsize, tile_overlap)
+    g = _Grids.of(Lz, Ly, Lx, bsize, tile_overlap, origin, region, trim)
+    (z0, z1), (ry0, ry1), (rx0, rx1) = region if region is not None else ((0, Lz), (0, Ly), (0, Lx))
     n_planes = (Lz, Ly, Lx)
     ntiles = [len(a.starts) * len(b.starts) for a, b in (g.yx, g.zy, g.zx)]
     stats["cellpose_tiles"] += sum(n * t for n, t in zip(n_planes, ntiles, strict=True))
@@ -1000,29 +1166,38 @@ def _run_blocks(
             geo = _geometry((y0, y1), (x0, x1), g)
             (h0, h1), (w0, w1) = geo.hy, geo.hx
             block = source.block(geo.hy, geo.hx)  # (Lz, h1 - h0, w1 - w0, nchan): the block and its halo
-            yfb = np.zeros((Lz, y1 - y0, x1 - x0, 4), np.float32)
+            whole = (y0, y1, x0, x1) == (ry0, ry1, rx0, rx1)
+            in_place = z_out is None and whole and isinstance(out, np.ndarray)
+            if in_place:  # one block over everything: accumulate into out itself, not into a copy of it
+                out[...] = 0.0
+                yfb = out
+            else:
+                yfb = np.zeros((z1 - z0, y1 - y0, x1 - x0, 4), np.float32)
             logger.debug(f"block y {y0}:{y1} x {x0}:{x1} (input y {h0}:{h1} x {w0}:{w1})")
-            for z in range(Lz):  # YX: rows y, columns x; the tiles overlapping the block in both
+            for z in range(z0, z1):  # YX: rows y, columns x; the tiles overlapping the block in both
                 _run_plane(
                     batcher, block[z], h0, w0, *g.yx, geo.yx_rows, geo.yx_cols, (y0, y1), (x0, x1),
-                    _adder(yfb[z], _FLOW_DEST[0]), info(0, z),
+                    _adder(yfb[z - z0], _FLOW_DEST[0]), info(0, z),
                 )  # fmt: skip
-            batcher.flush()
+            if batch_policy != "full":
+                batcher.flush()
             for y in range(y0, y1):  # ZY: the block's y planes; rows z, columns x
                 _run_plane(
-                    batcher, block[:, y - h0], 0, w0, *g.zy, g.zy[0].all, geo.zy_cols, (0, Lz), (x0, x1),
+                    batcher, block[:, y - h0], 0, w0, *g.zy, g.zy[0].all, geo.zy_cols, (z0, z1), (x0, x1),
                     _adder(yfb[:, y - y0], _FLOW_DEST[1]), info(1, y),
                 )  # fmt: skip
-            batcher.flush()
+            if batch_policy != "full":  # full: the next pass's tiles fill this pass's last batch
+                batcher.flush()
             for x in range(x0, x1):  # ZX: the block's x planes; rows z, columns y
                 _run_plane(
-                    batcher, block[:, :, x - w0], 0, h0, *g.zx, g.zx[0].all, geo.zx_cols, (0, Lz), (y0, y1),
+                    batcher, block[:, :, x - w0], 0, h0, *g.zx, g.zx[0].all, geo.zx_cols, (z0, z1), (y0, y1),
                     _adder(yfb[:, :, x - x0], _FLOW_DEST[2]), info(2, x),
                 )  # fmt: skip
             batcher.flush()
             del block
             if z_out is None:
-                out[:, y0:y1, x0:x1] = yfb
+                if not in_place:  # in place: yfb is out
+                    out[:, y0 - ry0 : y1 - ry0, x0 - rx0 : x1 - rx0] = yfb
             elif staged is None:  # one x range = the whole band: resample it at once
                 out[:, y0:y1] = transforms.resize_image_3d(yfb, (z_out, y1 - y0, Lx), no_channels=False)
             else:
@@ -1219,3 +1394,379 @@ def run_net_3d(
         f"padding tiles, policy {policy}, yf in {'a memory map' if isinstance(yf, np.memmap) else 'RAM'}"
     )
     return dP, cellprob, styles
+
+
+# --------------------------------------------------------------------------------------------------
+# seg_tile_grid=anchored: the network over a region of the whole volume, on absolute grids
+# --------------------------------------------------------------------------------------------------
+
+Box = tuple[int, int, int, int, int, int]  # z0, z1, y0, y1, x0, x1
+#: Network voxels around the ROI crop whose flows are computed too with ``seg_tile_grid_halo``, so flow following,
+#: seeding and the per-object tail see whole objects at the crop faces: exact for every crop voxel whose flow path
+#: stays within this distance of the crop (Cellpose models segment objects of ~30 voxels at their working scale).
+DYNAMICS_HALO = 64
+
+
+@dataclass(frozen=True)
+class Anchor:
+    """Where an anchored evaluation's output sits in the array it is given.
+
+    ``origin``: the absolute (z, y, x) of the array's first voxel. ``box``: the region to output (z0, z1, y0, y1,
+    x0, x1, array coordinates). ``volume_shape``: the whole volume's shape at the array's sampling (input z), the
+    denominator of Cellpose's 40 % big-mask cut, which then does not depend on the crop. ``context`` (the
+    ``seg_tile_grid_halo`` mode): every lattice tile intersecting ``box`` runs over real image data from the array
+    (which then holds at least a tile beyond ``box`` on every side that has any; only its own boundary is zero).
+    Without it (base anchored mode) the network sees ``box`` only, on the lattice tiles trimmed to it.
+    """
+
+    origin: tuple[int, int, int]
+    box: Box
+    volume_shape: tuple[int, int, int]
+    context: bool
+
+    @property
+    def big_mask_voxels(self) -> float:
+        """Cellpose's 40 % big-mask cut, of the whole volume (3-D)."""
+        return 0.4 * float(np.prod(self.volume_shape))
+
+    @property
+    def big_mask_pixels(self) -> float:
+        """Cellpose's 40 % big-mask cut of one 2-D plane, of the whole plane."""
+        return 0.4 * float(self.volume_shape[1] * self.volume_shape[2])
+
+
+def anchored_box(crop: Box, shape: Sequence[int], anisotropy: float | None, halo: int = DYNAMICS_HALO) -> Box:
+    """The output region of an anchored evaluation: ``crop`` grown by ``halo`` network voxels (z: input planes
+    after the anisotropy resize), clipped to a volume of ``shape``. ``halo`` 0 (base anchored mode) is the crop."""
+    a = 1.0 if anisotropy is None else float(anisotropy)
+    if halo < 0:
+        raise ValueError(f"halo must be >= 0, got {halo}")
+    hz = halo if a == 1.0 else int(np.ceil(halo / a))
+    z0, z1, y0, y1, x0, x1 = (int(v) for v in crop)
+    Z, Y, X = (int(v) for v in shape[:3])
+    return max(0, z0 - hz), min(Z, z1 + hz), max(0, y0 - halo), min(Y, y1 + halo), max(0, x0 - halo), min(X, x1 + halo)
+
+
+def _scale(anisotropy: float) -> Fraction:
+    """The anisotropy as an exact fraction, so absolute positions are computed in exact arithmetic."""
+    return Fraction(anisotropy).limit_denominator(10_000)
+
+
+def z_network_planes(n_input: int, anisotropy: float) -> int:
+    """Network planes of a volume of ``n_input`` input planes: Cellpose's ``int(Lz * anisotropy)``."""
+    return int(n_input * anisotropy)
+
+
+def z_crop_planes(z0: int, z1: int, anisotropy: float) -> Range:
+    """The absolute network planes of input planes ``[z0, z1)``: those whose input position ``(j + 1/2) / a - 1/2``
+    lies in ``[z0 - 1/2, z1 - 1/2)`` (base anchored mode). Translating the crop by ``dz`` with ``dz * a`` an
+    integer translates them by ``dz * a``."""
+    a = _scale(anisotropy)
+    half = Fraction(1, 2)
+    return math.ceil(z0 * a - half), math.ceil(z1 * a - half)
+
+
+def z_taps(positions: Sequence[Fraction], n_src: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Linear-interpolation taps ``(i0, i1, w)`` at exact ``positions`` on ``n_src`` planes (edge planes repeated)."""
+    i0 = np.empty(len(positions), np.int64)
+    w = np.empty(len(positions), np.float32)
+    for k, p in enumerate(positions):
+        f = p.numerator // p.denominator
+        i0[k] = f
+        w[k] = np.float32(float(p - f))
+    i1 = np.clip(i0 + 1, 0, n_src - 1)
+    return np.clip(i0, 0, n_src - 1), i1, w
+
+
+def z_to_network(j: Sequence[int], anisotropy: float) -> list[Fraction]:
+    """Input z of absolute network planes ``j``: ``(j + 1/2) / a - 1/2`` (cv2's linear resize, on the whole volume)."""
+    a = _scale(anisotropy)
+    return [(Fraction(2 * int(v) + 1, 2) / a) - Fraction(1, 2) for v in j]
+
+
+def z_to_input(i: Sequence[int], anisotropy: float) -> list[Fraction]:
+    """Network z of absolute input planes ``i``: ``(i + 1/2) * a - 1/2``."""
+    a = _scale(anisotropy)
+    return [(Fraction(2 * int(v) + 1, 2) * a) - Fraction(1, 2) for v in i]
+
+
+def resample_z(src: Any, taps: tuple[np.ndarray, np.ndarray, np.ndarray], out: np.ndarray, offset: int = 0) -> None:
+    """``out[k] = src[i0 - offset] * (1 - w) + src[i1 - offset] * w`` per plane, float32 (``src`` planes start at
+    absolute plane ``offset``)."""
+    i0, i1, w = taps
+    for k in range(len(w)):
+        a = np.asarray(src[int(i0[k]) - offset], dtype=np.float32)
+        b = np.asarray(src[int(i1[k]) - offset], dtype=np.float32)
+        np.multiply(a, np.float32(1.0) - w[k], out=out[k])
+        out[k] += b * w[k]
+
+
+@dataclass(frozen=True)
+class AnchoredLayout:
+    """The planes an anchored 3-D evaluation reads and writes, on the absolute grids (see :func:`anchored_layout`)."""
+
+    net_out: Range  # absolute network z planes whose flows are computed
+    net_in: Range  # absolute network z planes the tiles read
+    input_planes: Range  # input planes (array coordinates) the network planes are built from
+    rows: Range  # array rows (y) the tiles read
+    cols: Range  # array columns (x) the tiles read
+
+
+def anchored_layout(
+    shape: Sequence[int], anchor: Anchor, anisotropy: float | None, bsize: int, tile_overlap: float
+) -> AnchoredLayout:
+    """Which network planes, rows and columns an anchored evaluation of ``anchor.box`` needs from an array of
+    ``shape`` (input z); positions are absolute, so the same content at the same lattice phase gets the same."""
+    stride = anchored_stride(bsize, tile_overlap)
+    Z, Y, X = (int(v) for v in shape[:3])
+    oz, oy, ox = anchor.origin
+    z0, z1, y0, y1, x0, x1 = anchor.box
+    ay = anchored_axis(Y, oy, bsize, stride, (y0, y1))
+    ax = anchored_axis(X, ox, bsize, stride, (x0, x1))
+    rows, cols = ay.data_rows(ay.all), ax.data_rows(ax.all)
+    a = 1.0 if anisotropy is None else float(anisotropy)
+    if a == 1.0:
+        az = anchored_axis(Z, oz, bsize, stride, (z0, z1))
+        zin = az.data_rows(az.all)
+        return AnchoredLayout((oz + z0, oz + z1), (oz + zin[0], oz + zin[1]), zin, rows, cols)
+    J = z_network_planes(oz + Z, a)  # network planes of the volume the array belongs to
+    back = z_taps(z_to_input(range(oz + z0, oz + z1), a), J)
+    net_out = (int(back[0].min()), int(back[1].max()) + 1)
+    lo, hi = net_out
+    k0 = (lo - bsize) // stride + 1
+    k1 = (hi - 1) // stride
+    net_in = (max(0, k0 * stride), min(J, k1 * stride + bsize))
+    fwd = z_taps(z_to_network(range(*net_in), a), oz + Z)
+    planes = (max(0, int(fwd[0].min()) - oz), min(Z, int(fwd[1].max()) + 1 - oz))
+    return AnchoredLayout(net_out, net_in, planes, rows, cols)
+
+
+def _anchored_cuts(axis: _Axis, cover: Range, k: int | None) -> list[Range]:
+    """``cover`` cut every ``k`` tiles at the anchored tile starts (one range without ``k``)."""
+    if not k:
+        return [cover]
+    cuts = sorted({s - axis.pad for s in axis.starts[k::k] if cover[0] < s - axis.pad < cover[1]})
+    edges = [cover[0], *cuts, cover[1]]
+    return list(zip(edges[:-1], edges[1:], strict=True))
+
+
+class _ReadRows:
+    """A ``_run_blocks`` source over ``read(zs, ys, xs)`` (a whole z range, the requested rows and columns)."""
+
+    def __init__(self, read: Callable[[slice, slice, slice], np.ndarray], shape: tuple[int, ...], zs: slice):
+        self.read, self.shape, self.zs = read, shape, zs
+
+    def block(self, y: Range, x: Range) -> np.ndarray:
+        return np.asarray(self.read(self.zs, slice(*y), slice(*x)), dtype=np.float32)
+
+
+def run_net_3d_anchored(
+    model: Any,
+    x: Any,
+    anchor: Anchor,
+    *,
+    batch_size: int = 8,
+    tile_overlap: float = 0.1,
+    bsize: int | None = None,
+    anisotropy: float | None = 1.0,
+    band_tile_rows: int | None = None,
+    block_tile_cols: int | None = None,
+    read: Callable[[slice, slice, slice], np.ndarray] | None = None,
+    new_array: Callable[[tuple[int, ...]], Any] | None = None,
+    resample_rows: int = 64,
+    stats: dict[str, int] | None = None,
+) -> Any:
+    """The anchored network output ``yf`` (z, y, x, 4: flows z, y, x then cellprob) over ``anchor.box`` of ``x``
+    (Z, Y, X, nchan).
+
+    ``anchor.context`` (halo mode): every lattice tile intersecting the box runs over real data from ``x`` (zeros
+    only beyond ``x``). Without it (base mode, :func:`_run_net_3d_crop`): the box only, on the trimmed lattice. Every
+    batch is full. With an anisotropy resize the network planes are BFS's linear resample on the absolute grid
+    (:func:`z_to_network`), and the flows are resampled back the same way (:func:`z_to_input`), ``resample_rows``
+    rows at a time. Blocks of ``band_tile_rows`` y tile rows by ``block_tile_cols`` x tile columns bound the block
+    memory and give the same output (full batches). ``read(zs, ys, xs)``: how to read ``x`` (default: slicing; the
+    out-of-core path maps its raw input). ``new_array(shape)``: float32 zeroed arrays for the resampled input and
+    the outputs (default RAM; the out-of-core path passes scratch).
+    """
+    _anchored_unavailable(_unreproduced(False, tile_overlap, "full"))
+    if bsize is None:
+        bsize = 256 if model.backbone == "sam_vitl" else 384
+    rd = read or (lambda zs, ys, xs: x[zs, ys, xs])
+    alloc = new_array or (lambda shape: np.zeros(shape, np.float32))
+    a = 1.0 if anisotropy is None else float(anisotropy)
+    if not anchor.context:
+        return _run_net_3d_crop(
+            model, int(x.shape[3]), anchor, rd, alloc, batch_size=batch_size, tile_overlap=tile_overlap,
+            bsize=bsize, anisotropy=a, band_tile_rows=band_tile_rows, block_tile_cols=block_tile_cols,
+            resample_rows=resample_rows, stats=stats,
+        )  # fmt: skip
+    shape = tuple(int(v) for v in x.shape)
+    lay = anchored_layout(shape, anchor, a, bsize, tile_overlap)
+    oz, oy, ox = anchor.origin
+    z0, z1, y0, y1, x0, x1 = anchor.box
+    (r0, r1), (c0, c1), (p0, p1) = lay.rows, lay.cols, lay.input_planes
+    sub = (r1 - r0, c1 - c0, shape[3])
+    if a == 1.0:
+        source: Any = _ReadRows(lambda zs, ys, xs: rd(zs, slice(ys.start + r0, ys.stop + r0), slice(xs.start + c0, xs.stop + c0)),
+                                (p1 - p0, *sub), slice(p0, p1))  # fmt: skip
+        net_origin = (oz + p0, oy + r0, ox + c0)
+        rz = (z0 - p0, z1 - p0)
+    else:
+        n0, n1 = lay.net_in
+        net = alloc((n1 - n0, *sub))
+        taps = z_taps(z_to_network(range(n0, n1), a), oz + shape[0])
+        for b0 in range(0, sub[0], resample_rows):
+            b1 = min(sub[0], b0 + resample_rows)
+            band = np.empty((n1 - n0, b1 - b0, *sub[1:]), np.float32)
+            resample_z(rd(slice(p0, p1), slice(r0 + b0, r0 + b1), slice(c0, c1)), taps, band, oz + p0)
+            net[:, b0:b1] = band
+        source = _ArrayRows(net)
+        net_origin = (n0, oy + r0, ox + c0)
+        rz = (lay.net_out[0] - n0, lay.net_out[1] - n0)
+    ry, rx = (y0 - r0, y1 - r0), (x0 - c0, x1 - c0)
+    stride = anchored_stride(bsize, tile_overlap)
+    ay = anchored_axis(sub[0], net_origin[1], bsize, stride, ry)
+    axx = anchored_axis(sub[1], net_origin[2], bsize, stride, rx)
+    xs_ranges = tuple(_anchored_cuts(axx, rx, block_tile_cols))
+    plan = [(yr, xs_ranges) for yr in _anchored_cuts(ay, ry, band_tile_rows)]
+    yf = alloc((rz[1] - rz[0], ry[1] - ry[0], rx[1] - rx[0], 4))
+    st = _new_stats() if stats is None else stats
+    _run_blocks(
+        model.net, source, batch_size=batch_size, tile_overlap=tile_overlap, bsize=bsize, plan=plan,
+        z_out=None, out=yf, batch_policy="full", stats=st, stage=lambda s: np.zeros(s, np.float32),
+        origin=net_origin, region=(rz, ry, rx),
+    )  # fmt: skip
+    del source
+    if a != 1.0:
+        back = alloc((z1 - z0, *yf.shape[1:]))
+        taps = z_taps(z_to_input(range(oz + z0, oz + z1), a), z_network_planes(oz + shape[0], a))
+        for b0 in range(0, yf.shape[1], resample_rows):
+            b1 = min(yf.shape[1], b0 + resample_rows)
+            band = np.empty((z1 - z0, b1 - b0, *yf.shape[2:]), np.float32)
+            resample_z(np.asarray(yf[:, b0:b1]), taps, band, lay.net_out[0])
+            back[:, b0:b1] = band
+        yf = back
+    logger.info(
+        f"anchored run_3D: box {anchor.box} of {shape[:3]} at {anchor.origin}, network planes {lay.net_out} "
+        f"(reading {lay.net_in}), {len(plan)} x {len(xs_ranges)} blocks, {st['tiles']} tiles, {st['forwards']} full "
+        f"forwards ({st['padding_tiles']} padding tiles), stride {stride}"
+    )
+    return yf
+
+
+def _run_net_3d_crop(
+    model: Any,
+    nchan: int,
+    anchor: Anchor,
+    rd: Callable[[slice, slice, slice], np.ndarray],
+    alloc: Callable[[tuple[int, ...]], Any],
+    *,
+    batch_size: int,
+    tile_overlap: float,
+    bsize: int,
+    anisotropy: float,
+    band_tile_rows: int | None,
+    block_tile_cols: int | None,
+    resample_rows: int,
+    stats: dict[str, int] | None,
+) -> Any:
+    """Base anchored ``yf`` of ``anchor.box``: the network sees the box only (zeros beyond it), on the absolute
+    lattice trimmed to it. z with an anisotropy: the box's absolute network planes (:func:`z_crop_planes`), each the
+    linear interpolation of the box's planes at its absolute input position (edge planes repeated), and back."""
+    oz, oy, ox = anchor.origin
+    z0, z1, y0, y1, x0, x1 = anchor.box
+    nz, ny, nx = z1 - z0, y1 - y0, x1 - x0
+
+    def box_read(zs: slice, ys: slice, xs: slice) -> np.ndarray:
+        return rd(
+            slice(z0 + zs.start, z0 + zs.stop), slice(y0 + ys.start, y0 + ys.stop), slice(x0 + xs.start, x0 + xs.stop)
+        )
+
+    if anisotropy == 1.0:
+        source: Any = _ReadRows(box_read, (nz, ny, nx, nchan), slice(0, nz))
+        net_z = (oz + z0, oz + z1)
+    else:
+        net_z = z_crop_planes(oz + z0, oz + z1, anisotropy)
+        net = alloc((net_z[1] - net_z[0], ny, nx, nchan))
+        taps = z_taps([p - (oz + z0) for p in z_to_network(range(*net_z), anisotropy)], nz)
+        for b0 in range(0, ny, resample_rows):
+            b1 = min(ny, b0 + resample_rows)
+            band = np.empty((net_z[1] - net_z[0], b1 - b0, nx, nchan), np.float32)
+            resample_z(box_read(slice(0, nz), slice(b0, b1), slice(0, nx)), taps, band)
+            net[:, b0:b1] = band
+        source = _ArrayRows(net)
+    net_origin = (net_z[0], oy + y0, ox + x0)
+    stride = anchored_stride(bsize, tile_overlap)
+    ay = anchored_axis(ny, net_origin[1], bsize, stride, trim=True)
+    axx = anchored_axis(nx, net_origin[2], bsize, stride, trim=True)
+    xs_ranges = tuple(_anchored_cuts(axx, (0, nx), block_tile_cols))
+    plan = [(yr, xs_ranges) for yr in _anchored_cuts(ay, (0, ny), band_tile_rows)]
+    yf = alloc((net_z[1] - net_z[0], ny, nx, 4))
+    st = _new_stats() if stats is None else stats
+    _run_blocks(
+        model.net, source, batch_size=batch_size, tile_overlap=tile_overlap, bsize=bsize, plan=plan,
+        z_out=None, out=yf, batch_policy="full", stats=st, stage=lambda s: np.zeros(s, np.float32),
+        origin=net_origin, trim=True,
+    )  # fmt: skip
+    del source
+    if anisotropy != 1.0:
+        back = alloc((nz, ny, nx, 4))
+        taps = z_taps([q - net_z[0] for q in z_to_input(range(oz + z0, oz + z1), anisotropy)], net_z[1] - net_z[0])
+        for b0 in range(0, ny, resample_rows):
+            b1 = min(ny, b0 + resample_rows)
+            band = np.empty((nz, b1 - b0, nx, 4), np.float32)
+            resample_z(np.asarray(yf[:, b0:b1]), taps, band)
+            back[:, b0:b1] = band
+        yf = back
+    logger.info(
+        f"anchored run_3D (crop only): box {anchor.box} at {anchor.origin}, network planes {net_z}, {len(plan)} x "
+        f"{len(xs_ranges)} blocks, {st['tiles']} tiles, {st['forwards']} full forwards ({st['padding_tiles']} "
+        f"padding tiles), stride {stride}"
+    )
+    return yf
+
+
+def run_net_2d_anchored(
+    model: Any,
+    x: np.ndarray,
+    anchor: Anchor,
+    *,
+    batch_size: int = 8,
+    tile_overlap: float = 0.1,
+    bsize: int | None = None,
+    stats: dict[str, int] | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """``CellposeModel._run_net`` of a 2-D stack ``x`` (Z, Y, X, nchan) on the anchored grid, plane by plane, over
+    ``anchor.box``: ``(dP (2, z, y, x), cellprob (z, y, x))``. Full batches; real context from the whole plane with
+    ``anchor.context``, else the box only on the trimmed lattice (base mode)."""
+    _anchored_unavailable(_unreproduced(False, tile_overlap, "full"))
+    if bsize is None:
+        bsize = 256 if model.backbone == "sam_vitl" else 384
+    stride = anchored_stride(bsize, tile_overlap)
+    _, oy, ox = anchor.origin
+    z0, z1, y0, y1, x0, x1 = anchor.box
+    if anchor.context:
+        ay = anchored_axis(x.shape[1], oy, bsize, stride, (y0, y1))
+        ax = anchored_axis(x.shape[2], ox, bsize, stride, (x0, x1))
+        (h0, _), (w0, _) = ay.data_rows(ay.all), ax.data_rows(ax.all)
+        rows, cols, plane_y, plane_x = (y0, y1), (x0, x1), slice(h0, None), slice(w0, None)
+    else:  # the box is the data: its rows and columns from 0, at absolute origin (oy + y0, ox + x0)
+        ay = anchored_axis(y1 - y0, oy + y0, bsize, stride, trim=True)
+        ax = anchored_axis(x1 - x0, ox + x0, bsize, stride, trim=True)
+        h0 = w0 = 0
+        rows, cols, plane_y, plane_x = (0, y1 - y0), (0, x1 - x0), slice(y0, y1), slice(x0, x1)
+    st = _new_stats() if stats is None else stats
+    batcher = _Batcher(model.net, batch_size, "full", x.shape[3], bsize, st)
+    out = np.zeros((3, z1 - z0, y1 - y0, x1 - x0), np.float32)
+
+    for z in range(z0, z1):
+
+        def put(o: np.ndarray, k: int = z - z0) -> None:
+            out[:, k] = o
+
+        _run_plane(
+            batcher, x[z, plane_y, plane_x], h0, w0, ay, ax, ay.all, ax.all, rows, cols, put,
+            lambda t: (batch_size, 0, (0, 0)),
+        )  # fmt: skip
+    batcher.flush()
+    return out[:2], out[2]

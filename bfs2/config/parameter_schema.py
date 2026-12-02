@@ -519,6 +519,9 @@ class SegmentationParameters:
     seg_band_dir: str = ""  # band: where a disk-backed yf lives ("" = automatic, "ram" = in RAM)
     seg_ooc_ram_gb: float | None = None  # ooc: GiB for the out-of-core path's buffers; None = 16
     seg_ooc_dir: str = ""  # ooc: scratch directory ("" = automatic: a local disk with room)
+    # Cellpose 3-D flows tiles: "cellpose" (make_tiles) or "anchored" (absolute lattice)
+    seg_tile_grid: str = "anchored"
+    seg_tile_grid_halo: bool = False  # anchored only: ROI + halo over real context (crop-independent masks)
 
     # ===== Cytoplasm Segmentation (Optional) =====
     cyto_seg_enable: bool = False

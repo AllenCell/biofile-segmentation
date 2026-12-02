@@ -20,7 +20,7 @@ Parameters are grouped by pipeline stage in the tables below.
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **806** — io: 22, preprocessing: 93, denoise: 70, segment: 221, track: 102, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
+_Total parameters: **808** — io: 22, preprocessing: 93, denoise: 70, segment: 223, track: 102, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
 
 ## I/O & Input Selection
 
@@ -230,7 +230,7 @@ _70 parameter(s) in stage `denoise`._
 
 ## Segmentation (Cellpose 4)
 
-_221 parameter(s) in stage `segment`._
+_223 parameter(s) in stage `segment`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -293,6 +293,8 @@ _221 parameter(s) in stage `segment`._
 | `seg_band_dir` | `_(empty)_` | seg_memfix band: directory for the disk-backed network output, or 'ram' (empty = automatic: a local disk with room, else RAM) |
 | `seg_ooc_ram_gb` | `_(empty)_` | seg_memfix ooc: host RAM budget in GiB for the out-of-core segmentation's chunks and slabs (empty = 16); a smaller budget changes only buffer sizes, never the masks |
 | `seg_ooc_dir` | `_(empty)_` | seg_memfix ooc: scratch directory for the out-of-core segmentation (~21 bytes per downsampled voxel; empty = automatic: a local disk with room) |
+| `seg_tile_grid` | `anchored` | Cellpose segmentation frame: anchored (default: tiles on a fixed lattice at absolute coordinates over the ROI crop, absolute z resampling, full batches, pixel-unit flow following, statistics of the whole volume: content that moves with its crop gets the same masks, at about cellpose's cost; seg_tile_grid_halo also makes them independent of where the crop is cut; refuses the ROI-relative noise floor) or cellpose (Cellpose's own tiles spread over the ROI crop, statistics of the crop, flow following in normalised coordinates: the masks of BFS releases before anchored became the default) |
+| `seg_tile_grid_halo` | `False` | seg_tile_grid=anchored only: segment the ROI grown by a 64-voxel halo, every lattice tile over it reading real image context from the whole volume, so the masks inside the ROI do not depend on where the ROI is cut (exact for flow paths within the halo). Costs about 3x the network time |
 | `seg_use_bfloat16` | `True` | Use bfloat16 precision for Cellpose model weights (matches the Cellpose 4 default; ~5x higher TFLOPS than fp32 on Blackwell and ~50% less VRAM) |
 | `seg_generate_performance_report` | `False` | Generate performance report CSV after segmentation |
 | `seg_obj_filtering` | `False` | Enable object filtering |

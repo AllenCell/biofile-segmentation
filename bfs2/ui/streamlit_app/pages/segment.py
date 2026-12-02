@@ -13,12 +13,14 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import streamlit as st
 
 from bfs2.config.params_io import resolve_merged_nuclei_channel_index
 from bfs2.segmentation.channel_utils import nuclei_mask_stem
+from bfs2.types.requests import TILE_GRIDS
 from bfs2.utils.folder_naming import (
     PREPROC_DISPLAY_NAMES,
     PREPROC_SOURCE_FOLDERS,
@@ -1735,6 +1737,34 @@ def render_performance_settings(params: dict):
             ),
         )
 
+        sm.selectbox(
+            "Cellpose Tile Grid (3D flows)",
+            "seg_tile_grid",
+            options=list(TILE_GRIDS),
+            default="anchored",
+            help=(
+                "'anchored' (default) is translation-equivariant; 'cellpose' reproduces the masks of earlier BFS "
+                "releases. 'cellpose' segments the ROI crop on its own, so where the crop is cut changes the result "
+                "and the same nucleus can segment slightly differently from one timepoint to the next. 'anchored' "
+                "tiles the crop on a fixed lattice at absolute coordinates, with whole-volume statistics and "
+                "pixel-unit flow following, so content that moves with its crop gets "
+                "the same masks, at about the same cost. Anchored changes the masks compared with 'cellpose'."
+            ),
+        )
+
+        halo_allowed = drop_halo_unless_anchored(st.session_state, set_param)
+        sm.checkbox(
+            "Anchored: crop-independent halo",
+            "seg_tile_grid_halo",
+            default=False,
+            disabled=not halo_allowed,
+            help=(
+                "Anchored only. Segments the ROI grown by a 64-voxel halo, every lattice tile reading real image "
+                "context from the whole volume, so the masks inside the ROI do not depend on where the ROI is cut. "
+                "Costs about 3x the network time."
+            ),
+        )
+
         sm.checkbox(
             "Generate Performance Report",
             "seg_generate_performance_report",
@@ -2371,9 +2401,20 @@ def run_structure_segmentation_action(params: dict):
         st.error("No masks produced for structure segmentation")
 
 
+def drop_halo_unless_anchored(session_state: Any, set_param_fn: Callable[..., Any]) -> bool:
+    """Whether the halo checkbox applies (seg_tile_grid is anchored). If not, clear a ticked halo first: the halo is an
+    anchored-only option, so a stale tick left from an anchored run would make every cellpose run refuse to start."""
+    allowed = session_state.get("seg_tile_grid") == "anchored"
+    if not allowed and str(session_state.get("seg_tile_grid_halo", "")).lower() in ("true", "1"):
+        session_state["seg_tile_grid_halo"] = False
+        set_param_fn("seg_tile_grid_halo", "False", save=True)
+    return allowed
+
+
 def run_segmentation_action(params: dict):
     """Run segmentation with current parameters."""
     from bfs2.api import run_segmentation
+    from bfs2.segmentation.band_run3d import tile_grid_halo_of, tile_grid_of
     from bfs2.segmentation.memfix import parse_ram_gb
     from bfs2.types import SegmentationRequest, as_literal
 
@@ -3123,6 +3164,8 @@ def run_segmentation_action(params: dict):
                 band_dir=str(params.get("seg_band_dir") or ""),
                 ooc_ram_gb=parse_ram_gb(params.get("seg_ooc_ram_gb"), "seg_ooc_ram_gb"),
                 ooc_dir=str(params.get("seg_ooc_dir") or ""),
+                tile_grid=tile_grid_of(params),
+                tile_grid_halo=tile_grid_halo_of(params),
                 extra_params=params,
             )
 

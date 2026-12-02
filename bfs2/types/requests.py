@@ -37,6 +37,7 @@ __all__ = [
     "DenoiseProfileRequest",
     "NullModelRequest",
     "BOUNDARY_MODES",
+    "TILE_GRIDS",
     "PROJECTION_TYPES",
     "TRACK_COLOR_MODES",
     "MONTAGE_TYPES",
@@ -70,6 +71,15 @@ def _generate_analysis_id() -> str:
 #: not know, so an unsupported mode ran as "none" while the log named the mode.
 BoundaryMode = Literal["none", "shave", "reassign", "expand_cells"]
 BOUNDARY_MODES: tuple[BoundaryMode, ...] = get_args(BoundaryMode)
+
+#: The frame Cellpose segments in (``seg_tile_grid``): ``cellpose`` segments the ROI crop on its own (tiles spread
+#: over it, zeros beyond it, its own statistics, normalised flow following), so where the crop is cut changes the
+#: masks; ``anchored`` tiles the crop on a fixed lattice at absolute coordinates with whole-volume statistics and
+#: pixel-unit flow following, so content that moves with its crop gets the same masks; ``seg_tile_grid_halo``
+#: (anchored only) adds real context beyond the crop and a dynamics halo, so the masks no longer depend on where the
+#: crop is cut (bfs2/segmentation/band_run3d.py).
+TileGrid = Literal["cellpose", "anchored"]
+TILE_GRIDS: tuple[TileGrid, ...] = get_args(TileGrid)
 
 #: Reductions the Max Projection export can apply along Z. Each name is also the
 #: numpy function the exporter calls, so the two cannot drift apart.
@@ -525,6 +535,10 @@ class SegmentationRequest(BaseRequest):
     band_dir: str = ""
     ooc_ram_gb: float | None = None
     ooc_dir: str = ""
+    # Cellpose tile placement for the 3-D flows evaluation (seg_tile_grid; see TILE_GRIDS)
+    tile_grid: TileGrid = "anchored"
+    # seg_tile_grid_halo: anchored only, the ROI grown by the dynamics halo over real context
+    tile_grid_halo: bool = False
 
     # Input overrides (bypass auto-selection)
     nuclei_input_override: Path | None = None
@@ -579,6 +593,12 @@ class SegmentationRequest(BaseRequest):
         memfix.parse(self.memfix)  # an unknown token raises here, not after a long run
         self.band_ram_gb = memfix.parse_ram_gb(self.band_ram_gb)
         self.ooc_ram_gb = memfix.parse_ram_gb(self.ooc_ram_gb, "seg_ooc_ram_gb")
+        self.tile_grid = as_literal(self.tile_grid, TILE_GRIDS, field="seg_tile_grid")
+        if self.tile_grid_halo and self.tile_grid != "anchored":
+            raise ValueError(
+                "seg_tile_grid_halo=true needs seg_tile_grid=anchored (the halo grows the anchored output region); "
+                "set tile_grid='anchored' or tile_grid_halo=False."
+            )
 
 
 @dataclass
