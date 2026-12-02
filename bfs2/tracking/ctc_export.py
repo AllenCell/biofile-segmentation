@@ -22,6 +22,7 @@ import tifffile
 from bfs2.tracking.frame_stream import SparsePlanes, present_labels, write_tiff
 from bfs2.tracking.ooc_frames import VolumeSource
 from bfs2.tracking.sparse_labels import SparseLabels
+from bfs2.utils.tiff_writer import needs_bigtiff
 
 logger = logging.getLogger(__name__)
 
@@ -279,7 +280,7 @@ def write_ctc_results(
         # bincount, not np.unique: one O(N) pass with no sort over a large 3-D frame.
         out, present = _relabel_frame(mask, lut)
         present_by_frame.append(present)
-        tifffile.imwrite(path, out, compression="zlib")
+        tifffile.imwrite(path, out, compression="zlib", bigtiff=needs_bigtiff(out.nbytes))
 
     errors = validate_ctc_result(ctc_tracks, present_by_frame)
     if errors:
