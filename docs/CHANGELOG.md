@@ -5,6 +5,18 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.37.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.37.0...v2.37.1) (2026-10-09)
+
+
+### Performance
+
+* **preprocessing:** fit label-free GPU batches to free VRAM on small GPUs ([#821](https://github.com/AllenCell/biofile-segmentation/issues/821)) ([3a632bf](https://github.com/AllenCell/biofile-segmentation/commit/3a632bf3e3f34b4ba37735cf7ad65065be97cc15))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([9fd1c3d](https://github.com/AllenCell/biofile-segmentation/commit/9fd1c3da54cc0eaf9edc47a06902465a16eb6373))
+
 ## [2.37.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.36.0...v2.37.0) (2026-10-09)
 
 
