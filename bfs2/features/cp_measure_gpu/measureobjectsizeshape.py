@@ -10,6 +10,7 @@ Key bottlenecks addressed:
 
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from math import factorial
 
 import numpy as np
@@ -65,7 +66,7 @@ F_SURFACE_AREA = "SurfaceArea"
 F_SPHERICITY = "Sphericity"
 
 # ---------------------------------------------------------------------------
-# F19/F20: 3D euler_number / convex_area / solidity on the full-GPU path.
+# F19/F20: 3D euler_number / convex_area / solidity / filled_area on the full-GPU path.
 #
 #   * euler_number : the TRUE value, computed fully vectorized across all labels
 #     at once (no per-object loop). Reproduces
@@ -73,12 +74,10 @@ F_SPHERICITY = "Sphericity"
 #     connectivity skimage regionprops uses for 3D — via a single sweep over the
 #     8 corners of every 2x2x2 voxel block. Runs on cupy or numpy, so the GPU
 #     and CPU backends agree by construction.
-#   * convex_area  : the bounding-box volume (a fast vectorized upper-bound
-#     proxy). A true 3D convex hull has no batched/GPU form and is prohibitively
-#     expensive per object on the host.
-#   * solidity     : volume / convex_area (i.e. Extent given the proxy above).
-#
-# The 2D GPU path and the CPU fallback are unchanged and emit the real columns.
+#   * convex_area / solidity / filled_area : skimage's values, object for object
+#     (``convex_filled_3d``). Until they were added this path wrote the
+#     bounding-box volume as ConvexArea, so Solidity was a copy of Extent, and
+#     the plain volume as FilledArea, under the real columns' names.
 #
 # Euler LUT copied verbatim from ``skimage.measure._regionprops_utils``
 # (Ohser et al. coefficients) so the result matches skimage bit-for-bit.
@@ -1020,8 +1019,10 @@ def _compute_sizeshape_3d_gpu(
     timing_logs: bool = False,
     timing_prefix: str = "",
     include_moments: bool = False,
+    include_filled: bool = True,
 ) -> dict:
     """Compute 3D size/shape metrics fully on GPU."""
+    from bfs2.features.cp_measure_gpu.convex_filled_3d import count_in_hulls, filled_areas, hull_candidates, hull_set
 
     def _log(stage: str, t0: float, extra: str = "") -> None:
         if timing_logs:
@@ -1165,6 +1166,19 @@ def _compute_sizeshape_3d_gpu(
     minor_axis = 2.0 * cp.sqrt(5.0 * eigvals[:, 0])
     _log("centroid_and_axes", t0)
 
+    # The convex hulls are built by qhull on the host from a few hundred candidate
+    # vertices per object. qhull releases the GIL, so that runs in a worker thread while
+    # the GPU computes surface area, Euler number and filled area, and is joined just
+    # before it is needed. It starts only here: the per-plane loop above is bound by
+    # Python kernel launches, and a thread contending for the GIL during it tripled its
+    # time (0.8 s -> 2.5-3.4 s on a 305 x 1271 x 1263 stack).
+    t0 = time.perf_counter()
+    candidates = hull_candidates(masks_gpu, cp)
+    hull_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sizeshape-hulls")
+    hulls = hull_pool.submit(hull_set, *candidates, cp.asnumpy(unique_labels))
+    hull_pool.shutdown(wait=False)
+    _log("hull_candidates", t0, f"points={len(candidates[0])}")
+
     t0 = time.perf_counter()
     spacing_zyx = _normalize_spacing_3d(spacing)
     surface_all = _compute_surface_area_3d_gpu(
@@ -1179,16 +1193,19 @@ def _compute_sizeshape_3d_gpu(
 
     t0 = time.perf_counter()
     eq_diameter = cp.power((6.0 * volume) / np.pi, 1.0 / 3.0)
-    filled_area = volume
-
-    # F19/F20: true euler_number (fully vectorized across all labels, matching
-    # skimage connectivity=3); convex_area / solidity use the fast bbox proxy (no
-    # batched/GPU 3D convex hull exists, and per-object host hulls are far too
-    # slow on large volumes).
     euler_number = _euler_number_3d_vectorized(masks_gpu, unique_labels, max_label, cp)
-    convex_area = bbox_volume
-    solidity = volume / cp.maximum(convex_area, 1.0)
     _log("euler", t0, f"objects={nobjects}")
+
+    if include_filled:
+        t0 = time.perf_counter()
+        filled_area = filled_areas(masks_gpu, unique_labels, volume, cp)
+        _log("filled_area", t0)
+
+    t0 = time.perf_counter()
+    convex_area = count_in_hulls(hulls.result(), cp)
+    # skimage reports a flat object's convex area as 0, so its solidity is inf
+    solidity = volume / convex_area
+    _log("convex_area", t0, "(waits for the host hulls)")
 
     t0 = time.perf_counter()
     voxel_volume = spacing_zyx[0] * spacing_zyx[1] * spacing_zyx[2]
@@ -1220,7 +1237,6 @@ def _compute_sizeshape_3d_gpu(
         F_EXTENT: extent,
         F_EULER_NUMBER: euler_number,
         F_SOLIDITY: solidity,
-        F_FILLED_AREA: filled_area,
         F_CENTER_X: centroid_x,
         F_CENTER_Y: centroid_y,
         F_CENTER_Z: centroid_z,
@@ -1233,6 +1249,9 @@ def _compute_sizeshape_3d_gpu(
         F_SURFACE_AREA: surface_area,
         F_SPHERICITY: sphericity,
     }
+
+    if include_filled:
+        results[F_FILLED_AREA] = filled_area
 
     # Add µm centroids only when real calibration is available
     # (_normalize_spacing_3d returns (1,1,1) when spacing is missing/invalid)
@@ -1409,11 +1428,10 @@ def get_sizeshape_gpu(
                 timing_logs=timing_logs,
                 timing_prefix=timing_prefix,
                 include_moments=include_moments,
+                include_filled=new_features,
             )
             if not calculate_advanced:
                 results_3d.pop(F_SOLIDITY, None)
-            if not new_features:
-                results_3d.pop(F_FILLED_AREA, None)
             _log_timing("gpu_3d_path", t_stage, f"objects={nobjects}")
             _log_timing("total", t_total, f"objects={nobjects} ndim={masks_gpu.ndim}")
             return ensure_numpy(results_3d)
