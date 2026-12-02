@@ -537,6 +537,43 @@ IS_X86_64 = _MACHINE in ("x86_64", "amd64")
 IS_ARM64 = _MACHINE in ("aarch64", "arm64")
 PYTHON_VERSIONS = ALL_PYTHON_VERSIONS
 
+# What the GUI shows beside each version. The version strings are easy to
+# mis-click (3.14 and 3.14t sit side by side), so each says what choosing it means.
+PYTHON_VERSION_DESCRIPTIONS = {
+    "3.13": "Recommended. The version BFS2 is tested on.",
+    "3.14": "Supported.",
+    "3.14t": "Experimental free-threaded build. Some features may not work.",
+}
+
+
+def _python_choice_label(version: str) -> str:
+    """Radio-button text for a Python version: the version, then what it means."""
+    description = PYTHON_VERSION_DESCRIPTIONS.get(version)
+    return f"{version}  -  {description}" if description else version
+
+
+def _python_choice_warning(version: str) -> str | None:
+    """Confirmation text for a version that should not be picked by accident, else None."""
+    if version != "3.14t":
+        return None
+    return (
+        "You selected Python 3.14t, the experimental free-threaded build.\n\n"
+        "Some packages are not yet available for it or run slower, so some BFS2 "
+        "features may not work. Python 3.13 is recommended.\n\n"
+        "Install with Python 3.14t anyway?"
+    )
+
+
+def _maximize_window(root) -> None:
+    """Open a Tk window maximized: the "zoomed" state on Windows and macOS, the X11 attribute on Linux."""
+    try:
+        root.state("zoomed")
+    except tk.TclError:
+        try:
+            root.attributes("-zoomed", True)
+        except tk.TclError:
+            pass  # No window manager support: keep the default size.
+
 
 # ---------------------------------------------------------------------------
 # Utility helpers
@@ -4088,9 +4125,11 @@ class InstallerGUI:
         self.root = tk.Tk()
         self.root.title(f"{APP_NAME} Installer")
         self._scale = max(self.root.winfo_fpixels("1i") / 96.0, 1.0)
-        self.root.geometry(f"{self._px(760)}x{self._px(720)}")
+        # The size the window returns to when un-maximized; wide enough for the Python version labels.
+        self.root.geometry(f"{self._px(900)}x{self._px(780)}")
         self.root.minsize(self._px(640), self._px(600))
         self.root.resizable(True, True)
+        _maximize_window(self.root)
         self.root.configure(background=BRAND_BG)
 
         logo_path = _brand_asset("bfs2_logo_64.png")
@@ -4107,8 +4146,8 @@ class InstallerGUI:
 
     def _apply_style(self):
         family = "Segoe UI" if IS_WINDOWS else "TkDefaultFont"
-        self._font = (family, 10)
-        self._font_bold = (family, 10, "bold")
+        self._font = (family, 12)
+        self._font_bold = (family, 12, "bold")
         style = ttk.Style(self.root)
         style.theme_use("clam")
         style.configure(".", background=BRAND_BG, foreground=BRAND_TEXT, font=self._font)
@@ -4121,7 +4160,16 @@ class InstallerGUI:
         style.configure("TEntry", fieldbackground=BRAND_CARD, bordercolor=BRAND_BORDER, padding=4)
         style.map("TEntry", bordercolor=[("focus", BRAND_ACCENT)], lightcolor=[("focus", BRAND_ACCENT)])
         for widget in ("TCheckbutton", "TRadiobutton"):
-            style.configure(widget, background=BRAND_CARD, indicatorbackground=BRAND_CARD, focuscolor=BRAND_CARD)
+            # clam draws a 10 px indicator by default, hard to see and to hit.
+            style.configure(
+                widget,
+                background=BRAND_CARD,
+                indicatorbackground=BRAND_CARD,
+                focuscolor=BRAND_CARD,
+                indicatorsize=self._px(18),
+                indicatormargin=(0, 0, self._px(8), 0),
+                padding=self._px(2),
+            )
             style.map(
                 widget,
                 background=[("active", BRAND_CARD)],
@@ -4154,7 +4202,7 @@ class InstallerGUI:
 
     def _build_header(self):
         """Dark banner with the mark, product name and version, matching the splash."""
-        height = self._px(112)
+        height = self._px(128)
         header = tk.Canvas(self.root, height=height, highlightthickness=0, background=BRAND_NAVY)
         header.pack(fill="x")
         version_text = BFS2_VERSION if BFS2_VERSION != "__VERSION__" else "dev"
@@ -4175,7 +4223,7 @@ class InstallerGUI:
                 text=f"{APP_NAME} Installer",
                 anchor="sw",
                 fill="#F1F5F9",
-                font=(family, 18, "bold"),
+                font=(family, 22, "bold"),
             )
             right = width - self._px(24)
             header.create_text(
@@ -4184,15 +4232,15 @@ class InstallerGUI:
                 text=f"v{version_text}",
                 anchor="se",
                 fill=BRAND_CYAN,
-                font=(family, 10, "bold"),
+                font=(family, 12, "bold"),
             )
-            # Wrapped, not clipped: the tagline is wider than the header at 10pt.
+            # Wrapped, not clipped: the tagline can be wider than the header.
             header.create_text(
                 x,
                 height // 2 + self._px(4),
                 anchor="nw",
                 fill=BRAND_MUTED,
-                font=(family, 10),
+                font=(family, 12),
                 width=right - x,
                 text="3D nuclei and cell segmentation, feature extraction,\nclassification, and tracking workflow app",
             )
@@ -4246,8 +4294,11 @@ class InstallerGUI:
         py_frame = ttk.Frame(opts, style="Card.TFrame")
         py_frame.grid(row=2, column=1, columnspan=3, sticky="w", padx=self._px(8), **row_pad)
         self.py_var = tk.StringVar(value=DEFAULT_PYTHON)
+        # One per line with its meaning: side by side, "3.14" and "3.14t" were easy to mix up.
         for v in PYTHON_VERSIONS:
-            ttk.Radiobutton(py_frame, text=v, variable=self.py_var, value=v).pack(side="left", padx=(0, self._px(16)))
+            ttk.Radiobutton(py_frame, text=_python_choice_label(v), variable=self.py_var, value=v).pack(
+                anchor="w", pady=self._px(2)
+            )
 
         # Checkboxes
         ttk.Separator(opts).grid(row=3, column=0, columnspan=4, sticky="ew", pady=self._px(8))
@@ -4287,7 +4338,7 @@ class InstallerGUI:
         self.log_text = scrolledtext.ScrolledText(
             log_frame,
             height=12,
-            font=("Consolas" if IS_WINDOWS else "TkFixedFont", 9),
+            font=("Consolas" if IS_WINDOWS else "TkFixedFont", 11),
             background=BRAND_NAVY,
             foreground="#CBD5E1",
             insertbackground="#CBD5E1",
@@ -4365,6 +4416,9 @@ class InstallerGUI:
 
     def _start_install(self):
         if self._install_running:
+            return
+        warning = _python_choice_warning(self.py_var.get())
+        if warning and not messagebox.askyesno("Confirm Python version", warning):
             return
 
         self._install_running = True
