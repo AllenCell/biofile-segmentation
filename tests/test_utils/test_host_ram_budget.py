@@ -96,3 +96,83 @@ def test_host_ram_budget_admits_what_fits_and_runs_an_oversized_reservation_alon
     hold("huge", 10_000, 0.0)
     assert events == ["+huge", "-huge"]
     assert budget.total == 100
+
+
+def _fake_cgroup(monkeypatch, tmp_path, limit: str, usage: int = 0, inactive_file: int = 0) -> None:
+    """A cgroup v2 mount whose root carries ``memory.max = limit`` (a container with a cgroup namespace)."""
+    root = tmp_path / "cgroup"
+    root.mkdir()
+    (root / "memory.max").write_text(limit)
+    (root / "memory.current").write_text(str(usage))
+    (root / "memory.stat").write_text(f"anon {usage}\ninactive_file {inactive_file}\n")
+    proc = tmp_path / "proc_self_cgroup"
+    proc.write_text("0::/\n")
+    monkeypatch.setattr(memory, "CGROUP_ROOT", root)
+    monkeypatch.setattr(memory, "PROC_SELF_CGROUP", proc)
+
+
+_GIB = 1 << 30
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("limit", "usage", "inactive_file", "expected_gib"),
+    [
+        (str(200 * _GIB), 0, 0, 200),  # a 200 GiB Beaker job on a ~2 TB node
+        (str(200 * _GIB), 150 * _GIB, 50 * _GIB, 100),  # page cache it can reclaim counts as free
+        ("max", 0, 0, 1800),  # no limit: psutil's figure
+    ],
+)
+def test_available_ram_bytes_is_capped_by_the_container_limit(
+    monkeypatch, tmp_path, limit, usage, inactive_file, expected_gib
+):
+    """Test that available RAM is psutil's figure capped at the cgroup headroom, as a container sees it."""
+    monkeypatch.setattr(memory.psutil, "virtual_memory", lambda: type("VM", (), {"available": 1800 * _GIB})())
+    _fake_cgroup(monkeypatch, tmp_path, limit, usage, inactive_file)
+    assert memory.available_ram_bytes() == expected_gib * _GIB
+
+
+@pytest.mark.unit
+def test_host_ram_budget_follows_the_container_limit_not_the_host(monkeypatch, tmp_path):
+    """Test that every stage's budget comes from the container's headroom, not the host's free RAM.
+
+    The Beaker failure this guards: psutil read the node's 1.8 TB inside a 200 GiB job, so a 2 TB volume's
+    slabs were sized for a terabyte and the job was killed.
+    """
+    monkeypatch.setattr(memory.psutil, "virtual_memory", lambda: type("VM", (), {"available": 1800 * _GIB})())
+    _fake_cgroup(monkeypatch, tmp_path, str(200 * _GIB))
+    assert memory.host_ram_budget_bytes() == int(200 * _GIB * memory.HOST_RAM_SAFE_FRACTION)
+    assert memory.get_available_memory(gpu=False) == 200 * _GIB
+    assert memory.HostRamBudget().total == int(200 * _GIB * memory.HOST_RAM_SAFE_FRACTION)
+
+
+@pytest.mark.unit
+def test_no_ram_budget_reads_psutil_available_directly():
+    """Test that bfs2 sizes RAM only through available_ram_bytes, so a container limit reaches every budget.
+
+    The CP3 runner is the one exception: it cannot import bfs2, and its parent hands it the budget.
+    """
+    from pathlib import Path
+
+    import bfs2
+
+    root = Path(bfs2.__file__).parent
+    allowed = {root / "utils" / "memory.py", root / "preprocessing" / "denoise_cp3_runner.py"}
+    offenders = [
+        str(p.relative_to(root))
+        for p in root.rglob("*.py")
+        if p not in allowed and "virtual_memory().available" in p.read_text(encoding="utf-8")
+    ]
+    assert offenders == []
+
+
+@pytest.mark.unit
+def test_available_ram_bytes_falls_back_to_psutil_when_the_cgroup_is_unreadable(monkeypatch):
+    """Test that a cgroup read error leaves psutil's figure rather than failing the stage that sizes its RAM."""
+    monkeypatch.setattr(memory.psutil, "virtual_memory", lambda: type("VM", (), {"available": 64 * _GIB})())
+
+    def _denied():
+        raise PermissionError("cgroup directory not readable")
+
+    monkeypatch.setattr(memory, "cgroup_headroom", _denied)
+    assert memory.available_ram_bytes() == 64 * _GIB

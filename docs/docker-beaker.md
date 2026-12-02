@@ -24,6 +24,7 @@ Run BFS2 batch processing on local multi-GPU workstations and AI2 Beaker H100 cl
   - [Preemptible Jobs (Low Priority)](#preemptible-jobs-low-priority)
   - [Data Sources](#data-sources)
   - [Keeping TensorRT engines between Beaker jobs](#keeping-tensorrt-engines-between-beaker-jobs)
+  - [Volumes larger than memory](#volumes-larger-than-memory)
   - [Monitoring Jobs](#monitoring-jobs)
 - [Checkpoint & Resume System](#checkpoint--resume-system)
   - [How It Works](#how-it-works)
@@ -1389,6 +1390,64 @@ to the generated YAML:
 One cache serves every cluster: engines are stored per GPU model. Engine files are written in
 place, so before fanning a new image or GPU type out to many replicas, run one job to build the
 engines first; replicas that start together would otherwise all build them.
+
+### Volumes larger than memory
+
+Set this up **before** submitting. A volume that does not fit is not found out until the stage that needs
+the memory, which on a large volume can be many hours into the job.
+
+**What switches on automatically and what does not.** Some stages fall back to reading z-slabs from disk
+whenever their in-RAM working set would not fit their RAM budget. The budget differs by stage: 60% of the
+available RAM for preprocessing and OME-Zarr conversion, and 40% for the feature-extraction in-flight guard
+(`feat_memory_limit` overrides it). Segmentation and tracking do not stream on their own: their out-of-core
+paths are opt-in, and with the defaults they hold whole volumes in RAM.
+
+| Stage | Out of core | Largest size measured |
+|---|---|---|
+| Preprocessing (crop, black reference, z-attenuation, denoise), features, classification, OME-Zarr | automatic | 100+ Gvox per timepoint |
+| Segmentation | `seg_memfix=ooc` | 1.06 Tvox, one H200 (below) |
+| Tracking | `track_ooc=True` | 1 Tvox per frame, about 1 M nuclei per frame |
+
+**Settings for a large-volume run:**
+
+```text
+seg_memfix,ooc                   # out-of-core Cellpose 3-D flows (masks identical to the in-RAM path)
+seg_ooc_dir,/results/seg_ooc     # scratch on the node's local disk; never /data
+seg_ooc_ram_gb,16                # host RAM for the out-of-core buffers
+track_ooc,True                   # per-object tables instead of whole frames
+track_ooc_ram_gb,8               # z-slabs in flight while tracking
+```
+
+- **`seg_memfix=ooc` refuses what it cannot reproduce.** It supports only `3d_flows` with percentile
+  stretching, and `seg_boundary_mode` `none` or `expand_cells`. Anything else stops the run with an error
+  naming the setting; it never falls back to RAM.
+- **Scratch needs about 22 bytes per downsampled voxel.** A 1.06-Tvox volume at `seg_downsample=2` used
+  2.7 TiB. On an `octo-hub-aws-h200` node, `/results` had 2.8 TiB free, so a single job tops out at about
+  1.1 Tvox at 2x downsampling. Point the scratch at local disk: on the workspace FSx it competes with the
+  pipeline's own outputs for space and bandwidth.
+- **Request memory from what the job needs, not from the node.** Every RAM budget in BFS follows the
+  container's memory limit. In releases up to 2.39.0, all budgets except out-of-core segmentation's read the
+  *node's* free RAM. Inside a 200 GiB job on a 2 TB node they then sized slabs for about a terabyte, and the
+  job was killed. On those images, keep `seg_memfix=ooc` and `track_ooc=True` on, and set
+  `feat_memory_limit` and `denoise_max_inflight` by hand. Tracking 1 Tvox frames peaked at 43 GB, above its
+  slab budget, because the final per-track tables are built outside it; ask for at least 64 GiB.
+- **Check the workspace storage before submitting.** Each preprocessing output folder is a full-size,
+  compressed copy of the volume per timepoint. Run `df -h /data` in a short job, or size it from a smaller
+  run of the same data.
+- **Convert only the OME-Zarr folders you need.** With both `post_include_image_folders` and
+  `post_include_mask_folders` on, `bfs batch` converts every output folder and ignores
+  `post_selected_tiff_targets`. To pick folders, turn one of the two off and list the folders
+  (`preprocessed/<folder>|segmented/<folder>|...`) in `post_selected_tiff_targets`.
+- **Run it at normal priority, not preemptible.** The out-of-core scratch is on the node, so a preempted
+  segmentation starts the volume again from the beginning.
+
+**Measured on Beaker (2026-10-27):**
+- Input: 1,060.6 Gvox (702 × 31,040 × 48,672 uint16) on one H200, at `seg_downsample=2` with a TensorRT
+  fp16 engine.
+- Segmentation found 300,945 nuclei in 159,519 s (44.3 h).
+- Peak memory was 19.0 GiB of host RAM (16 GiB budget) and 3.3 GiB of GPU memory.
+- Scratch peaked at 2,716 GiB, and the mask is a 5.7 GB BigTIFF.
+- Spec: 16 CPUs, 200 GiB memory, 32 GiB shared memory.
 
 ### Monitoring Jobs
 

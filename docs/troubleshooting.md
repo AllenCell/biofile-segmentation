@@ -707,6 +707,11 @@ track_workers,4          # tracking (default 8)
 - **OME-Zarr conversion** streams each volume in z-slabs under one process-wide RAM
   budget, so a large volume lowers parallelism instead of running out of memory. No
   setting is needed.
+- **In a container** (Docker, Beaker), every budget follows the container's memory
+  limit, not the host's free RAM. Releases up to 2.39.0 read the host's free RAM everywhere
+  except out-of-core segmentation, so a large volume could be killed by the container limit.
+  For a planned large-volume run, set it up before submitting:
+  [Volumes larger than memory](docker-beaker.md#volumes-larger-than-memory).
 
 **4. Use Lazy Loading**
 ```python

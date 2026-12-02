@@ -33,6 +33,7 @@ import logging
 import threading
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
+from pathlib import Path
 
 import psutil
 
@@ -40,6 +41,8 @@ __all__ = [
     "HOST_RAM",
     "HOST_RAM_SAFE_FRACTION",
     "HostRamBudget",
+    "available_ram_bytes",
+    "cgroup_headroom",
     "get_available_memory",
     "get_process_memory",
     "estimate_batch_size",
@@ -69,6 +72,79 @@ HOST_RAM_SAFE_FRACTION = 0.6
 #: Budget used when available RAM cannot be queried.
 HOST_RAM_FALLBACK_BYTES = 8 * 1024**3
 
+#: cgroup mount and this process's membership (``0::<path>`` on v2, ``<id>:memory:<path>`` on v1).
+CGROUP_ROOT = Path("/sys/fs/cgroup")
+PROC_SELF_CGROUP = Path("/proc/self/cgroup")
+#: (subdirectory, limit, usage, reclaimable key of memory.stat) per cgroup version; v1's "no limit" is a huge number.
+_CGROUP_FILES = (
+    ("", "memory.max", "memory.current", "inactive_file"),
+    ("memory", "memory.limit_in_bytes", "memory.usage_in_bytes", "total_inactive_file"),
+)
+
+
+def _read_int(path: Path) -> int | None:
+    try:
+        text = path.read_text().strip()
+    except OSError:
+        return None
+    return int(text) if text.isdigit() and int(text) < 1 << 60 else None
+
+
+def _cgroup_dirs(sub: str) -> list[Path]:
+    """This process's cgroup directory and its ancestors up to the mount root, deepest first (the root alone when
+    the membership is unreadable or names a path not visible here, as in a container without a cgroup namespace)."""
+    root = CGROUP_ROOT / sub if sub else CGROUP_ROOT
+    rel = ""
+    try:
+        for line in PROC_SELF_CGROUP.read_text().splitlines():
+            _, controllers, path = line.split(":", 2)
+            if (not sub and controllers == "") or (sub and sub in controllers.split(",")):
+                rel = path.strip("/")
+                break
+    except (OSError, ValueError):
+        rel = ""
+    dirs = [root]
+    for part in rel.split("/") if rel else []:
+        dirs.append(dirs[-1] / part)
+    return [d for d in reversed(dirs) if d.is_dir()]
+
+
+def cgroup_headroom() -> int | None:
+    """Bytes this process's cgroups can still take (limit - usage + inactive page cache), the least over the
+    process's cgroup and its ancestors; None when none of them sets a limit."""
+    least = None
+    for sub, limit_name, usage_name, reclaim_key in _CGROUP_FILES:
+        for d in _cgroup_dirs(sub):
+            limit = _read_int(d / limit_name)
+            if limit is None:
+                continue
+            usage = _read_int(d / usage_name) or 0
+            reclaimable = 0
+            try:
+                for line in (d / "memory.stat").read_text().splitlines():
+                    key, _, value = line.partition(" ")
+                    if key == reclaim_key and value.strip().isdigit():
+                        reclaimable = int(value)
+            except OSError:
+                pass
+            headroom = max(0, limit - max(0, usage - reclaimable))
+            least = headroom if least is None else min(least, headroom)
+        if least is not None:
+            return least
+    return None
+
+
+def available_ram_bytes() -> int:
+    """Host RAM this process can still use. Under a cgroup memory limit (a container, a systemd service) psutil
+    reports the HOST's available memory -- a Beaker job asking for 200 GiB on a 2 TB node read ~1.8 TB -- so
+    psutil's figure is capped at the cgroup's headroom. Every RAM budget in bfs2 sizes itself from this."""
+    available = int(psutil.virtual_memory().available)
+    try:
+        headroom = cgroup_headroom()
+    except OSError:  # an unreadable cgroup directory (Path.is_dir raises PermissionError there)
+        headroom = None
+    return available if headroom is None else min(available, headroom)
+
 
 def get_available_memory(gpu: bool = False) -> int:
     """
@@ -90,7 +166,7 @@ def get_available_memory(gpu: bool = False) -> int:
         except Exception:
             return 0
     else:
-        return psutil.virtual_memory().available
+        return available_ram_bytes()
 
 
 def get_process_memory() -> dict:
@@ -319,7 +395,7 @@ class MemoryTracker:
 def host_ram_budget_bytes(fraction: float = HOST_RAM_SAFE_FRACTION, fallback: int = HOST_RAM_FALLBACK_BYTES) -> int:
     """``fraction`` of the host RAM available right now; ``fallback`` when it cannot be queried."""
     try:
-        return int(psutil.virtual_memory().available * fraction)
+        return int(available_ram_bytes() * fraction)
     except Exception:
         return int(fallback)
 

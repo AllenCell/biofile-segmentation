@@ -409,11 +409,11 @@ class OocMasks:
         array of an out-of-core volume is a caller to rewrite (:meth:`pages`, :meth:`unique`, :meth:`max`,
         :meth:`write_tiff`), not one to let the OOM killer end.
         """
-        import psutil
+        from bfs2.utils.memory import available_ram_bytes
 
         out_dtype = np.dtype(dtype or self.dtype)
         nbytes = self.size * out_dtype.itemsize
-        available = psutil.virtual_memory().available
+        available = available_ram_bytes()
         if nbytes > available // 2:
             raise MemoryError(
                 f"OocMasks: the full-resolution {self.full_shape} {out_dtype} volume is {nbytes / 2**30:.1f} GiB, "

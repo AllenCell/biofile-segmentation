@@ -20,7 +20,7 @@
 - **GPU-Accelerated Processing**: Dual-GPU support with per-stage device selection, CUDA-optimized tracking and feature extraction
 - **GUI + Headless Parity**: Optimize parameters interactively in the Streamlit GUI, then run identical settings headlessly on large batches via CLI
 - **Comprehensive Tracking**: Nucleus tracking with mitosis detection, gap closing, a learned division veto, and optional corrective passes (fragment rejoin, merge-split, mitotic resplit, bead filtering with stage-drift fiducials); tracking profiles detected from the acquisition (lattice light sheet) or picked by hand (`mouse_organoid`); a curated lineage CSV can override the tracker's result; scales to a million nuclei per frame
-- **Large Volumes**: preprocessing, out-of-core 3-D segmentation, features, classification and OME-Zarr conversion stream through volumes of 1000+ gigavoxels with bounded memory
+- **Large Volumes**: out-of-core 3-D segmentation, measured on a 1.06-teravoxel volume on one GPU, and out-of-core tracking of 1-teravoxel frames; preprocessing, features, classification and OME-Zarr conversion stream 100+ gigavoxel volumes with bounded memory. Segmentation and tracking need their out-of-core settings turned on ([large-volume setup](docs/docker-beaker.md#volumes-larger-than-memory))
 - **Rich Feature Extraction**: 50+ morphological, intensity, and texture features with CellProfiler measure integration
 - **OME-Zarr Postprocessing**: Auto-discovery and conversion of all output folders (preprocessed, segmented, tracked, label-free) to OME-Zarr with manifest generation
 - **Multi-Format Support**: ND2, CZI, OME-TIFF, standard TIFF, TIFF folders, Zeiss LSM, OME-Zarr and DeltaVision (`.dv`/`.r3d`) out of the box; Leica LIF, 3i Slidebook and ~32 more via opt-in extras (`bfs formats` lists what your install reads)
@@ -1057,7 +1057,7 @@ Highlights across the v2.x line. See [`docs/CHANGELOG.md`](docs/CHANGELOG.md) fo
 - Feature extraction with cp_measure integration and CUDA kernels for texture/granularity
 
 **Running at scale**
-- Streaming preprocessing, features, classification and OME-Zarr conversion for 1000+ gigavoxel volumes; out-of-core 3-D segmentation; tracking at a million nuclei per frame (v2.35)
+- Streaming preprocessing, features, classification and OME-Zarr conversion for 100+ gigavoxel volumes; out-of-core 3-D segmentation (1.06 Tvox measured on one H200) and tracking (1 Tvox frames, a million nuclei per frame) (v2.35)
 - Headless batch processing with per-file timepoint clamping; `bfs run` builds the file list and runs the batch in one step
 - Preemption-safe checkpoint system for fault-tolerant batch processing
 - One self-contained Docker GPU image (`bfs2-gpu`) with TensorRT in both environments, a persistent engine cache, and the models, dinov3 and classifiers baked in (v2.37-v2.38); runs on AI Hub `ai1` Beaker clusters and on R580-series driver hosts (v2.38)

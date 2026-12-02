@@ -51,6 +51,20 @@ def _no_shared_trt_cache():
 
 
 @pytest.fixture(autouse=True)
+def _no_host_cgroup(tmp_path_factory):
+    """RAM budgets read the test host's own cgroup limit, so a CI container would cap every faked
+    ``psutil.virtual_memory`` value. Tests see no cgroup unless they build one (``test_host_ram_budget``).
+
+    Private MonkeyPatch for the same teardown-order reason as ``_seg_memfix_off``.
+    """
+    from bfs2.utils import memory
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(memory, "CGROUP_ROOT", tmp_path_factory.getbasetemp() / "no_cgroup")
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _restore_main_module():
     """Put back the real ``__main__`` after each test.
 
