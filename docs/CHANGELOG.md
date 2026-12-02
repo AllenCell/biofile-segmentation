@@ -5,6 +5,44 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.34.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.33.0...v2.34.0) (2026-09-10)
+
+
+### Added
+
+* **training:** complete all recipes with runnable example datasets ([#747](https://github.com/AllenCell/biofile-segmentation/issues/747)) ([9f94197](https://github.com/AllenCell/biofile-segmentation/commit/9f94197104a1004e5919c9722bfc77195be383ba))
+* **ui:** add Home actions and workflow guide discovery ([#746](https://github.com/AllenCell/biofile-segmentation/issues/746)) ([9e1e527](https://github.com/AllenCell/biofile-segmentation/commit/9e1e527498c7ba336b8941aaf2df931cb6c2a136))
+
+
+### Fixed
+
+* **deps:** drop unused btrack, which pulled GPL-3.0 cvxopt into the conda envs ([#752](https://github.com/AllenCell/biofile-segmentation/issues/752)) ([636e940](https://github.com/AllenCell/biofile-segmentation/commit/636e940e09d2c480637b25790bcdfacec30b1843))
+* **gpu:** gate GPU use on the device probe, not on importing cupy ([#751](https://github.com/AllenCell/biofile-segmentation/issues/751)) ([447ac35](https://github.com/AllenCell/biofile-segmentation/commit/447ac35e1f7f58e9c2ed8c2051a90aa536cada8e))
+* **postprocessing:** honour post_compression_backend, and force CPU examples by parameter ([#756](https://github.com/AllenCell/biofile-segmentation/issues/756)) ([b998744](https://github.com/AllenCell/biofile-segmentation/commit/b9987447a7991782b8466bc6002341850974ff04))
+* resolve the 20 current-main defects from the [#740](https://github.com/AllenCell/biofile-segmentation/issues/740) review, verified on real data ([#742](https://github.com/AllenCell/biofile-segmentation/issues/742)) ([37aefe2](https://github.com/AllenCell/biofile-segmentation/commit/37aefe2aa75434b3fb1a65587facd2890464342c))
+
+
+### Performance
+
+* **postprocessing:** chunk OME-Zarr for reading, and write single-frame chunks ([#748](https://github.com/AllenCell/biofile-segmentation/issues/748)) ([cf6faee](https://github.com/AllenCell/biofile-segmentation/commit/cf6faee395efeb443311e9f2a07b50d7b1fff32a))
+
+
+### Documentation
+
+* record the [#740](https://github.com/AllenCell/biofile-segmentation/issues/740)/[#742](https://github.com/AllenCell/biofile-segmentation/issues/742) review-round lessons in CLAUDE.md ([#744](https://github.com/AllenCell/biofile-segmentation/issues/744)) ([36c1dc6](https://github.com/AllenCell/biofile-segmentation/commit/36c1dc6b24c876ac793cc0bbb7291059dfcecda3))
+* **training:** cell alpha/beta sweep, 200-epoch crop curve, and the AP-cluster noise floor ([#745](https://github.com/AllenCell/biofile-segmentation/issues/745)) ([7b56596](https://github.com/AllenCell/biofile-segmentation/commit/7b56596793057c20358e9643e96d34900538899d))
+* **training:** retract the AP-cluster finding -- the cell seg-eval is not reproducible ([#750](https://github.com/AllenCell/biofile-segmentation/issues/750)) ([509ac55](https://github.com/AllenCell/biofile-segmentation/commit/509ac558dcb58b2039a733e43454ea1192955489))
+* **workflows:** regenerate HTML [skip ci] ([4066b11](https://github.com/AllenCell/biofile-segmentation/commit/4066b113a91abb82ccced48489d297c6c5a8f317))
+* **workflows:** regenerate HTML [skip ci] ([b996162](https://github.com/AllenCell/biofile-segmentation/commit/b99616227ebd79d9ffe89ba40a61bf16a21ec9ab))
+* **workflows:** regenerate HTML [skip ci] ([458d5d4](https://github.com/AllenCell/biofile-segmentation/commit/458d5d44ee515c26fc4dd8aec6d68c3cf7ac30f5))
+* **workflows:** regenerate HTML [skip ci] ([4c8de4b](https://github.com/AllenCell/biofile-segmentation/commit/4c8de4baf54f74be0464b9f5f58ac1cd472e9a95))
+* **workflows:** regenerate HTML [skip ci] ([1d7a777](https://github.com/AllenCell/biofile-segmentation/commit/1d7a7771a6a074561dc8222bb3e16c967099aaed))
+
+
+### Testing
+
+* **training:** run one example dry run in CI's default selection ([#754](https://github.com/AllenCell/biofile-segmentation/issues/754)) ([b656475](https://github.com/AllenCell/biofile-segmentation/commit/b6564751f80fed6cd662e10395af502b0869cdd2))
+
 ## [2.33.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.32.0...v2.33.0) (2026-09-06)
 
 
