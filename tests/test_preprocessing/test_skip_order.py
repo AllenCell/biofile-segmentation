@@ -21,6 +21,14 @@ import pytest
 from bfs2.preprocessing.raw_extraction import extract_scenes_to_tiff
 
 
+def _finished_tiff(path) -> None:
+    """Write a tiny finished TIFF stack: skip-if-exists now opens an existing output before trusting it."""
+    import numpy as np
+    import tifffile
+
+    tifffile.imwrite(path, np.zeros((2, 4, 4), dtype=np.uint16))
+
+
 @pytest.mark.unit
 def test_extract_scenes_rejects_relative_output_dir(tmp_path, monkeypatch):
     """extract_scenes_to_tiff raises on a relative output_dir even if it would
@@ -42,7 +50,7 @@ def test_extract_scenes_skip_fires_before_worker_logs(tmp_path, caplog):
     output_dir = tmp_path / "out"
     scene_dir = output_dir / "sample_S0"
     scene_dir.mkdir(parents=True)
-    (scene_dir / "sample_S0_C0_T0001.tif").touch()
+    _finished_tiff(scene_dir / "sample_S0_C0_T0001.tif")
 
     with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.raw_extraction"):
         extract_scenes_to_tiff(
@@ -67,7 +75,7 @@ def test_extract_scenes_skip_bypassed_for_all_scenes_unknown_channels(tmp_path, 
     output_dir = tmp_path / "out"
     scene_dir = output_dir / "sample_S0"
     scene_dir.mkdir(parents=True)
-    (scene_dir / "sample_S0_C0_T0001.tif").touch()
+    _finished_tiff(scene_dir / "sample_S0_C0_T0001.tif")
 
     with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.raw_extraction"):
         # skip_if_exists=True but channels_to_process not set — fall-through expected.
@@ -135,7 +143,7 @@ def test_denoise_cp3_skip_with_output_callback(tmp_path):
 
     denoised_dir = tmp_path / "Denoised"
     denoised_dir.mkdir()
-    (denoised_dir / "test_C0_T0001.tif").touch()
+    _finished_tiff(denoised_dir / "test_C0_T0001.tif")
 
     callback_messages: list[str] = []
 
@@ -230,7 +238,7 @@ def test_extract_scenes_skip_honors_tp_range_offset(tmp_path, caplog):
     scene_dir = output_dir / "sample_S0"
     scene_dir.mkdir(parents=True)
     for tp in range(5, 11):
-        (scene_dir / f"sample_S0_C0_T{tp:04d}.tif").touch()
+        _finished_tiff(scene_dir / f"sample_S0_C0_T{tp:04d}.tif")
 
     with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.raw_extraction"):
         extract_scenes_to_tiff(
@@ -254,7 +262,7 @@ def test_extract_scenes_skip_not_fired_when_offset_range_incomplete(tmp_path, ca
     scene_dir = output_dir / "sample_S0"
     scene_dir.mkdir(parents=True)
     for tp in range(1, 7):
-        (scene_dir / f"sample_S0_C0_T{tp:04d}.tif").touch()
+        _finished_tiff(scene_dir / f"sample_S0_C0_T{tp:04d}.tif")
 
     with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.raw_extraction"):
         with pytest.raises((FileNotFoundError, OSError, ValueError, Exception)):
@@ -275,7 +283,7 @@ def test_extract_scenes_explicit_scene_skip_fires(tmp_path, caplog):
     output_dir = tmp_path / "out"
     scene_dir = output_dir / "sample_S0"
     scene_dir.mkdir(parents=True)
-    (scene_dir / "sample_S0_C0_T0001.tif").touch()
+    _finished_tiff(scene_dir / "sample_S0_C0_T0001.tif")
 
     with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.raw_extraction"):
         extract_scenes_to_tiff(
@@ -319,8 +327,8 @@ def test_denoise_cp3_second_chance_skip_via_metadata(tmp_path):
     # Create denoised outputs for 2 channels (check_denoise_output_exists looks in Denoised/)
     denoised_dir = tmp_path / "Denoised"
     denoised_dir.mkdir()
-    (denoised_dir / "test_C0_T0001.tif").touch()
-    (denoised_dir / "test_C1_T0001.tif").touch()
+    _finished_tiff(denoised_dir / "test_C0_T0001.tif")
+    _finished_tiff(denoised_dir / "test_C1_T0001.tif")
 
     callback_messages: list[str] = []
 
@@ -353,7 +361,7 @@ def test_denoise_cp3_second_chance_skip_via_metadata(tmp_path):
 def _seed_scene(folder: Path, file_stem: str) -> None:
     scene = folder / f"{file_stem}_S0"
     scene.mkdir(parents=True)
-    (scene / f"{file_stem}_S0_C0_T0001.tif").touch()
+    _finished_tiff(scene / f"{file_stem}_S0_C0_T0001.tif")
 
 
 @pytest.mark.unit
@@ -522,7 +530,7 @@ def test_process_single_stage_denoise_honors_input_source_override(tmp_path, mon
             # it; this stub is here to check the input_source override, not to
             # exercise the empty-output path.
             out.mkdir(parents=True, exist_ok=True)
-            (out / "denoised_T0001.tif").write_bytes(b"")
+            _finished_tiff(out / "denoised_T0001.tif")
             outputs.append((0, out))
         return outputs
 
@@ -572,7 +580,7 @@ def test_denoise_stage_reports_failure_instead_of_success(monkeypatch, tmp_path)
     src = tmp_path / "preprocessed" / "Raw"
     for scene in ("sample_S0", "sample_S1"):
         (src / scene).mkdir(parents=True)
-        (src / scene / "sample_C0_T0001.tif").write_bytes(b"")
+        _finished_tiff(src / scene / "sample_C0_T0001.tif")
 
     def fake_denoise(**kwargs):
         # Non-zero exit for every scene, mirroring a failed CP3 subprocess.
@@ -622,7 +630,7 @@ def test_denoise_failure_names_the_scene_that_failed_when_results_are_reordered(
     src = tmp_path / "preprocessed" / "Raw"
     for scene in ("sample_S0", "sample_S1"):
         (src / scene).mkdir(parents=True)
-        (src / scene / "sample_C0_T0001.tif").write_bytes(b"")
+        _finished_tiff(src / scene / "sample_C0_T0001.tif")
 
     captured: dict = {}
 
@@ -637,7 +645,7 @@ def test_denoise_failure_names_the_scene_that_failed_when_results_are_reordered(
             if i == len(entries) - 1:
                 outputs.append((1, out))
             else:
-                (out / "denoised_T0001.tif").write_bytes(b"")
+                _finished_tiff(out / "denoised_T0001.tif")
                 outputs.append((0, out))
         # The real batched runner returns skipped scenes before processed ones,
         # so the result order does not match the requested order.
@@ -691,7 +699,7 @@ def test_denoise_stage_fails_when_a_requested_scene_has_no_result(monkeypatch, t
     src = tmp_path / "preprocessed" / "Raw"
     for scene in ("sample_S0", "sample_S1"):
         (src / scene).mkdir(parents=True)
-        (src / scene / "sample_C0_T0001.tif").write_bytes(b"")
+        _finished_tiff(src / scene / "sample_C0_T0001.tif")
 
     captured: dict = {}
 
@@ -701,7 +709,7 @@ def test_denoise_stage_fails_when_a_requested_scene_has_no_result(monkeypatch, t
         # Report only the FIRST scene; the second is dropped without a result.
         out = Path(entries[0]["output_dir"])
         out.mkdir(parents=True, exist_ok=True)
-        (out / "denoised_T0001.tif").write_bytes(b"")
+        _finished_tiff(out / "denoised_T0001.tif")
         return [(0, out)]
 
     import bfs2.preprocessing.denoise as _dn_mod
@@ -751,7 +759,7 @@ def test_denoise_stage_fails_when_no_scene_matches(monkeypatch, tmp_path):
     # file-stem filter selects nothing.
     src = tmp_path / "preprocessed" / "Raw"
     (src / "other_S0").mkdir(parents=True)
-    (src / "other_S0" / "other_C0_T0001.tif").write_bytes(b"")
+    _finished_tiff(src / "other_S0" / "other_C0_T0001.tif")
 
     def fake_denoise(**kwargs):
         assert kwargs["scene_entries"] == [], "the runner should not be called with scenes"

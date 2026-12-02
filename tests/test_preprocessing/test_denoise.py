@@ -17,6 +17,14 @@ import pandas as pd
 import pytest
 
 
+def _finished_tiff(path) -> None:
+    """Write a tiny finished TIFF stack: skip-if-exists now opens an existing output before trusting it."""
+    import numpy as np
+    import tifffile
+
+    tifffile.imwrite(path, np.zeros((2, 4, 4), dtype=np.uint16))
+
+
 @pytest.mark.unit
 def test_parse_timepoint_range_single():
     """Test parsing single timepoint."""
@@ -165,7 +173,7 @@ def test_check_denoise_output_exists_with_files(temp_output_dir):
     denoised_dir.mkdir(parents=True)
 
     # Create mock output file
-    (denoised_dir / "test_C0_T0001.tif").touch()
+    _finished_tiff(denoised_dir / "test_C0_T0001.tif")
 
     result = check_denoise_output_exists(temp_output_dir, "0", None)
     assert result is True
@@ -181,7 +189,7 @@ def test_check_denoise_output_exists_with_timepoint_range(temp_output_dir):
 
     # Create files for timepoints 1-3, channel 0
     for tp in range(1, 4):
-        (denoised_dir / f"test_C0_T{tp:04d}.tif").touch()
+        _finished_tiff(denoised_dir / f"test_C0_T{tp:04d}.tif")
 
     # Check for complete range (should pass)
     result = check_denoise_output_exists(temp_output_dir, "0", (1, 3))
@@ -203,7 +211,7 @@ def test_check_denoise_output_exists_multichannel(temp_output_dir):
     # Create files for 2 channels, 2 timepoints
     for ch in [0, 1]:
         for tp in [1, 2]:
-            (denoised_dir / f"test_C{ch}_T{tp:04d}.tif").touch()
+            _finished_tiff(denoised_dir / f"test_C{ch}_T{tp:04d}.tif")
 
     # Check for both channels (should pass)
     result = check_denoise_output_exists(temp_output_dir, "0,1", (1, 2))
@@ -227,7 +235,7 @@ def test_enumerate_existing_denoise_outputs_no_channels_requested(temp_output_di
     """No requested channels -> empty set even if files exist."""
     from bfs2.preprocessing.denoise import enumerate_existing_denoise_outputs
 
-    (temp_output_dir / "foo_C0_T0001.tif").touch()
+    _finished_tiff(temp_output_dir / "foo_C0_T0001.tif")
     assert enumerate_existing_denoise_outputs(temp_output_dir, []) == set()
 
 
@@ -236,10 +244,10 @@ def test_enumerate_existing_denoise_outputs_filters_to_requested(temp_output_dir
     """Files for un-requested channels are excluded from the returned set."""
     from bfs2.preprocessing.denoise import enumerate_existing_denoise_outputs
 
-    (temp_output_dir / "foo_C0_T0001.tif").touch()
-    (temp_output_dir / "foo_C1_T0001.tif").touch()
-    (temp_output_dir / "foo_C1_T0002.tif").touch()
-    (temp_output_dir / "foo_C2_T0099.tif").touch()
+    _finished_tiff(temp_output_dir / "foo_C0_T0001.tif")
+    _finished_tiff(temp_output_dir / "foo_C1_T0001.tif")
+    _finished_tiff(temp_output_dir / "foo_C1_T0002.tif")
+    _finished_tiff(temp_output_dir / "foo_C2_T0099.tif")
 
     assert enumerate_existing_denoise_outputs(temp_output_dir, [1]) == {(1, 1), (1, 2)}
     assert enumerate_existing_denoise_outputs(temp_output_dir, [0, 1]) == {
@@ -254,10 +262,10 @@ def test_enumerate_existing_denoise_outputs_scans_denoised_subdir(temp_output_di
     """Both the output_dir root and output_dir/Denoised are scanned."""
     from bfs2.preprocessing.denoise import enumerate_existing_denoise_outputs
 
-    (temp_output_dir / "root_C0_T0001.tif").touch()
+    _finished_tiff(temp_output_dir / "root_C0_T0001.tif")
     sub = temp_output_dir / "Denoised"
     sub.mkdir()
-    (sub / "child_C0_T0007.tif").touch()
+    _finished_tiff(sub / "child_C0_T0007.tif")
 
     assert enumerate_existing_denoise_outputs(temp_output_dir, [0]) == {(0, 1), (0, 7)}
 
@@ -267,8 +275,8 @@ def test_enumerate_existing_denoise_outputs_handles_ome_tiff(temp_output_dir):
     """Single-channel OME-TIFF naming (_C<ch>_T<tp>.ome.tif) is parsed."""
     from bfs2.preprocessing.denoise import enumerate_existing_denoise_outputs
 
-    (temp_output_dir / "scene_C1_T0042.ome.tif").touch()
-    (temp_output_dir / "scene_C1_T0043.tiff").touch()
+    _finished_tiff(temp_output_dir / "scene_C1_T0042.ome.tif")
+    _finished_tiff(temp_output_dir / "scene_C1_T0043.tiff")
 
     assert enumerate_existing_denoise_outputs(temp_output_dir, [1]) == {(1, 42), (1, 43)}
 
@@ -279,8 +287,8 @@ def test_enumerate_existing_denoise_outputs_ignores_unparseable(temp_output_dir)
     from bfs2.preprocessing.denoise import enumerate_existing_denoise_outputs
 
     (temp_output_dir / "stats.json").touch()
-    (temp_output_dir / "no_pattern.tif").touch()
-    (temp_output_dir / "good_C0_T0001.tif").touch()
+    _finished_tiff(temp_output_dir / "no_pattern.tif")
+    _finished_tiff(temp_output_dir / "good_C0_T0001.tif")
 
     assert enumerate_existing_denoise_outputs(temp_output_dir, [0]) == {(0, 1)}
 
@@ -607,7 +615,7 @@ def test_denoise_cp3_skip_if_exists(temp_output_dir, tmp_path):
     # Create existing output
     denoised_dir = temp_output_dir / "Denoised"
     denoised_dir.mkdir(parents=True)
-    (denoised_dir / "test_C0_T0001.tif").touch()
+    _finished_tiff(denoised_dir / "test_C0_T0001.tif")
 
     params = {
         "denoise_method": "Dynamic Rescaling",
@@ -704,7 +712,7 @@ def test_denoise_batch_from_csv_mock(temp_output_dir, tmp_path):
     for fname in ["file1", "file2"]:
         raw_dir = temp_output_dir / "Raw" / f"{fname}_S0"
         raw_dir.mkdir(parents=True, exist_ok=True)
-        (raw_dir / "test_C0_T0001.tif").touch()
+        _finished_tiff(raw_dir / "test_C0_T0001.tif")
 
     params = {
         "denoise_method": "Dynamic Rescaling",
@@ -745,7 +753,7 @@ def test_denoise_batch_error_handling(temp_output_dir, tmp_path):
     for fname in ["file1", "file2"]:
         raw_dir = temp_output_dir / "Raw" / f"{fname}_S0"
         raw_dir.mkdir(parents=True, exist_ok=True)
-        (raw_dir / "test_C0_T0001.tif").touch()
+        _finished_tiff(raw_dir / "test_C0_T0001.tif")
 
     params = {
         "denoise_method": "Dynamic Rescaling",
@@ -875,7 +883,7 @@ def test_check_denoise_output_exists_specific_channel_no_tp_range_requires_per_c
     denoised = tmp_path / "Denoised"
     denoised.mkdir(parents=True)
     # Only C0 exists; we request C0 + C1.
-    (denoised / "sample_C0_T0001.tif").touch()
+    _finished_tiff(denoised / "sample_C0_T0001.tif")
 
     with caplog.at_level(_logging.INFO, logger="bfs2.preprocessing.denoise"):
         result = check_denoise_output_exists(tmp_path, "0,1", None)
@@ -892,8 +900,8 @@ def test_check_denoise_output_exists_specific_channel_no_tp_range_pass(tmp_path)
     denoised = tmp_path / "Denoised"
     denoised.mkdir(parents=True)
     # User's data starts at T0002 — should still skip when both channels are present.
-    (denoised / "sample_C0_T0002.tif").touch()
-    (denoised / "sample_C1_T0002.tif").touch()
+    _finished_tiff(denoised / "sample_C0_T0002.tif")
+    _finished_tiff(denoised / "sample_C1_T0002.tif")
 
     assert check_denoise_output_exists(tmp_path, "0,1", None) is True
 
@@ -907,7 +915,7 @@ def test_check_denoise_output_exists_all_without_count_falls_back_to_any_tif(tmp
 
     denoised = tmp_path / "Denoised"
     denoised.mkdir(parents=True)
-    (denoised / "sample_C0_T0001.tif").touch()
+    _finished_tiff(denoised / "sample_C0_T0001.tif")
 
     with caplog.at_level(_logging.WARNING, logger="bfs2.preprocessing.denoise"):
         result = check_denoise_output_exists(tmp_path, "all", None)
@@ -923,14 +931,14 @@ def test_check_denoise_output_exists_all_with_count_requires_every_channel(tmp_p
     denoised = tmp_path / "Denoised"
     denoised.mkdir(parents=True)
     # Only C0 and C1 present, but caller expects 4 channels.
-    (denoised / "sample_C0_T0001.tif").touch()
-    (denoised / "sample_C1_T0001.tif").touch()
+    _finished_tiff(denoised / "sample_C0_T0001.tif")
+    _finished_tiff(denoised / "sample_C1_T0001.tif")
 
     assert check_denoise_output_exists(tmp_path, "all", (1, 1), expected_channel_count=4) is False
 
     # Add C2 and C3 → should now trigger skip.
-    (denoised / "sample_C2_T0001.tif").touch()
-    (denoised / "sample_C3_T0001.tif").touch()
+    _finished_tiff(denoised / "sample_C2_T0001.tif")
+    _finished_tiff(denoised / "sample_C3_T0001.tif")
     assert check_denoise_output_exists(tmp_path, "all", (1, 1), expected_channel_count=4) is True
 
 
@@ -961,7 +969,7 @@ def test_check_denoise_output_exists_all_with_tp_range_requires_count(tmp_path, 
     denoised = tmp_path / "Denoised"
     denoised.mkdir(parents=True)
     # A random TIFF exists — prior buggy code would short-circuit to True here.
-    (denoised / "sample_C0_T0001.tif").touch()
+    _finished_tiff(denoised / "sample_C0_T0001.tif")
 
     with caplog.at_level(_logging.INFO, logger="bfs2.preprocessing.denoise"):
         result = check_denoise_output_exists(tmp_path, "all", (1, 3))
@@ -976,7 +984,7 @@ def test_check_denoise_output_exists_empty_channels_spec_returns_false(tmp_path,
 
     from bfs2.preprocessing.denoise import check_denoise_output_exists
 
-    (tmp_path / "any_C0_T0001.tif").touch()
+    _finished_tiff(tmp_path / "any_C0_T0001.tif")
 
     with caplog.at_level(_logging.WARNING, logger="bfs2.preprocessing.denoise"):
         # Empty string parses to [].
@@ -1271,7 +1279,7 @@ def test_discover_preprocessed_scene_indices_finds_noncontiguous(tmp_path):
     for s in (0, 1, 3, 9):
         d = base / f"{stem}_S{s}"
         d.mkdir(parents=True)
-        (d / "x_C0_T0001.tif").touch()
+        _finished_tiff(d / "x_C0_T0001.tif")
 
     result = discover_preprocessed_scene_indices(f"/raw/{stem}.nd2", tmp_path, "Auto (use preprocessing chain)", {})
     assert result == [0, 1, 3, 9]
@@ -1286,7 +1294,7 @@ def test_discover_preprocessed_scene_indices_ignores_folders_without_tiffs(tmp_p
     base = tmp_path / "FixedOffsetCorrected_AttenuationCorrected"
     good = base / f"{stem}_S0"
     good.mkdir(parents=True)
-    (good / "x_C0_T0001.tif").touch()
+    _finished_tiff(good / "x_C0_T0001.tif")
     (base / f"{stem}_S1").mkdir()  # empty, should be ignored
 
     assert discover_preprocessed_scene_indices(f"/raw/{stem}.nd2", tmp_path, "auto", {}) == [0]
@@ -1344,10 +1352,10 @@ def test_discover_preprocessed_scene_indices_aggregates_across_folders(tmp_path)
     # S0 only in the top-priority folder; S1 only in a lower-priority one.
     top = tmp_path / "FixedOffsetCorrected_AttenuationCorrected" / f"{stem}_S0"
     top.mkdir(parents=True)
-    (top / "x_C0_T0001.tif").touch()
+    _finished_tiff(top / "x_C0_T0001.tif")
     low = tmp_path / "FixedOffsetCorrected" / f"{stem}_S1"
     low.mkdir(parents=True)
-    (low / "x_C0_T0001.tif").touch()
+    _finished_tiff(low / "x_C0_T0001.tif")
 
     assert discover_preprocessed_scene_indices(f"/raw/{stem}.nd2", tmp_path, "auto", {}) == [0, 1]
 
@@ -1395,7 +1403,7 @@ def test_resolve_all_channel_indices_scans_tiff_folder(tmp_path):
     from bfs2.preprocessing.denoise import _resolve_all_channel_indices
 
     for ch in (0, 1, 2, 3, 4, 5):
-        (tmp_path / f"sample_S0_C{ch}_T0001.tif").touch()
+        _finished_tiff(tmp_path / f"sample_S0_C{ch}_T0001.tif")
 
     assert _resolve_all_channel_indices(str(tmp_path), {}) == [0, 1, 2, 3, 4, 5]
 
@@ -1410,7 +1418,7 @@ def test_build_denoise_command_constant_all_channels_not_hardcoded(tmp_path):
     raw_dir = tmp_path / "raw_tiffs"
     raw_dir.mkdir()
     for ch in range(6):
-        (raw_dir / f"sample_S0_C{ch}_T0001.tif").touch()
+        _finished_tiff(raw_dir / f"sample_S0_C{ch}_T0001.tif")
 
     cmd = build_denoise_command(
         raw_path=str(raw_dir),
@@ -1443,12 +1451,12 @@ def test_denoise_cp3_batched_does_not_skip_partial_scene(tmp_path, monkeypatch):
 
     complete = tmp_path / "scene_complete"
     complete.mkdir()
-    (complete / "x_C0_T0001.tif").touch()
-    (complete / "x_C1_T0001.tif").touch()
+    _finished_tiff(complete / "x_C0_T0001.tif")
+    _finished_tiff(complete / "x_C1_T0001.tif")
 
     partial = tmp_path / "scene_partial"
     partial.mkdir()
-    (partial / "x_C0_T0001.tif").touch()  # missing C1 → incomplete
+    _finished_tiff(partial / "x_C0_T0001.tif")  # missing C1 → incomplete
 
     processed: list[str] = []
 
@@ -1488,8 +1496,8 @@ def test_denoise_cp3_batched_skips_only_when_complete(tmp_path):
     for name in ("a", "b"):
         d = tmp_path / f"scene_{name}"
         d.mkdir()
-        (d / "x_C0_T0001.tif").touch()
-        (d / "x_C1_T0001.tif").touch()
+        _finished_tiff(d / "x_C0_T0001.tif")
+        _finished_tiff(d / "x_C1_T0001.tif")
         results.append(d)
 
     out = denoise_cp3_batched(
@@ -1521,7 +1529,7 @@ class TestDenoiseTimepointMapping:
         d = tmp_path / "AttenuationCorrected_Crop" / "scene_S0"
         d.mkdir(parents=True)
         for t in range(first, first + count):
-            (d / f"stack_S0_C{ch}_T{t:04d}.tif").touch()
+            _finished_tiff(d / f"stack_S0_C{ch}_T{t:04d}.tif")
         return d.parent
 
     @pytest.mark.unit

@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 
 from bfs2.utils.channel_naming import parse_channel_index
+from bfs2.utils.tiff_writer import first_incomplete_tiff, incomplete_tiff_reason
 
 from ..utils.debug_utils import log_step, log_subprocess
 
@@ -400,6 +401,8 @@ def check_denoise_output_exists(
         for check_dir in dirs_with_raw:
             if check_dir.exists():
                 tif_files = list(check_dir.glob("*.tif")) + list(check_dir.glob("*.tiff"))
+                if tif_files and first_incomplete_tiff(tif_files) is not None:
+                    return False
                 if tif_files:
                     logger.info(
                         f"[denoise] Skip-if-exists triggered (non-strict): "
@@ -443,6 +446,12 @@ def check_denoise_output_exists(
                     break
 
         if not missing:
+            matched = [check_dir / n for n in actual_files if any(p in n for p in expected_patterns)]
+            if first_incomplete_tiff(matched) is not None:
+                logger.info(
+                    f"[denoise] Skip-if-exists NOT triggered: an existing output is incomplete under {check_dir}"
+                )
+                continue
             logger.info(f"[denoise] Skip-if-exists triggered: {expected_label} present under {check_dir.resolve()}")
             return True
         logger.info(
@@ -461,8 +470,13 @@ def enumerate_existing_denoise_outputs(
     channels: list[int],
     *,
     strict: bool = False,
+    verify: bool = False,
 ) -> set[tuple[int, int]]:
     """Return the set of ``(channel, timepoint)`` pairs already on disk.
+
+    With ``verify`` (skip-if-exists), a pair counts only when one of its files is a
+    finished stack (:func:`~bfs2.utils.tiff_writer.incomplete_tiff_reason`): a write
+    that died leaves a file that exists and opens, and must be recomputed.
 
     An unreadable folder is logged and skipped, or with ``strict`` raises ``OSError``: a caller
     that deletes something when no output is found must not mistake a failed scan for an empty one.
@@ -491,6 +505,7 @@ def enumerate_existing_denoise_outputs(
     requested = set(channels)
     dirs_to_check = [output_dir, output_dir / "Denoised"]
     found: set[tuple[int, int]] = set()
+    candidates: dict[tuple[int, int], list[Path]] = {}
     for check_dir in dirs_to_check:
         if not check_dir.exists():
             continue
@@ -514,6 +529,11 @@ def enumerate_existing_denoise_outputs(
                 continue
             if ch in requested:
                 found.add((ch, tp))
+                candidates.setdefault((ch, tp), []).append(entry)
+    if verify:
+        found = {pair for pair in found if any(incomplete_tiff_reason(p) is None for p in candidates[pair])}
+        for pair in sorted(set(candidates) - found):
+            logger.warning(f"[denoise] C{pair[0]} T{pair[1]}: existing output is incomplete; recomputing it")
     return found
 
 
@@ -836,7 +856,9 @@ def _scene_output_complete(entry: dict[str, Any], channels_spec: str, channel_co
     else:
         timepoints = all_timepoints(str(raw), entry.get("scene_idx"))
         wanted = {(ch, tp) for ch in channels for tp in timepoints}
-    return bool(wanted) and wanted <= enumerate_existing_denoise_outputs(Path(entry["output_dir"]), channels)
+    return bool(wanted) and wanted <= enumerate_existing_denoise_outputs(
+        Path(entry["output_dir"]), channels, verify=True
+    )
 
 
 def _resolve_all_channel_indices(raw_path: str, params: dict[str, Any]) -> list[int]:

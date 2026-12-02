@@ -72,6 +72,10 @@ except ImportError:
     sklearnLabelEncoder = None
 
 
+# Rows uploaded to the GPU per prediction call, as float32 bytes.
+GPU_PREDICT_BLOCK_BYTES = 256 << 20
+
+
 def check_cuml_available() -> bool:
     """Check if cuML is available for GPU-accelerated classification.
 
@@ -378,13 +382,7 @@ class LabelClassifier:
         assert self._model is not None, "Classifier model not initialized"
         assert self._label_encoder is not None, "Label encoder not initialized"
 
-        X_prepared = self._prepare_features(X)
-        y_pred_encoded = self._model.predict(X_prepared)
-
-        # Decode labels
-        if self._use_gpu:
-            y_pred_encoded = cp.asnumpy(y_pred_encoded)
-
+        y_pred_encoded = self._model_output(X, "predict")
         y_pred = self._label_encoder.inverse_transform(y_pred_encoded.astype(int))
 
         return y_pred
@@ -408,13 +406,28 @@ class LabelClassifier:
 
         assert self._model is not None, "Classifier model not initialized"
 
-        X_prepared = self._prepare_features(X)
-        proba = self._model.predict_proba(X_prepared)
+        return self._model_output(X, "predict_proba")
 
-        if self._use_gpu:
-            proba = cp.asnumpy(proba)
+    def _model_output(self, X: np.ndarray | Any, method: str) -> np.ndarray:
+        """``self._model.<method>`` of the prepared ``X``, as a host array.
 
-        return proba
+        On the GPU the rows are uploaded in blocks of ``GPU_PREDICT_BLOCK_BYTES``
+        (float32) rather than all at once, so a table of any length fits the
+        device; each row's output does not depend on its neighbours. The CPU
+        backend predicts in one call, as it always has.
+        """
+        assert self._model is not None, "Classifier model not initialized"
+        if not self._use_gpu:
+            return getattr(self._model, method)(self._prepare_features(X))
+        n_columns = len(self._feature_columns) or (X.shape[1] if len(getattr(X, "shape", ())) > 1 else 1)
+        rows = max(1, GPU_PREDICT_BLOCK_BYTES // (4 * max(1, n_columns)))
+        pieces = []
+        for start in range(0, len(X), rows):
+            block = X.iloc[start : start + rows] if hasattr(X, "iloc") else X[start : start + rows]
+            pieces.append(cp.asnumpy(getattr(self._model, method)(self._prepare_features(block))))
+        if not pieces:
+            return cp.asnumpy(getattr(self._model, method)(self._prepare_features(X)))
+        return np.concatenate(pieces)
 
     def predict_with_confidence(self, X: np.ndarray | Any) -> tuple[np.ndarray, np.ndarray]:
         """

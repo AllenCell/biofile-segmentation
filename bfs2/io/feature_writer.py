@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 from abc import ABC, abstractmethod
 from datetime import datetime
@@ -106,7 +107,7 @@ class ParquetDatasetWriter(FeatureTableWriter):
 
     Features:
     - Atomic writes (write to temp, then rename)
-    - Partitioning by position/timepoint
+    - Opt-in key=value partitioning (partition_cols)
     - Manifest tracking
     - Compression support
 
@@ -135,7 +136,9 @@ class ParquetDatasetWriter(FeatureTableWriter):
 
         Args:
             output_dir: Directory for output files
-            partition_cols: Columns to partition by (default: position, timepoint)
+            partition_cols: Metadata keys that place a chunk in ``key=value/`` directories
+                (default: none, every chunk at the top, where the dataset readers glob);
+                chunks whose metadata lacks one stay at the top
             compression: Compression codec (zstd, snappy, gzip, none)
             compression_level: Compression level (for zstd)
             row_group_size: Rows per row group
@@ -144,7 +147,7 @@ class ParquetDatasetWriter(FeatureTableWriter):
             raise ImportError("PyArrow required for Parquet output. Install with: pip install pyarrow")
 
         self.output_dir = Path(output_dir)
-        self.partition_cols = partition_cols or ["position"]
+        self.partition_cols = list(partition_cols or [])
         self.compression = compression
         self.compression_level = compression_level
         self.row_group_size = row_group_size
@@ -172,7 +175,8 @@ class ParquetDatasetWriter(FeatureTableWriter):
 
         chunk_idx = len(self._chunks)
         chunk_name = f"chunk_{chunk_idx:06d}.parquet"
-        chunk_path = self.output_dir / chunk_name
+        chunk_dir = self._partition_dir(metadata)
+        chunk_path = chunk_dir / chunk_name
 
         # Convert to Arrow table
         table = pa.Table.from_pandas(df, preserve_index=False)
@@ -180,7 +184,7 @@ class ParquetDatasetWriter(FeatureTableWriter):
         # Write to temp file first (atomic)
         temp_fd, temp_path = tempfile.mkstemp(
             suffix=".parquet",
-            dir=self.output_dir,
+            dir=chunk_dir,
         )
         os.close(temp_fd)
 
@@ -237,6 +241,21 @@ class ParquetDatasetWriter(FeatureTableWriter):
         )
 
         return chunk_path
+
+    def _partition_dir(self, metadata: dict[str, Any] | None) -> Path:
+        """``output_dir/<col>=<value>/...`` when ``metadata`` names every partition column.
+
+        Hive-style directories, so DuckDB / pyarrow can read the dataset partitioned
+        (``read_parquet('dir/**/*.parquet', hive_partitioning=true)``). Characters that
+        cannot appear in a path component are replaced with ``_``.
+        """
+        if not metadata or not self.partition_cols or any(c not in metadata for c in self.partition_cols):
+            return self.output_dir
+        unsafe = re.compile(r'[<>:"/\\|?*=]+')
+        parts = [f"{c}={unsafe.sub('_', str(metadata[c]))}" for c in self.partition_cols]
+        directory = self.output_dir.joinpath(*parts)
+        directory.mkdir(parents=True, exist_ok=True)
+        return directory
 
     def finalize(self) -> Path:
         """

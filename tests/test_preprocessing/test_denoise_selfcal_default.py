@@ -10,6 +10,15 @@ from bfs2.config._default_params import DEFAULT_PARAMS
 from bfs2.preprocessing import denoise as denoise_mod
 from bfs2.preprocessing import denoise_parallel
 
+
+def _finished_tiff(path) -> None:
+    """Write a tiny finished TIFF stack: skip-if-exists now opens an existing output before trusting it."""
+    import numpy as np
+    import tifffile
+
+    tifffile.imwrite(path, np.zeros((2, 4, 4), dtype=np.uint16))
+
+
 pytestmark = pytest.mark.unit
 
 
@@ -66,7 +75,7 @@ def test_no_timepoint_range_denoises_every_timepoint_of_a_tiff_folder(tmp_path, 
     folder = tmp_path / "scene_S0"
     folder.mkdir()
     for t in (1, 2, 3):
-        (folder / f"scene_S0_C0_T{t:04d}.tif").touch()
+        _finished_tiff(folder / f"scene_S0_C0_T{t:04d}.tif")
     captured = _capture_parallel_task(monkeypatch)
     code, _ = denoise_parallel.denoise_cp3_parallel(
         raw_path=str(folder),
@@ -86,7 +95,7 @@ def test_no_timepoint_range_plans_each_channel_on_its_own_files(tmp_path, monkey
     folder.mkdir()
     for ch, tps in ((0, (1, 2, 3)), (1, (1,))):
         for t in tps:
-            (folder / f"scene_S0_C{ch}_T{t:04d}.tif").touch()
+            _finished_tiff(folder / f"scene_S0_C{ch}_T{t:04d}.tif")
     captured = _capture_parallel_task(monkeypatch)
     code, _ = denoise_parallel.denoise_cp3_parallel(
         raw_path=str(folder),
@@ -103,7 +112,7 @@ def test_no_timepoint_range_finds_the_timepoints_of_ome_tiff_names(tmp_path, mon
     folder = tmp_path / "scene_S0"
     folder.mkdir()
     for t in (1, 2):
-        (folder / f"scene_S0_C0_T{t:04d}.ome.tif").touch()
+        _finished_tiff(folder / f"scene_S0_C0_T{t:04d}.ome.tif")
     assert denoise_parallel.all_timepoints(str(folder), 0) == [1, 2]
     captured = _capture_parallel_task(monkeypatch)
     code, _ = denoise_parallel.denoise_cp3_parallel(
@@ -122,7 +131,7 @@ def test_skip_if_exists_without_a_range_is_left_to_the_parallel_runner(tmp_path,
     raw.write_bytes(b"x")
     out = tmp_path / "out"
     out.mkdir()
-    (out / "a_S0_C0_T0001.tif").write_bytes(b"x")
+    _finished_tiff(out / "a_S0_C0_T0001.tif")
     calls = []
 
     def fake_parallel(**kwargs):
@@ -203,7 +212,7 @@ def test_ome_tiff_channels_are_discovered_for_all_channels(tmp_path, monkeypatch
     folder = tmp_path / "scene_S0"
     folder.mkdir()
     for ch in (0, 1):
-        (folder / f"scene_S0_C{ch}_T0001.ome.tif").touch()
+        _finished_tiff(folder / f"scene_S0_C{ch}_T0001.ome.tif")
     assert denoise_parallel.get_available_channels_from_tiff_dir(folder) == {0, 1}
     captured = _capture_parallel_task(monkeypatch)
     code, _ = denoise_parallel.denoise_cp3_parallel(
@@ -222,10 +231,10 @@ def test_skip_if_exists_off_recomputes_existing_outputs(tmp_path, monkeypatch, s
     folder = tmp_path / "scene_S0"
     folder.mkdir()
     for t in (1, 2):
-        (folder / f"scene_S0_C0_T{t:04d}.tif").touch()
+        _finished_tiff(folder / f"scene_S0_C0_T{t:04d}.tif")
     out = tmp_path / "out"
     out.mkdir()
-    (out / "scene_S0_C0_T0001.tif").touch()
+    _finished_tiff(out / "scene_S0_C0_T0001.tif")
     captured = _capture_parallel_task(monkeypatch)
     params = {
         "denoise_method": "selfcal",
@@ -246,13 +255,13 @@ def test_a_batched_scene_without_a_range_is_skipped_only_when_every_timepoint_is
     raw.mkdir()
     for ch in (0, 1):
         for t in (1, 2):
-            (raw / f"raw_S0_C{ch}_T{t:04d}.tif").touch()
+            _finished_tiff(raw / f"raw_S0_C{ch}_T{t:04d}.tif")
     complete, partial = tmp_path / "complete", tmp_path / "partial"
     for folder, timepoints in ((complete, (1, 2)), (partial, (1,))):
         folder.mkdir()
         for ch in (0, 1):
             for t in timepoints:
-                (folder / f"raw_S0_C{ch}_T{t:04d}.tif").touch()
+                _finished_tiff(folder / f"raw_S0_C{ch}_T{t:04d}.tif")
     processed: list[str] = []
 
     def fake_parallel(**kwargs):
@@ -283,7 +292,7 @@ def test_tiff_spelled_with_four_letters_is_an_input_too(tmp_path, monkeypatch):
     folder.mkdir()
     for ch in (0, 1):
         for t in (1, 2):
-            (folder / f"scene_S0_C{ch}_T{t:04d}.tiff").touch()
+            _finished_tiff(folder / f"scene_S0_C{ch}_T{t:04d}.tiff")
     assert denoise_parallel.get_available_channels_from_tiff_dir(folder) == {0, 1}
     assert denoise_parallel.all_timepoints(str(folder), 0) == [1, 2]
     assert runner._resolve_all_channels(str(folder)) == [0, 1]
@@ -308,9 +317,9 @@ def test_batched_completeness_reads_the_channels_from_the_input_not_a_stale_coun
     out = tmp_path / "out"
     out.mkdir()
     for ch in (0, 1, 2):
-        (raw / f"raw_S0_C{ch}_T0001.tif").touch()
+        _finished_tiff(raw / f"raw_S0_C{ch}_T0001.tif")
     for ch in (0, 1):
-        (out / f"raw_S0_C{ch}_T0001.tif").touch()
+        _finished_tiff(out / f"raw_S0_C{ch}_T0001.tif")
     processed: list[str] = []
 
     def fake_denoise_cp3(*, raw_path, output_dir, **kwargs):
@@ -337,8 +346,10 @@ def _freezer(tmp_path, *, headroom=0.2):
     from bfs2.preprocessing import denoise_cp3_runner as runner
 
     denoiser = object.__new__(runner.ThreadedDenoiser)
-    denoiser._selfcal_lock = threading.Lock()
+    denoiser._selfcal_cond = threading.Condition()
     denoiser._selfcal_cache = {}
+    denoiser._selfcal_timepoints = {}
+    denoiser._selfcal_failed = {}
     denoiser.selfcal_headroom = headroom
     denoiser.selfcal_bright_k = 3.0
     denoiser.selfcal_area_max = 757
@@ -349,35 +360,44 @@ def _freezer(tmp_path, *, headroom=0.2):
     return denoiser, tmp_path / "scene_S0" / runner.SELFCAL_SIDECAR
 
 
+def _freeze(denoiser, scene, ch, field, measured, *, sidecar, settings):
+    """The frozen ``field``, measuring it as ``measured`` when this timepoint is the one to measure it."""
+    frozen = denoiser._selfcal_frozen(scene, ch, 1, field, sidecar=sidecar, settings=settings)
+    if frozen is None:
+        denoiser._selfcal_set(scene, ch, field, measured, sidecar=sidecar, settings=settings)
+        frozen = measured
+    return frozen
+
+
 def test_a_resumed_selfcal_run_keeps_the_recast_its_first_timepoints_used(tmp_path):
     """The recast was frozen in memory by whichever timepoint ran first, so a resumed run that
     started at T5 wrote T5.. with a different contrast stretch than T1..T4."""
     params = {"raw_max_mult": 3.13, "out_max_pct": 99.99}
     first, sidecar = _freezer(tmp_path)
     settings = first._selfcal_settings(params)
-    assert first._selfcal_freeze("S0", 0, "raw_max", 1000.0, sidecar=sidecar, settings=settings) == 1000.0
-    assert first._selfcal_freeze("S0", 0, "components", (1.0, 2.0, 3.0), sidecar=sidecar, settings=settings) == (
+    assert _freeze(first, "S0", 0, "raw_max", 1000.0, sidecar=sidecar, settings=settings) == 1000.0
+    assert _freeze(first, "S0", 0, "components", (1.0, 2.0, 3.0), sidecar=sidecar, settings=settings) == (
         1.0,
         2.0,
         3.0,
     )
     resumed, _ = _freezer(tmp_path)
-    assert resumed._selfcal_freeze("S0", 0, "raw_max", 777.0, sidecar=sidecar, settings=settings) == 1000.0
-    assert resumed._selfcal_freeze("S0", 0, "components", (9.0, 9.0, 9.0), sidecar=sidecar, settings=settings) == (
+    assert _freeze(resumed, "S0", 0, "raw_max", 777.0, sidecar=sidecar, settings=settings) == 1000.0
+    assert _freeze(resumed, "S0", 0, "components", (9.0, 9.0, 9.0), sidecar=sidecar, settings=settings) == (
         1.0,
         2.0,
         3.0,
     )
-    assert resumed._selfcal_freeze("S0", 1, "raw_max", 55.0, sidecar=sidecar, settings=settings) == 55.0
+    assert _freeze(resumed, "S0", 1, "raw_max", 55.0, sidecar=sidecar, settings=settings) == 55.0
     retuned, _ = _freezer(tmp_path, headroom=0.5)
     new_settings = retuned._selfcal_settings(params)
-    assert retuned._selfcal_freeze("S0", 0, "raw_max", 777.0, sidecar=sidecar, settings=new_settings) == 777.0, (
+    assert _freeze(retuned, "S0", 0, "raw_max", 777.0, sidecar=sidecar, settings=new_settings) == 777.0, (
         "other settings: recomputed, not reused"
     )
     other_model, _ = _freezer(tmp_path)
     other_model.selfcal_inference = {"denoise_model": "upsample_nuclei", "eval_mode": "3d"}
     model_settings = other_model._selfcal_settings(params)
-    assert other_model._selfcal_freeze("S0", 1, "raw_max", 66.0, sidecar=sidecar, settings=model_settings) == 66.0, (
+    assert _freeze(other_model, "S0", 1, "raw_max", 66.0, sidecar=sidecar, settings=model_settings) == 66.0, (
         "another model's recast is not reused"
     )
 
@@ -401,5 +421,5 @@ def test_two_inputs_for_one_timepoint_are_refused_not_both_denoised(tmp_path):
         with pytest.raises(ValueError, match="both timepoint 1"):
             runner._files_by_timepoint(runner._list_tiff_files(folder, "*_C0_T*"))
         (folder / duplicate).unlink()
-    (folder / "scene_S0_C1_T0001.tiff").touch()
+    _finished_tiff(folder / "scene_S0_C1_T0001.tiff")
     assert runner._resolve_all_channels(str(folder)) == [0, 1], "discovery still sees every channel"

@@ -1001,7 +1001,7 @@ def render_postprocessing_page():
         row3_c1, row3_c2, row3_c3, row3_c4 = st.columns(4)
         with row3_c1:
             # Persist the canonical value ("2"/"3"); show friendly labels via format_func.
-            _zarr_format_labels = {"2": "v2 (default)", "3": "v3 sharded (fast write, slow full-res 3D)"}
+            _zarr_format_labels = {"2": "v2 (default)", "3": "v3"}
             sm.selectbox(
                 "Zarr Format",
                 "post_zarr_format",
@@ -1010,8 +1010,6 @@ def render_postprocessing_page():
                 format_func=lambda v: _zarr_format_labels.get(str(v), str(v)),
                 help="v2 is recommended for maximum compatibility with napari and other viewers",
             )
-            # "auto" reaches the converter as None: v3 sharded when a zstd
-            # TIFF's strips can be written straight through, else v2.
             _zf_raw = str(sm.get("post_zarr_format", "2")).strip().lower()
             zarr_format_val = 3 if _zf_raw == "3" else 2
 

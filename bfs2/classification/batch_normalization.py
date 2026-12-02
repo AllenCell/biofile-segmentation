@@ -25,6 +25,7 @@ undersized batch produce quietly wrong numbers.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -111,6 +112,7 @@ def normalize_per_batch(
     feature_columns: list[str],
     batch_column: str = "dataset_id",
     population: pd.DataFrame | None = None,
+    population_stats: Mapping[str, BatchStats] | None = None,
 ) -> tuple[pd.DataFrame, dict[str, BatchStats], dict[str, Any]]:
     """Robust z-score each batch against **its own** statistics.
 
@@ -127,6 +129,11 @@ def normalize_per_batch(
     reproduces. Omitted, the statistics come from ``frame`` itself, which is
     only the same contract when ``frame`` already is the whole population.
 
+    ``population_stats`` is the population already reduced to its statistics
+    (``training_manifest.population_batch_stats`` streams them from each
+    project's features table, so the population is never held in memory);
+    it is keyed by ``str(batch)`` and replaces ``population``.
+
     A batch with too few rows to estimate from is left untouched and named in
     the report, because a correction computed from 4 cells is not a
     correction.
@@ -137,11 +144,13 @@ def normalize_per_batch(
             "came from. Assemble the table through training_manifest.assemble_training_table, which "
             "tags every row."
         )
+    if population is not None and population_stats is not None:
+        raise ValueError("Pass the population as rows (population) or as statistics (population_stats), not both.")
     if population is not None and batch_column not in population.columns:
         raise ValueError(
             f"No {batch_column!r} column in the population frame; it has to say which plate each row "
-            "came from or its statistics cannot be matched to the rows being transformed. Load it "
-            "through training_manifest.load_population_frames, which tags every row."
+            "came from or its statistics cannot be matched to the rows being transformed. Tag every row "
+            "with its plate, or pass training_manifest.population_batch_stats as population_stats."
         )
 
     out = frame.copy()
@@ -151,31 +160,33 @@ def normalize_per_batch(
     for column in feature_columns:
         if column in out.columns:
             out[column] = pd.to_numeric(out[column], errors="coerce").astype(float)
-    stats_groups: dict[str, pd.DataFrame] | None = None
+    stats_groups: Mapping[str, pd.DataFrame | BatchStats] | None = None
     if population is not None:
         stats_groups = {str(name): rows for name, rows in population.groupby(batch_column, sort=False)}
+    elif population_stats is not None:
+        stats_groups = population_stats
 
     stats: dict[str, BatchStats] = {}
     too_small: dict[str, int] = {}
     stats_rows_per_batch: dict[str, int] = {}
     for dataset_id, group in frame.groupby(batch_column, sort=False):
         name = str(dataset_id)
-        if stats_groups is None:
-            stats_rows = group
-        else:
-            from_population = stats_groups.get(name)
-            if from_population is None:
-                raise ValueError(
-                    f"Batch {name!r} has rows to normalise but none in the population frame, so its "
-                    f"median and MAD cannot be estimated. The population must cover every batch in the "
-                    f"table; it holds {sorted(stats_groups)}."
-                )
-            stats_rows = from_population
-        stats_rows_per_batch[name] = int(len(stats_rows))
-        if len(stats_rows) < MIN_ROWS_FOR_BATCH_STATS:
-            too_small[name] = int(len(stats_rows))
+        from_population = group if stats_groups is None else stats_groups.get(name)
+        if from_population is None:
+            raise ValueError(
+                f"Batch {name!r} has rows to normalise but none in the population frame, so its "
+                f"median and MAD cannot be estimated. The population must cover every batch in the "
+                f"table; it holds {sorted(stats_groups or {})}."
+            )
+        n_stats_rows = from_population.n_rows if isinstance(from_population, BatchStats) else len(from_population)
+        stats_rows_per_batch[name] = int(n_stats_rows)
+        if n_stats_rows < MIN_ROWS_FOR_BATCH_STATS:
+            too_small[name] = int(n_stats_rows)
             continue
-        batch_stats = compute_batch_stats(stats_rows, feature_columns, dataset_id=name)
+        if isinstance(from_population, BatchStats):
+            batch_stats = from_population
+        else:
+            batch_stats = compute_batch_stats(from_population, feature_columns, dataset_id=name)
         stats[name] = batch_stats
         out.loc[group.index, feature_columns] = apply_batch_stats(group, feature_columns, batch_stats)[
             feature_columns
@@ -196,6 +207,16 @@ def normalize_per_batch(
     return out, stats, report
 
 
+def require_rows_for_batch_stats(n_rows: int, dataset_id: str) -> None:
+    """Refuse a plate too small to estimate its median and MAD from (see normalize_new_batch)."""
+    if n_rows < MIN_ROWS_FOR_BATCH_STATS:
+        raise ValueError(
+            f"Only {n_rows} rows for dataset {dataset_id!r}; per-batch normalisation needs at least "
+            f"{MIN_ROWS_FOR_BATCH_STATS} to estimate a median and MAD. Predict the whole plate at once "
+            "rather than a subset, or use a model trained without per-batch normalisation."
+        )
+
+
 def normalize_new_batch(
     frame: pd.DataFrame,
     feature_columns: list[str],
@@ -212,11 +233,93 @@ def normalize_new_batch(
     Raises when the batch is too small to estimate from, rather than
     returning numbers that cannot mean anything.
     """
-    if len(frame) < MIN_ROWS_FOR_BATCH_STATS:
-        raise ValueError(
-            f"Only {len(frame)} rows for dataset {dataset_id!r}; per-batch normalisation needs at least "
-            f"{MIN_ROWS_FOR_BATCH_STATS} to estimate a median and MAD. Predict the whole plate at once "
-            "rather than a subset, or use a model trained without per-batch normalisation."
-        )
+    require_rows_for_batch_stats(len(frame), dataset_id)
     stats = compute_batch_stats(frame, feature_columns, dataset_id=dataset_id)
     return apply_batch_stats(frame, feature_columns, stats), stats
+
+
+def stream_batch_stats(
+    frames: Callable[[], Iterable[pd.DataFrame]],
+    feature_columns: list[str],
+    batch_column: str | None = None,
+    dataset_id: str = "",
+) -> list[tuple[Any, BatchStats]]:
+    """:func:`compute_batch_stats` for every batch of a table read in row blocks.
+
+    Equal to ``[(key, compute_batch_stats(group, feature_columns, str(key)))
+    for key, group in table.groupby(batch_column, sort=False)]`` on the whole
+    table (NaN keys dropped, as groupby drops them), or to
+    ``[(None, compute_batch_stats(table, feature_columns, dataset_id))]`` without
+    a batch column -- bit for bit, through exact order statistics. ``frames()``
+    yields the table's blocks in order and is called once per pass (a few).
+    """
+    from bfs2.classification.exact_stats import median_from_ranks, median_ranks, order_statistics
+
+    codes_of: dict[Any, int] = {}
+    keys: list[Any] = []
+    rows: list[int] = []
+
+    def group_codes(frame: pd.DataFrame, discover: bool) -> np.ndarray:
+        if batch_column is None:
+            return np.zeros(len(frame), dtype=np.int64)
+        local, uniques = pd.factorize(frame[batch_column], sort=False)
+        lookup = []
+        for value in uniques:
+            if value not in codes_of:
+                if not discover:
+                    raise ValueError(f"Batch {value!r} appeared after the first pass; the table changed while read.")
+                codes_of[value] = len(keys)
+                keys.append(value)
+                rows.append(0)
+            lookup.append(codes_of[value])
+        table = np.asarray(lookup + [-1], dtype=np.int64)
+        return table[local]  # -1 (NaN key) indexes the trailing -1
+
+    if batch_column is None:
+        keys.append(None)
+        rows.append(0)
+    for frame in frames():
+        codes = group_codes(frame, discover=True)
+        counted = np.bincount(codes[codes >= 0], minlength=len(keys))
+        for code, n in enumerate(counted):
+            rows[code] += int(n)
+
+    def values_of(frame: pd.DataFrame) -> np.ndarray:
+        columns = [pd.to_numeric(frame[c], errors="coerce").to_numpy(dtype=float) for c in feature_columns]
+        values = np.column_stack(columns) if columns else np.empty((len(frame), 0))
+        values[~np.isfinite(values)] = np.nan
+        return values
+
+    def blocks():
+        for frame in frames():
+            yield group_codes(frame, discover=False), values_of(frame)
+
+    n_groups, n_cols = len(keys), len(feature_columns)
+    counts, centres = order_statistics(blocks, n_groups, n_cols, median_ranks)
+    centre = median_from_ranks(centres[..., 0], centres[..., 1], counts)
+
+    def deviations():
+        for codes, values in blocks():
+            in_group = codes >= 0
+            deviation = np.full_like(values, np.nan)
+            deviation[in_group] = np.abs(values[in_group] - centre[codes[in_group]])
+            yield codes, deviation
+
+    _, spreads = order_statistics(deviations, n_groups, n_cols, median_ranks)
+    spread = median_from_ranks(spreads[..., 0], spreads[..., 1], counts)
+
+    out: list[tuple[Any, BatchStats]] = []
+    for code, key in enumerate(keys):
+        median: dict[str, float] = {}
+        scale: dict[str, float] = {}
+        for column_index, column in enumerate(feature_columns):
+            if counts[code, column_index] == 0:
+                median[column] = 0.0
+                scale[column] = 1.0
+                continue
+            mad = float(spread[code, column_index]) * MAD_TO_SIGMA
+            median[column] = float(centre[code, column_index])
+            scale[column] = mad if mad > 0 else 1.0
+        name = dataset_id if batch_column is None else str(key)
+        out.append((key, BatchStats(dataset_id=str(name), n_rows=int(rows[code]), median=median, scale=scale)))
+    return out

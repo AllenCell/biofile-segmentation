@@ -663,6 +663,7 @@ class FeatureExtractionParameters:
     cp_enable_manders: bool = False  # Manders coefficients
     cp_enable_costes: bool = False  # Costes correlation
     cp_enable_rwc: bool = False  # Rank-weighted colocalization
+    cp_enable_coloc_overlap: bool = False  # Overlap coefficient and K1/K2
 
     # Multi-mask measurements (Type 3: 2 masks)
     cp_enable_overlap: bool = False  # Object overlap metrics

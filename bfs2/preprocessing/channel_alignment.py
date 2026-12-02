@@ -1158,6 +1158,276 @@ def _valid_interior_slices(mask: Any) -> tuple[slice, ...] | None:
     return sl
 
 
+# ---------------------------------------------------------------------------
+# Streaming the warp in z-slabs (a scene too large to warp whole)
+# ---------------------------------------------------------------------------
+#: Host bytes per voxel of the whole-volume warp: the input, its float32 copy, the
+#: float32 result and the recast output.
+_WARP_INRAM_BYTES_PER_VOXEL = 14
+#: Input planes read either side of a slab's footprint; order 0/1 sample at most one
+#: plane past floor(coordinate), so 2 keeps every sample inside the sub-volume.
+_WARP_HALO = 2
+#: > 0 forces the planes per streamed slab (tests); 0 sizes slabs from the host-RAM budget.
+_WARP_SLAB_PLANES = 0
+#: "auto" streams a scene whose whole-volume warp does not fit the host-RAM budget;
+#: "always"/"never" force it.
+_WARP_STREAM = "auto"
+
+
+def _warp_affine_parts(transform_json: dict[str, Any]) -> tuple[Any, Any]:
+    """``(A, b)`` with input coordinate ``A @ out + b``, in float64 from the float32 values scipy is given."""
+    import numpy as np
+
+    if transform_json["type"] == "translation":
+        shift = np.asarray(transform_json["shift"], dtype=np.float32).astype(np.float64)
+        return np.eye(3), -shift
+    m = np.asarray(transform_json["matrix"], dtype=np.float32).astype(np.float64)
+    return m[:, :3], m[:, 3]
+
+
+def _frac_bits(value: float) -> int:
+    """Bits after the binary point of a finite double (0 for integers)."""
+    import math
+
+    if value == 0 or float(value).is_integer():
+        return 0
+    m, e = math.frexp(abs(value))  # value = m * 2**e, 0.5 <= m < 1
+    bits = 0
+    while m != int(m):
+        m *= 2
+        bits += 1
+    return max(0, bits - e)
+
+
+def _warp_coordinates_exact(a: Any, b: Any, shape: tuple[int, int, int]) -> bool:
+    """Whether every input coordinate ``b + A @ out`` is exact in float64, whole or slab by slab.
+
+    Every term is a multiple of ``2**-k`` (``k`` = the most fractional bits among the matrix
+    entries and offsets; indices are integers) bounded by ``|b| + sum |A| * (dim - 1)`` plus the
+    slab's integer re-basing. When that bound times ``2**k`` is under ``2**52`` every partial sum
+    is representable, so the slab coordinate equals the whole-volume coordinate minus an integer
+    and order-0/1 interpolation reads the same samples with the same weights.
+    """
+    import numpy as np
+
+    k = max(_frac_bits(float(v)) for v in (*np.ravel(a), *np.ravel(b)))
+    dims = np.asarray(shape, dtype=np.float64) - 1.0
+    bound = float(np.max(np.abs(b) + np.abs(a) @ dims + np.abs(a[:, 0]) * dims[0] + dims[0] + 2 * _WARP_HALO))
+    return bound * float(2**k) < float(2**52)
+
+
+def _input_z_range(a: Any, b: Any, z0: int, z1: int, shape: tuple[int, int, int]) -> tuple[int, int]:
+    """Input planes ``[zin0, zin1)`` that output planes ``[z0, z1)`` sample (plus halo), clamped."""
+    import math
+    from itertools import product
+
+    n_z, n_y, n_x = shape
+    zs = [
+        float(b[0] + a[0, 0] * z + a[0, 1] * y + a[0, 2] * x)
+        for z, y, x in product((z0, z1 - 1), (0, n_y - 1), (0, n_x - 1))
+    ]
+    zin0 = max(0, math.floor(min(zs)) - _WARP_HALO)
+    zin1 = min(n_z, math.ceil(max(zs)) + 1 + _WARP_HALO)
+    if zin1 <= zin0:  # the slab samples nothing inside the volume: any one plane gives the zero border
+        zin0, zin1 = (0, 1) if zin0 <= 0 else (n_z - 1, n_z)
+    return zin0, zin1
+
+
+def _warp_slab(xp: Any, ndi: Any, sub: Any, a: Any, b: Any, z0: int, zin0: int, out_shape, order: int) -> Any:
+    """Output planes ``[z0, z0 + out_shape[0])`` of the warp, from input planes ``[zin0, ...)`` (``sub``)."""
+    import numpy as np
+
+    offset = np.asarray(b, dtype=np.float64) + np.asarray(a, dtype=np.float64)[:, 0] * float(z0)
+    offset[0] -= float(zin0)
+    v = xp.asarray(sub, dtype=xp.float32)
+    return ndi.affine_transform(
+        v,
+        xp.asarray(a, dtype=xp.float64),
+        offset=xp.asarray(offset),
+        output_shape=tuple(out_shape),
+        order=order,
+        mode="constant",
+    )
+
+
+def _warp_slab_planes(plane_bytes: int) -> int:
+    from bfs2.utils.memory import host_ram_budget_bytes, planes_per_slab
+
+    if _WARP_SLAB_PLANES > 0:
+        return int(_WARP_SLAB_PLANES)
+    return planes_per_slab(
+        plane_bytes, host_ram_budget_bytes() // 4, bytes_per_plane_byte=_WARP_INRAM_BYTES_PER_VOXEL / 2
+    )
+
+
+def _warp_streams(shape: tuple[int, ...], itemsize: int, interp_order: int) -> bool:
+    """Whether a scene of this volume shape is warped in z-slabs instead of whole."""
+    import numpy as np
+
+    from bfs2.utils.memory import host_ram_budget_bytes
+
+    if _WARP_STREAM == "never" or len(shape) != 3 or shape[0] < 5:
+        return False
+    voxels = int(np.prod(shape, dtype=np.int64))
+    if _WARP_STREAM != "always" and voxels * _WARP_INRAM_BYTES_PER_VOXEL <= host_ram_budget_bytes():
+        return False
+    if interp_order > 1:
+        raise ValueError(
+            f"Channel alignment with interp_order={interp_order} needs the whole {tuple(shape)} volume in RAM "
+            f"(the spline prefilter couples every plane), which does not fit the host-RAM budget. Use "
+            f"interp_order 0 or 1, which warp exactly in z-slabs, or run on a machine with more RAM."
+        )
+    return True
+
+
+class _RowIntervalMask:
+    """A (Z, Y, X) validity mask stored as one run ``[start, stop)`` per (z, y) row.
+
+    The valid region of an affine warp is convex, so each row of it is a single run; this
+    keeps 8 bytes per row instead of a bool per voxel and answers exactly what
+    :func:`_valid_interior_slices` asks of a mask (marginal any/sum, voxel and box lookups).
+    """
+
+    ndim = 3
+
+    def __init__(self, start: Any, stop: Any, width: int) -> None:
+        import numpy as np
+
+        self.start = np.asarray(start, dtype=np.int64)
+        self.stop = np.maximum(np.asarray(stop, dtype=np.int64), self.start)
+        self.shape = (int(self.start.shape[0]), int(self.start.shape[1]), int(width))
+
+    def __and__(self, other: _RowIntervalMask) -> _RowIntervalMask:
+        import numpy as np
+
+        if other.shape != self.shape:
+            raise ValueError(f"mask shapes differ: {self.shape} vs {other.shape}")
+        return _RowIntervalMask(np.maximum(self.start, other.start), np.minimum(self.stop, other.stop), self.shape[2])
+
+    def _x_coverage(self) -> Any:
+        import numpy as np
+
+        diff = np.zeros(self.shape[2] + 1, dtype=np.int64)
+        np.add.at(diff, self.start.ravel(), 1)
+        np.add.at(diff, self.stop.ravel(), -1)
+        return np.cumsum(diff[:-1])
+
+    def sum(self, axis: tuple[int, int]) -> Any:
+        lengths = self.stop - self.start
+        keep = ({0, 1, 2} - set(axis)).pop()
+        if keep == 0:
+            return lengths.sum(axis=1)
+        if keep == 1:
+            return lengths.sum(axis=0)
+        return self._x_coverage()
+
+    def any(self, axis: tuple[int, int]) -> Any:
+        return self.sum(axis) > 0
+
+    def __getitem__(self, key: Any) -> Any:
+        if all(isinstance(k, slice) for k in key):
+            return _RowIntervalBox(self, key)
+        z, y, x = (int(k) for k in key)
+        return bool(self.start[z, y] <= x < self.stop[z, y])
+
+
+class _RowIntervalBox:
+    def __init__(self, mask: _RowIntervalMask, key: tuple[slice, ...]) -> None:
+        self.mask, self.key = mask, key
+
+    def all(self) -> bool:
+        zs, ys, xs = (range(n)[k] for n, k in zip(self.mask.shape, self.key, strict=True))
+        if not (len(zs) and len(ys) and len(xs)):
+            return True
+        rows = (slice(zs.start, zs.stop), slice(ys.start, ys.stop))
+        return bool((self.mask.start[rows] <= xs.start).all() and (self.mask.stop[rows] >= xs.stop).all())
+
+
+def _ones_warp_slab(mod: Any, a: Any, b: Any, z0: int, z1: int, zin0: int, zin1: int, n_y: int, n_x: int) -> Any:
+    """Output planes ``[z0, z1)`` of the order-0 warp of an all-ones volume (input planes ``[zin0, zin1)``)."""
+    ndi = _ndimage_of(mod.ones(1, dtype=mod.float32))
+    ones = mod.ones((zin1 - zin0, n_y, n_x), dtype=mod.float32)
+    return _warp_slab(mod, ndi, ones, a, b, z0, zin0, (z1 - z0, n_y, n_x), 0)
+
+
+def _warp_validity_mask_streamed(shape: tuple[int, ...], transform_json: dict[str, Any]) -> _RowIntervalMask:
+    """:func:`_warp_validity_mask` built slab by slab, as one valid run per row."""
+    import numpy as np
+
+    n_z, n_y, n_x = (int(d) for d in shape)
+    shape3 = (n_z, n_y, n_x)
+    a, b = _warp_affine_parts(transform_json)
+    if not _warp_coordinates_exact(a, b, shape3):
+        raise ValueError(
+            f"The alignment transform {transform_json} cannot be applied exactly in z-slabs to a "
+            f"{shape3} volume (its coordinates are not exact in float64)."
+        )
+    xp, on_gpu = align_backend()
+    start = np.zeros((n_z, n_y), dtype=np.int64)
+    stop = np.zeros((n_z, n_y), dtype=np.int64)
+    planes = _warp_slab_planes(n_y * n_x * 4)
+    for z0 in range(0, n_z, planes):
+        z1 = min(n_z, z0 + planes)
+        zin0, zin1 = _input_z_range(a, b, z0, z1, shape3)
+        try:
+            warped = _ones_warp_slab(xp, a, b, z0, z1, zin0, zin1, n_y, n_x)
+        except Exception:  # pragma: no cover - GPU-only (e.g. VRAM exhausted)
+            if not on_gpu:
+                raise
+            warped = _ones_warp_slab(np, a, b, z0, z1, zin0, zin1, n_y, n_x)
+        valid = as_numpy(warped) >= 0.5
+        any_row = valid.any(axis=2)
+        first = np.argmax(valid, axis=2)
+        last = n_x - np.argmax(valid[:, :, ::-1], axis=2)
+        count = valid.sum(axis=2)
+        if not np.array_equal(np.where(any_row, last - first, 0), count):
+            raise ValueError("the warp's valid region is not one run per row; warp this scene whole")
+        start[z0:z1] = np.where(any_row, first, 0)
+        stop[z0:z1] = np.where(any_row, last, 0)
+    return _RowIntervalMask(start, stop, n_x)
+
+
+def _write_warped_streamed(
+    tif: Path, tmp: Path, transform_json: dict[str, Any] | None, interp_order: int, crop: tuple[slice, ...] | None
+) -> None:
+    """Warp (and/or crop) one TIFF in z-slabs straight to ``tmp`` -- the bytes of the whole-volume path."""
+    import numpy as np
+    import tifffile
+
+    from bfs2.io.tiff_zstack import TiffZStack
+    from bfs2.utils.tiff_writer import needs_bigtiff
+
+    with TiffZStack(tif) as stack:
+        n_z, n_y, n_x = stack.shape
+        zs, ys, xs = crop if crop is not None else (slice(0, n_z), slice(0, n_y), slice(0, n_x))
+        zr = range(n_z)[zs]
+        out_shape = (len(zr), len(range(n_y)[ys]), len(range(n_x)[xs]))
+        if transform_json is not None:
+            a, b = _warp_affine_parts(transform_json)
+            if not _warp_coordinates_exact(a, b, stack.shape):
+                raise ValueError(
+                    f"The alignment transform for {tif.name} cannot be applied exactly in z-slabs "
+                    f"(its coordinates are not exact in float64)."
+                )
+            import scipy.ndimage as sndi
+        planes = _warp_slab_planes(n_y * n_x * 4)
+
+        def _planes():
+            for z0 in range(zr.start, zr.stop, planes):
+                z1 = min(zr.stop, z0 + planes)
+                if transform_json is None:
+                    slab = stack[z0:z1]
+                else:
+                    zin0, zin1 = _input_z_range(a, b, z0, z1, stack.shape)
+                    warped = _warp_slab(np, sndi, stack[zin0:zin1], a, b, z0, zin0, (z1 - z0, n_y, n_x), interp_order)
+                    slab = warped.astype(stack.dtype)
+                yield from slab[:, ys, xs]
+
+        nbytes = int(np.prod(out_shape, dtype=np.int64)) * stack.dtype.itemsize
+        with tifffile.TiffWriter(str(tmp), bigtiff=needs_bigtiff(nbytes)) as tw:
+            tw.write(_planes(), shape=out_shape, dtype=stack.dtype, metadata={"axes": "ZYX"})
+
+
 def _atomic_crop_scene(scene_dir: Path, sl: tuple[slice, ...], ref_shape: tuple[int, ...]) -> tuple[int, int]:
     """Crop every ``ref_shape`` TIFF in ``scene_dir`` to ``sl`` (atomic per file), so a sibling
     preprocessing crop dir ends up with the SAME dims as the bead-aligned denoise output.
@@ -1187,19 +1457,25 @@ def _atomic_crop_scene(scene_dir: Path, sl: tuple[slice, ...], ref_shape: tuple[
     staged: list[tuple[Path, Path]] = []
     skipped = 0
     for tif in sorted(scene_dir.glob("*.tif")):
-        data = np.asarray(tifffile.imread(str(tif)))
-        if data.shape != ref_shape:
+        with tifffile.TiffFile(str(tif)) as tf:
+            shape = tuple(int(d) for d in tf.series[0].shape)
+            itemsize = int(np.dtype(tf.series[0].dtype).itemsize)
+        if shape != tuple(ref_shape):
             skipped += 1
             logger.warning(
                 "Not cropping %s: shape %s does not match the aligned reference shape %s, so this "
                 "file keeps different dims from the rest of the scene.",
                 tif,
-                data.shape,
+                shape,
                 ref_shape,
             )
             continue
         tmp = tif.with_name(tif.name + ".aligning")
-        tifffile.imwrite(str(tmp), data[sl], metadata={"axes": "ZYX"})
+        if _warp_streams(shape, itemsize, 0):
+            _write_warped_streamed(tif, tmp, None, 0, sl)  # crop only, a slab at a time
+        else:
+            data = np.asarray(tifffile.imread(str(tif)))
+            tifffile.imwrite(str(tmp), data[sl], metadata={"axes": "ZYX"})
         staged.append((tif, tmp))
     if staged:
         with _commit_journal(scene_dir, staged):
@@ -1422,22 +1698,28 @@ def apply_channel_alignment_to_denoise_dir(
             # validity mask from shapes + transforms alone (no pixel read of a warped result).
             tj_by_path: dict[Path, dict[str, Any]] = {}
             valid = None  # intersection validity mask across warped channels
+            moving_shapes: list[tuple[dict[str, Any], tuple[int, ...]]] = []
+            stream_scene = False  # warp in z-slabs: the scene does not fit in RAM whole
             for idx, tj in scene_tf.get(scene.name, {}).items():
                 ch_tifs = _scene_tif_indices(scene, idx)
                 for tif in ch_tifs:
                     tj_by_path[tif] = tj
-                if edge_crop and ch_tifs:
+                if ch_tifs:
                     with tifffile.TiffFile(str(ch_tifs[0])) as tf:
-                        shp = tf.series[0].shape
-                    vmask = _warp_validity_mask(shp, tj)
-                    if valid is not None and vmask.shape != valid.shape:
-                        raise ValueError(
-                            f"Moving channels in scene {scene.name} under {denoise_dir} have "
-                            f"different shapes ({tuple(valid.shape)} vs {tuple(vmask.shape)}), so "
-                            f"no common valid FOV can be computed. Align channels that share a "
-                            f"resolution, or exclude the odd channel from the transforms JSON."
-                        )
-                    valid = vmask if valid is None else (valid & vmask)
+                        shp = tuple(int(d) for d in tf.series[0].shape)
+                        itemsize = int(np.dtype(tf.series[0].dtype).itemsize)
+                    stream_scene = stream_scene or _warp_streams(shp, itemsize, interp_order)
+                    moving_shapes.append((tj, shp))
+            for tj, shp in moving_shapes if edge_crop else []:
+                vmask = _warp_validity_mask_streamed(shp, tj) if stream_scene else _warp_validity_mask(shp, tj)
+                if valid is not None and vmask.shape != valid.shape:
+                    raise ValueError(
+                        f"Moving channels in scene {scene.name} under {denoise_dir} have "
+                        f"different shapes ({tuple(valid.shape)} vs {tuple(vmask.shape)}), so "
+                        f"no common valid FOV can be computed. Align channels that share a "
+                        f"resolution, or exclude the odd channel from the transforms JSON."
+                    )
+                valid = vmask if valid is None else (valid & vmask)
             if not tj_by_path:
                 continue  # no moving-channel TIFFs in this scene — leave it (no sentinel)
 
@@ -1460,6 +1742,25 @@ def apply_channel_alignment_to_denoise_dir(
             staged: list[tuple[Path, Path]] = []
             for tif in tifs:
                 tj = tj_by_path.get(tif)
+                if stream_scene:
+                    with tifffile.TiffFile(str(tif)) as tf:
+                        tif_shape = tuple(int(d) for d in tf.series[0].shape)
+                    will_crop = sl is not None and tif_shape == tuple(valid.shape)
+                    if sl is not None and not will_crop:
+                        tifs_skipped_shape += 1
+                        logger.warning(
+                            "Not cropping %s: shape %s does not match the aligned reference shape %s, "
+                            "so this file keeps different dims from the rest of the scene.",
+                            tif,
+                            tif_shape,
+                            tuple(valid.shape),
+                        )
+                    if tj is None and not will_crop:
+                        continue
+                    tmp = tif.with_name(tif.name + ".aligning")
+                    _write_warped_streamed(tif, tmp, tj, interp_order, sl if will_crop else None)
+                    staged.append((tif, tmp))
+                    continue
                 vol = np.asarray(tifffile.imread(str(tif)))
                 will_crop = sl is not None and vol.shape == valid.shape
                 if sl is not None and not will_crop:

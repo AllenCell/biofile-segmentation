@@ -20,7 +20,7 @@ Parameters are grouped by pipeline stage in the tables below.
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **786** — io: 22, preprocessing: 93, denoise: 58, segment: 216, track: 100, features: 90, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
+_Total parameters: **787** — io: 22, preprocessing: 93, denoise: 58, segment: 216, track: 100, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
 
 ## I/O & Input Selection
 
@@ -548,7 +548,7 @@ _100 parameter(s) in stage `track`._
 
 ## Feature Extraction
 
-_90 parameter(s) in stage `features`._
+_91 parameter(s) in stage `features`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -604,6 +604,7 @@ _90 parameter(s) in stage `features`._
 | `cp_enable_manders` | `False` | CP: Manders coefficients (colocalization) |
 | `cp_enable_costes` | `False` | CP: Costes correlation (colocalization) |
 | `cp_enable_rwc` | `False` | CP: Rank-weighted colocalization |
+| `cp_enable_coloc_overlap` | `False` | CP: Overlap coefficient and K1/K2 (colocalization) |
 | `cp_texture_scales` | `3` | CP: Texture distance scales |
 | `cp_texture_gray_levels` | `256` | CP: Texture gray level quantization |
 | `cp_granularity_subsample` | `0.25` | CP: Granularity subsampling factor |
@@ -891,7 +892,7 @@ _50 parameter(s) in stage `postprocess`._
 | `post_workers` | `4` | Parallel workers |
 | `post_gpu_batch_size` | `8` | Volumes per GPU batch encode (nvCOMP). Higher=faster but more VRAM. 4=safe, 8=balanced, 12=aggressive. |
 | `post_prefetch_readers` | `4` | Prefetch reader count |
-| `post_zarr_format` | `2` | Zarr format version: 2 (default), or 3 to write level 0 as a shard of the source TIFF's zstd strips - much faster to write, much slower to scrub a full-resolution 3D view |
+| `post_zarr_format` | `2` | Zarr format version: 2 (default, widest viewer compatibility) or 3. Sharding (post_sharding_enabled) needs 3 |
 | `post_output_dir_name` | `ZarrOut` | Output subdirectory for zarr files |
 | `post_nvcomp_devices` | `_(empty)_` | GPU devices for nvCOMP compression |
 | `post_selected_tiff_targets` | `_(empty)_` | Pipe-delimited selected folder targets for conversion |

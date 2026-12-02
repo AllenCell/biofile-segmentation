@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from bfs2.features.measurement_pipeline import _io_mask_and_first_channel, _relabel_sequential_view
+from bfs2.features.measurement_pipeline import _relabel_sequential_view
 
 
 @pytest.mark.unit
@@ -69,144 +69,84 @@ class TestRelabelSequentialView:
 
 
 @pytest.mark.unit
-class TestIoMaskAndFirstChannel:
-    """Tests for _io_mask_and_first_channel parallel I/O helper."""
-
-    def test_returns_mask_and_image(self):
-        """Test that it returns the mask and first channel from mock readers."""
-        expected_mask = np.zeros((5, 10, 10), dtype=np.int32)
-        expected_img = np.ones((5, 10, 10), dtype=np.float32)
-
-        mask_reader = MagicMock()
-        mask_reader.get.return_value = expected_mask
-
-        raw_reader = MagicMock()
-        raw_reader.get_channel.return_value = expected_img
-
-        msk, img0 = _io_mask_and_first_channel(t=0, raw_reader=raw_reader, first_ch=2, mask_reader=mask_reader)
-
-        assert np.array_equal(msk, expected_mask)
-        assert np.array_equal(img0, expected_img)
-        mask_reader.get.assert_called_once_with(0)
-        raw_reader.get_channel.assert_called_once_with(0, 2)
-
-    def test_passes_timepoint_to_readers(self):
-        """Test that timepoint t is forwarded to both readers."""
-        mask_reader = MagicMock()
-        mask_reader.get.return_value = np.zeros((2, 2, 2), dtype=np.int32)
-        raw_reader = MagicMock()
-        raw_reader.get_channel.return_value = np.zeros((2, 2, 2), dtype=np.float32)
-
-        _io_mask_and_first_channel(t=7, raw_reader=raw_reader, first_ch=0, mask_reader=mask_reader)
-
-        mask_reader.get.assert_called_once_with(7)
-        raw_reader.get_channel.assert_called_once_with(7, 0)
-
-
-@pytest.mark.unit
 class TestProcessTimepointGpuDevice:
-    """Tests for process_timepoint gpu_device pinning (lines 318-321) and gpu_metrics branch (line 376)."""
+    """Tests for process_timepoint gpu_device pinning and the GPU/CPU reduction choice."""
 
     def _build_readers(self):
-        """Build mock raw and mask readers."""
+        """Build mock raw and mask readers serving in-memory z-slab sources."""
+        from bfs2.features.image_readers import ArrayZSlabSource
+
         mask = np.zeros((4, 8, 8), dtype=np.int32)
         mask[2, 4, 4] = 1  # one label
         img = np.ones((4, 8, 8), dtype=np.float32)
 
         mask_reader = MagicMock()
-        mask_reader.get.return_value = mask
+        mask_reader.slab_source.side_effect = lambda t: ArrayZSlabSource(mask)
 
         raw_reader = MagicMock()
-        raw_reader.get_channel.return_value = img
+        raw_reader.slab_source.side_effect = lambda t, ch: ArrayZSlabSource(img)
         return raw_reader, mask_reader
 
-    def test_gpu_device_pin_called_when_gpu_and_device_set(self):
-        """Test that set_gpu_device is called when gpu=True and gpu_device is provided (lines 318-321)."""
+    def _run(self, *, gpu, gpu_device, metrics, cupy_available):
         from unittest.mock import patch
 
         from bfs2.features.measurement_pipeline import process_timepoint
+        from bfs2.features.slab_reductions import reduce_labels_streamed
 
         raw_reader, mask_reader = self._build_readers()
+        seen = {}
 
+        def capture(*args, **kwargs):
+            seen["backend"] = kwargs["backend"]
+            kwargs["xp"] = np  # the GPU arithmetic, run on NumPy
+            kwargs["device_section"] = None
+            return reduce_labels_streamed(*args, **kwargs)
+
+        fake_cupy = MagicMock(name="cupy")
         with (
             patch("bfs2.features.measurement_pipeline.RawReader", return_value=raw_reader),
             patch("bfs2.features.measurement_pipeline.MaskReader", return_value=mask_reader),
             patch("bfs2.utils.gpu_scheduler.set_gpu_device") as mock_set_device,
             patch("bfs2.features.measurement_pipeline._init_cupy"),
-            patch("bfs2.features.measurement_pipeline.gpu_label_reductions", return_value={}),
+            patch("bfs2.features.measurement_pipeline._CUPY_AVAILABLE", cupy_available),
+            patch("bfs2.features.measurement_pipeline.reduce_labels_streamed", side_effect=capture),
+            patch.dict("sys.modules", {"cupy": fake_cupy}),
         ):
-            process_timepoint(
+            frame = process_timepoint(
                 t=0,
                 raw_args=("/fake/raw", "T{t:03d}.tif", "none", 0.0, 100.0),
                 mask_args=("/fake/masks", "mask_T{t:03d}.tif"),
                 channels=[0],
-                gpu_metrics=["voxels"],
-                gpu=True,
+                gpu_metrics=metrics,
+                gpu=gpu,
                 channel_threads=1,
                 gpu_sema=None,
                 free_gpu_between_tp=False,
-                gpu_device=2,
+                gpu_device=gpu_device,
             )
+        return frame, seen, mock_set_device
+
+    def test_gpu_device_pin_called_when_gpu_and_device_set(self):
+        """Test that set_gpu_device is called when gpu=True and gpu_device is provided."""
+        _, _, mock_set_device = self._run(gpu=True, gpu_device=2, metrics=["voxels"], cupy_available=True)
         mock_set_device.assert_called_once_with(2)
 
     def test_gpu_device_not_called_when_gpu_false(self):
-        """Test that set_gpu_device is not called when gpu=False (lines 318-321 not entered)."""
-        from unittest.mock import patch
-
-        from bfs2.features.measurement_pipeline import process_timepoint
-
-        raw_reader, mask_reader = self._build_readers()
-
-        with (
-            patch("bfs2.features.measurement_pipeline.RawReader", return_value=raw_reader),
-            patch("bfs2.features.measurement_pipeline.MaskReader", return_value=mask_reader),
-            patch("bfs2.utils.gpu_scheduler.set_gpu_device") as mock_set_device,
-            patch("bfs2.features.measurement_pipeline._init_cupy"),
-            patch("bfs2.features.measurement_pipeline.gpu_label_reductions", return_value={}),
-        ):
-            process_timepoint(
-                t=0,
-                raw_args=("/fake/raw", "T{t:03d}.tif", "none", 0.0, 100.0),
-                mask_args=("/fake/masks", "mask_T{t:03d}.tif"),
-                channels=[0],
-                gpu_metrics=["voxels"],
-                gpu=False,
-                channel_threads=1,
-                gpu_sema=None,
-                free_gpu_between_tp=False,
-                gpu_device=2,
-            )
+        """Test that set_gpu_device is not called when gpu=False."""
+        _, _, mock_set_device = self._run(gpu=False, gpu_device=2, metrics=["voxels"], cupy_available=True)
         mock_set_device.assert_not_called()
 
-    def test_gpu_metrics_branch_entered_when_gpu_true(self):
-        """Test that gpu_label_reductions is called when gpu=True and gpu_metrics set (line 376)."""
-        from unittest.mock import patch
+    def test_gpu_reduction_chosen_when_gpu_true(self):
+        """Test that the GPU-style reduction runs when gpu=True and CuPy is usable."""
+        frame, seen, _ = self._run(gpu=True, gpu_device=None, metrics=["voxels", "int_mean"], cupy_available=True)
+        assert seen["backend"] == "gpu"
+        assert frame.gpu_voxels_C0_nuclei.tolist() == [1]
+        assert frame.gpu_int_mean_C0_nuclei.tolist() == [1.0]
 
-        from bfs2.features.measurement_pipeline import process_timepoint
-
-        raw_reader, mask_reader = self._build_readers()
-
-        with (
-            patch("bfs2.features.measurement_pipeline.RawReader", return_value=raw_reader),
-            patch("bfs2.features.measurement_pipeline.MaskReader", return_value=mask_reader),
-            patch("bfs2.utils.gpu_scheduler.set_gpu_device"),
-            patch("bfs2.features.measurement_pipeline._init_cupy"),
-            patch("bfs2.features.measurement_pipeline._CUPY_AVAILABLE", True),
-            patch("bfs2.features.measurement_pipeline.gpu_label_reductions", return_value={}) as mock_gpu,
-        ):
-            process_timepoint(
-                t=0,
-                raw_args=("/fake/raw", "T{t:03d}.tif", "none", 0.0, 100.0),
-                mask_args=("/fake/masks", "mask_T{t:03d}.tif"),
-                channels=[0],
-                gpu_metrics=["voxels", "int_mean"],
-                gpu=True,
-                channel_threads=1,
-                gpu_sema=None,
-                free_gpu_between_tp=False,
-                gpu_device=None,
-            )
-        mock_gpu.assert_called()
+    def test_cpu_reduction_chosen_without_usable_cupy(self):
+        """Test that gpu=True on a host without a working CuPy reduces on the CPU."""
+        _, seen, _ = self._run(gpu=True, gpu_device=None, metrics=["voxels"], cupy_available=False)
+        assert seen["backend"] == "cpu"
 
 
 @pytest.mark.unit
@@ -258,7 +198,7 @@ def test_cpu_pipeline_measures_sparse_labels_and_dark_centroids_without_cuda(tmp
         pytest.fail("CPU feature extraction must not initialize CUDA")
 
     monkeypatch.setattr(pipeline, "_init_cupy", unexpected_cuda)
-    monkeypatch.setattr(pipeline, "gpu_label_reductions", unexpected_cuda)
+    monkeypatch.setattr("bfs2.features.slab_reductions.GpuStyleReducer", unexpected_cuda)
     raw, masks = tmp_path / "raw", tmp_path / "masks"
     raw.mkdir()
     masks.mkdir()
@@ -297,7 +237,7 @@ def test_cpu_pipeline_measures_sparse_labels_and_dark_centroids_without_cuda(tmp
 def test_gpu_request_without_usable_cupy_still_measures_on_cpu(tmp_path):
     """gpu=True on a host where CuPy is unusable must fall back, not return ID-only rows.
 
-    gpu_label_reductions returns {} when CuPy is unavailable and the caller
+    The GPU reduction returned {} when CuPy is unavailable and the caller
     iterates that dict, so gating the branch on `gpu` alone skipped the CPU
     reductions and produced a frame with only timepoint/object_id.
     """
@@ -320,7 +260,7 @@ def test_gpu_request_without_usable_cupy_still_measures_on_cpu(tmp_path):
     with (
         patch.object(pipeline, "_init_cupy"),
         patch.object(pipeline, "_CUPY_AVAILABLE", False),
-        patch.object(pipeline, "gpu_label_reductions") as never_called,
+        patch("bfs2.features.slab_reductions.GpuStyleReducer") as never_called,
     ):
         frame = pipeline.process_timepoint(
             t=1,

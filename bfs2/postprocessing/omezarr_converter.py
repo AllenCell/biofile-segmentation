@@ -44,9 +44,9 @@ import threading
 import time
 import traceback
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC
 from functools import partial
 from pathlib import Path
@@ -181,14 +181,19 @@ _PREFETCH_RAM_FRACTION = 0.125
 _PREFETCH_FALLBACK_BUDGET_BYTES = 2 * 1024**3
 
 
-def _prefetch_byte_budget() -> int:
-    """Byte budget for one prefetch cache, tied to available host RAM (I27)."""
+def _host_ram_budget_bytes(fraction: float, fallback: int) -> int:
+    """``fraction`` of the host RAM available right now; ``fallback`` when it cannot be queried."""
     try:
         import psutil
 
-        return int(psutil.virtual_memory().available * _PREFETCH_RAM_FRACTION)
+        return int(psutil.virtual_memory().available * fraction)
     except Exception:
-        return _PREFETCH_FALLBACK_BUDGET_BYTES
+        return fallback
+
+
+def _prefetch_byte_budget() -> int:
+    """Byte budget for one prefetch cache, tied to available host RAM (I27)."""
+    return _host_ram_budget_bytes(_PREFETCH_RAM_FRACTION, _PREFETCH_FALLBACK_BUDGET_BYTES)
 
 
 class _PrefetchCache:
@@ -382,20 +387,16 @@ def _mmap_store_direct(
     threads: int,
     prefetch_cache: _PrefetchCache | None = None,  # unused, kept for API compat
 ) -> None:
-    """Write volumes directly to zarr via mmap, bypassing dask entirely.
+    """Write volumes directly to their raw zarr chunk files, bypassing dask entirely.
 
     When compression is disabled (clevel=0), zarr chunks are raw binary files
     whose on-disk layout matches the in-memory numpy layout.  Each worker
-    thread reads one TIF and immediately writes it via mmap, so reads and
+    thread streams one TIF into its chunk file a z-slab at a time, so reads and
     writes overlap continuously across threads — no phase separation, no
-    bursty I/O.
+    bursty I/O, and no whole volume in memory.
 
-    Falls back to ``zarr_array[t, c] = volume`` if mmap setup fails.
+    Falls back to streaming through zarr if the raw write fails.
     """
-    import mmap as mmap_mod
-
-    import tifffile
-
     n_t, n_c, z_size, y_size, x_size = shape_5d
     total_files = len(organized)
     total_bytes = 0
@@ -424,57 +425,49 @@ def _mmap_store_direct(
         v3_fmt,
     )
 
+    zyx = (z_size, y_size, x_size)
+    plane_bytes = y_size * x_size * dtype.itemsize
+
     def _read_write_one(item: tuple[tuple[int, int], str]) -> int:
-        """Read one TIF then immediately write it — no cache separation."""
+        """Stream one TIF into its raw chunk file, z-slab by z-slab."""
         (chan_idx, time_idx), file_path = item
-
-        # ---- READ: inline per-thread, no prefetch cache ----
-        rt0 = time.perf_counter()
-        vol = tifffile.imread(file_path)
-        vol = _normalize_tiff_volume(vol)
-        if vol.dtype != dtype:
-            vol = vol.astype(dtype)
-        read_ms = (time.perf_counter() - rt0) * 1000
-
-        # ---- WRITE: mmap or fallback ----
         wt0 = time.perf_counter()
-        wrote_via_mmap = False
+        wrote_raw = False
         if store_path is not None:
             chunk_file = _chunk_key_path(store_path, (time_idx, chan_idx, 0, 0, 0), v3_fmt)
             chunk_file.parent.mkdir(parents=True, exist_ok=True)
-
+            # A raw chunk is the volume's C-order bytes, so each slab lands at its
+            # own offset: the same file the whole-volume mmap write produced.
+            reader = _TiffPlaneReader(file_path, zyx)
             try:
-                with open(chunk_file, "wb") as f:
+                slab, cost = _stream_plan(reader, zyx, dtype, 1, [])
+                with (
+                    _STREAM_RAM_BUDGET.reserve(cost),
+                    closing(_iter_slabs(reader, zyx, dtype, slab)) as slabs,
+                    open(chunk_file, "wb") as f,
+                ):
                     f.truncate(expected_bytes)
-
-                with open(chunk_file, "r+b") as f:
-                    mm = mmap_mod.mmap(f.fileno(), expected_bytes)
-                    try:
-                        vol_bytes = vol.tobytes()
-                        mm[: len(vol_bytes)] = vol_bytes
-                    finally:
-                        mm.close()
-                wrote_via_mmap = True
+                    for z0, data in slabs:
+                        f.seek(z0 * plane_bytes)
+                        f.write(memoryview(np.ascontiguousarray(data)).cast("B"))
+                wrote_raw = True
             except Exception as exc:
-                logger.debug("mmap write failed for t=%d c=%d: %s", time_idx, chan_idx, exc)
+                logger.debug("raw chunk write failed for t=%d c=%d: %s", time_idx, chan_idx, exc)
+            finally:
+                reader.close()
 
-        if not wrote_via_mmap:
-            zarr_array[time_idx, chan_idx] = vol
+        if not wrote_raw:
+            _stream_volume(file_path, time_idx, chan_idx, dtype, zyx, [(zarr_array, 1)], "nearest")
 
-        write_ms = (time.perf_counter() - wt0) * 1000
-
-        nbytes = vol.nbytes
-        mb = nbytes / (1024 * 1024)
+        nbytes = int(np.prod(zyx)) * dtype.itemsize
         logger.debug(
-            "rw: %s t=%d c=%d %.0f MB  read=%.0fms  write=%.0fms",
+            "rw: %s t=%d c=%d %.0f MB  %.0fms",
             Path(file_path).name,
             time_idx,
             chan_idx,
-            mb,
-            read_ms,
-            write_ms,
+            nbytes / (1024 * 1024),
+            (time.perf_counter() - wt0) * 1000,
         )
-        del vol
         return nbytes
 
     # Process all (channel, time) pairs in a thread pool.
@@ -676,6 +669,25 @@ def _writes_bare_zstd_frames(zarr_array) -> bool:
         # No compressor at all: raw bytes, which the direct path does not write.
         return False
     return all(name in _BARE_ZSTD_CODECS for name in compressors)
+
+
+def _level0_hand_written(zarr_array: zarr.Array) -> tuple[bool, str | None]:
+    """Whether the compressed level-0 writer hand-encodes one chunk per (t, c) volume.
+
+    It puts ONE compressed buffer at the chunk key (t, c, 0, 0, 0), which is only
+    correct when a chunk is the whole volume, unsharded, under a codec whose
+    output is a bare zstd frame (see _writes_bare_zstd_frames). Anything else is
+    encoded and placed by zarr, chunk by chunk -- which is what lets a volume
+    stream through in z-slabs. Returns ``(hand_written, reason_if_not)``.
+    """
+    if not _writes_bare_zstd_frames(zarr_array):
+        return False, "the array codec is not a bare zstd frame"
+    if getattr(zarr_array, "shards", None) is not None:
+        # A shard key holds a shard: inner chunks plus an index.
+        return False, "level 0 is sharded"
+    if tuple(zarr_array.chunks[2:]) != tuple(zarr_array.shape[2:]):
+        return False, f"chunks {tuple(zarr_array.chunks)} are finer than the volume"
+    return True, None
 
 
 def _partition_round_robin(organized: dict[tuple[int, int], str], n: int) -> list[dict[tuple[int, int], str]]:
@@ -912,29 +924,9 @@ def _direct_store_compressed(
     # hand-written chunks were unreadable: the store wrote "successfully" and
     # every read failed later with "error during blosc decompression: -1".
     # Anything not known to be a bare zstd frame goes through zarr instead.
-    direct_chunk_writes = _writes_bare_zstd_frames(zarr_array)
-    if not direct_chunk_writes:
-        logger.info(
-            "direct_store_compressed (cpu): array codec is not a bare zstd frame; "
-            "encoding through zarr so chunks stay readable"
-        )
-
-    # Pass-through: a zstd-coded chunk covering the whole volume is, byte for
-    # byte, the concatenation of the source TIFF's zstd strips when the TIFF
-    # This writer puts ONE compressed buffer at the chunk key (t, c, 0, 0, 0),
-    # so it is only correct when a chunk is the whole (t, c) volume. Any finer
-    # chunking goes through zarr, which encodes and places each chunk itself.
-    if direct_chunk_writes and getattr(zarr_array, "shards", None) is not None:
-        # A shard key holds a shard: inner chunks plus an index. One compressed
-        # buffer there reads back as garbage.
-        direct_chunk_writes = False
-        logger.info("direct_store_compressed: level 0 is sharded; encoding through zarr")
-    elif direct_chunk_writes and tuple(zarr_array.chunks[2:]) != tuple(zarr_array.shape[2:]):
-        direct_chunk_writes = False
-        logger.info(
-            "direct_store_compressed: chunks %s are finer than the volume; encoding through zarr",
-            tuple(zarr_array.chunks),
-        )
+    direct_chunk_writes, through_zarr_reason = _level0_hand_written(zarr_array)
+    if through_zarr_reason:
+        logger.info("direct_store_compressed (level 0): %s; encoding through zarr", through_zarr_reason)
 
     # Writer thread count: enough to keep NVMe busy during write phase
     n_writers = max(4, threads // 2)
@@ -956,6 +948,8 @@ def _direct_store_compressed(
     )
 
     items = list(organized.items())
+    zyx = (z_size, y_size, x_size)
+    volume_bytes = z_size * y_size * x_size * np.dtype(dtype).itemsize
 
     # ---- CPU-only path: inline read-compress-write per thread ----
     if not use_nvcomp:
@@ -963,13 +957,19 @@ def _direct_store_compressed(
 
         def _cpu_read_compress_write(idx_item: tuple[int, tuple[tuple[int, int], str]]) -> int:
             _idx, ((chan_idx, time_idx), file_path) = idx_item
+            if not direct_chunk_writes:
+                # zarr places and encodes the chunks, so the volume streams
+                # through in chunk-aligned z-slabs instead of being read whole.
+                return _stream_volume(file_path, time_idx, chan_idx, dtype, zyx, [(zarr_array, 1)], "nearest")
+            # One chunk IS the whole volume here, so it is read whole -- but
+            # only as many at once as the host-RAM budget allows (the volume,
+            # its raw bytes and the compressed frame).
+            with _STREAM_RAM_BUDGET.reserve(3 * volume_bytes):
+                return _compress_whole_volume(chan_idx, time_idx, file_path)
+
+        def _compress_whole_volume(chan_idx: int, time_idx: int, file_path: str) -> int:
             vol = tifffile.imread(file_path)
             vol = _normalize_tiff_volume(vol)
-            if not direct_chunk_writes:
-                # Chunks are finer than the volume, so zarr has to place and
-                # encode them; one compressed volume is not a chunk payload.
-                zarr_array[time_idx, chan_idx] = vol.astype(dtype, copy=False)
-                return int(vol.nbytes)
             if vol.dtype != dtype:
                 vol = vol.astype(dtype)
             nbytes = vol.nbytes
@@ -1137,15 +1137,18 @@ def _direct_store_compressed(
                 return
             idx, ((chan_idx, time_idx), file_path) = idx_item
             try:
+                if not direct_chunk_writes:
+                    # See the CPU path: zarr places and encodes the chunks, so
+                    # the volume streams through in z-slabs.
+                    nbytes = _stream_volume(file_path, time_idx, chan_idx, dtype, zyx, [(zarr_array, 1)], "nearest")
+                    with _stats_lock:
+                        total_read_bytes += nbytes
+                    return
                 vol = _normalize_tiff_volume(tifffile.imread(file_path))
                 if vol.dtype != dtype:
                     vol = vol.astype(dtype)
                 with _stats_lock:
                     total_read_bytes += vol.nbytes
-                if not direct_chunk_writes:
-                    # See the CPU path: zarr places and encodes the chunks.
-                    zarr_array[time_idx, chan_idx] = vol
-                    return
                 _put(read_q, (idx, (chan_idx, time_idx), vol))
             except Exception as exc:
                 with _stats_lock:
@@ -1637,6 +1640,555 @@ def compute_shard_shape(
     return (t_s, c_s, z_s, y_s, x_s)
 
 
+# ---------------------------------------------------------------------------
+# Z-slab streaming
+# ---------------------------------------------------------------------------
+# Every (t, c) volume used to be read whole (tifffile.imread) and stored with
+# ``zarr_array[t, c] = vol`` -- by ``threads`` volumes at once, per position, and
+# again for the pyramid -- so a 176 Gvox uint16 volume needed 353 GB per thread.
+# The streaming path reads whole TIFF pages (one per z-plane) a z-slab at a time
+# and writes every array in whole chunk rows, so peak memory is a few slabs plus
+# one chunk row (and one accumulator plane) per pyramid level. The stored bytes
+# do not change: each chunk is still encoded once, from the same values, by the
+# same codec, and each pyramid value is computed exactly as downsample_volume
+# computes it from the whole volume.
+
+# Fraction of available host RAM that ALL streaming volumes of the process may
+# hold at once. One budget, shared by every position and thread, so a large
+# volume lowers the parallelism instead of multiplying into an OOM.
+_STREAM_RAM_FRACTION = 0.5
+_STREAM_FALLBACK_BUDGET_BYTES = 8 * 1024**3
+# Source bytes read per slab (rounded to whole level-0 write units): many pages
+# per decode call, yet small enough that several volumes stream at once.
+_STREAM_SLAB_TARGET_BYTES = 256 * 1024**2
+# Elements per float64 band when an accumulator is turned into a mean plane, so
+# the float64 temporary stays small next to a multi-GB accumulator.
+_MEAN_BAND_ELEMENTS = 1 << 24
+
+
+class _RamBudget:
+    """Process-wide byte semaphore that decides how many volumes stream at once.
+
+    A reservation larger than the whole budget is admitted alone, so one volume
+    too big for the budget still converts (serially) instead of deadlocking.
+    """
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._total = 0
+        self._in_use = 0
+
+    @contextmanager
+    def reserve(self, nbytes: int) -> Iterator[None]:
+        with self._cond:
+            while True:
+                if self._in_use == 0:
+                    # Re-read only while idle: other processes' use moves between runs.
+                    self._total = max(1, _host_ram_budget_bytes(_STREAM_RAM_FRACTION, _STREAM_FALLBACK_BUDGET_BYTES))
+                want = max(1, min(nbytes, self._total))
+                if self._in_use == 0 or self._in_use + want <= self._total:
+                    break
+                self._cond.wait()
+            self._in_use += want
+            if nbytes > self._total:
+                logger.warning(
+                    "streaming one volume needs ~%.1f GB, more than the %.1f GB host-RAM budget; it runs alone",
+                    nbytes / 1024**3,
+                    self._total / 1024**3,
+                )
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._in_use -= want
+                self._cond.notify_all()
+
+
+_STREAM_RAM_BUDGET = _RamBudget()
+
+
+class _TiffPlaneReader:
+    """Read z-slabs of a TIFF volume as whole pages, decoding nothing else.
+
+    BFS TIFFs store one (Y, X) page per z-plane, zstd-compressed, so tifffile
+    cannot memory-map them but can decode any page range. A file laid out any
+    other way (one page holding the whole stack, a planar RGB-style page) is
+    read whole on first use -- what every read did before.
+    """
+
+    def __init__(self, path: str, shape_zyx: tuple[int, int, int]) -> None:
+        import tifffile
+
+        self.path = path
+        self.shape = shape_zyx
+        self._whole: np.ndarray | None = None
+        self._tf: Any = tifffile.TiffFile(path)
+        z, y, x = shape_zyx
+        series = self._tf.series[0] if self._tf.series else None
+        self.dtype = np.dtype(series.dtype if series is not None else self._tf.pages[0].dtype)
+
+        def squeezed(shape: tuple[int, ...]) -> tuple[int, ...]:
+            return tuple(int(d) for d in shape if d != 1)
+
+        # Shapes, not element counts: a (X, Y) page holds Y * X values too, and
+        # reshaping it would scramble the plane instead of failing like the
+        # whole-volume assignment did.
+        try:
+            self.paged = series is not None and (
+                len(series.pages) == z
+                and squeezed(series.shape) == squeezed(shape_zyx)
+                and squeezed(series.pages[0].shape) == squeezed((y, x))
+            )
+        except Exception:
+            self.paged = False
+        # Row ranges come from tifffile's zarr view, whose chunks are the strips
+        # (or tiles), so a band decodes only the strips it touches.
+        self.row_ranges = self.paged and series is not None and tuple(series.shape) == tuple(shape_zyx)
+        self._rows_store: Any = None
+        self._rows: Any = None
+
+    def read(self, z0: int, z1: int) -> np.ndarray:
+        if self.paged:
+            data = self._tf.asarray(key=range(z0, z1), series=0)
+            return data.reshape(z1 - z0, self.shape[1], self.shape[2])
+        if self._whole is None:
+            self._whole = _normalize_tiff_volume(self._tf.asarray())
+            if self._whole.shape != self.shape:
+                # Slicing would silently drop the extra planes of a larger file.
+                raise ValueError(
+                    f"{self.path} holds a {self._whole.shape} volume but this output is {self.shape} (z, y, x), "
+                    "taken from the first file. Every file of a position must have the same shape; "
+                    "convert files of different shapes into separate stores."
+                )
+        return self._whole[z0:z1]
+
+    def read_rows(self, z0: int, z1: int, y0: int, y1: int) -> np.ndarray:
+        """Rows y0..y1 of planes z0..z1 (needs ``row_ranges``)."""
+        if self._rows is None:
+            self._rows_store = self._tf.series[0].aszarr()
+            self._rows = zarr.open_array(self._rows_store, mode="r")
+        return np.asarray(self._rows[z0:z1, y0:y1])
+
+    def close(self) -> None:
+        self._whole = None
+        self._rows = None
+        if self._rows_store is not None:
+            self._rows_store.close()
+        self._tf.close()
+
+
+def _read_tiff_planes(path: str, shape_zyx: tuple[int, int, int], z0: int, z1: int, dtype: np.dtype) -> np.ndarray:
+    """One z-slab of a TIFF volume, cast to ``dtype``."""
+    with closing(_TiffPlaneReader(path, shape_zyx)) as reader:
+        data = reader.read(z0, z1)
+    return data if data.dtype == dtype else data.astype(dtype)
+
+
+def _write_unit(array: zarr.Array) -> int:
+    """Z-planes per write: a whole chunk row, or a whole shard row when sharded.
+
+    A write covering part of a chunk makes zarr read-modify-write it, and two
+    writers of one chunk lose an update; a partially written shard is
+    re-encoded with its inner chunks in a different order.
+    """
+    shards = getattr(array, "shards", None)
+    return max(1, min(int((shards or array.chunks)[2]), int(array.shape[2])))
+
+
+class _LevelWriter:
+    """Write one level of one (t, c) volume from output planes arriving in z order."""
+
+    def __init__(self, array: zarr.Array, t: int, c: int) -> None:
+        self.array = array
+        self.t = t
+        self.c = c
+        self.shape = (int(array.shape[2]), int(array.shape[3]), int(array.shape[4]))
+        self.unit = _write_unit(array)
+        self.written = 0
+        self._buf: np.ndarray | None = None
+        self._n = 0
+        self._tile_rows = 0
+
+    def emit(self, planes: np.ndarray) -> None:
+        """Append consecutive output planes and write every completed z-unit."""
+        i, n = 0, planes.shape[0]
+        while i < n:
+            if self._n == 0:
+                # Aligned and nothing buffered: write whole units straight from the input.
+                k = n - i
+                if self.written + k < self.shape[0]:
+                    k -= k % self.unit
+                if k:
+                    self._write(planes[i : i + k])
+                    i += k
+                    continue
+            if self._buf is None:
+                self._buf = np.empty((self.unit, *self.shape[1:]), dtype=self.array.dtype)
+            take = min(self.unit - self._n, n - i)
+            self._buf[self._n : self._n + take] = planes[i : i + take]
+            self._n += take
+            i += take
+            if self._n == self.unit or self.written + self._n == self.shape[0]:
+                self._write(self._buf[: self._n])
+                self._n = 0
+
+    def _write(self, block: np.ndarray) -> None:
+        z0 = self.written
+        if z0 + block.shape[0] > self.shape[0]:
+            raise RuntimeError(
+                f"Streaming wrote past the end of array '{self.array.path}' (t={self.t}, c={self.c}): "
+                f"planes {z0}..{z0 + block.shape[0]} of {self.shape[0]}. This is a converter bug; "
+                "report it with the source shape."
+            )
+        self.array[self.t, self.c, z0 : z0 + block.shape[0]] = block
+        self.written += block.shape[0]
+
+    def write_tile(self, z0: int, y0: int, block: np.ndarray) -> None:
+        """Write rows y0.. of planes z0..: whole chunks when both start on chunk boundaries."""
+        self.array[self.t, self.c, z0 : z0 + block.shape[0], y0 : y0 + block.shape[1]] = block
+        self._tile_rows += block.shape[0] * block.shape[1]
+        if self._tile_rows == self.shape[0] * self.shape[1]:
+            self.written = self.shape[0]
+
+    def finish(self) -> None:
+        if self.written != self.shape[0]:
+            raise RuntimeError(
+                f"Streaming wrote {self.written} of {self.shape[0]} z-planes of array '{self.array.path}' "
+                f"(t={self.t}, c={self.c}); the rest would read back as zeros. This is a converter bug; "
+                "report it with the source shape."
+            )
+
+
+def _exact_sum_dtype(dtype: np.dtype, count: int) -> np.dtype | None:
+    """Narrowest integer dtype holding a sum of ``count`` values exactly, or None.
+
+    ``np.mean`` sums an integer block in float64. That is exact, and therefore
+    independent of summation order, only while every partial sum stays below
+    2**53 -- and within that bound an integer running sum reproduces it bit for
+    bit. Outside it (or for floats) the level falls back to block buffers.
+    """
+    if dtype.kind not in "iu":
+        return None
+    info = np.iinfo(dtype)
+    bound = count * max(int(info.max), -int(info.min))
+    if bound >= 2**53:
+        return None
+    if dtype.kind == "u":
+        return np.dtype(np.uint32) if bound <= np.iinfo(np.uint32).max else np.dtype(np.uint64)
+    return np.dtype(np.int32) if bound <= np.iinfo(np.int32).max else np.dtype(np.int64)
+
+
+def _sum2x2(a: np.ndarray, yo: int, xo: int, dt: np.dtype) -> np.ndarray:
+    """Sum the 2x2 YX blocks of an (n, Y, X) stack over its first 2*yo rows and 2*xo columns."""
+    out = a[:, 0 : 2 * yo : 2, 0 : 2 * xo : 2].astype(dt)
+    out += a[:, 0 : 2 * yo : 2, 1 : 2 * xo : 2]
+    out += a[:, 1 : 2 * yo : 2, 0 : 2 * xo : 2]
+    out += a[:, 1 : 2 * yo : 2, 1 : 2 * xo : 2]
+    return out
+
+
+class _LevelStream:
+    """Turn the source plane stream into one level's planes, bit for bit as
+    ``downsample_volume(whole_volume, factor, method)`` would.
+
+    Modes: ``copy`` (level 0), ``pick`` (nearest: every factor-th plane, row and
+    column), ``sum`` (integer mean from exact integer sums, one accumulator
+    plane), ``block`` (any other mean: buffers one z-block of source planes and
+    hands it to downsample_volume, whose result for a whole z-block does not
+    depend on the planes around it).
+    """
+
+    def __init__(
+        self,
+        array: zarr.Array,
+        t: int,
+        c: int,
+        factor: int,
+        method: str,
+        src_zyx: tuple[int, int, int],
+        dtype: np.dtype,
+    ) -> None:
+        self.writer = _LevelWriter(array, t, c)
+        self.factor = factor
+        self.dtype = dtype
+        z, y, x = src_zyx
+        zo, yo, xo = self.writer.shape
+        self.sum_dtype: np.dtype | None = None
+        if factor == 1:
+            self.mode = "copy"
+            expected = (z, y, x)
+        elif method == "nearest":
+            self.mode = "pick"
+            expected = (max(1, z // factor), max(1, y // factor), max(1, x // factor))
+        else:
+            # downsample_volume reduces an axis shorter than the factor into ONE block.
+            self.bz, self.by, self.bx = min(z, factor), min(y, factor), min(x, factor)
+            self.count = self.bz * self.by * self.bx
+            self.z_used = (z // self.bz) * self.bz
+            self.sum_dtype = _exact_sum_dtype(dtype, self.count)
+            self.mode = "sum" if self.sum_dtype is not None else "block"
+            # Regular levels nest: their YX sums come from the level above's.
+            self.regular = self.by == factor and self.bx == factor
+            self._acc: np.ndarray | None = None
+            self._block: np.ndarray | None = None
+            expected = (z // self.bz, y // self.by, x // self.bx)
+        if expected != (zo, yo, xo):
+            raise ValueError(
+                f"Array '{array.path}' has z/y/x shape {(zo, yo, xo)}, but downsampling the {src_zyx} source "
+                f"by {factor} ({method}) gives {expected}."
+            )
+
+    def state_bytes(self, slab_planes: int) -> int:
+        """Rough bytes this level holds while streaming, for the RAM budget."""
+        _zo, yo, xo = self.writer.shape
+        out_plane = yo * xo * self.dtype.itemsize
+        total = self.writer.unit * out_plane
+        if self.mode == "sum":
+            assert self.sum_dtype is not None
+            # accumulator + one slab of YX sums + a float64 band
+            total += (1 + slab_planes) * yo * xo * self.sum_dtype.itemsize + min(_MEAN_BAND_ELEMENTS, yo * xo) * 8
+        elif self.mode == "block":
+            src_plane = out_plane * self.by * self.bx
+            total += 3 * self.bz * src_plane  # the block, its trimmed copy, the mean's temporary
+        return total
+
+    def push(self, slab: np.ndarray, z0: int, sums: dict[int, np.ndarray]) -> None:
+        if self.mode == "copy":
+            self.writer.emit(slab)
+        elif self.mode == "pick":
+            self._push_pick(slab, z0)
+        elif self.mode == "sum":
+            self._push_sum(sums[self.factor], z0)
+        else:
+            self._push_block(slab, z0)
+
+    def _push_pick(self, slab: np.ndarray, z0: int) -> None:
+        f = self.factor
+        zo, yo, xo = self.writer.shape
+        first = (-z0) % f
+        stop = min(slab.shape[0], zo * f - z0)
+        if first < stop:
+            self.writer.emit(slab[first:stop:f, : yo * f : f, : xo * f : f])
+
+    def _push_sum(self, sums: np.ndarray, z0: int) -> None:
+        for i in range(sums.shape[0]):
+            z = z0 + i
+            if z >= self.z_used:
+                return
+            if z % self.bz == 0:
+                if self._acc is None:
+                    self._acc = sums[i].copy()
+                else:
+                    self._acc[...] = sums[i]
+            else:
+                assert self._acc is not None
+                self._acc += sums[i]
+            if z % self.bz == self.bz - 1:
+                assert self._acc is not None
+                self.writer.emit(self._mean_plane(self._acc)[None])
+
+    def _mean_plane(self, acc: np.ndarray) -> np.ndarray:
+        # np.mean: float64 sum (exact here) divided by the element count, then
+        # cast back -- the same two IEEE operations, so the same bits.
+        out = np.empty(acc.shape, dtype=self.dtype)
+        rows = max(1, _MEAN_BAND_ELEMENTS // max(1, acc.shape[1]))
+        for r0 in range(0, acc.shape[0], rows):
+            band = acc[r0 : r0 + rows].astype(np.float64)
+            band /= self.count
+            out[r0 : r0 + rows] = band.astype(self.dtype)
+        return out
+
+    def _push_block(self, slab: np.ndarray, z0: int) -> None:
+        for i in range(slab.shape[0]):
+            z = z0 + i
+            if z >= self.z_used:
+                return
+            if self._block is None:
+                self._block = np.empty((self.bz, *slab.shape[1:]), dtype=slab.dtype)
+            self._block[z % self.bz] = slab[i]
+            if z % self.bz == self.bz - 1:
+                self.writer.emit(downsample_volume(self._block, self.factor, method="mean"))
+
+    def finish(self) -> None:
+        self._acc = None
+        self._block = None
+        self.writer.finish()
+
+
+def _pyramid_block_sums(slab: np.ndarray, levels: list[_LevelStream]) -> dict[int, np.ndarray]:
+    """Exact YX block sums of every plane of ``slab`` for each ``sum``-mode level.
+
+    Regular levels are built from the level above's sums (one 2x2 pass each),
+    so the whole chain costs about one pass over the slab.
+    """
+    sums: dict[int, np.ndarray] = {}
+    for lvl in sorted((lv for lv in levels if lv.mode == "sum"), key=lambda lv: lv.factor):
+        assert lvl.sum_dtype is not None
+        _zo, yo, xo = lvl.writer.shape
+        finer = slab if lvl.factor == 2 else sums.get(lvl.factor // 2)
+        if lvl.regular and finer is not None:
+            sums[lvl.factor] = _sum2x2(finer, yo, xo, lvl.sum_dtype)
+        else:
+            n = slab.shape[0]
+            trimmed = slab[:, : yo * lvl.by, : xo * lvl.bx].reshape(n, yo, lvl.by, xo, lvl.bx)
+            sums[lvl.factor] = trimmed.sum(axis=(2, 4), dtype=lvl.sum_dtype)
+    return sums
+
+
+def _stream_plan(
+    reader: _TiffPlaneReader | None,
+    src_zyx: tuple[int, int, int],
+    dtype: np.dtype,
+    unit: int,
+    levels: list[_LevelStream],
+) -> tuple[int, int]:
+    """(planes per slab, bytes to reserve) for streaming one volume."""
+    z, y, x = src_zyx
+    itemsize = max(dtype.itemsize, reader.dtype.itemsize if reader else 0)
+    plane = max(1, y * x * itemsize)
+    slab = min(z, unit * max(1, _STREAM_SLAB_TARGET_BYTES // (unit * plane)))
+    # the slab being processed, the one being prefetched, a dtype-conversion copy
+    cost = 3 * slab * plane + sum(lvl.state_bytes(slab) for lvl in levels)
+    if reader is not None and not reader.paged:
+        cost += z * y * x * itemsize  # read whole on first use
+    return slab, cost
+
+
+def _prefetched(read: Callable[[Any], np.ndarray], keys: list[Any]) -> Generator[tuple[Any, np.ndarray]]:
+    """Yield (key, read(key)) in order, reading the next key while the caller works on this one."""
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="zslab-read") as pool:
+        pending = pool.submit(read, keys[0]) if keys else None
+        for i, key in enumerate(keys):
+            assert pending is not None
+            data = pending.result()
+            if i + 1 < len(keys):
+                pending = pool.submit(read, keys[i + 1])
+            yield key, data
+
+
+def _iter_slabs(
+    reader: _TiffPlaneReader | None, src_zyx: tuple[int, int, int], dtype: np.dtype, slab: int
+) -> Generator[tuple[int, np.ndarray]]:
+    """Yield (z0, planes) in z order, decoding the next slab while the caller works on this one."""
+    z, y, x = src_zyx
+
+    def _read(z0: int) -> np.ndarray:
+        z1 = min(z, z0 + slab)
+        if reader is None:
+            return np.zeros((z1 - z0, y, x), dtype=dtype)
+        data = reader.read(z0, z1)
+        return data if data.dtype == dtype else data.astype(dtype)
+
+    return _prefetched(_read, list(range(0, z, slab)))
+
+
+def _level0_band_rows(writer: _LevelWriter, reader: _TiffPlaneReader | None, itemsize: int) -> int | None:
+    """Rows per band when level 0 is written as (chunk-row x y-band) tiles, else None.
+
+    A level-0 write covers a whole chunk row: ``unit`` z-planes. With deep-z
+    chunks on big planes that is far more than a slab -- (64, 256, 256) chunks
+    on a 2 GB plane make one row 128 GB -- so such a row is written band by
+    band, each band covering whole chunks. Sharded arrays are excluded: a band
+    covers only part of a shard, whose rewrite reorders its inner chunks.
+    """
+    if reader is None or not reader.row_ranges or getattr(writer.array, "shards", None) is not None:
+        return None
+    _z, y, x = writer.shape
+    if writer.unit == 1 or writer.unit * y * x * itemsize <= _STREAM_SLAB_TARGET_BYTES:
+        return None
+    chunk_rows = int(writer.array.chunks[3])
+    k = max(1, _STREAM_SLAB_TARGET_BYTES // (writer.unit * chunk_rows * x * itemsize))
+    return min(y, chunk_rows * k)
+
+
+def _stream_level0_bands(reader: _TiffPlaneReader, writer: _LevelWriter, dtype: np.dtype, rows: int) -> int:
+    """Write level 0 tile by tile; returns the bytes reserved for it."""
+    z, y, x = reader.shape
+    itemsize = max(dtype.itemsize, reader.dtype.itemsize)
+    cost = 3 * writer.unit * rows * x * itemsize  # this tile, the prefetched one, a dtype-conversion copy
+    tiles = [(z0, y0) for z0 in range(0, z, writer.unit) for y0 in range(0, y, rows)]
+
+    def _read(tile: tuple[int, int]) -> np.ndarray:
+        z0, y0 = tile
+        data = reader.read_rows(z0, min(z, z0 + writer.unit), y0, min(y, y0 + rows))
+        return data if data.dtype == dtype else data.astype(dtype)
+
+    with _STREAM_RAM_BUDGET.reserve(cost), closing(_prefetched(_read, tiles)) as stream:
+        for (z0, y0), data in stream:
+            writer.write_tile(z0, y0, data)
+    writer.finish()
+    return cost
+
+
+def _stream_volume(
+    path: str | None,
+    t: int,
+    c: int,
+    dtype: np.dtype,
+    src_zyx: tuple[int, int, int],
+    targets: list[tuple[zarr.Array, int]],
+    method: str,
+) -> int:
+    """Stream one (t, c) volume into every ``(array, factor)`` target; returns bytes streamed.
+
+    ``factor`` 1 is level 0. ``path=None`` streams zeros (a missing channel). The
+    volume's memory is reserved from the process-wide budget for the duration.
+    """
+    dtype = np.dtype(dtype)
+    levels = [_LevelStream(arr, t, c, factor, method, src_zyx, dtype) for arr, factor in targets]
+    reader = _TiffPlaneReader(path, src_zyx) if path is not None else None
+    try:
+        t0 = time.perf_counter()
+        name = Path(path).name if path else "<zeros>"
+        level0 = next((lvl for lvl in levels if lvl.mode == "copy"), None)
+        itemsize = max(dtype.itemsize, reader.dtype.itemsize if reader else 0)
+        rows = _level0_band_rows(level0.writer, reader, itemsize) if level0 is not None else None
+        if rows is not None and level0 is not None and reader is not None:
+            # Deep-z chunk rows do not fit a slab of whole planes: level 0 goes
+            # band by band, and the pyramid reads the source again in planes.
+            cost = _stream_level0_bands(reader, level0.writer, dtype, rows)
+            levels.remove(level0)
+            logger.info(
+                "stream %s t=%d c=%d: level 0 in %d-plane x %d-row tiles in %.1fs (reserved %.2f GB)",
+                name,
+                t,
+                c,
+                level0.writer.unit,
+                rows,
+                time.perf_counter() - t0,
+                cost / 1024**3,
+            )
+        slab = cost = 0
+        if levels:
+            unit = max([lvl.writer.unit for lvl in levels if lvl.mode == "copy"], default=1)
+            slab, cost = _stream_plan(reader, src_zyx, dtype, unit, levels)
+            with _STREAM_RAM_BUDGET.reserve(cost), closing(_iter_slabs(reader, src_zyx, dtype, slab)) as slabs:
+                for z0, data in slabs:
+                    sums = _pyramid_block_sums(data, levels)
+                    for lvl in levels:
+                        lvl.push(data, z0, sums)
+                    del sums, data
+                for lvl in levels:
+                    lvl.finish()
+        nbytes = int(np.prod(src_zyx)) * dtype.itemsize
+        logger.info(
+            "stream %s t=%d c=%d: %.2f GB in %.1fs (%d-plane slabs, %d level(s), paged=%s, reserved %.2f GB)",
+            name,
+            t,
+            c,
+            nbytes / 1024**3,
+            time.perf_counter() - t0,
+            slab,
+            len(levels),
+            reader.paged if reader else "-",
+            cost / 1024**3,
+        )
+        return nbytes
+    finally:
+        if reader is not None:
+            reader.close()
+
+
 def _generate_pyramid_levels(
     root: zarr.Group,
     organized: dict[tuple[int, int], str],
@@ -1653,17 +2205,19 @@ def _generate_pyramid_levels(
     shard_z_blocks: int | None = None,
     zarr_format: int | None = None,
     output_callback: Callable | None = None,
+    threads: int = 1,
+    level0_array: zarr.Array | None = None,
 ) -> list[zarr.Array]:
-    """Write pyramid levels 1..N by reading source TIFFs and downsampling.
+    """Write pyramid levels 1..N by streaming the source TIFFs and downsampling.
 
     Reads from the original TIFF files (not the level-0 zarr) to avoid
     codec mismatches when the direct compressed writer bypasses zarr's
-    codec pipeline.
+    codec pipeline. With ``level0_array`` the same pass also writes level 0,
+    so a source is decoded once for the whole pyramid. Up to ``threads``
+    volumes stream at once, fewer when the host-RAM budget says so.
 
     Returns the list of zarr arrays for levels 1..N (used for metadata).
     """
-    import tifffile
-
     if len(level_shapes) <= 1:
         return []
 
@@ -1708,34 +2262,26 @@ def _generate_pyramid_levels(
         level_specs.append((factor, lvl_arr))
         level_arrays.append(lvl_arr)
 
-    # One channel volume is live at a time. The previous version collected every
-    # channel of a timepoint into a list and then np.stack'd them into a second
-    # full (C, Z, Y, X) copy, so peak memory was ~2x the timepoint — on a
-    # multi-channel lattice volume that is the difference between fitting in RAM
-    # and not. Every level downsamples the same source, so the read still
-    # happens once per (c, t) regardless of pyramid depth, and the C chunk
-    # dimension is always 1 (resolve_chunk_shape), so a per-channel write lands
-    # on exact chunk boundaries.
-    for t_idx in range(n_t):
-        for c in range(n_c):
-            tiff_path = organized.get((c, t_idx))
-            if tiff_path:
-                vol_3d = _normalize_tiff_volume(tifffile.imread(tiff_path))
-                # astype() copies unconditionally; skip the copy when the read
-                # already produced the target dtype.
-                if vol_3d.dtype != dtype:
-                    vol_3d = vol_3d.astype(dtype)
-            else:
-                # Missing channel — fill with zeros using shape from level 0
-                z_size = level_shapes[0][2]
-                y_size = level_shapes[0][3]
-                x_size = level_shapes[0][4]
-                vol_3d = np.zeros((z_size, y_size, x_size), dtype=dtype)
+    # Every level downsamples the same source stream, so each (c, t) volume is
+    # decoded once regardless of pyramid depth, one z-slab at a time, and the C
+    # chunk dimension is always 1 (resolve_chunk_shape), so a per-channel write
+    # lands on exact chunk boundaries and volumes can stream concurrently.
+    src_zyx = (level_shapes[0][2], level_shapes[0][3], level_shapes[0][4])
+    targets = [(lvl_arr, factor) for factor, lvl_arr in level_specs]
 
-            for factor, lvl_arr in level_specs:
-                lvl_arr[t_idx, c] = downsample_volume(vol_3d, factor, method=method)
+    def _one(key: tuple[int, int]) -> None:
+        t_idx, c = key
+        tiff_path = organized.get((c, t_idx))
+        volume_targets = targets
+        if tiff_path and level0_array is not None:
+            volume_targets = [(level0_array, 1), *targets]
+        # A missing channel streams zeros into the levels (never into level 0,
+        # which the level-0 writers also leave unwritten for it).
+        _stream_volume(tiff_path or None, t_idx, c, dtype, src_zyx, volume_targets, method)
 
-            del vol_3d
+    keys = [(t_idx, c) for t_idx in range(n_t) for c in range(n_c)]
+    with ThreadPoolExecutor(max_workers=max(1, min(int(threads), len(keys))), thread_name_prefix="pyramid") as pool:
+        list(pool.map(_one, keys))
 
     return level_arrays
 
@@ -2134,7 +2680,31 @@ def _lazy_tiff_volume_to_dask(
         logger.info("memmap OK: %s, shape=%s, chunks=%s", Path(path).name, mm.shape, chunks_zyx)
         return arr
     except Exception as exc:
-        logger.info("memmap failed for %s (%s), using delayed imread", Path(path).name, exc)
+        logger.info("memmap failed for %s (%s), reading whole pages in z-slabs", Path(path).name, exc)
+
+        # A compressed one-page-per-plane TIFF (every BFS stage output) cannot
+        # be memory-mapped but can be read a page range at a time, so the store
+        # streams through in z-slabs instead of one task holding the volume.
+        with closing(_TiffPlaneReader(path, shape)) as probe:
+            paged = probe.paged
+        if paged:
+            plane = max(1, shape[1] * shape[2] * np.dtype(dtype).itemsize)
+            slab = max(1, _STREAM_SLAB_TARGET_BYTES // plane)
+            if chunks_zyx is not None:
+                # Whole chunk rows per task, so the rechunk below only splits.
+                slab = max(chunks_zyx[0], slab - slab % chunks_zyx[0])
+            blocks = [
+                da.from_delayed(
+                    dask.delayed(_read_tiff_planes)(path, shape, z0, min(shape[0], z0 + slab), np.dtype(dtype)),
+                    shape=(min(shape[0], z0 + slab) - z0, shape[1], shape[2]),
+                    dtype=dtype,
+                )
+                for z0 in range(0, shape[0], slab)
+            ]
+            arr = da.concatenate(blocks, axis=0)
+            if chunks_zyx is not None and chunks_zyx != shape:
+                arr = arr.rechunk(chunks_zyx)
+            return arr
 
         def _load() -> np.ndarray:
             t0 = time.perf_counter()
@@ -4668,6 +5238,17 @@ def _convert_position_to_zarr(
         shards=lvl0_shards,
     )
 
+    shape_5d = (n_timepoints, n_channels, z_size, y_size, x_size)
+    if pyramid_levels == 0:
+        level_shapes = [shape_5d]
+    elif pyramid_levels < 0:
+        # -1 = auto
+        level_shapes = compute_pyramid_levels(shape_5d)
+    else:
+        # Explicit count: bypass min_yx check to honor user request
+        level_shapes = compute_pyramid_levels(shape_5d, max_levels=pyramid_levels, min_yx=1)
+    level0_in_pyramid_pass = False
+
     # ---- Fast path: mmap direct read+write when no compression ----
     # Each thread reads one TIF and immediately writes via mmap — reads and
     # writes overlap across threads for sustained NVMe throughput instead of
@@ -4753,60 +5334,62 @@ def _convert_position_to_zarr(
             # CPU compression: no GPU bottleneck, let threads run freely
             gpu_conc = threads
 
-        if output_callback:
-            output_callback(
-                f"  Writing with direct compressed path ({threads} threads, "
-                f"gpu_concurrency={gpu_conc}, "
-                f"clevel={clevel}, backend={compression_backend})..."
-            )
-
-        _direct_store_compressed(
-            organized=organized,
-            zarr_array=zds,
-            shape_5d=(n_timepoints, n_channels, z_size, y_size, x_size),
-            dtype=arr_dtype,
-            threads=threads,
-            gpu_concurrency=gpu_conc,
-            nvcomp_device_ids=nvcomp_device_ids,
-            batch_size=gpu_batch_size,
-            compression_backend=compression_backend,
+        # With a pyramid, a level 0 that zarr encodes chunk by chunk is written
+        # in the pyramid's streaming pass, so each source is decoded once. The
+        # hand-written whole-volume chunks and the GPU pipeline keep their own
+        # level-0 writers.
+        level0_in_pyramid_pass = (
+            len(level_shapes) > 1
+            and not _level0_hand_written(zds)[0]
+            and not (str(compression_backend).strip().lower() == "nvcomp" and HAVE_NVCOMP)
         )
+        if not level0_in_pyramid_pass:
+            if output_callback:
+                output_callback(
+                    f"  Writing with direct compressed path ({threads} threads, "
+                    f"gpu_concurrency={gpu_conc}, "
+                    f"clevel={clevel}, backend={compression_backend})..."
+                )
+
+            _direct_store_compressed(
+                organized=organized,
+                zarr_array=zds,
+                shape_5d=(n_timepoints, n_channels, z_size, y_size, x_size),
+                dtype=arr_dtype,
+                threads=threads,
+                gpu_concurrency=gpu_conc,
+                nvcomp_device_ids=nvcomp_device_ids,
+                batch_size=gpu_batch_size,
+                compression_backend=compression_backend,
+            )
 
     # --- Pyramid generation (optional) ---
-    shape_5d = (n_timepoints, n_channels, z_size, y_size, x_size)
-    if pyramid_levels != 0:
-        # Resolve number of levels: -1 = auto, N = specific
-        if pyramid_levels < 0:
-            level_shapes = compute_pyramid_levels(shape_5d)
-        else:
-            # Explicit count: bypass min_yx check to honor user request
-            level_shapes = compute_pyramid_levels(shape_5d, max_levels=pyramid_levels, min_yx=1)
-        if len(level_shapes) > 1:
-            if output_callback:
-                output_callback(f"  Generating {len(level_shapes) - 1} pyramid level(s)...")
-            _generate_pyramid_levels(
-                root=root,
-                organized=organized,
-                level_shapes=level_shapes,
-                dtype=arr_dtype,
-                chunk_mode=chunk_mode,
-                xy_chunk=xy_chunk,
-                z_chunk=z_chunk,
-                clevel=clevel,
-                compression_backend=compression_backend,
-                is_mask=is_mask,
-                nvcomp_device_ids=nvcomp_device_ids,
-                # Pyramid levels go through zarr's own writer, so they can still
-                # be sharded even though the level-0 fast paths cannot. Without
-                # these two the levels always used the defaults and came out
-                # unsharded while the request asked for sharding.
-                enable_sharding=sharding_ok,
-                shard_z_blocks=shard_z_blocks,
-                zarr_format=zarr_format,
-                output_callback=output_callback,
-            )
-    else:
-        level_shapes = [shape_5d]
+    if len(level_shapes) > 1:
+        if output_callback:
+            output_callback(f"  Generating {len(level_shapes) - 1} pyramid level(s)...")
+        _generate_pyramid_levels(
+            root=root,
+            organized=organized,
+            level_shapes=level_shapes,
+            dtype=arr_dtype,
+            chunk_mode=chunk_mode,
+            xy_chunk=xy_chunk,
+            z_chunk=z_chunk,
+            clevel=clevel,
+            compression_backend=compression_backend,
+            is_mask=is_mask,
+            nvcomp_device_ids=nvcomp_device_ids,
+            # Pyramid levels go through zarr's own writer, so they can still
+            # be sharded even though the level-0 fast paths cannot. Without
+            # these two the levels always used the defaults and came out
+            # unsharded while the request asked for sharding.
+            enable_sharding=sharding_ok,
+            shard_z_blocks=shard_z_blocks,
+            zarr_format=zarr_format,
+            output_callback=output_callback,
+            threads=threads,
+            level0_array=zds if level0_in_pyramid_pass else None,
+        )
 
     # Build OME-NGFF metadata following NGFF 0.5 / bioio spec.
     # All required MUST, SHOULD, and recommended fields are populated,

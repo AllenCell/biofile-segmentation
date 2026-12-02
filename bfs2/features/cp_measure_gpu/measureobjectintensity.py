@@ -66,6 +66,68 @@ def _find_boundaries_gpu(labels: "cp.ndarray") -> "cp.ndarray":
     return boundaries
 
 
+# Foreground voxels per chunk of the MAD's segmented re-sort (whole labels per chunk), so
+# its scratch (|x - median|, sort keys, order) stays bounded on large volumes.
+_MAD_CHUNK_VOXELS = 64_000_000
+
+
+def _segment_order_statistics(sorted_pixels, sorted_indices, label_counts, starts, plane, x_size, out, xp) -> None:
+    """Quartiles, MAD and max position of every label at once, from label-sorted voxels.
+
+    ``sorted_pixels``/``sorted_indices`` are the foreground voxels sorted by (label,
+    value); label ``k`` occupies ``[starts[k], starts[k] + label_counts[k])``. ``out`` is
+    ``(lower_q, median, upper_q, mad, max_x, max_y, max_z)``, float32 arrays indexed by
+    label, filled in place for every label with at least one voxel.
+
+    This replaces a Python loop over labels (~25 kernel launches and 3 device syncs per
+    object) with the same arithmetic on all labels: the quartile weights are the same
+    float64 values, applied in float32 as the loop's scalar arithmetic was; the MAD is the
+    same order statistic (the ``n // 2``-th smallest ``|x - median|``); the max position is
+    the same last voxel of each segment.
+    """
+    lower_q, median, upper_q, mad, max_x, max_y, max_z = out
+    labs = xp.nonzero(label_counts)[0]
+    if labs.size == 0:
+        return
+    n = label_counts[labs].astype(xp.int64)
+    s = starts[labs].astype(xp.int64)
+
+    for frac, dest in ((0.25, lower_q), (0.50, median), (0.75, upper_q)):
+        idx = frac * (n - 1)
+        lo = idx.astype(xp.int64)
+        hi = xp.minimum(lo + 1, n - 1)
+        weight = idx - lo
+        low_part = sorted_pixels[s + lo] * (1 - weight).astype(xp.float32)
+        high_part = sorted_pixels[s + hi] * weight.astype(xp.float32)
+        dest[labs] = low_part + high_part
+
+    # MAD: re-sort |x - median| within each label, a chunk of whole labels at a time.
+    k = n // 2
+    seg_end = s + n
+    n_labels = int(labs.size)
+    a = 0
+    while a < n_labels:
+        v0 = int(s[a])
+        b = int(xp.searchsorted(seg_end, v0 + _MAD_CHUNK_VOXELS, side="right"))
+        b = min(max(b, a + 1), n_labels)
+        v1 = int(seg_end[b - 1])
+        # Segment index of every voxel in [v0, v1): segments are contiguous and non-empty.
+        marks = xp.zeros(v1 - v0, dtype=xp.int64)
+        marks[s[a + 1 : b] - v0] = 1
+        seg = xp.cumsum(marks)
+        del marks
+        absdev = xp.abs(sorted_pixels[v0:v1] - median[labs[a:b]][seg])
+        order = xp.lexsort(xp.stack([absdev, seg.astype(xp.float64)]))
+        mad[labs[a:b]] = absdev[order][s[a:b] - v0 + k[a:b]]
+        del seg, absdev, order
+        a = b
+
+    last_voxel = sorted_indices[s + n - 1].astype(xp.int64)
+    max_z[labs] = (last_voxel // plane).astype(xp.float32)
+    max_y[labs] = ((last_voxel % plane) // x_size).astype(xp.float32)
+    max_x[labs] = (last_voxel % x_size).astype(xp.float32)
+
+
 def get_intensity_gpu(masks: np.ndarray, pixels: np.ndarray, use_gpu: bool | None = None) -> dict:
     """
     GPU-accelerated intensity measurements using vectorized bincount operations.
@@ -318,34 +380,16 @@ def get_intensity_gpu(masks: np.ndarray, pixels: np.ndarray, use_gpu: bool | Non
         cumsum = cp.cumsum(label_counts)
         starts = cumsum - label_counts  # start index for each label in sorted array
 
-        # For each label 1..max_label, extract quartiles from sorted segment
-        for label_int in range(1, max_label + 1):
-            n = int(label_counts[label_int])
-            if n == 0:
-                continue
-            s = int(starts[label_int])
-
-            # Quartiles using linear interpolation (from already-sorted data)
-            for frac, dest in [(0.25, lower_q), (0.50, median_arr), (0.75, upper_q)]:
-                idx = frac * (n - 1)
-                lo = int(idx)
-                hi = min(lo + 1, n - 1)
-                weight = idx - lo
-                dest[label_int] = sorted_pixels[s + lo] * (1 - weight) + sorted_pixels[s + hi] * weight
-
-            # MAD (Median Absolute Deviation)
-            # Need to re-sort |pixel - median| for this label
-            label_slice = sorted_pixels[s : s + n]
-            mad_values = cp.abs(label_slice - median_arr[label_int])
-            # Partial sort to find median: use partition which is O(n) not O(n log n)
-            mad_arr[label_int] = cp.partition(mad_values, n // 2)[n // 2]
-
-            # Maximum intensity position (last element in sorted segment = max)
-            # Compute z/y/x from flat index to avoid keeping full coordinate arrays
-            max_fi = int(sorted_indices[s + n - 1])
-            max_pos_z[label_int] = max_fi // plane
-            max_pos_y[label_int] = (max_fi % plane) // X
-            max_pos_x[label_int] = max_fi % X
+        _segment_order_statistics(
+            sorted_pixels,
+            sorted_indices,
+            label_counts,
+            starts,
+            plane,
+            X,
+            (lower_q, median_arr, upper_q, mad_arr, max_pos_x, max_pos_y, max_pos_z),
+            cp,
+        )
 
     # =========================================================================
     # EXTRACT RESULTS for labels 1..max_label (index 0 is background)

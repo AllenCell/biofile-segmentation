@@ -245,8 +245,8 @@ def _masked_cv(deviation: float, mean: float) -> float:
     return deviation / mean
 
 
-def _object_slices(mask, xp) -> tuple[slice, ...]:
-    """Bounding box of ``mask``, grown by one voxel and clipped to the array.
+def _label_boxes(labels, unique_labels, xp) -> list[tuple[slice, ...]]:
+    """Each label's bounding box, grown by one voxel and clipped to the array.
 
     The grown box is what makes the cropped distance transform identical to the
     whole-image one: every voxel just outside a label's tight bounding box is by
@@ -254,14 +254,28 @@ def _object_slices(mask, xp) -> tuple[slice, ...]:
     nearest background voxel is always inside the grown box. Growing must be
     *clipped* rather than padded -- padding a ``(1, Y, X)`` volume in Z would
     invent background planes above and below and cap every edge distance at 1.
+
+    All boxes come from one pass over the foreground (per-label coordinate min/max)
+    instead of a full-volume ``labels == label`` and ``any()`` per object.
     """
-    bounds = []
-    for axis in range(mask.ndim):
-        other = tuple(i for i in range(mask.ndim) if i != axis)
-        present = xp.asnumpy(mask.any(axis=other)) if xp is not np else mask.any(axis=other)
-        indices = np.flatnonzero(present)
-        bounds.append(slice(max(int(indices[0]) - 1, 0), min(int(indices[-1]) + 2, mask.shape[axis])))
-    return tuple(bounds)
+    n = int(unique_labels.size)
+    flat = xp.flatnonzero(labels.ravel() > 0)
+    which = xp.searchsorted(unique_labels, labels.ravel()[flat])
+    lows, highs = [], []
+    for coord in xp.unravel_index(flat, labels.shape):
+        lo = xp.full(n, np.iinfo(np.int64).max, dtype=xp.int64)
+        hi = xp.full(n, -1, dtype=xp.int64)
+        xp.minimum.at(lo, which, coord.astype(xp.int64))
+        xp.maximum.at(hi, which, coord.astype(xp.int64))
+        lows.append(to_cpu(lo))
+        highs.append(to_cpu(hi))
+    return [
+        tuple(
+            slice(max(int(lows[axis][i]) - 1, 0), min(int(highs[axis][i]) + 2, labels.shape[axis]))
+            for axis in range(labels.ndim)
+        )
+        for i in range(n)
+    ]
 
 
 def _radial_distribution_nd(labels, pixels, scaled, bin_count, maximum_radius, xp, ndimage):
@@ -302,10 +316,10 @@ def _radial_distribution_nd(labels, pixels, scaled, bin_count, maximum_radius, x
     mean_pixel_fraction = np.zeros((nobjects, nbins), dtype=np.float64)
     radial_cv = np.zeros((nobjects, nbins), dtype=np.float64)
 
+    boxes = _label_boxes(labels, unique_labels, xp)
     for index in range(nobjects):
-        obj = labels == unique_labels[index]
-        box = _object_slices(obj, xp)
-        obj = obj[box]
+        box = boxes[index]
+        obj = labels[box] == unique_labels[index]
         obj_pixels = pixels[box]
 
         # Edge distance: everything that is not this label counts as background,

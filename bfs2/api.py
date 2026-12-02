@@ -2477,6 +2477,7 @@ def run_features(
                     "cp_enable_manders": getattr(request, "cp_enable_manders", False),
                     "cp_enable_costes": getattr(request, "cp_enable_costes", False),
                     "cp_enable_rwc": getattr(request, "cp_enable_rwc", False),
+                    "cp_enable_coloc_overlap": getattr(request, "cp_enable_coloc_overlap", False),
                     # Legacy feature list strings
                     "cp_intensity": getattr(request, "cp_intensity", ""),
                     "cp_areashape": getattr(request, "cp_areashape", ""),
@@ -2597,7 +2598,11 @@ def run_features(
                     csv_path = Path(csv_path)
                     stem = csv_path.stem
                     # Convert to requested format
-                    if request.output_format == "parquet" and csv_path.exists():
+                    if csv_path.suffix.lower() == ".parquet":
+                        # The pipeline wrote the Parquet table itself (the content of
+                        # read_csv of the final CSV, as the conversion below produced).
+                        features_path = csv_path
+                    elif request.output_format == "parquet" and csv_path.exists():
                         import pandas as _pd
 
                         features_path = csv_path.with_suffix(".parquet")
@@ -2775,18 +2780,17 @@ def run_classification(
 
                 # Import and run classification
                 import numpy as np
-                import pandas as pd
 
                 from .classification.batch_classifier import BatchClassifier
+                from .classification.feature_loader import StreamingFeatureLoader
 
-                # Load the features table (Parquet or CSV) into a DataFrame.
-                # BatchClassifier builds its own FeatureLoader from a DataFrame, so
-                # read the file here rather than passing the Path to FeatureLoader
-                # (which expects a DataFrame and fails with 'PosixPath'...'.copy').
-                if request.features_path.suffix.lower() in (".parquet", ".pq"):
-                    features_df = pd.read_parquet(request.features_path)
-                else:
-                    features_df = pd.read_csv(request.features_path)
+                # The features table (CSV, Parquet, or a directory of Parquet) is
+                # streamed: read in row blocks for training and prediction alike,
+                # with predictions written block by block, so its length is not
+                # bounded by memory. The loader parses text columns it detects
+                # as numeric, for training and prediction alike.
+                loader = StreamingFeatureLoader(request.features_path)
+                predictions_path = request.output_predictions_path or (classification_dir / "predictions.csv")
 
                 # Run classification
                 trained_model_path: Path | None = None
@@ -2795,7 +2799,7 @@ def run_classification(
                     # (it wraps ClassifierTrainer.load); there is no .load classmethod, so the
                     # classify stage raised AttributeError for every model-file run.
                     classifier = BatchClassifier.from_model_file(request.model_path)
-                    predictions = classifier.predict(features_df)
+                    summary = classifier.predict_to_csv(loader, predictions_path)
                     trained_model_path = request.model_path
                 else:
                     # Train new model
@@ -2809,14 +2813,12 @@ def run_classification(
                     # same path the Streamlit page uses (classification.py:1691).
                     from .classification.annotation_manager import CellAnnotationManager
                     from .classification.classifier_trainer import ClassifierTrainer
-                    from .classification.feature_loader import FeatureLoader
 
                     if str(request.annotations_path).lower().endswith(".csv"):
                         ann_manager = CellAnnotationManager.load_csv(request.annotations_path)
                     else:
                         ann_manager = CellAnnotationManager.load(request.annotations_path)
 
-                    loader = FeatureLoader(features_df)
                     X, y, _sample_ids = loader.get_training_data(ann_manager)
                     if len(X) == 0:
                         raise ValueError(
@@ -2873,29 +2875,21 @@ def run_classification(
                     )
 
                     classifier = BatchClassifier(trainer=trainer, feature_loader=loader)
-                    predictions = classifier.predict(features_df)
+                    summary = classifier.predict_to_csv(loader, predictions_path)
 
                     # Save model
                     trained_model_path = classification_dir / "model.pkl"
                     trainer.save(trained_model_path)
                     artifacts.add_artifact("model", trained_model_path)
 
-                # Save predictions
-                predictions_path = request.output_predictions_path or (classification_dir / "predictions.csv")
-                predictions.to_csv(predictions_path, index=False)
                 artifacts.add_artifact("predictions", predictions_path)
 
-                num_classified = len(predictions)
-                # predict() emits "predicted_class"; keying on "class" left
-                # class_distribution empty on every successful run.
-                class_col = "predicted_class" if "predicted_class" in predictions.columns else "class"
-                if class_col in predictions.columns:
-                    # value_counts() yields numpy scalars; ClassificationResult
-                    # declares dict[str, int] and to_dict() feeds the manifest,
-                    # so cast to built-ins before storing.
-                    class_distribution = {
-                        str(name): int(count) for name, count in predictions[class_col].value_counts().items()
-                    }
+                num_classified = summary.n_predictions
+                # The predicted_class value_counts() of the predictions table.
+                # They are numpy scalars; ClassificationResult declares
+                # dict[str, int] and to_dict() feeds the manifest, so cast to
+                # built-ins before storing.
+                class_distribution = {str(name): int(count) for name, count in summary.class_counts.items()}
 
                 if progress_callback:
                     progress_callback("classification", 1, 1, "Classification complete")

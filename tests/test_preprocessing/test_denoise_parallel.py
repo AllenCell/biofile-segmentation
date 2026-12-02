@@ -18,7 +18,7 @@ def test_denoise_cp3_parallel_keeps_gpu_slots_for_3d(tmp_path, monkeypatch):
     input_dir.mkdir(parents=True)
     # Create enough timepoints so gpu_slots are preserved (>= gpu_slots * 2 per GPU)
     for t in range(1, 33):
-        (input_dir / f"sample_C0_T{t:04d}.tif").touch()
+        _finished_tiff(input_dir / f"sample_C0_T{t:04d}.tif")
 
     output_dir = tmp_path / "out"
     captured: dict = {}
@@ -69,7 +69,7 @@ def test_denoise_cp3_parallel_all_resolves_both_channels_from_tiff_dir(tmp_path,
     input_dir.mkdir(parents=True)
     for ch in (0, 1):
         for t in range(1, 5):
-            (input_dir / f"fused.ome_S0_C{ch}_T{t:04d}.tif").touch()
+            _finished_tiff(input_dir / f"fused.ome_S0_C{ch}_T{t:04d}.tif")
 
     captured: dict = {}
 
@@ -115,7 +115,7 @@ def test_denoise_cp3_parallel_preserves_gpu_slots_for_single_tp_multi_scene(tmp_
     input_dir = tmp_path / "sample_S0"
     input_dir.mkdir(parents=True)
     for ch in (0, 1):
-        (input_dir / f"sample_S0_C{ch}_T0001.tif").touch()
+        _finished_tiff(input_dir / f"sample_S0_C{ch}_T0001.tif")
 
     output_dir = tmp_path / "out"
     captured: dict = {}
@@ -171,7 +171,7 @@ def test_denoise_cp3_parallel_keeps_gpu_slots_for_slice_mode(tmp_path, monkeypat
     input_dir.mkdir(parents=True)
     # Create enough timepoints so gpu_slots are preserved (>= gpu_slots * 2 per GPU)
     for t in range(1, 13):
-        (input_dir / f"sample_C0_T{t:04d}.tif").touch()
+        _finished_tiff(input_dir / f"sample_C0_T{t:04d}.tif")
 
     output_dir = tmp_path / "out"
     captured: dict = {}
@@ -220,7 +220,7 @@ def test_denoise_cp3_parallel_resolves_conda_python_for_sharded_launch(tmp_path,
     """Parallel denoise should prefer the env python over concurrent conda run invocations."""
     input_dir = tmp_path / "input"
     input_dir.mkdir(parents=True)
-    (input_dir / "sample_C1_T0001.tif").touch()
+    _finished_tiff(input_dir / "sample_C1_T0001.tif")
 
     output_dir = tmp_path / "out"
     captured: dict = {}
@@ -267,7 +267,7 @@ def test_denoise_cp3_parallel_resolves_venv_by_env_name_for_windows_installer(tm
     """
     input_dir = tmp_path / "input"
     input_dir.mkdir(parents=True)
-    (input_dir / "sample_C1_T0001.tif").touch()
+    _finished_tiff(input_dir / "sample_C1_T0001.tif")
     output_dir = tmp_path / "out"
 
     # Simulate Windows installer layout: BFS root contains a venv named cp3_3.13
@@ -622,7 +622,7 @@ def test_denoise_cp3_parallel_missing_env_type_falls_back_to_conda(tmp_path, mon
     must still resolve via conda, not hit the hard-error branch."""
     input_dir = tmp_path / "input"
     input_dir.mkdir(parents=True)
-    (input_dir / "sample_C0_T0001.tif").touch()
+    _finished_tiff(input_dir / "sample_C0_T0001.tif")
     output_dir = tmp_path / "out"
 
     captured: dict = {}
@@ -673,14 +673,14 @@ def test_denoise_cp3_parallel_preserves_user_range_when_tail_already_done(tmp_pa
     input_dir = tmp_path / "input"
     input_dir.mkdir(parents=True)
     for t in range(1, 301):
-        (input_dir / f"sample_C0_T{t:04d}.tif").touch()
+        _finished_tiff(input_dir / f"sample_C0_T{t:04d}.tif")
 
     # Simulate a prior partial run: TP 300 is the only one already on disk; the
     # gap to fill is TPs 1..299. Before the fix, max(filtered) shrinks tp_end
     # to 299 and the runner would never re-consider 300.
     output_dir = tmp_path / "out"
     output_dir.mkdir(parents=True)
-    (output_dir / "sample_C0_T0300.tif").touch()
+    _finished_tiff(output_dir / "sample_C0_T0300.tif")
 
     captured: dict = {}
 
@@ -731,14 +731,14 @@ def test_denoise_cp3_parallel_handles_non_contiguous_missing_tps(tmp_path, monke
     input_dir = tmp_path / "input"
     input_dir.mkdir(parents=True)
     for t in range(1, 301):
-        (input_dir / f"sample_C0_T{t:04d}.tif").touch()
+        _finished_tiff(input_dir / f"sample_C0_T{t:04d}.tif")
 
     output_dir = tmp_path / "out"
     output_dir.mkdir(parents=True)
     for t in range(1, 301):
         if t in (50, 200):
             continue
-        (output_dir / f"sample_C0_T{t:04d}.tif").touch()
+        _finished_tiff(output_dir / f"sample_C0_T{t:04d}.tif")
 
     captured: dict = {}
 
@@ -1061,7 +1061,7 @@ def test_denoise_cp3_parallel_autotune_reduces_oversubscribed_slots(tmp_path, mo
     input_dir = tmp_path / "input"
     input_dir.mkdir(parents=True)
     for t in range(1, 33):
-        (input_dir / f"sample_C0_T{t:04d}.tif").touch()
+        _finished_tiff(input_dir / f"sample_C0_T{t:04d}.tif")
 
     output_dir = tmp_path / "out"
     captured: dict = {}
@@ -1109,7 +1109,7 @@ def test_denoise_cp3_parallel_forwards_watchdog_params(tmp_path, monkeypatch):
     input_dir = tmp_path / "input"
     input_dir.mkdir(parents=True)
     for t in range(1, 9):
-        (input_dir / f"sample_C0_T{t:04d}.tif").touch()
+        _finished_tiff(input_dir / f"sample_C0_T{t:04d}.tif")
 
     output_dir = tmp_path / "out"
     captured: dict = {}
@@ -1328,7 +1328,7 @@ def test_denoise_cp3_parallel_keeps_slots_for_two_channel_single_scene(tmp_path,
     input_dir = tmp_path / "sample_S0"
     input_dir.mkdir(parents=True)
     for ch in (0, 1):
-        (input_dir / f"sample_S0_C{ch}_T0001.tif").touch()
+        _finished_tiff(input_dir / f"sample_S0_C{ch}_T0001.tif")
 
     output_dir = tmp_path / "out"
     captured: dict = {}
@@ -1369,6 +1369,14 @@ def test_denoise_cp3_parallel_keeps_slots_for_two_channel_single_scene(tmp_path,
 
 
 import pytest
+
+
+def _finished_tiff(path) -> None:
+    """Write a tiny finished TIFF stack: skip-if-exists now opens an existing output before trusting it."""
+    import numpy as np
+    import tifffile
+
+    tifffile.imwrite(path, np.zeros((2, 4, 4), dtype=np.uint16))
 
 
 @pytest.mark.unit
@@ -1498,7 +1506,7 @@ def _recast_scene(folder, outputs, channels=(0, 1)):
 
     folder.mkdir(parents=True, exist_ok=True)
     for ch, tp in outputs:
-        (folder / f"img_C{ch}_T{tp:04d}.tif").write_bytes(b"x")
+        _finished_tiff(folder / f"img_C{ch}_T{tp:04d}.tif")
     sidecar = folder / SELFCAL_SIDECAR
     sidecar.write_text(json.dumps({str(ch): {"raw_max": 100.0 + ch} for ch in channels}), encoding="utf-8")
     return sidecar
@@ -1810,7 +1818,7 @@ def test_denoise_cp3_parallel_forwards_a_window_on_a_series_staged_from_t0000(tm
     input_dir = tmp_path / "input"
     input_dir.mkdir()
     for t in range(10):
-        (input_dir / f"sample_C0_T{t:04d}.tif").touch()
+        _finished_tiff(input_dir / f"sample_C0_T{t:04d}.tif")
     captured: dict = {}
 
     def fake_all_channels_task(**kwargs):

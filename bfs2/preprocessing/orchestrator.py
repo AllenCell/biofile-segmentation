@@ -13,11 +13,13 @@ This module provides bridge functions for the new typed API.
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import logging
 import os
 import re
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -935,25 +937,36 @@ def _scene_preprocessing_complete(
     channels: set[int] | None,
     tp_count: int = 1,
 ) -> tuple[bool, str]:
-    """Return whether ``scene_dir`` has the expected TIFFs on disk.
+    """Return whether ``scene_dir`` has the expected TIFFs on disk, each a finished stack.
 
     When ``channels`` is None we fall back to the legacy "any *.tif" behaviour.
     Otherwise we verify that every (channel, timepoint) pair exists, which
     prevents false positives when a prior run only wrote a subset of channels.
+    Either way every TIFF counted must pass
+    :func:`~bfs2.utils.tiff_writer.incomplete_tiff_reason`: a write that died
+    leaves a file that exists and opens, and skipping the stage over it would pass
+    the partial stack downstream.
     """
+    from bfs2.utils.tiff_writer import first_incomplete_tiff
+
     if not scene_dir.exists():
         return False, f"scene dir does not exist: {scene_dir}"
-    tif_count = sum(1 for _ in scene_dir.glob("*.tif"))
-    if tif_count == 0:
+    tifs = sorted(scene_dir.glob("*.tif"))
+    if not tifs:
         return False, f"scene dir has no *.tif files: {scene_dir}"
     if channels is None:
-        return True, f"scene dir has {tif_count} *.tif file(s)"
+        bad = first_incomplete_tiff(tifs)
+        if bad is not None:
+            return False, f"{bad[0].name} {bad[1]}"
+        return True, f"scene dir has {len(tifs)} *.tif file(s)"
 
     missing: list[str] = []
+    present: list[Path] = []
     for ch in sorted(channels):
         for tp in range(1, tp_count + 1):
-            pattern = f"*_S*_C{ch}_T{tp:04d}.tif"
-            if not any(scene_dir.glob(pattern)):
+            matches = list(scene_dir.glob(f"*_S*_C{ch}_T{tp:04d}.tif"))
+            present.extend(matches)
+            if not matches:
                 missing.append(f"C{ch}_T{tp:04d}")
                 if len(missing) >= 3:
                     break
@@ -961,7 +974,18 @@ def _scene_preprocessing_complete(
             break
     if missing:
         return False, f"scene dir missing expected channel TIFFs ({', '.join(missing)}): {scene_dir}"
+    bad = first_incomplete_tiff(present)
+    if bad is not None:
+        return False, f"{bad[0].name} {bad[1]}"
     return True, f"all expected channels present ({len(channels)} ch x {tp_count} tp)"
+
+
+def _scene_output_present_and_complete(scene_out: Path) -> bool:
+    """A scene output folder holding TIFFs, every one of them a finished stack."""
+    from bfs2.utils.tiff_writer import first_incomplete_tiff
+
+    tifs = sorted(scene_out.glob("*.tif")) if scene_out.exists() else []
+    return bool(tifs) and first_incomplete_tiff(tifs) is None
 
 
 def _evaluate_scene_skip(
@@ -2426,7 +2450,7 @@ def _precalculate_crop_coords(
     Returns the (potentially updated) DataFrame.
     """
     from .crop import br_subtract_and_crop
-    from .raw_extraction import RemoteND2Reader, get_bioimage_kwargs
+    from .raw_extraction import RemoteND2Reader, _read_crop_volumes, get_bioimage_kwargs
 
     crop_cols = ["crop_z_min", "crop_z_max", "crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max"]
 
@@ -2480,64 +2504,57 @@ def _precalculate_crop_coords(
             # that actually loaded PAIRED with their volumes — a failed earlier read must not shift
             # z_extra_vols out of sync with z_extra_channels (which would apply the wrong channel's
             # BR image to a later volume inside br_subtract_and_crop).
-            z_extra_vols = []
-            loaded_z_extra_channels: list[int] = []
-            if is_nd2:
-                with RemoteND2Reader(file_path) as reader:
-                    ref_volume = reader.read_zstack(t=crop_tp, c=roi_channel, s=scene_idx)
-                    for zc in z_extra_channels:
-                        try:
-                            z_extra_vols.append(reader.read_zstack(t=crop_tp, c=zc, s=scene_idx))
-                            loaded_z_extra_channels.append(zc)
-                        except Exception as ze:
-                            logger.warning(f"  [{file_stem} S{scene_idx}] extra Z-channel {zc} read failed: {ze}")
-            elif is_czi:
-                from .raw_extraction import CZIReader
+            with contextlib.ExitStack() as crop_readers:
+                open_reader: Callable[[], Any] | None = None
+                if is_nd2:
+                    open_reader = functools.partial(RemoteND2Reader, file_path)
+                elif is_czi:
+                    from .raw_extraction import CZIReader
 
-                with CZIReader(file_path) as reader:
-                    ref_volume = reader.read_zstack(t=crop_tp, c=roi_channel, s=scene_idx)
-                    for zc in z_extra_channels:
-                        try:
-                            z_extra_vols.append(reader.read_zstack(t=crop_tp, c=zc, s=scene_idx))
-                            loaded_z_extra_channels.append(zc)
-                        except Exception as ze:
-                            logger.warning(f"  [{file_stem} S{scene_idx}] extra Z-channel {zc} read failed: {ze}")
-            else:
-                from bioio import BioImage
+                    open_reader = functools.partial(CZIReader, file_path)
 
-                kwargs = get_bioimage_kwargs(file_path)
-                with BioImage(file_path, **kwargs) as img:
-                    if scene_idx > 0:
-                        img.set_scene(scene_idx)
-                    ref_volume = img.get_image_dask_data("ZYX", C=roi_channel, T=crop_tp).compute()
-                    for zc in z_extra_channels:
-                        try:
-                            z_extra_vols.append(img.get_image_dask_data("ZYX", C=zc, T=crop_tp).compute())
-                            loaded_z_extra_channels.append(zc)
-                        except Exception as ze:
-                            logger.warning(f"  [{file_stem} S{scene_idx}] extra Z-channel {zc} read failed: {ze}")
+                def open_crop_bioimage(
+                    stack: contextlib.ExitStack, path: str = file_path, scene: int = scene_idx
+                ) -> Any:
+                    from bioio import BioImage
 
-            # BR-subtract the ROI + Z-detect channels and detect on ALL of them (shared with the
-            # extraction path so GUI and headless produce identical crops).
-            _row_br = row.get("br_path") if "br_path" in row.index else None
-            _br_path = str(_row_br).strip() if _row_br is not None and pd.notna(_row_br) else None
-            if not _br_path:
-                _bp = params.get("black_reference_path") or params.get("br_path")
-                _br_path = str(_bp).strip() if _bp else None
-            _max_ch = max([roi_channel, *z_detect_channels])
-            _meta_channels = [str(params.get(f"ch{i}_name", f"C{i}")) for i in range(_max_ch + 1)]
-            crop_coords, orig_dims, crop_dims = br_subtract_and_crop(
-                ref_volume,
-                z_extra_vols,
-                roi_channel,
-                loaded_z_extra_channels,
-                _br_path,
-                _meta_channels,
-                params,
-                crop_percentage,
-                crop_xy_only,
-                cache_dir=(Path(csv_path).parent.parent / "cache") if csv_path else None,
-            )
+                    # Not a context manager (bioio 3.5), and it holds no handle to close.
+                    img: Any = BioImage(path, **get_bioimage_kwargs(path))
+                    if scene > 0:
+                        img.set_scene(scene)
+                    return img
+
+                ref_volume, z_extra_vols, loaded_z_extra_channels = _read_crop_volumes(
+                    crop_readers,
+                    open_reader=open_reader,
+                    open_bioimage=open_crop_bioimage,
+                    t=crop_tp,
+                    roi_channel=roi_channel,
+                    extra_channels=z_extra_channels,
+                    scene=scene_idx,
+                )
+
+                # BR-subtract the ROI + Z-detect channels and detect on ALL of them (shared with the
+                # extraction path so GUI and headless produce identical crops).
+                _row_br = row.get("br_path") if "br_path" in row.index else None
+                _br_path = str(_row_br).strip() if _row_br is not None and pd.notna(_row_br) else None
+                if not _br_path:
+                    _bp = params.get("black_reference_path") or params.get("br_path")
+                    _br_path = str(_bp).strip() if _bp else None
+                _max_ch = max([roi_channel, *z_detect_channels])
+                _meta_channels = [str(params.get(f"ch{i}_name", f"C{i}")) for i in range(_max_ch + 1)]
+                crop_coords, orig_dims, crop_dims = br_subtract_and_crop(
+                    ref_volume,
+                    z_extra_vols,
+                    roi_channel,
+                    loaded_z_extra_channels,
+                    _br_path,
+                    _meta_channels,
+                    params,
+                    crop_percentage,
+                    crop_xy_only,
+                    cache_dir=(Path(csv_path).parent.parent / "cache") if csv_path else None,
+                )
 
             z_min, z_max, y_min, y_max, x_min, x_max = crop_coords
             df.loc[idx, "crop_z_min"] = z_min
@@ -4464,7 +4481,7 @@ def _process_single_raw_file(
                 skip_if_exists = (
                     str(params.get("zatt_skip_if_exists", "True")).lower() in ("true", "1", "yes") if params else True
                 )
-                if skip_if_exists and scene_out.exists() and any(scene_out.glob("*.tif")):
+                if skip_if_exists and _scene_output_present_and_complete(scene_out):
                     logger.info(f"Skipping z-attenuation for {scene_dir.name} (output exists)")
                     continue
 
@@ -5370,7 +5387,7 @@ def _process_tiff_directory(
                         logger.info(f"Pass-through copy for 2D data: {scene_dir.name}")
                         continue
 
-                    if zatt_skip and scene_out.exists() and any(scene_out.glob("*.tif")):
+                    if zatt_skip and _scene_output_present_and_complete(scene_out):
                         logger.info(f"Skipping z-attenuation for {scene_dir.name} (output exists)")
                         continue
 

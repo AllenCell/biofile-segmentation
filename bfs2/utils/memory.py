@@ -29,17 +29,25 @@ Usage:
 from __future__ import annotations
 
 import gc
-from collections.abc import Generator
+import logging
+import threading
+from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 
 import psutil
 
 __all__ = [
+    "HOST_RAM",
+    "HOST_RAM_SAFE_FRACTION",
+    "HostRamBudget",
     "get_available_memory",
     "get_process_memory",
     "estimate_batch_size",
+    "host_ram_budget_bytes",
     "memory_guard",
     "clear_memory",
+    "planes_per_slab",
+    "workers_for_budget",
 ]
 
 # Check for CuPy. HAS_CUPY is the shared probe: cupy imports fine on a host
@@ -51,6 +59,15 @@ try:
     import cupy as cp
 except ImportError:
     cp = None
+
+logger = logging.getLogger(__name__)
+
+#: Fraction of the host RAM available right now that a preprocessing stage plans to
+#: use -- the fraction extraction concurrency has always been tuned to (see
+#: ``_auto_tune_extraction_concurrency``), so every stage sizes itself the same way.
+HOST_RAM_SAFE_FRACTION = 0.6
+#: Budget used when available RAM cannot be queried.
+HOST_RAM_FALLBACK_BYTES = 8 * 1024**3
 
 
 def get_available_memory(gpu: bool = False) -> int:
@@ -297,3 +314,96 @@ class MemoryTracker:
             prev_name = name
 
         return "\n".join(lines)
+
+
+def host_ram_budget_bytes(fraction: float = HOST_RAM_SAFE_FRACTION, fallback: int = HOST_RAM_FALLBACK_BYTES) -> int:
+    """``fraction`` of the host RAM available right now; ``fallback`` when it cannot be queried."""
+    try:
+        return int(psutil.virtual_memory().available * fraction)
+    except Exception:
+        return int(fallback)
+
+
+def planes_per_slab(
+    plane_bytes: int,
+    budget_bytes: int,
+    *,
+    bytes_per_plane_byte: float = 1.0,
+    align: int = 1,
+    max_planes: int | None = None,
+) -> int:
+    """Planes in a z-slab whose working set fits ``budget_bytes``.
+
+    A slab of ``n`` planes holds ``n * plane_bytes * bytes_per_plane_byte`` bytes
+    (the stage's peak per input byte). The count is rounded DOWN to a multiple of
+    ``align`` -- a stage whose arithmetic depends on how planes are grouped (CP3
+    batches small planes in fixed groups) stays exact only on group boundaries --
+    and is never below ``align``: one group always runs, over budget if it must.
+    """
+    align = max(1, int(align))
+    per_plane = max(1.0, float(plane_bytes) * float(bytes_per_plane_byte))
+    n = int(max(0, budget_bytes) // per_plane)
+    if max_planes is not None:
+        n = min(n, int(max_planes))
+    return max(align, (n // align) * align)
+
+
+def workers_for_budget(per_worker_bytes: int, max_workers: int, budget_bytes: int | None = None) -> int:
+    """How many workers, each holding ``per_worker_bytes``, fit ``budget_bytes`` (at least 1, at most ``max_workers``)."""
+    budget = host_ram_budget_bytes() if budget_bytes is None else int(budget_bytes)
+    if per_worker_bytes <= 0:
+        return max(1, int(max_workers))
+    return max(1, min(int(max_workers), budget // int(per_worker_bytes)))
+
+
+class HostRamBudget:
+    """Process-wide byte semaphore that decides how many working sets are resident at once.
+
+    ``reserve(nbytes)`` blocks until ``nbytes`` fit beside the other reservations.
+    A reservation larger than the whole budget is admitted alone, so one volume too
+    big for the budget still runs (serially) instead of deadlocking. The total is
+    re-read from available RAM whenever nothing is reserved, since other processes'
+    use moves between runs.
+    """
+
+    def __init__(self, fraction: float = HOST_RAM_SAFE_FRACTION, fallback: int = HOST_RAM_FALLBACK_BYTES) -> None:
+        self.fraction = float(fraction)
+        self.fallback = int(fallback)
+        self._cond = threading.Condition()
+        self._total = 0
+        self._in_use = 0
+
+    @property
+    def total(self) -> int:
+        with self._cond:
+            if self._in_use == 0:
+                self._total = max(1, host_ram_budget_bytes(self.fraction, self.fallback))
+            return self._total
+
+    @contextmanager
+    def reserve(self, nbytes: int) -> Iterator[None]:
+        with self._cond:
+            while True:
+                if self._in_use == 0:
+                    self._total = max(1, host_ram_budget_bytes(self.fraction, self.fallback))
+                want = max(1, min(int(nbytes), self._total))
+                if self._in_use == 0 or self._in_use + want <= self._total:
+                    break
+                self._cond.wait()
+            self._in_use += want
+            if nbytes > self._total:
+                logger.warning(
+                    "a working set of ~%.1f GB exceeds the %.1f GB host-RAM budget; it runs alone",
+                    nbytes / 1024**3,
+                    self._total / 1024**3,
+                )
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._in_use -= want
+                self._cond.notify_all()
+
+
+#: The one host-RAM budget preprocessing stages reserve from.
+HOST_RAM = HostRamBudget()

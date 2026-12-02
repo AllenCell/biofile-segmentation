@@ -20,6 +20,7 @@ import tifffile
 
 from bfs2.utils.channel_naming import replace_channel_index
 from bfs2.utils.path_utils import win_safe_path
+from bfs2.utils.tiff_writer import tiff_series_shape, verified_existing_output
 from bfs2.utils.xp import get_array_module
 
 logger = logging.getLogger(__name__)
@@ -150,7 +151,7 @@ def merge_nuclei_channels(
         merged_name = _build_merged_filename(primary_tif, merged_channel_idx)
         merged_path = scene_dir / merged_name
 
-        if merged_path.exists() and not overwrite:
+        if not overwrite and verified_existing_output(merged_path, tiff_series_shape(primary_tif)):
             logger.debug(f"[merge] Skipping existing merged file: {merged_path.name}")
             written.append(merged_path)
             continue

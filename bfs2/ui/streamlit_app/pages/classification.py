@@ -526,12 +526,15 @@ def _load_features_preview(path_str: str, mtime_ns: int) -> tuple[int, list[str]
     expiry. Cached so the Debug expander doesn't re-read large feature
     files on every rerun.
     """
+    from bfs2.classification.feature_table import FeatureTable
+
     del mtime_ns  # part of the cache key only
-    if path_str.endswith(".parquet"):
-        df = pd.read_parquet(path_str)
-    else:
-        df = pd.read_csv(path_str)
-    return len(df), list(df.columns), df.head(3).copy()
+    # Streamed: the row count comes from the Parquet metadata (or one pass over
+    # a CSV) and the head from the first row block, never the whole table.
+    table = FeatureTable.open(path_str)
+    first = next(table.iter_frames(), None)
+    head = first.head(3).copy() if first is not None else table.read().head(3).copy()
+    return table.num_rows, table.columns, head
 
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -2200,19 +2203,11 @@ def compute_and_show_feature_curve(params, project_root, model_type, cv_folds, n
             from bfs2.classification import (
                 CellAnnotationManager,
                 ClassifierTrainer,
-                FeatureLoader,
             )
+            from bfs2.classification.feature_loader import StreamingFeatureLoader
 
-            # Load features
-            if features_path.endswith(".parquet"):
-                features_df = pd.read_parquet(features_path)
-                import tempfile
-
-                with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as f:
-                    features_df.to_csv(f.name, index=False)
-                    loader = FeatureLoader.from_csv(f.name)
-            else:
-                loader = FeatureLoader.from_csv(features_path)
+            # Streamed: the table is read in row blocks, never whole.
+            loader = StreamingFeatureLoader(features_path)
 
             # Apply normalization
             if normalize_method != "none":
@@ -2466,27 +2461,18 @@ def _train_classifier(
     from bfs2.classification import (
         CellAnnotationManager,
         ClassifierTrainer,
-        FeatureLoader,
         LabelClassifier,
         ReportGenerator,
     )
+    from bfs2.classification.feature_loader import StreamingFeatureLoader
 
     notes: list[str] = []
     warnings: list[str] = []
     job.update(total=4, completed=0, current="Loading features...")
 
-    # Load features
-    if features_path.endswith(".parquet"):
-        # FeatureLoader doesn't have from_parquet, load manually
-        features_df = pd.read_parquet(features_path)
-        # Create a temporary CSV for FeatureLoader
-        import tempfile
-
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as f:
-            features_df.to_csv(f.name, index=False)
-            loader = FeatureLoader.from_csv(f.name)
-    else:
-        loader = FeatureLoader.from_csv(features_path)
+    # Streamed: the table is read in row blocks and only the labelled rows are
+    # kept, so a table of any length trains in bounded memory.
+    loader = StreamingFeatureLoader(features_path)
     notes.append(f"Loaded {len(loader)} samples with {len(loader.feature_columns)} features")
 
     # Apply normalization
@@ -2792,22 +2778,15 @@ def _render_training_summary(job: JobState) -> None:
         st.warning(line)
 
 
-def _predict_with_label_classifier(classifier, loader, min_confidence):
-    """Build predictions DataFrame from a LabelClassifier (GPU/cuML model).
+def _label_classifier_predictions(classifier, features_df, feature_names, id_col, min_confidence):
+    """Predictions table for one block of rows from a LabelClassifier (GPU/cuML model).
 
     Produces the same DataFrame format as BatchClassifier.predict() so the
-    display/save logic in run_prediction() works unchanged.
+    display/save logic works unchanged.
     """
     import numpy as np
 
-    features_df = loader.data
     class_names = classifier.class_names
-    feature_names = classifier.feature_columns
-
-    # Fall back to loader's feature columns for models saved before
-    # the _feature_columns fix
-    if not feature_names:
-        feature_names = loader.feature_columns
 
     # Check for missing feature columns and fill with zeros
     missing = set(feature_names) - set(features_df.columns)
@@ -2830,7 +2809,6 @@ def _predict_with_label_classifier(classifier, loader, min_confidence):
     elif "position" in features_df.columns:
         result_df["scene_id"] = features_df["position"].values
 
-    id_col = loader.get_primary_id_column()
     if id_col in features_df.columns:
         result_df["object_id"] = features_df[id_col].values
 
@@ -2852,6 +2830,27 @@ def _predict_with_label_classifier(classifier, loader, min_confidence):
         result_df.loc[low_conf, "predicted_class_id"] = -1
 
     return result_df
+
+
+def _predict_with_label_classifier(classifier, loader, min_confidence, predictions_path):
+    """Stream a LabelClassifier's predictions for ``loader``'s table into ``predictions_path``."""
+    from bfs2.classification.batch_classifier import prediction_block_rows, reblocked, write_predictions_csv
+
+    # Fall back to loader's feature columns for models saved before
+    # the _feature_columns fix
+    feature_names = classifier.feature_columns or loader.feature_columns
+    id_col = loader.get_primary_id_column()
+    if loader.table.num_rows == 0:
+        # Before anything is written: an empty run would leave a 0-byte predictions.csv.
+        raise ValueError(f"The features table {loader.table.path} has no rows; there is nothing to predict.")
+    present = set(loader.table.columns)
+    wanted = [c for c in dict.fromkeys([*feature_names, "scene_id", "position", id_col, "timepoint"]) if c in present]
+    rows = prediction_block_rows(None, len(wanted))
+    blocks = (
+        _label_classifier_predictions(classifier, frame, feature_names, id_col, min_confidence)
+        for frame in reblocked(loader.frames(wanted), rows)
+    )
+    return write_predictions_csv(blocks, predictions_path, loader.table.num_rows)
 
 
 def run_prediction(params, project_root, model_path, min_confidence):
@@ -2889,33 +2888,23 @@ def _predict_all_cells(
     job: JobState, *, features_path: Path, project_root: Path, model_path: Path, min_confidence: float
 ) -> dict:
     """Load, predict, save. Runs on the job thread: no Streamlit calls in here."""
-    from bfs2.classification import BatchClassifier, ClassifierTrainer, FeatureLoader
+    from bfs2.classification import BatchClassifier, ClassifierTrainer
+    from bfs2.classification.feature_loader import StreamingFeatureLoader
 
     notes: list[str] = [f"Using features file: {features_path.name}"]
     job.update(total=3, completed=0, current="Loading features...")
 
-    # Load the selected feature file
-    if features_path.suffix == ".parquet":
-        features_df = pd.read_parquet(features_path)
-        import tempfile
-
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as tmp:
-            features_df.to_csv(tmp.name, index=False)
-            loader = FeatureLoader.from_csv(tmp.name)
-    else:
-        loader = FeatureLoader.from_csv(features_path)
-
-    notes.append(f"Loaded {len(loader.data)} total cells")
-    if "scene_id" in loader.data.columns:
-        notes.append(f"Scenes: {loader.data['scene_id'].nunique()}")
-    elif "position" in loader.data.columns:
-        notes.append(f"Positions: {loader.data['position'].nunique()}")
-    if "timepoint" in loader.data.columns:
-        notes.append(f"Timepoints: {loader.data['timepoint'].nunique()}")
+    # Streamed: features are read and predictions written one row block at a
+    # time, so neither table is ever held whole.
+    loader = StreamingFeatureLoader(features_path)
+    columns = loader.table.columns
 
     if job.stop_requested:
         return _stopped_result(notes)
     job.update(completed=1, current="Generating predictions for all scenes...")
+    predictions_dir = project_root / "classifier_predictions" / model_path.stem
+    predictions_dir.mkdir(parents=True, exist_ok=True)
+    predictions_path = predictions_dir / "predictions.csv"
     # Load model - auto-detect format (ClassifierTrainer vs LabelClassifier).
     # Only the load is probed for the KeyError that marks the other format; a
     # KeyError raised by prediction itself must surface as the real error.
@@ -2927,24 +2916,26 @@ def _predict_all_cells(
     if trainer is not None:
         batch = BatchClassifier(trainer)
         class_names = trainer.class_names if hasattr(trainer, "class_names") else []
-        predictions = batch.predict(loader, min_confidence=min_confidence)
+        summary = batch.predict_to_csv(loader, predictions_path, min_confidence=min_confidence)
     else:
         from bfs2.classification.classifier import LabelClassifier
 
         classifier = LabelClassifier.load(model_path)
         class_names = classifier.class_names
-        predictions = _predict_with_label_classifier(classifier, loader, min_confidence)
+        summary = _predict_with_label_classifier(classifier, loader, min_confidence, predictions_path)
 
-    job.update(completed=2, current="Saving predictions...")
-    predictions_dir = project_root / "classifier_predictions" / model_path.stem
-    predictions_dir.mkdir(parents=True, exist_ok=True)
-    predictions_path = predictions_dir / "predictions.csv"
-    predictions.to_csv(predictions_path, index=False)
-    job.update(completed=3, current=f"Generated {len(predictions)} predictions")
+    notes.append(f"Loaded {len(loader)} total cells")
+    if "scene_id" in columns:
+        notes.append(f"Scenes: {summary.n_scenes}")
+    elif "position" in columns:
+        notes.append(f"Positions: {summary.n_scenes}")
+    if "timepoint" in columns:
+        notes.append(f"Timepoints: {summary.n_timepoints}")
+    job.update(completed=3, current=f"Generated {summary.n_predictions} predictions")
     return {
         "ok": True,
         "notes": notes,
-        "predictions": predictions,
+        "summary": summary,
         "class_names": list(class_names),
         "predictions_path": str(predictions_path),
     }
@@ -2963,15 +2954,15 @@ def _render_prediction_summary(job: JobState) -> None:
         if job.status == "stopped":
             st.warning("Prediction stopped by request")
         return
-    predictions = r["predictions"]
+    summary = r["summary"]
     class_names = r.get("class_names", [])
-    st.success(f"Generated {len(predictions)} predictions across all scenes and timepoints")
-    st.write(f"Mean confidence: {predictions['confidence'].mean():.1%}")
+    st.success(f"Generated {summary.n_predictions} predictions across all scenes and timepoints")
+    st.write(f"Mean confidence: {summary.mean_confidence:.1%}")
 
     # Show scene distribution WITH class counts
-    if "scene_id" in predictions.columns:
+    if summary.scene_class_sizes is not None:
         subsection("Class Distribution by Scene")
-        scene_class_counts = predictions.groupby(["scene_id", "predicted_class"]).size().unstack(fill_value=0)
+        scene_class_counts = summary.scene_class_sizes.unstack(fill_value=0)
         # Ensure all classes are represented, in class_names order
         for cls in class_names:
             if cls not in scene_class_counts.columns:
@@ -2987,13 +2978,13 @@ def _render_prediction_summary(job: JobState) -> None:
             st.dataframe(scene_class_pct.round(1).astype(str) + "%", width="stretch")
 
     # Show timepoint distribution if available
-    if "timepoint" in predictions.columns and predictions["timepoint"].nunique() > 1:
+    if summary.timepoint_class_sizes is not None and summary.n_timepoints > 1:
         subsection("Class Distribution by Timepoint")
-        tp_class_counts = predictions.groupby(["timepoint", "predicted_class"]).size().unstack(fill_value=0)
+        tp_class_counts = summary.timepoint_class_sizes.unstack(fill_value=0)
         tp_class_counts["Total"] = tp_class_counts.sum(axis=1)
         st.dataframe(tp_class_counts, width="stretch")
 
     # Overall class distribution
     subsection("Overall Predicted Class Distribution")
-    st.bar_chart(predictions["predicted_class"].value_counts())
+    st.bar_chart(summary.class_counts)
     st.success(f"Predictions saved to: {r.get('predictions_path')}")

@@ -14,6 +14,14 @@ import pandas as pd
 import pytest
 
 
+def _finished_tiff(path) -> None:
+    """Write a tiny finished TIFF stack: skip-if-exists now opens an existing output before trusting it."""
+    import numpy as np
+    import tifffile
+
+    tifffile.imwrite(path, np.zeros((2, 4, 4), dtype=np.uint16))
+
+
 @pytest.mark.unit
 def test_run_z_attenuation_correction_creates_qc_dir(temp_output_dir, tmp_path):
     """Test that QC_Diagnostics directory is created."""
@@ -630,12 +638,12 @@ def test_run_z_attenuation_correction_skip_fires_when_outputs_exist(temp_output_
     output_dir.mkdir(parents=True)
 
     # Create input files
-    (input_dir / "sample_C0_T0001.tif").touch()
-    (input_dir / "sample_C0_T0002.tif").touch()
+    _finished_tiff(input_dir / "sample_C0_T0001.tif")
+    _finished_tiff(input_dir / "sample_C0_T0002.tif")
 
     # Create matching output files (same names, no suffix override)
-    (output_dir / "sample_C0_T0001.tif").touch()
-    (output_dir / "sample_C0_T0002.tif").touch()
+    _finished_tiff(output_dir / "sample_C0_T0001.tif")
+    _finished_tiff(output_dir / "sample_C0_T0002.tif")
 
     with patch("bfs2.preprocessing.z_attenuation._run_z_normalization") as mock_run:
         result = run_z_attenuation_correction(
@@ -660,7 +668,7 @@ def test_run_z_attenuation_correction_skip_not_fired_when_outputs_missing(temp_o
     input_dir.mkdir(parents=True)
     # output_dir intentionally not created — no outputs exist
 
-    (input_dir / "sample_C0_T0001.tif").touch()
+    _finished_tiff(input_dir / "sample_C0_T0001.tif")
 
     with patch("bfs2.preprocessing.z_attenuation._run_z_normalization") as mock_run:
         mock_run.return_value = None

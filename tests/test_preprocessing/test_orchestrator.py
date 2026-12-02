@@ -23,6 +23,14 @@ from bfs2.preprocessing.orchestrator import (
 from bfs2.utils.stop_flag import StopProcessing
 
 
+def _finished_tiff(path) -> None:
+    """Write a tiny finished TIFF stack: skip-if-exists now opens an existing output before trusting it."""
+    import numpy as np
+    import tifffile
+
+    tifffile.imwrite(path, np.zeros((2, 4, 4), dtype=np.uint16))
+
+
 @pytest.mark.unit
 def test_check_preprocess_stop_raises_when_requested(monkeypatch):
     """Issue #242: helper raises StopProcessing when the flag is set."""
@@ -228,7 +236,7 @@ def test_run_preprocessing_pipeline_aborts_when_stop_requested(tmp_path, monkeyp
     """Issue #242: a pre-requested stop aborts the run before heavy work."""
     input_dir = tmp_path / "input"
     input_dir.mkdir()
-    (input_dir / "sample_C0_T0001.tif").touch()
+    _finished_tiff(input_dir / "sample_C0_T0001.tif")
     output_dir = tmp_path / "output"
 
     monkeypatch.setattr("bfs2.utils.stop_flag.is_stop_requested", lambda project_root: True)
@@ -251,7 +259,7 @@ def test_run_preprocessing_pipeline_uses_project_root_for_stop(tmp_path, monkeyp
     """Issue #242: explicit project_root is the one consulted by the stop poll."""
     input_dir = tmp_path / "input"
     input_dir.mkdir()
-    (input_dir / "sample_C0_T0001.tif").touch()
+    _finished_tiff(input_dir / "sample_C0_T0001.tif")
     output_dir = tmp_path / "proj" / "preprocessed"
     project_root = tmp_path / "proj"
 
@@ -278,7 +286,7 @@ def test_run_preprocessing_pipeline_uses_project_root_for_stop(tmp_path, monkeyp
 def test_run_preprocessing_pipeline_fails_when_denoise_returns_nonzero(tmp_path):
     input_dir = tmp_path / "input"
     input_dir.mkdir()
-    (input_dir / "sample_C0_T0001.tif").touch()
+    _finished_tiff(input_dir / "sample_C0_T0001.tif")
     output_dir = tmp_path / "output"
 
     with patch("bfs2.preprocessing.denoise.denoise_cp3", return_value=(1, output_dir / "Raw_Denoised")):
@@ -297,7 +305,7 @@ def test_run_preprocessing_pipeline_fails_when_denoise_returns_nonzero(tmp_path)
 def test_run_preprocessing_pipeline_fails_when_denoise_produces_no_tiffs(tmp_path):
     input_dir = tmp_path / "input"
     input_dir.mkdir()
-    (input_dir / "sample_C0_T0001.tif").touch()
+    _finished_tiff(input_dir / "sample_C0_T0001.tif")
     output_dir = tmp_path / "output"
     denoised_dir = output_dir / "Raw_Denoised"
     denoised_dir.mkdir(parents=True, exist_ok=True)
@@ -323,7 +331,7 @@ def test_denoise_scene_complete_false_when_output_dir_missing(tmp_path):
     """Test that _denoise_scene_complete returns False when output_dir does not exist."""
     input_dir = tmp_path / "input"
     input_dir.mkdir()
-    (input_dir / "C0_T0001.tif").write_bytes(b"")
+    _finished_tiff(input_dir / "C0_T0001.tif")
     output_dir = tmp_path / "nonexistent_output"
 
     assert _denoise_scene_complete(input_dir, output_dir, {}) is False
@@ -352,9 +360,9 @@ def test_denoise_scene_complete_false_when_output_incomplete(tmp_path):
     output_dir = tmp_path / "output"
     output_dir.mkdir()
 
-    (input_dir / "C0_T0001.tif").write_bytes(b"")
-    (input_dir / "C0_T0002.tif").write_bytes(b"")
-    (output_dir / "C0_T0001.tif").write_bytes(b"")  # Only first output exists
+    _finished_tiff(input_dir / "C0_T0001.tif")
+    _finished_tiff(input_dir / "C0_T0002.tif")
+    _finished_tiff(output_dir / "C0_T0001.tif")  # Only first output exists
 
     assert _denoise_scene_complete(input_dir, output_dir, {}) is False
 
@@ -369,7 +377,7 @@ def test_denoise_scene_complete_no_input_tifs_no_tp_range(tmp_path):
 
     output_dir = tmp_path / "output"
     output_dir.mkdir()
-    (output_dir / "C0_T0001.tif").write_bytes(b"")
+    _finished_tiff(output_dir / "C0_T0001.tif")
 
     assert _denoise_scene_complete(input_dir, output_dir, {}) is True
 
@@ -395,7 +403,7 @@ def test_denoise_scene_complete_tiff_input_returns_false_for_empty_output(tmp_pa
     output_dir = tmp_path / "output"
     output_dir.mkdir()
 
-    (input_dir / "C0_T0001.tif").write_bytes(b"")
+    _finished_tiff(input_dir / "C0_T0001.tif")
     # No corresponding output
 
     assert _denoise_scene_complete(input_dir, output_dir, {}) is False
@@ -459,7 +467,7 @@ def test_scene_preprocessing_complete_no_tifs(tmp_path):
 def test_scene_preprocessing_complete_legacy_any_tif(tmp_path):
     sd = tmp_path / "sample_S0"
     sd.mkdir()
-    (sd / "sample_S0_C0_T0001.tif").write_bytes(b"")
+    _finished_tiff(sd / "sample_S0_C0_T0001.tif")
     complete, _ = _scene_preprocessing_complete(sd, channels=None)
     assert complete is True
 
@@ -469,7 +477,7 @@ def test_scene_preprocessing_complete_all_channels_present(tmp_path):
     sd = tmp_path / "sample_S0"
     sd.mkdir()
     for ch in (0, 1, 3):
-        (sd / f"sample_S0_C{ch}_T0001.tif").write_bytes(b"")
+        _finished_tiff(sd / f"sample_S0_C{ch}_T0001.tif")
     complete, reason = _scene_preprocessing_complete(sd, channels={0, 1, 3}, tp_count=1)
     assert complete is True
     assert "all expected channels present" in reason
@@ -479,8 +487,8 @@ def test_scene_preprocessing_complete_all_channels_present(tmp_path):
 def test_scene_preprocessing_complete_missing_channel(tmp_path):
     sd = tmp_path / "sample_S0"
     sd.mkdir()
-    (sd / "sample_S0_C0_T0001.tif").write_bytes(b"")
-    (sd / "sample_S0_C1_T0001.tif").write_bytes(b"")
+    _finished_tiff(sd / "sample_S0_C0_T0001.tif")
+    _finished_tiff(sd / "sample_S0_C1_T0001.tif")
     # Missing C3
     complete, reason = _scene_preprocessing_complete(sd, channels={0, 1, 3}, tp_count=1)
     assert complete is False
@@ -491,7 +499,7 @@ def test_scene_preprocessing_complete_missing_channel(tmp_path):
 def test_scene_preprocessing_complete_missing_timepoint(tmp_path):
     sd = tmp_path / "sample_S0"
     sd.mkdir()
-    (sd / "sample_S0_C0_T0001.tif").write_bytes(b"")
+    _finished_tiff(sd / "sample_S0_C0_T0001.tif")
     # tp_count=2 expects T0001 and T0002
     complete, reason = _scene_preprocessing_complete(sd, channels={0}, tp_count=2)
     assert complete is False
@@ -509,7 +517,7 @@ def test_evaluate_scene_skip_returns_true_when_all_scenes_complete(tmp_path, cap
         sd = raw_dir / f"sample_S{s}"
         sd.mkdir()
         for ch in (0, 1, 3):
-            (sd / f"sample_S{s}_C{ch}_T0001.tif").write_bytes(b"")
+            _finished_tiff(sd / f"sample_S{s}_C{ch}_T0001.tif")
 
     with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.orchestrator"):
         triggered = _evaluate_scene_skip(
@@ -530,7 +538,7 @@ def test_evaluate_scene_skip_logs_missing_scene(tmp_path, caplog):
     raw_dir.mkdir()
     sd = raw_dir / "sample_S0"
     sd.mkdir()
-    (sd / "sample_S0_C0_T0001.tif").write_bytes(b"")
+    _finished_tiff(sd / "sample_S0_C0_T0001.tif")
     # S1 is missing entirely
 
     with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.orchestrator"):
@@ -553,7 +561,7 @@ def test_evaluate_scene_skip_logs_missing_channel(tmp_path, caplog):
     raw_dir.mkdir()
     sd = raw_dir / "sample_S0"
     sd.mkdir()
-    (sd / "sample_S0_C0_T0001.tif").write_bytes(b"")
+    _finished_tiff(sd / "sample_S0_C0_T0001.tif")
     # Missing C1 and C3
 
     with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.orchestrator"):
@@ -576,7 +584,7 @@ def test_evaluate_scene_skip_handles_all_scenes(tmp_path, caplog):
     for s in (0, 1):
         sd = raw_dir / f"sample_S{s}"
         sd.mkdir()
-        (sd / f"sample_S{s}_C0_T0001.tif").write_bytes(b"")
+        _finished_tiff(sd / f"sample_S{s}_C0_T0001.tif")
 
     with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.orchestrator"):
         triggered = _evaluate_scene_skip(
@@ -630,7 +638,7 @@ def test_evaluate_scene_skip_with_expected_indices_rejects_partial(tmp_path, cap
     raw_dir.mkdir()
     sd = raw_dir / "sample_S0"
     sd.mkdir()
-    (sd / "sample_S0_C0_T0001.tif").write_bytes(b"")
+    _finished_tiff(sd / "sample_S0_C0_T0001.tif")
 
     with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.orchestrator"):
         triggered = _evaluate_scene_skip(
@@ -653,7 +661,7 @@ def test_evaluate_scene_skip_with_expected_indices_accepts_complete(tmp_path):
     for s in (0, 1, 2):
         sd = raw_dir / f"sample_S{s}"
         sd.mkdir()
-        (sd / f"sample_S{s}_C0_T0001.tif").write_bytes(b"")
+        _finished_tiff(sd / f"sample_S{s}_C0_T0001.tif")
 
     triggered = _evaluate_scene_skip(
         "save_raw",
@@ -725,7 +733,7 @@ def test_z_attenuation_passthrough_pins_inner_scheduler_to_assigned_gpu(tmp_path
 
     scene_dir = tmp_path / "input" / "scene_S1"
     scene_dir.mkdir(parents=True)
-    (scene_dir / "sample_C0_T0001.tif").touch()
+    _finished_tiff(scene_dir / "sample_C0_T0001.tif")
     za_output = tmp_path / "output"
     za_output.mkdir()
 
@@ -754,7 +762,7 @@ def test_z_attenuation_passthrough_falls_back_to_auto_without_gpu_device(tmp_pat
 
     scene_dir = tmp_path / "input" / "scene_S1"
     scene_dir.mkdir(parents=True)
-    (scene_dir / "sample_C0_T0001.tif").touch()
+    _finished_tiff(scene_dir / "sample_C0_T0001.tif")
     za_output = tmp_path / "output"
     za_output.mkdir()
 

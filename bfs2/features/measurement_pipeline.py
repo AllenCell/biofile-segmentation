@@ -1,14 +1,14 @@
 """
 Per-timepoint measurement pipeline for 3D nuclei feature extraction.
 
-This module orchestrates the processing of a single timepoint: loading mask
-and raw images, relabeling masks for efficient GPU processing, and computing
-measurements across multiple channels.
+This module orchestrates the processing of a single timepoint: reading the mask
+and raw images in z-slabs and accumulating per-label measurements across
+multiple channels (``slab_reductions``), so host and GPU memory are bounded by
+the slab size rather than the volume.
 
 Functions
 ---------
 process_timepoint : Main entry point for single timepoint processing
-_io_mask_and_first_channel : Parallel I/O for mask and first channel
 _relabel_sequential_view : Convert arbitrary labels to sequential 1..N
 
 Dependencies
@@ -29,6 +29,7 @@ to use dense array indexing instead of sparse lookups.
 
 from __future__ import annotations
 
+import contextlib
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -36,8 +37,8 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pandas as pd
 
-from .gpu_measurements import gpu_label_reductions
 from .image_readers import MaskReader, RawReader
+from .slab_reductions import DEFAULT_SLAB_VOXELS, reduce_labels_streamed
 
 # F25: Up to ``channel_threads`` threads within a single process may issue CuPy
 # work for different channels concurrently. CuPy operations on the default
@@ -83,48 +84,6 @@ def _init_cupy():
         _CP_PIN = cp.get_default_pinned_memory_pool()
     except (ImportError, Exception):
         _CUPY_AVAILABLE = False
-
-
-def _io_mask_and_first_channel(
-    t: int, raw_reader: RawReader, first_ch: int, mask_reader: MaskReader
-) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Load mask and first channel image in parallel.
-
-    This function uses threading to overlap I/O for mask and raw image loading,
-    reducing total loading time when both operations can run concurrently.
-
-    Parameters
-    ----------
-    t : int
-        Timepoint index to load
-    raw_reader : RawReader
-        Reader instance for raw intensity images
-    first_ch : int
-        First channel index to load
-    mask_reader : MaskReader
-        Reader instance for segmentation masks
-
-    Returns
-    -------
-    msk : np.ndarray
-        Mask array with shape (Z, Y, X), integer dtype
-    img0 : np.ndarray
-        First channel image with shape (Z, Y, X), float32
-
-    Notes
-    -----
-    Original: lines 435-441
-
-    Uses ThreadPoolExecutor with 2 workers to perform concurrent I/O.
-    Both readers are assumed thread-safe for reading.
-    """
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        f_m = pool.submit(mask_reader.get, t)
-        f_i = pool.submit(raw_reader.get_channel, t, first_ch)
-        msk = f_m.result()
-        img0 = f_i.result()
-    return msk, img0
 
 
 def _relabel_sequential_view(mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -200,6 +159,7 @@ def process_timepoint(
     free_gpu_between_tp: bool,
     mask_type: str = "nuclei",  # Compartment: nuclei, cytoplasm, cell
     gpu_device: int | None = None,
+    slab_voxels: int = DEFAULT_SLAB_VOXELS,
 ) -> pd.DataFrame | None:
     """
     Process a single timepoint: load data, compute measurements, return DataFrame.
@@ -259,14 +219,17 @@ def process_timepoint(
 
     Algorithm:
     1. Construct readers from serialized arguments
-    2. Load mask and first channel in parallel
-    3. Find unique labels and create sequential relabeling
-    4. Measure first channel (reuse loaded image)
-    5. Measure remaining channels (parallel if channel_threads > 1)
-    6. Assemble DataFrame with timepoint and object_id columns
+    2. Open the mask and every channel as z-slab sources (page ranges of a plain
+       TIFF; other formats are loaded once and sliced)
+    3. Per slab: read the mask and channel slabs (``channel_threads`` readers),
+       relabel the slab into the global label space, accumulate every metric
+    4. Assemble DataFrame with timepoint and object_id columns; the values equal
+       the whole-volume reductions (see ``slab_reductions``)
+
+    ``slab_voxels`` bounds a slab (at least one z-plane).
 
     GPU Concurrency:
-    - If gpu_sema provided, acquire before GPU ops, release after
+    - If gpu_sema provided, acquire it around each slab's GPU work, release after
     - This limits number of processes simultaneously using GPU
     - Independent from CPU worker pool size
 
@@ -313,19 +276,6 @@ def process_timepoint(
     if not channels:
         return None
 
-    # Load mask and first channel in parallel
-    try:
-        msk, img0 = _io_mask_and_first_channel(t, raw_reader, channels[0], mask_reader)
-    except FileNotFoundError as e:
-        sys.stderr.write(f"[warn] missing file(s) at t={t}: {e}\n")
-        return None
-
-    # Create sequential relabeling for efficient GPU processing.
-    # This also returns sorted original labels, so avoid a second np.unique pass.
-    msk_seq, labels_sorted = _relabel_sequential_view(msk)
-    if labels_sorted.size == 0:
-        return None
-
     def _select_gpu_device() -> None:
         """Bind current thread to the requested CUDA device."""
         if not gpu or gpu_device is None or not _CUPY_AVAILABLE:
@@ -338,96 +288,77 @@ def process_timepoint(
             # Keep processing on default device if explicit binding fails.
             pass
 
-    def measure_one_channel(ch: int, img: np.ndarray | None) -> dict[str, np.ndarray]:
-        """
-        Measure a single channel with GPU metrics.
-
-        Parameters
-        ----------
-        ch : int
-            Channel index
-        img : np.ndarray or None
-            Preloaded image (for first channel) or None (will load)
-
-        Returns
-        -------
-        dict of str -> np.ndarray
-            Measurement results keyed by '<metric>_C<channel>'
-        """
-        if img is None:
-            img = raw_reader.get_channel(t, ch)
-
-        results: dict[str, np.ndarray] = {}
-
-        # _CUPY_AVAILABLE, not just `gpu`: gpu_label_reductions returns {} when
-        # CuPy is unusable, and the caller iterates that dict, so a gpu=True run on
-        # a host without a working CuPy silently produced a frame carrying only
-        # timepoint/object_id. Fall through to the CPU reductions below instead.
-        if gpu and _CUPY_AVAILABLE and gpu_metrics:
-            # Serialize all CuPy work within this process: device binding +
-            # compute must not interleave across channel threads (F25). Take the
-            # per-process lock FIRST, then hold the cross-process semaphore only
-            # around the actual GPU compute — otherwise several channel threads in
-            # one process each grab a sema slot and then queue on the process lock,
-            # monopolizing the cross-process GPU budget while running one at a time.
-            with _GPU_PROCESS_LOCK:
-                _select_gpu_device()
-                if gpu_sema is not None:
-                    gpu_sema.acquire()
-                try:
-                    # Compute GPU measurements
-                    g = gpu_label_reductions(msk_seq, img, labels_sorted, gpu_metrics)
-                finally:
-                    if gpu_sema is not None:
-                        gpu_sema.release()
-        elif gpu_metrics:
-            # Reuse the validated CPU reductions. Keep the established column
-            # names so downstream classifiers see the same schema on either device.
-            # Dense labels bound allocations even for sparse tracking IDs.
-            from .gpu_features import _cpu_label_reductions_canonical
-
-            reduced = _cpu_label_reductions_canonical(msk_seq, img, np.arange(1, len(labels_sorted) + 1), gpu_metrics)
-            g = {f"gpu_{key}": value for key, value in reduced.items()}
-
-        if gpu_metrics:
-            # Add channel and compartment suffix to all metric keys
-            # Format: gpu_<metric>_C<channel>_<compartment>
-            for k, v in g.items():
-                results[f"{k}_C{ch}_{mask_type}"] = v
-
-        return results
-
-    # Collect measurements for all channels
-    results: dict[str, np.ndarray] = {}
-    try:
-        # First channel (reuse loaded image)
-        results.update(measure_one_channel(channels[0], img0))
-        del img0
-
-        # Remaining channels
-        rest = channels[1:]
-        if rest and channel_threads > 1:
-            # Parallel channel processing
-            with ThreadPoolExecutor(max_workers=channel_threads) as tpool:
-                futs = [tpool.submit(measure_one_channel, ch, None) for ch in rest]
-                for f in futs:
-                    results.update(f.result())
-        else:
-            # Sequential channel processing
-            for ch in rest:
-                results.update(measure_one_channel(ch, None))
-    finally:
-        # Clear GPU pools once per timepoint (not once per channel) to avoid
-        # repeated expensive reallocations when multiple channels are measured.
-        if gpu and free_gpu_between_tp and _CUPY_AVAILABLE:
+    @contextlib.contextmanager
+    def _device_section():
+        # Serialize all CuPy work within this process: device binding + compute must
+        # not interleave across threads (F25). Take the per-process lock FIRST, then hold
+        # the cross-process semaphore only around the slab's GPU compute -- the reads of
+        # the next slab happen outside it.
+        with _GPU_PROCESS_LOCK:
             _select_gpu_device()
+            if gpu_sema is not None:
+                gpu_sema.acquire()
             try:
-                if _CP_MEM is not None:
-                    _CP_MEM.free_all_blocks()
-                if _CP_PIN is not None:
-                    _CP_PIN.free_all_blocks()
-            except Exception:
-                pass
+                yield
+            finally:
+                if gpu_sema is not None:
+                    gpu_sema.release()
+
+    # _CUPY_AVAILABLE, not just `gpu`: on a host without a working CuPy a gpu=True run
+    # falls through to the CPU reductions instead of producing ID-only rows.
+    use_gpu_reduction = bool(gpu and _CUPY_AVAILABLE and gpu_metrics)
+
+    with contextlib.ExitStack() as stack:
+        # A missing mask or first channel skips the timepoint (warning); a missing later
+        # channel raises, as it always has.
+        try:
+            mask_src = stack.enter_context(mask_reader.slab_source(t))
+            image_srcs = [stack.enter_context(raw_reader.slab_source(t, channels[0]))]
+        except FileNotFoundError as e:
+            sys.stderr.write(f"[warn] missing file(s) at t={t}: {e}\n")
+            return None
+        image_srcs += [stack.enter_context(raw_reader.slab_source(t, ch)) for ch in channels[1:]]
+
+        n_readers = 1 + max(1, min(int(channel_threads), len(channels))) if gpu_metrics else 1
+        read_pool = stack.enter_context(ThreadPoolExecutor(max_workers=n_readers))
+        if use_gpu_reduction:
+            import cupy as cp
+
+            xp = cp
+        else:
+            xp = np
+        try:
+            labels_sorted, per_channel = reduce_labels_streamed(
+                mask_src,
+                image_srcs if gpu_metrics else [],
+                gpu_metrics,
+                backend="gpu" if use_gpu_reduction else "cpu",
+                xp=xp,
+                slab_voxels=slab_voxels,
+                device_section=_device_section if use_gpu_reduction else None,
+                read_pool=read_pool,
+            )
+        finally:
+            # Clear GPU pools once per timepoint (not once per slab) to avoid repeated
+            # expensive reallocations.
+            if gpu and free_gpu_between_tp and _CUPY_AVAILABLE:
+                _select_gpu_device()
+                try:
+                    if _CP_MEM is not None:
+                        _CP_MEM.free_all_blocks()
+                    if _CP_PIN is not None:
+                        _CP_PIN.free_all_blocks()
+                except Exception:
+                    pass
+
+    if labels_sorted.size == 0:
+        return None
+
+    # Format: gpu_<metric>_C<channel>_<compartment>, channels in request order.
+    results: dict[str, np.ndarray] = {}
+    for ch, g in zip(channels, per_channel, strict=False):
+        for k, v in g.items():
+            results[f"{k}_C{ch}_{mask_type}"] = v
 
     # Assemble DataFrame
     # Note: voxels -> µm³ conversion is applied in batch_processor before CSV write

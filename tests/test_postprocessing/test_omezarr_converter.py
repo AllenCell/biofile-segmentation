@@ -614,6 +614,14 @@ def test_convert_single_file_missing_file(temp_output_dir):
         )
 
 
+def _write_tiffs(organized, volume):
+    """Write ``volume`` at every source path: the streaming level-0 writer opens real files."""
+    import tifffile
+
+    for path in organized.values():
+        tifffile.imwrite(path, volume, photometric="minisblack")
+
+
 @pytest.mark.unit
 class TestDirectStoreCompressedCpuPath:
     """Tests for _direct_store_compressed CPU path (HAVE_NVCOMP=False).
@@ -634,6 +642,10 @@ class TestDirectStoreCompressedCpuPath:
         # _is_zarr_v3 compares metadata.zarr_format >= 3 — must be an int
         zarr_array.metadata.zarr_format = 2
         zarr_array.chunks = (1, 1, 4, 8, 8)
+        # The level-0 writer streams through zarr in whole chunk rows.
+        zarr_array.shape = (2, 2, 4, 8, 8)
+        zarr_array.shards = None
+        zarr_array.dtype = np.dtype(np.uint16)
         return zarr_array
 
     def test_cpu_path_runs_without_error(self, tmp_path):
@@ -652,6 +664,7 @@ class TestDirectStoreCompressedCpuPath:
         organized = {(0, 0): fake_file}
         shape_5d = (1, 1, 4, 8, 8)
 
+        _write_tiffs(organized, volume)
         with (
             patch("bfs2.postprocessing.omezarr_converter.HAVE_NVCOMP", False),
             patch("tifffile.imread", return_value=volume),
@@ -682,6 +695,7 @@ class TestDirectStoreCompressedCpuPath:
         }
         shape_5d = (2, 2, 4, 8, 8)
 
+        _write_tiffs(organized, volume)
         with (
             patch("bfs2.postprocessing.omezarr_converter.HAVE_NVCOMP", False),
             patch("tifffile.imread", return_value=volume),
@@ -709,6 +723,7 @@ class TestDirectStoreCompressedCpuPath:
         organized = {(0, 0): str(tmp_path / "fake.tif")}
         shape_5d = (1, 1, 4, 8, 8)
 
+        _write_tiffs(organized, volume_float)
         with (
             patch("bfs2.postprocessing.omezarr_converter.HAVE_NVCOMP", False),
             patch("tifffile.imread", return_value=volume_float),
@@ -736,10 +751,15 @@ class TestDirectStoreCompressedCpuPath:
         zarr_array.store.path = None  # _resolve_store_path returns None when path is None
         zarr_array.metadata.zarr_format = 2
         zarr_array.chunks = (1, 1, 4, 8, 8)
+        # The level-0 writer streams through zarr in whole chunk rows.
+        zarr_array.shape = (2, 2, 4, 8, 8)
+        zarr_array.shards = None
+        zarr_array.dtype = np.dtype(np.uint16)
 
         organized = {(0, 0): str(tmp_path / "fake.tif")}
         shape_5d = (1, 1, 4, 8, 8)
 
+        _write_tiffs(organized, volume)
         with (
             patch("bfs2.postprocessing.omezarr_converter.HAVE_NVCOMP", False),
             patch("tifffile.imread", return_value=volume),
@@ -774,6 +794,7 @@ class TestDirectStoreCompressedCpuPath:
         def _mock_imread(path):
             return volume
 
+        _write_tiffs(organized, volume)
         with (
             patch("bfs2.postprocessing.omezarr_converter.HAVE_NVCOMP", False),
             patch("tifffile.imread", side_effect=_mock_imread),
@@ -806,6 +827,10 @@ class TestDirectStoreCompressedGpuPath:
         zarr_array.metadata.compressor = MagicMock(spec=[])
         zarr_array.metadata.zarr_format = 2
         zarr_array.chunks = (1, 1, 4, 8, 8)
+        # The level-0 writer streams through zarr in whole chunk rows.
+        zarr_array.shape = (2, 2, 4, 8, 8)
+        zarr_array.shards = None
+        zarr_array.dtype = np.dtype(np.uint16)
         return zarr_array
 
     def test_gpu_path_cpu_fallback_when_encode_fails(self, tmp_path):
@@ -831,6 +856,7 @@ class TestDirectStoreCompressedGpuPath:
 
             return numcodecs.Zstd(level=1).encode(buf)
 
+        _write_tiffs(organized, volume)
         with (
             patch("bfs2.postprocessing.omezarr_converter.HAVE_NVCOMP", True),
             patch("tifffile.imread", return_value=volume),
@@ -874,6 +900,7 @@ class TestDirectStoreCompressedGpuPath:
 
             return numcodecs.Zstd(level=1).encode(buf)
 
+        _write_tiffs(organized, volume)
         with (
             patch("bfs2.postprocessing.omezarr_converter.HAVE_NVCOMP", True),
             patch("tifffile.imread", return_value=volume),
@@ -908,6 +935,7 @@ class TestDirectStoreCompressedGpuPath:
 
             return [numcodecs.Zstd(level=1).encode(b) for b in bufs]
 
+        _write_tiffs(organized, volume)
         with (
             patch("bfs2.postprocessing.omezarr_converter.HAVE_NVCOMP", True),
             patch("tifffile.imread", return_value=volume),
@@ -2481,7 +2509,11 @@ def test_compression_backend_selects_the_encoder(tmp_path, caplog, backend, expe
     zarr_array.metadata.compressor = MagicMock(spec=[])
     zarr_array.metadata.zarr_format = 2
     zarr_array.chunks = (1, 1, 4, 8, 8)
+    zarr_array.shape = (1, 1, 4, 8, 8)
+    zarr_array.shards = None
+    zarr_array.dtype = np.dtype(np.uint16)
     volume = np.zeros((4, 8, 8), dtype=np.uint16)
+    _write_tiffs({(0, 0): str(tmp_path / "t0c0.tif")}, volume)
 
     with (
         patch("bfs2.postprocessing.omezarr_converter.HAVE_NVCOMP", True),

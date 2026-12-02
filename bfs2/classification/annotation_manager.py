@@ -653,9 +653,32 @@ class CellAnnotationManager:
 
         from bfs2.classification.annotation_csv import UNCERTAIN_LABEL
 
+        # Column by column rather than iterrows(): each column is read in the
+        # dtype iterrows() gives a row's values (the frame's common dtype), so
+        # str()/int() see exactly the scalars they saw before.
+        row_dtype = df.iloc[:0].values.dtype
+        n_rows = len(df)
+
+        def column(name: str | None) -> list:
+            if name is None or name not in df.columns:
+                return [None] * n_rows
+            return list(df[name].to_numpy(dtype=row_dtype))
+
+        has_label_ids = bool(label_id_col and label_id_col in df.columns)
+        has_scenes = bool(scene_id_col and scene_id_col in df.columns)
+        has_datasets = "dataset_id" in df.columns
+
         count = 0
         skipped = 0
-        for _, row in df.iterrows():
+        for raw_label, raw_object, raw_timepoint, raw_label_id, raw_scene, raw_dataset in zip(
+            column(class_label_col),
+            column(object_id_col),
+            column(timepoint_col),
+            column(label_id_col if has_label_ids else None),
+            column(scene_id_col if has_scenes else None),
+            column("dataset_id" if has_datasets else None),
+            strict=True,
+        ):
             # Two ways a row becomes a fake class, both newly reachable now
             # that this reads predictions CSVs too:
             #   * `str(nan)` is the string "nan", so a blank cell would enter
@@ -664,32 +687,31 @@ class CellAnnotationManager:
             #     confidence threshold — a placeholder, not a label.
             # annotation_csv.py already drops both on the Append-from-CSV
             # path; this is the same rule on the training path.
-            raw_label = row[class_label_col]
             class_label = "" if pd.isna(raw_label) else str(raw_label).strip()
             if not class_label or class_label.lower() == UNCERTAIN_LABEL:
                 skipped += 1
                 continue
-            if pd.isna(row[object_id_col]) or (timepoint_col and pd.isna(row[timepoint_col])):
+            if pd.isna(raw_object) or (timepoint_col and pd.isna(raw_timepoint)):
                 skipped += 1
                 continue
 
-            object_id = int(row[object_id_col])
-            timepoint = int(row[timepoint_col]) if timepoint_col else 1
+            object_id = int(raw_object)
+            timepoint = int(raw_timepoint) if timepoint_col else 1
 
             label_id = None
-            if label_id_col and label_id_col in df.columns:
-                label_id = int(row[label_id_col]) if pd.notna(row[label_id_col]) else None
+            if has_label_ids:
+                label_id = int(raw_label_id) if pd.notna(raw_label_id) else None
 
             scene_id = ""
-            if scene_id_col and scene_id_col in df.columns and pd.notna(row[scene_id_col]):
-                scene_id = str(row[scene_id_col])
+            if has_scenes and pd.notna(raw_scene):
+                scene_id = str(raw_scene)
 
             # Provenance, when the table carries it. Rows pooled from several
             # projects need it in the key or two plates sharing a scene id
             # silently collapse into one annotation.
             dataset_id = ""
-            if "dataset_id" in df.columns and pd.notna(row["dataset_id"]):
-                dataset_id = str(row["dataset_id"])
+            if has_datasets and pd.notna(raw_dataset):
+                dataset_id = str(raw_dataset)
 
             self.annotate(
                 object_id=object_id,

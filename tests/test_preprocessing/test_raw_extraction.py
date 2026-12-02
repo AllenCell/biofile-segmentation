@@ -18,6 +18,14 @@ from bfs2.preprocessing.raw_extraction import (
 )
 
 
+def _finished_tiff(path) -> None:
+    """Write a tiny finished TIFF stack: skip-if-exists now opens an existing output before trusting it."""
+    import numpy as np
+    import tifffile
+
+    tifffile.imwrite(path, np.zeros((2, 4, 4), dtype=np.uint16))
+
+
 class _Dims:
     """Minimal dims stand-in (SimpleDims-style: .Y/.X)."""
 
@@ -43,7 +51,7 @@ def _make_scene_tif(output_dir, stem="sample", scene=0, channel=0):
     """Create an output scene dir with a properly-named TIFF so skip fires."""
     scene_dir = output_dir / f"{stem}_S{scene}"
     scene_dir.mkdir(parents=True, exist_ok=True)
-    (scene_dir / f"{stem}_S{scene}_C{channel}_T0001.tif").touch()
+    _finished_tiff(scene_dir / f"{stem}_S{scene}_C{channel}_T0001.tif")
     return scene_dir
 
 

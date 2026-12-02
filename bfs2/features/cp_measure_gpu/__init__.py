@@ -28,6 +28,7 @@ from .backend import (
 from .measurecolocalization import (
     get_correlation_costes_gpu,
     get_correlation_manders_fold_gpu,
+    get_correlation_overlap_gpu,
     get_correlation_pearson_gpu,
     get_correlation_rwc_gpu,
 )
@@ -73,6 +74,7 @@ __all__ = [
     "get_correlation_manders_fold_gpu",
     "get_correlation_rwc_gpu",
     "get_correlation_costes_gpu",
+    "get_correlation_overlap_gpu",
     # Multimask
     "measureobjectneighbors_gpu",
     "measureobjectoverlap_gpu",

@@ -872,7 +872,7 @@ def render_measurements_tab(params: dict):
         subsection("Colocalization (requires 2+ channels)")
         st.caption("Measures correlation between intensity patterns in different channels")
 
-        col_c1, col_c2, col_c3, col_c4 = st.columns(4)
+        col_c1, col_c2, col_c3, col_c4, col_c5 = st.columns(5)
 
         with col_c1:
             sm.checkbox(
@@ -905,6 +905,15 @@ def render_measurements_tab(params: dict):
                 default=False,
                 help="Rank Weighted Colocalization - intensity-weighted overlap",
             )
+
+        with col_c5:
+            sm.checkbox(
+                "Overlap",
+                "cp_enable_coloc_overlap",
+                default=False,
+                help="Overlap coefficient and K1/K2 between the two channels' intensities",
+            )
+        st.caption("Measured for the first two selected channels, e.g. columns ending _C0xC1_nuclei")
 
         # ================== ADVANCED PARAMETERS ==================
         with advanced_expander("Advanced CP Parameters"):
@@ -1040,6 +1049,7 @@ def render_measurements_tab(params: dict):
                 or sm.get("cp_enable_manders")
                 or sm.get("cp_enable_costes")
                 or sm.get("cp_enable_rwc")
+                or sm.get("cp_enable_coloc_overlap")
             ):
                 subsection("Colocalization Parameters")
                 sm.number_input(
@@ -1048,7 +1058,7 @@ def render_measurements_tab(params: dict):
                     default=15,
                     min_value=0,
                     max_value=100,
-                    help="Threshold percentile for Manders/Costes/RWC",
+                    help="Threshold percentile for Manders/RWC/Overlap",
                 )
 
 

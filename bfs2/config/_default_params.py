@@ -2954,6 +2954,12 @@ DEFAULT_PARAMS = [
         "Stage": "features",
         "Description": "CP: Rank-weighted colocalization",
     },
+    {
+        "Parameter": "cp_enable_coloc_overlap",
+        "Value": "False",
+        "Stage": "features",
+        "Description": "CP: Overlap coefficient and K1/K2 (colocalization)",
+    },
     # Features - CellProfiler Parameters
     {"Parameter": "cp_texture_scales", "Value": "3", "Stage": "features", "Description": "CP: Texture distance scales"},
     {
@@ -4074,7 +4080,7 @@ DEFAULT_PARAMS = [
         "Parameter": "post_zarr_format",
         "Value": "2",
         "Stage": "postprocess",
-        "Description": "Zarr format version: 2 (default), or 3 to write level 0 as a shard of the source TIFF's zstd strips - much faster to write, much slower to scrub a full-resolution 3D view",
+        "Description": "Zarr format version: 2 (default, widest viewer compatibility) or 3. Sharding (post_sharding_enabled) needs 3",
     },
     {
         "Parameter": "post_output_dir_name",

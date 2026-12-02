@@ -61,6 +61,22 @@ def _fast_exit(code: int) -> None:
 cp = None
 _HAS_CUPY = False
 
+#: Same limit as ``bfs2.utils.tiff_writer.BIGTIFF_ABOVE_BYTES`` (this runner cannot import bfs2):
+#: a compressed classic TIFF whose file passes 4 GiB raises ``struct.error`` half-written, and
+#: below this uncompressed size a zstd volume cannot reach 4 GiB.
+_BIGTIFF_ABOVE_BYTES = 2**32 - 2**25
+
+
+def _write_zyx(path: str, data: np.ndarray, compression: str | None = None) -> None:
+    """Write a (Z, Y, X) output stack, as BigTIFF when it could pass 4 GiB."""
+    imwrite(
+        path,
+        data,
+        bigtiff=data.nbytes > _BIGTIFF_ABOVE_BYTES,
+        compression=compression,
+        metadata={"axes": "ZYX"},
+    )
+
 
 def get_array_module_from_array(arr):
     """Get the array module (numpy or cupy) based on the input array's type."""
@@ -122,7 +138,7 @@ class PipelinedSaver:
         # If executor.submit() raises (e.g. shutdown race) the acquired permit
         # must be returned, else later saves block forever on the semaphore.
         try:
-            future = self.executor.submit(imwrite, path, data, compression=compression, metadata={"axes": "ZYX"})
+            future = self.executor.submit(_write_zyx, path, data, compression)
         except Exception:
             self._pending_sem.release()
             raise
@@ -265,6 +281,7 @@ def _accumulate_for_stats(
     seen: int,
     cap: int = _FLOAT_STATS_BYTES_CAP,
     per_volume_values: int = _FLOAT_STATS_PER_VOLUME_VALUES,
+    rng: np.random.Generator | None = None,
 ) -> tuple[int, int]:
     """Reservoir-sample a denoised volume into a byte-bounded stats buffer.
 
@@ -283,8 +300,20 @@ def _accumulate_for_stats(
     O(n) per timepoint / O(n^2) per run — which stalled the denoise pipeline
     (and starved the GPU) partway through long timelapses.
     """
-    rng = np.random.default_rng()
+    rng = np.random.default_rng() if rng is None else rng
     sample = _subsample_flat(new_arr, per_volume_values, rng)
+    return _keep_stats_sample(flats, current_bytes, sample, seen, rng, cap)
+
+
+def _keep_stats_sample(
+    flats: list[np.ndarray],
+    current_bytes: int,
+    sample: np.ndarray,
+    seen: int,
+    rng: np.random.Generator,
+    cap: int = _FLOAT_STATS_BYTES_CAP,
+) -> tuple[int, int]:
+    """The reservoir step of :func:`_accumulate_for_stats` for an already-drawn ``sample``."""
     seen += 1
     sample_bytes = int(sample.nbytes)
 
@@ -366,6 +395,13 @@ def _compute_float_stats_from_flats(
     }
 
 
+def _tile_edges(height: int, width: int, grid: int = 8) -> tuple[np.ndarray, np.ndarray]:
+    """Row and column edges of the tile-normalization grid (every tile non-empty for dims >= 1)."""
+    ny = max(1, min(grid, height // 16))
+    nx = max(1, min(grid, width // 16))
+    return np.linspace(0, height, ny + 1, dtype=int), np.linspace(0, width, nx + 1, dtype=int)
+
+
 def _tile_norm_levels(volume, grid: int = 8) -> tuple[float, float]:
     """(tile_low, tile_high) from the tile-normalization statistic.
 
@@ -384,15 +420,11 @@ def _tile_norm_levels(volume, grid: int = 8) -> tuple[float, float]:
             return 0.0, 0.0
         return float(finite.min()), float(finite.max())
     v = v.reshape(-1, v.shape[-2], v.shape[-1])
-    # every dim >= 1 here, so ny/nx >= 1 and no tile is ever empty
-    ny = max(1, min(grid, v.shape[-2] // 16))
-    nx = max(1, min(grid, v.shape[-1] // 16))
-    ys = np.linspace(0, v.shape[-2], ny + 1, dtype=int)
-    xs = np.linspace(0, v.shape[-1], nx + 1, dtype=int)
+    ys, xs = _tile_edges(v.shape[-2], v.shape[-1], grid)
     lows: list[float] = []
     highs: list[float] = []
-    for i in range(ny):
-        for j in range(nx):
+    for i in range(len(ys) - 1):
+        for j in range(len(xs) - 1):
             tile = v[:, ys[i] : ys[i + 1], xs[j] : xs[j + 1]]
             # NaN/inf voxels (denoise artifacts) must not poison the levels:
             # nanpercentile ignores them, and an entirely non-finite tile is
@@ -549,6 +581,25 @@ def _sweep_output_path(output_path, k) -> Path:  # pragma: no cover - trivial pa
     return step_dir.with_name(f"{step_dir.name}_k{ik}") / scene_dir.name / op.name
 
 
+def _compact_bright_objects(sl: np.ndarray, bright_k: float, area_max: int, ndi) -> np.ndarray | None:
+    """One slice's mask of compact very-bright objects (apoptotic/mitotic), or None when there is none.
+
+    Bright = above ``p50 + bright_k * (p90 - p50)`` of the slice's positive voxels; compact = a 2D
+    component of at most ``area_max`` pixels. Slices with fewer than 50 positive voxels mask nothing.
+    """
+    pos = sl[sl > 0]
+    if pos.size < 50:
+        return None
+    bg = float(np.percentile(pos, 50))
+    thr = bg + float(bright_k) * max(float(np.percentile(pos, 90)) - bg, 1e-6)
+    lab, n = ndi.label(sl > thr)
+    if n == 0:
+        return None
+    sizes = np.bincount(lab.ravel())
+    compact = np.nonzero(sizes[1:] <= int(area_max))[0] + 1
+    return np.isin(lab, compact) if compact.size else None
+
+
 def _interphase_masked_percentile(out: np.ndarray, pct: float, bright_k: float, area_max: int) -> tuple[float, float]:
     """``pct`` percentile of the denoised float with compact very-bright objects (apoptotic bodies /
     mitotic figures) masked out, so ``out_max`` reflects the INTERPHASE nuclei instead of the sparse
@@ -568,24 +619,498 @@ def _interphase_masked_percentile(out: np.ndarray, pct: float, bright_k: float, 
 
     keep = np.ones(a.shape, dtype=bool)
     for z in range(a.shape[0]):
-        sl = a[z]
-        pos = sl[sl > 0]
-        if pos.size < 50:
-            continue
-        bg = float(np.percentile(pos, 50))
-        thr = bg + float(bright_k) * max(float(np.percentile(pos, 90)) - bg, 1e-6)
-        lab, n = ndi.label(sl > thr)
-        if n == 0:
-            continue
-        sizes = np.bincount(lab.ravel())
-        compact = np.nonzero(sizes[1:] <= int(area_max))[0] + 1
-        if compact.size:
-            keep[z] &= ~np.isin(lab, compact)
+        drop = _compact_bright_objects(a[z], bright_k, area_max, ndi)
+        if drop is not None:
+            keep[z] &= ~drop
     surv = a[keep]
     surv = surv[surv > 0]
     if surv.size < max(1000, a.size // 10000):  # over-masked -> fall back to unmasked
         return unmasked, unmasked
     return unmasked, float(np.percentile(surv, pct))
+
+
+# =============================================================================
+# Streaming one timepoint in z-slabs (a volume larger than the host-RAM budget)
+# =============================================================================
+# A task whose in-RAM working set does not fit its share of the budget is denoised
+# slab by slab: an input pass collects the input statistics, the eval pass runs
+# Cellpose on slabs aligned to its plane batches and spills the float32 result to a
+# scratch file beside the output, further passes over that file finish the
+# whole-volume statistics, and a last pass converts it to the uint16 output. Every
+# statistic is the one the in-RAM path computes, to the bit (exact order statistics,
+# see bfs2/utils/exact_quantiles.py), so a timepoint's output does not depend on
+# which path it took.
+
+#: Peak host bytes per voxel of one in-RAM denoise task: the float32 input and its
+#: rescaled copy, Cellpose 3's (Lz, 3, Ly, Lx) float32 network output and its
+#: transposes, the float32 result and the uint16 output.
+_INRAM_BYTES_PER_VOXEL = 36
+#: Host bytes per voxel of an in-RAM task waiting for a GPU slot (its float32 input and rescaled copy).
+_QUEUED_BYTES_PER_VOXEL = 8
+#: Host bytes per voxel of one slab inside a streamed eval (the same working set).
+_SLAB_EVAL_BYTES_PER_VOXEL = 36
+#: Host bytes per voxel of a statistics/convert pass over a float32 slab.
+_SLAB_PASS_BYTES_PER_VOXEL = 16
+#: Fraction of available host RAM the runner plans to use when the caller gives no budget
+#: (bfs2.utils.memory.HOST_RAM_SAFE_FRACTION; this runner cannot import bfs2).
+_HOST_RAM_SAFE_FRACTION = 0.6
+#: A stack of 3 or 4 planes is written as one RGB-style page, which a plane-by-plane
+#: writer cannot reproduce; such stacks are never large enough to need streaming.
+_STREAM_MIN_PLANES = 5
+
+
+_LOAD_LOCK = threading.Lock()
+
+
+def _load_bfs2_file(relpath: str, name: str):
+    """Load a NumPy-only bfs2 module by file path, without importing the bfs2 package.
+
+    Worker threads race to the first use, so the module is published only once it has run.
+    """
+    import importlib.util
+
+    module = sys.modules.get(name)
+    if module is not None:
+        return module
+    with _LOAD_LOCK:
+        module = sys.modules.get(name)
+        if module is None:
+            path = Path(__file__).resolve().parents[1] / relpath
+            spec = importlib.util.spec_from_file_location(name, path)
+            if spec is None or spec.loader is None:
+                raise ImportError(f"cannot load {path}")
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            sys.modules[name] = module
+    return module
+
+
+def _exact():
+    """bfs2/utils/exact_quantiles.py (loaded by path)."""
+    return _load_bfs2_file("utils/exact_quantiles.py", "_bfs2_exact_quantiles")
+
+
+def _open_zstack(path):
+    """A lazily decoded (Z, Y, X) view of a TIFF stack (bfs2/io/tiff_zstack.py, loaded by path)."""
+    return _load_bfs2_file("io/tiff_zstack.py", "_bfs2_tiff_zstack").TiffZStack(path)
+
+
+def _host_ram_budget_bytes(fraction: float = _HOST_RAM_SAFE_FRACTION) -> int:
+    try:
+        import psutil
+
+        return int(psutil.virtual_memory().available * fraction)
+    except Exception:
+        return 8 * 1024**3
+
+
+def _cp3_pad_yx(height: int, width: int, div: int = 16, extra: int = 1) -> tuple[int, int, int, int]:
+    """``cellpose.transforms.get_pad_yx`` (min_size=None), as ``denoise_tiled_gpu.pad_yx``."""
+    ypad = int(div * np.ceil(height / div) - height)
+    xpad = int(div * np.ceil(width / div) - width)
+    half = extra * div // 2
+    return half + ypad // 2, half + ypad - ypad // 2, half + xpad // 2, half + xpad - xpad // 2
+
+
+def _cp3_plane_group(height: int, width: int, bsize: int = 224, tile_overlap: float = 0.1, batch_size: int = 8) -> int:
+    """Planes Cellpose 3's ``run_net`` puts in one forward batch: ``max(1, batch_size // tiles_per_plane)``.
+
+    A slab that starts on a multiple of this gives every forward call the same tiles
+    as the whole-volume run, so batch-size-dependent kernels see the same batches.
+    """
+    y1, y2, x1, x2 = _cp3_pad_yx(height, width)
+    ly, lx = height + y1 + y2, width + x1 + x2
+    ny = 1 if ly <= bsize else int(np.ceil((1.0 + 2 * tile_overlap) * ly / bsize))
+    nx = 1 if lx <= bsize else int(np.ceil((1.0 + 2 * tile_overlap) * lx / bsize))
+    return max(1, batch_size // (ny * nx))
+
+
+def _slab_bounds(n_planes: int, planes_per_slab: int) -> list[tuple[int, int]]:
+    step = max(1, int(planes_per_slab))
+    return [(z0, min(n_planes, z0 + step)) for z0 in range(0, n_planes, step)]
+
+
+class _FloatSpill:
+    """A timepoint's float32 denoised volume parked in a scratch file, read back in z-slabs."""
+
+    def __init__(self, out_path: Path, shape: tuple[int, int, int], spill_dir: str | None = None) -> None:
+        import shutil
+
+        self.shape = tuple(int(d) for d in shape)
+        folder = Path(spill_dir) if spill_dir else Path(out_path).parent
+        folder.mkdir(parents=True, exist_ok=True)
+        self.path = folder / f".{Path(out_path).stem}.denoise_spill.f32"
+        nbytes = int(np.prod(self.shape, dtype=np.int64)) * 4
+        free = shutil.disk_usage(folder).free
+        if free < nbytes * 1.02:
+            raise OSError(
+                f"Streaming denoise needs {nbytes / 1e9:.1f} GB of scratch space for {Path(out_path).name}, "
+                f"but {folder} has {free / 1e9:.1f} GB free. Free space there, or pass --spill_dir with a "
+                "folder on a drive that has room."
+            )
+        self._fh = open(self.path, "w+b")  # noqa: SIM115 - closed by close()
+        self._plane = self.shape[1] * self.shape[2]
+        self._written = 0
+
+    def append(self, slab: np.ndarray) -> None:
+        slab = np.ascontiguousarray(slab, dtype=np.float32)
+        self._fh.write(memoryview(slab).cast("B"))
+        self._written += slab.shape[0]
+
+    def read(self, z0: int, z1: int) -> np.ndarray:
+        self._fh.flush()
+        out = np.empty((z1 - z0, self.shape[1], self.shape[2]), dtype=np.float32)
+        self._fh.seek(z0 * self._plane * 4)
+        if self._fh.readinto(memoryview(out).cast("B")) != out.nbytes:
+            raise OSError(f"short read from the denoise spill {self.path}")
+        return out
+
+    def slabs(self, planes_per_slab: int):
+        if self._written != self.shape[0]:
+            raise RuntimeError(f"the spill holds {self._written} of {self.shape[0]} planes")
+        for z0, z1 in _slab_bounds(self.shape[0], planes_per_slab):
+            yield self.read(z0, z1)
+
+    def close(self) -> None:
+        try:
+            self._fh.close()
+        finally:
+            self.path.unlink(missing_ok=True)
+
+
+class _StreamedSubsample:
+    """``_subsample_flat(volume, max_values, rng)`` of a volume fed as consecutive z-slabs."""
+
+    def __init__(self, size: int, max_values: int, rng: np.random.Generator) -> None:
+        self._parts: list[np.ndarray] | None = None
+        self._gather = None
+        if size <= max_values:
+            self._parts = []
+        else:
+            self._gather = _exact().FlatSample(rng.integers(0, size, size=max_values), np.float32)
+
+    def add(self, slab: np.ndarray) -> None:
+        if self._parts is not None:
+            self._parts.append(np.ascontiguousarray(np.asarray(slab).reshape(-1), dtype=np.float32))
+        else:
+            self._gather.add(slab)
+
+    def sample(self) -> np.ndarray:
+        if self._parts is not None:
+            return np.concatenate(self._parts) if len(self._parts) != 1 else self._parts[0]
+        return self._gather.values
+
+
+class _TileLevels:
+    """``_tile_norm_levels`` of a volume fed as z-slabs: exact per-tile P1/P99 over all planes.
+
+    Integer input (the uint16 stack the float32 input was cast from) is counted
+    exactly in one pass. Float data needs a refine round over the same slabs.
+    """
+
+    def __init__(self, height: int, width: int, integer_dtype=None, grid: int = 8) -> None:
+        eq = _exact()
+        self.ys, self.xs = _tile_edges(height, width, grid)
+        self.integer = integer_dtype is not None
+        n = (len(self.ys) - 1) * (len(self.xs) - 1)
+        if self.integer:
+            self.sel = [eq.CountSelect(integer_dtype) for _ in range(n)]
+        else:
+            self.sel = [eq.FloatSelect(finite_only=True) for _ in range(n)]
+
+    def _tiles(self, slab):
+        k = 0
+        for i in range(len(self.ys) - 1):
+            for j in range(len(self.xs) - 1):
+                yield self.sel[k], slab[:, self.ys[i] : self.ys[i + 1], self.xs[j] : self.xs[j + 1]]
+                k += 1
+
+    def add(self, slab: np.ndarray) -> None:
+        for sel, tile in self._tiles(slab):
+            sel.add(tile)
+
+    def want(self) -> None:
+        """After the pass that fed :meth:`add`: name the P1/P99 ranks a refine round must resolve."""
+        if not self.integer:
+            for sel in self.sel:
+                if sel.n:
+                    sel.want_percentile(1, np.float32)
+                    sel.want_percentile(99, np.float32)
+
+    @property
+    def needs_refine(self) -> bool:
+        return not self.integer and any(sel.needs_refine for sel in self.sel)
+
+    def refine(self, slab: np.ndarray) -> None:
+        for sel, tile in self._tiles(slab):
+            sel.refine(tile)
+
+    def end_refine(self) -> None:
+        for sel in self.sel:
+            sel.end_refine()
+
+    def levels(self) -> tuple[float, float]:
+        lows: list[float] = []
+        highs: list[float] = []
+        for sel in self.sel:
+            if not sel.n:  # no finite voxel in the tile
+                continue
+            lows.append(float(sel.percentile(1, np.float32)))
+            highs.append(float(sel.percentile(99, np.float32)))
+        if not lows:
+            return 0.0, 0.0
+        return float(np.median(lows)), float(np.max(highs))
+
+
+class _FineMode:
+    """``_fine_mode_below_p90`` of the positive voxels counted by ``pos`` (a FloatSelect fed values > 0)."""
+
+    BINS = 1500
+
+    def __init__(self, pos) -> None:
+        self.pos = pos
+        self.hist: Any = None
+        self.hi = 0.0
+        self.below = True
+        self.mode: float | None = None
+
+    def want(self) -> None:
+        """After pass 1 of ``pos``."""
+        n = self.pos.n
+        if n == 0:
+            self.mode = 0.0
+            return
+        self.pos.want_percentile(90, np.float64)
+        self.pos.want([0, n - 1])
+
+    def prepare(self) -> bool:
+        """After a refine round of ``pos``: True once the histogram range is known."""
+        if self.mode is not None or self.hist is not None:
+            return True
+        n = self.pos.n
+        self.hi = float(self.pos.percentile(90, np.float64))
+        vmin = np.float64(self.pos.kth(0))
+        if self.hi > float(vmin):
+            below_hi = np.float32(self.hi)
+            if float(below_hi) >= self.hi:
+                below_hi = np.nextafter(below_hi, np.float32(-np.inf))
+            self.pos.want_value(below_hi)
+            if self.pos.needs_refine:
+                return False
+            count = self.pos.count_le(below_hi)  # values < hi
+            if not self.pos.resolved([count - 1]):
+                self.pos.want([count - 1])
+                return False
+            first, last, self.below = vmin, np.float64(self.pos.kth(count - 1)), True
+        else:
+            first, last, self.below = vmin, np.float64(self.pos.kth(n - 1)), False
+        self.hist = _exact().HistogramAccumulator(self.BINS, first, last, np.float64)
+        return True
+
+    def feed(self, positives: np.ndarray) -> None:
+        v = positives.astype(np.float64)
+        self.hist.add(v[v < self.hi] if self.below else v)
+
+    def finish(self) -> float:
+        if self.mode is None:
+            counts, edges = self.hist.counts, self.hist.edges
+            centers = 0.5 * (edges[:-1] + edges[1:])
+            self.mode = float(centers[int(np.argmax(counts))])
+        return self.mode
+
+
+class _DenoisedStats:
+    """Whole-volume statistics of a denoised float32 volume, fed pass by pass.
+
+    ``feed(slab)`` takes every slab of the volume in z order; ``advance()`` ends a
+    pass and returns True once the statistics are final. The first pass is the eval
+    itself; later passes read the spill.
+    """
+
+    def feed(self, slab: np.ndarray) -> None:
+        raise NotImplementedError
+
+    def advance(self) -> bool:
+        raise NotImplementedError
+
+
+class _DynamicEndpoints(_DenoisedStats):
+    """The dynamic recast: out_min = P{min_pct} above the fine background mode, out_max = P{max_pct}."""
+
+    def __init__(self, out_min_pct: float, out_max_pct: float) -> None:
+        eq = _exact()
+        self.min_pct, self.max_pct = float(out_min_pct), float(out_max_pct)
+        self.pos = eq.FloatSelect()
+        self.all = eq.FloatSelect()
+        self.above = eq.FloatSelect()
+        self.fine = _FineMode(self.pos)
+        self.stage = "count"
+        self.bg_mode = 0.0
+        self.out_min: float | None = None
+        self.out_max: float | None = None
+
+    def feed(self, slab: np.ndarray) -> None:
+        if self.stage == "count":
+            self.pos.add(slab[slab > 0])
+            self.all.add(slab)
+        elif self.stage == "refine":
+            self.pos.refine(slab[slab > 0])
+            self.all.refine(slab)
+        elif self.stage == "histogram":
+            self.fine.feed(slab[slab > 0])
+        elif self.stage == "above":
+            self.above.add(slab[slab > self.bg_mode])
+        elif self.stage == "above_refine":
+            self.above.refine(slab[slab > self.bg_mode])
+
+    def advance(self) -> bool:
+        if self.stage == "count":
+            self.fine.want()
+            if self.all.n:
+                self.all.want_percentile(self.max_pct, np.float32)
+            self.stage = "refine"
+            if self.pos.needs_refine or self.all.needs_refine:
+                return False
+        if self.stage == "refine":
+            self.pos.end_refine()
+            self.all.end_refine()
+            if not self.fine.prepare():
+                return False
+            self.stage = "histogram"
+            if self.fine.mode is None:
+                return False
+        if self.stage == "histogram":
+            self.bg_mode = self.fine.finish()
+            self.stage = "above"
+            return False
+        if self.stage == "above":
+            if not self.above.n:
+                return self._finish()
+            self.above.want_percentile(self.min_pct, np.float32)
+            self.stage = "above_refine"
+            return False
+        self.above.end_refine()
+        return self._finish()
+
+    def _finish(self) -> bool:
+        self.out_min = float(self.above.percentile(self.min_pct)) if self.above.n else float(self.bg_mode)
+        if self.all.nan_count:
+            self.out_max = float("nan")
+        else:
+            self.out_max = float(self.all.percentile(self.max_pct))
+        self.stage = "done"
+        return True
+
+
+class _SelfcalComponents(_DenoisedStats):
+    """The selfcal recast components of the reference timepoint: (mode, noise sigma, masked P{pct}).
+
+    The same statistics as ``_fine_mode_below_p90``, ``_bg_noise_sigma`` and
+    ``_interphase_masked_percentile`` over the whole denoised volume.
+    """
+
+    def __init__(self, out_max_pct: float, bright_k: float, area_max: int, headroom: float) -> None:
+        eq = _exact()
+        self.pct = float(out_max_pct)
+        self.bright_k, self.area_max, self.headroom = float(bright_k), int(area_max), float(headroom)
+        self.pos = eq.FloatSelect()
+        self.surv = eq.FloatSelect()
+        self.dev = eq.FloatSelect()
+        self.fine = _FineMode(self.pos)
+        self.size = 0
+        self.stage = "count"
+        self.median: np.float32 | None = None
+        self.bg_mode = 0.0
+        self.sigma = 0.0
+        self.unmasked = 0.0
+        self.masked = 0.0
+        self._ndi = None
+
+    def _survivors(self, slab: np.ndarray) -> np.ndarray:
+        if self._ndi is None:
+            from scipy import ndimage
+
+            self._ndi = ndimage
+        keep = np.ones(slab.shape, dtype=bool)
+        for z in range(slab.shape[0]):
+            drop = _compact_bright_objects(slab[z], self.bright_k, self.area_max, self._ndi)
+            if drop is not None:
+                keep[z] &= ~drop
+        surv = slab[keep]
+        return surv[surv > 0]
+
+    def _deviations(self, positives: np.ndarray) -> np.ndarray:
+        return np.abs(positives[positives <= self.median] - float(self.bg_mode))
+
+    def feed(self, slab: np.ndarray) -> None:
+        positives = slab[slab > 0]
+        if self.stage == "count":
+            self.size += slab.size
+            self.pos.add(positives)
+            if self.area_max > 0:
+                self.surv.add(self._survivors(slab))
+        elif self.stage == "refine":
+            self.pos.refine(positives)
+            if self.area_max > 0:
+                self.surv.refine(self._survivors(slab))
+        elif self.stage == "histogram":
+            self.fine.feed(positives)
+        elif self.stage == "deviation":
+            self.dev.add(self._deviations(positives))
+        elif self.stage == "deviation_refine":
+            self.dev.refine(self._deviations(positives))
+
+    def advance(self) -> bool:
+        if self.stage == "count":
+            self.fine.want()
+            if self.pos.n:
+                self.pos.want_median()
+                self.pos.want_percentile(self.pct, np.float32)
+            if self.area_max > 0 and self.surv.n:
+                self.surv.want_percentile(self.pct, np.float32)
+            self.stage = "refine"
+            if self.pos.needs_refine or self.surv.needs_refine:
+                return False
+        if self.stage == "refine":
+            self.pos.end_refine()
+            self.surv.end_refine()
+            if self.pos.n >= 100:
+                self.median = self.pos.median()
+                self.pos.want_value(self.median)
+            if self.pos.needs_refine or not self.fine.prepare():
+                return False
+            self._masked_percentile()
+            self.stage = "histogram"
+            if self.fine.mode is None:
+                return False
+        if self.stage == "histogram":
+            self.bg_mode = self.fine.finish()
+            # _bg_noise_sigma: needs >= 100 positives and >= 50 at or below their median.
+            if self.median is None or self.pos.count_le(self.median) < 50:
+                return self._finish()
+            self.stage = "deviation"
+            return False
+        if self.stage == "deviation":
+            self.dev.want_median()
+            self.stage = "deviation_refine"
+            return False
+        self.dev.end_refine()
+        self.sigma = float(1.4826 * self.dev.median())
+        return self._finish()
+
+    def _masked_percentile(self) -> None:
+        self.unmasked = float(self.pos.percentile(self.pct)) if self.pos.n else 0.0
+        self.masked = self.unmasked
+        if self.area_max > 0 and self.surv.n >= max(1000, self.size // 10000):
+            self.masked = float(self.surv.percentile(self.pct))
+
+    def _finish(self) -> bool:
+        self.stage = "done"
+        return True
+
+    @property
+    def components(self) -> tuple[float, float, float]:
+        return self.bg_mode, self.sigma, self.masked * (1.0 + self.headroom)
 
 
 def _worker_thread_cublaslt_works() -> bool:
@@ -896,6 +1421,41 @@ def _denoise_volume_gpu_tiled(
     return out[..., 0]
 
 
+def _task_recast(params: dict, mode: str, ch: int) -> tuple[Any, Any, Any, float, float, float]:
+    """A task's recast parameters: (raw_max, out_min, out_max, raw_max_mult, out_min_pct, out_max_pct).
+
+    In constant mode the first three must come from the params CSV (const_ch{ch}_*): warn loudly if
+    any is missing so a silent default never masks an un-tuned channel (the recast contract is
+    CSV-driven). Dynamic and selfcal modes use the last three (per-stack self-calibration).
+    """
+    if mode == "constant":
+        missing = [k for k in ("raw_max", "out_min", "out_max") if k not in params]
+        if missing:
+            print(
+                f"[CP3 Runner] WARNING: Ch{ch} constant-recast param(s) {missing} missing from the "
+                f"params CSV (const_ch{ch}_*); falling back to defaults. Set them to avoid unstretched "
+                f"or inconsistent output.",
+                flush=True,
+            )
+    return (
+        params.get("raw_max", 2000),
+        params.get("out_min", 0.0),
+        params.get("out_max", 65535.0),
+        float(params.get("raw_max_mult", 3.13)),
+        float(params.get("out_min_pct", 0.0)),
+        float(params.get("out_max_pct", 99.99)),
+    )
+
+
+def _write_planes(path, planes, shape: tuple[int, int, int], compression: str | None) -> None:
+    """Write uint16 (Y, X) planes as one (Z, Y, X) stack, byte-identical to ``_write_zyx`` of the stacked array."""
+    import tifffile
+
+    nbytes = int(np.prod(shape, dtype=np.int64)) * 2
+    with tifffile.TiffWriter(str(path), bigtiff=nbytes > _BIGTIFF_ABOVE_BYTES) as tw:
+        tw.write(planes, shape=shape, dtype=np.uint16, compression=compression, metadata={"axes": "ZYX"})
+
+
 class ThreadedDenoiser:
     """Multithreaded denoiser that supports single or multi-GPU inference.
 
@@ -1002,10 +1562,12 @@ class ThreadedDenoiser:
         self._stats_lock = Lock()
 
         # One-pass selfcal freeze. The recast (raw_max + out_min/out_max) is computed ONCE per
-        # (scene, channel) from the first-processed timepoint and reused for the rest, so a
-        # position's contrast is held constant across its timepoints (no per-timepoint flicker,
-        # which is why "constant" exists). Single-timepoint data -> one entry per scene, trivially
-        # constant. Set from --selfcal_* args after construction.
+        # (scene, channel) from the position's REFERENCE timepoint -- the first one submitted, i.e.
+        # its lowest -- and reused for the rest, so a position's contrast is held constant across
+        # its timepoints (no per-timepoint flicker, which is why "constant" exists). The other
+        # timepoints wait for it; taking whichever finished first made the recast depend on thread
+        # scheduling. Single-timepoint data -> one entry per scene, trivially constant. Set from
+        # --selfcal_* args after construction.
         self.selfcal_headroom: float = 0.20
         self.selfcal_black_point_frac: float = 0.10
         # Interphase masking for out_max: exclude compact very-bright objects (apoptotic/mitotic) so
@@ -1020,8 +1582,22 @@ class ThreadedDenoiser:
         # The model and inference options the recast was measured through (denoise_model, eval_mode,
         # norm, ...): part of the sidecar's compatibility key, set by main() like the fields above.
         self.selfcal_inference: dict[str, Any] = {}
-        self._selfcal_lock = Lock()
+        self._selfcal_cond = threading.Condition()
         self._selfcal_cache: dict[tuple[str, int], dict[str, Any]] = {}
+        # Per (scene, channel): timepoints in submission order, and those whose task failed. The
+        # reference is the first one that has not failed.
+        self._selfcal_timepoints: dict[tuple[str, int], list[int]] = {}
+        self._selfcal_failed: dict[tuple[str, int], set[int]] = {}
+
+        # Streaming a timepoint in z-slabs (see _process_streamed). "auto" streams a TIFF input whose
+        # in-RAM working set does not fit this task's share of host_ram_budget (bytes; 0 = a fraction
+        # of the RAM available at start); "always"/"never" force the choice. The float32 spill goes
+        # beside the output unless spill_dir names another folder. stream_slab_planes > 0 overrides
+        # the budget-sized slab depth (rounded to Cellpose's plane groups).
+        self.stream_mode: str = "auto"
+        self.host_ram_budget: int = 0
+        self.spill_dir: str | None = None
+        self.stream_slab_planes: int = 0
 
         # Progress tracking
         self._completed = 0
@@ -1292,6 +1868,20 @@ class ThreadedDenoiser:
         so percentiles and histogram can be computed on the true distribution
         rather than a strided subsample.
         """
+        rng = np.random.default_rng()
+        self._record_float_stats(
+            ch,
+            float(out.min()),
+            float(out.max()),
+            _tile_norm_levels(out),
+            _subsample_flat(out, _FLOAT_STATS_PER_VOLUME_VALUES, rng),
+            rng,
+        )
+
+    def _record_float_stats(
+        self, ch: int, vmin: float, vmax: float, levels: tuple[float, float], sample: np.ndarray, rng
+    ) -> None:
+        """Append one timepoint's output statistics (from the whole volume, or streamed slab by slab)."""
         with self._stats_lock:
             if ch not in self.channel_float_stats:
                 self.channel_float_stats[ch] = {
@@ -1304,17 +1894,43 @@ class ThreadedDenoiser:
                     "tile_highs": [],
                 }
             entry = self.channel_float_stats[ch]
-            entry["mins"].append(float(out.min()))
-            entry["maxs"].append(float(out.max()))
-            t_low, t_high = _tile_norm_levels(out)
-            entry["tile_lows"].append(t_low)
-            entry["tile_highs"].append(t_high)
-            entry["bytes"], entry["seen"] = _accumulate_for_stats(entry["flats"], entry["bytes"], out, entry["seen"])
+            entry["mins"].append(vmin)
+            entry["maxs"].append(vmax)
+            entry["tile_lows"].append(levels[0])
+            entry["tile_highs"].append(levels[1])
+            entry["bytes"], entry["seen"] = _keep_stats_sample(
+                entry["flats"], entry["bytes"], sample, entry["seen"], rng
+            )
 
     def _update_input_stats(self, ch: int, vol: np.ndarray) -> None:
         """Collect the pre-denoise INPUT distribution (attenuation-corrected raw fed to CP3,
         before the [0,1] rescale) so its p99.9 can inform raw_max. Same bounded accumulation as
         the output stats."""
+        rng = np.random.default_rng()
+        # Per-slice p99 accumulated at capture time (cannot be recovered from the
+        # reservoir-subsampled flats); median across all z feeds the robust raw_max base.
+        slice_p99 = np.percentile(vol, 99, axis=(1, 2)) if vol.ndim == 3 else None
+        self._record_input_stats(
+            ch,
+            float(vol.min()),
+            float(vol.max()),
+            _tile_norm_levels(vol),
+            slice_p99,
+            _subsample_flat(vol, _FLOAT_STATS_PER_VOLUME_VALUES, rng),
+            rng,
+        )
+
+    def _record_input_stats(
+        self,
+        ch: int,
+        vmin: float,
+        vmax: float,
+        levels: tuple[float, float],
+        slice_p99: np.ndarray | None,
+        sample: np.ndarray,
+        rng,
+    ) -> None:
+        """Append one timepoint's input statistics (from the whole volume, or streamed slab by slab)."""
         with self._stats_lock:
             if ch not in self.channel_input_stats:
                 self.channel_input_stats[ch] = {
@@ -1328,16 +1944,15 @@ class ThreadedDenoiser:
                     "slice_p99": [],
                 }
             entry = self.channel_input_stats[ch]
-            entry["mins"].append(float(vol.min()))
-            entry["maxs"].append(float(vol.max()))
-            t_low, t_high = _tile_norm_levels(vol)
-            entry["tile_lows"].append(t_low)
-            entry["tile_highs"].append(t_high)
-            # Per-slice p99 accumulated at capture time (cannot be recovered from the
-            # reservoir-subsampled flats); median across all z feeds the robust raw_max base.
-            if vol.ndim == 3:
-                entry["slice_p99"].extend(np.percentile(vol, 99, axis=(1, 2)).tolist())
-            entry["bytes"], entry["seen"] = _accumulate_for_stats(entry["flats"], entry["bytes"], vol, entry["seen"])
+            entry["mins"].append(vmin)
+            entry["maxs"].append(vmax)
+            entry["tile_lows"].append(levels[0])
+            entry["tile_highs"].append(levels[1])
+            if slice_p99 is not None:
+                entry["slice_p99"].extend(slice_p99.tolist())
+            entry["bytes"], entry["seen"] = _keep_stats_sample(
+                entry["flats"], entry["bytes"], sample, entry["seen"], rng
+            )
 
     def _selfcal_settings(self, params: dict) -> dict:
         """Everything the frozen recast depends on besides the image: a recorded recast made with
@@ -1354,7 +1969,58 @@ class ThreadedDenoiser:
             **self.selfcal_inference,
         }
 
-    def _selfcal_freeze(
+    def register_selfcal_timepoint(self, scene_key: str, ch: int, t_idx: int) -> None:
+        """Record a selfcal task before it is submitted, so its position's reference is known.
+
+        Submit a position's timepoints in increasing order: the first one registered (and not
+        failed) is the one the recast is measured on.
+        """
+        with self._selfcal_cond:
+            self._selfcal_timepoints.setdefault((scene_key, ch), []).append(int(t_idx))
+
+    def _selfcal_reference(self, key: tuple[str, int]) -> int | None:
+        """The timepoint that measures ``key``'s recast. Caller holds ``_selfcal_cond``."""
+        failed = self._selfcal_failed.get(key, set())
+        return next((t for t in self._selfcal_timepoints.get(key, []) if t not in failed), None)
+
+    def _selfcal_abandon(self, scene_key: str, ch: int, t_idx: int) -> None:
+        """A selfcal task failed: if it was its position's reference, the next timepoint takes over."""
+        with self._selfcal_cond:
+            self._selfcal_failed.setdefault((scene_key, ch), set()).add(int(t_idx))
+            self._selfcal_cond.notify_all()
+
+    def _selfcal_frozen(
+        self,
+        scene_key: str,
+        ch: int,
+        t_idx: int,
+        field: str,
+        *,
+        sidecar: Path | None = None,
+        settings: dict | None = None,
+    ):
+        """The frozen selfcal recast ``field`` for a (scene, channel), or None if this timepoint must
+        measure it and pass it to :meth:`_selfcal_set`.
+
+        Only the position's reference timepoint measures; every other timepoint waits here for its
+        value, so the recast does not depend on which task finishes first. With ``sidecar`` a value a
+        previous run recorded beside the scene's outputs is reused, so resuming at a later timepoint
+        keeps the earlier timepoints' recast.
+        """
+        key = (scene_key, ch)
+        with self._selfcal_cond:
+            entry = self._selfcal_cache.get(key)
+            if entry is None:
+                entry = _load_selfcal_recast(sidecar, ch, settings or {}) if sidecar is not None else {}
+                self._selfcal_cache[key] = entry
+            registered = self._selfcal_timepoints.setdefault(key, [])
+            if int(t_idx) not in registered:  # a caller that did not register: first come, first measured
+                registered.append(int(t_idx))
+            while field not in entry and self._selfcal_reference(key) != int(t_idx):
+                self._selfcal_cond.wait()
+            return entry.get(field)
+
+    def _selfcal_set(
         self,
         scene_key: str,
         ch: int,
@@ -1363,24 +2029,14 @@ class ThreadedDenoiser:
         *,
         sidecar: Path | None = None,
         settings: dict | None = None,
-    ):
-        """Freeze one selfcal recast field for a (scene, channel): store ``value`` if this is the
-        first timepoint to set it, else return the already-frozen value — keeping a position's recast
-        constant across timepoints. ``value`` is computed by the caller OUTSIDE this short lock.
-
-        With ``sidecar`` the frozen values are also recorded beside the scene's outputs and read back
-        by a later run, so resuming at a later timepoint keeps the earlier timepoints' recast.
-        """
-        with self._selfcal_lock:
-            entry = self._selfcal_cache.get((scene_key, ch))
-            if entry is None:
-                entry = _load_selfcal_recast(sidecar, ch, settings or {}) if sidecar is not None else {}
-                self._selfcal_cache[(scene_key, ch)] = entry
-            if field not in entry:
-                entry[field] = value
-                if sidecar is not None:
-                    _save_selfcal_recast(sidecar, ch, entry, settings or {})
-            return entry[field]
+    ) -> None:
+        """Freeze the reference timepoint's measured ``field`` and wake the timepoints waiting for it."""
+        with self._selfcal_cond:
+            entry = self._selfcal_cache.setdefault((scene_key, ch), {})
+            entry[field] = value
+            if sidecar is not None:
+                _save_selfcal_recast(sidecar, ch, entry, settings or {})
+            self._selfcal_cond.notify_all()
 
     def process_task(
         self,
@@ -1406,6 +2062,12 @@ class ThreadedDenoiser:
             if vol is None:
                 if task.input_path is None:
                     raise ValueError("Task has no volume data or input_path")
+                stack = self._streamable(task.input_path)
+                if stack is not None:
+                    with stack:
+                        self._process_streamed(task, stack, mode, eval_mode)
+                    self._report_progress(t_idx, ch)
+                    return 1
                 _t0 = time.perf_counter_ns()
                 vol = imread(str(task.input_path))
                 imread_ns = time.perf_counter_ns() - _t0
@@ -1417,25 +2079,9 @@ class ThreadedDenoiser:
                         raise ValueError(f"Unsupported TIFF shape: {vol.shape} ({task.input_path})")
                 vol = vol.astype(np.float32, copy=False)
 
-            # Get per-channel rescaling parameters. In constant mode these must come from the
-            # params CSV (const_ch{ch}_*): warn loudly if any is missing so a silent default
-            # never masks an un-tuned channel (the recast contract is CSV-driven).
-            if mode == "constant":
-                missing = [k for k in ("raw_max", "out_min", "out_max") if k not in params]
-                if missing:
-                    print(
-                        f"[CP3 Runner] WARNING: Ch{ch} constant-recast param(s) {missing} missing from the "
-                        f"params CSV (const_ch{ch}_*); falling back to defaults. Set them to avoid unstretched "
-                        f"or inconsistent output.",
-                        flush=True,
-                    )
-            ch_raw_max = params.get("raw_max", 2000)
-            ch_out_min = params.get("out_min", 0.0)
-            ch_out_max = params.get("out_max", 65535.0)
-            # Dynamic mode carries per-stack self-calibration params instead of fixed recast.
-            dyn_mult = float(params.get("raw_max_mult", 3.13))
-            dyn_out_min_pct = float(params.get("out_min_pct", 0.0))
-            dyn_out_max_pct = float(params.get("out_max_pct", 99.99))
+            ch_raw_max, ch_out_min, ch_out_max, dyn_mult, dyn_out_min_pct, dyn_out_max_pct = _task_recast(
+                params, mode, ch
+            )
 
             # Capture the INPUT distribution (pre-rescale) for raw_max guidance.
             self._update_input_stats(ch, vol)
@@ -1451,17 +2097,19 @@ class ThreadedDenoiser:
                 # Per-stack self-calibrating recast: raw_max = mult x median-per-slice-p99 of
                 # THIS volume (debris-robust), rescaled constant-style; out_min/out_max are set
                 # from the denoised float below (mirrors the constant/batch_norm recast math).
-                raw_max = dyn_mult * _median_per_slice_p99(vol)
-                if mode == "selfcal":  # pragma: no cover - GPU path
+                if mode == "selfcal":
                     # Freeze raw_max per position so input scaling is constant across timepoints.
-                    raw_max = self._selfcal_freeze(
-                        task.scene_key or str(task.output_path),
-                        ch,
-                        "raw_max",
-                        raw_max,
-                        sidecar=Path(task.output_path).parent / SELFCAL_SIDECAR,
-                        settings=self._selfcal_settings(params),
+                    selfcal_key = task.scene_key or str(task.output_path)
+                    sidecar = Path(task.output_path).parent / SELFCAL_SIDECAR
+                    settings = self._selfcal_settings(params)
+                    raw_max = self._selfcal_frozen(
+                        selfcal_key, ch, t_idx, "raw_max", sidecar=sidecar, settings=settings
                     )
+                    if raw_max is None:
+                        raw_max = dyn_mult * _median_per_slice_p99(vol)
+                        self._selfcal_set(selfcal_key, ch, "raw_max", raw_max, sidecar=sidecar, settings=settings)
+                else:
+                    raw_max = dyn_mult * _median_per_slice_p99(vol)
                 rescaled_f32, scale = self._rescale_input_constant(vol, raw_max)
                 use_out_min, use_out_max = None, None  # computed post-denoise
                 pre_normalized = True
@@ -1495,7 +2143,7 @@ class ThreadedDenoiser:
                 above = out[out > bg_mode]
                 use_out_min = float(np.percentile(above, dyn_out_min_pct)) if above.size else float(bg_mode)
                 use_out_max = float(np.percentile(out, dyn_out_max_pct))
-            elif mode == "selfcal":  # pragma: no cover - GPU path
+            elif mode == "selfcal":
                 # Same recast as denoise_contrast.selfcal_recast_endpoints (kept inline: the CP3 runner
                 # must not import bfs2.preprocessing, which pulls CuPy). out_max = interphase-masked
                 # P{out_max_pct} of the float x (1+headroom) — compact very-bright apoptotic/mitotic
@@ -1503,24 +2151,22 @@ class ThreadedDenoiser:
                 # dim the interphase nuclei. out_min = mode + selfcal_black_k * background-noise-sigma
                 # (clips the dim noise tail while preserving signal), capped at frac x out_max. Frozen
                 # per position so it is held constant across the scene's timepoints.
-                bg_mode0 = _fine_mode_below_p90(out)
-                sigma0 = _bg_noise_sigma(out, bg_mode0)
-                unmasked_p, masked_p = _interphase_masked_percentile(
-                    out, dyn_out_max_pct, self.selfcal_bright_k, self.selfcal_area_max
-                )
-                omax0 = masked_p * (1.0 + self.selfcal_headroom)
                 key = task.scene_key or str(task.output_path)
+                sidecar = Path(task.output_path).parent / SELFCAL_SIDECAR
+                settings = self._selfcal_settings(params)
                 # Freeze the recast COMPONENTS (mode, noise-sigma, out_max) per position so every k in
                 # a sweep — and every timepoint — derives out_min from the same frozen values.
-                bg_mode, sigma_bg, omax = self._selfcal_freeze(
-                    key,
-                    ch,
-                    "components",
-                    (bg_mode0, sigma0, omax0),
-                    sidecar=Path(task.output_path).parent / SELFCAL_SIDECAR,
-                    settings=self._selfcal_settings(params),
-                )
-                is_setter = (bg_mode, sigma_bg, omax) == (bg_mode0, sigma0, omax0)
+                components = self._selfcal_frozen(key, ch, t_idx, "components", sidecar=sidecar, settings=settings)
+                is_setter = components is None
+                if components is None:
+                    bg_mode0 = _fine_mode_below_p90(out)
+                    sigma0 = _bg_noise_sigma(out, bg_mode0)
+                    unmasked_p, masked_p = _interphase_masked_percentile(
+                        out, dyn_out_max_pct, self.selfcal_bright_k, self.selfcal_area_max
+                    )
+                    components = (bg_mode0, sigma0, masked_p * (1.0 + self.selfcal_headroom))
+                    self._selfcal_set(key, ch, "components", components, sidecar=sidecar, settings=settings)
+                bg_mode, sigma_bg, omax = components
                 cap = self.selfcal_black_point_frac * omax
 
                 def _omin_for_k(kk: float) -> float:
@@ -1537,7 +2183,7 @@ class ThreadedDenoiser:
                 if is_setter:  # this TP set the frozen recast — log it
                     drop = 100.0 * (1.0 - masked_p / max(unmasked_p, 1e-9))
                     print(
-                        f"[CP3 Runner] selfcal ch{ch} {key}: mode={bg_mode:.4f} sigma_bg={sigma_bg:.4f} "
+                        f"[CP3 Runner] selfcal ch{ch} {key} T{t_idx}: mode={bg_mode:.4f} sigma_bg={sigma_bg:.4f} "
                         f"P{dyn_out_max_pct} masked-drop {drop:.0f}% -> out_max={omax:.4f} "
                         f"out_min(k={self.selfcal_black_k})={use_out_min:.4f}"
                         + (f" sweep_k={list(self.selfcal_black_k_sweep)}" if self.selfcal_black_k_sweep else ""),
@@ -1558,42 +2204,283 @@ class ThreadedDenoiser:
             # Drop our reference (the saver thread keeps its own).
             del dn_out
 
-            # Progress update — include per-task timing breakdown so users
-            # can attribute slow runs to imread (slow share), eval (Blackwell
-            # cudnn / no bf16), or save_wait (zstd CPU bottleneck).
-            with self._progress_lock:
-                self._completed += 1
-                n = self._completed
-                total = self._total
-                last_imread_ms = self._last_imread_ns / 1e6
-                last_eval_ms = self._last_eval_ns / 1e6
-                last_save_wait_ms = self._last_save_wait_ns / 1e6
-            if n == 1 or n % 5 == 0 or (total > 0 and n == total):
-                elapsed = time.time() - self._start_time
-                rate = n / elapsed if elapsed > 0 else 0
-                submitted, completed, pending = self.saver.stats()
-                if total > 0:
-                    eta = (total - n) / rate if rate > 0 else 0
-                    progress = f"{n}/{total} ({100 * n // total}%)"
-                    eta_str = f", ETA {eta:.0f}s"
-                else:
-                    progress = f"{n}/?"
-                    eta_str = ""
-                print(
-                    f"[Progress] {progress} "
-                    f"T={t_idx} C={ch} | {rate:.1f} tp/s{eta_str} "
-                    f"| writes {completed}/{submitted} pending={pending} "
-                    f"| imread={last_imread_ms:.0f}ms eval={last_eval_ms:.0f}ms "
-                    f"save_wait={last_save_wait_ms:.0f}ms",
-                    flush=True,
-                )
-
+            self._report_progress(t_idx, ch)
             return 1
 
         except Exception as e:
             print(f"[ThreadedDenoiser] Error processing T={task.t_idx} C={task.channel}: {e}", flush=True)
             traceback.print_exc()
+            if mode == "selfcal":
+                self._selfcal_abandon(task.scene_key or str(task.output_path), task.channel, task.t_idx)
             return 0
+
+    def _report_progress(self, t_idx: int, ch: int) -> None:
+        """Progress line with the per-task timing breakdown, so users can attribute slow runs to
+        imread (slow share), eval (Blackwell cudnn / no bf16), or save_wait (zstd CPU bottleneck)."""
+        with self._progress_lock:
+            self._completed += 1
+            n = self._completed
+            total = self._total
+            last_imread_ms = self._last_imread_ns / 1e6
+            last_eval_ms = self._last_eval_ns / 1e6
+            last_save_wait_ms = self._last_save_wait_ns / 1e6
+        if n == 1 or n % 5 == 0 or (total > 0 and n == total):
+            elapsed = time.time() - self._start_time
+            rate = n / elapsed if elapsed > 0 else 0
+            submitted, completed, pending = self.saver.stats()
+            if total > 0:
+                eta = (total - n) / rate if rate > 0 else 0
+                progress = f"{n}/{total} ({100 * n // total}%)"
+                eta_str = f", ETA {eta:.0f}s"
+            else:
+                progress = f"{n}/?"
+                eta_str = ""
+            print(
+                f"[Progress] {progress} "
+                f"T={t_idx} C={ch} | {rate:.1f} tp/s{eta_str} "
+                f"| writes {completed}/{submitted} pending={pending} "
+                f"| imread={last_imread_ms:.0f}ms eval={last_eval_ms:.0f}ms "
+                f"save_wait={last_save_wait_ms:.0f}ms",
+                flush=True,
+            )
+
+    # ------------------------------------------------------------------ streaming
+    def _budget_bytes(self) -> int:
+        return int(self.host_ram_budget) or _host_ram_budget_bytes()
+
+    def _task_budget_bytes(self) -> int:
+        """A streamed task's share of the host-RAM budget: in-flight tasks hold their slabs at once."""
+        return max(1, self._budget_bytes() // max(1, self.max_workers))
+
+    def _fits_in_ram(self, n_voxels: int) -> bool:
+        """Whether in-RAM tasks of this size fit the budget: one per GPU slot evaluating at the full
+        working set, the rest of the in-flight tasks holding their input while they wait for a slot."""
+        evaluating = max(1, self.num_gpus)
+        waiting = max(0, self.max_workers - evaluating)
+        need = n_voxels * (evaluating * _INRAM_BYTES_PER_VOXEL + waiting * _QUEUED_BYTES_PER_VOXEL)
+        return need <= self._budget_bytes()
+
+    def _streamable(self, path) -> Any:
+        """A lazily read stack for a TIFF input that should stream, else None (the in-RAM path)."""
+        if self.stream_mode == "never":
+            return None
+        try:
+            stack = _open_zstack(path)
+        except Exception as exc:  # unreadable here: the in-RAM path reports it with imread's error
+            print(f"[CP3 Runner] {Path(path).name}: not streamable ({exc}); reading it whole", flush=True)
+            return None
+        n_voxels = int(np.prod(stack.shape, dtype=np.int64))
+        streams = (
+            stack.dtype in (np.uint8, np.uint16)
+            and stack.paged
+            and stack.shape[0] >= _STREAM_MIN_PLANES
+            and (self.stream_mode == "always" or not self._fits_in_ram(n_voxels))
+        )
+        if not streams:
+            stack.close()
+            return None
+        return stack
+
+    def _eval_plane_group(self, height: int, width: int, eval_mode: str) -> int:
+        """Planes per forward batch of the eval, so slab edges fall on batch edges."""
+        if eval_mode != "3d":
+            return 1
+        if self.gpu_tiler_batch > 0:
+            return self.gpu_tiler_plane_chunk
+        return _cp3_plane_group(height, width)
+
+    def _slab_planes(self, height: int, width: int, bytes_per_voxel: int, group: int = 1) -> int:
+        if self.stream_slab_planes > 0:
+            n = int(self.stream_slab_planes)
+        else:
+            n = self._task_budget_bytes() // max(1, height * width * bytes_per_voxel)
+        return max(group, (n // group) * group)
+
+    def _selfcal_peek(self, scene_key: str, ch: int, field: str, *, sidecar: Path, settings: dict):
+        """The frozen selfcal ``field`` if already known (or recorded by an earlier run), without waiting."""
+        with self._selfcal_cond:
+            entry = self._selfcal_cache.get((scene_key, ch))
+            if entry is None:
+                entry = _load_selfcal_recast(sidecar, ch, settings)
+                self._selfcal_cache[(scene_key, ch)] = entry
+            return entry.get(field)
+
+    def _process_streamed(self, task: DenoiseTask, stack, mode: str, eval_mode: str) -> None:
+        """Denoise one TIFF timepoint in z-slabs; writes exactly what the in-RAM path writes.
+
+        Input pass: the input statistics and per-slice p99 (raw_max) from uint16 slabs.
+        Eval pass: Cellpose on slabs aligned to its plane batches; the float32 result goes
+        to a scratch spill beside the output. Statistics passes over the spill: the output
+        tile levels, and for dynamic / the selfcal reference the recast endpoints. Last
+        pass: convert to uint16 and write.
+        """
+        t_idx, ch = task.t_idx, task.channel
+        params = task.rescale_params or {}
+        ch_raw_max, ch_out_min, ch_out_max, dyn_mult, dyn_out_min_pct, dyn_out_max_pct = _task_recast(params, mode, ch)
+        Z, Y, X = stack.shape
+        n_voxels = Z * Y * X
+        group = self._eval_plane_group(Y, X, eval_mode)
+        eval_planes = self._slab_planes(Y, X, _SLAB_EVAL_BYTES_PER_VOXEL, group)
+        pass_planes = self._slab_planes(Y, X, _SLAB_PASS_BYTES_PER_VOXEL)
+        print(
+            f"[CP3 Runner] T={t_idx} C={ch}: {Z}x{Y}x{X} streams in z-slabs "
+            f"(eval {eval_planes} planes in groups of {group}, passes {pass_planes} planes; "
+            f"task budget {self._task_budget_bytes() / 1e9:.1f} GB)",
+            flush=True,
+        )
+
+        # ---- input pass: what _update_input_stats takes from the whole float32 volume
+        t0 = time.perf_counter_ns()
+        in_rng = np.random.default_rng()
+        in_tiles = _TileLevels(Y, X, integer_dtype=stack.dtype)
+        in_sample = _StreamedSubsample(n_voxels, _FLOAT_STATS_PER_VOLUME_VALUES, in_rng)
+        slice_p99: list[np.ndarray] = []
+        vmin = vmax = None
+        for z0, z1 in _slab_bounds(Z, pass_planes):
+            raw = stack[z0:z1]
+            vol = raw.astype(np.float32, copy=False)
+            vmin = vol.min() if vmin is None else min(vmin, vol.min())
+            vmax = vol.max() if vmax is None else max(vmax, vol.max())
+            slice_p99.append(np.percentile(vol, 99, axis=(1, 2)))
+            in_tiles.add(raw)
+            in_sample.add(vol)
+            del raw, vol
+        per_slice = np.concatenate(slice_p99)
+        self._record_input_stats(ch, float(vmin), float(vmax), in_tiles.levels(), per_slice, in_sample.sample(), in_rng)
+        if task.raw_output_path:
+            _write_planes(
+                task.raw_output_path,
+                (stack[z].astype(np.float32).astype(np.uint16) for z in range(Z)),
+                (Z, Y, X),
+                self.compression,
+            )
+        imread_ns = time.perf_counter_ns() - t0
+
+        # ---- raw_max (selfcal: the position's reference timepoint measures it)
+        selfcal_key = task.scene_key or str(task.output_path)
+        sidecar = Path(task.output_path).parent / SELFCAL_SIDECAR
+        settings = self._selfcal_settings(params)
+        if mode in ("dynamic", "selfcal"):
+            raw_max = None
+            if mode == "selfcal":
+                raw_max = self._selfcal_frozen(selfcal_key, ch, t_idx, "raw_max", sidecar=sidecar, settings=settings)
+            if raw_max is None:
+                raw_max = dyn_mult * float(np.median(per_slice))
+                if mode == "selfcal":
+                    self._selfcal_set(selfcal_key, ch, "raw_max", raw_max, sidecar=sidecar, settings=settings)
+        else:
+            raw_max = float(ch_raw_max)
+
+        # ---- eval pass into the spill; the first pass of every whole-volume statistic
+        spill = _FloatSpill(task.output_path, (Z, Y, X), self.spill_dir)
+        try:
+            out_rng = np.random.default_rng()
+            out_tiles = _TileLevels(Y, X)
+            out_sample = _StreamedSubsample(n_voxels, _FLOAT_STATS_PER_VOLUME_VALUES, out_rng)
+            omin = omax = None
+            dynamic: _DynamicEndpoints | None = None
+            selfcal: _SelfcalComponents | None = None
+            if mode == "dynamic":
+                dynamic = _DynamicEndpoints(dyn_out_min_pct, dyn_out_max_pct)
+            elif mode == "selfcal" and (
+                self._selfcal_peek(selfcal_key, ch, "components", sidecar=sidecar, settings=settings) is None
+            ):
+                selfcal = _SelfcalComponents(
+                    dyn_out_max_pct, self.selfcal_bright_k, self.selfcal_area_max, self.selfcal_headroom
+                )
+            stats: _DenoisedStats | None = dynamic or selfcal
+            eval_ns = 0
+            for z0, z1 in _slab_bounds(Z, eval_planes):
+                rescaled, _ = self._rescale_input_constant(stack[z0:z1].astype(np.float32, copy=False), raw_max)
+                t1 = time.perf_counter_ns()
+                out = self._denoise_volume(rescaled, eval_mode, pre_normalized=True)
+                eval_ns += time.perf_counter_ns() - t1
+                del rescaled
+                out = np.asarray(out, dtype=np.float32)
+                if out.ndim == 2:
+                    out = out[np.newaxis]
+                if out.shape != (z1 - z0, Y, X):
+                    raise ValueError(f"denoise returned {out.shape} for a {(z1 - z0, Y, X)} slab")
+                spill.append(out)
+                out_tiles.add(out)
+                out_sample.add(out)
+                omin = out.min() if omin is None else np.minimum(omin, out.min())
+                omax = out.max() if omax is None else np.maximum(omax, out.max())
+                if stats is not None:
+                    stats.feed(out)
+                del out
+
+            # ---- whole-volume statistics from the spill (tile refinement rides the first pass)
+            out_tiles.want()
+            tiles_pending = out_tiles.needs_refine
+            done = stats is None or stats.advance()
+            while not done:
+                for slab in spill.slabs(pass_planes):
+                    stats.feed(slab)
+                    if tiles_pending:
+                        out_tiles.refine(slab)
+                if tiles_pending:
+                    out_tiles.end_refine()
+                    tiles_pending = False
+                done = stats.advance()
+
+            # ---- recast endpoints
+            sweep: list[tuple[float, float]] = []
+            if mode == "constant":
+                use_out_min, use_out_max = ch_out_min, ch_out_max
+            elif dynamic is not None:
+                use_out_min, use_out_max = dynamic.out_min, dynamic.out_max
+            else:
+                components = self._selfcal_frozen(
+                    selfcal_key, ch, t_idx, "components", sidecar=sidecar, settings=settings
+                )
+                is_setter = components is None
+                if components is None:
+                    if selfcal is None:
+                        raise RuntimeError("selfcal reference timepoint has no measured components")
+                    components = selfcal.components
+                    self._selfcal_set(selfcal_key, ch, "components", components, sidecar=sidecar, settings=settings)
+                bg_mode, sigma_bg, omax_k = components
+                cap = self.selfcal_black_point_frac * omax_k
+
+                def _omin_for_k(kk: float) -> float:
+                    return min(float(bg_mode) + float(kk) * float(sigma_bg), cap)
+
+                use_out_min, use_out_max = _omin_for_k(self.selfcal_black_k), omax_k
+                sweep = [(kk, _omin_for_k(kk)) for kk in self.selfcal_black_k_sweep]
+                if is_setter and selfcal is not None:
+                    drop = 100.0 * (1.0 - selfcal.masked / max(selfcal.unmasked, 1e-9))
+                    print(
+                        f"[CP3 Runner] selfcal ch{ch} {selfcal_key} T{t_idx}: mode={bg_mode:.4f} "
+                        f"sigma_bg={sigma_bg:.4f} P{dyn_out_max_pct} masked-drop {drop:.0f}% -> "
+                        f"out_max={omax_k:.4f} out_min(k={self.selfcal_black_k})={use_out_min:.4f}"
+                        + (f" sweep_k={list(self.selfcal_black_k_sweep)}" if self.selfcal_black_k_sweep else ""),
+                        flush=True,
+                    )
+
+            # ---- convert and write (finishes the tile refinement when no statistic needed a pass)
+            def _planes(lo, hi):
+                for slab in spill.slabs(pass_planes):
+                    if tiles_pending:
+                        out_tiles.refine(slab)
+                    yield from self._convert_float_to_uint16(slab, lo, hi)
+
+            t2 = time.perf_counter_ns()
+            for kk, k_min in sweep:
+                p_k = _sweep_output_path(task.output_path, kk)
+                p_k.parent.mkdir(parents=True, exist_ok=True)
+                _write_planes(p_k, _planes(k_min, use_out_max), (Z, Y, X), self.compression)
+                if tiles_pending:
+                    out_tiles.end_refine()
+                    tiles_pending = False
+            _write_planes(task.output_path, _planes(use_out_min, use_out_max), (Z, Y, X), self.compression)
+            if tiles_pending:
+                out_tiles.end_refine()
+            save_ns = time.perf_counter_ns() - t2
+            self._record_float_stats(ch, float(omin), float(omax), out_tiles.levels(), out_sample.sample(), out_rng)
+        finally:
+            spill.close()
+        self._record_task_timing(imread_ns, eval_ns, save_ns)
 
     def process_task_with_semaphore(
         self,
@@ -1650,6 +2537,8 @@ class ThreadedDenoiser:
 
         futures = []
         for task in tasks:
+            if mode == "selfcal":
+                self.register_selfcal_timepoint(task.scene_key or str(task.output_path), task.channel, task.t_idx)
             # Block if too many tasks in-flight (prevents OOM)
             semaphore.acquire()
             future = self.load_pool.submit(
@@ -1979,6 +2868,11 @@ def main():
     ap.add_argument("--selfcal_area_max", type=int, default=757)  # px (mag-adaptive; caller converts um^2)
     ap.add_argument("--selfcal_black_k", type=float, default=3.0)  # out_min = mode + k * bg-noise-sigma
     ap.add_argument("--selfcal_black_k_sweep", default="")  # comma list, e.g. "0,1,2,3,4": write per-k stacks
+    # Streaming a timepoint in z-slabs when its in-RAM working set does not fit (threaded TIFF inputs).
+    ap.add_argument("--stream", choices=["auto", "always", "never"], default="auto")
+    ap.add_argument("--host_ram_budget_gb", type=float, default=0.0)  # 0 = 60% of the RAM available at start
+    ap.add_argument("--spill_dir", default="")  # scratch folder for the float32 spill (default: beside the output)
+    ap.add_argument("--stream_slab_planes", type=int, default=0)  # 0 = sized from the budget
     # legacy constant parameters (deprecated, use per-channel)
     ap.add_argument("--raw_max", type=int, default=2000)
     ap.add_argument("--p99", type=int, default=8000)
@@ -2869,6 +3763,10 @@ def main():
                 if isinstance(args.selfcal_black_k_sweep, list)
                 else [float(x) for x in str(args.selfcal_black_k_sweep).split(",") if str(x).strip()]
             )
+            denoiser.stream_mode = args.stream  # pragma: no cover
+            denoiser.host_ram_budget = int(max(0.0, args.host_ram_budget_gb) * 1e9)  # pragma: no cover
+            denoiser.spill_dir = args.spill_dir or None  # pragma: no cover
+            denoiser.stream_slab_planes = max(0, int(args.stream_slab_planes))  # pragma: no cover
 
             try:
                 # Match the semaphore to the actual pool size so every worker
@@ -2947,6 +3845,8 @@ def main():
                                 scene_key=scene_key,
                             )
 
+                            if args.mode == "selfcal":
+                                denoiser.register_selfcal_timepoint(scene_key, ch, t_idx)
                             inflight_sem.acquire()
                             fut = denoiser.load_pool.submit(
                                 denoiser.process_task_with_semaphore,
@@ -3153,9 +4053,7 @@ def main():
                             saver.save_async(str(raw_out), vol.astype(np.uint16), compression=compression)
                             print(f"[CP3 Runner] queued raw save -> {raw_out}", flush=True)
                         else:
-                            imwrite(
-                                str(raw_out), vol.astype(np.uint16), compression=compression, metadata={"axes": "ZYX"}
-                            )
+                            _write_zyx(str(raw_out), vol.astype(np.uint16), compression)
                             print(f"[CP3 Runner] saved raw -> {raw_out}", flush=True)
 
                     # Get per-channel rescaling parameters
@@ -3316,7 +4214,7 @@ def main():
                         saver.save_async(str(out_path), dn_out.copy(), compression=compression)
                         print(f"[CP3 Runner] queued save -> {out_path}", flush=True)
                     else:
-                        imwrite(str(out_path), dn_out, compression=compression, metadata={"axes": "ZYX"})
+                        _write_zyx(str(out_path), dn_out, compression)
                         print(f"[CP3 Runner] saved denoised -> {out_path}", flush=True)
 
                     # free per-TP buffers to keep memory low

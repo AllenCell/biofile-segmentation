@@ -461,7 +461,12 @@ class TestProcessTimepointCpUnifiedGpuDevice:
 
 @pytest.mark.unit
 class TestProcessTimepointCpUnifiedTimingScene:
-    """Tests for _timing_scene derivation inside _process_timepoint_cp_unified."""
+    """Tests for _timing_scene derivation inside _process_timepoint_cp_unified.
+
+    They pass a real, all-disabled ``CPMeasureConfig``: a ``MagicMock`` config made
+    ``dataclasses.replace()`` raise, which these tests only survived because the function
+    used to swallow every exception (it now re-raises so the run can refuse to aggregate).
+    """
 
     def _make_fake_mask(self):
         """Return a minimal valid 3-D mask array."""
@@ -475,6 +480,7 @@ class TestProcessTimepointCpUnifiedTimingScene:
         from unittest.mock import MagicMock, patch
 
         from bfs2.features.batch_processor import _process_timepoint_cp_unified
+        from bfs2.features.cp_measure_wrapper import CPMeasureConfig
 
         fake_mask = self._make_fake_mask()
 
@@ -509,8 +515,8 @@ class TestProcessTimepointCpUnifiedTimingScene:
                 compartment_specs=compartment_specs,
                 channel_specs=channel_specs,
                 raw_dir=Path("/fake/raw"),
-                cp_config=MagicMock(),
-                cp_config_image_only=MagicMock(),
+                cp_config=CPMeasureConfig(),
+                cp_config_image_only=CPMeasureConfig(),
                 scene_id=scene_id,
                 neighbor_mask_by_tp={},
                 gpu_device=None,
@@ -543,6 +549,7 @@ class TestProcessTimepointCpUnifiedTimingScene:
         from unittest.mock import MagicMock, patch
 
         from bfs2.features.batch_processor import _process_timepoint_cp_unified
+        from bfs2.features.cp_measure_wrapper import CPMeasureConfig
 
         fake_mask = self._make_fake_mask()
         mask_call_count = {"n": 0}
@@ -577,8 +584,8 @@ class TestProcessTimepointCpUnifiedTimingScene:
                 compartment_specs=[{"masks_dir": Path("/fake"), "pattern": "*.tif", "label": "nuclei"}],
                 channel_specs=[{"idx": 0, "name": None}],
                 raw_dir=Path("/fake/raw"),
-                cp_config=MagicMock(),
-                cp_config_image_only=MagicMock(),
+                cp_config=CPMeasureConfig(),
+                cp_config_image_only=CPMeasureConfig(),
                 scene_id="default",
                 neighbor_mask_by_tp={},
                 gpu_device=None,
