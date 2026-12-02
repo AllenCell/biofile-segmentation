@@ -8,6 +8,14 @@ the `gpu` / `requires_cellpose` markers finally execute somewhere.
 This page covers registering a native Windows runner and a WSL2 Linux runner on
 the same machine, and the repository variables that switch CI over to them.
 
+!!! note "Current host (since 2026-11-26)"
+    One RTX 5090 (32 GB), 16 cores / 32 threads, 125 GB RAM, WSL distro
+    `Ubuntu-26.04`. Runners `bfs-5090-wsl`, `bfs-5090-wsl-2`, `bfs-5090-wsl-3`
+    (label `bfs-wsl`, in `~/actions-runner-wsl{,2,3}`) and `bfs-5090-win`
+    (label `bfs-win`, in `C:\actions-runner-win`). The previous host, a
+    64-thread, two-GPU Threadripper, is decommissioned; figures below that came
+    from it are marked as such.
+
 ## Why both, not just one
 
 An August 2026 billing snapshot (Aug 1–19) shows the split is close to even, so
@@ -157,29 +165,39 @@ wsl.exe -d Ubuntu --exec /bin/true
 
 Booting the distro is enough; systemd brings the runner up behind it.
 
-### Cap WSL's CPU and memory
+### CPU: worker count and per-worker threads
 
 `test.yml` runs Test (Linux) and Test (Windows) in parallel, so both runners are
-usually busy at once. Left alone they would each see all 32 cores and each spawn
-32 xdist workers.
+usually busy at once. The Linux suite uses `-n logical`, which reads
+`psutil.cpu_count(logical=True)` *inside* WSL — all 32 threads on the current
+host — and Windows uses `WINDOWS_PYTEST_WORKERS` (currently `8`).
+
+The bigger cost was not the worker count but the threads *inside* each worker:
+every worker's numpy/OpenMP/numba pools sized themselves to every CPU, so 32
+workers ran 11–21k native threads at load average 84–150. The two pytest steps
+now pin `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`,
+`NUMEXPR_NUM_THREADS` and `NUMBA_NUM_THREADS` to `1` (#947). Measured on this
+host with the exact Linux command from an ext4 checkout: 223 s → 170 s, load
+average 84–90 → 54.
+
+Do not cap the runner services with a systemd CPU quota to keep the desktop
+responsive — it slows CI, which is the opposite of the point. A `.wslconfig`
+`processors=` cap is an option, but it caps all of your own WSL work too:
 
 ```ini
-# %UserProfile%\.wslconfig
+# %UserProfile%\.wslconfig   (optional; requires `wsl --shutdown`)
 [wsl2]
 processors=16
-memory=48GB
 ```
 
-This is the tidiest fix available, because the suite uses `-n logical`, which
-reads `psutil.cpu_count(logical=True)` *inside* WSL. Capping the distro
-automatically caps the worker count — no workflow change needed. Windows has no
-equivalent knob, so cap that side with the `WINDOWS_PYTEST_WORKERS` variable —
-otherwise `logical` there reads the host's full CPU count (64 on this box) and
-xdist pins every core while the WSL runner works beside it.
-
 Memory, not cores, is the real ceiling for a 3D imaging suite: each xdist worker
-holds its own volumes. If you see OOM kills, lower `processors` before anything
+holds its own volumes. If you see OOM kills, reduce workers before anything
 else.
+
+!!! warning "Benchmark from ext4, never from `/mnt/c` or `/mnt/d`"
+    The same full suite took 845 s from a `/mnt/d` worktree and 223 s from an
+    ext4 one. The runner's `_work` directory is on ext4; a benchmark on a
+    Windows drive measures the 9p filesystem, not the change.
 
 ### CUDA inside WSL
 
@@ -188,10 +206,12 @@ the CUDA toolkit inside the distro if you need `nvcc`, but never install a Linux
 *display* driver there — it breaks the passthrough. Verify with `nvidia-smi`
 inside WSL before setting `LINUX_GPU_RUNNER`.
 
-Both cards are visible from both sides, and WSL2 shares the Windows GPU rather
-than passing a device through, so a WSL job and a Windows job hitting the same
-card contend for VRAM. The defaults pin them apart — `LINUX_GPU_DEVICES=0`,
-`WINDOWS_GPU_DEVICES=1`.
+WSL2 shares the Windows GPU rather than passing a device through, so a WSL job
+and a Windows job hitting the same card contend for VRAM. The defaults
+(`LINUX_GPU_DEVICES=0`, `WINDOWS_GPU_DEVICES=1`) assume a two-GPU host and pin
+the jobs apart. **On a single-GPU host set `WINDOWS_GPU_DEVICES=0`** — device
+`1` does not exist there, and the Windows GPU suite turns into silent skips.
+The current host has one GPU, so both GPU jobs share it.
 
 !!! warning "Never set a GPU devices variable to an empty string"
     `CUDA_VISIBLE_DEVICES=""` hides *every* device rather than none of them, so
@@ -242,7 +262,17 @@ variables if it will be down for a while.
 **Docker builds run self-hosted too.** `docker.yml` runs on `LINUX_RUNNER` (skipped when
 it is unset) and builds with `podman build --layers`, so its build cache is podman's local
 overlay store on the runner rather than `cache-to: type=gha`. The runner needs podman and
-substantial free disk.
+substantial free disk (the image is ~23 GB; the first cold build took 23.5 min).
+
+- **Podman on a fresh Ubuntu defines no unqualified-search registries**, so the
+  Dockerfile's `FROM nvidia/cuda:...` fails with `short-name ... did not resolve to an
+  alias`. Add `unqualified-search-registries = ["docker.io"]` to
+  `~/.config/containers/registries.conf` for the runner's user.
+- **Enable linger** (`sudo loginctl enable-linger $USER`). The runner service has no
+  login session, so `/run/user/<uid>` exists only while someone is logged in, and the
+  docker job's environment step fails otherwise.
+- **The models bundle is local**: `MODELS_SOURCE_DIR=/mnt/d/dev/bfs_models/models`,
+  cache `~/bfs2-models-cache` (built with `scripts/sync_models_cache.sh`).
 
 ## Provisioning gaps a fresh box will hit
 
@@ -251,11 +281,26 @@ ships a large amount of preinstalled state that a workstation does not, and each
 gap below produced a green-looking setup that failed on the first real job.
 All of these were hit provisioning this repository's own runners.
 
-**`pwsh` is not installed.** Test (Windows) and GPU Tests (Windows) both use
-`shell: pwsh`, which means PowerShell 7 — not the PowerShell 5.1 that ships with
-Windows. Without it every step fails immediately. Install it
-(`PowerShell-<ver>-win-x64.msi`, or `winget install Microsoft.PowerShell`) and
-restart the runner service so it picks up the new PATH.
+**`pwsh` is not installed for the service account.** Test (Windows) and GPU
+Tests (Windows) both use `shell: pwsh`, which means PowerShell 7 — not the
+PowerShell 5.1 that ships with Windows. Without it every step fails immediately.
+A Microsoft Store (or `.msixbundle`) install does not count: it is per-user, and
+`NETWORK SERVICE` cannot run it. PowerShell 7.7 ships no MSI, so unpack the
+`PowerShell-<ver>-win-x64.zip` release asset into `C:\Program Files\PowerShell\7`,
+add that directory to the machine PATH, and reboot (or restart the runner
+service) so the service picks up the new PATH.
+
+**Smart App Control blocks unsigned native modules.** A clean Windows 11 install
+enables it, and it refused CuPy's `core.cp313-win_amd64.pyd` with
+`An Application Control policy has blocked this file` — and would refuse any other
+unsigned `.pyd`, including this repository's own prebuilt wheels. Check
+`HKLM\SYSTEM\CurrentControlSet\Control\CI\Policy\VerifiedAndReputablePolicyState`
+(`1` = enforcing) and Code Integrity events 3033/3077. Turning it off is the only
+fix, and it cannot be turned back on without reinstalling Windows.
+
+**The Linux runner needs `libicu`.** `config.sh` stops with
+`Libicu's dependencies is missing for Dotnet Core 6.0`; on Ubuntu 26.04 the
+package is `libicu78`.
 
 **`setup-python` may not be able to install Python as a service account.** When
 the version is not already in the tool cache the action installs it, and on
@@ -323,8 +368,14 @@ The dependency set comes from `install/requirements/locked/py313-windows.txt`,
 installed with `--index-strategy unsafe-best-match` — the flag the lockfile was
 compiled with, recorded in its header but not embedded in the file. Without it
 `certifi` resolves only against the torch index and the solve fails. Pre-install
-the SHA-pinned prebuilt `mahotas` wheel first (no cp313 win_amd64 on PyPI);
-`centrosome` and `cupy-cuda13x` both have cp313 wheels upstream.
+the SHA-pinned prebuilt `mahotas` wheel first (no cp313 win_amd64 on PyPI), and the
+SHA-pinned `-pillow12` `centrosome` wheel (`install.ps1` has both pins): upstream
+`centrosome==1.3.4` declares `pillow<12` and conflicts with the locked pillow 13.
+Then add `cuda-toolkit[cublas,cudart,cufft,curand,cusolver,cusparse,nvrtc]==13.*`
+(`CUPY_CTK_HEADER_SPEC` in `install/bfs2_installer.py`): the Windows lock carries
+no CUDA headers, so without it CuPy imports but every kernel compile fails with
+`Failed to find CUDA headers`. Smoke-test the interpreter with a CuPy kernel, a
+torch `matmul` and a `bmm` before pointing `GPU_TEST_PYTHON_WINDOWS` at it.
 
 The job installs `bfs2` with `--no-deps`, so this interpreter must carry the
 *entire* dependency set, not just the CUDA stack.
@@ -339,9 +390,9 @@ those except `synchronize`. The draft-PR gate applies either way — it saves th
 workstation's time, not just GitHub's.
 
 Set `WINDOWS_PYTEST_WORKERS` once you see how the box behaves. `-n logical` reads
-all 64 logical CPUs on a workstation and pins every core, while the WSL runner is
-doing the same beside it; the Linux side needs no equivalent because
-`.wslconfig` already caps what `logical` sees.
+every logical CPU on the host and pins every core while the WSL runner is doing
+the same beside it. It was 16 on the 64-thread Threadripper; it is 8 on the
+current 32-thread host.
 
 ### Run more than one runner per machine
 
@@ -367,9 +418,9 @@ Two things to watch when adding them:
   makes each `PATH` lookup stat across the 9p filesystem). `svc.sh` only writes
   the systemd unit — it is not where this comes from, so re-installing the
   service does not fix a polluted `.path`.
-- More runners means more jobs at once, so re-check the CPU maths: WSL's
-  `processors=` plus `WINDOWS_PYTEST_WORKERS` should leave the host some
-  headroom.
+- More runners means more jobs at once, so re-check the CPU maths: the Linux
+  worker count (all logical CPUs WSL sees) plus `WINDOWS_PYTEST_WORKERS` is what
+  competes for the host.
 
 Removing the serialization only exposes whatever the next constraint is — here
 it was `needs: lint`, which had been hidden behind the queue.
