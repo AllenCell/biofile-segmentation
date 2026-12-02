@@ -479,6 +479,7 @@ def _segment_masks(
             min_size=min_size,
             channel_axis=channel_axis,
             gpu_device=gpu_device,
+            return_flows=False,
             **(cellpose_kwargs or {}),
         )
         return np.asarray(masks)

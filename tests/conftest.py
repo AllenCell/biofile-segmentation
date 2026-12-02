@@ -17,6 +17,27 @@ import tifffile
 
 
 @pytest.fixture(autouse=True)
+def _seg_memfix_off():
+    """Every test starts with no seg_memfix token in force (off = the unswitched segmentation path).
+
+    ``memfix.configure`` keeps a run's ``seg_memfix`` for the whole process, so a test that runs the
+    orchestrator with tokens would otherwise switch them on for every later test on the worker; and a
+    developer's own ``BFS_SEG_MEMFIX`` must not change what the suite tests. Tests opt in per test.
+
+    A private MonkeyPatch, not the ``monkeypatch`` fixture: an autouse request would set that fixture up
+    before every other one, so it would be torn down last -- a test's ``monkeypatch.chdir`` into a
+    temporary directory would then still be in force when that directory is removed, which Windows
+    refuses (WinError 32).
+    """
+    from bfs2.segmentation import memfix
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.delenv(memfix.ENV, raising=False)
+        mp.setattr(memfix, "_config", memfix._Config())
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _restore_main_module():
     """Put back the real ``__main__`` after each test.
 

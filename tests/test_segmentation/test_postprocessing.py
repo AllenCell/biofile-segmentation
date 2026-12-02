@@ -277,5 +277,79 @@ class TestFragmentFixingParameters:
         assert result_gpu is not None
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize("gpu_outcome", ["ok", "fails"])
+def test_filter_small_objects_gpu_frees_the_cupy_pool_after_the_gpu_pass(monkeypatch, gpu_outcome):
+    """seg_memfix alloc: the pool is freed after the GPU pass returns (or fails), when none of its arrays
+    is referenced."""
+    import sys
+
+    monkeypatch.setenv("BFS_SEG_MEMFIX", "alloc")
+
+    import bfs2.segmentation.postprocessing as post
+    from bfs2.utils import xp
+
+    mask = np.zeros((6, 20, 20), dtype=np.uint16)
+    mask[1:5, 2:12, 2:12] = 1
+    mask[1, 15:17, 15:17] = 2
+    events: list[str] = []
+
+    def _gpu(masks, min_z_slices, min_volume):
+        events.append("gpu")
+        if gpu_outcome == "fails":
+            raise RuntimeError("out of memory")
+        return post._filter_small_objects_cpu_impl(masks, min_z_slices, min_volume)
+
+    monkeypatch.setitem(sys.modules, "cupy", object())
+    monkeypatch.setattr(post, "_filter_small_objects_gpu_impl", _gpu)
+    monkeypatch.setattr(xp, "free_gpu_memory", lambda full=False: events.append(f"free(full={full})"))
+    result = post.filter_small_objects_gpu(mask, min_z_slices=2, min_volume=10, use_gpu=True)
+    assert events == ["gpu", "free(full=True)"]
+    assert np.array_equal(result, post._filter_small_objects_cpu_impl(mask, 2, 10))
+
+
+@pytest.mark.unit
+def test_filter_small_objects_gpu_without_alloc_leaves_the_pool_to_the_gpu_pass(monkeypatch):
+    """seg_memfix alloc off: no pool free after the GPU pass (the old in-pass free_all_blocks stays)."""
+    import sys
+
+    import bfs2.segmentation.postprocessing as post
+    from bfs2.utils import xp
+
+    mask = np.zeros((6, 20, 20), dtype=np.uint16)
+    mask[1:5, 2:12, 2:12] = 1
+    events: list[str] = []
+    monkeypatch.setitem(sys.modules, "cupy", object())
+    monkeypatch.setattr(
+        post, "_filter_small_objects_gpu_impl", lambda m, z, v: post._filter_small_objects_cpu_impl(m, z, v)
+    )
+    monkeypatch.setattr(xp, "free_gpu_memory", lambda full=False: events.append("free"))
+    result = post.filter_small_objects_gpu(mask, min_z_slices=2, min_volume=10, use_gpu=True)
+    assert events == []
+    assert np.array_equal(result, post._filter_small_objects_cpu_impl(mask, 2, 10))
+
+
+@pytest.mark.unit
+def test_filter_small_objects_gpu_survives_a_failing_pool_free(monkeypatch):
+    """seg_memfix alloc: a broken CUDA runtime at the pool free must not take away the CPU fallback."""
+    import sys
+
+    monkeypatch.setenv("BFS_SEG_MEMFIX", "alloc")
+
+    import bfs2.segmentation.postprocessing as post
+    from bfs2.utils import xp
+
+    def _broken(full=False):
+        raise RuntimeError("cudaErrorLaunchFailure")
+
+    mask = np.zeros((6, 20, 20), dtype=np.uint16)
+    mask[1:5, 2:12, 2:12] = 1
+    monkeypatch.setitem(sys.modules, "cupy", object())
+    monkeypatch.setattr(post, "_filter_small_objects_gpu_impl", lambda *a: (_ for _ in ()).throw(RuntimeError("oom")))
+    monkeypatch.setattr(xp, "free_gpu_memory", _broken)
+    result = post.filter_small_objects_gpu(mask, min_z_slices=2, min_volume=10, use_gpu=True)
+    assert np.array_equal(result, post._filter_small_objects_cpu_impl(mask, 2, 10))
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

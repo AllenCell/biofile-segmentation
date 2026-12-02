@@ -13,7 +13,10 @@ import threading
 
 import numpy as np
 
+from bfs2.segmentation import blockwise_dynamics, memfix
+from bfs2.segmentation.cellpose_eval import lean_eval_supported, run_cellpose_eval
 from bfs2.utils.gpu_scheduler import bind_gpu_device
+from bfs2.utils.torch_memory import release_torch_cuda_cache
 
 logger = logging.getLogger(__name__)
 
@@ -133,6 +136,25 @@ def enable_cellpose_verbose_logging():
             logger.warning(f"Could not enable Cellpose verbose logging: {e}")
 
 
+def _use_lean_eval(model, return_flows: bool, normalize) -> bool:
+    """Segment through ``run_cellpose_eval``: masks only, seg_memfix ``lean`` in force, a plain Cellpose model.
+
+    ``lean`` requested for a model it cannot take (a wrapper, another Cellpose, a dict
+    ``normalize``) runs ``model.eval`` instead, and says so: the ``band`` and ``block`` tokens
+    ride on this path.
+    """
+    if return_flows or not memfix.enabled("lean"):
+        return False
+    if isinstance(normalize, bool) and lean_eval_supported(model):
+        return True
+    logger.warning(
+        f"seg_memfix {','.join(sorted(memfix.tokens()))}: the lean Cellpose evaluation needs a plain "
+        f"CellposeModel and a boolean normalize (got {type(model).__name__}, normalize={type(normalize).__name__}); "
+        "segmenting through model.eval (the band token needs the lean evaluation)"
+    )
+    return False
+
+
 def eval_3d_flows(
     model,
     volume: np.ndarray,
@@ -146,6 +168,7 @@ def eval_3d_flows(
     normalize: bool = True,
     niter: int = 0,
     gpu_device: int | None = None,
+    return_flows: bool = True,
 ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
     """
     Run Cellpose 3D flows segmentation.
@@ -180,15 +203,22 @@ def eval_3d_flows(
     niter : int, optional
         Number of iterations for flow dynamics (default: 0 = auto, scaled by diameter).
         Higher values can improve segmentation quality but increase runtime.
+    return_flows : bool, optional
+        Return Cellpose's ``flows`` and ``styles`` (default: True). With seg_memfix
+        ``lean`` (:mod:`bfs2.segmentation.memfix`), False returns ``(masks, None, None)``
+        and, for a plain Cellpose 4.2.1.1 model, segments through
+        :func:`bfs2.segmentation.cellpose_eval.run_cellpose_eval`: the same masks without
+        building the flow picture or holding flow buffers past their last use. Without
+        ``lean`` it changes nothing.
 
     Returns
     -------
     masks : np.ndarray
         Segmentation masks (Z,Y,X)
     flows : np.ndarray or None
-        Flow fields (can be deleted to save memory)
+        Flow fields (can be deleted to save memory); None when ``return_flows`` is False
     styles : np.ndarray or None
-        Style vectors (can be deleted to save memory)
+        Style vectors (can be deleted to save memory); None when ``return_flows`` is False
 
     Notes
     -----
@@ -238,8 +268,34 @@ def eval_3d_flows(
             f"anisotropy={anisotropy}, channel_axis={channel_axis}, normalize={normalize}"
         )
 
+        lean = _use_lean_eval(model, return_flows, normalize)
+        # seg_memfix "block" on the model.eval path: the same masks from Cellpose's flows, with
+        # bounded dynamics memory (with "lean", run_cellpose_eval runs the block engine itself).
+        spatial = [n for axis, n in enumerate(volume.shape) if axis != channel_axis]
+        use_blockwise = not lean and min(spatial) >= 2 and blockwise_dynamics.enabled()
         with bind_gpu_device(gpu_device):
-            if channel_axis is not None:
+            if lean:
+                logger.info(
+                    f"Running {'MULTICHANNEL' if channel_axis is not None else 'SINGLE-CHANNEL'} 3D segmentation "
+                    f"(channel_axis={channel_axis}, masks only)"
+                )
+                masks = run_cellpose_eval(
+                    model,
+                    volume,
+                    batch_size=batch_size,
+                    channel_axis=channel_axis,
+                    z_axis=0,
+                    normalize=normalize,
+                    flow_threshold=flow_threshold,
+                    cellprob_threshold=cellprob_threshold,
+                    do_3D=True,
+                    anisotropy=anisotropy,
+                    flow3D_smooth=flow3D_smooth,
+                    min_size=min_size,
+                    niter=niter,
+                )
+                flows = styles = None
+            elif channel_axis is not None:
                 # Multichannel 4D input (Z,C,Y,X)
                 # Cellpose 4+ expects: channel 0 = cyto, channel 1 = nuclei
                 # The 'channels' parameter is deprecated in v4.0.1+; just use channel_axis
@@ -257,6 +313,7 @@ def eval_3d_flows(
                     anisotropy=anisotropy,
                     min_size=min_size,
                     niter=niter,
+                    compute_masks=not use_blockwise,
                 )
             else:
                 # Single-channel 3D input (Z,Y,X)
@@ -274,7 +331,16 @@ def eval_3d_flows(
                     anisotropy=anisotropy,
                     min_size=min_size,
                     niter=niter,
+                    compute_masks=not use_blockwise,
                 )
+            if use_blockwise:
+                masks = blockwise_dynamics.compute_masks_from_eval_flows(
+                    model, flows, niter=niter, cellprob_threshold=cellprob_threshold, min_size=min_size
+                )
+            if not return_flows and memfix.enabled("lean"):
+                flows = styles = None
+            if memfix.enabled("alloc"):
+                release_torch_cuda_cache()
 
         logger.info(f"3D flows segmentation complete. Found {masks.max()} objects")
         return masks, flows, styles
@@ -297,6 +363,7 @@ def eval_2d_stitched(
     normalize: bool = True,
     niter: int = 0,
     gpu_device: int | None = None,
+    return_flows: bool = True,
 ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
     """
     Run Cellpose 2D+stitching segmentation.
@@ -328,15 +395,19 @@ def eval_2d_stitched(
     niter : int, optional
         Number of iterations for flow dynamics (default: 0 = auto, scaled by diameter).
         Higher values can improve segmentation quality but increase runtime.
+    return_flows : bool, optional
+        Return Cellpose's ``flows`` and ``styles`` (default: True). With seg_memfix ``lean``,
+        False returns ``(masks, None, None)`` without building the flow picture (see
+        ``eval_3d_flows``); without it, it changes nothing.
 
     Returns
     -------
     masks : np.ndarray
         Segmentation masks (Z,Y,X)
     flows : np.ndarray or None
-        Flow fields
+        Flow fields; None when ``return_flows`` is False
     styles : np.ndarray or None
-        Style vectors
+        Style vectors; None when ``return_flows`` is False
 
     Notes
     -----
@@ -373,7 +444,25 @@ def eval_2d_stitched(
         )
 
         with bind_gpu_device(gpu_device):
-            if channel_axis is not None:
+            if _use_lean_eval(model, return_flows, normalize):
+                logger.info(f"Running 2D+stitching (channel_axis={channel_axis}, masks only)")
+                masks = run_cellpose_eval(
+                    model,
+                    volume,
+                    batch_size=batch_size,
+                    channel_axis=channel_axis,
+                    z_axis=z_axis,
+                    normalize=normalize,
+                    flow_threshold=flow_threshold,
+                    cellprob_threshold=cellprob_threshold,
+                    do_3D=False,
+                    anisotropy=anisotropy,
+                    stitch_threshold=stitch_threshold,
+                    min_size=min_size,
+                    niter=niter,
+                )
+                flows = styles = None
+            elif channel_axis is not None:
                 # Multichannel 4D input (Z,C,Y,X)
                 # Cellpose 4+ expects: channel 0 = cyto, channel 1 = nuclei
                 # The 'channels' parameter is deprecated in v4.0.1+; just use channel_axis
@@ -409,6 +498,10 @@ def eval_2d_stitched(
                     min_size=min_size,
                     niter=niter,
                 )
+            if not return_flows and memfix.enabled("lean"):
+                flows = styles = None
+            if memfix.enabled("alloc"):
+                release_torch_cuda_cache()
 
         logger.info(f"2D+stitching segmentation complete. Found {masks.max()} objects")
         return masks, flows, styles

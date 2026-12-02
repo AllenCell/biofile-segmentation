@@ -17,7 +17,9 @@ import pandas as pd
 import pytest
 
 from bfs2.cli import (
+    _batch_params_csv,
     _batch_scene_selection,
+    _launches_segmentation,
     _needs_cublas_warmup,
     _write_crops_to_source_filelist,
     _write_processed_filelist,
@@ -36,6 +38,84 @@ class TestNeedsCublasWarmup:
 
     def test_detects_subcommand_anywhere_in_argv(self):
         assert _needs_cublas_warmup(["--gpu", "batch", "p.csv"]) is True
+
+
+@pytest.mark.unit
+class TestLaunchesSegmentation:
+    """main() sets PyTorch's expandable segments for these, before the cuBLAS warmup initialises CUDA."""
+
+    @pytest.mark.parametrize("sub", ["batch", "pipeline", "segment"])
+    def test_true_for_segmenting_subcommands(self, sub):
+        assert _launches_segmentation([sub, "params.csv"]) is True
+
+    @pytest.mark.parametrize("argv", [["train"], ["preprocess"], ["track"], ["--help"], []])
+    def test_false_for_other_commands(self, argv):
+        assert _launches_segmentation(argv) is False
+
+    @pytest.mark.parametrize(
+        "memfix,expected", [("alloc", ["alloc_conf", "warmup", "dispatch"]), ("", ["warmup", "dispatch"])]
+    )
+    def test_main_sets_expandable_segments_before_the_cublas_warmup(self, monkeypatch, memfix, expected):
+        """seg_memfix alloc (from BFS_SEG_MEMFIX: the CSV is not read yet); without it main() leaves the env alone."""
+        import sys
+
+        import bfs2.cli as cli
+        import bfs2.cli_entry as cli_entry
+        from bfs2.utils import torch_memory
+
+        order: list[str] = []
+        monkeypatch.setenv("BFS_SEG_MEMFIX", memfix)
+        monkeypatch.setattr(sys, "argv", ["bfs", "segment", "params.csv"])
+        monkeypatch.setattr(torch_memory, "ensure_expandable_segments", lambda: order.append("alloc_conf"))
+        monkeypatch.setattr(cli, "_needs_cublas_warmup", lambda _argv: order.append("warmup") or False)
+        monkeypatch.setattr(cli_entry, "main", lambda: order.append("dispatch"))
+        monkeypatch.setattr(cli, "_install_signal_handlers", lambda: None)
+        from bfs2.utils import console_guard
+
+        monkeypatch.setattr(console_guard, "install_console_guards", lambda: {})
+        cli.main()
+        assert order == expected
+
+    @pytest.mark.parametrize(
+        "argv,expected",
+        [
+            (["batch", "p.csv", "d.csv"], "p.csv"),
+            (["--verbose", "batch", "p.csv", "d.csv"], "p.csv"),
+            (["batch", "--params_csv", "p.csv", "--dataset_csv", "d.csv"], "p.csv"),
+            (["batch", "--dataset-csv=d.csv", "--params-csv=p.csv"], "p.csv"),
+            (["batch", "--stages=segment"], None),
+            (["batch"], None),
+            (["segment", "p.csv"], None),
+        ],
+    )
+    def test_batch_params_csv_finds_the_params_argument(self, argv, expected):
+        assert _batch_params_csv(argv) == expected
+
+    @pytest.mark.parametrize(
+        "csv_token,expected", [("alloc", ["alloc_conf", "warmup", "dispatch"]), ("", ["warmup", "dispatch"])]
+    )
+    def test_main_reads_the_batch_csv_token_before_the_cublas_warmup(self, monkeypatch, tmp_path, csv_token, expected):
+        """bfs batch: seg_memfix from the params CSV turns on expandable segments before CUDA is initialised."""
+        import sys
+
+        import bfs2.cli as cli
+        import bfs2.cli_entry as cli_entry
+        from bfs2.segmentation import memfix
+        from bfs2.utils import console_guard, torch_memory
+
+        params = tmp_path / "processing_parameters.csv"
+        params.write_text(f"Parameter,Value,Stage,Description\nseg_memfix,{csv_token},segment,\n")
+        order: list[str] = []
+        monkeypatch.delenv("BFS_SEG_MEMFIX", raising=False)
+        monkeypatch.setattr(memfix, "_config", memfix._config)  # restored after the test
+        monkeypatch.setattr(sys, "argv", ["bfs", "batch", str(params), str(tmp_path / "data.csv")])
+        monkeypatch.setattr(torch_memory, "ensure_expandable_segments", lambda: order.append("alloc_conf"))
+        monkeypatch.setattr(cli, "_needs_cublas_warmup", lambda _argv: order.append("warmup") or False)
+        monkeypatch.setattr(cli_entry, "main", lambda: order.append("dispatch"))
+        monkeypatch.setattr(cli, "_install_signal_handlers", lambda: None)
+        monkeypatch.setattr(console_guard, "install_console_guards", lambda: {})
+        cli.main()
+        assert order == expected
 
 
 @pytest.mark.unit

@@ -7,6 +7,7 @@ composite image generation for multi-channel workflows.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import math
@@ -14,6 +15,7 @@ import os
 import re
 import threading
 import time
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -41,9 +43,13 @@ if TYPE_CHECKING:
 
 from bfs2.config.params_io import get_param
 from bfs2.types.requests import BOUNDARY_MODES, as_literal
+from bfs2.utils.order_stats import exact_percentiles
 from bfs2.utils.path_utils import safe_path_exists, win_safe_path
 from bfs2.utils.timer import performance_timer
+from bfs2.utils.torch_memory import ensure_expandable_segments
+from bfs2.utils.xp import free_gpu_memory
 
+from . import memfix, ooc
 from .cellpose_wrapper import eval_2d_stitched, eval_3d_flows
 from .channel_utils import (
     create_composite_image,
@@ -1094,33 +1100,8 @@ def find_all_input_files(
     return []
 
 
-def resize_volume(volume: np.ndarray, factor: int) -> np.ndarray:
-    """
-    Downsample volume by integer factor using simple slicing with edge padding.
-
-    This matches the v18 implementation for perfect reversibility.
-
-    Parameters
-    ----------
-    volume : np.ndarray
-        Input 3D volume (Z, Y, X)
-    factor : int
-        Downsampling factor (e.g., 2 for 2x downsampling)
-
-    Returns
-    -------
-    resized : np.ndarray
-        Downsampled volume
-
-    Notes
-    -----
-    - Pads volume to multiples of factor using edge mode
-    - Downsamples by slicing: volume[::factor, ::factor, ::factor]
-    - Preserves dtype for perfect upsampling later
-    """
-    if factor == 1:
-        return volume
-
+def _resize_volume_padded(volume: np.ndarray, factor: int) -> np.ndarray:
+    """resize_volume without seg_memfix ``input``: edge-pad to multiples of ``factor``, then slice."""
     # For single Z-slice (2D promoted to 3D), only downsample Y,X
     if volume.shape[0] == 1:
         y_target = math.ceil(volume.shape[1] / factor) * factor
@@ -1162,6 +1143,68 @@ def resize_volume(volume: np.ndarray, factor: int) -> np.ndarray:
     return resized
 
 
+def _stretch_percentiles(
+    volume: np.ndarray, p_low: float, p_high: float, plane_mask: np.ndarray | None = None
+) -> tuple[float, float]:
+    """``np.percentile`` of ``volume`` (or of its ``plane_mask`` pixels in every plane) at both ends.
+
+    With seg_memfix ``pct`` the same values come from exact streaming order statistics,
+    without gathering the pixels or copying them again per percentile.
+    """
+    if memfix.enabled("pct"):
+        low, high = exact_percentiles(volume, (p_low, p_high), plane_mask=plane_mask)
+        return float(low), float(high)
+    data = volume if plane_mask is None else volume[:, plane_mask]
+    return float(np.percentile(data, p_low)), float(np.percentile(data, p_high))
+
+
+def resize_volume(volume: np.ndarray, factor: int) -> np.ndarray:
+    """
+    Downsample volume by integer factor using simple slicing.
+
+    This matches the v18 implementation for perfect reversibility.
+
+    Parameters
+    ----------
+    volume : np.ndarray
+        Input 3D volume (Z, Y, X)
+    factor : int
+        Downsampling factor (e.g., 2 for 2x downsampling)
+
+    Returns
+    -------
+    resized : np.ndarray
+        Downsampled volume
+
+    Notes
+    -----
+    - Downsamples by slicing: volume[::factor, ::factor, ::factor], giving
+      ceil(n / factor) samples per axis
+    - Preserves dtype for perfect upsampling later
+
+    By default every axis is edge-padded to a multiple of ``factor`` first and the result
+    is a view of that array. With seg_memfix ``input`` the input is sliced directly into
+    a C-contiguous copy: the samples are taken at ``0, factor, ..., (ceil(n / factor) - 1)
+    * factor``, all below ``n``, so the padding was never sampled. That gives the same
+    array without copying the whole volume, and the full-resolution input can be freed
+    once the caller drops it.
+    """
+    if factor == 1:
+        return volume
+    if not memfix.enabled("input"):
+        return _resize_volume_padded(volume, factor)
+
+    # For single Z-slice (2D promoted to 3D), only downsample Y,X
+    if volume.shape[0] == 1:
+        resized = volume[:, ::factor, ::factor].copy()
+        logger.info(f"Downsampled 2D volume by {factor}x (YX only): {volume.shape} -> {resized.shape}")
+        return resized
+
+    resized = volume[::factor, ::factor, ::factor].copy()
+    logger.info(f"Downsampled volume by {factor}x: {volume.shape} -> {resized.shape} ({resized.nbytes / 1e6:.1f}MB)")
+    return resized
+
+
 def _load_volume_3d(path: str | Path) -> np.ndarray:
     """Load a single-channel image file as a 3D (Z, Y, X) numpy volume.
 
@@ -1182,12 +1225,20 @@ def _load_volume_3d(path: str | Path) -> np.ndarray:
             with RemoteND2Reader(str(path)) as reader:
                 volume = reader.read_zstack(t=0, c=0, s=0)
         elif Path(path).suffix.lower() in (".tif", ".tiff"):
-            # Force the tifffile reader for plain TIFFs so bioio does not first
-            # probe bioio-ome-tiff, which fails to XML-parse tifffile's shaped-JSON
-            # ImageDescription and logs a noisy per-file warning before falling back.
-            import bioio_tifffile
+            if memfix.enabled("read"):
+                # read_tiff_volume is tifffile.imread for this file (series 0), read by several
+                # threads when the planes are strip-stored; BioImage(reader=bioio_tifffile) gives
+                # the same array through one handle.
+                from bfs2.tracking.file_utils import read_tiff_volume
 
-            volume = BioImage(str(path), reader=bioio_tifffile.Reader).data
+                volume = read_tiff_volume(path)
+            else:
+                # Force the tifffile reader for plain TIFFs so bioio does not first
+                # probe bioio-ome-tiff, which fails to XML-parse tifffile's shaped-JSON
+                # ImageDescription and logs a noisy per-file warning before falling back.
+                import bioio_tifffile
+
+                volume = BioImage(str(path), reader=bioio_tifffile.Reader).data
         else:
             volume = BioImage(str(path)).data
     except Exception as bio_error:
@@ -1209,6 +1260,65 @@ def _load_volume_3d(path: str | Path) -> np.ndarray:
         )
 
     return volume
+
+
+#: Source z-planes per slab on the CPU (the output slab is ``factor**3`` times one source slab).
+_UPSAMPLE_CPU_SLAB_PLANES = 16
+#: Bytes one GPU slab may hold, relative to its output: the source slab and the z-, y- and x-repeats
+#: (1/f**3 + 1/f**2 + 1/f + 1) plus the contiguous copy taken for the host transfer.
+_UPSAMPLE_GPU_SLAB_COST = 3.0
+#: Share of the free device memory (driver free + CuPy pool free blocks) a slab may use.
+_UPSAMPLE_GPU_FREE_FRACTION = 0.5
+
+
+def _upsample_into(xp, masks: np.ndarray, target_shape: tuple, factor: int, slab_planes: int, to_host) -> np.ndarray:
+    """``upsample_masks``' repeat-and-crop, one z-slab of the output at a time, into one host array.
+
+    Output plane ``z`` takes source plane ``z // factor`` (and y, x alike), so the planes of a slab
+    that starts at a multiple of ``factor`` are exactly the repeat of the source planes
+    ``z0 // factor`` up to ``ceil(z1 / factor)``, cropped to the slab. ``slab_planes`` is a multiple
+    of ``factor``. The output shape is the whole-volume result's: ``min(target, source * factor)``.
+    """
+    shape = tuple(min(int(t), int(m) * factor) for t, m in zip(target_shape, masks.shape, strict=True))
+    out = np.empty(shape, dtype=masks.dtype)
+    for z0 in range(0, shape[0], slab_planes):
+        z1 = min(shape[0], z0 + slab_planes)
+        src = xp.asarray(masks[z0 // factor : -(-z1 // factor)])
+        up = xp.repeat(xp.repeat(xp.repeat(src, factor, axis=0), factor, axis=1), factor, axis=2)
+        out[z0:z1] = to_host(up[: z1 - z0, : shape[1], : shape[2]])
+        del src, up
+    return out
+
+
+def _upsample_masks_gpu_slabs(cp, masks: np.ndarray, target_shape: tuple, factor: int) -> np.ndarray:
+    """seg_memfix ``upsample``: the GPU upsample in z-slabs sized from free device memory.
+
+    The device holds one slab (its source planes and their repeats), never the whole output, so the
+    stage no longer fails on volumes whose upsampled mask exceeds the GPU. Values are those of the
+    whole-volume repeat. Raises ``MemoryError`` when not even ``factor`` output planes fit, which
+    sends ``upsample_masks`` to its CPU fallback.
+    """
+    pool = cp.get_default_memory_pool()
+    free = cp.cuda.Device().mem_info[0] + pool.free_bytes()
+    if limit := pool.get_limit():  # CUPY_GPU_MEMORY_LIMIT / set_limit caps the pool below the device
+        free = min(free, limit - pool.used_bytes())
+    plane = min(int(target_shape[1]), masks.shape[1] * factor) * min(int(target_shape[2]), masks.shape[2] * factor)
+    plane_bytes = plane * masks.dtype.itemsize
+    planes = int(_UPSAMPLE_GPU_FREE_FRACTION * free // (_UPSAMPLE_GPU_SLAB_COST * plane_bytes)) // factor * factor
+    if planes < factor:
+        raise MemoryError(
+            f"GPU upsample: {free / 2**30:.1f} GiB free cannot hold {factor} output planes "
+            f"({_UPSAMPLE_GPU_SLAB_COST * factor * plane_bytes / 2**30:.1f} GiB)"
+        )
+    try:
+        out = _upsample_into(cp, masks, target_shape, factor, planes, cp.asnumpy)
+    finally:
+        pool.free_all_blocks()
+    logger.info(
+        f"Upsampled masks by {factor}x on the GPU in {-(-out.shape[0] // planes)} slab(s) of {planes} planes: "
+        f"{masks.shape} -> {out.shape}"
+    )
+    return out
 
 
 def upsample_masks(masks: np.ndarray, target_shape: tuple, factor: int) -> np.ndarray:
@@ -1235,6 +1345,7 @@ def upsample_masks(masks: np.ndarray, target_shape: tuple, factor: int) -> np.nd
     """
     if factor == 1:
         return masks
+    slabbed = memfix.enabled("upsample")
 
     # GPU-accelerated upsampling when CuPy is available (large O(8V) operation)
     try:
@@ -1243,6 +1354,8 @@ def upsample_masks(masks: np.ndarray, target_shape: tuple, factor: int) -> np.nd
         if HAS_CUPY:
             import cupy as cp
 
+            if slabbed:
+                return _upsample_masks_gpu_slabs(cp, masks, target_shape, factor)
             masks_gpu = None  # pragma: no cover
             upsampled = None  # pragma: no cover
             try:  # pragma: no cover
@@ -1270,6 +1383,10 @@ def upsample_masks(masks: np.ndarray, target_shape: tuple, factor: int) -> np.nd
         logger.warning(f"GPU upsample failed ({_e}); falling back to CPU")
 
     # CPU fallback
+    if slabbed:
+        out = _upsample_into(np, masks, target_shape, factor, _UPSAMPLE_CPU_SLAB_PLANES * factor, np.asarray)
+        logger.info(f"Upsampled masks by {factor}x slab-wise on the CPU: {masks.shape} -> {out.shape}")
+        return out
     upsampled = np.repeat(np.repeat(np.repeat(masks, factor, axis=0), factor, axis=1), factor, axis=2)
     upsampled = upsampled[: target_shape[0], : target_shape[1], : target_shape[2]]
 
@@ -2040,8 +2157,7 @@ def visualize_roi(
         stats_volume = roi_subvolume if roi_subvolume is not None else volume
         stats_source = "ROI subvolume" if roi_subvolume is not None else "full volume"
 
-        volume_p_low = float(np.percentile(stats_volume, percentile_low))
-        volume_p_high = float(np.percentile(stats_volume, percentile_high))
+        volume_p_low, volume_p_high = _stretch_percentiles(stats_volume, percentile_low, percentile_high)
 
         # Ensure reasonable range
         if volume_p_high <= volume_p_low:
@@ -2297,6 +2413,228 @@ def _run_merge_detection_and_resegmentation(
     return nuclei_masks
 
 
+def _output_stems(
+    raw_path: str | Path, nuclei_input_path: Path, cyto_input_path: Path | None
+) -> tuple[str, str | None]:
+    """Mask filename stems: each input's stem with the scene of a scene folder, channel and timepoint kept."""
+    raw_path_obj = Path(raw_path)
+    scene_folder_name = raw_path_obj.name if raw_path_obj.is_dir() else raw_path_obj.stem
+    scene_match = re.search(r"_[Ss](\d+)$", scene_folder_name)
+
+    def stem_of(path: Path) -> str:
+        stem_raw = path.stem
+        channel_match = re.search(r"(_C\d+)(?:_T\d+)?$", stem_raw)
+        channel_suffix = channel_match.group(1) if channel_match else ""
+        tp_match = re.search(r"(_T\d+)$", stem_raw)
+        timepoint_suffix = tp_match.group(1) if tp_match else ""
+        stem = re.sub(r"(_C\d+(_T\d+)?|_T\d+)$", "", stem_raw)
+        if scene_match and not re.search(r"_[Ss]\d+", stem):
+            stem = stem + scene_match.group(0)
+        return stem + channel_suffix + timepoint_suffix
+
+    return stem_of(nuclei_input_path), (stem_of(cyto_input_path) if cyto_input_path is not None else None)
+
+
+def _mask_metadata_name(raw_path: str | Path, source_path: Path | None) -> tuple[Path, str]:
+    """The (scene folder, base name) run_segmentation saves a compartment's mask metadata under."""
+    raw_path_obj = Path(raw_path)
+    scene_folder_name = raw_path_obj.name if raw_path_obj.is_dir() else raw_path_obj.stem
+    if source_path:
+        raw_stem = source_path.stem
+        channel_match = re.search(r"(_C\d+)(?:_T\d+)?$", raw_stem)
+        channel_suffix = channel_match.group(1) if channel_match else ""
+        tp_match = re.search(r"(_T\d+)$", raw_stem)
+        timepoint_suffix = tp_match.group(1) if tp_match else ""
+        base_name = re.sub(r"_C\d+(_T\d+)?$", "", raw_stem)
+    else:
+        base_name = Path(raw_path).stem
+        channel_suffix = timepoint_suffix = ""
+    scene_match = re.search(r"_[Ss](\d+)$", scene_folder_name)
+    if scene_match and not re.search(r"_[Ss]\d+", base_name):
+        base_name = base_name + scene_match.group(0)
+    return Path(scene_folder_name), base_name + channel_suffix + timepoint_suffix
+
+
+def _ooc_config(
+    params: dict[str, Any],
+    *,
+    nuclei: ooc.Compartment,
+    run_nuclei: bool,
+    cell: ooc.Compartment | None,
+    merge_fragments: bool,
+    model_cache: tuple | None,
+    gpu_device: int | None,
+    **settings: Any,
+) -> ooc.Config:
+    """The out-of-core run's settings, from the values run_segmentation has parsed."""
+    # fragment merge / hot-speck rejection only act when their own parameters are on (apply_fragment_merge)
+    merge_active = bool(merge_fragments) and bool(
+        get_param(params, "seg_merge_fragments", False) or get_param(params, "seg_reject_hot_specks", False)
+    )
+    # run_segmentation's two-GPU split builds the cell composite before the nuclei eval normalises the nuclei input
+    split = (
+        compartment_split_allowed(params)
+        and cell is not None
+        and model_cache is not None
+        and gpu_device is not None
+        and any(k >= 0 and k != gpu_device for k in model_cache[1])
+    )
+    # The in-RAM ROI step reads these two with int() inside its try block. A channel index that is not an integer
+    # (a blank CSV cell) fails the step, and the run proceeds without an ROI; a bad seg_roi_viz_every_n only skips
+    # the ROI picture, which this path never renders. Reproduce both instead of failing the run.
+    try:
+        roi_channel = int(params.get("seg_roi_source_channel_index", "0"))
+    except ValueError as e:
+        roi_channel = 0
+        if settings.get("roi_enable"):
+            logger.warning(f"ROI detection failed: {e}; proceeding without ROI")
+            settings["roi_enable"] = False
+    try:
+        roi_viz_every_n = int(params.get("seg_roi_viz_every_n", "1"))
+    except ValueError:
+        roi_viz_every_n = 0
+    return ooc.Config(
+        nuclei_stretch=nuclei.stretch,
+        nuclei=nuclei if run_nuclei else None,
+        cell=cell,
+        merge_fragments=merge_active,
+        roi_source=params.get("seg_roi_source", "channel"),
+        roi_source_channel_index=roi_channel,
+        roi_viz_every_n=roi_viz_every_n,
+        composite_before_nuclei_eval=bool(split),
+        nuclei_method=nuclei.method,
+        **settings,
+    )
+
+
+def _run_segmentation_ooc(
+    *,
+    params: dict[str, Any],
+    raw_path: str,
+    project_root: Path,
+    output_dir_override: str | None,
+    nuclei_input_path: Path,
+    nuclei_override_path: Path | None,
+    cyto_input_path: Path | None,
+    cyto_override_path: Path | None,
+    nuclei_channel: int,
+    cyto_channel: int,
+    nuclei_cp_model: Any,
+    cyto_cp_model: Any,
+    model_cache: tuple | None,
+    gpu_device: int | None,
+    is_single_z: bool,
+    merge_fragments: bool,
+    config: ooc.Config,
+    perf_tags: dict[str, str] | None = None,
+) -> tuple[Any, Any, str, str | None]:
+    """run_segmentation with seg_memfix ``ooc``: the same masks, as :class:`ooc.OocMasks` (see bfs2/segmentation/ooc.py)."""
+    if is_single_z:
+        raise ooc.OocNotSupported("seg_memfix ooc segments 3-D stacks; this input has a single z plane. Drop ooc.")
+    ooc.check_supported(config)
+
+    def _channel_from_path(p: Path | None, default: int) -> int:
+        if p is None:
+            return default
+        m = re.search(r"_C(\d+)(?:_T\d+)?$", Path(p).stem)
+        return int(m.group(1)) if m else default
+
+    nuc_ch_idx = _channel_from_path(nuclei_override_path, nuclei_channel)
+    cyto_ch_idx = _channel_from_path(cyto_override_path, cyto_channel) if config.cell is not None else None
+    roi_parent = nuclei_override_path.parent if nuclei_override_path else None
+    ref_stem = nuclei_override_path.stem if nuclei_override_path else ""
+    tp_match = re.search(r"(_T\d+)$", ref_stem)
+    tp_token = tp_match.group(1) if tp_match else ""
+    ref_base = re.sub(r"_C\d+(?:_T\d+)?$", "", ref_stem)
+
+    def roi_volume_for(raw_n: Any, raw_c: Any, load_sibling: Any) -> tuple[Any, list[Any] | None]:
+        """run_segmentation's resolve_roi_detection_volume call, on the scratch copies."""
+
+        def discover() -> list[int]:
+            if roi_parent is None or not roi_parent.is_dir():
+                return sorted({nuc_ch_idx} | ({cyto_ch_idx} if cyto_ch_idx is not None else set()))
+            found = set()
+            for f in roi_parent.iterdir():
+                if f.suffix.lower() in (".tif", ".tiff"):
+                    c = sibling_channel_index(f.stem, ref_base, tp_token)
+                    if c is not None:
+                        found.add(c)
+            return sorted(found)
+
+        def load(idx: int) -> Any:
+            if roi_parent is None or not roi_parent.is_dir():
+                return None
+            for f in roi_parent.iterdir():
+                if f.suffix.lower() in (".tif", ".tiff") and sibling_channel_index(f.stem, ref_base, tp_token) == idx:
+                    return load_sibling(f)
+            return None
+
+        vol, _suffix, z_extra = resolve_roi_detection_volume(
+            roi_source=config.roi_source,
+            roi_source_channel_index=config.roi_source_channel_index,
+            brightfield_channel=int(params.get("seg_brightfield_channel", "0")),
+            nuclei_ch_idx=nuc_ch_idx,
+            nuclei_vol=raw_n,
+            cyto_ch_idx=cyto_ch_idx,
+            cyto_vol=raw_c,
+            load_channel_volume=load,
+            discover_channel_indices=discover,
+        )
+        return vol, z_extra
+
+    # run_segmentation's two-GPU split runs the cell eval on the first other device with a cyto model
+    cyto_device = gpu_device
+    if config.composite_before_nuclei_eval and model_cache is not None:
+        cyto_device = sorted(k for k in model_cache[1] if k >= 0 and k != gpu_device)[0]
+
+    @contextlib.contextmanager
+    def lease(role: str) -> Iterator[Any]:
+        """One compartment's model, borrowed from the pool for its eval only (as run_segmentation does)."""
+        device = cyto_device if role == "cyto" else gpu_device
+        given = cyto_cp_model if role == "cyto" else nuclei_cp_model
+        model = given
+        if model is None and model_cache is not None:
+            model = _borrow_model_from_pool(model_cache, device, role)
+        if model is None:
+            raise RuntimeError(f"No {role} Cellpose model available for device {device} (seg_memfix ooc)")
+        try:
+            with bind_gpu_device(device):
+                yield model
+        finally:
+            if given is None:
+                _return_model_to_pool(model_cache, device, role, model)
+
+    tags: dict[str, Any] = perf_tags or {}  # performance_timer's scene / timepoint metadata
+    prefer = Path(output_dir_override) if output_dir_override else project_root
+    with bind_gpu_device(gpu_device):
+        nuclei_masks, cyto_masks, info = ooc.run(
+            config,
+            nuclei_path=nuclei_input_path,
+            cyto_path=cyto_input_path,
+            models=lease,
+            roi_volume_for=roi_volume_for,
+            prefer_dir=prefer,
+            timer=lambda stage, **kw: performance_timer(stage, **tags, **kw),
+        )
+    roi = tuple(info["roi"]) if info.get("roi") is not None else None
+    for role, masks, source in (
+        ("nuclei", nuclei_masks, nuclei_override_path),
+        ("cyto", cyto_masks, cyto_override_path or nuclei_override_path),
+    ):
+        if masks is not None:
+            folder, base_name = _mask_metadata_name(raw_path, source)
+            save_segmentation_metadata(
+                project_root / folder,
+                base_name,
+                f"_{role}_3d_flows_masks",
+                original_shape=masks.shape,
+                downsample=config.downsample,
+                roi=roi,
+            )
+    nuclei_stem, cyto_stem = _output_stems(raw_path, nuclei_input_path, cyto_input_path)
+    return nuclei_masks, cyto_masks, nuclei_stem, cyto_stem
+
+
 def run_segmentation(
     raw_path: str,
     project_root: str | Path,
@@ -2371,6 +2709,12 @@ def run_segmentation(
     ValueError
         If parameters are invalid
     """
+    memfix.configure(params)
+    if memfix.enabled("alloc"):
+        ensure_expandable_segments()
+    # seg_memfix "ooc": every volume-sized array on a scratch disk (bfs2/segmentation/ooc.py); the masks come back
+    # as OocMasks, which save_segmentation_results streams to the TIFF page by page.
+    ooc_mode = memfix.enabled("ooc")
     project_root = Path(project_root)
 
     nuclei_merge_done = False
@@ -2776,6 +3120,10 @@ def run_segmentation(
     # ==========================================================================
     # EARLY EXIT: Load from saved masks if enabled (skip ALL Cellpose steps)
     # ==========================================================================
+    if load_from_seg_crops and ooc_mode:
+        from bfs2.segmentation.ooc import OocNotSupported
+
+        raise OocNotSupported("seg_memfix ooc does not reproduce seg_load_from_seg_crops. Turn it off, or drop ooc.")
     if load_from_seg_crops:
         logger.info("=== LOAD FROM SAVED MASKS MODE ===")
         logger.info("Skipping Cellpose segmentation - loading masks from PreprocessCrops...")
@@ -3025,13 +3373,16 @@ def run_segmentation(
         )
         logger.info(f"Loading nuclei channel from: {nuclei_input_path}")
 
-    with performance_timer("load_nuclei_volume", scene=_perf_scene, timepoint=_perf_tp):
-        try:
-            nuclei_vol = _load_volume_3d(nuclei_input_path)
-            logger.info(f"Loaded nuclei volume: {nuclei_vol.shape} (Z, Y, X)")
-        except Exception as e:
-            logger.error(f"Failed to load nuclei volume: {e}")
-            raise
+    if ooc_mode:  # read strip by strip into scratch by the out-of-core path, after the models are loaded
+        nuclei_vol = np.empty((0, 0, 0), np.uint16)
+    else:
+        with performance_timer("load_nuclei_volume", scene=_perf_scene, timepoint=_perf_tp):
+            try:
+                nuclei_vol = _load_volume_3d(nuclei_input_path)
+                logger.info(f"Loaded nuclei volume: {nuclei_vol.shape} (Z, Y, X)")
+            except Exception as e:
+                logger.error(f"Failed to load nuclei volume: {e}")
+                raise
 
     # 2. Load cytoplasm channel (if needed)
     cyto_vol = None
@@ -3051,13 +3402,14 @@ def run_segmentation(
             )
             logger.info(f"Loading cytoplasm channel from: {cyto_input_path}")
 
-        with performance_timer("load_cyto_volume", scene=_perf_scene, timepoint=_perf_tp):
-            try:
-                cyto_vol = _load_volume_3d(cyto_input_path)
-                logger.info(f"Loaded cytoplasm volume: {cyto_vol.shape} (Z, Y, X)")
-            except Exception as e:
-                logger.error(f"Failed to load cytoplasm volume: {e}")
-                raise
+        if not ooc_mode:
+            with performance_timer("load_cyto_volume", scene=_perf_scene, timepoint=_perf_tp):
+                try:
+                    cyto_vol = _load_volume_3d(cyto_input_path)
+                    logger.info(f"Loaded cytoplasm volume: {cyto_vol.shape} (Z, Y, X)")
+                except Exception as e:
+                    logger.error(f"Failed to load cytoplasm volume: {e}")
+                    raise
 
     # 4. Load Cellpose models
     # Issue #238: empty seg_model_nuc/seg_model_cyto means "use built-in".
@@ -3170,6 +3522,101 @@ def run_segmentation(
     nuclei_masks = None
     cyto_masks = None
 
+    if ooc_mode:
+        return _run_segmentation_ooc(
+            params=params,
+            raw_path=raw_path,
+            project_root=project_root,
+            output_dir_override=output_dir_override,
+            nuclei_input_path=nuclei_input_path,
+            nuclei_override_path=nuclei_override_path,
+            cyto_input_path=cyto_input_path,
+            cyto_override_path=cyto_override_path,
+            nuclei_channel=nuclei_channel,
+            cyto_channel=cyto_channel,
+            nuclei_cp_model=nuclei_cp_model,
+            cyto_cp_model=cyto_cp_model,
+            model_cache=model_cache,
+            gpu_device=gpu_device,
+            is_single_z=is_single_z,
+            merge_fragments=merge_fragments,
+            perf_tags={"scene": _perf_scene, "timepoint": _perf_tp},
+            config=_ooc_config(
+                params,
+                downsample=downsample,
+                anisotropy=anisotropy,
+                batch_size=batch_size,
+                nuclei=(
+                    ooc.Compartment(
+                        method=seg_method,
+                        flow_threshold=nuclei_flow_threshold,
+                        cellprob_threshold=nuclei_cellprob_threshold,
+                        flow3D_smooth=nuclei_flow3D_smooth,
+                        min_size=nuclei_min_size,
+                        normalize=nuclei_normalize,
+                        niter=nuclei_niter,
+                        stretch=ooc.Stretch(
+                            enable=flow_preprocess_enable,
+                            method=flow_stretch_method,
+                            norm3d=flow_norm3d,
+                            percentile=(flow_percentile_low, flow_percentile_high),
+                            invert=flow_invert,
+                            smooth_radius=flow_smooth_radius,
+                            sharpen_radius=flow_sharpen_radius,
+                            noise_floor_enable=flow_noise_floor_enable,
+                            extra=flow_extra,
+                        ),
+                    )
+                ),
+                run_nuclei=run_nuclei,
+                cell=(
+                    ooc.Compartment(
+                        method=cell_method,
+                        flow_threshold=cell_flow_threshold,
+                        cellprob_threshold=cell_cellprob_threshold,
+                        flow3D_smooth=cell_flow3D_smooth,
+                        min_size=cell_min_size,
+                        normalize=cell_normalize,
+                        niter=cell_niter,
+                        stretch=ooc.Stretch(
+                            enable=cell_preprocess_enable,
+                            method=cell_stretch_method,
+                            norm3d=bool(cell_norm3d),
+                            percentile=(cell_percentile_low, cell_percentile_high),
+                            invert=bool(cell_invert),
+                            smooth_radius=cell_smooth_radius,
+                            sharpen_radius=cell_sharpen_radius,
+                            noise_floor_enable=bool(cell_noise_floor_enable),
+                            extra=cell_extra,
+                        ),
+                    )
+                    if run_cyto
+                    else None
+                ),
+                roi_enable=roi_enable and not is_single_z,
+                roi_method=roi_method,
+                roi_percentile=roi_percentile,
+                roi_padding=roi_padding,
+                roi_top_z_include_margin=roi_top_z_include_margin,
+                multi_roi_enable=bool(multi_roi_enable),
+                gpu_roi_detection=bool(gpu_roi_detection),
+                relabel_mode=relabel_mode,
+                boundary_mode=boundary_mode,
+                keep_unmatched=keep_unmatched,
+                ensure_sequential=ensure_sequential,
+                filter_cyto_by_nuclei=filter_cyto_by_nuclei_enabled,
+                enable_filtering=enable_filtering,
+                enable_merged=enable_merged,
+                fix_fragments_before=bool(fix_fragments_before),
+                fix_fragments_after=bool(fix_fragments_after),
+                merge_fragments=merge_fragments,
+                save_preprocess_crops=save_preprocess_crops,
+                save_preprocess_seg_crops=save_preprocess_seg_crops,
+                model_cache=model_cache,
+                gpu_device=gpu_device,
+            ),
+        )
+
     # 4.6. Confirm single-Z detection from loaded volume (backup for early probe)
     if not is_single_z and nuclei_vol.shape[0] == 1:  # pragma: no cover
         is_single_z = True
@@ -3183,8 +3630,11 @@ def run_segmentation(
         logger.info("Single Z-slice confirmed: disabled ROI, z-filtering, fragment fixing")
 
     # 4.5. Downsample volumes (optional)
-    original_nuclei_vol = nuclei_vol  # Keep original for later
-    original_cyto_vol = cyto_vol
+    # Only the shapes are needed later (un-crop/upsample, metadata). Without seg_memfix
+    # "input" the full-resolution arrays stay referenced for the rest of the run, as before.
+    original_nuclei_shape = nuclei_vol.shape
+    original_cyto_shape = cyto_vol.shape if cyto_vol is not None else None
+    _held_input = None if memfix.enabled("input") else (nuclei_vol, cyto_vol)
 
     if downsample > 1:
         log_step(f"Downsampling volumes by {downsample}x", debug_mode)
@@ -3465,24 +3915,20 @@ def run_segmentation(
                 mask_cropped = None
                 if roi_mask_2d is not None:
                     mask_cropped = roi_mask_2d[y_min:y_max, x_min:x_max]
-                    tissue_pixels = roi_subvol[:, mask_cropped]
-                    if tissue_pixels.size > 0:
-                        roi_pix_low = float(np.percentile(tissue_pixels, p_low))
-                        roi_pix_high = float(np.percentile(tissue_pixels, p_high))
+                    if roi_subvol.shape[0] and mask_cropped.any():
+                        roi_pix_low, roi_pix_high = _stretch_percentiles(roi_subvol, p_low, p_high, mask_cropped)
                         logger.info(
                             f"ROI percentiles (mask-aware, {int(mask_cropped.sum()):,} tissue pixels): "
                             f"percentile=[{p_low}, {p_high}] -> pixel_values=[{roi_pix_low:.1f}, {roi_pix_high:.1f}]"
                         )
                     else:
-                        roi_pix_low = float(np.percentile(roi_subvol, p_low))
-                        roi_pix_high = float(np.percentile(roi_subvol, p_high))
+                        roi_pix_low, roi_pix_high = _stretch_percentiles(roi_subvol, p_low, p_high)
                         logger.info(
                             f"ROI percentile values for preprocessing: percentile=[{p_low}, {p_high}] -> "
                             f"pixel_values=[{roi_pix_low:.1f}, {roi_pix_high:.1f}]"
                         )
                 else:
-                    roi_pix_low = float(np.percentile(roi_subvol, p_low))
-                    roi_pix_high = float(np.percentile(roi_subvol, p_high))
+                    roi_pix_low, roi_pix_high = _stretch_percentiles(roi_subvol, p_low, p_high)
                     logger.info(
                         f"ROI percentile values for preprocessing: percentile=[{p_low}, {p_high}] -> "
                         f"pixel_values=[{roi_pix_low:.1f}, {roi_pix_high:.1f}]"
@@ -3536,22 +3982,20 @@ def run_segmentation(
                     # Compute cyto ROI percentiles separately (cyto channel may have different intensities)
                     cyto_roi_subvol = cyto_vol[z_min:z_max, y_min:y_max, x_min:x_max]
                     if roi_mask_2d is not None and mask_cropped is not None:
-                        cyto_tissue = cyto_roi_subvol[:, mask_cropped]
-                        if cyto_tissue.size > 0:
-                            cyto_roi_pix_low = float(np.percentile(cyto_tissue, p_low))
-                            cyto_roi_pix_high = float(np.percentile(cyto_tissue, p_high))
+                        if cyto_roi_subvol.shape[0] and mask_cropped.any():
+                            cyto_roi_pix_low, cyto_roi_pix_high = _stretch_percentiles(
+                                cyto_roi_subvol, p_low, p_high, mask_cropped
+                            )
                             logger.info(
                                 f"Cyto ROI percentiles (mask-aware): [{cyto_roi_pix_low:.1f}, {cyto_roi_pix_high:.1f}]"
                             )
                         else:
-                            cyto_roi_pix_low = float(np.percentile(cyto_roi_subvol, p_low))
-                            cyto_roi_pix_high = float(np.percentile(cyto_roi_subvol, p_high))
+                            cyto_roi_pix_low, cyto_roi_pix_high = _stretch_percentiles(cyto_roi_subvol, p_low, p_high)
                             logger.info(
                                 f"Cyto ROI percentile values: [{cyto_roi_pix_low:.1f}, {cyto_roi_pix_high:.1f}]"
                             )
                     else:
-                        cyto_roi_pix_low = float(np.percentile(cyto_roi_subvol, p_low))
-                        cyto_roi_pix_high = float(np.percentile(cyto_roi_subvol, p_high))
+                        cyto_roi_pix_low, cyto_roi_pix_high = _stretch_percentiles(cyto_roi_subvol, p_low, p_high)
                         logger.info(f"Cyto ROI percentile values: [{cyto_roi_pix_low:.1f}, {cyto_roi_pix_high:.1f}]")
 
                     # H4: cyto uses its OWN method (cell_method from seg_cell_method) and its
@@ -3606,17 +4050,28 @@ def run_segmentation(
                     f"Cropping preprocessed volumes to ROI: Z[{z_min}:{z_max}], Y[{y_min}:{y_max}], X[{x_min}:{x_max}]"
                 )
                 nuclei_vol = nuclei_vol[z_min:z_max, y_min:y_max, x_min:x_max].copy()
-                logger.info(f"Nuclei volume cropped: {original_nuclei_vol.shape} -> {nuclei_vol.shape}")
+                logger.info(f"Nuclei volume cropped: {original_nuclei_shape} -> {nuclei_vol.shape}")
 
                 if cyto_vol is not None:
                     cyto_vol = cyto_vol[z_min:z_max, y_min:y_max, x_min:x_max].copy()
-                    logger.info(f"Cytoplasm volume cropped: {original_cyto_vol.shape} -> {cyto_vol.shape}")
+                    logger.info(f"Cytoplasm volume cropped: {original_cyto_shape} -> {cyto_vol.shape}")
             else:
                 logger.warning("ROI detection returned None; using full volume")
                 precomputed_noise_floor = None
         except Exception as e:
             logger.warning(f"ROI detection failed: {e}; proceeding without ROI")
             precomputed_noise_floor = None
+        if memfix.enabled("input"):
+            # These reference the downsampled input (at downsample 1, the full-resolution input),
+            # which preprocessing and the ROI crop have replaced; dropping them lets it be freed.
+            roi_vol = roi_subvol = cyto_roi_subvol = z_extra_vols = None
+        if memfix.enabled("alloc"):
+            # Return ROI detection's CuPy blocks to the driver before Cellpose allocates with torch.
+            # Best-effort, as in upsample_masks: a broken runtime must not fail the run here.
+            try:
+                free_gpu_memory(full=True)
+            except Exception:
+                logger.debug("CuPy memory-pool free skipped (runtime unavailable)")
 
     # 6. Nuclei segmentation
     _parallel_inference_completed = False
@@ -3780,6 +4235,7 @@ def run_segmentation(
                                     normalize=nuclei_normalize,
                                     niter=nuclei_niter,
                                     gpu_device=gpu_device,
+                                    return_flows=False,
                                 )
                             else:
                                 masks, _, _ = eval_3d_flows(
@@ -3795,6 +4251,7 @@ def run_segmentation(
                                     normalize=nuclei_normalize,
                                     niter=nuclei_niter,
                                     gpu_device=gpu_device,
+                                    return_flows=False,
                                 )
                         return masks
                     finally:
@@ -3826,6 +4283,7 @@ def run_segmentation(
                                     normalize=cell_normalize,
                                     niter=cell_niter,
                                     gpu_device=_cyto_device,
+                                    return_flows=False,
                                 )
                             else:
                                 masks, _, _ = eval_3d_flows(
@@ -3841,6 +4299,7 @@ def run_segmentation(
                                     normalize=cell_normalize,
                                     niter=cell_niter,
                                     gpu_device=_cyto_device,
+                                    return_flows=False,
                                 )
                         return masks
                     finally:
@@ -3899,6 +4358,7 @@ def run_segmentation(
                             normalize=nuclei_normalize,
                             niter=nuclei_niter,
                             gpu_device=gpu_device,
+                            return_flows=False,
                         )
                     else:
                         nuclei_masks, _, _ = eval_3d_flows(
@@ -3914,6 +4374,7 @@ def run_segmentation(
                             normalize=nuclei_normalize,
                             niter=nuclei_niter,
                             gpu_device=gpu_device,
+                            return_flows=False,
                         )
             except Exception as e:
                 logger.error(f"Nuclei Cellpose segmentation failed: {e}")
@@ -4028,13 +4489,13 @@ def run_segmentation(
                 output_dir,
                 base_name,
                 f"_nuclei{method_suffix}_masks",
-                original_shape=original_nuclei_vol.shape,
+                original_shape=original_nuclei_shape,
                 downsample=downsample,
                 roi=roi,
             )
 
             # Un-crop and upsample masks to original volume dimensions
-            nuclei_masks = uncrop_and_upsample_masks(nuclei_masks, original_nuclei_vol.shape, downsample, roi)
+            nuclei_masks = uncrop_and_upsample_masks(nuclei_masks, original_nuclei_shape, downsample, roi)
 
             logger.info(f"[OK] Nuclei segmentation complete: {filtered_count} objects")
 
@@ -4249,6 +4710,7 @@ def run_segmentation(
                                     normalize=cell_normalize,
                                     niter=cell_niter,
                                     gpu_device=gpu_device,
+                                    return_flows=False,
                                 )
                             else:
                                 cyto_masks, _, _ = eval_3d_flows(
@@ -4264,6 +4726,7 @@ def run_segmentation(
                                     normalize=cell_normalize,
                                     niter=cell_niter,
                                     gpu_device=gpu_device,
+                                    return_flows=False,
                                 )
                     finally:
                         if _cyto_borrowed:
@@ -4332,13 +4795,13 @@ def run_segmentation(
                     output_dir,
                     base_name,
                     f"_cyto{method_suffix}_masks",
-                    original_shape=original_cyto_vol.shape,
+                    original_shape=original_cyto_shape,
                     downsample=downsample,
                     roi=roi,
                 )
 
                 # Un-crop and upsample masks to original volume dimensions
-                cyto_masks = uncrop_and_upsample_masks(cyto_masks, original_cyto_vol.shape, downsample, roi)
+                cyto_masks = uncrop_and_upsample_masks(cyto_masks, original_cyto_shape, downsample, roi)
 
                 # Fix disconnected fragments BEFORE harmonization (if enabled)
                 if fix_fragments_before:
@@ -4418,41 +4881,7 @@ def run_segmentation(
     # Return masks and input filenames for proper output naming
     log_step("Segmentation pipeline complete", debug_mode)
 
-    # Derive scene folder name from raw_path
-    raw_path_obj = Path(raw_path)
-    scene_folder_name = raw_path_obj.name if raw_path_obj.is_dir() else raw_path_obj.stem
-    scene_match = re.search(r"_[Ss](\d+)$", scene_folder_name)
-
-    # Derive base stem from nuclei input file, including scene, channel, and timepoint
-    nuclei_stem_raw = nuclei_input_path.stem
-    # Extract channel and timepoint suffixes if present
-    nuc_channel_match = re.search(r"(_C\d+)(?:_T\d+)?$", nuclei_stem_raw)
-    nuc_channel_suffix = nuc_channel_match.group(1) if nuc_channel_match else ""
-    tp_match = re.search(r"(_T\d+)$", nuclei_stem_raw)
-    timepoint_suffix = tp_match.group(1) if tp_match else ""
-    # Strip channel and timepoint to get base
-    nuclei_stem = re.sub(r"(_C\d+(_T\d+)?|_T\d+)$", "", nuclei_stem_raw)
-    # Add scene suffix if raw_path is a scene folder
-    if scene_match and not re.search(r"_[Ss]\d+", nuclei_stem):
-        nuclei_stem = nuclei_stem + scene_match.group(0)
-    # Add channel and timepoint back
-    nuclei_stem = nuclei_stem + nuc_channel_suffix + timepoint_suffix
-
-    cyto_stem = None
-    if cyto_input_path is not None:
-        cyto_stem_raw = cyto_input_path.stem
-        # Extract channel and timepoint suffixes if present
-        cyto_channel_match = re.search(r"(_C\d+)(?:_T\d+)?$", cyto_stem_raw)
-        cyto_channel_suffix = cyto_channel_match.group(1) if cyto_channel_match else ""
-        cyto_tp_match = re.search(r"(_T\d+)$", cyto_stem_raw)
-        cyto_timepoint_suffix = cyto_tp_match.group(1) if cyto_tp_match else ""
-        # Strip channel and timepoint to get base
-        cyto_stem = re.sub(r"(_C\d+(_T\d+)?|_T\d+)$", "", cyto_stem_raw)
-        # Add scene suffix if raw_path is a scene folder
-        if scene_match and not re.search(r"_[Ss]\d+", cyto_stem):
-            cyto_stem = cyto_stem + scene_match.group(0)
-        # Add channel and timepoint back
-        cyto_stem = cyto_stem + cyto_channel_suffix + cyto_timepoint_suffix
+    nuclei_stem, cyto_stem = _output_stems(raw_path, nuclei_input_path, cyto_input_path)
 
     nuclei_masks = _merge_nuclei(nuclei_masks)
     return nuclei_masks, cyto_masks, nuclei_stem, cyto_stem
@@ -4717,6 +5146,9 @@ def run_segmentation_batch(
     num_processed : int
         Number of files successfully processed
     """
+    memfix.configure(params)
+    if memfix.enabled("alloc"):
+        ensure_expandable_segments()
     # project_root now IS the final output directory (no need to append "segment")
     output_dir = Path(project_root)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -5400,9 +5832,14 @@ def save_segmentation_results(
 
     def _save_mask(masks, stem, label):
         """Save a single mask file with zstd compression (zlib fallback)."""
+        out_file = output_dir / f"{stem}_cp_masks.tif"
+        if isinstance(masks, ooc.OocMasks):  # seg_memfix ooc: the same file, written a page at a time
+            masks.write_tiff(out_file)
+            file_size_mb = os.path.getsize(win_safe_path(out_file)) / (1024**2)
+            logger.info(f"Saved {label} masks ({masks.narrowed_dtype()}): {out_file} ({file_size_mb:.2f} MB, streamed)")
+            return
         masks = narrow_label_dtype(masks)
 
-        out_file = output_dir / f"{stem}_cp_masks.tif"
         safe_path = win_safe_path(out_file)
         try:
             with open(safe_path, "wb") as fh:
@@ -6036,6 +6473,9 @@ def preload_segmentation_models(
     """
     from queue import Queue
 
+    memfix.configure(params)
+    if memfix.enabled("alloc"):
+        ensure_expandable_segments()
     try:
         from cellpose import models
     except ImportError as e:
@@ -6299,7 +6739,9 @@ def run_segmentation_pipeline(
         # Count objects
         total_objects = 0
         if nuclei_masks is not None:
-            total_objects = len(np.unique(nuclei_masks)) - 1  # Exclude background
+            # seg_memfix ooc: the labels come from the masks' label table, never a full-resolution array
+            labels = nuclei_masks.unique() if isinstance(nuclei_masks, ooc.OocMasks) else np.unique(nuclei_masks)
+            total_objects = len(labels) - 1  # Exclude background
 
         result = {
             "total_objects": total_objects,

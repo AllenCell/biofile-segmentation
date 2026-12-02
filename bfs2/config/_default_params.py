@@ -1546,6 +1546,52 @@ DEFAULT_PARAMS = [
         "Description": "Use TensorRT optimization for faster Cellpose inference",
     },
     {
+        "Parameter": "seg_memfix",
+        "Value": "",
+        "Stage": "segment",
+        "Description": (
+            "Opt-in bounded-memory segmentation, comma-separated (empty = off; masks are identical): "
+            "pct, lean, input, read, alloc, upsample, band, block, block_cuda, ooc (see bfs2/segmentation/memfix.py). "
+            "The BFS_SEG_MEMFIX environment variable overrides it"
+        ),
+    },
+    {
+        "Parameter": "seg_band_ram_gb",
+        "Value": "",
+        "Stage": "segment",
+        "Description": (
+            "seg_memfix band: host RAM budget in GiB for one block of the band-streamed Cellpose run_3D "
+            "(empty = a quarter of the available RAM)"
+        ),
+    },
+    {
+        "Parameter": "seg_band_dir",
+        "Value": "",
+        "Stage": "segment",
+        "Description": (
+            "seg_memfix band: directory for the disk-backed network output, or 'ram' "
+            "(empty = automatic: a local disk with room, else RAM)"
+        ),
+    },
+    {
+        "Parameter": "seg_ooc_ram_gb",
+        "Value": "",
+        "Stage": "segment",
+        "Description": (
+            "seg_memfix ooc: host RAM budget in GiB for the out-of-core segmentation's chunks and slabs "
+            "(empty = 16); a smaller budget changes only buffer sizes, never the masks"
+        ),
+    },
+    {
+        "Parameter": "seg_ooc_dir",
+        "Value": "",
+        "Stage": "segment",
+        "Description": (
+            "seg_memfix ooc: scratch directory for the out-of-core segmentation (~21 bytes per downsampled voxel; "
+            "empty = automatic: a local disk with room)"
+        ),
+    },
+    {
         "Parameter": "seg_use_bfloat16",
         "Value": "True",
         "Stage": "segment",
