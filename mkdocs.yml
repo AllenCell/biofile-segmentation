@@ -42,6 +42,7 @@ nav:
       - Direct CLI (no CSV): workflows/direct-cli.md
       - Python API and FastAPI Service: workflows/python-api-and-service.md
       - Analytics (Cross-Run Training): workflows/analytics.md
+      - Cell Painting Plates: workflows/cell-painting-plates.md
       - Process Datasets from Issues: process-datasets.md
       - "Runbook: Issues → Plates → Label-free Model": labelfree-from-issues-runbook.md
       - "Quickstart (Windows): 5-stack label-free (issue #69)": labelfree-quickstart-5stack.md

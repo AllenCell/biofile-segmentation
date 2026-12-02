@@ -738,6 +738,11 @@ class FeatureExtractionParameters:
     # the GPU and CPU feature sets identical (#654).
     cp_enable_sizeshape_moments: bool = False
 
+    # ===== Plate metadata (bfs2.io.plate_metadata) =====
+    feat_plate_metadata_csv: str = ""  # Site table: scene_id -> Metadata_Source/Batch/Plate/Well/Site
+    feat_plate_annotations: str = ""  # Per-well perturbation table joined on plate + well
+    feat_plate_annotation_columns: str = ""  # Annotation columns to carry (empty = all)
+
 
 # ============================================================================
 # VISUALIZATION PARAMETERS

@@ -1967,3 +1967,13 @@ def test_build_figure_x_bin_color_by_class_does_not_crash():
     )
     fig = build_figure(df, spec)
     assert any(isinstance(tr, go.Box) for tr in fig.data)
+
+
+@pytest.mark.unit
+def test_pick_default_y_takes_the_2d_area_when_there_is_no_volume():
+    assert pick_default_y(["timepoint", "gpu_int_mean_C0", "gpu_area_um2_C0_nuclei"]) == "gpu_area_um2_C0_nuclei"
+
+
+@pytest.mark.unit
+def test_pick_default_y_prefers_a_volume_over_an_area_listed_before_it():
+    assert pick_default_y(["gpu_area_um2_C0", "gpu_volume_um3_C0"]) == "gpu_volume_um3_C0"

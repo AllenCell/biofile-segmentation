@@ -826,13 +826,14 @@ class TrackDataStore:
 
         Tracking-stat ``trk_*_number`` columns (e.g. ``trk_parent_object_number``)
         are identifiers, not measurements, so they are skipped to keep them out of
-        the plottable X/Y/color/filter feature pickers (LOW6).
+        the plottable X/Y/color/filter feature pickers (LOW6). Plate metadata
+        (``Metadata_Site``, a numeric dose) is annotation, not a measurement.
         """
         skip = {"object_id", "timepoint", "track_id", "parent_id", "scene_key", "label_id"}
         return [
             c
             for c, t in self._merged_types().items()
-            if c not in skip and not _is_id_like_column(c) and _is_numeric_type(t)
+            if c not in skip and not _is_id_like_column(c) and not c.startswith("Metadata_") and _is_numeric_type(t)
         ]
 
     def categorical_columns(self) -> list[str]:
@@ -985,7 +986,9 @@ class TrackDataStore:
 
         Matches the first column whose name contains ``gpu_volume_um3`` (e.g.
         ``gpu_volume_um3_C1_nuclei_FixedOffsetCorrected_Denoised_Crop``), so the
-        outlier rule works regardless of the preprocessing suffix.
+        outlier rule works regardless of the preprocessing suffix. A 2-D table's
+        ``gpu_area_um2`` is not a volume: its consumers (the ``volume_um3`` diagnostics
+        alias, division volume conservation) stay empty for it.
         """
         return next((c for c in self.all_columns() if _VOLUME_SUBSTR in c.lower()), None)
 

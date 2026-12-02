@@ -34,13 +34,14 @@ from bfs2.utils.gpu_scheduler import (
     set_gpu_device,
     warmup_torch_device,
 )
-from bfs2.utils.tiff_writer import mask_rowsperstrip, narrow_label_dtype, needs_bigtiff
+from bfs2.utils.tiff_writer import mask_rowsperstrip, narrow_label_dtype, needs_bigtiff, tiff_plane_count
 
 from ..utils.debug_utils import PerformanceTimer, log_array_operation, log_step
 
 if TYPE_CHECKING:
     from bfs2.utils.batch_logger import BatchProcessingLogger
 
+from bfs2.config.param_resolution import plane_count_method_updates
 from bfs2.config.params_io import get_param
 from bfs2.types.requests import BOUNDARY_MODES, as_literal
 from bfs2.utils.folder_naming import resolve_seg_input_source
@@ -164,6 +165,22 @@ def select_compartment_preproc_prefix(params: dict[str, Any], compartment: str) 
     else:
         prefix = f"seg_{method_suffix}_"
     return method, prefix
+
+
+def single_plane_method_updates(params: dict[str, Any], input_path: str | Path | None) -> dict[str, str]:
+    """The method switches a segmentation input needs: both to 2d_stitched for a single-plane TIFF.
+
+    Read from the TIFF header, so it holds for inputs no metadata describes (a plate's
+    per-site files, an API caller). See :func:`plane_count_method_updates` for the rule.
+    """
+    updates = plane_count_method_updates(tiff_plane_count(input_path), params)
+    if updates:
+        logger.info(
+            "%s has one Z plane: segmenting with 2D+stitching (was %s); 3-D flows finds nothing on a single plane.",
+            Path(str(input_path)).name,
+            ", ".join(f"{key}={params.get(key) or 'unset'}" for key in updates),
+        )
+    return updates
 
 
 def _union_roi(
@@ -477,37 +494,23 @@ def _format_model_source(role: str, model_path_or_type: str) -> str:
     return f"{kind} {role} model: {resolved}"
 
 
-def _trt_in_channels(compartment: str, backbone: str | None, method: str | None = None) -> int | None:
-    """Engine input channels for a segmentation compartment, or None to derive.
+def _trt_in_channels(compartment: str) -> int:
+    """Engine input channels for a segmentation compartment: 2 for cyto, 1 otherwise.
 
-    BFS cyto segmentation always evals the 2-channel (nuclei, cyto) composite
-    (``create_composite_image``), and the dino backbones receive the input's
-    own channel count — so a dino cyto engine must be built 2-channel or TRT
-    rejects it at runtime ("Static dimension mismatch", [N,2,384,384] vs
-    [-1,1,384,384]).
+    Every BFS eval reaches the net through Cellpose 4.2's ``_convert_image_3d``:
+    ``3d_flows`` sets ``do_3D`` and ``2d_stitched`` passes ``stitch_threshold=0.5``,
+    which Cellpose also routes there, on one slice or many. That function truncates
+    past 3 channels but never pads (its docstring says otherwise), so on every
+    backbone the net sees the input's own channel count: 1 for a nuclei volume, 2
+    for the cyto (nuclei, cyto) composite (``create_composite_image``).
 
-    ``3d_flows`` evals the raw single-channel volume rather than the 3-channel
-    composite cellpose builds for the 2D+stitch path, so it needs a 1-channel
-    engine. The "cpsam always sees 3 channels" assumption held only because
-    ``3d_flows`` never actually reached TensorRT: the params adapter derived the
-    method from the legacy ``cellpose_3d`` boolean and silently produced
-    ``2d_stitched``. With that fixed, a 3-channel engine meets [N,1,256,256] and
-    TRT rejects it ("Set dimensions are [32,1,256,256]. Expected dimensions are
-    [-1,3,256,256]").
-
-    cpsam's 3-channel default holds only on the 2D path, which pads to 3. Cellpose
-    4.2's ``_convert_image_3d`` truncates past 3 channels but never pads (its
-    docstring says otherwise), so a ``3d_flows`` cyto eval hands cpsam the 2-channel
-    composite and a 3-channel engine fails with "negative dimension -1:
-    [-1, 3, 256, 256]".
+    The old rule assumed cpsam always sees 3 channels and let the backbone decide.
+    Each method/compartment pair it got wrong failed every batch under TensorRT
+    while eager cpsam segmented the same input: 3d_flows nuclei and 2D+stitch nuclei
+    ([32,1,256,256] vs [-1,3,256,256]), 3d_flows cyto ("negative dimension -1:
+    [-1, 3, 256, 256]") and 2D+stitch cyto ([32,2,256,256] vs [-1,3,256,256]).
     """
-    if compartment == "cyto" and (
-        (backbone is not None and backbone != "sam_vitl") or str(method or "").strip().lower() == "3d_flows"
-    ):
-        return 2
-    if compartment != "cyto" and str(method or "").strip().lower() == "3d_flows":
-        return 1
-    return None
+    return 2 if compartment == "cyto" else 1
 
 
 SPLIT_FLAG = "_seg_allow_compartment_split"
@@ -561,11 +564,7 @@ def _maybe_compile_model(
     use_bfloat16 = str(params.get("seg_use_bfloat16", "False")).lower() == "true"
     tensorrt_exact = str(params.get("seg_tensorrt_exact", "False")).lower() == "true"
     device_type = getattr(getattr(model, "device", None), "type", None)
-    in_channels = _trt_in_channels(
-        compartment,
-        getattr(model, "backbone", None),
-        select_compartment_preproc_prefix(params, "nuclei" if compartment != "cyto" else "cell")[0],
-    )
+    in_channels = _trt_in_channels(compartment)
     batch_size = int(params.get("seg_batch_size", "64"))
     if device_type == "cuda":
         # Every load passes here, so the engine and every eval of this model use the fitted batch.
@@ -2851,6 +2850,8 @@ def run_segmentation(
     # seg_tile_grid "anchored": Cellpose's 3-D flows tiles on a lattice at absolute coordinates (band_run3d);
     # seg_tile_grid_halo: the output region grows by the dynamics halo, over real context from the whole volume
     tile_grid = band_run3d.tile_grid_of(params)
+    n_planes = tiff_plane_count(nuclei_input_override)
+    params = {**params, **single_plane_method_updates(params, nuclei_input_override)}
     tile_grid_halo = band_run3d.tile_grid_halo_of(params)
     project_root = Path(project_root)
 
@@ -2999,8 +3000,9 @@ def run_segmentation(
         # actionable error message when the pipeline can't determine sampling.
         from bfs2.config.voxel_sampling import resolve_anisotropy_ratio
 
-        anisotropy = resolve_anisotropy_ratio(params)
-        logger.info(f"Using metadata anisotropy ratio: {anisotropy}")
+        anisotropy = resolve_anisotropy_ratio(params, n_planes=n_planes)
+        single = " (single plane: no Z spacing to apply)" if n_planes == 1 else ""
+        logger.info(f"Using metadata anisotropy ratio: {anisotropy}{single}")
 
     # Preprocessing parameters - 3D Flows
     flow_preprocess_enable = params.get("seg_flow_enable_percentile_stretch", "True").lower() == "true"
@@ -4027,7 +4029,7 @@ def run_segmentation(
                         else:
                             from bfs2.config.voxel_sampling import resolve_anisotropy_ratio
 
-                            anisotropy = resolve_anisotropy_ratio(params)
+                            anisotropy = resolve_anisotropy_ratio(params, n_planes=n_planes)
 
                         # Get percentile parameters based on segmentation method for consistent visualization
                         # Use the same percentile range as the preprocessing step

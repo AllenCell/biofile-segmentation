@@ -388,6 +388,46 @@ class TestGenerateFilelistFromPathsCsv:
         assert df.iloc[0]["path"] == str(a)
         assert df.iloc[3]["path"] == str(b)
 
+    def test_plate_columns_copied_onto_every_scene_row(self, tmp_path: Path):
+        a = tmp_path / "a.czi"
+        a.write_bytes(b"")
+        b = tmp_path / "b.czi"
+        b.write_bytes(b"")
+        skel = self._write_skel(tmp_path, f"path,Metadata_Plate,Metadata_Well\n{a},0012345,E9\n{b},,\n")
+        with patch("bfs2.io.filelist_generator.extract_metadata", return_value=_fake_metadata(1)):
+            result = generate_filelist_from_paths_csv(paths_csv=skel, output_dir=tmp_path / "out")
+        df = result.dataframe
+        assert (df.loc[0, "Metadata_Plate"], df.loc[0, "Metadata_Well"]) == ("0012345", "E09")  # zeros kept
+        assert df.loc[1, ["Metadata_Plate", "Metadata_Well"]].isna().all()
+
+    def test_a_blank_plate_cell_never_becomes_the_string_na(self, tmp_path: Path):
+        """Plate columns read as ``string`` dtype, so a blank cell is ``pd.NA``.
+
+        It was stringified to ``"<NA>"`` and carried onto every scene row; a CSV round
+        trip read it back as missing, which hid it from the test above.
+        """
+        assert _is_blank(pd.NA)
+        assert _coerce_str_or_none(pd.NA) is None
+        a = tmp_path / "a.czi"
+        a.write_bytes(b"")
+        skel = self._write_skel(tmp_path, f"path,Metadata_Plate,Metadata_Well\n{a},P1,\n")
+        (row,) = _read_skeleton_csv(skel)
+        assert row.plate_metadata == {"Metadata_Plate": "P1"}
+
+    def test_plate_barcode_spans_scenes_but_one_well_for_many_scenes_raises(self, tmp_path: Path):
+        a = tmp_path / "a.czi"
+        a.write_bytes(b"")
+        skel = self._write_skel(tmp_path, f"path,Metadata_Plate\n{a},P1\n")
+        with patch("bfs2.io.filelist_generator.extract_metadata", return_value=_fake_metadata(3)):
+            result = generate_filelist_from_paths_csv(paths_csv=skel, output_dir=tmp_path / "out")
+        assert result.dataframe["Metadata_Plate"].tolist() == ["P1"] * 3
+        skel = self._write_skel(tmp_path, f"path,Metadata_Plate,Metadata_Well\n{a},P1,A1\n")
+        with (
+            patch("bfs2.io.filelist_generator.extract_metadata", return_value=_fake_metadata(3)),
+            pytest.raises(ValueError, match="3 scenes"),
+        ):
+            generate_filelist_from_paths_csv(paths_csv=skel, output_dir=tmp_path / "out")
+
     def test_input_row_br_path_overrides_cli(self, tmp_path: Path):
         a = tmp_path / "a.czi"
         a.write_bytes(b"")

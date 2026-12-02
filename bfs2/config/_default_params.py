@@ -3086,6 +3086,26 @@ DEFAULT_PARAMS = [
         "Description": "Batch features: tracked-directory prefix to read ({name}_tracked; empty = auto)",
     },
     {
+        "Parameter": "feat_plate_metadata_csv",
+        "Value": "",
+        "Stage": "features",
+        "Description": "Plate site table (plate_sites.csv or a filelist with Metadata_* columns); adds "
+        "Metadata_Source/Batch/Plate/Well/Site to every object row (empty = off)",
+    },
+    {
+        "Parameter": "feat_plate_annotations",
+        "Value": "",
+        "Stage": "features",
+        "Description": "Per-well perturbation table (CSV/Parquet keyed Metadata_Plate + Metadata_Well) joined "
+        "onto the plate columns; needs feat_plate_metadata_csv (empty = off)",
+    },
+    {
+        "Parameter": "feat_plate_annotation_columns",
+        "Value": "",
+        "Stage": "features",
+        "Description": "Comma-separated annotation columns to carry (empty = all non-key columns)",
+    },
+    {
         "Parameter": "feat_masks_selected",
         "Value": "",
         "Stage": "features",

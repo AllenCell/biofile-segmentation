@@ -132,6 +132,8 @@ def resolve_voxel_sampling(
 def resolve_anisotropy_ratio(
     params: dict[str, Any],
     image_metadata: ImageMetadata | None = None,
+    *,
+    n_planes: int | None = None,
 ) -> float:
     """Return ``anisotropy_ratio`` only, raising on missing sampling.
 
@@ -145,8 +147,15 @@ def resolve_anisotropy_ratio(
     undefined".
 
     This mirrors :func:`resolve_track_z_scale`, which has always had the
-    fallback. Still never a silent 1.0: a missing, blank, non-numeric,
+    fallback. Still never a silent 1.0 on a stack: a missing, blank, non-numeric,
     non-positive or non-finite ratio raises.
+
+    ``n_planes=1`` (the input is a single plane) is the one exception. A 2-D image
+    has no Z spacing to report and no Z neighbours for the ratio to scale, so it
+    cannot change a 2-D segmentation or a frame-to-frame link; requiring it made
+    every 2-D file fail with "Pixel sampling is undefined" unless the user typed a
+    Z step the microscope never took. The ratio is then 1.0, and nothing is written
+    back, so voxel_z_um stays unknown for the stages that do need it.
     """
     try:
         _, _, ratio = resolve_voxel_sampling(params, image_metadata)
@@ -160,12 +169,16 @@ def resolve_anisotropy_ratio(
                 explicit = 0.0
             if math.isfinite(explicit) and explicit > 0:
                 return explicit
+        if n_planes == 1:
+            return 1.0
         raise
 
 
 def resolve_track_z_scale(
     params: dict[str, Any],
     image_metadata: ImageMetadata | None = None,
+    *,
+    n_planes: int | None = None,
 ) -> float:
     """Return the tracking ``z_scale`` (= anisotropy ratio z/xy).
 
@@ -175,10 +188,11 @@ def resolve_track_z_scale(
     is undefined does it fall back to an explicit, finite, positive
     ``anisotropy_ratio`` (a deliberate value, e.g. ``1.0`` for isotropic, when a
     ratio is the only calibration available). Never a silent ``1.0`` default: if
-    neither voxels nor a usable explicit ratio exist, it raises.
+    neither voxels nor a usable explicit ratio exist, it raises, except on a
+    single plane (``n_planes=1``; see :func:`resolve_anisotropy_ratio`).
     """
     try:
-        return resolve_anisotropy_ratio(params, image_metadata)
+        return resolve_anisotropy_ratio(params, image_metadata, n_planes=n_planes)
     except ValueError:
         raw = params.get("anisotropy_ratio")
         if raw not in (None, "", "None"):

@@ -294,6 +294,12 @@ def test_build_filelist_dataframe_bead_path_present_and_absent():
     assert set(df_blank["bead_path"]) == {""}
 
 
+def test_build_filelist_dataframe_fills_plate_columns_from_barcode_and_well_label():
+    df = fbf.build_filelist_dataframe([_pos()], variant="linux", br_path="/allen/br.nd2", barcode="3500008771")
+    row = df.iloc[0]
+    assert (row["Metadata_Plate"], row["Metadata_Well"], row["Metadata_Site"]) == ("3500008771", "E09", "124")
+
+
 def test_build_filelist_dataframe_full_schema():
     positions = [
         _pos(),

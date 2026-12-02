@@ -2534,3 +2534,112 @@ def test_compression_backend_selects_the_encoder(tmp_path, caplog, backend, expe
     reported = [m for m in caplog.messages if "direct_store_compressed:" in m]
     assert reported, "the pipeline did not report which backend it chose"
     assert f"backend={expected}" in reported[0], f"backend={backend!r} chose: {reported[0]}"
+
+
+@pytest.mark.unit
+def test_convert_folder_keeps_the_xy_scale_of_a_2d_image_with_no_z_step(tmp_path):
+    """A 2-D image reports no Z step; its OME-Zarr still carries the real XY scale."""
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import convert_folder
+
+    in_dir = tmp_path / "tracked"
+    in_dir.mkdir()
+    for t in range(2):
+        tifffile.imwrite(str(in_dir / f"mask_T{t:03d}.tif"), np.random.randint(0, 30, (1, 24, 24), dtype=np.uint16))
+
+    convert_folder(
+        input_dir=str(in_dir),
+        output_dir=str(tmp_path / "out"),
+        patterns="*.tif",
+        workers=1,
+        overwrite=True,
+        combine_time=True,
+        preserve_structure=False,
+        is_mask=True,
+        voxel_xy_um=0.65,
+        voxel_z_um=None,
+    )
+
+    (store,) = sorted((tmp_path / "out").glob("*.zarr"))
+    attrs = dict(zarr.open_group(str(store), mode="r").attrs)
+    multiscales = attrs.get("multiscales") or attrs["ome"]["multiscales"]
+    scale = multiscales[0]["datasets"][0]["coordinateTransformations"][0]["scale"]
+    assert scale[-3:] == [1.0, 0.65, 0.65]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("shape", "axes", "expected"),
+    [
+        ((3, 2, 16, 16), "TCYX", (3, 2, 1, 16, 16)),
+        ((2, 2, 4, 16, 16), "TCZYX", (2, 2, 4, 16, 16)),
+        ((3, 16, 16), "TYX", (3, 1, 1, 16, 16)),  # three axes, like a stack, but T is time
+    ],
+)
+def test_convert_folder_converts_a_raw_acquisition_tiff_with_its_own_axes(tmp_path, shape, axes, expected):
+    """A project's raw/ holds one whole acquisition, not per-timepoint stacks.
+
+    The folder was taken for a position and its shape unpacked as (z, y, x), so every
+    multi-dimensional raw TIFF failed with "too many values to unpack (expected 3)",
+    the 2-D TCYX time-lapse and a 3-D TCZYX OME-TIFF alike.
+    """
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import convert_folder
+
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    data = np.arange(np.prod(shape), dtype=np.uint16).reshape(shape)
+    tifffile.imwrite(raw / "acq.ome.tif", data, ome=True, metadata={"axes": axes})
+
+    summary = convert_folder(input_dir=str(raw), output_dir=str(tmp_path / "out"), workers=1, voxel_xy_um=0.5)
+
+    assert summary["status"] != "failed", summary
+    (store,) = sorted((tmp_path / "out").rglob("*.zarr"))
+    written = np.asarray(zarr.open_group(str(store), mode="r")["0"])
+    assert written.shape == expected
+    np.testing.assert_array_equal(written.reshape(data.shape), data)
+
+
+
+@pytest.mark.unit
+def test_convert_folder_routes_acquisitions_in_child_folders_and_never_time_combines_them(tmp_path):
+    """Acquisitions one level down were taken for positions, and two multi-timepoint
+    files named with _T tokens were stacked as timepoints into a 6-D array."""
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import convert_folder
+
+    child = tmp_path / "raw" / "plate1"
+    child.mkdir(parents=True)
+    for t in (1, 2):
+        data = np.full((3, 2, 16, 16), t, dtype=np.uint16)
+        tifffile.imwrite(child / f"acq_T{t:04d}.ome.tif", data, ome=True, metadata={"axes": "TCYX"})
+
+    summary = convert_folder(input_dir=str(tmp_path / "raw"), output_dir=str(tmp_path / "out"), workers=1)
+
+    assert summary["status"] != "failed", summary
+    stores = sorted((tmp_path / "out").rglob("*.zarr"))
+    assert len(stores) == 2
+    for store in stores:
+        assert zarr.open_group(str(store), mode="r")["0"].shape == (3, 2, 1, 16, 16)
+
+
+@pytest.mark.unit
+def test_tiff_to_dask_reads_the_full_resolution_of_a_pyramidal_acquisition(tmp_path):
+    import tifffile
+
+    from bfs2.postprocessing.omezarr_converter import tiff_to_dask
+
+    path = tmp_path / "pyramid.ome.tif"
+    data = np.arange(2 * 2 * 32 * 32, dtype=np.uint16).reshape(2, 2, 32, 32)
+    with tifffile.TiffWriter(path) as tw:
+        tw.write(data, subifds=1, metadata={"axes": "TCYX"}, tile=(16, 16))
+        tw.write(data[..., ::2, ::2], subfiletype=1, tile=(16, 16))
+    darr, dims = tiff_to_dask(str(path))
+    assert dims == ("t", "c", "y", "x")
+    np.testing.assert_array_equal(darr.compute(), data)

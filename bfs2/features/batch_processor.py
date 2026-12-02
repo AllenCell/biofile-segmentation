@@ -405,29 +405,53 @@ def _discover_timepoints(
     return timepoints, t_probe
 
 
+def _feature_voxel_sizes(voxel_xy_raw: Any, voxel_z_raw: Any) -> tuple[float, float | None]:
+    """XY and Z voxel sizes (µm) for the GPU features' unit conversion; Z is None when unknown.
+
+    A 2-D image never reports a Z step, and since segmentation and tracking no longer
+    require one for a single plane, its features arrive here without one. Defaulting
+    it to 1.0 would publish an area times a made-up 1 µm as a volume in µm³, so an
+    unknown Z stays None and :func:`_postprocess_gpu_df` reports area instead. An
+    unknown XY keeps the 1.0 it always had.
+    """
+    from bfs2.config.voxel_sampling import _coerce_positive_float
+
+    return _coerce_positive_float(voxel_xy_raw) or 1.0, _coerce_positive_float(voxel_z_raw)
+
+
 def _postprocess_gpu_df(
     df: pd.DataFrame,
     scene_id: str | None,
-    voxel_um3: float,
     voxel_xy_um: float,
-    voxel_z_um: float,
+    voxel_z_um: float | None,
     source_suffix: str,
 ) -> pd.DataFrame:
-    """Post-process a GPU feature DataFrame: scene_id, voxel→µm³, centroid/bbox→µm, suffix, rounding."""
+    """Post-process a GPU feature DataFrame: scene_id, voxel→µm³, centroid/bbox→µm, suffix, rounding.
+
+    With ``voxel_z_um`` unknown (None, a single-plane image) the voxel count becomes
+    ``gpu_area_um2`` instead of ``gpu_volume_um3``, and the Z centroid and bbox columns
+    are dropped: a single plane has no Z position, and NaN ones made every spatial
+    query that includes Z (the Data Viewer's nearest neighbours, zones) drop each row.
+    """
     if scene_id:
         df.insert(0, "scene_id", scene_id)
 
-    # Convert voxels → µm³
+    # Convert voxels → µm³ (µm² when there is no Z step)
     voxel_cols = [c for c in df.columns if c.startswith("gpu_voxels_C")]
     for c in voxel_cols:
         ch_suffix = c.split("_C", 1)[1]
-        new_col = f"gpu_volume_um3_C{ch_suffix}{source_suffix}"
-        df[new_col] = df[c].astype(np.float64) * voxel_um3
+        if voxel_z_um is None:
+            df[f"gpu_area_um2_C{ch_suffix}{source_suffix}"] = df[c].astype(np.float64) * voxel_xy_um**2
+        else:
+            df[f"gpu_volume_um3_C{ch_suffix}{source_suffix}"] = df[c].astype(np.float64) * voxel_xy_um**2 * voxel_z_um
         df.drop(columns=[c], inplace=True)
 
+    if voxel_z_um is None:
+        df.drop(columns=[c for c in df.columns if c.startswith(("gpu_centroid_z", "gpu_bbox_z"))], inplace=True)
+    z_scale = voxel_z_um if voxel_z_um is not None else 1.0  # no Z columns are left to scale without one
     # Convert centroids: voxel → µm
     for prefix, scale in [
-        ("gpu_centroid_z", voxel_z_um),
+        ("gpu_centroid_z", z_scale),
         ("gpu_centroid_y", voxel_xy_um),
         ("gpu_centroid_x", voxel_xy_um),
     ]:
@@ -439,8 +463,8 @@ def _postprocess_gpu_df(
 
     # Convert bounding box: voxel → µm
     for prefix, scale in [
-        ("gpu_bbox_zmin", voxel_z_um),
-        ("gpu_bbox_zmax", voxel_z_um),
+        ("gpu_bbox_zmin", z_scale),
+        ("gpu_bbox_zmax", z_scale),
         ("gpu_bbox_ymin", voxel_xy_um),
         ("gpu_bbox_ymax", voxel_xy_um),
         ("gpu_bbox_xmin", voxel_xy_um),
@@ -465,7 +489,11 @@ def _postprocess_gpu_df(
     round_cols = [
         c
         for c in df.columns
-        if "gpu_volume_um3_C" in c or "gpu_int_mean_C" in c or "gpu_centroid_" in c or "gpu_bbox_" in c
+        if "gpu_volume_um3_C" in c
+        or "gpu_area_um2_C" in c
+        or "gpu_int_mean_C" in c
+        or "gpu_centroid_" in c
+        or "gpu_bbox_" in c
     ]
     for c in round_cols:
         df[c] = pd.to_numeric(df[c], errors="coerce").round(3)
@@ -1100,10 +1128,8 @@ def run_feature_extraction(args) -> None:
         write_idx = 0
         next_write_tp = timepoints_to_process[0] if timepoints_to_process else args.t_start
 
-        # Physical voxel volume conversion factor
-        xy = float(args.voxel_xy_um) if args.voxel_xy_um is not None else 1.0
-        z = float(args.voxel_z_um) if args.voxel_z_um is not None else 1.0
-        voxel_um3 = xy * xy * z
+        # Physical voxel sizes for the unit conversion
+        xy, z = _feature_voxel_sizes(args.voxel_xy_um, args.voxel_z_um)
 
         # Get optional scene_id, input_source, and mask_type for column naming
         scene_id = getattr(args, "scene_id", None)
@@ -1134,7 +1160,7 @@ def run_feature_extraction(args) -> None:
                 if df is None:
                     continue
 
-                df = _postprocess_gpu_df(df, scene_id, voxel_um3, xy, z, source_suffix)
+                df = _postprocess_gpu_df(df, scene_id, xy, z, source_suffix)
 
                 tp = int(df["timepoint"].iloc[0])
                 pending_by_tp[tp] = df
@@ -1266,7 +1292,7 @@ def _run_gpu_features_flat(
         (scene_id, scene_idx, comp_label, comp_idx, timepoint,
          raw_args, mask_args, channels, gpu_metrics, gpu,
          channel_threads, free_gpu_between_tp, mask_type,
-         voxel_um3, source_suffix)
+         voxel_xy_um, voxel_z_um, source_suffix)
 
     Returns dict mapping (scene_idx, comp_label) -> list[DataFrame].
     """
@@ -1320,7 +1346,7 @@ def _run_gpu_features_flat(
     ctx = mp.get_context("spawn")
     submit_counter = 0
     task_idx = 0
-    task_meta: dict = {}  # future -> (scene_idx, comp_label, scene_id, voxel_um3, voxel_xy_um, voxel_z_um, source_suffix)
+    task_meta: dict = {}  # future -> (scene_idx, comp_label, scene_id, voxel_xy_um, voxel_z_um, source_suffix)
 
     pbar = tqdm(total=total_tasks, desc="Features (flat)", unit="task", smoothing=0.1, file=sys.stderr, position=0)
 
@@ -1358,7 +1384,6 @@ def _run_gpu_features_flat(
                 channel_threads,
                 free_gpu_between_tp,
                 mask_type,
-                voxel_um3,
                 voxel_xy_um,
                 voxel_z_um,
                 source_suffix,
@@ -1384,7 +1409,6 @@ def _run_gpu_features_flat(
                 scene_idx,
                 comp_label,
                 scene_id,
-                voxel_um3,
                 voxel_xy_um,
                 voxel_z_um,
                 source_suffix,
@@ -1412,7 +1436,6 @@ def _run_gpu_features_flat(
                     scene_idx,
                     comp_label,
                     scene_id,
-                    voxel_um3,
                     voxel_xy_um,
                     voxel_z_um,
                     source_suffix,
@@ -1438,7 +1461,7 @@ def _run_gpu_features_flat(
                     df = None
                 pbar.update(1)
                 if df is not None:
-                    df = _postprocess_gpu_df(df, scene_id, voxel_um3, voxel_xy_um, voxel_z_um, source_suffix)
+                    df = _postprocess_gpu_df(df, scene_id, voxel_xy_um, voxel_z_um, source_suffix)
                     if sink is not None:
                         sink(scene_idx, str(scene_id), str(comp_label), int(timepoint), df)
                     else:
@@ -2918,6 +2941,44 @@ def _combine_in_memory(
     return total_objects, num_features, feature_names, per_scene_files, per_compartment_files
 
 
+def _load_plate_metadata_param(params: dict) -> pd.DataFrame | None:
+    """The plate metadata ``feat_plate_*`` asks for, read before any scene is measured.
+
+    Read up front so a wrong path or a malformed table fails in seconds, not after
+    the whole plate has been measured.
+    """
+    sites = str(params.get("feat_plate_metadata_csv") or "").strip()
+    annotations = str(params.get("feat_plate_annotations") or "").strip()
+    if annotations and not sites:
+        raise ValueError(
+            "feat_plate_annotations is set but feat_plate_metadata_csv is empty: the perturbation table is "
+            "joined by plate and well, which only the site table gives each scene."
+        )
+    if not sites:
+        return None
+    from bfs2.io.plate_metadata import load_plate_metadata
+
+    columns = [c for c in str(params.get("feat_plate_annotation_columns") or "").split(",") if c.strip()]
+    return load_plate_metadata(sites, annotations or None, columns)
+
+
+def _check_plate_scenes(plate_metadata: pd.DataFrame, scenes: list[str], sites_path: str) -> None:
+    """Fail before measuring when the site table names none of the scenes; warn when it misses some."""
+    known = set(plate_metadata["scene_id"].astype(str))
+    missing = [s for s in scenes if s not in known]
+    if missing and len(missing) == len(scenes):
+        raise ValueError(
+            f"None of the {len(scenes)} scenes to measure (e.g. {missing[:3]}) is in the site table "
+            f"{sites_path} (e.g. {sorted(known)[:3]}). Point feat_plate_metadata_csv at the table "
+            "written for these scenes."
+        )
+    if missing:
+        sys.stderr.write(
+            f"[warn] {len(missing)} of {len(scenes)} scenes are not in the site table {sites_path} "
+            f"(e.g. {missing[:3]}); their objects will have no plate metadata.\n"
+        )
+
+
 def run_feature_extraction_pipeline(
     masks_dir: Path,
     raw_dir: Path,
@@ -2980,6 +3041,8 @@ def run_feature_extraction_pipeline(
     # Ensure output directory exists
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    plate_metadata = _load_plate_metadata_param(params)
+
     # Detect scenes (subdirectories) to process
     scenes = _detect_scenes(masks_dir, raw_dir)
     if not scenes:
@@ -2990,7 +3053,6 @@ def run_feature_extraction_pipeline(
             "Run segmentation first, or point feat_input_source at the directory holding "
             "the per-scene mask folders."
         )
-
     # Filelist scene selection: keep only scene subdirectories whose name
     # matches the selected set. None = no filter (process all scenes).
     selected_scene_keys = params.get("selected_scene_keys")
@@ -3014,6 +3076,10 @@ def run_feature_extraction_pipeline(
                 "Mark at least one row selected, or run preprocessing/segmentation "
                 "for one of the selected scenes first."
             )
+
+    # Checked against the scenes this run measures, after the filelist selection.
+    if plate_metadata is not None:
+        _check_plate_scenes(plate_metadata, scenes, str(params.get("feat_plate_metadata_csv")))
 
     sys.stderr.write(f"[info] Detected {len(scenes)} scene(s): {scenes}\n")
 
@@ -3300,11 +3366,7 @@ def run_feature_extraction_pipeline(
     channel_list = [int(c.strip()) for c in channel_str.split(",") if c.strip()]
 
     # Physical calibration
-    _voxel_xy_um = params.get("voxel_xy_um", None)
-    _voxel_z_um = params.get("voxel_z_um", None)
-    xy = float(_voxel_xy_um) if _voxel_xy_um is not None else 1.0
-    z = float(_voxel_z_um) if _voxel_z_um is not None else 1.0
-    _voxel_um3 = xy * xy * z
+    xy, z = _feature_voxel_sizes(params.get("voxel_xy_um"), params.get("voxel_z_um"))
 
     # Source suffix for column naming
     _source_suffix = f"_{Path(input_source).name}" if input_source else ""
@@ -3414,7 +3476,6 @@ def run_feature_extraction_pipeline(
                         _channels_threads,  # channel_threads
                         _free_gpu_between_tp,  # free_gpu_between_tp
                         compartment["label"],  # mask_type
-                        _voxel_um3,  # voxel_um3
                         xy,  # voxel_xy_um
                         z,  # voxel_z_um
                         _source_suffix,  # source_suffix
@@ -3978,6 +4039,14 @@ def run_feature_extraction_pipeline(
         )
     except Exception as e:  # noqa: BLE001 - the main feature table is already written
         sys.stderr.write(f"[warn] Failed to collect Nellie feature tables: {e}\n")
+
+    # Plate columns go on the FINISHED table, after the CP merge and the skip-if-exists
+    # merge, so every writer path ends with the same Metadata_* columns.
+    if plate_metadata is not None and safe_path_exists(output_file):
+        from bfs2.io.plate_metadata import attach_plate_metadata
+
+        n_rows = attach_plate_metadata(output_file, plate_metadata)
+        sys.stderr.write(f"[info] Attached plate metadata to {n_rows} object rows in {Path(output_file).name}\n")
 
     result = {
         "num_objects": total_objects,

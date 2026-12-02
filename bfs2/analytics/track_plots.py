@@ -1333,13 +1333,14 @@ def pick_default_y(numeric_cols) -> str:
 
     Prefers the first column whose name contains ``gpu_volume_um3`` (matched
     case-insensitively, so it works regardless of the preprocessing suffix, e.g.
-    ``gpu_volume_um3_C1_nuclei_..._Crop``). Falls back to the first numeric
-    column, then to ``""`` when the list is empty.
+    ``gpu_volume_um3_C1_nuclei_..._Crop``), or ``gpu_area_um2`` for a 2-D image.
+    Falls back to the first numeric column, then to ``""`` when the list is empty.
     """
     cols = list(numeric_cols or [])
-    for c in cols:
-        if "gpu_volume_um3" in str(c).lower():
-            return c
+    for size in ("gpu_volume_um3", "gpu_area_um2"):
+        for c in cols:
+            if size in str(c).lower():
+                return c
     return cols[0] if cols else ""
 
 

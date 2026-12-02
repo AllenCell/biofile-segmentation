@@ -15,6 +15,8 @@ from bfs2.config.param_resolution import (
     label_free_channel_indices,
     label_free_channel_updates,
     label_free_in_use,
+    metadata_plane_count,
+    plane_count_method_updates,
     resolve_dependent_params,
     ui_metadata,
 )
@@ -78,6 +80,8 @@ def test_ui_metadata_matches_the_load_data_dict():
         voxel_size_y_um=0.1,
         voxel_size_z_um=0.3,
         time_interval_ms=60000.0,
+        dims="TCZYX",
+        shape=(4, 1, 7, 64, 64),
     )
     assert ui_metadata(image) == {
         "channels": ["A"],
@@ -87,6 +91,7 @@ def test_ui_metadata_matches_the_load_data_dict():
         "voxel_size_y_um": 0.1,
         "voxel_size_z_um": 0.3,
         "time_interval_ms": 60000.0,
+        "num_z": 7,
     }
 
 
@@ -152,3 +157,38 @@ def test_load_data_sync_writes_exactly_what_it_wrote_before_through_the_shared_r
         "channel_name_map": json.dumps({"C0": "BF", "C1": "H2B"}),
         "num_timepoints": "5",
     }
+
+
+@pytest.mark.parametrize("num_z", [1, "1", 1.0])
+def test_a_single_plane_input_switches_both_methods_to_2d_stitched(num_z):
+    params = {"seg_nuclei_method": "3d_flows", "seg_cell_method": "3d_flows"}
+    assert plane_count_method_updates(num_z, params) == {
+        "seg_nuclei_method": "2d_stitched",
+        "seg_cell_method": "2d_stitched",
+    }
+
+
+@pytest.mark.parametrize("num_z", [2, 120, None, "", "unknown"])
+def test_a_stack_or_an_unknown_plane_count_keeps_the_chosen_methods(num_z):
+    assert plane_count_method_updates(num_z, {"seg_nuclei_method": "3d_flows", "seg_cell_method": "3d_flows"}) == {}
+
+
+def test_a_single_plane_input_only_returns_the_methods_that_change():
+    params = {"seg_nuclei_method": "2d_stitched", "seg_cell_method": ""}
+    assert plane_count_method_updates(1, params) == {"seg_cell_method": "2d_stitched"}
+
+
+@pytest.mark.parametrize(
+    ("dims", "shape", "expected"),
+    [("TCZYX", (1, 5, 1, 970, 970), 1), ("ZYX", (30, 64, 64), 30), ("TCYX", (1, 5, 970, 970), None), ("", (), None)],
+)
+def test_metadata_plane_count_reads_the_z_axis(dims, shape, expected):
+    assert metadata_plane_count(SimpleNamespace(dims=dims, shape=shape)) == expected
+
+
+def test_resolve_dependent_params_switches_a_2d_input_to_2d_stitched():
+    derived = {d.key: d.value for d in resolve_dependent_params(DEFAULTS, {**META, "num_z": 1})}
+    assert DEFAULTS["seg_nuclei_method"] == "3d_flows"
+    assert derived["seg_nuclei_method"] == "2d_stitched"
+    assert derived["seg_cell_method"] == "2d_stitched"
+    assert "seg_nuclei_method" not in {d.key for d in resolve_dependent_params(DEFAULTS, {**META, "num_z": 40})}

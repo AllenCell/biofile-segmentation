@@ -2565,11 +2565,22 @@ def tiff_to_dask(path: str, lazy: bool = True) -> tuple[da.Array, tuple[str, ...
         ome_xml = tf.ome_metadata or ""
         shape = tf.series[0].shape if tf.series else tf.pages[0].shape
         file_dtype = tf.series[0].dtype if tf.series else tf.pages[0].dtype
+        axes = str(tf.series[0].axes).upper() if tf.series else ""
 
     sx, sy, sz, sc, st, order = parse_ome_sizes(ome_xml)
 
     # Determine dimensions based on shape
     nd = len(shape)
+    if _is_acquisition_axes(axes):
+        # A whole acquisition (TCZYX, TCYX or TYX for a 2-D time-lapse) keeps its own axes:
+        # squeezing it to (z, y, x) failed past three non-unit axes and read a time axis as Z.
+        dims = tuple(axes.lower())
+        if lazy:
+            store = zarr.open(tifffile.imread(path, aszarr=True), mode="r")
+            # A pyramidal TIFF opens as a group of levels; the full resolution is "0".
+            return da.from_zarr(store["0"] if isinstance(store, zarr.Group) else store), dims
+        data = tifffile.imread(path)
+        return da.from_array(data, chunks=data.shape), dims
     if nd == 3:
         dims = ("z", "y", "x")
         final_shape = shape
@@ -4320,12 +4331,17 @@ def convert_folder(
             )
 
     # Build voxel size tuple (z, y, x) - warn if not provided
-    if voxel_xy_um is None or voxel_z_um is None:
+    if voxel_xy_um is None:
         logger.warning(
             "Voxel sizes not provided - OME-Zarr will lack proper scale metadata. "
             "Set voxel_xy_um and voxel_z_um from processing_parameters.csv."
         )
         voxel_size_um = None
+    elif voxel_z_um is None:
+        # A 2-D image reports no Z step. Its single plane needs a Z scale but no value
+        # changes it, so keep the real XY scale instead of dropping it with the Z.
+        logger.info("No Z step (voxel_z_um unknown): writing Z scale 1.0 with the XY scale %s um", voxel_xy_um)
+        voxel_size_um = (1.0, voxel_xy_um, voxel_xy_um)
     else:
         voxel_size_um = (voxel_z_um, voxel_xy_um, voxel_xy_um)  # z, y, x
 
@@ -4403,7 +4419,10 @@ def convert_folder(
         if compression_backend == "nvcomp" and total_files < 2:
             output_callback("WARNING: Only one file task is available, so nvCOMP compression will only use one GPU.")
 
-    # Handle timelapse combination mode
+    # Handle timelapse combination mode. Acquisition files carry their own time axis:
+    # stacking them as timepoints made a 6-D array the chunker rejects.
+    if combine_time and any(_is_multidim_acquisition(Path(f)) for f in files):
+        combine_time = False
     if combine_time:
         return _convert_with_time_combine(
             files=files,
@@ -4574,6 +4593,7 @@ def _find_position_subfolders(
     # subdirectories of the input dir.  Subfolders within position dirs
     # (PreprocessCrops, roi_viz, etc.) are NOT separate positions.
     position_dirs: list[Path] = []
+    acquisition_dirs: list[Path] = []
     for subdir in sorted(input_dir.iterdir()):
         if not subdir.is_dir():
             continue
@@ -4583,14 +4603,51 @@ def _find_position_subfolders(
             continue
         if selected and subdir.name not in selected:
             continue
-        if any(subdir.glob(pat) for pat in pats):
-            position_dirs.append(subdir)
+        first_in_child = next((f for pat in pats for f in sorted(subdir.glob(pat))), None)
+        if first_in_child is not None:
+            if _is_multidim_acquisition(first_in_child):
+                # Its files are whole acquisitions, converted per file below, not a
+                # position of per-timepoint stacks.
+                acquisition_dirs.append(subdir)
+            else:
+                position_dirs.append(subdir)
 
-    # If no position subdirs found, check if input_dir itself has files
-    if not position_dirs and any(input_dir.glob(pat) for pat in pats):
-        position_dirs.append(input_dir)
+    # If no position subdirs found, the input dir itself is one position -- when its files
+    # are per-timepoint (Z, Y, X) stacks. A raw acquisition file (TCZYX, or TCYX for a 2-D
+    # time-lapse) is a whole image the per-file path converts with its own axes; the
+    # position path unpacked its shape as (z, y, x) and failed.
+    if not position_dirs and not acquisition_dirs:
+        first = next((f for pat in pats for f in sorted(input_dir.glob(pat))), None)
+        if first is not None and not _is_multidim_acquisition(first):
+            position_dirs.append(input_dir)
+    if position_dirs and acquisition_dirs:
+        logger.warning(
+            "%s mixes position folders with acquisition files in %s; converting the positions only.",
+            input_dir,
+            ", ".join(d.name for d in acquisition_dirs),
+        )
 
     return position_dirs
+
+
+def _is_acquisition_axes(axes: str) -> bool:
+    """True for TIFF series axes of a whole acquisition: a time or channel axis over (Z)YX.
+
+    Decided by the axes, not the rank: a one-channel 2-D time-lapse is ``TYX``, three
+    axes like a (Z, Y, X) stack, and must not be read as one.
+    """
+    return axes.endswith("YX") and set(axes) <= set("TCZYX") and bool(set(axes) & {"T", "C"})
+
+
+def _is_multidim_acquisition(path: Path) -> bool:
+    """True for a TIFF holding a whole acquisition (see :func:`_is_acquisition_axes`)."""
+    import tifffile
+
+    try:
+        with tifffile.TiffFile(win_safe_path(path)) as tf:
+            return bool(tf.series) and _is_acquisition_axes(str(tf.series[0].axes).upper())
+    except Exception:  # noqa: BLE001 -- an unreadable file is left to the converter to report
+        return False
 
 
 def _convert_position_folders(

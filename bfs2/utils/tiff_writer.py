@@ -87,6 +87,25 @@ def tiff_series_shape(path: str | Path) -> tuple[int, ...] | None:
         return None
 
 
+def tiff_plane_count(path: str | Path | None) -> int | None:
+    """Z planes in a per-timepoint (Z, Y, X) TIFF, from its header; None when it cannot be read."""
+    shape = tiff_series_shape(path) if path else None
+    return as_zyx_shape(shape)[0] if shape else None
+
+
+#: Debug folders segmentation writes inside a scene's mask folder; their TIFFs are not masks
+#: (a PreprocessCrops composite is (Z, C, Y, X), which would read as C planes).
+_MASK_AUX_FOLDERS = frozenset({"PreprocessCrops", "roi_viz"})
+
+
+def mask_plane_count(masks_dir: str | Path) -> int | None:
+    """Z planes of the first mask TIFF under a mask folder (every timepoint shares them); None when there is none."""
+    if not Path(masks_dir).is_dir():
+        return None
+    first = next((p for p in Path(masks_dir).rglob("*.tif") if not _MASK_AUX_FOLDERS & set(p.parts)), None)
+    return tiff_plane_count(first)
+
+
 def first_incomplete_tiff(paths) -> tuple[Path, str] | None:
     """The first of *paths* that :func:`incomplete_tiff_reason` rejects, with why; None when all are complete.
 

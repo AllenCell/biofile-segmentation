@@ -694,6 +694,7 @@ def params_to_tracking_request(
     """
     from bfs2.config.voxel_sampling import resolve_track_z_scale
     from bfs2.types.requests import TRACKING_METHODS, as_literal
+    from bfs2.utils.tiff_writer import mask_plane_count
 
     # Read defaults off the dataclass FIELDS, not an instance: TrackingRequest
     # validates in __post_init__ (a relative output_dir without project_root
@@ -747,7 +748,7 @@ def params_to_tracking_request(
     # and nothing downstream could tell that 1.0 apart from a real isotropic
     # dataset. Same class of defect as the fabricated 1.0 min acquisition interval.
     try:
-        track_z_scale = resolve_track_z_scale(params)
+        track_z_scale = resolve_track_z_scale(params, n_planes=mask_plane_count(masks_dir))
     except ValueError as exc:
         if use_physical_units:
             raise ValueError(
@@ -1129,6 +1130,9 @@ def params_to_feature_request(
         compartments=compartments if compartments is not None else ["nuclei"],
         compartment_encoding=_get_param(params, "feat_compartment_encoding", "Column prefix (nuclei_Area, cyto_Area)"),
         selected_scene_keys=selected_scene_keys,
+        plate_metadata_csv=_get_param(params, "feat_plate_metadata_csv", ""),
+        plate_annotations=_get_param(params, "feat_plate_annotations", ""),
+        plate_annotation_columns=_get_param(params, "feat_plate_annotation_columns", ""),
     )
 
 

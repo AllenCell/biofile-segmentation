@@ -398,6 +398,20 @@ def test_is_stale_detects_newly_added_lut_file(tmp_path):
 
 
 @pytest.mark.unit
+def test_plate_metadata_is_never_a_numeric_feature(tmp_path):
+    """Metadata_* columns (plate position, dose) are annotation, not plottable features."""
+    root = _make_project(tmp_path)
+    path = root / "features" / "features.parquet"
+    features = pd.read_parquet(path)
+    features["Metadata_Site"] = 1
+    features["Metadata_dose"] = 0.5
+    features.to_parquet(path)
+    numeric = TrackDataStore(discover_sources(root)).numeric_feature_columns()
+    assert "volume" in numeric
+    assert not [c for c in numeric if c.startswith("Metadata_")]
+
+
+@pytest.mark.unit
 def test_column_classification(tmp_path):
     store = TrackDataStore(discover_sources(_make_project(tmp_path)))
     assert "volume" in store.numeric_feature_columns()
@@ -1804,3 +1818,16 @@ def test_get_instance_diagnostics_frame_nulls_missing_columns(tmp_path):
         assert df[col].isna().all()
     # Identity + class columns are still present and populated.
     assert sorted(df["track_id"].unique()) == [100, 200]
+
+
+@pytest.mark.unit
+def test_a_2d_area_column_is_not_reported_as_a_volume(tmp_path):
+    """A single-plane project reports gpu_area_um2; volume-only outputs stay empty for it."""
+    root = _make_project(tmp_path, with_division=True)
+    path = next(root.rglob("features*.parquet"))
+    pd.read_parquet(path).rename(columns={"gpu_volume_um3_C1_nuclei_Crop": "gpu_area_um2_C1_nuclei_Crop"}).to_parquet(
+        path
+    )
+    store = TrackDataStore(discover_sources(root))
+    assert store.volume_column() is None
+    assert store.track_volumes() == {}

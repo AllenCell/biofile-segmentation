@@ -2854,6 +2854,10 @@ def run_features(
                     # Filelist scene selection: orchestrator filters scenes
                     # to this set when non-None.
                     "selected_scene_keys": getattr(request, "selected_scene_keys", None),
+                    # Plate metadata join on the finished table
+                    "feat_plate_metadata_csv": request.plate_metadata_csv,
+                    "feat_plate_annotations": request.plate_annotations,
+                    "feat_plate_annotation_columns": request.plate_annotation_columns,
                 }
 
                 try:
@@ -2895,14 +2899,22 @@ def run_features(
                     elif request.output_format == "parquet" and csv_path.exists():
                         import pandas as _pd
 
+                        from .io.plate_metadata import metadata_csv_dtypes
+
                         features_path = csv_path.with_suffix(".parquet")
-                        _pd.read_csv(csv_path).to_parquet(features_path, index=False)
+                        _pd.read_csv(csv_path, dtype=metadata_csv_dtypes(csv_path)).to_parquet(
+                            features_path, index=False
+                        )
                         csv_path.unlink()
                     elif request.output_format == "hdf5" and csv_path.exists():
                         import pandas as _pd
 
+                        from .io.plate_metadata import metadata_csv_dtypes
+
                         features_path = csv_path.with_name(f"{stem}.h5")
-                        _pd.read_csv(csv_path).to_hdf(features_path, key="features", mode="w")
+                        _pd.read_csv(csv_path, dtype=metadata_csv_dtypes(csv_path)).to_hdf(
+                            features_path, key="features", mode="w"
+                        )
                         csv_path.unlink()
                     else:
                         features_path = csv_path

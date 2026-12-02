@@ -34,6 +34,7 @@ from bfs2.types.requests import (
     ZStackMovieExportRequest,
 )
 from bfs2.types.results import VisualizationExportResult
+from bfs2.utils.tiff_writer import mask_plane_count
 
 from ..assistant_panel import pressed_by_assistant
 from ..params import get_param, get_params, set_param
@@ -2222,7 +2223,9 @@ def launch_napari_subprocess(
     # said about it. Both now degrade to 1.0 *visibly*.
     voxel_z = _positive_float(get_param(params, "voxel_z_um", None))
     voxel_xy = _positive_float(get_param(params, "voxel_xy_um", None))
-    if voxel_z is None or voxel_xy is None:
+    # A 2-D image has no Z step to set and no Z to compress.
+    single_plane = source_type != "zarr" and bool(mask_dir) and mask_plane_count(mask_dir) == 1
+    if voxel_xy is None or (voxel_z is None and not single_plane):
         st.warning(
             "Voxel size is not set in this project, so napari will show the stack at "
             "1:1:1 scale and Z will look compressed. Set Voxel XY / Voxel Z on the "

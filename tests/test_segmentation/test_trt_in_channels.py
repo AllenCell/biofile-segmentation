@@ -14,18 +14,10 @@ from bfs2.segmentation.orchestrator import _trt_in_channels
 
 
 @pytest.mark.unit
-def test_trt_in_channels_cyto_dino_is_two():
-    """BFS cyto always evals the 2-channel (nuclei, cyto) composite on dino."""
-    assert _trt_in_channels("cyto", "dino_vitl") == 2
-
-
-@pytest.mark.unit
-def test_trt_in_channels_derived_for_nuclei_and_cpsam():
-    """Nuclei (any backbone) and cpsam cyto defer to the backbone default."""
-    assert _trt_in_channels("nuclei", "dino_vitl") is None
-    assert _trt_in_channels("nuclei", "sam_vitl") is None
-    assert _trt_in_channels("cyto", "sam_vitl") is None
-    assert _trt_in_channels("cyto", None) is None
+def test_trt_in_channels_cyto_is_two_and_nuclei_one():
+    """The net sees the input's own channels: the 2-channel cyto composite, a 1-channel nucleus."""
+    assert _trt_in_channels("cyto") == 2
+    assert _trt_in_channels("nuclei") == 1
 
 
 @pytest.mark.unit
@@ -59,16 +51,6 @@ def test_trt_cache_for_custom_model_sits_beside_its_weights(tmp_path):
 
     weights = tmp_path / "models" / "nuclei" / "my_model.ckpt"
     assert _trt_cache_for(str(weights), is_custom=True, project_root=tmp_path) == weights.parent / ".trt_cache"
-
-
-@pytest.mark.unit
-def test_trt_in_channels_cpsam_3d_cyto_is_two():
-    """cpsam 3D cyto sees the 2-channel composite: Cellpose 4.2's 3D path never pads to 3.
-
-    A 3-channel engine failed every cpsam 3d_flows cell segmentation under TensorRT.
-    """
-    assert _trt_in_channels("cyto", "sam_vitl", "3d_flows") == 2
-    assert _trt_in_channels("cyto", "sam_vitl", "2d_stitched") is None
 
 
 @pytest.mark.unit
