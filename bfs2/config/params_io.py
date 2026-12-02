@@ -117,7 +117,8 @@ def load_params_csv(csv_path: Path, *, attempts: int = 20, delay: float = 0.02) 
     last_os_error: OSError | None = None
     for attempt in range(max(1, attempts)):
         try:
-            df = pd.read_csv(csv_path, keep_default_na=False, na_values=[""])
+            # dtype=str: a file whose values are all numeric would otherwise read "1" back as "1.0".
+            df = pd.read_csv(csv_path, dtype=str, keep_default_na=False, na_values=[""])
             _validate_params_columns(df, csv_path)
             for _, row in df.iterrows():
                 value = row.get("Value", "")

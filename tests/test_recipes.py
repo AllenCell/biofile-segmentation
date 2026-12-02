@@ -13,7 +13,7 @@ import tifffile
 
 from bfs2 import recipes
 from bfs2.config.params_io import ensure_default_params, load_params_csv, update_params_in_csv
-from bfs2.recipes import RECIPE_PARAM, RUN_ID_ENV, MemoryStore, run_provenance
+from bfs2.recipes import LIBRARY_ENV, RECIPE_PARAM, RUN_ID_ENV, MemoryStore, run_provenance
 
 pytestmark = pytest.mark.unit
 
@@ -33,6 +33,7 @@ def store(tmp_path, monkeypatch):
     root = tmp_path / "memory"
     monkeypatch.setenv("BFS_MEMORY_DIR", str(root))
     monkeypatch.delenv(RUN_ID_ENV, raising=False)
+    monkeypatch.setenv(LIBRARY_ENV, str(tmp_path / "library"))
     return MemoryStore(root)
 
 
@@ -143,6 +144,50 @@ def test_the_omezarr_store_records_the_run_provenance(tmp_path):
     assert attrs["ome"]["bfs"]["run"] == provenance
 
 
+@pytest.mark.parametrize(
+    ("combine_time", "workers"),
+    [(False, 1), (False, 2), (True, 1)],
+    ids=["per-file", "per-file-parallel", "time-combined"],
+)
+def test_loose_files_record_the_run_provenance_too(tmp_path, combine_time, workers):
+    """TIFFs directly in the input folder skip the position route; their stores carry the run record as well."""
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import convert_folder
+
+    raw = tmp_path / "Raw"
+    raw.mkdir()
+    for t in (1, 2):
+        tifffile.imwrite(raw / f"plate_C0_T{t:04d}.tif", np.ones((4, 16, 16), dtype=np.uint16) * t)
+    provenance = {"params_sha256": "0123456789abcdef", "recipe_id": "lumenoid", "recipe_modified_params": []}
+    summary = convert_folder(
+        input_dir=str(raw),
+        output_dir=str(tmp_path / "ZarrOut"),
+        preserve_structure=False,
+        combine_time=combine_time,
+        workers=workers,
+        threads=1,
+        compression_backend="blosc",
+        zarr_format=3,
+        run_provenance=provenance,
+    )
+    assert summary.get("status") != "failed", summary
+    stores = [p for p in (tmp_path / "ZarrOut").rglob("*.zarr") if (p / "zarr.json").exists()]
+    if combine_time:  # the per-timepoint stores are intermediates; the combined series is the output
+        stores = [p for p in stores if "_T" not in p.name]
+    assert stores
+    for store in stores:
+        assert dict(zarr.open_group(str(store), mode="r").attrs)["ome"]["bfs"]["run"] == provenance, store.name
+
+
+def test_the_typed_postprocess_defaults_match_the_registry():
+    from bfs2.config._default_params import DEFAULT_PARAMS
+    from bfs2.config.parameter_schema import PostprocessParameters
+
+    registry = {row["Parameter"]: row["Value"] for row in DEFAULT_PARAMS}
+    assert str(PostprocessParameters().post_z_chunk) == registry["post_z_chunk"]
+
+
 @patch("bfs2.postprocessing.omezarr_converter.convert_folder")
 def test_postprocess_hands_the_provenance_to_every_conversion(mock_convert_folder, tmp_path):
     from bfs2.cli import BFS2CLI
@@ -219,3 +264,357 @@ def test_a_recipe_whose_settings_file_is_gone_is_not_credited(store):
     assert run_provenance({RECIPE_PARAM: recipe_id}, store)["recipe_found"] is False
     _run(store, recipe={"recipe_id": recipe_id, "recipe_found": False})
     assert store.validation(store.get_recipe(recipe_id))["n_runs_ok"] == 1, "only its own run"
+
+
+# ---------------------------------------------------------------------- shipped recipes
+S3 = "s3://example-bucket/plates/plate1.nd2"
+
+
+def _url_run(store: MemoryStore, *, inputs=(S3,), extra: str = "", trial: bool = False) -> str:
+    """A logged run that read ``inputs`` and holds dataset settings beside the processing ones."""
+    run_id = store.new_run_id()
+    params = (
+        "Parameter,Value,Stage,Description\nseg_nuclei_min_size,250,segment,d\ndenoise_method,dynamic,denoise,d\n"
+        "nuclei_channel_index,1,io,d\nvoxel_xy_um,0.108,metadata,d\nproject_root,/home/me/proj,io,d\n" + extra
+    )
+    store.record_run(
+        {
+            "run_id": run_id,
+            "finished_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "stages": ["preprocess", "segment"],
+            "returncode": 0,
+            "outcome": "ok",
+            "trial": trial,
+            "fingerprint": FP,
+            "env": recipes.current_env({}),
+            "qc": {"metrics": {"segment": {"num_objects": 5.0}}},
+        },
+        params,
+        "path,selected\n" + "".join(f"{p},True\n" for p in inputs),
+    )
+    return run_id
+
+
+def _validated_url_recipe(store: MemoryStore, **kwargs) -> str:
+    recipe_id = store.create_recipe(_url_run(store, **kwargs), "plate lumenoids")["recipe_id"]
+    store.promote(recipe_id, approved_by="me@ws1")
+    return recipe_id
+
+
+def test_an_exported_recipe_ships_its_settings_dataset_and_evidence(store, tmp_path):
+    recipe_id = _validated_url_recipe(store)
+    _run(store, recipe={"recipe_id": recipe_id, "modified_params": []})
+    folder = store.export(recipe_id, "lumenoid-example")
+    shipped = json.loads((folder / "recipe.json").read_text(encoding="utf-8"))
+    assert shipped["status"] == "validated" and shipped["revision"] == 1 and shipped["exported_from"] == recipe_id
+    assert shipped["dataset"]["uris"] == [S3] and shipped["validation"]["n_runs_ok"] == 2
+    assert shipped["expected"]["qc"] == {"segment": {"num_objects": 5.0}}
+    assert load_params_csv(folder / "params.csv") == {"denoise_method": "dynamic", "seg_nuclei_min_size": "250"}
+    example = load_params_csv(folder / "example_params.csv")
+    assert example == {"nuclei_channel_index": "1", "voxel_xy_um": "0.108"}, "no project path, no method setting"
+    assert store.export(recipe_id, "lumenoid-example") == folder
+    assert json.loads((folder / "recipe.json").read_text(encoding="utf-8"))["revision"] == 2
+
+
+def test_an_export_that_would_not_run_elsewhere_is_refused(store):
+    candidate = store.create_recipe(_url_run(store), "not yet")["recipe_id"]
+    with pytest.raises(recipes.RecipeRefused, match="validate it"):
+        store.export(candidate, "x")
+    local = _validated_url_recipe(store, inputs=("/data/plate1.nd2",))
+    with pytest.raises(recipes.RecipeRefused, match="cannot be read on another machine"):
+        store.export(local, "x")
+    relative = _validated_url_recipe(store, inputs=("data/plate1.nd2",))
+    with pytest.raises(recipes.RecipeRefused, match="cannot be read on another machine"):
+        store.export(relative, "x")
+    no_inputs = _validated_url_recipe(store, inputs=())  # a file list with only its header
+    with pytest.raises(recipes.RecipeRefused, match="empty file list"):
+        store.export(no_inputs, "x")
+    blackref = _validated_url_recipe(store, extra="br_path,D:\\refs\\dark.tif,preprocessing,d\n")
+    with pytest.raises(recipes.RecipeRefused, match="br_path"):
+        store.export(blackref, "x")
+    assert (store.export(blackref, "x", drop=["br_path"]) / "recipe.json").is_file()
+    assert not (store.library / "y").exists()
+
+
+def test_a_shipped_recipe_is_found_applied_and_read_only(store, tmp_path):
+    folder = store.export(_validated_url_recipe(store), "lumenoid-example")
+    other = MemoryStore(tmp_path / "another_workstation", library=store.library)
+    shipped = other.get_recipe("lumenoid-example")
+    assert shipped["source"] == "shipped" and [r["recipe_id"] for r in other.recipes()] == ["lumenoid-example"]
+    [match] = other.match(FP)
+    assert match["source"] == "shipped" and match["status"] == "validated" and match["confidence"] == "strong"
+    assert [p["recipe_id"] for p in other.presets()] == [], "one run: below the preset rule"
+    csv = _project_csv(tmp_path)
+    assert other.apply_to_params_csv("lumenoid-example", csv) == ["denoise_method", "seg_nuclei_min_size"]
+    assert run_provenance(load_params_csv(csv), other)["recipe_modified_params"] == []
+    _run(other, recipe={"recipe_id": "lumenoid-example", "modified_params": []})
+    assert other.validation(shipped)["n_runs_ok"] == 2, "the author's run plus this workstation's"
+    assert [p["recipe_id"] for p in other.presets()] == ["lumenoid-example"]
+    with pytest.raises(recipes.RecipeRefused, match="read-only"):
+        other.promote("lumenoid-example", approved_by="me")
+    with pytest.raises(recipes.RecipeRefused, match="read-only"):
+        other.retire("lumenoid-example")
+    assert (folder / "recipe.json").is_file()
+
+
+def test_prepare_makes_a_runnable_project_from_a_shipped_recipe(store, tmp_path):
+    store.export(_validated_url_recipe(store), "lumenoid-example")
+    project = tmp_path / "reader" / "lumenoid"
+    made = store.prepare_project("lumenoid-example", project)
+    params = load_params_csv(Path(made["params_csv"]))
+    assert params["seg_nuclei_min_size"] == "250" and params["nuclei_channel_index"] == "1"
+    assert params["project_root"] == str(project.resolve()) and params["recipe_id"] == "lumenoid-example"
+    assert params["input_mode"] == "CSV File of Paths" and params["file_list_csv"] == made["file_list_csv"]
+    assert S3 in Path(made["file_list_csv"]).read_text(encoding="utf-8")
+    with pytest.raises(recipes.RecipeRefused, match="already exists"):
+        store.prepare_project("lumenoid-example", project)
+    assert store.prepare_project("lumenoid-example", project, force=True)["status"] == "validated"
+    own = _validated(store, "mine")
+    with pytest.raises(recipes.RecipeRefused, match="not a shipped recipe"):
+        store.prepare_project(own, tmp_path / "other")
+
+
+@pytest.mark.parametrize("broken", ["missing", "empty"])
+def test_prepare_with_force_keeps_the_project_when_the_recipe_has_no_settings(store, tmp_path, broken):
+    """force used to delete the project's files before reading the recipe, so a recipe with a missing
+    or empty params.csv left the user with no parameters file at all."""
+    store.export(_validated_url_recipe(store), "lumenoid-example")
+    made = store.prepare_project("lumenoid-example", tmp_path / "p")
+    before = Path(made["params_csv"]).read_text(encoding="utf-8")
+    shipped = store.library / "lumenoid-example" / "params.csv"
+    if broken == "missing":
+        shipped.unlink()
+    else:
+        shipped.write_text("Parameter,Value,Stage,Description\n", encoding="utf-8")
+    with pytest.raises(recipes.RecipeRefused, match="ships no settings"):
+        store.prepare_project("lumenoid-example", tmp_path / "p", force=True)
+    assert Path(made["params_csv"]).read_text(encoding="utf-8") == before
+    assert Path(made["file_list_csv"]).is_file()
+
+
+def test_bfs_recipes_lists_prepares_and_exports_through_the_console(store, tmp_path, capsys):
+    recipe_id = _validated_url_recipe(store)
+    _bfs("recipes", "export", recipe_id, "--as-id", "lumenoid-example")
+    assert "Exported" in capsys.readouterr().out
+    _bfs("recipes", "list")
+    out = capsys.readouterr().out
+    assert "lumenoid-example [validated, revision 1]" in out and f"Example data: {S3}" in out
+    _bfs("recipes", "prepare", "lumenoid-example", str(tmp_path / "p"))
+    assert "bfs batch" in capsys.readouterr().out and (tmp_path / "p" / "paths_csv" / "file_list.csv").is_file()
+
+
+def test_bfs_assistant_mcp_serves_one_projects_tools_over_stdio(tmp_path, monkeypatch):
+    from bfs2.ui.assistant import server
+
+    with pytest.raises(ValueError, match="No parameters file"):
+        _bfs("assistant_mcp", "--project", str(tmp_path / "empty"))
+    csv = _project_csv(tmp_path)
+    served = {}
+
+    class FakeServer:
+        def run(self, transport):
+            served["transport"] = transport
+
+    def fake_create_server(tools):
+        served["tools"] = tools
+        return FakeServer()
+
+    monkeypatch.setattr(server, "create_server", fake_create_server)
+    _bfs("assistant_mcp", "--project", str(csv.parents[1]))
+    assert served["transport"] == "stdio" and served["tools"].session.params_csv == csv
+
+
+# ---------------------------------------------------------------------- the shipped library itself
+def test_every_shipped_recipe_can_be_prepared_and_read_elsewhere(tmp_path, monkeypatch):
+    """The library in the repo: statuses, settings, URL-only inputs and the guide each one serves."""
+    monkeypatch.delenv(LIBRARY_ENV, raising=False)
+    repo = Path(__file__).resolve().parents[1]
+    store = MemoryStore(tmp_path / "memory")
+    shipped = store.shipped_recipes()
+    assert shipped, "the library is packaged with bfs2"
+    names = recipes.recipe_param_names()
+    for recipe in shipped:
+        rid = recipe["recipe_id"]
+        assert recipe["status"] in recipes.SHIPPED_STATUSES, rid
+        assert (repo / recipe["doc"]).is_file(), f"{rid}: guide {recipe['doc']} is missing"
+        assert set(store.recipe_params(rid)) <= names, f"{rid}: params.csv holds non-recipe settings"
+        uris = recipe["dataset"]["uris"]
+        assert uris and not any(recipes.is_local_path(u) for u in uris), rid
+        project = store.prepare_project(rid, tmp_path / rid)
+        assert load_params_csv(Path(project["params_csv"]))["recipe_id"] == rid
+
+
+def test_bfs_recipes_drafts_a_guide_and_checks_its_inputs(store, tmp_path, capsys, monkeypatch):
+    from types import SimpleNamespace
+
+    starter = tmp_path / "starter.csv"
+    starter.write_text(
+        "Parameter,Value,Stage,Description\nseg_nuclei_min_size,120,segment,d\nnuclei_channel_index,,io,d\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(recipes.RecipeRefused, match="URLs"):
+        _bfs("recipes", "draft", "lls-seg-track", "--uris", "/data/lls.czi", "--starter", str(starter))
+    with pytest.raises(recipes.RecipeRefused, match="URLs"):
+        _bfs("recipes", "draft", "lls-seg-track", "--uris", "file:///data/lls.czi", "--starter", str(starter))
+    _bfs("recipes", "draft", "lls-seg-track", "--uris", f"{S3},https://host/b.czi", "--starter", str(starter))
+    drafted = store.get_recipe("lls-seg-track")
+    assert drafted["status"] == "draft" and drafted["dataset"]["uris"] == [S3, "https://host/b.czi"]
+    assert store.recipe_params("lls-seg-track") == {"seg_nuclei_min_size": "120"}, "channel roles stay per dataset"
+    with pytest.raises(recipes.RecipeRefused, match="already exists"):
+        _bfs("recipes", "draft", "lls-seg-track", "--uris", S3, "--starter", str(starter))
+    capsys.readouterr()
+
+    def fake_metadata(uri):
+        if uri.startswith("https"):
+            raise PermissionError("Forbidden")
+        return SimpleNamespace(
+            file_type="nd2",
+            n_channels=2,
+            channel_names=["DAPI", "GFP"],
+            voxel_size_x_um=0.108,
+            voxel_size_y_um=0.108,
+            voxel_size_z_um=0.29,
+            shape=(5, 1, 2, 4, 32, 32),
+            dims="TSCZYX",
+            n_timepoints=5,
+            n_scenes=1,
+            time_interval_ms=60000.0,
+            objective_mag=None,
+        )
+
+    monkeypatch.setattr("bfs2.io.metadata_extractor.extract_metadata", fake_metadata)
+    from bfs2.cli import RecipeCommands
+
+    assert RecipeCommands().check("lls-seg-track") == 1
+    out = capsys.readouterr().out
+    assert f"ok {S3}" in out and "5 timepoint(s), 1 scene(s)" in out and "channels ['DAPI', 'GFP']" in out
+    assert "FAILED https://host/b.czi" in out and "PermissionError: Forbidden" in out and "AWS credentials" in out
+
+
+def test_the_authors_machine_does_not_count_the_shipped_evidence_twice(store):
+    """The exported counts include the source run, which is also in the author's own run log."""
+    folder = store.export(_validated_url_recipe(store), "lumenoid-example")
+    assert json.loads((folder / "recipe.json").read_text(encoding="utf-8"))["validation"]["n_runs_ok"] == 1
+    shipped = store.shipped("lumenoid-example")
+    assert store.validation(shipped)["n_runs_ok"] == 1
+    assert "lumenoid-example" not in {p["recipe_id"] for p in store.presets()}, "one run is below the preset rule"
+    _run(store, recipe={"recipe_id": "lumenoid-example", "modified_params": []})
+    assert store.validation(shipped)["n_runs_ok"] == 2
+
+
+def test_export_drops_named_settings_from_both_parts_and_refuses_trials(store, capsys):
+    blocked = _validated_url_recipe(
+        store, extra="br_path,D:\\refs\\dark.tif,preprocessing,d\ncp3_env_path,C:\\envs\\bfs2-cp3,denoise,d\n"
+    )
+    _bfs("recipes", "export", blocked, "--as-id", "x", "--drop", "br_path,cp3_env_path")
+    shipped = store.library / "x"
+    assert "cp3_env_path" not in load_params_csv(shipped / "params.csv")
+    assert "br_path" not in load_params_csv(shipped / "example_params.csv")
+    trial = store.create_recipe(_url_run(store, trial=True), "trial only")["recipe_id"]
+    store.promote(trial, approved_by="me")
+    with pytest.raises(recipes.RecipeRefused, match="trial on a subset"):
+        store.export(trial, "y")
+
+
+@pytest.mark.parametrize(
+    ("value", "local"),
+    [
+        ("/data/a.nd2", True),
+        ("C:\\data\\a.nd2", True),
+        ("C:/data/a.nd2", True),
+        ("C://data/a.nd2", True),
+        ("file:///C:/data/a.nd2", True),
+        ("\\\\server\\share\\a.nd2", True),
+        ("~/a.nd2", True),
+        ("s3://bucket/a.nd2", False),
+        ("https://host/a.nd2", False),
+        ("cpsam", False),
+        ("", False),
+    ],
+)
+def test_is_local_path_names_every_form_of_a_path_on_this_machine(value, local):
+    assert recipes.is_local_path(value) is local
+
+
+def test_a_shipped_recipe_is_prepared_even_when_an_own_recipe_has_its_id(store, tmp_path):
+    store.export(_validated_url_recipe(store), "lumenoid-example")
+    (store.root / "recipes" / "lumenoid-example.json").write_text(
+        json.dumps({"recipe_id": "lumenoid-example", "status": "candidate"}), encoding="utf-8"
+    )
+    assert store.get_recipe("lumenoid-example")["status"] == "candidate", "the user's own recipe takes precedence"
+    made = store.prepare_project("lumenoid-example", tmp_path / "p")
+    assert made["status"] == "validated" and S3 in Path(made["file_list_csv"]).read_text(encoding="utf-8")
+
+
+@pytest.mark.integration
+def test_bfs_assistant_mcp_keeps_stdout_for_json_rpc_when_a_tool_fails_and_logs(tmp_path):
+    """The stdio transport is the only writer of stdout: a failing tool's log line goes to stderr."""
+    import subprocess
+    import sys
+
+    pytest.importorskip("mcp")
+    csv = _project_csv(tmp_path)
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "bfs2.cli", "assistant_mcp", "--project", str(csv.parents[1])],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+    requests = [
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "t", "version": "0"},
+            },
+        },
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "bfs_inspect_data", "arguments": {"path": str(tmp_path / "missing.nd2")}},
+        },
+    ]
+    assert proc.stdin is not None and proc.stdout is not None
+    for message in requests:
+        proc.stdin.write(json.dumps(message) + "\n")
+        proc.stdin.flush()
+    lines = [proc.stdout.readline(), proc.stdout.readline()]
+    proc.stdin.close()
+    _out, err = proc.communicate(timeout=60)
+    replies = [json.loads(line) for line in lines]
+    assert [r["id"] for r in replies] == [1, 2]
+    assert "Assistant tool bfs_inspect_data failed" in err
+
+
+def test_a_memory_file_write_survives_a_destination_briefly_held_open_on_windows(tmp_path, monkeypatch):
+    """Windows fails os.replace with WinError 5 while another handle (a reader, a virus scanner) holds
+    the destination; promote() then failed mid-way on CI. The write retries through atomic_replace."""
+    import os as _os
+
+    from bfs2.utils import path_utils
+
+    target = tmp_path / "index.md"
+    target.write_text("old", encoding="utf-8")
+    real_replace = _os.replace
+    calls = {"n": 0}
+
+    def held_once(src, dst):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise PermissionError(13, "Access is denied")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(path_utils.os, "name", "nt")
+    monkeypatch.setattr(path_utils, "win_safe_path", str)
+    monkeypatch.setattr(path_utils.os, "replace", held_once)
+    monkeypatch.setattr(path_utils.time, "sleep", lambda _s: None)
+    recipes._atomic_write(target, "new")
+    assert target.read_text(encoding="utf-8") == "new" and calls["n"] == 2
+    assert not list(tmp_path.glob(".index.md.*.tmp")), "no temp file left behind"

@@ -538,8 +538,9 @@ jobs:
         # wait) and its stack is printed. --max-worker-restart=0 stops xdist
         # replacing the killed worker. Without it, a kill during teardown leaves
         # the item incomplete, xdist reschedules it onto a replacement worker,
-        # and it hangs again -- up to 4 restarts per worker, far past this job's
-        # 45-minute cap. With it, the killed test is reported as failed and the
+        # and it hangs again -- xdist's default budget is numprocesses * 4
+        # restarts for the whole session (64 at 16 workers), far past this
+        # job's 45-minute cap. With it, the killed test is reported as failed and the
         # crash exceeds the restart limit, so xdist 3.8 reports "worker ...
         # crashed and worker restarting disabled" and calls triggershutdown():
         # the whole session stops, and tests not yet run on any worker may not

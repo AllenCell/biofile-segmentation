@@ -316,6 +316,8 @@ def test_every_run_is_logged_with_its_outcome(tools, fake_batch, monkeypatch):
     assert run["fingerprint"]["channels"] == ["DAPI", "GFP"] and run["stages"] == ["preprocess", "segment"]
     assert run["summary_line"] == "Batch Complete: 1/1 succeeded, 0 failed"
     assert MemoryStore().run_params(ok["run_id"])["raw"].endswith("plate1.ome.tif")
+    files = next(MemoryStore().root.glob(f"runs/*/{ok['run_id']}.files.csv"))
+    assert "plate1.ome.tif" in files.read_text(encoding="utf-8"), "the file list it read, for bfs recipes export"
     monkeypatch.setenv("FAKE_BFS_OBJECTS", "0")
     empty = _run_trial(tools, "empty")
     assert empty["outcome"] == "qc_fail" and "below the minimum" in empty["qc_failures"][0]
@@ -408,7 +410,7 @@ def test_the_memory_tools_are_registered():
 
 
 def test_a_run_whose_log_cannot_be_written_still_reports(tools, fake_batch, monkeypatch):
-    def unwritable(self, run, params_text):
+    def unwritable(self, run, params_text, files_text=None):
         raise PermissionError("read-only share")
 
     monkeypatch.setattr(MemoryStore, "record_run", unwritable)

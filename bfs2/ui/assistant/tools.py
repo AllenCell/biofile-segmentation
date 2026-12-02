@@ -116,6 +116,7 @@ MAX_WAIT_SECONDS = 1200
 _REGISTRY: dict[str, dict[str, str]] = {row["Parameter"]: row for row in DEFAULT_PARAMS}
 _INT_RE = re.compile(r"-?\d+")
 _FLOAT_RE = re.compile(r"-?(?:\d+\.\d*|\d*\.\d+)(?:[eE]-?\d+)?")
+_URL_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 _TRUE = {"true", "1", "yes", "on"}
 _FALSE = {"false", "0", "no", "off"}
 
@@ -461,7 +462,7 @@ class AssistantTools:
             "objective_na": meta.objective_na,
             "objective_mag": meta.objective_mag,
         }
-        if meta.voxel_size_x_um:
+        if meta.voxel_size_x_um and meta.voxel_size_z_um:
             # Computed here, not by the model, so the proposal can cite it.
             result["anisotropy_ratio_z_over_xy"] = round(meta.voxel_size_z_um / meta.voxel_size_x_um, 4)
         if listing is not None:
@@ -473,7 +474,7 @@ class AssistantTools:
     def bfs_make_file_list(
         self, paths: list[str] | None = None, directory: str | None = None, name: str = "assistant"
     ) -> dict[str, Any]:
-        """Write a file-list CSV (one row per image, 'path' column) for multi-file projects, from explicit paths or every supported image directly inside a directory. Returns the CSV path to propose as file_list_csv with input_mode 'CSV File of Paths'."""
+        """Write a file-list CSV (one row per image, 'path' column) for multi-file projects, from explicit paths (local, or s3:// / https:// URLs) or every supported image directly inside a directory. Returns the CSV path to propose as file_list_csv with input_mode 'CSV File of Paths'."""
         from bfs2.io.formats import is_supported_image_path
 
         chosen = list(paths or [])
@@ -484,7 +485,8 @@ class AssistantTools:
             chosen += sorted(str(p) for p in folder.iterdir() if is_supported_image_path(str(p)))
         if not chosen:
             raise ValueError("No image paths: pass paths, or a directory that contains supported images.")
-        missing = [p for p in chosen if not Path(p).exists()]
+        # A URL is checked when BFS2 reads it; only a local path can be checked here.
+        missing = [p for p in chosen if not _URL_SCHEME.match(p) and not Path(p).exists()]
         if missing:
             raise ValueError(f"{len(missing)} path(s) do not exist, e.g. {missing[0]}")
         safe = re.sub(r"[^A-Za-z0-9_-]+", "_", name).strip("_") or "assistant"
@@ -899,6 +901,7 @@ class AssistantTools:
             run, params_text = self._begin_run(
                 stages=ordered, trial=trial, output_dir=output_dir, dataset=dataset, scene=scene
             )
+            files_text = dataset.read_text(encoding="utf-8")
             code = self._run_subprocess(job, argv, log_path, stages=ordered, env_extra={RUN_ID_ENV: run["run_id"]})
             result = {
                 "ok": code == 0,
@@ -909,7 +912,13 @@ class AssistantTools:
             }
             result.update(
                 self._finish_run(
-                    run, params_text, code=code, stopped=job.stop_requested, output_dir=output_dir, log_path=log_path
+                    run,
+                    params_text,
+                    files_text=files_text,
+                    code=code,
+                    stopped=job.stop_requested,
+                    output_dir=output_dir,
+                    log_path=log_path,
                 )
             )
             return result
@@ -1188,7 +1197,15 @@ class AssistantTools:
         return {"recipe_id": recipe_id, "modified_params": sorted(recipe_differences(recipe_params, params))}
 
     def _finish_run(
-        self, run: dict[str, Any], params_text: str, *, code: int, stopped: bool, output_dir: Path, log_path: Path
+        self,
+        run: dict[str, Any],
+        params_text: str,
+        *,
+        files_text: str | None = None,
+        code: int,
+        stopped: bool,
+        output_dir: Path,
+        log_path: Path,
     ) -> dict[str, Any]:
         """Close the run log: outcome, errors, QC; written whatever the outcome."""
         store = MemoryStore()
@@ -1221,7 +1238,7 @@ class AssistantTools:
         if run.get("recipe"):
             report["recipe"] = run["recipe"]
         try:
-            store.record_run(run, params_text)
+            store.record_run(run, params_text, files_text)
         except OSError as exc:
             logger.warning("Could not log run %s in %s: %s", run["run_id"], store.root, exc)
             report["memory_error"] = f"The run was not logged ({exc}); it cannot become a recipe."

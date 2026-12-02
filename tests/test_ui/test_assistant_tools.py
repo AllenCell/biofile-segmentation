@@ -299,6 +299,30 @@ def test_inspect_data_reports_metadata_and_the_anisotropy_it_computed(tools, mon
     assert tools.bfs_inspect_data(str(empty))["supported_files"] == []
 
 
+def test_inspect_data_without_a_z_step_still_reports_the_rest(tools, monkeypatch, tmp_path):
+    from bfs2.io import metadata_extractor
+
+    image = tmp_path / "flat.tif"
+    tifffile.imwrite(image, np.zeros((4, 4), np.uint16))
+    meta = metadata_extractor.ImageMetadata(
+        voxel_size_x_um=0.2,
+        voxel_size_y_um=0.2,
+        voxel_size_z_um=None,
+        shape=(4, 4),
+        dims="YX",
+        n_timepoints=1,
+        n_channels=1,
+        n_scenes=1,
+        channel_names=["H2B"],
+        scene_names=[],
+        file_type="tiff",
+    )
+    monkeypatch.setattr(metadata_extractor, "extract_metadata", lambda path, scene=None: meta)
+    out = tools.bfs_inspect_data(str(image))
+    assert out["ok"] and out["channel_names"] == ["H2B"]
+    assert "anisotropy_ratio_z_over_xy" not in out
+
+
 def test_make_file_list_writes_a_selectable_csv(tools, tmp_path):
     folder = tmp_path / "imgs"
     folder.mkdir()
@@ -310,6 +334,9 @@ def test_make_file_list_writes_a_selectable_csv(tools, tmp_path):
     assert [Path(p).name for p in frame["path"]] == ["a.tif", "b.tif"] and frame["selected"].all()
     assert not tools.bfs_make_file_list(paths=[str(folder / "missing.tif")])["ok"]
     assert not tools.bfs_make_file_list()["ok"]
+    remote = ["s3://bucket/plate/a.nd2", "https://s3.us-west-2.amazonaws.com/bucket/b.nd2"]
+    urls = tools.bfs_make_file_list(paths=remote, name="remote")
+    assert urls["ok"] and list(pd.read_csv(urls["file_list_csv"])["path"]) == remote, "checked when BFS2 reads them"
 
 
 def test_focus_page_queues_navigation(tools):

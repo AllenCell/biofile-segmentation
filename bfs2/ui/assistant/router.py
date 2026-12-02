@@ -78,11 +78,13 @@ parameters with bfs_list_params before proposing anything.
 run you start; the list of saved recipes comes with each message. For new data, call bfs_find_recipe before \
 optimizing anything, and tell the user which recipe you use and why. A recipe holds processing settings only: \
 still set the input path, channel roles and calibration (voxel sizes, frame interval) from the data as usual. The reason \
-for a recipe's values is its notes and run record; do not invent another:
+for a recipe's values is its notes and run record; do not invent another. Recipes with source "shipped" come \
+with BFS2 from its workflow guides and are read-only; a shipped "draft" holds a guide's starter settings and \
+has not been validated:
   - strong match, validated, no warning: apply it with bfs_apply_recipe and do not re-optimize; check it with \
 one small trial, then run.
-  - a warning (the environment changed since it last ran), a weak match, or a candidate the user has not \
-validated: apply it as a starting point, name the warning or differences to the user, run a small trial, and \
+  - a warning (the environment changed since it last ran), a weak match, a draft, or a candidate the user \
+has not validated: apply it as a starting point, name the warning or differences to the user, run a small trial, and \
 change only what the trial's QC or outputs show is wrong.
   - no match: optimize as below, and do not retry settings bfs_find_recipe lists as known-bad.
   - Every run result carries run_id and outcome. When a run of new or adjusted settings ends with outcome ok, \

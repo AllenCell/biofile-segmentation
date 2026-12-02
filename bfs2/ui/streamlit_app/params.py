@@ -151,8 +151,12 @@ def init_params() -> dict[str, str]:
         return params
     # The CSV lives in the project, so its project_root row must name this folder. A copied or
     # moved project carries the old path, which used to reach session_state through the widget
-    # sync and switch the app to that folder (writing a defaults CSV there).
-    ensure_project_dir_synced(project_root)
+    # sync and switch the app to that folder (writing a defaults CSV there). A CSV it cannot
+    # rewrite (malformed) must not keep the project from opening: it loads below as it is.
+    try:
+        ensure_project_dir_synced(project_root)
+    except Exception:  # noqa: BLE001 - reported, then the CSV is loaded unsynced
+        logger.exception("Could not sync project_root into %s; loading it as is", csv_path)
     # Same healing the sidebar Load button runs: a CSV carrying a legacy display
     # label (post_zarr_format "v3") otherwise reaches the widget unmatched, which
     # falls back to its first option and silently converts as v2. A failed

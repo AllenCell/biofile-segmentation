@@ -1329,6 +1329,40 @@ each run** is the signature of Defender real-time scanning, not a bug in the cod
   `WinError 5` appears on `main` and whether the failing test *changes between attempts on the same
   SHA*. Both were true here. Re-running does not help — the flake just moves.
 
+### A hung xdist run: the stuck worker is the SILENT one — get a stack, don't read the tail (CRITICAL)
+Windows CI hung five times on 2026-09-27 (45-minute cap each, and the one-job self-hosted runner
+blocked every PR behind it). Hours went to the wrong file because of how xdist prints.
+- **xdist prints a result only when a test FINISHES.** The last line of a hung log belongs to a
+  worker that is still making progress; the stuck worker is the one that went quiet. Every hung run
+  ended on `test_classifier_trainer.py`, and a "4 of 4 hung runs, 0 of 3 passing" pattern built on
+  that line was real but meaningless — it described the wrong worker. The same mistake made
+  "neither hung worker ran a Manager test" look like it ruled out the actual cause.
+- **Don't infer the stuck process from a traceback printed at cancellation.** Cancellation sends
+  Ctrl-C to every process, so that traceback could come from any of them. Three plausible theories
+  were each "ruled out" against logs that couldn't identify the process at all.
+- **Get the stack instead.** `pytest.ini` sets `faulthandler_timeout = 300`: any test running past
+  5 minutes (setup and teardown included) dumps every thread's stack. That named the real frame on
+  its first recurrence. The runner is this workstation (`C:\actions-runner-win`), so a live hang can
+  also be dumped with `py-spy dump --pid <pid>`, but only from an **elevated** shell: its processes
+  run under the service account, and a Medium-integrity session gets `Access is denied`.
+- **The cause: `mp.Manager()` STARTUP.** `BaseManager.start()` spawns a server process and waits,
+  with no timeout, for it to report its address. Under the runner's service account that report
+  intermittently never came. It never reproduced under a user account, even with CI's exact venv,
+  flags, file order and no console attached. The feature queues started a Manager unconditionally,
+  but only GPU tasks use its semaphores. They now start one only when a task has `gpu=True`
+  (`bfs2/features/batch_processor.py`, #782). **Never start a Manager, pool or process "just in
+  case" on a path CI runs.** Each one is a spawn the runner may not complete.
+- **A reproduction must run the tree CI ran.** Three "CI-identical" local runs passed because they
+  were run from a local `main` checkout that predated the merge under test. Check `git log -1` in the
+  tree that actually runs, not just the venv.
+- **`--timeout` under xdist makes a teardown hang WORSE unless `--max-worker-restart=0` is set.**
+  The kill leaves the item incomplete, xdist reschedules it onto a replacement worker, and it hangs
+  again. The default budget is `numprocesses * 4` restarts for the whole session (64 at CI's 16
+  workers), far past the job's cap. With the flag, xdist 3.8 calls `triggershutdown()`: the
+  session stops, so tests not yet run may not run, but it fails fast and names the test. CI passes
+  `--timeout=600 --timeout-method=thread --max-worker-restart=0` (`thread` is the only method that
+  works on Windows).
+
 ### Line Endings (CRITICAL - Windows Development)
 - **ALWAYS use LF (Linux) line endings** - never CRLF (Windows)
 - This repo uses LF even though developed on Windows

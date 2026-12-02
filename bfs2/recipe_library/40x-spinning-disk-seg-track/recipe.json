@@ -1,0 +1,20 @@
+{
+ "name": "40x spinning-disk segmentation and tracking",
+ "status": "draft",
+ "revision": 0,
+ "stages": [
+  "preprocess",
+  "segment",
+  "features",
+  "track"
+ ],
+ "notes": "The guide's starter settings bound to its example data; not yet run to a validated result.",
+ "dataset": {
+  "uris": [
+   "s3://production.files.allencell.org/643/9cb/7ac/168/b52/9f8/64e/c91/a26/bb3/f9/3500008161_20251118_Nikon1_25.23_40.6.nd2"
+  ],
+  "public": false,
+  "access": "Readable with AWS credentials until the paper is published, anonymously afterwards."
+ },
+ "doc": "docs/workflows/training/40x-spinning-disk-seg-track.md"
+}

@@ -793,6 +793,24 @@ since it was applied, and a digest of the parameters, under `bfs.run` in their m
 The store is `~/.bfs/memory` unless `BFS_MEMORY_DIR` names another folder; see
 [the Claude assistant](claude-assistant.md#recipes-settings-reused-across-sessions).
 
+## Shipped recipes (training-guide examples)
+
+Each [training guide](workflows/training/index.md) has a shipped recipe bound to its
+example dataset (`s3://` inputs). `bfs recipes` lists, checks and prepares them:
+
+```bash
+bfs recipes list                                              # status, evidence, example data
+bfs recipes check 40x-spinning-disk-seg-track                 # read each input's metadata; exit 1 if one fails
+bfs recipes prepare 40x-spinning-disk-seg-track my-40x        # project + file list; prints the bfs batch command
+```
+
+Guide authors also use `bfs recipes draft <guide> --uris s3://...` (start a draft from the
+guide's starter preset) and `bfs recipes export <recipe> --as-id <guide>` (ship a recipe
+they validated, with its evidence). Both write into the `bfs2/recipe_library` of the
+checkout that is imported. `bfs assistant_mcp --project <folder>` serves the Claude
+window's tools over stdio for a Claude Code session. See
+[the Claude assistant](claude-assistant.md#recipes-shipped-with-bfs2).
+
 ## Timelapse interval profiling (ND2 and CZI)
 
 The interval a file reports in its metadata (ND2 `TimeLoop.dPeriod`, shown in the

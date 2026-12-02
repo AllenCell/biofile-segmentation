@@ -651,6 +651,20 @@ def _s3_storage_options() -> dict[str, Any]:
     return {} if has_creds else {"anon": True}
 
 
+def open_remote_binary(url: str, block_size: int) -> Any:
+    """A seekable binary handle on a remote file, fetched in ``block_size`` byte ranges.
+
+    ``fsspec.open`` hands extra keywords to the filesystem, and the name differs: HTTPFileSystem takes
+    ``block_size``, S3FileSystem ``default_block_size``. An unknown key reaches aiobotocore's session and
+    raises, which broke every ``s3://`` ND2 read. S3 also gets :func:`_s3_storage_options`.
+    """
+    import fsspec
+
+    if url.startswith("s3://"):
+        return fsspec.open(url, mode="rb", default_block_size=block_size, **_s3_storage_options()).open()
+    return fsspec.open(url, mode="rb", block_size=block_size).open()
+
+
 def czi_url_needs_bioio_plugin(path: str) -> bool:
     """True when a remote CZI can only be read through the GPL bioio-czi plugin.
 
@@ -803,7 +817,6 @@ def get_nd2_metadata_remote(path: str) -> dict[str, Any]:
     Returns:
         dict with metadata including dims, shape, channels, pixel sizes, etc.
     """
-    import fsspec
 
     # Import nd2's low-level parsing functions that don't require mmap
     from nd2._parse._chunk_decode import get_chunkmap, get_version, read_nd2_chunk
@@ -813,10 +826,7 @@ def get_nd2_metadata_remote(path: str) -> dict[str, Any]:
 
     if is_url:
         # Open remote file with fsspec - provides seekable file via byte-range requests
-        open_kwargs: dict[str, Any] = {"mode": "rb", "block_size": 1024 * 1024}  # 1MB blocks
-        if path.startswith("s3://"):
-            open_kwargs.update(_s3_storage_options())
-        f = fsspec.open(path, **open_kwargs).open()
+        f = open_remote_binary(path, 1024 * 1024)  # 1MB blocks
     else:
         # Open local file directly
         f = open(path, "rb")
@@ -1219,7 +1229,6 @@ class RemoteND2Reader:
         Uses module-level cache to avoid re-parsing metadata for the same URL.
         """
         global _nd2_metadata_cache
-        import fsspec
         from nd2._parse._chunk_decode import get_chunkmap, get_version
 
         # Check cache first (read under lock — I8)
@@ -1280,7 +1289,7 @@ class RemoteND2Reader:
             self._file = _NamedFileWrapper(f, self.url)
         else:
             logger.debug(f"Opening remote ND2: {self.url}")
-            f = fsspec.open(self.url, mode="rb", block_size=self._block_size).open()
+            f = open_remote_binary(self.url, self._block_size)
             self._file = _NamedFileWrapper(f, self.url)
 
         # Verify ND2 format and get version
@@ -2604,10 +2613,8 @@ class RemoteND2Reader:
                 logger.debug(f"Lazily opening local file for: {self.url}")
                 f = open(self.url, "rb")
             else:
-                import fsspec
-
                 logger.debug(f"Lazily opening fsspec file for: {self.url}")
-                f = fsspec.open(self.url, mode="rb", block_size=self._block_size).open()
+                f = open_remote_binary(self.url, self._block_size)
             self._file = _NamedFileWrapper(f, self.url)
 
     def _component_for_channel(self, c: int) -> int:
