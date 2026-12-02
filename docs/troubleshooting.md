@@ -661,6 +661,22 @@ from cellpose import models
 model = models.Cellpose(model_type='cyto3')
 ```
 
+### Masks Differ From an Earlier BFS Version
+
+**Symptom:** the same project and parameters give slightly different nuclei than an earlier BFS version did, and
+the log says `processing_parameters.csv has no seg_tile_grid row: segmentation now uses the anchored tile grid`.
+
+**Cause:** the Cellpose segmentation frame (`seg_tile_grid`) now defaults to `anchored`, which is
+translation-equivariant: content that moves with its crop gets the same masks. Earlier versions used Cellpose's own
+tile grid (`cellpose`), so a project CSV written before the change has no `seg_tile_grid` row and picks up the new
+default. On the Figure 2 benchmark the two agree on about 99 % of nuclei, with the same accuracy.
+
+**Solution:** set `seg_tile_grid` to `cellpose` in the project's `processing_parameters.csv` (the row is added with
+`anchored` when the CSV is first migrated) to reproduce masks segmented by an earlier version. To reproduce the published paper masks, use `seg_tile_grid=cellpose` with the
+paper's pinned parameter files (the `*_cellpose.csv` sets); with those, current BFS reproduces the published
+Figure 2, 3 and 5 masks bit for bit on the original platform and engine. `seg_tile_grid_halo=true` (anchored only)
+also makes the masks independent of where the ROI crop is cut, at about 3x the network time.
+
 ---
 
 ## Memory Issues

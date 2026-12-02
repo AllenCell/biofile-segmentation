@@ -14,6 +14,7 @@ import threading
 import numpy as np
 
 from bfs2.segmentation import blockwise_dynamics, memfix
+from bfs2.segmentation.band_run3d import Anchor
 from bfs2.segmentation.cellpose_eval import lean_eval_supported, run_cellpose_eval
 from bfs2.utils.gpu_scheduler import bind_gpu_device
 from bfs2.utils.torch_memory import release_torch_cuda_cache
@@ -155,6 +156,17 @@ def _use_lean_eval(model, return_flows: bool, normalize) -> bool:
     return False
 
 
+def _require_anchored_eval(model, return_flows: bool, normalize) -> None:
+    """``seg_tile_grid=anchored`` runs through ``run_cellpose_eval``; refuse what it cannot take instead of tiling
+    on Cellpose's grid while the run's parameters say anchored."""
+    if return_flows or not isinstance(normalize, bool) or not lean_eval_supported(model):
+        raise ValueError(
+            "seg_tile_grid=anchored needs BFS's own Cellpose evaluation: masks only (return_flows=False), a boolean "
+            f"normalize and a plain Cellpose 4.2.1.1 CellposeModel (got {type(model).__name__}, "
+            f"normalize={type(normalize).__name__}, return_flows={return_flows}). Set seg_tile_grid=cellpose."
+        )
+
+
 def eval_3d_flows(
     model,
     volume: np.ndarray,
@@ -169,6 +181,7 @@ def eval_3d_flows(
     niter: int = 0,
     gpu_device: int | None = None,
     return_flows: bool = True,
+    anchor: Anchor | None = None,
 ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
     """
     Run Cellpose 3D flows segmentation.
@@ -210,6 +223,10 @@ def eval_3d_flows(
         :func:`bfs2.segmentation.cellpose_eval.run_cellpose_eval`: the same masks without
         building the flow picture or holding flow buffers past their last use. Without
         ``lean`` it changes nothing.
+    anchor : band_run3d.Anchor, optional
+        ``seg_tile_grid=anchored``: ``volume`` is the whole (downsampled, preprocessed) volume and the masks of
+        ``anchor.box`` are returned (:mod:`bfs2.segmentation.band_run3d`), through ``run_cellpose_eval`` whatever
+        ``seg_memfix`` says; requires ``return_flows=False``. None (default) keeps Cellpose's grid.
 
     Returns
     -------
@@ -268,7 +285,9 @@ def eval_3d_flows(
             f"anisotropy={anisotropy}, channel_axis={channel_axis}, normalize={normalize}"
         )
 
-        lean = _use_lean_eval(model, return_flows, normalize)
+        if anchor is not None:
+            _require_anchored_eval(model, return_flows, normalize)
+        lean = anchor is not None or _use_lean_eval(model, return_flows, normalize)
         # seg_memfix "block" on the model.eval path: the same masks from Cellpose's flows, with
         # bounded dynamics memory (with "lean", run_cellpose_eval runs the block engine itself).
         spatial = [n for axis, n in enumerate(volume.shape) if axis != channel_axis]
@@ -293,6 +312,7 @@ def eval_3d_flows(
                     flow3D_smooth=flow3D_smooth,
                     min_size=min_size,
                     niter=niter,
+                    anchor=anchor,
                 )
                 flows = styles = None
             elif channel_axis is not None:
@@ -364,6 +384,7 @@ def eval_2d_stitched(
     niter: int = 0,
     gpu_device: int | None = None,
     return_flows: bool = True,
+    anchor: Anchor | None = None,
 ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
     """
     Run Cellpose 2D+stitching segmentation.
@@ -399,6 +420,9 @@ def eval_2d_stitched(
         Return Cellpose's ``flows`` and ``styles`` (default: True). With seg_memfix ``lean``,
         False returns ``(masks, None, None)`` without building the flow picture (see
         ``eval_3d_flows``); without it, it changes nothing.
+    anchor : band_run3d.Anchor, optional
+        ``seg_tile_grid=anchored``, as for ``eval_3d_flows``: anchored 2-D tiles per plane, pixel-unit flow following,
+        full batches, then Cellpose's stitching; the masks of ``anchor.box``.
 
     Returns
     -------
@@ -443,8 +467,10 @@ def eval_2d_stitched(
             f"anisotropy={anisotropy}, z_axis={z_axis}, channel_axis={channel_axis}, normalize={normalize}"
         )
 
+        if anchor is not None:
+            _require_anchored_eval(model, return_flows, normalize)
         with bind_gpu_device(gpu_device):
-            if _use_lean_eval(model, return_flows, normalize):
+            if anchor is not None or _use_lean_eval(model, return_flows, normalize):
                 logger.info(f"Running 2D+stitching (channel_axis={channel_axis}, masks only)")
                 masks = run_cellpose_eval(
                     model,
@@ -460,6 +486,7 @@ def eval_2d_stitched(
                     stitch_threshold=stitch_threshold,
                     min_size=min_size,
                     niter=niter,
+                    anchor=anchor,
                 )
                 flows = styles = None
             elif channel_axis is not None:

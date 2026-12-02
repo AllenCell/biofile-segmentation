@@ -15,6 +15,7 @@ import math
 from pathlib import Path
 from typing import Any
 
+from bfs2.segmentation.band_run3d import tile_grid_halo_of, tile_grid_of
 from bfs2.segmentation.memfix import parse_ram_gb
 from bfs2.types import (
     ClassificationRequest,
@@ -433,6 +434,8 @@ def params_to_segmentation_request(
         band_dir=str(params.get("seg_band_dir") or ""),
         ooc_ram_gb=parse_ram_gb(params.get("seg_ooc_ram_gb"), "seg_ooc_ram_gb"),
         ooc_dir=str(params.get("seg_ooc_dir") or ""),
+        tile_grid=tile_grid_of(params),
+        tile_grid_halo=tile_grid_halo_of(params),
     )
 
 

@@ -709,6 +709,7 @@ def test_run_segmentation_with_every_token_equals_the_unswitched_run(
         "seg_enable_merged": "False",
         "seg_obj_filtering": "False",
         "seg_batch_size": "8",
+        "seg_tile_grid": "cellpose",  # the tokens reproduce Cellpose's own grid and eval (anchored: test_tile_grid.py)
     }
 
     def run(value: str, out: Path) -> np.ndarray:
@@ -879,3 +880,168 @@ def test_unreproduced_options_fall_back_to_cellpose(kwargs, problem, caplog):
         yf, _ = run_3D_banded(net, imgs, band_rows=6, **call)
     assert _same(yf, ref)
     assert any(problem in r.getMessage() for r in caplog.records)
+
+
+# --------------------------------------------------------------------------------------------------
+# seg_tile_grid=anchored with Cellpose's own average_tiles / taper / _forward (test_tile_grid.py: the engine on CI)
+# --------------------------------------------------------------------------------------------------
+
+
+def _anchor(x, box, context=True):
+    return band_run3d.Anchor((0, 0, 0), box, tuple(x.shape[:3]), context)
+
+
+@pytest.mark.parametrize(
+    "anchored,context",
+    [(True, True), (True, False), (False, False)],
+    ids=["halo", "base-fails", "cropped-cellpose-fails"],
+)
+@pytest.mark.parametrize("anisotropy", [1.0, 3.09])
+def test_two_crops_get_identical_flows_on_their_overlap_through_cellposes_tiling(anchored, context, anisotropy):
+    """Cellpose's own average_tiles / taper / _forward, a batch-size-dependent net: with seg_tile_grid_halo any two
+    crops of one volume get bit-identical flows where they overlap (real context, absolute lattice, absolute z grid);
+    the base mode (the crop only) and cropping first do not, near the faces."""
+    x = _volume((14, 71, 66), 1, seed=7)
+    b1, b2 = (2, 11, 4, 50, 9, 44), (5, 14, 20, 69, 0, 37)
+    over = tuple(v for k in range(3) for v in (max(b1[2 * k], b2[2 * k]), min(b1[2 * k + 1], b2[2 * k + 1])))
+    net = _TileNet("size", full=8)
+    model = _model(net, backbone="cpdino")
+    outs = []
+    for b in (b1, b2):
+        if anchored:
+            outs.append(
+                band_run3d.run_net_3d_anchored(
+                    model, x, _anchor(x, b, context), batch_size=8, bsize=BSIZE, anisotropy=anisotropy
+                )
+            )
+        else:
+            crop = np.ascontiguousarray(x[b[0] : b[1], b[2] : b[3], b[4] : b[5]])
+            dP, cp, _ = run_net_3d(
+                model, crop, batch_size=8, bsize=BSIZE, anisotropy=anisotropy, bands=[(0, crop.shape[1])]
+            )
+            outs.append(np.concatenate([np.moveaxis(dP, 0, -1), cp[..., None]], axis=-1))
+    sl = [tuple(slice(over[2 * k] - b[2 * k], over[2 * k + 1] - b[2 * k]) for k in range(3)) for b in (b1, b2)]
+    assert _same(outs[0][sl[0]], outs[1][sl[1]]) is context
+
+
+@pytest.mark.parametrize("context", [False, True], ids=["base", "halo"])
+def test_run_cellpose_eval_anchored_masks_equal_in_ram_and_band_streamed(band_calls, monkeypatch, context):
+    kwargs = {**_BASE, "flow3D_smooth": 1.0, "anisotropy": 1.0, "normalize": True, "channel_axis": None}
+    volume = _eval_volume(shape=(6, 300, 40), seed=4)
+    box = (0, 6, 37, 290, 3, 40)
+    one = run_cellpose_eval(_model(), volume.copy(), do_3D=True, anchor=_anchor(volume, box, context), **kwargs)
+    assert one.shape == (6, 253, 37) and len(np.unique(one)) >= 4
+    monkeypatch.setenv("BFS_SEG_MEMFIX", "band,block")
+    monkeypatch.setenv("BFS_SEG_BAND_TILE_ROWS", "1")
+    banded = run_cellpose_eval(_model(), volume.copy(), do_3D=True, anchor=_anchor(volume, box, context), **kwargs)
+    assert _same(banded, one)
+
+
+@pytest.mark.parametrize(
+    "mode,do_3D",
+    [("halo", True), ("base", True), ("cellpose", True), ("halo", False)],
+    ids=["3d-halo", "3d-base-fails", "3d-cellpose-fails", "2d-stitched-halo"],
+)
+def test_run_cellpose_eval_two_crops_get_the_same_masks_inside_both(mode, do_3D):
+    """The whole evaluation (network, flows, pixel dynamics, masks, 2-D stitching) with seg_tile_grid_halo: two ROI
+    crops of one volume give the same partition of the voxels a dynamics halo inside both; the base mode (crops less
+    than a tile apart from these voxels see zeros past their faces) and the default 3-D (crop first) do not. (2-D crops
+    happen to agree here on Cellpose's grid too; test_tile_grid's 2-D crop test shows the network differs.)"""
+    vol = _eval_volume(shape=(8, 300, 60), seed=6)
+    kw = {**_BASE, "flow3D_smooth": 0, "anisotropy": 1.0, "normalize": False, "channel_axis": None, "min_size": 5}
+    if not do_3D:
+        kw = {**kw, "stitch_threshold": 0.5}
+    h = band_run3d.DYNAMICS_HALO
+    b1, b2 = (0, 8, 0, 300 - 30, 0, 60), (0, 8, 25, 300, 0, 60)
+    inner = (0, 8, 25 + h // 2, 300 - 30 - h // 2, 0, 60)  # inside both, away from both faces
+    masks = []
+    for b in (b1, b2):
+        if mode != "cellpose":
+            m = run_cellpose_eval(_model(), vol.copy(), do_3D=do_3D, anchor=_anchor(vol, b, mode == "halo"), **kw)
+        else:
+            crop = np.ascontiguousarray(vol[:, b[2] : b[3]])
+            m = run_cellpose_eval(_model(), crop, do_3D=do_3D, **kw)
+            m = m.reshape(crop.shape)
+        masks.append(m[:, inner[2] - b[2] : inner[3] - b[2]])
+    a, c = masks
+    pairs = np.unique(np.stack([a.ravel(), c.ravel()]), axis=1)
+    same = pairs.shape[1] == np.unique(a).size == np.unique(c).size and len(np.unique(a)) >= 3
+    assert same is (mode == "halo")
+
+
+@pytest.mark.gpu
+def test_pixel_cuda_kernel_equals_the_numpy_step_with_escapes():
+    """bfs_pixel_follow_block == _pixel_follow: the same displacements and stop steps over a box that points leave."""
+    pytest.importorskip("cupy")
+    if not torch.cuda.is_available():
+        pytest.skip("no CUDA device")
+    from bfs2.segmentation import blockwise_dynamics as bd
+    from bfs2.segmentation import cuda_grid_sample
+    from tests.test_segmentation.test_tile_grid import _sinks
+
+    dP, prob = _sinks(shape=(20, 40, 36), seed=11, n=6)
+    vshape = prob.shape
+    lo, hi = (3, 5, 4), (17, 30, 28)
+    st = bd._pixel_stage(dP[:, 3:17, 5:30, 4:28], prob[3:17, 5:30, 4:28], lo, 0.0)
+    z, y, x = np.nonzero(prob[3:17, 5:30, 4:28] > 0)
+    P = bd._pixel_points(z + 3, y + 5, x + 4)
+    t0 = np.random.default_rng(0).integers(0, 20, z.size)
+    P_np, P_gpu = P.copy(), P.copy()
+    t_np = bd._pixel_follow(P_np, t0, 80, st, vshape)
+    t_gpu = cuda_grid_sample.pixel_follow_block(P_gpu, t0, 80, st.im, st.lo, st.shape, vshape, 0)
+    assert hi and (t_np < 80).any() and (t_np == 80).any(), "the box must stop some points and not others"
+    assert np.array_equal(t_np, t_gpu) and np.array_equal(P_np, P_gpu)
+
+
+@pytest.mark.gpu
+def test_pixel_dynamics_on_cuda_equal_numpy():
+    cp = pytest.importorskip("cupy")
+    if not torch.cuda.is_available():
+        pytest.skip("no CUDA device")
+    from bfs2.segmentation import blockwise_dynamics as bd
+    from tests.test_segmentation.test_tile_grid import _sinks
+
+    dP, prob = _sinks(shape=(24, 60, 50), seed=9, n=8)
+    kw = {"niter": 60, "cellprob_threshold": 0.0, "min_size": 5, "dynamics": "pixel", "block": (12, 20, 20), "halo": 3}
+    on_cpu = bd.compute_masks_blockwise((dP, prob), device="cpu", **kw)
+    on_gpu = bd.compute_masks_blockwise((dP, prob), device="cuda:0", **kw)
+    assert cp is not None and _same(on_cpu, on_gpu) and on_cpu.max() >= 5
+
+
+def test_eval_3d_flows_anchored_takes_bfss_evaluation_whatever_seg_memfix_says(band_calls, monkeypatch):
+    from bfs2.segmentation.cellpose_wrapper import eval_3d_flows
+
+    monkeypatch.delenv("BFS_SEG_MEMFIX", raising=False)
+    volume = _eval_volume(shape=(6, 60, 30))
+    kw = {"anisotropy": 1.0, "batch_size": 8, "min_size": 20, "flow3D_smooth": 0}
+    masks, flows, styles = eval_3d_flows(
+        _model(),
+        volume,
+        return_flows=False,
+        anchor=band_run3d.Anchor((0, 0, 0), (0, 6, 4, 50, 9, 30), volume.shape, False),
+        **kw,
+    )
+    assert flows is None and styles is None and masks.shape == (6, 46, 21) and not band_calls
+    with pytest.raises(ValueError, match="seg_tile_grid=anchored needs"):
+        eval_3d_flows(
+            _model(),
+            volume,
+            return_flows=True,
+            anchor=band_run3d.Anchor((0, 0, 0), (0, 6, 0, 60, 0, 30), volume.shape, False),
+            **kw,
+        )
+
+    class _Wrapped(cellpose_models.CellposeModel):
+        def eval(self, *a, **k):  # a wrapper model: lean_eval_supported refuses it
+            raise AssertionError("must not run")
+
+    wrapped = _Wrapped.__new__(_Wrapped)
+    wrapped.__dict__.update(_model().__dict__)
+    with pytest.raises(ValueError, match="plain Cellpose"):
+        eval_3d_flows(
+            wrapped,
+            volume,
+            return_flows=False,
+            anchor=band_run3d.Anchor((0, 0, 0), (0, 6, 0, 60, 0, 30), volume.shape, False),
+            **kw,
+        )

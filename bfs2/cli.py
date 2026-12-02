@@ -5523,6 +5523,7 @@ class BFS2CLI:
                 print(f"  Method: {nuclei_method}")
 
                 # Pre-load models + GPU scheduler (same as GUI segment.py lines 2055-2084)
+                from bfs2.segmentation.band_run3d import tile_grid_halo_of, tile_grid_of
                 from bfs2.segmentation.orchestrator import (
                     ModelDependencyError,
                     extract_timepoint_from_filename,
@@ -5805,6 +5806,8 @@ class BFS2CLI:
                         band_dir=optional_param("seg_band_dir", default="") or "",
                         ooc_ram_gb=optional_param_float("seg_ooc_ram_gb"),
                         ooc_dir=optional_param("seg_ooc_dir", default="") or "",
+                        tile_grid=tile_grid_of(params),
+                        tile_grid_halo=tile_grid_halo_of(params),
                         skip_existing=seg_skip_existing,
                         extra_params=params,
                     )
@@ -5936,6 +5939,8 @@ class BFS2CLI:
                     band_dir=optional_param("seg_band_dir", default="") or "",
                     ooc_ram_gb=optional_param_float("seg_ooc_ram_gb"),
                     ooc_dir=optional_param("seg_ooc_dir", default="") or "",
+                    tile_grid=tile_grid_of(params),
+                    tile_grid_halo=tile_grid_halo_of(params),
                     skip_existing=seg_skip_existing,
                     extra_params=params,
                 )

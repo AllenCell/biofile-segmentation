@@ -170,6 +170,10 @@ class Config:
     composite_before_nuclei_eval: bool = False
     #: seg_nuclei_method: it also preprocesses the cell composite's nuclei channel when nuclei are not segmented
     nuclei_method: str = "3d_flows"
+    #: seg_tile_grid: "anchored" tiles the network on the absolute lattice (band_run3d)
+    tile_grid: str = "anchored"
+    #: seg_tile_grid_halo: anchored over the ROI grown by the dynamics halo, with real context beyond it
+    tile_grid_halo: bool = False
 
 
 def check_supported(cfg: Config) -> None:
@@ -658,10 +662,20 @@ def _segment(
     scratch: ooc_store.Scratch,
     budget: int,
     info: dict[str, Any],
+    anchor: band_run3d.Anchor | None = None,
 ) -> Any:
-    """run_cellpose_eval(model, x, do_3D=True, ...) masks for the input ``inputs`` (a scratch memory map)."""
+    """run_cellpose_eval(model, x, do_3D=True, ...) masks for the input ``inputs`` (a scratch memory map).
+
+    ``anchor`` (``seg_tile_grid=anchored``): ``inputs`` is the whole volume and the masks of ``anchor.box`` come back,
+    from :func:`_segment_anchored`.
+    """
     import torch
 
+    if anchor is not None:
+        return _segment_anchored(
+            model, inputs, comp, anchor=anchor, anisotropy=anisotropy, batch_size=batch_size, scratch=scratch,
+            budget=budget, info=info,
+        )  # fmt: skip
     Lz, Ly, Lx, nchan = inputs.shape
     bsize = 256 if model.backbone == "sam_vitl" else 384
     t0 = time.perf_counter()
@@ -726,6 +740,62 @@ def _segment(
     if tiled:  # the explicit band I/O of the store (yf at the input's z; with anisotropy also yf_net, already gone)
         info["tiled_yf_gb"] = {"read": round(yf.read_bytes / 2**30, 1), "written": round(yf.written_bytes / 2**30, 1)}
     del yf, source_flows
+    return masks
+
+
+def _segment_anchored(
+    model: Any,
+    inputs: ooc_net.NetInput,
+    comp: Compartment,
+    *,
+    anchor: band_run3d.Anchor,
+    anisotropy: float,
+    batch_size: int,
+    scratch: ooc_store.Scratch,
+    budget: int,
+    info: dict[str, Any],
+) -> Any:
+    """The anchored in-RAM evaluation (cellpose_eval._anchored_masks, 3-D) out of core: the same network engine
+    reading the raw input through ``inputs`` in blocks of one tile row (and tile columns within the budget), yf and
+    the masks of ``anchor.box`` on scratch."""
+    import torch
+
+    bsize = 256 if model.backbone == "sam_vitl" else 384
+    t0 = time.perf_counter()
+    z0, z1, y0, y1, x0, x1 = anchor.box
+    plane = 4 * inputs.shape[3] * 3 + 16  # bytes per voxel of a block: input, its tile copies, yf
+    cols = max(1, int(budget // max(1, plane * inputs.shape[0] * 2 * bsize * 2 * bsize)))
+    st: dict[str, Any] = band_run3d._new_stats()
+    yf = band_run3d.run_net_3d_anchored(
+        model, inputs, anchor, batch_size=batch_size, tile_overlap=0.1, bsize=bsize, anisotropy=anisotropy,
+        band_tile_rows=1, block_tile_cols=None if cols * 2 * bsize >= (x1 - x0) + 2 * bsize else cols,
+        read=inputs.block, new_array=lambda shape: scratch.array(shape, np.float32), stats=st,
+    )  # fmt: skip
+    info["network"] = st
+    if model.device.type == "cuda":
+        torch.cuda.empty_cache()
+    info["network_s"] = round(time.perf_counter() - t0, 3)
+    sigma = _flow3d_smooth(comp.flow3D_smooth)
+    t1 = time.perf_counter()
+    fg = ooc_net.ForegroundCores(yf.shape[:3], comp.cellprob_threshold, blockwise_dynamics.DEFAULT_BLOCK)
+    if sigma is not None:
+        info["smoothing"] = ooc_net.smooth_flows(yf, sigma, budget, foreground=fg)
+    else:
+        fg = ooc_net.foreground_cores(yf, comp.cellprob_threshold, blockwise_dynamics.DEFAULT_BLOCK, budget)
+    info["smoothing_s"] = round(time.perf_counter() - t1, 3)
+    niter = comp.niter if comp.niter else 200
+    device = model.device if model.device.type != "mps" else torch.device("cpu")
+    t2 = time.perf_counter()
+    ms: dict[str, Any] = {}
+    masks = ooc_masks.compute_masks(
+        blockwise_dynamics.ArrayFlowSource(yf[..., :3].transpose(3, 0, 1, 2), yf[..., 3]), scratch, niter=niter,
+        cellprob_threshold=comp.cellprob_threshold, min_size=comp.min_size, device=device, budget=budget,
+        block=blockwise_dynamics.DEFAULT_BLOCK[0], foreground=fg.mask(), stats=ms, yf=yf, dynamics="pixel",
+        big_mask_voxels=anchor.big_mask_voxels,
+    )  # fmt: skip
+    info["masks"] = {k: v for k, v in ms.items() if k != "shape"}
+    info["masks_s"] = round(time.perf_counter() - t2, 3)
+    del yf
     return masks
 
 
@@ -857,6 +927,16 @@ def run(
     info["roi"] = list(roi) if roi is not None else None
     info["roi_s"] = round(time.perf_counter() - t0, 3)
     box = roi if roi is not None else (0, ds_shape[0], 0, ds_shape[1], 0, ds_shape[2])
+    # seg_tile_grid=anchored: the whole volume is the network's input and every statistic is of the whole volume;
+    # the output region is the ROI (grown by the dynamics halo, over real context beyond it, with seg_tile_grid_halo)
+    anchor = None
+    net_box = box
+    if cfg.tile_grid == "anchored":
+        halo = band_run3d.DYNAMICS_HALO if cfg.tile_grid_halo else 0
+        anchor = band_run3d.Anchor(
+            (0, 0, 0), band_run3d.anchored_box(box, ds_shape, cfg.anisotropy, halo), ds_shape, cfg.tile_grid_halo
+        )
+        net_box = (0, ds_shape[0], 0, ds_shape[1], 0, ds_shape[2])
     zs, ys, xs = slice(box[0], box[1]), slice(box[2], box[3]), slice(box[4], box[5])
     mask_cropped = mask2d[ys, xs] if (roi is not None and mask2d is not None) else None
     comp_n = cfg.nuclei
@@ -864,9 +944,10 @@ def run(
 
     def roi_values(raw: Any, masked: bool) -> tuple[float, float]:
         """run_segmentation's ``_stretch_percentiles(roi_subvol, p_low, p_high[, mask_cropped])``."""
-        sub = raw[zs, ys, xs]
-        if masked and mask_cropped is not None and sub.shape[0] and mask_cropped.any():
-            return _percentiles(sub, flow_pct, mask_cropped)
+        sub = raw if anchor is not None else raw[zs, ys, xs]
+        msk = mask2d if anchor is not None else mask_cropped
+        if masked and msk is not None and sub.shape[0] and msk.any():
+            return _percentiles(sub, flow_pct, msk)
         return _percentiles(sub, flow_pct, None)
 
     # nuclei: ROI tissue percentiles when segmented; the plain crop's for a cell-only composite; else whole volume
@@ -894,15 +975,16 @@ def run(
     if comp_n is not None:
         m = maps_n
         if comp_n.normalize:
-            m = m.then(ooc_net.fit_normalize99(raw_n, box, m, budget))
+            m = m.then(ooc_net.fit_normalize99(raw_n, net_box, m, budget))
         if cfg.nuclei_stretch.enable:  # a float32 input is normalised in place: the composite then sees it
             nuclei_map_after_eval = m
         t0 = time.perf_counter()
         ni: dict[str, Any] = {}
         with models("nuclei") as nuclei_model, timer("nuclei_cellpose_inference", method=comp_n.method):
             nuc_masks = _segment(
-                nuclei_model, ooc_net.NetInput([raw_n], [m], box), comp_n,
+                nuclei_model, ooc_net.NetInput([raw_n], [m], net_box), comp_n,
                 anisotropy=cfg.anisotropy, batch_size=cfg.batch_size, scratch=scratch, budget=budget, info=ni,
+                anchor=anchor,
             )  # fmt: skip
         ni["seconds"] = round(time.perf_counter() - t0, 3)
         info["nuclei"] = ni
@@ -913,18 +995,24 @@ def run(
         assert nuc_in_composite is not None
         c0, c1 = maps_c, nuc_in_composite
         if cfg.cell.normalize:
-            c0 = c0.then(ooc_net.fit_normalize99(raw_c, box, c0, budget))
-            c1 = c1.then(ooc_net.fit_normalize99(raw_n, box, c1, budget))
+            c0 = c0.then(ooc_net.fit_normalize99(raw_c, net_box, c0, budget))
+            c1 = c1.then(ooc_net.fit_normalize99(raw_n, net_box, c1, budget))
         t0 = time.perf_counter()
         ci: dict[str, Any] = {}
         with models("cyto") as cyto_model, timer("cyto_cellpose_inference", method=cfg.cell.method):
             cell_masks = _segment(
-                cyto_model, ooc_net.NetInput([raw_c, raw_n], [c0, c1], box), cfg.cell,
+                cyto_model, ooc_net.NetInput([raw_c, raw_n], [c0, c1], net_box), cfg.cell,
                 anisotropy=cfg.anisotropy, batch_size=cfg.batch_size, scratch=scratch, budget=budget, info=ci,
+                anchor=anchor,
             )  # fmt: skip
         ci["seconds"] = round(time.perf_counter() - t0, 3)
         info["cells"] = ci
     raw_n = raw_c = None  # the scratch copies go with their last reference
+    if anchor is not None:  # the masks of the output region, cut back to the ROI (as run_segmentation does)
+        oz, oy, ox = anchor.box[0], anchor.box[2], anchor.box[4]
+        cut = (slice(box[0] - oz, box[1] - oz), slice(box[2] - oy, box[3] - oy), slice(box[4] - ox, box[5] - ox))
+        nuc_masks = nuc_masks[cut] if nuc_masks is not None else None
+        cell_masks = cell_masks[cut] if cell_masks is not None else None
 
     # 6-7. output
     nuc_present = _present_labels(nuc_masks, box, ds_shape, budget) if nuc_masks is not None else None

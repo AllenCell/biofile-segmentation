@@ -349,6 +349,8 @@ def collect_segment_widgets() -> dict[str, str]:
         "seg_gpu_auto_tune",
         "seg_use_bfloat16",
         "seg_use_tensorrt",
+        "seg_tile_grid",
+        "seg_tile_grid_halo",
         "seg_generate_performance_report",
         "seg_use_gpu_filtering",
         "seg_verbose_logging",

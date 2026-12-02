@@ -49,7 +49,7 @@ from bfs2.utils.timer import performance_timer
 from bfs2.utils.torch_memory import ensure_expandable_segments
 from bfs2.utils.xp import free_gpu_memory
 
-from . import memfix, ooc
+from . import band_run3d, memfix, ooc
 from .cellpose_wrapper import eval_2d_stitched, eval_3d_flows
 from .channel_utils import (
     create_composite_image,
@@ -2499,6 +2499,8 @@ def _ooc_config(
             settings["roi_enable"] = False
     roi_viz_every_n = _roi_viz_every_n(params)
     return ooc.Config(
+        tile_grid=band_run3d.tile_grid_of(params),
+        tile_grid_halo=band_run3d.tile_grid_halo_of(params),
         nuclei_stretch=nuclei.stretch,
         nuclei=nuclei if run_nuclei else None,
         cell=cell,
@@ -2720,6 +2722,10 @@ def run_segmentation(
     # seg_memfix "ooc": every volume-sized array on a scratch disk (bfs2/segmentation/ooc.py); the masks come back
     # as OocMasks, which save_segmentation_results streams to the TIFF page by page.
     ooc_mode = memfix.enabled("ooc")
+    # seg_tile_grid "anchored": Cellpose's 3-D flows tiles on a lattice at absolute coordinates (band_run3d);
+    # seg_tile_grid_halo: the output region grows by the dynamics halo, over real context from the whole volume
+    tile_grid = band_run3d.tile_grid_of(params)
+    tile_grid_halo = band_run3d.tile_grid_halo_of(params)
     project_root = Path(project_root)
 
     nuclei_merge_done = False
@@ -2934,6 +2940,12 @@ def run_segmentation(
         f"{_cell_prefix}noise_floor_enable",
         stitch_noise_floor_enable if cell_method == "2d_stitched" else flow_noise_floor_enable,
     )
+    nuclei_noise_floor = stitch_noise_floor_enable if seg_method == "2d_stitched" else flow_noise_floor_enable
+    if tile_grid == "anchored" and ((run_nuclei and nuclei_noise_floor) or (run_cyto and cell_noise_floor_enable)):
+        raise ValueError(
+            "seg_tile_grid=anchored makes every input statistic independent of the ROI box, and the noise floor is "
+            "measured outside the box. Turn the noise floor off (seg_*_noise_floor_enable), or set seg_tile_grid=cellpose."
+        )
     cell_noise_floor_scale = float(
         get_param(
             params,
@@ -3662,6 +3674,12 @@ def run_segmentation(
 
     # 5. ROI detection (optional, on downsampled volume)
     roi = None
+    # seg_tile_grid=anchored: the whole preprocessed volumes, kept for whole-volume normalisation (and, with
+    # seg_tile_grid_halo, the network's real context beyond the ROI), and the output region the working crop is cut
+    # to (the ROI, grown by the dynamics halo with seg_tile_grid_halo)
+    anch_nuc_full: np.ndarray | None = None
+    anch_cyto_full: np.ndarray | None = None
+    anch_box: tuple[int, int, int, int, int, int] | None = None
     # 2D foreground mask returned by detect_roi_smart (S4): received explicitly
     # rather than read from a thread-unsafe module-level global, so concurrent
     # batch workers can't clobber each other's masks.
@@ -3910,6 +3928,8 @@ def run_segmentation(
                 # Compute percentile VALUES from ROI subvolume for use in preprocessing
                 # This ensures the stretch uses nucleus-appropriate intensity range, not background-dominated
                 roi_subvol = nuclei_vol[z_min:z_max, y_min:y_max, x_min:x_max]
+                if tile_grid == "anchored":  # percentiles of the whole volume (tissue mask, every plane): crop-free
+                    roi_subvol = nuclei_vol
                 if seg_method == "2d_stitched":
                     p_low, p_high = stitch_percentile_low, stitch_percentile_high
                 else:
@@ -3919,7 +3939,7 @@ def run_segmentation(
                 # ``roi_mask_2d`` was returned by detect_roi_smart (S4) instead of a global.
                 mask_cropped = None
                 if roi_mask_2d is not None:
-                    mask_cropped = roi_mask_2d[y_min:y_max, x_min:x_max]
+                    mask_cropped = roi_mask_2d if tile_grid == "anchored" else roi_mask_2d[y_min:y_max, x_min:x_max]
                     if roi_subvol.shape[0] and mask_cropped.any():
                         roi_pix_low, roi_pix_high = _stretch_percentiles(roi_subvol, p_low, p_high, mask_cropped)
                         logger.info(
@@ -3985,7 +4005,9 @@ def run_segmentation(
 
                 if run_cyto and cyto_vol is not None:
                     # Compute cyto ROI percentiles separately (cyto channel may have different intensities)
-                    cyto_roi_subvol = cyto_vol[z_min:z_max, y_min:y_max, x_min:x_max]
+                    cyto_roi_subvol = (
+                        cyto_vol if tile_grid == "anchored" else cyto_vol[z_min:z_max, y_min:y_max, x_min:x_max]
+                    )
                     if roi_mask_2d is not None and mask_cropped is not None:
                         if cyto_roi_subvol.shape[0] and mask_cropped.any():
                             cyto_roi_pix_low, cyto_roi_pix_high = _stretch_percentiles(
@@ -4054,10 +4076,21 @@ def run_segmentation(
                 logger.info(
                     f"Cropping preprocessed volumes to ROI: Z[{z_min}:{z_max}], Y[{y_min}:{y_max}], X[{x_min}:{x_max}]"
                 )
-                nuclei_vol = nuclei_vol[z_min:z_max, y_min:y_max, x_min:x_max].copy()
+                if tile_grid == "anchored":  # work on the ROI (grown by the halo when on); keep the whole volumes
+                    anch_nuc_full, anch_cyto_full = nuclei_vol, cyto_vol
+                    anch_box = band_run3d.anchored_box(
+                        roi, nuclei_vol.shape, anisotropy, band_run3d.DYNAMICS_HALO if tile_grid_halo else 0
+                    )
+                    bz0, bz1, by0, by1, bx0, bx1 = anch_box
+                    nuclei_vol = nuclei_vol[bz0:bz1, by0:by1, bx0:bx1]
+                    if cyto_vol is not None:
+                        cyto_vol = cyto_vol[bz0:bz1, by0:by1, bx0:bx1]
+                    logger.info(f"seg_tile_grid=anchored: ROI {roi} segmented over {anch_box} of {anch_nuc_full.shape}")
+                else:
+                    nuclei_vol = nuclei_vol[z_min:z_max, y_min:y_max, x_min:x_max].copy()
                 logger.info(f"Nuclei volume cropped: {original_nuclei_shape} -> {nuclei_vol.shape}")
 
-                if cyto_vol is not None:
+                if cyto_vol is not None and tile_grid != "anchored":
                     cyto_vol = cyto_vol[z_min:z_max, y_min:y_max, x_min:x_max].copy()
                     logger.info(f"Cytoplasm volume cropped: {original_cyto_shape} -> {cyto_vol.shape}")
             else:
@@ -4077,6 +4110,29 @@ def run_segmentation(
                 free_gpu_memory(full=True)
             except Exception:
                 logger.debug("CuPy memory-pool free skipped (runtime unavailable)")
+
+    if tile_grid == "anchored" and anch_box is None:  # no ROI crop: the output region is the whole volume
+        anch_box = (0, nuclei_vol.shape[0], 0, nuclei_vol.shape[1], 0, nuclei_vol.shape[2])
+    anchor: band_run3d.Anchor | None = None
+    if tile_grid == "anchored" and anch_box is not None:
+        whole = anch_nuc_full if anch_nuc_full is not None else nuclei_vol  # the downsampled volume
+        anchor = band_run3d.Anchor(
+            (0, 0, 0), anch_box, (int(whole.shape[0]), int(whole.shape[1]), int(whole.shape[2])), tile_grid_halo
+        )
+
+    anch_composite: np.ndarray | None = None
+
+    def _eval_volume(cropped: Any, full: Any) -> Any:
+        """The array an eval segments: the whole volume when anchored (the anchor names the region), else the crop."""
+        return full if anchor is not None and full is not None else cropped
+
+    def _to_roi(masks: Any) -> Any:
+        """Anchored masks of the output region, cut back to the ROI (unchanged without an ROI crop)."""
+        if anchor is None or roi is None or anch_box is None:
+            return masks
+        oz, oy, ox = anch_box[0], anch_box[2], anch_box[4]
+        z_0, z_1, y_0, y_1, x_0, x_1 = roi
+        return np.ascontiguousarray(masks[z_0 - oz : z_1 - oz, y_0 - oy : y_1 - oy, x_0 - ox : x_1 - ox])
 
     # 6. Nuclei segmentation
     _parallel_inference_completed = False
@@ -4215,6 +4271,12 @@ def run_segmentation(
                         )
 
                 composite = create_composite_image(nuclei_vol, cyto_vol)
+
+                anch_composite = (
+                    create_composite_image(anch_nuc_full, anch_cyto_full)
+                    if anchor is not None and anch_nuc_full is not None
+                    else None
+                )
                 logger.info(f"Created composite for parallel inference: {composite.shape} (Z, C, Y, X)")
 
                 def _infer_nuclei():
@@ -4229,7 +4291,7 @@ def run_segmentation(
                             if seg_method == "2d_stitched":
                                 masks, _, _ = eval_2d_stitched(
                                     model=nuc_model,
-                                    volume=nuclei_vol,
+                                    volume=_eval_volume(nuclei_vol, anch_nuc_full),
                                     stitch_threshold=0.5,
                                     flow_threshold=nuclei_flow_threshold,
                                     cellprob_threshold=nuclei_cellprob_threshold,
@@ -4241,11 +4303,12 @@ def run_segmentation(
                                     niter=nuclei_niter,
                                     gpu_device=gpu_device,
                                     return_flows=False,
+                                    anchor=anchor,
                                 )
                             else:
                                 masks, _, _ = eval_3d_flows(
                                     model=nuc_model,
-                                    volume=nuclei_vol,
+                                    volume=_eval_volume(nuclei_vol, anch_nuc_full),
                                     flow_threshold=nuclei_flow_threshold,
                                     cellprob_threshold=nuclei_cellprob_threshold,
                                     batch_size=batch_size,
@@ -4257,6 +4320,7 @@ def run_segmentation(
                                     niter=nuclei_niter,
                                     gpu_device=gpu_device,
                                     return_flows=False,
+                                    anchor=anchor,
                                 )
                         return masks
                     finally:
@@ -4277,7 +4341,7 @@ def run_segmentation(
                             if cell_method == "2d_stitched":
                                 masks, _, _ = eval_2d_stitched(
                                     model=cyt_model,
-                                    volume=composite,
+                                    volume=_eval_volume(composite, anch_composite),
                                     stitch_threshold=0.5,
                                     flow_threshold=cell_flow_threshold,
                                     cellprob_threshold=cell_cellprob_threshold,
@@ -4289,11 +4353,12 @@ def run_segmentation(
                                     niter=cell_niter,
                                     gpu_device=_cyto_device,
                                     return_flows=False,
+                                    anchor=anchor,
                                 )
                             else:
                                 masks, _, _ = eval_3d_flows(
                                     model=cyt_model,
-                                    volume=composite,
+                                    volume=_eval_volume(composite, anch_composite),
                                     flow_threshold=cell_flow_threshold,
                                     cellprob_threshold=cell_cellprob_threshold,
                                     batch_size=batch_size,
@@ -4305,6 +4370,7 @@ def run_segmentation(
                                     niter=cell_niter,
                                     gpu_device=_cyto_device,
                                     return_flows=False,
+                                    anchor=anchor,
                                 )
                         return masks
                     finally:
@@ -4352,7 +4418,7 @@ def run_segmentation(
                     if seg_method == "2d_stitched":
                         nuclei_masks, _, _ = eval_2d_stitched(
                             model=nuclei_cp_model,
-                            volume=nuclei_vol,
+                            volume=_eval_volume(nuclei_vol, anch_nuc_full),
                             stitch_threshold=0.5,
                             flow_threshold=nuclei_flow_threshold,
                             cellprob_threshold=nuclei_cellprob_threshold,
@@ -4364,11 +4430,12 @@ def run_segmentation(
                             niter=nuclei_niter,
                             gpu_device=gpu_device,
                             return_flows=False,
+                            anchor=anchor,
                         )
                     else:
                         nuclei_masks, _, _ = eval_3d_flows(
                             model=nuclei_cp_model,
-                            volume=nuclei_vol,
+                            volume=_eval_volume(nuclei_vol, anch_nuc_full),
                             flow_threshold=nuclei_flow_threshold,
                             cellprob_threshold=nuclei_cellprob_threshold,
                             batch_size=batch_size,
@@ -4380,6 +4447,7 @@ def run_segmentation(
                             niter=nuclei_niter,
                             gpu_device=gpu_device,
                             return_flows=False,
+                            anchor=anchor,
                         )
             except Exception as e:
                 logger.error(f"Nuclei Cellpose segmentation failed: {e}")
@@ -4477,6 +4545,8 @@ def run_segmentation(
                     # Merge re-segmentation is an enhancement; never fail the
                     # whole segmentation run if it errors.
                     logger.warning(f"Merged-nuclei re-segmentation failed: {merge_e}")
+
+            nuclei_masks = _to_roi(nuclei_masks)  # anchored: the halo was context; the ROI is the output
 
             # Save preprocessed segmentation crops for debugging if enabled (before un-cropping/upsampling)
             if save_preprocess_seg_crops:
@@ -4603,6 +4673,9 @@ def run_segmentation(
 
                 # Preprocess nuclei channel for composite if not already done
                 # (nuclei preprocessing is skipped when run_nuclei=False, but we need it for composite)
+                anch_whole = not run_nuclei and anchor is not None and anch_nuc_full is not None
+                if anch_whole:  # anchored: stretch the whole volume (crop-free percentiles), then cut the region
+                    nuclei_vol = anch_nuc_full
                 if not run_nuclei:
                     if seg_method == "2d_stitched":
                         if stitch_preprocess_enable:
@@ -4643,10 +4716,21 @@ def run_segmentation(
                                 gpu_device=gpu_device,
                             )
 
+                if anch_whole and anch_box is not None:
+                    anch_nuc_full = nuclei_vol
+                    nuclei_vol = nuclei_vol[
+                        anch_box[0] : anch_box[1], anch_box[2] : anch_box[3], anch_box[4] : anch_box[5]
+                    ]
+
                 # Create composite (nuclei + cyto) - results in 4D (Z, 2, Y, X)
                 # Both nuclei_vol and cyto_vol should now be preprocessed (float32 [0,1])
                 t_start = time.time()
                 composite = create_composite_image(nuclei_vol, cyto_vol)
+                anch_composite = (
+                    create_composite_image(anch_nuc_full, anch_cyto_full)
+                    if anchor is not None and anch_nuc_full is not None
+                    else None
+                )
                 logger.info(f"Created composite: {composite.shape} (Z, C, Y, X)")
                 log_array_operation(
                     "Created composite image", composite.shape, str(composite.dtype), time.time() - t_start, debug_mode
@@ -4704,7 +4788,7 @@ def run_segmentation(
                             if cell_method == "2d_stitched":
                                 cyto_masks, _, _ = eval_2d_stitched(
                                     model=cyto_cp_model,
-                                    volume=composite,
+                                    volume=_eval_volume(composite, anch_composite),
                                     stitch_threshold=0.5,
                                     flow_threshold=cell_flow_threshold,
                                     cellprob_threshold=cell_cellprob_threshold,
@@ -4716,11 +4800,12 @@ def run_segmentation(
                                     niter=cell_niter,
                                     gpu_device=gpu_device,
                                     return_flows=False,
+                                    anchor=anchor,
                                 )
                             else:
                                 cyto_masks, _, _ = eval_3d_flows(
                                     model=cyto_cp_model,
-                                    volume=composite,
+                                    volume=_eval_volume(composite, anch_composite),
                                     flow_threshold=cell_flow_threshold,
                                     cellprob_threshold=cell_cellprob_threshold,
                                     batch_size=batch_size,
@@ -4732,6 +4817,7 @@ def run_segmentation(
                                     niter=cell_niter,
                                     gpu_device=gpu_device,
                                     return_flows=False,
+                                    anchor=anchor,
                                 )
                     finally:
                         if _cyto_borrowed:
@@ -4783,6 +4869,8 @@ def run_segmentation(
                     base_name = base_name + scene_match.group(0)
                 base_name = base_name + channel_suffix + timepoint_suffix
                 method_suffix = "_2d_stitched" if seg_method == "2d_stitched" else "_3d_flows"
+
+                cyto_masks = _to_roi(cyto_masks)  # anchored: the halo was context; the ROI is the output
 
                 # Save preprocessed segmentation crops for debugging if enabled (before un-cropping/upsampling)
                 if save_preprocess_seg_crops:

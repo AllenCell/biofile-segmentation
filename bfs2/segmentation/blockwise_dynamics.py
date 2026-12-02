@@ -39,6 +39,20 @@ the ``block_cuda`` token is in force (``seg_memfix`` / ``BFS_SEG_MEMFIX``; off b
 passed segscale micro-test T-S1 on the GPU (33/33 bitwise against torch's CUDA grid_sample).
 block_cuda checks itself against torch once per device before its first use.
 
+Pixel-unit dynamics (``dynamics="pixel"``, used when ``seg_tile_grid`` is ``anchored``): Cellpose's
+``steps_interp`` divides positions and flows by ``L - 1`` and samples with ``align_corners=False``, so a
+point at voxel ``i`` is sampled at ``i * L / (L - 1) - 0.5`` and every float operation depends on the
+point's absolute position and on the volume's extent: identical flows at another place, or in a bigger
+volume, follow to different voxels (copy_exact: 72/382 nuclei exact after a 1-voxel shift). The pixel mode
+keeps each point as its integer start voxel plus a float32 displacement, samples the scaled flows
+``dP * mask / 5`` trilinearly at that voxel plus displacement in voxel units (zero outside the volume),
+clamps the position to the volume, and ends at ``start + floor(displacement)``. Its arithmetic depends only
+on the displacement and the flow values around the point, so translated flows give the translated
+destinations away from the volume's faces. Seeds are ranked with a stable sort (ties in raster order,
+which a translation keeps). It runs on the same block engine (staged boxes, escape certificate,
+re-binning), with numpy on a CPU and a CUDA kernel on a GPU; every operation is one IEEE float32 rounding, so the
+two give the same destinations, and so does any block layout. It does not reproduce Cellpose.
+
 Everything here mirrors private Cellpose 4.2.1.1 internals. ``cellpose_internals_changed()`` hashes
 their source; a mismatch refuses this path (``compute_masks_blockwise`` raises, the pipeline switch
 ``enabled()`` logs a WARNING and keeps Cellpose's own code).
@@ -70,6 +84,8 @@ MEMFIX_ENV = memfix.ENV
 MEMFIX_TOKEN = "block"
 CUDA_SAMPLER_TOKEN = "block_cuda"  # also in seg_memfix: on a CUDA device, "auto" picks the block_cuda engine
 ENGINES = ("auto", "block", "block_cuda", "global_torch")
+#: ``cellpose``: steps_interp's arithmetic (the default); ``pixel``: translation-equivariant pixel-unit following.
+DYNAMICS = ("cellpose", "pixel")
 
 # get_masks_torch: seeds are bins equal to their 5-wide max (radius 2) holding > 10 points; a seed
 # reaches 5 bins (arange(-5, 6)); five 3-wide max-pools grow it inside that box (radius 5) over bins
@@ -417,6 +433,7 @@ def _follow_rebinned(
     halo: Sequence[int],
     fused: bool,
     stats: dict[str, Any],
+    pixel: bool = False,
 ) -> None:
     """Exact terminal fallback: advance P in place from ``t_start`` to ``niter``, in rounds.
 
@@ -431,14 +448,20 @@ def _follow_rebinned(
     shape = source.shape
     blk = np.array([max(int(b), 1) for b in block], np.int64)
     nb = -(-np.array(shape, np.int64) // blk)
+    stage = _pixel_stage if pixel else _stage
     t = np.array(t_start, np.int64, copy=True)
     active = np.flatnonzero(t < niter)
     while active.size:
         stats["rebin_rounds"] = stats.get("rebin_rounds", 0) + 1
-        ix, iy, iz = _source_index(P[active], shape, fused)
-        vox = [
-            np.clip(np.floor(i), 0, n - 1).astype(np.int64) for i, n in ((iz, shape[0]), (iy, shape[1]), (ix, shape[2]))
-        ]
+        if pixel:
+            v = _pixel_voxel(P[active])
+            vox = [np.clip(v[:, a], 0, shape[a] - 1) for a in range(3)]
+        else:
+            ix, iy, iz = _source_index(P[active], shape, fused)
+            vox = [
+                np.clip(np.floor(i), 0, n - 1).astype(np.int64)
+                for i, n in ((iz, shape[0]), (iy, shape[1]), (ix, shape[2]))
+            ]
         key = ((vox[0] // blk[0]) * nb[1] + vox[1] // blk[1]) * nb[2] + vox[2] // blk[2]
         order = np.argsort(key, kind="stable")
         keys, starts = np.unique(key[order], return_index=True)
@@ -451,7 +474,7 @@ def _follow_rebinned(
             lo, hi = _grow((lo_core, hi_core), halo, shape)  # type: ignore[arg-type]
             dP_box, cp_box = source.read(*_slices(lo, hi))
             sub = P[idx]
-            t[idx] = follow(sub, t[idx], niter, _stage(dP_box, cp_box, lo, thr, ext), shape)
+            t[idx] = follow(sub, t[idx], niter, stage(dP_box, cp_box, lo, thr, ext), shape)
             P[idx] = sub
             stats["rebin_boxes"] = stats.get("rebin_boxes", 0) + 1
             del dP_box, cp_box
@@ -507,16 +530,19 @@ def _follow_blocks(
     stats: dict[str, Any],
     follow: FollowFn | None = None,
     cuda_arith: bool = False,
+    pixel: bool = False,
 ) -> Iterator[tuple[int, np.ndarray]]:
     """(core index, final normalised positions) for each core with foreground, points in raster order.
 
     ``follow`` advances a core's points over a staged box (default: the numpy sampler). ``cuda_arith``
     reproduces Cellpose on a CUDA device: reciprocal normalisation and the fused CUDA sampler. A CUDA
     ``follow`` (the CuPy kernel) needs ``cuda_arith=True``. ``stats["pointwise"]`` counts the points
-    that reached the re-binned fallback (:func:`_follow_rebinned`).
+    that reached the re-binned fallback (:func:`_follow_rebinned`). ``pixel``: pixel-unit points
+    (:func:`_pixel_points`; ``follow`` defaults to the numpy :func:`_pixel_follow`).
     """
     if follow is None:
-        follow = functools.partial(_follow, fused=cuda_arith)
+        follow = _pixel_follow if pixel else functools.partial(_follow, fused=cuda_arith)
+    stage = _pixel_stage if pixel else _stage
     shape = source.shape
     ext = _axis_extents(shape)
     escaped = [0] * (max_halo_doublings + 1)
@@ -529,8 +555,8 @@ def _follow_blocks(
         z, y, x = _core_points(cp_box, core, lo, thr)
         if z.size == 0:
             continue
-        P = _normalize_points(z, y, x, ext, reciprocal=cuda_arith)
-        t_esc = follow(P, np.zeros(z.size, np.int64), niter, _stage(dP_box, cp_box, lo, thr, ext), shape)
+        P = _pixel_points(z, y, x) if pixel else _normalize_points(z, y, x, ext, reciprocal=cuda_arith)
+        t_esc = follow(P, np.zeros(z.size, np.int64), niter, stage(dP_box, cp_box, lo, thr, ext), shape)
         del dP_box, cp_box
         for level in range(max_halo_doublings + 1):
             idx = np.flatnonzero(t_esc < niter)
@@ -539,12 +565,14 @@ def _follow_blocks(
             escaped[level] += int(idx.size)
             sub = P[idx]
             if level == max_halo_doublings:
-                _follow_rebinned(sub, t_esc[idx], niter, source, thr, ext, follow, block, widest, cuda_arith, stats)
+                _follow_rebinned(
+                    sub, t_esc[idx], niter, source, thr, ext, follow, block, widest, cuda_arith, stats, pixel=pixel
+                )
                 t_esc[idx] = niter
             else:
                 lo2, hi2 = _grow(core, [max(h, 1) << (level + 1) for h in halo], shape)
                 dP2, cp2 = source.read(*_slices(lo2, hi2))
-                t_esc[idx] = follow(sub, t_esc[idx], niter, _stage(dP2, cp2, lo2, thr, ext), shape)
+                t_esc[idx] = follow(sub, t_esc[idx], niter, stage(dP2, cp2, lo2, thr, ext), shape)
                 del dP2, cp2
             P[idx] = sub
         stats["points"] += int(z.size)
@@ -617,6 +645,110 @@ def _follow_global_torch(
     if pending:
         run(pending)
     return dests
+
+
+# --------------------------------------------------------------------------------------------------
+# Pixel-unit flow following (dynamics="pixel"; see the module docstring)
+# --------------------------------------------------------------------------------------------------
+
+
+def _pixel_points(z: np.ndarray, y: np.ndarray, x: np.ndarray) -> np.ndarray:
+    """(n, 6) float32: the start voxel (z, y, x), exact as float32 below 2**24, then a zero displacement."""
+    P = np.zeros((z.size, 6), np.float32)
+    P[:, 0], P[:, 1], P[:, 2] = z, y, x
+    return P
+
+
+def _pixel_stage(
+    dP_box: np.ndarray, cp_box: np.ndarray, lo: tuple[int, int, int], thr: float, ext: Any = None
+) -> _Staged:
+    """``dP * (cellprob > thr) / 5.`` of one box in voxel units, channels in dP's (z, y, x) order."""
+    mask = cp_box > thr
+    im = np.empty((3, mask.size), np.float32)
+    for n in range(3):
+        im[n] = ((dP_box[n] * mask) / 5.0).astype(np.float32, copy=False).reshape(-1)
+    return _Staged(im, lo, (int(mask.shape[0]), int(mask.shape[1]), int(mask.shape[2])))
+
+
+def _pixel_voxel(P: np.ndarray) -> np.ndarray:
+    """(n, 3) int64 voxel each point lies in: start + floor(displacement)."""
+    return (P[:, :3] + np.floor(P[:, 3:])).astype(np.int64)
+
+
+def _pixel_destinations(P: np.ndarray, vshape: tuple[int, int, int]) -> np.ndarray:
+    v = _pixel_voxel(P)
+    return (v[:, 0] * vshape[1] + v[:, 1]) * vshape[2] + v[:, 2]
+
+
+def _pixel_step(P: np.ndarray, im: np.ndarray, lo: Sequence[int], bshape: Sequence[int], vshape: Sequence[int]):
+    """One Euler step of the points P (n, 6) over the staged box ``im``; ``bad`` marks an unstaged in-volume read.
+
+    The CPU reference of ``cuda_grid_sample``'s ``bfs_pixel_follow_block``: keep the two in step.
+    """
+    p0, d = P[:, :3], P[:, 3:]
+    fl = np.floor(d)
+    f = d - fl
+    q = (p0 + fl).astype(np.int64)
+    w = (_F1 - f, f)
+    lo_a, bs, vs = (np.asarray(v, dtype=np.int64) for v in (lo, bshape, vshape))
+    acc = np.zeros_like(d)
+    bad = np.zeros(P.shape[0], dtype=bool)
+    for dz, dy, dx in _CORNERS:
+        c = q + np.asarray((dz, dy, dx), dtype=np.int64)
+        loc = c - lo_a
+        inb = ((loc >= 0) & (loc < bs)).all(axis=1)
+        bad |= ((c >= 0) & (c < vs)).all(axis=1) & ~inb
+        loc = np.minimum(np.maximum(loc, 0), bs - 1)
+        t = im[:, (loc[:, 0] * int(bshape[1]) + loc[:, 1]) * int(bshape[2]) + loc[:, 2]]
+        t *= (w[dz][:, 0] * w[dy][:, 1]) * w[dx][:, 2]
+        t[:, ~inb] = 0  # out-of-volume corners add nothing; unstaged ones stop the point (bad)
+        acc += t.T
+    new = P.copy()
+    new[:, 3:] = np.minimum(np.maximum(d + acc, -p0), (vs - 1).astype(np.float32) - p0)
+    return new, bad
+
+
+def _pixel_follow(
+    P: np.ndarray, t_start: np.ndarray, niter: int, st: _Staged, vshape: tuple[int, int, int]
+) -> np.ndarray:
+    """``_follow`` for pixel-unit points: advance P in place from ``t_start[i]``; return the step each stopped at."""
+    t_esc = np.full(P.shape[0], niter, np.int64)
+    if P.shape[0] == 0:
+        return t_esc
+    last_start = int(t_start.max())
+    for t in range(int(t_start.min()), niter):
+        act = np.flatnonzero((t_start <= t) & (t_esc == niter))
+        if act.size == 0 and t >= last_start:
+            break
+        for c in range(0, int(act.size), _STEP_CHUNK):
+            idx = act[c : c + _STEP_CHUNK]
+            new, bad = _pixel_step(P[idx], st.im, st.lo, st.shape, vshape)
+            P[idx[~bad]] = new[~bad]
+            t_esc[idx[bad]] = t
+    return t_esc
+
+
+def pixel_follow_for(device: Any) -> FollowFn:
+    """The pixel-unit ``follow`` for ``device``: the CUDA kernel on a CUDA device when CuPy is usable, else numpy
+    (the same destinations)."""
+    if getattr(device, "type", "cpu") == "cuda":
+        from bfs2.utils.xp import HAS_CUPY
+
+        if HAS_CUPY:  # pragma: no cover - needs a CUDA device
+            index = device.index or 0
+
+            def follow(
+                P: np.ndarray, t_start: np.ndarray, niter: int, st: _Staged, vshape: tuple[int, int, int]
+            ) -> np.ndarray:
+                return cuda_grid_sample.pixel_follow_block(P, t_start, niter, st.im, st.lo, st.shape, vshape, index)
+
+            return follow
+    return _pixel_follow
+
+
+def rank_seeds_stable(npts: np.ndarray) -> np.ndarray:
+    """The pixel mode's seed ranking: by point count, ties in raster order (translation keeps that order)."""
+    return np.argsort(np.asarray(npts), kind="stable")
 
 
 # --------------------------------------------------------------------------------------------------
@@ -782,8 +914,12 @@ def _assemble(
     return M0
 
 
-def _get_masks_tail(M0: np.ndarray | None, vshape: tuple[int, int, int], max_size_fraction: float) -> np.ndarray:
-    """The rest of get_masks_torch and of compute_masks (do_3D, min_size=-1), verbatim."""
+def _get_masks_tail(
+    M0: np.ndarray | None, vshape: tuple[int, int, int], max_size_fraction: float, big_mask_voxels: float | None = None
+) -> np.ndarray:
+    """The rest of get_masks_torch and of compute_masks (do_3D, min_size=-1), verbatim. ``big_mask_voxels``: the
+    big-mask cut in voxels instead of ``max_size_fraction`` of this volume (seg_tile_grid=anchored: a fraction of the
+    uncropped volume, so it does not depend on the crop)."""
     import fastremap
 
     if M0 is None:
@@ -792,7 +928,7 @@ def _get_masks_tail(M0: np.ndarray | None, vshape: tuple[int, int, int], max_siz
     else:
         shape0 = vshape
         uniq, counts = fastremap.unique(M0, return_counts=True)
-        big = np.prod(shape0) * max_size_fraction
+        big = np.prod(shape0) * max_size_fraction if big_mask_voxels is None else big_mask_voxels
         bigc = uniq[counts > big]
         if len(bigc) > 0 and (len(bigc) > 1 or bigc[0] != 0):
             M0 = fastremap.mask(M0, bigc)
@@ -925,6 +1061,7 @@ def _blockwise_M0(
     stats: dict[str, Any],
     follow: FollowFn | None = None,
     cuda_arith: bool = False,
+    pixel: bool = False,
 ) -> np.ndarray | None:
     """Block engine end to end, up to get_masks_torch's ``M0[inds] = M1`` (None: no seed found)."""
     vshape = source.shape
@@ -932,10 +1069,11 @@ def _blockwise_M0(
     cores = _grid(vshape, block)
     dests = [np.empty(0, np.int64) for _ in cores]
     blocks = _follow_blocks(
-        source, cores, niter, cellprob_threshold, halo, max_halo_doublings, stats, follow=follow, cuda_arith=cuda_arith
-    )
+        source, cores, niter, cellprob_threshold, halo, max_halo_doublings, stats, follow=follow,
+        cuda_arith=cuda_arith, pixel=pixel,
+    )  # fmt: skip
     for ci, P in blocks:
-        dests[ci] = _destinations(P, ext, vshape)
+        dests[ci] = _pixel_destinations(P, vshape) if pixel else _destinations(P, ext, vshape)
     return _assemble(source, cores, dests, block, cellprob_threshold, rank, stats)
 
 
@@ -953,6 +1091,8 @@ def compute_masks_blockwise(
     max_halo_doublings: int = 1,
     engine: str = "auto",
     stats: dict[str, Any] | None = None,
+    dynamics: str = "cellpose",
+    big_mask_voxels: float | None = None,
 ) -> np.ndarray:
     """Masks identical to ``dynamics.resize_and_compute_masks(dP, cellprob, do_3D=True, resize=None)``.
 
@@ -970,7 +1110,13 @@ def compute_masks_blockwise(
 
     Raises CellposeInternalsChanged when the installed Cellpose (or the chosen block engine's
     sampler against torch's grid_sample on that device) differs from what this function reproduces.
+
+    ``dynamics="pixel"`` (``seg_tile_grid=anchored``): the block engine with pixel-unit following
+    (module docstring) on ``device`` (the CUDA kernel, else numpy); ``engine`` is ignored, and a single-plane
+    volume is allowed (2-D). Not Cellpose's masks. ``big_mask_voxels``: see :func:`_get_masks_tail`.
     """
+    if dynamics not in DYNAMICS:
+        raise ValueError(f"dynamics must be one of {', '.join(DYNAMICS)}; got {dynamics!r}")
     problems = cellpose_internals_changed()
     if problems:
         raise CellposeInternalsChanged("; ".join(problems))
@@ -978,16 +1124,30 @@ def compute_masks_blockwise(
 
     source = as_flow_source(flows)
     vshape = source.shape
-    if min(vshape) < 2:
+    pixel = dynamics == "pixel"
+    if min(vshape) < (1 if pixel else 2):
         raise ValueError(f"Block-wise dynamics need every axis >= 2 voxels, got {vshape}")
     device = torch.device("cpu") if device is None else torch.device(device)
-    engine = _select_engine(engine, device)
+    engine = "pixel" if pixel else _select_engine(engine, device)
 
     st: dict[str, Any] = {} if stats is None else stats
     st.update(engine=engine, shape=vshape, points=0)
     blk = _triple(block)
     t0 = time.perf_counter()
-    if engine in ("block", "block_cuda"):
+    if pixel:
+        M0 = _blockwise_M0(
+            source,
+            niter=niter,
+            cellprob_threshold=cellprob_threshold,
+            block=blk,
+            halo=_triple(halo),
+            max_halo_doublings=max_halo_doublings,
+            rank=rank_seeds_stable,
+            stats=st,
+            follow=pixel_follow_for(device),
+            pixel=True,
+        )
+    elif engine in ("block", "block_cuda"):
         cuda = engine == "block_cuda"
         M0 = _blockwise_M0(
             source,
@@ -1014,7 +1174,7 @@ def compute_masks_blockwise(
     if st["points"] == 0:
         logger.info("No cell pixels found.")
         return _fill_holes(np.zeros(vshape, "uint16"), min_size)
-    mask = _fill_holes(_get_masks_tail(M0, vshape, max_size_fraction), min_size)
+    mask = _fill_holes(_get_masks_tail(M0, vshape, max_size_fraction, big_mask_voxels), min_size)
     st.update(dynamics_s=t1 - t0, tail_s=time.perf_counter() - t1)
     logger.info(
         "Block-wise dynamics (%s): %d points, escapes per halo level %s, seeds %d, %.1fs (+%.1fs tail)",
@@ -1052,3 +1212,35 @@ def compute_masks_from_eval_flows(
         device=device,
     )
     return masks.squeeze()
+
+
+def pixel_masks_2d(
+    dP: np.ndarray,
+    foreground: np.ndarray,
+    *,
+    niter: int,
+    flow_threshold: float,
+    min_size: int,
+    big_mask_voxels: float,
+    device: Any,
+) -> np.ndarray:
+    """Cellpose's 2-D ``resize_and_compute_masks`` for one plane with pixel-unit flow following (seg_tile_grid=anchored):
+    flows ``dP`` (2, Y, X) and the thresholded ``foreground`` (Y, X); the bad-flow cut when ``flow_threshold`` > 0,
+    then ``fill_holes_and_remove_small_masks``. The plane is followed as a one-plane volume (no z flow)."""
+    from cellpose import dynamics
+
+    vshape = (1, int(foreground.shape[0]), int(foreground.shape[1]))
+    if not foreground.any():
+        return _fill_holes(np.zeros(vshape[1:], "uint16"), min_size)
+    flows3 = np.zeros((3, *vshape), np.float32)
+    flows3[1:, 0] = dP
+    st: dict[str, Any] = {"points": 0}
+    M0 = _blockwise_M0(
+        ForegroundFlowSource(flows3, foreground[None]), niter=niter, cellprob_threshold=FOREGROUND_THRESHOLD,
+        block=DEFAULT_BLOCK, halo=(1, DEFAULT_HALO, DEFAULT_HALO), max_halo_doublings=1, rank=rank_seeds_stable,
+        stats=st, follow=pixel_follow_for(device), pixel=True,
+    )  # fmt: skip
+    mask = _get_masks_tail(M0, vshape, 0.4, big_mask_voxels)[0]
+    if mask.max() > 0 and flow_threshold is not None and flow_threshold > 0:
+        mask = dynamics.remove_bad_flow_masks(mask, dP, threshold=flow_threshold, device=device)
+    return _fill_holes(mask, min_size)

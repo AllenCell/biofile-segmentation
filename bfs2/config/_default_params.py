@@ -1592,6 +1592,29 @@ DEFAULT_PARAMS = [
         ),
     },
     {
+        "Parameter": "seg_tile_grid",
+        "Value": "anchored",
+        "Stage": "segment",
+        "Description": (
+            "Cellpose segmentation frame: anchored (default: tiles on a fixed lattice at absolute coordinates over "
+            "the ROI crop, absolute z resampling, full batches, pixel-unit flow following, statistics of the whole "
+            "volume: content that moves with its crop gets the same masks, at about cellpose's cost; "
+            "seg_tile_grid_halo also makes them independent of where the crop is cut; refuses the ROI-relative "
+            "noise floor) or cellpose (Cellpose's own tiles spread over the ROI crop, statistics of the crop, flow "
+            "following in normalised coordinates: the masks of BFS releases before anchored became the default)"
+        ),
+    },
+    {
+        "Parameter": "seg_tile_grid_halo",
+        "Value": "False",
+        "Stage": "segment",
+        "Description": (
+            "seg_tile_grid=anchored only: segment the ROI grown by a 64-voxel halo, every lattice tile over it "
+            "reading real image context from the whole volume, so the masks inside the ROI do not depend on where "
+            "the ROI is cut (exact for flow paths within the halo). Costs about 3x the network time"
+        ),
+    },
+    {
         "Parameter": "seg_use_bfloat16",
         "Value": "True",
         "Stage": "segment",

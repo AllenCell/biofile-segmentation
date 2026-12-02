@@ -308,11 +308,15 @@ def compute_masks(
     foreground: np.ndarray | None = None,
     stats: dict[str, Any] | None = None,
     yf: Any = None,
+    dynamics: str = "cellpose",
+    big_mask_voxels: float | None = None,
 ) -> Any:
     """Masks identical to ``blockwise_dynamics.compute_masks_blockwise(source, ...)``, as a scratch memory map.
 
     ``foreground`` (optional, from :class:`ooc_net.ForegroundCores` on the same ``block`` grid) skips the cores
-    without foreground before their flows are read: they yield no point either way.
+    without foreground before their flows are read: they yield no point either way. ``dynamics="pixel"``
+    (``seg_tile_grid=anchored``): the pixel-unit following of compute_masks_blockwise(dynamics="pixel");
+    ``big_mask_voxels``: its big-mask cut in voxels.
     """
     import torch
 
@@ -322,7 +326,8 @@ def compute_masks(
     device = torch.device("cpu") if device is None else torch.device(device)
     if device.type == "mps":
         device = torch.device("cpu")
-    engine = bd._select_engine(_engine_for(device), device)
+    pixel = dynamics == "pixel"
+    engine = "pixel" if pixel else bd._select_engine(_engine_for(device), device)
     st: dict[str, Any] = {} if stats is None else stats
     vshape = (int(source.shape[0]), int(source.shape[1]), int(source.shape[2]))
     if min(vshape) < 2:
@@ -346,6 +351,11 @@ def compute_masks(
         reads = (
             source if yf is None else _Ahead(source, yf, [bd._grow(c, bd._triple(halo), vshape) for c in follow_cores])
         )
+        follow: bd.FollowFn | None = None
+        if pixel:
+            follow = bd.pixel_follow_for(device)
+        elif cuda:
+            follow = bd._cuda_follow(device.index or 0)
         for k, P in bd._follow_blocks(
             reads,
             follow_cores,
@@ -354,10 +364,11 @@ def compute_masks(
             bd._triple(halo),
             max_halo_doublings,
             st,
-            follow=bd._cuda_follow(device.index or 0) if cuda else None,
+            follow=follow,
             cuda_arith=cuda,
+            pixel=pixel,
         ):
-            d = bd._destinations(P, ext, vshape)
+            d = bd._pixel_destinations(P, vshape) if pixel else bd._destinations(P, ext, vshape)
             spill.put(follow_idx[k], d)
             hist.add(d)
             del P, d
@@ -378,7 +389,8 @@ def compute_masks(
             masks = scratch.array(vshape, np.uint16)
             return fill_holes_and_remove_small_masks(masks, min_size, budget, st)
         seed_label = np.empty(n_seeds, np.int64)
-        seed_label[bd.rank_seeds_like_cellpose(npts, device)] = np.arange(1, n_seeds + 1)
+        rank = bd.rank_seeds_stable(npts) if pixel else bd.rank_seeds_like_cellpose(npts, device)
+        seed_label[rank] = np.arange(1, n_seeds + 1)
         lab_u = bd._label_bins(u, counts, seed_flat, seed_label, mask_cores, vshape)
         del counts, seed_flat, npts, seed_label
         M0 = scratch.array(vshape, "uint16" if n_seeds < 2**16 else "uint32")
@@ -405,7 +417,7 @@ def compute_masks(
     finally:
         spill.close()
     t2 = time.perf_counter()
-    masks = _masks_tail(M0, vshape, max_size_fraction, scratch, budget)
+    masks = _masks_tail(M0, vshape, max_size_fraction, scratch, budget, big_mask_voxels)
     masks = fill_holes_and_remove_small_masks(masks, min_size, budget, st)
     st.update(dynamics_s=round(t1 - t0, 3), assemble_s=round(t2 - t1, 3), tail_s=round(time.perf_counter() - t2, 3))
     logger.info(
@@ -423,10 +435,17 @@ def compute_masks(
     return masks
 
 
-def _masks_tail(M0: Any, vshape: tuple[int, ...], max_size_fraction: float, scratch: Any, budget: int) -> Any:
+def _masks_tail(
+    M0: Any,
+    vshape: tuple[int, ...],
+    max_size_fraction: float,
+    scratch: Any,
+    budget: int,
+    big_mask_voxels: float | None = None,
+) -> Any:
     """blockwise_dynamics._get_masks_tail (get_masks_torch after ``M0[inds] = M1``) on a memory map."""
     uniq, counts = _cellpose_uniq(M0, budget)
-    big = np.prod(vshape) * max_size_fraction
+    big = np.prod(vshape) * max_size_fraction if big_mask_voxels is None else big_mask_voxels
     bigc = uniq[counts > big]
     remove = bigc if len(bigc) > 0 and (len(bigc) > 1 or bigc[0] != 0) else np.empty(0, np.int64)
     n = mask_and_renumber(M0, remove, budget)

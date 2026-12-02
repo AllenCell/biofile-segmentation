@@ -193,6 +193,83 @@ extern "C" __global__ void bfs_follow_block(float* __restrict__ P, long long* __
 }
 """
 
+# The pixel-unit follow step of seg_tile_grid=anchored (blockwise_dynamics ``dynamics="pixel"``), one thread per
+# point for all its steps. Every float operation is the numpy reference's (blockwise_dynamics._pixel_step), in its
+# order, with an explicit-rounding intrinsic, and max / min are numpy's ``a >= b ? a : b`` / ``a <= b ? a : b``: the
+# same values as numpy (a zero's sign aside, which no later operation can turn into a different value).
+PIXEL_KERNEL_SOURCE = r"""
+extern "C" __global__ void bfs_pixel_follow_block(float* __restrict__ P, long long* __restrict__ t,
+                                                  const float* __restrict__ im, long long n, int niter,
+                                                  int D, int H, int W, int lz, int ly, int lx,
+                                                  int bd, int bh, int bw) {
+    long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) {
+        return;
+    }
+    const int vs[3] = {D, H, W};
+    const int lo[3] = {lz, ly, lx};
+    const int bs[3] = {bd, bh, bw};
+    const long long sc = (long long)bd * bh * bw;
+    float p0[3];
+    float d[3];
+    for (int k = 0; k < 3; ++k) {
+        p0[k] = P[6 * i + k];
+        d[k] = P[6 * i + 3 + k];
+    }
+    int step = (int)t[i];
+    for (; step < niter; ++step) {
+        float f[3];
+        float w0[3];
+        long long q[3];
+        for (int k = 0; k < 3; ++k) {
+            float fl = floorf(d[k]);
+            f[k] = __fsub_rn(d[k], fl);
+            q[k] = (long long)__fadd_rn(p0[k], fl);
+            w0[k] = __fsub_rn(1.0f, f[k]);
+        }
+        float acc[3] = {0.0f, 0.0f, 0.0f};
+        int bad = 0;
+        for (int dz = 0; dz < 2; ++dz) {
+            for (int dy = 0; dy < 2; ++dy) {
+                for (int dx = 0; dx < 2; ++dx) {
+                    const long long c[3] = {q[0] + dz, q[1] + dy, q[2] + dx};
+                    int inb = 1;
+                    int inv = 1;
+                    for (int k = 0; k < 3; ++k) {
+                        long long l = c[k] - lo[k];
+                        inb = inb && l >= 0 && l < bs[k];
+                        inv = inv && c[k] >= 0 && c[k] < vs[k];
+                    }
+                    if (inv && !inb) {
+                        bad = 1;
+                    }
+                    float w = __fmul_rn(__fmul_rn(dz ? f[0] : w0[0], dy ? f[1] : w0[1]), dx ? f[2] : w0[2]);
+                    long long o = inb ? ((c[0] - lz) * bh + (c[1] - ly)) * bw + (c[2] - lx) : 0;
+                    for (int k = 0; k < 3; ++k) {
+                        float v = inb ? __fmul_rn(im[k * sc + o], w) : 0.0f;
+                        acc[k] = __fadd_rn(acc[k], v);
+                    }
+                }
+            }
+        }
+        if (bad) {
+            break;
+        }
+        for (int k = 0; k < 3; ++k) {
+            float s = __fadd_rn(d[k], acc[k]);
+            float a = -p0[k];
+            float b = __fsub_rn((float)(vs[k] - 1), p0[k]);
+            s = (s >= a) ? s : a;
+            d[k] = (s <= b) ? s : b;
+        }
+    }
+    t[i] = step;
+    for (int k = 0; k < 3; ++k) {
+        P[6 * i + 3 + k] = d[k];
+    }
+}
+"""
+
 # --------------------------------------------------------------------------------------------------
 # CPU side: exact float32 fused multiply-add (the emulator's FFMA)
 # --------------------------------------------------------------------------------------------------
@@ -240,6 +317,51 @@ def _module(device_index: int) -> Any:  # pragma: no cover - needs a CUDA device
             mod.get_function("bfs_follow_block")
         _module_cache[device_index] = mod
     return mod
+
+
+_pixel_module_cache: dict[int, Any] = {}
+
+
+def _pixel_module(device_index: int) -> Any:  # pragma: no cover - needs a CUDA device
+    import cupy as cp
+
+    mod = _pixel_module_cache.get(device_index)
+    if mod is None:
+        with cp.cuda.Device(device_index):
+            mod = cp.RawModule(code=PIXEL_KERNEL_SOURCE, options=COMPILE_OPTIONS)
+            mod.get_function("bfs_pixel_follow_block")
+        _pixel_module_cache[device_index] = mod
+    return mod
+
+
+def pixel_follow_block(
+    P: np.ndarray,
+    t_start: np.ndarray,
+    niter: int,
+    im: np.ndarray,
+    lo: tuple[int, int, int],
+    box: tuple[int, int, int],
+    vshape: tuple[int, int, int],
+    device_index: int = 0,
+) -> np.ndarray:  # pragma: no cover - needs a CUDA device
+    """blockwise_dynamics._pixel_follow on the GPU: pixel-unit points ``P`` (n, 6) advanced in place over a staged
+    box ``im`` (3, bz*by*bx; dP's z, y, x order). Returns the step each point stopped at."""
+    import cupy as cp
+
+    n = int(P.shape[0])
+    if n == 0:
+        return np.full(0, niter, np.int64)
+    with cp.cuda.Device(device_index):
+        P_d = cp.asarray(np.ascontiguousarray(P, dtype=np.float32))
+        t_d = cp.asarray(np.ascontiguousarray(t_start, dtype=np.int64))
+        im_d = cp.asarray(np.ascontiguousarray(im, dtype=np.float32))
+        fn = _pixel_module(device_index).get_function("bfs_pixel_follow_block")
+        args = (P_d, t_d, im_d, np.int64(n), np.int32(niter), *(np.int32(v) for v in (*vshape, *lo, *box)))
+        fn(_blocks(n), (_THREADS,), args)
+        P[...] = cp.asnumpy(P_d)
+        t_esc = cp.asnumpy(t_d)
+        del P_d, t_d, im_d
+    return t_esc
 
 
 def _blocks(n: int) -> tuple[int]:  # pragma: no cover - needs a CUDA device

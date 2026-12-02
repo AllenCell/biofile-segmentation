@@ -720,6 +720,8 @@ def run_segmentation(
                         "seg_band_dir": request.band_dir,
                         "seg_ooc_ram_gb": "" if request.ooc_ram_gb is None else str(request.ooc_ram_gb),
                         "seg_ooc_dir": request.ooc_dir,
+                        "seg_tile_grid": request.tile_grid,
+                        "seg_tile_grid_halo": str(request.tile_grid_halo).lower(),
                         "seg_generate_performance_report": str(
                             getattr(request, "generate_performance_report", False)
                         ).lower(),
@@ -847,6 +849,8 @@ def run_segmentation(
                         "num_files": len(image_files),
                         # what was in force, incl. a BFS_SEG_MEMFIX override of request.memfix
                         "seg_memfix": memfix.describe(),
+                        "seg_tile_grid": request.tile_grid,
+                        "seg_tile_grid_halo": request.tile_grid_halo,
                     },
                     started_at=started_at,
                     completed_at=datetime.now().isoformat(),

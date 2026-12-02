@@ -214,6 +214,7 @@ _BASE = {
     "seg_roi_threshold_method": "robust",
     "seg_roi_percentile_value": "85.0",
     "seg_roi_padding": "2,4,4",
+    "seg_tile_grid": "cellpose",  # Cellpose's own grid; the "-anchored" pipelines below switch it
 }
 _CELLS = {
     "seg_anisotropy_override_value": "2.0",
@@ -251,6 +252,13 @@ _PIPELINES["nuclei-ds2-blank-roi-channel"] = ((24, 360, 300), {"seg_roi_source_c
 #: colonies filling ~90 % of the volume: detect_roi_gpu's box covers 85-95 %, so the CPU 3-D component branch decides
 _FILL = {"nuclei-dense-colony": 0.51}
 _PIPELINES["nuclei-dense-colony"] = ((24, 360, 300), {"seg_roi_top_z_include_margin": "5"}, False)
+# seg_tile_grid=anchored: both runs tile on the absolute lattice, with full batches, with and without the halo
+for _name in ("nuclei-ds2", "nuclei-ds2-anisotropy2", "cells-and-nuclei"):
+    _shape, _extra, _two = _PIPELINES[_name]
+    _PIPELINES[f"{_name}-anchored"] = (_shape, {**_extra, "seg_tile_grid": "anchored"}, _two)
+    _PIPELINES[f"{_name}-anchored-halo"] = (
+        _shape, {**_extra, "seg_tile_grid": "anchored", "seg_tile_grid_halo": "True"}, _two
+    )  # fmt: skip
 
 
 def _run(orch, params, out, src, cyto):
