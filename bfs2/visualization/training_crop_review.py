@@ -56,6 +56,7 @@ from bfs2.training.crop_ops import (
     split_mask,
     trim_mask,
 )
+from bfs2.visualization.napari_keys import single_shot
 
 REVIEW_COLUMNS = ["candidate", "stem", "verdict", "comment", "edited", "trimmed", "ops", "bad_labels", "saved_at"]
 AUTOSAVE_MS = 20_000
@@ -577,7 +578,7 @@ def launch_crop_review(candidates_dir: str | Path, voxel_size: VoxelSize, *, run
     viewer.window.add_dock_widget(panel, area="right", name="verdict")
 
     for key, action in KEY_MAP.items():
-        viewer.bind_key(key, lambda _v, a=actions[action]: a(), overwrite=True)
+        viewer.bind_key(key, single_shot(lambda _v, a=actions[action]: a()), overwrite=True)
 
     timer = QTimer()
     timer.timeout.connect(draft)  # brush / eraser edits too

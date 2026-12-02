@@ -33,6 +33,7 @@ from bfs2.visualization.annotation_widget import (
     show_selected_only_in_3d,
     z_center_of_label,
 )
+from bfs2.visualization.napari_keys import single_shot
 
 logger = logging.getLogger(__name__)
 
@@ -299,7 +300,7 @@ class InspectionViewer:
             return
         for key, class_name in self._class_shortcuts.items():
             try:
-                self._viewer.bind_key(key, self._make_class_handler(class_name), overwrite=True)
+                self._viewer.bind_key(key, single_shot(self._make_class_handler(class_name)), overwrite=True)
             except Exception as exc:  # noqa: BLE001 - one refused key must not cost the rest
                 logger.debug(f"Could not bind {key!r} in the inspection viewer: {exc}")
         logger.info(f"Class shortcuts available in the napari window: {sorted(self._class_shortcuts)}")

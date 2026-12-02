@@ -24,6 +24,8 @@ from typing import TYPE_CHECKING, Any
 from magicgui import magicgui
 from magicgui.widgets import CheckBox, Container, Label, PushButton, Table
 
+from bfs2.visualization.napari_keys import single_shot
+
 if TYPE_CHECKING:
     import napari
 
@@ -2588,7 +2590,7 @@ def setup_keyboard_shortcuts(
             return handler
 
         try:
-            state.viewer.bind_key(shortcut, make_handler(class_name), overwrite=True)
+            state.viewer.bind_key(shortcut, single_shot(make_handler(class_name)), overwrite=True)
             logger.debug(f"Bound key '{shortcut}' to class '{class_name}'")
         except Exception as e:
             logger.warning(f"Could not bind key '{shortcut}': {e}")

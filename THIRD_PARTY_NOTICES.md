@@ -5,7 +5,7 @@ Generated: 2026-11-06
 Third-party packages: **260**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=260 sha256=3a64fd5612cf5c60a3aca09c2b6a0b28a861303deccfd144a3d7fb1421a9b9f5 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=260 sha256=b942dc97624d35a8a70d52c3e6cde75ee440e29f3e978fd17d0b8fdc45d4a608 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -182,7 +182,7 @@ release, it will be provided on request.
 - matplotlib-inline 0.2.2 — <https://github.com/ipython/matplotlib-inline>
 - mrc 0.4.0 — <https://github.com/tlambert03/mrc>
 - msgspec 0.22.0 — <https://msgspec.dev>
-- napari 0.9.2 — <https://napari.org>
+- napari 0.10.0 — <https://napari.org>
 - napari-console 0.1.5 — <https://github.com/napari/napari-console>
 - napari-matplotlib 3.0.2 — <https://github.com/matplotlib/napari-matplotlib/issues>
 - napari-ome-zarr 0.11.0 — <https://github.com/ome/napari-ome-zarr/issues>
@@ -9513,7 +9513,7 @@ Apache License
    limitations under the License.
 ```
 
-### napari 0.9.2 — licenses/LICENSE
+### napari 0.10.0 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License

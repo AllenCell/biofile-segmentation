@@ -48,7 +48,7 @@ $AqtSource = "git+https://github.com/miurahr/aqtinstall@076e1659807d0b362a3ed684
 $Py7zrVersion = "1.1.3"
 $LibclangFile = "libclang-release_22.1.8-based-windows-vs2022_64.7z"
 $LibclangSha256 = "8e977c6aca11ec2309d9a075693dca87541fe10f0d276dd444a1db74b7d000f9"
-$NapariVersion = "0.9.2"  # the version the py314 locks resolve
+$NapariVersion = "0.10.0"  # the version the py314 locks resolve
 # napari requires pywin32 on Windows and PyPI has no cp314t pywin32, so the smoke
 # venv takes the source-built one the installer pins (PYWIN32_CP314T_SHA256).
 $Pywin32Wheel = "pywin32-312-cp314-cp314t-win_amd64.whl"
