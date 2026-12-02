@@ -2082,6 +2082,25 @@ def render_spatial_figure_options(params: dict):
     )
 
 
+def tracked_mask_dir_first(mask_dirs: list[Path]) -> list[Path]:
+    """Move the first tracked mask folder to the front of ``mask_dirs``.
+
+    The viewer treats ``mask_dirs[0]`` as the primary source, and only the
+    primary gets the Tracks layer, the lineage tree and track picking; every
+    other folder loads as plain labels. The selection order is whatever the
+    multiselect (or the saved CSV row) holds, so picking a segmentation folder
+    before a tracked one silently dropped the tracks.
+
+    A tracked folder is ``tracked/<x>``, ``ZarrOut/tracked[/<x>]``,
+    ``[ZarrOut/]TRACK_zarr`` or ``<x>_tracked`` -- every tracked source
+    ``scan_mask_directories`` offers.
+    """
+    for i, d in enumerate(mask_dirs):
+        if d.name.endswith("_tracked") or {"tracked", "track_zarr"} & {d.name.lower(), d.parent.name.lower()}:
+            return [d, *mask_dirs[:i], *mask_dirs[i + 1 :]]
+    return list(mask_dirs)
+
+
 def launch_napari_subprocess(
     selected_layers: list,
     params: dict,
@@ -2144,7 +2163,8 @@ def launch_napari_subprocess(
 
     # Use provided directories if available, otherwise fall back to params
     if mask_dirs and len(mask_dirs) > 0:
-        # Use the first mask directory as primary for VisualizationState
+        # The first mask directory is primary for VisualizationState
+        mask_dirs = tracked_mask_dir_first(mask_dirs)
         mask_dir = str(mask_dirs[0])
         additional_mask_dirs = [str(d) for d in mask_dirs[1:]] if len(mask_dirs) > 1 else []
         st.info(f"Loading {len(mask_dirs)} mask source(s): {[d.name for d in mask_dirs]}")

@@ -788,3 +788,74 @@ def test_tiff_targets_skip_qc_folders_but_keep_their_files_in_the_parent_count(t
     assert labels == ["Raw_Crop/*", "Raw_Crop/S0"], labels
     assert [t["mode"] for t in targets] == ["all", "leaf"]
     assert targets[1]["file_count"] == 1
+
+
+def _raise_for_unreachable(monkeypatch, *methods: str) -> None:
+    """Make ``Path.<method>`` raise like a WSL/Cygwin symlink does on Windows (WinError 1920)."""
+    for method in methods:
+        original = getattr(Path, method)
+
+        def _patched(self, *a, _original=original, **k):
+            if "unreachable" in self.name:
+                raise OSError(1920, "The file cannot be accessed by the system", str(self))
+            return _original(self, *a, **k)
+
+        monkeypatch.setattr(Path, method, _patched)
+
+
+@pytest.mark.unit
+def test_discover_tiff_folders_skips_files_the_os_cannot_stat(tmp_path, monkeypatch):
+    """One unreadable link under testing/ used to raise out of the whole page."""
+    from bfs2.ui.streamlit_app.pages.postprocessing import _discover_tiff_folders
+
+    (tmp_path / "preprocessed" / "Raw_Crop").mkdir(parents=True)
+    (tmp_path / "preprocessed" / "Raw_Crop" / "s_C1_T0001.tif").write_bytes(b"")
+    (tmp_path / "testing" / "in").mkdir(parents=True)
+    (tmp_path / "testing" / "in" / "s_C1_T0001.tif").write_bytes(b"")
+    (tmp_path / "testing" / "in" / "unreachable_C1_T0002.tif").write_bytes(b"")
+    (tmp_path / "unreachable_top_level_link").write_bytes(b"")
+    _raise_for_unreachable(monkeypatch, "is_file", "is_dir")
+
+    discover = getattr(_discover_tiff_folders, "__wrapped__", _discover_tiff_folders)
+    counts = {f["name"]: f["file_count"] for f in discover(tmp_path)}
+
+    assert counts == {"preprocessed": 1, "testing": 1}
+
+
+@pytest.mark.unit
+def test_discover_packaging_artifacts_skips_paths_the_os_cannot_stat(tmp_path, monkeypatch):
+    """The tracking-CSV walk covers the whole project, so it meets the same links."""
+    from bfs2.ui.streamlit_app.pages.postprocessing import _discover_packaging_artifacts
+
+    project = _make_project_tree(tmp_path)
+    (project / "testing").mkdir()
+    (project / "testing" / "unreachable_link.tif").write_bytes(b"")
+    for scanned in ("FEATURES", "performance_reports", "configs"):
+        (project / scanned / "unreachable_link.csv").write_bytes(b"")
+    _raise_for_unreachable(monkeypatch, "is_file", "is_dir")
+
+    artifacts = _discover_packaging_artifacts(project)
+
+    assert any(a["relative_path"].endswith("track_results.csv") for a in artifacts)
+
+
+@pytest.mark.unit
+def test_discover_packaging_artifacts_skips_an_unreadable_artifact_root(tmp_path, monkeypatch):
+    """An unreadable FEATURES/CLASSIFICATION link must not abort discovery of the rest."""
+    from bfs2.ui.streamlit_app.pages.postprocessing import _discover_packaging_artifacts
+
+    project = _make_project_tree(tmp_path)
+    for method in ("stat", "exists", "is_dir"):
+        original = getattr(Path, method)
+
+        def _patched(self, *a, _original=original, **k):
+            if self.name == "CLASSIFICATION":
+                raise OSError(1920, "The file cannot be accessed by the system", str(self))
+            return _original(self, *a, **k)
+
+        monkeypatch.setattr(Path, method, _patched)
+
+    artifacts = _discover_packaging_artifacts(project)
+
+    groups = {a["artifact_group"] for a in artifacts}
+    assert {"features", "config", "performance_reports"} <= groups

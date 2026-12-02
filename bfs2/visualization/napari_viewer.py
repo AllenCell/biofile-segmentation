@@ -978,6 +978,7 @@ def add_labels_layer(
     scale: tuple[float, float, float],
     blending: str = "additive",
     is_tracked: bool = True,
+    layer_folder: str = "",
 ):
     """
     Add labels layer to Napari viewer with optimized 3D settings.
@@ -999,6 +1000,10 @@ def add_labels_layer(
         Whether these are tracked masks (consistent label IDs across time).
         If True, layer name uses "tracked" suffix.
         If False, layer name uses "masks" suffix.
+    layer_folder : str, default=''
+        Source folder name placed before the suffix (e.g.
+        'FixedOffsetCorrected_Denoised_Crop'), so two mask layers from
+        different processing chains can be told apart, as image layers can.
 
     Returns
     -------
@@ -1027,6 +1032,11 @@ def add_labels_layer(
 
     # Determine layer name suffix based on mask type
     layer_suffix = "tracked" if is_tracked else "masks"
+    # Several consumers find the tracked layer by `"tracked" in layer.name`, so a
+    # segmentation folder such as "untracked" must not put that word in a masks
+    # layer's name.
+    if layer_folder and layer_folder.lower() != layer_suffix and (is_tracked or "tracked" not in layer_folder.lower()):
+        layer_suffix = f"{layer_folder} {layer_suffix}"
 
     # Add Labels layer (line 1206)
     # cache=True is required for proper 3D mode support with Dask arrays
@@ -1259,6 +1269,19 @@ def dir_holds_masks(directory: str) -> bool:
     if not os.path.isdir(directory):
         return False
     return any(safe_glob(os.path.join(directory, pattern)) for pattern in MASK_FILE_PATTERNS if pattern != "*.tif")
+
+
+def source_folder_label(source_dir: str | Path, position: str) -> str:
+    """Folder name to show in a layer name for ``source_dir``.
+
+    Usually the folder's own name, which carries the processing chain
+    (``FixedOffsetCorrected_..._Denoised_Crop``). A flat single-scene run is
+    written to a folder named after the scene itself
+    (``segmented/stitched_with_metadata_S0``), which would only repeat the
+    position, so the parent (``segmented``) names it instead.
+    """
+    path = Path(source_dir)
+    return path.parent.name if path.name == position else path.name
 
 
 def resolve_position_mask_dir(mask_dir: str, position: str) -> str:

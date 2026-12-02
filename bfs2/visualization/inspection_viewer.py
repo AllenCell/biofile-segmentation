@@ -354,9 +354,10 @@ class InspectionViewer:
         # so layers stack instead of the top one hiding the rest. And both carry
         # the napari #7407 workarounds (get_value, thumbnails) that 4D Dask in 3D
         # needs, which this window was going without.
-        from bfs2.visualization.napari_viewer import add_image_layer, add_labels_layer
+        from bfs2.visualization.napari_viewer import add_image_layer, add_labels_layer, source_folder_label
 
         raw_folder = Path(self.raw_source or self.mask_source or "raw").name
+        mask_folder = source_folder_label(self.mask_source, scene_id) if self.mask_source else ""
         for channel in sorted(channel_data or {}):
             image, labels = channel_data[channel][0], channel_data[channel][1]
             if image is not None:
@@ -387,6 +388,7 @@ class InspectionViewer:
                     (float(scale[0]), float(scale[1]), float(scale[2])),
                     blending="additive",
                     is_tracked=is_tracked,
+                    layer_folder=mask_folder,
                 )
                 self._labels_layers.append(layer)
 

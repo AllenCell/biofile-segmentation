@@ -170,6 +170,71 @@ class TestFlatLegacyLayout:
         assert len(viewer.layers) == 1
 
 
+@pytest.mark.unit
+class TestFlatSingleSceneSeries:
+    """A segment run over one stitched scene writes its series flat into a
+    folder named after the scene (``segmented/<scene>/*_cp_masks.tif``)."""
+
+    def test_flat_series_loads_as_one_time_series_layer_per_channel(self, tmp_path):
+        from bfs2.visualization.widgets import _load_additional_tif_mask
+
+        scene = "stitched_with_metadata_S0"
+        mask_dir = tmp_path / "segmented" / scene
+        for tp in (100, 101, 102):
+            _write_mask(mask_dir / f"{scene}_C1_T{tp:04d}_cp_masks.tif")
+
+        viewer = _RecordingViewer()
+        _load_additional_tif_mask(viewer, str(mask_dir), scene, (1.0, 1.0, 1.0))
+
+        # Previously the legacy flat branch made each timepoint its own layer.
+        assert len(viewer.layers) == 1
+        assert viewer.layers[0]["shape"][0] == 3
+        # The folder only repeats the scene, so the parent names the source.
+        assert viewer.layers[0]["name"] == f"{scene} segmented C1"
+
+    def test_flat_series_picks_the_scene_before_the_suffix(self, tmp_path):
+        """Another scene's *_tracked.tif must not win over this scene's *_cp_masks.tif."""
+        from bfs2.visualization.widgets import _load_additional_tif_mask
+
+        mask_dir = tmp_path / "segmented" / "Denoised_Crop"
+        for tp in (1, 2):
+            _write_mask(mask_dir / f"plate_S0_C1_T{tp:04d}_cp_masks.tif")
+        for tp in (1, 2, 3):
+            _write_mask(mask_dir / f"plate_S1_C1_T{tp:04d}_tracked.tif")
+
+        viewer = _RecordingViewer()
+        _load_additional_tif_mask(viewer, str(mask_dir), "plate_S0", (1.0, 1.0, 1.0))
+
+        assert len(viewer.layers) == 1
+        assert viewer.layers[0]["shape"][0] == 2  # S0's two timepoints, not S1's three
+
+    def test_a_folder_mixing_masks_with_other_derived_tifs_keeps_one_layer_per_file(self, tmp_path):
+        """A legacy plugin folder is not a series: its *_classification.tif must not be dropped."""
+        from bfs2.visualization.widgets import _load_additional_tif_mask
+
+        mask_dir = tmp_path / "plugin_output" / "legacy_plugin" / "labels"
+        _write_mask(mask_dir / "experiment_S0_cell_masks.tif")
+        _write_mask(mask_dir / "experiment_S0_classification.tif")
+
+        viewer = _RecordingViewer()
+        _load_additional_tif_mask(viewer, str(mask_dir), "S0", (1.0, 1.0, 1.0))
+
+        assert len(viewer.layers) == 2
+
+    def test_distinct_mask_kinds_without_timepoints_are_not_stacked(self, tmp_path):
+        """*_cell_masks.tif and *_nucleus_masks.tif are two layers, not a two-frame series."""
+        from bfs2.visualization.widgets import _load_additional_tif_mask
+
+        mask_dir = tmp_path / "plugin_output" / "legacy_plugin" / "labels"
+        _write_mask(mask_dir / "experiment_S0_cell_masks.tif")
+        _write_mask(mask_dir / "experiment_S0_nucleus_masks.tif")
+
+        viewer = _RecordingViewer()
+        _load_additional_tif_mask(viewer, str(mask_dir), "S0", (1.0, 1.0, 1.0))
+
+        assert len(viewer.layers) == 2
+
+
 class _RecordingImageViewer:
     """Minimal napari.Viewer stub that captures add_image calls."""
 

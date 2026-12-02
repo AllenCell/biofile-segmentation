@@ -23,6 +23,7 @@ from .napari_viewer import (
     add_labels_layer,
     add_tracks_layer,
     load_position_data,
+    source_folder_label,
 )
 from .track_coloring import (
     create_colormap_change_callback,
@@ -298,6 +299,7 @@ def create_position_selector_widget(state: VisualizationState, available_scene_i
         from pathlib import Path
 
         raw_folder_name = Path(state.raw_dir).name if state.raw_dir else "raw"
+        mask_folder_name = source_folder_label(state.mask_dir, scene_id) if state.mask_dir else ""
 
         # Track data (shared across all channels)
         tr_data = None
@@ -340,10 +342,15 @@ def create_position_selector_widget(state: VisualizationState, available_scene_i
                         continue
 
                     lbl_layer = add_labels_layer(
-                        state.viewer, lbl, f"{scene_id}_C{channel}", scale, blending="additive", is_tracked=is_tracked
+                        state.viewer,
+                        lbl,
+                        f"{scene_id}_C{channel}",
+                        scale,
+                        blending="additive",
+                        is_tracked=is_tracked,
+                        layer_folder=mask_folder_name,
                     )
-                    layer_type = "tracked" if is_tracked else "masks"
-                    print(f"[INFO] Added labels layer: {scene_id}_C{channel} {layer_type}")
+                    print(f"[INFO] Added labels layer: {lbl_layer.name}")
 
                     # On tracked layers selected_label IS the track_id. Wire a
                     # lightweight handler so picking a nucleus populates the
@@ -1234,9 +1241,12 @@ def _load_additional_tif_mask(
 ) -> None:
     """Load a TIF-format additional mask directory as labels layer(s).
 
-    Supports three layouts:
+    Supports four layouts:
       * Per-scene subdirectory: ``{add_mask_dir}/{scene_id}/*.tif`` (standard
         BFS2 segmented/tracked outputs).
+      * Flat single-scene series: ``{add_mask_dir}/*_cp_masks.tif`` /
+        ``*_tracked.tif`` (a segment/track run over one stitched scene),
+        stacked as timepoints like the per-scene layout.
       * Per-kind/per-scene subdirectory:
         ``{add_mask_dir}/<kind>/{scene_id}/*.tif`` (plugin outputs using
         :meth:`bfs2.plugins.PluginOutputLayout.kind_scene_dir`, e.g.
@@ -1252,7 +1262,7 @@ def _load_additional_tif_mask(
     from .dask_loaders import create_lazy_stack
 
     add_mask_path = Path(add_mask_dir)
-    layer_name_base = add_mask_path.name
+    layer_name_base = source_folder_label(add_mask_path, scene_id)
     pos_dir = add_mask_path / scene_id
 
     # Per-kind/per-scene layout: ``{add_mask_dir}/<kind>/<scene_id>/`` —
@@ -1263,16 +1273,38 @@ def _load_additional_tif_mask(
     if scene_id and not pos_dir.exists():
         nested_scene_dirs = [p for p in add_mask_path.glob(f"*/{scene_id}") if p.is_dir()]
 
-    if pos_dir.exists():
+    # A segment/track run over a single stitched scene writes its timepoint
+    # series flat into the folder (``segmented/<scene>/*_cp_masks.tif``), as the
+    # primary loader already resolves. Without this the legacy flat branch
+    # below made every timepoint its own layer. Only when EVERY TIF is a mask
+    # series file with a _T timepoint token: a legacy plugin folder mixing
+    # *_masks.tif with other derived masks (*_classification.tif), or holding
+    # distinct mask kinds (*_cell_masks.tif, *_nucleus_masks.tif), keeps one
+    # layer per file below.
+    flat_tifs = [] if pos_dir.exists() or nested_scene_dirs else sorted(add_mask_path.glob("*.tif"))
+    flat_series = bool(flat_tifs) and all(
+        f.name.lower().endswith(("_tracked.tif", "_masks.tif")) and re.search(r"_T\d+", f.stem) for f in flat_tifs
+    )
+
+    if pos_dir.exists() or flat_series:
         # Per-scene BFS2 convention: group files across channels and stack as
         # timepoints into one labels layer per channel.
+        series_dir = pos_dir if pos_dir.exists() else add_mask_path
+        candidates = sorted(series_dir.glob("*.tif"))
+        if flat_series and scene_id:
+            # Narrow to this scene BEFORE picking a suffix, or another scene's
+            # *_tracked.tif would win over this scene's *_cp_masks.tif. Fall back
+            # to every file only when none names the scene (a stage-renamed
+            # single-scene run), as the legacy flat branch below does.
+            scene_token = re.compile(rf"(?<![A-Za-z0-9]){re.escape(scene_id)}(?![A-Za-z0-9])")
+            candidates = [f for f in candidates if scene_token.search(f.stem)] or candidates
         all_mask_files = (
-            sorted(pos_dir.glob("*_tracked.tif"))
-            or sorted(pos_dir.glob("*_cp_masks.tif"))
-            or sorted(pos_dir.glob("*.tif"))
+            [f for f in candidates if f.name.lower().endswith("_tracked.tif")]
+            or [f for f in candidates if f.name.lower().endswith("_cp_masks.tif")]
+            or candidates
         )
         if not all_mask_files:
-            print(f"[WARN] No mask files found in {pos_dir}")
+            print(f"[WARN] No mask files found in {series_dir}")
             return
 
         channel_files: dict[int, list] = {}

@@ -18,9 +18,52 @@ from bfs2.visualization.napari_viewer import (
     discover_positions,
     resolve_position_mask_dir,
     resolve_position_raw_dir,
+    source_folder_label,
 )
 
 SCENE = "stitched_with_metadata_S0"
+
+
+@pytest.mark.unit
+def test_source_folder_label_is_the_processing_chain_folder(tmp_path):
+    stage = tmp_path / "tracked" / "FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop"
+    assert source_folder_label(stage, SCENE) == "FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop"
+
+
+@pytest.mark.unit
+def test_source_folder_label_uses_the_parent_when_the_folder_is_the_scene(tmp_path):
+    assert source_folder_label(tmp_path / "segmented" / SCENE, SCENE) == "segmented"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("is_tracked", "folder", "expected"),
+    [
+        (True, "Denoised_Crop", f"{SCENE}_C1 Denoised_Crop tracked"),
+        (False, "segmented", f"{SCENE}_C1 segmented masks"),
+        (False, "", f"{SCENE}_C1 masks"),
+        # ZarrOut/tracked: the folder only repeats the suffix.
+        (True, "tracked", f"{SCENE}_C1 tracked"),
+        # Consumers detect the tracked layer by "tracked" in the name.
+        (False, "untracked", f"{SCENE}_C1 masks"),
+    ],
+)
+def test_labels_layer_name_carries_its_source_folder(is_tracked, folder, expected):
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from bfs2.visualization.napari_viewer import add_labels_layer
+
+    class _Viewer:
+        def add_labels(self, data, *, name, **kwargs):
+            return SimpleNamespace(name=name, get_value=lambda *a, **k: None)
+
+    layer = add_labels_layer(
+        _Viewer(), np.zeros((1, 2, 2, 2)), f"{SCENE}_C1", (1.0, 1.0, 1.0), is_tracked=is_tracked, layer_folder=folder
+    )
+
+    assert layer.name == expected
 
 
 def _write(directory: Path, *names: str) -> None:
