@@ -10,8 +10,11 @@ import pytest
 from bfs2.analytics.lineage import (
     build_lineage_tree_figure,
     exact_tracks_bounds,
+    lineage_ancestors,
     lineage_layout,
+    lineage_subgraph,
     lineage_subtree_bounds,
+    lineage_tree_group,
     load_lineage,
     load_track_time_spans,
     parent_daughter_group,
@@ -782,3 +785,90 @@ def test_load_frame_statistics_absent_returns_empty(tmp_path):
     from bfs2.analytics.lineage import load_frame_statistics
 
     assert load_frame_statistics(tmp_path, "S0") == []
+
+
+# --- Full lineage tree (the Data Viewer's "Full tree" view) -----------------
+
+# An organoid grown from ONE founder: 1 -> 2,3 -> 4..7 -> 8..15 (child -> [parent]).
+_ORGANOID_GRAPH = {c: [c // 2] for c in range(2, 16)}
+_ORGANOID_TREE = list(range(1, 16))
+# A second, unrelated founder tree: 100 -> 101,102 -> 103 (from 101).
+_SECOND_TREE_GRAPH = {101: [100], 102: [100], 103: [101]}
+
+
+@pytest.mark.unit
+def test_lineage_tree_group_leaf_returns_whole_founder_tree():
+    """Clicking a leaf selects the founder and every descendant, not just the parent."""
+    assert lineage_tree_group(_ORGANOID_GRAPH, [13]) == _ORGANOID_TREE
+
+
+@pytest.mark.unit
+def test_lineage_tree_group_internal_node_returns_whole_founder_tree():
+    """An internal node (generation 2) also yields the full tree, siblings' clades included."""
+    assert lineage_tree_group(_ORGANOID_GRAPH, [5]) == _ORGANOID_TREE
+
+
+@pytest.mark.unit
+def test_lineage_tree_group_root_returns_whole_founder_tree():
+    """The founder itself (only ever a parent, never a graph key) yields its tree."""
+    assert lineage_tree_group(_ORGANOID_GRAPH, [1]) == _ORGANOID_TREE
+
+
+@pytest.mark.unit
+def test_lineage_tree_group_never_pulls_an_unrelated_tree():
+    """With two founders, a track in tree A selects tree A only, and vice versa."""
+    forest = {**_ORGANOID_GRAPH, **_SECOND_TREE_GRAPH}
+    assert lineage_tree_group(forest, [13]) == _ORGANOID_TREE
+    assert lineage_tree_group(forest, [103]) == [100, 101, 102, 103]
+    # A lasso spanning both trees selects both.
+    assert lineage_tree_group(forest, [13, 102]) == [*_ORGANOID_TREE, 100, 101, 102, 103]
+
+
+@pytest.mark.unit
+def test_lineage_tree_group_unknown_track_returns_itself():
+    """A track with no lineage (absent from the graph) yields just itself."""
+    assert lineage_tree_group(_ORGANOID_GRAPH, [999]) == [999]
+
+
+@pytest.mark.unit
+def test_lineage_tree_group_deep_chain_is_iterative():
+    """A 100k-generation chain resolves without recursion (no RecursionError)."""
+    chain = {c: [c - 1] for c in range(1, 100_000)}
+    group = lineage_tree_group(chain, [99_999])
+    assert len(group) == 100_000 and group[0] == 0
+
+
+@pytest.mark.unit
+def test_lineage_ancestors_is_the_path_back_to_the_founder():
+    """A leaf's ancestry is itself plus each ancestor up to the root — no siblings."""
+    assert lineage_ancestors(_ORGANOID_GRAPH, [13]) == [1, 3, 6, 13]
+    assert lineage_ancestors(_ORGANOID_GRAPH, [1]) == [1]
+
+
+@pytest.mark.unit
+def test_lineage_subgraph_keeps_only_the_tree_and_its_root():
+    """The restricted graph keys every kept track (the root maps to []) and drops others."""
+    forest = {**_ORGANOID_GRAPH, **_SECOND_TREE_GRAPH}
+    sub = lineage_subgraph(forest, [100, 101, 102, 103])
+    assert sub == {100: [], 101: [100], 102: [100], 103: [101]}
+    assert set(lineage_layout(sub)) == {100, 101, 102, 103}
+    # A lone track still lays out as one node.
+    assert lineage_subgraph(forest, [999]) == {999: []}
+
+
+@pytest.mark.unit
+def test_build_lineage_tree_figure_path_tracks_overlays_the_ancestry():
+    """path_tracks adds one accent line overlay and enlarges exactly the path's markers."""
+    base = build_lineage_tree_figure(_ORGANOID_GRAPH, focus_tracks=_ORGANOID_TREE)
+    fig = build_lineage_tree_figure(_ORGANOID_GRAPH, focus_tracks=_ORGANOID_TREE, path_tracks=[1, 3, 6, 13])
+    assert len(fig.data) == len(base.data) + 1
+    line_traces = [t for t in fig.data if t.mode == "lines"]
+    overlay = line_traces[-1]
+    assert overlay.line.width > max(t.line.width for t in base.data if t.mode == "lines")
+    # 4 bars (3 points each) + 3 path connectors (4 points each).
+    assert len(overlay.x) == 4 * 3 + 3 * 4
+    node = _node_trace(fig)
+    size_by_id = {int(row[0]): size for row, size in zip(node.customdata, node.marker.size, strict=True)}
+    assert {n for n, size in size_by_id.items() if size > 12} == {1, 3, 6, 13}
+    # No path -> markers keep the scalar default size.
+    assert _node_trace(base).marker.size == 12

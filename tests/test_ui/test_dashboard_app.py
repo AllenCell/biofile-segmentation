@@ -36,6 +36,9 @@ from bfs2.ui.dashboard.app import (
     DEFAULT_PRESET_NAME,
     EXPORT_FORMATS,
     GRID_COLS,
+    LINEAGE_FULL_TREE_MAX_FOREST,
+    LINEAGE_VIEW_FULL_TREE,
+    LINEAGE_VIEW_PARENT_DAUGHTERS,
     MAXIMIZE_FULL_H,
     MP4_FPS_DEFAULT,
     MP4_FPS_MAX,
@@ -97,8 +100,12 @@ from bfs2.ui.dashboard.app import (
     layout_from_view_config,
     lineage_click_to_group,
     lineage_focus_tracks,
+    lineage_path_tracks,
+    lineage_render_graph,
+    lineage_reselect,
     lineage_selection_to_group,
     lineage_should_fit,
+    lineage_view_group,
     make_color_map,
     make_panel_id,
     make_track_color_map,
@@ -2718,6 +2725,113 @@ def test_extra_panel_lineage_focus_seeds_like_primary():
     assert lineage_focus_tracks([7, 8] or None) == [7, 8]
 
 
+# ----------------------------------------- lineage view mode: full tree vs parent -> daughters
+# An organoid grown from ONE founder: 1 -> 2,3 -> 4..7 -> 8..15 (child -> [parent]),
+# plus an unrelated second founder tree 100 -> 101,102.
+_ORGANOID = {c: [c // 2] for c in range(2, 16)}
+_ORGANOID_TREE = list(range(1, 16))
+_TWO_TREES = {**_ORGANOID, 101: [100], 102: [100]}
+
+
+@pytest.mark.unit
+def test_lineage_view_group_default_reproduces_parent_daughter_group():
+    # The default mode (and an unknown/None mode) is exactly the old click group.
+    from bfs2.analytics.lineage import parent_daughter_group
+
+    for tid in [1, 5, 13, 999]:
+        expected = parent_daughter_group(_ORGANOID, tid)
+        assert lineage_view_group(LINEAGE_VIEW_PARENT_DAUGHTERS, [tid], _ORGANOID) == expected
+        assert lineage_view_group(None, [tid], _ORGANOID) == expected
+        click = {"points": [{"customdata": [tid]}]}
+        assert lineage_click_to_group(click, _ORGANOID) == [str(t) for t in expected]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("tid", [13, 5, 1])
+def test_lineage_view_group_full_tree_selects_the_founders_whole_tree(tid):
+    # A leaf, an internal node and the founder all select the whole 15-cell tree.
+    assert lineage_view_group(LINEAGE_VIEW_FULL_TREE, [tid], _ORGANOID) == _ORGANOID_TREE
+    click = {"points": [{"customdata": [tid]}]}
+    assert lineage_click_to_group(click, _ORGANOID, LINEAGE_VIEW_FULL_TREE) == [str(t) for t in _ORGANOID_TREE]
+
+
+@pytest.mark.unit
+def test_lineage_view_group_full_tree_never_pulls_another_root():
+    assert lineage_view_group(LINEAGE_VIEW_FULL_TREE, [102], _TWO_TREES) == [100, 101, 102]
+    assert lineage_view_group(LINEAGE_VIEW_FULL_TREE, [13], _TWO_TREES) == _ORGANOID_TREE
+    selected = {"points": [{"customdata": [102]}, {"customdata": [101]}]}
+    assert lineage_selection_to_group(selected, _TWO_TREES, LINEAGE_VIEW_FULL_TREE) == ["100", "101", "102"]
+    assert lineage_view_group(LINEAGE_VIEW_FULL_TREE, [], _TWO_TREES) == []
+    assert lineage_view_group(LINEAGE_VIEW_FULL_TREE, [13], {}) == []
+
+
+@pytest.mark.unit
+def test_lineage_reselect_mode_switch_keeps_the_clicked_track():
+    # Clicked leaf 13 in parent -> daughters mode: dv-tracks holds [6, 13].
+    last = {"seeds": [13], "tracks": ["6", "13"]}
+    full = lineage_reselect(LINEAGE_VIEW_FULL_TREE, last, ["6", "13"], _TWO_TREES)
+    assert full == _ORGANOID_TREE
+    # ...and switching back regroups the SAME clicked track, not the whole tree.
+    back = {"seeds": [13], "tracks": [str(t) for t in full]}
+    assert lineage_reselect(LINEAGE_VIEW_PARENT_DAUGHTERS, back, [str(t) for t in full], _TWO_TREES) == [6, 13]
+
+
+@pytest.mark.unit
+def test_lineage_reselect_leaves_a_replaced_selection_alone():
+    last = {"seeds": [13], "tracks": ["6", "13"]}
+    # Another panel / a scene change / Clear replaced the lineage selection.
+    assert lineage_reselect(LINEAGE_VIEW_FULL_TREE, last, ["42"], _ORGANOID) is None
+    assert lineage_reselect(LINEAGE_VIEW_FULL_TREE, last, [], _ORGANOID) is None
+    assert lineage_reselect(LINEAGE_VIEW_FULL_TREE, None, ["6", "13"], _ORGANOID) is None
+
+
+@pytest.mark.unit
+def test_lineage_path_tracks_only_in_full_tree_mode():
+    tree = [str(t) for t in _ORGANOID_TREE]
+    last = {"seeds": [13], "tracks": tree}
+    assert lineage_path_tracks(LINEAGE_VIEW_FULL_TREE, last, tree, _ORGANOID) == [1, 3, 6, 13]
+    assert lineage_path_tracks(LINEAGE_VIEW_PARENT_DAUGHTERS, last, tree, _ORGANOID) is None
+    # A selection made elsewhere carries no clicked-track path.
+    assert lineage_path_tracks(LINEAGE_VIEW_FULL_TREE, last, ["13"], _ORGANOID) is None
+
+
+def _big_forest() -> dict[int, list[int]]:
+    """Three-node trees (root 10k -> 10k+1, 10k+2) past the forest threshold, plus _ORGANOID."""
+    graph: dict[int, list[int]] = dict(_ORGANOID)
+    for k in range(LINEAGE_FULL_TREE_MAX_FOREST // 3 + 1):
+        root = 10 * (k + 100)
+        graph[root + 1] = [root]
+        graph[root + 2] = [root]
+    assert len(set(graph).union(*graph.values())) > LINEAGE_FULL_TREE_MAX_FOREST
+    return graph
+
+
+@pytest.mark.unit
+def test_lineage_render_graph_large_forest_full_tree_lays_out_only_the_selected_tree():
+    import bfs2.analytics.lineage as lineage_mod
+
+    sub = lineage_render_graph(LINEAGE_VIEW_FULL_TREE, _big_forest(), _ORGANOID_TREE)
+    assert set(sub).union(*sub.values()) == set(_ORGANOID_TREE)
+    # The figure's layout only ever receives the selected tree's tracks.
+    with mock.patch.object(lineage_mod, "lineage_layout", wraps=lineage_mod.lineage_layout) as layout:
+        fig = lineage_mod.build_lineage_tree_figure(sub, focus_tracks=_ORGANOID_TREE)
+    assert layout.call_args_list
+    for call in layout.call_args_list:
+        assert set(call.args[0]).union(*call.args[0].values()) == set(_ORGANOID_TREE)
+    node = next(t for t in fig.data if getattr(t, "customdata", None) is not None)
+    assert sorted(int(row[0]) for row in node.customdata) == _ORGANOID_TREE
+
+
+@pytest.mark.unit
+def test_lineage_render_graph_keeps_the_whole_forest_otherwise():
+    big = _big_forest()
+    # Parent -> daughters mode, or no selection: the whole forest (today's behaviour).
+    assert lineage_render_graph(LINEAGE_VIEW_PARENT_DAUGHTERS, big, [13]) is big
+    assert lineage_render_graph(LINEAGE_VIEW_FULL_TREE, big, None) is big
+    # A small forest in full-tree mode is still drawn whole (the tree is framed).
+    assert lineage_render_graph(LINEAGE_VIEW_FULL_TREE, _TWO_TREES, _ORGANOID_TREE) is _TWO_TREES
+
+
 # --------------------------------------------------- box-select -> regression (F10)
 @pytest.mark.unit
 def test_selection_xy_extracts_paired_arrays():
@@ -3641,7 +3755,7 @@ def test_panel_click_to_track_ids_empty_for_no_click_or_no_customdata():
 @pytest.mark.unit
 @pytest.mark.parametrize(
     "trigger",
-    ["dv-scene", "dv-tracks", "dv-lineage-focus", "dv-lineage-reset"],
+    ["dv-scene", "dv-tracks", "dv-lineage-focus", "dv-lineage-reset", "dv-lineage-view"],
 )
 def test_lineage_should_fit_true_on_genuine_focus_change(trigger):
     # A focus change (scene, new selection, scatter3d focus, or Reset zoom) re-fits.
@@ -3964,6 +4078,237 @@ def test_build_dash_app_has_true_iou_toggle(tmp_path):
     assert toggle.checked is False
     # And the Export QC button it sits beside is still present.
     assert _find_deep(app.layout, "dv-lineage-qc-export-btn") is not None
+
+
+def _make_store_with_two_founder_trees(root: Path) -> TrackDataStore:
+    """Founder 1 -> 2, 3 -> 4, 5 (daughters of 2) plus an unrelated founder 9 -> 10, 11.
+
+    One object per track per timepoint (object id = track id), written as the
+    features table, the track map and the ``tracking_data.json`` lineage the Data
+    Viewer resolves under ``tracked/<base>_tracked/S0/``.
+    """
+    import json
+
+    spans = {1: (0, 1), 2: (2, 3), 3: (2, 3), 4: (4, 5), 5: (4, 5), 9: (0, 1), 10: (2, 5), 11: (2, 5)}
+    parents = {2: 1, 3: 1, 4: 2, 5: 2, 10: 9, 11: 9}
+    rows = [(tp, tid) for tid, (t0, t1) in spans.items() for tp in range(t0, t1 + 1)]
+    feat = root / "features"
+    feat.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(
+        {
+            "scene_id": ["S0"] * len(rows),
+            "timepoint": [tp for tp, _ in rows],
+            "object_id": [tid for _, tid in rows],
+            "volume": [float(tid) for _, tid in rows],
+        }
+    ).to_parquet(feat / "features.parquet")
+    trk = root / "tracked" / "Position_S0"
+    trk.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(
+        {
+            "scene_id": ["Position_S0"] * len(rows),
+            "timepoint": [tp for tp, _ in rows],
+            "object_id": [tid for _, tid in rows],
+            "track_id": [tid for _, tid in rows],
+            "parent_id": [parents.get(tid, -1) for _, tid in rows],
+        }
+    ).to_csv(trk / "object_id_to_track_id.csv", index=False)
+    scene_dir = root / "tracked" / "myrun_tracked" / "S0"
+    scene_dir.mkdir(parents=True, exist_ok=True)
+    tracks = {
+        str(tid): [
+            {"timepoint": tp, "centroid": [0, 0, 0], **({"parent_id": parents[tid]} if tid in parents else {})}
+            for tp in range(t0, t1 + 1)
+        ]
+        for tid, (t0, t1) in spans.items()
+    }
+    (scene_dir / "tracking_data.json").write_text(json.dumps({"tracks": tracks}))
+    return TrackDataStore(discover_sources(root))
+
+
+def _registered_callback(*output_parts: str):
+    """The inner closure of the registered callback whose output key holds every part."""
+    from dash._callback import GLOBAL_CALLBACK_MAP
+
+    key = next(k for k in GLOBAL_CALLBACK_MAP if all(part in k for part in output_parts))
+    return GLOBAL_CALLBACK_MAP[key]["callback"].__wrapped__
+
+
+def _call_with_trigger(fn, prop_id: str, **kwargs):
+    """Call a callback closure with ``ctx.triggered`` set to ``prop_id`` (outside a request)."""
+    from dash._callback_context import context_value
+    from dash._utils import AttributeDict
+
+    token = context_value.set(AttributeDict(triggered_inputs=[{"prop_id": prop_id, "value": None}]))
+    try:
+        return fn(**kwargs)
+    finally:
+        context_value.reset(token)
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(not _HAS_DASH, reason="dash/dmc/ag-grid not installed (analytics extra)")
+def test_build_dash_app_has_lineage_view_mode_control(tmp_path):
+    # The lineage header carries the Parent -> daughters / Full tree switch, defaulting
+    # to parent -> daughters so the existing behaviour is unchanged.
+    import dash_mantine_components as dmc
+
+    store = _make_store_with_lineage(tmp_path)
+    app = build_dash_app(store, DashboardConfig(project_root=str(tmp_path), session_id="s"))
+    control = _find_deep(app.layout, "dv-lineage-view")
+    assert isinstance(control, dmc.SegmentedControl)
+    assert control.value == LINEAGE_VIEW_PARENT_DAUGHTERS
+    assert [(o["label"], o["value"]) for o in control.data] == [
+        ("Parent → daughters", LINEAGE_VIEW_PARENT_DAUGHTERS),
+        ("Full tree", LINEAGE_VIEW_FULL_TREE),
+    ]
+    assert _find_component(app.layout, "dv-lineage-clicked").data is None
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(not _HAS_DASH, reason="dash/dmc/ag-grid not installed (analytics extra)")
+def test_lineage_select_callback_full_tree_and_mode_switch(tmp_path):
+    store = _make_store_with_two_founder_trees(tmp_path)
+    build_dash_app(store, DashboardConfig(project_root=str(tmp_path), session_id="s"))
+    select = _registered_callback("dv-tracks.value", "dv-lineage-clicked.data")
+    click = {"points": [{"customdata": [4]}]}
+    base = {"selected": None, "_clear": 0, "scene": "Position_S0"}
+
+    # Default mode: the leaf's parent + itself (no daughters), exactly as before.
+    tracks, last = _call_with_trigger(
+        select,
+        "dv-lineage.clickData",
+        click=click,
+        mode=LINEAGE_VIEW_PARENT_DAUGHTERS,
+        last_click=None,
+        tracks=[],
+        **base,
+    )
+    assert tracks == ["2", "4"]
+    assert last == {"seeds": [4], "tracks": ["2", "4"]}
+
+    # Switching to Full tree regroups the SAME clicked leaf into its founder's tree
+    # (never the unrelated 9 -> 10, 11 tree).
+    tracks, last = _call_with_trigger(
+        select,
+        "dv-lineage-view.value",
+        click=click,
+        mode=LINEAGE_VIEW_FULL_TREE,
+        last_click=last,
+        tracks=tracks,
+        **base,
+    )
+    assert tracks == ["1", "2", "3", "4", "5"]
+    assert last["seeds"] == [4]
+
+    # A click in Full tree mode on the other tree's leaf selects that tree only.
+    tracks, last = _call_with_trigger(
+        select,
+        "dv-lineage.clickData",
+        click={"points": [{"customdata": [11]}]},
+        mode=LINEAGE_VIEW_FULL_TREE,
+        last_click=last,
+        tracks=tracks,
+        **base,
+    )
+    assert tracks == ["9", "10", "11"]
+
+    # Clear releases the selection and forgets the clicked track.
+    assert _call_with_trigger(
+        select,
+        "dv-lineage-clear.n_clicks",
+        click=click,
+        mode=LINEAGE_VIEW_FULL_TREE,
+        last_click=last,
+        tracks=tracks,
+        **base,
+    ) == ([], None)
+
+
+def _lineage_figure_overlay_and_nodes(fig):
+    widths = [t.line.width for t in fig.data if t.mode == "lines"]
+    node = next(t for t in fig.data if getattr(t, "customdata", None) is not None)
+    return widths, sorted(int(row[0]) for row in node.customdata)
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(not _HAS_DASH, reason="dash/dmc/ag-grid not installed (analytics extra)")
+def test_lineage_figure_callbacks_follow_the_view_mode(tmp_path):
+    # The primary lineage AND an extra lineage panel highlight the clicked leaf's
+    # ancestry in Full tree mode (the 5-px path overlay) and not otherwise.
+    store = _make_store_with_two_founder_trees(tmp_path)
+    build_dash_app(store, DashboardConfig(project_root=str(tmp_path), session_id="s"))
+    tree = ["1", "2", "3", "4", "5"]
+    last = {"seeds": [4], "tracks": tree}
+
+    update_lineage = _registered_callback("dv-lineage.figure")
+    common = {
+        "scene": "Position_S0",
+        "tracks": tree,
+        "focus_track": None,
+        "_panels": None,
+        "_reset": 0,
+        "_store_rev": None,
+        "x_units": "frames",
+        "interval_min": None,
+        "last_click": last,
+    }
+    fig = _call_with_trigger(update_lineage, "dv-lineage-view.value", mode=LINEAGE_VIEW_FULL_TREE, **common)
+    widths, nodes = _lineage_figure_overlay_and_nodes(fig)
+    assert 5 in widths
+    assert nodes == [1, 2, 3, 4, 5, 9, 10, 11]  # a small forest is still drawn whole
+    full_uirev = fig.layout.uirevision
+    fig = _call_with_trigger(update_lineage, "dv-lineage-view.value", mode=LINEAGE_VIEW_PARENT_DAUGHTERS, **common)
+    assert 5 not in _lineage_figure_overlay_and_nodes(fig)[0]
+    # Same selection, different mode: Plotly keeps a stale zoom unless uirevision changes.
+    assert fig.layout.uirevision != full_uirev
+
+    render_extra = _registered_callback('"type":"dv-panel-graph"', ".figure")
+    extra_kwargs = {
+        "scene": "Position_S0",
+        "x": "timepoint",
+        "y": ["volume"],
+        "color_by": None,
+        "facet_by": None,
+        "tracks": tree,
+        "max_tracks": 50,
+        "classes": None,
+        "tp_range": None,
+        "num_vals": [],
+        "conf": None,
+        "marker_size": 6,
+        "trellis_cols": None,
+        "cat_col": None,
+        "cat_vals": None,
+        "outlier_factor": None,
+        "outlier_direction": None,
+        "min_track_length": None,
+        "qc_mode": None,
+        "x_units": "frames",
+        "interval_min": None,
+        "panels": [{"id": "panel-1", "type": "lineage"}],
+        "panel_classifier_vals": [],
+        "_store_rev": None,
+        "maximized": None,
+        "show_unselected": False,
+        "unselected_opacity": 0.3,
+        "dblclick_highlight": None,
+        "lineage_click": last,
+        "panel_classifier_ids": [],
+        "primary_classifier": None,
+        "graph_ids": [{"type": "dv-panel-graph", "panel": "panel-1"}],
+        "num_ids": [],
+    }
+    (extra,) = _call_with_trigger(
+        render_extra, "dv-lineage-view.value", lineage_view=LINEAGE_VIEW_FULL_TREE, **extra_kwargs
+    )
+    widths, nodes = _lineage_figure_overlay_and_nodes(extra)
+    assert 5 in widths  # a lineage panel renders the dendrogram, in the shared mode
+    assert nodes == [1, 2, 3, 4, 5, 9, 10, 11]
+    (extra,) = _call_with_trigger(
+        render_extra, "dv-lineage-view.value", lineage_view=LINEAGE_VIEW_PARENT_DAUGHTERS, **extra_kwargs
+    )
+    assert 5 not in _lineage_figure_overlay_and_nodes(extra)[0]
 
 
 @pytest.mark.unit

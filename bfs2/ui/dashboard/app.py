@@ -35,7 +35,12 @@ from pathlib import Path
 from typing import Any
 
 from bfs2.analytics.figure_export import default_export_dir, export_figure_html, export_figure_image
-from bfs2.analytics.lineage import parent_daughter_group
+from bfs2.analytics.lineage import (
+    lineage_ancestors,
+    lineage_subgraph,
+    lineage_tree_group,
+    subtree_for_tracks,
+)
 from bfs2.analytics.presets import (
     delete_preset,
     export_preset,
@@ -96,8 +101,12 @@ __all__ = [
     "layout_from_view_config",
     "lineage_click_to_group",
     "lineage_focus_tracks",
+    "lineage_path_tracks",
+    "lineage_render_graph",
+    "lineage_reselect",
     "lineage_selection_to_group",
     "lineage_should_fit",
+    "lineage_view_group",
     "make_color_map",
     "make_panel_id",
     "maximize_item_layout",
@@ -300,6 +309,21 @@ MP4_FPS_MAX = 60
 # ``"lineage"`` nor ``"table"`` is a ChartSpec ``chart_type``. ``"line+markers"``
 # is the same chart family as ``line``.
 PANEL_TYPES = (*CHART_TYPES, "lineage", "table")
+
+# Lineage panel view modes (``dv-lineage-view``). "Parent → daughters" (the
+# default) selects a clicked track with its direct parent and daughters; "Full
+# tree" selects the clicked track's whole lineage tree (its root(s) and every
+# descendant), e.g. an organoid grown from one founder cell.
+LINEAGE_VIEW_PARENT_DAUGHTERS = "parent_daughters"
+LINEAGE_VIEW_FULL_TREE = "full_tree"
+LINEAGE_VIEW_OPTIONS = (
+    {"label": "Parent → daughters", "value": LINEAGE_VIEW_PARENT_DAUGHTERS},
+    {"label": "Full tree", "value": LINEAGE_VIEW_FULL_TREE},
+)
+# Above this many lineage nodes, a full-tree selection lays out ONLY the selected
+# tree(s) instead of the whole forest (the same "dense 2000+ track" scale at which
+# the unfocused dendrogram already scrolls).
+LINEAGE_FULL_TREE_MAX_FOREST = 2000
 
 # The model type of the editable PRIMARY chart panel (the singleton ``dv-chart``
 # graph the Chart-section controls + fit/export/click callbacks drive). It is NOT
@@ -678,44 +702,131 @@ def apply_incoming_selection(command: dict | None, last_seq: int) -> tuple[list[
     return ids, seq
 
 
-def lineage_click_to_group(click_data: dict | None, graph: dict[int, list[int]] | None) -> list[str]:
-    """Map a lineage-tree node click to its parent/daughter track-id group (pure, F7).
+def lineage_view_group(mode: str | None, track_ids: list[int] | None, graph: dict[int, list[int]] | None) -> list[int]:
+    """The track group a lineage selection of ``track_ids`` stands for in view ``mode`` (pure).
 
-    ``click_data`` is a Plotly ``clickData`` payload whose clicked node carries
-    ``customdata[0] = track_id`` (the lineage figure's contract). The clicked
-    track plus its direct parent(s) and direct daughter(s) are resolved via
-    :func:`bfs2.analytics.lineage.parent_daughter_group` so the trellis shows the
-    parent and daughter tracks together (and they push to napari to play through
-    time). Returns the group as sorted string ids for ``dv-tracks``; an empty list
-    when no track id is recoverable or no graph is available.
+    - ``"full_tree"`` (:data:`LINEAGE_VIEW_FULL_TREE`): the whole lineage tree(s)
+      of the tracks — their root(s) and every descendant
+      (:func:`bfs2.analytics.lineage.lineage_tree_group`).
+    - anything else (the ``"parent_daughters"`` default): each track plus its
+      direct parent(s) and daughter(s), unioned
+      (:func:`bfs2.analytics.lineage.subtree_for_tracks`) — the original behaviour.
+
+    Returns sorted int ids; an empty list for no tracks or no graph.
     """
-    track_ids = selection_to_track_ids(click_data)
     if not track_ids or not graph:
         return []
-    group = parent_daughter_group(graph, track_ids[0])
-    return [str(t) for t in group]
+    if mode == LINEAGE_VIEW_FULL_TREE:
+        return lineage_tree_group(graph, track_ids)
+    return subtree_for_tracks(graph, track_ids)
+
+
+def lineage_click_to_group(
+    click_data: dict | None,
+    graph: dict[int, list[int]] | None,
+    mode: str | None = LINEAGE_VIEW_PARENT_DAUGHTERS,
+) -> list[str]:
+    """Map a lineage-tree node click to its track-id group (pure, F7).
+
+    ``click_data`` is a Plotly ``clickData`` payload whose clicked node carries
+    ``customdata[0] = track_id`` (the lineage figure's contract). In the default
+    ``"parent_daughters"`` view the clicked track plus its direct parent(s) and
+    direct daughter(s) are grouped so the trellis shows the parent and daughter
+    tracks together; in the ``"full_tree"`` view the clicked track's whole lineage
+    tree is (:func:`lineage_view_group`). Returns the group as sorted string ids
+    for ``dv-tracks``; an empty list when no track id is recoverable or no graph is
+    available.
+    """
+    track_ids = selection_to_track_ids(click_data)
+    return [str(t) for t in lineage_view_group(mode, track_ids[:1], graph)]
 
 
 def lineage_selection_to_group(
     selected_data: dict | None,
     graph: dict[int, list[int]] | None,
+    mode: str | None = LINEAGE_VIEW_PARENT_DAUGHTERS,
 ) -> list[str]:
-    """Map a lineage box/lasso ``selectedData`` to a parent/daughter group (pure, F20).
+    """Map a lineage box/lasso ``selectedData`` to a track-id group (pure, F20).
 
     The lasso/box gesture on the lineage dendrogram selects one or more nodes,
     each carrying ``customdata[0] = track_id``. The union of every selected
-    track's parent/daughter group (:func:`bfs2.analytics.lineage.parent_daughter_group`)
-    is returned as sorted string ids — so lassoing a clade pulls in the whole
-    family of those tracks the same way clicking a single node does. Returns an
-    empty list for a missing/empty selection or absent graph.
+    track's group in view ``mode`` (:func:`lineage_view_group`: parent/daughters by
+    default, whole trees in ``"full_tree"``) is returned as sorted string ids — so
+    lassoing a clade pulls in the family of those tracks the same way clicking a
+    single node does. Returns an empty list for a missing/empty selection or
+    absent graph.
     """
     track_ids = selection_to_track_ids(selected_data)
-    if not track_ids or not graph:
-        return []
-    group: set[int] = set()
-    for tid in track_ids:
-        group.update(parent_daughter_group(graph, tid))
-    return [str(t) for t in sorted(group)]
+    return [str(t) for t in lineage_view_group(mode, track_ids, graph)]
+
+
+def _lineage_click_is_active(last_click: dict | None, tracks: list | None) -> bool:
+    """Whether ``dv-tracks`` still holds the selection the last lineage click set."""
+    if not last_click or not last_click.get("seeds") or not tracks:
+        return False
+    return {str(t) for t in last_click.get("tracks") or []} == {str(t) for t in tracks}
+
+
+def lineage_reselect(
+    mode: str | None,
+    last_click: dict | None,
+    tracks: list | None,
+    graph: dict[int, list[int]] | None,
+) -> list[int] | None:
+    """Re-derive the lineage selection after a view-mode switch (pure).
+
+    ``last_click`` is the ``dv-lineage-clicked`` store: ``{"seeds": [track ids the
+    user clicked/lassoed], "tracks": [the dv-tracks selection that produced]}``.
+    When ``dv-tracks`` (``tracks``) still holds that selection, the same seeds are
+    regrouped under the new ``mode`` (:func:`lineage_view_group`), so switching
+    between "Parent → daughters" and "Full tree" keeps the clicked track. Returns
+    ``None`` — leave the selection alone — when there is no lineage click, or the
+    selection has since been replaced by another panel, a scene change or "Clear".
+    """
+    if not _lineage_click_is_active(last_click, tracks):
+        return None
+    return lineage_view_group(mode, [int(t) for t in last_click["seeds"]], graph) or None
+
+
+def lineage_path_tracks(
+    mode: str | None,
+    last_click: dict | None,
+    tracks: list | None,
+    graph: dict[int, list[int]] | None,
+) -> list[int] | None:
+    """The clicked track(s) plus ancestry to highlight in the full-tree view (pure).
+
+    Only in ``"full_tree"`` mode and only while ``dv-tracks`` still holds the
+    selection the last lineage click set (see :func:`lineage_reselect`): returns
+    the clicked/lassoed tracks and every ancestor back to the root
+    (:func:`bfs2.analytics.lineage.lineage_ancestors`) for the figure's
+    ``path_tracks`` overlay. ``None`` otherwise (the parent → daughters view is
+    unchanged).
+    """
+    if mode != LINEAGE_VIEW_FULL_TREE or not graph or not _lineage_click_is_active(last_click, tracks):
+        return None
+    return lineage_ancestors(graph, [int(t) for t in last_click["seeds"]])
+
+
+def lineage_render_graph(
+    mode: str | None,
+    graph: dict[int, list[int]],
+    focus_tracks: list[int] | None,
+) -> dict[int, list[int]]:
+    """The graph the lineage figure lays out (pure).
+
+    Normally the whole forest. In ``"full_tree"`` mode with a selection on a
+    forest of more than :data:`LINEAGE_FULL_TREE_MAX_FOREST` nodes, ONLY the
+    selected tree(s) (:func:`bfs2.analytics.lineage.lineage_tree_group` of
+    ``focus_tracks``) are passed on, so a click on a 100k-node forest lays out one
+    family instead of every root.
+    """
+    if mode != LINEAGE_VIEW_FULL_TREE or not focus_tracks or not graph:
+        return graph
+    nodes = set(graph).union(*graph.values())
+    if len(nodes) <= LINEAGE_FULL_TREE_MAX_FOREST:
+        return graph
+    return lineage_subgraph(graph, lineage_tree_group(graph, focus_tracks))
 
 
 def resolve_lineage_selection(group: list[str] | None, valid_track_ids: list[int] | None) -> list[str] | None:
@@ -831,7 +942,8 @@ def lineage_should_fit(triggered_id) -> bool:
     incidental reruns and they can freely zoom OUT. Returns ``True`` when the
     callback was triggered by a real focus change — a scene change (``dv-scene``),
     a new track selection (``dv-tracks``), a scatter3d focus (``dv-lineage-focus``),
-    or "Reset zoom" (``dv-lineage-reset``) — and ``False`` for incidental reruns
+    "Reset zoom" (``dv-lineage-reset``), or a lineage view-mode switch
+    (``dv-lineage-view``) — and ``False`` for incidental reruns
     (``dv-store-rev`` classifier rebuilds, ``dv-panels`` grid rebuilds, the X-units
     relabel, or no/initial trigger). The boolean is threaded into
     :func:`bfs2.analytics.lineage.build_lineage_tree_figure`'s ``fit_focus``.
@@ -841,6 +953,7 @@ def lineage_should_fit(triggered_id) -> bool:
         "dv-tracks",
         "dv-lineage-focus",
         "dv-lineage-reset",
+        "dv-lineage-view",
     }
 
 
@@ -3659,6 +3772,14 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
                         dmc.Text("Lineage", fw=600, size="sm"),
                         dmc.Group(
                             [
+                                # What a lineage click selects: the clicked track with
+                                # its parent + daughters (default), or its whole tree.
+                                dmc.SegmentedControl(
+                                    id="dv-lineage-view",
+                                    data=list(LINEAGE_VIEW_OPTIONS),
+                                    value=LINEAGE_VIEW_PARENT_DAUGHTERS,
+                                    size="xs",
+                                ),
                                 # F37: re-fit the lineage view to the current filtered
                                 # tracks' subtrees (or the full tree when unfiltered).
                                 # Mouse-wheel scrollZoom is enabled on the graph below.
@@ -4150,6 +4271,11 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
             # (zooms to that track's parent/daughter subtree). Persisted even
             # when the lineage panel isn't shown, so it applies once it is.
             dcc.Store(id="dv-lineage-focus", data=None),
+            # The last lineage click/lasso: {"seeds": [clicked track ids], "tracks":
+            # [the dv-tracks selection it set]}, so a dv-lineage-view switch can
+            # regroup the same clicked track (lineage_reselect) and the full-tree
+            # view can highlight its ancestry (lineage_path_tracks).
+            dcc.Store(id="dv-lineage-clicked", data=None),
             # REVIEW-MED3: category-filter VALUES pending restore from a loaded
             # view config. The cat-vals options are repopulated when the column
             # changes (clearing values), so a restore stashes the values here
@@ -4480,6 +4606,8 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
         show_unselected=False,
         unselected_opacity=0.3,
         dblclick_highlight=None,
+        lineage_view=LINEAGE_VIEW_PARENT_DAUGHTERS,
+        lineage_click=None,
     ):
         """Build the figure for an EXTRA palette panel of ``ptype`` (F18/F19).
 
@@ -4495,6 +4623,9 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
         ``x_bin`` / ``y_bin`` (F68) are this panel's per-axis binning specs
         (``{"mode", "value"}``), threaded into the ChartSpec so ``build_figure``
         renders the binned aggregate; ``None``/``{"mode": "none"}`` = unbinned.
+        ``lineage_view`` / ``lineage_click`` (the ``dv-lineage-view`` mode and the
+        ``dv-lineage-clicked`` store) make a lineage panel follow the primary
+        lineage's full-tree / parent → daughters mode.
         """
         if ptype == "lineage":
             from bfs2.analytics.lineage import build_lineage_tree_figure, load_lineage, load_track_time_spans
@@ -4508,6 +4639,8 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
             # F41 bug, framing the whole tree when nothing was filtered). F50/F51
             # volume + conservation feed the tooltips; F54 the time-unit Y axis.
             focus_tracks = lineage_focus_tracks(track_ids or None)
+            path_tracks = lineage_path_tracks(lineage_view, lineage_click, track_ids, graph)
+            graph = lineage_render_graph(lineage_view, graph, focus_tracks)
             # A track's volume is an intrinsic per-track property, so the lineage
             # tooltip must show the same value regardless of active filters and
             # match the primary lineage panel (which calls track_volumes(scene)
@@ -4528,6 +4661,7 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
                 predivision_volumes=predivision,
                 x_time_unit=x_time_unit,
                 x_time_interval_min=interval_min,
+                path_tracks=path_tracks,
                 # F64: fit to the panel when focused on a subtree (fills/centers),
                 # self-sized + scrollable for the full dense tree.
                 fill=bool(focus_tracks),
@@ -5384,6 +5518,9 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
         Input("dv-3d-unselected-opacity", "value"),
         # Cast the double-click highlight to every panel (re-render on a new selection).
         Input("dv-dblclick-highlight", "data"),
+        # Lineage panels follow the primary lineage's full-tree / parent → daughters mode.
+        Input("dv-lineage-view", "value"),
+        State("dv-lineage-clicked", "data"),
         State({"type": "dv-panel-classifier", "panel": ALL}, "id"),
         State("dv-classifier", "value"),
         State({"type": "dv-panel-graph", "panel": ALL}, "id"),
@@ -5418,6 +5555,8 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
         show_unselected,
         unselected_opacity,
         dblclick_highlight,
+        lineage_view,
+        lineage_click,
         panel_classifier_ids,
         primary_classifier,
         graph_ids,
@@ -5465,7 +5604,8 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
             # carrying an explicit type=None (or the primary "chart" sentinel) slipped
             # through and crashed build_figure with "Unknown chart_type 'None'".
             ptype = pcfg.get("type") or "line"
-            if ptype not in CHART_TYPES:
+            # A lineage panel is not a ChartSpec type but _panel_figure renders it.
+            if ptype not in CHART_TYPES and ptype != "lineage":
                 ptype = "line"
             # F65/F66: a panel uses its OWN x/y/color when set, but falls back to the
             # LIVE global controls (the left rail) when unset/empty — so a newly added
@@ -5504,6 +5644,8 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
                     unselected_opacity=unselected_opacity,
                     # Cast the double-click highlight to this panel.
                     dblclick_highlight=dblclick_highlight,
+                    lineage_view=lineage_view,
+                    lineage_click=lineage_click,
                 )
             )
         return figures
@@ -6189,9 +6331,16 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
         # F54: the active X-units toggle + minutes-per-frame interval relabel/scale
         # the lineage Y axis (Time (min)/Time (h)) to match the chart X.
         Input("dv-x-units", "value"),
+        # Full tree vs parent → daughters: a mode switch re-frames, and the full-tree
+        # view highlights the clicked track's ancestry / lays out only its tree on a
+        # large forest.
+        Input("dv-lineage-view", "value"),
         State("dv-interval-min", "value"),
+        State("dv-lineage-clicked", "data"),
     )
-    def _update_lineage(scene, tracks, focus_track, _panels, _reset, _store_rev, x_units, interval_min):
+    def _update_lineage(
+        scene, tracks, focus_track, _panels, _reset, _store_rev, x_units, mode, interval_min, last_click
+    ):
         from bfs2.analytics.lineage import build_lineage_tree_figure, load_lineage, load_track_time_spans
 
         graph = load_lineage(cfg.project_root or ".", scene)
@@ -6201,6 +6350,8 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
         # (the prior seeding to the capped plotted set ≈ the whole tree never framed
         # a clicked subtree and never opened cleanly on the full tree).
         focus_tracks = lineage_focus_tracks(highlight)
+        path_tracks = lineage_path_tracks(mode, last_click, tracks, graph)
+        graph = lineage_render_graph(mode, graph, focus_tracks)
         # F20: real timepoint spans make the dendrogram match the napari SVG export
         # (Y axis = timepoint); absent, the builder falls back to generation rows.
         time_spans = load_track_time_spans(cfg.project_root or ".", scene)
@@ -6228,7 +6379,9 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
         # genuine focus change (re-applying the frame) yet stay stable across
         # incidental reruns (preserving manual zoom).
         focus_key = focus if focus is not None else ",".join(str(t) for t in sorted(highlight))
-        uirev = f"{scene}:{int(_reset) if _reset else 0}:{x_units}:{x_interval}:{focus_key}"
+        # The view mode is part of it too: a mode switch that leaves the selection unchanged must
+        # still apply the mode's fitted range rather than keep the previous zoom.
+        uirev = f"{scene}:{int(_reset) if _reset else 0}:{x_units}:{x_interval}:{focus_key}:{mode}"
         # F58: force the fitted focus ranges ONLY on a GENUINE focus change (scene,
         # a new track selection, a scatter3d focus, or "Reset zoom"); on incidental
         # reruns (dv-store-rev / dv-panels / X-units relabel) pass fit_focus=False so
@@ -6249,6 +6402,7 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
             x_time_interval_min=x_interval,
             uirevision=uirev,
             fit_focus=fit_focus,
+            path_tracks=path_tracks,
             # F64: when FOCUSED (a track filter / clicked-node group), fit the figure
             # to the panel so the framed subtree FILLS the viewport (and is centered);
             # with no focus, stay self-sized so a dense tree scrolls uncompressed.
@@ -6264,39 +6418,52 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
     #     instead of blanking every plot to "no data for the current selection".
     # With no lineage interaction (or after Clear), dv-tracks isn't driven by
     # lineage at all, so ALL tracks show everywhere.
+    # The dv-lineage-view mode decides the group: parent + daughters (default) or
+    # the clicked track's whole tree. A mode switch regroups the last clicked
+    # track(s) while their selection is still the active one (lineage_reselect).
     @callback(
         Output("dv-tracks", "value", allow_duplicate=True),
+        Output("dv-lineage-clicked", "data"),
         Input("dv-lineage", "clickData"),
         Input("dv-lineage", "selectedData"),
         Input("dv-lineage-clear", "n_clicks"),
+        Input("dv-lineage-view", "value"),
         State("dv-scene", "value"),
+        State("dv-lineage-clicked", "data"),
+        State("dv-tracks", "value"),
         prevent_initial_call=True,
     )
-    def _lineage_select(click, selected, _clear, scene):
+    def _lineage_select(click, selected, _clear, mode, scene, last_click, tracks):
         # Clear: release any lineage isolation -> all tracks (empty selection).
         if ctx.triggered_id == "dv-lineage-clear":
-            return []
+            return [], None
         from bfs2.analytics.lineage import load_lineage
 
         graph = load_lineage(cfg.project_root or ".", scene)
-        # REVIEW-MED1: a CLICK and a LASSO on the lineage figure BOTH have
-        # ctx.triggered_id == "dv-lineage", so keying off triggered_id alone made a
-        # single-node click AFTER a lasso replay the STALE lasso group (selectedData
-        # still held the prior lasso). Disambiguate on the property that actually
-        # fired (prop_id ends in ".clickData" vs ".selectedData") so a click uses
-        # the clicked node and a lasso uses the lasso set.
-        prop_id = ctx.triggered[0]["prop_id"] if ctx.triggered else ""
-        if prop_id.endswith(".selectedData"):
-            group = lineage_selection_to_group(selected, graph)
+        if ctx.triggered_id == "dv-lineage-view":
+            seeds = [int(t) for t in (last_click or {}).get("seeds") or []]
+            group = [str(t) for t in lineage_reselect(mode, last_click, tracks, graph) or []]
         else:
-            group = lineage_click_to_group(click, graph)
+            # REVIEW-MED1: a CLICK and a LASSO on the lineage figure BOTH have
+            # ctx.triggered_id == "dv-lineage", so keying off triggered_id alone made a
+            # single-node click AFTER a lasso replay the STALE lasso group (selectedData
+            # still held the prior lasso). Disambiguate on the property that actually
+            # fired (prop_id ends in ".clickData" vs ".selectedData") so a click uses
+            # the clicked node and a lasso uses the lasso set.
+            prop_id = ctx.triggered[0]["prop_id"] if ctx.triggered else ""
+            if prop_id.endswith(".selectedData"):
+                seeds = selection_to_track_ids(selected)
+                group = lineage_selection_to_group(selected, graph, mode)
+            else:
+                seeds = selection_to_track_ids(click)[:1]
+                group = lineage_click_to_group(click, graph, mode)
         resolved = resolve_lineage_selection(group, store.track_ids(scene))
         if resolved is None:
             # Empty / no-data group: keep the current selection rather than blank
             # every plot (F21).
-            return no_update
+            return no_update, no_update
         # Cross-filter only — a lineage click no longer launches napari.
-        return resolved
+        return resolved, {"seeds": seeds, "tracks": resolved}
 
     # F33: RETAIN the lasso/box selection. The moment a box/lasso selection is made
     # on the chart, capture the selected (x, y) points into dv-fit-selection so BOTH
