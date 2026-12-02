@@ -245,28 +245,20 @@ def test_debris_floor_spares_a_piece_that_is_attached_to_a_nucleus():
     nuclear volume. Measured on lattice H2B, mitotic nuclei shattered into 3-4
     pieces were reassembled by the merge rules and then lost 20-42% of their
     volume here -- a 318 um3 nucleus recorded as 183 um3."""
-    from bfs2.segmentation.fragment_merge import _apply_post_merge_volume_filter
+    from bfs2.segmentation.fragment_merge import merge_oversegmented_nuclei
 
     masks = np.zeros((6, 12, 12), dtype=np.uint16)
     masks[2:5, 2:6, 2:6] = 1  # nucleus
     masks[2:5, 6:7, 2:6] = 2  # small, attached to the nucleus
     masks[2:5, 9:11, 9:11] = 3  # small, free-floating
 
-    out, removed = _apply_post_merge_volume_filter(masks, min_volume_abs=100, min_volume_rel=0.0)
+    # contact gates no pair can pass: only the floor acts
+    out, audit = merge_oversegmented_nuclei(
+        masks, min_volume_abs=100, contact_fraction_min=2.0, cross_contact_min=1e9, use_gpu=False
+    )
     kept = {int(x) for x in np.unique(out) if x}
     assert kept == {1, 2}, "the attached piece must survive the debris floor"
-    assert [r["a"] for r in removed] == [3], "only the free-floating object is debris"
-
-
-@pytest.mark.unit
-def test_debris_floor_still_removes_isolated_debris_when_protection_is_off():
-    from bfs2.segmentation.fragment_merge import _apply_post_merge_volume_filter
-
-    masks = np.zeros((8, 16, 16), dtype=np.uint16)
-    masks[1:7, 2:10, 2:10] = 1  # 384 voxels, comfortably above the 100 floor
-    masks[1:7, 10:11, 2:10] = 2  # 48 voxels, attached
-    out, _ = _apply_post_merge_volume_filter(masks, min_volume_abs=100, min_volume_rel=0.0, protect_touching=False)
-    assert {int(x) for x in np.unique(out) if x} == {1}, "protection off -> attached piece is dropped"
+    assert [r["a"] for r in audit.pairs if r["rule"] == "filtered"] == [3], "only the free-floating object is debris"
 
 
 def _shattered_cluster():

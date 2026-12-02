@@ -273,6 +273,7 @@ def _run(orch, params, out, src, cyto):
         cyto_cp_model=_model() if cyto else None,
         nuclei_channel=1,
         cyto_channel=0,
+        merge_fragments=params.get("seg_merge_fragments") == "True",
     )
     orch.save_segmentation_results(
         nuclei, cells, out / "masks", nuclei_filename="nuclei", cyto_filename="cell" if cells is not None else None
@@ -439,3 +440,36 @@ def test_run_segmentation_ooc_with_tiled_yf_equals_the_unswitched_run(tmp_path, 
     """The same pipelines with yf in the tiled band-I/O store (Windows' default) instead of a memory map."""
     monkeypatch.setenv("BFS_SEG_OOC_TILED", "1")
     test_run_segmentation_ooc_equals_the_unswitched_run(tmp_path, monkeypatch, cupy_on_numpy, name)
+
+
+_MERGE = {
+    "seg_merge_fragments": "True",
+    "seg_merge_union_max_um3": "25000",
+    "seg_merge_min_volume_um3": "2000",
+    "seg_merge_rounds": "2",
+    "voxel_xy_um": "1.0",
+    "voxel_z_um": "1.0",
+}
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name", ["nuclei-ds2", "cells-and-nuclei"])
+def test_run_segmentation_ooc_with_fragment_merge_equals_the_unswitched_run(tmp_path, monkeypatch, cupy_on_numpy, name):  # noqa: F811
+    """seg_merge_fragments: the out-of-core run merges its full-resolution nuclei slab by slab (before the
+    harmonisation when cells are segmented, as in RAM) and gives the unswitched run's masks and files."""
+    from bfs2.segmentation import fragment_merge as fm
+
+    audits: list[dict] = []
+    real = fm.merge_oversegmented_nuclei
+
+    def spy(masks, **kw):
+        out, audit = real(masks, **{**kw, "use_gpu": False})  # cupy is numpy here; the GPU path has its own tests
+        audits.append(audit.as_dict())
+        return out, audit
+
+    monkeypatch.setattr(fm, "merge_oversegmented_nuclei", spy)
+    shape, extra, two = _PIPELINES[name]
+    monkeypatch.setitem(_PIPELINES, name, (shape, {**extra, **_MERGE}, two))
+    test_run_segmentation_ooc_equals_the_unswitched_run(tmp_path, monkeypatch, cupy_on_numpy, name)
+    assert len(audits) == 2 and audits[0] == audits[1]
+    assert audits[0]["labels_out"] < audits[0]["labels_in"], "the merge must change the nuclei"

@@ -164,6 +164,7 @@ class Config:
     enable_merged: bool
     fix_fragments_before: bool
     fix_fragments_after: bool
+    #: seg_merge_fragments: :func:`run`'s ``merge_nuclei`` merges the nuclei (before the harmonisation, as in RAM)
     merge_fragments: bool
     save_preprocess_crops: bool
     save_preprocess_seg_crops: bool
@@ -175,6 +176,8 @@ class Config:
     tile_grid: str = "anchored"
     #: seg_tile_grid_halo: anchored over the ROI grown by the dynamics halo, with real context beyond it
     tile_grid_halo: bool = False
+    #: seg_reject_hot_specks: the bead filter reads the whole intensity image, so it is refused
+    reject_hot_specks: bool = False
 
 
 def check_supported(cfg: Config) -> None:
@@ -221,8 +224,11 @@ def check_supported(cfg: Config) -> None:
         bad.append("merged-nuclei re-segmentation (seg_enable_merged)")
     if cfg.fix_fragments_before or cfg.fix_fragments_after:
         bad.append("fragment fixing (seg_fix_fragments_before / _after)")
-    if cfg.merge_fragments:
-        bad.append("fragment merge / hot-speck rejection (seg_merge_fragments / seg_reject_hot_specks)")
+    if cfg.reject_hot_specks:
+        bad.append(
+            "hot-speck rejection (seg_reject_hot_specks: it reads the whole intensity image; the fragment merge "
+            "itself runs out of core)"
+        )
     if cfg.save_preprocess_crops or cfg.save_preprocess_seg_crops:
         bad.append("debug crops (seg_save_preprocess_crops / _seg_crops)")
     if cfg.cell is not None:
@@ -306,6 +312,42 @@ class OocMasks:
         """``np.unique`` of the full-resolution volume, from the label table (every Cellpose-resolution voxel of
         the box covers at least one full-resolution voxel, so no value is lost or gained by the upsampling)."""
         return np.unique(self._values()).astype(self.dtype, copy=False)
+
+    def slab(self, z0: int, z1: int) -> np.ndarray:
+        """Full-resolution planes ``z0..z1-1`` as one (n, Y, X) array in :attr:`dtype` (what :meth:`pages` yields
+        for them), read from the planes of :attr:`labels` that cover them."""
+        Z, Y, X = self.full_shape
+        f = self.factor
+        bz0, bz1, y0, y1, x0, x1 = self.box
+        zero = self.dtype.type(0) if self.lut is None else self.lut[0]
+        out = np.full((z1 - z0, Y, X), zero, self.dtype)
+        zs = np.arange(z0, z1) // f
+        inside = (zs >= bz0) & (zs < bz1)
+        if inside.any():
+            lo, hi = int(zs[inside][0]), int(zs[inside][-1]) + 1
+            planes = np.asarray(self.labels[lo - bz0 : hi - bz0])
+            if self.lut is not None:
+                planes = self.lut[planes]
+            up = planes[zs[inside] - lo]
+            if f > 1:
+                up = np.repeat(np.repeat(up, f, axis=1), f, axis=2)
+            ys, xs = y0 * f, x0 * f
+            ye, xe = min(Y, y1 * f), min(X, x1 * f)
+            out[np.flatnonzero(inside), ys:ye, xs:xe] = up[:, : ye - ys, : xe - xs]
+            ooc_store.release(self.labels, slice(lo - bz0, hi - bz0))
+        return out
+
+    def relabeled(self, lut: np.ndarray) -> OocMasks:
+        """These masks with every value ``v`` replaced by ``lut[v]``: a new label map over the same scratch labels
+        (no voxel is rewritten). Values at or above ``lut.size`` (none present) are kept."""
+        table = np.arange(int(self.present.max()) + 1, dtype=self.dtype) if self.lut is None else self.lut.copy()
+        inside = table < lut.size
+        table[inside] = lut[table[inside]]
+        z0, z1, y0, y1, x0, x1 = self.box
+        return OocMasks(
+            self.labels, full_shape=self.shape, factor=self.factor, box=(z0, z1, y0, y1, x0, x1),
+            present=self.present, lut=table, dtype=self.dtype, info=self.info, keep=self._keep,
+        )  # fmt: skip
 
     def narrowed_dtype(self) -> np.dtype:
         return _narrowed(self.dtype, int(self.max()))
@@ -810,6 +852,12 @@ def _present_labels(masks: Any, box: tuple[int, ...], ds_shape: tuple[int, int, 
     return present.astype(masks.dtype)
 
 
+def _relabel_in_place(arr: Any, lut: np.ndarray, budget: int) -> None:
+    """``arr[...] = lut[arr]``, one slab of planes at a time (``lut`` in ``arr``'s dtype)."""
+    for z, slab in ooc_masks._slabs(arr, ooc_masks._slab_planes(arr, budget, 12)):
+        arr[z : z + slab.shape[0]] = lut[slab]
+
+
 def _no_timer(name: str, **kw: Any) -> AbstractContextManager[Any]:
     return contextlib.nullcontext()
 
@@ -823,6 +871,7 @@ def run(
     roi_volume_for: Any,
     prefer_dir: str | Path | None = None,
     timer: Callable[..., AbstractContextManager[Any]] = _no_timer,
+    merge_nuclei: Callable[[OocMasks], OocMasks] | None = None,
 ) -> tuple[OocMasks | None, OocMasks | None, dict[str, Any]]:
     """The out-of-core run; returns ``(nuclei, cells, info)`` like run_segmentation's masks.
 
@@ -831,7 +880,9 @@ def run(
     eval the same way). ``roi_volume_for(nuclei_raw, cyto_raw, load_sibling)`` resolves the ROI detection volume
     and its extra z channels exactly as run_segmentation does (``resolve_roi_detection_volume`` with its sibling
     lookup); ``load_sibling(path)`` gives a sibling channel's downsampled scratch copy. ``timer(stage, **tags)``
-    wraps each stage (run_segmentation's ``performance_timer`` stage names).
+    wraps each stage (run_segmentation's ``performance_timer`` stage names). ``merge_nuclei`` (seg_merge_fragments:
+    ``apply_fragment_merge``) merges the full-resolution nuclei before the harmonisation, as run_segmentation does in
+    RAM; the label map it returns is written into the Cellpose-resolution nuclei, which the harmonisation reads.
     """
     check_supported(cfg)
     if cfg.roi_enable:
@@ -1022,6 +1073,19 @@ def run(
         nuclei_out = OocMasks(
             nuc_masks, full_shape=full_shape, factor=f, box=box, present=nuc_present, info=info, keep=(scratch,)
         )
+        if merge_nuclei is not None:
+            t0 = time.perf_counter()
+            merged = merge_nuclei(nuclei_out)
+            if merged is not nuclei_out and merged.lut is not None:
+                # A merge only relabels, and every Cellpose-resolution voxel stands for whole full-resolution ones,
+                # so the merged nuclei at Cellpose resolution are the label map applied to them.
+                _relabel_in_place(nuc_masks, merged.lut, budget)
+                nuc_present = _present_labels(nuc_masks, box, ds_shape, budget)
+                nuclei_out = OocMasks(
+                    nuc_masks, full_shape=full_shape, factor=f, box=box, present=nuc_present, info=info,
+                    keep=(scratch,),
+                )  # fmt: skip
+            info["fragment_merge_s"] = round(time.perf_counter() - t0, 3)
     if cell_masks is not None:
         assert cyto_shape is not None
         cyto_full = cyto_shape
