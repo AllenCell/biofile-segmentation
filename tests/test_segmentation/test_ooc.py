@@ -959,7 +959,7 @@ def test_check_supported_refuses_each_unreproduced_option(change, needle):
         ooc.check_supported(_config(**change))
 
 
-def test_ooc_token_and_settings(monkeypatch):
+def test_ooc_token_and_settings(monkeypatch, tmp_path):
     monkeypatch.delenv(memfix.ENV, raising=False)
     monkeypatch.delenv("BFS_SEG_OOC_RAM_GB", raising=False)
     memfix.configure({"seg_memfix": "ooc", "seg_ooc_ram_gb": "2.5", "seg_ooc_dir": "/scratch"})
@@ -967,7 +967,74 @@ def test_ooc_token_and_settings(monkeypatch):
     assert ooc_store.ram_budget() == int(2.5 * 2**30)
     assert memfix.setting("ooc_dir") == "/scratch"
     memfix.configure({"seg_memfix": "ooc"})
-    assert ooc_store.ram_budget() == int(ooc_store.DEFAULT_RAM_GB * 2**30)
+    monkeypatch.setattr(ooc_store, "CGROUP_ROOT", tmp_path / "no_cgroup")
+    psutil = pytest.importorskip("psutil")
+    monkeypatch.setattr(psutil, "virtual_memory", lambda: types.SimpleNamespace(available=1000 << 30))
+    assert ooc_store.ram_budget() == 250 << 30  # a quarter of the available RAM
+    monkeypatch.setattr(psutil, "virtual_memory", lambda: types.SimpleNamespace(available=40 << 30))
+    assert ooc_store.ram_budget() == int(ooc_store.DEFAULT_RAM_GB * 2**30)  # never below the old fixed default
+    monkeypatch.setenv("BFS_SEG_OOC_RAM_GB", "3")
+    assert ooc_store.ram_budget() == 3 << 30  # the environment still wins
+
+
+def _cgroup_tree(root, membership, files):
+    """A fake cgroup mount at ``root``: ``files`` maps a path below it to its text; /proc/self/cgroup says
+    ``membership``."""
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    root.mkdir(parents=True, exist_ok=True)
+    proc = root.parent / "proc_self_cgroup"
+    proc.write_text(membership)
+    return proc
+
+
+_G = 1 << 30
+
+
+@pytest.mark.parametrize(
+    ("membership", "files", "budget_gib"),
+    [
+        # v2 container (cgroup namespace): its limit is on the root
+        ("0::/\n", {"memory.max": f"{128 * _G}", "memory.current": "0"}, 32),
+        ("0::/\n", {"memory.max": "max\n", "memory.current": "0"}, 250),  # unlimited
+        # v2 systemd service below the root: the service's limit, not the root's (which has no memory.max)
+        ("0::/system.slice/bfs.service\n", {"system.slice/bfs.service/memory.max": f"{64 * _G}"}, 16),
+        # v2: an ancestor's limit is the tighter one
+        (
+            "0::/a/b\n",
+            {"a/memory.max": f"{128 * _G}", "a/b/memory.max": "max", "a/memory.current": "0"},
+            32,
+        ),
+        # v2: headroom, with inactive page cache counted as free
+        (
+            "0::/\n",
+            {
+                "memory.max": f"{128 * _G}",
+                "memory.current": f"{100 * _G}",
+                "memory.stat": f"anon {60 * _G}\ninactive_file {36 * _G}\n",
+            },
+            16,  # 128 - (100 - 36) = 64 GiB headroom: a quarter is 16
+        ),
+        ("0::/\n", {"memory.max": f"{8 * _G}", "memory.current": "0"}, 4),  # 8 GiB: the 16 GiB floor would not fit
+        # v1
+        ("5:memory:/\n", {"memory/memory.limit_in_bytes": f"{128 * _G}", "memory/memory.usage_in_bytes": "0"}, 32),
+        ("5:memory:/\n", {"memory/memory.limit_in_bytes": "9223372036854771712"}, 250),  # v1's "unlimited"
+        # a membership path not visible here (a container without a cgroup namespace): the mount root
+        ("0::/docker/abc\n", {"memory.max": f"{128 * _G}", "memory.current": "0"}, 32),
+        ("", {}, 250),  # no cgroup files
+    ],
+)
+def test_ooc_ram_budget_is_capped_by_the_cgroup_headroom(monkeypatch, tmp_path, membership, files, budget_gib):
+    psutil = pytest.importorskip("psutil")
+    monkeypatch.delenv("BFS_SEG_OOC_RAM_GB", raising=False)
+    memfix.configure({"seg_memfix": "ooc"})
+    root = tmp_path / "cgroup"
+    monkeypatch.setattr(ooc_store, "PROC_SELF_CGROUP", _cgroup_tree(root, membership, files))
+    monkeypatch.setattr(ooc_store, "CGROUP_ROOT", root)
+    monkeypatch.setattr(psutil, "virtual_memory", lambda: types.SimpleNamespace(available=1000 << 30))
+    assert ooc_store.ram_budget() == budget_gib << 30
+    memfix.configure({})
     with pytest.raises(ValueError, match="seg_ooc_ram_gb"):
         memfix.configure({"seg_ooc_ram_gb": "-1"})
     memfix.configure({})

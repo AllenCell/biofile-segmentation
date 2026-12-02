@@ -924,6 +924,7 @@ def run(
     budget = ooc_store.ram_budget()
     f = cfg.downsample
     info: dict[str, Any] = {"ram_budget_gb": round(budget / 2**30, 3), "downsample": f}
+    logger.info(f"out-of-core RAM budget: {budget / 2**30:.1f} GiB")
     full_shape, dtype = ooc_input.volume_info(nuclei_path)
     if full_shape[0] == 1:
         raise OocNotSupported("seg_memfix ooc segments 3-D stacks; this input has one plane")

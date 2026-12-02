@@ -701,8 +701,9 @@ track_workers,4          # tracking (default 8)
 - **Segmentation:** `seg_memfix` turns on the bounded-memory Cellpose 3-D path. It is
   a comma-separated list of tokens (empty = off); every token leaves the masks bitwise
   unchanged. `ooc` runs 3-D flows segmentation out of core on a scratch disk, with host
-  RAM bounded by `seg_ooc_ram_gb` (empty = 16) and scratch at `seg_ooc_dir` (empty = a
-  local disk with room; about 21 bytes per downsampled voxel). `band` bounds a regular
+  RAM bounded by `seg_ooc_ram_gb` (empty = a quarter of the available RAM, at least
+  16 GiB) and scratch at `seg_ooc_dir` (empty = a local disk with room; about 21 bytes
+  per downsampled voxel). `band` bounds a regular
   in-memory run by `seg_band_ram_gb`. The full token list is in
   `bfs2/segmentation/memfix.py`; the `BFS_SEG_MEMFIX` environment variable overrides the
   CSV value.
