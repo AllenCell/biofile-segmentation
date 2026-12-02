@@ -254,5 +254,27 @@ class TestEnableCellposeVerboseLogging:
             del sys.modules["cellpose.io"]
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize("name", ["eval_3d_flows", "eval_2d_stitched", "eval_3d_flows_for_resegmentation"])
+def test_every_eval_caps_its_batch_at_the_models_fitted_batch(name):
+    """A model fitted to a small GPU (or to its engine's [1, batch] profile) never runs a larger batch."""
+    import numpy as np
+
+    from bfs2.segmentation import cellpose_wrapper
+    from bfs2.utils.trt_build_policy import SEG_BATCH_ATTR
+
+    seen = []
+
+    class _Model:
+        def eval(self, volume, **kwargs):
+            seen.append(kwargs["batch_size"])
+            return np.zeros(volume.shape, np.uint16), [np.zeros(1)] * 3, np.zeros(1)
+
+    model = _Model()
+    setattr(model, SEG_BATCH_ATTR, 4)
+    getattr(cellpose_wrapper, name)(model, np.zeros((4, 8, 8), np.float32), batch_size=32, anisotropy=1.0)
+    assert seen and set(seen) == {4}
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

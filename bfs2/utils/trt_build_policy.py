@@ -43,6 +43,37 @@ def fit_batch_to_free_vram(
     return max(1, min(requested, int(free_mb * headroom // per_item_mb)))
 
 
+#: Attribute a loaded Cellpose model carries: the largest batch its device fits (see fit_seg_batch_size).
+SEG_BATCH_ATTR = "bfs_batch_size"
+
+
+def fit_seg_batch_size(
+    requested: int, per_tile_mb: float | None, fixed_mb: float, usable_mb: float | None, headroom: float = 0.8
+) -> int:
+    """The Cellpose network batch for a device: ``requested``, or the largest power of two below it that fits.
+
+    ``per_tile_mb`` is what one more tile adds to a forward's peak and ``fixed_mb`` what the forward
+    needs on top of that whatever the batch (TensorRT engine weights, activation floor). Measured with
+    the full-volume lattice run on 48 GB cards (network + flow following, whole-run monitor): cpsam
+    3.9 GB at batch 8, 8.4 GB at 32; cpdino 3.3 GB and 6.3 GB. So cpsam at the default 32 does not
+    fit an 8 GB card. A reduced batch is a power of two so a few engine sizes cover every card.
+    Returns ``requested`` when a measurement is missing.
+    """
+    requested = max(1, int(requested))
+    if usable_mb is None or not per_tile_mb or per_tile_mb <= 0:
+        return requested
+    fitted = fit_batch_to_free_vram(requested, per_tile_mb, max(0.0, usable_mb - fixed_mb), headroom)
+    if fitted >= requested:
+        return requested
+    return 1 << (fitted.bit_length() - 1)
+
+
+def fitted_batch_size(model: object, requested: int) -> int:
+    """``requested``, capped at the batch ``model``'s device was fitted to (its engine's maximum, if any)."""
+    cap = getattr(model, SEG_BATCH_ATTR, None)
+    return min(int(requested), int(cap)) if cap else int(requested)
+
+
 def warn_if_low_vram(free_mb: int | None) -> None:
     """Say before a build starts that it will probably fail, and what to do about it."""
     if free_mb is not None and free_mb < LOW_FREE_VRAM_MB:

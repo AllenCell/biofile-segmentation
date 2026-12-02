@@ -331,7 +331,7 @@ _224 parameter(s) in stage `segment`._
 | `seg_run_nuclei` | `True` | Run nuclei segmentation |
 | `seg_run_cyto` | `False` | Run cell segmentation |
 | `seg_downsample` | `2` | Downsample factor |
-| `seg_batch_size` | `32` | Batch size for inference |
+| `seg_batch_size` | `32` | Cellpose network batch (tiles per forward), the segmentation GPU memory dial. A GPU that cannot hold it runs the largest power of two that fits instead, with a warning; the batch changes the network's rounding slightly, so set one that fits every machine for identical masks |
 | `seg_batch_workers` | `1` | Parallel workers for batch processing |
 | `seg_roi_enable` | `True` | Enable ROI detection |
 | `seg_use_gpu` | `True` | Use GPU for Cellpose segmentation |

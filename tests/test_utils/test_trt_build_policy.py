@@ -185,3 +185,35 @@ def test_low_free_vram_is_warned_before_a_build(caplog, free_mb, warns):
 )
 def test_a_batch_is_fitted_to_free_vram(requested, per_item_mb, free_mb, expected):
     assert policy.fit_batch_to_free_vram(requested, per_item_mb, free_mb) == expected
+
+
+# --- Cellpose network batch fitted to the device ------------------------------------------
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("requested", "per_tile_mb", "fixed_mb", "usable_mb", "expected"),
+    [
+        (32, 187, 2_400, 45_000, 32),  # cpsam on a 48 GB card: unchanged
+        (32, 187, 2_400, 7_500, 16),  # cpsam on an 8 GB card: 21 tiles fit, rounded down to 16
+        (24, 187, 2_400, 45_000, 24),  # a batch that fits is kept as given, power of two or not
+        (32, 187, 2_400, 2_000, 1),  # the floor alone does not fit: batch 1, never 0
+        (32, None, 2_400, 7_500, 32),  # no measurement: unchanged
+        (32, 187, 2_400, None, 32),
+        (0, 187, 2_400, 45_000, 1),
+    ],
+)
+def test_the_cellpose_batch_is_fitted_to_the_device(requested, per_tile_mb, fixed_mb, usable_mb, expected):
+    assert policy.fit_seg_batch_size(requested, per_tile_mb, fixed_mb, usable_mb) == expected
+
+
+@pytest.mark.unit
+def test_a_fitted_model_caps_the_eval_batch():
+    class Model:
+        pass
+
+    model = Model()
+    assert policy.fitted_batch_size(model, 32) == 32  # never fitted (CPU, or a caller's own model)
+    setattr(model, policy.SEG_BATCH_ATTR, 8)
+    assert policy.fitted_batch_size(model, 32) == 8
+    assert policy.fitted_batch_size(model, 4) == 4  # a smaller request is honoured
