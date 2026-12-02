@@ -22,6 +22,7 @@ from .denoise import (
     enumerate_existing_denoise_outputs,
     parse_timepoint_range,
     resolve_cp3_python_from_params,
+    resolve_denoise_model,
 )
 
 logger = logging.getLogger(__name__)
@@ -435,6 +436,7 @@ def denoise_all_channels_task(
     p_low: float,
     p_high: float,
     channel_params: dict,  # constant: {ch:(raw_max,out_min,out_max)}; dynamic: {ch:(mult,out_min_pct,out_max_pct)}
+    denoise_model: str = "denoise_cyto3",
     eval_mode: str = "slice",
     save_raw: bool = False,
     scene_idx: int | None = None,
@@ -509,6 +511,9 @@ def denoise_all_channels_task(
         Per-channel parameters. Constant mode: {ch: (raw_max, out_min, out_max)}.
         Dynamic mode: {ch: (raw_max_mult, out_min_pct, out_max_pct)} — the runner resolves
         raw_max = mult x median-per-slice-p99 and out_min/out_max from the denoised float at runtime.
+    denoise_model : str
+        Cellpose 3 restoration model the runner loads (``--denoise_model``). Without it the runner
+        falls back to its own default, ``denoise_cyto3``, whatever the project CSV says.
     eval_mode : str
         "slice" or "3d"
     save_raw : bool
@@ -593,6 +598,8 @@ def denoise_all_channels_task(
             str(file_workers),
             "--eval_mode",
             eval_mode,
+            "--denoise_model",
+            str(denoise_model),
             "--tp_stride",
             str(tp_stride),
             "--tp_offset",
@@ -1294,6 +1301,8 @@ def denoise_cp3_parallel(
     # CP3 runner will create Denoised/ and Raw/ subdirectories
     output_dir_path = Path(output_dir)
     output_dir_path.mkdir(parents=True, exist_ok=True)
+    # Validated before any pre-flight work: an unknown name would otherwise reach the runner.
+    denoise_model = resolve_denoise_model(params)
 
     # Resolve CP3 Python executable based on environment type settings in params
     logger.info(f"[Parallel Denoise] cp3_python arg: '{cp3_python}'")
@@ -1671,7 +1680,7 @@ def denoise_cp3_parallel(
     stall_timeout_s = float(params.get("denoise_stall_timeout_s", 1800) or 1800)
     max_runtime_s = float(params.get("denoise_max_runtime_s", 0) or 0)
     logger.info(
-        f"[Parallel Denoise] Runtime config pass-through: eval_mode={eval_mode}, "
+        f"[Parallel Denoise] Runtime config pass-through: denoise_model={denoise_model}, eval_mode={eval_mode}, "
         f"gpu_workers={threaded_workers}, file_workers={file_workers}, "
         f"gpu_slots_per_device={gpu_slots}, compression={compression}, "
         f"max_inflight={max_inflight or 'auto'}, save_queue_depth={save_queue_depth or 'auto'}, "
@@ -1724,6 +1733,7 @@ def denoise_cp3_parallel(
         "selfcal_black_k": selfcal_black_k,
         "selfcal_black_k_sweep": selfcal_black_k_sweep,
         **_dynamic_baseline_kwargs(params, mode_str, channel_params),
+        "denoise_model": denoise_model,
         "eval_mode": eval_mode,
         "save_raw": False,
         "scene_idx": scene_idx,

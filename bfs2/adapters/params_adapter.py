@@ -26,7 +26,7 @@ from bfs2.types import (
     TrackingRequest,
     as_literal,
 )
-from bfs2.types.requests import BOUNDARY_MODES
+from bfs2.types.requests import BOUNDARY_MODES, DENOISE_MODELS
 
 
 def _resolve_segmentation_anisotropy(params: dict[str, str]) -> float:
@@ -338,7 +338,13 @@ def params_to_preprocess_request(
         z_attenuation_method=_get_param(params, "zatt_z_model", "exp"),
         # Denoise
         denoise=_get_param(params, "denoise_enabled", False),
-        denoise_model=_get_param(params, "denoise_model", "denoise_cyto3"),
+        # Validated here so a typo names the CSV row instead of silently running another model; a
+        # blank cell is the registered default.
+        denoise_model=as_literal(
+            str(_get_param(params, "denoise_model", "") or "").strip() or "denoise_cyto3",
+            DENOISE_MODELS,
+            field="denoise_model",
+        ),
         # Cropping
         crop_enabled=_get_param(params, "crop_enabled", False),
         crop_percentage=int(_get_param(params, "crop_percentage", 100)),

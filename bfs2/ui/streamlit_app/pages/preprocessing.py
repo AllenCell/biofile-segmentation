@@ -2251,11 +2251,12 @@ def render_denoise_tab(params: dict):
     mcol1, mcol2 = st.columns(2)
 
     with mcol1:
-        model_options = ["denoise_cyto3", "denoise_cyto2", "denoise_nuclei", "deblur_cyto3"]
+        from bfs2.types.requests import DENOISE_MODELS
+
         sm.selectbox(
             "Denoise Model",
             "denoise_model",
-            options=model_options,
+            options=list(DENOISE_MODELS),
             default="denoise_cyto3",
         )
 

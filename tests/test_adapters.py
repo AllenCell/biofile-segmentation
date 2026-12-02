@@ -176,6 +176,39 @@ class TestParamsAdapter:
         )
         assert r.scenes == [5]
 
+    @pytest.mark.parametrize("model", ["denoise_nuclei", "deblur_nuclei", "upsample_nuclei", "oneclick_cyto3"])
+    def test_params_to_preprocess_request_denoise_model_maps_csv_value(self, tmp_path, model):
+        """A nuclei model in the CSV reaches the request; it was not even an allowed value before."""
+        from bfs2.adapters import params_to_preprocess_request
+
+        r = params_to_preprocess_request(
+            {"denoise_model": f" {model} "}, tmp_path / "in.nd2", tmp_path / "out", project_root=tmp_path
+        )
+        assert r.denoise_model == model
+
+    def test_params_to_preprocess_request_denoise_model_blank_is_default(self, tmp_path):
+        from bfs2.adapters import params_to_preprocess_request
+
+        r = params_to_preprocess_request(
+            {"denoise_model": ""}, tmp_path / "in.nd2", tmp_path / "out", project_root=tmp_path
+        )
+        assert r.denoise_model == "denoise_cyto3"
+
+    def test_params_to_preprocess_request_denoise_model_rejects_unknown_name(self, tmp_path):
+        """A typo must raise, not run Cellpose's default model while the CSV names another."""
+        from bfs2.adapters import params_to_preprocess_request
+
+        with pytest.raises(ValueError, match="denoise_model='denoise_nucleus'"):
+            params_to_preprocess_request(
+                {"denoise_model": "denoise_nucleus"}, tmp_path / "in.nd2", tmp_path / "out", project_root=tmp_path
+            )
+
+    def test_preprocess_request_rejects_unknown_denoise_model(self, tmp_path):
+        from bfs2.types import PreprocessRequest
+
+        with pytest.raises(ValueError, match="denoise_model"):
+            PreprocessRequest(input_path=tmp_path / "in.nd2", output_dir=tmp_path, denoise_model="cyto3")  # type: ignore[arg-type]
+
     def test_params_to_feature_request_use_gpu_flag_gates_gpu(self, tmp_path):
         """use_gpu_flag=False (CLI --no-gpu) overrides a CSV feature_use_gpu=True."""
         from bfs2.adapters import params_to_feature_request

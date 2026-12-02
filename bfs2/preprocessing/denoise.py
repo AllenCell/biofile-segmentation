@@ -191,6 +191,18 @@ def resolve_cp3_python_from_params(
 TP_RANGE_STAGED_KEY = "_tp_range_staged"
 
 
+def resolve_denoise_model(params: dict[str, Any]) -> str:
+    """The Cellpose 3 restoration model the runner must load (``--denoise_model``); blank means ``denoise_cyto3``.
+
+    Raises on a name outside ``DENOISE_MODELS``: Cellpose falls back to its default for a name it does
+    not know, so the run would use another model while every log line named this one.
+    """
+    from bfs2.types.requests import DENOISE_MODELS, as_literal
+
+    model = str(params.get("denoise_model") or "").strip() or "denoise_cyto3"
+    return as_literal(model, DENOISE_MODELS, field="denoise_model")
+
+
 def parse_timepoint_range(tp_str: str | list[int] | tuple[int, ...] | None) -> tuple[int, int] | None:
     """
     Parse timepoint range string.
@@ -1013,7 +1025,7 @@ def build_denoise_command(
     print(f"  Parsed tp_range: {tp_range}", flush=True)
     print(f"  channels_spec: '{channels_spec}'", flush=True)
 
-    denoise_model = str(params.get("denoise_model", "denoise_cyto3")).strip() or "denoise_cyto3"
+    denoise_model = resolve_denoise_model(params)
     logger.info("denoise_model: '%s'", denoise_model)
 
     # Build base arguments

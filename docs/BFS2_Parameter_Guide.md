@@ -210,7 +210,7 @@ _70 parameter(s) in stage `denoise`._
 | Parameter | Default | Description |
 |---|---|---|
 | `denoise_enabled` | `False` | Run CP3 denoising |
-| `denoise_model` | `denoise_cyto3` | Denoise model name |
+| `denoise_model` | `denoise_cyto3` | Cellpose 3 restoration model: `denoise_`, `deblur_` or `oneclick_` (trained on every degradation: noise, blur and downsampling) followed by `cyto3`, `cyto2` or `nuclei`, and for cyto2/nuclei the `per_`/`seg_`/`rec_` loss variants (e.g. `deblur_nuclei`, `denoise_per_nuclei`); also `upsample_cyto3` and `upsample_nuclei` |
 | `denoise_method` | `selfcal` | Rescaling method: selfcal, dynamic, constant (selfcal: per-position recast computed in one pass and held across timepoints) |
 | `denoise_eval_mode` | `3d` | Evaluation mode: slice or 3d |
 | `denoise_norm` | `percentile` | Normalization: none, minmax, percentile |

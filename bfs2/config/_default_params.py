@@ -722,7 +722,17 @@ DEFAULT_PARAMS = [
     },
     # Denoise - Core Settings
     {"Parameter": "denoise_enabled", "Value": "False", "Stage": "denoise", "Description": "Run CP3 denoising"},
-    {"Parameter": "denoise_model", "Value": "denoise_cyto3", "Stage": "denoise", "Description": "Denoise model name"},
+    {
+        "Parameter": "denoise_model",
+        "Value": "denoise_cyto3",
+        "Stage": "denoise",
+        "Description": (
+            "Cellpose 3 restoration model: `denoise_`, `deblur_` or `oneclick_` (trained on every degradation: "
+            "noise, blur and downsampling) followed by `cyto3`, `cyto2` or `nuclei`, and for cyto2/nuclei the "
+            "`per_`/`seg_`/`rec_` loss variants (e.g. `deblur_nuclei`, `denoise_per_nuclei`); also "
+            "`upsample_cyto3` and `upsample_nuclei`"
+        ),
+    },
     {
         "Parameter": "denoise_method",
         "Value": "selfcal",
