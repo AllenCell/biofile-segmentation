@@ -1259,6 +1259,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#profiling">Profiling</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#qc">Qc</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#state">State</a>
     </li>
     </ul>
@@ -1464,6 +1466,8 @@
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#cross-project-denoise-normalisation">Cross-project denoise normalisation</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#batch-effect-qc-across-projects">Batch-effect QC across projects</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#viewing-results-in-luxar-gaussian-splats">Viewing results in luxar (Gaussian splats)</a>
     </li>
@@ -1809,35 +1813,107 @@
     <ul class="current">
     <li class="toctree-l2"><a class="reference internal" href="#requirements">Requirements</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="#opening-the-data-viewer">Opening the Data Viewer</a>
+    <li class="toctree-l2"><a class="reference internal" href="#opening-the-viewer">Opening the viewer</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#from-the-bfs2-app">From the BFS2 app</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="#using-the-dashboard">Using the dashboard</a>
+    <li class="toctree-l3"><a class="reference internal" href="#from-the-command-line">From the command line</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#comparing-projects">Comparing projects</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#the-window">The window</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#data-type-modes">Data-type modes</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#what-each-mode-shows-by-default">What each mode shows by default</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#controls-per-mode">Controls per mode</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#switching-modes">Switching modes</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#the-rail">The rail</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#data">Data</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#filters">Filters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#quality-control">Quality control</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#active-filter-chips-undo-and-filter-sets">Active-filter chips, undo and filter sets</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#chart">Chart</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#tracks-tracking-mode">Tracks (tracking mode)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#classifier">Classifier</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#charts-and-panels">Charts and panels</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#chart-types">Chart types</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#panel-types">Panel types</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#arranging-panels">Arranging panels</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#plate-map-panel">Plate map panel</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#embedding-panel">Embedding panel</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#selecting-objects-and-napari">Selecting objects and napari</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#curve-fits">Curve fits</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#fit-modes">Fit modes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#models">Models</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#reading-the-results">Reading the results</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#dose-response-and-the-plate-map">Dose-response and the plate map</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#time-course-and-per-track-fits">Time-course and per-track fits</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#results-and-exports">Results and exports</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#kpis">KPIs</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#saved-views">Saved views</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#exports">Exports</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="#how-it-works-architecture">How it works (architecture)</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="#api-reference">API reference</a>
+    <li class="toctree-l2"><a class="reference internal" href="#batch-qc">Batch QC</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#bfs2analyticstrack_data-duckdb-merge-queries">bfs2.analytics.track_data — DuckDB merge + queries</a>
+    <li class="toctree-l3"><a class="reference internal" href="#the-drawer">The drawer</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#bfs2analyticstrack_plots-pure-plotly-builders">bfs2.analytics.track_plots — pure Plotly builders</a>
+    <li class="toctree-l3"><a class="reference internal" href="#feature-groups-and-grades">Feature groups and grades</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#bfs2visualizationipc-dashboard-napari-channel">bfs2.visualization.ipc — dashboard ↔ napari channel</a>
+    <li class="toctree-l3"><a class="reference internal" href="#attribution">Attribution</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#bfs2visualizationnapari_launch-reusable-launcher">bfs2.visualization.napari_launch — reusable launcher</a>
+    <li class="toctree-l3"><a class="reference internal" href="#recommendations-and-corrections">Recommendations and corrections</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#bfs2visualizationwidgets">bfs2.visualization.widgets</a>
+    <li class="toctree-l3"><a class="reference internal" href="#batch-qc-from-the-command-line">Batch QC from the command line</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#bfs2visualizationtrack_movie-pertrack-mp4">bfs2.visualization.track_movie — per‑track MP4</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="#bfs2uidashboardapp-dash-layout-callbacks">bfs2.ui.dashboard.app — Dash layout + callbacks</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="#bfs2uidashboardlaunch-subprocess-entry-point">bfs2.ui.dashboard.launch — subprocess entry point</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="#bfs2uistreamlit_apppagesdata_viewer_panel-streamlit-launcher">bfs2.ui.streamlit_app.pages.data_viewer_panel — Streamlit launcher</a>
+    <li class="toctree-l3"><a class="reference internal" href="#where-the-files-go">Where the files go</a>
     </li>
         </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#asking-claude-about-a-view">Asking Claude about a view</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#files-the-viewer-writes">Files the viewer writes</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#known-limitations">Known limitations</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#how-it-works">How it works</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#troubleshooting">Troubleshooting</a>
     </li>
@@ -3759,460 +3835,1702 @@
           <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
             <div class="section" itemprop="articleBody">
               
-                <h1 id="data-viewer-interactive-track-analysis">Data Viewer (Interactive Track Analysis)<a class="headerlink" href="#data-viewer-interactive-track-analysis" title="Permanent link">&para;</a></h1>
-<p>The <strong>Data Viewer</strong> is a general-purpose, interactive analysis tool for exploring
-per-object/per-track results — features, tracking, and classification — and fusing
-them with the image data in napari. Cell‑cycle / mitosis classification is its first
-use case, but it graphs <strong>any</strong> numeric feature against time and colors by <strong>any</strong>
-categorical column, so it works for any pipeline output.</p>
-<p>It runs as a <strong>Plotly Dash app in its own native window</strong> (via <code>pywebview</code>), launched
-as a subprocess from the Streamlit <strong>Visualize</strong> tab. The dashboard and a napari
-viewer sit side by side: select tracks in the dashboard and the <strong>same</strong> napari
-window filters to them — no relaunch.</p>
+                <h1 id="data-viewer">Data Viewer<a class="headerlink" href="#data-viewer" title="Permanent link">&para;</a></h1>
+<p>The Data Viewer is an interactive window over a project's results tables. It joins the
+features, the tracking results and the classifier predictions into one table with one row
+per object, then lets you plot any feature, filter on any column, fit curves, map a plate,
+embed the objects in two dimensions and open the objects you pick in napari. It can also
+compare several projects and grade the batch effects between them.</p>
+<p>It is a Plotly Dash app in its own window (pywebview). If no window can be opened, the
+viewer is still served at <code>http://127.0.0.1:&lt;port&gt;</code> and works in a browser.</p>
 <hr />
 <h2 id="requirements">Requirements<a class="headerlink" href="#requirements" title="Permanent link">&para;</a></h2>
-<p>The Data Viewer is gated behind the <code>analytics</code> optional dependency group. The Windows
-installer and the <code>headless</code> extra already include it; for a manual checkout:</p>
+<p>The viewer is part of the <code>analytics</code> extra. The Windows installer and the <code>headless</code>
+extra include it. For a source checkout:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>-e<span class="w"> </span><span class="s2">".[analytics]"</span>
 </code></pre></div>
-<ul>
-<li><strong>DuckDB + PyArrow</strong> — fast, zero-copy reads of the feature/tracking/classification
-  tables (parquet, CSV, or a mix).</li>
-<li><strong>Dash + Plotly</strong> — the interactive charts and the standalone HTML export.</li>
-<li><strong>Dash Mantine Components, dash-iconify, dash-ag-grid, dash-dynamic-grid-layout</strong> — the
-  control rail, icons, data table and the draggable, resizable panel grid.</li>
-<li><strong>kaleido</strong> — PNG/SVG figure export. Without it, HTML export still works and PNG/SVG
-  report why they could not run.</li>
-<li><strong>pywebview</strong> — renders the dashboard in a native desktop window. On Linux it needs a
-  webview backend (GTK or Qt WebEngine); on Windows it uses the built‑in WebView2. If
-  <code>pywebview</code> is unavailable the dashboard still serves over <code>http://127.0.0.1:&lt;port&gt;</code>
-  and you can open it in a browser.</li>
-</ul>
-<p>The exports also use <code>imageio</code> + <code>imageio-ffmpeg</code> (already core deps) for MP4 and
-<code>matplotlib</code> for the synced plot frames.</p>
-<hr />
-<h2 id="opening-the-data-viewer">Opening the Data Viewer<a class="headerlink" href="#opening-the-data-viewer" title="Permanent link">&para;</a></h2>
-<ol>
-<li>Launch the GUI (the <strong>BFS2</strong> Start Menu shortcut, <code>bfs2-ui</code>, or <code>streamlit run BFS.py</code>;
-   see <a href="../quickstart/#1-launch-the-gui">Quick Start</a>).</li>
-<li>Go to <strong>Visualize → Napari Viewer</strong>.</li>
-<li>Select your <strong>image</strong> and <strong>mask</strong> sources in the existing multiselectors. These
-   accept legacy per‑timepoint <strong>TIF</strong> folders <em>and</em> <strong>OME‑Zarr</strong> pyramids — the
-   viewer is source‑agnostic and zarr loads faster. The Data Viewer needs only a
-   features table, so it stays available when no mask source is selected.</li>
-<li>Check <strong>“Data Viewer (interactive analysis window)”</strong>. The launcher panel appears; it
-   says whether the window is running (and on which port).</li>
-<li>Click <strong>Open Data Viewer</strong>. A native window opens with the dashboard.</li>
-<li>Re‑pick sources/scene and click <strong>Update Data Viewer</strong> to refresh the existing window;
-   <strong>Stop</strong> closes it. The window is <strong>persistent</strong> for the session and heartbeat‑guarded
-   (if you close it, the next Open relaunches it).</li>
-</ol>
-<p>If <strong>Enable Annotation Mode</strong> is on in the Visualize tab, the napari window the Data
-Viewer opens starts with the annotation interface, the custom classes, and the
-annotation file picked under <em>Load from Annotation File</em> (or a new file), so
-mis‑classified cells can be corrected from the dashboard.</p>
-<p>The results tables (<code>features/</code>, <code>tracked/</code>, <code>classification/</code>) are read from the
-project root for <strong>both</strong> TIF and zarr projects — postprocessing does not copy them
-into <code>ZarrOut/</code>, so the same data layer serves both.</p>
-<hr />
-<h2 id="using-the-dashboard">Using the dashboard<a class="headerlink" href="#using-the-dashboard" title="Permanent link">&para;</a></h2>
-<p>The dashboard has a header with a theme toggle, a collapsible control rail on the left,
-and a main area of panels: KPI cards, the main chart, a lineage tree and a paginated data
-table. Panels can be dragged and resized (<strong>Add panel</strong>, <strong>Even split</strong>, <strong>Restore
-layout</strong>). Chart, KPIs and table update together.</p>
 <table>
 <thead>
 <tr>
-<th>Rail section</th>
-<th>Controls</th>
+<th>Package</th>
+<th>Used for</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><strong>Data</strong></td>
-<td><strong>Scene</strong>, <strong>Max tracks to plot</strong>, <strong>Tracks</strong> (narrow to specific track IDs, or leave empty for all)</td>
+<td>DuckDB, PyArrow</td>
+<td>Reading and joining the tables</td>
 </tr>
 <tr>
-<td><strong>Classifier</strong></td>
-<td><strong>Prediction run</strong> (which predictions file to use), <strong>Compare classifiers</strong> (add runs to compare)</td>
+<td>Dash, Plotly, Dash Mantine Components, dash-ag-grid, dash-dynamic-grid-layout, dash-iconify</td>
+<td>The window, charts, tables and panel grid</td>
 </tr>
 <tr>
-<td><strong>Chart</strong></td>
-<td><strong>Type</strong> (<code>scatter</code>, <code>line</code>, <code>line+markers</code>, <code>trellis</code> — small multiples, one panel per track — <code>scatter3d</code>, <code>histogram</code>, <code>box</code>, <code>violin</code>, <code>bar</code>, <code>stacked_area</code>), <strong>X axis</strong> (default <code>timepoint</code>), <strong>Y (features)</strong> (one or more numeric features), <strong>Color by</strong> (any categorical column, e.g. <code>predicted_class</code>; colors are stable across reruns and exports), <strong>Facet by</strong> (for <code>trellis</code>, default <code>track_id</code>), <strong>Marker size</strong>, <strong>Trellis columns</strong>, <strong>Timelapse interval (min/frame)</strong> and <strong>X units</strong>, and <em>Grey context dots</em></td>
+<td>pywebview</td>
+<td>The native window: WebView2 on Windows, GTK or Qt WebEngine on Linux</td>
 </tr>
 <tr>
-<td><strong>Filters</strong></td>
-<td>Spatial zone (<strong>Select zone</strong>), <strong>Class</strong>, <strong>Confidence</strong>, <strong>Timepoint</strong>, numeric filters on any feature (<strong>Add numeric filter</strong>), a category filter column; <strong>Quality control</strong>: <strong>Outlier rule (× median volume)</strong> and <strong>Outlier direction</strong> (shown when a volume column exists), <strong>Min track length</strong>, <strong>QC mode</strong> (<em>Exclude</em> or <em>Show only</em>), <strong>Export outliers (CSV)</strong>, <strong>Reset filters</strong></td>
+<td>kaleido</td>
+<td>PNG and SVG export. kaleido 1.x also needs Google Chrome. Without them, HTML export still works and PNG/SVG say what is missing</td>
 </tr>
 <tr>
-<td><strong>Actions</strong></td>
-<td><strong>Visualize in napari</strong>, figure export (<strong>HTML</strong>, <strong>PNG</strong>, <strong>SVG</strong>), <strong>Export MP4 (selected track)</strong> with its <strong>FPS</strong></td>
+<td>umap-learn</td>
+<td>UMAP in the embedding panel. PCA and t-SNE come from scikit-learn</td>
+</tr>
+<tr>
+<td>pacmap (opt-in, <code>pip install bfs2[pacmap]</code>)</td>
+<td>PaCMAP in the embedding panel</td>
 </tr>
 </tbody>
 </table>
-<p><strong>Presets.</strong> Above the panels, <strong>Save preset</strong> / <strong>Load preset</strong> / <strong>Delete</strong> store named
-views (panels, layout, axes, color, binning and filters) in
-<code>&lt;project&gt;/.data_viewer/presets.json</code>; <strong>Set as default</strong> loads the current view on the
-next launch; <strong>Export to file</strong> / <strong>Import from file</strong> share a view as a <code>.json</code> file.</p>
-<p><strong>Selecting tracks → napari.</strong> On the <em>selectable</em> chart types (<code>scatter</code>, <code>line</code>,
-<code>line+markers</code>, <code>trellis</code>) every point carries its <code>track_id</code> as <code>customdata</code>.
-Click / box / lasso‑select points, then press <strong>Visualize in napari</strong>: the selected
-track IDs are written to the IPC command channel and the napari viewer filters to
-exactly those tracks. Select a different set and it re‑filters the same window.</p>
+<p>The per-track MP4 export uses <code>imageio-ffmpeg</code> and <code>matplotlib</code>, which BFS2 already installs.</p>
+<hr />
+<h2 id="opening-the-viewer">Opening the viewer<a class="headerlink" href="#opening-the-viewer" title="Permanent link">&para;</a></h2>
+<p>The viewer needs a features table under the project's <code>features/</code> folder. Tracking results
+(<code>tracked/</code>) and classifier predictions (<code>classification/</code>) are joined in when they exist.
+When a scene has several tracking runs, the newest one is used; the classifier run is picked
+in the rail.</p>
+<h3 id="from-the-bfs2-app">From the BFS2 app<a class="headerlink" href="#from-the-bfs2-app" title="Permanent link">&para;</a></h3>
+<ol>
+<li>Open <strong>Visualize → Napari Viewer</strong>.</li>
+<li>Pick the <strong>image</strong> and <strong>mask</strong> sources (TIF folders or OME-Zarr). The viewer itself only
+   needs the features table; the sources are what napari opens when you send objects to it.</li>
+<li>Tick <strong>Data Viewer (interactive analysis window)</strong> and press <strong>Open Data Viewer</strong>.</li>
+<li>After changing the sources, <strong>Update Data Viewer</strong> sends them to the open window. <strong>Stop</strong>
+   closes it.</li>
+</ol>
+<p>If <strong>Enable Annotation Mode</strong> is on, the napari window the viewer opens starts with the
+annotation interface, so misclassified cells can be corrected from the viewer.</p>
+<p>The Claude assistant presses <strong>Open Data Viewer</strong> only when your message asks for it (see
+<a href="#asking-claude-about-a-view">Asking Claude about a view</a>).</p>
+<h3 id="from-the-command-line">From the command line<a class="headerlink" href="#from-the-command-line" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>bfs<span class="w"> </span>data_viewer<span class="w"> </span><span class="s2">"D:\plates\P1"</span><span class="w">                     </span><span class="c1"># one project</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>bfs<span class="w"> </span>data_viewer<span class="w"> </span><span class="s2">"D:\plates\P1"</span><span class="w"> </span>--mode<span class="w"> </span>plate<span class="w">        </span><span class="c1"># force a view mode</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>bfs<span class="w"> </span>data_viewer<span class="w"> </span>--project_roots<span class="w"> </span><span class="s2">"D:\plates\L3;D:\plates\L6"</span><span class="w"> </span>--chain<span class="w"> </span>BROffsetCorrected_Crop
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>bfs<span class="w"> </span>data_viewer<span class="w"> </span>--workspace<span class="w"> </span>laser-series<span class="w">           </span><span class="c1"># a saved comparison</span>
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>project</code></td>
+<td>The project folder to open</td>
+</tr>
+<tr>
+<td><code>--project_roots "A;B;..."</code></td>
+<td>Several projects to compare instead (see <a href="#comparing-projects">Comparing projects</a>)</td>
+</tr>
+<tr>
+<td><code>--workspace NAME</code></td>
+<td>A saved comparison: its name, or the path of its <code>workspace.json</code></td>
+</tr>
+<tr>
+<td><code>--chain NAME</code></td>
+<td>The preprocessing chain the compared projects' feature tables are read on. Default: one every project has, non-denoised first</td>
+</tr>
+<tr>
+<td><code>--mode</code></td>
+<td><code>auto</code> (default), <code>tracking</code>, <code>timelapse</code>, <code>plate</code> or <code>single</code></td>
+</tr>
+<tr>
+<td><code>--port</code>, <code>--debug</code></td>
+<td>Serve on a fixed port; Dash dev tools and verbose logging (also <code>BFS_DV_DEBUG=1</code>)</td>
+</tr>
+</tbody>
+</table>
+<p><code>bfs data_viewer</code> passes no image or mask folders, so napari has no images to open from that
+window. Open the viewer from the Visualize page when you want the napari link, or start the
+launcher module directly with the folders:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>python<span class="w"> </span>-m<span class="w"> </span>bfs2.ui.dashboard.launch<span class="w"> </span>--project-root<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">    </span>--image-dirs<span class="w"> </span>/path/to/images<span class="w"> </span>--mask-dirs<span class="w"> </span>/path/to/masks<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">    </span>--source-type<span class="w"> </span>tif<span class="w"> </span>--session-id<span class="w"> </span>dev
+</code></pre></div>
+<h3 id="comparing-projects">Comparing projects<a class="headerlink" href="#comparing-projects" title="Permanent link">&para;</a></h3>
+<p>Several projects, for example one plate imaged at four laser powers, open in one window as
+one table with a <code>dataset_id</code> column.</p>
+<ul>
+<li><strong>From the app:</strong> under the launcher, turn on <strong>Compare projects</strong>, set the <strong>Folder holding
+  the projects</strong>, pick two or more <strong>Projects</strong> and a <strong>Features chain</strong> they all have, then
+  press <strong>Open comparison</strong>. <strong>Update comparison</strong> sends another set to the open window
+  without restarting it.</li>
+<li><strong>From the command line:</strong> <code>bfs data_viewer --project_roots "A;B;C"</code>, or
+  <code>--workspace &lt;name&gt;</code> for a set saved from the Batch QC drawer.</li>
+</ul>
+<p>In a comparison:</p>
+<ul>
+<li>The rail gains a <strong>Projects</strong> section. Untick a project to leave it out of every view; an
+  empty selection means every project.</li>
+<li>Scenes are listed as <code>&lt;project&gt; :: S0</code>, and the charts open coloured by <strong>Dataset</strong>.</li>
+<li>A napari push opens the scene's own project, in a napari session per project. A double-click
+  or <strong>Show in napari</strong> under All scenes opens the project and scene of the point clicked.</li>
+<li>The <strong>Batch QC</strong> drawer opens on the compared projects.</li>
+<li>The plate-map editor is hidden.</li>
+</ul>
+<p>The window keeps its presets, logs and exports in its own folder:
+<code>~/.bfs2/data_viewer/workspaces/compare-&lt;id&gt;/</code>, or <code>~/.bfs2/data_viewer/workspaces/&lt;name&gt;/</code> for
+a saved workspace. CSV feature tables are read through parquet copies under
+<code>~/.bfs2/cache/data_viewer/batch_qc</code>. Nothing else is written into a compared project, except
+that opening napari on one of its scenes writes the napari link folder (<code>.napari_ipc/</code>) there,
+as a single-project viewer does.</p>
+<hr />
+<h2 id="the-window">The window<a class="headerlink" href="#the-window" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>What it holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Header</td>
+<td>The view-mode select, <strong>Views &amp; export</strong>, <strong>Batch QC</strong>, <strong>Ask Claude</strong>, a live badge and the light/dark switch. The subtitle names the mode and the data, e.g. <code>Plate / endpoint · 3D · 25 scenes · 9,815 objects</code></td>
+</tr>
+<tr>
+<td>KPI strip</td>
+<td>The key numbers of the current mode, over the filtered objects (<a href="#kpis">KPIs</a>)</td>
+</tr>
+<tr>
+<td>Filter chips</td>
+<td><code>N of M objects · k hidden</code>, one chip per active filter, Undo, Redo and <strong>Filter sets</strong> (<a href="#active-filter-chips-undo-and-filter-sets">chips</a>)</td>
+</tr>
+<tr>
+<td>Rail (left)</td>
+<td>Data, Filters, Quality control, Chart, Tracks, Classifier and Advanced sections. The burger icon collapses it; <strong>Advanced → Rail width</strong> or the drag handle on its edge resizes it</td>
+</tr>
+<tr>
+<td>Panel grid</td>
+<td>The main chart and any extra panels (<a href="#charts-and-panels">Charts and panels</a>)</td>
+</tr>
+<tr>
+<td>Curve fit card</td>
+<td>Under the grid (<a href="#curve-fits">Curve fits</a>)</td>
+</tr>
+</tbody>
+</table>
+<p>Every view (main chart, extra panels, tables, KPIs, chips) reads the same filter state, so a
+filter change redraws each view once.</p>
+<hr />
+<h2 id="data-type-modes">Data-type modes<a class="headerlink" href="#data-type-modes" title="Permanent link">&para;</a></h2>
+<p>The viewer picks a mode from the data, looking at every scene:</p>
+<table>
+<thead>
+<tr>
+<th>Order</th>
+<th>Condition</th>
+<th>Mode</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>Tracking results in any scene and more than one timepoint</td>
+<td><strong>Tracking timelapse</strong></td>
+</tr>
+<tr>
+<td>2</td>
+<td>More than one timepoint</td>
+<td><strong>Timelapse (untracked)</strong></td>
+</tr>
+<tr>
+<td>3</td>
+<td>More than one scene, or well metadata</td>
+<td><strong>Plate / endpoint</strong></td>
+</tr>
+<tr>
+<td>4</td>
+<td>Otherwise</td>
+<td><strong>Single sample</strong></td>
+</tr>
+</tbody>
+</table>
+<p>2D or 3D is taken from the data separately and shown beside the mode.</p>
+<h3 id="what-each-mode-shows-by-default">What each mode shows by default<a class="headerlink" href="#what-each-mode-shows-by-default" title="Permanent link">&para;</a></h3>
+<p>Y is the size column (volume in 3D, area in 2D) unless you pick another feature.</p>
+<table>
+<thead>
+<tr>
+<th>Mode</th>
+<th>Default view</th>
+<th>Scene</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Tracking</td>
+<td>Line chart of Y over time, one line per track, coloured by class when a classifier ran; the lineage tree; a second line panel</td>
+<td>One scene</td>
+</tr>
+<tr>
+<td>Timelapse</td>
+<td>Class fractions over time (stacked area), or a box of Y per timepoint without classes; a histogram of Y; a table</td>
+<td>One scene; <strong>All scenes</strong> offered</td>
+</tr>
+<tr>
+<td>Plate</td>
+<td>Box of Y per well or group; the plate map; class fractions per group (a bar of mean Y without classes); a table</td>
+<td><strong>All scenes</strong> when there are several</td>
+</tr>
+<tr>
+<td>Plate with doses</td>
+<td>The dose-response chart of median Y per well beside a plate map of the same median; the fit card in Dose-response mode. Used when a <code>Metadata_*</code> column is named like a dose (<code>conc</code>, <code>dose</code>)</td>
+<td><strong>All scenes</strong> when there are several</td>
+</tr>
+<tr>
+<td>Single</td>
+<td>Scatter of another feature against Y; a histogram of Y; the 3D objects (3D only); a table</td>
+<td>The scene picker is hidden</td>
+</tr>
+</tbody>
+</table>
+<h3 id="controls-per-mode">Controls per mode<a class="headerlink" href="#controls-per-mode" title="Permanent link">&para;</a></h3>
+<p>The rail shows only the controls the mode and the data can use.</p>
+<table>
+<thead>
+<tr>
+<th>Control</th>
+<th>Shown in</th>
+<th>Also needs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Scene</td>
+<td>Tracking, Timelapse, Plate</td>
+<td></td>
+</tr>
+<tr>
+<td>Max tracks, Tracks, Trellis columns, Min track length, MP4 export</td>
+<td>Tracking</td>
+<td>Tracking results</td>
+</tr>
+<tr>
+<td>Timelapse interval, X units, Timepoint filter</td>
+<td>Tracking, Timelapse</td>
+<td>More than one timepoint</td>
+</tr>
+<tr>
+<td>Nearest neighbours, 3D mode, 3D timepoint, grey context dots, zone</td>
+<td>Tracking</td>
+<td>3D data</td>
+</tr>
+<tr>
+<td>Class, Confidence</td>
+<td>All modes</td>
+<td>Predictions; confidence values</td>
+</tr>
+<tr>
+<td>Size outlier rule</td>
+<td>All modes</td>
+<td>A size column</td>
+</tr>
+<tr>
+<td>Classifier, Compare classifiers</td>
+<td>All modes</td>
+<td>Prediction runs on disk</td>
+</tr>
+<tr>
+<td>KPI settings (positivity, controls, Z′)</td>
+<td>Timelapse, Plate, Single</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3 id="switching-modes">Switching modes<a class="headerlink" href="#switching-modes" title="Permanent link">&para;</a></h3>
+<p>The header select lists <strong>Auto</strong> first, e.g. <code>Auto (Plate · 3D)</code>, then each mode. A mode the data
+cannot fill is listed disabled with the reason, e.g. <code>Tracking timelapse — no tracking
+results</code>. Picking a mode applies its default view (or your saved default for that mode) and is
+remembered for the project in <code>.data_viewer/viewer_settings.json</code>; <strong>Auto</strong> clears it. The
+<code>--mode</code> launch option overrides both for that launch.</p>
+<p>A saved view opened in another mode is adapted, and a notice says what changed, for example
+<code>Adapted preset 'qc' (saved in Tracking timelapse mode): removed Lineage; line → scatter</code>.
+Controls the mode hides are dropped, so a hidden filter never narrows the data.</p>
+<hr />
+<h2 id="the-rail">The rail<a class="headerlink" href="#the-rail" title="Permanent link">&para;</a></h2>
+<h3 id="data">Data<a class="headerlink" href="#data" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Scene</strong>: one scene, or <strong>All scenes</strong> in the timelapse and plate modes.</li>
+<li><strong>Visualize in napari</strong>: sends the selected tracks or object to napari. It is disabled under
+  All scenes, because napari shows one scene at a time.</li>
+<li><strong>Edit plate map…</strong>: the plate-map editor (<a href="#dose-response-and-the-plate-map">Dose-response</a>),
+  in the plate, single-sample and untracked timelapse modes. Tracking mode and a comparison hide it.</li>
+</ul>
+<p>In a comparison, a <strong>Projects</strong> section comes first: the projects every view includes.</p>
+<h3 id="filters">Filters<a class="headerlink" href="#filters" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Filter</th>
+<th>Behaviour</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Class</td>
+<td>Keeps the picked classes; empty keeps every class</td>
+</tr>
+<tr>
+<td>Confidence</td>
+<td>Keeps objects whose classifier confidence lies in the range</td>
+</tr>
+<tr>
+<td>Timepoint</td>
+<td>A range of whole timepoints</td>
+</tr>
+<tr>
+<td>Feature filter rows</td>
+<td>One numeric column each; see below</td>
+</tr>
+<tr>
+<td>Category filter rows</td>
+<td>A column and the values to keep, or with <strong>Exclude these values</strong>, to drop</td>
+</tr>
+</tbody>
+</table>
+<p>All filters combine with AND. Several category rows, and the class picker, combine with each
+other the same way. <strong>Reset filters</strong> clears every filter, QC rule and selection.</p>
+<p><strong>Feature filter rows.</strong> <strong>Add feature filter</strong> opens the feature browser; the feature you
+pick becomes a row with:</p>
+<ul>
+<li><strong>Min</strong> and <strong>Max</strong> boxes. Typed values are exact; a blank box is an open bound.</li>
+<li>Percentile presets <strong>All</strong>, <strong>1–99</strong>, <strong>IQR</strong>, <code>&gt;p95</code> and <code>&lt;p5</code>. Percentiles are
+  computed over the whole project, so a preset means the same cut whatever scene or class is
+  shown.</li>
+<li>A 30-bin histogram of the column over the objects the other filters keep, with the whole
+  project as a faint outline and the kept range shaded. Drag across it to set the range.
+  <strong>Log</strong> switches the axis for columns with only positive values.</li>
+<li><strong>Include missing (n)</strong>, <strong>Invert</strong> and a remove button.</li>
+<li>A footer: <code>Keeps 4,132 of 9,815 (42.1%)</code>, or <code>Full range · not filtering</code>.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Row state</th>
+<th>Objects missing the feature</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Full range (whatever the toggles)</td>
+<td>Kept: the row adds no filter</td>
+</tr>
+<tr>
+<td>Narrowed</td>
+<td>Hidden, unless <strong>Include missing</strong> is on</td>
+</tr>
+<tr>
+<td>Narrowed and <strong>Invert</strong></td>
+<td>Values outside the range are kept; missing values still follow <strong>Include missing</strong></td>
+</tr>
+</tbody>
+</table>
+<p>When the table has a column flagging merged objects, a row for it is open at launch. It
+filters nothing until you narrow it.</p>
+<p><strong>Feature browser.</strong> The <strong>Browse</strong> buttons beside X axis, Y and Color by, and <strong>Add feature
+filter</strong>, open the same browser:</p>
+<ul>
+<li>Features are grouped by compartment, channel and family, with short names. The shared
+  preprocessing-chain suffix is not shown; the full column name is the tooltip.</li>
+<li>Search matches every word, e.g. <code>nuc mean C1</code> finds the mean intensities of the C1 nuclei.
+  Arrow keys move, Enter picks, Escape closes.</li>
+<li><strong>All</strong>, <strong>Favourites</strong> (starred) and <strong>Recent</strong>. Stars and recent picks are kept in the
+  browser, per picker.</li>
+<li>Browse beside X and Color by sets the pick; beside Y it adds the pick.</li>
+</ul>
+<h3 id="quality-control">Quality control<a class="headerlink" href="#quality-control" title="Permanent link">&para;</a></h3>
+<p>The QC rules flag objects; the <strong>QC mode</strong> decides what happens to the flagged ones. The
+section title shows a badge with the active rules.</p>
+<table>
+<thead>
+<tr>
+<th>Rule</th>
+<th>Flags</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Size outlier rule</td>
+<td>Objects whose size (volume, or area in 2D) is above the outlier factor × the median (<strong>Above</strong>), below median ÷ factor (<strong>Below</strong>) or either (<strong>Both</strong>). The median is taken over the objects the other filters keep</td>
+<td><strong>Off</strong>; factor 2.5 (1.5–10)</td>
+</tr>
+<tr>
+<td>Min track length (tracking mode)</td>
+<td>Objects of tracks with fewer timepoints than the minimum</td>
+<td>1 (off)</td>
+</tr>
+<tr>
+<td>Edge objects</td>
+<td>Objects whose bounding box touches the image border. Shown only when the table has <code>gpu_bbox_*</code> columns. The border is 0 and the largest box coordinate any object reaches; an axis on which no object starts at 0 (a cropped volume) flags nothing</td>
+<td>Off</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>QC mode</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Hide flagged</strong> (default)</td>
+<td>Hides every flagged object</td>
+</tr>
+<tr>
+<td><strong>Show only flagged</strong></td>
+<td>Shows only flagged objects; with several rules, the objects any rule flags</td>
+</tr>
+</tbody>
+</table>
+<p>An object a rule cannot judge (no size value, no track) is never flagged.
+<strong>Export outliers (CSV)</strong> writes the short tracks and the flagged rows as two timestamped CSV
+files.</p>
+<h3 id="active-filter-chips-undo-and-filter-sets">Active-filter chips, undo and filter sets<a class="headerlink" href="#active-filter-chips-undo-and-filter-sets" title="Permanent link">&para;</a></h3>
+<p>The row above the grid reads <code>N of M objects · k hidden</code> and shows one chip per active
+filter, QC rule and selection. Each chip shows how many objects that filter alone removes
+given the others (<code>Class: apoptotic −7,674</code>). The <strong>×</strong> on a chip removes just that filter.
+The scene chip appears only where <strong>All scenes</strong> is offered, and its <strong>×</strong> selects All scenes.</p>
+<ul>
+<li><strong>Undo</strong> and <strong>Redo</strong> walk the last 50 filter states. There is no keyboard shortcut.</li>
+<li><strong>Filter sets</strong> saves the current filters under a name, applies a saved set or deletes one.
+  Sets are stored per project in <code>.data_viewer/filter_sets.json</code>. A set restores the filters
+  only, not the scene, the selected tracks or the layout. Filters on columns or classes the
+  project lacks are skipped with a note.</li>
+</ul>
+<h3 id="chart">Chart<a class="headerlink" href="#chart" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Control</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Type</td>
+<td>The chart types of the current mode (<a href="#chart-types">Chart types</a>)</td>
+</tr>
+<tr>
+<td>X axis, Y (features), Color by</td>
+<td>Y takes several features. Each has a <strong>Browse</strong> button</td>
+</tr>
+<tr>
+<td>Facet by</td>
+<td>For trellis charts, default <code>track_id</code></td>
+</tr>
+<tr>
+<td>Marker size</td>
+<td>2–20</td>
+</tr>
+<tr>
+<td>Trellis columns</td>
+<td>Fixed columns; extra facets add rows</td>
+</tr>
+<tr>
+<td>Timelapse interval (min/frame), X units</td>
+<td><strong>Minutes</strong> or <strong>Hours</strong> scale the time axis by the interval and put fit rates in those units. The interval starts at the project's recorded <code>frame_interval_min</code>, or 1 when none is recorded</td>
+</tr>
+<tr>
+<td>Export chart</td>
+<td><strong>HTML</strong>, <strong>PNG</strong>, <strong>SVG</strong> of the main chart</td>
+</tr>
+</tbody>
+</table>
+<h3 id="tracks-tracking-mode">Tracks (tracking mode)<a class="headerlink" href="#tracks-tracking-mode" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Max tracks to plot</strong> (default 50) caps the line traces and trellis facets.</li>
+<li><strong>Tracks</strong> isolates one or more tracks by id.</li>
+<li><strong>± N nearest neighbours → Add</strong> adds the tracks spatially nearest to the selection.</li>
+<li><strong>3D mode</strong>: <strong>Trajectory</strong> (a path per track), <strong>Mean</strong> (one point per track) or <strong>Time</strong>
+  (objects at the <strong>3D timepoint</strong>, with a play switch).</li>
+<li><strong>Unselected centroids (3D)</strong>: grey context dots behind the selection.</li>
+<li><strong>Zone X/Y/Z → Select zone</strong>: selects the tracks inside a 3D box. 3D charts have no box or
+  lasso selection.</li>
+<li><strong>Export MP4 (selected track)</strong>: a cropped xy/xz/yz projection movie that follows one track,
+  beside its feature plot with a moving playhead. <strong>FPS</strong> 1–60, default 7; at most 600 frames.</li>
+</ul>
+<h3 id="classifier">Classifier<a class="headerlink" href="#classifier" title="Permanent link">&para;</a></h3>
+<p><strong>Classifier</strong> picks the prediction run behind <code>predicted_class</code> and <code>confidence</code> (newest
+first; the tooltip shows its folder). <strong>Compare classifiers</strong> joins other runs as extra class
+columns, so panels can be coloured by each.</p>
+<hr />
+<h2 id="charts-and-panels">Charts and panels<a class="headerlink" href="#charts-and-panels" title="Permanent link">&para;</a></h2>
+<h3 id="chart-types">Chart types<a class="headerlink" href="#chart-types" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Type</th>
+<th>Shows</th>
+<th>Modes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>scatter</td>
+<td>Any feature against another; a point per object</td>
+<td>All</td>
+</tr>
+<tr>
+<td>line, line+markers</td>
+<td>Y over time, a line per track</td>
+<td>Tracking</td>
+</tr>
+<tr>
+<td>trellis</td>
+<td>One small chart per track (or per facet value)</td>
+<td>Tracking</td>
+</tr>
+<tr>
+<td>scatter3d</td>
+<td>Object centroids or track paths in 3D</td>
+<td>All, on 3D data</td>
+</tr>
+<tr>
+<td>histogram</td>
+<td>Distribution of Y</td>
+<td>All</td>
+</tr>
+<tr>
+<td>box, violin</td>
+<td>Y per group (class, well, timepoint)</td>
+<td>All</td>
+</tr>
+<tr>
+<td>bar</td>
+<td>Mean Y per group</td>
+<td>All</td>
+</tr>
+<tr>
+<td>stacked_area</td>
+<td>Class fractions per timepoint or group</td>
+<td>Tracking, Timelapse, Plate; needs a classifier run or a category column</td>
+</tr>
+<tr>
+<td>population</td>
+<td>Untracked dynamics: per frame, the median Y with its interquartile band and the objects per frame on a right-hand axis; without a Y, objects per frame. Up to 12 coloured groups</td>
+<td>Tracking, Timelapse (main chart only)</td>
+</tr>
+<tr>
+<td>dose_response</td>
+<td>Per-well median Y against a log dose axis (<a href="#dose-response-and-the-plate-map">Dose-response</a>)</td>
+<td>Plate (main chart only); needs a dose column</td>
+</tr>
+</tbody>
+</table>
+<p>A type the data cannot feed is listed disabled with the reason, e.g. <code>stacked_area (needs a
+classifier run or a category column)</code>. Changing the type keeps valid axes and adjusts the
+others: line charts force X to <code>timepoint</code>, box and bar charts take a grouping X.</p>
+<p>Untracked scatters plot at most 20,000 objects; the badge says when the cap applies. The KPIs,
+filters and exports always count every object. Histograms, box plots and violins are computed
+in the data store and sent as summaries, so large tables draw quickly; a violin of a large
+group is drawn from a sample whose quartiles equal the full group's, and its hover says so.</p>
+<h3 id="panel-types">Panel types<a class="headerlink" href="#panel-types" title="Permanent link">&para;</a></h3>
+<p><strong>Add panel</strong> adds any chart type of the mode, plus:</p>
+<table>
+<thead>
+<tr>
+<th>Panel</th>
+<th>Shows</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>lineage</td>
+<td>The lineage tree of the scene: <strong>Parent → daughters</strong> or <strong>Full tree</strong>, <strong>Reset zoom</strong>, <strong>Clear lineage</strong>, and <strong>Export QC</strong> (a lineage QC report in <code>lineage_qc/</code>, JSON, Markdown, CSV and SVG; <strong>True IoU</strong> reads the masks). Tracking only</td>
+</tr>
+<tr>
+<td>table</td>
+<td>The filtered objects: <code>first 500 of 80,023 objects</code>, rows per page, <strong>Loaded rows</strong> (CSV of the loaded rows, in the browser) and <strong>All rows</strong> (every filtered row with the table's columns, written server-side)</td>
+</tr>
+<tr>
+<td>plate_map</td>
+<td>One tile per well (<a href="#plate-map-panel">Plate map panel</a>). Timelapse and Plate</td>
+</tr>
+<tr>
+<td>embedding</td>
+<td>A 2D map of the objects (<a href="#embedding-panel">Embedding panel</a>). All modes</td>
+</tr>
+</tbody>
+</table>
+<h3 id="arranging-panels">Arranging panels<a class="headerlink" href="#arranging-panels" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Drag a panel by its header and resize it from its corner. <strong>Even split</strong> evens the grid. The
+  maximize control fills the grid with one panel; <strong>Restore layout</strong> undoes it.</li>
+<li>Right-click a panel for the hovered point's details (track, timepoint, class, value, scene,
+  object) and its <strong>Panel config</strong>: chart type, X, Y, Color by and binning for that panel only.
+  <strong>Follow rail</strong> makes the panel follow the rail's axes again.</li>
+</ul>
+<h3 id="plate-map-panel">Plate map panel<a class="headerlink" href="#plate-map-panel" title="Permanent link">&para;</a></h3>
+<p>The plate is laid out from <code>Metadata_Well</code> (any format from 6 to 1,536 wells), or as a scene
+grid when the project has no well metadata. Each tile is one statistic, aggregated object →
+site (scene) → well:</p>
+<table>
+<thead>
+<tr>
+<th>Statistic</th>
+<th>Tile value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Objects</td>
+<td>Objects per well</td>
+</tr>
+<tr>
+<td>Median, Mean</td>
+<td>Median or mean of a feature over the well's site values</td>
+</tr>
+<tr>
+<td>CV % (within site)</td>
+<td>Median over the well's sites of the within-site CV</td>
+</tr>
+<tr>
+<td>Class %</td>
+<td>Share of classified objects in one class</td>
+</tr>
+<tr>
+<td>Positive %</td>
+<td>Share of objects above a typed threshold, or the 90th percentile of the shown objects when left blank</td>
+</tr>
+</tbody>
+</table>
+<p>Hovering a tile shows its object and site counts and its robust z across the plate. Tiles at
+or above <strong>Outline outliers at |robust z| ≥</strong> (default 3) are outlined. The colour-scale menu
+picks the scale, reverses it and clips it to the 2–98th percentile.</p>
+<p>Clicking a tile selects its scene in the rail; clicking it again returns to All scenes. The map
+always covers the whole plate: the scene and track filters do not apply to it, every other
+filter does.</p>
+<h3 id="embedding-panel">Embedding panel<a class="headerlink" href="#embedding-panel" title="Permanent link">&para;</a></h3>
+<p>The panel embeds objects in 2D with <strong>PCA</strong>, <strong>UMAP</strong>, <strong>PaCMAP</strong> or <strong>t-SNE</strong>. A method whose
+library is missing is disabled with the install hint.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Options</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Features</td>
+<td><strong>All numeric</strong>, <strong>Families</strong> (feature families) or <strong>Custom</strong></td>
+</tr>
+<tr>
+<td>Scope</td>
+<td><strong>All scenes</strong> or <strong>Current scene</strong>. A tracked project with several scenes opens on the current scene</td>
+</tr>
+<tr>
+<td>Unit</td>
+<td><strong>Object</strong>; <strong>Track (median per track)</strong> on tracked projects; <strong>Site (median per scene)</strong> with several scenes</td>
+</tr>
+<tr>
+<td>Max objects</td>
+<td>The sample cap: PCA 1,000,000; UMAP 100,000 (up to 500,000); PaCMAP 50,000 (up to 200,000); t-SNE 20,000 (up to 50,000)</td>
+</tr>
+<tr>
+<td>Colour by</td>
+<td>Any category; the predicted class by default</td>
+</tr>
+<tr>
+<td>Neighbours, Min dist (UMAP); Perplexity (t-SNE)</td>
+<td>15, 0.1; 30</td>
+</tr>
+<tr>
+<td>Balance feature categories</td>
+<td>On: each feature is weighted so that a large family (e.g. 84 Zernike moments) counts like one category</td>
+</tr>
+<tr>
+<td>Deterministic layout (slower)</td>
+<td>Seeds UMAP; seeding makes it single-threaded</td>
+</tr>
+<tr>
+<td>Hide filtered-out points, Embed filtered objects only</td>
+<td>See below</td>
+</tr>
+</tbody>
+</table>
+<p>Before embedding, features are scaled to robust z (median and MAD) clipped at ±5, features
+correlated above |r| = 0.9 with a kept feature are dropped, and the nonlinear methods start
+from the first 50 principal components. Identifiers, positions and tracking statistics (except
+with the Track unit) are left out. The <strong>Features</strong> tab lists what was kept and dropped, and why.
+<strong>Variance</strong> is the scree plot; <strong>Loadings</strong> shows the top loadings of a component and the
+share of each feature category.</p>
+<p>PCA computes as soon as the panel opens. The other methods start on <strong>Compute</strong>, show their
+progress, and run off the window so it stays usable. The first UMAP or PaCMAP in a session
+compiles first (about 20–30 s). Maps are cached in <code>.data_viewer/cache/embeddings/</code> (a
+per-user folder when the project is read-only) and reused at once.</p>
+<p>Filters never recompute the map. Objects the filters exclude turn grey, or disappear with
+<strong>Hide filtered-out points</strong>. To embed only the filtered objects, tick <strong>Embed filtered
+objects only</strong>.</p>
+<p>A box or lasso on the map selects objects (<a href="#selecting-objects-and-napari">Selecting objects</a>).
+<strong>Export selection CSV</strong> downloads them, <strong>Clear selection</strong> clears the selection the map
+made, and clicking one point enables <strong>Show in napari</strong>.</p>
+<hr />
+<h2 id="selecting-objects-and-napari">Selecting objects and napari<a class="headerlink" href="#selecting-objects-and-napari" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Gesture</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Box or lasso on a 2D chart, an extra chart panel or the embedding map</td>
+<td>Selects those objects: a chip <code>Selection: n objects · &lt;source&gt;</code> appears and the views show only those objects. On tracked data the tracks are also set in <strong>Tracks</strong></td>
+</tr>
+<tr>
+<td>Click a point</td>
+<td>Isolates that track (tracked data); napari is not opened</td>
+</tr>
+<tr>
+<td>Double-click a point</td>
+<td>Focuses napari: on the track (tracked data), or on the object's label, centred and zoomed (untracked data, 3D charts included). Under All scenes it opens the point's own scene</td>
+</tr>
+<tr>
+<td><strong>Visualize in napari</strong></td>
+<td>Sends the selected tracks, or the single selected untracked object</td>
+</tr>
+<tr>
+<td>Embedding map: click a point, then <strong>Show in napari</strong></td>
+<td>Focuses that object; works under All scenes because the point carries its scene</td>
+</tr>
+<tr>
+<td>Double-click a track in napari</td>
+<td>Selects it in the viewer</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>A selection keeps at most 10,000 objects; a notice says when it was capped, and the chip
+  counts every object drawn round (<code>10,000 of 69,438 objects (capped)</code>).</li>
+<li>napari shows one scene at a time. Under <strong>All scenes</strong> the napari button is disabled, and a
+  double-click opens the scene of the point clicked; a point that names no scene (a 3D track
+  centroid) asks you to pick a scene first.</li>
+<li>The selection chip's <strong>×</strong> clears the selection.</li>
+<li>One napari window is reused per viewer session.</li>
+</ul>
+<hr />
+<h2 id="curve-fits">Curve fits<a class="headerlink" href="#curve-fits" title="Permanent link">&para;</a></h2>
+<p>The curve-fit card under the grid fits models to the data on screen. Every chosen model is
+fitted, the eligible ones are ranked by AICc, and the best one per group is drawn solid (others
+dashed, LOWESS dotted) with confidence bands in the group's colour.</p>
+<h3 id="fit-modes">Fit modes<a class="headerlink" href="#fit-modes" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Mode</th>
+<th>Fits</th>
+<th>Use for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Selection</strong></td>
+<td>The box- or lasso-selected points of the main chart (scatter, line, line+markers, trellis), or <strong>All filtered objects</strong> of the chart's scene (up to 100,000). <strong>Reduce</strong>: each point, count, median or mean Y per X. <strong>Groups</strong>: pooled, or one fit per Color-by value (up to 100 groups)</td>
+<td>Relations between two features; trends in a selection</td>
+</tr>
+<tr>
+<td><strong>Dose-response</strong></td>
+<td>Per-well readouts over every scene against dose, one curve per compound</td>
+<td>EC50/IC50 on a dosed plate</td>
+</tr>
+<tr>
+<td><strong>Time course</strong></td>
+<td>Growth models on objects or median Y per frame, or one model per track</td>
+<td>Growth rates, doubling times, per-track slopes</td>
+</tr>
+</tbody>
+</table>
+<p>The card follows the chart: it switches to Dose-response on a dose-response chart, to Time
+course on a chart over time, and to Selection otherwise, unless you picked a mode by hand.
+Dose-response needs a dose column; Time course needs more than one timepoint.</p>
+<p>A Selection fit belongs to its view: changing the scene, chart type, X, Y, filters or
+classifier run (or, for per-group fits, the Color by column) clears it. A dose-response fit
+spans every scene. A time-course fit is drawn on charts over time.</p>
+<h3 id="models">Models<a class="headerlink" href="#models" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Model</th>
+<th>Equation</th>
+<th>When to use it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>No effect (constant)</td>
+<td>y = c</td>
+<td>The null model every curve is tested against</td>
+</tr>
+<tr>
+<td>Linear</td>
+<td>y = intercept + slope·x</td>
+<td>A steady change; the slope is in Y units per X unit</td>
+</tr>
+<tr>
+<td>Polynomial (2nd, 3rd order)</td>
+<td>y = c0 + c1·x + c2·x² (+ c3·x³)</td>
+<td>A curved trend with no mechanism behind it</td>
+</tr>
+<tr>
+<td>Power law</td>
+<td>y = a·x^b</td>
+<td>Scaling between two sizes (x &gt; 0)</td>
+</tr>
+<tr>
+<td>Log-linear</td>
+<td>y = a + b·log10(x)</td>
+<td>A change per tenfold step of x (x &gt; 0)</td>
+</tr>
+<tr>
+<td>Exponential</td>
+<td>y = a·exp(k·(x − x0))</td>
+<td>Unchecked growth or decay; gives the doubling or half time ln2/|k|</td>
+</tr>
+<tr>
+<td>Exponential to plateau</td>
+<td>y = plateau − (plateau − y0)·exp(−k·(x − x0))</td>
+<td>Recovery or saturation towards a level</td>
+</tr>
+<tr>
+<td>Michaelis-Menten (Emax)</td>
+<td>y = vmax·x/(km + x)</td>
+<td>A saturating response on a linear dose</td>
+</tr>
+<tr>
+<td>4PL (Hill)</td>
+<td>y = bottom + (top − bottom)/(1 + 10^((logEC50 − log10 x)·hill))</td>
+<td>The standard dose-response on log dose</td>
+</tr>
+<tr>
+<td>3PL (Hill slope ±1)</td>
+<td>4PL with the slope fixed at ±1</td>
+<td>Dose-response with few doses</td>
+</tr>
+<tr>
+<td>5PL (asymmetric Hill)</td>
+<td>4PL with an asymmetry term</td>
+<td>Asymmetric dose-response; needs at least 7 doses</td>
+</tr>
+<tr>
+<td>Boltzmann sigmoid</td>
+<td>y = bottom + (top − bottom)/(1 + exp((v50 − x)/slope))</td>
+<td>A sigmoid on a linear x axis (not a dilution series)</td>
+</tr>
+<tr>
+<td>Logistic growth</td>
+<td>y = K/(1 + ((K − n0)/n0)·exp(−r·(t − t0)))</td>
+<td>Growth that levels off at a capacity K</td>
+</tr>
+<tr>
+<td>Gompertz growth (Zwietering)</td>
+<td>y = A·exp(−exp(mu·e/A·(lag − t) + 1))</td>
+<td>Growth with a lag phase: maximum rate mu, lag</td>
+</tr>
+<tr>
+<td>LOWESS smoother</td>
+<td>(no equation)</td>
+<td>A trend without a model; not ranked</td>
+</tr>
+</tbody>
+</table>
+<p>Each mode starts from its own set: Selection linear, polynomial 2nd and LOWESS; Dose-response
+constant, 4PL and 3PL; Time course constant, linear, exponential, logistic and Gompertz. A
+model list you changed by hand is kept when the mode changes.</p>
+<table>
+<thead>
+<tr>
+<th>Switch</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Best by AICc only</td>
+<td>Draws only the best model of each group</td>
+</tr>
+<tr>
+<td>CI bands</td>
+<td>The curve's confidence band</td>
+</tr>
+<tr>
+<td>Residuals</td>
+<td>A residual plot</td>
+</tr>
+<tr>
+<td>Robust</td>
+<td>A robust (soft-L1) fit that down-weights outliers</td>
+</tr>
+<tr>
+<td>Exclude outliers</td>
+<td>Drops points with |robust z| &gt; 3 and refits</td>
+</tr>
+<tr>
+<td>Wald CI / Bootstrap CI</td>
+<td>Bootstrap resamples the points (wells in dose-response); used up to 24 fits, Wald above</td>
+</tr>
+</tbody>
+</table>
+<h3 id="reading-the-results">Reading the results<a class="headerlink" href="#reading-the-results" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Ranking.</strong> Only eligible fits are ranked: converged, at least k + 3 points and k + 1
+  distinct x values for k parameters. <strong>ΔAICc</strong> is the distance from the best model and
+  <strong>Weight</strong> its Akaike weight. When models are within 2 AICc, the one with fewer parameters
+  is chosen and flagged <code>indistinguishable</code>.</li>
+<li><strong>p(effect)</strong> is an F-test of the model against the constant. Above 0.05 the fit is
+  flagged <code>no_dose_effect</code> and no EC value is reported.</li>
+<li><strong>EC50</strong> comes with an asymmetric confidence interval. With molar doses, pEC50 is reported
+  too.</li>
+</ul>
+<p>The results table lists, per group and model: n, the headline value (EC50, rate, slope), every
+parameter with its CI and unit, R², AICc, ΔAICc, weight, p(effect) and the flags (hover a flag
+for its sentence). The best model is starred.</p>
+<table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>zero_dose_used_as_asymptote</code></td>
+<td>Vehicle (dose 0) points were used as the zero-dose plateau</td>
+</tr>
+<tr>
+<td><code>zero_dose_excluded</code></td>
+<td>Dose-0 points were left out: the model needs x &gt; 0, or the vehicle plateau is switched off</td>
+</tr>
+<tr>
+<td><code>x_out_of_domain</code></td>
+<td>Points with negative x were left out</td>
+</tr>
+<tr>
+<td><code>ec50_extrapolated</code></td>
+<td>The EC50 lies outside the tested doses</td>
+</tr>
+<tr>
+<td><code>ec50_ambiguous</code></td>
+<td>The EC50's CI is wider than the dose range, or could not be estimated</td>
+</tr>
+<tr>
+<td><code>param_at_bound</code></td>
+<td>A parameter stopped at the edge of its range: the data do not pin it down</td>
+</tr>
+<tr>
+<td><code>plateau_not_reached</code></td>
+<td>The data reach less than 90% of the fitted plateau</td>
+</tr>
+<tr>
+<td><code>step_like_hill</code></td>
+<td>Hill slope steeper than ±5: often too few doses near the EC50, or a batch step between doses</td>
+</tr>
+<tr>
+<td><code>too_few_doses</code></td>
+<td>Too few distinct x values to rank this model</td>
+</tr>
+<tr>
+<td><code>too_few_points</code></td>
+<td>Too few points to rank this model</td>
+</tr>
+<tr>
+<td><code>no_dose_effect</code></td>
+<td>Not better than a flat line; no EC values reported</td>
+</tr>
+<tr>
+<td><code>nonrandom_residuals</code></td>
+<td>Points are not scattered randomly around the curve (runs test): the shape may be wrong</td>
+</tr>
+<tr>
+<td><code>outliers_excluded</code></td>
+<td>Outliers were excluded and the curve refitted</td>
+</tr>
+<tr>
+<td><code>orientation_swapped</code></td>
+<td>Bottom and top were swapped so bottom ≤ top; a falling response has a negative slope</td>
+</tr>
+<tr>
+<td><code>confounded_with_batch</code></td>
+<td>Each dose comes from one plate, batch or session: a dose effect cannot be told from a batch effect (<a href="#batch-qc">Batch QC</a>)</td>
+</tr>
+<tr>
+<td><code>did_not_converge</code></td>
+<td>The fit failed; the message names a remedy</td>
+</tr>
+<tr>
+<td><code>unidentifiable</code></td>
+<td>Not every parameter could be estimated</td>
+</tr>
+<tr>
+<td><code>log_spaced_x</code></td>
+<td>x looks like a dilution series: a 4PL on log dose fits such data better than a Boltzmann</td>
+</tr>
+<tr>
+<td><code>indistinguishable</code></td>
+<td>Other models fit about as well; the simplest was chosen</td>
+</tr>
+<tr>
+<td><code>different_points</code></td>
+<td>Fitted on a different set of points from the other models, so not ranked against them</td>
+</tr>
+<tr>
+<td><code>bootstrap_unstable</code></td>
+<td>Fewer than 80% of the bootstrap resamples converged; Wald intervals are shown</td>
+</tr>
+</tbody>
+</table>
+<h3 id="dose-response-and-the-plate-map">Dose-response and the plate map<a class="headerlink" href="#dose-response-and-the-plate-map" title="Permanent link">&para;</a></h3>
+<p>Fitting single objects would be pseudoreplication: every object in a well shares its dose. The
+dose-response chart and fits therefore aggregate objects to sites (scenes) and sites to wells.
+Without <code>Metadata_Well</code>, each scene is one point and the chart badge says so.</p>
+<p><strong>Doses.</strong> The dose column is a <code>Metadata_*</code> column such as <code>Metadata_Concentration</code>, from a
+plate map or from the features run's plate metadata. Values like <code>10 uM</code>, <code>10 µM</code>, <code>1e-6 M</code>
+and <code>100nM</code> are parsed; molar doses are shown in µM. Mass units (<code>mg/mL</code>) and <code>%</code> are separate
+families that cannot be mixed in one column. <code>DMSO</code>, <code>vehicle</code>, <code>mock</code>, <code>untreated</code>, <code>PBS</code>,
+<code>medium</code> and <code>water</code> are dose 0.</p>
+<p><strong>The chart.</strong> A log dose axis; the vehicle wells sit at the left behind an axis break under a
+<code>vehicle</code> tick, and positive controls one dilution step above the top dose under <code>poscon</code>.
+Each compound shows its wells as markers and the per-dose mean ± SD as a line.</p>
+<p><strong>The fit card in Dose-response mode.</strong></p>
+<table>
+<thead>
+<tr>
+<th>Control</th>
+<th>Options</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Dose column</td>
+<td>A <code>Metadata_*</code> dose column; <code>Metadata_Concentration</code> is preferred</td>
+</tr>
+<tr>
+<td>Group by</td>
+<td>One curve per value, <code>Metadata_Compound</code> by default; <code>(none)</code> for one curve</td>
+</tr>
+<tr>
+<td>Readout per well</td>
+<td><strong>Median Y</strong> (default), <strong>Mean Y</strong> or <strong>Objects</strong></td>
+</tr>
+<tr>
+<td>Normalise</td>
+<td><strong>None</strong>; <strong>% of vehicle</strong>; <strong>% inhibition</strong> = 100 × (vehicle − value)/(vehicle − positive control); <strong>Robust z vs vehicle</strong>. Per plate when <code>Metadata_Plate</code> exists</td>
+</tr>
+<tr>
+<td>Vehicle as zero-dose plateau</td>
+<td>On: vehicle wells anchor each curve's zero-dose end</td>
+</tr>
+</tbody>
+</table>
+<p>Vehicle wells are dose 0, or wells whose <code>Metadata_control_type</code> is <code>negcon</code>. <code>poscon</code> wells
+are used for normalisation only.</p>
+<p><strong>The plate-map editor.</strong> <strong>Edit plate map…</strong> in the Data section opens a grid with one row
+per scene:</p>
+<ul>
+<li>Tick rows (shift-click a second box to tick a range).</li>
+<li><strong>Assign to ticked scenes</strong>: Compound, Conc. with its unit (nM, uM or mM; stored in µM),
+  Role, Replicate group and Plate, then <strong>Apply to ticked</strong>. <strong>Clear ticked</strong> blanks them.</li>
+<li><strong>Roles</strong>: Vehicle (<code>vehicle</code>, written as concentration 0), Negative control (<code>negcon</code>),
+  Positive control (<code>poscon</code>) and Sample (<code>trt</code>), stored in <code>Metadata_control_type</code>.</li>
+<li><strong>Dilution series</strong>: Top conc., unit, Fold dilution (default 3), Steps (blank: every ticked
+  scene), Compound and the order (<strong>Scene order</strong>, <strong>Along plate rows</strong>, <strong>Down plate
+  columns</strong>), then <strong>Fill ticked</strong>.</li>
+<li><strong>Upload CSV</strong> and <strong>Download CSV</strong>.</li>
+<li><strong>Save</strong> checks the map and writes <code>&lt;project&gt;/.data_viewer/plate_map.csv</code>. The viewer
+  rebuilds its table without a restart: the new <code>Metadata_*</code> columns appear in Colour, X and
+  the category filters, and the dose-response chart becomes available.</li>
+</ul>
+<p>The file has one row per scene, in the format a features run reads as
+<code>feat_plate_metadata_csv</code>, so the same map can be passed to a headless run.</p>
+<h3 id="time-course-and-per-track-fits">Time-course and per-track fits<a class="headerlink" href="#time-course-and-per-track-fits" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Options</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Fit</td>
+<td><strong>Per frame</strong> or <strong>Per track</strong></td>
+</tr>
+<tr>
+<td>Per frame: readout</td>
+<td><strong>Objects</strong>, <strong>Median Y</strong> or <strong>Mean Y</strong> per frame</td>
+</tr>
+<tr>
+<td>Per frame: groups</td>
+<td><strong>None</strong>, <strong>Color by</strong> or <strong>Scene</strong></td>
+</tr>
+<tr>
+<td>Per track: min points per track</td>
+<td>Default 4 (at least 3); shorter tracks are left out. Up to 5,000 tracks</td>
+</tr>
+<tr>
+<td>Per track: histogram</td>
+<td><strong>Linear slope</strong>, <strong>Exponential rate k</strong>, <strong>Doubling time</strong> or <strong>Linear R²</strong> across tracks</td>
+</tr>
+</tbody>
+</table>
+<p>Rates and doubling times are in the rail's <strong>X units</strong> (frames, minutes or hours), so set the
+<strong>Timelapse interval</strong> when the project did not record one. Per-track results appear as a
+table and a histogram; their curves are kept for the export and not drawn on the chart.</p>
+<p>Logistic and Gompertz fits on data that has not levelled off are flagged
+<code>plateau_not_reached</code> or <code>param_at_bound</code>; prefer the exponential or linear model there.</p>
+<h3 id="results-and-exports">Results and exports<a class="headerlink" href="#results-and-exports" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Button</th>
+<th>Output</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>CSV</strong></td>
+<td>The results table, one row per group (or track) and model, downloaded through the browser</td>
+</tr>
+<tr>
+<td><strong>Export</strong></td>
+<td>A zip, also written to <code>&lt;project&gt;/visualizations/exports/curve_fits_…/</code>: <code>README.txt</code> (methods, results, provenance), <code>fits.csv</code>, <code>points.csv</code> (or <code>wells.csv</code> for dose-response), <code>prism_xy.csv</code> (a GraphPad Prism XY table), <code>curves.csv</code> (fitted curves with bands) and <code>settings.json</code></td>
+</tr>
+<tr>
+<td><strong>Clear fit</strong></td>
+<td>Removes the fits</td>
+</tr>
+</tbody>
+</table>
+<p>The card's settings (not its results) are saved with views.</p>
+<hr />
+<h2 id="kpis">KPIs<a class="headerlink" href="#kpis" title="Permanent link">&para;</a></h2>
+<p>The strip at the top shows the current mode's cards over the filtered objects. <strong>Objects</strong> is
+always first; its sub-line says how many objects the filters and QC rules hide. The caption
+names the scope (<code>Plate KPIs · all 25 scenes</code>) and the frame interval (<code>Δt 5 min/frame</code>, or
+<code>Δt not recorded</code>). Hover a card for its definition.</p>
+<table>
+<thead>
+<tr>
+<th>Mode</th>
+<th>Cards</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Tracking</td>
+<td>Objects; Tracks (per scene); Divisions (parents with two or more daughters); Mean track length (frames, and time with an interval); Full-movie tracks (present from the first to the last shown timepoint); Objects first → last (with a doubling time when the interval is known); Median Y</td>
+</tr>
+<tr>
+<td>Timelapse</td>
+<td>Objects; Timepoints; Objects / frame; Fold change (objects at the last over the first timepoint); Y trend (slope of the per-frame median Y); Class shift (share of the focus class, first vs last timepoint)</td>
+</tr>
+<tr>
+<td>Plate</td>
+<td>Objects; Wells (or Scenes), with the low-count ones (under 20% of the median count); Objects / well with the between-well CV (warns above 30%); Median Y; Class mix; Positive %; Z′</td>
+</tr>
+<tr>
+<td>Single</td>
+<td>Objects; Median Y; Class mix; Positive %; Low confidence (classified objects below 0.6 confidence)</td>
+</tr>
+</tbody>
+</table>
+<p>Rates and durations appear only when the project recorded <code>frame_interval_min</code> in
+<code>configs/processing_parameters.csv</code> or you typed an interval in the rail.</p>
+<p><strong>KPI settings</strong> (the gear on the strip):</p>
+<ul>
+<li><strong>Cards shown in this mode</strong>.</li>
+<li><strong>Positive % and Z′</strong> (timelapse, plate and single modes): <strong>Marker feature</strong>, <strong>Threshold</strong>
+  with <code>&gt;</code> or <code>&lt;</code>, or <strong>Auto: 99th percentile of the negative controls</strong>; <strong>Controls are</strong>
+  scenes you pick or the values of a category column; <strong>Negative controls</strong> and <strong>Positive
+  controls</strong>; <strong>Z′ compares</strong> median Y, positive % or the focus class % per group.</li>
+<li><strong>Focus class</strong> for the class cards; default the most frequent class.</li>
+</ul>
+<p>Z′ = 1 − 3(σp + σn)/|μp − μn| over the per-group values: 0.5 or more is excellent, 0 to 0.5
+marginal, below 0 overlapping. It is a per-group statistic without a plate-position model, not
+a full assay QC. The settings are saved in <code>.data_viewer/viewer_settings.json</code> and with each saved
+view: loading a view, opening the saved default or a view Claude applies brings them back.</p>
+<hr />
+<h2 id="saved-views">Saved views<a class="headerlink" href="#saved-views" title="Permanent link">&para;</a></h2>
+<p><strong>Views &amp; export</strong> in the header holds the saved views:</p>
+<table>
+<thead>
+<tr>
+<th>Action</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Save preset</strong></td>
+<td>Saves the panels, layout, axes, colours, binning, filters (feature and category rows included), plate-map and embedding panel settings, KPI settings and fit-card settings under a name, in <code>&lt;project&gt;/.data_viewer/presets.json</code></td>
+</tr>
+<tr>
+<td><strong>Load preset</strong>, <strong>Delete</strong></td>
+<td>Restores or deletes the picked view. The list is read each time the page loads, so a view saved in another window or by Claude is there after a reload</td>
+</tr>
+<tr>
+<td><strong>Set as default for this mode</strong></td>
+<td>Opens this view on the next launch in this mode</td>
+</tr>
+<tr>
+<td><strong>Export to file</strong>, <strong>Import from file</strong></td>
+<td>Shares a view as a <code>.json</code> file (written to the exports folder)</td>
+</tr>
+</tbody>
+</table>
+<p>A view saved by an older Data Viewer loads with its QC rules reset, and a notice says so. A
+view whose columns the project lacks drops them, with a note.</p>
 <hr />
 <h2 id="exports">Exports<a class="headerlink" href="#exports" title="Permanent link">&para;</a></h2>
-<p>Figure, MP4 and outlier exports are written under <code>&lt;project&gt;/visualizations/exports/</code> and
-also downloaded by the browser; the status line names the written file.</p>
+<p>Unless noted, files go to <code>&lt;project&gt;/visualizations/exports/</code> (in a comparison, the
+comparison's own folder) and are also downloaded. Files over 200 MiB stay in the folder and
+the export banner names their path. Downloads work in the native window as in a browser.</p>
+<table>
+<thead>
+<tr>
+<th>Export</th>
+<th>Where to find it</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Chart HTML, PNG, SVG</td>
+<td>Rail → Chart → Export chart</td>
+<td>The main chart. HTML embeds plotly.js and opens offline; PNG and SVG need kaleido (and Chrome for kaleido 1.x)</td>
+</tr>
+<tr>
+<td>Filtered objects · all columns</td>
+<td>Views &amp; export</td>
+<td>Every object the filters keep, every column, no row cap; CSV or Parquet. <strong>As filtered</strong>, or <strong>All scenes</strong> with the other filters</td>
+</tr>
+<tr>
+<td>Per-well / per-scene summary</td>
+<td>Views &amp; export</td>
+<td>One row per well (per scene without wells), over every scene with the other filters: object count and each feature's median, mean, SD and quartiles. In a comparison, the project comes first</td>
+</tr>
+<tr>
+<td>Class fractions per well / scene</td>
+<td>Views &amp; export</td>
+<td>Each class's count and share of the classified objects</td>
+</tr>
+<tr>
+<td>Snapshot (HTML)</td>
+<td>Views &amp; export</td>
+<td>The whole view in one offline HTML file: every chart panel, table panels' first 200 loaded rows, the active filters in words, the KPI cards and the view config. Prints to PDF from the browser</td>
+</tr>
+<tr>
+<td>Snapshot (zip)</td>
+<td>Views &amp; export</td>
+<td>The HTML plus each panel's figure JSON, <code>filters.txt</code>, <code>kpis.csv</code>, <code>view_config.json</code> and <code>manifest.json</code></td>
+</tr>
+<tr>
+<td>Table: All rows</td>
+<td>Table panel</td>
+<td>Every filtered row with that table's columns</td>
+</tr>
+<tr>
+<td>Table: Loaded rows</td>
+<td>Table panel</td>
+<td>The rows the table holds; browser download only</td>
+</tr>
+<tr>
+<td>Curve fits</td>
+<td>Fit card</td>
+<td>See <a href="#results-and-exports">Results and exports</a></td>
+</tr>
+<tr>
+<td>Embedding selection</td>
+<td>Embedding panel</td>
+<td><code>embedding_selection.csv</code>; browser download only</td>
+</tr>
+<tr>
+<td>Outliers</td>
+<td>Rail → Quality control</td>
+<td><code>qc_short_tracks_&lt;time&gt;.csv</code> and <code>qc_outlier_rows_&lt;time&gt;.csv</code></td>
+</tr>
+<tr>
+<td>MP4</td>
+<td>Rail → Tracks</td>
+<td>One track's movie; runs in the background</td>
+</tr>
+<tr>
+<td>Lineage QC</td>
+<td>Lineage panel</td>
+<td><code>&lt;project&gt;/lineage_qc/</code></td>
+</tr>
+</tbody>
+</table>
+<p>Data and snapshot exports run in the background; the banner reports when each is ready.</p>
+<hr />
+<h2 id="batch-qc">Batch QC<a class="headerlink" href="#batch-qc" title="Permanent link">&para;</a></h2>
+<p>Batch QC measures how much each group of features differs between batches (instruments,
+acquisition dates, projects or scenes), says whether imaging or the samples cause it, and
+recommends what to do. It is in three places: the <strong>Batch QC</strong> drawer in the viewer, the
+<strong>QC report</strong> section on the Visualize page (under the Data Viewer block, <strong>Build QC report</strong>),
+and the <code>bfs qc_report</code> command. They run the same engine.</p>
+<h3 id="the-drawer">The drawer<a class="headerlink" href="#the-drawer" title="Permanent link">&para;</a></h3>
+<ol>
+<li><strong>Projects</strong>: the current project plus any others with a features table (paste a folder
+   path to add one). <strong>Saved comparison</strong> reopens a saved set; <strong>Name</strong> and <strong>Save</strong> store the
+   current one as a workspace (<code>bfs data_viewer --workspace &lt;name&gt;</code> reopens it). After
+   <strong>Update comparison</strong> changes the window's projects, the drawer preselects the new ones.</li>
+<li><strong>Feature table (preprocessing chain)</strong>: one chain for every project. A non-denoised chain is
+   preferred for intensities.</li>
+<li><strong>Batches</strong>: <strong>Instrument + date</strong> (harvested from the files; falls back to one project = one
+   batch, and to one scene = one batch for a single project), <strong>One project = one batch</strong>, or
+   <strong>Metadata columns</strong> you name. <strong>Biology columns to protect</strong> are checked for confounding
+   and kept by corrections; a control column and label are optional. <strong>Read instrument and
+   channel settings from the source files</strong> is slow over the network.</li>
+<li><strong>Thresholds</strong>: the rubric cut-offs (below).</li>
+<li><strong>Run batch QC</strong>. The results show the overall grade, each feature group's grade with the
+   numbers and cut-offs that produced it, the batch mixing, the design (bridge wells and
+   confounding), the recommendations and the before/after numbers of every correction tried.</li>
+<li><strong>Export HTML report</strong> writes the report to a new folder (a zip beside it); <strong>Download
+   .zip</strong> downloads it. A correction recommendation has a <strong>Write corrected table</strong> button.</li>
+</ol>
+<h3 id="feature-groups-and-grades">Feature groups and grades<a class="headerlink" href="#feature-groups-and-grades" title="Permanent link">&para;</a></h3>
+<p>Features are grouped by name into <code>intensity:C&lt;n&gt;</code> (one group per channel, texture included),
+<code>morphology</code>, <code>density</code> (neighbour distances) and <code>tracking</code>. Identifiers and positions are
+left out.</p>
+<table>
+<thead>
+<tr>
+<th>Number</th>
+<th>Meaning</th>
+<th>mild / moderate / severe from</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>eps2</td>
+<td>Kruskal-Wallis ε² of each feature across batches (share of rank variance batch explains); the group uses the median over its features</td>
+<td>0.01 / 0.06 / 0.14</td>
+</tr>
+<tr>
+<td>Batch-classifier skill</td>
+<td>How well a classifier tells the batches apart from the group's features (0 = chance)</td>
+<td>0.10 / 0.30 / 0.60</td>
+</tr>
+<tr>
+<td>Unit ω²</td>
+<td>Batch against the well-to-well (or scene-to-scene) variation inside each batch</td>
+<td>0.10 / 0.25 / 0.50</td>
+</tr>
+</tbody>
+</table>
+<p>A group's grade (none, mild, moderate, severe) is the worse of its eps2 grade and its
+classifier-skill grade; a value at a cut-off takes the higher grade. Unit ω², PCA batch R²
+and iLISI (1 = batches fully mixed among neighbours) are reported but do not set the grade.
+The cut-offs are defaults and editable; the report prints each grade next to its number and
+cut-off. Effect sizes are used, never p-values: with thousands of cells every difference is
+significant.</p>
+<h3 id="attribution">Attribution<a class="headerlink" href="#attribution" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Verdict</th>
+<th>When</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Technical batch effect, confirmed by bridge wells</td>
+<td>A well imaged in two batches shifts too</td>
+</tr>
+<tr>
+<td>Between wells, not technical</td>
+<td>Bridge wells agree across batches while the batches differ: the wells differ (density, plate position), not the imaging. A correction would remove a real difference</td>
+</tr>
+<tr>
+<td>Likely technical</td>
+<td>No bridge well, and batch is not confounded with biology (Cramér's V below 0.3)</td>
+</tr>
+<tr>
+<td>Cannot be attributed</td>
+<td>No bridge well, and batch goes with biology (Cramér's V 0.3 or more) or there is no biology column to check. No automatic correction</td>
+</tr>
+<tr>
+<td>No batch effect</td>
+<td>No shift between batches</td>
+</tr>
+</tbody>
+</table>
+<p>A well imaged in two or more batches (a bridge) is the only evidence that separates a technical
+shift from a difference between samples. Re-image one control well in every session and on
+every microscope.</p>
+<h3 id="recommendations-and-corrections">Recommendations and corrections<a class="headerlink" href="#recommendations-and-corrections" title="Permanent link">&para;</a></h3>
+<p>Recommendations come in order, upstream fixes first: a confounded design, preprocessing that
+differs between batches, black-reference differences, features that are missing or constant
+in a batch, batches too small to correct, then a feature correction per technical intensity
+group, segmentation drift (re-segment; features cannot repair masks) and between-well groups
+(no correction).</p>
+<p>Each candidate correction is applied to the QC sample and the group measured again. A
+correction that removes the per-feature shift but makes batches more separable, or removes
+biology, is not ranked. The methods are <code>robust_z</code>, <code>control_robust_z</code>, <code>ratio_median</code>,
+<code>ratio_control</code>, <code>quantile</code>, <code>combat</code> (in-house ComBat), <code>sphering</code> and <code>harmony</code>. Harmony is
+GPL: it is recommended only when batches stay separable after the best feature-level
+correction, and <code>bfs batch_correct</code> runs it only with <code>bfs2[harmony]</code> installed.</p>
+<h3 id="batch-qc-from-the-command-line">Batch QC from the command line<a class="headerlink" href="#batch-qc-from-the-command-line" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>bfs<span class="w"> </span>qc_report<span class="w"> </span><span class="s2">"D:\plates\P1"</span><span class="w">                                </span><span class="c1"># one project: per-scene QC</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>bfs<span class="w"> </span>qc_report<span class="w"> </span><span class="s2">"D:\plates\P1"</span><span class="w"> </span>--project_roots<span class="w"> </span><span class="s2">"D:\plates\P1;D:\plates\P2"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">    </span>--qc_chain<span class="w"> </span>BROffsetCorrected_Crop<span class="w"> </span>--output_dir<span class="w"> </span><span class="s2">"D:\reports"</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>bfs<span class="w"> </span>batch_correct<span class="w"> </span><span class="s2">"D:\plates\P1;D:\plates\P2"</span><span class="w"> </span>--method<span class="w"> </span>quantile<span class="w"> </span>--group<span class="w"> </span>intensity:C0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">    </span>--chain<span class="w"> </span>BROffsetCorrected_Crop<span class="w"> </span>--batch_column<span class="w"> </span>dataset_id
+</code></pre></div>
+<p><code>bfs qc_report</code> prints the overall grade and the top recommendation; a recommended correction
+comes with its <code>bfs batch_correct</code> command. See
+<a href="../cli/#batch-effect-qc-across-projects">CLI usage</a> for every setting.</p>
+<h3 id="where-the-files-go">Where the files go<a class="headerlink" href="#where-the-files-go" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Written by</th>
+<th>Output</th>
+<th>Default location</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Drawer: Export HTML report</td>
+<td><code>report.html</code> and tables, plus a zip</td>
+<td><code>~/.bfs2/data_viewer/workspaces/&lt;name&gt;/batch_qc_reports/&lt;time&gt;/</code>, or a folder you type</td>
+</tr>
+<tr>
+<td>Drawer: Write corrected table</td>
+<td><code>features_corrected.parquet</code> and <code>provenance.json</code></td>
+<td><code>~/.bfs2/data_viewer/workspaces/&lt;name&gt;/batch_corrected/&lt;time&gt;_&lt;method&gt;/</code></td>
+</tr>
+<tr>
+<td><code>bfs qc_report</code>, Visualize → QC report</td>
+<td><code>qc_report_&lt;label&gt;_&lt;time&gt;/</code>: <code>report.html</code>, <code>report.json</code>, <code>provenance.json</code>, <code>request.json</code>, CSV tables</td>
+<td><code>&lt;first project&gt;/qc_reports/</code>, unless <code>--output_dir</code> (or the panel's folder) points elsewhere</td>
+</tr>
+<tr>
+<td><code>bfs batch_correct</code></td>
+<td><code>&lt;time&gt;_&lt;method&gt;/features_corrected.parquet</code> and <code>provenance.json</code></td>
+<td><code>~/.bfs2/data_viewer/workspaces/&lt;workspace&gt;/batch_corrected/</code></td>
+</tr>
+</tbody>
+</table>
+<p>The drawer writes nothing into a project unless you type a report folder inside one;
+<code>bfs qc_report</code> writes only its report folder. No QC output may go inside a project's
+<code>features/</code> folder: the request is refused. Parquet copies
+of CSV feature tables are cached under <code>~/.bfs2/cache/data_viewer/batch_qc</code>. A corrected
+table records its inputs, the fitted parameters per batch and the metrics before and after; it
+never replaces the project's features.</p>
+<hr />
+<h2 id="asking-claude-about-a-view">Asking Claude about a view<a class="headerlink" href="#asking-claude-about-a-view" title="Permanent link">&para;</a></h2>
+<p><strong>Ask Claude</strong> in the header opens a box with an optional question, <strong>Attach the charts as
+images</strong> and <strong>Send to Claude</strong>. Claude receives the view mode, the scene, the filters, the
+panels, the KPI cards and up to four charts as images, and answers in BFS2's Claude panel (on
+Home or in the Claude window) on that project.</p>
+<p>The question is saved under <code>&lt;project&gt;/.bfs_assistant/viewer_inbox/</code>. If BFS2 is not open on
+the project, the box says so: start BFS2 on it within 15 minutes and the question is picked up,
+or ask from a terminal with the command the box shows. A comparison window cannot ask: BFS2's
+Claude panel answers one project's viewer, so the box says to ask from that project's own viewer.
+Each question is signed with a key in your home folder (<code>~/.bfs2/assistant/</code>), so BFS2 answers
+only questions sent by a Data Viewer running under your account on the same computer: a question
+anyone else puts in a shared project folder, or one edited after it was sent, is ignored and
+logged as a warning.</p>
+<table>
+<thead>
+<tr>
+<th>Claude can</th>
+<th>Tools</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Read the open viewer's view: mode, scene, chart, filters (every feature and category row), panels, and the selected tracks or objects, and draw the main chart</td>
+<td><code>bfs_viewer_state</code></td>
+</tr>
+<tr>
+<td>Change the view: the mode, chart type, X, Y, colour, scene (<code>all</code> for All scenes), classes, timepoints, feature and category filter rows (value or percentile, inverted, keeping missing values), added panels, selected tracks, or a saved preset</td>
+<td><code>bfs_set_viewer_view</code></td>
+</tr>
+<tr>
+<td>Open the viewer, only when your message asks for it</td>
+<td><code>bfs_open_data_viewer</code></td>
+</tr>
+<tr>
+<td>Describe, list, query and QC-check the feature tables; compare groups or projects</td>
+<td><code>bfs_describe_features</code>, <code>bfs_list_features</code>, <code>bfs_query_features</code>, <code>bfs_qc_checks</code>, <code>bfs_compare_groups</code>, <code>bfs_compare_projects</code></td>
+</tr>
+<tr>
+<td>Draw plots and fit curves from the tables</td>
+<td><code>bfs_plot</code>, <code>bfs_fit_curve</code></td>
+</tr>
+<tr>
+<td>Run and explain batch QC</td>
+<td><code>bfs_batch_effect_report</code>, <code>bfs_recommend_normalization</code>, <code>bfs_export_qc_report</code></td>
+</tr>
+</tbody>
+</table>
+<p>Claude changes the view only when you asked to see something there. Before a change it saves
+your view as a preset named <code>Before Claude &lt;time&gt;</code> (the last five are kept) and saves its
+own as <code>Claude: &lt;name&gt;</code>; load the "Before Claude" preset to undo. Only the controls it names
+change; your other filters stay. With no viewer open, the change is saved as a preset only.
+The data and plot tools never change the project's tables; their first read of a project
+caches a parquet copy in its <code>.data_viewer/cache/</code>.</p>
+<hr />
+<h2 id="files-the-viewer-writes">Files the viewer writes<a class="headerlink" href="#files-the-viewer-writes" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Path</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&lt;project&gt;/.data_viewer/presets.json</code></td>
+<td>Saved views</td>
+</tr>
+<tr>
+<td><code>&lt;project&gt;/.data_viewer/viewer_settings.json</code></td>
+<td>The chosen view mode and KPI settings</td>
+</tr>
+<tr>
+<td><code>&lt;project&gt;/.data_viewer/filter_sets.json</code></td>
+<td>Saved filter sets</td>
+</tr>
+<tr>
+<td><code>&lt;project&gt;/.data_viewer/plate_map.csv</code></td>
+<td>The plate map from the editor</td>
+</tr>
+<tr>
+<td><code>&lt;project&gt;/.data_viewer/cache/</code></td>
+<td>Parquet copies of the merged table and of CSV feature tables, and embedding maps. A per-user folder under <code>~/.bfs2/cache/data_viewer/</code> when the project is read-only. Never under <code>features/</code></td>
+</tr>
+<tr>
+<td><code>&lt;project&gt;/visualizations/exports/</code></td>
+<td>Exports</td>
+</tr>
+<tr>
+<td><code>&lt;project&gt;/lineage_qc/</code></td>
+<td>Lineage QC reports</td>
+</tr>
+<tr>
+<td><code>&lt;project&gt;/.napari_ipc/&lt;session&gt;/</code></td>
+<td>The link between the viewer, napari, BFS2 and Claude</td>
+</tr>
+<tr>
+<td><code>&lt;project&gt;/.bfs_assistant/viewer_inbox/</code></td>
+<td>Questions sent with Ask Claude</td>
+</tr>
+<tr>
+<td><code>&lt;project&gt;/logs/</code></td>
+<td>The viewer's log</td>
+</tr>
+<tr>
+<td><code>~/.bfs2/data_viewer/workspaces/&lt;name&gt;/</code></td>
+<td>A comparison's presets, logs, exports, QC reports and corrected tables</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="known-limitations">Known limitations<a class="headerlink" href="#known-limitations" title="Permanent link">&para;</a></h2>
 <ul>
-<li><strong>HTML / PNG / SVG</strong> — the current figure, as a standalone, fully interactive Plotly
-  HTML file (Plotly JS via CDN), or as a static image (PNG/SVG need <code>kaleido</code>).</li>
-<li><strong>Per‑track MP4</strong> — for a single selected track, renders a cropped orthogonal
-  (xy / xz / yz) max‑projection movie that <strong>follows the track over time</strong> with its
-  mask contour drawn, beside a <strong>synced feature‑vs‑time plot with a moving playhead</strong>.
-  It runs in the background; <strong>FPS</strong> sets the playback rate (default 7, 1–60). Frames are
-  written via <code>imageio-ffmpeg</code>; output is capped at <code>MAX_EXPORT_FRAMES</code> (600) frames.</li>
-<li><strong>Outliers (CSV)</strong> — two timestamped files: the short tracks
-  (<code>qc_short_tracks_&lt;timestamp&gt;.csv</code>) and the track/timepoint rows the outlier rule flags
-  (<code>qc_outlier_rows_&lt;timestamp&gt;.csv</code>).</li>
-<li><strong>Data table</strong> — <strong>Export CSV</strong> on a table panel downloads that table's rows through the
-  browser.</li>
+<li>The scene picker takes one scene or All scenes, not a list of scenes.</li>
+<li>3D charts have no box or lasso selection (use the zone).</li>
+<li>Snapshots list the plate-map and embedding panels without their figures.</li>
+<li>After saving a plate map, loading a view or switching mode in the same session can fall back
+  from the dose-response chart to a box chart; relaunch the viewer.</li>
+<li>In a comparison, a workspace's batch overrides are used by Batch QC but not by the viewer's
+  colours and filters.</li>
+<li>In a comparison, the Lineage QC export finds no lineage data; export it from each project's own
+  viewer.</li>
 </ul>
 <hr />
-<h2 id="how-it-works-architecture">How it works (architecture)<a class="headerlink" href="#how-it-works-architecture" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>Streamlit (Visualize tab)                 Data Viewer subprocess (native window)
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>  data_viewer_panel.render_*  ── Popen ─▶  bfs2.ui.dashboard.launch.main
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>      │  writes dashboard cmd                 │  Dash app (build_dash_app)
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>      ▼                                       │  TrackDataStore (DuckDB merge)
-<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>  .napari_ipc/&lt;session&gt;/  ◀── heartbeats ──┐  │
-<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>      ▲  napari_command.json               │  ▼  click/lasso → write_napari_command
-<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>      │                                    └─ napari (launch_napari + QTimer poll)
-<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>   napari window  ◀── filter_tracks ───────────┘  apply_track_filter(...)
+<h2 id="how-it-works">How it works<a class="headerlink" href="#how-it-works" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>Streamlit (Visualize page)                Data Viewer process (native window)
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>  data_viewer_panel  ── starts ──────────▶  bfs2.ui.dashboard.launch
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>      │  writes dashboard commands             │  Dash app (build_dash_app)
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>      ▼                                        │  TrackDataStore (DuckDB)
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>  .napari_ipc/&lt;session&gt;/  ◀── heartbeats ──┐   │
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>      ▲  napari_command.json               │   ▼  double-click → write_napari_command
+<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>      │                                    └─ napari (launch_napari + poll)
+<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>   napari window  ◀──────────────────────────────┘
 </code></pre></div>
 <ul>
-<li><strong>One DuckDB view</strong> merges <code>features</code> ⨝ <code>object_id_to_track_id.csv</code> ⨝
-  <code>*_predictions.csv</code> on <code>(scene, object_id, timepoint)</code>. Scene names are normalized
-  so zarr <code>Position_S0</code> joins table <code>S0</code>.</li>
-<li><strong>File‑based IPC</strong> in <code>.napari_ipc/&lt;session_id&gt;/</code> carries <code>filter_tracks</code> commands
-  (dashboard → napari) and heartbeats both ways; commands are atomic, <code>seq</code>‑gated, and
-  applied by a Qt <code>QTimer</code> inside the napari process.</li>
-<li><strong>Persistence/liveness</strong> is tracked by heartbeat freshness (not process handles), so
-  it survives Streamlit reruns and only relaunches a window when it is actually dead.</li>
+<li>One DuckDB view joins the features table, the tracking table of each scene's newest run and
+  the predictions on <code>(scene, object_id, timepoint)</code>, plus the plate map and harvested scene
+  metadata. A features table with no <code>timepoint</code> column (a single-timepoint plate) joins the
+  predictions on <code>(scene, object_id)</code> and no tracking. A comparison stacks the projects with a
+  <code>dataset_id</code> column.</li>
+<li>The viewer and napari talk through atomic files in <code>.napari_ipc/&lt;session&gt;/</code>; liveness is
+  judged by heartbeat age, so a window survives app reruns and is relaunched only when gone.</li>
 </ul>
-<hr />
-<h2 id="api-reference">API reference<a class="headerlink" href="#api-reference" title="Permanent link">&para;</a></h2>
-<p>All data/figure/IPC logic lives in importable modules (the Dash/Streamlit layers are
-thin), so it can be reused and is unit‑tested without a running server.</p>
-<h3 id="bfs2analyticstrack_data-duckdb-merge-queries"><code>bfs2.analytics.track_data</code> — DuckDB merge + queries<a class="headerlink" href="#bfs2analyticstrack_data-duckdb-merge-queries" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
 <tr>
-<th>Symbol</th>
-<th>Description</th>
+<th>Module</th>
+<th>Role</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>discover_sources(project_root) -&gt; DataSources</code></td>
-<td>Locate the features table (<code>features.parquet/</code> or <code>features.csv</code>), tracking LUTs (<code>tracked/*/object_id_to_track_id.csv</code>), and predictions (<code>classification/all_predictions.csv</code> or <code>*_predictions.csv</code>). Captures an mtime signature for cache invalidation.</td>
+<td><code>bfs2.analytics.track_data</code>, <code>store_filters</code>, <code>store_queries</code>, <code>multi_store</code></td>
+<td>The table, filters and queries</td>
 </tr>
 <tr>
-<td><code>DataSources</code> (frozen dataclass)</td>
-<td><code>features_glob</code>, <code>features_is_parquet</code>, <code>lut_globs</code>, <code>tracking_stats_globs</code>, <code>predictions_globs</code>, <code>predictions_name</code>, <code>extra_predictions</code>, <code>mtime_signature</code>, <code>project_root</code>; <code>.has_features</code>.</td>
+<td><code>bfs2.analytics.track_plots</code>, <code>dist_agg</code>, <code>plate_plots</code>, <code>embedding</code>, <code>embedding_plots</code></td>
+<td>Figures and embeddings</td>
 </tr>
 <tr>
-<td><code>TrackDataStore(sources)</code></td>
-<td>Opens a DuckDB connection and builds the merged <code>VIEW</code>.</td>
+<td><code>bfs2.analytics.curve_fits</code>, <code>dose_response</code>, <code>curve_fit_export</code>, <code>plate_map</code></td>
+<td>Curve fits, dose-response and the plate map</td>
 </tr>
 <tr>
-<td><code>TrackDataStore.numeric_feature_columns()</code></td>
-<td>Numeric columns eligible for the Y axis (ids/keys excluded).</td>
+<td><code>bfs2.analytics.viewer_kpis</code>, <code>table_export</code>, <code>view_snapshot</code></td>
+<td>KPIs and exports</td>
 </tr>
 <tr>
-<td><code>TrackDataStore.categorical_columns()</code></td>
-<td>Low‑cardinality string columns + <code>predicted_class</code> for color‑by.</td>
+<td><code>bfs2.analytics.batch_qc</code></td>
+<td>Batch QC engine, corrections and report</td>
 </tr>
 <tr>
-<td><code>TrackDataStore.all_columns()</code></td>
-<td>All merged column names.</td>
+<td><code>bfs2.ui.dashboard.*</code></td>
+<td>The Dash app: one module per area (rail, panels, filters, fit card, ...)</td>
 </tr>
 <tr>
-<td><code>TrackDataStore.scenes()</code></td>
-<td>Distinct scene keys.</td>
+<td><code>bfs2.ui.streamlit_app.pages.data_viewer_panel</code></td>
+<td>The launcher on the Visualize page</td>
 </tr>
 <tr>
-<td><code>TrackDataStore.track_ids(scene=None)</code></td>
-<td>Track IDs (optionally for one scene).</td>
-</tr>
-<tr>
-<td><code>TrackDataStore.category_values(column)</code></td>
-<td>Distinct values of a categorical column (for a stable color map).</td>
-</tr>
-<tr>
-<td><code>TrackDataStore.get_track_timeseries(track_ids, columns, scene=None)</code></td>
-<td>Tidy per‑timepoint rows for the given tracks/columns (filtered in SQL — never a full‑table load).</td>
-</tr>
-<tr>
-<td><code>TrackDataStore.get_feature_distribution(feature, scene=None, track_ids=None)</code></td>
-<td>Values for histogram/box/violin.</td>
-</tr>
-<tr>
-<td><code>TrackDataStore.get_class_proportions(class_col="predicted_class", x="timepoint", scene=None)</code></td>
-<td>Per‑X class fractions for <code>stacked_area</code>.</td>
-</tr>
-<tr>
-<td><code>TrackDataStore.get_track_centroids(track_id, scene=None)</code></td>
-<td>Per‑timepoint <code>(object_id, centroid)</code> used to crop the MP4.</td>
-</tr>
-<tr>
-<td><code>TrackDataStore.is_stale()</code> / <code>.close()</code></td>
-<td>Stale‑against‑disk check / release the connection.</td>
-</tr>
-<tr>
-<td><code>norm_scene_value(value)</code> / <code>scene_to_napari_position(scene_key, source_type)</code></td>
-<td>Normalize a scene id (<code>Position_S0</code>↔<code>S0</code>) / map a scene back to what the napari loaders expect.</td>
-</tr>
-</tbody>
-</table>
-<h3 id="bfs2analyticstrack_plots-pure-plotly-builders"><code>bfs2.analytics.track_plots</code> — pure Plotly builders<a class="headerlink" href="#bfs2analyticstrack_plots-pure-plotly-builders" title="Permanent link">&para;</a></h3>
-<table>
-<thead>
-<tr>
-<th>Symbol</th>
-<th>Description</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>CHART_TYPES</code></td>
-<td>The supported chart‑type strings (see <em>Using the dashboard</em>).</td>
-</tr>
-<tr>
-<td><code>ChartSpec</code> (dataclass)</td>
-<td>Declarative chart description: <code>chart_type</code>, <code>x</code>, <code>y</code> (plus <code>y_extra</code> and <code>dual_axis</code> for several Y features), <code>color_by</code>, <code>facet_by</code>, <code>track_col</code>, <code>nbins</code>, <code>barmode</code>, <code>max_facets</code>, <code>trellis_cols</code>, <code>marker_size</code>, <code>color_map</code>, time-axis fields (<code>x_time_interval_min</code>, <code>x_time_unit</code>, <code>x_label</code>) and binning/context fields.</td>
-</tr>
-<tr>
-<td><code>build_figure(df, spec) -&gt; go.Figure</code></td>
-<td>Dispatch on <code>spec.chart_type</code> and build the figure; selectable types carry <code>track_id</code> as <code>customdata</code>.</td>
-</tr>
-<tr>
-<td><code>figure_to_html(fig) -&gt; str</code></td>
-<td>Serialize a figure to a standalone interactive HTML string.</td>
-</tr>
-<tr>
-<td><code>selection_to_track_ids(selected_data) -&gt; list[int]</code></td>
-<td>Map a Plotly/Dash selection payload (<code>points[].customdata</code>) to track IDs.</td>
-</tr>
-</tbody>
-</table>
-<h3 id="bfs2visualizationipc-dashboard-napari-channel"><code>bfs2.visualization.ipc</code> — dashboard ↔ napari channel<a class="headerlink" href="#bfs2visualizationipc-dashboard-napari-channel" title="Permanent link">&para;</a></h3>
-<table>
-<thead>
-<tr>
-<th>Symbol</th>
-<th>Description</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>ipc_dir(project_root, session_id) -&gt; Path</code></td>
-<td>The per‑session IPC directory.</td>
-</tr>
-<tr>
-<td><code>write_napari_command(...) -&gt; int</code></td>
-<td>Write a <code>filter_tracks</code> command (atomic, monotonic <code>seq</code>); returns the seq.</td>
-</tr>
-<tr>
-<td><code>write_dashboard_command(...) -&gt; int</code></td>
-<td>Streamlit → dashboard command (set sources / reload).</td>
-</tr>
-<tr>
-<td><code>read_command(project_root, session_id, which)</code></td>
-<td>Read the latest command for <code>"napari"</code> or <code>"dashboard"</code>.</td>
-</tr>
-<tr>
-<td><code>write_heartbeat(...)</code> / <code>read_heartbeat(...)</code></td>
-<td>Liveness beacons (include pid/port).</td>
-</tr>
-<tr>
-<td><code>is_alive(project_root, session_id, which, stale_secs=6.0) -&gt; bool</code></td>
-<td>Heartbeat‑freshness liveness check (cross‑platform).</td>
-</tr>
-<tr>
-<td><code>dashboard_port(project_root, session_id) -&gt; int \| None</code></td>
-<td>Port the running dashboard advertised.</td>
-</tr>
-<tr>
-<td><code>should_apply(command, last_seq) -&gt; bool</code></td>
-<td>Seq gate used by the napari poll loop.</td>
-</tr>
-<tr>
-<td><code>napari_poll_source(ipc_dir_path, ...) -&gt; str</code></td>
-<td>Returns the Python block injected into the napari launcher that polls the command file on a <code>QTimer</code>.</td>
-</tr>
-</tbody>
-</table>
-<h3 id="bfs2visualizationnapari_launch-reusable-launcher"><code>bfs2.visualization.napari_launch</code> — reusable launcher<a class="headerlink" href="#bfs2visualizationnapari_launch-reusable-launcher" title="Permanent link">&para;</a></h3>
-<table>
-<thead>
-<tr>
-<th>Symbol</th>
-<th>Description</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>build_napari_script(...) -&gt; str</code></td>
-<td>Generate the napari launcher script (image/mask dirs, source type, display options, optional IPC poll block).</td>
-</tr>
-<tr>
-<td><code>launch_napari(project_root, image_dirs, mask_dirs, source_type, *, session_id=None, initial_track_filter=None, ...) -&gt; Popen</code></td>
-<td>Spawn napari; when <code>session_id</code> is set it polls the IPC channel and filters live. Used by both the Streamlit “Launch Napari” button and the dashboard.</td>
-</tr>
-</tbody>
-</table>
-<h3 id="bfs2visualizationwidgets"><code>bfs2.visualization.widgets</code><a class="headerlink" href="#bfs2visualizationwidgets" title="Permanent link">&para;</a></h3>
-<table>
-<thead>
-<tr>
-<th>Symbol</th>
-<th>Description</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>apply_track_filter(state, track_ids, mode="overlay") -&gt; int</code></td>
-<td>Filter the open napari Tracks layer to a <strong>set</strong> of track IDs (single‑track filtering is the one‑element case). Works identically for TIF and zarr.</td>
-</tr>
-</tbody>
-</table>
-<h3 id="bfs2visualizationtrack_movie-pertrack-mp4"><code>bfs2.visualization.track_movie</code> — per‑track MP4<a class="headerlink" href="#bfs2visualizationtrack_movie-pertrack-mp4" title="Permanent link">&para;</a></h3>
-<table>
-<thead>
-<tr>
-<th>Symbol</th>
-<th>Description</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>render_track_frame(img_zyx, lbl_zyx, object_id, thumb=128, contour_rgb=(255,255,0))</code></td>
-<td>One timepoint’s xy/xz/yz projection strip with the object’s mask contour.</td>
-</tr>
-<tr>
-<td><code>render_feature_plot_frame(times, values, current_t, ...)</code></td>
-<td>Feature‑vs‑time plot (Agg) with a playhead at <code>current_t</code>.</td>
-</tr>
-<tr>
-<td><code>composite_frame(image_panel, plot_panel)</code></td>
-<td>Stack image + plot panels side by side at matched height.</td>
-</tr>
-<tr>
-<td><code>export_track_movie(store, scene, track_id, feature, raw_dir, mask_dir, source_type="tif", color_by=None, voxel_size=..., output_path=..., fps=7, ...) -&gt; Path</code></td>
-<td>Orchestrator: pull the track time series, load volumes via the source‑agnostic loader, render+composite each frame, write the MP4. <code>writer</code>/<code>provider</code> are injectable for testing.</td>
-</tr>
-</tbody>
-</table>
-<h3 id="bfs2uidashboardapp-dash-layout-callbacks"><code>bfs2.ui.dashboard.app</code> — Dash layout + callbacks<a class="headerlink" href="#bfs2uidashboardapp-dash-layout-callbacks" title="Permanent link">&para;</a></h3>
-<table>
-<thead>
-<tr>
-<th>Symbol</th>
-<th>Description</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>DashboardConfig</code> (dataclass)</td>
-<td><code>project_root</code>, <code>session_id</code>, <code>source_type</code>, <code>image_dirs</code>, <code>mask_dirs</code>.</td>
-</tr>
-<tr>
-<td><code>build_dash_app(store, cfg=None) -&gt; dash.Dash</code></td>
-<td>Build the app (layout + callbacks).</td>
-</tr>
-<tr>
-<td><code>build_chart_spec(...) -&gt; ChartSpec</code></td>
-<td>Pure: assemble a <code>ChartSpec</code> from the UI control values.</td>
-</tr>
-<tr>
-<td><code>query_for_spec(store, spec, scene, track_ids)</code></td>
-<td>Pure: pick the right <code>TrackDataStore</code> query for a spec.</td>
-</tr>
-<tr>
-<td><code>make_color_map(categories) -&gt; dict</code></td>
-<td>Stable category→color map.</td>
-</tr>
-<tr>
-<td><code>selection_to_track_ids(...)</code></td>
-<td>Re‑exported selection mapper used by the select callback.</td>
-</tr>
-</tbody>
-</table>
-<h3 id="bfs2uidashboardlaunch-subprocess-entry-point"><code>bfs2.ui.dashboard.launch</code> — subprocess entry point<a class="headerlink" href="#bfs2uidashboardlaunch-subprocess-entry-point" title="Permanent link">&para;</a></h3>
-<table>
-<thead>
-<tr>
-<th>Symbol</th>
-<th>Description</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>parse_args(argv=None)</code></td>
-<td>CLI: <code>--project-root --image-dirs --mask-dirs --source-type {tif,zarr} --session-id --host --port</code>, the annotation options (<code>--annotation-mode --annotation-classes --annotation-save-name --annotation-add-timestamp --annotation-file</code>) and <code>--debug</code>.</td>
-</tr>
-<tr>
-<td><code>build_config(args) -&gt; DashboardConfig</code></td>
-<td>Pure args→config.</td>
-</tr>
-<tr>
-<td><code>find_free_port(host="127.0.0.1") -&gt; int</code></td>
-<td>Pick an open port for the Dash server.</td>
-</tr>
-<tr>
-<td><code>main(argv=None) -&gt; int</code></td>
-<td>Build the store, start the Dash server thread + heartbeat/command loop, and open the pywebview window.</td>
-</tr>
-</tbody>
-</table>
-<p>Launch it directly (e.g. for debugging) with:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>python<span class="w"> </span>-m<span class="w"> </span>bfs2.ui.dashboard.launch<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">    </span>--project-root<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">    </span>--image-dirs<span class="w"> </span>/path/to/images<span class="w"> </span>--mask-dirs<span class="w"> </span>/path/to/masks<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">    </span>--source-type<span class="w"> </span>tif<span class="w"> </span>--session-id<span class="w"> </span>dev
-</code></pre></div>
-<h3 id="bfs2uistreamlit_apppagesdata_viewer_panel-streamlit-launcher"><code>bfs2.ui.streamlit_app.pages.data_viewer_panel</code> — Streamlit launcher<a class="headerlink" href="#bfs2uistreamlit_apppagesdata_viewer_panel-streamlit-launcher" title="Permanent link">&para;</a></h3>
-<table>
-<thead>
-<tr>
-<th>Symbol</th>
-<th>Description</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>build_dashboard_launch_args(project_root, image_dirs, mask_dirs, source_type, session_id) -&gt; list[str]</code></td>
-<td>Pure: build the <code>python -m bfs2.ui.dashboard.launch ...</code> argument list.</td>
-</tr>
-<tr>
-<td><code>render_data_viewer_launcher(image_dirs, mask_dirs, source_type, project_root, params, session_id)</code></td>
-<td>The launcher panel: status (alive/port), <strong>Open Data Viewer / Update Data Viewer / Stop</strong>.</td>
+<td><code>bfs2.visualization.ipc</code>, <code>napari_launch</code>, <code>track_movie</code></td>
+<td>The napari link and the MP4 export</td>
 </tr>
 </tbody>
 </table>
 <hr />
 <h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">&para;</a></h2>
 <ul>
-<li><strong>“No features table found”</strong> (in the launcher panel) — <code>discover_sources</code> found no
-  feature table. Run the Features (and Tracking/Classification) stages so <code>features/</code>,
-  <code>tracked/</code>, and <code>classification/</code> exist under the project root.</li>
-<li><strong>No <code>predicted_class</code> in color‑by</strong> — the <code>classification/</code> predictions are missing;
-  the merge keeps feature rows but the column is absent/<code>NULL</code>. Run classification, or
-  color by another categorical column.</li>
-<li><strong>Dashboard window doesn’t appear</strong> — <code>pywebview</code> has no backend on this machine.
-  Open the advertised <code>http://127.0.0.1:&lt;port&gt;</code> in a browser, or install a webview
-  backend (GTK/Qt on Linux).</li>
-<li><strong>napari didn’t filter</strong> — confirm the napari window opened from the dashboard
-  (it owns that process) and that <code>.napari_ipc/&lt;session&gt;/</code> is writable.</li>
+<li><strong>"No features table found"</strong> in the launcher: run Feature Extraction (and ideally
+  Tracking and Classification) so <code>features/</code> exists under the project.</li>
+<li><strong>No <code>predicted_class</code> to colour by</strong>: no classifier run was found; run classification or
+  colour by another column.</li>
+<li><strong>The window does not appear</strong>: pywebview has no backend on this machine. Open the
+  advertised <code>http://127.0.0.1:&lt;port&gt;</code> in a browser, or install a webview backend.</li>
+<li><strong>napari did not filter</strong>: check that napari was opened from this viewer, that a single scene
+  is selected, and that <code>.napari_ipc/&lt;session&gt;/</code> is writable.</li>
+<li><strong>PNG/SVG export fails</strong>: install kaleido, and Google Chrome for kaleido 1.x. HTML export
+  always works.</li>
+<li><strong>UMAP takes long the first time</strong>: the first UMAP or PaCMAP in a session compiles first;
+  later maps of the same settings come from the cache.</li>
+<li><strong>The dose-response chart is disabled</strong>: it needs a <code>Metadata_*</code> column named like a dose.
+  Add concentrations with <strong>Edit plate map…</strong>.</li>
+<li><strong>Counts changed after an update</strong>: views saved by older viewers load with their QC rules
+  reset, and the outlier rule is now off by default; check the QC badge and the chips.</li>
 </ul>
               
             </div>

@@ -1259,6 +1259,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#profiling">Profiling</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="#qc">Qc</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="#state">State</a>
     </li>
     </ul>
@@ -1464,6 +1466,8 @@
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#cross-project-denoise-normalisation">Cross-project denoise normalisation</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#batch-effect-qc-across-projects">Batch-effect QC across projects</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#viewing-results-in-luxar-gaussian-splats">Viewing results in luxar (Gaussian splats)</a>
     </li>
@@ -1809,35 +1813,107 @@
     <ul>
     <li class="toctree-l2"><a class="reference internal" href="../data-viewer/#requirements">Requirements</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../data-viewer/#opening-the-data-viewer">Opening the Data Viewer</a>
+    <li class="toctree-l2"><a class="reference internal" href="../data-viewer/#opening-the-viewer">Opening the viewer</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#from-the-bfs2-app">From the BFS2 app</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../data-viewer/#using-the-dashboard">Using the dashboard</a>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#from-the-command-line">From the command line</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#comparing-projects">Comparing projects</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../data-viewer/#the-window">The window</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../data-viewer/#data-type-modes">Data-type modes</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#what-each-mode-shows-by-default">What each mode shows by default</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#controls-per-mode">Controls per mode</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#switching-modes">Switching modes</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../data-viewer/#the-rail">The rail</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#data">Data</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#filters">Filters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#quality-control">Quality control</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#active-filter-chips-undo-and-filter-sets">Active-filter chips, undo and filter sets</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#chart">Chart</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#tracks-tracking-mode">Tracks (tracking mode)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#classifier">Classifier</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../data-viewer/#charts-and-panels">Charts and panels</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#chart-types">Chart types</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#panel-types">Panel types</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#arranging-panels">Arranging panels</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#plate-map-panel">Plate map panel</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#embedding-panel">Embedding panel</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../data-viewer/#selecting-objects-and-napari">Selecting objects and napari</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../data-viewer/#curve-fits">Curve fits</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#fit-modes">Fit modes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#models">Models</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#reading-the-results">Reading the results</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#dose-response-and-the-plate-map">Dose-response and the plate map</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#time-course-and-per-track-fits">Time-course and per-track fits</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#results-and-exports">Results and exports</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../data-viewer/#kpis">KPIs</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../data-viewer/#saved-views">Saved views</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../data-viewer/#exports">Exports</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../data-viewer/#how-it-works-architecture">How it works (architecture)</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../data-viewer/#api-reference">API reference</a>
+    <li class="toctree-l2"><a class="reference internal" href="../data-viewer/#batch-qc">Batch QC</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#bfs2analyticstrack_data-duckdb-merge-queries">bfs2.analytics.track_data — DuckDB merge + queries</a>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#the-drawer">The drawer</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#bfs2analyticstrack_plots-pure-plotly-builders">bfs2.analytics.track_plots — pure Plotly builders</a>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#feature-groups-and-grades">Feature groups and grades</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#bfs2visualizationipc-dashboard-napari-channel">bfs2.visualization.ipc — dashboard ↔ napari channel</a>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#attribution">Attribution</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#bfs2visualizationnapari_launch-reusable-launcher">bfs2.visualization.napari_launch — reusable launcher</a>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#recommendations-and-corrections">Recommendations and corrections</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#bfs2visualizationwidgets">bfs2.visualization.widgets</a>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#batch-qc-from-the-command-line">Batch QC from the command line</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#bfs2visualizationtrack_movie-pertrack-mp4">bfs2.visualization.track_movie — per‑track MP4</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#bfs2uidashboardapp-dash-layout-callbacks">bfs2.ui.dashboard.app — Dash layout + callbacks</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#bfs2uidashboardlaunch-subprocess-entry-point">bfs2.ui.dashboard.launch — subprocess entry point</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#bfs2uistreamlit_apppagesdata_viewer_panel-streamlit-launcher">bfs2.ui.streamlit_app.pages.data_viewer_panel — Streamlit launcher</a>
+    <li class="toctree-l3"><a class="reference internal" href="../data-viewer/#where-the-files-go">Where the files go</a>
     </li>
         </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../data-viewer/#asking-claude-about-a-view">Asking Claude about a view</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../data-viewer/#files-the-viewer-writes">Files the viewer writes</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../data-viewer/#known-limitations">Known limitations</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../data-viewer/#how-it-works">How it works</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../data-viewer/#troubleshooting">Troubleshooting</a>
     </li>
@@ -3881,7 +3957,7 @@ missing, the run logs what is missing and tracks without the filter (no second p
 profile does not turn the bead filter on; the AICS61 recipe does, because that sample has beads.</p>
 <!-- BEGIN GENERATED PARAMS -->
 
-<p><em>Total parameters: <strong>872</strong> — io: 22, preprocessing: 93, denoise: 71, segment: 231, track: 116, features: 101, analytics: 3, visualization: 69, classification: 34, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 15, plugins: 1, postprocess: 50, profiling: 18, state: 1</em></p>
+<p><em>Total parameters: <strong>894</strong> — io: 22, preprocessing: 93, denoise: 71, segment: 231, track: 116, features: 102, analytics: 3, visualization: 69, classification: 34, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 15, plugins: 1, postprocess: 50, profiling: 18, qc: 21, state: 1</em></p>
 <h2 id="io-input-selection">I/O &amp; Input Selection<a class="headerlink" href="#io-input-selection" title="Permanent link">&para;</a></h2>
 <p><em>22 parameter(s) in stage <code>io</code>.</em></p>
 <table>
@@ -6613,7 +6689,7 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 </tbody>
 </table>
 <h2 id="feature-extraction">Feature Extraction<a class="headerlink" href="#feature-extraction" title="Permanent link">&para;</a></h2>
-<p><em>101 parameter(s) in stage <code>features</code>.</em></p>
+<p><em>102 parameter(s) in stage <code>features</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -6717,6 +6793,11 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 <td><code>feat_plate_annotation_columns</code></td>
 <td><code>_(empty)_</code></td>
 <td>Comma-separated annotation columns to carry (empty = all non-key columns)</td>
+</tr>
+<tr>
+<td><code>feat_write_batch_metadata</code></td>
+<td><code>False</code></td>
+<td>Write features/batch_metadata.csv (plate, well, instrument, date, black reference, channel settings per scene) after the features table; reads each source file's header</td>
 </tr>
 <tr>
 <td><code>emb_enabled</code></td>
@@ -8455,6 +8536,124 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 <td><code>prof_seed</code></td>
 <td><code>0</code></td>
 <td>Random seed (mAP null, Harmony, UMAP, t-SNE)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="qc">Qc<a class="headerlink" href="#qc" title="Permanent link">&para;</a></h2>
+<p><em>21 parameter(s) in stage <code>qc</code>.</em></p>
+<table>
+<thead>
+<tr>
+<th>Parameter</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>qc_chain</code></td>
+<td><code>_(empty)_</code></td>
+<td>Preprocessing chain of the features table read in every project, e.g. BROffsetCorrected_Crop (blank = each project's main table; projects on different chains are refused)</td>
+</tr>
+<tr>
+<td><code>qc_predictions_name</code></td>
+<td><code>_(empty)_</code></td>
+<td>Classifier run whose predicted_class is read (blank = the newest)</td>
+</tr>
+<tr>
+<td><code>qc_batch_columns</code></td>
+<td><code>auto</code></td>
+<td>Columns whose combined value is the batch, comma-separated, or auto (harvested instrument + acquisition date when they differ, else one batch per project, else per scene)</td>
+</tr>
+<tr>
+<td><code>qc_batch_map</code></td>
+<td><code>_(empty)_</code></td>
+<td>CSV with columns project,batch grouping projects into batches (relative to the first project; needs qc_batch_columns=auto)</td>
+</tr>
+<tr>
+<td><code>qc_biology_columns</code></td>
+<td><code>auto</code></td>
+<td>Biology a correction must keep (treatment, predicted_class), comma-separated; auto picks those with values in every batch; blank turns the confounding check off</td>
+</tr>
+<tr>
+<td><code>qc_control_column</code></td>
+<td><code>_(empty)_</code></td>
+<td>Column marking negative-control rows (set with qc_control_label, or leave both blank)</td>
+</tr>
+<tr>
+<td><code>qc_control_label</code></td>
+<td><code>_(empty)_</code></td>
+<td>Value of qc_control_column on negative-control rows</td>
+</tr>
+<tr>
+<td><code>qc_unit_column</code></td>
+<td><code>scene_key</code></td>
+<td>Unit nested in batch for unit-level statistics (scene_key or a well column)</td>
+</tr>
+<tr>
+<td><code>qc_bridge_column</code></td>
+<td><code>Metadata_Well</code></td>
+<td>Column whose values imaged in two or more batches are bridges (separates technical shifts from biology)</td>
+</tr>
+<tr>
+<td><code>qc_feature_families</code></td>
+<td><code>all</code></td>
+<td>Feature columns to assess: gpu, cp, emb, emb:<model> (comma-separated) or all</td>
+</tr>
+<tr>
+<td><code>qc_max_cells_per_batch</code></td>
+<td><code>3000</code></td>
+<td>Seeded cells sampled per batch for cell-level and multivariate metrics (at least 100)</td>
+</tr>
+<tr>
+<td><code>qc_eps2_thresholds</code></td>
+<td><code>0.01,0.06,0.14</code></td>
+<td>Kruskal-Wallis epsilon-squared cut-offs for mild, moderate, severe</td>
+</tr>
+<tr>
+<td><code>qc_unit_omega2_thresholds</code></td>
+<td><code>0.1,0.25,0.5</code></td>
+<td>Unit-level omega-squared cut-offs for mild, moderate, severe</td>
+</tr>
+<tr>
+<td><code>qc_classifier_skill_thresholds</code></td>
+<td><code>0.1,0.3,0.6</code></td>
+<td>Chance-rescaled batch-classifier skill cut-offs for mild, moderate, severe</td>
+</tr>
+<tr>
+<td><code>qc_embedding_methods</code></td>
+<td><code>pca</code></td>
+<td>Maps drawn in the report, comma-separated from pca, umap, pacmap, tsne (the report draws PCA; others are listed as skipped)</td>
+</tr>
+<tr>
+<td><code>qc_candidate_corrections</code></td>
+<td><code>robust_z,ratio_median,quantile,combat</code></td>
+<td>Corrections tried on the QC sample and re-scored before one is recommended (blank = recommend without trying any)</td>
+</tr>
+<tr>
+<td><code>qc_run_classifier_gap</code></td>
+<td><code>True</code></td>
+<td>Score classifier transfer between batches when annotations allow</td>
+</tr>
+<tr>
+<td><code>qc_hash_inputs</code></td>
+<td><code>fast</code></td>
+<td>Fingerprint of each input table in the provenance: fast (size, mtime, first and last MiB), full or none</td>
+</tr>
+<tr>
+<td><code>qc_report_formats</code></td>
+<td><code>html,json,csv</code></td>
+<td>Report files to write, comma-separated from html, json, csv, pdf</td>
+</tr>
+<tr>
+<td><code>qc_seed</code></td>
+<td><code>0</code></td>
+<td>Seed of every sample and model in the report</td>
+</tr>
+<tr>
+<td><code>qc_title</code></td>
+<td><code>_(empty)_</code></td>
+<td>Report title (blank = derived from the batches)</td>
 </tr>
 </tbody>
 </table>

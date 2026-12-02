@@ -1252,6 +1252,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="./BFS2_Parameter_Guide/#profiling">Profiling</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="./BFS2_Parameter_Guide/#qc">Qc</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="./BFS2_Parameter_Guide/#state">State</a>
     </li>
     </ul>
@@ -1457,6 +1459,8 @@
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="./cli/#cross-project-denoise-normalisation">Cross-project denoise normalisation</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="./cli/#batch-effect-qc-across-projects">Batch-effect QC across projects</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="./cli/#viewing-results-in-luxar-gaussian-splats">Viewing results in luxar (Gaussian splats)</a>
     </li>
@@ -1802,35 +1806,107 @@
     <ul>
     <li class="toctree-l2"><a class="reference internal" href="./data-viewer/#requirements">Requirements</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="./data-viewer/#opening-the-data-viewer">Opening the Data Viewer</a>
+    <li class="toctree-l2"><a class="reference internal" href="./data-viewer/#opening-the-viewer">Opening the viewer</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#from-the-bfs2-app">From the BFS2 app</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="./data-viewer/#using-the-dashboard">Using the dashboard</a>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#from-the-command-line">From the command line</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#comparing-projects">Comparing projects</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="./data-viewer/#the-window">The window</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="./data-viewer/#data-type-modes">Data-type modes</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#what-each-mode-shows-by-default">What each mode shows by default</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#controls-per-mode">Controls per mode</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#switching-modes">Switching modes</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="./data-viewer/#the-rail">The rail</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#data">Data</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#filters">Filters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#quality-control">Quality control</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#active-filter-chips-undo-and-filter-sets">Active-filter chips, undo and filter sets</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#chart">Chart</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#tracks-tracking-mode">Tracks (tracking mode)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#classifier">Classifier</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="./data-viewer/#charts-and-panels">Charts and panels</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#chart-types">Chart types</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#panel-types">Panel types</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#arranging-panels">Arranging panels</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#plate-map-panel">Plate map panel</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#embedding-panel">Embedding panel</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="./data-viewer/#selecting-objects-and-napari">Selecting objects and napari</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="./data-viewer/#curve-fits">Curve fits</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#fit-modes">Fit modes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#models">Models</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#reading-the-results">Reading the results</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#dose-response-and-the-plate-map">Dose-response and the plate map</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#time-course-and-per-track-fits">Time-course and per-track fits</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#results-and-exports">Results and exports</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="./data-viewer/#kpis">KPIs</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="./data-viewer/#saved-views">Saved views</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="./data-viewer/#exports">Exports</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="./data-viewer/#how-it-works-architecture">How it works (architecture)</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="./data-viewer/#api-reference">API reference</a>
+    <li class="toctree-l2"><a class="reference internal" href="./data-viewer/#batch-qc">Batch QC</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#bfs2analyticstrack_data-duckdb-merge-queries">bfs2.analytics.track_data — DuckDB merge + queries</a>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#the-drawer">The drawer</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#bfs2analyticstrack_plots-pure-plotly-builders">bfs2.analytics.track_plots — pure Plotly builders</a>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#feature-groups-and-grades">Feature groups and grades</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#bfs2visualizationipc-dashboard-napari-channel">bfs2.visualization.ipc — dashboard ↔ napari channel</a>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#attribution">Attribution</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#bfs2visualizationnapari_launch-reusable-launcher">bfs2.visualization.napari_launch — reusable launcher</a>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#recommendations-and-corrections">Recommendations and corrections</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#bfs2visualizationwidgets">bfs2.visualization.widgets</a>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#batch-qc-from-the-command-line">Batch QC from the command line</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#bfs2visualizationtrack_movie-pertrack-mp4">bfs2.visualization.track_movie — per‑track MP4</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#bfs2uidashboardapp-dash-layout-callbacks">bfs2.ui.dashboard.app — Dash layout + callbacks</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#bfs2uidashboardlaunch-subprocess-entry-point">bfs2.ui.dashboard.launch — subprocess entry point</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#bfs2uistreamlit_apppagesdata_viewer_panel-streamlit-launcher">bfs2.ui.streamlit_app.pages.data_viewer_panel — Streamlit launcher</a>
+    <li class="toctree-l3"><a class="reference internal" href="./data-viewer/#where-the-files-go">Where the files go</a>
     </li>
         </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="./data-viewer/#asking-claude-about-a-view">Asking Claude about a view</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="./data-viewer/#files-the-viewer-writes">Files the viewer writes</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="./data-viewer/#known-limitations">Known limitations</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="./data-viewer/#how-it-works">How it works</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="./data-viewer/#troubleshooting">Troubleshooting</a>
     </li>
