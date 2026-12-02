@@ -2676,10 +2676,14 @@ def extract_scenes_to_tiff(
                     logger.info(f"Volume reduction: {orig_dims} -> {cropped_dims}")
 
                 except Exception as e:
-                    logger.error(f"Failed to calculate crop coordinates: {e}")
-                    logger.warning("Falling back to full volume (no cropping)")
-                    crop_enabled = False
-                    crop_params = {}
+                    # Raise, as the TIFF-folder path does (_compute_staging_crop_box): falling back to
+                    # the full volume wrote full-frame stacks into Raw_Crop with only a log line, e.g.
+                    # when crop_use_gpu was set and the GPU path failed (cudaErrorNoDevice).
+                    raise ValueError(
+                        f"crop_enabled is set but the crop box is blank, and computing it for {raw_path_str} "
+                        f"failed: {e}. Fill crop_y_min/crop_y_max/crop_x_min/crop_x_max (Load Data computes "
+                        f"them), set crop_use_gpu=False if no GPU is available, or set crop_enabled=False."
+                    ) from e
 
     logger.info(
         f"Multithreaded extraction: {max_workers} workers, skip_if_exists={skip_if_exists}, debug_mode={debug_mode}"
