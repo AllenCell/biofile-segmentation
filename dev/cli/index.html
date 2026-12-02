@@ -663,6 +663,10 @@
     <li class="toctree-l2"><a class="reference internal" href="../workflows/cell-painting-plates/#1-lay-the-plate-out-as-bfs-scenes">1. Lay the plate out as BFS scenes</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../workflows/cell-painting-plates/#2-segment-and-measure">2. Segment and measure</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/cell-painting-plates/#3-d-embeddings-with-celldino-3d">3-D embeddings with CellDINO-3D</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../workflows/cell-painting-plates/#3-profile-the-plate">3. Profile the plate</a>
     </li>
@@ -681,6 +685,66 @@
     <li class="toctree-l3"><a class="reference internal" href="../workflows/cell-painting-plates/#running-pb000137-through-bfs-2026-11-04">Running PB000137 through BFS (2026-11-04)</a>
     </li>
         </ul>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../workflows/mitotic-classifier-benchmark/">Mitotic Classifier Benchmark</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/mitotic-classifier-benchmark/#data">Data</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/mitotic-classifier-benchmark/#protocol">Protocol</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/mitotic-classifier-benchmark/#seven-stages">Seven stages</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/mitotic-classifier-benchmark/#three-classes-merge-classes-default">Three classes (--merge-classes default)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/mitotic-classifier-benchmark/#the-gold-models-0946">The gold model's 0.946</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/mitotic-classifier-benchmark/#what-celldino-3d-has-to-beat">What CellDINO-3D has to beat</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../workflows/celldino3d-embeddings/">CellDINO-3D Embeddings</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/celldino3d-embeddings/#1-two-repositories-one-boundary">1. Two repositories, one boundary</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/celldino3d-embeddings/#2-install">2. Install</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/celldino3d-embeddings/#bfs-from-a-clone-conda-env-or-venv">BFS from a clone (conda env or venv)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/celldino3d-embeddings/#celldino-3d-from-a-clone">CellDINO-3D from a clone</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/celldino3d-embeddings/#check-it">Check it</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/celldino3d-embeddings/#moving-the-pin">Moving the pin</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/celldino3d-embeddings/#3-getting-a-model">3. Getting a model</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/celldino3d-embeddings/#4-the-model-directory-contract">4. The model-directory contract</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/celldino3d-embeddings/#5-running">5. Running</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/celldino3d-embeddings/#parameters">Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/celldino3d-embeddings/#headless-bfs-batch-stages-features">Headless: bfs batch --stages features</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/celldino3d-embeddings/#gui">GUI</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/celldino3d-embeddings/#output">Output</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/celldino3d-embeddings/#6-verifying">6. Verifying</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/celldino3d-embeddings/#bfs-against-celldino3d-extract">BFS against celldino3d extract</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/celldino3d-embeddings/#scoring-with-bfs-classifier-benchmark">Scoring with bfs classifier-benchmark</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/celldino3d-embeddings/#7-troubleshooting-and-limits">7. Troubleshooting and limits</a>
     </li>
     </ul>
                   </li>
@@ -1406,6 +1470,8 @@
     <li class="toctree-l3"><a class="reference internal" href="#bfs-align-bead-camerachannel-alignment">bfs align - bead camera/channel alignment</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#bfs-classify_multi-one-classifier-across-several-projects">bfs classify_multi - one classifier across several projects</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#bfs-classifier-benchmark-feature-sets-head-to-head-on-annotations">bfs classifier-benchmark - feature sets head to head on annotations</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#bfs-tune-parameter-sweeps-and-checks">bfs tune - parameter sweeps and checks</a>
     </li>
@@ -3710,7 +3776,7 @@
 </tr>
 <tr>
 <td>Post-segmentation and QC</td>
-<td><code>merge_fragments</code>, <code>review_sheets</code>, <code>align</code> (bead camera/channel alignment), <code>classify_multi</code> (one classifier pooled across projects)</td>
+<td><code>merge_fragments</code>, <code>review_sheets</code>, <code>align</code> (bead camera/channel alignment), <code>classify_multi</code> (one classifier pooled across projects), <code>classifier-benchmark</code> (feature sets head to head on annotations)</td>
 </tr>
 <tr>
 <td>Training</td>
@@ -4949,6 +5015,32 @@ applies per-batch normalisation only when that measurement calls for it (<code>-
 <div class="highlight"><pre><span></span><code><a id="__codelineno-60-1" name="__codelineno-60-1" href="#__codelineno-60-1"></a>bfs<span class="w"> </span>classify_multi<span class="w"> </span>--measure-only<span class="w"> </span>--projects<span class="w"> </span><span class="s2">"/proj/3500008816,/proj/3500008817"</span>
 <a id="__codelineno-60-2" name="__codelineno-60-2" href="#__codelineno-60-2"></a>bfs<span class="w"> </span>classify_multi<span class="w"> </span>--projects<span class="w"> </span><span class="s2">"/proj/a,/proj/b"</span><span class="w"> </span>--output<span class="w"> </span>/models/pooled.pkl
 </code></pre></div>
+<h3 id="bfs-classifier-benchmark-feature-sets-head-to-head-on-annotations"><code>bfs classifier-benchmark</code> - feature sets head to head on annotations<a class="headerlink" href="#bfs-classifier-benchmark-feature-sets-head-to-head-on-annotations" title="Permanent link">&para;</a></h3>
+<p>Scores named feature sets on the SAME scene-grouped folds (<code>StratifiedGroupKFold</code> on <code>scene_id</code>,
+<code>--repeats</code> x <code>--folds</code>, so a scene is never split between train and test) with three read-outs per
+set: <code>--model-type</code> through <code>ClassifierTrainer</code> (the gold model's hyperparameters when
+<code>--gold-model</code> is given), a logistic-regression linear probe, and a kNN (k=10, cosine). Median
+imputation and standardisation are fitted on each training fold.</p>
+<p>Sets: <code>gpu</code>, <code>cp</code>, <code>emb</code> (every <code>emb_*</code> column), <code>emb:&lt;model&gt;</code> (one model's <code>emb_&lt;model&gt;_&lt;i&gt;</code>),
+<code>all</code>, <code>gold</code> (exactly the <code>feature_names</code> of <code>--gold-model</code>), and <code>a+b</code> unions. <code>--extra-tables</code>
+joins CSV/parquet tables keyed <code>(scene_id, timepoint, object_id)</code> onto the feature table, which is
+how embeddings computed outside BFS enter the comparison; an object a set cannot describe is dropped
+from every set. <code>--merge-classes default</code> scores interphase / mitotic / apoptotic instead of the
+annotated stages (or pass <code>class=coarse,...</code>).</p>
+<p>Outputs under <code>--output-dir</code>: <code>summary.csv</code> (set x model x metric: mean, sd, corrected resampled-t
+95% CI over folds, plus <code>bootstrap_ci_*</code> for reference; accuracy, balanced accuracy, macro F1,
+per-class precision and recall), <code>folds.csv</code>, <code>pairwise.csv</code> (paired per-fold differences with the
+corrected-t CI and <code>p_corrected_t</code>, bootstrap CIs for reference, exact McNemar <code>mcnemar_p</code> on the
+held-out predictions), <code>predictions.parquet</code>, <code>confusion_&lt;set&gt;.png</code> and <code>report.md</code>. The PNGs need matplotlib
+(<code>bfs2[benchmark]</code>) and the parquet file pyarrow (<code>bfs2[analytics]</code>); the command checks both before
+any fold runs. The mitotic baseline is in
+<a href="../workflows/mitotic-classifier-benchmark/">Mitotic classifier benchmark</a>.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-61-1" name="__codelineno-61-1" href="#__codelineno-61-1"></a>bfs<span class="w"> </span>classifier-benchmark<span class="w"> </span>annotations/mitotic_annotations.json<span class="w"> </span>features/BROffsetCorrected_AttenuationCorrected_Crop_features.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-61-2" name="__codelineno-61-2" href="#__codelineno-61-2"></a><span class="w">  </span>--feature-sets<span class="w"> </span>gold,gpu,cp,gpu+cp,all<span class="w"> </span>--gold-model<span class="w"> </span>models/random_forest_classifier.pkl<span class="w"> </span>--output-dir<span class="w"> </span>reports/benchmark
+<a id="__codelineno-61-3" name="__codelineno-61-3" href="#__codelineno-61-3"></a>bfs<span class="w"> </span>classifier-benchmark<span class="w"> </span>annotations/mitotic_annotations.json<span class="w"> </span>features/BROffsetCorrected_AttenuationCorrected_Crop_features.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-61-4" name="__codelineno-61-4" href="#__codelineno-61-4"></a><span class="w">  </span>--feature-sets<span class="w"> </span>gpu+cp,emb:celldino3d_mitotic_v1,emb:celldino3d_random,all<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-61-5" name="__codelineno-61-5" href="#__codelineno-61-5"></a><span class="w">  </span>--extra-tables<span class="w"> </span>embeddings_trained.parquet,embeddings_random.parquet<span class="w"> </span>--merge-classes<span class="w"> </span>default
+</code></pre></div>
 <h3 id="bfs-tune-parameter-sweeps-and-checks"><code>bfs tune</code> - parameter sweeps and checks<a class="headerlink" href="#bfs-tune-parameter-sweeps-and-checks" title="Permanent link">&para;</a></h3>
 <p><code>bfs tune grid &lt;params_csv&gt; &lt;dataset_csv&gt; --stage segment --grid "param_a=1,2; param_b=3,4"</code> sweeps one
 stage (<code>segment</code> or <code>features</code>) and ranks the combinations; <code>bfs tune analyze &lt;params_csv&gt;</code> reports
@@ -4993,9 +5085,9 @@ See <a href="../pipeline-tuning/">Pipeline tuning</a>.</p>
 <h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">&para;</a></h2>
 <h3 id="i-do-not-know-the-parameter-name">I do not know the parameter name<a class="headerlink" href="#i-do-not-know-the-parameter-name" title="Permanent link">&para;</a></h3>
 <p>Use the parameter lister:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-61-1" name="__codelineno-61-1" href="#__codelineno-61-1"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>segment
-<a id="__codelineno-61-2" name="__codelineno-61-2" href="#__codelineno-61-2"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>model
-<a id="__codelineno-61-3" name="__codelineno-61-3" href="#__codelineno-61-3"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>cellpose
+<div class="highlight"><pre><span></span><code><a id="__codelineno-62-1" name="__codelineno-62-1" href="#__codelineno-62-1"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>segment
+<a id="__codelineno-62-2" name="__codelineno-62-2" href="#__codelineno-62-2"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>model
+<a id="__codelineno-62-3" name="__codelineno-62-3" href="#__codelineno-62-3"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>cellpose
 </code></pre></div>
 <h3 id="direct-cli-is-not-applying-a-parameter">Direct CLI is not applying a parameter<a class="headerlink" href="#direct-cli-is-not-applying-a-parameter" title="Permanent link">&para;</a></h3>
 <p>Use the canonical CSV parameter key as the flag name, for example <code>--seg-roi-enable true</code> or <code>--track-search-radius auto</code>. Then use <code>--save-params-csv</code> to inspect the final effective parameter set.</p>
@@ -5007,8 +5099,8 @@ See <a href="../pipeline-tuning/">Pipeline tuning</a>.</p>
 <p>Prefer absolute <code>--output-dir</code> paths. CSV-backed mode defaults to <code>project_root</code> from the saved CSV when <code>--output-dir</code> is left as <code>project</code>.</p>
 <h3 id="my-file-list-is-ignored">My file list is ignored<a class="headerlink" href="#my-file-list-is-ignored" title="Permanent link">&para;</a></h3>
 <p>Check that either:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-62-1" name="__codelineno-62-1" href="#__codelineno-62-1"></a>file_list_csv=/path/to/file_list.csv
-<a id="__codelineno-62-2" name="__codelineno-62-2" href="#__codelineno-62-2"></a>input_mode=CSV File of Paths
+<div class="highlight"><pre><span></span><code><a id="__codelineno-63-1" name="__codelineno-63-1" href="#__codelineno-63-1"></a>file_list_csv=/path/to/file_list.csv
+<a id="__codelineno-63-2" name="__codelineno-63-2" href="#__codelineno-63-2"></a>input_mode=CSV File of Paths
 </code></pre></div>
 <p>is saved in <code>processing_parameters.csv</code>, or pass the file list positionally to <code>bfs batch</code>.</p>
 <h3 id="which-command-should-i-use">Which command should I use?<a class="headerlink" href="#which-command-should-i-use" title="Permanent link">&para;</a></h3>

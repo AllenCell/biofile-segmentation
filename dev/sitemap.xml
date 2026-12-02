@@ -209,6 +209,10 @@
          <lastmod>2026-12-02</lastmod>
     </url>
     <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/workflows/celldino3d-embeddings/</loc>
+         <lastmod>2026-12-02</lastmod>
+    </url>
+    <url>
          <loc>https://allencell.github.io/biofile-segmentation/dev/workflows/direct-cli/</loc>
          <lastmod>2026-12-02</lastmod>
     </url>
@@ -218,6 +222,10 @@
     </url>
     <url>
          <loc>https://allencell.github.io/biofile-segmentation/dev/workflows/individual-stages-resume/</loc>
+         <lastmod>2026-12-02</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/workflows/mitotic-classifier-benchmark/</loc>
          <lastmod>2026-12-02</lastmod>
     </url>
     <url>

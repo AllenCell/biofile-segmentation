@@ -656,6 +656,10 @@
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/workflows/cell-painting-plates/#1-lay-the-plate-out-as-bfs-scenes">1. Lay the plate out as BFS scenes</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/workflows/cell-painting-plates/#2-segment-and-measure">2. Segment and measure</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/workflows/cell-painting-plates/#3-d-embeddings-with-celldino-3d">3-D embeddings with CellDINO-3D</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/workflows/cell-painting-plates/#3-profile-the-plate">3. Profile the plate</a>
     </li>
@@ -674,6 +678,66 @@
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/workflows/cell-painting-plates/#running-pb000137-through-bfs-2026-11-04">Running PB000137 through BFS (2026-11-04)</a>
     </li>
         </ul>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="/biofile-segmentation/dev/workflows/mitotic-classifier-benchmark/">Mitotic Classifier Benchmark</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/workflows/mitotic-classifier-benchmark/#data">Data</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/workflows/mitotic-classifier-benchmark/#protocol">Protocol</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/workflows/mitotic-classifier-benchmark/#seven-stages">Seven stages</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/workflows/mitotic-classifier-benchmark/#three-classes-merge-classes-default">Three classes (--merge-classes default)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/workflows/mitotic-classifier-benchmark/#the-gold-models-0946">The gold model's 0.946</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/workflows/mitotic-classifier-benchmark/#what-celldino-3d-has-to-beat">What CellDINO-3D has to beat</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="/biofile-segmentation/dev/workflows/celldino3d-embeddings/">CellDINO-3D Embeddings</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/workflows/celldino3d-embeddings/#1-two-repositories-one-boundary">1. Two repositories, one boundary</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/workflows/celldino3d-embeddings/#2-install">2. Install</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/workflows/celldino3d-embeddings/#bfs-from-a-clone-conda-env-or-venv">BFS from a clone (conda env or venv)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/workflows/celldino3d-embeddings/#celldino-3d-from-a-clone">CellDINO-3D from a clone</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/workflows/celldino3d-embeddings/#check-it">Check it</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/workflows/celldino3d-embeddings/#moving-the-pin">Moving the pin</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/workflows/celldino3d-embeddings/#3-getting-a-model">3. Getting a model</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/workflows/celldino3d-embeddings/#4-the-model-directory-contract">4. The model-directory contract</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/workflows/celldino3d-embeddings/#5-running">5. Running</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/workflows/celldino3d-embeddings/#parameters">Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/workflows/celldino3d-embeddings/#headless-bfs-batch-stages-features">Headless: bfs batch --stages features</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/workflows/celldino3d-embeddings/#gui">GUI</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/workflows/celldino3d-embeddings/#output">Output</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/workflows/celldino3d-embeddings/#6-verifying">6. Verifying</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/workflows/celldino3d-embeddings/#bfs-against-celldino3d-extract">BFS against celldino3d extract</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/workflows/celldino3d-embeddings/#scoring-with-bfs-classifier-benchmark">Scoring with bfs classifier-benchmark</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/dev/workflows/celldino3d-embeddings/#7-troubleshooting-and-limits">7. Troubleshooting and limits</a>
     </li>
     </ul>
                   </li>
@@ -1399,6 +1463,8 @@
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/cli/#bfs-align-bead-camerachannel-alignment">bfs align - bead camera/channel alignment</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/cli/#bfs-classify_multi-one-classifier-across-several-projects">bfs classify_multi - one classifier across several projects</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/cli/#bfs-classifier-benchmark-feature-sets-head-to-head-on-annotations">bfs classifier-benchmark - feature sets head to head on annotations</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/dev/cli/#bfs-tune-parameter-sweeps-and-checks">bfs tune - parameter sweeps and checks</a>
     </li>
