@@ -19,6 +19,7 @@ from bfs2.training.labelfree_seg_eval import (
     compute_uint16_rescale_range,
     remap_pairs_to_gold_source,
     resolve_gold_mask_path,
+    segment_downsampled,
     sibling_channel_path,
     write_accuracy_vs_iou_csv,
     write_class_recall_vs_iou_csv,
@@ -406,3 +407,35 @@ def test_depth_cnr_by_class_aggregates_mitotic_phases():
     expected = build_depth_cnr_by_class_rows(phases_only, model="m", condition="c", voxel_z_um=1.0, n_bins=2)
     got_mito = df[df["gt_class"] == "mitotic"].reset_index(drop=True)
     assert got_mito[["row", "x", "y"]].equals(expected[["row", "x", "y"]].reset_index(drop=True))
+
+
+@pytest.mark.unit
+def test_segment_downsampled_round_trips_masks_to_full_resolution():
+    """Volumes reach the segmenter at 1/ds resolution; masks come back at the original shape."""
+    vol = np.arange(5 * 7 * 9, dtype=np.uint16).reshape(5, 7, 9)
+    seen: list[tuple[int, ...]] = []
+
+    def fake_segment(small):
+        seen.append(tuple(small[0].shape))
+        m = np.zeros(small[0].shape, dtype=np.int32)
+        m[1:, 1:, 1:] = 7
+        return m
+
+    masks = segment_downsampled([vol], 2, fake_segment)
+    assert seen == [(3, 4, 5)]  # ceil(5/2), ceil(7/2), ceil(9/2): edge-padded, not truncated
+    assert masks.shape == vol.shape and masks.dtype == np.int32
+    assert masks[0].max() == 0 and masks[4, 6, 8] == 7  # nearest-neighbour, labels preserved
+
+
+@pytest.mark.unit
+def test_segment_downsampled_passes_through_at_factor_one():
+    vol = np.ones((4, 6, 6), dtype=np.uint16)
+    calls = []
+
+    def fake_segment(small):
+        calls.append(small)
+        return small[0] * 3
+
+    out = segment_downsampled([vol, vol], 1, fake_segment)
+    assert len(calls) == 1 and len(calls[0]) == 2 and calls[0][0] is vol
+    assert out.shape == vol.shape and out.max() == 3

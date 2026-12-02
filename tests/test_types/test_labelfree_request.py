@@ -266,6 +266,51 @@ def test_labelfree_request_cnr_gate_defaults_on(tmp_path):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"early_stop_min_delta": -1e-4},
+        {"mitotic_centered_fraction": 1.5},
+        {"shallow_centered_fraction": -0.1},
+        {"mitotic_centered_fraction": 0.6, "shallow_centered_fraction": 0.6},
+        {"mitotic_center_jitter": -1},
+        {"mitotic_weight": -1.0},
+        {"perceptual_weight": -0.5},
+        {"hf_weight": -1.0},
+        {"adv_weight": -1.0},
+        {"hf_sigma": 0.0},
+        {"adv_lr": 0.0},
+        {"perceptual_gate": "interphase"},
+        {"adv_gate": "all"},
+        {"early_stop_min_delta": float("nan")},
+        {"mitotic_centered_fraction": float("nan")},
+        {"mitotic_weight": float("inf")},
+        {"hf_sigma": float("nan")},
+        {"adv_lr": float("inf")},
+    ],
+)
+def test_labelfree_request_bad_texture_controls_raise(tmp_path, overrides):
+    """Out-of-range centring fractions, negative weights, non-positive sigma/LR and unknown gates are rejected."""
+    with pytest.raises(ValueError, match=next(iter(overrides))):
+        _request(tmp_path, **overrides)
+
+
+@pytest.mark.unit
+def test_labelfree_request_texture_controls_accept_valid_values(tmp_path):
+    """The boundary values every arm actually used construct without error."""
+    request = _request(
+        tmp_path,
+        mitotic_centered_fraction=0.5,
+        shallow_centered_fraction=0.5,
+        early_stop_min_delta=0.0,
+        perceptual_gate="mitotic",
+        adv_gate="mitotic",
+        hf_sigma=1.0,
+    )
+    assert request.mitotic_centered_fraction + request.shallow_centered_fraction == 1.0
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("fraction", [-0.1, 1.1, 2.0])
 def test_labelfree_request_bad_oversample_fraction_raises(tmp_path, fraction):
     """oversample_fraction outside [0, 1] is rejected."""

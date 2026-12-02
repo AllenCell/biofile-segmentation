@@ -833,6 +833,39 @@ class LabelFreeTrainingRequest(BaseRequest):
     grad_z_weight: float = 0.5  # relative weight of the z-axis gradient term when loss uses gradients
     grad_clip_norm: float = 0.0  # clip global grad-norm before optimizer.step (0 = off)
     boundary_weight_alpha: float = 3.0  # boundary losses: rim up-weight strength (weight = 1 + alpha*blur)
+    # Fraction of each epoch's crops CENTRED on a mitotic object instead of drawn from the tile
+    # grid. Oversampling reorders tiles but cannot change what is inside one: a mitotic nucleus
+    # is ~1.9% of a 64x160x160 tile either way, so every gradient step stays
+    # interphase-dominated. Centring is what changes the composition of the step. 0.0 = off.
+    mitotic_centered_fraction: float = 0.0
+    mitotic_center_jitter: int = 8  # voxels of uniform jitter, so repeat visits differ
+    mitotic_center_pad: bool = True  # let a centred crop overhang the volume; edges replicate
+    # Fraction of each epoch's crops centred on objects within half an ROI of the coverslip,
+    # regardless of phenotype. Independent of mitotic centring; both draw from the same gold masks.
+    shallow_centered_fraction: float = 0.0
+    # Per-VOXEL up-weight for mitotic-phase objects in the boundary losses. Tile oversampling
+    # cannot reach this: mitotic nuclei are ~4% of objects but only ~2.4% of foreground voxels
+    # (condensed chromatin is smaller), so drawing their tiles more often leaves the gradient
+    # share unchanged. 1.0 = identity, which is why it defaults off.
+    mitotic_weight: float = 1.0
+    # Feature-space (perceptual) loss weight on the frozen pretrained encoder. 0.0 = off.
+    # Exists because L1's conditional median renders condensed chromatin as a smooth blob and
+    # no weighting lever can change what the objective rewards; feature distance can.
+    perceptual_weight: float = 0.0
+    # "mitotic": apply the perceptual term only to tiles CONTAINING mitotic voxels. The ungated
+    # term failed because it is averaged over every tile, so the interphase-dominated gradient
+    # dilutes it exactly as pixel weighting was diluted; gating removes the cross-tile share.
+    perceptual_gate: str = "none"  # none | mitotic
+    # High-pass L1 (labelfree_texture_loss.highpass_l1): charges for chromosome-scale detail the
+    # base loss cannot see, because nearly all of a nucleus's L1 mass sits below the cutoff. 0 = off.
+    hf_weight: float = 0.0
+    hf_sigma: float = 2.0  # lateral cutoff in voxels; z uses half of it (anisotropic step)
+    # Conditional 3D PatchGAN hinge term (labelfree_texture_loss.PatchDiscriminator3D). 0 = off.
+    # Escapes the conditional-median blur that no per-voxel weighting can: a smooth blob is
+    # separable from any real condensed nucleus, so the average stops being the cheapest answer.
+    adv_weight: float = 0.0
+    adv_lr: float = 1e-4  # critic Adam LR (betas 0, 0.9)
+    adv_gate: str = "none"  # none | mitotic: critic + generator term only on tiles with mitotic voxels
     boundary_weight_sigma: float = 2.0  # boundary losses: Gaussian sigma (voxels) of the boundary falloff
     # Optional additive soft-Tversky footprint term (dice_weight>0) wrapped around ANY base loss:
     # pulls training toward the downstream segmentation objective. alpha<beta tightens rims.
@@ -1082,6 +1115,44 @@ class LabelFreeTrainingRequest(BaseRequest):
             raise ValueError(f"class_min_confidence must be in [0, 1], got {self.class_min_confidence}.")
         if self.early_stop_patience < 0:
             raise ValueError(f"early_stop_patience must be >= 0, got {self.early_stop_patience}.")
+        # --- Centred-crop / texture / perceptual controls. NaN passes every comparison below and
+        # inf passes the one-sided ones, so finiteness is checked first. ---
+        for name in (
+            "early_stop_min_delta",
+            "mitotic_centered_fraction",
+            "shallow_centered_fraction",
+            "mitotic_weight",
+            "perceptual_weight",
+            "hf_weight",
+            "adv_weight",
+            "hf_sigma",
+            "adv_lr",
+        ):
+            if not math.isfinite(getattr(self, name)):
+                raise ValueError(f"{name} must be finite, got {getattr(self, name)}.")
+        if self.early_stop_min_delta < 0:
+            raise ValueError(f"early_stop_min_delta must be >= 0, got {self.early_stop_min_delta}.")
+        for name in ("mitotic_centered_fraction", "shallow_centered_fraction"):
+            frac = getattr(self, name)
+            if not (0.0 <= frac <= 1.0):
+                raise ValueError(f"{name} must be in [0, 1], got {frac}.")
+        if self.mitotic_centered_fraction + self.shallow_centered_fraction > 1.0:
+            raise ValueError(
+                "mitotic_centered_fraction + shallow_centered_fraction must be <= 1, got "
+                f"{self.mitotic_centered_fraction} + {self.shallow_centered_fraction}."
+            )
+        if self.mitotic_center_jitter < 0:
+            raise ValueError(f"mitotic_center_jitter must be >= 0, got {self.mitotic_center_jitter}.")
+        for name in ("mitotic_weight", "perceptual_weight", "hf_weight", "adv_weight"):
+            if getattr(self, name) < 0:
+                raise ValueError(f"{name} must be >= 0, got {getattr(self, name)}.")
+        for name in ("hf_sigma", "adv_lr"):
+            if getattr(self, name) <= 0:
+                raise ValueError(f"{name} must be > 0, got {getattr(self, name)}.")
+        for name in ("perceptual_gate", "adv_gate"):
+            gate = getattr(self, name)
+            if gate not in ("none", "mitotic"):
+                raise ValueError(f"{name} must be 'none' or 'mitotic', got {gate!r}.")
         if self.snapshot_every_n_epochs < 0:
             raise ValueError(f"snapshot_every_n_epochs must be >= 0, got {self.snapshot_every_n_epochs}.")
         # Each class-fraction rule must parse via the cellpose-style "<class><op><int>:<frac>" grammar.

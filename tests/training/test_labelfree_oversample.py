@@ -10,6 +10,7 @@ import pytest
 from bfs2.training.class_filter import ClassRule
 from bfs2.training.labelfree_oversample import (
     build_oversampled_order,
+    class_weight_volume,
     is_oversample_tile,
     object_centroids,
     resolve_predictions_csv,
@@ -202,3 +203,22 @@ def test_resolve_predictions_csv_falls_back_to_newest(tmp_path):
 def test_resolve_predictions_csv_missing_returns_none(tmp_path):
     """Test that a missing predictions directory resolves to None."""
     assert resolve_predictions_csv(tmp_path, None) is None
+
+
+@pytest.mark.unit
+def test_class_weight_volume_identity_when_no_active_weight():
+    """All-1.0 or empty weights return exact ones, so the default-off path changes nothing."""
+    mask = np.array([[[0, 1], [2, 2]]], dtype=np.int32)
+    classes = {1: "metaphase", 2: "interphase"}
+    assert np.array_equal(class_weight_volume(mask, classes, {}), np.ones(mask.shape, np.float32))
+    assert np.array_equal(class_weight_volume(mask, classes, {"metaphase": 1.0}), np.ones(mask.shape, np.float32))
+
+
+@pytest.mark.unit
+def test_class_weight_volume_weights_listed_classes_case_insensitively():
+    """Voxels of listed classes take their multiplier; background and unlisted labels stay 1."""
+    mask = np.array([[[0, 1], [2, 3]]], dtype=np.int32)
+    classes = {1: "Metaphase", 2: "interphase", 3: "anaphase"}
+    w = class_weight_volume(mask, classes, {"metaphase": 3.0, "ANAPHASE": 5.0})
+    assert w.dtype == np.float32
+    assert w.tolist() == [[[1.0, 3.0], [1.0, 5.0]]]

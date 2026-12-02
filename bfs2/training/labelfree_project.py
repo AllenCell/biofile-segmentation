@@ -25,8 +25,9 @@ how you show whether fluorescence z-attenuation is a property of the training da
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from bfs2.config.params_io import load_params_csv
 from bfs2.training.labelfree_trainer import LFSourcePair
@@ -57,6 +58,19 @@ class SegEvalConfig:
     # Channel index of the nuclei fluorescence, for compositing the cell eval the way the gold
     # cell masks were made (cyto + nuclei), not from the single predicted cyto channel.
     nuclei_channel_index: int = 1
+    # The rest of the segment stage's Cellpose recipe. The gold masks were produced at
+    # ``seg_downsample`` with these thresholds, so segmenting the prediction at full
+    # resolution with Cellpose's defaults measured it against a DIFFERENT Cellpose pass
+    # (and took ~10 min/scene -- benchmark variant A -- instead of ~1).
+    downsample: int = 1
+    use_bfloat16: bool = False
+    use_tensorrt: bool = False
+    # Extra ``eval_3d_flows`` kwargs per compartment (thresholds, flow smoothing, niter,
+    # normalize, batch_size), composed exactly as ``run_segmentation_pipeline`` does.
+    nuclei_cellpose_kwargs: dict[str, Any] = field(default_factory=dict)
+    cell_cellpose_kwargs: dict[str, Any] = field(default_factory=dict)
+    # Lateral voxel size, for the physical-unit shape metrics (surface distance, ellipsoid fit).
+    voxel_xy_um: float = 0.15
 
 
 def _wslify(raw: str) -> str:
@@ -98,8 +112,14 @@ def discover_seg_eval_config(project_dir: Path) -> SegEvalConfig:
         except ValueError:
             return default
 
-    override = str(params.get("seg_anisotropy_override", "")).strip().lower() in {"true", "1", "yes", "on"}
-    anisotropy = _num("seg_anisotropy_override_value", 1.0) if override else _num("anisotropy_ratio", 1.0)
+    def _flag(key: str) -> bool:
+        return str(params.get(key, "")).strip().lower() in {"true", "1", "yes", "on"}
+
+    anisotropy = (
+        _num("seg_anisotropy_override_value", 1.0)
+        if _flag("seg_anisotropy_override")
+        else _num("anisotropy_ratio", 1.0)
+    )
 
     return SegEvalConfig(
         nuclei_model=_resolve_existing_model(params.get("seg_model_nuc", "")),
@@ -109,7 +129,46 @@ def discover_seg_eval_config(project_dir: Path) -> SegEvalConfig:
         nuclei_min_size=int(_num("seg_nuclei_min_size", 1000)),
         cell_min_size=int(_num("seg_cell_min_size", 2000)),
         nuclei_channel_index=int(_num("nuclei_channel_index", 1)),
+        downsample=max(1, int(_num("seg_downsample", 2))),
+        use_bfloat16=_flag("seg_use_bfloat16"),
+        use_tensorrt=_flag("seg_use_tensorrt"),
+        nuclei_cellpose_kwargs=cellpose_eval_kwargs(params, "nuclei"),
+        cell_cellpose_kwargs=cellpose_eval_kwargs(params, "cell"),
+        voxel_xy_um=_num("voxel_xy_um", 0.15),
     )
+
+
+def cellpose_eval_kwargs(params: dict[str, Any], compartment: str) -> dict[str, Any]:
+    """``eval_3d_flows`` kwargs for one compartment, composed as the segment stage composes them.
+
+    Same keys and defaults as ``run_segmentation_pipeline`` (``seg_<c>_flow_threshold``,
+    ``seg_<c>_cellprob_threshold``, ``seg_<c>_flow3d_smooth_z``/``_xy``, ``seg_<c>_normalize``,
+    ``seg_<c>_niter``, ``seg_batch_size``), including its flow-smoothing rule: both sigmas zero
+    -> no smoothing, equal -> one isotropic sigma, otherwise a ``[z, y, x]`` list.
+    """
+    c = "cell" if compartment == "cell" else "nuclei"
+
+    def _get(key: str, default: str) -> str:
+        raw = str(params.get(key, "")).strip()
+        return raw if raw else default
+
+    smooth_z = float(_get(f"seg_{c}_flow3d_smooth_z", "3.0"))
+    smooth_xy = float(_get(f"seg_{c}_flow3d_smooth_xy", "0.0"))
+    flow3d_smooth: float | list[float]
+    if smooth_z == 0 and smooth_xy == 0:
+        flow3d_smooth = 0
+    elif smooth_z == smooth_xy:
+        flow3d_smooth = smooth_z
+    else:
+        flow3d_smooth = [smooth_z, smooth_xy, smooth_xy]
+    return {
+        "flow_threshold": float(_get(f"seg_{c}_flow_threshold", "0.0")),
+        "cellprob_threshold": float(_get(f"seg_{c}_cellprob_threshold", "0.0")),
+        "flow3D_smooth": flow3d_smooth,
+        "normalize": _get(f"seg_{c}_normalize", "True").lower() == "true",
+        "niter": int(float(_get(f"seg_{c}_niter", "0"))),
+        "batch_size": int(float(_get("seg_batch_size", "32"))),
+    }
 
 
 #: compartment -> the processing_parameters.csv key giving its fluorescence channel index.

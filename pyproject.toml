@@ -20,10 +20,10 @@ name = "bfs2"
 version = "2.32.0"
 description = "BFS2: Bioimage Feature Suite 2 - 3D nuclei segmentation and tracking pipeline"
 authors = [
-    {name = "BFS2 Development Team"}
+    {name = "Derek Thirstrup"}
 ]
 maintainers = [
-    {name = "BFS2 Development Team"}
+    {name = "Derek Thirstrup"}
 ]
 readme = "README.md"
 license = "BSD-3-Clause"

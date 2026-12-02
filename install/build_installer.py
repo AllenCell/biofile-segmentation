@@ -29,11 +29,32 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 INSTALLER_DIR = Path(__file__).resolve().parent
 IS_WINDOWS = platform.system() == "Windows"
 
+# Windows version-resource identity. A PyInstaller exe has an EMPTY version block
+# unless a --version-file is supplied, and "141 MB unsigned binary with no
+# FileDescription/ProductName" is about the worst reputation profile a download can
+# present to SmartScreen and Defender heuristics. These strings are what Explorer's
+# Details tab and the SmartScreen prompt read back.
+#
+# COMPANY_NAME is cosmetic and independent of the signature: Windows shows the
+# *certificate subject* as "Publisher" in the SmartScreen/UAC dialog. Keep it equal
+# to the eventual signing cert's organization so the two agree.
+COMPANY_NAME = "Allen Institute for Cell Science"
+PRODUCT_NAME = "BFS2 (Bioimage Feature Suite 2)"
+FILE_DESCRIPTION = "BFS2 Installer - Bioimage Feature Suite 2 setup"
+COPYRIGHT_HOLDER = "Allen Institute for Cell Science"
+COPYRIGHT_AUTHOR = "Derek Thirstrup"
+# Pinned, not datetime.date.today().year: re-dispatching build-installer.yml for an
+# already-released tag is a supported recovery path, and a build-time year would make
+# that rebuild differ from the asset already attached to the release, with nothing in
+# the log saying why. Extend the range like any other metadata; it must stay equal to
+# the copyright line in LICENSE.
+COPYRIGHT_YEARS = "2025-2026"
+
 
 def read_version() -> str:
     """Extract version from pyproject.toml."""
     pyproject = REPO_ROOT / "pyproject.toml"
-    content = pyproject.read_text()
+    content = pyproject.read_text(encoding="utf-8")
     match = re.search(r'^version\s*=\s*"([^"]+)"', content, re.MULTILINE)
     if match:
         return match.group(1)
@@ -57,7 +78,7 @@ def read_repo_url() -> str:
 
     # Fallback to pyproject.toml
     pyproject = REPO_ROOT / "pyproject.toml"
-    content = pyproject.read_text()
+    content = pyproject.read_text(encoding="utf-8")
     match = re.search(r'Repository\s*=\s*"([^"]+)"', content)
     if match:
         return match.group(1)
@@ -66,11 +87,11 @@ def read_repo_url() -> str:
 
 def patch_installer_constants(version: str, repo_url: str, branch: str) -> str:
     """Read installer source and patch in current version/repo info."""
-    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     base_deps = pyproject["project"].get("dependencies", [])
     optional_deps = pyproject["project"].get("optional-dependencies", {})
     override_deps = pyproject.get("tool", {}).get("uv", {}).get("override-dependencies", [])
-    source = (INSTALLER_DIR / "bfs2_installer.py").read_text()
+    source = (INSTALLER_DIR / "bfs2_installer.py").read_text(encoding="utf-8")
     source = source.replace('BFS2_VERSION = "__VERSION__"', f'BFS2_VERSION = "{version}"')
     source = re.sub(
         r'BFS2_REPO_URL = "[^"]*"',
@@ -103,6 +124,82 @@ def patch_installer_constants(version: str, repo_url: str, branch: str) -> str:
     return source
 
 
+def parse_version_tuple(version: str) -> tuple[int, int, int, int]:
+    """Coerce a PEP 440 version into the 4 x 16-bit integers a VS_FIXEDFILEINFO needs.
+
+    The Windows version resource has no room for pre-release/dev suffixes, so
+    "2.32.0rc1" and "2.32.0" both render as (2, 32, 0, 0). Missing components pad
+    with zeros; every field is clamped to 0-65535 because the resource compiler
+    silently truncates anything wider.
+
+    A leading "v" and a PEP 440 epoch ("1!2.32.0") are stripped rather than parsed as
+    release components -- otherwise "v2.32.0" yields (0, 0, 0, 0) and the exe reports a
+    version that is not the one built.
+    """
+    version = version.strip().lstrip("vV")
+    version = version.split("!", 1)[-1]
+    numeric = re.match(r"\d+(?:\.\d+)*", version)
+    parts = [int(p) for p in numeric.group(0).split(".")] if numeric else []
+    parts = (parts + [0, 0, 0, 0])[:4]
+    clamped = [max(0, min(p, 0xFFFF)) for p in parts]
+    return (clamped[0], clamped[1], clamped[2], clamped[3])
+
+
+def render_version_resource(version: str, exe_name: str, *, years: str | None = None) -> str:
+    """Render the PyInstaller VSVersionInfo source for the installer exe."""
+    vers = parse_version_tuple(version)
+    years = years or COPYRIGHT_YEARS
+    copyright_text = f"Copyright (c) {years} {COPYRIGHT_HOLDER}. Author: {COPYRIGHT_AUTHOR}."
+    fields = [
+        ("CompanyName", COMPANY_NAME),
+        ("FileDescription", FILE_DESCRIPTION),
+        ("FileVersion", version),
+        ("InternalName", "BFS2-Installer"),
+        ("LegalCopyright", copyright_text),
+        ("OriginalFilename", exe_name),
+        ("ProductName", PRODUCT_NAME),
+        ("ProductVersion", version),
+    ]
+    struct_lines = "\n".join(f"          StringStruct({k!r}, {v!r})," for k, v in fields)
+    # OS=0x40004 is VOS_NT_WINDOWS32; fileType=0x1 is VFT_APP. The 040904B0
+    # StringTable key and the matching [1033, 1200] Translation are US English /
+    # Unicode -- Explorer ignores a StringTable whose langid the VarFileInfo does
+    # not also declare, which is the usual way a populated block still reads blank.
+    return f"""\
+# Auto-generated by build_installer.py - do not edit
+VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers={vers},
+    prodvers={vers},
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0),
+  ),
+  kids=[
+    StringFileInfo([
+      StringTable(
+        '040904B0',
+        [
+{struct_lines}
+        ],
+      ),
+    ]),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])]),
+  ],
+)
+"""
+
+
+def write_version_file(version: str, exe_name: str, build_dir: Path) -> Path:
+    """Write the version resource next to the spec and return its path."""
+    version_file = build_dir / "bfs2_installer_version.txt"
+    version_file.write_text(render_version_resource(version, exe_name), encoding="utf-8")
+    return version_file
+
+
 def build_spec(
     *,
     bundle_source: bool = False,
@@ -114,7 +211,12 @@ def build_spec(
     build_dir = REPO_ROOT / "build" / "installer_build"
     build_dir.mkdir(parents=True, exist_ok=True)
     patched_file = build_dir / "bfs2_installer.py"
-    patched_file.write_text(patched_source)
+    # UTF-8 explicitly, both here and for the spec below: PyInstaller loads each
+    # with `compile(f.read(), ...)` on raw bytes, which PEP 263 decodes as UTF-8.
+    # Writing with the platform default puts a cp1252 Windows runner one em dash
+    # away from a SyntaxError at build time -- and bfs2_installer.py carries 149
+    # non-ASCII runs, including arrows that cp1252 cannot encode at all.
+    patched_file.write_text(patched_source, encoding="utf-8")
 
     # Collect data files
     datas = []
@@ -156,6 +258,13 @@ def build_spec(
     exe_name = f"BFS2-v{version}-Installer"
     if IS_WINDOWS:
         exe_name += ".exe"
+
+    # A version resource is a Windows PE concept; PyInstaller ignores `version=`
+    # on Linux, so only emit it where it means something.
+    version_kwarg = ""
+    if IS_WINDOWS:
+        version_file = write_version_file(version, exe_name, build_dir)
+        version_kwarg = f"\n    version=r'{version_file.as_posix()}',"
 
     spec_content = f"""\
 # Auto-generated by build_installer.py - do not edit
@@ -204,7 +313,11 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    # UPX packing is a first-order heuristic for Defender/SmartScreen: a packed
+    # entry point is what most commodity malware looks like, and it saves little
+    # on an exe that is already mostly compressed wheels. It also invalidates the
+    # PE checksum that Authenticode signing writes. Leave it off.
+    upx=False,
     upx_exclude=[],
     runtime_tmpdir=None,
     console=True,
@@ -212,11 +325,11 @@ exe = EXE(
     argv_emulation=False,
     target_arch=None,
     codesign_identity=None,
-    entitlements_file=None,
+    entitlements_file=None,{version_kwarg}
 )
 """
     spec_path = build_dir / "bfs2_installer.spec"
-    spec_path.write_text(spec_content)
+    spec_path.write_text(spec_content, encoding="utf-8")
     return spec_path
 
 

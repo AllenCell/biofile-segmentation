@@ -14,6 +14,7 @@ Staging (collection + split, :func:`prepare_lf_staging`) is GPU-free and unit-te
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -688,6 +689,33 @@ def _stack_oversample_flags(  # pragma: no cover - exercised only with real proj
     return flags
 
 
+def _crop_padded(t, start, roi):  # pragma: no cover - requires torch
+    """Crop ``roi`` at ``start``, which may fall outside ``t``; out-of-range edges replicate.
+
+    Returns ``(patch, valid)`` where ``valid`` is 1 inside the real volume and 0 in the padded
+    margin, so a weighted loss can be told to ignore fabricated voxels rather than learn to
+    predict them. ``t`` is ``(C, Z, Y, X)``.
+    """
+    import torch
+    import torch.nn.functional as F  # noqa: N812
+
+    dims = t.shape[1:]
+    lo = [max(0, int(start[i])) for i in range(3)]
+    hi = [min(int(dims[i]), int(start[i]) + int(roi[i])) for i in range(3)]
+    if any(hi[i] <= lo[i] for i in range(3)):  # centroid outside the volume: nothing to crop
+        raise ValueError(f"crop start {tuple(start)} roi {tuple(roi)} misses volume {tuple(dims)}")
+    core = t[:, lo[0] : hi[0], lo[1] : hi[1], lo[2] : hi[2]]
+    pad_lo = [lo[i] - int(start[i]) for i in range(3)]
+    pad_hi = [int(roi[i]) - (hi[i] - lo[i]) - pad_lo[i] for i in range(3)]
+    if not any(pad_lo) and not any(pad_hi):
+        return core, None
+    # F.pad takes the last axis first and needs a batch dim for 3D replicate padding.
+    spec = (pad_lo[2], pad_hi[2], pad_lo[1], pad_hi[1], pad_lo[0], pad_hi[0])
+    patch = F.pad(core.unsqueeze(0).float(), spec, mode="replicate").squeeze(0).to(core.dtype)
+    valid = F.pad(torch.ones((1, *core.shape[1:]), dtype=core.dtype, device=core.device).unsqueeze(0), spec)
+    return patch, valid.squeeze(0)
+
+
 def _make_l1_msssim_loss(ssim_weight: float = 0.1):  # pragma: no cover - requires torch + monai
     """``L1 + ssim_weight * (1 - SSIM)`` loss module (MONAI ``SSIMLoss``, spatial_dims=3).
 
@@ -1037,13 +1065,40 @@ def _build_loss(request):
     return base
 
 
+def cosine_lr_factor(step: int, total_steps: int, warmup_steps: int, min_lr_ratio: float) -> float:
+    """LR multiplier at optimizer step ``step``: linear warmup, cosine decay, then HELD at the floor.
+
+    ``CosineAnnealingLR`` is periodic -- past ``T_max`` it climbs back toward the peak -- and the
+    trainer's step estimate is only an estimate, so any epoch that runs longer than estimated used
+    to finish on a RISING learning rate (the texture-sweep arms reached ``eta_min`` at epoch 24 of
+    30 and ended at 8x the floor, with the test loss rising over those last epochs). Clamping at
+    ``total_steps`` makes an under-estimate cost a slightly early floor, never a re-warm.
+    """
+    warm_start = min_lr_ratio if min_lr_ratio > 0 else 1e-3
+    if warmup_steps > 0 and step < warmup_steps:
+        return warm_start + (1.0 - warm_start) * step / warmup_steps
+    decay_steps = max(1, total_steps - warmup_steps)
+    t = min(max(0, step - warmup_steps), decay_steps)
+    return min_lr_ratio + (1.0 - min_lr_ratio) * 0.5 * (1.0 + math.cos(math.pi * t / decay_steps))
+
+
+def epoch_step_counts(stack_batches: Sequence[int], grad_accum_steps: int) -> tuple[int, int]:
+    """(micro-batches, optimizer steps) per epoch from the measured per-stack batch counts.
+
+    The two units are not interchangeable: the scheduler steps once per optimizer step, while
+    the SSIM-weight warmup and the heartbeat count forward calls (micro-batches).
+    """
+    batches = max(1, sum(stack_batches))
+    return batches, max(1, -(-batches // max(1, grad_accum_steps)))
+
+
 def _build_scheduler(optimizer, request, steps_per_epoch: int, n_epochs: int):
     """Build the LR scheduler and report whether it steps per optimizer-step.
 
     Returns ``(scheduler_or_None, step_per_optimizer_step)``:
 
-    - ``cosine``: ``LinearLR`` warmup (``warmup_frac`` of total steps) chained into
-      ``CosineAnnealingLR`` over the remaining steps (floor ``lr_peak*min_lr_ratio``),
+    - ``cosine``: linear warmup (``warmup_frac`` of total steps) into a cosine decay to the floor
+      ``lr_peak*min_lr_ratio``, held there past the estimated total (:func:`cosine_lr_factor`),
       stepped **per optimizer step** -> ``step_per_optimizer_step=True``.
     - ``exponential``: ``ExponentialLR(gamma=exponential_gamma)``, stepped **per epoch**.
     - ``plateau``: ``ReduceLROnPlateau`` on the train loss, stepped **per epoch**.
@@ -1061,18 +1116,13 @@ def _build_scheduler(optimizer, request, steps_per_epoch: int, n_epochs: int):
         sched = lr_scheduler.ReduceLROnPlateau(optimizer, mode="min", factor=0.5, patience=5)
         return sched, False
 
-    # cosine: linear warmup -> cosine annealing, stepped per optimizer step.
+    # cosine: linear warmup -> cosine annealing -> floor, stepped per optimizer step.
     total_steps = max(1, steps_per_epoch * max(1, n_epochs))
     warmup_steps = int(total_steps * request.warmup_frac)
-    eta_min = request.lr_peak * request.min_lr_ratio
-    if warmup_steps > 0:
-        warmup = lr_scheduler.LinearLR(
-            optimizer, start_factor=request.min_lr_ratio if request.min_lr_ratio > 0 else 1e-3, total_iters=warmup_steps
-        )
-        cosine = lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, total_steps - warmup_steps), eta_min=eta_min)
-        sched = lr_scheduler.SequentialLR(optimizer, schedulers=[warmup, cosine], milestones=[warmup_steps])
-    else:
-        sched = lr_scheduler.CosineAnnealingLR(optimizer, T_max=total_steps, eta_min=eta_min)
+    min_lr_ratio = float(request.min_lr_ratio)
+    sched = lr_scheduler.LambdaLR(
+        optimizer, lambda step: cosine_lr_factor(step, total_steps, warmup_steps, min_lr_ratio)
+    )
     return sched, True
 
 
@@ -1200,6 +1250,27 @@ def finetune_labelfree(
             forward_model = model
 
     loss_fn = _build_loss(request).to(device)
+    # Perceptual term: frozen copy of the pretrained encoder, feature-space L1. Built once, only
+    # when asked for -- perceptual_weight=0.0 must leave every existing run byte-identical.
+    perceptual_fn = None
+    _pw = float(getattr(request, "perceptual_weight", 0.0))
+    _hfw = float(getattr(request, "hf_weight", 0.0))
+    _hfs = float(getattr(request, "hf_sigma", 2.0))
+    _advw = float(getattr(request, "adv_weight", 0.0))
+    _adv_gate = str(getattr(request, "adv_gate", "none")).lower()
+    if _adv_gate not in ("none", "mitotic"):
+        raise ValueError(f"adv_gate must be 'none' or 'mitotic', got {_adv_gate!r}.")
+    if _adv_gate == "mitotic":
+        if _advw <= 0.0:
+            raise ValueError("adv_gate='mitotic' requires adv_weight > 0.")
+        if request.dice_weight > 0:
+            raise ValueError("adv_gate='mitotic' is incompatible with dice_weight > 0.")
+    if _pw > 0.0:
+        if request.base_ckpt is None:
+            raise ValueError("perceptual_weight needs --init: the frozen encoder comes from the base checkpoint.")
+        from bfs2.training.labelfree_perceptual import build_perceptual_loss
+
+        perceptual_fn = build_perceptual_loss(request.base_ckpt, device)
     # AdamW: fused kernel on CUDA (single fused step over all params); peak LR is the
     # schedule's starting LR for cosine/exponential, else request.learning_rate.
     init_lr = request.lr_peak if request.lr_schedule in ("cosine", "exponential") else request.learning_rate
@@ -1216,6 +1287,18 @@ def finetune_labelfree(
     use_bf16 = use_amp and torch.cuda.is_bf16_supported()
     amp_dtype = torch.bfloat16 if use_bf16 else torch.float16
     scaler = torch.amp.GradScaler("cuda", enabled=(use_amp and not use_bf16))
+    # Texture terms (labelfree_texture_loss). The critic is built on the first batch, when the
+    # channel counts are known; it runs in fp32 with its own Adam, outside the model's scaler.
+    disc = None
+    d_opt = None
+    if _advw > 0.0 or _hfw > 0.0:
+        from bfs2.training.labelfree_texture_loss import (
+            PatchDiscriminator3D,
+            highpass_l1,
+            hinge_d_loss,
+            hinge_g_loss,
+        )
+    adv_g_sum = adv_d_sum = 0.0
 
     rng = np.random.default_rng(request.seed)
     gen = torch.Generator(device=device)
@@ -1264,6 +1347,9 @@ def finetune_labelfree(
     def _stack_pair_to_device(pair: LFSourcePair) -> tuple[torch.Tensor, torch.Tensor]:
         return _stack_to_device(pair.input_path), _stack_to_device(pair.target_path)
 
+    _mit_cents: list[tuple[float, float, float]] = []
+    _shal_cents: list[tuple[float, float, float]] = []
+
     def _iter_stack_tiles(
         stack_in: torch.Tensor,
         stack_tgt: torch.Tensor,
@@ -1297,9 +1383,57 @@ def finetune_labelfree(
             # duplication is computed over the tiles that will actually train.
             coords, tile_flags = filter_tiles(coords, tile_flags, cnr_keep)
         shuffled = _stack_tile_order(coords, tile_flags, eff_oversample_fraction, rng)
+        if (_mcf > 0.0 and _mit_cents) or (_scf > 0.0 and _shal_cents):
+            # Replace a FRACTION of this epoch's crops with mitotic-centred ones. Replacement, not
+            # addition, so crops/epoch (and the crop budget) are unchanged.
+            from bfs2.training.labelfree_oversample import centered_tile_starts
+
+            # Each population is sized on its own fraction, and the total is clamped to the epoch so
+            # the replacement never grows it: `shuffled[: len - n_c]` with n_c > len would wrap to a
+            # negative index and desynchronise crops/epoch from the scheduler's step count.
+            n_m = int(round(_mcf * len(shuffled))) if _mit_cents else 0
+            n_s = int(round(_scf * len(shuffled))) if _shal_cents else 0
+            if n_m + n_s > len(shuffled):
+                n_s = max(0, len(shuffled) - n_m)
+                n_m = min(n_m, len(shuffled))
+            n_c = n_m + n_s
+            if n_c > 0:
+                picks = [_mit_cents[int(i)] for i in rng.integers(0, len(_mit_cents), size=n_m)] if n_m else []
+                picks += [_shal_cents[int(i)] for i in rng.integers(0, len(_shal_cents), size=n_s)] if n_s else []
+                # Rebuild as fixed-width 3-tuples: tuple(seq) widens to tuple[int, ...] and the
+                # helper's contract (and the slicing below) is (Z, Y, X).
+                _sp3 = (int(spatial[0]), int(spatial[1]), int(spatial[2]))
+                _roi3 = (int(roi[0]), int(roi[1]), int(roi[2]))
+                cs = centered_tile_starts(
+                    picks,
+                    _sp3,
+                    _roi3,
+                    int(getattr(request, "mitotic_center_jitter", 8)),
+                    rng,
+                    allow_pad=bool(getattr(request, "mitotic_center_pad", True)),
+                )
+                shuffled = shuffled[: len(shuffled) - n_c] + [tuple(c) for c in cs]
+                rng.shuffle(shuffled)
         for chunk in _chunk_coords(shuffled, request.batch_size, drop_last=drop_last):
             xs, ys, ws, fgs = [], [], [], []
             for combo in chunk:
+                if any(int(st) < 0 or int(st) + roi[i] > stack_in.shape[1 + i] for i, st in enumerate(combo)):
+                    xp, valid = _crop_padded(stack_in, combo, roi)
+                    yp, _ = _crop_padded(stack_tgt, combo, roi)
+                    xs.append(xp.clone())
+                    ys.append(yp.clone())
+                    if stack_w is not None:
+                        # Take this crop's OWN validity mask: stack_w may live on the CPU while
+                        # stack_in is GPU-resident, and multiplying by the input's mask mixes
+                        # devices. Zero the weight in the replicated margin so the fabricated
+                        # voxels supply no gradient, or the model learns to draw nuclei above the
+                        # coverslip.
+                        wp, w_valid = _crop_padded(stack_w, combo, roi)
+                        ws.append((wp * w_valid if w_valid is not None else wp).to(stack_tgt.device, non_blocking=True))
+                    if stack_fg is not None:
+                        fp, _ = _crop_padded(stack_fg, combo, roi)
+                        fgs.append(fp.to(stack_tgt.device, non_blocking=True))
+                    continue
                 sl = (slice(None),) + tuple(slice(st, st + roi[i]) for i, st in enumerate(combo))
                 xs.append(stack_in[sl].clone())
                 ys.append(stack_tgt[sl].clone())
@@ -1415,7 +1549,11 @@ def finetune_labelfree(
         import numpy as _np
 
         ones = lambda: torch.ones((1, *tgt_spatial), dtype=torch.float32)  # noqa: E731
-        cache = _bweight_cache_dir / f"{pair.stem}.npy"
+        # The cache key carries the class weight: a weighted run reloading an unweighted
+        # cache would silently train with no emphasis at all.
+        _mw = float(getattr(request, "mitotic_weight", 1.0))
+        _suffix = "" if _mw == 1.0 else f"_mw{_mw:g}"
+        cache = _bweight_cache_dir / f"{pair.stem}{_suffix}.npy"
         try:
             if cache.exists():
                 w = _np.load(cache)
@@ -1434,6 +1572,44 @@ def finetune_labelfree(
                     return ones()
                 mask = _np.asarray(tifffile.imread(str(gold)))
                 w = boundary_weight_volume(mask, request.boundary_weight_alpha, request.boundary_weight_sigma)
+                # Per-VOXEL class emphasis, on top of the rim emphasis. Tile oversampling cannot
+                # reach this: mitotic nuclei are ~4% of objects but ~2.4% of foreground voxels,
+                # so their gradient share is unchanged no matter how often their tiles are drawn.
+                if float(getattr(request, "mitotic_weight", 1.0)) != 1.0:
+                    from bfs2.training.class_filter import _volume_scene_id, extract_timepoint, load_label_class_map
+                    from bfs2.training.labelfree_oversample import (
+                        MITOTIC_CLASSES,
+                        class_weight_volume,
+                        resolve_predictions_csv,
+                    )
+
+                    # Resolve per-PAIR, not once for the run: in a pooled multi-plate run a single
+                    # project would send every other plate's stacks to the wrong predictions CSV.
+                    _explicit = getattr(request, "predictions_csv", None)
+                    preds = resolve_predictions_csv(project_dir, Path(_explicit) if _explicit else None)
+                    if preds is None:
+                        logger.warning(
+                            "mitotic_weight=%s but no predictions CSV for %s; skipping class weighting.",
+                            request.mitotic_weight,
+                            pair.stem,
+                        )
+                    else:
+                        lut = load_label_class_map(
+                            preds,
+                            timepoint=extract_timepoint(pair.stem),
+                            scene=_volume_scene_id(pair.stem),
+                            min_confidence=request.class_min_confidence,
+                        )
+                        cw = class_weight_volume(mask, lut, {c: float(request.mitotic_weight) for c in MITOTIC_CLASSES})
+                        n_w = int((cw != 1.0).sum())
+                        logger.info(
+                            "%s: mitotic voxel weight x%s on %d voxels (%.2f%% of foreground)",
+                            pair.stem,
+                            request.mitotic_weight,
+                            n_w,
+                            100.0 * n_w / max(1, int((mask > 0).sum())),
+                        )
+                        w = w * cw
                 _bweight_cache_dir.mkdir(parents=True, exist_ok=True)
                 _np.save(cache, w.astype(_np.float16))
             if tuple(w.shape) != tuple(tgt_spatial):
@@ -1447,11 +1623,26 @@ def finetune_labelfree(
             return ones()
 
     # ---- Mask-gate foreground (tversky_gate="mask"): binary gold footprint from the instance masks ----
-    needs_fg = request.dice_weight > 0 and request.tversky_gate == "mask"
+    _pgate = str(getattr(request, "perceptual_gate", "none")).lower()
+    if _pgate not in ("none", "mitotic"):
+        raise ValueError(f"perceptual_gate must be 'none' or 'mitotic', got {_pgate!r}.")
+    if _pgate == "mitotic":
+        if _pw <= 0.0:
+            raise ValueError("perceptual_gate='mitotic' requires perceptual_weight > 0.")
+        if request.dice_weight > 0:
+            # The fg tile carries the Tversky mask gate when dice is on; the mitotic gate reuses
+            # that channel, so the two are mutually exclusive rather than silently conflicting.
+            raise ValueError("perceptual_gate='mitotic' is incompatible with dice_weight > 0.")
+    # Either gated term rides the fg channel as a MITOTIC footprint instead of the Tversky mask.
+    _mitgate = _pgate == "mitotic" or _adv_gate == "mitotic"
+    needs_fg = (request.dice_weight > 0 and request.tversky_gate == "mask") or _mitgate
     _fg_cache_dir = output_root / "fg_cache"
 
     def _load_foreground_cpu(pair, tgt_spatial: tuple[int, ...]) -> torch.Tensor | None:
         """Return a CPU ``(1, Z, Y, X)`` gold-mask foreground (``mask > 0``, float32), or None.
+
+        With ``perceptual_gate='mitotic'`` the footprint is the MITOTIC-ONLY labels instead, and
+        feeds the per-tile perceptual gate rather than the Tversky mask gate.
 
         Caches the fp16 footprint to disk like the boundary weight. Returns None when the gold
         mask is missing or shape-mismatched, so the mask gate degrades to the intensity gate for
@@ -1459,7 +1650,9 @@ def finetune_labelfree(
         """
         import numpy as _np
 
-        cache = _fg_cache_dir / f"{pair.stem}.npy"
+        # When the perceptual gate rides this channel the cached footprint is MITOTIC-ONLY --
+        # a different array than the full foreground, so it gets its own cache key.
+        cache = _fg_cache_dir / (f"{pair.stem}_mitgate.npy" if _mitgate else f"{pair.stem}.npy")
         try:
             if cache.exists():
                 fg = _np.load(cache)
@@ -1476,7 +1669,35 @@ def finetune_labelfree(
                     logger.warning("No gold mask for %s; mask-gate Tversky falls back to intensity gate.", pair.stem)
                     return None
                 mask = _np.asarray(tifffile.imread(str(gold)))
-                fg = (mask > 0).astype(_np.float32)
+                if _mitgate:
+                    from bfs2.training.class_filter import _volume_scene_id, extract_timepoint, load_label_class_map
+                    from bfs2.training.labelfree_oversample import (
+                        MITOTIC_CLASSES,
+                        resolve_predictions_csv,
+                    )
+
+                    preds_csv = resolve_predictions_csv(
+                        project_dir,
+                        Path(request.predictions_csv) if getattr(request, "predictions_csv", None) else None,
+                    )
+                    if preds_csv is None:
+                        logger.warning(
+                            "perceptual_gate: no predictions CSV for %s; gate disabled for that stack.", pair.stem
+                        )
+                        return None
+                    lut = load_label_class_map(
+                        preds_csv,
+                        timepoint=extract_timepoint(pair.stem),
+                        scene=_volume_scene_id(pair.stem),
+                        min_confidence=request.class_min_confidence,
+                    )
+                    mit_labels = [int(k) for k, v in lut.items() if str(v).lower() in MITOTIC_CLASSES]
+                    fg = _np.isin(mask, mit_labels).astype(_np.float32)
+                    logger.info(
+                        "perceptual_gate %s: %d mitotic labels, %d voxels.", pair.stem, len(mit_labels), int(fg.sum())
+                    )
+                else:
+                    fg = (mask > 0).astype(_np.float32)
                 _fg_cache_dir.mkdir(parents=True, exist_ok=True)
                 _np.save(cache, fg.astype(_np.float16))
             if tuple(fg.shape) != tuple(tgt_spatial):
@@ -1529,7 +1750,6 @@ def finetune_labelfree(
                     stack_in, stack_tgt = _stack_pair_to_device(pair)
                     yield pair, stack_in, stack_tgt
 
-    # Estimate steps/epoch for the cosine schedule (sum of tile-batches across stacks).
     # Drop the trailing partial batch per stack ONLY when compilation is actually active, so every
     # training batch is the same shape and torch.compile does not recompile once per stack.
     # forward_model is the compiled wrapper only when compile succeeded (not CPU / DataParallel /
@@ -1537,40 +1757,70 @@ def finetune_labelfree(
     # full per-epoch tile coverage.
     drop_partial = forward_model is not model
 
-    def _estimate_steps_per_epoch() -> int:
-        from bfs2.preprocessing.label_free_prediction import tile_starts
+    # ---- Mitotic-CENTRED crop starts: per-stack centroids, built once ----
+    _mcf = float(getattr(request, "mitotic_centered_fraction", 0.0))
+    _scf = float(getattr(request, "shallow_centered_fraction", 0.0))
+    # Keyed by pair.input_path, not pair.stem -- stems collide across pooled plates (see
+    # oversample_flags below); a stem key would hand the second plate the first plate's centroids.
+    _mit_centroids: dict[Path, list[tuple[float, float, float]]] = {}
+    _shallow_centroids: dict[Path, list[tuple[float, float, float]]] = {}
 
-        if request.patch_sampling != "tile":
-            per = -(-max(1, request.patches_per_volume) // max(1, request.batch_size))
-            return max(1, per * max(1, len(staging.train_pairs)))
-        total = 0
-        for p in staging.train_pairs:
-            spatial = _volume_shape(p.input_path)
-            total += len(
-                _chunk_coords(
-                    tile_starts(tuple(spatial), tuple(roi), request.tile_overlap),
-                    request.batch_size,
-                    drop_last=drop_partial,
-                )
+    def _mitotic_centroids_for(pair) -> list[tuple[float, float, float]]:
+        """Centroids of this stack's mitotic-class gold objects (cached; [] when unavailable).
+
+        Resolved per PAIR, not once per run: each project carries its own classification CSV, so a
+        single resolution would send every other plate's stacks to the wrong labels and silently
+        centre on nothing.
+        """
+        if pair.input_path in _mit_centroids:
+            return _mit_centroids[pair.input_path]
+        out: list[tuple[float, float, float]] = []
+        try:
+            from bfs2.training.class_filter import _volume_scene_id, extract_timepoint, load_label_class_map
+            from bfs2.training.labelfree_oversample import (
+                MITOTIC_CLASSES,
+                object_centroids,
+                resolve_predictions_csv,
             )
-        return max(1, total)
+            from bfs2.training.labelfree_seg_eval import resolve_gold_mask_path
 
-    steps_per_epoch = _estimate_steps_per_epoch()
-    scheduler, sched_per_step = _build_scheduler(optimizer, request, steps_per_epoch, request.n_epochs)
-
-    # SSIM-weight warmup (l1_msssim only): ramp the SSIM weight 0 -> target over the first
-    # ``msssim_warmup_epochs`` epochs so it doesn't fight the LR warmup. Lets a larger target
-    # weight train stably (a large constant weight diverges during warmup).
-    _warmup_epochs = getattr(request, "msssim_warmup_epochs", 0.0)
-    if request.loss == "l1_msssim" and _warmup_epochs and _warmup_epochs > 0 and hasattr(loss_fn, "set_warmup_steps"):
-        _ws = int(_warmup_epochs * steps_per_epoch)
-        loss_fn.set_warmup_steps(_ws)
-        logger.info(
-            "SSIM-weight warmup: ramping weight 0 -> %.3f over %d steps (%.2f epochs).",
-            request.msssim_weight,
-            _ws,
-            _warmup_epochs,
-        )
+            project_dir = pair.dataset_dir or (request.project_dirs[0] if request.project_dirs else None)
+            gold = resolve_gold_mask_path(_gold_target(pair), project_dir, request.compartment) if project_dir else None
+            preds = resolve_predictions_csv(
+                project_dir, Path(request.predictions_csv) if getattr(request, "predictions_csv", None) else None
+            )
+            if gold is None:
+                logger.warning("centred crops: no gold mask for %s; grid tiles only there.", pair.stem)
+            else:
+                cents = object_centroids(tifffile.imread(str(gold)))
+                # Objects within half an ROI of the coverslip face, ANY class -- needs only the gold
+                # mask, so it is populated even without a classifier CSV. Clamping is what
+                # de-centres them, so before the padding fix these were the one population that
+                # could never sit at a crop centre -- measured as the depth band where the model
+                # reproduces fluorescence intensity worst (RF AUC 0.620 vs 0.883 for real FL).
+                _shallow_centroids[pair.input_path] = [c for c in cents.values() if c[0] < roi[0] / 2]
+                logger.info(
+                    "shallow-centred: %s has %d objects within %d planes of the coverslip.",
+                    pair.stem,
+                    len(_shallow_centroids[pair.input_path]),
+                    roi[0] // 2,
+                )
+                if preds is None:
+                    logger.warning("mitotic-centred: no predictions CSV for %s; no mitotic centring there.", pair.stem)
+                else:
+                    lut = load_label_class_map(
+                        preds,
+                        timepoint=extract_timepoint(pair.stem),
+                        scene=_volume_scene_id(pair.stem),
+                        min_confidence=request.class_min_confidence,
+                    )
+                    out = [c for lb, c in cents.items() if str(lut.get(int(lb), "")).lower() in MITOTIC_CLASSES]
+                    logger.info("mitotic-centred: %s has %d mitotic objects to centre on.", pair.stem, len(out))
+        except Exception as e:  # never let sampling break training
+            logger.warning("mitotic-centred: centroid lookup failed for %s (%s); grid tiles only.", pair.stem, e)
+        _mit_centroids[pair.input_path] = out
+        _shallow_centroids.setdefault(pair.input_path, [])
+        return out
 
     # ---- Phenotype (mitotic) oversampling plan: per-stack tile flags (built once) ----
     # Active when oversample_fraction>0 or class_fraction_rules are set; needs the project's
@@ -1657,6 +1907,7 @@ def finetune_labelfree(
     from bfs2.training.labelfree_report import StackStat
 
     stack_stats: list[StackStat] = []
+    stack_batches: list[int] = []
     _stat_rng = np.random.default_rng(request.seed)
     # Flags AFTER the per-tile CNR filter, keyed by input_path. The crops_per_epoch block below
     # re-reads them and gates on len(flags) == s.n_tiles, so it must see the same filtered list
@@ -1686,7 +1937,9 @@ def finetune_labelfree(
             order = _stack_tile_order(coords, flags or None, eff_oversample_fraction, _stat_rng)
         else:
             order = _random_tile_starts(spatial, roi, request.patches_per_volume, _stat_rng)
-        n_trained = sum(len(c) for c in _chunk_coords(order, request.batch_size, drop_last=drop_partial))
+        batches = _chunk_coords(order, request.batch_size, drop_last=drop_partial)
+        n_trained = sum(len(c) for c in batches)
+        stack_batches.append(len(batches))
         stack_stats.append(
             StackStat(
                 stem=p.stem,
@@ -1726,6 +1979,28 @@ def finetune_labelfree(
         crops_per_epoch = max(1, request.patches_per_volume) * len(stack_stats)
         achieved_fraction = 0.0
 
+    # Steps/epoch for the cosine schedule, from the SAME per-stack order the loop draws: the
+    # oversampled order DUPLICATES phenotype tiles (+~20% on the mitotic sweep), and the CNR filter
+    # drops some, so the raw tile grid is the wrong count -- with it the cosine reached its floor at
+    # epoch 24 of 30. One scheduler step per optimizer step, i.e. per grad_accum_steps batches.
+    batches_per_epoch, steps_per_epoch = epoch_step_counts(stack_batches, request.grad_accum_steps)
+    scheduler, sched_per_step = _build_scheduler(optimizer, request, steps_per_epoch, request.n_epochs)
+
+    # SSIM-weight warmup (l1_msssim only): ramp the SSIM weight 0 -> target over the first
+    # ``msssim_warmup_epochs`` epochs so it doesn't fight the LR warmup. Lets a larger target
+    # weight train stably (a large constant weight diverges during warmup).
+    _warmup_epochs = getattr(request, "msssim_warmup_epochs", 0.0)
+    if request.loss == "l1_msssim" and _warmup_epochs and _warmup_epochs > 0 and hasattr(loss_fn, "set_warmup_steps"):
+        # The loss counts forward calls (micro-batches), not optimizer steps.
+        _ws = int(_warmup_epochs * batches_per_epoch)
+        loss_fn.set_warmup_steps(_ws)
+        logger.info(
+            "SSIM-weight warmup: ramping weight 0 -> %.3f over %d steps (%.2f epochs).",
+            request.msssim_weight,
+            _ws,
+            _warmup_epochs,
+        )
+
     train_losses: list[float] = []
     test_losses: list[float] = []
     snapshots_dir: Path | None = None
@@ -1752,8 +2027,12 @@ def finetune_labelfree(
         epoch_loss, n = 0.0, 0
         optimizer.zero_grad(set_to_none=True)
         micro = 0
+        adv_g_sum = adv_d_sum = 0.0
+        x_adv = None
         for pair, stack_in, stack_tgt in _StackPrefetcher(staging.train_pairs):
             _tgt_spatial = tuple(stack_tgt.shape[1:])
+            _mit_cents = _mitotic_centroids_for(pair) if (_mcf > 0.0 or _scf > 0.0) else []
+            _shal_cents = _shallow_centroids.get(pair.input_path, []) if _scf > 0.0 else []
             stack_w = _load_boundary_weight_cpu(pair, _tgt_spatial) if needs_weight else None
             stack_fg = _load_foreground_cpu(pair, _tgt_spatial) if needs_fg else None
             for x, y, w, fg in iter_tiles(
@@ -1796,15 +2075,63 @@ def finetune_labelfree(
                         logger.warning("Compiled forward failed (%s); falling back to eager mode.", e)
                         forward_model = model
                         pred = forward_model(x)
+                    # With the mitotic gate, fg is the GATE channel, not the Tversky mask --
+                    # keep it out of the base loss (whose 3-arg form would reject it).
+                    fg_loss = None if _mitgate else fg
                     if deep_supervision and pred.dim() == y.dim() + 1:
                         # DynUNet training-mode output: (B, n_heads, C, Z, Y, X) multi-scale stack.
-                        loss = _deep_supervision_loss(pred, y, w, loss_fn, fg)
+                        loss = _deep_supervision_loss(pred, y, w, loss_fn, fg_loss)
+                        p_main = pred[:, 0]
                     else:
-                        loss = _call_loss(loss_fn, pred, y, w, fg)
+                        loss = _call_loss(loss_fn, pred, y, w, fg_loss)
+                        p_main = pred
+                    if perceptual_fn is not None:
+                        if _pgate == "mitotic":
+                            # Undiluted: feature loss only on tiles that CONTAIN mitotic voxels.
+                            g = (fg.flatten(1).amax(dim=1) > 0) if fg is not None else None
+                            if g is not None and bool(g.any()):
+                                loss = loss + _pw * perceptual_fn(p_main[g], y[g])
+                        else:
+                            loss = loss + _pw * perceptual_fn(p_main, y)
+                    if _hfw > 0.0:
+                        loss = loss + _hfw * highpass_l1(p_main, y, w, sigma=_hfs)
+                    if _advw > 0.0:
+                        if disc is None:
+                            disc = PatchDiscriminator3D(in_channels=x.shape[1] + y.shape[1]).to(device)
+                            d_opt = optim.Adam(disc.parameters(), lr=float(request.adv_lr), betas=(0.0, 0.9))
+                        # Gate: the whole game is played on mitotic-containing tiles when asked.
+                        if _adv_gate == "mitotic":
+                            g_adv = (fg.flatten(1).amax(dim=1) > 0) if fg is not None else None
+                            x_adv = x[g_adv] if g_adv is not None and bool(g_adv.any()) else None
+                        else:
+                            g_adv, x_adv = None, x
+                        # Ramp over the first two epochs so an untrained critic does not steer
+                        # the fine-tune away from the checkpoint before it can tell real from fake.
+                        adv_w = _advw * min(1.0, (epoch + 1) / 2.0)
+                        if x_adv is not None:
+                            p_adv = p_main[g_adv] if g_adv is not None else p_main
+                            with torch.amp.autocast("cuda", enabled=False):
+                                g_loss = hinge_g_loss(disc(torch.cat([x_adv.float(), p_adv.float()], 1)))
+                            loss = loss + adv_w * g_loss
+                            adv_g_sum += float(g_loss.detach()) * x_adv.shape[0]
                 bs = x.shape[0]
                 epoch_loss += float(loss.detach()) * bs
                 n += bs
                 scaler.scale(loss / request.grad_accum_steps).backward()
+                if disc is not None and x_adv is not None:
+                    # Critic step on the SAME tiles, prediction detached. zero_grad first: the
+                    # generator backward above also deposited gradients in the critic.
+                    d_opt.zero_grad(set_to_none=True)
+                    y_adv = y[g_adv] if g_adv is not None else y
+                    with torch.amp.autocast("cuda", enabled=False):
+                        d_loss = hinge_d_loss(
+                            disc(torch.cat([x_adv.float(), y_adv.float()], 1)),
+                            disc(torch.cat([x_adv.float(), p_adv.detach().float()], 1)),
+                        )
+                    d_loss.backward()
+                    d_opt.step()
+                    adv_d_sum += float(d_loss.detach()) * x_adv.shape[0]
+                    del y_adv, d_loss
                 micro += 1
                 if micro % request.grad_accum_steps == 0:
                     if request.grad_clip_norm and request.grad_clip_norm > 0:
@@ -1825,7 +2152,7 @@ def finetune_labelfree(
                         epoch + 1,
                         request.n_epochs,
                         micro,
-                        steps_per_epoch,
+                        batches_per_epoch,
                         epoch_loss / max(1, n),
                         optimizer.param_groups[0]["lr"],
                     )
@@ -1851,6 +2178,10 @@ def finetune_labelfree(
         if staging.test_pairs and _do_eval:
             model.eval()
             t_loss, t_n = 0.0, 0
+            # The test loss must cover the holdout GRID, never centred crops: the centroid lists
+            # are the last TRAINING stack's, and with padding on a foreign centroid can miss the
+            # held-out volume entirely (S9 coordinates inside S11 -> "crop start misses volume").
+            _mit_cents, _shal_cents = [], []
             with torch.no_grad():
                 for _pair, stack_in, stack_tgt in _StackPrefetcher(staging.test_pairs):
                     for x, y, _w, _fg in _iter_stack_tiles(stack_in, stack_tgt):
@@ -1876,11 +2207,12 @@ def finetune_labelfree(
         cur_lr = optimizer.param_groups[0]["lr"]
         peak_gb = (torch.cuda.max_memory_allocated(device) / 2**30) if device.type == "cuda" else 0.0
         logger.info(
-            "epoch %d/%d train_loss=%.5f%s lr=%.2e peak_mem=%.2fGB",
+            "epoch %d/%d train_loss=%.5f%s%s lr=%.2e peak_mem=%.2fGB",
             epoch + 1,
             request.n_epochs,
             train_losses[-1],
             f" test_loss={test_losses[-1]:.5f}" if (test_losses and test_losses[-1] == test_losses[-1]) else "",
+            f" adv_g={adv_g_sum / max(1, n):.4f} adv_d={adv_d_sum / max(1, n):.4f}" if disc is not None else "",
             cur_lr,
             peak_gb,
         )

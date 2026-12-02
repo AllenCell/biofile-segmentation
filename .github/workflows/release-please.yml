@@ -44,6 +44,19 @@ jobs:
     uses: ./.github/workflows/build-installer.yml
     with:
       tag_name: ${{ needs.release-please.outputs.tag_name }}
+    # Named explicitly, NOT `secrets: inherit`. `inherit` does not filter by the
+    # callee's `secrets:` block -- it hands over every repository secret, so the
+    # installer job (which pip-installs PyInstaller and freezes third-party
+    # wheels) would run with ALLENCELL_PAT, DEPS_SYNC_PAT, WHEELS_REPO_PAT and
+    # the rest in its environment, for zero signing benefit. All five are
+    # declared optional in the callee, so this stays a no-op until a certificate
+    # is provisioned.
+    secrets:
+      WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
+      WINDOWS_SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
+      AZURE_SIGNING_TENANT_ID: ${{ secrets.AZURE_SIGNING_TENANT_ID }}
+      AZURE_SIGNING_CLIENT_ID: ${{ secrets.AZURE_SIGNING_CLIENT_ID }}
+      AZURE_SIGNING_CLIENT_SECRET: ${{ secrets.AZURE_SIGNING_CLIENT_SECRET }}
     permissions:
       contents: write
 

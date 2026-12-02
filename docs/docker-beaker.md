@@ -564,12 +564,12 @@ docker build -f Dockerfile --build-arg PYTHON_VERSION=3.13 \
     -t ghcr.io/allencell/bfs2-gpu:v1 .
 
 # 2. Build the models image from your local bundle (canonicalizes + fails fast).
-./scripts/build_models_image.sh --tag v1          # builds ghcr.io/allencell/bfs2-models:v1
+./scripts/build_models_image.sh --tag v1          # builds ghcr.io/derekthirstrup/bfs2-models:v1
 
 # 3. Compose base + models into the self-contained full image (fast — just a COPY).
 docker build -f Dockerfile.full \
     --build-arg BFS2_IMAGE=ghcr.io/allencell/bfs2-gpu:v1 \
-    --build-arg MODELS_IMAGE=ghcr.io/allencell/bfs2-models:v1 \
+    --build-arg MODELS_IMAGE=ghcr.io/derekthirstrup/bfs2-models:v1 \
     -t ghcr.io/allencell/bfs2-gpu-full:v3 .
 
 # 4. Push (any/all of the three). Log in once with a PAT that has write:packages.

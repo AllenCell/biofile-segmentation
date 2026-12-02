@@ -127,7 +127,7 @@ If you use BFS2 in your research, please cite:
 
 ## Contributors
 
-BFS2 Development Team
+Derek Thirstrup (sole developer).
 
 ## Contact
 

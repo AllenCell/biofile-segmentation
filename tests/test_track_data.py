@@ -32,6 +32,7 @@ def _make_project(
     with_tracking_stats: bool = False,
     second_classifier: bool = False,
     with_division: bool = False,
+    null_boundary_volumes: bool = False,
 ) -> Path:
     """Build a tiny project with features + tracking LUT + predictions.
 
@@ -53,6 +54,12 @@ def _make_project(
     (volume 60 at its FIRST timepoint) and 700 (volume 50 at its FIRST
     timepoint), so the conservation ratio is (60 + 50) / 100 = 1.1 (F50/F51).
     The base tracks 100/200 stay non-dividing (no parents/daughters).
+
+    When ``null_boundary_volumes`` is also set, two boundary volumes go NULL while
+    the timepoint next to each keeps a real one: parent 500's LAST timepoint (the
+    ``arg_max`` side) and non-dividing track 100's FIRST timepoint (the ``arg_min``
+    side). Both lookups therefore have to report "unknown" rather than substituting
+    the neighbouring interior value (#701).
     """
     feat = root / "features"
     feat.mkdir(parents=True, exist_ok=True)
@@ -100,6 +107,18 @@ def _make_project(
             60.0,  # daughter 600 first (only) timepoint
             50.0,  # daughter 700 first (only) timepoint
         ]
+        if null_boundary_volumes:
+            # arg_max side: ONLY the parent's LAST timepoint loses its volume; both
+            # daughters keep theirs. That isolates the bug -- arg_max SKIPS the NULL
+            # row and hands back the interior t0=80, so the conservation ratio still
+            # gets emitted as (60 + 50) / 80 = 1.375, a plausible number built from
+            # the wrong timepoint. Blanking a daughter too would make the ratio drop
+            # out for an unrelated reason and the test would pass either way.
+            features.loc[features.index[-3], "gpu_volume_um3_C1_nuclei_Crop"] = None
+            # arg_min side, on non-dividing track 100 so the conservation fixture is
+            # untouched: t0 stays NULL and t1 gets a real volume, so arg_min skips
+            # the NULL and reports the interior t1=95 as the FIRST-timepoint volume.
+            features.loc[features.index[1], "gpu_volume_um3_C1_nuclei_Crop"] = 95.0
         div_lut = pd.DataFrame(
             {
                 "scene_id": [lut_scene] * 4,
@@ -1517,6 +1536,48 @@ def test_division_volume_conservation_ratio(tmp_path):
     ratios = store.division_volume_conservation(graph)
     # (daughter600_first + daughter700_first) / parent500_last = (60 + 50) / 100 = 1.1
     assert ratios[500] == pytest.approx(1.1)
+
+
+@pytest.mark.unit
+def test_track_first_last_volumes_reports_null_boundary_as_unknown(tmp_path):
+    """A NULL volume at a boundary timepoint must not fall back to an interior one (#701).
+
+    `arg_min`/`arg_max` SKIP rows whose value is NULL, so parent 500 -- whose LAST
+    timepoint has no volume -- came back with its t0 volume (80.0) presented as the
+    last one, and track 100 -- whose FIRST timepoint has no volume -- came back with
+    its t1 volume (95.0) presented as the first one. `arg_min_null`/`arg_max_null`
+    report NULL instead, and the public accessor drops the track rather than
+    publishing a wrong number.
+    """
+    store = TrackDataStore(discover_sources(_make_project(tmp_path, with_division=True, null_boundary_volumes=True)))
+    first_vol, last_vol = store.track_first_last_volumes()
+
+    # arg_max side: parent 500's last timepoint is NULL -> absent, NOT the interior 80.0.
+    assert 500 not in last_vol
+    assert last_vol.get(500) != pytest.approx(80.0)
+    # arg_min side: track 100's first timepoint is NULL -> absent, NOT the interior 95.0.
+    assert 100 not in first_vol
+    assert first_vol.get(100) != pytest.approx(95.0)
+    # Its own LAST timepoint is a real value and is still reported.
+    assert last_vol[100] == pytest.approx(95.0)
+    # Both daughters are untouched and still report their real first volumes.
+    assert first_vol[600] == pytest.approx(60.0)
+    assert first_vol[700] == pytest.approx(50.0)
+
+
+@pytest.mark.unit
+def test_division_volume_conservation_skips_null_boundary_volume(tmp_path):
+    """A division with a NULL boundary volume is skipped, not given a bogus ratio (#701).
+
+    Both daughters have real volumes here, so the ONLY reason to skip is the
+    parent's unknown last volume. Before the fix `arg_max` skipped the NULL row and
+    returned the parent's t0=80, and this emitted (60 + 50) / 80 = 1.375 -- a
+    plausible number built from the wrong timepoint, undetectable downstream.
+    """
+    store = TrackDataStore(discover_sources(_make_project(tmp_path, with_division=True, null_boundary_volumes=True)))
+    ratios = store.division_volume_conservation({600: [500], 700: [500]})
+    assert 500 not in ratios
+    assert ratios == {}
 
 
 @pytest.mark.unit

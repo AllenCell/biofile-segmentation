@@ -24,7 +24,7 @@
 # syntax=docker/dockerfile:1.6
 
 ARG BFS2_IMAGE=ghcr.io/allencell/bfs2-gpu:latest
-ARG MODELS_IMAGE=ghcr.io/allencell/bfs2-models:latest
+ARG MODELS_IMAGE=ghcr.io/derekthirstrup/bfs2-models:latest
 
 FROM ${MODELS_IMAGE} AS models
 
