@@ -563,6 +563,14 @@ def filter_tracks_by_rules(
     return kept, counts
 
 
+def _merges_into_sister(evidence: dict | None, sisters: list[list]) -> bool:
+    """True when a daughter's terminal-merge host is a sister's nucleus in the frame it was seen."""
+    if not evidence:
+        return False
+    tp, host = evidence["observed_timepoint"], evidence["host_previous_object_id"]
+    return any(n.timepoint == tp and n.label_id == host for track in sisters for n in track)
+
+
 def clean_mitotic_lineages(
     tracks_dict: dict,
     min_daughter_track_length: int = 2,
@@ -570,6 +578,7 @@ def clean_mitotic_lineages(
     min_daughter_volume_um3: float = 0.0,
     drop_daughters_born_early: bool = False,
     terminal_merge_candidates: set[int] | None = None,
+    sister_refusions: dict[int, dict] | None = None,
 ) -> dict[str, int]:
     """Remove spurious mitotic linkages from tracking results.
 
@@ -602,7 +611,12 @@ def clean_mitotic_lineages(
 
     terminal_merge_candidates : set[int], optional
         Tracks with voxel-overlap evidence of a terminal segmentation merge;
-        exempt from short-daughter deletion, not from volume or multiway checks.
+        exempt from short-daughter deletion, not from volume or multiway checks,
+        and not when the merge host is the daughter's own sister.
+    sister_refusions : dict[int, dict], optional
+        Daughter track -> merge evidence (``find_sister_refusions``) that its end fuses
+        into its own sister. Such a daughter is detached whatever its length: the mother
+        was cut in two for those frames and re-formed.
 
     Returns
     -------
@@ -610,6 +624,8 @@ def clean_mitotic_lineages(
         Counts of removed/cleaned items.
     """
     stats = {"removed_short": 0, "removed_multiway": 0, "removed_small": 0, "orphaned_refs_cleaned": 0}
+    if sister_refusions:
+        stats["removed_refused"] = 0
     if drop_daughters_born_early:
         stats["removed_born_early"] = 0
 
@@ -633,14 +649,25 @@ def clean_mitotic_lineages(
                 continue
             d_track = tracks_dict[dtid]
 
-            # Short daughter (single-frame or below minimum)
+            # Short daughter (single-frame or below minimum). Merge evidence spares it,
+            # unless the merge host is its own sister: then the mother split for a frame
+            # and re-formed, and the evidence keeps the observation but not the division.
+            sisters = [tracks_dict[s] for s in daughter_tids if s != dtid and s in tracks_dict]
             if (
                 len(d_track) < min_daughter_track_length
                 and d_track[-1].timepoint != last_timepoint
-                and dtid not in (terminal_merge_candidates or set())
+                and (
+                    dtid not in (terminal_merge_candidates or set())
+                    or _merges_into_sister(getattr(d_track[-1], "terminal_merge", None), sisters)
+                )
             ):
                 tracks_to_remove.add(dtid)
                 stats["removed_short"] += 1
+                continue
+            # The same re-formed mother, cut in two for several frames.
+            if _merges_into_sister((sister_refusions or {}).get(dtid), sisters):
+                tracks_to_remove.add(dtid)
+                stats["removed_refused"] += 1
                 continue
 
             # Small daughter volume

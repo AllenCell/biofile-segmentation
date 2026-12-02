@@ -364,6 +364,41 @@ TRACKING_PROFILES: dict[str, _ProfileEntry] = {
             "track_mitotic_resplit": True,
         },
     },
+    "mouse_organoid_mitotic": {
+        "description": "Mouse organoid masks made with the mitotic mask correction (seg_mitotic_correction)",
+        # The same series segmented by the v5 fine-tune with seg_mitotic_correction, scored against
+        # the hand-made gold divisions (T13-T400) and a curated T7-T300 lineage corrected by
+        # review: 18/26 divisions found with 11 false (T13-T272) and 14/15 with 11 false held
+        # out (T273-T400), founder lineage 21/27 at T300 (the mouse_organoid profile on these
+        # masks: 14/15 with 29 false, 7/27). A one-factor sweep of 28 tracking settings around
+        # it found none better on all three. The resplit and the fragment rejoin are off: the
+        # mask correction already does their work, and the rejoin adds false divisions here.
+        # Chosen only (never detected), like mouse_organoid; for its masks, not stock Cellpose.
+        "settings": {
+            # Measured values: Auto-Tune's estimates must not replace them (see _merge_profile).
+            "_validated": True,
+            "track_fragment_correction": True,
+            # Named although they are the defaults, so choosing this preset after mouse_organoid
+            # on the Track page turns them back off.
+            "track_fragment_rejoin": False,
+            "track_mitotic_resplit": False,
+            "track_fragment_max_um3": 150.0,
+            "track_fragment_union_max_um3": 500.0,
+            "track_link_model": "none",
+            "track_merge_split": True,
+            "track_max_z_step": 10.0,
+            "track_mitosis_cost_threshold": 0.9,
+            "track_daughter_max_distance_factor": 3.0,
+            "track_dist_weight_in_cost": 0.4,
+            "track_size_weight": 0.15,
+            "track_min_volume_um3": 100,
+            "track_merge_continuations": True,
+            "track_division_recovery": True,
+            "track_division_birth_order": True,
+            "track_sister_refusion_max_frames": 10,
+            "track_reclaim_stolen_daughters": True,
+        },
+    },
     "spinning_disk": {
         "description": "Spinning-disk confocal 3D, thicker Z slices, typical 2-5 min interval",
         "settings": {
@@ -970,6 +1005,27 @@ class TrackQualityAnalyzer:
 # =============================================================================
 
 
+def _merge_profile(parameters: dict[str, ParameterEstimate], profile: str) -> None:
+    """Add a profile's settings to Auto-Tune's estimates.
+
+    An estimate from the data normally wins over the profile. A profile marked ``_validated``
+    holds values measured against ground truth for its data, so they replace the estimates.
+    """
+    settings = TRACKING_PROFILES[profile]["settings"]
+    validated = bool(settings.get("_validated"))
+    for param_name, value in settings.items():
+        if param_name.startswith("_"):
+            continue  # Skip internal settings
+        if validated or param_name not in parameters:
+            parameters[param_name] = ParameterEstimate(
+                name=param_name,
+                value=value,
+                confidence=Confidence.HIGH if validated else Confidence.MEDIUM,
+                rationale=f"From '{profile}' profile" + (" (validated values)" if validated else ""),
+                source="profile",
+            )
+
+
 class AutoTrackingTuner:
     """Main orchestrator for automatic tracking parameter estimation.
 
@@ -1120,18 +1176,7 @@ class AutoTrackingTuner:
             result.profile_confidence = Confidence.MEDIUM
 
         if detected_profile in TRACKING_PROFILES:
-            profile_settings = TRACKING_PROFILES[detected_profile]["settings"]
-            for param_name, value in profile_settings.items():
-                if param_name.startswith("_"):
-                    continue  # Skip internal settings
-                if param_name not in result.parameters:
-                    result.parameters[param_name] = ParameterEstimate(
-                        name=param_name,
-                        value=value,
-                        confidence=Confidence.MEDIUM,
-                        rationale=f"From '{detected_profile}' profile",
-                        source="profile",
-                    )
+            _merge_profile(result.parameters, detected_profile)
 
         result.processing_time_seconds = time.time() - start_time
         logger.info(f"Auto-tuning complete in {result.processing_time_seconds:.1f}s")

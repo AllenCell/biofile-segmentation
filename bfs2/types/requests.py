@@ -1380,6 +1380,13 @@ class TrackingRequest(BaseRequest):
     # daughter from each of two events and break the real division).
     division_birth_order: bool = False
 
+    # Mitosis cleanup: a daughter of up to this many frames that fuses back into its own
+    # sister was half of a mother cut in two by segmentation, and its division is removed.
+    sister_refusion_max_frames: int = 1
+    # Mitosis repair: a neighbour that kept its own size gives back the second daughter it
+    # took from a dividing mother, so the mother divides and no daughter keeps her id.
+    reclaim_stolen_daughters: bool = False
+
     # Post-hoc continuation-relabel merge: fold single-child, volume-conserving
     # relabels (fragmentation) back into one track. Volume-conservation band
     # (ratio_lo..ratio_hi) leaves real ~0.5 half-divisions alone.

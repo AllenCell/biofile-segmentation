@@ -63,6 +63,20 @@ class TestApplyTrackingProfile:
         mock_set_param.assert_any_call("track_profile", "lattice", save=True)
         assert mock_set_param.call_count == len(expected) + 1
 
+    def test_switching_from_mouse_organoid_to_the_mitotic_profile_turns_its_corrections_off(self):
+        """The mitotic-correction preset names the two corrections it does not use, so a project that
+        had mouse_organoid applied does not keep them on."""
+        from bfs2.ui.streamlit_app.pages import track
+
+        fake_state = _FakeSessionState()
+        st_patch, set_param_patch = self._patches(fake_state)
+        with st_patch, set_param_patch:
+            track.apply_tracking_profile("mouse_organoid")
+            assert fake_state["track_mitotic_resplit"] is True and fake_state["track_fragment_rejoin"] is True
+            track.apply_tracking_profile("mouse_organoid_mitotic")
+        assert fake_state["track_mitotic_resplit"] is False and fake_state["track_fragment_rejoin"] is False
+        assert "_validated" not in fake_state
+
     def test_spinning_disk_profile_writes_csv_and_session_state(self):
         """Applying 'spinning_disk' must persist every setting via set_param and mirror to session_state."""
         from bfs2.tracking.auto_tuner import TRACKING_PROFILES

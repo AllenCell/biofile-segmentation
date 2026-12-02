@@ -3794,6 +3794,25 @@ DEFAULT_PARAMS = [
             "longest, which can keep one daughter from each of two events and break the real division"
         ),
     },
+    {
+        "Parameter": "track_sister_refusion_max_frames",
+        "Value": "1",
+        "Stage": "track",
+        "Description": (
+            "Mitosis cleanup: a daughter of up to this many frames whose mask then fuses into its own "
+            "sister was half of a mother cut in two by segmentation, so the division is removed. 1 "
+            "tests one-frame daughters only; the Liberali mouse organoid's 8:1 sampling needs 10"
+        ),
+    },
+    {
+        "Parameter": "track_reclaim_stolen_daughters",
+        "Value": "False",
+        "Stage": "track",
+        "Description": (
+            "Mitosis repair: when a neighbour that kept its own size took a dividing mother's second "
+            "daughter, give the daughter back, so the mother divides and no daughter keeps her id"
+        ),
+    },
     # Tracking - I/O and Output
     {
         "Parameter": "track_save_tracked_masks",

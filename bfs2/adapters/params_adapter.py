@@ -120,6 +120,8 @@ _TRACKING_TUNING_PARAMS: tuple[tuple[str, str, Any], ...] = (
     ("division_recovery_conservation_hi", "track_division_recovery_conservation_hi", 1.25),
     ("division_recovery_ratio_max", "track_division_recovery_ratio_max", 1.5),
     ("division_birth_order", "track_division_birth_order", False),
+    ("sister_refusion_max_frames", "track_sister_refusion_max_frames", 1),
+    ("reclaim_stolen_daughters", "track_reclaim_stolen_daughters", False),
     ("compact_ids", "track_compact_ids", False),
     # Corrective second passes. These were mapped in params_to_tracking_request (the
     # `bfs batch` path) but NOT in the GUI track page, which builds its request inline
@@ -863,6 +865,8 @@ def params_to_tracking_request(
         division_recovery_conservation_hi=float(_get_param(params, "track_division_recovery_conservation_hi", 1.25)),
         division_recovery_ratio_max=float(_get_param(params, "track_division_recovery_ratio_max", 1.5)),
         division_birth_order=_get_param(params, "track_division_birth_order", False),
+        sister_refusion_max_frames=_get_int_param(params, "track_sister_refusion_max_frames", 1),
+        reclaim_stolen_daughters=_get_param(params, "track_reclaim_stolen_daughters", False),
         compact_ids=_get_param(params, "track_compact_ids", False),
         # Post-filtering (Post-Filtering tab). cli.py forwards these 10 keys into
         # the TrackingRequest already; the adapter path (params_to_pipeline_request)

@@ -2323,6 +2323,8 @@ def run_tracking(
                     "track_division_recovery_ratio_max": getattr(request, "division_recovery_ratio_max", 1.5),
                     # Mitosis cleanup: drop daughters born while their mother lived first
                     "track_division_birth_order": getattr(request, "division_birth_order", False),
+                    "track_sister_refusion_max_frames": getattr(request, "sister_refusion_max_frames", 1),
+                    "track_reclaim_stolen_daughters": getattr(request, "reclaim_stolen_daughters", False),
                     # Contiguous track-id renumbering (orchestrator reads track_compact_ids)
                     "track_compact_ids": getattr(request, "compact_ids", False),
                     # Post-filtering

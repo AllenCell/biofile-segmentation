@@ -100,6 +100,39 @@ def test_an_orphan_two_parents_want_goes_to_the_parent_its_pair_centres_on(rival
     assert _kids(tracks, 50) == [251, 252] and [n.timepoint for n in tracks[60]] == [181, 182, 183]
 
 
+def _stolen(keep_um3=336.0):
+    """Liberali T264 (gold division of 59): 59 halved into its own continuation while 40, which
+    kept its size (336 of 384 um3), took 59's second daughter 71. Positions are the run's, in um."""
+    return {
+        40: [_n(40, 262, 375, (36, 55, 35)), _n(40, 263, 384, (38, 56, 36), kids=[70, 71])],
+        59: [_n(59, 262, 264, (38, 64, 33)), _n(59, 263, 334, (38, 64, 33)), _n(59, 264, 132, (42, 70, 32))],
+        70: [_n(70, 264, keep_um3, (40, 59, 38), parent=40), _n(70, 265, 416, (40, 59, 37))],
+        71: [_n(71, 264, 188, (36, 58, 34), parent=40), _n(71, 265, 138, (34, 58, 33))],
+    }
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "reclaim, keep_um3, repaired", [(False, 336.0, False), (True, 336.0, True), (True, 192.0, False)]
+)
+def test_a_neighbour_that_kept_its_size_gives_back_the_daughter_it_took(reclaim, keep_um3, repaired):
+    """With the repair, 40 continues as 70 and 59 divides into 71 + its split continuation, so no
+    daughter keeps 59's id. Off, or when 40's other daughter is half of it (40 really divided),
+    nothing moves."""
+    tracks = _stolen(keep_um3)
+    moves = repair_crossed_sisters(
+        tracks, voxel_xy_um=1.0, voxel_z_um=1.0, next_track_id=900, reclaim_from_continuing=reclaim
+    )
+    if not repaired:
+        assert moves == [] and _kids(tracks, 40) == [70, 71] and [n.timepoint for n in tracks[59]] == [262, 263, 264]
+        return
+    assert moves == [(59, 900, 264), (70, 40, 264)]
+    assert 70 not in tracks and [n.timepoint for n in tracks[40]] == [262, 263, 264, 265]
+    assert all(n.track_id == 40 for n in tracks[40]) and _kids(tracks, 40) == []
+    assert [n.timepoint for n in tracks[59]] == [262, 263] and _kids(tracks, 59) == [71, 900]
+    assert tracks[71][0].parent_id == 59 and tracks[900][0].parent_id == 59
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize("rival_first", [False, True])
 def test_an_orphan_two_parents_want_equally_is_left_alone(rival_first):

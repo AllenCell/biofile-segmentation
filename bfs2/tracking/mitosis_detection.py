@@ -23,6 +23,7 @@ from __future__ import annotations
 import bisect
 import logging
 import math
+from collections import Counter
 from collections.abc import Callable, Iterator
 from operator import attrgetter
 from typing import TYPE_CHECKING, cast
@@ -2247,6 +2248,13 @@ SISTER_IMPROVEMENT_UM = 1.5
 SISTER_MAX_DIST_UM = 12.0
 SISTER_CONSERVATION = (0.6, 1.4)
 SISTER_MAX_DROP = 0.8
+#: The thief need not be dividing at all. Liberali mouse organoid at T264 (gold division):
+#: 59 (334 um3) halved into 132 while its other daughter (188) became the second daughter of
+#: neighbour 40 (384 um3), whose first "daughter" alone was 0.88 of it, the pair 1.37. With
+#: 59 the stolen one conserves 0.96, its midpoint 0.8 um from 59 against 2.3 um from 40.
+#: Over 600 frames of three runs (looser gates too) the pattern fires there and nowhere else.
+THIEF_KEEPS_MIN = 0.8
+THIEF_PAIR_MIN = 1.25
 # Added to the KD-tree radii of repair_crossed_sisters so rounding never drops a candidate.
 _SISTER_SLACK_UM = 1e-6
 
@@ -2257,6 +2265,7 @@ def repair_crossed_sisters(
     voxel_xy_um: float,
     voxel_z_um: float | None = None,
     next_track_id: int,
+    reclaim_from_continuing: bool = False,
 ) -> list[tuple[int, int, int]]:
     """Give a division's stolen daughter back to the neighbour it came from.
 
@@ -2268,6 +2277,12 @@ def repair_crossed_sisters(
     into a daughter track that, with X, forms Q's division. Any of P's detections from t
     on (it cannot continue past its own division) become their own track. An orphan that
     two parents would both take goes to the one whose new pair centres closer on it.
+
+    With ``reclaim_from_continuing``, a division with no such orphan can also be undone
+    when P never divided: A alone is at least ``THIEF_KEEPS_MIN`` of P while A + X is at
+    least ``THIEF_PAIR_MIN``, and exactly one Q claims X as above, with a midpoint
+    ``SISTER_IMPROVEMENT_UM`` closer to Q than A + X centres on P. Then A continues P's
+    track, and Q divides into X and its split continuation, so no daughter keeps Q's id.
 
     Returns the track moves ``[(old id, new id, from timepoint)]`` for the written masks.
     """
@@ -2341,6 +2356,7 @@ def repair_crossed_sisters(
         return claimers
 
     plans = []
+    reclaims: list[tuple[int, int, int, int, int]] = []  # (t, P, keep, stolen, Q)
     for p, ns in ordered.items():
         kids = sorted({int(k) for n in ns for k in (getattr(n, "children_ids", None) or [])})
         if len(kids) != 2 or any(k not in ordered for k in kids):
@@ -2370,6 +2386,22 @@ def repair_crossed_sisters(
                     found.append((mid, (t, p, keep, stolen, o, claimers[0])))
         if len(found) == 1:
             plans.append(found[0])
+        elif not found and reclaim_from_continuing:
+            keeps = []
+            for keep, stolen in ((kids[0], kids[1]), (kids[1], kids[0])):
+                a, x = heads[keep], heads[stolen]
+                if vol(a) < THIEF_KEEPS_MIN * vol(parent) or vol(a) + vol(x) < THIEF_PAIR_MIN * vol(parent):
+                    continue
+                qs = [
+                    q
+                    for q in claimers_of(t, p, x)
+                    if np.linalg.norm((pos(at[t][q]) + pos(x)) / 2 - pos(at[t - 1][q]))
+                    <= crossed - SISTER_IMPROVEMENT_UM
+                ]
+                if len(qs) == 1:
+                    keeps.append((t, p, keep, stolen, qs[0]))
+            if len(keeps) == 1:
+                reclaims.append(keeps[0])
 
     # Two parents can each pair the same orphan with a daughter of theirs, and it can only be
     # one parent's: the pair that centres closer on its parent keeps it. An exact tie leaves
@@ -2378,6 +2410,10 @@ def repair_crossed_sisters(
     for mid, plan in plans:
         rivals.setdefault(plan[4], []).append(mid)
     chosen = [plan for mid, plan in plans if mid == min(rivals[plan[4]]) and rivals[plan[4]].count(mid) == 1]
+    # A claimer wanted twice, or a track a crossed-sister repair already moves, stays put.
+    taken = {k for plan in chosen for k in plan[1:]}
+    wanted = Counter(r[4] for r in reclaims)
+    reclaims = [r for r in reclaims if wanted[r[4]] == 1 and not taken & set(r[1:])]
 
     moves: list[tuple[int, int, int]] = []
 
@@ -2429,6 +2465,41 @@ def repair_crossed_sisters(
             p,
             keep,
             o,
+            q,
+            daughter,
+            stolen,
+        )
+
+    for t, p, keep, stolen, q in reclaims:
+        if any(k not in tracks_dict for k in (p, keep, stolen, q)):
+            continue
+        kept = sorted(tracks_dict[keep], key=lambda n: int(n.timepoint))
+        if max(int(n.timepoint) for n in tracks_dict[p]) >= int(kept[0].timepoint):
+            continue  # P lives on past the "division": the continuation would overlap it
+        daughter = split(q, t)
+        if daughter is None:
+            continue
+        for n in tracks_dict[p]:
+            if getattr(n, "children_ids", None):
+                n.children_ids = [k for k in n.children_ids if k not in (keep, stolen)]
+        # P never divided: A carries on its track, and A's own daughters become P's.
+        del tracks_dict[keep]
+        kept[0].parent_id = kept[0].parent_object_number = kept[0].parent_image_number = None
+        for n in kept:
+            n.track_id = p
+        for k in {int(c) for n in kept for c in (getattr(n, "children_ids", None) or [])}:
+            for m in tracks_dict.get(k, ()):
+                if getattr(m, "parent_id", None) == keep:
+                    m.parent_id = p
+        tracks_dict[p] = [*tracks_dict[p], *kept]
+        moves.append((keep, p, int(kept[0].timepoint)))
+        adopt(q, daughter)
+        adopt(q, stolen)
+        logger.info(
+            "T%d: stolen daughter -- track %s did not divide (%s continues it), track %s divides into %s + %s",
+            t,
+            p,
+            keep,
             q,
             daughter,
             stolen,
