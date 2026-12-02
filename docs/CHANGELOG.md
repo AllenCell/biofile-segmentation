@@ -5,6 +5,35 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.43.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.42.2...v2.43.0) (2026-12-01)
+
+
+### Added
+
+* **preprocessing:** label-free temporal context (lf_temporal_context) ([#942](https://github.com/AllenCell/biofile-segmentation/issues/942)) ([ac16094](https://github.com/AllenCell/biofile-segmentation/commit/ac16094261d1f3ae33f513cfcf338d2600496373))
+* **preprocessing:** resample label-free input to the model's z spacing ([#939](https://github.com/AllenCell/biofile-segmentation/issues/939)) ([ca9f7a3](https://github.com/AllenCell/biofile-segmentation/commit/ca9f7a399b5742ecd4ef372f6e62e4c0ab12cf56))
+
+
+### Fixed
+
+* **preprocessing:** raise instead of extracting full-frame when crop detection fails ([#944](https://github.com/AllenCell/biofile-segmentation/issues/944)) ([bc0e7b0](https://github.com/AllenCell/biofile-segmentation/commit/bc0e7b050def9807538aa5b3823716205ac42fca))
+* **tracking:** keep a refused swap's released match on one track ([#945](https://github.com/AllenCell/biofile-segmentation/issues/945)) ([16aeff8](https://github.com/AllenCell/biofile-segmentation/commit/16aeff88ad7de8c9cfcc539c3a4948a8bacfe066))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([8a22dd6](https://github.com/AllenCell/biofile-segmentation/commit/8a22dd6b86b186e318e60122c2bbca24c7b6bfff))
+
+
+### Testing
+
+* **tracking:** leave GPU histogram scratch out of the sparse-volume memory guard ([#946](https://github.com/AllenCell/biofile-segmentation/issues/946)) ([2fe9246](https://github.com/AllenCell/biofile-segmentation/commit/2fe9246b0fc5ada903019141c57495d49fb9c007))
+
+
+### CI/CD
+
+* one BLAS/OpenMP/numba thread per xdist worker in Test (Linux) and Test (Windows) ([#947](https://github.com/AllenCell/biofile-segmentation/issues/947)) ([421e09b](https://github.com/AllenCell/biofile-segmentation/commit/421e09b716ef6bddded890c1e1af6db568b4e086))
+
 ## [2.42.2](https://github.com/AllenCell/biofile-segmentation/compare/v2.42.1...v2.42.2) (2026-11-25)
 
 
