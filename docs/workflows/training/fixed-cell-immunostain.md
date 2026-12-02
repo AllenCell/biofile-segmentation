@@ -31,6 +31,22 @@ A fixed-sample workflow producing 3D nuclear instance masks and per-nucleus inte
 
 A nuclear mask supports nuclear measurements. It does not define a whole-cell boundary, and a texture feature is not a punctum count.
 
+## Run the EMT example data
+
+The shipped recipe is a **draft** bound to the fixed immunofluorescence images of the hiPS cell EMT study ([Hookway et al., *Nature Methods* 2026](https://www.nature.com/articles/s41592-026-03096-9)), which are public on S3 ([release on Quilt](https://open.quiltdata.com/b/allencell/tree/aics/emt_timelapse_dataset/)): 2,648 single-scene OME-Zarr stores, about 1.2 TB, imaged with a 20x/0.8 objective on a spinning disk at 0.271 × 0.271 × 2.88 µm. The nuclei are the endogenous H2B-mEGFP on channel 1, not a DAPI stain, and channel 0 is bright-field. The antibodies are on channels 2 and 3 (one antibody, on channel 2, in the Twist1, Vimentin and basement-membrane stores), and each row of the file lists names the channels its store has. `paths_csv/file_list.csv` holds one store, plate 3500007017 well E2 stained for Eomes and Brachyury; `paths_csv/file_list_full.csv` holds every store; the `plate-3500007017` example holds that whole plate, 99 stores with no-antibody and secondary-only controls for background.
+
+```bash
+bfs recipes prepare fixed-cell-immunostain my-fixed-cell-immunostain
+# first one store, to test the settings:
+bfs batch my-fixed-cell-immunostain/configs/processing_parameters.csv my-fixed-cell-immunostain/paths_csv/file_list.csv \
+  --output-dir my-fixed-cell-immunostain --stages preprocess,segment,features --gpu=True
+# then the full example, all 2,648 stores:
+bfs batch my-fixed-cell-immunostain/configs/processing_parameters.csv my-fixed-cell-immunostain/paths_csv/file_list_full.csv \
+  --output-dir my-fixed-cell-immunostain --stages preprocess,segment,features --gpu=True
+```
+
+The voxels are about 10.6 times deeper than wide, so check the nuclear masks in Z before trusting volumes. The two cameras are not registered in these files: the release's manifest gives a per-image alignment (about 1 px in X and 1.75 px in Y) that this recipe does not apply, which shifts per-nucleus intensities slightly at nuclear edges.
+
 ## Follow-along example
 
 Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.

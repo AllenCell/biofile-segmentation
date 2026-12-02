@@ -5,15 +5,13 @@
  "stages": [
   "preprocess",
   "segment",
-  "features",
-  "classify",
-  "track"
+  "features"
  ],
- "notes": "The guide's starter settings bound to its example data; not yet run to a validated result.",
+ "notes": "Figure 7 training set: plate 3500008816 (Nikon, 40x water), 199 annotated single-scene wells with one timepoint each; file_list.csv is well F3 scene 291, which holds all five mitotic phases. Settings are those of the Figure 7 run (black reference, z-attenuation, denoising, per-well crop boxes). Not reproducible from public data yet: the Figure 7 masks came from the H2B_3D_compare_cpdino nuclei and cpsam_20250930_083829 cell models, which are not published, and its 1,945 phase labels are keyed to those masks' object ids, so the classify stage is left out until they are released.",
  "guidance": [],
  "dataset": {
   "uris": [
-   "s3://production.files.allencell.org/064/a0d/912/7b0/14f/92b/740/036/c9d/e1d/66/20260220_H2B lumenoid_concatenated_4 stacks_5min_tp100-399.czi"
+   "s3://production.files.allencell.org/213/28a/f4b/7e3/f43/939/a48/a60/35f/d85/f5/291_3500008816_20260624_F3_291.nd2"
   ],
   "public": false,
   "access": "Readable with AWS credentials until the paper is published, anonymously afterwards."

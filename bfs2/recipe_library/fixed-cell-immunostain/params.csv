@@ -1,0 +1,22 @@
+Parameter,Value,Stage,Description
+blackref_enabled,False,preprocessing,Enable black reference correction
+cp_enable_intensity,True,features,"CP: Intensity statistics (mean, std, quartiles)"
+cp_enable_sizeshape,True,features,CP: Size and shape morphology
+cp_enable_texture,False,features,CP: Haralick texture (GLCM) - slow
+crop_enabled,False,load_data,Enable 3D bounding box cropping
+denoise_enabled,False,denoise,Run CP3 denoising
+feat_all_channels,True,features,Extract features from all channels
+feat_cp_enabled,True,features,Enable CellProfiler measurements
+feat_normalize_channel,False,features,Normalize intensity values per channel
+feature_output_format,parquet,features,"Output format: parquet, csv, hdf5"
+label_free_enabled,False,preprocessing,Enable label-free prediction from brightfield
+plugin_selected,,plugins,Comma-separated plugin names to run in the plugins stage
+save_raw,True,preprocessing,Save raw TIFFs
+seg_model_nuc,cpsam,segment,"Cellpose nuclei model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), or empty for the built-in 'cpsam' default"
+seg_nuclei_input_source,Raw (no preprocessing),segment,"Input source for nuclei segmentation. auto: the folder the enabled preprocessing writes (black reference, attenuation correction, denoising), so 'Raw (no preprocessing)' when none is enabled. Or name one, e.g. 'Raw Denoised'"
+seg_nuclei_method,3d_flows,segment,"Nuclei segmentation method: 2d_stitched, 3d_flows"
+seg_nuclei_min_size,100,segment,Nuclei minimum size (voxels)
+seg_run_cyto,False,segment,Run cell segmentation
+seg_run_nuclei,True,segment,Run nuclei segmentation
+seg_use_denoised,False,segment,Segment from denoised outputs when available
+zatt_enabled,False,preprocessing,Enable z-attenuation correction

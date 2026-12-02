@@ -1,2 +1,2 @@
-path,selected
-s3://production.files.allencell.org/064/a0d/912/7b0/14f/92b/740/036/c9d/e1d/66/20260220_H2B lumenoid_concatenated_4 stacks_5min_tp100-399.czi,True
+path,selected,scene,tp_start,tp_end,channels,br_path,crop_z_min,crop_z_max,crop_y_min,crop_y_max,crop_x_min,crop_x_max
+s3://production.files.allencell.org/213/28a/f4b/7e3/f43/939/a48/a60/35f/d85/f5/291_3500008816_20260624_F3_291.nd2,True,0,1,1,"0,1,3",s3://production.files.allencell.org/28e/25e/983/159/08c/488/045/965/dde/313/4d/br_20260622.nd2,0.0,286.0,89.0,1303.0,61.0,1312.0

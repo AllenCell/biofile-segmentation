@@ -30,7 +30,11 @@ The example dataset is `s3://production.files.allencell.org/145/55b/27a/90a/d13/
 
 ```bash
 bfs recipes prepare seg-cell-sorting-plugin my-seg-cell-sorting-plugin
+# first one scene, to test the settings:
 bfs batch my-seg-cell-sorting-plugin/configs/processing_parameters.csv my-seg-cell-sorting-plugin/paths_csv/file_list.csv \
+  --output-dir my-seg-cell-sorting-plugin --stages preprocess,segment,features --gpu=True
+# then the full example, the same scene and 24 frames: this file holds one scene:
+bfs batch my-seg-cell-sorting-plugin/configs/processing_parameters.csv my-seg-cell-sorting-plugin/paths_csv/file_list_full.csv \
   --output-dir my-seg-cell-sorting-plugin --stages preprocess,segment,features --gpu=True
 ```
 

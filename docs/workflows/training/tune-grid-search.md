@@ -27,7 +27,11 @@ The example dataset is `s3://production.files.allencell.org/643/9cb/7ac/168/b52/
 
 ```bash
 bfs recipes prepare tune-grid-search my-tune-grid-search
+# first one scene, to test the settings:
 bfs batch my-tune-grid-search/configs/processing_parameters.csv my-tune-grid-search/paths_csv/file_list.csv \
+  --output-dir my-tune-grid-search --stages preprocess,segment --gpu=True
+# then the full example, all 25 scenes:
+bfs batch my-tune-grid-search/configs/processing_parameters.csv my-tune-grid-search/paths_csv/file_list_full.csv \
   --output-dir my-tune-grid-search --stages preprocess,segment --gpu=True
 ```
 

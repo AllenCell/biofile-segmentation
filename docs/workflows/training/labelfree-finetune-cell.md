@@ -46,7 +46,11 @@ The example dataset is `s3://production.files.allencell.org/306/8e6/8b2/cc5/646/
 
 ```bash
 bfs recipes prepare labelfree-finetune-cell my-labelfree-finetune-cell
+# first one scene, to test the settings:
 bfs batch my-labelfree-finetune-cell/configs/processing_parameters.csv my-labelfree-finetune-cell/paths_csv/file_list.csv \
+  --output-dir my-labelfree-finetune-cell --stages preprocess --gpu=True
+# then the full example, the 19 paired wells of plates 3500008807, 3500008811, 3500008816 and 3500008817 that the published label-free models were trained (15) and held out (4) on:
+bfs batch my-labelfree-finetune-cell/configs/processing_parameters.csv my-labelfree-finetune-cell/paths_csv/file_list_full.csv \
   --output-dir my-labelfree-finetune-cell --stages preprocess --gpu=True
 ```
 

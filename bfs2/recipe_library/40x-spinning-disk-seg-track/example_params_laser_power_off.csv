@@ -1,0 +1,9 @@
+Parameter,Value,Stage,Description
+ch0_name,Dummy,io,Channel 0 name
+ch1_name,TL,io,Channel 1 name
+ch2_name,,io,Channel 2 name
+ch3_name,,io,Channel 3 name
+channel_count,2,io,Number of channels in raw data
+channel_name_map,"{""C0"": ""Dummy"", ""C1"": ""TL""}",io,JSON blob mapping channel index -> name (used for BR channel matching)
+channels_to_process,1,io,Channels to process (comma-separated or 'all')
+nuclei_channel_index,,io,Nuclei channel index (set in Load Data)

@@ -1,0 +1,4 @@
+Parameter,Value,Stage,Description
+anisotropy_ratio,2.5538461538461537,metadata,Z/XY anisotropy ratio
+voxel_xy_um,0.1957831325301205,metadata,XY pixel size in micrometers
+voxel_z_um,0.5,metadata,Z step size in micrometers

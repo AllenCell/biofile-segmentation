@@ -950,14 +950,17 @@ The store is `~/.bfs/memory` unless `BFS_MEMORY_DIR` names another folder; see
 ## Shipped recipes (training-guide examples)
 
 A shipped recipe binds a [training guide](workflows/training/index.md)'s settings to its example
-dataset (`s3://` inputs). The library in `bfs2/recipe_library/` currently holds one,
-`40x-spinning-disk-seg-track`, with status `draft`; the other guides do not have one yet.
+dataset (`s3://` inputs) through two file lists: `file_list.csv` holds one scene to test the
+settings on, and `file_list_full.csv` every scene and timepoint of the example files. The library
+in `bfs2/recipe_library/` holds ten, some with named extra examples, listed in [the training guides](workflows/training/index.md#shipped-recipes-bound-to-real-example-data).
 `bfs recipes` lists, checks and prepares them:
 
 ```bash
 bfs recipes list                                              # status, evidence, example data
-bfs recipes check 40x-spinning-disk-seg-track                 # read each input's metadata; exit 1 if one fails
-bfs recipes prepare 40x-spinning-disk-seg-track my-40x        # project + file list; prints the bfs batch command
+bfs recipes check 40x-spinning-disk-seg-track                 # read each one-scene input's metadata; exit 1 if one fails
+bfs recipes check 40x-spinning-disk-seg-track --full          # the same for every file of the full list
+bfs recipes check 40x-spinning-disk-seg-track --example laser-power   # a named example's files
+bfs recipes prepare 40x-spinning-disk-seg-track my-40x        # project + both file lists + examples/<name>/; prints a bfs batch command for each
 ```
 
 Guide authors also use `bfs recipes draft <guide> --uris s3://...` (start a draft from the
