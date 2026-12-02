@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import types
 from unittest.mock import MagicMock
 
 import pytest
@@ -76,7 +77,7 @@ class _FakeRoot:
 
 @pytest.mark.unit
 def test_maximize_window_uses_zoomed_state_where_supported(monkeypatch):
-    monkeypatch.setattr(inst_mod.tk, "TclError", _FakeTclError)
+    monkeypatch.setattr(inst_mod, "tk", types.SimpleNamespace(TclError=_FakeTclError))
     root = _FakeRoot(state_error=False)
     inst_mod._maximize_window(root)
     assert root.calls == [("state", "zoomed")]
@@ -84,7 +85,7 @@ def test_maximize_window_uses_zoomed_state_where_supported(monkeypatch):
 
 @pytest.mark.unit
 def test_maximize_window_falls_back_to_the_x11_zoomed_attribute(monkeypatch):
-    monkeypatch.setattr(inst_mod.tk, "TclError", _FakeTclError)
+    monkeypatch.setattr(inst_mod, "tk", types.SimpleNamespace(TclError=_FakeTclError))
     root = _FakeRoot(state_error=True)
     inst_mod._maximize_window(root)
     assert root.calls == [("state", "zoomed"), ("attributes", "-zoomed", True)]
@@ -92,7 +93,7 @@ def test_maximize_window_falls_back_to_the_x11_zoomed_attribute(monkeypatch):
 
 @pytest.mark.unit
 def test_maximize_window_leaves_the_window_alone_when_neither_works(monkeypatch):
-    monkeypatch.setattr(inst_mod.tk, "TclError", _FakeTclError)
+    monkeypatch.setattr(inst_mod, "tk", types.SimpleNamespace(TclError=_FakeTclError))
     root = _FakeRoot(state_error=True, attribute_error=True)
     inst_mod._maximize_window(root)  # must not raise
     assert len(root.calls) == 2
