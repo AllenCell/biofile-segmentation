@@ -19,8 +19,9 @@ Two levels (``emb_level``):
   which is not the median of the FOV medians.
 * ``object`` -- one masked crop per object of the primary compartment, centred on its
   bounding box (pixels of other objects and background are zero), through the same
-  backend. 2-D only for now; a 3-D backend (CellDINO-3D) plugs in behind
-  :class:`EmbeddingBackend`.
+  backend. The DeepCellMorpho backend is 2-D; the ``celldino3d`` backend
+  (:mod:`bfs2.features.embedding_backends.celldino3d`) embeds 3-D objects and supports
+  this level only.
 
 Models live in ``<emb_model_dir>/<name>/config.yaml`` plus the weights file that config
 names (``bfs models fetch-embedding <name>`` installs a catalogued one). Any error is
@@ -37,9 +38,9 @@ import sys
 import threading
 import time
 import urllib.request
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
@@ -55,6 +56,7 @@ from .batch_processor import (
     _load_direct,
     _write_feature_csv,
 )
+from .embedding_backends.celldino3d import CellDINO3DBackend
 
 EmbeddingLevel = Literal["fov", "object"]
 EMBEDDING_LEVELS: tuple[EmbeddingLevel, ...] = ("fov", "object")
@@ -79,7 +81,7 @@ class EmbeddingModelConfig:
     name: str
     backend: str
     architecture: str
-    weights_path: Path
+    weights_path: Path | None  # None = a randomly initialised backbone (celldino3d only)
     column_prefix: str
     embedding_dim: int
     channels: tuple[str, ...]
@@ -90,21 +92,76 @@ class EmbeddingModelConfig:
     high_percentile: float = 99.9
     precision: str = "bf16"
     license: str = ""
+    # 3-D object volumes (celldino3d backend); the DeepCellMorpho backend ignores them.
+    canonical_size: tuple[int, int, int] | None = None  # Z, Y, X voxels at target_spacing_um
+    target_spacing_um: tuple[float, float, float] | None = None  # Z, Y, X
+    bbox_margin: float = 0.25
+    zero_outside_mask: bool = True
+    mask_channel: bool = False  # the object mask is a second model input channel
+    seed: int = 0  # random initialisation seed when there are no weights
+    # The whole config.yaml, for a backend whose loader reads the model's own settings.
+    options: Mapping[str, Any] = field(default_factory=dict, compare=False)
+
+    @property
+    def volumetric(self) -> bool:
+        """True when the model embeds 3-D volumes."""
+        return self.backend in VOLUMETRIC_BACKENDS
 
     def columns(self) -> list[str]:
         """The ``emb_<prefix>_<i>`` column names this model writes."""
         return [f"{EMBEDDING_PREFIX}{self.column_prefix}_{i}" for i in range(self.embedding_dim)]
 
 
-_REQUIRED_CONFIG_KEYS = (
-    "backend",
-    "architecture",
-    "weights",
-    "column_prefix",
-    "embedding_dim",
-    "channels",
-    "crop_size",
-)
+DEFAULT_BACKEND = "deepcellmorpho"
+VOLUMETRIC_BACKENDS = frozenset({"celldino3d"})
+
+# A config without ``backend`` is a DeepCellMorpho one. The CellDINO-3D model-directory
+# contract leaves out what it implies: columns are emb_<name>_<i>, there is no 2-D crop
+# size, and no ``weights`` means a randomly initialised backbone.
+_REQUIRED_CONFIG_KEYS: dict[str, tuple[str, ...]] = {
+    "deepcellmorpho": ("architecture", "weights", "column_prefix", "embedding_dim", "channels", "crop_size"),
+    # `channels` too: the loader's own default (2 inputs) would disagree with BFS's crops.
+    "celldino3d": ("embedding_dim", "canonical_size", "target_spacing_um", "channels"),
+}
+# Clip percentiles when a config names none: each package's own default.
+_DEFAULT_PERCENTILES = {"deepcellmorpho": (0.01, 99.9), "celldino3d": (1.0, 99.8)}
+
+
+def _zyx(raw: Mapping[str, Any], key: str, where: str) -> tuple[float, float, float] | None:
+    """A (Z, Y, X) config entry, or None when absent; raise unless it is three positive numbers."""
+    value = raw.get(key)
+    if value is None:
+        return None
+    try:
+        z, y, x = (float(v) for v in value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{where}: {key} must be three numbers (Z, Y, X), got {value!r}.") from exc
+    if min(z, y, x) <= 0:
+        raise ValueError(f"{where}: {key} must be positive, got {value!r}.")
+    return (z, y, x)
+
+
+def _zyx_voxels(raw: Mapping[str, Any], key: str, where: str) -> tuple[int, int, int] | None:
+    """A (Z, Y, X) voxel count: three positive whole numbers (int() would turn 0.5 into 0)."""
+    value = _zyx(raw, key, where)
+    if value is None:
+        return None
+    if any(v != int(v) for v in value):
+        raise ValueError(f"{where}: {key} must be whole voxel counts (Z, Y, X), got {raw[key]!r}.")
+    return (int(value[0]), int(value[1]), int(value[2]))
+
+
+def _config_bool(raw: Mapping[str, Any], key: str, default: bool, where: str) -> bool:
+    """A config flag; raise on a value that is neither true nor false rather than reading it as false."""
+    value = raw.get(key, default)
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if text in ("true", "1", "yes", "on"):
+        return True
+    if text in ("false", "0", "no", "off"):
+        return False
+    raise ValueError(f"{where}: {key} must be true or false, got {value!r}.")
 
 
 def load_embedding_config(model_dir: Path) -> EmbeddingModelConfig:
@@ -114,31 +171,76 @@ def load_embedding_config(model_dir: Path) -> EmbeddingModelConfig:
     config_path = model_dir / "config.yaml"
     with open(config_path, encoding="utf-8") as fh:
         raw = yaml.safe_load(fh) or {}
-    missing = [k for k in _REQUIRED_CONFIG_KEYS if k not in raw]
+    backend = str(raw.get("backend") or DEFAULT_BACKEND)
+    if backend not in _REQUIRED_CONFIG_KEYS:
+        raise ValueError(
+            f"Embedding model config {config_path}: unknown backend {backend!r} "
+            f"(known: {sorted(_REQUIRED_CONFIG_KEYS)})."
+        )
+    if "embedding_dim" not in raw and "embed_dim" in raw:
+        raw["embedding_dim"] = raw["embed_dim"]  # the CellDINO-3D contract's spelling
+    missing = [k for k in _REQUIRED_CONFIG_KEYS[backend] if k not in raw]
     if missing:
         raise ValueError(f"Embedding model config {config_path} is missing {missing}.")
-    weights = model_dir / str(raw["weights"])
-    if not safe_path_exists(weights):
+    name = str(raw.get("name") or model_dir.name)
+    weights = model_dir / str(raw["weights"]) if raw.get("weights") else None
+    if weights is None and "weights" in _REQUIRED_CONFIG_KEYS[backend]:
+        raise ValueError(
+            f"Embedding model config {config_path}: `weights` is empty, but backend {backend!r} needs a weights "
+            f"file (only celldino3d may leave it out, for a random backbone). Run `bfs models fetch-embedding "
+            f"{model_dir.name}` or name the weights file."
+        )
+    if weights is not None and not safe_path_exists(weights):
+        hint = (
+            f"Run `bfs models fetch-embedding {model_dir.name}`."
+            if backend == DEFAULT_BACKEND
+            else "Copy the checkpoint there, or remove `weights` for a randomly initialised backbone."
+        )
         raise FileNotFoundError(
             f"Embedding model '{model_dir.name}': {config_path} names weights {raw['weights']!r}, "
-            f"which is not in {model_dir}. Run `bfs models fetch-embedding {model_dir.name}`."
+            f"which is not in {model_dir}. {hint}"
         )
+    norm = raw.get("normalization", "minmax")
+    default_low, default_high = _DEFAULT_PERCENTILES[backend]
+    low, high = raw.get("low_percentile", default_low), raw.get("high_percentile", default_high)
+    if isinstance(norm, Mapping):  # the CellDINO-3D contract: {percentiles: [low, high]}
+        low, high = norm.get("percentiles", (low, high))
+        norm = norm.get("method", "minmax")
+    if backend == "celldino3d":
+        # The contract's `channels` counts MODEL inputs: 1 = intensity, 2 = intensity + object mask.
+        # Either way one image channel is read: the one segmentation ran on.
+        n_inputs = int(raw["channels"])
+        if n_inputs not in (1, 2):
+            raise ValueError(f"{config_path}: channels must be 1 (intensity) or 2 (intensity + mask), got {n_inputs}.")
+        channels: tuple[str, ...] = ("intensity",)
+        mask_channel = n_inputs == 2
+    else:
+        channels, mask_channel = tuple(str(c) for c in raw["channels"]), False
+    where = f"Embedding model '{name}' ({config_path})"
     max_crops = raw.get("max_crops_per_fov")
     return EmbeddingModelConfig(
-        name=str(raw.get("name") or model_dir.name),
-        backend=str(raw["backend"]),
-        architecture=str(raw["architecture"]),
+        name=name,
+        backend=backend,
+        architecture=str(raw.get("architecture", "")),
         weights_path=weights,
-        column_prefix=str(raw["column_prefix"]),
+        column_prefix=str(raw.get("column_prefix") or name),
         embedding_dim=int(raw["embedding_dim"]),
-        channels=tuple(str(c) for c in raw["channels"]),
-        crop_size=int(raw["crop_size"]),
+        channels=channels,
+        crop_size=int(raw.get("crop_size", 0)),
         max_crops_per_fov=int(max_crops) if max_crops is not None else None,
-        normalization=str(raw.get("normalization", "minmax")),
-        low_percentile=float(raw.get("low_percentile", 0.01)),
-        high_percentile=float(raw.get("high_percentile", 99.9)),
+        normalization=str(norm),
+        low_percentile=float(low),
+        high_percentile=float(high),
         precision=str(raw.get("precision", "bf16")),
         license=str(raw.get("license", "")),
+        canonical_size=_zyx_voxels(raw, "canonical_size", where),
+        target_spacing_um=_zyx(raw, "target_spacing_um", where),
+        bbox_margin=float(raw.get("bbox_margin", 0.25)),
+        zero_outside_mask=_config_bool(raw, "zero_outside_mask", True, where),
+        mask_channel=mask_channel,
+        seed=int(raw.get("seed", 0)),
+        # The CellDINO-3D loader reads `embed_dim`, whichever spelling the config used.
+        options={**raw, "embed_dim": int(raw["embedding_dim"])},
     )
 
 
@@ -183,7 +285,36 @@ class EmbeddingSettings:
     models: tuple[EmbeddingModelConfig, ...]
     batch_size: int
     crop_size: int  # 0 = each model's own crop_size
-    channel_order: tuple[int, ...] | None  # None = channels 0..n-1
+    # None = channels 0..n-1; for a 3-D model, the channel in the mask filename (_C<n>_).
+    channel_order: tuple[int, ...] | None
+    # (Z, Y, X) um per voxel from voxel_z_um / voxel_xy_um; set when the models are 3-D.
+    voxel_size_um: tuple[float, float, float] | None = None
+
+    @property
+    def volumetric(self) -> bool:
+        """True when the models embed 3-D volumes (every model agrees; parsing checks it)."""
+        return self.models[0].volumetric
+
+
+def _volumetric_voxel_size(
+    params: dict, models: Sequence[EmbeddingModelConfig], level: EmbeddingLevel
+) -> tuple[float, float, float]:
+    """Check what 3-D models need; return the (Z, Y, X) voxel size they resample from."""
+    names = [m.name for m in models]
+    if not all(m.volumetric for m in models):
+        raise ValueError(f"emb_models {names} mix 2-D and 3-D models; run them in separate feature runs.")
+    if level == "fov":
+        raise ValueError(
+            f"Embedding model(s) {names} (backend {models[0].backend}) embed 3-D objects only: set "
+            "emb_level=object. Field-of-view embeddings of 3-D volumes are not supported."
+        )
+    from ..config.voxel_sampling import resolve_voxel_sampling
+
+    try:
+        voxel_xy, voxel_z, _aniso = resolve_voxel_sampling(params)
+    except ValueError as exc:
+        raise ValueError(f"Embedding model(s) {names} resample each object to physical units. {exc}") from exc
+    return (voxel_z, voxel_xy, voxel_xy)
 
 
 def _as_bool(value: Any) -> bool:
@@ -225,6 +356,9 @@ def parse_embedding_settings(params: dict, search_roots: Sequence[Path] = ()) ->
     if len(set(prefixes)) != len(prefixes):
         raise ValueError(f"emb_models {requested} share a column_prefix ({prefixes}); their columns would collide.")
     channel_order = _int_list(params.get("emb_channel_order"), "emb_channel_order")
+    voxel_size_um = None
+    if any(m.volumetric for m in models):
+        voxel_size_um = _volumetric_voxel_size(params, models, level)
     counts = sorted({len(m.channels) for m in models})
     if channel_order is None and len(counts) > 1:
         # One image is loaded per field of view and handed to every model.
@@ -243,7 +377,7 @@ def parse_embedding_settings(params: dict, search_roots: Sequence[Path] = ()) ->
     crop_size = int(float(params.get("emb_crop_size") or 0))
     if batch_size < 1 or crop_size < 0:
         raise ValueError(f"emb_batch_size must be >= 1 and emb_crop_size >= 0 (got {batch_size}, {crop_size}).")
-    return EmbeddingSettings(level, models, batch_size, crop_size, channel_order)
+    return EmbeddingSettings(level, models, batch_size, crop_size, channel_order, voxel_size_um)
 
 
 # --- Backends ---------------------------------------------------------------------------------
@@ -252,12 +386,23 @@ def parse_embedding_settings(params: dict, search_roots: Sequence[Path] = ()) ->
 class EmbeddingBackend(Protocol):
     """A loaded model on one device. 2-D crops are (N, C, H, W); a 3-D backend takes (N, C, Z, H, W)."""
 
-    def normalize(self, image: np.ndarray) -> np.ndarray:
-        """Raw (C, *spatial) field of view -> the float32 array the model was trained on."""
+    def normalize(self, image: np.ndarray, mask: np.ndarray | None) -> np.ndarray:
+        """Raw (C, *spatial) field of view (and its label image at object level) -> model input scale."""
         ...
 
     def fov_crops(self, image: np.ndarray) -> np.ndarray:
         """Normalized field of view -> its (N, C, *crop) evaluation crops."""
+        ...
+
+    def object_crops(
+        self,
+        image: np.ndarray,
+        mask: np.ndarray,
+        labels: Sequence[int],
+        crop_size: int,
+        voxel_size_um: tuple[float, float, float] | None,
+    ) -> np.ndarray:
+        """Normalized field of view + its label image -> one (C, *crop) crop per label."""
         ...
 
     def embed(self, crops: np.ndarray) -> np.ndarray:
@@ -293,7 +438,7 @@ class DeepCellMorphoBackend:
         self._embed_crops = embed_crops
         self._model = getattr(load_model, loader_name)(str(config.weights_path), device=device)
 
-    def normalize(self, image: np.ndarray) -> np.ndarray:
+    def normalize(self, image: np.ndarray, mask: np.ndarray | None) -> np.ndarray:
         if image.ndim != 3:
             raise ValueError(f"The deepcellmorpho backend is 2-D: expected (C, Y, X), got {image.shape}.")
         c = self.config
@@ -303,12 +448,23 @@ class DeepCellMorphoBackend:
         crops, _origins = self._tile_fov(image, self.config.crop_size, self.config.max_crops_per_fov)
         return crops
 
+    def object_crops(
+        self,
+        image: np.ndarray,
+        mask: np.ndarray,
+        labels: Sequence[int],
+        crop_size: int,
+        voxel_size_um: tuple[float, float, float] | None,
+    ) -> np.ndarray:
+        return object_crops(image, mask, labels, crop_size)
+
     def embed(self, crops: np.ndarray) -> np.ndarray:
         return self._embed_crops(self._model, crops, self.device, self.batch_size, self.config.precision)
 
 
 BACKENDS: dict[str, Callable[[EmbeddingModelConfig, str, int], EmbeddingBackend]] = {
     "deepcellmorpho": DeepCellMorphoBackend,
+    "celldino3d": CellDINO3DBackend,
 }
 
 
@@ -378,8 +534,10 @@ class EmbeddingJobResult:
     vectors: dict[str, tuple[np.ndarray, np.ndarray]]
 
 
-def load_fov_channels(raw_dir: Path, timepoint: int, channel_order: Sequence[int]) -> np.ndarray:
-    """The (C, Y, X) field of view from one ``*_C<i>_T<t>*.tif`` per channel; 2-D only for now."""
+def load_fov_channels(
+    raw_dir: Path, timepoint: int, channel_order: Sequence[int], volumetric: bool = False
+) -> np.ndarray:
+    """The field of view from one ``*_C<i>_T<t>*.tif`` per channel: (C, Y, X), or (C, Z, Y, X) when ``volumetric``."""
     planes = []
     for ch in channel_order:
         path, channel_specific = _find_raw_for_timepoint(raw_dir, ch, None, timepoint)
@@ -389,13 +547,40 @@ def load_fov_channels(raw_dir: Path, timepoint: int, channel_order: Sequence[int
                 f"*_C{ch}_T{timepoint:04d}*.tif per channel."
             )
         volume = _load_direct(str(path))
-        if volume.shape[0] != 1:
+        if volume.shape[0] != 1 and not volumetric:
             raise ValueError(
-                f"{path.name} has {volume.shape[0]} z-slices; embedding models are 2-D for now "
-                "(a 3-D backend such as CellDINO-3D is not available yet)."
+                f"{path.name} has {volume.shape[0]} z-slices; this embedding model is 2-D for now. "
+                "Embed z-stacks with a 3-D model (backend celldino3d)."
             )
-        planes.append(volume[0])
+        planes.append(volume if volumetric else volume[0])
     return np.stack(planes)
+
+
+def _job_channel_order(settings: EmbeddingSettings, mask_path: Path | None) -> tuple[int, ...]:
+    """The channels to read: emb_channel_order, else 0..n-1 (2-D) or the mask's own channel (3-D)."""
+    if settings.channel_order is not None:
+        return settings.channel_order
+    if not settings.volumetric:
+        return tuple(range(len(settings.models[0].channels)))
+    # A 3-D model embeds the channel segmentation ran on, which the mask filename records
+    # (merged and label-free channels included); the feature request does not carry it.
+    from ..utils.channel_naming import parse_channel_index
+
+    channel = parse_channel_index(mask_path.name) if mask_path is not None else None
+    if channel is None:
+        raise ValueError(
+            f"Mask {mask_path.name if mask_path else '(none)'} names no _C<n>_ channel, so the channel "
+            "segmentation ran on is unknown. Name it in emb_channel_order."
+        )
+    return (channel,)
+
+
+def _embed_in_slot(
+    backend: EmbeddingBackend, crops: np.ndarray, gpu_slot: threading.BoundedSemaphore | None
+) -> np.ndarray:
+    """(N, D) float32 embeddings of ``crops``, holding the device's GPU slot only while embedding."""
+    with gpu_slot if gpu_slot is not None else contextlib.nullcontext():
+        return np.asarray(backend.embed(crops), dtype=np.float32)
 
 
 def _embed_job(
@@ -406,24 +591,27 @@ def _embed_job(
     gpu_slot: threading.BoundedSemaphore | None,
 ) -> EmbeddingJobResult:
     # I/O outside the GPU slot, like the CellProfiler phase.
-    n_channels = len(settings.models[0].channels)
-    order = settings.channel_order if settings.channel_order is not None else tuple(range(n_channels))
-    image = load_fov_channels(job.raw_dir, job.timepoint, order)
-    mask = None
+    mask_path = None
     if settings.level == "object":
         mask_path = _find_mask_for_timepoint(job.masks_dir, mask_pattern, job.timepoint)
         if mask_path is None:
             raise FileNotFoundError(f"No mask for timepoint {job.timepoint} in {job.masks_dir}.")
-        mask_volume = _load_direct(str(mask_path))
-        if mask_volume.shape[0] != 1:
-            raise ValueError(f"{mask_path.name} has {mask_volume.shape[0]} z-slices; object embeddings are 2-D.")
-        mask = mask_volume[0]
+    image = load_fov_channels(job.raw_dir, job.timepoint, _job_channel_order(settings, mask_path), settings.volumetric)
+    mask = None
+    if mask_path is not None:
+        mask = _load_direct(str(mask_path))
+        if not settings.volumetric:
+            if mask.shape[0] != 1:
+                raise ValueError(
+                    f"{mask_path.name} has {mask.shape[0]} z-slices; this model's object embeddings are 2-D."
+                )
+            mask = mask[0]
         if mask.shape != image.shape[1:]:
             raise ValueError(f"Mask {mask_path.name} is {mask.shape} but the image is {image.shape[1:]}.")
     vectors: dict[str, tuple[np.ndarray, np.ndarray]] = {}
     for model in settings.models:
         backend = get_backend(model)
-        normalized = backend.normalize(image)
+        normalized = backend.normalize(image, mask)
         if mask is None:
             crops = backend.fov_crops(normalized)
             if len(crops) == 0:
@@ -431,18 +619,30 @@ def _embed_job(
                     f"The {image.shape[1]}x{image.shape[2]} image is smaller than model '{model.name}''s "
                     f"{model.crop_size} px crop, so it has no crops to embed."
                 )
+            expected = len(crops)
+            embedded = _embed_in_slot(backend, crops, gpu_slot)
         else:
             labels = np.unique(mask)
             labels = labels[labels > 0].astype(np.int64)
-            crops = object_crops(normalized, mask, labels.tolist(), settings.crop_size or model.crop_size)
-        if len(crops) == 0:
-            embedded = np.empty((0, model.embedding_dim), dtype=np.float32)
-        else:
-            with gpu_slot if gpu_slot is not None else contextlib.nullcontext():
-                embedded = np.asarray(backend.embed(crops), dtype=np.float32)
-        if embedded.shape != (len(crops), model.embedding_dim):
+            expected = len(labels)
+            # One batch of crops at a time: a 3-D canonical crop per object for a whole scene
+            # would hold hundreds of MB per worker, two workers per device.
+            chunk = max(1, settings.batch_size)
+            parts = []
+            for start in range(0, len(labels), chunk):
+                crops = backend.object_crops(
+                    normalized,
+                    mask,
+                    labels[start : start + chunk].tolist(),
+                    settings.crop_size or model.crop_size,
+                    settings.voxel_size_um,
+                )
+                parts.append(_embed_in_slot(backend, crops, gpu_slot))
+                del crops
+            embedded = np.concatenate(parts) if parts else np.empty((0, model.embedding_dim), dtype=np.float32)
+        if embedded.shape != (expected, model.embedding_dim):
             raise ValueError(
-                f"Model '{model.name}' returned {embedded.shape} for {len(crops)} crops; its config "
+                f"Model '{model.name}' returned {embedded.shape} for {expected} crops; its config "
                 f"says {model.embedding_dim} features."
             )
         if not np.isfinite(embedded).all():
@@ -451,7 +651,7 @@ def _embed_job(
             vectors[model.name] = (np.median(embedded, axis=0).astype(np.float32), embedded)
         else:
             vectors[model.name] = (labels, embedded)
-    return EmbeddingJobResult(job, (int(image.shape[1]), int(image.shape[2])), vectors)
+    return EmbeddingJobResult(job, (int(image.shape[-2]), int(image.shape[-1])), vectors)
 
 
 def _torch_devices(devices: Sequence[int], use_gpu: bool) -> list[str]:

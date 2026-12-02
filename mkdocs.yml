@@ -43,6 +43,8 @@ nav:
       - Python API and FastAPI Service: workflows/python-api-and-service.md
       - Analytics (Cross-Run Training): workflows/analytics.md
       - Cell Painting Plates: workflows/cell-painting-plates.md
+      - Mitotic Classifier Benchmark: workflows/mitotic-classifier-benchmark.md
+      - CellDINO-3D Embeddings: workflows/celldino3d-embeddings.md
       - Process Datasets from Issues: process-datasets.md
       - "Runbook: Issues → Plates → Label-free Model": labelfree-from-issues-runbook.md
       - "Quickstart (Windows): 5-stack label-free (issue #69)": labelfree-quickstart-5stack.md

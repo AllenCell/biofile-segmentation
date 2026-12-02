@@ -3752,6 +3752,83 @@ class BFS2CLI:
 
     # --- end profiling (W6)
 
+    def classifier_benchmark(
+        self,
+        annotations: str,
+        features: str,
+        feature_sets: str | Sequence[str] = "gpu+cp",
+        output_dir: str = "classifier_benchmark",
+        gold_model: str = "",
+        extra_tables: str | Sequence[str] = "",
+        merge_classes: str | Sequence[str] = "",
+        model_type: str = "random_forest",
+        folds: int = 5,
+        repeats: int = 5,
+        seed: int = 0,
+        n_bootstrap: int = 10000,
+    ) -> int:
+        """Score feature sets head to head on annotated objects, with identical scene-grouped folds.
+
+        Every set is scored on the same ``repeats`` x ``folds`` stratified folds grouped by
+        ``scene_id`` (a scene is never split across train and test) by ``model_type`` (the gold
+        model's hyperparameters when ``--gold_model`` is given), a logistic-regression linear probe
+        and a kNN (k=10, cosine). Writes summary.csv, folds.csv, pairwise.csv (paired per-fold
+        differences with corrected resampled-t 95% CIs and p, bootstrap CIs for reference, McNemar),
+        predictions.parquet, confusion_<set>.png and report.md.
+
+        Args:
+            annotations: Annotation JSON keyed (scene_id, timepoint, object_id).
+            features: Feature table (CSV or parquet) with those key columns.
+            feature_sets: Comma-separated sets: gpu, cp, emb, emb:<model>, all, gold, or a+b unions.
+            output_dir: Folder that receives the tables, plots and report.
+            gold_model: Gold classifier pickle; required for the 'gold' set.
+            extra_tables: Comma-separated CSV/parquet tables joined on the key (e.g. embeddings).
+            merge_classes: 'default' (interphase / mitotic / apoptotic) or 'class=coarse,...'.
+            model_type: ClassifierTrainer model scored next to the linear probe and kNN.
+            folds: Scene-grouped folds per repeat.
+            repeats: Repeats, each reshuffled with seed + repeat.
+            seed: Base random seed.
+            n_bootstrap: Bootstrap resamples for the confidence intervals.
+
+        Examples:
+            bfs classifier-benchmark annotations.json features.csv --feature_sets=gold,gpu,cp,gpu+cp,all --gold_model=rf.pkl
+            bfs classifier-benchmark annotations.json features.csv --feature_sets=gpu+cp,emb:celldino3d_mitotic_v1 --extra_tables=embeddings_trained.parquet --merge_classes=default
+        """
+        from bfs2.classification.benchmark import run_classifier_benchmark
+
+        def names(value: str | Sequence[str] | bool | None) -> list[str]:
+            # Fire hands back "a,b" as a tuple, and None/False/True as Python values.
+            if value is None or value is False:
+                return []
+            if isinstance(value, bool):
+                return [str(value)]
+            text = value if isinstance(value, str) else ",".join(map(str, value))
+            return [item.strip() for item in text.split(",") if item.strip()]
+
+        try:
+            result = run_classifier_benchmark(
+                annotations,
+                features,
+                feature_sets=names(feature_sets),
+                model_type=model_type,
+                folds=int(folds),
+                repeats=int(repeats),
+                seed=int(seed),
+                extra_tables=names(extra_tables),
+                merge_classes=",".join(names(merge_classes)) or None,
+                out_dir=output_dir,
+                gold_model=gold_model or None,
+                n_bootstrap=int(n_bootstrap),
+            )
+        except (ValueError, FileNotFoundError, ImportError) as exc:
+            print(f"Error: {exc}")
+            return 1
+        print(
+            f"{result.n_objects} objects over {result.n_scenes} scenes, {len(result.feature_sets)} feature sets "
+            f"-> {result.out_dir / 'report.md'}"
+        )
+        return 0
+
     def profile_timing(
         self,
         input_path: str,
