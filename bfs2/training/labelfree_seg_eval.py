@@ -949,7 +949,7 @@ def run_training_seg_eval(
 
         from .labelfree_project import discover_project_pairs, discover_seg_eval_config
 
-        cfg = discover_seg_eval_config(project_dir)
+        cfg = discover_seg_eval_config(project_dir, compartment="cell" if request.compartment == "cell" else "nuclei")
         seg_model_path = cfg.cell_model if request.compartment == "cell" else cfg.nuclei_model
         min_size = cfg.cell_min_size if request.compartment == "cell" else cfg.nuclei_min_size
         if seg_model_path is None:

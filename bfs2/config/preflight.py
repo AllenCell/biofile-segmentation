@@ -328,6 +328,18 @@ def _check_segmentation_device(params: dict[str, Any], issues: list[PreflightIss
     )
 
 
+def _check_segmentation_models(params: dict[str, Any], issues: list[PreflightIssue]) -> None:
+    """A Cellpose model named by URL must be well formed and cached or reachable; nothing is downloaded."""
+    from bfs2.segmentation.model_urls import is_model_url, model_url_problem
+
+    for run_key, model_key in (("seg_run_nuclei", "seg_model_nuc"), ("seg_run_cyto", "seg_model_cyto")):
+        value = _text(params, model_key)
+        if value and is_model_url(value) and _flag(params, run_key, default=True):
+            problem = model_url_problem(value)
+            if problem:
+                issues.append(PreflightIssue("error", "segment", f"{model_key}: {problem}"))
+
+
 def _check_label_free_models(params: dict[str, Any], project_root: Path | None, issues: list[PreflightIssue]) -> None:
     """The label-free models must be where ``bfs batch`` looks: a relative dir resolves under the project."""
     configured = _text(params, "label_free_model_dir") or "models/labelfree"
@@ -600,6 +612,7 @@ def preflight(
         _check_segment(params, folders, derived, report.chain, report.issues, reads_raw=reads_raw)
     if "segment" in ordered:
         _check_segmentation_device(params, report.issues)
+        _check_segmentation_models(params, report.issues)
     if "track" in ordered:
         _check_track(params, ordered, derived, root, report.chain, report.issues)
     if "plugins" in ordered and _text(params, "plugin_selected") is None:

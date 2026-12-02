@@ -96,7 +96,10 @@ class ResegContext:
             try:
                 loaded[role] = self.model(role=role, name=name)
             except Exception as exc:  # noqa: BLE001 - one role failing must not cost the other
-                logger.exception(f"Could not load the {role} model {name or '(default)'!r}: {exc}")
+                from bfs2.io.remote_file_utils import url_for_display
+
+                # A presigned model URL carries credentials in its query string.
+                logger.exception(f"Could not load the {role} model {url_for_display(name or '(default)')!r}: {exc}")
         return loaded
 
     def model(self, role: str = "nuclei", name: str = "") -> Any:
@@ -118,14 +121,17 @@ class ResegContext:
             return cached
         from cellpose import models
 
+        from bfs2.segmentation.model_urls import fetch_model_url, is_model_url
         from bfs2.segmentation.orchestrator import _assert_loaded_model_matches
 
-        logger.info(f"Loading the {role} model {name!r} for re-segmentation")
+        # A weights URL loads from its verified local copy, downloaded on first use.
+        weights = str(fetch_model_url(name)) if is_model_url(name) else name
+        logger.info(f"Loading the {role} model {weights!r} for re-segmentation")
         # Derived from gpu_device: passing None means "no GPU", and hardcoding
         # gpu=True there would demand one the caller said it did not have.
-        model = models.CellposeModel(pretrained_model=name, gpu=self.gpu_device is not None)
+        model = models.CellposeModel(pretrained_model=weights, gpu=self.gpu_device is not None)
         # Cellpose substitutes its default for any name it does not recognise --
         # a warning, not a raise -- so without this a typo mislabels the run.
-        _assert_loaded_model_matches(role, name, model)
+        _assert_loaded_model_matches(role, weights, model)
         self._models[(role, name)] = model
         return model

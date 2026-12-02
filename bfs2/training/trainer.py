@@ -184,6 +184,16 @@ def resolve_base_model(base_model: str, model_names: Iterable[str]) -> str:
     names = list(model_names)
     if base_model in names:
         return base_model
+    from bfs2.io.remote_file_utils import url_for_display
+    from bfs2.segmentation.model_urls import cached_model_path, is_model_url
+
+    if is_model_url(base_model):
+        raise ValueError(
+            f"base_model {url_for_display(base_model)!r} is a URL, but fine-tuning starts from a Cellpose "
+            f"built-in {sorted(names)} or a weights file on this computer. Only seg_model_nuc and "
+            "seg_model_cyto download weights from a URL: segment once with it set there, then pass the "
+            f"copy BFS2 caches at {cached_model_path(base_model)}."
+        )
     raise ValueError(
         f"base_model {base_model!r} is not a Cellpose built-in and is not an existing "
         f"weights file, so Cellpose would silently fall back to its default model. "

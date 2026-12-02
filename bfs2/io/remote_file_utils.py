@@ -685,6 +685,14 @@ class _DropSigningDebug(logging.Filter):
 _SIGNING_LOG_FILTER = _DropSigningDebug()
 
 
+#: Query keys that sign a presigned URL, and so carry its credentials: AWS SigV4 (``X-Amz-*``)
+#: and V2 (``AWSAccessKeyId``, ``Signature``, ``Expires``), Google Cloud Storage V4 (``X-Goog-*``)
+#: and V2 (``GoogleAccessId``), and an Azure SAS token's signature (``sig``; its other fields, such
+#: as ``sv`` and ``se``, are too generic to name). bfs2.segmentation.model_urls reads the same keys.
+_SIGNING_QUERY_KEYS = r"x-amz-[^=&\s]+|x-goog-[^=&\s]+|awsaccesskeyid|googleaccessid|signature|sig|expires"
+_SIGNING_QUERY_PARAM = re.compile(rf"[?&](?:{_SIGNING_QUERY_KEYS})=", re.IGNORECASE)
+
+
 class _DropSignedUrlRecords(logging.Filter):
     """Drop log records that quote a presigned URL.
 
@@ -694,8 +702,7 @@ class _DropSignedUrlRecords(logging.Filter):
     """
 
     def filter(self, record: logging.LogRecord) -> bool:
-        message = record.getMessage()
-        return "X-Amz-Signature" not in message and "X-Amz-Credential" not in message
+        return _SIGNING_QUERY_PARAM.search(record.getMessage()) is None
 
 
 _SIGNED_URL_LOG_FILTER = _DropSignedUrlRecords()

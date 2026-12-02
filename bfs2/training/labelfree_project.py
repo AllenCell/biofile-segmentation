@@ -84,10 +84,17 @@ def _wslify(raw: str) -> str:
 
 
 def _resolve_existing_model(raw: str) -> Path | None:
-    """Resolve a configured model path, trying a WSL-mount rewrite; None if not found."""
+    """Resolve a configured model path, trying a WSL-mount rewrite; None if not found.
+
+    A weights URL resolves to its verified local copy, downloaded on first use.
+    """
     raw = (raw or "").strip()
     if not raw:
         return None
+    from bfs2.segmentation.model_urls import fetch_model_url, is_model_url
+
+    if is_model_url(raw):
+        return fetch_model_url(raw)
     direct = Path(raw)
     if direct.exists():
         return direct
@@ -95,8 +102,11 @@ def _resolve_existing_model(raw: str) -> Path | None:
     return alt if alt.exists() else None
 
 
-def discover_seg_eval_config(project_dir: Path) -> SegEvalConfig:
+def discover_seg_eval_config(project_dir: Path, compartment: str | None = None) -> SegEvalConfig:
     """Read the project's Cellpose model paths, voxel size and anisotropy for seg eval.
+
+    ``compartment`` (``"nuclei"`` or ``"cell"``) resolves only that compartment's model, so the
+    other's setting is never downloaded and cannot fail the eval; None resolves both.
 
     Pulls ``seg_model_nuc``/``seg_model_cyto`` (custom weights), ``voxel_z_um`` (z-centroid
     micrometers), the effective anisotropy (``seg_anisotropy_override_value`` when override
@@ -124,8 +134,8 @@ def discover_seg_eval_config(project_dir: Path) -> SegEvalConfig:
     )
 
     return SegEvalConfig(
-        nuclei_model=_resolve_existing_model(params.get("seg_model_nuc", "")),
-        cell_model=_resolve_existing_model(params.get("seg_model_cyto", "")),
+        nuclei_model=_resolve_existing_model(params.get("seg_model_nuc", "")) if compartment != "cell" else None,
+        cell_model=_resolve_existing_model(params.get("seg_model_cyto", "")) if compartment != "nuclei" else None,
         voxel_z_um=_num("voxel_z_um", 1.0),
         anisotropy=anisotropy,
         nuclei_min_size=int(_num("seg_nuclei_min_size", 1000)),

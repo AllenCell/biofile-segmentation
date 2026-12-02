@@ -363,7 +363,7 @@ _231 parameter(s) in stage `segment`._
 | `seg_anisotropy_override_value` | `1.0` | Explicit anisotropy ratio value when override enabled |
 | `cellpose_model_dir` | `models/segmentation_models` | Root folder for bundled Cellpose models (relative to repo root) |
 | `cellpose_variant` | `_(empty)_` | Selected Cellpose model variant folder under cellpose_model_dir (empty = flat layout) |
-| `seg_model_nuc` | `_(empty)_` | Cellpose nuclei model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), or empty for the built-in 'cpsam' default |
+| `seg_model_nuc` | `_(empty)_` | Cellpose nuclei model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), an https:// or s3:// URL of a weights file (downloaded once into the Cellpose model cache; append #sha256=<hex> to pin it), or empty for the built-in 'cpsam' default |
 | `seg_nuclei_method` | `3d_flows` | Nuclei segmentation method: 2d_stitched, 3d_flows |
 | `seg_nuclei_flow_threshold` | `0.0` | Nuclei flow threshold |
 | `seg_nuclei_cellprob_threshold` | `0.0` | Nuclei cell probability threshold |
@@ -371,7 +371,7 @@ _231 parameter(s) in stage `segment`._
 | `seg_nuclei_flow3d_smooth_xy` | `0.0` | Nuclei 3D flow smoothing XY-axis |
 | `seg_nuclei_min_size` | `100` | Nuclei minimum size (voxels) |
 | `seg_nuclei_stitch_threshold` | `0.5` | Nuclei stitch threshold for 2D stitching |
-| `seg_model_cyto` | `_(empty)_` | Cellpose cell model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), or empty for the built-in 'cpsam' default |
+| `seg_model_cyto` | `_(empty)_` | Cellpose cell model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), an https:// or s3:// URL of a weights file (downloaded once into the Cellpose model cache; append #sha256=<hex> to pin it), or empty for the built-in 'cpsam' default |
 | `seg_cell_method` | `3d_flows` | Cell segmentation method: 2d_stitched, 3d_flows |
 | `seg_cell_flow_threshold` | `0.0` | Cell flow threshold |
 | `seg_cell_cellprob_threshold` | `0.0` | Cell probability threshold |
