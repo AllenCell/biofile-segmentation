@@ -474,6 +474,112 @@ class TestOrchestratorTiffRouting:
         assert captured_params["voxel_xy_um"] == 0.5
         assert captured_params["voxel_z_um"] == 2.0
 
+    def test_per_row_tiff_layout_voxel_z_reaches_the_label_free_stage(self, tmp_path: Path, monkeypatch):
+        """lf_model_voxel_z_um resamples against the row's own z spacing, not the project's."""
+        import bfs2.preprocessing.orchestrator as orch
+        from bfs2.io.filelist_generator import _layout_to_json
+        from bfs2.io.tiff_folder import TiffFolderLayout
+        from bfs2.preprocessing import raw_extraction
+        from bfs2.preprocessing.label_free_z_resample import resolve_lf_z_resample_factor
+
+        acq = tmp_path / "acq"
+        _write_acquisition_folder(acq, ["a"], n_t=1, n_c=1)
+        seen: dict = {}
+
+        def _fake_process_tiff(*args, **kwargs):
+            seen.update(kwargs.get("params") or {})
+            return {"ok": True}
+
+        monkeypatch.setattr(orch, "_process_tiff_directory", _fake_process_tiff)
+        monkeypatch.setattr(raw_extraction, "stage_tiff_folder_to_canonical", lambda *a, **k: None)
+
+        layout = TiffFolderLayout(kind="flat_multi_scene", voxel_z_um=0.5)
+        row = self._build_row(tmp_path, acq, tiff_layout_json=_layout_to_json(layout))
+        orch._process_csv_row(
+            row,
+            path_col="path",
+            output_dir=tmp_path / "out",
+            params={"voxel_z_um": "1.0", "lf_model_voxel_z_um": "0.5"},
+            black_reference=False,
+            black_reference_mode="offset",
+            black_reference_offset=0,
+            black_reference_path=None,
+            z_attenuation=False,
+            z_attenuation_model="exp",
+            denoise=False,
+            denoise_model="",
+        )
+        assert seen["voxel_z_um"] == 0.5
+        assert resolve_lf_z_resample_factor(seen) is None  # row already at the model's spacing
+
+    def test_canonical_row_tiff_layout_voxel_z_reaches_the_label_free_stage(self, tmp_path: Path, monkeypatch):
+        """A row that needs no staging still runs label-free at its own z spacing."""
+        import bfs2.preprocessing.orchestrator as orch
+        from bfs2.io.filelist_generator import _layout_to_json
+        from bfs2.io.tiff_folder import TiffFolderLayout
+
+        scene = tmp_path / "canon_S0"
+        scene.mkdir()
+        tifffile.imwrite(str(scene / "canon_S0_C0_T0001.tif"), np.zeros((3, 8, 8), dtype=np.uint16))
+        seen: dict = {}
+
+        def _fake_process_tiff(tiff_dir, output_dir, params, **kwargs):
+            seen.update(params)
+            return {"ok": True}
+
+        monkeypatch.setattr(orch, "_process_tiff_directory", _fake_process_tiff)
+        row = self._build_row(
+            tmp_path, scene, tiff_layout_json=_layout_to_json(TiffFolderLayout(kind="single_scene", voxel_z_um=0.5))
+        )
+        orch._process_csv_row(
+            row,
+            path_col="path",
+            output_dir=tmp_path / "out",
+            params={"voxel_z_um": "1.0", "lf_model_voxel_z_um": "0.5"},
+            black_reference=False,
+            black_reference_mode="offset",
+            black_reference_offset=0,
+            black_reference_path=None,
+            z_attenuation=False,
+            z_attenuation_model="exp",
+            denoise=False,
+            denoise_model="",
+        )
+        assert not (tmp_path / "out" / "Raw").exists()  # canonical: not staged
+        assert seen["voxel_z_um"] == 0.5
+
+    def test_canonical_row_layout_is_not_read_when_label_free_z_resampling_is_off(self, tmp_path: Path, monkeypatch):
+        """Without lf_model_voxel_z_um a canonical row runs as on main: its tiff_layout_json is not parsed."""
+        import bfs2.preprocessing.orchestrator as orch
+
+        scene = tmp_path / "canon_S0"
+        scene.mkdir()
+        tifffile.imwrite(str(scene / "canon_S0_C0_T0001.tif"), np.zeros((3, 8, 8), dtype=np.uint16))
+        seen: dict = {}
+
+        def _fake_process_tiff(tiff_dir, output_dir, params, **kwargs):
+            seen.update(params)
+            return {"ok": True}
+
+        monkeypatch.setattr(orch, "_process_tiff_directory", _fake_process_tiff)
+        row = self._build_row(tmp_path, scene, tiff_layout_json="not json {{")
+        result = orch._process_csv_row(
+            row,
+            path_col="path",
+            output_dir=tmp_path / "out",
+            params={"voxel_z_um": "1.0", "lf_model_voxel_z_um": ""},
+            black_reference=False,
+            black_reference_mode="offset",
+            black_reference_offset=0,
+            black_reference_path=None,
+            z_attenuation=False,
+            z_attenuation_model="exp",
+            denoise=False,
+            denoise_model="",
+        )
+        assert result == {"ok": True}
+        assert seen["voxel_z_um"] == "1.0"
+
     def test_invalid_tiff_layout_json_raises(self, tmp_path: Path, monkeypatch):
         """Malformed tiff_layout_json must raise ValueError, not silently fall back."""
         import bfs2.preprocessing.orchestrator as orch

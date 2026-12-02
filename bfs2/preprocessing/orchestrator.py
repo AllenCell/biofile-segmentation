@@ -27,6 +27,11 @@ import pandas as pd
 
 from bfs2.io.metadata_extractor import get_zarr_parent_if_resolution_level, is_zarr_directory
 from bfs2.preprocessing.black_reference import plan_inner_workers
+from bfs2.preprocessing.label_free_z_resample import (
+    lf_z_resampling_requested,
+    params_with_rows_voxel_z_um,
+    row_voxel_z_um,
+)
 from bfs2.utils.channel_naming import parse_channel_index
 from bfs2.utils.gpu_scheduler import (
     GPUDeviceScheduler,
@@ -1659,6 +1664,12 @@ def _process_csv_row(
         # Scene folders are named {tiff_stem}_S{n}; capture it before the staging/narrowing below
         # reassigns tiff_path, so the align step can match this file's scenes.
         tiff_stem = scene_stem(str(tiff_path)) if tiff_path.is_file() else tiff_path.name
+        # The label-free z resampling (lf_model_voxel_z_um) needs this row's own z spacing,
+        # whether or not the folder has to be staged first.
+        if lf_z_resampling_requested(file_params):
+            row_voxel_z = row_voxel_z_um(row, where=f"path={file_path}")
+            if row_voxel_z is not None:
+                file_params["voxel_z_um"] = row_voxel_z
 
         # Detect raw acquisition folders (TIFs not yet in BFS2 canonical layout)
         # and stage them into output_dir/Raw/{stem}_S{n}/ first. The canonical
@@ -3044,7 +3055,8 @@ def _process_csv_batch(
             lf_output = output_dir / f"LabelFree{_lf_suffix}"
             lf_output.mkdir(parents=True, exist_ok=True)
 
-            lf_tuning = parse_lf_tuning_params(params)
+            # Every row here reads one source, so its TIFF layout's z spacing is the run's.
+            lf_tuning = parse_lf_tuning_params(params_with_rows_voxel_z_um(params, (row for _, row in df.iterrows())))
             lf_settings = LabelFreeSettings(
                 enabled=True,
                 backend=label_free_backend,  # type: ignore[arg-type]
@@ -3053,6 +3065,7 @@ def _process_csv_batch(
                 roi_size_override=lf_tuning.roi_size_override,
                 sw_batch_size=lf_tuning.sw_batch_size,
                 overlap=lf_tuning.overlap,
+                z_resample_factor=lf_tuning.z_resample_factor,
             )
 
             lf_models = lf_discover_models(Path(label_free_model_dir), variant=label_free_model_variant)
@@ -4141,6 +4154,7 @@ def _process_single_raw_file(
             roi_size_override=lf_tuning.roi_size_override,
             sw_batch_size=lf_tuning.sw_batch_size,
             overlap=lf_tuning.overlap,
+            z_resample_factor=lf_tuning.z_resample_factor,
         )
 
         lf_models = lf_discover_models(Path(label_free_model_dir), variant=label_free_model_variant)
@@ -5169,6 +5183,7 @@ def _process_tiff_directory(
                 roi_size_override=lf_tuning.roi_size_override,
                 sw_batch_size=lf_tuning.sw_batch_size,
                 overlap=lf_tuning.overlap,
+                z_resample_factor=lf_tuning.z_resample_factor,
             )
             lf_models = lf_discover_models(Path(label_free_model_dir), variant=label_free_model_variant)
             lf_selection = str(params.get("lf_models_to_run", "both")).strip().lower()  # pragma: no cover
