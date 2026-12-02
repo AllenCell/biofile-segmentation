@@ -235,6 +235,14 @@ RUN if [ "$CACHE_CELLPOSE_MODELS" = "1" ]; then \
 # ``testing`` too and required an ever-growing ``-not -path`` exclude
 # list — torch, numpy, then cupy — and still missed xarray.)
 #
+# NOTE: ``mahotas/tests`` is kept too. ``mahotas/__init__.py`` does
+# ``from .tests import run as test`` at import time, so stripping it makes
+# ``import mahotas`` fail -> ``import cp_measure.bulk`` fail (measuretexture
+# imports mahotas) -> ``HAS_CP_MEASURE`` False, which silently turns every
+# CellProfiler feature off while the run still reports success (v2.40.0).
+# The import check at the end of the loop makes the next such removal fail
+# the build instead.
+#
 # Then the two venvs move under /venvs and identical files are hardlinked.
 # Both run torch 2.15.0+cu134 with the same nvidia-* CUDA wheels, and both carry
 # tensorrt_libs (4.3 GB), so ~10 GB of .venv-cp3 is byte-identical to .venv.
@@ -250,7 +258,11 @@ RUN set -eux; \
         find "$VENV" -type f -name "*.pyc" -delete; \
         find "$VENV" -type f -name "*.pyo" -delete; \
         find "$VENV/lib" -type d \( -name "tests" -o -name "test" \) \
+            -not -path "*/mahotas/tests" \
             -prune -exec rm -rf {} +; \
+        if "$VENV/bin/python" -c 'import importlib.util as u, sys; sys.exit(0 if u.find_spec("cp_measure") else 1)'; then \
+            "$VENV/bin/python" -c "import cp_measure.bulk"; \
+        fi; \
     done; \
     mkdir /venvs; \
     mv /app/.venv /app/.venv-cp3 /venvs/; \

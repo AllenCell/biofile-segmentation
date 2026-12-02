@@ -118,3 +118,35 @@ def test_dockerfile_fails_a_build_whose_bundle_lacks_the_finetuned_or_labelfree_
     assert "for d in segmentation_models labelfree" in guard
     assert 'if [ -n "$missing" ] && [ "$ALLOW_EMPTY_MODELS" != "1" ]' in guard
     assert "exit 1" in guard
+
+
+def _dockerfile_test_dir_cleanup() -> str:
+    """The ``find ... -name "tests" ... -exec rm -rf {} +`` command from the Dockerfile's venv cleanup."""
+    import re
+
+    text = (REPO / "Dockerfile").read_text(encoding="utf-8")
+    match = re.search(r'find "\$VENV/lib" -type d \\\( -name "tests".*?-exec rm -rf \{\} \+', text, re.DOTALL)
+    assert match, "venv test-dir cleanup not found in Dockerfile"
+    return match.group(0).replace("\\\n", " ")
+
+
+def test_dockerfile_cleanup_keeps_mahotas_tests_but_strips_other_test_dirs(tmp_path: Path) -> None:
+    """mahotas imports ``.tests`` at import time, so stripping it disables cp_measure (and CellProfiler features)."""
+    lib = tmp_path / "lib" / "python3.13" / "site-packages"
+    for keep in ("mahotas/tests", "xarray/testing"):
+        (lib / keep).mkdir(parents=True)
+        (lib / keep / "__init__.py").write_text("")
+    for strip in ("numpy/tests", "scipy/test"):
+        (lib / strip).mkdir(parents=True)
+        (lib / strip / "__init__.py").write_text("")
+
+    subprocess.run(
+        ["bash", "-c", _dockerfile_test_dir_cleanup()],
+        env={**os.environ, "VENV": str(tmp_path)},
+        check=True,
+    )
+
+    assert (lib / "mahotas" / "tests" / "__init__.py").exists()
+    assert (lib / "xarray" / "testing" / "__init__.py").exists()
+    assert not (lib / "numpy" / "tests").exists()
+    assert not (lib / "scipy" / "test").exists()
