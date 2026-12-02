@@ -1073,10 +1073,58 @@ def _remember_pending_run(project_root: Path | str, run: PendingPipelineRun) -> 
         _PENDING_RUNS[str(project_root)] = run
 
 
-def _take_pending_run(project_root: Path | str) -> PendingPipelineRun | None:
-    """Claim the pending run, so exactly one script run resumes it (two tabs may both see the job finish)."""
+def _take_pending_run(
+    project_root: Path | str, expected: PendingPipelineRun | None = None
+) -> PendingPipelineRun | None:
+    """Claim the pending run, so exactly one script run resumes it (two tabs may both see the job finish).
+
+    With ``expected``, claim it only while it is still that run: a newer run detached under the same
+    project in between stays pending.
+    """
     with _PENDING_LOCK:
+        if expected is not None and _PENDING_RUNS.get(str(project_root)) is not expected:
+            return None
         return _PENDING_RUNS.pop(str(project_root), None)
+
+
+def settle_detached_run(project_root: Path | str) -> bool:
+    """File how a detached run ended once nothing is left for the Pipeline page to do.
+
+    A detached run is resolved by ``render_pending_run``, which needs the Pipeline page drawn in full.
+    When the in-flight stage's job has ended and nothing is left to start (it was the run's last
+    stage, it did not complete, so the page would not resume the rest either, or its job is gone),
+    this records the outcome without a page: the run would
+    otherwise refuse every press on another page until someone opened the Pipeline page and it
+    finished drawing. It writes no session state, so the assistant's tools call it from their own
+    threads. The stage's own completion (its stage marker and summary) is still applied by whichever
+    page next shows its job. Returns True when it filed the outcome.
+    """
+    pending = pending_run(project_root)
+    if pending is None:
+        return False
+    job = get_job(_job_stage_name(pending.in_flight), project_root)
+    if job is not None and (job.is_active or (pending.remaining() and job.status == "completed")):
+        return False  # still running, or stages remain that only the Pipeline page can start
+    # Claim the run inspected above, not a newer one detached under the same project meanwhile.
+    if _take_pending_run(project_root, pending) is None:
+        return False
+    # Not "completed": whether the stage passed its own checks is decided by its page's completion
+    # hook, which needs a session. The job's status is what is known here.
+    if job is None:
+        outcome = f"ended: {pending.in_flight} (its job is no longer registered)"
+    elif job.status == "completed":
+        outcome = f"ended: {pending.in_flight} finished in the background"
+    else:
+        outcome = f"failed: {pending.in_flight} ({job.status})"
+    status = f"{outcome} after the UI session ended"
+    # The outcome first: it is what ends the refusals, and a failed history write must not stop it.
+    record_pipeline_run(project_root, outcome=outcome)
+    try:
+        save_run_history(Path(project_root), pending.stages, status)
+    except Exception:  # noqa: BLE001 - the history file is a log; the outcome is already filed
+        logger.exception("[pipeline] could not write the run history for the settled run")
+    logger.info("[pipeline] detached run settled after %s ended with no page open: %s", pending.in_flight, status)
+    return True
 
 
 def render_pending_run(params: dict, project_root: Path) -> None:
@@ -1093,7 +1141,7 @@ def render_pending_run(params: dict, project_root: Path) -> None:
     job_stage = _job_stage_name(pending.in_flight)
     job = get_job(job_stage, project_root)
     if job is None:
-        _take_pending_run(project_root)
+        settle_detached_run(project_root)  # files the run as ended: dropping it silently left it in progress
         return
     remaining = pending.remaining()
     if job.is_active:
@@ -1108,8 +1156,8 @@ def render_pending_run(params: dict, project_root: Path) -> None:
         )
         render_job_panel(job_stage, project_root, label=pending.in_flight)
         return
-    if _take_pending_run(project_root) is None:
-        return  # another script run claimed it first
+    if _take_pending_run(project_root, pending) is None:
+        return  # another script run claimed it first, or a newer run detached in its place
     st.markdown(f"**{pending.in_flight}** finished in the background: {job.status}")
     finish_render(job)
     state_stage = _STAGE_STATE_NAMES[pending.in_flight]

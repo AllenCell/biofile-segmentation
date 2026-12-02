@@ -336,6 +336,72 @@ def test_a_running_pipeline_refuses_presses_on_other_pages(project):
 
 
 @pytest.mark.unit
+def test_a_run_detached_during_its_last_stage_stops_refusing_once_that_stage_ends(project, monkeypatch):
+    """The lattice demo: segmentation (the last stage) finished long after the browser closed, and the run
+    refused Run Tracking until the Pipeline page was drawn in full."""
+    from bfs2.ui.streamlit_app.pages import pipeline
+
+    root, _csv = project
+    monkeypatch.setattr(pipeline, "save_run_history", lambda *_a: None)
+    release = threading.Event()
+    job = background_jobs.start_job("segmentation", root, lambda j: release.wait(5) and {"total_objects": 7297})
+    background_jobs.record_pipeline_run(root, stages=["preprocess", "segment"])
+    background_jobs.record_pipeline_run(root, current="segment", outcome="detached: UI session ended during segment")
+    pipeline._remember_pending_run(root, pipeline.PendingPipelineRun(["preprocess", "segment"], "segment", False))
+    try:
+        assert "stage segment" in press_refusal("run_tracking", {}, root), "refused while segmentation runs"
+    finally:
+        release.set()
+        while job.is_active:
+            time.sleep(0.01)
+    assert press_refusal("run_tracking", {}, root) is None
+    assert background_jobs.pipeline_run(root)["outcome"] == "ended: segment finished in the background"
+    assert pipeline.pending_run(root) is None
+
+
+@pytest.mark.unit
+def test_a_detached_run_with_stages_left_says_the_pipeline_page_starts_them(project, monkeypatch):
+    from bfs2.ui.streamlit_app.pages import pipeline
+
+    root, _csv = project
+    job = background_jobs.start_job("segmentation", root, lambda j: {"total_objects": 7297})
+    while job.is_active:
+        time.sleep(0.01)
+    background_jobs.record_pipeline_run(root, stages=["segment", "track"])
+    background_jobs.record_pipeline_run(root, current="segment", outcome="detached: UI session ended during segment")
+    pipeline._remember_pending_run(root, pipeline.PendingPipelineRun(["segment", "track"], "segment", False))
+    try:
+        refusal = press_refusal("run_tracking", {}, root)
+        assert "segment finished in the background" in refusal and "bfs_focus_page(pipeline)" in refusal
+        assert "(track)" in refusal
+        assert press_refusal("stop_pipeline", {}, root) is None, "stopping it stays possible"
+    finally:
+        pipeline._take_pending_run(root)
+
+
+@pytest.mark.unit
+def test_a_detached_run_whose_stage_failed_does_not_wait_for_the_pipeline_page(project, monkeypatch):
+    """The page would record the failure and start nothing, so the refusal must not promise the rest."""
+    from bfs2.ui.streamlit_app.pages import pipeline
+
+    root, _csv = project
+    monkeypatch.setattr(pipeline, "save_run_history", lambda *_a: None)
+
+    def _boom(_job):
+        raise RuntimeError("cuda gone")
+
+    job = background_jobs.start_job("segmentation", root, _boom)
+    while job.is_active:
+        time.sleep(0.01)
+    background_jobs.record_pipeline_run(root, stages=["segment", "track"])
+    background_jobs.record_pipeline_run(root, current="segment", outcome="detached: UI session ended during segment")
+    pipeline._remember_pending_run(root, pipeline.PendingPipelineRun(["segment", "track"], "segment", False))
+    assert press_refusal("run_tracking", {}, root) is None
+    assert background_jobs.pipeline_run(root)["outcome"] == "failed: segment (failed)"
+    assert pipeline.pending_run(root) is None
+
+
+@pytest.mark.unit
 def test_a_running_pipeline_refuses_a_second_run_pipeline_press(project):
     """A second press would start another stage sequence beside the one in flight or resuming."""
     root, _csv = project

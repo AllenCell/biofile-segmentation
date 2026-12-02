@@ -1139,6 +1139,34 @@ def _widget_value(kind: str, value: Any) -> Any:
     return tuple(value) if kind == "select_slider" and isinstance(value, list) else value
 
 
+def _settled_pipeline_run(project_root: Path) -> dict[str, Any] | None:
+    """The project's Pipeline-page run record, after filing a detached run whose last stage has ended.
+
+    Without this, a run detached during its last stage stayed "in progress" until the Pipeline page
+    was drawn in full, and refused every press on another page meanwhile.
+    """
+    from bfs2.ui.streamlit_app.pages.pipeline import settle_detached_run
+
+    settle_detached_run(project_root)
+    return pipeline_run(project_root)
+
+
+def _detached_stages_waiting(project_root: Path) -> tuple[str, list[str]] | None:
+    """(finished stage, stages left) when a detached run's stage completed and only the page can go on.
+
+    A stage that failed or stopped leaves nothing to resume: ``settle_detached_run`` files that run.
+    """
+    from bfs2.ui.streamlit_app.pages.pipeline import _job_stage_name, pending_run
+
+    pending = pending_run(project_root)
+    if pending is None or not pending.remaining():
+        return None
+    job = get_job(_job_stage_name(pending.in_flight), project_root)
+    if job is None or job.status != "completed":
+        return None
+    return pending.in_flight, pending.remaining()
+
+
 def press_refusal(button: str, params: dict[str, str], project_root: Path) -> str | None:
     """Why Claude must not press ``button`` now, or None.
 
@@ -1147,10 +1175,20 @@ def press_refusal(button: str, params: dict[str, str], project_root: Path) -> st
     published OME-Zarr stores) are the user's own decision.
     """
     page = BUTTONS[button][0] if button in BUTTONS else TOOL_BUTTONS[button].page
-    run = pipeline_run(project_root)
+    run = _settled_pipeline_run(project_root)
     outcome = None if run is None else run.get("outcome")
     if run is not None and (outcome is None or str(outcome).startswith("detached")):
         stage = run.get("current") or "starting"
+        waiting = _detached_stages_waiting(project_root)
+        if waiting is not None and button != "stop_pipeline":
+            finished, remaining = waiting
+            return (
+                f"A detached Pipeline-page run is waiting: {finished} finished in the background, and the stages "
+                f"left ({', '.join(remaining)}) start only when the Pipeline page is open, once it has checked "
+                f"{finished}'s result. Open it with "
+                "bfs_focus_page(pipeline) and follow it with bfs_job_status, or press stop_pipeline if the user "
+                "does not want those stages."
+            )
         if button == "run_pipeline":
             # A second press would start a second sequence beside the one in flight (or the one that resumes).
             return (
@@ -3005,7 +3043,7 @@ class AssistantTools(DataTools, PlotTools, ViewerTools, BatchTools, GuideTools):
         return {"ok": True, **self._job_view(job, log_lines=log_lines)}
 
     def _pipeline_view(self) -> dict[str, Any] | None:
-        run = pipeline_run(self.project_root)
+        run = _settled_pipeline_run(self.project_root)
         if run is None:
             return None
         end = run.get("finished_at") or time.time()
