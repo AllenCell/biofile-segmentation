@@ -10,7 +10,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from bfs2.tracking.cost_functions import release_prior_claim, solve_assignment, swap_if_better
+from bfs2.tracking.cost_functions import _leave_tracks, release_prior_claim, solve_assignment, swap_if_better
 from bfs2.tracking.nucleus_tracker import Nucleus
 
 
@@ -119,6 +119,53 @@ def test_a_division_daughter_is_released_from_its_gap_closing_track():
     assert len(members) == len(set(members))
     assert tracks[184] == [gap_tail]
     assert second.parent_id == 50 and tracks[second.track_id] == [second]
+
+
+@pytest.mark.unit
+def test_a_swap_refused_on_plausibility_leaves_no_nucleus_on_two_tracks():
+    """The mother's match, moved to a fresh track by a refused swap, is not copied onto another one.
+
+    3500008245 S0 T12 -> T13: a nucleus overlapping the mother better than her match failed the
+    plausibility gate after the match had already been moved to a track of its own, and the mother's
+    row still named it. The next nucleus swapped through that row, took the match off the mother's
+    track it had already left and gave it a second fresh track while it stayed in the first. The
+    tracked mask holds one id per nucleus, so the export failed: "Tracked-mask/JSON mismatch at T13:
+    missing IDs [1338]".
+    """
+    parent = _n(12, 7, label=1)
+    matched = _n(13, 7, label=2)  # the assignment's link, too weak to be one daughter of a division
+    refused = _n(13, None, label=3)  # overlaps the mother best, but fails the plausibility gate
+    later = _n(13, None, label=4)
+    tracks = {7: [parent, matched]}
+
+    swap_if_better(
+        np.array([[0.8, 0.1, 0.2]]),
+        [parent],
+        [matched, refused, later],
+        {0},
+        {0},
+        {0: 0},
+        lambda p, c: c is not refused,
+        tracks,
+        {},
+        [20],
+    )
+
+    members = _members(tracks)
+    assert len(members) == len(set(members))
+    assert all(n.track_id == tid for tid, nuclei in tracks.items() for n in nuclei)
+    assert tracks[matched.track_id] == [matched]
+    assert tracks[7] == [parent, later]
+
+
+@pytest.mark.unit
+def test_leave_tracks_skips_an_id_that_names_no_track():
+    nucleus = _n(13, 9)
+    tracks = {7: [nucleus]}  # listed under its mother's id while its own id names no track
+
+    _leave_tracks(nucleus, tracks, 7)
+
+    assert tracks == {}
 
 
 @pytest.mark.unit
