@@ -242,6 +242,108 @@ class TestAnalyticsPipLines:
         assert sync_deps._analytics_pip_lines({}) == ""
 
 
+class TestCondaCentrosomeWithoutPillowCap:
+    """#659: conda's pip section must install centrosome from the uncapped release.
+
+    pip has no override mechanism, so PyPI centrosome's ``pillow<12`` pins a conda
+    env to Pillow 11.x. The envs point at the same -pillow12 wheels the installers
+    pin; these tests evaluate the generated requirements the way pip would.
+    """
+
+    # Real CPython on x86-64 Windows reports AMD64; uv's windows target reports x86_64.
+    PINNED = {
+        "win_amd64": (
+            {"sys_platform": "win32", "platform_machine": "AMD64"},
+            {"sys_platform": "win32", "platform_machine": "x86_64"},
+        ),
+        "linux": ({"sys_platform": "linux", "platform_machine": "x86_64"},),
+    }
+    UNPINNED = (
+        {"sys_platform": "darwin", "platform_machine": "arm64"},
+        {"sys_platform": "linux", "platform_machine": "aarch64"},
+        {"sys_platform": "win32", "platform_machine": "ARM64"},
+    )
+
+    @staticmethod
+    def _pip_requirements(output: str):
+        import yaml
+        from packaging.requirements import Requirement
+
+        env = yaml.safe_load(output)
+        pip = next(d["pip"] for d in env["dependencies"] if isinstance(d, dict) and "pip" in d)
+        return env, [Requirement(line) for line in pip if not line.startswith("-")]
+
+    @staticmethod
+    def _applicable(reqs, name: str, marker_env: dict):
+        return [r for r in reqs if r.name == name and (r.marker is None or r.marker.evaluate(marker_env))]
+
+    @pytest.fixture(params=["cpu", "cu132", "cu130"])
+    def env_output(self, request):
+        if request.param == "cpu":
+            return sync_deps.generate_env_bfs2_cpu(SAMPLE_CORE, SAMPLE_OPT)
+        return sync_deps.generate_env_bfs2_gpu(SAMPLE_CORE, SAMPLE_OPT, request.param)
+
+    @pytest.mark.unit
+    def test_main_envs_pin_centrosome_to_the_uncapped_installer_wheel(self, env_output):
+        constants = sync_deps.parse_installer_constants()
+        env, reqs = self._pip_requirements(env_output)
+        assert f"python={sync_deps.CONDA_MAIN_PYTHON}" in env["dependencies"]
+        abi = "cp" + sync_deps.CONDA_MAIN_PYTHON.replace(".", "")
+        pins = constants["CENTROSOME_SHA256"][abi]
+        linux_tag = next(tag for tag in pins if tag.startswith("manylinux"))
+        for key, marker_envs in self.PINNED.items():
+            tag = "win_amd64" if key == "win_amd64" else linux_tag
+            for marker_env in marker_envs:
+                (centrosome,) = self._applicable(reqs, "centrosome", marker_env)
+                assert centrosome.url == (
+                    f"{constants['CENTROSOME_WHEEL_RELEASE']}/"
+                    f"centrosome-{constants['CENTROSOME_VERSION']}-{abi}-{abi}-{tag}.whl#sha256={pins[tag]}"
+                )
+                assert "-pillow12/" in centrosome.url
+                (pillow,) = self._applicable(reqs, "pillow", marker_env)
+                assert not pillow.specifier.contains("11.3.0")
+                assert pillow.specifier.contains("12.3.0")
+
+    @pytest.mark.unit
+    def test_unpinned_platforms_fall_back_to_pypi_centrosome_without_a_pillow_floor(self, env_output):
+        # A pillow>=12 floor there would be unsatisfiable against PyPI centrosome's cap.
+        _, reqs = self._pip_requirements(env_output)
+        for marker_env in self.UNPINNED:
+            (centrosome,) = self._applicable(reqs, "centrosome", marker_env)
+            assert centrosome.url is None
+            assert self._applicable(reqs, "pillow", marker_env) == []
+
+    @pytest.mark.unit
+    def test_committed_env_files_carry_the_uncapped_centrosome(self):
+        for name in ("environment-bfs2.yml", "environment-bfs2-gpu.yml", "environment-bfs2-gpu-cu130.yml"):
+            text = (sync_deps.ENV_DIR / name).read_text(encoding="utf-8")
+            _, reqs = self._pip_requirements(text)
+            for marker_env in (self.PINNED["win_amd64"][0], self.PINNED["linux"][0]):
+                (centrosome,) = self._applicable(reqs, "centrosome", marker_env)
+                assert centrosome.url and "-pillow12/" in centrosome.url, name
+
+    @pytest.mark.unit
+    def test_refuses_a_python_with_no_pinned_wheel(self):
+        with pytest.raises(SystemExit, match="cp312"):
+            sync_deps._centrosome_pip_lines({}, python_minor="3.12")
+
+    @pytest.mark.unit
+    def test_refuses_a_platform_tag_it_has_no_marker_for(self, monkeypatch):
+        constants = sync_deps.parse_installer_constants()
+        constants["CENTROSOME_SHA256"] = {"cp313": {"macosx_11_0_arm64": "0" * 64}}
+        monkeypatch.setattr(sync_deps, "parse_installer_constants", lambda: constants)
+        with pytest.raises(SystemExit, match="macosx_11_0_arm64"):
+            sync_deps._centrosome_pip_lines({})
+
+    @pytest.mark.unit
+    def test_refuses_a_pyproject_without_a_pillow_floor(self, monkeypatch):
+        monkeypatch.setattr(
+            sync_deps, "parse_pyproject", lambda: {"tool": {"uv": {"override-dependencies": ["numcodecs>=0.16.4"]}}}
+        )
+        with pytest.raises(SystemExit, match="pillow floor"):
+            sync_deps._centrosome_pip_lines({})
+
+
 class TestGenerators:
     @pytest.mark.unit
     def test_cpu_env_is_valid_yaml(self):
@@ -447,6 +549,9 @@ dependencies = ["numpy>=2.4"]
 gpu = ["torch>=2.11"]
 dev = ["pytest>=9.0"]
 docs = ["mkdocs>=1.6"]
+
+[tool.uv]
+override-dependencies = ["pillow>=12.3.0"]
 """
         )
 
@@ -987,7 +1092,8 @@ class TestGenerateRequirementsCI:
         pyproject.write_text(
             '[project]\nname = "t"\nversion = "0.1.0"\ndependencies = ["numpy>=2.4"]\n\n'
             '[project.optional-dependencies]\ngpu = ["torch>=2.11"]\n'
-            'dev = ["pytest>=9.0"]\ndocs = ["mkdocs>=1.6"]\n',
+            'dev = ["pytest>=9.0"]\ndocs = ["mkdocs>=1.6"]\n'
+            '\n[tool.uv]\noverride-dependencies = ["pillow>=12.3.0"]\n',
             encoding="utf-8",
         )
         env_dir = tmp_path / "install" / "environments"
@@ -1029,3 +1135,24 @@ class TestGenerateRequirementsCI:
         `--check --skip-locks` enforces on every PR."""
         actual = (sync_deps.REQ_DIR / "requirements-ci.txt").read_text(encoding="utf-8")
         assert sync_deps.generate_requirements_ci() == actual
+
+
+@pytest.mark.unit
+def test_lock_pythons_lists_each_lock_target_version_once_in_numeric_order():
+    expected = {py for _name, py, _plat in sync_deps.LOCK_TARGETS}
+
+    versions = sync_deps.lock_pythons()
+
+    assert set(versions) == expected
+    assert len(versions) == len(expected)
+    assert versions == sorted(versions, key=lambda v: tuple(int(x) for x in v.split(".")))
+
+
+@pytest.mark.unit
+def test_print_lock_pythons_prints_one_version_per_line(capsys, monkeypatch):
+    """One per line so bash word-splits it and PowerShell passes an argument array."""
+    monkeypatch.setattr(sys, "argv", ["sync_deps.py", "--print-lock-pythons"])
+
+    sync_deps.main()
+
+    assert capsys.readouterr().out.split() == sync_deps.lock_pythons()

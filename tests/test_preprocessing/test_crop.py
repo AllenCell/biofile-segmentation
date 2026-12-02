@@ -602,3 +602,121 @@ class TestExpandBoundsToPercentage:
             expected = (max(0, y_min), min(limit, y_max))
 
             assert expand_bounds_to_percentage(lo, hi, pct, limit) == expected
+
+
+def _scatter_crop_volume():
+    """Tissue block on slices 0-11 of a 30-slice stack; the rest is flat glow (no structure)."""
+    rng = np.random.default_rng(0)
+    vol = (400 + rng.normal(0, 5, (30, 400, 400))).astype(np.uint16)
+    yy, xx = np.mgrid[:400, :400]
+    for z in range(12):
+        for cy, cx in rng.uniform(80, 320, (30, 2)):
+            vol[z] += (1500 * np.exp(-((yy - cy) ** 2 + (xx - cx) ** 2) / (2 * 6.0**2))).astype(np.uint16)
+    return vol
+
+
+def _fake_object_count(obj_bounds, per_slice=500, level=50):
+    """Stand-in for _object_count_z_bounds that also fills out_stats like the real one: every
+    slice at scatter level (the granular-glow worst case)."""
+
+    def _fake(volumes, *a, out_stats=None, **k):
+        if out_stats is not None:
+            out_stats["counts"] = np.full(volumes[0].shape[0], per_slice)
+            out_stats["level"] = level
+        return obj_bounds
+
+    return _fake
+
+
+def _run_scatter_crop(monkeypatch, obj_bounds, extra_params=None, crop_xy_only=False, vol=None):
+    import bfs2.preprocessing.crop as cropmod
+    import bfs2.segmentation.roi_detection as roimod
+
+    vol = _scatter_crop_volume() if vol is None else vol
+    z = vol.shape[0]
+    monkeypatch.setattr(roimod, "detect_roi_connected_components", lambda v, **kw: (0, z, 0, 400, 0, 400))
+    monkeypatch.setattr(roimod, "detect_xy_bbox_mip_otsu", lambda *a, **k: (60, 340, 60, 340))
+    monkeypatch.setattr(roimod, "_object_count_z_bounds", _fake_object_count(obj_bounds))
+    params = {"crop_use_gpu": "false", "crop_apply_br": "false", **(extra_params or {})}
+    coords, _, _ = cropmod.calculate_test_crop_coords(
+        vol, crop_percentage=100, crop_xy_only=crop_xy_only, params=params
+    )
+    return coords
+
+
+@pytest.mark.unit
+def test_calculate_test_crop_coords_full_stack_object_count_falls_back_to_bandpass(monkeypatch):
+    """Issue #540: a full-stack object-count extent (granular scatter) is re-derived from band-pass blobs."""
+    coords = _run_scatter_crop(monkeypatch, (0, 30))
+    assert coords[0] == 0 and coords[1] == 16  # tissue slices 0-11 + crop_z_obj_pad 4
+
+
+@pytest.mark.unit
+def test_calculate_test_crop_coords_scatter_fallback_can_be_disabled(monkeypatch):
+    """Test that crop_z_scatter_fallback=false keeps the object-count extent as-is."""
+    coords = _run_scatter_crop(monkeypatch, (0, 30), {"crop_z_scatter_fallback": "false"})
+    assert (coords[0], coords[1]) == (0, 30)
+
+
+@pytest.mark.unit
+def test_calculate_test_crop_coords_bounded_object_count_is_not_second_guessed(monkeypatch):
+    """An object-count extent that ends inside the stack never reaches the band-pass fallback."""
+    import bfs2.segmentation.roi_detection as roimod
+
+    def _boom(*a, **k):
+        raise AssertionError("fallback must not run when the object count found a boundary")
+
+    monkeypatch.setattr(roimod, "_bandpass_blob_z_bounds", _boom, raising=False)
+    coords = _run_scatter_crop(monkeypatch, (0, 22))
+    assert (coords[0], coords[1]) == (0, 22)
+
+
+@pytest.mark.unit
+def test_calculate_test_crop_coords_scatter_fallback_failure_keeps_object_count_extent(monkeypatch):
+    """Test that an error inside the band-pass fallback degrades to the object-count extent."""
+    import bfs2.segmentation.roi_detection as roimod
+
+    def _fail(*a, **k):
+        raise RuntimeError("simulated GPU failure")
+
+    monkeypatch.setattr(roimod, "_bandpass_blob_z_bounds", _fail, raising=False)
+    coords = _run_scatter_crop(monkeypatch, (0, 30))
+    assert (coords[0], coords[1]) == (0, 30)
+
+
+@pytest.mark.unit
+def test_calculate_test_crop_coords_xy_only_skips_the_scatter_fallback(monkeypatch):
+    """An XY-only crop keeps the full Z range anyway, so the band-pass fallback must not run."""
+    import bfs2.segmentation.roi_detection as roimod
+
+    def _boom(*a, **k):
+        raise AssertionError("fallback must not run for an XY-only crop")
+
+    monkeypatch.setattr(roimod, "_bandpass_blob_z_bounds", _boom, raising=False)
+    warnings = []
+    monkeypatch.setattr("bfs2.preprocessing.crop.logger.warning", lambda msg, *a, **k: warnings.append(msg))
+    coords = _run_scatter_crop(monkeypatch, (0, 30), crop_xy_only=True)
+    assert (coords[0], coords[1]) == (0, 30)
+    assert not any("Band-pass blob Z fallback failed" in w for w in warnings)
+
+
+@pytest.mark.unit
+def test_calculate_test_crop_coords_scatter_fallback_keeps_sparse_tissue_at_the_stack_ends(monkeypatch):
+    """Issue #540 review: full-stack tissue whose end slices hold only one or two nuclei must keep
+    every slice, even with the object count at scatter level everywhere."""
+    rng = np.random.default_rng(0)
+    yy, xx = np.mgrid[:400, :400]
+    dense = rng.uniform(80, 320, (30, 2))
+    vol = np.zeros((40, 400, 400), np.float32)
+    for z in range(40):
+        vol[z] = 400 + rng.normal(0, 5, (400, 400))
+        if z < 14:
+            centres = [(150, 150)] + ([(250, 250)] if z >= 6 else [])
+        elif z >= 26:
+            centres = [(200, 200)]
+        else:
+            centres = dense
+        for cy, cx in centres:
+            vol[z] += 1500 * np.exp(-((yy - cy) ** 2 + (xx - cx) ** 2) / (2 * 6.0**2))
+    coords = _run_scatter_crop(monkeypatch, (0, 40), vol=vol.astype(np.uint16))
+    assert (coords[0], coords[1]) == (0, 40)

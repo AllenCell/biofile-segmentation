@@ -9,11 +9,15 @@ parallel reads that saturate network and disk I/O.
 
 import logging
 import threading
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from xml.etree import ElementTree
 
 import _pylibCZIrw
 import numpy as np
+
+from bfs2.io.remote_file_utils import czi_stream_url, redact_url
 
 logger = logging.getLogger(__name__)
 
@@ -133,8 +137,8 @@ def _to_intrect(obj: object) -> _pylibCZIrw.IntRect:
 
 
 def _is_remote_path(path: str) -> bool:
-    """True for URLs libCZI streams via curl (the only remote form it handles)."""
-    return str(path).startswith(("http://", "https://"))
+    """True for URLs libCZI streams via curl: http(s), and s3:// presigned to https."""
+    return str(path).startswith(("http://", "https://", "s3://"))
 
 
 def clear_czi_reader_pool() -> None:
@@ -209,7 +213,10 @@ class CZIReader:
     Parameters
     ----------
     path : str
-        Path to the CZI file (local path or URL supported by pylibczirw).
+        Path to the CZI file: a local path, an http(s) URL, or ``s3://bucket/key``
+        (presigned to https for libCZI; ``path`` itself stays the ``s3://`` form
+        in logs, errors and cache keys, because the presigned URL carries
+        credentials).
     cache_size_mb : int
         Max subblock cache size per reader instance in MB.
     """
@@ -230,6 +237,10 @@ class CZIReader:
         # URL, expired presigned signature), where the AttributeError would
         # otherwise be raised inside __del__ and mask the real failure.
         self._reader: _pylibCZIrw.czi_reader | None = None
+
+        # What libCZI actually opens. Identical to `path` except for s3://, where
+        # it is a presigned https URL that must never reach a log or an error.
+        self._stream_url = czi_stream_url(path)
 
         # Primary reader for metadata. Goes through the pool so a remote reopen
         # reuses a parked reader instead of re-parsing the subblock directory.
@@ -258,7 +269,30 @@ class CZIReader:
         # again, which extraction — the wall-time case — never does.
         cache_opts.cacheOnlyCompressed = True
         stream_class = _CURL_STREAM if self._is_remote else _STANDARD_STREAM
-        return _pylibCZIrw.czi_reader(stream_class, self.path, cache_opts)
+        with self._redacted_errors():
+            return _pylibCZIrw.czi_reader(stream_class, self._stream_url, cache_opts)
+
+    @contextmanager
+    def _redacted_errors(self) -> Iterator[None]:
+        """Re-raise a libCZI error with the presigned URL replaced by ``self.path``.
+
+        libCZI quotes the location it failed on (``Error opening the file "<url>"``),
+        which for an s3:// source is a URL with credentials in its query string.
+        ``from None`` drops the original from the traceback, which would print it.
+        """
+        stream_url = self._stream_url
+        if stream_url == self.path:
+            yield
+            return
+        try:
+            yield
+        except Exception as exc:
+            message = redact_url(str(exc), stream_url, self.path)
+            try:
+                scrubbed = type(exc)(message)
+            except Exception:
+                scrubbed = RuntimeError(message)
+            raise scrubbed from None
 
     def _resolve_workers(self, max_workers: int | None) -> int:
         """Pick a read width when the caller did not: measured optimum if remote."""
@@ -290,7 +324,7 @@ class CZIReader:
             if self._pool_readers:
                 return self._pool_readers.pop()
         if self._is_remote:
-            key = (self.path, self._cache_size_mb)
+            key = (self._stream_url, self._cache_size_mb)
             with _remote_pool_lock:
                 parked = _remote_reader_pool.get(key)
                 if parked:
@@ -303,7 +337,10 @@ class CZIReader:
         Bounded twice over: by ``_REMOTE_POOL_MAX_MB`` of cache memory per key,
         and by ``_REMOTE_POOL_MAX_KEYS`` keys, evicting the oldest key first.
         """
-        key = (self.path, self._cache_size_mb)
+        # Keyed on the stream URL, not `path`: a parked reader keeps the URL it
+        # was opened with, so an s3:// source re-signed after its reuse window
+        # must not be handed a reader whose signature is about to expire.
+        key = (self._stream_url, self._cache_size_mb)
         limit = max(1, _REMOTE_POOL_MAX_MB // max(1, self._cache_size_mb))
         surplus: list[_pylibCZIrw.czi_reader] = []
         with _remote_pool_lock:
@@ -493,14 +530,15 @@ class CZIReader:
         plane_spec = f"C{c} Z{z} T{t}"
         scene_spec = str(self._czi_scene(s)) if self.num_scenes > 1 else ""
 
-        pimage = reader.GetSingleChannelScalingTileAccessorData(
-            self.pixel_type,
-            roi,
-            _NO_TINT,
-            1.0,
-            plane_spec,
-            scene_spec,
-        )
+        with self._redacted_errors():
+            pimage = reader.GetSingleChannelScalingTileAccessorData(
+                self.pixel_type,
+                roi,
+                _NO_TINT,
+                1.0,
+                plane_spec,
+                scene_spec,
+            )
         # pylibczirw PImage exposes a non-C-contiguous memoryview that
         # np.frombuffer rejects.  np.array() handles any array/buffer protocol
         # object and always produces an owned, contiguous copy.
@@ -677,7 +715,10 @@ class CZIReader:
         # closing. Local readers are closed as before: reopening them is cheap,
         # and a held handle blocks deleting or moving the file on Windows.
         if self._is_remote:
-            self._park_remote_readers(pooled)
+            # Nothing to park when __init__ failed before opening (e.g. the
+            # s3:// presign raised), and then `_stream_url` may not be bound.
+            if pooled:
+                self._park_remote_readers(pooled)
             return
 
         for _r in pooled:

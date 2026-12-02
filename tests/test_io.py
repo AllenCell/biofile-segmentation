@@ -1885,6 +1885,7 @@ class TestCZIReaderStreamClass:
         # The production predicate, not a copy: this test exists to prove a
         # remote path picks the curl stream, so it must not decide "remote" itself.
         reader._is_remote = _is_remote_path(path)
+        reader._stream_url = path
         # __del__ -> close() touches these, so a bypassed __init__ must set them.
         reader._pool_readers = []
         reader._pool_lock = threading.Lock()

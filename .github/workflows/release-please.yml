@@ -150,3 +150,16 @@ jobs:
         env:
           TAG_NAME: ${{ inputs.tag_name || needs.release-please.outputs.tag_name }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Prune old docs versions
+        # gh-pages outgrew GitHub Pages' 1 GB limit (issue #762): every release
+        # adds a 40-80 MB snapshot and nothing removed one. Keeps dev, latest and
+        # the newest patch of the KEEP_MINORS most recent minor lines; the value
+        # lives in the script so both publishers apply the same policy.
+        # Read the script from the workflow's own commit, not the checkout: a
+        # manual rebuild checks out an old tag that predates it.
+        run: |
+          git show "$GITHUB_SHA:scripts/prune_docs_versions.py" > "$RUNNER_TEMP/prune_docs_versions.py"
+          python "$RUNNER_TEMP/prune_docs_versions.py" --push
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

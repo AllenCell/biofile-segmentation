@@ -219,6 +219,18 @@ DEFAULT_PARAMS = [
         "Description": "Only used when crop_z_obj_count=True: extend the object-count Z bounds by this many slices on each side (clamped to the stack). A small generous margin so dim boundary slices just past the last countable object are kept (bias toward more slices, never crop too early).",
     },
     {
+        "Parameter": "crop_z_scatter_fallback",
+        "Value": "True",
+        "Stage": "load_data",
+        "Description": "Only used when crop_z_obj_count=True: when the object-count Z-extent covers the WHOLE stack (no boundary found), trim the stack ends where the object count still sees objects but no nucleus-scale band-pass blob (DoG, thresholded per slice against its own noise) persists across 3 slices inside the XY box. Granular-scatter plates (e.g. 3500008806) make the far side's out-of-focus glow break into thousands of compact noise objects on every slice, which the object count cannot tell from nuclei. Only a run of >= crop_z_scatter_min_trim such end slices is trimmed; extents that already end inside the stack, and XY-only crops, are never changed.",
+    },
+    {
+        "Parameter": "crop_z_scatter_min_trim",
+        "Value": "10",
+        "Stage": "load_data",
+        "Description": "Only used by crop_z_scatter_fallback: the fewest contiguous end slices it may trim. A slice is trimmable only when the object count calls it occupied but it holds no band-pass blob persisting across 3 slices; a shorter run is left alone, so sparse real tissue at the stack ends is never shaved off.",
+    },
+    {
         "Parameter": "crop_xy_mip_stretch_pct",
         "Value": "98.5",
         "Stage": "load_data",

@@ -72,22 +72,22 @@ def _no_bioio_czi(monkeypatch):
 
 
 @pytest.mark.unit
-def test_s3_czi_without_bioio_czi_raises_actionable_error(_no_bioio_czi):
-    """An s3:// CZI without the opt-in 'czi' extra names the extra to install.
+def test_gs_czi_without_bioio_czi_raises_actionable_error(_no_bioio_czi):
+    """A gs:// CZI without the opt-in 'czi' extra names the extra to install.
 
     bioio-czi is GPL-3.0 and therefore opt-in (see the [czi] extra), so the
     ImportError must tell the user how to enable it rather than surfacing a
-    bare 'No module named bioio_czi'. libCZI cannot stream s3://, so here the
-    extra really is the only route (#591).
+    bare 'No module named bioio_czi'. libCZI cannot stream gs://, so here the
+    extra really is the only route (s3:// is presigned to https, #591).
     """
     with pytest.raises(ImportError, match=r"pip install 'bioio-czi") as excinfo:
-        get_remote_path_and_kwargs("s3://bucket/image.czi")
+        get_remote_path_and_kwargs("gs://bucket/image.czi")
 
     assert "GPL-3.0" in str(excinfo.value)
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("url", ["http://example.com/i.czi", "https://example.com/i.czi"])
+@pytest.mark.parametrize("url", ["http://example.com/i.czi", "https://example.com/i.czi", "s3://bucket/i.czi"])
 def test_http_czi_is_not_told_to_install_the_gpl_extra(_no_bioio_czi, url):
     """http(s) CZI has a plugin-free route, so the error must not demand GPL code.
 
@@ -108,7 +108,7 @@ def test_czi_url_needs_bioio_plugin_splits_on_scheme():
     """Only schemes libCZI cannot stream require the plugin."""
     from bfs2.io.remote_file_utils import czi_url_needs_bioio_plugin
 
-    assert czi_url_needs_bioio_plugin("s3://bucket/i.czi") is True
+    assert czi_url_needs_bioio_plugin("s3://bucket/i.czi") is False
     assert czi_url_needs_bioio_plugin("gs://bucket/i.czi") is True
     assert czi_url_needs_bioio_plugin("https://example.com/i.czi") is False
     assert czi_url_needs_bioio_plugin("http://example.com/i.czi") is False
@@ -116,7 +116,7 @@ def test_czi_url_needs_bioio_plugin_splits_on_scheme():
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("scheme", ["https", "s3"])
+@pytest.mark.parametrize("scheme", ["https", "s3", "gs"])
 def test_remote_czi_error_does_not_leak_presigned_url(_no_bioio_czi, scheme):
     """Neither CZI error branch may echo the URL — it may carry credentials."""
     signed = f"{scheme}://bucket.s3.amazonaws.com/i.czi?X-Amz-Signature=deadbeef&X-Amz-Credential=AKIAsecret"

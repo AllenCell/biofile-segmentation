@@ -51,14 +51,11 @@ def test_no_positional_int_orientation_survives_in_visualization_code():
 
 
 @pytest.mark.gui
-def test_header_label_reads_the_column_names():
-    pytest.importorskip("qtpy.QtWidgets", reason="no Qt binding installed", exc_type=ImportError)
-    from qtpy.QtWidgets import QApplication, QTableWidget
+def test_header_label_reads_the_column_names(qapp):
+    from qtpy.QtWidgets import QTableWidget
 
     from bfs2.visualization.annotation_widget import header_label
 
-    app = QApplication.instance() or QApplication([])
-    assert app is not None
     table = QTableWidget(1, 3)
     table.setHorizontalHeaderLabels(["Object ID", "Timepoint", "Predicted Class"])
     model = table.model()
@@ -67,13 +64,10 @@ def test_header_label_reads_the_column_names():
 
 
 @pytest.mark.gui
-def test_the_old_int_orientation_really_does_raise():
+def test_the_old_int_orientation_really_does_raise(qapp):
     """Pins WHY the helper exists, so nobody 'simplifies' it back."""
-    pytest.importorskip("qtpy.QtWidgets", reason="no Qt binding installed", exc_type=ImportError)
-    from qtpy.QtWidgets import QApplication, QTableWidget
+    from qtpy.QtWidgets import QTableWidget
 
-    app = QApplication.instance() or QApplication([])
-    assert app is not None
     # Hold the widget: `QTableWidget(1, 1).model()` keeps no Python reference to the
     # widget, so it is garbage-collected and the C++ object behind the model dies with
     # it. headerData then raises RuntimeError("Internal C++ object already deleted")

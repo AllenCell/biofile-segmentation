@@ -113,7 +113,7 @@ _REMOTE_MAX_READ_WORKERS = 4
 def cap_remote_read_workers(read_workers: int, *, use_czi_reader: bool, use_nd2_reader: bool) -> int:
     """Clamp outer read workers to the measured remote optimum.
 
-    Keyed on the reader actually in use, not the file extension: an s3:// CZI
+    Keyed on the reader actually in use, not the file extension: a gs:// CZI
     reads through BioImage, not CZIReader, so the CZIReader measurement does not
     apply to it. Generic remote BioImage paths (remote .tif, OME-Zarr, and
     plugin-backed CZI) are deliberately left alone — nobody has measured them,
@@ -145,7 +145,7 @@ def derive_reader_threads(read_workers: int, *, is_remote: bool, cap: int = 8) -
 def use_tuned_read_workers(*, is_czi: bool, use_czi_reader: bool, use_parallel_reader: bool) -> bool:
     """Whether max_workers should be the RAM-aware count rather than io_workers.
 
-    Plugin-backed CZI (s3://, gs://) reads through BioImage, so it is not a
+    Plugin-backed CZI (gs://, az://) reads through BioImage, so it is not a
     parallel-reader path and gets no inner thread split — but each worker still
     holds a full Z-stack, so dropping it to the untuned io_workers is how a
     large-volume remote extraction runs out of memory.
@@ -424,9 +424,10 @@ def _read_and_correct_zstack(
     is_czi = file_ext == "czi"
     is_remote = is_url_path(raw_path_str)
     use_nd2_reader = is_nd2 and (is_remote or use_nd2_reader_local)
-    # libCZI streams local paths and http(s). Other remote schemes (s3://, gs://)
-    # must go through BioImage + the opt-in bioio-czi plugin, which raises an
-    # actionable ImportError when the extra is missing (see #591).
+    # libCZI streams local paths and http(s); CZIReader presigns s3:// to https.
+    # Other remote schemes (gs://) must go through BioImage + the opt-in
+    # bioio-czi plugin, which raises an actionable ImportError when the extra
+    # is missing (see #591).
     use_czi_reader = is_czi and not czi_url_needs_bioio_plugin(raw_path_str)
 
     # Get Z-stack for this channel/timepoint
@@ -714,7 +715,7 @@ def _extract_multi_channel_timepoint(
     is_nd2 = file_ext == "nd2"
     is_czi = file_ext == "czi"
     use_nd2_reader = is_nd2 and use_nd2_reader_local
-    # See _extract_single_channel_timepoint: s3://-style CZI URLs need the plugin.
+    # See _extract_single_channel_timepoint: gs://-style CZI URLs need the plugin.
     use_czi_reader = is_czi and not czi_url_needs_bioio_plugin(raw_path_str)
 
     if not use_nd2_reader and not use_czi_reader:
@@ -1593,7 +1594,7 @@ def extract_scenes_to_tiff(
     file_ext = get_file_extension(raw_path_str)
     is_nd2 = file_ext == "nd2"
     is_czi = file_ext == "czi"
-    # s3://-style CZI URLs cannot be streamed by libCZI; they need BioImage plus
+    # gs://-style CZI URLs cannot be streamed by libCZI; they need BioImage plus
     # the opt-in bioio-czi plugin (see #591).
     use_czi_reader = is_czi and not czi_url_needs_bioio_plugin(raw_path_str)
     use_nd2_reader_local = str(params.get("use_nd2_reader_local", "True")).lower() in ("true", "1", "yes")

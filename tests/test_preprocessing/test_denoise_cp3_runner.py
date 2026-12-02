@@ -1151,3 +1151,24 @@ def test_threaded_denoiser_passes_the_trt_tile_size_to_the_gpu_tiler():
     assert runner.ThreadedDenoiser(model=object(), gpu_tiler_bsize=256, use_gpu=False).gpu_tiler_bsize == 256
     assert "self.gpu_tiler_bsize," in inspect.getsource(runner.ThreadedDenoiser._denoise_volume)
     assert "gpu_tiler_bsize=args.trt_bsize" in inspect.getsource(runner.main)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("tp_start", "tp_end", "expected"),
+    [
+        (0, 9, (0, 9)),  # a series staged from T0000: truthiness read this as "no filter"
+        (0, 0, (0, 0)),
+        (5, 10, (5, 10)),
+        (None, None, None),  # the parent forwards no flags when no range was requested
+    ],
+)
+def test_requested_tp_range_tells_a_t0000_window_from_no_range(tp_start, tp_end, expected):
+    assert runner.requested_tp_range(tp_start, tp_end) == expected
+
+
+@pytest.mark.unit
+def test_main_reads_the_window_through_requested_tp_range():
+    import inspect
+
+    assert "tp_range = requested_tp_range(args.tp_start, args.tp_end)" in inspect.getsource(runner.main)

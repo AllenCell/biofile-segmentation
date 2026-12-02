@@ -59,7 +59,7 @@ import numpy as np
 import zarr
 
 from bfs2.io.formats import DEFAULT_INPUT_PATTERN_STR, is_supported_image_path, missing_plugin_hint
-from bfs2.io.remote_file_utils import get_bioimage_kwargs, get_file_extension
+from bfs2.io.remote_file_utils import _s3_storage_options, czi_stream_url, get_bioimage_kwargs, get_file_extension
 from bfs2.utils.channel_naming import CHANNEL_REGEX_LAST
 from bfs2.utils.path_utils import (
     ZARR_STAGING_MARKER,
@@ -1854,7 +1854,10 @@ def _warn_on_mixed_channel_pixel_types(path: str, dtype: np.dtype) -> None:
     try:
         from pylibCZIrw import czi as pyczi
 
-        with pyczi.open_czi(str(path)) as czi:
+        # Same stream selection as CZIReader: curl for URLs (s3:// presigned to
+        # https), the local-file reader otherwise.
+        input_type = pyczi.ReaderFileInputTypes.Curl if is_url_path(path) else pyczi.ReaderFileInputTypes.Standard
+        with pyczi.open_czi(czi_stream_url(path), input_type) as czi:
             pixel_types = dict(czi.pixel_types)
     except Exception:  # pragma: no cover - diagnostics must never break conversion
         return
@@ -2557,7 +2560,9 @@ def _source_exists(path_str: str) -> bool:
     try:
         import fsspec  # noqa: PLC0415
 
-        fs_kwargs = get_bioimage_kwargs(path_str).get("fs_kwargs", {})
+        # Not get_bioimage_kwargs: for a CZI that routes to the bioio-czi plugin,
+        # which raises without the GPL extra even though CZIReader reads s3:// fine.
+        fs_kwargs = _s3_storage_options() if path_str.startswith("s3://") else {}
         fs, _, paths = fsspec.get_fs_token_paths(path_str, storage_options=fs_kwargs or None)
         return bool(fs.exists(paths[0]))
     except Exception as exc:  # noqa: BLE001

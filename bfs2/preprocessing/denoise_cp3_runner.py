@@ -1913,6 +1913,18 @@ def _set_scene_or_raise(bio, scene_index: int) -> None:
         ) from e
 
 
+def requested_tp_range(tp_start: int | None, tp_end: int | None) -> tuple[int, int] | None:
+    """The ``--tp_start/--tp_end`` window, or None when the parent requested none.
+
+    A ``None`` test, not truthiness: a series staged from ``T0000`` has a real window
+    starting at 0, which a truthiness test read as "no filter" and denoised every
+    timepoint. The parent omits both flags when no range was requested.
+    """
+    if tp_start is None or tp_end is None:
+        return None
+    return (tp_start, tp_end)
+
+
 def main():
     ap = argparse.ArgumentParser(description="CP3 denoise runner")
     ap.add_argument("--raw", required=False, default=None)
@@ -2250,7 +2262,7 @@ def main():
                     pass
         return out or [0]
 
-    tp_range = (args.tp_start, args.tp_end) if (args.tp_start and args.tp_end) else None
+    tp_range = requested_tp_range(args.tp_start, args.tp_end)
     tp_stride = max(1, int(args.tp_stride or 1))
     tp_offset = int(args.tp_offset or 0)
     # For manifest mode, parse channels using first scene's raw path

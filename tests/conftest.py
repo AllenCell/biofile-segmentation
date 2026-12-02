@@ -4,6 +4,8 @@ This module provides reusable fixtures for generating synthetic data,
 managing temporary directories, and providing common test parameters.
 """
 
+import gc
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -28,6 +30,73 @@ def _restore_main_module():
     yield
     if main is not None:
         sys.modules["__main__"] = main
+
+
+# --- Qt application lifetime ---------------------------------------------
+# PyQt6 destroys a QApplication as soon as its last Python reference goes. The
+# per-module ``qapp`` fixtures this replaces returned ``QApplication([])`` and
+# dropped it at teardown, so every Qt test ran under a fresh application and
+# ended with none -- while the windows it built (reference cycles through their
+# signal connections) survived as garbage. The cyclic GC then destroyed those
+# widgets at whatever allocation next triggered it: with no QApplication, under a
+# later one, or on a worker thread (zarr's thread pool in the tests that follow).
+# That is the intermittent SIGSEGV of issue #700; core dumps put it in
+# ``QStatusBar::showMessage`` on a stale wrapper (PyQt6) and in shiboken's
+# ``runDeletionInMainThread`` (PySide6). One application for the session, and
+# every test's windows destroyed on the main thread before the next test, removes
+# both halves.
+
+
+@pytest.fixture(scope="session")
+def _qt_application():
+    """The session's single QApplication, held until the session ends."""
+    # qtpy raises QtBindingsNotFoundError -- an ImportError but NOT a
+    # ModuleNotFoundError, which is all pytest 9.1 catches by default.
+    pytest.importorskip("qtpy.QtWidgets", reason="no Qt binding installed", exc_type=ImportError)
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from qtpy.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    # Every Qt test ends with a full gc.collect() (see _dispose_top_level_widgets).
+    # Without this that walks every object the imports created -- napari, Qt and
+    # bfs2 are millions -- and cost 3.4x the Qt modules' serial runtime (39 s ->
+    # 135 s). Freezing moves what already exists into a permanent generation, so a
+    # collection scans only what the test itself allocated. The windows a test
+    # builds are created after this point and are still collected as before.
+    gc.freeze()
+    yield app
+
+
+@pytest.fixture
+def qapp(_qt_application):
+    """The session QApplication; every top-level widget is destroyed afterwards."""
+    yield _qt_application
+    _dispose_top_level_widgets(_qt_application)
+
+
+def _dispose_top_level_widgets(app) -> None:
+    """Close and delete every top-level widget now, on the main thread.
+
+    ``gc.collect()`` then frees the Python wrappers while the application is
+    still alive, instead of leaving them for a later collection to find.
+    """
+    from qtpy.QtCore import QEvent
+
+    widgets = app.topLevelWidgets()
+    if not widgets:
+        return
+    for widget in widgets:
+        # A wrapper whose C++ object is already gone -- deleted by the test, or by a
+        # closeEvent that tears down synchronously -- raises RuntimeError. Skip it
+        # rather than abandon every widget after it.
+        try:
+            widget.close()
+            widget.deleteLater()
+        except RuntimeError:
+            continue
+    del widgets, widget  # these references would keep the wrappers out of the collection
+    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    gc.collect()
 
 
 # --- AllenCell mirror detection -------------------------------------------

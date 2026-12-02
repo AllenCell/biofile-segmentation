@@ -73,6 +73,7 @@ from __future__ import annotations
 
 import csv
 import gc
+import json
 import logging
 import math
 import re
@@ -2905,6 +2906,58 @@ def _dispatch_apply_loop(
     return scheduler_devices
 
 
+_DIAG_ARRAY_REF = "__ndarray__"
+_DIAG_META_KEY = "__meta__"
+
+
+def _encode_diag(obj: Any, arrays: dict[str, np.ndarray]) -> Any:
+    """Turn the diagnostic dump into JSON values, moving every ndarray into ``arrays``."""
+    if isinstance(obj, np.ndarray):
+        if obj.dtype.hasobject:
+            raise TypeError(f"Cannot save an object-dtype array ({obj.shape}) in the z-attenuation diagnostics")
+        key = f"a{len(arrays)}"
+        arrays[key] = obj
+        return {_DIAG_ARRAY_REF: key}
+    if isinstance(obj, np.generic):
+        return obj.item()
+    if obj is None or isinstance(obj, (bool, int, float, str)):
+        return obj
+    if isinstance(obj, dict):
+        bad = [k for k in obj if not isinstance(k, str) or k == _DIAG_ARRAY_REF]
+        if bad:
+            raise TypeError(f"Cannot save z-attenuation diagnostics with dict keys {bad!r}")
+        return {k: _encode_diag(v, arrays) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_encode_diag(v, arrays) for v in obj]
+    raise TypeError(f"Cannot save a {type(obj).__name__} in the z-attenuation diagnostics")
+
+
+def _save_diag_data(path: Path, diag_data: dict[str, Any]) -> None:
+    """Write the plot-regeneration dump as an ``.npz``: plain arrays plus one JSON document.
+
+    Not a pickle: :func:`_load_diag_data` reads it with ``allow_pickle=False``,
+    so a planted file can at worst hold wrong numbers, never run code.
+    """
+    arrays: dict[str, np.ndarray] = {}
+    meta = json.dumps(_encode_diag(diag_data, arrays))
+    with open(win_safe_path(path), "wb") as fh:
+        np.savez(fh, **{_DIAG_META_KEY: np.array(meta)}, **arrays)
+
+
+def _load_diag_data(path: Path) -> dict[str, Any]:
+    """Read a dump written by :func:`_save_diag_data`, refusing anything pickled."""
+    with np.load(win_safe_path(path), allow_pickle=False) as npz:
+        arrays = {k: npz[k] for k in npz.files}
+    meta = str(arrays.pop(_DIAG_META_KEY))
+
+    def _hook(d: dict[str, Any]) -> Any:
+        if len(d) == 1 and _DIAG_ARRAY_REF in d:
+            return arrays[d[_DIAG_ARRAY_REF]]
+        return d
+
+    return json.loads(meta, object_hook=_hook)
+
+
 def _regenerate_plots_from_diag(
     out_dir: Path,
     diag_data_file: str,
@@ -2912,16 +2965,14 @@ def _regenerate_plots_from_diag(
     save_plots: bool,
     time_window: int,
 ) -> None:
-    """Rebuild the QC PDF from a previously pickled diagnostic dump.
+    """Rebuild the QC PDF from a previously saved diagnostic dump.
 
     The ``regenerate_plots_only`` path of :func:`_run_z_normalization`. It is a
     separate function because it shares no state with the normal path -- it
-    reloads ``diag``/``z_overlays``/``rows``/``by_chan`` from the pickle and
+    reloads ``diag``/``z_overlays``/``rows``/``by_chan`` from the dump and
     returns -- and inlining it shadowed six of that function's locals with
     differently-typed ones.
     """
-    import pickle
-
     diag_path = out_dir / diag_data_file
     if not safe_path_exists(diag_path):
         logging.error(f"Cannot regenerate plots: diagnostic data file not found at {diag_path}")
@@ -2929,14 +2980,10 @@ def _regenerate_plots_from_diag(
         return
 
     logging.info(f"Loading diagnostic data from {diag_path} for plot regeneration...")
-    with open(win_safe_path(diag_path), "rb") as f:
-        diag_data = pickle.load(f)
+    diag_data = _load_diag_data(diag_path)
 
     diag = diag_data["diag"]
-    # Convert z_overlays keys back from string to tuple
-    z_overlays = {tuple(k.rsplit("_", 1)): v for k, v in diag_data["z_overlays"].items()}
-    # Fix: convert time index back to int
-    z_overlays = {(ch, int(t)): v for (ch, t), v in z_overlays.items()}
+    z_overlays = {(str(ch), int(t)): v for ch, t, v in diag_data["z_overlays"]}
     rows = diag_data["rows"]
     by_chan_keys = diag_data["by_chan_keys"]
     time_window = diag_data.get("time_window", time_window)
@@ -3158,7 +3205,7 @@ def _run_z_normalization(
     channels_to_process: list[str] | None = None,
     params_dict: dict[str, Any] | None = None,
     regenerate_plots_only: bool = False,
-    diag_data_file: str = "z_attenuation_diag.pkl",
+    diag_data_file: str = "z_attenuation_diag.npz",
     gpu_devices: list[int] | str | None = "auto",
     slots_per_gpu: int | None = None,
     vram_per_slot_gb: float = 3.0,
@@ -3695,17 +3742,20 @@ def _run_z_normalization(
         out_path = out_dir / (p.stem + suffix + p.suffix)
         skip_write = out_path.exists() and skip_if_exists
 
-        rparams = None
-        if (ch, t) in z_reuse_map:
-            R = z_reuse_map[(ch, t)]
-            if (R.get("z_len", arr.shape[0]) == arr.shape[0]) or (R.get("z_len", -1) < 0):
-                rparams = R
-            else:
-                logging.warning(
-                    f"{p.name}: Z length mismatch (file {arr.shape[0]} vs reuse {R.get('z_len')}); refitting."
-                )
-
         def _handle(vol3d, c_label: str):
+            # Z fits are keyed by the same per-plane label the rows and
+            # z_overlays use, so each internal plane of a 4D file reuses its own.
+            rparams = None
+            if (c_label, t) in z_reuse_map:
+                R = z_reuse_map[(c_label, t)]
+                if (R.get("z_len", vol3d.shape[0]) == vol3d.shape[0]) or (R.get("z_len", -1) < 0):
+                    rparams = R
+                else:
+                    logging.warning(
+                        f"{p.name} [{c_label}]: Z length mismatch "
+                        f"(file {vol3d.shape[0]} vs reuse {R.get('z_len')}); refitting."
+                    )
+
             # Lattice lightsheet path: estimate the oblique beam axis from
             # bright-nuclei centroids and fit/apply the gain along that axis.
             # Reuses the previously-detected angle so all timepoints share
@@ -3992,27 +4042,25 @@ def _run_z_normalization(
                         "time_model_used": diag[ch_name]["chosen"],
                     }
                 )
-            return my_rows, info, bool(rparams is not None), target_val
+            return my_rows, (c_label, t, info, bool(rparams is not None), target_val)
 
+        # One (label, t, info, reused_z, target_val) entry per processed plane:
+        # a 4D file yields one per internal channel, labelled like its rows.
         if arr.ndim == 3:
-            r, info, reused_z, target_val = _handle(arr, ch)
+            r, entry = _handle(arr, ch)
             del arr
             gc.collect()
-            return r, (ch, t, info, reused_z, target_val)
+            return r, [entry]
         elif arr.ndim == 4:
             all_rows = []
-            last_info = None
-            reused_z = bool(rparams is not None)
-            target_val = 1.0
+            entries = []
             for c in range(arr.shape[0]):
-                r, info, rz, tv = _handle(arr[c], f"{ch}|C{c}")
+                r, entry = _handle(arr[c], f"{ch}|C{c}")
                 all_rows.extend(r)
-                last_info = info
-                reused_z = reused_z or rz
-                target_val = tv
+                entries.append(entry)
             del arr
             gc.collect()
-            return all_rows, (ch, t, last_info, reused_z, target_val)
+            return all_rows, entries
         else:
             # Read the shape BEFORE the del: reading it after raised
             # UnboundLocalError instead of this ValueError, so the operator saw
@@ -4022,80 +4070,78 @@ def _run_z_normalization(
             del arr
             raise ValueError(f"Unsupported shape {bad_shape} for {p}")
 
-    def _consume(r, it):
+    def _consume(r, entries):
         rows.extend(r)
-        ch, t, info, reused_z, target_val = it
-        if info is None:
-            return
-        stat = info["stat_model"]
-        # Detectability CNR against a fixed background-noise floor (see
-        # _fixed_noise_floor): pre decays with depth, post is lifted flat.
-        noise_ref = _fixed_noise_floor(info["noise_sigma"])
-        cnr_pre_z = (stat / noise_ref).astype(np.float32)
-        cnr_post_z = (stat * info["gain_z"] / noise_ref).astype(np.float32)
-        z_overlays[(ch, t)] = {
-            "stat": (info["stat"] if not reused_z else None),
-            "stat_raw": (info.get("stat_raw") if not reused_z else None),
-            "stat_model": info["stat_model"],
-            "post": info["stat_model"] * info["gain_z"],
-            "target_val": target_val,
-            "z_fit_start": info["z_fit_start"],
-            "reused": reused_z,
-            "cnr_pre_z": cnr_pre_z,
-            "cnr_post_z": cnr_post_z,
-            "noise_ref": noise_ref,
-            # Surface the gain clamp in the PDF: gain_z_raw vs gain_z lets
-            # the user see immediately when max_gain (or boost_only) is
-            # clipping the correction.
-            "gain_z_raw": info.get("gain_z_raw"),
-            "gain_z": info["gain_z"],
-            "max_gain_used": float(max_gain),
-            # Nuclei range so the QC PDF can show the fit-window bounds.
-            "nuclei_z_lo": int(info.get("nuclei_z_lo", 0)),
-            "nuclei_z_hi": int(info.get("nuclei_z_hi", len(info["stat_model"]) - 1)),
-            # z_fit_end + SNR-taper anchors for the QC gain panel.
-            "z_fit_end": int(info.get("z_fit_end", len(info["stat_model"]) - 1)),
-            "z_taper_start": int(info.get("z_taper_start", len(info["stat_model"]) - 1)),
-            "z_last_boost": int(info.get("z_last_boost", int(info["z_fit_start"]))),
-            "gain_last_boost": float(info.get("gain_last_boost", 1.0)),
-            "gain_at_taper_start": float(info.get("gain_at_taper_start", 1.0)),
-            "gain_taper": bool(info.get("gain_taper", False)),
-            # Oblique-axis fields (None when not lattice).
-            "is_oblique": bool(info.get("z_model_used", "") == "oblique_exp"),
-            "t_centers": info.get("t_centers"),
-            "t_stat": info.get("t_stat"),
-            "t_stat_model": info.get("t_stat_model"),
-            "t_gain": info.get("t_gain"),
-            "t_gain_raw": info.get("t_gain_raw"),
-            "t_lo_bin": info.get("t_lo_bin"),
-            "t_hi_bin": info.get("t_hi_bin"),
-            "lattice_angle_deg": info.get("lattice_angle_deg"),
-            "oblique_m_x": info.get("oblique_m_x"),
-            "oblique_m_y": info.get("oblique_m_y"),
-        }
-        if (not reused_z) and save_z_fits and info.get("z_model_used", "exp") == "exp":
-            z_fit_rows.append(
-                {
-                    "channel": ch,
-                    "time_index": t,
-                    "z_len": len(info["stat_model"]),
-                    "z_fit_start": int(info["z_fit_start"]),
-                    "z_fit_end": int(info.get("z_fit_end", len(info["stat_model"]) - 1)),
-                    "z_taper_start": int(info.get("z_taper_start", len(info["stat_model"]) - 1)),
-                    "z_last_boost": int(info.get("z_last_boost", int(info["z_fit_start"]))),
-                    "gain_last_boost": float(info.get("gain_last_boost", 1.0)),
-                    "z_exp_a": float(info.get("z_exp_a", np.nan)),
-                    "z_exp_b": float(info.get("z_exp_b", np.nan)),
-                    "target_value": float(target_val),
-                    "target_percentile": float(target_percentile),
-                    "z_fit_end_method": str((params_dict or {}).get("zatt_z_fit_end_auto", "occupancy")),
-                    "gain_taper": int(bool(info.get("gain_taper", False))),
-                    "z_model_used": info.get("z_model_used", "exp"),
-                    "boost_only_z": int(bool(boost_only_z)),
-                    "z_boost_min_index": int(z_boost_min_index) if z_boost_min_index is not None else -1,
-                    "z_boost_min_frac": float(z_boost_min_frac) if z_boost_min_frac is not None else np.nan,
-                }
-            )
+        for ch, t, info, reused_z, target_val in entries:
+            stat = info["stat_model"]
+            # Detectability CNR against a fixed background-noise floor (see
+            # _fixed_noise_floor): pre decays with depth, post is lifted flat.
+            noise_ref = _fixed_noise_floor(info["noise_sigma"])
+            cnr_pre_z = (stat / noise_ref).astype(np.float32)
+            cnr_post_z = (stat * info["gain_z"] / noise_ref).astype(np.float32)
+            z_overlays[(ch, t)] = {
+                "stat": (info["stat"] if not reused_z else None),
+                "stat_raw": (info.get("stat_raw") if not reused_z else None),
+                "stat_model": info["stat_model"],
+                "post": info["stat_model"] * info["gain_z"],
+                "target_val": target_val,
+                "z_fit_start": info["z_fit_start"],
+                "reused": reused_z,
+                "cnr_pre_z": cnr_pre_z,
+                "cnr_post_z": cnr_post_z,
+                "noise_ref": noise_ref,
+                # Surface the gain clamp in the PDF: gain_z_raw vs gain_z lets
+                # the user see immediately when max_gain (or boost_only) is
+                # clipping the correction.
+                "gain_z_raw": info.get("gain_z_raw"),
+                "gain_z": info["gain_z"],
+                "max_gain_used": float(max_gain),
+                # Nuclei range so the QC PDF can show the fit-window bounds.
+                "nuclei_z_lo": int(info.get("nuclei_z_lo", 0)),
+                "nuclei_z_hi": int(info.get("nuclei_z_hi", len(info["stat_model"]) - 1)),
+                # z_fit_end + SNR-taper anchors for the QC gain panel.
+                "z_fit_end": int(info.get("z_fit_end", len(info["stat_model"]) - 1)),
+                "z_taper_start": int(info.get("z_taper_start", len(info["stat_model"]) - 1)),
+                "z_last_boost": int(info.get("z_last_boost", int(info["z_fit_start"]))),
+                "gain_last_boost": float(info.get("gain_last_boost", 1.0)),
+                "gain_at_taper_start": float(info.get("gain_at_taper_start", 1.0)),
+                "gain_taper": bool(info.get("gain_taper", False)),
+                # Oblique-axis fields (None when not lattice).
+                "is_oblique": bool(info.get("z_model_used", "") == "oblique_exp"),
+                "t_centers": info.get("t_centers"),
+                "t_stat": info.get("t_stat"),
+                "t_stat_model": info.get("t_stat_model"),
+                "t_gain": info.get("t_gain"),
+                "t_gain_raw": info.get("t_gain_raw"),
+                "t_lo_bin": info.get("t_lo_bin"),
+                "t_hi_bin": info.get("t_hi_bin"),
+                "lattice_angle_deg": info.get("lattice_angle_deg"),
+                "oblique_m_x": info.get("oblique_m_x"),
+                "oblique_m_y": info.get("oblique_m_y"),
+            }
+            if (not reused_z) and save_z_fits and info.get("z_model_used", "exp") == "exp":
+                z_fit_rows.append(
+                    {
+                        "channel": ch,
+                        "time_index": t,
+                        "z_len": len(info["stat_model"]),
+                        "z_fit_start": int(info["z_fit_start"]),
+                        "z_fit_end": int(info.get("z_fit_end", len(info["stat_model"]) - 1)),
+                        "z_taper_start": int(info.get("z_taper_start", len(info["stat_model"]) - 1)),
+                        "z_last_boost": int(info.get("z_last_boost", int(info["z_fit_start"]))),
+                        "gain_last_boost": float(info.get("gain_last_boost", 1.0)),
+                        "z_exp_a": float(info.get("z_exp_a", np.nan)),
+                        "z_exp_b": float(info.get("z_exp_b", np.nan)),
+                        "target_value": float(target_val),
+                        "target_percentile": float(target_percentile),
+                        "z_fit_end_method": str((params_dict or {}).get("zatt_z_fit_end_auto", "occupancy")),
+                        "gain_taper": int(bool(info.get("gain_taper", False))),
+                        "z_model_used": info.get("z_model_used", "exp"),
+                        "boost_only_z": int(bool(boost_only_z)),
+                        "z_boost_min_index": int(z_boost_min_index) if z_boost_min_index is not None else -1,
+                        "z_boost_min_frac": float(z_boost_min_frac) if z_boost_min_frac is not None else np.nan,
+                    }
+                )
 
     # run (optionally parallel)
     scheduler_devices = _dispatch_apply_loop(
@@ -4161,22 +4207,15 @@ def _run_z_normalization(
 
     # ---------- Save diagnostic data for plot regeneration ----------
     if save_plots:
-        import pickle
-
         diag_path = out_dir / diag_data_file
-        # Convert z_overlays keys from tuple to string for JSON compatibility
-        z_overlays_serializable = {f"{ch}_{t}": v for (ch, t), v in z_overlays.items()}
         diag_data = {
             "diag": diag,
-            "z_overlays": z_overlays_serializable,
+            "z_overlays": [[ch, t, v] for (ch, t), v in z_overlays.items()],
             "rows": rows,
             "by_chan_keys": list(by_chan.keys()),  # Just the channel names
             "time_window": time_window,
         }
-        # `fh`: `f` is a text handle elsewhere in this function, and this one
-        # is opened "wb".
-        with open(win_safe_path(diag_path), "wb") as fh:
-            pickle.dump(diag_data, fh)
+        _save_diag_data(diag_path, diag_data)
         logging.info(
             f"Saved diagnostic data -> {diag_path} (use regenerate_plots_only=True to regenerate PDF without reprocessing)"
         )
@@ -4802,7 +4841,7 @@ def run_z_attenuation_correction(
         "z_fits_csv": str(qc_dir / "z_fit_params.csv"),
         "csv_name": str(qc_dir / "z_time_gains.csv"),
         "regenerate_plots_only": regenerate_plots_only,
-        "diag_data_file": str(qc_dir / "z_attenuation_diag.pkl"),
+        "diag_data_file": str(qc_dir / "z_attenuation_diag.npz"),
         "gpu_devices": gpu_devices,
         "slots_per_gpu": slots_per_gpu,
         "vram_per_slot_gb": vram_per_slot_gb,

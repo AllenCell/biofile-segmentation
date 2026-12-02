@@ -143,16 +143,6 @@ class _FakeViewer:
         return self._add("labels", data, kwargs)
 
 
-@pytest.fixture(scope="module")
-def qapp():
-    from qtpy.QtWidgets import QApplication
-
-    app = QApplication.instance()
-    if app is None:
-        app = QApplication([])
-    return app
-
-
 @pytest.mark.unit
 @pytest.mark.gui
 def test_resolution_scale_widget_init_with_empty_viewer(qapp):

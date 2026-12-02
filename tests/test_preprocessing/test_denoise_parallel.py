@@ -182,6 +182,13 @@ def test_denoise_cp3_parallel_keeps_gpu_slots_for_slice_mode(tmp_path, monkeypat
 
     monkeypatch.setattr(denoise_parallel, "denoise_all_channels_task", fake_all_channels_task)
     monkeypatch.setattr(denoise_parallel, "_resolve_conda_env_name", lambda env_name: (env_name, False))
+    # Autotuner is VRAM-bound; force "plenty of VRAM" so slots are preserved. Unstubbed,
+    # it read the worker's live free VRAM: an earlier GPU test in the same xdist worker
+    # left CuPy pool memory held, the tuner saw ~20 GiB free, and 3 slots became 2.
+    monkeypatch.setattr(
+        "bfs2.utils.gpu_scheduler.autotune_gpu_slots_per_device",
+        lambda requested_slots, n_workers=None, device=None, vram_per_slot_gb=8.0: requested_slots,
+    )
 
     params = {
         "denoise_method": "constant",
@@ -1550,8 +1557,8 @@ def test_discard_stale_selfcal_recasts_refuses_to_run_on_a_recast_it_cannot_upda
         denoise_parallel.discard_stale_selfcal_recasts([tmp_path], [0], [1], skip_existing=False)
 
 
-def _manifest_run(tmp_path, monkeypatch, timepoints_by_raw):
-    """Run a manifest batch with no tp_range; returns the exit code and every runner launch."""
+def _manifest_run(tmp_path, monkeypatch, timepoints_by_raw, tp_range=""):
+    """Run a manifest batch (no tp_range by default); returns the exit code and every runner launch."""
     calls: list[dict] = []
 
     def fake_all_channels_task(**kwargs):
@@ -1568,7 +1575,7 @@ def _manifest_run(tmp_path, monkeypatch, timepoints_by_raw):
     params = {
         "denoise_method": "constant",
         "denoise_channels": "0",
-        "tp_range": "",
+        "tp_range": tp_range,
         "denoise_eval_mode": "3d",
         "const_ch0_raw_max": 650,
         "const_ch0_out_min": 0.055,
@@ -1737,3 +1744,107 @@ def test_an_output_whose_time_could_not_be_read_before_the_run_never_counts_as_r
         cp3_python=sys.executable,
     )
     assert exit_code != 0 and n_processed == 0, message
+
+
+def _run_all_channels_task_argv(tmp_path, monkeypatch, **kwargs) -> list[str]:
+    """Launch denoise_all_channels_task against a fake Popen and return the runner argv."""
+    captured: dict = {}
+
+    class _FakeStdout:
+        def __init__(self) -> None:
+            self._done = False
+
+        def readline(self) -> str:
+            if self._done:
+                return ""
+            self._done = True
+            return "ok\n"
+
+        def close(self) -> None:
+            return None
+
+    class _FakeProc:
+        def __init__(self, **popen_kwargs) -> None:
+            captured["args"] = popen_kwargs.get("args")
+            self.stdout = _FakeStdout()
+            self.returncode = 0
+
+        def poll(self):
+            return 0 if self.stdout._done else None
+
+    monkeypatch.setattr(subprocess, "Popen", lambda **popen_kwargs: _FakeProc(**popen_kwargs))
+    out_dir = tmp_path / "out"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    denoise_parallel.denoise_all_channels_task(
+        raw_path=str(tmp_path),
+        output_dir=str(out_dir),
+        channels=[0],
+        mode="dynamic",
+        norm="percentile",
+        p_low=1.0,
+        p_high=99.0,
+        channel_params={},
+        cp3_python=sys.executable,
+        **kwargs,
+    )
+    return captured["args"]
+
+
+@pytest.mark.unit
+def test_denoise_all_channels_task_forwards_a_window_starting_at_t0000(tmp_path, monkeypatch):
+    argv = _run_all_channels_task_argv(tmp_path, monkeypatch, tp_start=0, tp_end=9)
+    assert argv[argv.index("--tp_start") + 1] == "0"
+    assert argv[argv.index("--tp_end") + 1] == "9"
+
+
+@pytest.mark.unit
+def test_denoise_all_channels_task_forwards_no_window_when_none_requested(tmp_path, monkeypatch):
+    """A 0-0 "no range" pair read as a real window once the runner stopped testing truthiness."""
+    argv = _run_all_channels_task_argv(tmp_path, monkeypatch, tp_start=1, tp_end=5, forward_tp_range=False)
+    assert "--tp_start" not in argv and "--tp_end" not in argv
+
+
+@pytest.mark.unit
+def test_denoise_cp3_parallel_forwards_a_window_on_a_series_staged_from_t0000(tmp_path, monkeypatch):
+    """tp_range 1-3 over T0000..T0009 is filename T0000-T0002, and must reach the runner as a window."""
+    input_dir = tmp_path / "input"
+    input_dir.mkdir()
+    for t in range(10):
+        (input_dir / f"sample_C0_T{t:04d}.tif").touch()
+    captured: dict = {}
+
+    def fake_all_channels_task(**kwargs):
+        captured.update(kwargs)
+        return 0, "ok", 3
+
+    monkeypatch.setattr(denoise_parallel, "denoise_all_channels_task", fake_all_channels_task)
+    monkeypatch.setattr(denoise_parallel, "_resolve_conda_env_name", lambda env_name: (env_name, False))
+    params = {
+        "denoise_method": "constant",
+        "denoise_channels": "0",
+        "tp_range": "1-3",
+        "denoise_eval_mode": "3d",
+        "const_ch0_raw_max": 200,
+        "const_ch0_out_min": 0.05,
+        "const_ch0_out_max": 1.5,
+        "cp3_env_type": "conda",
+    }
+    exit_code, _ = denoise_parallel.denoise_cp3_parallel(
+        raw_path=str(input_dir), output_dir=str(tmp_path / "out"), params=params, scene_idx=0, gpu_devices=[0]
+    )
+    assert exit_code == 0
+    assert (captured["tp_start"], captured["tp_end"], captured["forward_tp_range"]) == (0, 2, True)
+
+
+@pytest.mark.unit
+def test_an_nd2_batch_with_no_range_forwards_no_window(tmp_path, monkeypatch):
+    exit_code, calls = _manifest_run(tmp_path, monkeypatch, {"a.nd2": [1, 2], "b.nd2": [1, 2]})
+    assert exit_code == 0 and len(calls) == 1
+    assert calls[0]["forward_tp_range"] is False
+
+
+@pytest.mark.unit
+def test_an_nd2_batch_with_a_range_forwards_that_window(tmp_path, monkeypatch):
+    exit_code, calls = _manifest_run(tmp_path, monkeypatch, {"a.nd2": [1, 2, 3], "b.nd2": [1, 2, 3]}, "2-3")
+    assert exit_code == 0 and len(calls) == 1
+    assert (calls[0]["tp_start"], calls[0]["tp_end"], calls[0]["forward_tp_range"]) == (2, 3, True)

@@ -53,23 +53,6 @@ def review_app():
 
 
 @pytest.fixture
-def qapp():
-    pytest.importorskip(
-        "qtpy.QtWidgets",
-        reason="no Qt binding installed",
-        # qtpy raises QtBindingsNotFoundError: an ImportError but NOT a
-        # ModuleNotFoundError, so the default exc_type does not catch it.
-        exc_type=ImportError,
-    )
-    from qtpy.QtWidgets import QApplication
-
-    app = QApplication.instance()
-    if app is None:
-        app = QApplication([])
-    return app
-
-
-@pytest.fixture
 def export(tmp_path):
     """A real 2x2 export plus the annotation set it came from."""
     mask = np.zeros((3, 24, 24), dtype=np.int32)

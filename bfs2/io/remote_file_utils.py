@@ -651,6 +651,168 @@ def _s3_storage_options() -> dict[str, Any]:
     return {} if has_creds else {"anon": True}
 
 
+# Presigned-URL lifetime for s3:// CZI reads (#591). libCZI streams only local
+# paths and http(s), so an s3:// CZI is handed to it as a presigned https URL.
+# The URL is minted with this TTL and reused by later opens of the same object
+# for at most _PRESIGN_REUSE_S, so every reader opened from it has at least
+# TTL - REUSE (6 h) of validity left for its own reads. Each CZIReader re-reads
+# this cache when it opens, and extraction and OME-Zarr conversion open one per
+# z-stack, so a batch that runs longer than the TTL keeps getting fresh URLs.
+# Temporary (STS) credentials invalidate the URL when their session ends,
+# whatever the TTL says, so those URLs are reused for a much shorter window and
+# re-signed from the refreshed credentials.
+_PRESIGN_TTL_S = 12 * 3600
+_PRESIGN_REUSE_S = _PRESIGN_TTL_S // 2
+_PRESIGN_REUSE_TEMPORARY_CREDS_S = 5 * 60
+_presigned_urls: dict[str, tuple[str, float]] = {}
+_bucket_regions: dict[str, str] = {}
+_presign_lock = threading.Lock()
+
+
+class _DropSigningDebug(logging.Filter):
+    """Drop botocore.auth DEBUG records, which print the signature and credential.
+
+    ``botocore.auth`` logs the canonical request, string-to-sign and final
+    signature at DEBUG while presigning, so any process with the root logger at
+    DEBUG would write a working presigned URL's credentials to its log.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.levelno > logging.DEBUG
+
+
+_SIGNING_LOG_FILTER = _DropSigningDebug()
+
+
+def _split_s3_url(url: str) -> tuple[str, str]:
+    """``s3://bucket/key`` -> ``("bucket", "key")``; raises ``ValueError`` if either is missing."""
+    bucket, _, key = url[len("s3://") :].partition("/")
+    if not bucket or not key:
+        raise ValueError(f"Expected s3://<bucket>/<key>, got {url!r}")
+    return bucket, key
+
+
+def _s3_bucket_region(bucket: str) -> str:
+    """The bucket's region, from S3's ``x-amz-bucket-region`` header.
+
+    A SigV4 signature names a region, and a URL signed for the wrong one is
+    refused, so a client with no configured region cannot simply sign for
+    us-east-1. S3 returns the header on a bucket HEAD whatever the caller's
+    access (200, 301 and 403 all carry it), so one anonymous request answers it.
+    Falls back to us-east-1 when the request fails or the response carries no
+    header (a proxy page, a missing bucket); the read then reports the real
+    error. Only a region S3 actually named is cached: caching the fallback would
+    pin one transient failure's guess for the life of the process.
+    """
+    with _presign_lock:
+        cached = _bucket_regions.get(bucket)
+    if cached:
+        return cached
+    try:
+        resp = requests.head(f"https://s3.amazonaws.com/{bucket}", timeout=10)
+    except requests.RequestException as exc:
+        logger.debug(f"Could not look up the region of s3 bucket {bucket}: {type(exc).__name__}")
+        return "us-east-1"
+    region = resp.headers.get("x-amz-bucket-region")
+    if not region:
+        logger.debug(f"S3 named no region for bucket {bucket} (HTTP {resp.status_code}); assuming us-east-1")
+        return "us-east-1"
+    with _presign_lock:
+        _bucket_regions[bucket] = region
+    return region
+
+
+def presign_s3_url(url: str) -> str:
+    """An https URL for ``s3://bucket/key`` that libCZI's curl stream can read.
+
+    Credentials come from the same place s3fs's do (:func:`_s3_storage_options`):
+    the standard AWS chain when any is configured, otherwise the object is
+    read anonymously, through a plain unsigned https URL. ``AWS_ENDPOINT_URL``
+    and a configured region are honoured by botocore itself.
+
+    The returned URL carries credentials in its query string. Never log it, print
+    it, or put it in an exception message — use the ``s3://`` form for anything
+    a user can see.
+
+    Raises:
+        ImportError: botocore is not installed (it arrives with s3fs).
+        ValueError: ``url`` is not ``s3://<bucket>/<key>``.
+    """
+    import os
+    import time
+
+    bucket, key = _split_s3_url(url)
+    now = time.monotonic()
+    with _presign_lock:
+        cached = _presigned_urls.get(url)
+    if cached and now < cached[1]:
+        return cached[0]
+
+    try:
+        import botocore.session
+        from botocore import UNSIGNED
+        from botocore.config import Config
+    except ModuleNotFoundError as exc:
+        raise ImportError(
+            "Reading an s3:// CZI needs botocore (installed with s3fs) to presign the object "
+            "for libCZI. Install it with: pip install s3fs"
+        ) from exc
+
+    signing_logger = logging.getLogger("botocore.auth")
+    if _SIGNING_LOG_FILTER not in signing_logger.filters:
+        signing_logger.addFilter(_SIGNING_LOG_FILTER)
+
+    session = botocore.session.get_session()
+    anonymous = bool(_s3_storage_options().get("anon"))
+    region = session.get_config_variable("region")
+    if not region:
+        custom_endpoint = os.environ.get("AWS_ENDPOINT_URL_S3") or os.environ.get("AWS_ENDPOINT_URL")
+        region = "us-east-1" if custom_endpoint else _s3_bucket_region(bucket)
+    signature = UNSIGNED if anonymous else "s3v4"
+    client = session.create_client("s3", region_name=region, config=Config(signature_version=signature))
+    signed = client.generate_presigned_url(
+        "get_object", Params={"Bucket": bucket, "Key": key}, ExpiresIn=_PRESIGN_TTL_S
+    )
+
+    reuse_s = _PRESIGN_REUSE_S
+    if not anonymous:
+        creds = session.get_credentials()
+        if creds is not None and creds.get_frozen_credentials().token:
+            reuse_s = _PRESIGN_REUSE_TEMPORARY_CREDS_S
+    with _presign_lock:
+        _presigned_urls[url] = (signed, now + reuse_s)
+    logger.debug(
+        f"Presigned {url} for libCZI ({'anonymous' if anonymous else 'signed'}, region {region}, "
+        f"valid {_PRESIGN_TTL_S // 3600} h)"
+    )
+    return signed
+
+
+def czi_stream_url(path: str) -> str:
+    """The location libCZI should open for ``path``: a presigned https URL for ``s3://``, else ``path``.
+
+    Only call this at the reader boundary, and keep ``path`` for logs, errors and
+    cache keys — the translated URL may carry credentials.
+    """
+    return presign_s3_url(path) if str(path).startswith("s3://") else path
+
+
+def redact_url(text: str, url: str, shown_as: str) -> str:
+    """``text`` with ``url`` (and its query string on its own) replaced by ``shown_as``.
+
+    For scrubbing a presigned URL out of a third-party error message before it is
+    re-raised or logged. The query string is replaced separately in case the
+    message quotes the URL re-encoded or in pieces.
+    """
+    from urllib.parse import urlsplit
+
+    if url == shown_as:
+        return text
+    text = text.replace(url, shown_as)
+    query = urlsplit(url).query
+    return text.replace(query, "<redacted>") if query else text
+
+
 def open_remote_binary(url: str, block_size: int) -> Any:
     """A seekable binary handle on a remote file, fetched in ``block_size`` byte ranges.
 
@@ -670,10 +832,11 @@ def czi_url_needs_bioio_plugin(path: str) -> bool:
 
     libCZI's curl stream handles ``http(s)`` (and local paths), which is what
     :class:`bfs2.io.czi_reader.CZIReader` uses — no plugin, no GPL dependency.
-    Every other remote scheme (``s3://``, ``gs://``) it cannot stream at all,
-    so those need the opt-in extra. See #591.
+    ``s3://`` reaches it too, presigned to https by :func:`czi_stream_url`
+    (#591). Every other remote scheme (``gs://``, ``az://``) it cannot stream,
+    so those need the opt-in extra.
     """
-    return is_url_path(path) and not str(path).startswith(("http://", "https://"))
+    return is_url_path(path) and not str(path).startswith(("http://", "https://", "s3://"))
 
 
 def get_remote_path_and_kwargs(path: str) -> tuple[str, dict[str, Any]]:
@@ -712,25 +875,25 @@ def get_remote_path_and_kwargs(path: str) -> tuple[str, dict[str, Any]]:
             if exc.name != "bioio_czi":
                 raise
             # Split the guidance by scheme. libCZI streams local paths and
-            # http(s) only, so for http(s) there IS a supported plugin-free
-            # route — CZIReader — and telling the user to install GPL code
-            # would be wrong. Reaching here on an http(s) URL means a caller
-            # routed a CZI to BioImage instead, which is the bug to report.
-            # For s3://, gs:// and friends libCZI cannot stream at all, so the
-            # extra genuinely is the only option (see #591).
+            # http(s), and s3:// is presigned to https for it, so for those
+            # there IS a supported plugin-free route — CZIReader — and telling
+            # the user to install GPL code would be wrong. Reaching here on one
+            # means a caller routed a CZI to BioImage instead, which is the bug
+            # to report. For gs:// and friends libCZI cannot stream at all, so
+            # the extra genuinely is the only option (see #591).
             if czi_url_needs_bioio_plugin(path):
                 raise ImportError(
                     "Reading a CZI from this URL scheme requires the optional 'czi' extra, "
                     "which is not installed. Install it with: pip install 'bioio-czi>=2.6'\n"
                     "(bioio-czi is opt-in because it is GPL-3.0 licensed. libCZI streams only "
-                    "local paths and http(s) URLs, so this scheme has no plugin-free route; a "
-                    "presigned https:// URL for the same object does. See docs/installation.md, "
+                    "local paths, http(s) and s3:// URLs, so this scheme has no plugin-free route; "
+                    "an https:// URL for the same object does. See docs/installation.md, "
                     "'Optional: Zeiss CZI plugin support'.)"
                 ) from exc
             raise ImportError(
-                "This http(s) CZI was routed to BioImage, which needs the GPL-3.0 'czi' extra. "
+                "This CZI URL was routed to BioImage, which needs the GPL-3.0 'czi' extra. "
                 "It should be read with bfs2.io.czi_reader.CZIReader instead, which streams "
-                "http(s) through pylibczirw and needs no extra — every CZI path in bfs2/ uses "
+                "http(s) and s3:// through pylibczirw and needs no extra — every CZI path in bfs2/ uses "
                 "it. Installing bioio-czi would mask the real problem, which is the caller "
                 "choosing BioImage for a CZI."
             ) from exc

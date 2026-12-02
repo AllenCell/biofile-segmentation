@@ -423,6 +423,7 @@ def calculate_test_crop_coords(
     # over-extend. Computed BEFORE the BR rescale/clip so bright-object saturation doesn't
     # shift the robust threshold and drop dim deep objects. Overrides the detector Z bounds.
     obj_z_bounds = None
+    obj_stats: dict = {}
     if str(roi_params.get("crop_z_obj_count", "true")).lower() in ("true", "1", "yes"):
         from bfs2.segmentation.roi_detection import _object_count_z_bounds
 
@@ -436,6 +437,7 @@ def calculate_test_crop_coords(
             diag_tag=obj_diag_tag,
             diag_dir=crop_diag_dir(roi_params),
             min_count_frac=float(roi_params.get("crop_z_obj_min_count_frac", 0.10)),
+            out_stats=obj_stats,
         )
         _gpu_illegal_addr_probe("object_count_z_bounds", use_gpu)
 
@@ -443,6 +445,7 @@ def calculate_test_crop_coords(
     # which can blow the percentile XY ROI up to the full frame (8806-type). The full-frame retry
     # after detect_roi re-detects on this original with the robust threshold.
     roi_volume_orig = roi_volume
+    z_extra_orig = list(z_extra_volumes or [])
 
     # Rescale BR-subtracted values to full dynamic range for better XY ROI detection.
     # After BR subtraction, signal range is very narrow (e.g., 0-73 in uint16),
@@ -574,6 +577,43 @@ def calculate_test_crop_coords(
             f"(detector had Y[{roi[2]}:{roi[3]}] X[{roi[4]}:{roi[5]}])"
         )
         roi = (roi[0], roi[1], xy_box[0], xy_box[1], xy_box[2], xy_box[3])
+
+    # Granular-scatter fallback (issue #540). When the compact-object count covers the WHOLE stack
+    # it has found no boundary, and on plates like 3500008806 that is because the far side's
+    # out-of-focus glow breaks into thousands of compact noise components on every slice. Trim
+    # only a long run of end slices that the object count calls occupied but that hold no
+    # persistent nucleus-scale band-pass blob inside the XY box (see _bandpass_blob_z_bounds).
+    # Every plate whose object-count extent already ends inside the stack is unchanged.
+    # Skipped for XY-only crops, which keep the full volume Z range regardless of the extent.
+    if (
+        not crop_xy_only
+        and obj_z_bounds is not None
+        and obj_z_bounds[0] == 0
+        and obj_z_bounds[1] == roi_volume.shape[0]
+        and "counts" in obj_stats
+        and str(roi_params.get("crop_z_scatter_fallback", "true")).lower() in ("true", "1", "yes")
+    ):
+        from bfs2.segmentation.roi_detection import _bandpass_blob_z_bounds
+
+        y0, y1, x0, x1 = roi[2], roi[3], roi[4], roi[5]
+        try:
+            blob_z = _bandpass_blob_z_bounds(
+                [v[:, y0:y1, x0:x1] for v in [roi_volume_orig, *z_extra_orig]],
+                use_gpu,
+                obj_stats["counts"],
+                int(obj_stats["level"]),
+                pad=int(roi_params.get("crop_z_obj_pad", 4)),
+                min_trim=int(roi_params.get("crop_z_scatter_min_trim", 10)),
+            )
+        except Exception as exc:  # noqa: BLE001 — best-effort; keep the object-count extent on failure
+            logger.warning(f"Band-pass blob Z fallback failed ({exc}); keeping the full-stack object-count extent")
+            blob_z = None
+        _gpu_illegal_addr_probe("bandpass_blob_z_bounds", use_gpu)
+        if blob_z is not None:
+            logger.info(
+                f"Object-count Z-extent was the full stack; band-pass blob fallback -> Z[{blob_z[0]}:{blob_z[1]}]"
+            )
+            obj_z_bounds = blob_z
 
     # Override the detector's Z bounds with the object-count Z-extent (computed on the
     # original volumes, before the rescale). Keeps the detector's XY bounds.
