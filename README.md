@@ -44,16 +44,25 @@ Download the BFS2 installer — no Python, Git, or command line experience neede
 #### Windows Installation
 
 1. **Download** `BFS2-Installer.exe` from the link above
-2. **Double-click** `BFS2-Installer.exe` to launch the graphical installer
-   - Windows may show a SmartScreen warning since the app is unsigned — click **"More info"** then **"Run anyway"**
-3. **Configure your options** in the installer window:
+2. **Unblock it if the build is unsigned** — Windows tags every download with mark-of-the-web, and for an unsigned binary SmartScreen blocks the launch. Double-clicking a blocked file does **nothing at all** (no window, no error), so check and unblock first:
+   ```powershell
+   # Signed? Status "Valid" means you can skip the next step.
+   Get-AuthenticodeSignature "$HOME\Downloads\BFS2-Installer.exe" | Select-Object Status, SignerCertificate
+   ```
+   ```powershell
+   Unblock-File "$HOME\Downloads\BFS2-Installer.exe"
+   ```
+   or right-click → **Properties** → tick **Unblock** → **OK**. While builds are unsigned this is needed for every new download, since mark-of-the-web travels with the file. See [docs/code-signing.md](docs/code-signing.md).
+3. **Double-click** `BFS2-Installer.exe` to launch the graphical installer
+   - If SmartScreen still warns, click **"More info"** then **"Run anyway"**
+4. **Configure your options** in the installer window:
    - **Install directory**: Where BFS2 will be installed (default: `C:\Users\<you>\BFS2`)
    - **Python version**: 3.13 (recommended)
    - **GPU support**: Check if you have an NVIDIA GPU with CUDA (6GB+ VRAM recommended)
    - **CP3 denoising**: Check to install the Cellpose 3 denoising environment (optional)
    - **Dev tools**: Check if you plan to develop/contribute to BFS2
-4. **Click "Install"** and wait for the process to complete (5-15 minutes depending on options)
-5. **Launch BFS2** by double-clicking the generated `bfs2-ui.bat` script in your install directory
+5. **Click "Install"** and wait for the process to complete (5-15 minutes depending on options)
+6. **Launch BFS2** by double-clicking the generated `bfs2-ui.bat` script in your install directory
 
 **CLI mode** (for automated/headless installs):
 ```powershell
@@ -140,8 +149,8 @@ End-to-end walkthroughs of every primary BFS2 workflow — pick one and follow i
 | 40x 3D spinning-disk confocal — segmentation and tracking | [view](docs/workflows/training/40x-spinning-disk-seg-track.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/40x-spinning-disk-seg-track.html) |
 | Cell mitotic classification | [view](docs/workflows/training/mitotic-classification.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/mitotic-classification.html) |
 | Zeiss 20x label-free — segmentation, cell count, 3D epithelium thickness | [view](docs/workflows/training/zeiss-20x-labelfree-epithelium.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/zeiss-20x-labelfree-epithelium.html) |
-| Label-free fine-tune — nuclei (ANM) | [view](docs/workflows/training/labelfree-finetune-nuclei.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-nuclei.html) |
-| Label-free fine-tune — cell / membrane (ACM v2) | [view](docs/workflows/training/labelfree-finetune-cell.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-cell.html) |
+| Label-free fine-tune — nuclei | [view](docs/workflows/training/labelfree-finetune-nuclei.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-nuclei.html) |
+| Label-free fine-tune — cell / membrane | [view](docs/workflows/training/labelfree-finetune-cell.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-cell.html) |
 | Lattice light sheet — segmentation and tracking | [view](docs/workflows/training/lls-seg-track.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/lls-seg-track.html) |
 | 3D fixed-cell immunostain analysis | [view](docs/workflows/training/fixed-cell-immunostain.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/fixed-cell-immunostain.html) |
 | 3D segmentation and cell sorting plugin | [view](docs/workflows/training/seg-cell-sorting-plugin.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/seg-cell-sorting-plugin.html) |

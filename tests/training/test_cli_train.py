@@ -138,6 +138,28 @@ def test_cli_train_labelfree_rejects_bad_aug_gamma(tmp_path):
 
 
 @pytest.mark.unit
+def test_cli_train_labelfree_accepts_fire_parsed_tuples(tmp_path):
+    """A bare ``--aug-gamma 0.9,1.5`` / ``--roi-size 64,160,160`` reaches the command as a tuple.
+
+    Fire literal-parses comma values before the command sees them; the recipe writer emits
+    exactly that bare form in run.sh, so it must not be rejected as ``"(0.9"``.
+    """
+    data = tmp_path / "data"
+    _make_labelfree_dataset(data)
+
+    rc = BFS2CLI().train_labelfree(
+        dataset_dirs=str(data),
+        init="scratch",
+        output_dir=str(tmp_path / "out"),
+        aug_gamma=(0.9, 1.5),
+        roi_size=(16, 64, 64),
+        seg_eval=False,
+        dry_run=True,
+    )
+    assert rc == 0
+
+
+@pytest.mark.unit
 def test_cli_train_requires_dataset_dirs(tmp_path):
     """Test that an empty dataset_dirs exits with an error."""
     with pytest.raises(SystemExit):

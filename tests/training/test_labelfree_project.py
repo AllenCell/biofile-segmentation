@@ -9,6 +9,7 @@ import tifffile
 from bfs2.training.labelfree_project import (
     _resolve_existing_model,
     _wslify,
+    cellpose_eval_kwargs,
     discover_pairs,
     discover_project_pairs,
     discover_seg_eval_config,
@@ -197,6 +198,7 @@ def test_discover_seg_eval_config_reads_models_and_anisotropy(tmp_path):
         ("seg_model_nuc", str(nuc)),
         ("seg_model_cyto", "/missing/cyto.ckpt"),
         ("voxel_z_um", "0.5"),
+        ("voxel_xy_um", "0.325"),
         ("seg_anisotropy_override", "true"),
         ("seg_anisotropy_override_value", "1.0"),
         ("anisotropy_ratio", "3.08"),
@@ -210,6 +212,7 @@ def test_discover_seg_eval_config_reads_models_and_anisotropy(tmp_path):
     assert cfg.nuclei_model == nuc
     assert cfg.cell_model is None  # missing path -> None
     assert cfg.voxel_z_um == 0.5
+    assert cfg.voxel_xy_um == 0.325  # feeds the physical-unit shape metrics, not a hardcoded 0.15
     assert cfg.anisotropy == 1.0  # override on -> uses override value, not anisotropy_ratio
     assert cfg.nuclei_min_size == 1000 and cfg.cell_min_size == 2000
 
@@ -226,3 +229,57 @@ def test_discover_seg_eval_config_anisotropy_ratio_when_no_override(tmp_path):
     cfg = discover_seg_eval_config(tmp_path)
     assert cfg.anisotropy == 3.08
     assert cfg.voxel_z_um == 1.0  # default when absent
+    assert cfg.voxel_xy_um == 0.15
+
+
+@pytest.mark.unit
+def test_discover_seg_eval_config_mirrors_the_segment_stage_recipe(tmp_path):
+    """The gold masks were made at seg_downsample with the project's Cellpose thresholds; the
+    eval must segment the prediction with the SAME recipe, not the wrapper defaults."""
+    (tmp_path / "configs").mkdir()
+    rows = [
+        ("seg_downsample", "2"),
+        ("seg_use_bfloat16", "True"),
+        ("seg_use_tensorrt", "true"),
+        ("seg_batch_size", "16"),
+        ("seg_nuclei_cellprob_threshold", "-3.0"),
+        ("seg_nuclei_flow3d_smooth_z", "1.0"),
+        ("seg_nuclei_flow3d_smooth_xy", "0.0"),
+        ("seg_nuclei_niter", "1000"),
+        ("seg_nuclei_normalize", "true"),
+        ("seg_cell_flow_threshold", "0.4"),
+        ("seg_cell_flow3d_smooth_z", "2.0"),
+        ("seg_cell_flow3d_smooth_xy", "2.0"),
+    ]
+    body = "Parameter,Value,Stage,Description\n" + "".join(f"{k},{v},segment,desc\n" for k, v in rows)
+    (tmp_path / "configs" / "processing_parameters.csv").write_text(body)
+
+    cfg = discover_seg_eval_config(tmp_path)
+    assert cfg.downsample == 2
+    assert cfg.use_bfloat16 is True and cfg.use_tensorrt is True
+    assert cfg.nuclei_cellpose_kwargs == {
+        "flow_threshold": 0.0,
+        "cellprob_threshold": -3.0,
+        "flow3D_smooth": [1.0, 0.0, 0.0],  # unequal sigmas -> anisotropic [z, y, x]
+        "normalize": True,
+        "niter": 1000,
+        "batch_size": 16,
+    }
+    assert cfg.cell_cellpose_kwargs["flow_threshold"] == 0.4
+    assert cfg.cell_cellpose_kwargs["flow3D_smooth"] == 2.0  # equal sigmas -> one isotropic sigma
+    assert cfg.cell_cellpose_kwargs["cellprob_threshold"] == 0.0  # segment-stage default
+
+
+@pytest.mark.unit
+def test_cellpose_eval_kwargs_defaults_match_the_segment_stage():
+    """Absent or blank rows fall back to run_segmentation_pipeline's defaults."""
+    kw = cellpose_eval_kwargs({"seg_nuclei_flow3d_smooth_z": "", "seg_nuclei_flow3d_smooth_xy": "0"}, "nuclei")
+    assert kw == {
+        "flow_threshold": 0.0,
+        "cellprob_threshold": 0.0,
+        "flow3D_smooth": [3.0, 0.0, 0.0],  # z defaults to 3.0, xy to 0.0
+        "normalize": True,
+        "niter": 0,
+        "batch_size": 32,
+    }
+    assert cellpose_eval_kwargs({"seg_cell_flow3d_smooth_z": "0"}, "cell")["flow3D_smooth"] == 0

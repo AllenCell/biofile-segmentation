@@ -25,9 +25,10 @@ label-free inference orchestration is GPU-only and marked no-cover.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
@@ -421,25 +422,68 @@ def sibling_channel_path(path: Path, channel_index: int) -> Path:
     return path.with_name(new_name)
 
 
-def _segment_masks(
-    seg_model, volume, *, anisotropy, min_size, channel_axis=None, gpu_device=None
-):  # pragma: no cover - GPU
-    """Segment a ``(Z,Y,X)`` single-channel or ``(Z,C,Y,X)`` composite volume with a Cellpose model.
+def segment_downsampled(
+    volumes: Sequence[np.ndarray],
+    downsample: int,
+    segment: Callable[[list[np.ndarray]], np.ndarray],
+) -> np.ndarray:
+    """Run ``segment`` at the segment stage's working resolution and return full-resolution masks.
 
-    ``channel_axis=None`` for single-channel (nuclei); ``channel_axis=1`` for a 2-channel composite
-    (cell), matching how the segment stage runs cyto inference on ``create_composite_image`` output.
+    Each ``(Z,Y,X)`` volume is downsampled by ``downsample`` with the stage's own
+    ``resize_volume`` (edge-padded integer slicing), ``segment`` receives the downsampled list,
+    and its masks are upsampled back to the first volume's shape with ``upsample_masks``
+    (nearest-neighbour, label-preserving) -- the exact round trip that produced the gold masks.
+    ``downsample == 1`` is a plain pass-through.
+    """
+    from bfs2.segmentation.orchestrator import resize_volume, upsample_masks
+
+    full_shape = tuple(volumes[0].shape)
+    if downsample <= 1:
+        return np.asarray(segment(list(volumes)))
+    small = [resize_volume(np.asarray(v), downsample) for v in volumes]
+    masks = np.asarray(segment(small))
+    return np.asarray(upsample_masks(masks, full_shape, downsample))
+
+
+def _segment_masks(
+    seg_model,
+    volumes,
+    *,
+    anisotropy,
+    min_size,
+    downsample=1,
+    channel_axis=None,
+    gpu_device=None,
+    cellpose_kwargs=None,
+):  # pragma: no cover - GPU
+    """Segment one ``(Z,Y,X)`` volume (nuclei) or a ``[cyto, nuclei]`` pair (cell) with a Cellpose model.
+
+    Mirrors the segment stage: volumes are downsampled by ``downsample`` before inference and the
+    masks upsampled after; a pair is composited with ``create_composite_image`` (``channel_axis=1``)
+    the way cyto inference runs on the real channels; ``cellpose_kwargs`` carries the project's
+    thresholds / flow smoothing / niter / normalize / batch_size (see ``cellpose_eval_kwargs``).
     """
     from bfs2.segmentation.cellpose_wrapper import eval_3d_flows
 
-    masks, _flows, _styles = eval_3d_flows(
-        seg_model,
-        np.asarray(volume),
-        anisotropy=anisotropy,
-        min_size=min_size,
-        channel_axis=channel_axis,
-        gpu_device=gpu_device,
-    )
-    return np.asarray(masks)
+    def _run(small: list[np.ndarray]) -> np.ndarray:
+        if len(small) == 2:
+            from bfs2.segmentation.channel_utils import create_composite_image
+
+            volume = create_composite_image(small[1], small[0])  # (Z, 2, Y, X): cyto ch0, nuclei ch1
+        else:
+            volume = small[0]
+        masks, _flows, _styles = eval_3d_flows(
+            seg_model,
+            np.asarray(volume),
+            anisotropy=anisotropy,
+            min_size=min_size,
+            channel_axis=channel_axis,
+            gpu_device=gpu_device,
+            **(cellpose_kwargs or {}),
+        )
+        return np.asarray(masks)
+
+    return segment_downsampled(volumes, downsample, _run)
 
 
 def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cellpose + GPU
@@ -455,6 +499,7 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
     condition: str,
     voxel_z_um: float,
     compartment: str = "nuclei",
+    voxel_xy_um: float = 0.15,
     roi_size: tuple[int, int, int] | None = None,
     overlap: float = 0.25,
     sw_batch_size: int = 4,
@@ -474,7 +519,10 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
     class_lut: ObjectClassLut | None = None,
     skip_classes: set[str] | None = None,
     cell_composite: bool = False,
+    composite_required: bool = False,
     nuclei_channel_index: int = 1,
+    downsample: int = 1,
+    cellpose_kwargs: dict[str, Any] | None = None,
 ) -> LFSegEvalOutcome:
     """Synthesize nuclei from brightfield, segment, and benchmark vs ground-truth masks.
 
@@ -537,6 +585,7 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
     gt_list: list[np.ndarray] = []
     pred_mask_list: list[np.ndarray] = []
     per_object_frames: list[pd.DataFrame] = []
+    shape_rows_all: list[dict] = []
     eff_out_min, eff_out_max = out_min, out_max  # filled from the first volume if None
 
     try:
@@ -571,16 +620,15 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
             # Every write below is compressed: a sweep arm emits one prediction + one mask per
             # held-out stack and these were shipping raw (3.7 GB per arm). Measured on a
             # 274x621x724 stack: the uint16 prediction 246 -> 158 MB (1.6x) and the int32 mask
-            # 493 -> 1.9 MB (257x, it is mostly-zero label runs), both in ~0.2 s. zlib rather
-            # than zstd -- it beat zstd on the prediction (the file that dominates the total) and
-            # needs no imagecodecs, matching trainer.py's writer.
+            # 493 -> 1.9 MB (257x, it is mostly-zero label runs), both in ~0.2 s. zstd, which is
+            # what the downstream viewers and the F: archive expect (imagecodecs is installed).
             if save_predictions:
-                tifffile.imwrite(prediction_dir / f"{pair.stem}_pred_{compartment}.tif", pred_fl, compression="zlib")
+                tifffile.imwrite(prediction_dir / f"{pair.stem}_pred_{compartment}.tif", pred_fl, compression="zstd")
             if save_float32_predictions:
                 tifffile.imwrite(
                     prediction_dir / f"{pair.stem}_pred_{compartment}_float32.tif",
                     pred_float.astype(np.float32),
-                    compression="zlib",
+                    compression="zstd",
                 )
 
             # Cell gold masks were made from a 2-channel composite (real nuclei + real cyto), so
@@ -590,10 +638,19 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
             # label-free prediction (isolating what this model actually produces), matching the gold.
             use_composite = cell_composite and compartment == "cell"
             if use_composite:
-                from bfs2.segmentation.channel_utils import create_composite_image
-
                 nuclei_path = sibling_channel_path(pair.target_path, nuclei_channel_index)
                 if not nuclei_path.exists():
+                    if composite_required:
+                        # The Cellpose model was TensorRT-compiled for the 2-channel composite; a
+                        # 1-channel volume would fail with "Static dimension mismatch" and take the
+                        # whole eval down with it. Skip the pair instead.
+                        logger.warning(
+                            "Cell composite eval: no nuclei sibling %s for %s and the segmentation "
+                            "engine is fixed at two channels; skipping this volume.",
+                            nuclei_path.name,
+                            pair.stem,
+                        )
+                        continue
                     logger.warning(
                         "Cell composite eval: no nuclei sibling %s for %s; falling back to single-channel.",
                         nuclei_path.name,
@@ -602,24 +659,36 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
                     use_composite = False
             if use_composite:
                 nuclei_fl = _load_volume(nuclei_path).astype(pred_fl.dtype)
-                composite = create_composite_image(nuclei_fl, pred_fl)  # (Z, 2, Y, X): cyto ch0, nuclei ch1
                 pred_masks = _segment_masks(
                     seg_model,
-                    composite,
+                    [pred_fl, nuclei_fl],
                     anisotropy=anisotropy,
                     min_size=min_size,
+                    downsample=downsample,
                     channel_axis=1,
                     gpu_device=gpu_device,
+                    cellpose_kwargs=cellpose_kwargs,
                 )
             else:
                 pred_masks = _segment_masks(
-                    seg_model, pred_fl, anisotropy=anisotropy, min_size=min_size, gpu_device=gpu_device
+                    seg_model,
+                    [pred_fl],
+                    anisotropy=anisotropy,
+                    min_size=min_size,
+                    downsample=downsample,
+                    gpu_device=gpu_device,
+                    cellpose_kwargs=cellpose_kwargs,
                 )
             if save_masks:
+                # uint16, not int32: napari refuses int32 label layers, and no run here has come
+                # close to 65535 objects in one volume. Fall back to int32 only if one ever does,
+                # so a wrap can never silently renumber objects.
+                _m = np.asarray(pred_masks)
+                _dt = np.uint16 if int(_m.max(initial=0)) <= 65535 else np.int32
                 tifffile.imwrite(
                     prediction_dir / f"{pair.stem}_pred_{compartment}_masks.tif",
-                    pred_masks.astype(np.int32),
-                    compression="zlib",
+                    _m.astype(_dt),
+                    compression="zstd",
                 )
             gold_masks = _load_volume(gold_path).astype(np.int32)
             # Intrinsic contrast reference: the real fluorescence target.
@@ -627,6 +696,29 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
 
             gt_list.append(gold_masks)
             pred_mask_list.append(pred_masks)
+            # Size-unbiased SHAPE metrics. IoU cannot rank a model on mitotic morphology -- it is
+            # strongly size-biased and mitotic nuclei are small -- so elongation/solidity/surface
+            # distance are recorded per object here, from the same matched pairs the AP uses.
+            if class_lut is not None:
+                try:
+                    from bfs2.training.labelfree_shape_eval import shape_rows
+
+                    lut_for_stack = {
+                        int(lb): str(class_lut.lookup(pair.stem, int(lb)) or "")
+                        for lb in np.unique(gold_masks)
+                        if lb > 0
+                    }
+                    shape_rows_all.extend(
+                        shape_rows(
+                            gold_masks,
+                            pred_masks,
+                            {k: v for k, v in lut_for_stack.items() if v},
+                            (float(voxel_z_um), float(voxel_xy_um), float(voxel_xy_um)),
+                            volume=pair.stem,
+                        )
+                    )
+                except Exception as e:  # noqa: BLE001 - shape metrics must never fail the eval
+                    logger.warning("Shape metrics failed for %s (%s); accuracy outputs unaffected.", pair.stem, e)
             per_object_frames.append(
                 per_object_eval(
                     gold_masks,
@@ -735,6 +827,26 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
                 ),
                 output_root / "accuracy_vs_depth_and_cnr_by_class.csv",
             )
+
+    if shape_rows_all:
+        try:
+            from bfs2.training.labelfree_shape_eval import plot_shape, summarize
+
+            pd.DataFrame(shape_rows_all).to_csv(output_root / "shape_per_object.csv", index=False, lineterminator="\n")
+            summary = summarize(shape_rows_all)
+            if not summary.empty:
+                summary.to_csv(output_root / "shape_metrics.csv", index=False, lineterminator="\n")
+                rec = summary.get("elongation_recovery_pct")
+                if rec is not None and len(rec):
+                    logger.info(
+                        "Shape: elongation recovery %.1f%% (100%% = matches gold mitotic, 0%% = interphase-shaped)",
+                        float(rec.iloc[0]),
+                    )
+                sp = plot_shape(summary, output_root / "shape_by_class.png")
+                if sp:
+                    outcome.plots.append(sp)
+        except Exception as e:  # noqa: BLE001 - never let shape reporting fail the eval
+            logger.warning("Shape summary failed (%s); accuracy outputs unaffected.", e)
 
     iou_plot = _plot_accuracy_vs_iou(ap_by_threshold, output_root / "accuracy_vs_iou.png", model_name, condition)
     if iou_plot:
@@ -859,6 +971,41 @@ def run_training_seg_eval(
             gpu=request.use_gpu,
             pretrained_model=str(seg_model_path),
             device=make_torch_device(request.gpu_device, use_gpu=request.use_gpu),
+            use_bfloat16=cfg.use_bfloat16,
+        )
+        # The engine's channel count is fixed at compile time, so it must follow what the eval
+        # will actually feed: the 2-channel composite only when the cell eval composites.
+        use_cell_composite = request.compartment == "cell" and bool(getattr(request, "seg_eval_cell_composite", True))
+        trt_in_channels: int | None = None
+        if cfg.use_tensorrt and request.use_gpu:
+            # Same engine cache the segment stage uses for a custom model (next to its weights),
+            # so an engine built by either is reused by the other. compile_model_trt returns the
+            # PyTorch model untouched when TensorRT is not installed or the build fails.
+            from bfs2.segmentation.orchestrator import _extract_model_name, _trt_in_channels
+            from bfs2.segmentation.trt_compile import TRTEngineModule, compile_model_trt
+
+            cp_kwargs = cfg.cell_cellpose_kwargs if request.compartment == "cell" else cfg.nuclei_cellpose_kwargs
+            trt_in_channels = _trt_in_channels(
+                "cyto" if use_cell_composite else "nuclei", getattr(seg_model, "backbone", None)
+            )
+            seg_model = compile_model_trt(
+                seg_model,
+                cache_dir=Path(seg_model_path).parent / ".trt_cache",
+                device_id=request.gpu_device,
+                use_bfloat16=cfg.use_bfloat16,
+                batch_size=int(cp_kwargs.get("batch_size", 32)),
+                model_name=_extract_model_name(str(seg_model_path)),
+                in_channels=trt_in_channels,
+            )
+            if not isinstance(getattr(seg_model, "net", None), TRTEngineModule):
+                trt_in_channels = None  # fell back to PyTorch, which takes either channel count
+        log.info(
+            "Seg-eval Cellpose recipe (from %s): downsample=%dx bf16=%s tensorrt=%s %s",
+            project_dir,
+            cfg.downsample,
+            cfg.use_bfloat16,
+            cfg.use_tensorrt,
+            cfg.cell_cellpose_kwargs if request.compartment == "cell" else cfg.nuclei_cellpose_kwargs,
         )
         condition = request.fl_source  # preserve the actual source label (raw / preprocessed / folder)
 
@@ -914,6 +1061,7 @@ def run_training_seg_eval(
             condition=condition,
             voxel_z_um=cfg.voxel_z_um,
             compartment=request.compartment,
+            voxel_xy_um=cfg.voxel_xy_um,
             roi_size=request.roi_size or None,
             overlap=request.overlap,
             sw_batch_size=request.sw_batch_size,
@@ -929,8 +1077,11 @@ def run_training_seg_eval(
             out_min_mode_offset_bins=request.seg_eval_out_min_mode_offset_bins,
             class_lut=class_lut,
             skip_classes=skip_classes,
-            cell_composite=getattr(request, "seg_eval_cell_composite", True),
+            cell_composite=use_cell_composite,
+            composite_required=trt_in_channels == 2,
             nuclei_channel_index=cfg.nuclei_channel_index,
+            downsample=cfg.downsample,
+            cellpose_kwargs=cfg.cell_cellpose_kwargs if request.compartment == "cell" else cfg.nuclei_cellpose_kwargs,
         )
         for key, path in (
             ("accuracy_vs_iou", outcome.accuracy_vs_iou_csv),

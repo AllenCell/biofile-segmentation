@@ -83,6 +83,44 @@ Download and run the BFS2 installer — no Python, Git, or command line experien
 | **Windows** | [BFS2-Installer.exe](https://github.com/AllenCell/biofile-segmentation/releases/latest/download/BFS2-Installer.exe) |
 | **Linux** | [BFS2-Installer](https://github.com/AllenCell/biofile-segmentation/releases/latest/download/BFS2-Installer) |
 
+> ### Windows: unblock the download if the build is unsigned
+>
+> Windows tags every download with **mark-of-the-web**. For a binary that is not
+> code-signed, SmartScreen then blocks the launch — and double-clicking it does
+> **nothing at all**, no window and no error dialog, because Explorer swallows the
+> error code SmartScreen returns.
+>
+> Check whether this build is signed:
+>
+> ```powershell
+> Get-AuthenticodeSignature "$HOME\Downloads\BFS2-Installer.exe" |
+>   Select-Object Status, SignerCertificate
+> ```
+>
+> Act on the `Status` it reports:
+>
+> - **`NotSigned`** — expected while builds are unsigned. Unblock it:
+>
+>   ```powershell
+>   Unblock-File "$HOME\Downloads\BFS2-Installer.exe"
+>   ```
+>
+> - **`Valid`** — run it directly. Note this only means the signature is intact and
+>   matches the file; it is not by itself proof that the certificate is trusted here.
+> - **`HashMismatch`, `NotTrusted`, `UnknownError`, `NotSupportedFileFormat`,
+>   `Incompatible`** — do **not** unblock. `Unblock-File` only strips
+>   `Zone.Identifier`; it cannot repair a signature or establish trust. Re-download
+>   from the release page, and if the status persists, stop and investigate.
+>
+> or right-click the file → **Properties** → tick **Unblock** → **OK**. Then run it
+> normally. If SmartScreen still shows a warning, click **More info** → **Run anyway**.
+>
+> While builds are unsigned this recurs for **every new build** you download —
+> mark-of-the-web travels with the file. See
+> [Code Signing and SmartScreen](code-signing.md) for the diagnosis steps,
+> and for what to check if unblocking does not help (an enterprise WDAC/AppLocker
+> policy behaves differently).
+
 The installer provides a GUI where you choose:
 - **Install location**
 - **Python version** (3.13 recommended, or 3.14 / 3.14t)

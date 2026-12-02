@@ -40,6 +40,208 @@ So "make the boundaries tighter" is mostly a question of **edge-aware loss** + *
 - With `--seg-eval`, an **instance-level** accuracy report on the held-out volumes (`accuracy_vs_iou.csv`, depth/CNR) — the numbers that actually predict tracking/segmentation quality.
 - A head-to-head **raw vs preprocessed** comparison telling you whether z-attenuation is a training-data or a preprocessing-pipeline property for your scope.
 
+<a id="best-result"></a>
+
+## Best result — `n_l1gb_nogate`
+
+The winning nuclei arm of the 2026-08 sweep. Every number below is from its own
+`training_report.json` / `accuracy_vs_iou.csv`, scored on a **pinned 4-volume holdout** at
+`--seg-eval-out-max-percentile 99.5`.
+
+| AP@0.5 | AP@0.75 | mAP 0.5:0.9 | detected | mean IoU | Pearson | SSIM | PSNR |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **0.7286** | **0.4879** | **0.4693** | 79.6% | 0.6578 | **0.8426** | 0.7085 | 27.36 |
+
+15 training stacks · 301,400 crops total (271,260 at plateau) · best test loss at **epoch 90 of
+100** · 3.7 h on one GPU.
+
+> ⚠️ Those are **holdout aggregates, and one hard specimen supplies 64% of the objects**. On the
+> three representative stacks the same model reaches **R@0.5 0.886 / R@0.75 0.709 / mean IoU
+> 0.7299** — see [read every aggregate per-stack](#read-every-aggregate-on-this-page-per-stack-one-specimen-supplies-64-of-the-holdout).
+
+<a id="read-every-aggregate-on-this-page-per-stack-one-specimen-supplies-64-of-the-holdout"></a>
+
+### ⚠️ Read every aggregate on this page per-stack — one specimen supplies 64% of the holdout
+
+The four pinned holdout volumes are wildly unequal in object count, and the largest is also the
+hardest. `002_3500008807_20260616_B2-2_S0` contributes **657 of 1,025 objects (64%)**, so it
+outvotes the other three combined 2:1 and effectively *is* the benchmark.
+
+Per-stack recall for the best arm (`n_l1gb_nogate`):
+
+| holdout stack | n | % of eval | R@0.5 | R@0.75 | mean IoU | median z | max z |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `002_3500008807_B2-2` | **657** | **64.1%** | 0.746 | **0.382** | 0.6174 | 61.2 µm | 127.2 µm |
+| `3500008816_B2_1` | 188 | 18.3% | 0.846 | 0.617 | 0.6936 | 49.9 µm | 103.2 µm |
+| `004_3500008811_B2_4` | 95 | 9.3% | **0.968** | **0.821** | **0.7775** | 36.9 µm | 69.7 µm |
+| `002_3500008817_B2_2` | 85 | 8.3% | 0.882 | 0.788 | 0.7570 | 31.0 µm | 66.0 µm |
+
+**The aggregate understates the model by a wide margin:**
+
+| | n | R@0.5 | R@0.75 | mean IoU |
+| --- | --- | --- | --- | --- |
+| all four *(what the tables on this page report)* | 1,025 | 0.796 | **0.500** | 0.6578 |
+| **excluding `8807_B2-2`** | 368 | 0.886 | **0.709** | 0.7299 |
+| `8807_B2-2` alone | 657 | 0.746 | 0.382 | 0.6174 |
+
+On the three clean stacks the same model reaches **R@0.75 0.709** against the published 0.500 —
+**42% higher** — and on `8811_B2_4` it reaches **R@0.5 0.968 / R@0.75 0.821 / mean IoU 0.778**.
+
+**That volume is a multi-layered lumenoid**, and the three things that make it hard are confounded
+with each other: the stacked layers scatter heavily toward the top of the stack, it is the deepest
+sample (median object at 61 µm against 31–37 µm for the easy pair, reaching 127 µm), and its gold
+masks fragment worst past 80 µm — so an unknown part of its low score is the
+[reference degrading](#the-roll-off-past-80-m-is-largely-a-ground-truth-artefact-do-not-quote-it-as-model-accuracy)
+rather than the model failing.
+
+**The training set carries the same bias.** The `3500008807` lumenoids are 4 of 15 training stacks
+(27%) but **40% of the tiles actually trained on** (1,168 of 2,952), because a multi-layered sample
+is taller and yields more crops. So the model spends a disproportionate share of its budget fitting
+the hardest, most-scattered material — which is defensible for robustness, but means both the training
+mix and the eval mix are skewed toward the tallest, most-scattering specimens. Every stack in
+this dataset is a 3D spheroid/lumenoid culture — there are no monolayers — so "representative"
+here means the shallower spheroids (objects to ~70 µm), not a flat culture.
+
+**What this does and does not change.** The shift is nearly uniform — every arm gains **+0.20 to
++0.22** R@0.75 when the stack is dropped — so the **rankings and every A/B conclusion on this page
+still hold**. What changes is the absolute level: quote 0.709, not 0.500, as this model's recall on
+representative material, and always say which stacks a number covers. Full per-stack numbers for
+every arm are in `PER_STACK_RESULTS.csv`.
+
+> **For your own sweeps:** pin the holdout by *object count*, not by volume count. Four volumes
+> sounds balanced and was not — a 657-object specimen and an 85-object one carry the same nominal
+> weight while differing 8x in influence. Report per-stack alongside the aggregate, or one hard
+> specimen silently becomes your benchmark.
+
+![AP against IoU threshold for the best nuclei and best cell runs; nuclei holds 0.729 at IoU 0.5 and 0.488 at 0.75, cell drops from 0.679 to 0.208](assets/labelfree-sweep-2026-08/ap-vs-iou-best.png)
+
+The gap between the two curves *is* the compartment difference: both find their objects (AP@0.5
+0.729 vs 0.679), but nuclei holds its boundaries far better as the threshold tightens. Cell's
+weakness is edge placement, which is why the boundary-weighted loss pays off much more there.
+
+![Train and held-out test loss over 100 epochs; test loss bottoms at epoch 90, which is the checkpoint that gets saved](assets/labelfree-sweep-2026-08/convergence-nuclei-best.png)
+
+Test loss is still creeping down at epoch 90, which is why this page says set epochs high and let
+early stopping choose. The saved checkpoint is the **best-test-loss restore**, not the last epoch —
+so overshooting costs wall-clock, not quality.
+
+![Two panels against object z-centroid. Left, accuracy: nuclei starts at 0.94, holds near 0.85 to 60 um, then falls to 0.08 by 120 um, while cell stays flat near 0.80. Right, matched-only mean IoU: nuclei declines gently from 0.82 to 0.56 and cell is flat near 0.70](assets/labelfree-sweep-2026-08/iou-vs-depth.png)
+
+**Depth costs you detection, not delineation** — and past ~80 µm most of that apparent cost is the
+*reference* failing, not the model. Accuracy here is the fraction of reference objects matched at
+IoU 0.5, the same quantity the fluorescence-validation figures plot. Nuclei detection holds to
+~60 µm (0.94 → 0.85) then falls to **0.08 by 120 µm**, while matched-only IoU declines only
+**0.82 → 0.56**. Cell is flat on both axes (~0.80, ~0.70).
+
+<a id="the-roll-off-past-80-m-is-largely-a-ground-truth-artefact-do-not-quote-it-as-model-accuracy"></a>
+
+### ⚠️ The roll-off past 80 µm is largely a ground-truth artefact — do not quote it as model accuracy
+
+The FL-derived gold masks **fragment with depth**. Cellpose is segmenting an attenuated
+fluorescence channel, and past ~80 µm it returns shrinking partial objects — which then fail to
+reach IoU 0.5 against label-free predictions that are the *correct* size.
+
+![Predicted volume as a percentage of the matched gold object, against depth, with matched-object counts as background bars. The curve rises from 94% in the shallowest bin to 116% at 110 um, crossing 100% near 50 um](assets/labelfree-sweep-2026-08/volume-vs-depth.png)
+
+Constructed the way the fluorescence-validation diagnostics construct it — **per matched object**
+(predicted volume over its own gold object, only where IoU ≥ 0.5, the rule AP uses), binned by
+z-centroid, median per bin, with matched-object counts as background bars. Read it against the FL
+figures directly.
+
+Two readings, and they are not in conflict:
+
+- **Where the gold is sound, volume is conserved.** Among matched objects the prediction runs 94%
+  of gold in the shallowest bin and 116% at 110 µm — a mild, monotonic over-prediction, not a
+  collapse. The CAAX version of this figure *falls* (raw imaging shrinks the cells it still
+  detects); ours rises, because here it is the reference that loses volume.
+- **The objects that fragment never reach this figure**, because they fail IoU ≥ 0.5 and are
+  excluded by construction. That population is what the table below counts, and it is where the
+  apparent accuracy roll-off comes from.
+
+| z band (µm) | gold median (vox) | prediction median (vox) | gold / pred |
+| --- | --- | --- | --- |
+| 0–20 | 73,600 | 66,209 | 1.11 |
+| 40–60 | 59,938 | 59,442 | 1.01 |
+| 60–80 | 57,237 | 61,158 | 0.94 |
+| 80–100 | 47,920 | 59,122 | 0.81 |
+| 100–120 | 29,966 | 59,212 | **0.51** |
+| 120–140 | 14,380 | 48,689 | **0.30** |
+
+Those are medians over **all** objects, matched or not, which is why they diverge from the figure.
+The gold median falls to **20% of its shallow value** by 120–140 µm (73,600 → 14,380 vox); the
+prediction median keeps **74%** (66,209 → 48,689). The counts move the same way — in the deepest band the gold has 12 objects where the
+prediction has 55. Note the FL source is already `AttenuationCorrected`: the correction does not
+rescue the masks at these depths.
+
+The crops make it concrete. Green is the FL gold outline, magenta the label-free prediction:
+
+![Six deep objects, each shown on the FL target and on the label-free prediction. In several rows the magenta prediction outline traces a complete nucleus while the green gold outline is a small fragment inside it, scoring IoU near zero](assets/labelfree-sweep-2026-08/deep-object-crops.png)
+
+Read the bottom two rows: the magenta prediction traces a complete, plausible nucleus while the
+green gold outline is a **speck inside it**, scoring IoU 0.02 — recorded as a miss against a model
+that was right. Elsewhere the gold marks one nucleus and the prediction correctly segments its
+neighbour, which also scores zero.
+
+**Two consequences.**
+
+1. **Depth-stratified accuracy is only trustworthy to ~80 µm** on this data. Beyond that the metric
+   is measuring FL segmentation quality as much as label-free quality, and the model is better than
+   the number suggests. The headline AP figures are unaffected — they are dominated by the
+   shallow bulk where the reference is sound.
+2. **The deep bins are also one volume.** `002_3500008807_20260616_B2-2` supplies **208 of the 232**
+   objects past 80 µm (and 657 of 1,025 objects overall); two of the four holdout volumes contain
+   **no** objects that deep at all. So the far-right points are one specimen's behaviour, not a
+   population trend.
+
+If you need trustworthy deep numbers, fix the reference rather than the model: segment the FL
+channel per-z-block with depth-adaptive normalisation, or hand-correct gold masks below the depth
+where fragmentation starts, and re-derive the depth curves from that.
+
+> ⚠️ **Do not read the `mean_iou` column of `accuracy_vs_zcentroid.csv` as boundary quality.** It
+> averages over *unmatched* objects, scoring them 0, so it drops as detection fails and looks like
+> a boundary collapse: on this arm it falls 0.78 → 0.22 across depth while matched-only IoU only
+> goes 0.82 → 0.56 (same bins as the figure above). Use `accuracy` for detection and recompute IoU over `matched == True` rows of
+> `volumetric_object_eval.csv` for delineation. Two gaps in that table to know about: its
+> `z_centroid_um` column ships **empty** (seg-eval derives it in memory and never writes it back),
+> so bin on `z_centroid` and scale by `voxel_z_um`. The scene *is* recoverable — the `volume`
+> column holds the full stem — so always group by it before reading a depth curve, or a
+> single-volume effect like the one above stays invisible.
+
+### The exact recipe
+
+```bash
+bfs train_labelfree \
+  --project-dirs /mnt/f/no_batch_norm_trainingset \
+  --init .../models/labelfree/Nikon_40x_WI_case1/nuclei/epoch_590.ckpt \
+  --compartment nuclei \
+  --fl-source BROffsetCorrected_AttenuationCorrected_Denoised_Crop --use-aligned auto \
+  --input-suffix _input.tif --target-suffix _target.tif \
+  --model-name n_l1gb_nogate \
+  --loss l1grad_boundary --grad-weight 0.5 --grad-z-weight 0.5 \
+  --boundary-weight-alpha 3.0 --boundary-weight-sigma 2.0 \
+  --patch-sampling tile --tile-overlap 0 --batch-size 8 \
+  --n-epochs 100 --learning-rate 0.0001 --weight-decay 0.0001 \
+  --lr-schedule cosine --warmup-frac 0.04 --lr-peak 0.0002 --min-lr-ratio 0.005 \
+  --augment True --aug-gamma 0.9,1.5 --aug-flip True --aug-rot90 True \
+  --oversample-fraction 0.3 \
+  --cnr-gate False \
+  --early-stop-patience 10 --early-stop-min-delta 0.0001 --eval-every-n-epochs 2 \
+  --overlap 0.25 --sw-batch-size 4 --gpu-resident-stacks True --prefetch True \
+  --gpu True --gpu-device 0 --seed 0 \
+  --seg-eval True --seg-eval-out-max-percentile 99.5
+```
+
+The four choices that actually earned their place, each measured against an otherwise identical
+arm: **`--tile-overlap 0`** (crop budget — the highest-leverage flag), **`--cnr-gate False`**
+(+0.034 AP@0.75; the whole-stack gate is a net loss for nuclei), **`l1grad_boundary`** (~1% mAP over
+plain `l1` — real but small), and **a pinned holdout**, without which none of the comparisons above
+would mean anything. Use `--holdout-stems` rather than `--test-split` for any run you intend to
+compare.
+
+> The single biggest lever is not on this command line: **start from a pretrained checkpoint.**
+> Same architecture from scratch scores mAP 0.1534 against 0.4693, and finds only 48% of the
+> objects.
+
 ## Data requirements (what we learned actually works)
 
 | Question | Practical answer (from our runs) |
@@ -90,22 +292,22 @@ bfs train_labelfree \
   --n-epochs 100 --batch-size 8 \
   --learning-rate 0.0001 --lr-schedule cosine --warmup-frac 0.04 --lr-peak 0.0002 --min-lr-ratio 0.005 \
   --patch-sampling tile --tile-overlap 0 --overlap 0.25 --sw-batch-size 4 \
-  --augment True --aug-gamma "'0.9,1.5'" --aug-flip True --aug-rot90 True \
+  --augment True --aug-gamma 0.9,1.5 --aug-flip True --aug-rot90 True \
   --oversample-fraction 0.3 --predictions-csv /path/to/classifier_predictions/.../predictions.csv \
-  --seg-eval True --seg-eval-out-max-percentile 99.5 \   # untested for nuclei; cell's optimum is 97
+  --seg-eval True --seg-eval-out-max-percentile 99.5 \
   --eval-every-n-epochs 2 --early-stop-patience 10 --snapshot-every-n-epochs 10 \
   --cnr-gate True --cnr-gate-min 5 --cnr-gate-min-good-fraction 0.3 --cnr-gate-fl-source raw \
   --holdout-stems "scene_a,scene_b,scene_c" \
   --seed 0 --gpu True --gpu-device 0
 ```
 
-> ⚠️ **Pass `--aug-gamma "'0.9,1.5'"` with the literal inner quotes.** Python Fire parses a bare `0.9,1.5` into a tuple, which the parser rejects; the inner single-quotes force it to a string.
->
-> ⚠️ **`--cnr-gate True … 0.3` is the shipped default, and this page measures it as a small net loss for nuclei.** Against an otherwise identical arm it gave up **AP@0.75 0.034 (−7.4%)** and mAP 0.006, winning only AP@0.5 and mean IoU by ~0.002 (noise) — see [Experiment 3(c)](#experiment-3-the-2026-08-sweep-converged-pinned-one-flag-at-a-time). It is left on here because the one stack it rejected is a genuinely attenuated volume and the gate is the cheap safety net on an unknown dataset; the lesson is not that attenuation is harmless but that discarding a whole volume to remove its attenuated top is a bad trade. If every stack in your set is known-good, run `--cnr-gate False`, or prefer the per-tile gate.
+`--seg-eval-out-max-percentile 99.5` is the measured nuclei optimum; cell's is 97.
+
+> ⚠️ **`--cnr-gate True … 0.3` is the shipped default, and this page measures it as a small net loss for nuclei.** Against an otherwise identical arm it gave up **AP@0.75 0.034 (−7.4%)** and mAP 0.006, winning only AP@0.5 and mean IoU by ~0.002 (noise) — see [the sweep, (c)](#experiment-3-the-2026-08-sweep-converged-pinned-one-flag-at-a-time). It is left on here because the one stack it rejected is a genuinely attenuated volume and the gate is the cheap safety net on an unknown dataset; the lesson is not that attenuation is harmless but that discarding a whole volume to remove its attenuated top is a bad trade. If every stack in your set is known-good, run `--cnr-gate False`, or prefer the per-tile gate.
 >
 > ⚠️ **`--early-stop-patience` counts *evaluated* epochs, not epochs.** `_should_early_stop` drops the epochs that `--eval-every-n-epochs` skipped before counting, so the real patience in epochs is `patience × eval-every`. With the default `--eval-every-n-epochs 5`, an innocent-looking `--early-stop-patience 12` means **60 epochs** without improvement — early stopping can never fire inside a 60-epoch run, and you get no protection at all. Pick the pair together: `--eval-every-n-epochs 2 --early-stop-patience 10` above stops after 20 epochs of no improvement, with the minimum located to within 2 epochs.
 
-`--oversample-fraction 0.3` boosts rare (e.g. mitotic) tiles using `--predictions-csv`. It needs **both** a phenotype classifier and gold masks on disk; drop both flags if you're missing either — the model still trains, just without the boost.
+`--oversample-fraction 0.3` boosts rare (e.g. mitotic) tiles using `--predictions-csv`. It needs **both** a phenotype classifier and gold masks on disk; drop both flags if you're missing either — the model still trains, just without the boost. **Check what it is actually boosting**: the flag fires on any *non-interphase* object, so on a set where apoptotic cells are common almost every tile qualifies and the mitotic enrichment is nil. Use `--class-fraction-rules` to name the phases when that is what you want — though see the per-class section: neither reached mitotic delineation.
 
 Three flags in that block differ from what earlier versions of this recipe recommended, each for a measured reason:
 
@@ -141,81 +343,9 @@ In our nuclei sweep, `l1grad_boundary` **+** `--dice-weight 0.3 --tversky-alpha 
 
 <a id="experiment-1-the-single-term-losses-a-cautionary-result-dont-assume-edge-aware-wins"></a>
 
-### Experiment 1 — the single-term losses (a cautionary result: don't assume edge-aware wins)
-
-We ran the full sweep on our test microscope (15-epoch fine-tunes, held-out volumes, identical seg-eval) to try to break the boundary-conformance ceiling. **No edge-aware loss beat plain `l1` at AP@0.5:**
-
-| loss / knob | AP@0.5 | AP@0.7 | Pearson | SSIM |
-|---|---|---|---|---|
-| **`l1` @ out_max 99.0 (baseline)** | **0.429** | 0.162 | 0.776 | 0.651 |
-| `l1_grad` (0.2) | 0.395 | 0.154 | 0.778 | 0.646 |
-| `l1_grad` (0.4) | 0.415 | 0.166 | 0.783 | 0.652 |
-| `l1_boundary` (α=3) | 0.397 | 0.159 | 0.778 | 0.647 |
-| `l1_msssim` (0.05 / 0.5) | 0.000 | 0.000 | 0.47 / 0.01 | **diverged** |
-| **`l1`, seg-eval @ out_max 99.5** ⭐ | 0.432 | **0.168** | *(same model, no retrain)* | |
-| `l1`, seg-eval @ out_max 99.9 | 0.433 | 0.164 | | |
-
-**Takeaways:** (1) `l1_boundary` slightly *hurt*; `l1_msssim` diverged at every weight; `l1_grad(0.4)` was the best edge-aware variant but still below baseline at AP@0.5. (2) The **only** thing that beat the baseline was the free `--seg-eval-out-max-percentile` knob (best AP@0.7, tied-best AP@0.5, zero retraining) — though the 2026-08 cell sweep later found the optimum is **97**, not 99.5, and that raising it above the optimum loses monotonically. (3) **Bottom line for this data: stay on `l1` and re-score the white point** before reaching for an edge-aware loss. Your microscope may differ — but measure before you trust the fancy loss.
-
-<a id="experiment-2-the-combined-loss-sweep-final_loss_sweep-no-batch-norm-training-set"></a>
-
-### Experiment 2 — the combined-loss sweep (`final_loss_sweep`, no-batch-norm training set)
-
-A later sweep tested the **combined** losses that Experiment 1 predates: `l1grad_boundary` (rim-weighted L1+gradient) and `l1grad_boundary + dice`. 30-epoch fine-tunes from `Nikon_40x_WI_case1/nuclei/epoch_590.ckpt`, `--fl-source BROffsetCorrected_AttenuationCorrected_Denoised_Crop`.
-
-**This sweep produced two findings that disagree unless you read the split carefully. Both are real.**
-
-The runs came in two generations with **different training data and different held-out volumes**:
-
-| | Gen-1 | Gen-2 (`_o0`) |
-|---|---|---|
-| `--tile-overlap` | 0.5 | 0 |
-| train stacks | 15 | 10 |
-| `--cnr-gate` | off | on (min 5, good-frac 0.7) |
-| **crops seen** | **416k** | **37k** |
-
-**(a) Loss ranking — clean, within Gen-2 (identical split and data, only the loss differs):**
-
-| loss | AP@0.5 | AP@0.75 | mAP 0.5:0.9 | match rate | mean IoU |
-|---|---|---|---|---|---|
-| `l1` | 0.833 | 0.493 | 0.514 | 89.5% | 0.715 |
-| `l1grad_boundary` | 0.802 | 0.502 | 0.510 | 88.6% | 0.724 |
-| **`l1grad_boundary` + dice 0.3** ⭐ | **0.838** | **0.541** | **0.530** | **90.5%** | **0.730** |
-
-`l1grad_boundary + dice` wins at **every** IoU threshold and **every** depth quartile. So — unlike Experiment 1's single-term losses — a properly combined edge-aware loss **does** beat plain `l1` for nuclei, by ~+0.015 mean IoU and +5 pts AP@0.75.
-
-**(b) Checkpoint ranking — on the two volumes held out by *both* generations (283 objects):**
-
-| run | R@0.5 | R@0.75 | mean IoU |
-|---|---|---|---|
-| **Gen-1 `l1`, 416k crops** | **0.908** | **0.721** | **0.729** |
-| *base ckpt, not fine-tuned* | 0.887 | 0.693 | 0.723 |
-| Gen-2 `l1grad_boundary`+dice, 37k crops | 0.887 | 0.647 | 0.714 |
-| Gen-2 `l1grad_boundary`, 37k crops | 0.866 | 0.633 | 0.707 |
-| Gen-2 `l1`, 37k crops | 0.876 | 0.604 | 0.699 |
-
-On its own holdout the Gen-2 dice model looks dominant (mAP 0.530 vs 0.485). On **matched** volumes it lands *below the un-fine-tuned base checkpoint*. The Gen-2 holdout had simply swapped a hard volume (mean IoU ≈0.62) for an easy one (≈0.75).
-
-> ⚠️ **The lesson that generalizes:** a model's headline AP is only as meaningful as its holdout. Two runs on different splits are not comparable, no matter how tempting the table looks. Pin the split with `--holdout-stems`.
-
-**(c) Per-class recall — fine-tuning barely moves it for nuclei.** Recall@0.75 over the full 940-object Gen-1 holdout, recomputed after the phenotype-LUT fix below:
-
-| class | n | base ckpt | fine-tuned `l1` | delta |
-|---|---|---|---|---|
-| interphase | 727 | 0.553 | 0.619 | +0.066 |
-| mitotic *(all phases)* | 43 | 0.256 | 0.256 | **+0.000** |
-| apoptotic | 68 | 0.000 | 0.015 | +0.015 |
-| uncertain | 102 | 0.059 | 0.069 | +0.010 |
-
-The whole gain is on interphase nuclei. Mitotic recall does not budge, and apoptotic nuclei are essentially never recovered at IoU 0.75 — worth knowing before you spend `--oversample-fraction` on a phenotype the model cannot reconstruct at that threshold. Contrast this with [cell](labelfree-finetune-cell.md#what-we-measured-for-cell-final_loss_sweep), where mitotic recall rose 0.014→0.239: nuclei start from a much better base, so there is less to win.
-
-> ⚠️ **Phenotype labels before 2.31.x were joined on the scene NUMBER, which collapses on one-scene-per-file datasets.** `load_object_class_lut` keyed `(S<n>, object_id)`; when every scene in a project is named `S0` — each well its own file — all of them collided and the last row won, leaving **85% of an 8368-row predictions table unreachable** and 57–70% of objects carrying another scene's class. Every `*_by_class` output was affected. The class-blind AP/IoU/Pearson numbers were **not**, and neither was training-side `--oversample-fraction`, which joins on the full `scene_id`. Per-class results from an earlier run can be re-derived without retraining: `volumetric_object_eval.csv` stores the classifier-independent `best_iou`/`matched`/`cnr`/`pearson`, so re-annotating `gt_class` and rebuilding the `*_by_class` tables is a pure offline join.
-
-**Bottom line:** the best *loss* is `l1grad_boundary + dice`; the best *checkpoint we have* is the plain-`l1` one that saw 11× the crops. Those are compatible — data volume dominated the loss choice by a wide margin. The combination (dice loss **at** the Gen-1 crop budget) has not been run yet and is the obvious next experiment.
-
 <a id="experiment-3-the-2026-08-sweep-converged-pinned-one-flag-at-a-time"></a>
 
-### Experiment 3 — the 2026-08 sweep (converged, pinned, one flag at a time)
+### The 2026-08 sweep — converged, pinned, one flag at a time
 
 Experiment 2's two generations differed in training data, holdout *and* tile overlap, so its
 loss ranking and its checkpoint ranking disagreed and neither was clean. This sweep fixes that:
@@ -223,13 +353,19 @@ loss ranking and its checkpoint ranking disagreed and neither was clean. This sw
 `--tile-overlap 0`, and exactly one flag changed at a time. Full parameters in
 [Reproducing this](#reproducing-this-the-exact-run-parameters).
 
+Every arm table below carries a **wall-clock** column: `total_runtime_s` from the run's
+`training_report.json` — the training loop plus its in-loop held-out and regression evals, on one GPU.
+It excludes the post-run Cellpose seg-eval (another 40–100 min per arm; see
+[Wall-clock](#wall-clock-40-of-an-arm-is-not-training)). Arms that shared a GPU with a concurrent
+job read longer than the recipe alone would cost, so compare the column within a table, not across sweeps.
+
 **(a) The loss ranking replicates — and is about three times smaller than Experiment 2 reported.**
 
-| loss | AP@0.5 | AP@0.75 | mAP 0.5:0.9 | detected | mean IoU | Pearson |
-|---|---|---|---|---|---|---|
-| `l1` | 0.7251 | 0.4585 | 0.4582 | 79.71% | 0.6549 | 0.8362 |
-| `l1grad_boundary` | **0.7308** | 0.4543 | **0.4633** | 79.80% | 0.6587 | 0.8396 |
-| `l1grad_boundary` + dice 0.3 | 0.7177 | **0.4682** | 0.4629 | **80.29%** | **0.6613** | **0.8411** |
+| loss | AP@0.5 | AP@0.75 | mAP 0.5:0.9 | detected | mean IoU | Pearson | wall-clock |
+|---|---|---|---|---|---|---|---|
+| `l1` | 0.7251 | 0.4585 | 0.4582 | 79.71% | 0.6549 | 0.8362 | 3.10 h |
+| `l1grad_boundary` | **0.7308** | 0.4543 | **0.4633** | 79.80% | 0.6587 | 0.8396 | 3.52 h |
+| `l1grad_boundary` + dice 0.3 | 0.7177 | **0.4682** | 0.4629 | **80.29%** | **0.6613** | **0.8411** | 3.48 h |
 
 Mean IoU, detection rate, Pearson and AP@0.75 all improve monotonically `l1` → `l1gb` →
 `+dice` — the same ordering Experiment 2 found, and four independent metrics agreeing on it is
@@ -248,10 +384,10 @@ without them.** Identical architecture, patch, gate, holdout, loss and 270,400-c
 only the initial weights differ (`--from-scratch True --init <ckpt>` keeps the architecture and
 randomises the weights):
 
-| init | AP@0.5 | AP@0.75 | mAP | **detected** | mean IoU | Pearson | best test loss |
-|---|---|---|---|---|---|---|---|
-| fine-tuned from `epoch_590` | **0.7308** | **0.4543** | **0.4633** | **79.8%** | **0.6587** | 0.8396 | 0.33124 |
-| from scratch, same arch | 0.3999 | 0.0474 | 0.1534 | **48.0%** | 0.4556 | 0.7583 | 0.37432 |
+| init | AP@0.5 | AP@0.75 | mAP | **detected** | mean IoU | Pearson | best test loss | wall-clock |
+|---|---|---|---|---|---|---|---|---|
+| fine-tuned from `epoch_590` | **0.7308** | **0.4543** | **0.4633** | **79.8%** | **0.6587** | 0.8396 | 0.33124 | 3.52 h |
+| from scratch, same arch | 0.3999 | 0.0474 | 0.1534 | **48.0%** | 0.4556 | 0.7583 | 0.37432 | 3.20 h |
 
 Pretraining is worth **3.0× mAP** and **9.6× AP@0.75**, and from-scratch finds **only 48% of
 the nuclei** at all. This dwarfs every loss effect on this page by two orders of magnitude:
@@ -273,10 +409,10 @@ held-out loss (0.374 vs 0.331) while being **3× worse** on mAP. See
 
 **(c) The CNR gate cost accuracy here.** One flag against an otherwise identical arm:
 
-| `l1grad_boundary` | train stacks | AP@0.5 | AP@0.75 | mAP | mean IoU | Pearson |
-|---|---|---|---|---|---|---|
-| `--cnr-gate` on (0.30) | 14 | **0.7308** | 0.4543 | 0.4633 | **0.6587** | 0.8396 |
-| `--cnr-gate False` | **15** | 0.7286 | **0.4879** | **0.4693** | 0.6578 | **0.8426** |
+| `l1grad_boundary` | train stacks | AP@0.5 | AP@0.75 | mAP | mean IoU | Pearson | wall-clock |
+|---|---|---|---|---|---|---|---|
+| `--cnr-gate` on (0.30) | 14 | **0.7308** | 0.4543 | 0.4633 | **0.6587** | 0.8396 | 3.52 h |
+| `--cnr-gate False` | **15** | 0.7286 | **0.4879** | **0.4693** | 0.6578 | **0.8426** | 3.65 h |
 
 Gate-off takes AP@0.75 by **+0.034 (+7.4%)**, mAP by +0.006 and Pearson by +0.003; gate-on wins
 AP@0.5 and mean IoU by ~0.002, i.e. noise. This is the *cleaner* of the two gate tests — it is a
@@ -288,32 +424,568 @@ The conclusion that generalises is not "attenuation is harmless" but **"discardi
 volume to remove its attenuated top is a bad trade"** — which is the argument for the per-tile
 gate, not against gating. See [Two CNR gates](labelfree-finetune-cell.md#two-cnr-gates-whole-stack-and-per-tile).
 
-## The per-tile CNR gate LOSES for nuclei at `min=4` — and longer training does not fix it
+<a id="the-per-tile-cnr-gate-is-neutral-for-nuclei-and-the-threshold-is-what-matters"></a>
 
-The same flag that gains 15.9% AP@0.75 on cell costs nuclei 16.8%:
+## The per-tile CNR gate is neutral for nuclei — and the threshold is what matters
 
-| arm | AP@0.5 | AP@0.75 | mAP | mean IoU | crops/epoch | crops @ plateau | best/run |
+The same flag that gains **+15.9% AP@0.75** on cell is roughly a no-op for nuclei, and an
+aggressive threshold is actively harmful:
+
+| arm | retention | AP@0.5 | AP@0.75 | mAP | mean IoU | crops @ plateau | best/run | wall-clock |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `n_l1gb_nogate` (no gating) ⭐ | 100% | **0.7286** | **0.4879** | **0.4693** | 0.6578 | 271,260 | 90/100 | 3.65 h |
+| `n_l1gb_tilegate_min2` | 92.4% | 0.7189 | 0.4752 | 0.4627 | **0.6600** | 270,720 | 96/100 | 3.25 h |
+| `n_l1gb_tilegate` (`min 4`) | 52.2% | 0.6925 | 0.3434 | 0.4010 | 0.6119 | 44,184 | 28/48 | 1.01 h |
+| `n_l1gb_tilegate_matched` (`min 4`, 191 ep) | 52.2% | 0.7217 | 0.4059 | 0.4310 | 0.6254 | 31,560 | 20/191 | 3.99 h |
+
+**At `--tile-cnr-min 2` the comparison is clean and the gate is neutral.** It rejects only 193 of
+2,543 measurable tiles, so crops-at-plateau land at **270,720 against the baseline's 271,260 — a
+99.8% match** with no epoch forcing and no LR-schedule confound. The result: −0.0127 AP@0.75,
+−0.0066 mAP, **+0.0022 mean IoU**. Neither a win nor a real loss.
+
+**At `--tile-cnr-min 4` the loss is mostly starvation, not gating.** That threshold rejects 1,328
+of 2,543 tiles (~52% retention) and the model plateaus at epoch 20–28 instead of 90. Going from
+52% to 92% retention shrinks the AP@0.75 loss from **−0.1445 to −0.0127** — about one eleventh —
+so ~90% of the apparent damage was the missing crops.
+
+> ⚠️ **A matched TOTAL crop budget does not match crops AT PLATEAU.** The `_matched` arm was given
+> 191 epochs (191 x 1,578 = 301,398 crops, a 99.999% match on the baseline's total) with early
+> stopping off — and its best test loss landed at **epoch 20**, so it saw 31,560 crops at plateau,
+> **11.6%** of the baseline and worse than the un-matched arm. A model with half the unique voxels
+> saturates early no matter how many epochs you grant it, and raising `n_epochs` also stretches the
+> cosine LR schedule, so that arm differs from its sibling in two variables rather than one (which
+> is why it scored *higher* despite fewer crops: LR schedule, not budget). The way to match a
+> budget is a threshold that barely reduces the data — not more epochs.
+
+**The rule that transfers is retention, and then the compartment:**
+
+| | retention at `min=2` | AP@0.75 |
+| --- | --- | --- |
+| **cell** | ~80% | **+15.9%** |
+| **nuclei** | 92.4% | −2.6% (neutral) |
+
+The same threshold yields different retention because the signals differ: nuclei are compact and
+bright, so few crops lack a usable edge and there is little to gain by dropping them. Cell membrane
+is thin and spread over a large surface with many genuinely edge-less crops, which is where the gate
+pays. **Dry-run `--tile-cnr-min 0`** (report-only, writes `tile_cnr_gate.csv`) and read your own
+retention before choosing — do not copy a threshold number across compartments or microscopes.
+
+<a id="how-many-stacks-do-you-actually-need"></a>
+
+## How many stacks do you actually need? The knee is ~16
+
+> **Different dataset — do not compare these absolute numbers with the rest of this page.** This
+> study ran on plate `3500008816` (2026-06-24, 379 single-scene wells, `..._Denoised_Crop` as the
+> FL source) with its own 4-volume holdout, *not* on the `no_batch_norm` set every other experiment
+> here uses. Rankings within the table are meaningful; the AP values are not comparable to
+> [the 2026-08 sweep](#experiment-3-the-2026-08-sweep-converged-pinned-one-flag-at-a-time).
+
+Eight arms, `N ∈ {4, 16, 64, 200}` training stacks x {fine-tune from `epoch_590`, from scratch},
+`--loss l1`, one fixed holdout for all eight. **Crops were held constant, not epochs** — epochs
+were set per arm (112 / 28 / 7 / 2) so every arm saw ~100k crops. Without that, "more stacks"
+silently also means "more crops" and the result says nothing about diversity.
+
+| leg | N | crops | AP@0.5 | AP@0.6 | AP@0.7 | AP@0.75 | AP@0.8 | mAP | det% | mean IoU | Pearson | SSIM | PSNR | MAE | wall-clock |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| finetune | 4 | 116,480 | 0.4846 | 0.4195 | 0.3391 | 0.2593 | 0.1475 | 0.2830 | 60.5 | 0.5026 | 0.7052 | 0.6839 | 27.55 | 0.3094 | 1.42 h |
+| finetune | 16 | 99,764 | **0.5369** | 0.4751 | 0.4094 | 0.3239 | 0.2060 | 0.3312 | 62.3 | 0.5259 | 0.7183 | 0.6857 | 27.76 | 0.3079 | 1.06 h |
+| finetune | 64 | 103,782 | 0.5097 | 0.4771 | 0.4052 | 0.3318 | 0.2173 | 0.3300 | 62.0 | 0.5322 | 0.7177 | 0.6745 | **27.94** | 0.2952 | 1.08 h |
+| finetune | 200 | 88,342 | 0.5314 | **0.4892** | **0.4161** | **0.3437** | **0.2174** | **0.3390** | **62.7** | **0.5329** | **0.7238** | **0.6872** | 27.93 | **0.2926** | 1.05 h |
+| scratch | 4 | 116,480 | 0.1337 | 0.0757 | 0.0187 | 0.0073 | 0.0014 | 0.0430 | 21.4 | 0.2484 | 0.5134 | 0.6279 | 25.90 | 0.3785 | 1.42 h |
+| scratch | 16 | 99,764 | 0.0970 | 0.0382 | 0.0155 | 0.0045 | 0.0000 | 0.0278 | 16.1 | 0.2260 | 0.4971 | 0.6290 | 25.71 | 0.3809 | 1.06 h |
+| scratch | 64 | 103,782 | 0.2137 | 0.1196 | 0.0256 | 0.0086 | 0.0000 | 0.0674 | 32.5 | 0.3112 | 0.5720 | 0.6218 | 26.48 | 0.3558 | 1.09 h |
+| scratch | 200 | 88,342 | **0.2362** | **0.1416** | **0.0511** | **0.0140** | 0.0061 | **0.0826** | **34.2** | **0.3200** | **0.5815** | **0.6418** | 26.48 | **0.3469** | 1.05 h |
+
+![AP@0.75 against training-stack count on a log axis; fine-tuning rises steeply from 0.259 at N=4 to 0.324 at N=16 then flattens to 0.344 at N=200, while the scratch leg stays near zero throughout](assets/labelfree-sweep-2026-08/stack-count-curve.png)
+
+> ⚠️ **These absolute values are holdout aggregates too.** That study's four volumes are better
+> balanced than the loss sweep's (largest is 42% of objects, not 64%) but still span **R@0.75 0.31
+> to 0.71** between the easiest and hardest. Because every point shares one pinned holdout, the
+> **shape of the curve and the location of the knee are unaffected** — but read the absolute AP as
+> "on this specimen mix", not as the model's accuracy on representative material.
+
+**16 stacks buys 94% of what 200 buys.** AP@0.75 runs 0.2593 → 0.3239 → 0.3318 → 0.3437: a
+**+0.0646 jump from 4 to 16**, then +0.0078 and +0.0119 for the next two 4x increases. As a slope
+per decade of `N` that is 0.107, then 0.013, then 0.024 — an eightfold collapse after 16. Mean IoU
+saturates harder still (0.5259 → 0.5329 across 16 → 200) and Pearson is flat.
+
+**Stacks are not substitutable by crops.** The N=200 arm saw the **fewest** crops of any arm
+(88,342 vs N=4's 116,480, 24% fewer) and still won every metric; N=4 saw the most and lost every
+metric. Diversity, not budget, produced that gap.
+
+**Do not read the 16 → 200 residual as a real trend.** It is inside this holdout's noise: AP@0.5 is
+non-monotonic (N=16's 0.5369 beats N=64's 0.5097), SSIM likewise, and AP@0.8 is flat 64 → 200,
+while the total 16 → 200 AP@0.75 gain is only +0.0198. Four holdout volumes cannot separate slow
+log-linear growth from a plateau plus noise. Every arm is also **undertrained** at ~100k crops
+(Experiment 3's arms plateaued near 271k), and an undertrained model cannot fully exploit extra
+diversity — so the converged curve may well keep climbing past 200.
+
+**From scratch is not rescued by more stacks.** It does improve with `N` — AP@0.75 doubles 4 → 200,
+mAP 0.043 → 0.083, detection 21% → 34% — and the pretraining advantage narrows from 36x to 25x. But
+it starts near zero and 200 stacks does not close it. Note the scratch leg here kept the
+**fine-tuning LR** (2e-4 peak, 4% warmup); a proper from-scratch schedule was not tested, so treat
+these as a lower bound. The bottleneck is compute, not stacks.
+
+### What to acquire
+
+- **~16–20 positions is the floor; 32–64 is comfortable.** Past 64 you pay 4x the acquisition for
+  ~3%. Pair it with the crop budget below — ~16–32 positions trained to **~600k crops** is the
+  combination both studies point at.
+- **Always fine-tune.** At any budget resembling this, pretraining is worth 25–70x in AP@0.75.
+- **Prefer more positions over longer imaging of fewer** — diversity beat budget at every point.
+
+⚠️ All 379 scenes are **one plate, one day**, so this measures well-to-well diversity only. Treat
+~16 as a *lower bound* for cross-plate or cross-day work, where the biological and instrument
+variation is larger.
+
+### The crop axis: the knee is ~600k crops
+
+The stack study froze crops to isolate `N`, so it says nothing about crop scaling — and the loss
+sweep cannot settle it either. The tempting comparison, `n_l1gb_tilegate` (44,184 crops @ plateau,
+AP@0.75 0.3434) against `n_l1gb_nogate` (271,260, 0.4879), **confounds crops with unique voxels**:
+the tile-gated arm also retained only 52% of tiles, so its deficit is part budget and part data.
+
+So the axis was measured directly: **one N=64 arm trained to ~1.0M crops, snapshotted every ~103k
+and scored at each point**. Retention, stack count, holdout and every flag are identical across the
+whole curve, so the only variable is budget.
+
+![Average precision against crops seen at fixed N=64. AP@0.5, AP@0.75 and mAP all rise steeply to about 600k crops and then flatten, with a dashed line marking the knee](assets/labelfree-sweep-2026-08/crop-budget-curve.png)
+
+| crops | AP@0.5 | AP@0.75 | mAP | det% | mean IoU | Pearson | cum. wall-clock |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `n_l1gb_nogate` (no gating) ⭐ | **0.7286** | **0.4879** | **0.4693** | **0.6578** | 3,014 | 271,260 | 90/100 |
-| `n_l1gb_tilegate_matched` | 0.7217 | 0.4059 | 0.4310 | 0.6254 | 1,578 | 31,560 | 20/191 |
-| `n_l1gb_tilegate` | 0.6925 | 0.3434 | 0.4010 | 0.6119 | 1,578 | 44,184 | 28/48 |
+| 103,040 | 0.5162 | 0.2972 | 0.3124 | 61.4 | 0.5128 | 0.7028 | 1.0 h |
+| 206,080 | 0.5401 | 0.3125 | 0.3340 | 62.0 | 0.5243 | 0.7063 | 2.1 h |
+| 309,120 | 0.5417 | 0.3254 | 0.3426 | 63.6 | 0.5345 | 0.7217 | 3.1 h |
+| 412,160 | 0.5572 | 0.3619 | 0.3581 | 62.9 | 0.5378 | 0.7262 | 4.1 h |
+| 515,200 | 0.5548 | 0.3530 | 0.3545 | 64.0 | 0.5410 | 0.7321 | 5.2 h |
+| **618,240** | 0.5780 | **0.3734** | 0.3735 | 64.5 | 0.5459 | 0.7343 | 6.2 h |
+| 721,280 | **0.5783** | 0.3612 | **0.3768** | 64.5 | 0.5489 | 0.7345 | 7.3 h |
+| 824,320 | 0.5603 | 0.3563 | 0.3653 | **64.7** | **0.5521** | 0.7384 | 8.3 h |
+| 927,360 | 0.5653 | 0.3644 | 0.3677 | 64.5 | 0.5500 | 0.7348 | 9.3 h |
+| 1,008,168 *(final, annealed)* | 0.5750 | 0.3593 | 0.3670 | 63.8 | 0.5412 | **0.7384** | 10.1 h |
 
-At `--tile-cnr-min 4` the gate rejects 1,328 of 2,543 measurable tiles — **~52% retention** against
-cell's ~80% — and the resulting model plateaus at epoch 20–28 instead of 90.
+The rows are snapshots of one run (`total_runtime_s` 36,524 s = 10.1 h), so `cum. wall-clock` is
+that figure scaled by crops seen — an estimate, since the report records only the run's total.
 
-**The matched-budget arm did not settle it, and the reason is instructive.** It was given 191 epochs
-(191 x 1,578 = 301,398 crops, a 99.999% match on the baseline's TOTAL) with early stopping off. But
-its best test loss landed at **epoch 20**, so crops seen *at plateau* were 31,560 — **11.6%** of the
-baseline, worse than the un-matched arm. Matching total crops does not match crops-at-plateau when
-the gated model has ~half the unique voxels and therefore saturates early; and raising `n_epochs`
-also stretches the cosine LR schedule, so the two gated arms differ in two variables, not one.
-That is why `_matched` scored *higher* than `_tilegate` (0.4059 vs 0.3434) despite seeing fewer
-crops: LR schedule, not budget.
+> ⚠️ **These absolute values are holdout aggregates too.** That study's four volumes are better
+> balanced than the loss sweep's (largest is 42% of objects, not 64%) but still span **R@0.75 0.31
+> to 0.71** between the easiest and hardest. Because every point shares one pinned holdout, the
+> **shape of the curve and the location of the knee are unaffected** — but read the absolute AP as
+> "on this specimen mix", not as the model's accuracy on representative material.
 
-**What this does support:** at ~52% retention the gate removes enough data that the model cannot be
-rescued by training longer. **What it does not support:** "the per-tile gate is bad for nuclei" — that
-has not been tested at cell-like retention. The open experiment is nuclei at `--tile-cnr-min 2`
-(matching cell's retention rather than its threshold number).
+**Everything gains steeply to ~600k, then stops.** AP@0.75 runs 0.2972 → 0.3734 (**+26%**) over the
+first 6x, mAP +20%, mean IoU +6.4%. After 618k the last five points scatter 0.3563–0.3734 on
+AP@0.75 with no trend, and AP@0.5 wanders 0.5603–0.5783 — noise around a plateau, on the same
+±0.01–0.03 holdout noise the stack study showed.
+
+**The trainer agrees, by a criterion that never looks at AP.** Best held-out loss landed at **epoch
+38 of 68 = 563,388 crops**, and the run spent another 445k crops without improving it. A
+metric-based knee and a loss-based knee in the same place is about as much confirmation as a
+single run can give.
+
+**Reading the curve.** Only the final point completed its cosine schedule; the snapshots sit
+mid-anneal and read low by a measurable amount — the epoch-7 snapshot scores **0.2972** at 103,040
+crops where the dedicated 7-epoch arm (`n_N64_finetune`, fully annealed at 103,782) scores
+**0.3318**. So subtract roughly **0.035 AP@0.75** when comparing a snapshot against a completed
+run. The plateau location is unaffected.
+
+### Crops or stacks? Both, to their own knee
+
+| axis | scaling | AP@0.75 | costs |
+| --- | --- | --- | --- |
+| crops, `N=64` fixed | 103k → 618k (**6x**) | 0.2972 → 0.3734 (+26%) | GPU hours |
+| stacks, ~100k crops fixed | 4 → 200 (**50x**) | 0.2593 → 0.3437 (+33%) | microscope time |
+
+Similar totals, but crops reach theirs with **6x** scaling where stacks needed **50x** — and crops
+cost only compute. That makes the recipe concrete: **acquire ~16–32 positions and train to ~600k
+crops.** Past either knee you are paying for nothing.
+
+> ⚠️ The two axes were measured on different datasets (both on plate 3500008816 for the stack and
+> crop studies, versus `no_batch_norm` for the loss sweep), so read the cross-axis comparison as
+> indicative rather than exact. Both knees are single-run, single-holdout results.
+
+### Report macro, not micro — object-pooling lets one specimen set the number
+
+Every metric on this page is **micro-averaged**: objects from all four holdout volumes are pooled,
+so a 657-object specimen counts 8x a 85-object one. Averaging **per stack** instead — each volume
+counting once — is the standard fix, needs no retraining, and is recomputable from the saved
+`volumetric_object_eval.csv` because it carries the `volume` column.
+
+| arm | micro R@0.75 *(as published)* | macro R@0.75 | per-stack SD |
+| --- | --- | --- | --- |
+| `g_grad30` | 0.520 | **0.662** | 0.165 |
+| `g_grad15` | 0.508 | 0.656 | 0.171 |
+| `n_l1gb_nogate` | 0.499 | 0.652 | 0.174 |
+
+**The shift is +0.1424 on average across 32 arms** — near-uniform, so every ranking and A/B
+conclusion survives, but the absolute level was understated by ~28% relative.
+
+**The per-stack standard deviation of 0.17 is the more important number.** It says the four
+volumes are so heterogeneous that no single pooled figure describes the model: the same checkpoint
+scores 0.38 on the multi-layered lumenoid and 0.82 on the shallowest spheroid (objects to ~70 µm). Quote macro with its
+spread, or quote per-stack — a lone micro number is the one form that misleads.
+
+Neither average is "correct" in the abstract: micro answers *what fraction of all objects in this
+population are well segmented*, macro answers *how well does this model do on a typical stack*.
+For a capability claim, macro is the defensible one, because micro can be moved by the specimen
+mix alone. Full numbers for every arm: `BALANCED_RESULTS.csv`.
+
+### Per-phenotype recall — the model is an interphase model
+
+Class-blind AP hides which cells the model actually gets. On the best arm (`n_l1gb_nogate`), split
+by the phenotype classifier:
+
+| class | n | recall @ IoU 0.5 | recall @ IoU 0.75 |
+| --- | --- | --- | --- |
+| interphase | 821 | **0.924** | **0.619** |
+| mitotic *(all phases)* | 57 | 0.351 | 0.070 |
+| telophase | 32 | 0.312 | 0.062 |
+| apoptotic | 147 | 0.252 | **0.000** |
+
+**Interphase is excellent and everything else is poor.** Mitotic nuclei are found less than half as
+often as interphase and essentially never delineated well (R@0.75 0.070); apoptotic nuclei reach
+IoU 0.75 **zero** times out of 147. If your assay depends on mitotic morphology or apoptotic
+counts, these are the numbers that matter, not the 0.7286 AP@0.5.
+
+**Why: the predicted image, not the mask.** For a mitotic cell the label-free prediction renders
+condensed chromatin as a smooth, interphase-shaped blob — median predicted/gold volume **1.75**,
+worst case 32x. L1 optimises toward the conditional median, and at a mitotic cell (~6% of objects)
+that median *is* an interphase nucleus. Cellpose then faithfully segments the blob it was handed.
+
+**A Tversky sweep does not fix it.** `--dice-weight 0.3` with alpha/beta at 0.3/0.7, 0.5/0.5 and
+0.7/0.3, plus explicit `--class-fraction-rules` for every mitotic phase, moved mitotic R@0.75 to
+0.070 / 0.053 / 0.053 and the volume ratio to 1.56 / 1.86 / 1.50 — no direction, all inside the
+noise. Raising alpha to penalise false positives did **not** tighten the footprint. That is the
+expected result once you look at the crops: a mask-space loss cannot add structure the regression
+never drew. The lever has to act on the predicted image.
+
+> ⚠️ **Re-derive per-class numbers before trusting any that predate 2.31.x.** The phenotype join
+> keyed on the scene NUMBER, which collapses when every scene is named `S0` (one scene per file).
+> Re-deriving these tables from the saved `volumetric_object_eval.csv` agreed with the stored
+> labels only **40.6%** of the time on the affected arms, and the stored version claimed apoptotic
+> was 53% of the holdout — against 14% once fixed, with interphase rising 38% → 80%. The old labels
+> flattered exactly the rare classes: they reported mitotic R@0.75 **0.363** where the truth is
+> **0.070**, and apoptotic **0.512** against **0.000**. Class-blind AP/IoU/Pearson are unaffected.
+> The fix needs no retraining — it is a pure offline join on `(scene_id, object_id)`.
+>
+> Not every arm is affected; agreement is per-run (100% on some, 40.6% on others) depending on
+> which build scored it, so check rather than assume.
+
+<a id="mitotic-sweep-2026-09"></a>
+
+<a id="making-the-mitotic-cell-visible-the-2026-09-sweep"></a>
+
+## Making the mitotic cell visible — the 2026-09 sweep
+
+The section above ends on the finding that no mask-space term can fix mitotic rendering, because
+the lever has to act on the *predicted image*. This section is the sweep that followed: 30-odd
+arms across two datasets, testing every lever that does act on the image. The short version:
+**changing what a gradient step *sees* (crops centred on mitotic objects) moved mitotic shape;
+changing what the loss *rewards* (voxel weights, high-pass, perceptual, adversarial) did not; and
+the ceiling is the number of condensed-chromatin examples in the training set, not the loss.**
+
+### Measure shape, not IoU — the metrics this sweep ranks on
+
+IoU is size-biased (interphase R@0.75 doubles from the smallest size quintile to the largest), and
+mitotic nuclei are about half interphase volume, so ~95% of the apparent "mitotic problem" in a
+recall table is object size. These four numbers are what the sweep actually ranks on; every
+seg-eval now writes the first two automatically.
+
+| metric | file | what it answers |
+| --- | --- | --- |
+| **elongation recovery** | `shape_metrics.csv` (`elongation_recovery_pct`; `shape_metrics_fast.csv` when rescored on the recipe-matched masks) | Where the *predicted* mitotic elongation sits between gold-interphase (0%) and gold-mitotic (100%). A model drawing an interphase blob in a mitotic cell's place scores ≤0%. Elongation is `sqrt(largest/smallest inertia eigenvalue)` in micrometres, so anisotropic voxels cannot fake it. |
+| **MSD** (mean symmetric surface distance, µm) | `shape_metrics.csv` (`surface_distance_um`), per population | Boundary error that does not punish a small object for the same absolute miss. Interphase MSD is the **regression guard**: an arm that drifts >10% above the baseline (0.386 µm on the Nikon set) is disqualified whatever it does for mitosis. |
+| per-class recall | `recall_vs_iou_by_class.csv` (`_fast` variant on the recipe-matched masks) | Which phenotypes are found at all (see the table above). Read `n_objects` before the recall — the metaphase column is 7–13 objects. |
+| RF transfer AUC | `TEXTURE_RESULTS.csv` (sweep-side `caax_texture_score.py`) | The deployment question: a random forest fitted on **real** fluorescence features (mean, CV, p90/p50, p95/median peak, high-pass std, bright fraction; leave-one-scene-out) applied unchanged to the *synthetic* channel. 0.5 = the synthetic channel carries none of the classifier's signal. |
+
+`shape_per_object.csv` has every object; `shape_by_class.png` is the summary plot.
+
+The in-training seg-eval segments with the training-time Cellpose settings; a deployed run uses the
+project recipe (2× downsample, `cellprob_threshold -3`, `flow_threshold 0`). Sweep-side
+`rescore_fast.py --reuse-masks` re-derives every per-object number from the recipe-matched masks
+(`*_pred_nuclei_masks_fast.tif`) and writes them next to the originals as `accuracy_vs_iou_fast.csv`,
+`recall_vs_iou_by_class_fast.csv`, `shape_metrics_fast.csv`, `shape_per_object_fast.csv` and
+`volumetric_object_eval_fast.csv`. **Every AP, recall and shape number in the CAAX tables below is
+from the `_fast` files**, so the arms are comparable to each other and to the deployment table.
+
+### Lever 1 — centre the crop on the mitotic object (`--mitotic-centered-fraction`)
+
+Oversampling reorders tiles but cannot change what is inside one: a mitotic nucleus is ~1.9% of a
+64×160×160 tile either way, so every gradient step stays interphase-dominated. Centring a fraction
+of each epoch's crops on a mitotic object (±`--mitotic-center-jitter` voxels so repeat visits
+differ) changes the *composition* of the step. On the Nikon set (`no_batch_norm_trainingset`,
+pinned 4-stack holdout, 100 epochs, `l1grad_boundary` grad 1.5, cosine 2e-4, no early stop):
+
+| arm | change vs baseline | AP@0.5 | AP@0.75 | elongation recovery | mitotic MSD | interphase MSD | wall-clock |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `g_grad15` (baseline) | — | 0.7507 | 0.4969 | −62.7% | 0.832 | 0.386 | 3.68 h |
+| **`mc_c50`** | centred 0.5 | 0.7578 | 0.4966 | **−26.6%** | 0.769 | 0.393 | 3.89 h |
+| `mc_seed1` | centred 0.5, seed 1 | 0.7430 | 0.4761 | −29.9% | 0.709 | 0.386 | 5.48 h |
+| `mc_c75` | centred 0.75 | 0.7442 | 0.4799 | −43.5% | 0.708 | 0.394 | 5.13 h |
+| `mc_combo` | centred 0.5 + perceptual 0.3 | 0.7520 | 0.4929 | −41.6% | 0.673 | 0.392 | 4.93 h |
+| `mc_warm` | centred 0.5, warm-started | 0.7426 | 0.4607 | −58.1% | 0.782 | 0.397 | 3.39 h |
+
+Centring at 0.5 moved recovery **−62.7% → −26.6%**, the seed replicate lands at −29.9%, and
+interphase MSD is untouched (0.386 → 0.393). Class-blind AP does not move at all — which is the
+point of ranking on shape. 0.75 is *worse* than 0.5 (the step becomes mitotic-dominated and the
+interphase majority under-trains), and adding the ungated perceptual term on top of centring gave
+back half the gain. Per-class recall tells the same story at lower resolution: mitotic R@0.5
+0.386 → 0.421 (seed 1: 0.509), on n=57.
+
+**Verdict:** `--mitotic-centered-fraction 0.5 --mitotic-center-jitter 8` is the one lever in this
+sweep that changed mitotic rendering, and it is free — same data, same loss, same wall-clock.
+
+### Lever 1b — padding and shallow centring (the CAAX plate)
+
+`mc_c50` does not transfer to a different plate: zero-shot on the CAAX H2B plate
+(`3500008161_20251118_Nikon1`, same microscope) it scores AP@0.5 **0.03** and RF AUC **0.48** —
+chance. The CAAX arms therefore fine-tune from the `mc_c50` checkpoint on 18 CAAX stacks with a
+pinned 7-scene holdout (S2, S3, S5, S10, S11, S14, S23), same recipe otherwise.
+
+Two centring refinements were tested there. `--mitotic-center-pad True` (now the default) lets a
+centred crop overhang the volume with replicated edges, so a mitotic cell near the coverslip is
+not silently pushed off-centre; `--shallow-centered-fraction 0.25` additionally centres a quarter
+of crops on *any* object within half an ROI of the coverslip, where the gold masks are best.
+
+| arm (100 epochs) | AP@0.5 | AP@0.75 | mitotic R@0.5 (n=142) | metaphase R@0.5 (n=13) | elongation recovery | mit / int MSD | RF AUC 0–30 µm / <80 µm | wall-clock |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **`pad_mit50`** | **0.608** | 0.222 | 0.331 | 0.08 | **−27.7%** | 0.758 / 0.410 | **0.853** / 0.687 | 5.83 h |
+| `pad_mit50_sh25` | 0.603 | **0.230** | 0.331 | 0.08 | −53.5% | 0.770 / 0.398 | 0.826 / 0.711 | 5.87 h |
+
+Padding holds the Nikon gain on a new plate (−27.7%); shallow centring does not help shape and is
+not recommended. Interphase R@0.5 is 0.86 on this plate against 0.94 on the Nikon set — CAAX is the
+harder holdout throughout, and its numbers are not comparable to the tables above.
+
+### Lever 2 — make the loss reward texture (`--hf-weight`, `--mitotic-weight`, `--adv-weight`, `--perceptual-weight`)
+
+Four terms that act on the image rather than the mask, each default-off and byte-identical to the
+base recipe when unset:
+
+| flag | term | why it might work |
+| --- | --- | --- |
+| `--mitotic-weight W` | per-**voxel** multiplier on the boundary losses inside mitotic objects | Tile oversampling cannot reach this: mitotic nuclei are ~4% of objects but ~2.4% of foreground voxels. |
+| `--hf-weight W --hf-sigma S` | L1 on the high-pass residual (σ lateral, σ/2 axial) | Nearly all of a nucleus's L1 mass sits below the cutoff, so the base loss cannot see chromosome-scale detail. |
+| `--adv-weight W --adv-gate mitotic --adv-lr LR` | conditional 3D PatchGAN hinge critic | The only term that can *escape* the conditional-median blur: a smooth blob is separable from any real condensed nucleus, so the average stops being the cheapest answer. `mitotic` gates the game to tiles containing mitotic voxels. |
+| `--perceptual-weight W --perceptual-gate mitotic` | L1 between frozen-encoder features of prediction and target (the `--init` checkpoint's own DynUNet encoder, no new deps) | Gradient loss is the first-order case of this. Ungated it was diluted by the interphase tiles exactly as voxel weighting was (`mc_combo` above); the gate removes the cross-tile share. |
+
+All texture arms are 30-epoch fine-tunes on the CAAX plate from the same `mc_c50` init and the
+`pad_mit50` recipe, with `--seg-eval-save-float32 True` so the texture score can be taken on the
+unclipped output. `tex_ctrl` is the 30-epoch control; compare the texture arms to it, not to the
+100-epoch `pad_mit50`.
+
+| arm (30 epochs) | flags | AP@0.5 | AP@0.75 | mitotic R@0.5 | metaphase R@0.5 | elongation recovery | mit hf ratio 0–30 µm | mit hf_corr | RF AUC 0–30 / <80 µm | wall-clock |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `tex_ctrl` | — | 0.586 | 0.213 | 0.317 | 0.00 | −41.1% | 0.30 | 0.06 | 0.849 / 0.679 | 2.13 h |
+| `tex_hf1` | `--hf-weight 1.0 --hf-sigma 2.0` | 0.587 | 0.212 | 0.296 | 0.08 | −57.7% | 0.30 | 0.07 | 0.832 / 0.700 | 1.83 h |
+| `tex_mw3` | `--mitotic-weight 3.0` | 0.582 | 0.201 | 0.310 | 0.00 | −67.6% | 0.28 | 0.06 | 0.769 / 0.671 | 2.01 h |
+| `tex_adv` | `--adv-weight 0.2 --adv-gate mitotic` | 0.559 | 0.201 | 0.275 | 0.08 | −31.8% | 0.77 | 0.04 | 0.742 / 0.671 | 3.14 h |
+| `tex_adv_hf` † | adv + hf | 0.529 | 0.137 | 0.197 | 0.08 | −30.1% | 0.50 | 0.03 | 0.836 / 0.642 | 2.57 h |
+| `tex_adv_hf_ep30` | adv + hf, epoch-30 snapshot | 0.575 | 0.192 | 0.254 | 0.00 | −52.5% | 0.72 | 0.02 | 0.791 / 0.646 | (same run) |
+| `tex_mw3_hf1` | `--mitotic-weight 3.0 --hf-weight 1.0 --hf-sigma 2.0` | 0.578 | 0.203 | 0.331 | 0.08 | −55.4% | 0.29 | 0.06 | 0.783 / 0.685 | 3.03 h |
+| `tex_pcgate` | `--perceptual-weight 0.3 --perceptual-gate mitotic` | 0.584 | 0.216 | 0.296 | 0.00 | −69.9% | 0.29 | 0.06 | 0.843 / 0.677 | 2.75 h |
+
+† The trainer restores the best-test-loss weights as the final model, and for `tex_adv_hf` that was
+**epoch 3** (test loss 0.5815 vs 0.5841 at epoch 24) — so this row scores a model that had barely
+left `mc_c50`, not 30 epochs of adv + hf. `tex_adv_hf_ep30` is the epoch-30 snapshot of the same
+run, scored through the identical chain, and it tells the same story as `tex_adv`: the discriminator
+draws 0.72 of the real high-pass energy at mitotic sites, `hf_corr` falls to 0.02, and the RF AUC
+(0.791) and shape (−52.5%) are both worse than the control. Adding the high-pass term to the
+adversarial arm does not turn its texture into the right texture.
+
+The 30-epoch control lands exactly where the texture arms do: `tex_ctrl` ties `tex_hf1` on AP
+(0.586 vs 0.587), matches `pad_mit50` on classifier transfer (0.849 vs 0.853) and has the best
+shape of the three (−41.1% vs −57.7% and −67.6%). Neither the high-pass term nor voxel weighting
+improved shape, recall or the classifier's transfer, and `mit hf ratio` (predicted / real high-pass texture at mitotic sites)
+sits at ~0.3 for every L1-family arm — the model reproduces about a third of the real chromatin
+texture, and `hf_corr` ≈ 0.06 says that what it does draw is not the *right* texture (interphase
+hf_corr is 0.25). The adversarial arm is the exception that proves it: `tex_adv` draws 0.77 of the
+real high-pass energy at mitotic sites — the discriminator does force texture onto the output — but
+`hf_corr` *falls* to 0.04, the RF AUC drops to 0.742, mitotic recall to 0.275 and AP to 0.559. The
+texture it adds is hallucinated, and it costs segmentation. The **AP@0.9 column is ≈0 for every
+arm** on this plate; do not read it.
+
+**The sweep is a negative result.** Seven loss variants, and the mitotic high-pass ratio is 0.28–0.30
+for every one that is not adversarial — the mitotic-gated perceptual term (`tex_pcgate`, the best
+test loss of the family at 0.533) lands at 0.29 with the control's RF AUC (0.843 vs 0.849) and the
+worst shape of the L1 arms. `tex_mw3_hf1` buys the best mitotic recall of the 30-epoch arms (0.331,
+tying the 100-epoch `pad_mit50`) at the cost of shape and shallow-band transfer. Nothing here beats `pad_mit50`, and no loss term
+changes *what* the model draws at a condensed nucleus. The deployment table below says where the
+mitotic recall actually goes: segmentation, then the forest's operating point — not the rendering.
+
+### Deployment — the fluorescence forest on the rescored masks
+
+The RF AUC in the two tables above is measured inside the **gold** masks, on purpose: it asks whether
+the synthetic channel carries the classifier's signal, independent of whether Cellpose found the
+object. A user gets neither number in isolation — they get the forest run on features extracted
+inside the *predicted* masks. `caax_deploy_score.py` (sweep-side) measures that chain on the
+recipe-matched masks (`*_pred_nuclei_masks_fast.tif`, 2× downsample + the project's Cellpose
+thresholds): each predicted object is labelled by the gold object it overlaps at IoU ≥ 0.5, and the
+forest — fitted on real H2B features inside gold masks, leave-one-scene-out, same six features — is
+applied unchanged to the synthetic features of those predicted objects.
+
+| column | definition |
+| --- | --- |
+| **det R** | detection recall: fraction of gold *mitotic* objects with a predicted object at IoU ≥ 0.5. Segmentation only — the forest is not involved. |
+| **AUC (matched)** | ROC AUC of the forest's mitotic probability over the *matched* predicted objects (gold-labelled mitotic vs interphase). Rendering quality *given* detection: does the synthetic channel rank a found mitotic cell above a found interphase cell? Ranking only — it does not depend on the threshold. |
+| **e2e recall** | end-to-end: fraction of gold mitotic objects that were detected **and** scored above the forest's operating point. This is the number a user sees. It is ≤ det R by construction. |
+| **int FPR** | fraction of matched gold-*interphase* predicted objects the forest calls mitotic at that operating point — the false-positive rate of the deployed chain. |
+| **real FPR** | the same forest and threshold applied to the **real** fluorescence of the held-out scene. This is the control for the operating point: it must sit near the 0.10 designed in, or the table is measuring the threshold rather than the synthetic channel. |
+
+The operating point is the threshold giving 90% specificity on the forest's *own* training scenes,
+taken from **out-of-bag** probabilities. That detail matters: a 500-tree forest is near-perfect on its
+training rows, so an in-sample quantile sits about half as high (0.09 vs 0.16) and inflated every
+FPR in the first pass of this table — the real held-out FPR came back 0.16–0.28 instead of 0.10,
+which is what flagged it. The `real FPR` column exists so that cannot happen silently again.
+
+| arm | band | gold mit | det R | AUC (matched) | e2e recall | int FPR | real FPR |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **`pad_mit50`** | 0–30 µm | 43 | **0.465** | **0.764** | **0.372** | 0.707 | 0.126 |
+| | <80 µm | 122 | 0.311 | **0.860** | **0.180** | 0.058 | 0.131 |
+| `pad_mit50_sh25` | 0–30 µm | 43 | 0.442 | 0.735 | 0.326 | 0.724 | 0.126 |
+| | <80 µm | 122 | 0.328 | 0.747 | 0.139 | 0.048 | 0.131 |
+| `tex_ctrl` | 0–30 µm | 43 | 0.395 | 0.666 | 0.279 | 0.698 | 0.126 |
+| | <80 µm | 122 | 0.303 | 0.848 | 0.156 | 0.056 | 0.131 |
+| `tex_hf1` | 0–30 µm | 43 | 0.372 | 0.666 | 0.256 | 0.709 | 0.126 |
+| | <80 µm | 122 | 0.279 | 0.821 | 0.131 | 0.060 | 0.131 |
+| `tex_mw3` | 0–30 µm | 43 | 0.465 | 0.692 | 0.349 | 0.681 | 0.126 |
+| | <80 µm | 122 | 0.295 | 0.840 | 0.139 | 0.067 | 0.131 |
+| `tex_adv` | 0–30 µm | 43 | 0.395 | 0.667 | 0.256 | 0.617 | 0.126 |
+| | <80 µm | 122 | 0.271 | 0.776 | 0.107 | 0.092 | 0.131 |
+| `tex_adv_hf` † | 0–30 µm | 43 | 0.279 | 0.543 | 0.163 | 0.630 | 0.126 |
+| | <80 µm | 122 | 0.205 | 0.600 | 0.057 | 0.067 | 0.131 |
+| `tex_adv_hf_ep30` | 0–30 µm | 43 | 0.395 | 0.710 | 0.233 | 0.531 | 0.126 |
+| | <80 µm | 122 | 0.254 | 0.769 | 0.131 | 0.116 | 0.131 |
+| `tex_mw3_hf1` | 0–30 µm | 43 | 0.442 | 0.665 | 0.326 | 0.692 | 0.126 |
+| | <80 µm | 122 | 0.311 | 0.784 | 0.123 | 0.070 | 0.131 |
+| `tex_pcgate` | 0–30 µm | 43 | 0.395 | 0.569 | 0.233 | 0.713 | 0.126 |
+| | <80 µm | 122 | 0.287 | 0.864 | 0.164 | 0.061 | 0.131 |
+
+Three things to take from it:
+
+- **End-to-end, the deployed chain finds ~18% of mitotic cells** (`pad_mit50`, <80 µm), and the
+  loss is almost all segmentation: det R 0.31 → e2e 0.18. The forest ranks what *is* found well
+  (AUC 0.86), so the rendering is not where the recall goes.
+- **The forest's absolute thresholds do not transfer — in either direction.** In the shallow band
+  the synthetic channel calls ~70% of interphase cells mitotic (real FPR 0.13); pooled to 80 µm it
+  calls ~6%, *under* the 10% designed in. The cause is intensity calibration, not texture: shallow
+  synthetic interphase nuclei have a median normalised intensity of 0.73 against 0.60 for real
+  interphase and 0.87 for real mitotic, so a forest split learned on real fluorescence lands
+  most shallow synthetic interphase cells on the mitotic side; deeper the synthetic and real means
+  agree (0.44 vs 0.39) and the split is conservative instead. A forest splits on absolute values,
+  so this is invisible to AUC and to any scaled model. **The FL-trained classifier cannot be
+  deployed unchanged on the synthetic channel**: it needs re-thresholding or refitting on synthetic
+  features, and that holds for every arm here.
+- `real FPR` reads 0.13, not 0.10, because scene S11 is broken on *real* fluorescence too (FPR 0.86
+  on n=22) — the same scene every arm over-splits. Treat S11 as a ground-truth problem.
+
+### The seg-eval must segment the way the segment stage does — or the AP is not the AP
+
+Every number in the two CAAX tables comes from the *recipe-matched* seg-eval that this sweep added:
+`SegEvalConfig` now reads the project CSV's `seg_downsample`, `seg_use_bfloat16`, `seg_use_tensorrt`
+and the per-compartment Cellpose kwargs (`cellprob_threshold`, `flow_threshold`, `flow3d_smooth`,
+`niter`, `min_size`, `batch_size`, …), and the log states what it used:
+
+```text
+Seg-eval Cellpose recipe (from /mnt/f/CAAX_FineTuning): downsample=2x bf16=False tensorrt=False {'cellprob_threshold': -3.0, 'flow_threshold': 0.0, 'niter': 1000, ...}
+```
+
+Before this, seg-eval segmented at full resolution with Cellpose defaults regardless of what the
+project was configured to do. Rescoring the four finished CAAX arms with the project recipe lifted
+**every** arm by ~+0.03 AP@0.5 / +0.04 AP@0.75 and left the ranking unchanged — so an
+`accuracy_vs_iou.csv` written by an older build is *internally* consistent but **not comparable**
+to one written now. Check the log line before comparing across builds. Object counts now track
+gold (S11 still over-splits: 74–80 predicted vs 58 gold in every arm).
+
+Segmenting the 7 CAAX holdout crops takes ~4 min per arm on one RTX PRO 5000 at `seg_downsample=2`;
+these crops (305×791×826) get no ROI benefit, so the 30–60 s figures in
+[`performance-benchmark`](../../performance-benchmark.md) (ROI + 2× + TensorRT on 99-plane
+volumes) do not apply here.
+
+### Where the ceiling is: ~50 condensed-chromatin examples
+
+Every loss-side lever failed for the same reason, and it is worth stating plainly because it
+decides what to do next. L1 (and every variant of it) optimises toward the per-voxel *conditional
+median* of P(FL | BF); an adversarial or feature-space term can only escape that median where the
+brightfield actually carries the information. Whether it does cannot be learned from this many
+examples:
+
+| class | CAAX train (18 stacks) | CAAX holdout (7 stacks) | best R@0.5 (any arm) |
+| --- | --- | --- | --- |
+| interphase | 4592 | 1522 | 0.85 |
+| apoptotic | 863 | 282 | 0.21 |
+| telophase | 247 | 111 | 0.39 |
+| anaphase | 97 | 24 | 0.18 |
+| **metaphase** | **28** | 13 | **0.08** (1 of 13) |
+| **prometaphase** | **17** | 4 | 0.25 (1 of 4) |
+| prophase | 4 | 5 | 1.00 (round; looks interphase) |
+
+Telophase, the one mitotic phase with hundreds of training examples, is also the one the model
+finds a third of the time. Metaphase and prometaphase — the condensed, plate-shaped chromatin the
+classifier needs — have **45 training objects between them**, and the model finds 2 of 17 at
+IoU 0.5. No reweighting of 45 examples teaches a texture; centring raises their share of the
+gradient and that is exactly the lever that moved.
+
+**What to do next, in order:**
+
+1. **Get condensed-chromatin examples, not more stacks.** Pool the mitotic-rich stacks and
+   timelapse frames from every plate on this microscope; a target of several hundred
+   metaphase + prometaphase objects is the first thing that changes the problem. The phenotype CSV
+   (`classification/predictions.csv`) already identifies them.
+2. Re-run the **`pad_mit50` recipe** on that pool — centring is what makes those examples count.
+3. Only then revisit the adversarial term (`--adv-weight 0.2 --adv-gate mitotic`), which needs
+   the information to be present before it can reward it.
+
+### The exact recipes
+
+The one that moved (Nikon set, `mc_c50`). `--holdout-stems` pins the 4-stack test set;
+`--cnr-gate False --early-stop-patience 0` are **required** — both default on, and the trainer's
+own `recipe.md` omitted them (and every mitotic flag) until this sweep, so a `recipe.md` written by
+an older build replays a *different* run:
+
+```bash
+bfs train_labelfree \
+  --project-dirs /mnt/f/no_batch_norm_trainingset \
+  --init models/labelfree/Nikon_40x_WI_case1/nuclei/epoch_590.ckpt \
+  --compartment nuclei --fl-source BROffsetCorrected_AttenuationCorrected_Denoised_Crop --use-aligned auto \
+  --input-suffix _input.tif --target-suffix _target.tif \
+  --output-dir out --model-name mc_c50 \
+  --overlap 0.25 --sw-batch-size 4 --patch-sampling tile --tile-overlap 0 \
+  --gpu-resident-stacks True --prefetch True \
+  --augment True --aug-gamma 0.9,1.5 --aug-flip True --aug-rot90 True --aug-noise-std 0.0 \
+  --lr-schedule cosine --warmup-frac 0.04 --lr-peak 0.0002 --min-lr-ratio 0.005 \
+  --n-epochs 100 --learning-rate 0.0001 --weight-decay 0.0001 --batch-size 8 \
+  --loss l1grad_boundary --grad-weight 1.5 --grad-z-weight 1.5 \
+  --boundary-weight-alpha 3.0 --boundary-weight-sigma 2.0 --grad-clip-norm 1.0 \
+  --oversample-fraction 0.3 --predictions-csv /mnt/f/no_batch_norm_trainingset/classification/predictions.csv \
+  --mitotic-centered-fraction 0.5 --mitotic-center-jitter 8 \
+  --holdout-stems "002_3500008807_20260616_B2-2_S0_T0001,002_3500008817_20260622_B2_2_S0_T0001,004_3500008811_20260623_B2_4_S0_T0001,3500008816_20260624_B2_1_S0_T0001" \
+  --cnr-gate False --tile-cnr-gate False --early-stop-patience 0 \
+  --snapshot-every-n-epochs 20 --eval-every-n-epochs 2 \
+  --recursive True --gpu True --gpu-device 0 --seed 0 \
+  --seg-eval True --seg-eval-out-max-percentile 99.5
+```
+
+The CAAX arms differ only in these lines (`pad_mit50`; the texture arms append their flag from the
+table and use `--n-epochs 30 --snapshot-every-n-epochs 10 --eval-every-n-epochs 3 --seg-eval-save-float32 True`):
+
+```bash
+  --project-dirs /mnt/f/CAAX_FineTuning \
+  --init out/training/mc_c50/wrapped/mc_c50_wrapped_epoch098.ckpt \
+  --mitotic-centered-fraction 0.5 --mitotic-center-jitter 8 --mitotic-center-pad True \
+  --predictions-csv /mnt/f/CAAX_FineTuning/classification/predictions.csv \
+  --holdout-stems "$(python -c 'import json;print(",".join(json.load(open("caax_holdout.json"))))')" \
+  # pad_mit50_sh25 adds:  --shallow-centered-fraction 0.25
+```
+
+> ⚠️ **Every arm in this sweep trained on a cosine schedule that wrapped.** The step estimate fed
+> to `CosineAnnealingLR` counted the raw tile grid (~379 steps/epoch) while `--oversample-fraction
+> 0.3` duplicates phenotype tiles into ~455, and the scheduler is periodic — so the LR hit its floor
+> at epoch 24 of 30 and climbed back to 1.86e-5 by epoch 30 (1e-6 intended), which is why every arm's
+> best test loss is epoch 24. The 100-epoch pad arms ended at 1.9e-5 the same way. Fixed in 2.32:
+> steps/epoch is now taken from the same per-stack training order the report counts, and the cosine
+> is clamped at `min_lr_ratio` past its estimated total (`cosine_lr_factor`), so an under-estimate
+> costs an early floor and never a re-warm. The arms above were all affected equally and were not
+> re-run; the comparison between them stands, their absolute numbers are a 24-epoch model's.
 
 ## Mask size vs volumetric accuracy: `cellprob_threshold`
 
@@ -395,6 +1067,8 @@ this epoch; at `0.5` each voxel appears ~8× per epoch, which is closer to "8× 
 `crops/min` is the duty-cycle metric; `Mvox/s` is the invariant one — a smaller patch
 raises crops/min without doing more work. Both GPUs sustain ~46–47 Mvox/s regardless of patch.
 
+<a id="wall-clock-40-of-an-arm-is-not-training"></a>
+
 ### Wall-clock — ~40% of an arm is not training
 
 | run | training | held-out eval | regression eval | Cellpose seg-eval | total | duty cycle |
@@ -412,6 +1086,9 @@ raises crops/min without doing more work. Both GPUs sustain ~46–47 Mvox/s rega
 | `c_scratch` | 203 min | 11 min | 3 min | 46 min | 4.42 h | 77% |
 
 "Duty cycle" = pure gradient-step time / wall-clock. `--seg-eval` dominates the remainder.
+The `total` here is the only figure that includes the Cellpose seg-eval. Every other table in this
+document reports `total_runtime_s` per arm — training + in-loop evals only — so its wall-clock is the
+first three columns of this table, not the total.
 
 ### Convergence
 
@@ -640,6 +1317,31 @@ Because the **boundary** is set by the falloff between the floor and the white-p
 
 This is a **free, no-retrain knob** — sweep it on your held-out volumes before reaching for a fancier loss.
 
+**Measured on nuclei** (`n_l1gb_nogate_epoch090`, the [best result](#best-result), re-scored with
+`--n-epochs 0` on the same pinned holdout so nothing but the white-point changes; the `n_rescore_p*`
+arms on F:):
+
+| `out_max_percentile` | AP@0.5 | AP@0.75 | mAP | mitotic R@0.5 (n=50) |
+| --- | --- | --- | --- | --- |
+| 95 | 0.7149 | 0.4460 | 0.4553 | 0.320 |
+| 97 | 0.7158 | 0.4568 | 0.4590 | 0.340 |
+| 98 | 0.7255 | 0.4683 | 0.4635 | 0.340 |
+| 99 (default) | 0.7262 | 0.4868 | 0.4682 | 0.340 |
+| **99.5** | **0.7286** | **0.4879** | **0.4693** | 0.360 |
+| 99.9 | 0.7268 | 0.4847 | 0.4679 | 0.360 |
+| 99.99 | 0.7268 | 0.4847 | 0.4679 | 0.360 |
+
+The nuclei optimum is **99.5**, and the curve is flat within ±0.003 mAP from 99 upward — the
+opposite of cell, where 97 wins by +7.9% AP@0.75 and everything above it falls. Two things follow.
+The white-point is *not* a mitotic lever: mitotic recall is 0.34–0.36 across the whole range, so the
+condensed-chromatin peak that the uint16 export clips (a mitotic peak/median of 2.0 on the float
+output against 1.5 after the stretch — the real fluorescence sits at 1.5) costs no segmentation.
+And the texture scores are what Cellpose and the forest actually see: the RF AUC columns in the
+[sweep tables](#mitotic-sweep-2026-09) are taken on the uint16 export,
+and re-scoring on the float32 output (`caax_texture_objects_f32.csv`, from
+`--seg-eval-save-float32 True`) moves them in *both* directions — `tex_ctrl` 0.849 → 0.884,
+`tex_adv_hf` 0.837 → 0.697 — so the clipping is a scoring detail, not a hidden loss. Keep 99.5.
+
 ## Outputs
 
 Each run writes to `<output_dir>/training/<model_name>/`:
@@ -651,11 +1353,15 @@ Each run writes to `<output_dir>/training/<model_name>/`:
 | `training_set.csv` | Frozen record of the staged train/test split. |
 | `eval_metrics.csv` | **Image** regression metrics on the held-out pairs (psnr, pearson, mse, ssim, mae). |
 | `accuracy_vs_iou.csv` | **Instance** AP at IoU thresholds 0.5–0.9 (with `--seg-eval`). The real quality signal. |
+| `recall_vs_iou_by_class.csv` | Per-phenotype recall at each IoU (with `--seg-eval` and `--predictions-csv`). Read `n_objects` before the recall. |
+| `shape_metrics.csv`, `shape_per_object.csv`, `shape_by_class.png` | Elongation recovery and mean symmetric surface distance per population — the metrics the mitotic sweep ranks on. `*_fast.csv` siblings (also `accuracy_vs_iou_fast.csv`, `recall_vs_iou_by_class_fast.csv`, `volumetric_object_eval_fast.csv`) are the same tables rescored on the recipe-matched Cellpose masks (see [Making the mitotic cell visible](#making-the-mitotic-cell-visible-the-2026-09-sweep)). |
 | `accuracy_vs_depth_and_cnr.csv`, `z_profile.*` | Accuracy vs depth (µm) and CNR — surfaces z-attenuation failure. |
+| `crop_cnr_gate.csv` | Per-STACK gate decisions with each volume's `good_z_fraction` (written whenever `--cnr-gate` runs, including the `--cnr-gate-min-good-fraction 0` dry run). |
+| `tile_cnr_gate.csv` | Per-TILE local CNR and keep/reject per crop (written whenever `--tile-cnr-gate` runs, including the report-only `--tile-cnr-min 0` pass). Use it to pick a threshold by RETENTION rather than by the threshold number. |
 | `loss_curve.png` + `training_report.md/json` | Train/test loss per epoch, convergence/overfit, oversample stats. |
 | `snapshots/` | Periodic epoch checkpoints (`--snapshot-every-n-epochs`) — for inspecting the trajectory. The stamped root checkpoint is already the best-test-loss epoch, so you rarely need to deploy one of these. Note the snapshot cadence rarely lands on the best epoch. |
 | `recipe.md` / `recipe.txt` | Generated recipe (resolved request + exact CLI) written *before* training. |
-| `predictions/` | Predicted nuclei stacks (uint16; float32 with `--seg-eval-save-float32`) and their Cellpose masks, all zlib-compressed. Masks are mostly-zero label runs and shrink ~250x; the uint16 prediction only ~1.6x, so budget roughly 160 MB per held-out stack. |
+| `predictions/` | Predicted nuclei stacks (`<stem>_pred_<compartment>.tif`, uint16; plus `<stem>_pred_<compartment>_float32.tif` with `--seg-eval-save-float32`, for texture scoring on the unclipped output) and their Cellpose masks, all zlib-compressed. Masks are mostly-zero label runs and shrink ~250x; the uint16 prediction only ~1.6x, so budget roughly 160 MB per held-out stack. |
 
 ## Eval and model selection
 
@@ -681,12 +1387,12 @@ For the raw-vs-preprocessed choice: pick the source that wins on AP@0.5 **and** 
 5. **Get the right base checkpoint** — it outweighs every other choice here: pretraining is worth **3× mAP** and **9.6× AP@0.75**, and from-scratch finds only 48% of the nuclei. Then budget epochs over unique voxels (`--tile-overlap 0`, `--n-epochs 100`) rather than chasing overlap.
 6. **Pick the loss:** start `--loss l1`. If boundaries are too loose for tracking and you have gold masks, the measured best for nuclei is `--loss l1grad_boundary --grad-weight 0.5 --grad-z-weight 0.5 --dice-weight 0.3 --tversky-alpha 0.3 --tversky-beta 0.7 --tversky-gate mask`. No masks → `--loss l1_grad --grad-weight 0.2 --grad-clip-norm 1.0`.
 7. **Run the raw-vs-preprocessed pair** to decide where z-attenuation lives for *your* optics.
-8. **Re-score `--seg-eval-out-max-percentile` on your own holdout.** On cell the measured optimum is 97 (+7.9% AP@0.75 vs 99.5) and the curve falls monotonically above it; that sweep has not been repeated for nuclei, so treat 99.5 here as untested rather than optimal.
+8. **Re-score `--seg-eval-out-max-percentile` on your own holdout.** On cell the measured optimum is 97 (+7.9% AP@0.75 vs 99.5) and the curve falls monotonically above it; on nuclei it is 99.5 and the curve is flat from 99 up ([table](#sharpen-boundaries-without-retraining-the-out_max_percentile-lever)). The two compartments disagree, so a new plate needs its own re-score — it is free.
 9. **Deploy** the winner (next section), then validate on a fresh scene.
 
 ## Deploy
 
-Point the label-free preprocessing step at the winning checkpoint (set the label-free model path to `<output_dir>/training/<model_name>/<model_name>_epoch<NNN>.ckpt`). The fine-tuned model predicts nuclei from brightfield exactly like the bundled ANM, feeding straight into segmentation. See [`zeiss-20x-labelfree-epithelium`](zeiss-20x-labelfree-epithelium.md) for a downstream label-free segmentation recipe.
+Point the label-free preprocessing step at the winning checkpoint (set the label-free model path to `<output_dir>/training/<model_name>/<model_name>_epoch<NNN>.ckpt`). The checkpoint embeds its own architecture (`hyper_parameters.backbone`), so it loads **without** the sibling `config.yaml` — you can copy the single `.ckpt` elsewhere and it still works. For an older checkpoint lacking it, the **inference** path derives the architecture from weight shapes (which cannot recover `strides`, so keep the `config.yaml` alongside), while **fine-tuning** from it (`--init <ckpt>`) refuses outright — `read_checkpoint_arch` raises, there is no derivation there. The fine-tuned model predicts nuclei from brightfield exactly like the bundled ANM, feeding straight into segmentation. See [`zeiss-20x-labelfree-epithelium`](zeiss-20x-labelfree-epithelium.md) for a downstream label-free segmentation recipe.
 
 ## Verification checklist
 
@@ -694,7 +1400,7 @@ Point the label-free preprocessing step at the winning checkpoint (set the label
 - [ ] `train_loss` **descends** over epochs in `training_report.md` (no climbing/divergence).
 - [ ] `eval_metrics.csv` Pearson is healthy (≳0.7) — a low Pearson means the run degraded.
 - [ ] With `--seg-eval`, `accuracy_vs_iou.csv` AP@0.5 is meaningfully above zero.
-- [ ] The chosen `<model_name>_epoch<NNN>.ckpt` loads in the label-free preprocessing path without an architecture mismatch.
+- [ ] The chosen `<model_name>_epoch<NNN>.ckpt` loads in the label-free preprocessing path without an architecture mismatch (it should load standalone; a missing-weights error means the architecture does not match those weights).
 
 ## Common pitfalls
 
@@ -704,7 +1410,6 @@ Point the label-free preprocessing step at the winning checkpoint (set the label
 - **Assuming 30 epochs is enough** — the earlier 30-epoch runs were all still improving when they stopped, which is exactly why their loss comparisons were uninterpretable; the 2026-08 arms needed 88–90. Check the last few test-loss values in `training_report.md` before believing a result: still falling means undertrained, while a shallow rise past the minimum means you bracketed it.
 - **Reaching for `l1_msssim` first** — it diverges here. Use `l1_grad` (or `l1grad_boundary` with masks) for an edge-aware loss. (See the warning above.)
 - **Not watching the per-epoch loss** — edge-aware losses diverge *late*; a run can look fine for 8 epochs then collapse. Watch `train_loss`.
-- **`--aug-gamma 0.9,1.5` unquoted** — Fire turns it into a tuple and the parser rejects it. Use `--aug-gamma "'0.9,1.5'"`.
 - **Wrong channel indices** — swapped `bf_channel_index`/`nuclei_channel_index` trains the model to predict brightfield from fluorescence.
 - **Mixing fluorescence sources** — evaluate each model on the same source (raw/preprocessed) it was trained on.
 - **Assuming the checkpoint is the final epoch** — it isn't, and the filename says so: `<model_name>_epoch<NNN>.ckpt` carries the epoch the weights actually came from (the best-test-loss one), so deploy the stamped root checkpoint rather than hand-picking a snapshot. (This holds only when a holdout exists; with no test set there is no best epoch to restore and you do get the last one — the report's `Weights:` line states which case you are in.)
@@ -712,7 +1417,7 @@ Point the label-free preprocessing step at the winning checkpoint (set the label
 
 ## Lessons learned (one-paragraph summary)
 
-Start with `--loss l1`, `roi 64×160×160`, batch 8, cosine LR — the recipe above. (The earlier sweeps' AP@0.5 ≈ 0.43 / Pearson ≈ 0.78 came from a different dataset and an unpinned split, so do not read them against Experiment 3's numbers below; on its pinned holdout the same starting point scores AP@0.5 ≈ 0.73.) The hard ceiling is **boundary conformance** (median IoU ~0.70) because L1 blurs the brightfield→fluorescence edge that Cellpose then over-segments. The **single-term** edge-aware losses did not break it ([Experiment 1](#experiment-1-the-single-term-losses-a-cautionary-result-dont-assume-edge-aware-wins)): `l1_grad`/`l1_boundary` matched or slightly underperformed `l1`, and `l1_msssim` diverged. The **combined** loss did ([Experiment 2](#experiment-2-the-combined-loss-sweep-final_loss_sweep-no-batch-norm-training-set)): `l1grad_boundary` + `--dice-weight 0.3` (Tversky α 0.3 / β 0.7, mask gate) beat plain `l1` at every IoU threshold and every depth quartile on a matched split. But the same sweep delivered a bigger lesson: **data path beats loss choice**. An 11× difference in crops seen (`--tile-overlap 0` vs `0.5`) outweighed every loss effect, and a re-rolled random split made three fine-tuned models *look* better than a base checkpoint they were actually worse than. [Experiment 3](#experiment-3-the-2026-08-sweep-converged-pinned-one-flag-at-a-time) then re-ran this converged and pinned, and rescaled two of those conclusions: the loss ordering replicates but is ~3× smaller than Experiment 2 reported (**+0.006** mean IoU, not +0.015), and the dominant factor is neither the loss nor the crop budget but the **base checkpoint** — 3× mAP and 9.6× AP@0.75 over from-scratch. So the practical order of operations is: **start from a good checkpoint → pin the holdout (`--holdout-stems`) → train past convergence at `--tile-overlap 0` with early stopping → re-score the white point (free, no retrain; cell's optimum is 97) → then reach for `l1grad_boundary + dice`, expecting ~1%.** Always score the un-fine-tuned `--init` checkpoint on the same holdout as a control.
+Start with `--loss l1`, `roi 64×160×160`, batch 8, cosine LR — the recipe above. The hard ceiling is **boundary conformance** because L1 blurs the brightfield→fluorescence edge that Cellpose then over-segments. On the pinned, converged [2026-08 sweep](#experiment-3-the-2026-08-sweep-converged-pinned-one-flag-at-a-time) the loss ordering `l1` → `l1grad_boundary` → `+dice` is real but small (**+0.006** mean IoU, ~1% mAP), and the dominant factor is neither the loss nor the crop budget but the **base checkpoint** — 3× mAP and 9.6× AP@0.75 over from-scratch. Stack *diversity* is the next lever: the [knee sits near 16 stacks](#how-many-stacks-do-you-actually-need), and stacks are not substitutable by crops. So the order of operations is: **start from a good checkpoint → acquire ≥16 positions → pin the holdout (`--holdout-stems`) → train past convergence at `--tile-overlap 0` with early stopping → re-score the white point (free, no retrain; nuclei's optimum is 99.5, cell's 97) → then reach for `l1grad_boundary + dice`, expecting ~1%.** Always score the un-fine-tuned `--init` checkpoint on the same holdout as a control.
 
 ## Next steps
 

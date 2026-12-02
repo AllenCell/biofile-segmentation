@@ -1028,10 +1028,16 @@ class TrackDataStore:
         if where:
             clauses.append(where)
         where_sql = " AND ".join(clauses)
+        # arg_min_NULL / arg_max_NULL, not arg_min / arg_max: the plain forms SKIP
+        # rows whose value is NULL, so a track whose FIRST timepoint has no volume
+        # returned the nearest interior timepoint's volume presented as the
+        # boundary one -- a plausible-looking number that nothing downstream could
+        # detect (#701). The _null variants return NULL for that case, which every
+        # consumer here already skips.
         rows = self._con.execute(
             f"SELECT track_id, "
-            f'arg_min("{vol}", timepoint) AS first_vol, '
-            f'arg_max("{vol}", timepoint) AS last_vol '
+            f'arg_min_null("{vol}", timepoint) AS first_vol, '
+            f'arg_max_null("{vol}", timepoint) AS last_vol '
             f"FROM merged WHERE {where_sql} GROUP BY track_id",
             params,
         ).fetchall()

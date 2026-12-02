@@ -216,6 +216,16 @@ def _resolve_labelfree_output_dir(
     return Path(output_dir).resolve()
 
 
+def _comma_items(value) -> list[str]:
+    """Split a ``lo,hi`` / ``z,y,x`` CLI value into its parts.
+
+    Fire turns a bare ``--roi-size 64,160,160`` or ``--aug-gamma 0.9,1.5`` into a tuple before
+    the command sees it, so ``str(value).split(",")`` would yield ``"(64"``. Accept both forms.
+    """
+    items = value if isinstance(value, (list, tuple)) else str(value).split(",")
+    return [str(v).strip() for v in items if str(v).strip()]
+
+
 def _parse_base_models(base_models: str) -> list[str]:
     """Parse the ``--base-models`` value into a list of base-model names.
 
@@ -1614,6 +1624,18 @@ class BFS2CLI:
         grad_z_weight: float = 0.5,
         grad_clip_norm: float = 0.0,
         boundary_weight_alpha: float = 3.0,
+        mitotic_weight: float = 1.0,
+        perceptual_weight: float = 0.0,
+        perceptual_gate: str = "none",
+        hf_weight: float = 0.0,
+        hf_sigma: float = 2.0,
+        adv_weight: float = 0.0,
+        adv_lr: float = 1e-4,
+        adv_gate: str = "none",
+        mitotic_centered_fraction: float = 0.0,
+        mitotic_center_jitter: int = 8,
+        mitotic_center_pad: bool = True,
+        shallow_centered_fraction: float = 0.0,
         boundary_weight_sigma: float = 2.0,
         dice_weight: float = 0.0,
         tversky_alpha: float = 0.3,
@@ -1718,6 +1740,19 @@ class BFS2CLI:
             loss: Regression loss: "l1", "mse", "l1_msssim", "l1_grad", "l1_boundary", or
                 "l1grad_boundary" (rim-weighted L1 + gradient — best edge fidelity; needs masks).
             boundary_weight_alpha: boundary-loss rim up-weight strength (weight = 1 + alpha*blur).
+            mitotic_weight: per-voxel loss multiplier for mitotic-phase objects (1.0 = off).
+            perceptual_weight: frozen-encoder feature-loss weight (0.0 = off); resists the
+                L1 median-blur that smooths condensed chromatin.
+            hf_weight: high-pass L1 weight on chromosome-scale detail (0.0 = off); hf_sigma is the
+                lateral cutoff in voxels.
+            adv_weight: conditional 3D PatchGAN hinge weight (0.0 = off); adv_lr is the critic LR
+                and adv_gate="mitotic" restricts the game to tiles containing mitotic voxels.
+            mitotic_centered_fraction: fraction of crops centred on a mitotic object (0.0 = off).
+                Needs gold masks and --predictions-csv.
+            mitotic_center_jitter: voxels of jitter applied to centred crops.
+            shallow_centered_fraction: fraction of crops centred on near-coverslip objects.
+            mitotic_center_pad: let a centred crop overhang the volume, replicating the edge,
+                so objects near the coverslip are centred instead of clamped to the crop edge.
             boundary_weight_sigma: boundary-loss Gaussian boundary-falloff sigma in voxels.
             dice_weight: Weight on an additive soft-Tversky footprint term (0 = off) wrapped
                 around ANY base loss — aligns training with downstream segmentation. Needs masks.
@@ -1829,7 +1864,7 @@ class BFS2CLI:
             sys.exit(1)
 
         try:
-            roi_tuple = tuple(int(v.strip()) for v in str(roi_size).split(",") if v.strip())
+            roi_tuple = tuple(int(v) for v in _comma_items(roi_size))
         except ValueError:
             print("Error: roi_size must be comma-separated integers in Z,Y,X order, e.g. '16,128,128'")
             sys.exit(1)
@@ -1837,12 +1872,12 @@ class BFS2CLI:
             print("Error: roi_size must contain exactly 3 integers in Z,Y,X order (or be empty)")
             sys.exit(1)
 
-        gamma_str = str(aug_gamma).strip()
-        if not gamma_str:
+        gamma_items = _comma_items(aug_gamma)
+        if not gamma_items:
             gamma_tuple = None
         else:
             try:
-                gamma_vals = tuple(float(v.strip()) for v in gamma_str.split(",") if v.strip())
+                gamma_vals = tuple(float(v) for v in gamma_items)
             except ValueError:
                 print("Error: aug_gamma must be 'lo,hi' floats (e.g. '0.9,1.5') or empty to disable")
                 sys.exit(1)
@@ -1946,6 +1981,18 @@ class BFS2CLI:
             grad_z_weight=grad_z_weight,
             grad_clip_norm=grad_clip_norm,
             boundary_weight_alpha=boundary_weight_alpha,
+            mitotic_weight=mitotic_weight,
+            perceptual_weight=perceptual_weight,
+            perceptual_gate=perceptual_gate,
+            hf_weight=hf_weight,
+            hf_sigma=hf_sigma,
+            adv_weight=adv_weight,
+            adv_lr=adv_lr,
+            adv_gate=adv_gate,
+            mitotic_centered_fraction=mitotic_centered_fraction,
+            mitotic_center_jitter=mitotic_center_jitter,
+            mitotic_center_pad=mitotic_center_pad,
+            shallow_centered_fraction=shallow_centered_fraction,
             boundary_weight_sigma=boundary_weight_sigma,
             dice_weight=dice_weight,
             tversky_alpha=tversky_alpha,
@@ -2085,6 +2132,18 @@ class BFS2CLI:
         grad_z_weight: float = 0.5,
         grad_clip_norm: float = 0.0,
         boundary_weight_alpha: float = 3.0,
+        mitotic_weight: float = 1.0,
+        perceptual_weight: float = 0.0,
+        perceptual_gate: str = "none",
+        hf_weight: float = 0.0,
+        hf_sigma: float = 2.0,
+        adv_weight: float = 0.0,
+        adv_lr: float = 1e-4,
+        adv_gate: str = "none",
+        mitotic_centered_fraction: float = 0.0,
+        mitotic_center_jitter: int = 8,
+        mitotic_center_pad: bool = True,
+        shallow_centered_fraction: float = 0.0,
         boundary_weight_sigma: float = 2.0,
         holdout_stems: str = "",
         include_stems: str = "",
@@ -2179,17 +2238,17 @@ class BFS2CLI:
             print("Error: provide --ckpts to compare and/or --include-scratch")
             sys.exit(1)
         try:
-            roi_tuple = tuple(int(v.strip()) for v in str(roi_size).split(",") if v.strip())
+            roi_tuple = tuple(int(v) for v in _comma_items(roi_size))
         except ValueError:
             print("Error: roi_size must be comma-separated integers in Z,Y,X order")
             sys.exit(1)
 
-        gamma_str = str(aug_gamma).strip()
-        if not gamma_str:
+        gamma_items = _comma_items(aug_gamma)
+        if not gamma_items:
             gamma_tuple = None
         else:
             try:
-                gamma_vals = tuple(float(v.strip()) for v in gamma_str.split(",") if v.strip())
+                gamma_vals = tuple(float(v) for v in gamma_items)
             except ValueError:
                 print("Error: aug_gamma must be 'lo,hi' floats (e.g. '0.9,1.5') or empty to disable")
                 sys.exit(1)
@@ -2334,6 +2393,18 @@ class BFS2CLI:
             grad_z_weight=grad_z_weight,
             grad_clip_norm=grad_clip_norm,
             boundary_weight_alpha=boundary_weight_alpha,
+            mitotic_weight=mitotic_weight,
+            perceptual_weight=perceptual_weight,
+            perceptual_gate=perceptual_gate,
+            hf_weight=hf_weight,
+            hf_sigma=hf_sigma,
+            adv_weight=adv_weight,
+            adv_lr=adv_lr,
+            adv_gate=adv_gate,
+            mitotic_centered_fraction=mitotic_centered_fraction,
+            mitotic_center_jitter=mitotic_center_jitter,
+            mitotic_center_pad=mitotic_center_pad,
+            shallow_centered_fraction=shallow_centered_fraction,
             boundary_weight_sigma=boundary_weight_sigma,
             holdout_stems=[h.strip() for h in re.split(r"[,;]", str(holdout_stems)) if h.strip()],
             include_stems=[h.strip() for h in re.split(r"[,;]", str(include_stems)) if h.strip()],

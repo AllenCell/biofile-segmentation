@@ -19,6 +19,8 @@ from bfs2.training.labelfree_trainer import (
     _split_pairs,
     _stack_tile_order,
     collect_lf_pairs,
+    cosine_lr_factor,
+    epoch_step_counts,
     prepare_lf_staging,
     zscore,
 )
@@ -864,6 +866,48 @@ def test_build_scheduler_cosine_steps_per_optimizer_step():
 
 
 @pytest.mark.unit
+def test_cosine_lr_factor_warms_up_decays_and_holds_the_floor():
+    """Warmup rises to the peak, the cosine reaches the floor at total_steps, and stays there."""
+    total, warm, floor = 100, 10, 0.01
+    f = [cosine_lr_factor(i, total, warm, floor) for i in range(0, 2 * total + 1)]
+    assert f[0] == pytest.approx(floor)
+    assert f[warm] == pytest.approx(1.0)
+    assert f[(total + warm) // 2] == pytest.approx(0.5 * (1 + floor), abs=0.02)
+    assert f[total] == pytest.approx(floor)
+    # The bug: CosineAnnealingLR is periodic and climbs back past T_max. An under-estimated
+    # step count must cost an early floor, never a re-warm.
+    assert all(x == pytest.approx(floor) for x in f[total:])
+    assert all(a >= b for a, b in zip(f[warm:total], f[warm + 1 : total + 1], strict=False))
+
+
+@pytest.mark.unit
+def test_cosine_lr_factor_without_warmup_starts_at_peak():
+    """warmup_steps=0 -> the first step is the peak and min_lr_ratio=0 still decays to 0."""
+    assert cosine_lr_factor(0, 50, 0, 0.0) == pytest.approx(1.0)
+    assert cosine_lr_factor(50, 50, 0, 0.0) == pytest.approx(0.0)
+    assert cosine_lr_factor(500, 50, 0, 0.0) == pytest.approx(0.0)
+
+
+@pytest.mark.unit
+def test_build_scheduler_cosine_holds_floor_past_estimated_total():
+    """Stepping the built scheduler past steps_per_epoch*n_epochs leaves the LR at the floor."""
+    pytest.importorskip("torch")
+    import torch
+
+    opt = torch.optim.AdamW([torch.nn.Parameter(torch.zeros(1))], lr=2e-4)
+    req = _sched_request("cosine", lr_peak=2e-4, warmup_frac=0.1, min_lr_ratio=0.01)
+    sched, _ = _build_scheduler(opt, req, steps_per_epoch=10, n_epochs=5)
+    lrs = []
+    for _ in range(80):  # 60% more steps than estimated, as an oversampled epoch would run
+        opt.step()
+        sched.step()
+        lrs.append(opt.param_groups[0]["lr"])
+    assert max(lrs) == pytest.approx(2e-4)
+    assert lrs[49] == pytest.approx(2e-6)
+    assert all(lr == pytest.approx(2e-6) for lr in lrs[49:])
+
+
+@pytest.mark.unit
 def test_build_scheduler_exponential_and_plateau_step_per_epoch():
     """exponential and plateau schedules are per-epoch (not per optimizer step)."""
     pytest.importorskip("torch")
@@ -955,3 +999,69 @@ def test_primary_output_reduces_tuple_dict_tensor():
     assert _primary_output(("a", "b")) == "a"  # MAE tuple -> first
     assert _primary_output(["x", "y"]) == "x"  # list -> first
     assert _primary_output({"signal": "s", "other": "o"}) == "s"  # dict -> first value
+
+
+@pytest.mark.unit
+def test_test_loss_loop_resets_centred_crop_lists_before_iterating_holdout():
+    """The holdout loss must tile the holdout GRID, never centred crops.
+
+    ``_iter_stack_tiles`` reads the ``_mit_cents``/``_shal_cents`` closure lists, which the
+    training loop rebinds per stack -- so at eval time they still hold the LAST TRAINING
+    stack's centroids. With ``mitotic_center_pad`` a foreign centroid can miss the held-out
+    volume entirely (S9 coordinates inside S11 -> ``crop start ... misses volume``), and even
+    when clamped it makes the "best test loss" checkpoint a comparison of foreign crops. Pin
+    the reset to sit between the eval gate and the holdout iteration.
+    """
+    import inspect
+
+    from bfs2.training import labelfree_trainer
+
+    src = inspect.getsource(labelfree_trainer.finetune_labelfree)
+    gate = src.index("if staging.test_pairs and _do_eval:")
+    holdout = src.index("_StackPrefetcher(staging.test_pairs)", gate)
+    reset = src.find("_mit_cents, _shal_cents = [], []", gate, holdout)
+    assert reset != -1, "test-loss loop iterates the holdout with the training stack's centroid lists"
+
+
+@pytest.mark.unit
+def test_texture_loss_fields_default_off_and_reach_both_cli_signatures(tmp_path):
+    """hf/adv terms must be off by default (byte-identical runs) and reachable from BOTH
+    ``train_labelfree`` and ``train_labelfree_select`` -- each builds its own request, so a
+    flag added to one silently never reaches the other."""
+    import inspect
+
+    from bfs2.cli import BFS2CLI
+    from bfs2.types.requests import LabelFreeTrainingRequest
+
+    req = LabelFreeTrainingRequest(project_dirs=[tmp_path / "x"], output_dir=tmp_path / "out", from_scratch=True)
+    assert (req.hf_weight, req.adv_weight, req.adv_gate, req.mitotic_weight, req.perceptual_weight) == (
+        0.0,
+        0.0,
+        "none",
+        1.0,
+        0.0,
+    )
+    for fn in (BFS2CLI.train_labelfree, BFS2CLI.train_labelfree_select):
+        params = inspect.signature(fn).parameters
+        src = inspect.getsource(fn)
+        for name in (
+            "hf_weight",
+            "hf_sigma",
+            "adv_weight",
+            "adv_lr",
+            "adv_gate",
+            "mitotic_weight",
+            "perceptual_weight",
+            "perceptual_gate",
+        ):
+            assert name in params, f"{fn.__qualname__} lacks {name}"
+            assert f"{name}={name}," in src, f"{fn.__qualname__} does not forward {name} to the request"
+
+
+@pytest.mark.unit
+def test_epoch_step_counts_keeps_micro_batches_and_optimizer_steps_apart():
+    """Optimizer steps are ceil(batches / grad_accum); the micro-batch count is untouched."""
+    assert epoch_step_counts([300, 250, 250], 1) == (800, 800)
+    assert epoch_step_counts([300, 250, 250], 4) == (800, 200)
+    assert epoch_step_counts([301, 250, 250], 4) == (801, 201)
+    assert epoch_step_counts([], 4) == (1, 1)

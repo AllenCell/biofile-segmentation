@@ -166,6 +166,11 @@ def build_train_labelfree_command(request: LabelFreeTrainingRequest) -> str:
     if request.grad_clip_norm and request.grad_clip_norm > 0:
         parts += ["--grad-clip-norm", str(request.grad_clip_norm)]
     parts += ["--test-split", str(request.test_split)]
+    # A pinned holdout overrides test_split; without it the recipe re-draws a random split.
+    if request.holdout_stems:
+        parts += ["--holdout-stems", _q(",".join(request.holdout_stems))]
+    if request.include_stems:
+        parts += ["--include-stems", _q(",".join(request.include_stems))]
     # Low-CNR crop gate changes which crops train, so record it whenever active (default on).
     if request.cnr_gate:
         parts += ["--cnr-gate", "True"]
@@ -175,7 +180,35 @@ def build_train_labelfree_command(request: LabelFreeTrainingRequest) -> str:
             parts += ["--cnr-gate-fl-source", _q(request.cnr_gate_fl_source)]
         if request.cnr_gate_require_both:
             parts += ["--cnr-gate-require-both", "True"]
+    else:
+        # The CLI default is on: an omitted flag would re-enable the gate on replay.
+        parts += ["--cnr-gate", "False"]
+    if request.tile_cnr_gate:
+        parts += ["--tile-cnr-gate", "True", "--tile-cnr-min", str(request.tile_cnr_min)]
+        if request.tile_cnr_fl_source != "raw":
+            parts += ["--tile-cnr-fl-source", _q(request.tile_cnr_fl_source)]
     parts += ["--recursive", str(request.recursive)]
+
+    # --- Mitotic levers (all default off; each changes what a gradient step sees or rewards). ---
+    if request.mitotic_centered_fraction:
+        parts += ["--mitotic-centered-fraction", str(request.mitotic_centered_fraction)]
+        parts += ["--mitotic-center-jitter", str(request.mitotic_center_jitter)]
+        if not request.mitotic_center_pad:
+            parts += ["--mitotic-center-pad", "False"]
+    if request.shallow_centered_fraction:
+        parts += ["--shallow-centered-fraction", str(request.shallow_centered_fraction)]
+    if request.mitotic_weight != 1.0:
+        parts += ["--mitotic-weight", str(request.mitotic_weight)]
+    if request.perceptual_weight:
+        parts += ["--perceptual-weight", str(request.perceptual_weight)]
+        if request.perceptual_gate != "none":
+            parts += ["--perceptual-gate", _q(request.perceptual_gate)]
+    if request.hf_weight:
+        parts += ["--hf-weight", str(request.hf_weight), "--hf-sigma", str(request.hf_sigma)]
+    if request.adv_weight:
+        parts += ["--adv-weight", str(request.adv_weight), "--adv-lr", str(request.adv_lr)]
+        if request.adv_gate != "none":
+            parts += ["--adv-gate", _q(request.adv_gate)]
 
     # --- Compute. ---
     parts += ["--gpu", str(request.use_gpu)]
@@ -213,11 +246,13 @@ def build_train_labelfree_command(request: LabelFreeTrainingRequest) -> str:
     if request.predictions_csv is not None:
         parts += ["--predictions-csv", _q(request.predictions_csv)]
 
-    # --- Early stop + snapshots (recorded whenever active; both default on). ---
+    # --- Early stop + snapshots (both default on, so the OFF state must be written too). ---
     if request.early_stop_patience:
         parts += ["--early-stop-patience", str(request.early_stop_patience)]
-        if request.early_stop_min_delta:
-            parts += ["--early-stop-min-delta", str(request.early_stop_min_delta)]
+        # Always written: the CLI default is 1e-4, so an explicit 0.0 would otherwise replay differently.
+        parts += ["--early-stop-min-delta", str(request.early_stop_min_delta)]
+    else:
+        parts += ["--early-stop-patience", "0"]
     if request.snapshot_every_n_epochs:
         parts += ["--snapshot-every-n-epochs", str(request.snapshot_every_n_epochs)]
     if getattr(request, "eval_every_n_epochs", 1) != 1:

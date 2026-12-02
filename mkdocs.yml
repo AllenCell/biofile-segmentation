@@ -1,7 +1,7 @@
 # MkDocs configuration for BFS2 Documentation
 site_name: BFS2 Documentation
 site_description: Comprehensive documentation for BFS2 bioimage analysis pipeline
-site_author: BFS2 Development Team
+site_author: Derek Thirstrup
 site_url: https://allencell.github.io/biofile-segmentation/
 
 # Repository
@@ -30,6 +30,7 @@ nav:
   - Home: index.md
   - Getting Started:
       - Installation: installation.md
+      - Code Signing and SmartScreen: code-signing.md
       - Quick Start: quickstart.md
       - Troubleshooting: troubleshooting.md
   - Workflows:
@@ -146,6 +147,6 @@ site_dir: site
 docs_dir: docs
 
 # Copyright
-copyright: Copyright &copy; 2025 BFS2 Development Team
+copyright: Copyright &copy; 2025-2026 Allen Institute for Cell Science
 
 # Note: archive/ directory contains legacy refactoring docs (not published)

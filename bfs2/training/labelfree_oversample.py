@@ -23,6 +23,7 @@ convenience ``oversample_fraction`` covers *all* non-interphase objects. A tile 
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import numpy as np
@@ -85,6 +86,90 @@ def boundary_weight_volume(mask: np.ndarray, alpha: float = 3.0, sigma: float = 
         return np.ones(arr.shape, dtype=np.float32)
     blurred = ndimage.gaussian_filter(b, sigma=float(sigma))
     return (1.0 + float(alpha) * blurred).astype(np.float32)
+
+
+# The mitotic phases as the phenotype classifier names them. Interphase and apoptotic are
+# deliberately absent: this is the set whose SHAPE the regression fails to render.
+MITOTIC_CLASSES = frozenset({"telophase", "anaphase", "prophase", "prometaphase", "metaphase"})
+
+
+def class_weight_volume(
+    mask: np.ndarray,
+    label_classes: Mapping[int, str],
+    class_weights: Mapping[str, float],
+) -> np.ndarray:
+    """Per-voxel multiplier that raises the loss share of chosen phenotype classes.
+
+    Tile-level oversampling cannot fix a per-voxel imbalance. Measured on a real stack: mitotic
+    nuclei are 4.2% of OBJECTS but only 2.44% of foreground VOXELS -- condensed chromatin is
+    physically smaller than an interphase nucleus, so the class we most want the model to learn
+    contributes least to the gradient. Drawing a tile 10x more often leaves that 2.44% unchanged;
+    only a per-voxel weight moves it (x10 takes mitotic voxels to ~20% of the foreground loss).
+
+    ``label_classes`` maps gold-mask label -> class name; ``class_weights`` maps class name ->
+    multiplier. Voxels of unlisted labels and background get 1.0, so an empty ``class_weights``
+    (or all-1.0 weights) returns an exact all-ones array and leaves any downstream product
+    unchanged -- the identity that lets this ship default-off.
+
+    Multiply the result into :func:`boundary_weight_volume` to combine rim emphasis with class
+    emphasis. Pure / testable; no I/O.
+    """
+    arr = np.asarray(mask)
+    out = np.ones(arr.shape, dtype=np.float32)
+    active = {c.lower(): float(w) for c, w in class_weights.items() if float(w) != 1.0}
+    if not active:
+        return out
+    by_weight: dict[float, list[int]] = {}
+    for label, cls in label_classes.items():
+        w = active.get(str(cls).lower())
+        if w is not None:
+            by_weight.setdefault(w, []).append(int(label))
+    for w, labels in by_weight.items():
+        out[np.isin(arr, labels)] = w
+    return out
+
+
+def centered_tile_starts(
+    centroids: Sequence[tuple[float, float, float]],
+    spatial: tuple[int, int, int],
+    roi: tuple[int, int, int],
+    jitter: int,
+    rng,
+    allow_pad: bool = False,
+) -> list[tuple[int, int, int]]:
+    """Crop starts that CENTER each centroid in the ROI, jittered and clamped in-bounds.
+
+    Oversampling a tile does not change what is inside it. A mitotic nucleus (~30,650 voxels) in a
+    64x160x160 tile (1,638,400) is 1.9% of the crop, and drawing that tile ten times leaves it at
+    1.9% -- so every gradient step stays interphase-dominated however the tiles are ordered, and
+    however the voxels are weighted. Measured: per-voxel mitotic weighting at x10 lifted the
+    mitotic share of the loss to ~20% and still did not change predicted shape, because it changes
+    a step's MAGNITUDE and not its DIRECTION. Centring the crop on the object is what makes whole
+    steps mitotic-dominated, and it is the difference between this and cellpose/CytoDL-style
+    samplers that already handle rare phenotypes well.
+
+    ``jitter`` (voxels, uniform per axis) stops every visit to one object producing a
+    byte-identical crop, which would memorise rather than generalise.
+
+    ``allow_pad`` decides what happens to an object too close to a face of the volume to centre.
+    Clamping (``False``) keeps the ROI inside the volume, which silently DE-CENTRES exactly the
+    population nearest the coverslip: an object 10 planes deep in a 64-plane ROI clamps to start 0
+    and sits at the crop edge with 10 planes of context on one side and 54 on the other. Measured
+    on two plates, that band is where the real fluorescence intensity signal is strongest
+    (RF AUC 0.883 at 0-30um vs 0.657 past 60um) and where the model reproduces it worst
+    (0.620, a gap of -0.263 against ~0.00 at every greater depth). ``True`` returns the true
+    centred start even when it falls outside the volume, and the caller pads the crop.
+    """
+    starts: list[tuple[int, int, int]] = []
+    for c in centroids:
+        s: list[int] = []
+        for ax in range(3):
+            hi = max(0, spatial[ax] - roi[ax])
+            j = int(rng.integers(-jitter, jitter + 1)) if jitter > 0 else 0
+            raw = int(round(c[ax] - roi[ax] / 2) + j)
+            s.append(raw if allow_pad else int(min(max(0, raw), hi)))
+        starts.append((s[0], s[1], s[2]))
+    return starts
 
 
 def object_centroids(mask: np.ndarray) -> dict[int, tuple[float, float, float]]:

@@ -189,11 +189,13 @@ def test_build_train_labelfree_command_emits_cnr_gate_by_default(tmp_path):
 
 
 @pytest.mark.unit
-def test_build_train_labelfree_command_omits_cnr_gate_when_disabled(tmp_path):
-    """Explicitly disabling the gate drops all --cnr-gate flags from the recipe."""
+def test_build_train_labelfree_command_records_cnr_gate_off(tmp_path):
+    """The CLI default is on, so a disabled gate must be written as --cnr-gate False or a
+    replay silently trains on a different crop set."""
     cmd = build_train_labelfree_command(_project_request(tmp_path, cnr_gate=False))
 
-    assert "--cnr-gate" not in cmd
+    assert "--cnr-gate False" in cmd
+    assert "--cnr-gate-min" not in cmd
     assert "--cnr-gate-fl-source" not in cmd
 
 
@@ -270,15 +272,24 @@ def test_build_train_labelfree_command_emits_early_stop_and_snapshots_by_default
 
 
 @pytest.mark.unit
-def test_build_train_labelfree_command_omits_early_stop_when_disabled(tmp_path):
-    """Explicitly disabling early-stop/snapshots drops their flags from the recipe."""
+def test_build_train_labelfree_command_records_early_stop_off(tmp_path):
+    """Early stopping defaults on (patience 12): a full-cosine run must replay as patience 0."""
     cmd = build_train_labelfree_command(
         _project_request(tmp_path, early_stop_patience=0, early_stop_min_delta=0.0, snapshot_every_n_epochs=0)
     )
 
-    assert "--early-stop-patience" not in cmd
+    assert "--early-stop-patience 0" in cmd
     assert "--early-stop-min-delta" not in cmd
     assert "--snapshot-every-n-epochs" not in cmd
+
+
+@pytest.mark.unit
+def test_build_train_labelfree_command_records_explicit_zero_min_delta(tmp_path):
+    """min_delta=0.0 with early stopping on must be written: the CLI default is 1e-4, not 0."""
+    cmd = build_train_labelfree_command(_project_request(tmp_path, early_stop_patience=12, early_stop_min_delta=0.0))
+
+    assert "--early-stop-patience 12" in cmd
+    assert "--early-stop-min-delta 0.0" in cmd
 
 
 @pytest.mark.unit
@@ -416,3 +427,69 @@ def test_recipe_init_modes_roundtrip(tmp_path):
     )
     cmd = build_train_labelfree_command(sd)
     assert "--init scratch" in cmd and "--from-scratch" not in cmd
+
+
+@pytest.mark.unit
+def test_build_train_labelfree_command_emits_pinned_holdout_and_tile_gate(tmp_path):
+    """A pinned holdout and the per-tile gate both decide what trains, so both replay."""
+    request = _project_request(
+        tmp_path,
+        holdout_stems=["S0_T0001", "S3_T0001"],
+        include_stems=["B2"],
+        tile_cnr_gate=True,
+        tile_cnr_min=1.5,
+        tile_cnr_fl_source="preprocessed",
+    )
+    cmd = build_train_labelfree_command(request)
+
+    assert "--holdout-stems S0_T0001,S3_T0001" in cmd
+    assert "--include-stems B2" in cmd
+    assert "--tile-cnr-gate True --tile-cnr-min 1.5" in cmd
+    assert "--tile-cnr-fl-source preprocessed" in cmd
+
+
+@pytest.mark.unit
+def test_build_train_labelfree_command_omits_mitotic_levers_by_default(tmp_path):
+    """Every mitotic lever defaults off and stays out of a plain recipe."""
+    cmd = build_train_labelfree_command(_project_request(tmp_path))
+
+    for flag in (
+        "--holdout-stems",
+        "--include-stems",
+        "--tile-cnr-gate",
+        "--mitotic-centered-fraction",
+        "--shallow-centered-fraction",
+        "--mitotic-weight",
+        "--perceptual-weight",
+        "--hf-weight",
+        "--adv-weight",
+    ):
+        assert flag not in cmd
+
+
+@pytest.mark.unit
+def test_build_train_labelfree_command_emits_mitotic_levers_when_set(tmp_path):
+    """Centred crops, voxel weighting and the three texture terms reproduce with their sub-flags."""
+    request = _project_request(
+        tmp_path,
+        mitotic_centered_fraction=0.5,
+        mitotic_center_jitter=4,
+        mitotic_center_pad=False,
+        shallow_centered_fraction=0.25,
+        mitotic_weight=3.0,
+        perceptual_weight=0.3,
+        perceptual_gate="mitotic",
+        hf_weight=1.0,
+        hf_sigma=2.5,
+        adv_weight=0.2,
+        adv_lr=5e-5,
+        adv_gate="mitotic",
+    )
+    cmd = build_train_labelfree_command(request)
+
+    assert "--mitotic-centered-fraction 0.5 --mitotic-center-jitter 4 --mitotic-center-pad False" in cmd
+    assert "--shallow-centered-fraction 0.25" in cmd
+    assert "--mitotic-weight 3.0" in cmd
+    assert "--perceptual-weight 0.3 --perceptual-gate mitotic" in cmd
+    assert "--hf-weight 1.0 --hf-sigma 2.5" in cmd
+    assert "--adv-weight 0.2 --adv-lr 5e-05 --adv-gate mitotic" in cmd

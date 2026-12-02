@@ -7,6 +7,21 @@ on:
         description: 'Git tag for the release (e.g., v2.1.0)'
         required: true
         type: string
+    secrets:
+      # Windows Authenticode signing. All optional: with none of them set the
+      # build still produces an UNSIGNED installer rather than failing, so the
+      # release pipeline keeps working before a certificate is provisioned.
+      # Set EITHER the PFX pair OR the Azure trio -- see docs/code-signing.md.
+      WINDOWS_SIGNING_PFX_BASE64:
+        required: false
+      WINDOWS_SIGNING_PFX_PASSWORD:
+        required: false
+      AZURE_SIGNING_TENANT_ID:
+        required: false
+      AZURE_SIGNING_CLIENT_ID:
+        required: false
+      AZURE_SIGNING_CLIENT_SECRET:
+        required: false
   workflow_dispatch:
     inputs:
       tag_name:
@@ -217,6 +232,136 @@ jobs:
             ls -la dist/ || echo "dist/ directory does not exist"
             exit 1
           fi
+
+      # ----------------------------------------------------------------------
+      # Authenticode signing (Windows only).
+      #
+      # An unsigned download carries mark-of-the-web, and SmartScreen then
+      # refuses the launch with Win32 error 1223 -- which Explorer's
+      # double-click path SWALLOWS, so the installer appears to do nothing at
+      # all. Signing is the only fix that removes that for everyone we hand a
+      # build to; see docs/code-signing.md.
+      #
+      # Two backends, whichever is configured. Both are optional so an
+      # unprovisioned repo still ships a (loudly flagged) unsigned build.
+      # ----------------------------------------------------------------------
+      - name: Determine code-signing method
+        id: signing
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          PFX_B64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_SIGNING_CLIENT_ID }}
+        run: |
+          # Secrets are unreadable inside an `if:` expression on a called
+          # workflow, so branch here and expose a plain output instead.
+          if [ -n "$PFX_B64" ]; then
+            echo "method=pfx" >> "$GITHUB_OUTPUT"
+          elif [ -n "$AZURE_CLIENT_ID" ]; then
+            echo "method=azure" >> "$GITHUB_OUTPUT"
+          else
+            echo "method=none" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Sign installer (PFX certificate)
+        if: runner.os == 'Windows' && steps.signing.outputs.method == 'pfx'
+        shell: pwsh
+        env:
+          PFX_B64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # signtool ships with the Windows SDK and is not on PATH. Take the
+          # highest SDK version present so a runner-image bump can't pin us to
+          # an old one.
+          # The `bin\<sdkver>\x64` layout is the modern one; older SDKs put
+          # signtool straight in `bin\x64`, whose parent ("bin") is not a
+          # version -- filter those out before sorting so the cast can't throw.
+          $signtool = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+            Where-Object { $_.Directory.Parent.Name -as [version] } |
+            Sort-Object { [version]$_.Directory.Parent.Name } -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $signtool) { throw "signtool.exe not found under the Windows 10 SDK" }
+          Write-Host "Using $signtool"
+
+          # Write the PFX outside the workspace so it can never be swept into an
+          # artifact upload, and delete it in `finally` even if signing throws.
+          $pfx = Join-Path $env:RUNNER_TEMP 'bfs2-signing.pfx'
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_B64))
+            # A passwordless PFX is legal, so this cannot be a hard precondition --
+            # but the far likelier cause of an empty password is a half-provisioned
+            # repo, and signtool's own failure for that is an opaque exit code.
+            if ([string]::IsNullOrEmpty($env:PFX_PASSWORD)) {
+              Write-Warning "WINDOWS_SIGNING_PFX_PASSWORD is empty. If the PFX is password-protected, the sign below will fail -- set that secret."
+            }
+            # /tr (RFC 3161) not /t: a timestamped signature stays valid after the
+            # certificate expires, which is the whole point of countersigning.
+            & $signtool sign `
+              /f $pfx /p $env:PFX_PASSWORD `
+              /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 `
+              /d "BFS2 Installer" /du "https://github.com/AllenCell/biofile-segmentation" `
+              /v "dist/${{ steps.meta.outputs.artifact }}"
+            if ($LASTEXITCODE -ne 0) {
+              throw "signtool failed with exit code $LASTEXITCODE. Check that WINDOWS_SIGNING_PFX_BASE64 decodes to a valid PFX and that WINDOWS_SIGNING_PFX_PASSWORD matches it."
+            }
+          } finally {
+            Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Sign installer (Azure Artifact Signing)
+        if: runner.os == 'Windows' && steps.signing.outputs.method == 'azure'
+        uses: Azure/artifact-signing-action@v2.0.0
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_SIGNING_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_SIGNING_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_SIGNING_CLIENT_SECRET }}
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_SIGNING_CERT_PROFILE }}
+          files: ${{ github.workspace }}\dist\${{ steps.meta.outputs.artifact }}
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          # Mirrors the PFX path's /d and /du, so both backends put the same
+          # description in front of the user at the UAC prompt.
+          description: BFS2 Installer
+          description-url: https://github.com/AllenCell/biofile-segmentation
+
+      - name: Verify Authenticode signature
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = "dist/${{ steps.meta.outputs.artifact }}"
+          # The version block is the cheap half of the reputation fix, and it is
+          # generated by build_installer.py rather than typed into the workflow --
+          # so assert it landed rather than trusting the build log.
+          $vi = (Get-Item $exe).VersionInfo
+          Write-Host "FileDescription : $($vi.FileDescription)"
+          Write-Host "ProductName     : $($vi.ProductName)"
+          Write-Host "FileVersion     : $($vi.FileVersion)"
+          Write-Host "CompanyName     : $($vi.CompanyName)"
+          if ([string]::IsNullOrWhiteSpace($vi.FileDescription) -or
+              [string]::IsNullOrWhiteSpace($vi.ProductName) -or
+              [string]::IsNullOrWhiteSpace($vi.FileVersion)) {
+            throw "Version resource is empty -- build_installer.py did not apply the version file"
+          }
+
+          $sig = Get-AuthenticodeSignature $exe
+          Write-Host "Signature status: $($sig.Status)"
+          if ($sig.SignerCertificate) {
+            Write-Host "Signer  : $($sig.SignerCertificate.Subject)"
+            Write-Host "Issuer  : $($sig.SignerCertificate.Issuer)"
+            Write-Host "Expires : $($sig.SignerCertificate.NotAfter)"
+          }
+          if ('${{ steps.signing.outputs.method }}' -eq 'none') {
+            # Not a failure: builds must keep working before a cert exists. But
+            # say so plainly, because the symptom downstream is a silent
+            # do-nothing double-click on the tester's machine.
+            Write-Warning "No signing credentials configured -- shipping an UNSIGNED installer. Testers will need Unblock-File. See docs/code-signing.md."
+          } elseif ($sig.Status -ne 'Valid') {
+            throw "Signing was attempted via '${{ steps.signing.outputs.method }}' but the signature is $($sig.Status)"
+          }
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
