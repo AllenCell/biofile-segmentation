@@ -17,6 +17,7 @@ import contextlib
 import hmac
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -517,6 +518,44 @@ def build_prompt(request: dict[str, Any], session: AssistantSession) -> str:
     )
 
 
+#: Default limit on one Claude request, in minutes. Claude may wait on a run inside a request (it watches the
+#: stage it started and reports the result), and a lattice-scale run outlasts an hour: 30 frames of 3.8 GB
+#: stacks took over two hours to segment, and the old 60-minute limit ended the request mid-run.
+DEFAULT_TIMEOUT_MINUTES = 360.0
+#: Values of BFS_ASSISTANT_TIMEOUT_MINUTES that switch the limit off.
+_NO_LIMIT = {"0", "off", "none", "no", "false", "unlimited"}
+
+
+def request_timeout_seconds(timeout_seconds: float | None = None) -> float | None:
+    """The limit on one Claude request in seconds, or None for no limit.
+
+    An explicit ``timeout_seconds`` wins (0 or less = no limit). Otherwise ``BFS_ASSISTANT_TIMEOUT_MINUTES``
+    sets it in minutes, where 0, off or none switches it off; unset, it is DEFAULT_TIMEOUT_MINUTES. A value that
+    is not a number is reported and the default is used, so a typo never removes the limit by accident.
+    """
+    if timeout_seconds is not None:
+        if math.isnan(timeout_seconds):
+            return DEFAULT_TIMEOUT_MINUTES * 60
+        return float(timeout_seconds) if 0 < timeout_seconds < math.inf else None
+    raw = os.environ.get("BFS_ASSISTANT_TIMEOUT_MINUTES", "").strip()
+    if not raw:
+        return DEFAULT_TIMEOUT_MINUTES * 60
+    if raw.lower() in _NO_LIMIT:
+        return None
+    try:
+        minutes = float(raw)
+        if math.isnan(minutes):
+            raise ValueError(raw)
+    except ValueError:
+        logger.warning(
+            "BFS_ASSISTANT_TIMEOUT_MINUTES=%r is not a number of minutes (or off); using %g minutes",
+            raw,
+            DEFAULT_TIMEOUT_MINUTES,
+        )
+        return DEFAULT_TIMEOUT_MINUTES * 60
+    return minutes * 60 if 0 < minutes < math.inf else None  # inf, like 0 and off, means no limit
+
+
 class AssistantRouter:
     """Runs queued Home-page messages through the Claude Code CLI, one at a time, for one project."""
 
@@ -528,7 +567,7 @@ class AssistantRouter:
         *,
         mode: Mode | None = None,
         command: list[str] | None = None,
-        timeout_seconds: float = 3600.0,
+        timeout_seconds: float | None = None,
         max_turns: int = 60,
     ) -> None:
         self.session = session
@@ -538,7 +577,8 @@ class AssistantRouter:
         self.mode: Mode = chosen  # type: ignore[assignment]
         env_command = os.environ.get("BFS_ASSISTANT_COMMAND")
         self.command = list(command) if command else split_command(env_command) if env_command else ["claude"]
-        self.timeout_seconds, self.max_turns = timeout_seconds, max_turns
+        # None: no limit (BFS_ASSISTANT_TIMEOUT_MINUTES=off); see request_timeout_seconds
+        self.timeout_seconds, self.max_turns = request_timeout_seconds(timeout_seconds), max_turns
         self._current_request: str | None = None
         self.tools = AssistantTools(session, request_id=lambda: self._current_request)
         self.endpoint = LoopbackMcpEndpoint(self.tools)
@@ -916,7 +956,9 @@ class AssistantRouter:
         except subprocess.TimeoutExpired:
             self.session.fail_request(
                 request["id"],
-                f"Claude did not finish within {self.timeout_seconds / 60:g} minutes.",
+                f"Claude did not finish within {(self.timeout_seconds or 0) / 60:g} minutes "
+                "(BFS_ASSISTANT_TIMEOUT_MINUTES sets the limit; 0 or off removes it). A run it started keeps going: "
+                "ask Claude for its status.",
                 summary=self._partial_summary(request),
             )
         finally:
@@ -983,8 +1025,9 @@ class AssistantRouter:
             timed_out.set()
             proc.kill()
 
-        timer = threading.Timer(self.timeout_seconds, expire)
-        timer.start()
+        timer = threading.Timer(self.timeout_seconds, expire) if self.timeout_seconds else None
+        if timer is not None:
+            timer.start()
         stderr_lines: list[str] = []
         stderr_reader = threading.Thread(target=lambda: stderr_lines.extend(proc.stderr or []), daemon=True)
         stderr_reader.start()
@@ -1003,7 +1046,8 @@ class AssistantRouter:
                     self._note_event(request["id"], event)
             proc.wait()
         finally:
-            timer.cancel()
+            if timer is not None:
+                timer.cancel()
             self._process = None
             # An exception while streaming (a closed pipe, a bad write) must not leave Claude running.
             if proc.poll() is None:
@@ -1012,7 +1056,7 @@ class AssistantRouter:
                     proc.wait(timeout=5)
         stderr_reader.join(timeout=5)
         if timed_out.is_set():
-            raise subprocess.TimeoutExpired(args, self.timeout_seconds)
+            raise subprocess.TimeoutExpired(args, self.timeout_seconds or 0)
         text = str(final.get("result") or "") if final else ""
         return CliOutcome(
             final=final,

@@ -472,6 +472,7 @@ In the project folder (recipes and run logs are in the memory store, see above):
 |---|---|
 | `BFS_ASSISTANT_MODE=off` | Turns the assistant off |
 | `BFS_ASSISTANT_COMMAND` | How to start Claude Code, for example `npx claude` (default `claude`) |
+| `BFS_ASSISTANT_TIMEOUT_MINUTES` | How long one request to Claude may take, in minutes (default 360). Claude can wait on a run it started inside a request, and lattice-scale runs take hours; `0` or `off` removes the limit. A run Claude started keeps going when a request ends |
 | `BFS_MEMORY_DIR` | Where notes for all projects, recipes and run logs are kept (default `~/.bfs/memory`); point it at a synced folder, a share or a private git clone to move them between workstations ([how](#moving-memory-between-your-workstations)) |
 | `ANTHROPIC_API_KEY` | Bill an API key instead of the signed-in account (runs Claude Code with `--bare`) |
 
@@ -489,4 +490,5 @@ not listed to it either; only the `bfs_*` tools are allowed. Its working procedu
 recipe list, the notes and any learning instruction (`notes.learning_nudge`) are added to each
 message by `build_prompt`; the notes a reply saved or removed are recorded on it by comparing the
 notes before and after the run. One message may
-take up to 60 turns and one hour; a reply that runs longer fails with a timeout message.
+take up to 60 turns and six hours (`BFS_ASSISTANT_TIMEOUT_MINUTES` changes the limit, and `0` or `off`
+removes it); a reply that runs longer fails with a timeout message.

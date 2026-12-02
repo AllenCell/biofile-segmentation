@@ -556,3 +556,69 @@ def test_notes_that_cannot_be_read_do_not_fail_the_reply(router, monkeypatch, ca
         request = _wait(router)
     assert request["status"] == "answered" and "memory" not in request
     assert "share offline" in caplog.text
+
+
+# ---------------------------------------------------------------- request time limit
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        (None, 360 * 60.0),
+        ("", 360 * 60.0),
+        ("90", 90 * 60.0),
+        ("0", None),
+        ("off", None),
+        ("None", None),
+        ("-5", None),
+        ("soon", 360 * 60.0),  # a typo keeps the default rather than removing the limit
+        ("nan", 360 * 60.0),  # parses as a float, but is not a limit: the default
+        ("inf", None),
+    ],
+)
+def test_the_request_time_limit_comes_from_the_environment(monkeypatch, env, expected):
+    from bfs2.ui.assistant.router import request_timeout_seconds
+
+    if env is None:
+        monkeypatch.delenv("BFS_ASSISTANT_TIMEOUT_MINUTES", raising=False)
+    else:
+        monkeypatch.setenv("BFS_ASSISTANT_TIMEOUT_MINUTES", env)
+    assert request_timeout_seconds() == expected
+
+
+def test_an_explicit_time_limit_wins_and_zero_means_none(monkeypatch):
+    from bfs2.ui.assistant.router import request_timeout_seconds
+
+    monkeypatch.setenv("BFS_ASSISTANT_TIMEOUT_MINUTES", "off")
+    assert request_timeout_seconds(120) == 120.0
+    assert request_timeout_seconds(0) is None
+
+
+def test_the_default_limit_outlasts_an_hour_long_run(tmp_path, monkeypatch):
+    # The old 3600 s ended a request while Claude watched a 2.5 h lattice segmentation it had started.
+    monkeypatch.delenv("BFS_ASSISTANT_TIMEOUT_MINUTES", raising=False)
+    csv = tmp_path / "configs" / "processing_parameters.csv"
+    csv.parent.mkdir(parents=True)
+    ensure_default_params(csv)
+    made = AssistantRouter(AssistantSession(tmp_path, csv), command=[sys.executable, str(FAKE_CLI)])
+    try:
+        assert made.timeout_seconds is not None and made.timeout_seconds >= 6 * 3600
+    finally:
+        made.close()
+
+
+def test_a_request_runs_with_no_time_limit(tmp_path, monkeypatch):
+    monkeypatch.setenv("BFS_ASSISTANT_TIMEOUT_MINUTES", "off")
+    monkeypatch.setenv("BFS_TEST_ARGV_LOG", str(tmp_path / "argv.jsonl"))
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("BFS_ASSISTANT_MODE", raising=False)
+    csv = tmp_path / "configs" / "processing_parameters.csv"
+    csv.parent.mkdir(parents=True)
+    ensure_default_params(csv)
+    session = AssistantSession(tmp_path, csv)
+    made = AssistantRouter(session, command=[sys.executable, str(FAKE_CLI)])
+    try:
+        assert made.timeout_seconds is None
+        made.submit("hello")
+        request = _wait(made)
+        assert request["status"] == "answered"
+    finally:
+        made.close()
