@@ -819,8 +819,13 @@ def to_device_pinned(arr: np.ndarray) -> Any:
     try:
         mem = getattr(_PINNED, "mem", None)
         if mem is None or int(getattr(_PINNED, "nbytes", 0)) < need:
-            _PINNED.mem = cp.cuda.alloc_pinned_memory(need)
-            _PINNED.nbytes = need
+            # With headroom: page-locking costs 0.3-0.45 s a buffer whatever its size, and the
+            # tracker's uploads (a frame's foreground) grow a little every frame, so an exact
+            # fit re-locked on nearly every frame of a series.
+            size = max(need, min(need + need // 2, PINNED_STAGING_MAX_BYTES))
+            _PINNED.mem = None
+            _PINNED.mem = cp.cuda.alloc_pinned_memory(size)
+            _PINNED.nbytes = size
         host = np.frombuffer(_PINNED.mem, dtype=arr.dtype, count=arr.size).reshape(arr.shape)
         np.copyto(host, arr)
         # CuPy copies out of pinned memory ASYNCHRONOUSLY by default, and the next call

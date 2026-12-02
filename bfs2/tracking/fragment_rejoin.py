@@ -23,9 +23,13 @@ What it must NOT merge:
 from __future__ import annotations
 
 import logging
-from typing import Any
+import math
+from typing import Any, cast
 
 import numpy as np
+
+from .label_order import first_voxel
+from .sparse_labels import copy_labels
 
 logger = logging.getLogger(__name__)
 
@@ -145,6 +149,8 @@ def rejoin_fragments(
     contact_dilation: int = REJOIN_CONTACT_DILATION,
     contact_margin: float = REJOIN_CONTACT_MARGIN,
     timepoint: int | None = None,
+    boxes: list | None = None,
+    previous_boxes: list | None = None,
 ) -> tuple[np.ndarray, int, int]:
     """Merge each survivor's shards back into it. Returns ``(mask, merged, skipped)``.
 
@@ -156,6 +162,9 @@ def rejoin_fragments(
 
     The contact test is what settles a shard sitting where several nuclei now meet: it
     belongs to the one it is attached to, not merely to the largest.
+
+    ``boxes``/``previous_boxes``: ``ndi.find_objects`` of ``mask``/``previous_mask`` when the
+    caller has them already (0.7 s each on a lattice frame).
     """
     from scipy import ndimage as ndi
 
@@ -187,8 +196,8 @@ def rejoin_fragments(
     # measured 2.64 s per lattice frame -- four times find_objects -- and it is paid on every
     # planned frame, of which only 6 of 142 merged anything in the validation run. A label
     # lies entirely inside its own box, so counting there is exact and costs the box.
-    cur_boxes = ndi.find_objects(out)
-    prev_boxes = ndi.find_objects(previous_mask)
+    cur_boxes = ndi.find_objects(out) if boxes is None else boxes
+    prev_boxes = ndi.find_objects(previous_mask) if previous_boxes is None else previous_boxes
     pad = int(contact_dilation) + 1
 
     def _box_of(boxes: list, label: int):
@@ -215,7 +224,10 @@ def rejoin_fragments(
             reason,
         )
 
-    for survivor in sorted(int(s) for s in survivor_labels):
+    # In the order the survivors lie in the frame, not by label: two survivors of one nucleus
+    # compete for its shards, and the first to take them wins.
+    survivors = [int(s) for s in survivor_labels if _box_of(cur_boxes, int(s)) is not None]
+    for survivor in sorted(survivors, key=lambda s: first_voxel(out, cur_boxes[s - 1], s)):
         survivor_box = _box_of(cur_boxes, survivor)
         survivor_volume = _voxels(survivor) * voxel_volume_um3
         if survivor_box is None or survivor_volume <= 0:
@@ -228,6 +240,10 @@ def rejoin_fragments(
             _refused(survivor, "its voxels lie over no labelled nucleus in the previous frame")
             continue
         labels, under_counts = np.unique(under, return_counts=True)
+        if int((under_counts == under_counts.max()).sum()) > 1:
+            skipped += 1
+            _refused(survivor, "it lies equally over two nuclei of the previous frame")
+            continue
         anchor = int(labels[int(np.argmax(under_counts))])
         anchor_before = float(previous_volume_um3.get(anchor, 0.0))
         anchor_box = _box_of(prev_boxes, anchor)
@@ -321,7 +337,7 @@ def rejoin_fragments(
                 f"a division, not a shatter",
             )
             continue
-        out = out.copy() if out is mask else out
+        out = copy_labels(out) if out is mask else out
         for shard, _ in shards:
             shard_box = _box_of(cur_boxes, shard)
             region = out[shard_box]
@@ -356,6 +372,7 @@ def absorb_specks(
     contact_margin: float = REJOIN_SPECK_CONTACT_MARGIN,
     contact_dilation: int = REJOIN_CONTACT_DILATION,
     timepoint: int | None = None,
+    boxes: list | None = None,
 ) -> tuple[np.ndarray, int]:
     """Absorb an object too small to be a nucleus that sits inside one nucleus's footprint.
 
@@ -374,7 +391,8 @@ def absorb_specks(
     more of its neighbourhood than the next, and that neighbour being nucleus-sized itself.
 
     Runs on every frame, not only planned ones, because the speck has no track for a planner
-    to see -- it lives one frame and ``min_track_length`` deletes it.
+    to see -- it lives one frame and ``min_track_length`` deletes it. ``boxes``:
+    ``ndi.find_objects(mask)`` when the caller has it already (it is not modified).
     """
     from scipy import ndimage as ndi
 
@@ -402,21 +420,22 @@ def absorb_specks(
         return mask, 0
     ceiling_voxels = max_fraction * median_volume_um3 / voxel_volume_um3
     nucleus_voxels = 0.5 * median_volume_um3 / voxel_volume_um3
-    boxes = ndi.find_objects(mask)
+    boxes = ndi.find_objects(mask) if boxes is None else list(boxes)
     out = mask
     absorbed = 0
     pad = int(contact_dilation) + 1
-    for index, box in enumerate(boxes, start=1):
-        if box is None:
-            continue
-        # A label lies inside its own bounding box, so a box already far larger than the
-        # ceiling cannot hold a speck. The slack allows for a non-compact shape. This is
-        # free from find_objects and keeps the pass off the ~250 real nuclei per frame.
-        extent = 1
-        for axis in box:
-            extent *= axis.stop - axis.start
-        if extent > 8 * ceiling_voxels:
-            continue
+    # A label lies inside its own bounding box, so a box already far larger than the ceiling
+    # cannot hold a speck. The slack allows for a non-compact shape. This is free from
+    # find_objects and keeps the pass off the ~250 real nuclei per frame. The rest are visited
+    # in the order they lie in the frame, not by label: absorbing a speck grows its host, which
+    # changes what the next speck beside that host is measured against.
+    specks = [
+        index
+        for index, box in enumerate(boxes, start=1)
+        if box is not None and math.prod(axis.stop - axis.start for axis in box) <= 8 * ceiling_voxels
+    ]
+    for index in sorted(specks, key=lambda i: first_voxel(mask, boxes[i - 1], i)):
+        box = boxes[index - 1]
         speck = out[box] == index
         size = int(speck.sum())
         if size == 0 or size > ceiling_voxels:
@@ -461,6 +480,8 @@ def absorb_specks(
         if winner_under.size == 0:
             continue
         winner_labels, winner_counts = np.unique(winner_under, return_counts=True)
+        if int((winner_counts == winner_counts.max()).sum()) > 1:
+            continue  # the neighbour lies equally over two nuclei: it descends from neither
         if int(winner_labels[int(np.argmax(winner_counts))]) != anchor:
             continue
         # Only take back material the nucleus actually LOST. Every gate above is about
@@ -498,7 +519,7 @@ def absorb_specks(
                 size,
             )
             continue
-        out = out.copy() if out is mask else out
+        out = copy_labels(out) if out is mask else out
         region = out[box]
         region[region == index] = winner
         absorbed += 1
@@ -537,10 +558,10 @@ class FragmentRejoiner:
         previous_volumes: dict[int, dict[int, float]],
         voxel_volume_um3: float,
         median_volume_um3: float,
-        unions: dict[int, list[set[int]]] | None = None,
+        unions: dict[int, list[list[int]]] | None = None,
     ) -> None:
         self.plan = {int(tp): {int(x) for x in labels} for tp, labels in plan.items()}
-        self.unions = {int(tp): [{int(x) for x in g} for g in groups] for tp, groups in (unions or {}).items()}
+        self.unions = {int(tp): [[int(x) for x in g] for g in groups] for tp, groups in (unions or {}).items()}
         self.split_rejoined = 0
         self.previous_volumes = previous_volumes
         self.voxel_volume_um3 = float(voxel_volume_um3)
@@ -549,8 +570,34 @@ class FragmentRejoiner:
         self.skipped = 0
         self.absorbed = 0
         self._previous_mask: np.ndarray | None = None
+        # ndi.find_objects of _previous_mask, when this frame's pass left the mask as it found it.
+        self._previous_boxes: list | None = None
 
-    def apply(self, mask: np.ndarray, timepoint: int) -> np.ndarray:
+    def apply(self, mask: np.ndarray, timepoint: int, index: dict | None = None) -> np.ndarray:
+        """Rejoin this frame's planned shards and absorb its specks.
+
+        ``index``: the frame's ``{"mask": array, "boxes": ndi.find_objects(array)}`` from the pass
+        before this one (the bead filter), used while it describes the mask this pass works on
+        and left describing the mask it returns.
+        """
+        from scipy import ndimage as ndi
+
+        # Every step below indexes the frame with ndi.find_objects (0.7 s a lattice frame), and a
+        # planned frame used to index it three times: the rejoin (this frame and the previous one)
+        # and the speck pass. The steps never modify the mask they are given -- a change returns a
+        # new array -- so the rejoin's index serves the speck pass unless the rejoin changed the
+        # mask, and serves the next frame's rejoin as its previous frame unless a step did.
+        boxes: list | None = None
+        boxes_of: np.ndarray | None = None
+        if index is not None and index.get("mask") is mask:
+            boxes, boxes_of = index["boxes"], mask
+
+        def frame_boxes(current: np.ndarray) -> list:
+            nonlocal boxes, boxes_of
+            if boxes_of is not current:
+                boxes, boxes_of = ndi.find_objects(current), current
+            return cast("list", boxes)
+
         # Split nuclei first (see plan_split_rejoins): the shard rejoin and speck pass below
         # should see the nucleus whole, as it was before the segmentation cut it.
         groups = self.unions.get(int(timepoint))
@@ -558,17 +605,22 @@ class FragmentRejoiner:
             mask, joined = union_labels(np.asarray(mask), groups)
             if joined:
                 self.split_rejoined += joined
-                logger.info("T%d: re-joined %d split nucleus(es) %s", timepoint, joined, [sorted(g) for g in groups])
+                logger.info("T%d: re-joined %d split nucleus(es) %s", timepoint, joined, groups)
         wanted = self.plan.get(int(timepoint))
-        if wanted and self._previous_mask is not None and self._previous_mask.shape == mask.shape:
+        previous_ok = self._previous_mask is not None and self._previous_mask.shape == mask.shape
+        if wanted and previous_ok:
+            if self._previous_boxes is None:
+                self._previous_boxes = ndi.find_objects(self._previous_mask)
             mask, merged, skipped = rejoin_fragments(
                 mask,
-                self._previous_mask,
+                cast("np.ndarray", self._previous_mask),
                 wanted,
                 previous_volume_um3=self.previous_volumes.get(int(timepoint) - 1, {}),
                 voxel_volume_um3=self.voxel_volume_um3,
                 median_volume_um3=self.median_volume_um3,
                 timepoint=int(timepoint),
+                boxes=frame_boxes(mask),
+                previous_boxes=self._previous_boxes,
             )
             self.merged += merged
             self.skipped += skipped
@@ -585,16 +637,20 @@ class FragmentRejoiner:
         # Runs on EVERY frame, planned or not: a speck lives one frame, so min_track_length
         # deletes it and no plan built from tracks can ever name it. After the planned
         # rejoin, so that pass still sees the frame as segmentation produced it.
-        if self._previous_mask is not None and self._previous_mask.shape == mask.shape:
+        if previous_ok:
             mask, absorbed = absorb_specks(
                 mask,
-                self._previous_mask,
+                cast("np.ndarray", self._previous_mask),
                 voxel_volume_um3=self.voxel_volume_um3,
                 median_volume_um3=self.median_volume_um3,
                 timepoint=int(timepoint),
+                boxes=boxes if boxes_of is mask else None,  # else it indexes the frame itself, if it needs to
             )
             self.absorbed += absorbed
         self._previous_mask = mask
+        self._previous_boxes = boxes if boxes_of is mask else None
+        if index is not None:
+            index["mask"], index["boxes"] = (mask, boxes) if boxes_of is mask else (None, None)
         return mask
 
     def summary(self) -> dict[str, Any]:
@@ -633,10 +689,11 @@ def plan_split_rejoins(
     volume_band: tuple[float, float] = SPLIT_REJOIN_VOLUME_BAND,
     min_piece_share: float = SPLIT_REJOIN_MIN_PIECE_SHARE,
     reemerge_frames: int = SPLIT_REJOIN_REEMERGE_FRAMES,
-) -> dict[int, list[set[int]]]:
+) -> dict[int, list[list[int]]]:
     """Nuclei the segmentation split for a few frames, to be re-joined in the mask.
 
-    Returns ``{timepoint: [ {segmentation label ids of one nucleus's pieces}, ... ]}``.
+    Returns ``{timepoint: [ [segmentation label ids of one nucleus's pieces], ... ]}``, the
+    piece on the track the nucleus had before it came apart first when it has one there.
 
     The shape, reviewed on the AICS61 series (nucleus 91 at T240, 109 at T253-256, the
     prometaphase flicker of 107 at T160): a nucleus comes apart into two or three touching
@@ -670,7 +727,7 @@ def plan_split_rejoins(
     def radius_vox(d) -> float:
         return (3.0 * float(d.get("area") or 0) / (4.0 * np.pi)) ** (1.0 / 3.0)
 
-    plan: dict[int, list[set[int]]] = {}
+    plan: dict[int, list[list[int]]] = {}
     claimed: set[tuple[int, int]] = set()
     for tp in sorted(at):
         prev = at.get(tp - 1, {})
@@ -718,7 +775,9 @@ def plan_split_rejoins(
                 # summed to when it came apart. A neighbour drifting in breaks this.
                 if not lo <= total / total0 <= hi:
                     break
-                span.append((tp + k, {int(at[tp + k][t]["label_id"]) for t in alive}))
+                # The anchor's piece first: union_labels names the re-joined nucleus after it,
+                # so the name follows the nucleus's own track, not the smallest label.
+                span.append((tp + k, [int(at[tp + k][t]["label_id"]) for t in alive]))
                 if len(nxt) == 1:
                     survivor = at[tp + k + 1][nxt[0]]
                     merged_tp = tp + k + 1
@@ -739,15 +798,19 @@ def plan_split_rejoins(
     return plan
 
 
-def union_labels(mask: np.ndarray, groups: list[set[int]]) -> tuple[np.ndarray, int]:
-    """Relabel each group of labels to the group's smallest id. Returns ``(mask, groups joined)``."""
+def union_labels(mask: np.ndarray, groups: list[list[int]]) -> tuple[np.ndarray, int]:
+    """Relabel each group of labels to the group's first id. Returns ``(mask, groups joined)``.
+
+    ``plan_split_rejoins`` lists the anchor track's piece first. The smallest id would make the
+    re-joined nucleus's name, and every plan keyed on it, depend on the label numbering.
+    """
     if not groups:
         return mask, 0
     top = int(mask.max())
     lut = np.arange(top + 1, dtype=mask.dtype)
     joined = 0
     for group in groups:
-        ids = sorted(int(x) for x in group if 0 < int(x) <= top)
+        ids = [int(x) for x in group if 0 < int(x) <= top]
         if len(ids) < 2:
             continue
         lut[ids] = ids[0]

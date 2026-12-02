@@ -16,8 +16,10 @@ import pytest
 
 # Import the module under test
 from bfs2.tracking.cost_functions import (
+    assign_with_no_link_option,
     build_overlap_cost_matrix,
     distance_rescue,
+    link_cost_lookup,
     solve_assignment,
     swap_if_better,
 )
@@ -425,6 +427,38 @@ class TestSwapIfBetter:
         assert curr_nuclei[1].parent_id == 1
 
     @pytest.mark.unit
+    @pytest.mark.parametrize(("planar", "divides"), [(False, False), (True, True)])
+    def test_swap_if_better_refuses_a_small_piece_as_a_daughter(self, planar, divides):
+        """A 1600 + 400 split conserves the parent but is a piece coming off it, not a division.
+
+        Balance 0.25 is under the 3D volume floor (0.40). 2D nuclei are not gated on this
+        path: there, true daughters are born far more unequal.
+        """
+        parent = MockNucleus(label_id=1, track_id=1, track_length=5, area=2000)
+        parent.planar = planar
+        curr = [MockNucleus(label_id=1, timepoint=1, area=1600), MockNucleus(label_id=2, timepoint=1, area=400)]
+        curr[0].track_id = 1
+        tracks = {1: [parent, curr[0]]}
+        matched_curr = {0}
+
+        swap_if_better(
+            cost_matrix=np.array([[0.2, 0.4]], dtype=np.float32),
+            prev_nuclei=[parent],
+            curr_nuclei=curr,
+            matched_prev={0},
+            matched_curr=matched_curr,
+            row_to_curr={0: 0},
+            plausibility_check_fn=lambda p, c: True,
+            tracks_dict=tracks,
+            track_history_dict={1: [0, 1]},
+            next_track_id_container=[3],
+            mitosis_cost_threshold=0.7,
+        )
+
+        assert (curr[1].parent_id == 1) is divides
+        assert (1 in matched_curr) is divides
+
+    @pytest.mark.unit
     def test_swap_if_better_mitosis_does_not_rewire_first_daughter_twice(self):
         """ISSUE 3: clearing the stale parent mapping prevents a second bogus mitosis.
 
@@ -606,15 +640,16 @@ class TestDistanceRescue:
 
     @pytest.mark.unit
     def test_rescue_respects_proximity_gate(self):
-        """Test that rescue respects proximity_gate."""
+        """Test that rescue respects proximity_gate when the pair is not unambiguous."""
         prev_nuclei = [
             MockNucleus(label_id=1, centroid=(5.0, 50.0, 50.0), area=1000),
+            MockNucleus(label_id=2, centroid=(5.0, 140.0, 140.0), area=1000),  # already linked elsewhere
         ]
         curr_nuclei = [
             MockNucleus(label_id=1, centroid=(5.0, 150.0, 150.0), area=1000, timepoint=1),
         ]
 
-        matched_prev = set()
+        matched_prev = {1}
         matched_curr = set()
 
         tracks_dict = {}
@@ -638,8 +673,105 @@ class TestDistanceRescue:
         )
 
         # Should not match due to distance
-        assert len(matched_prev) == 0
+        assert matched_prev == {1}
         assert len(matched_curr) == 0
+
+    @pytest.mark.unit
+    def test_rescue_links_an_unambiguous_pair_past_the_proximity_gate(self):
+        """BF-C2DL-MuSC 01 T649 -> T650: the only cell in each frame, 54 px apart, is one cell."""
+        prev_nuclei = [MockNucleus(label_id=1, centroid=(0.0, 530.0, 422.0), area=1389)]
+        curr_nuclei = [MockNucleus(label_id=1, centroid=(0.0, 510.0, 472.0), area=2933, timepoint=1)]
+        matched_prev, matched_curr, tracks_dict = set(), set(), {}
+
+        distance_rescue(
+            prev_nuclei=prev_nuclei,
+            curr_nuclei=curr_nuclei,
+            matched_prev=matched_prev,
+            matched_curr=matched_curr,
+            proximity_gate=39.75,  # 0.6 x the 66.25 px search radius the app used
+            min_volume_threshold=100,
+            plausibility_check_fn=lambda p, c: True,
+            tracks_dict=tracks_dict,
+            track_history_dict={},
+            next_track_id_container=[1],
+        )
+
+        assert (matched_prev, matched_curr) == ({0}, {0})
+        assert curr_nuclei[0].track_id == prev_nuclei[0].track_id
+
+    @pytest.mark.unit
+    def test_rescue_does_not_link_a_mother_to_one_of_two_newborns_past_the_gate(self):
+        """Fluo-N3DL-TRIC 01: both daughters have the ending mother as their nearest nucleus."""
+        mother = MockNucleus(label_id=1, centroid=(0.0, 50.0, 50.0), area=1000)
+        near = MockNucleus(label_id=2, centroid=(0.0, 50.0, 60.0), area=500, timepoint=1)
+        far = MockNucleus(label_id=3, centroid=(0.0, 50.0, 38.0), area=500, timepoint=1)
+        matched_prev, matched_curr = set(), set()
+
+        distance_rescue(
+            prev_nuclei=[mother],
+            curr_nuclei=[near, far],
+            matched_prev=matched_prev,
+            matched_curr=matched_curr,
+            proximity_gate=5.0,
+            min_volume_threshold=100,
+            plausibility_check_fn=lambda p, c: True,
+            tracks_dict={},
+            track_history_dict={},
+            next_track_id_container=[1],
+        )
+
+        assert (matched_prev, matched_curr) == (set(), set())
+
+    @pytest.mark.unit
+    def test_rescue_does_not_link_past_the_gate_at_the_image_edge(self):
+        """Fluo-C3DH-H157 02 T31 -> T32: a cell left through the y face and another entered."""
+        leaving = MockNucleus(label_id=4, centroid=(40.0, 790.0, 324.0), area=1000)
+        entering = MockNucleus(label_id=22, centroid=(40.0, 791.0, 57.0), area=1000, timepoint=1)
+        leaving.touches_border = entering.touches_border = True
+        matched_prev, matched_curr = set(), set()
+
+        distance_rescue(
+            prev_nuclei=[leaving],
+            curr_nuclei=[entering],
+            matched_prev=matched_prev,
+            matched_curr=matched_curr,
+            proximity_gate=39.75,
+            min_volume_threshold=100,
+            plausibility_check_fn=lambda p, c: True,
+            tracks_dict={},
+            track_history_dict={},
+            next_track_id_container=[1],
+        )
+
+        assert (matched_prev, matched_curr) == (set(), set())
+
+    @pytest.mark.unit
+    def test_rescue_does_not_link_past_the_gate_when_a_nearer_nucleus_exists(self):
+        """Mutual nearest among EVERY nucleus: a closer, already-linked neighbour vetoes the pair."""
+        prev_nuclei = [
+            MockNucleus(label_id=1, centroid=(0.0, 0.0, 0.0), area=1000),
+            MockNucleus(label_id=2, centroid=(0.0, 0.0, 70.0), area=1000),
+        ]
+        curr_nuclei = [
+            MockNucleus(label_id=1, centroid=(0.0, 0.0, 50.0), area=1000, timepoint=1),
+            MockNucleus(label_id=2, centroid=(0.0, 0.0, 75.0), area=1000, timepoint=1),
+        ]
+        matched_prev, matched_curr = {1}, {1}
+
+        distance_rescue(
+            prev_nuclei=prev_nuclei,
+            curr_nuclei=curr_nuclei,
+            matched_prev=matched_prev,
+            matched_curr=matched_curr,
+            proximity_gate=39.75,
+            min_volume_threshold=100,
+            plausibility_check_fn=lambda p, c: True,
+            tracks_dict={},
+            track_history_dict={},
+            next_track_id_container=[1],
+        )
+
+        assert (matched_prev, matched_curr) == ({1}, {1})
 
     @pytest.mark.unit
     def test_rescue_respects_volume_ratio(self):
@@ -799,3 +931,70 @@ class TestDistanceRescue:
         assert 0 in matched_prev
         assert 0 in matched_curr
         assert curr_nuclei[0].track_id == 1
+
+
+# =====================================================================
+
+# No-link option in the assignment
+# ============================================================================
+
+# CTC Fluo-N3DH-CHO 01, t3 -> t4: row 0 keeps its 0.5 um link (cost 0.097); row 1 ends and
+# its only candidate beyond the gate is col 1 (2.0). A forced complete matching must place
+# row 1 somewhere, and 0.581 + 0.875 < 0.097 + 2.0, so the two tracks swapped.
+_ENDING_NUCLEUS_COSTS = np.array([[0.097, 0.581], [0.875, 2.0]], dtype=np.float32)
+
+
+@pytest.mark.unit
+def test_assign_with_no_link_option_ending_nucleus_keeps_neighbours_link():
+    """A nucleus that ends is left unlinked instead of stealing a neighbour's match."""
+    rows, cols = assign_with_no_link_option(_ENDING_NUCLEUS_COSTS, 1.0)
+    assert list(zip(rows.tolist(), cols.tolist(), strict=True)) == [(0, 0)]
+
+
+@pytest.mark.unit
+def test_assign_with_no_link_option_link_below_threshold_beats_no_link():
+    """Two links whose sum exceeds the threshold are still both made when each is below it."""
+    rows, cols = assign_with_no_link_option(np.array([[0.9, 2.0], [2.0, 0.9]]), 1.0)
+    assert sorted(zip(rows.tolist(), cols.tolist(), strict=True)) == [(0, 0), (1, 1)]
+
+
+@pytest.mark.unit
+def test_assign_with_no_link_option_rectangular_and_empty():
+    """More current than previous nuclei, and empty frames, solve without error."""
+    rows, cols = assign_with_no_link_option(np.array([[0.8, 0.2, 0.5]]), 1.0)
+    assert (rows.tolist(), cols.tolist()) == ([0], [1])
+    rows, cols = assign_with_no_link_option(np.zeros((0, 3)), 1.0)
+    assert rows.size == 0 and cols.size == 0
+
+
+@pytest.mark.unit
+def test_solve_assignment_ending_nucleus_does_not_swap_tracks():
+    """solve_assignment links row 0 to its own continuation and leaves row 1 to end."""
+    prev = [MockNucleus(label_id=1, track_id=1), MockNucleus(label_id=2, track_id=2)]
+    curr = [MockNucleus(label_id=1, timepoint=1), MockNucleus(label_id=2, timepoint=1)]
+    tracks = {1: [prev[0]], 2: [prev[1]]}
+    matched_prev, matched_curr, row_to_curr = solve_assignment(
+        _ENDING_NUCLEUS_COSTS, prev, curr, lambda p, c: True, tracks, {}, [3], cost_threshold=1.0
+    )
+    assert row_to_curr == {0: 0}
+    assert matched_prev == {0} and matched_curr == {0}
+
+
+@pytest.mark.unit
+def test_link_cost_lookup_returns_only_links_the_assignment_would_accept(prev_nuclei, curr_nuclei):
+    """Below the cost threshold AND plausible -> the cost; anything else -> None."""
+    cost = np.array([[0.2, 1.5, 2.0], [0.9, 0.4, 2.0], [2.0, 2.0, 0.3]], dtype=np.float32)
+    refused = (prev_nuclei[2], curr_nuclei[2])
+
+    lookup = link_cost_lookup(cost, prev_nuclei, curr_nuclei, lambda p, c: (p, c) != refused)
+
+    assert lookup(prev_nuclei[0], curr_nuclei[0]) == pytest.approx(0.2)
+    assert lookup(prev_nuclei[1], curr_nuclei[0]) == pytest.approx(0.9)
+    assert lookup(prev_nuclei[0], curr_nuclei[1]) is None, "at or above the 1.0 threshold"
+    assert lookup(prev_nuclei[2], curr_nuclei[2]) is None, "refused by the plausibility gate"
+    assert lookup(curr_nuclei[0], prev_nuclei[0]) is None, "a nucleus outside the matrix"
+
+
+@pytest.mark.unit
+def test_link_cost_lookup_without_a_matrix_is_none(prev_nuclei, curr_nuclei):
+    assert link_cost_lookup(None, prev_nuclei, curr_nuclei, lambda p, c: True) is None

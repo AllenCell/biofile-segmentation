@@ -449,7 +449,7 @@ class TestRunTracking:
             with patch("bfs2.tracking.file_utils.find_mask_files") as mock_find:
                 with patch("bfs2.tracking.file_utils.group_files_by_position_and_channel") as mock_group:
                     mock_find.return_value = [masks_dir / "mask_t000_C1.tif"]
-                    mock_group.return_value = {("S0", 1): [masks_dir / "mask_t000_C1.tif"]}
+                    mock_group.return_value = {("S0", "C1"): [(str(masks_dir / "mask_t000_C1.tif"), 0)]}
                     mock_track.return_value = {
                         "stats": {"total_tracks": 50},
                         "output_dir": tmp_path,

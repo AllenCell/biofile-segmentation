@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import threading
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -23,7 +24,10 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from scipy.spatial import cKDTree
 
+from bfs2.tracking.plausibility_gates import detections_are_markers
+from bfs2.tracking.sparse_labels import as_mask_labels
 from bfs2.utils.channel_naming import find_channel_token
 
 logger = logging.getLogger(__name__)
@@ -251,11 +255,270 @@ def group_files_by_position_and_channel(
     return dict(grouped_files)
 
 
+#: Threads that read one TIFF volume, each fetching TIFF_READ_GROUP_BYTES of strips per request.
+TIFF_READ_WORKERS = 8
+TIFF_READ_GROUP_BYTES = 32 << 20
+#: How many strips decode at once, across EVERY read in the process. A strip is a few KB, so a decode call
+#: holds the GIL about as long as the codec runs without it: 2 threads decoded a Fluo-N3DL-TRIF volume in
+#: 5.6 s against 9.5 s for one, and 4 or 8 took 23-24 s, every call waiting its turn for the GIL. The
+#: tracker reads a frame's mask and image side by side, so a per-call limit let two TRIF images decode on
+#: 4 threads at once: 62 s each, against 26 s each for tifffile.imread.
+TIFF_DECODE_WORKERS = 2
+_DECODE_SLOTS = threading.Semaphore(TIFF_DECODE_WORKERS)
+#: A streamed read decodes a stack a block of planes at a time: about STREAM_GROUP_BYTES a block,
+#: STREAM_WORKERS blocks in flight, so what it holds does not grow with the stack.
+STREAM_GROUP_BYTES = 64 << 20
+STREAM_WORKERS = 4
+
+
+def _strip_decoder(keyframe):
+    """``decode(data, out)`` writing one strip straight into ``out`` (bytes), or None to use the page's decode.
+
+    Only where the codec's output is the pixel bytes themselves (no predictor, native byte
+    order, whole bytes per sample), and with the decompressor tifffile itself uses for that
+    compression, so the values are the same.
+    """
+    import sys
+
+    native = keyframe.dtype.itemsize == 1 or (keyframe.parent.byteorder == "<") == (sys.byteorder == "little")
+    if (
+        keyframe.predictor != 1
+        or keyframe.fillorder != 1
+        or not native
+        or keyframe.bitspersample != 8 * keyframe.dtype.itemsize
+    ):
+        return None
+    if keyframe.compression == tifffile.COMPRESSION.NONE:
+
+        def copy(data, out):
+            out[:] = data
+
+        return copy
+    try:
+        codec = tifffile.TIFF.DECOMPRESSORS[keyframe.compression]
+    except (KeyError, ValueError):
+        return None
+    return lambda data, out: codec(data, out=out)
+
+
+@dataclass(frozen=True, eq=False)
+class StripStack:
+    """A single series of same-shaped, single-sample, strip-stored planes: the layout this module reads itself."""
+
+    path: str
+    shape: tuple[int, int, int]
+    dtype: np.dtype
+    rows_per_strip: int
+    offsets: list[np.ndarray]
+    counts: list[np.ndarray]
+    keyframe: Any
+    decode_into: Any
+
+    @property
+    def plane_bytes(self) -> int:
+        return self.shape[1] * self.shape[2] * self.dtype.itemsize
+
+
+def strip_stack(path: str | Path) -> StripStack | None:
+    """``path``'s strip layout, or None for anything ``tifffile.imread`` must read.
+
+    That is anything but a single series of several same-shaped, single-sample, strip-stored
+    planes whose strips cover every row.
+    """
+    if tifffile is None:
+        raise ImportError("tifffile is required to read TIFF volumes")
+    with tifffile.TiffFile(str(path)) as tf:
+        series = tf.series[0]
+        pages = list(series.pages)
+        keyframe = pages[0].keyframe if pages else None
+        if (
+            keyframe is None
+            or len(tf.series) != 1
+            or keyframe.is_tiled
+            or keyframe.samplesperpixel != 1
+            or series.dtype != keyframe.dtype
+            # What tifffile returns for a stack of several planes with no singleton axis; the
+            # shape it gives anything else depends on how the file was described.
+            or len(pages) < 2
+            or tuple(series.shape) != (len(pages), keyframe.imagelength, keyframe.imagewidth)
+            or min(keyframe.imagelength, keyframe.imagewidth) < 2
+            or any(p is None or p.keyframe.hash != keyframe.hash for p in pages)
+        ):
+            return None
+        rows_per_strip = int(min(keyframe.rowsperstrip or keyframe.imagelength, keyframe.imagelength))
+        offsets = [np.asarray(p.dataoffsets, dtype=np.int64) for p in pages]
+        counts = [np.asarray(p.databytecounts, dtype=np.int64) for p in pages]
+        decode_into = _strip_decoder(keyframe)
+    if any(len(o) * rows_per_strip < keyframe.imagelength for o in offsets):
+        return None
+    shape = (len(pages), int(keyframe.imagelength), int(keyframe.imagewidth))
+    return StripStack(str(path), shape, np.dtype(series.dtype), rows_per_strip, offsets, counts, keyframe, decode_into)
+
+
+def decode_planes(stack: StripStack, first: int, last: int, out: np.ndarray) -> None:
+    """Planes ``first:last`` of ``stack`` into ``out``, a zeroed C-contiguous (last - first, H, W) array.
+
+    The planes' bytes are read in one request through an unbuffered handle, then decoded
+    strip by strip under ``_DECODE_SLOTS``. A strip whose compressed bytes equal a strip that
+    decoded to all zeros is left untouched, so an empty page of ``out`` is never written.
+    """
+    height, width = stack.shape[1:]
+    lo = min(int(stack.offsets[p].min()) for p in range(first, last))
+    hi = max(int((stack.offsets[p] + stack.counts[p]).max()) for p in range(first, last))
+    buf = bytearray(hi - lo)
+    with open(stack.path, "rb", buffering=0) as fh:
+        fh.seek(lo)
+        view, got = memoryview(buf), 0
+        while got < len(buf):
+            n = fh.readinto(view[got:])
+            if not n:
+                raise OSError(f"{stack.path}: file ends at {lo + got}, strips run to {hi}")
+            got += n
+    source = memoryview(buf)
+    row_bytes = width * out.itemsize
+    rows_per_strip = stack.rows_per_strip
+    empty: dict[int, bytes] = {}  # compressed length -> bytes of a strip that decoded to all zeros
+    with _DECODE_SLOTS:
+        for p in range(first, last):
+            page = out[p - first].reshape(-1).view(np.uint8)
+            for s, (o, c) in enumerate(zip(stack.offsets[p].tolist(), stack.counts[p].tolist(), strict=True)):
+                data = source[o - lo : o - lo + c]
+                if empty.get(c) == data:
+                    continue
+                row = s * rows_per_strip
+                n_rows = min(rows_per_strip, height - row)
+                target = page[row * row_bytes : (row + n_rows) * row_bytes]
+                try:
+                    if stack.decode_into is None:
+                        raise ValueError
+                    stack.decode_into(data, target)
+                except ValueError:  # another codec, or a strip whose size is not its rows'
+                    segment = np.asarray(stack.keyframe.decode(bytes(data), s)[0]).reshape(-1, width)
+                    out[p - first, row : row + n_rows] = segment[:n_rows]
+                if not target.any():
+                    empty[c] = bytes(data)
+
+
+def ordered_map(fn, items, workers: int):
+    """``fn(item)`` for each of ``items``, run ``workers`` at a time and yielded in order.
+
+    At most ``workers`` results exist beyond the one being consumed, so a stream of plane
+    blocks holds a bounded number of them however long the stack is.
+    """
+    from collections import deque
+
+    items = iter(items)
+    pool = stream_pool()
+    pending = deque(pool.submit(fn, item) for _, item in zip(range(max(1, int(workers))), items, strict=False))
+    try:
+        while pending:
+            result = pending.popleft().result()
+            nxt = next(items, _DONE)
+            if nxt is not _DONE:
+                pending.append(pool.submit(fn, nxt))
+            yield result
+    finally:
+        for future in pending:
+            future.cancel()
+
+
+_DONE = object()
+#: Threads every streamed read shares. One long-lived pool, not one per read: each new thread
+#: can take its own glibc arena, and arenas keep what their threads freed, so a pool per frame
+#: raised the resident peak of a CE x9 run from 2.5 to 3.5 GB.
+STREAM_POOL_THREADS = 8
+_STREAM_POOL = None
+_STREAM_POOL_LOCK = threading.Lock()
+
+
+def stream_pool():
+    global _STREAM_POOL
+    with _STREAM_POOL_LOCK:
+        if _STREAM_POOL is None:
+            from concurrent.futures import ThreadPoolExecutor
+
+            _STREAM_POOL = ThreadPoolExecutor(max_workers=STREAM_POOL_THREADS, thread_name_prefix="tiff-stream")
+        return _STREAM_POOL
+
+
+def plane_ranges(stack: StripStack, group_bytes: int) -> list[tuple[int, int]]:
+    """Consecutive ``(first, last)`` plane ranges of about ``group_bytes`` decoded, at least one plane each."""
+    per = max(1, int(group_bytes) // max(1, stack.plane_bytes))
+    depth = stack.shape[0]
+    return [(z, min(z + per, depth)) for z in range(0, depth, per)]
+
+
+def iter_plane_blocks(stack: StripStack, group_bytes: int = STREAM_GROUP_BYTES, workers: int = STREAM_WORKERS):
+    """``(first plane, block)`` for ``stack`` in plane order, each block about ``group_bytes`` decoded."""
+
+    def load(r: tuple[int, int]) -> tuple[int, np.ndarray]:
+        block = np.zeros((r[1] - r[0], *stack.shape[1:]), dtype=stack.dtype)
+        decode_planes(stack, r[0], r[1], block)
+        return r[0], block
+
+    yield from ordered_map(load, plane_ranges(stack, group_bytes), workers)
+
+
+def read_tiff_volume(path: str | Path, workers: int = TIFF_READ_WORKERS) -> np.ndarray:
+    """``tifffile.imread(path)`` for a stack of strip-stored planes, read by several threads.
+
+    tifffile reads a file through one handle under a lock, so however many threads decode, the
+    reads are one stream; on a WSL-mounted Windows drive that stream is 80-110 MB/s, and a
+    Fluo-N3DL-TRIF intensity volume (2.4 GB of LZW on disk) took 28-39 s a frame -- the
+    tracker's whole time per frame. Here each thread opens the file itself and reads a
+    contiguous run of ~32 MB of strips in one request (8 threads: ~250-290 MB/s on the same
+    drive); TIFF_DECODE_WORKERS decode at once in the whole process, each strip straight into the output
+    with the codec tifffile uses (or the page's own ``decode`` for anything else), so the values
+    are the same. A strip whose compressed bytes equal a strip that decoded to all zeros is not
+    decoded again: the output starts as zeros, so it is left untouched (a Fluo-N3DL-TRIF marker
+    mask is 443,625 strips, almost all empty, and its untouched pages take no memory).
+
+    Anything but a single series of several same-shaped, single-sample, strip-stored planes is
+    read by ``tifffile.imread``.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    stack = strip_stack(path)
+    if stack is None:
+        return tifffile.imread(str(path))
+    out = np.zeros(stack.shape, dtype=stack.dtype)
+    groups: list[tuple[int, int]] = []
+    start, size = 0, 0
+    for i, c in enumerate(stack.counts):
+        size += int(c.sum())
+        if size >= TIFF_READ_GROUP_BYTES or i == len(stack.counts) - 1:
+            groups.append((start, i + 1))
+            start, size = i + 1, 0
+    with ThreadPoolExecutor(max_workers=max(1, min(int(workers), len(groups)))) as pool:
+        for _ in pool.map(lambda g: decode_planes(stack, g[0], g[1], out[g[0] : g[1]]), groups):
+            pass
+    return out
+
+
+def _read_sparse(file_path):
+    """A mask's foreground in its own dtype, read a block of planes at a time (``frame_stream.read_frame``)."""
+    from .frame_stream import read_frame
+
+    return read_frame(file_path, keep_dtype=True).sparse
+
+
+def _label_props(sparse):
+    from .frame_stream import label_props
+
+    return label_props(sparse)
+
+
+def _mask_props(file_path):
+    """``regionprops(tifffile.imread(file_path))``'s area, centroid and bbox, without the dense mask."""
+    return _label_props(_read_sparse(file_path))
+
+
 def load_single_mask(file_path: str, debug_mode: bool = False) -> np.ndarray | None:
     """Load a single mask file with error handling.
 
     Uses tifffile's memory-mapped reading where possible to reduce I/O overhead.
-    Ensures mask is uint16 dtype.
+    The labels are uint16 while every id fits, else uint32 (``sparse_labels.as_mask_labels``):
+    a uint16 cast wrapped every id above 65,535 onto another object.
 
     Parameters
     ----------
@@ -267,7 +530,7 @@ def load_single_mask(file_path: str, debug_mode: bool = False) -> np.ndarray | N
     Returns
     -------
     np.ndarray or None
-        Loaded mask as uint16 array, or None if loading failed.
+        Loaded mask (uint16, or uint32 when an id exceeds 65,535), or None if loading failed.
 
     Notes
     -----
@@ -279,13 +542,11 @@ def load_single_mask(file_path: str, debug_mode: bool = False) -> np.ndarray | N
         return None
 
     try:
-        mask = tifffile.imread(file_path, out=None, maxworkers=1)
-
-        # Ensure uint16 dtype
-        if mask.dtype != np.uint16:
-            if debug_mode:
-                logger.warning(f"Converting mask {file_path} from {mask.dtype} to uint16")
-            mask = mask.astype(np.uint16, copy=False)
+        mask = read_tiff_volume(file_path)
+        held = as_mask_labels(mask, file_path)
+        if debug_mode and held.dtype != mask.dtype:
+            logger.warning(f"Converting mask {file_path} from {mask.dtype} to {held.dtype}")
+        mask = held
 
         if debug_mode:
             size_mb = getattr(mask, "nbytes", 0) / 1e6
@@ -298,10 +559,94 @@ def load_single_mask(file_path: str, debug_mode: bool = False) -> np.ndarray | N
         return None
 
 
+_MASK_SUFFIX = "_cp_masks"
+
+
+def _image_stem(path: Path) -> str:
+    name = path.name
+    for ext in (".ome.tiff", ".ome.tif", ".tiff", ".tif"):
+        if name.lower().endswith(ext):
+            return name[: -len(ext)]
+    return path.stem
+
+
+def default_intensity_image_folder(masks_dir: str | Path) -> Path | None:
+    """The preprocessed folder a project's masks were segmented from, or None.
+
+    A BFS project writes ``<root>/preprocessed/<P>/...`` and segments it into
+    ``<root>/segmented/<P>_<method>/...``, so the image folder is the ``preprocessed``
+    subfolder whose name, plus ``_``, prefixes the segmented folder's name (the longest
+    one when several do). Masks outside that layout have no default.
+    """
+    parts = Path(masks_dir).parts
+    if "segmented" not in parts:
+        return None
+    idx = len(parts) - 1 - parts[::-1].index("segmented")
+    if idx + 1 >= len(parts):
+        return None
+    seg_name = parts[idx + 1]
+    preproc_root = Path(*parts[:idx]) / "preprocessed"
+    if not preproc_root.is_dir():
+        return None
+    candidates = [p for p in preproc_root.iterdir() if p.is_dir() and seg_name.startswith(p.name + "_")]
+    return max(candidates, key=lambda p: len(p.name)) if candidates else None
+
+
+def match_intensity_images(mask_files: Sequence[str | Path], image_folder: str | Path) -> dict[str, Path]:
+    """Map each mask file (by ``str`` path) to the intensity volume it was segmented from.
+
+    Segmentation names a mask ``<image stem>_cp_masks.tif``, so the image is the file in
+    ``image_folder`` (searched recursively) with that stem. Segmentation can add a scene
+    token to the stem, so a mask without an exact match falls back to the one image in a
+    folder of the same name (the scene folder) with the same channel and timepoint.
+    Masks with no unambiguous image are left out.
+    """
+    images = [
+        p
+        for p in Path(image_folder).rglob("*")
+        if p.is_file() and p.suffix.lower() in (".tif", ".tiff") and _MASK_SUFFIX not in p.name
+    ]
+    by_stem: dict[str, list[Path]] = defaultdict(list)
+    by_key: dict[tuple[str, str, int], list[Path]] = defaultdict(list)
+    for p in images:
+        by_stem[_image_stem(p)].append(p)
+        info = parse_filename(p.name)
+        if info is not None:
+            by_key[(p.parent.name, info["channel"], info["timepoint"])].append(p)
+
+    matches: dict[str, Path] = {}
+    for mask in mask_files:
+        mask = Path(mask)
+        stem = _image_stem(mask)
+        stem = stem[: -len(_MASK_SUFFIX)] if stem.endswith(_MASK_SUFFIX) else stem
+        found = by_stem.get(stem, [])
+        if len(found) > 1:
+            found = [p for p in found if p.parent.name == mask.parent.name]
+        if not found:
+            info = parse_filename(mask.name)
+            if info is not None:
+                found = by_key.get((mask.parent.name, info["channel"], info["timepoint"]), [])
+        if len(found) == 1:
+            matches[str(mask)] = found[0]
+    return matches
+
+
+# Search radius for marker detections, in units of the median distance from a marker to
+# its nearest neighbour. A minimum-cost assignment resolves a link longer than that
+# spacing as long as the link is inside the radius; what breaks links is a radius too
+# SHORT: a cell whose true partner lies beyond it takes a neighbour's instead. Measured by
+# assigning the GT marker centroids of each consecutive frame pair (Fluo-N3DL-DRO,
+# Fluo-N3DL-TRIC, Fluo-C2DL-Huh7; both sequences, 65,203 links) on distance with this
+# radius: wrong + missed links pooled were 16 at 1.25 spacings, 6 at 1.5, 11 at 1.75, 9 at
+# 2.0, 8 at 2.5 and 10 at 3.0 -- and 25 at 1.0 on Fluo-N3DL-DRO 01 alone.
+MARKER_SEARCH_RADIUS_SPACINGS = 1.5
+
+
 def estimate_search_radius(
     mask_files: list[str],
     sample_size: int = 5,
     anisotropy_ratio: float | None = None,
+    z_scale: float | None = None,
 ) -> float:
     """Estimate a reasonable search radius based on average nucleus diameter.
 
@@ -310,6 +655,15 @@ def estimate_search_radius(
 
     For 3D masks with anisotropic voxels, accounts for Z extent scaled by
     anisotropy ratio to ensure search radius covers 3D movement.
+
+    When the detections are stamped markers rather than segmentations
+    (``plausibility_gates.detections_are_markers``) their diameter is the size of the
+    stamp, not of the cell, and bounds nothing about how far the cell moves. The radius
+    is then at least ``MARKER_SEARCH_RADIUS_SPACINGS`` times the median distance from a
+    marker to its nearest neighbour in the same frame, measured with z scaled by
+    ``z_scale`` (voxel_z / voxel_xy), else by ``anisotropy_ratio``, else isotropically.
+    ``z_scale`` exists because the tracking run must not pass ``anisotropy_ratio``: that
+    would also rescale the bounding-box diameter every segmentation's radius is built on.
 
     Parameters
     ----------
@@ -338,25 +692,27 @@ def estimate_search_radius(
     >>> radius = estimate_search_radius(mask_files, sample_size=2, anisotropy_ratio=3.0)
     >>> print(f"Estimated radius: {radius:.2f} pixels")
     """
-    try:
-        from skimage.measure import regionprops
-    except ImportError:
-        logger.warning("scikit-image not available, using default search radius")
-        return 20.0
-
     if tifffile is None:
         logger.warning("tifffile not available, using default search radius")
         return 20.0
 
     diameters = []
+    voxel_counts: list[int] = []
+    marker_spacings: list[float] = []
 
     # Sample a few files for speed
     sample_files = sorted(mask_files)[:sample_size] if len(mask_files) > sample_size else mask_files
 
     for file_path in sample_files:
         try:
-            mask = tifffile.imread(file_path)
-            props = regionprops(mask)
+            props = _mask_props(file_path)
+            counts = [int(p.area) for p in props]
+            voxel_counts += counts
+            if len(props) > 1 and detections_are_markers(counts):
+                centroids = np.array([p.centroid for p in props], dtype=float)
+                if centroids.shape[1] == 3:
+                    centroids[:, 0] *= z_scale or anisotropy_ratio or 1.0
+                marker_spacings += cKDTree(centroids).query(centroids, 2)[0][:, 1].tolist()
 
             for p in props:
                 # For 3D masks (Z, Y, X), bbox is (min_z, min_y, min_x, max_z, max_y, max_x)
@@ -414,6 +770,16 @@ def estimate_search_radius(
         f"(anisotropy_ratio={anisotropy_ratio}). "
         f"Setting search_radius to {search_radius:.2f} pixels."
     )
+
+    if marker_spacings and detections_are_markers(voxel_counts):
+        spacing = float(np.median(marker_spacings))
+        if MARKER_SEARCH_RADIUS_SPACINGS * spacing > search_radius:
+            search_radius = MARKER_SEARCH_RADIUS_SPACINGS * spacing
+            logger.info(
+                f"Detections are fixed-size markers ({np.bincount(voxel_counts).max()}/{len(voxel_counts)} share one "
+                f"voxel count): their diameter bounds nothing about motion, so search_radius is "
+                f"{MARKER_SEARCH_RADIUS_SPACINGS}x the median marker spacing {spacing:.2f} = {search_radius:.2f} pixels."
+            )
 
     return float(search_radius)
 
@@ -645,12 +1011,6 @@ def analyze_mask_population(
     >>> print(f"Median diameter: {stats.median_diameter:.1f} px")
     >>> print(f"Recommended search radius: {stats.recommended_search_radius:.1f} px")
     """
-    try:
-        from skimage.measure import regionprops
-    except ImportError:
-        logger.warning("scikit-image not available, returning default statistics")
-        return MaskStatistics()
-
     if tifffile is None:
         logger.warning("tifffile not available, returning default statistics")
         return MaskStatistics()
@@ -678,12 +1038,12 @@ def analyze_mask_population(
 
     for file_path in sample_files:
         try:
-            mask = tifffile.imread(file_path)
+            sparse = _read_sparse(file_path)
             if mask_shape is None:
-                mask_shape = mask.shape
-                is_3d = len(mask.shape) == 3
+                mask_shape = sparse.shape
+                is_3d = len(sparse.shape) == 3
 
-            props = regionprops(mask)
+            props = _label_props(sparse)
             objects_per_frame.append(len(props))
 
             for p in props:

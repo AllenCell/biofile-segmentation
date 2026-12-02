@@ -29,12 +29,36 @@ from bfs2.utils.gpu_scheduler import (
 )
 from bfs2.utils.path_utils import win_safe_path
 
-from .file_utils import estimate_search_radius, find_mask_files, group_files_by_position_and_channel, load_single_mask
+from .file_utils import (
+    STREAM_GROUP_BYTES,
+    estimate_search_radius,
+    find_mask_files,
+    group_files_by_position_and_channel,
+    iter_plane_blocks,
+    load_single_mask,
+    read_tiff_volume,
+    strip_stack,
+)
+from .frame_stream import (
+    FrameRead,
+    RelabelledStack,
+    SparsePlanes,
+    corrected_foreground,
+    gather_image,
+    read_frame,
+    write_tiff,
+)
 from .geff_export import write_geff
-from .nucleus_tracker import NucleusTracker, extract_nuclei_from_mask
+from .nucleus_tracker import NucleusTracker, extract_nuclei_from_sparse, sparse_background
+from .sparse_labels import as_sparse
 from .track_postprocessing import run_post_filter
 
 logger = logging.getLogger(__name__)
+
+
+#: Cached-but-free device bytes above which the CuPy pool is released between the steps of a
+#: frame; every frame ends with a full release (see process_position_group).
+DEVICE_CACHE_RELEASE_BYTES = 1 << 30
 
 
 def _tracked_mask_dtype(max_track_id: int) -> type[np.uint16] | type[np.uint32]:
@@ -298,11 +322,37 @@ def _save_debug_masks(
 def _resolve_search_radius(
     search_radius: float | str | None,
     mask_files: Sequence[str | Path],
+    params: dict[str, Any] | None = None,
 ) -> float:
-    """Resolve tracking search radius, estimating from masks when set to ``auto``."""
+    """Resolve tracking search radius, estimating from masks when set to ``auto``.
+
+    ``params`` supplies the z scale that marker spacing is measured with (see
+    ``estimate_search_radius``); without it that spacing is measured isotropically.
+    """
     if search_radius is None or (isinstance(search_radius, str) and search_radius.lower() == "auto"):
-        return estimate_search_radius([str(path) for path in mask_files], sample_size=5)
+        return estimate_search_radius(
+            [str(path) for path in mask_files],
+            sample_size=5,
+            z_scale=_resolve_z_scale(params) if params is not None else None,
+        )
     return float(search_radius)
+
+
+def _resolve_z_scale(params: dict[str, Any]) -> float:
+    """``z_scale`` from params, else voxel_z / voxel_xy. Hard-required: a wrong value silently corrupts tracking,
+    so the centralized resolver raises ValueError with actionable text when sampling is undefined."""
+    from bfs2.config.voxel_sampling import resolve_anisotropy_ratio
+
+    z_scale_raw = params.get("z_scale")
+    if z_scale_raw in (None, "", "None"):
+        return resolve_anisotropy_ratio(params)
+    try:
+        return float(z_scale_raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"Invalid z_scale={z_scale_raw!r}. Set z_scale to a numeric value "
+            "(= voxel_z_um / voxel_xy_um) in processing_parameters.csv."
+        ) from exc
 
 
 def _export_position_geff(
@@ -387,6 +437,26 @@ def apply_track_id_remap(tracks: dict, remap: dict[int, int]) -> dict:
     return out
 
 
+#: Threads that decode one tracked mask while it is relabelled; files are relabelled side by side.
+RELABEL_READ_WORKERS = 2
+
+
+def _relabel_workers(max_workers: int, n_jobs: int) -> int:
+    """Files relabelled at once: ``max_workers``, fewer when free memory cannot hold that many sweeps.
+
+    A streamed relabel holds a few blocks of planes (``RELABEL_READ_WORKERS`` + 1 in flight, each
+    decoded, relabelled and cast), not the frame, so this bound does not move with the frame size.
+    """
+    try:
+        import psutil
+
+        available = int(psutil.virtual_memory().available)
+    except Exception:  # noqa: BLE001 - no reading, no bound beyond max_workers
+        return max(1, min(int(max_workers), n_jobs))
+    per_worker = (RELABEL_READ_WORKERS + 1) * STREAM_GROUP_BYTES * 3
+    return max(1, min(int(max_workers), n_jobs, available // 2 // per_worker))
+
+
 def _relabel_tracked_masks(
     position_output_dir: Path,
     remap: dict[int, int],
@@ -394,6 +464,7 @@ def _relabel_tracked_masks(
     keep_old_ids: set[int] | None = None,
     orphan_floor: int = 0,
     max_workers: int = 6,
+    labels_by_tp: dict[int, np.ndarray] | None = None,
 ) -> None:
     """Apply a ``{old_track_id: new_track_id}`` remap to the written ``*_tracked.tif`` masks.
 
@@ -414,31 +485,69 @@ def _relabel_tracked_masks(
     label. Every present label that is not a surviving track's old id is moved to
     ``orphan_floor + label`` instead: still visible, never colliding (> N, and old ids
     are unique).
+
+    ``labels_by_tp``: the labels each frame's file holds, when the caller knows them (it wrote
+    them); updated in place. A file without an entry is read once more to list them.
     """
     if not remap or tifffile is None:
         return
-    paths = []
+    jobs = []
     for tracked_path in sorted(position_output_dir.glob("*_tracked.tif*")):
+        m_tp = re.search(r"_T(\d+)", tracked_path.stem)
         if affected_timepoints is not None:
-            m_tp = re.search(r"_T(\d+)", tracked_path.stem)
             if m_tp and int(m_tp.group(1)) not in affected_timepoints:
                 continue
-        paths.append(tracked_path)
+        jobs.append((tracked_path, remap, int(m_tp.group(1)) if m_tp else None))
+    _run_relabel_jobs(jobs, keep_old_ids, orphan_floor, max_workers, labels_by_tp)
+
+
+def _run_relabel_jobs(jobs, keep_old_ids, orphan_floor, max_workers: int, labels_by_tp) -> None:
+    """Relabel ``(path, remap, timepoint)`` jobs side by side, keeping ``labels_by_tp`` current."""
+
+    def one(job) -> None:
+        path, remap, tp = job
+        known = None if labels_by_tp is None or tp is None else labels_by_tp.get(tp)
+        after = _relabel_one_tracked_mask(path, remap, keep_old_ids, orphan_floor, labels=known)
+        if labels_by_tp is not None and tp is not None:
+            if after is None:
+                labels_by_tp.pop(tp, None)
+            else:
+                labels_by_tp[tp] = after
+
     # Files are independent, and decode / LUT / zstd each release the GIL for most of
     # their time, so they run side by side. Measured on the AICS61 series the sequential
-    # sweep cost 3.9 s per 1.4 GB mask. Each worker holds ~3 GB (mask + relabeled +
-    # encoded), which bounds the default.
-    workers = max(1, min(int(max_workers), len(paths)))
-    if workers == 1:
-        for tracked_path in paths:
-            _relabel_one_tracked_mask(tracked_path, remap, keep_old_ids, orphan_floor)
+    # sweep cost 3.9 s per 1.4 GB mask.
+    workers = _relabel_workers(max_workers, len(jobs))
+    if workers <= 1:
+        for job in jobs:
+            one(job)
         return
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        list(pool.map(lambda tp: _relabel_one_tracked_mask(tp, remap, keep_old_ids, orphan_floor), paths))
+        list(pool.map(one, jobs))
 
 
-def _relabel_one_tracked_mask(tracked_path, remap, keep_old_ids, orphan_floor) -> None:
-    """Relabel one ``*_tracked.tif`` in place (temp file + atomic rename)."""
+def _tracked_labels(stack) -> np.ndarray:
+    """The non-zero labels in a tracked mask, ascending, read a block of planes at a time."""
+    seen = np.zeros(1 << 16, dtype=bool) if stack.dtype.itemsize <= 2 else None
+    wide: list[np.ndarray] = []
+    for _, block in iter_plane_blocks(stack, workers=RELABEL_READ_WORKERS):
+        values = block[block != 0]
+        if seen is not None:
+            seen[values] = True
+        elif values.size:
+            wide.append(np.unique(values))
+    if seen is not None:
+        return np.flatnonzero(seen).astype(stack.dtype)
+    return np.unique(np.concatenate(wide)) if wide else np.zeros(0, dtype=stack.dtype)
+
+
+def _relabel_one_tracked_mask(tracked_path, remap, keep_old_ids, orphan_floor, labels=None) -> np.ndarray | None:
+    """Relabel one ``*_tracked.tif`` in place (temp file + atomic rename).
+
+    The file is read, relabelled and written a block of planes at a time; ``labels`` (its
+    non-zero labels, when the caller knows them) saves a reading pass. Returns the labels the
+    file holds afterwards, or None when it could not be relabelled.
+    """
     tmp_path = tracked_path.with_name(tracked_path.name + ".relabel.tmp")
     try:
         # Keep the source codec. The tracking loop writes these with `mask_compression`
@@ -446,55 +555,105 @@ def _relabel_one_tracked_mask(tracked_path, remap, keep_old_ids, orphan_floor) -
         # to 10.2 MB, so a merge silently doubled the size of the mask series on disk.
         with tifffile.TiffFile(win_safe_path(tracked_path)) as _tf:
             source_compression = _tf.series[0].pages[0].compression
-            mask = _tf.asarray()
-        m = int(mask.max())
+        stack = strip_stack(win_safe_path(tracked_path))
+        if stack is None:
+            return _relabel_one_dense(tracked_path, tmp_path, source_compression, remap, keep_old_ids, orphan_floor)
+        present = _tracked_labels(stack) if labels is None else np.asarray(labels)
+        m = int(present.max()) if present.size else 0
         compacting = keep_old_ids is not None
-        # Cheap skip for the merge path. `np.unique` over a 690 M-voxel volume costs
-        # ~2.0 s, and it was computed only to drive this check; comparing against the
-        # frame's largest label is exact for "can any remapped id be here at all" and
-        # reuses the max() we already need. The compaction path still needs the full
-        # label list below, so it keeps paying for it.
+        # Cheap skip for the merge path: comparing against the frame's largest label is exact
+        # for "can any remapped id be here at all".
         if not compacting and not any(0 < old <= m for old in remap):
-            return
-        # Build the LUT in the narrowest dtype that can hold every value it may emit.
-        # It used to be int64, so `lut[mask]` turned a 1.4 GB uint16 volume into a
-        # 5.5 GB int64 one -- 2.71 s against 0.71 s native, per frame, for a result
-        # that is immediately cast back down.
-        lut_max = max([m, *(int(v) for v in remap.values())])
-        if compacting:
-            lut_max = max(lut_max, int(orphan_floor) + m)
-        lut = np.arange(m + 1, dtype=_tracked_mask_dtype(lut_max))
-        for old, new in remap.items():
-            if 0 < old <= m:
-                lut[old] = new
-        orphans = np.empty(0, dtype=lut.dtype)
-        if compacting:
-            present = np.unique(mask)
-            present = present[present > 0]
-            orphans = present[~np.isin(present, list(keep_old_ids))]
-            if orphans.size:
-                lut[orphans] = orphans.astype(lut.dtype) + int(orphan_floor)
-            if not np.isin(present, list(remap)).any() and not orphans.size:
-                return
-        relabeled = lut[mask]
-        # lut.max() bounds the output exactly and is O(labels); relabeled.max() would be
-        # another full pass over 690 M voxels. copy=False makes the cast free when the
-        # LUT dtype is already the right one, which is the common case.
+            return present
+        lut = _relabel_lut(m, present, remap, keep_old_ids, orphan_floor)
+        if lut is None:
+            return present
+        out_dtype = _tracked_mask_dtype(int(lut.max()))
         # Encode in memory and write the finished file in ONE call. imwrite straight to
         # the path issues ~5,600 small strip writes, which over the WSL drvfs mount cost
         # ~1.3 s per file against ~0.4 s for the same bytes written at once.
         buf = io.BytesIO()
-        tifffile.imwrite(
-            buf,
-            relabeled.astype(_tracked_mask_dtype(int(lut.max())), copy=False),
-            compression=source_compression,
-        )
+        source = RelabelledStack(stack, lambda block: lut[block], out_dtype)
+        write_tiff(buf, source, compression=source_compression, workers=RELABEL_READ_WORKERS)
         with buf.getbuffer() as view:  # released before buf can be collected
             Path(win_safe_path(tmp_path)).write_bytes(view)
         tmp_path.replace(tracked_path)  # atomic; original stays intact if the write failed
+        after = np.unique(lut[present])
+        return after[after != 0]
     except Exception as e:
         tmp_path.unlink(missing_ok=True)
         logger.warning(f"Failed to relabel tracked mask {tracked_path}: {e}")
+        return None
+
+
+def _relabel_lut(m: int, present, remap, keep_old_ids, orphan_floor) -> np.ndarray | None:
+    """The relabel LUT over labels 0..``m``, or None when a compaction would change nothing.
+
+    Built in the narrowest dtype that can hold every value it may emit. It used to be int64,
+    so `lut[mask]` turned a 1.4 GB uint16 volume into a 5.5 GB int64 one.
+    """
+    compacting = keep_old_ids is not None
+    lut_max = max([m, *(int(v) for v in remap.values())])
+    if compacting:
+        lut_max = max(lut_max, int(orphan_floor) + m)
+    lut = np.arange(m + 1, dtype=_tracked_mask_dtype(lut_max))
+    for old, new in remap.items():
+        if 0 < old <= m:
+            lut[old] = new
+    if compacting:
+        present = np.asarray(present)
+        orphans = present[~np.isin(present, list(keep_old_ids))]
+        if orphans.size:
+            lut[orphans] = orphans.astype(lut.dtype) + int(orphan_floor)
+        if not np.isin(present, list(remap)).any() and not orphans.size:
+            return None
+    return lut
+
+
+def _relabel_one_dense(tracked_path, tmp_path, source_compression, remap, keep_old_ids, orphan_floor):
+    """``_relabel_one_tracked_mask`` for a file that is not a plain strip stack: read and written whole."""
+    mask = read_tiff_volume(win_safe_path(tracked_path))
+    present = np.unique(mask)
+    present = present[present > 0]
+    m = int(mask.max())
+    if keep_old_ids is None and not any(0 < old <= m for old in remap):
+        return present
+    lut = _relabel_lut(m, present, remap, keep_old_ids, orphan_floor)
+    if lut is None:
+        return present
+    relabeled = lut[mask]
+    buf = io.BytesIO()
+    tifffile.imwrite(
+        buf, relabeled.astype(_tracked_mask_dtype(int(lut.max())), copy=False), compression=source_compression
+    )
+    with buf.getbuffer() as view:
+        Path(win_safe_path(tmp_path)).write_bytes(view)
+    tmp_path.replace(tracked_path)
+    after = np.unique(lut[present])
+    return after[after != 0]
+
+
+def _apply_tracked_mask_corrections(
+    position_output_dir: Path,
+    corrections: dict[int, dict[int, int]],
+    max_workers: int = 6,
+    labels_by_tp: dict[int, np.ndarray] | None = None,
+) -> int:
+    """Relabel each ``*_tracked.tif`` named in ``corrections`` with that frame's own remap.
+
+    ``corrections`` comes from ``NucleusTracker.tracked_mask_corrections``: one
+    ``{written label: current track id}`` per frame, because a rename reaching back into a
+    committed frame is local to the nuclei it moved. Returns the number of files queued.
+    """
+    if not corrections or tifffile is None:
+        return 0
+    jobs = []
+    for tracked_path in sorted(position_output_dir.glob("*_tracked.tif*")):
+        m_tp = re.search(r"_T(\d+)", tracked_path.stem)
+        if m_tp and int(m_tp.group(1)) in corrections:
+            jobs.append((tracked_path, corrections[int(m_tp.group(1))], int(m_tp.group(1))))
+    _run_relabel_jobs(jobs, None, 0, max_workers, labels_by_tp)
+    return len(jobs)
 
 
 def _compose_remaps(base: dict[int, int], extra: dict[int, int]) -> dict[int, int]:
@@ -512,6 +671,23 @@ def _compose_remaps(base: dict[int, int], extra: dict[int, int]) -> dict[int, in
     for old, new in extra.items():
         out.setdefault(int(old), int(new))
     return {old: new for old, new in out.items() if old != new}
+
+
+def _compose_frame_remaps(pending: dict[int, dict[int, int]], remap: dict[int, int], timepoints) -> None:
+    """Fold ``remap`` into each of ``timepoints``' pending ``{label: label}`` remap, in place.
+
+    Applying the composed remap once gives each tracked mask exactly the labels that applying
+    the remaps one after the other would (``_relabel_one_tracked_mask`` maps each voxel through
+    a LUT, and a label at or below 0 is never remapped, so such keys are left out here too).
+    A frame whose composition comes back to the identity is dropped.
+    """
+    step = {int(old): int(new) for old, new in remap.items() if int(old) > 0}
+    for tp in timepoints:
+        composed = _compose_remaps(pending.get(int(tp), {}), step)
+        if composed:
+            pending[int(tp)] = composed
+        else:
+            pending.pop(int(tp), None)
 
 
 def process_position_group(
@@ -579,7 +755,7 @@ def process_position_group(
             position,
             channel,
         )
-    search_radius = _resolve_search_radius(params.get("search_radius", 20.0), [fp for fp, _ in file_list])
+    search_radius = _resolve_search_radius(params.get("search_radius", 20.0), [fp for fp, _ in file_list], params)
     params["search_radius"] = search_radius
     # Accept the CSV/UI spelling `track_method` as an alias for `tracking_method`
     # (T4): the CSV column is `track_method` while the orchestrator/tracker use
@@ -599,21 +775,7 @@ def process_position_group(
     global_window = int(params.get("global_window", params.get("track_global_window", 6)))
     max_jump_factor = params.get("max_jump_factor", params.get("track_max_jump_factor", 1.8))
     max_z_step_raw = params.get("max_z_step", None)
-    # Hard-require z_scale — wrong values silently corrupt tracking. Centralized
-    # resolver raises ValueError with actionable text when sampling is undefined.
-    from bfs2.config.voxel_sampling import resolve_anisotropy_ratio
-
-    z_scale_raw = params.get("z_scale")
-    if z_scale_raw not in (None, "", "None"):
-        try:
-            z_scale = float(z_scale_raw)
-        except (TypeError, ValueError) as exc:
-            raise ValueError(
-                f"Invalid z_scale={z_scale_raw!r}. Set z_scale to a numeric value "
-                "(= voxel_z_um / voxel_xy_um) in processing_parameters.csv."
-            ) from exc
-    else:
-        z_scale = resolve_anisotropy_ratio(params)
+    z_scale = _resolve_z_scale(params)
 
     # Convert max_z_step from micrometers to voxels if voxel_z_um is available
     max_z_step = None
@@ -646,6 +808,44 @@ def process_position_group(
     min_overlap_fraction = params.get("min_overlap_fraction", params.get("track_min_overlap_fraction", 0.05))
     size_weight = float(params.get("size_weight", params.get("track_size_weight", 0.2)))
     motion_weight = float(params.get("motion_weight", params.get("track_motion_weight", 0.0)))
+    appearance_weight = float(params.get("appearance_weight", params.get("track_appearance_weight", 0.0)))
+    # Intensity volume per mask path, resolved once per run by api.run_tracking. A frame
+    # without one gets no intensity statistics, which switches the appearance term off
+    # for that frame pair only.
+    intensity_images: dict[str, Any] = params.get("intensity_images") or {}
+    if intensity_images and appearance_weight > 0:
+        n_matched = sum(str(fp) in intensity_images for fp, _ in file_list)
+        logger.info(
+            f"Appearance term (weight {appearance_weight:g}): intensity images for {n_matched}/{len(file_list)} "
+            f"frames of {position}_{channel}"
+        )
+    else:
+        intensity_images = {}
+
+    def _read_frame(path: str, prev_idx=None) -> FrameRead | None:
+        """The frame's mask foreground and its image there, read a block of planes at a time.
+
+        ``prev_idx``: the previous frame's foreground, where this frame's image is also wanted
+        (its division evidence correlates the two). None when the mask cannot be read, which
+        costs the timepoint, as a failed ``load_single_mask`` did.
+        """
+        image_path = intensity_images.get(str(path)) if tifffile is not None else None
+        try:
+            return read_frame(
+                path,
+                image_path,
+                prev_idx,
+                debug_mode=debug_mode,
+                device=gpu_device,
+            )
+        except Exception as e:
+            logger.error(f"ERROR loading {path}: {e}")
+            return None
+
+    def _submit_frame(pool, path: str, prev_idx=None):
+        """Start reading a frame while the one before it is tracked (its mask and image in lock step)."""
+        return pool.submit(_read_frame, path, prev_idx)
+
     # T2: the API/UI pass division control as `allow_division` (UI key
     # `track_allow_division`), but the orchestrator historically only read
     # `enable_mitosis`, so `track_allow_division=False` had no effect. Honor
@@ -837,6 +1037,8 @@ def process_position_group(
             min_track_length_for_mitosis=min_track_length_for_mitosis,
             dump_diagnostics=dump_diagnostics,
             predictions_by_obj=predictions_by_obj,
+            appearance_weight=appearance_weight,
+            link_model=params.get("link_model", params.get("track_link_model", "default")),
         )
 
     # Determine output directory structure
@@ -886,6 +1088,19 @@ def process_position_group(
         )
     mask_writer_failed = False
 
+    written_labels: dict[int, np.ndarray] = {}
+
+    def _tracked_planes(tp_commit: int, commit_mask) -> SparsePlanes | None:
+        """The frame's tracked mask (track ids) as planes for the writer, in the dtype it is saved in; None without nuclei."""
+        lut = tracker.tracked_mask_lut(tp_commit, commit_mask)
+        if lut is None:
+            return None
+        sparse = as_sparse(commit_mask)
+        if lut.dtype == np.uint16:  # every id the frame can hold fits, so the frame is saved as uint16
+            return SparsePlanes(sparse, lut)
+        # A uint32 LUT may carry ids of nuclei absent from this frame; the file's dtype is its own largest id's.
+        return SparsePlanes(sparse, lut, dtype=_tracked_mask_dtype(SparsePlanes(sparse, lut).max()))
+
     def _submit_tracked_mask(path, arr, tp_commit: int) -> None:
         """Queue a tracked-mask write, handling a writer failure at the batch level.
 
@@ -900,6 +1115,8 @@ def process_position_group(
         try:
             mask_writer.write(path, arr)
             saved_timepoints.add(tp_commit)
+            # The labels the file holds, so a relabel sweep need not read it to list them.
+            written_labels[tp_commit] = arr.labels()
             if debug_mode:
                 logger.debug(f"Queued tracked mask: {path}")
         except Exception as e:
@@ -952,14 +1169,47 @@ def process_position_group(
             min_seed_voxels=int(params.get("_merge_split_min_seed_voxels", 0) or 0),
         )
 
-    # Decode the NEXT mask while this frame is tracked. A 1.4 GB lattice mask costs ~1.0 s
-    # to read and decode, paid serially on every frame of both passes; tifffile releases
-    # the GIL while decompressing, so the read overlaps the tracking. One frame ahead, not a
-    # queue: each mask in flight holds ~1.4 GB.
-    prefetch_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mask-prefetch")
+    # The bead planner's per-label intensity percentiles, taken from each frame while it is in
+    # memory (pass 1 of a run with the bead filter, which corrects nothing): reading the boxes
+    # back from the files afterwards was 6.7 min of the AICS61 run. With the files each frame
+    # came from, so the planner uses them only for the files it would have read.
+    label_percentiles: dict[int, dict[int, float]] | None = (
+        {}
+        if params.get("_record_label_percentiles") and not (bead_targets or rejoin_targets or split_targets)
+        else None
+    )
+    percentile_sources: dict[int, tuple[str, str]] = {}
+
+    def _release_device_pools(above: int = 0) -> None:
+        """Hand the CuPy pool's cached blocks back to the device once they exceed ``above`` bytes.
+
+        The device holds a frame's foreground, whose size changes every frame and between the
+        steps of one frame (extraction, image evidence, matching), so a freed block is rarely
+        large enough for the next request: without this the cache grew to the whole 48 GB card
+        on the AICS61 lattice, for a working set of ~3 GB, and the run slowed ~3x once it did.
+        Between steps only a large cache is released, since every block given back is
+        allocated again. The page-locked pool (host RAM) is emptied with the device's.
+        """
+        if gpu_device is not None and GPU_AVAILABLE:
+            with bind_gpu_device(gpu_device):
+                pool = cp.get_default_memory_pool()
+                if pool.free_bytes() > above:
+                    pool.free_all_blocks()
+                    cp.get_default_pinned_memory_pool().free_all_blocks()
+
+    # Read the NEXT frame while this one is tracked. A 1.4 GB lattice mask costs ~1.0 s to read
+    # and decode, paid serially on every frame of both passes; the reads release the GIL, so the
+    # read overlaps the tracking. One frame ahead, not a queue. The frame comes back as its
+    # foreground and the image there, read a block of planes at a time (frame_stream), and the
+    # image is also gathered on this frame's foreground, which its division evidence needs.
+    prefetch_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="frame-prefetch")
     prefetched: dict[int, Any] = {}
     if file_list:
-        prefetched[0] = prefetch_pool.submit(load_single_mask, file_list[0][0], debug_mode=debug_mode)
+        prefetched[0] = _submit_frame(prefetch_pool, file_list[0][0])
+    # The frame the next read gathers its image on (timepoint, and where that frame's corrected
+    # foreground lies in the foreground it was read as; None when the two are the same).
+    gathered_on: tuple[int, np.ndarray | None] | None = None
+    needs_dense = bead_remover is not None or rejoiner is not None or splitter is not None or bool(fragment_targets)
 
     for i, (file_path, timepoint) in enumerate(file_list):
         if progress_callback:
@@ -969,64 +1219,127 @@ def process_position_group(
                 pass
 
         try:
-            # Load mask (prefetched on the previous iteration), and start the next one.
+            # This frame (prefetched on the previous iteration), then start the next one.
             pending = prefetched.pop(i, None)
+            fr = pending.result() if pending is not None else _read_frame(file_path)
+            read_on, gathered_on = gathered_on, None
             if i + 1 < len(file_list):
-                prefetched[i + 1] = prefetch_pool.submit(load_single_mask, file_list[i + 1][0], debug_mode=debug_mode)
-            mask = pending.result() if pending is not None else load_single_mask(file_path, debug_mode=debug_mode)
-            if mask is None:
+                prev_idx = fr.sparse.idx if fr is not None and fr.has_image else None
+                prefetched[i + 1] = _submit_frame(prefetch_pool, file_list[i + 1][0], prev_idx)
+            if fr is None:
                 # Counts as a failed timepoint: its nuclei are missing from the
                 # result exactly as if processing had raised.
                 failed_timepoints.append(timepoint)
                 logger.warning(f"Skipping timepoint {timepoint}: failed to load mask")
                 continue
 
-            # Fiducial beads, erased IN MEMORY before anything else looks at the frame.
-            # Only whole tracks that stayed bright and small are listed; see
-            # bfs2.tracking.bead_filter for why one frame cannot decide it.
-            if bead_remover is not None:
-                mask = bead_remover.apply(np.asarray(mask), timepoint)
+            sparse, values, border, values_hist = fr.sparse, fr.values, fr.border, fr.values_hist
+            mask = None
+            if needs_dense:
+                # The corrective passes work on the dense frame. It is built on zeros, so only
+                # the pages holding foreground are ever written (SparseLabels.dense).
+                mask = read_as = fr.sparse.dense()
 
-            # Fragment correction, applied IN MEMORY. Writing corrected masks to
-            # disk and re-reading them cost a full extra read+write of every
-            # volume (~10 min on a 200 x 1.4 GB series) for no benefit: the second
-            # pass is the only consumer, and its tracked masks are the artifact.
-            if fragment_targets and fragment_union_max_voxels is not None:
-                wanted = fragment_targets.get(timepoint)
-                if wanted:
-                    from bfs2.segmentation.tracker_merge_correction import merge_fragment_labels
+                # Fiducial beads, erased IN MEMORY before anything else looks at the frame.
+                # Only whole tracks that stayed bright and small are listed; see
+                # bfs2.tracking.bead_filter for why one frame cannot decide it.
+                # With both passes on, the frame is indexed once (ndi.find_objects) for the bead erase,
+                # the rejoin and the speck pass alike; see FragmentRejoiner.apply.
+                frame_index: dict | None = {} if bead_remover is not None and rejoiner is not None else None
+                if bead_remover is not None:
+                    mask = bead_remover.apply(np.asarray(mask), timepoint, index=frame_index)
 
-                    # Bound to this group's device, and kept on the CPU in CPU mode.
-                    with bind_gpu_device(gpu_device):
-                        mask, _merged, _skipped = merge_fragment_labels(
-                            mask,
-                            wanted,
-                            union_max_voxels=fragment_union_max_voxels,
-                            xp=np if gpu_device is None else None,
-                        )
-                    if hasattr(mask, "get"):  # cupy -> host
-                        mask = mask.get()
+                # Fragment correction, applied IN MEMORY. Writing corrected masks to
+                # disk and re-reading them cost a full extra read+write of every
+                # volume (~10 min on a 200 x 1.4 GB series) for no benefit: the second
+                # pass is the only consumer, and its tracked masks are the artifact.
+                if fragment_targets and fragment_union_max_voxels is not None:
+                    wanted = fragment_targets.get(timepoint)
+                    if wanted:
+                        from bfs2.segmentation.tracker_merge_correction import merge_fragment_labels
 
-            # Prophase shards, rejoined in memory in the same place. Like fragment
-            # correction this puts pieces back on their nucleus, so it runs before
-            # merge splitting asks which nuclei a merged object contains. It is
-            # called on EVERY frame, not just planned ones: it holds the previous
-            # frame's mask, which is the evidence a shatter is judged against.
-            if rejoiner is not None:
-                mask = rejoiner.apply(np.asarray(mask), timepoint)
+                        # Bound to this group's device, and kept on the CPU in CPU mode.
+                        with bind_gpu_device(gpu_device):
+                            mask, _merged, _skipped = merge_fragment_labels(
+                                mask,
+                                wanted,
+                                union_max_voxels=fragment_union_max_voxels,
+                                xp=np if gpu_device is None else None,
+                            )
+                        if hasattr(mask, "get"):  # cupy -> host
+                            mask = mask.get()
 
-            # Merge splitting, also in memory and in the same place, so a frame is
-            # read once. It runs AFTER fragment correction: pieces belong back on
-            # their nucleus before we ask which nuclei a merged object contains.
-            if splitter is not None:
-                mask = splitter.apply(np.asarray(mask), timepoint)
+                # Prophase shards, rejoined in memory in the same place. Like fragment
+                # correction this puts pieces back on their nucleus, so it runs before
+                # merge splitting asks which nuclei a merged object contains. It is
+                # called on EVERY frame, not just planned ones: it holds the previous
+                # frame's mask, which is the evidence a shatter is judged against.
+                if rejoiner is not None:
+                    mask = rejoiner.apply(np.asarray(mask), timepoint, index=frame_index)
+
+                # Merge splitting, also in memory and in the same place, so a frame is
+                # read once. It runs AFTER fragment correction: pieces belong back on
+                # their nucleus before we ask which nuclei a merged object contains.
+                if splitter is not None:
+                    mask = splitter.apply(np.asarray(mask), timepoint)
+
+                # Each pass copies the frame before it changes it, so a frame they left alone is
+                # still the array it was read as, and its foreground is the one read.
+                if mask is not read_as:
+                    sparse, border, positions, values = corrected_foreground(fr, mask)
+                    if positions is not None:  # voxels were erased: the image on the rest is counted again
+                        values_hist = None
+                        gathered_on = (timepoint, positions)
+                del read_as
+            if gathered_on is None:
+                gathered_on = (timepoint, None)
+            if not fr.has_image:
+                gathered_on = None
 
             # Extract nuclei, then run tracker operations on the assigned GPU.
-            nuclei = extract_nuclei_from_mask(
-                mask, timepoint, voxel_size=tracking_voxel_size, min_volume_um3=min_volume_um3
-            )
+            _release_device_pools(DEVICE_CACHE_RELEASE_BYTES)
+            frame: dict[str, Any] = {"sparse": sparse, "values": values}
+            background = None
+            if values is not None:
+                background = sparse_background(
+                    sparse.idx, values, fr.image_size, fr.image_dtype, fr.image_hist, fr.image, values_hist
+                )
             with bind_gpu_device(gpu_device):
-                tracker.add_timepoint(timepoint, nuclei, mask)
+                nuclei = extract_nuclei_from_sparse(
+                    sparse,
+                    timepoint,
+                    voxel_size=tracking_voxel_size,
+                    min_volume_um3=min_volume_um3,
+                    values=values,
+                    background=background,
+                    border=border,
+                )
+                if label_percentiles is not None and not fragment_targets and values is not None:
+                    from bfs2.tracking.bead_filter import foreground_percentiles
+
+                    _release_device_pools(DEVICE_CACHE_RELEASE_BYTES)
+                    label_percentiles[timepoint] = foreground_percentiles(sparse.labels, values)
+                    percentile_sources[timepoint] = (str(file_path), str(intensity_images[str(file_path)]))
+                # The image on the previous frame's foreground, for the division evidence of the
+                # pair: gathered while this frame was read, on the foreground that frame was read as.
+                if values is not None and tracker.footprint_timepoint is not None:
+                    if read_on is not None and read_on[0] == tracker.footprint_timepoint and fr.at_prev is not None:
+                        frame["at_prev"] = fr.at_prev if read_on[1] is None else fr.at_prev[read_on[1]]
+                    else:  # the previous frame was not the one read before this one (it failed)
+                        at_prev = gather_image(intensity_images[str(file_path)], tracker.footprint_idx, sparse.shape)
+                        if at_prev is None:  # the pair loses its image evidence; the frame keeps its nuclei
+                            tracker.forget_footprints()
+                        else:
+                            frame["at_prev"] = at_prev
+                # Each step's blocks are sized to its own arrays, so what extraction (or the
+                # percentiles) left cached is not what the image evidence asks for: released,
+                # the frame's device peak is one step's working set, not the sum of all three.
+                _release_device_pools(DEVICE_CACHE_RELEASE_BYTES)
+                tracker.add_timepoint(timepoint, nuclei, sparse, intensity=fr.image, frame=frame)
+                # The tracker keeps the frame's foreground and the image on it; the rest of the
+                # read (a dense image that could not be streamed, the histogram) goes now.
+                del frame, fr, values
+                _release_device_pools(DEVICE_CACHE_RELEASE_BYTES)
                 committed_tps = tracker.track_timepoint(timepoint)
 
             # Save committed frames
@@ -1035,20 +1348,19 @@ def process_position_group(
                 commit_mask = tracker.timepoint_masks.get(tp_commit, None)
                 if commit_mask is None:
                     if tp_commit == timepoint:
-                        commit_mask = mask
+                        commit_mask = sparse
                     else:
                         try:
                             commit_path = next(fp for fp, tp in file_list if tp == tp_commit)
-                            commit_mask = load_single_mask(commit_path)
+                            commit_mask = read_frame(commit_path).sparse
                         except Exception:
-                            commit_mask = mask
+                            commit_mask = sparse
 
-                # Build tracked mask with track IDs
+                # Tracked mask with track ids, written a plane at a time
                 if commit_mask is not None:
-                    with bind_gpu_device(gpu_device):
-                        tracked_mask = tracker.build_tracked_mask(tp_commit, commit_mask)
+                    tracked_planes = _tracked_planes(tp_commit, commit_mask)
 
-                    if write_outputs and save_tracked_masks and tracked_mask is not None and tifffile is not None:
+                    if write_outputs and save_tracked_masks and tracked_planes is not None and tifffile is not None:
                         # Generate output filename
                         try:
                             commit_path = next(fp for fp, tp in file_list if tp == tp_commit)
@@ -1065,14 +1377,11 @@ def process_position_group(
                         tracked_mask_path = position_output_dir / f"{tracked_base_name}.tif"
 
                         # Save tracked mask (async: submitted to the background writer)
-                        _submit_tracked_mask(
-                            win_safe_path(tracked_mask_path),
-                            tracked_mask.astype(_tracked_mask_dtype(int(tracked_mask.max()))),
-                            tp_commit,
-                        )
+                        _submit_tracked_mask(win_safe_path(tracked_mask_path), tracked_planes, tp_commit)
 
             # Clean up mask to save memory
             del mask
+            _release_device_pools()
 
         except Exception as exc:
             failed_timepoints.append(timepoint)
@@ -1102,6 +1411,9 @@ def process_position_group(
     if global_window > 0 and hasattr(tracker, "window_timepoints"):
         try:
             while len(tracker.window_timepoints) > 0:
+                # The flush links the window's last frames back to back; released per frame
+                # as in the loop above, or their cached blocks set the run's device peak.
+                _release_device_pools()
                 if len(tracker.window_timepoints) >= 2:
                     with bind_gpu_device(gpu_device):
                         committed_tps = tracker._optimize_window_and_commit_first()
@@ -1122,13 +1434,12 @@ def process_position_group(
                     # tracking_data.json wherever a correction touched those frames.
                     commit_mask = tracker.timepoint_masks.get(tp_commit)
                     if commit_mask is None:
-                        commit_mask = load_single_mask(commit_path)
+                        commit_mask = read_frame(commit_path).sparse
 
                     if commit_mask is not None:
-                        with bind_gpu_device(gpu_device):
-                            tracked_mask = tracker.build_tracked_mask(tp_commit, commit_mask)
+                        tracked_planes = _tracked_planes(tp_commit, commit_mask)
 
-                        if write_outputs and save_tracked_masks and tracked_mask is not None and tifffile is not None:
+                        if write_outputs and save_tracked_masks and tracked_planes is not None and tifffile is not None:
                             base_name = Path(commit_path).stem
                             if base_name.endswith("_cp_masks"):
                                 tracked_base_name = base_name[:-9] + "_tracked"
@@ -1137,11 +1448,7 @@ def process_position_group(
 
                             tracked_mask_path = position_output_dir / f"{tracked_base_name}.tif"
 
-                            _submit_tracked_mask(
-                                win_safe_path(tracked_mask_path),
-                                tracked_mask.astype(_tracked_mask_dtype(int(tracked_mask.max()))),
-                                tp_commit,
-                            )
+                            _submit_tracked_mask(win_safe_path(tracked_mask_path), tracked_planes, tp_commit)
         except Exception as e:
             # Anything still queued in the window was never committed or
             # written. Record it, or those trailing frames are silently absent
@@ -1154,6 +1461,8 @@ def process_position_group(
             )
             if debug_mode:
                 logger.debug(traceback.format_exc())
+
+    _release_device_pools()
 
     # Drain the async tracked-mask writer: all per-timepoint masks have been
     # submitted, so block until they are on disk before any step reads them back
@@ -1169,6 +1478,11 @@ def process_position_group(
         except Exception as e:
             tracked_masks_complete = False
             logger.error(f"Tracked-mask writing failed while draining the writer: {e}")
+    if not tracked_masks_complete:
+        written_labels.clear()  # a relabel sweep lists what each file really holds
+    # Every frame is committed and written: nothing below reads the tracker's masks, and on a
+    # lattice series the window still holds ~10 GB of them while the relabel workers run.
+    tracker.release_frames()
 
     # Optional: write the per-link diagnostics dump (track_link_diagnostics.parquet)
     # alongside the tracked masks. No-op unless track_dump_diagnostics is on; it
@@ -1272,6 +1586,16 @@ def process_position_group(
     # done, so the moves are not made (the detach still is).
     can_move = tracked_masks_complete or not writes_tracked_masks
     track_moves: list[tuple[int, int, int]] = []
+    # Every rename below that the written masks must follow -- bead lineage moves, merge-hidden
+    # rejoins, renames after a frame was written, the continuation merge -- is composed here per
+    # frame and applied in ONE sweep after the continuation merge. Each used to rewrite its own
+    # frames as it ran, so a frame several of them touched was read, relabelled and written once
+    # per step: 15 min of relabelling at the end of the AICS61 run where one sweep takes ~5.
+    pending_relabels: dict[int, dict[int, int]] = {}
+
+    def _defer_relabel(remap: dict[int, int], timepoints) -> None:
+        _compose_frame_remaps(pending_relabels, remap, timepoints)
+
     if params.get("_bead_split_children"):
         try:
             from .bead_filter import detach_bead_children
@@ -1338,7 +1662,7 @@ def process_position_group(
             for tp, remap in split_remaps(track_moves, moved).items():
                 by_remap.setdefault(tuple(sorted(remap.items())), set()).add(tp)
             for remap_items, tps in by_remap.items():
-                _relabel_tracked_masks(position_output_dir, dict(remap_items), affected_timepoints=tps)
+                _defer_relabel(dict(remap_items), tps)
         except Exception as e:
             logger.warning(f"Relabeling masks after bead lineage moves failed: {e}")
             logger.debug(traceback.format_exc())
@@ -1382,7 +1706,7 @@ def process_position_group(
                         moved_timepoints=rejoin_moved,
                     )
                     if rejoined and writes_tracked_masks:
-                        _relabel_tracked_masks(position_output_dir, rejoined, affected_timepoints=rejoin_moved)
+                        _defer_relabel(rejoined, rejoin_moved)
             except Exception as e:
                 logger.warning(f"Merge-hidden rejoin failed: {e}")
                 logger.debug(traceback.format_exc())
@@ -1404,6 +1728,25 @@ def process_position_group(
             logger.warning(f"Mitosis cleanup failed: {e}")
             if debug_mode:
                 logger.debug(traceback.format_exc())
+
+    # Bring the written masks in line with every rename made after their frame was
+    # committed -- a fold inside a later frame's match, outlier splitting, mitosis cleanup.
+    # The continuation merge and id compaction below relabel the masks themselves, so they
+    # need the masks and tracker.tracks to agree first.
+    if writes_tracked_masks and tracked_masks_complete:
+        corrections = tracker.tracked_mask_corrections()
+        # The corrections are the whole diff between the written labels and the tracks, so they
+        # already hold every rename deferred above (bead lineage moves, merge-hidden rejoins).
+        # Composing both applied a chain twice: a handoff's {1: 7, 2: 1} became {1: 7, 2: 7}.
+        pending_relabels.clear()
+        if corrections:
+            for tp, remap in corrections.items():
+                _defer_relabel(remap, (tp,))
+            logger.info(
+                "%d tracked mask(s) hold nuclei that changed track after the frame was written (%d nuclei)",
+                len(corrections),
+                sum(len(r) for r in corrections.values()),
+            )
 
     # Continuation-relabel merge, deliberately BEFORE the quality post-filter below.
     #
@@ -1486,9 +1829,13 @@ def process_position_group(
             from .track_postprocessing import filter_tracks_by_rules
 
             try:
-                _probe = load_single_mask(file_list[0][0], debug_mode=debug_mode)
-                image_shape = tuple(_probe.shape) if _probe is not None else (1, 1, 1)
-                del _probe
+                _stack = strip_stack(file_list[0][0])
+                if _stack is not None:
+                    image_shape = tuple(_stack.shape)
+                else:
+                    _probe = load_single_mask(file_list[0][0], debug_mode=debug_mode)
+                    image_shape = tuple(_probe.shape) if _probe is not None else (1, 1, 1)
+                    del _probe
             except Exception:
                 image_shape = (1, 1, 1)
             n_timepoints = len({tp for _, tp in file_list})
@@ -1533,12 +1880,22 @@ def process_position_group(
                     len(continuation_tps),
                     len(continuation_remap),
                 )
-                _relabel_tracked_masks(position_output_dir, continuation_remap, affected_timepoints=continuation_tps)
+                _defer_relabel(continuation_remap, continuation_tps)
             else:
                 logger.warning(
                     "Skipping continuation-relabel of tracked masks: the *_tracked.tif "
                     "series is incomplete (async writer reported a failure)."
                 )
+
+    if pending_relabels:
+        try:
+            n_files = _apply_tracked_mask_corrections(
+                position_output_dir, pending_relabels, labels_by_tp=written_labels
+            )
+            logger.info("Relabeled %d tracked mask(s) for every rename made after their frame was written", n_files)
+        except Exception as e:
+            logger.warning(f"Relabeling tracked masks after lineage corrections failed: {e}")
+            logger.debug(traceback.format_exc())
 
     # Compact the ids once every deletion has happened -- mitosis rewiring,
     # fragment correction, the continuation merge and the quality filters all
@@ -1573,6 +1930,7 @@ def process_position_group(
                             id_remap,
                             keep_old_ids=survivor_old_ids,
                             orphan_floor=len(tracker.tracks),
+                            labels_by_tp=written_labels,
                         )
                     else:
                         logger.warning(
@@ -1793,6 +2151,8 @@ def process_position_group(
         # The folder this group's tracking_data.json was written to. The corrective-pass
         # planners read it back from HERE, never from a guessed layout.
         "position_output_dir": str(position_output_dir),
+        "label_percentiles": label_percentiles or {},
+        "percentile_sources": percentile_sources,
     }
 
 
@@ -2057,7 +2417,13 @@ def run_tracking(
                 output_callback("Estimating search radius...")
             except Exception:
                 pass
-    search_radius = _resolve_search_radius(search_radius, mask_files)
+    try:
+        radius_params: dict[str, Any] | None = {"z_scale": _resolve_z_scale(params)}
+    except ValueError:
+        # Undefined voxel sampling fails each position group with its own name, as before;
+        # the estimate here then measures marker spacing isotropically.
+        radius_params = None
+    search_radius = _resolve_search_radius(search_radius, mask_files, radius_params)
     params["search_radius"] = search_radius
 
     logger.info(f"Search radius: {search_radius:.2f} pixels")

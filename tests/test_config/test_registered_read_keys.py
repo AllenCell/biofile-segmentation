@@ -29,7 +29,8 @@ _BY_NAME = {p["Parameter"]: p for p in DEFAULT_PARAMS}
 #: batch_features, track page, denoise_parallel/denoise watchdog,
 #: black_reference writer, crop ROI detection.
 _REGISTERED_READ_KEYS = (
-    ("track_use_features", "False", "track"),
+    ("track_appearance_weight", "0.03", "track"),
+    ("track_intensity_image_folder", "", "track"),
     ("track_min_division_separation", "5", "track"),
     ("track_output_folder", "", "track"),
     ("post_filter", "False", "track"),

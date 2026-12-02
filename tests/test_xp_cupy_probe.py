@@ -91,3 +91,25 @@ def test_to_device_pinned_bypasses_staging_above_the_size_cap(monkeypatch):
     assert allocated == []
     assert np.array_equal(xp.to_device_pinned(arr[:8]), arr[:8])
     assert allocated == [16]
+
+
+@pytest.mark.unit
+def test_to_device_pinned_keeps_headroom_for_inputs_that_grow_a_little(monkeypatch):
+    """Page-locking costs 0.3-0.45 s a buffer; a frame's foreground grows ~1% a frame, and an
+    exact-fit buffer was re-locked on nearly every frame of a lattice series."""
+    import numpy as np
+
+    from bfs2.utils import xp
+
+    allocated = []
+    fake_cp = SimpleNamespace(
+        asarray=lambda host, **_kwargs: np.array(host),
+        cuda=SimpleNamespace(alloc_pinned_memory=lambda n: allocated.append(n) or bytearray(n)),
+    )
+    monkeypatch.setattr(xp, "get_array_module", lambda *_a, **_k: fake_cp)
+    monkeypatch.setattr(xp, "_PINNED", __import__("threading").local())
+
+    for n in range(1000, 1400, 10):  # 1% growth per call, 40 calls
+        arr = np.arange(n, dtype=np.int32)
+        assert np.array_equal(xp.to_device_pinned(arr), arr)
+    assert len(allocated) == 1 and allocated[0] >= 1400 * 4

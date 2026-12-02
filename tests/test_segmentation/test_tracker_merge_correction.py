@@ -39,3 +39,52 @@ def test_bbox_from_label_half_open_and_missing():
     mask[1:3, 2:4, 3:6] = 9  # z 1-2, y 2-3, x 3-5
     assert bbox_from_label(mask, 9) == (1, 2, 3, 3, 4, 6)  # max indices exclusive
     assert bbox_from_label(mask, 999) is None  # absent label
+
+
+def _merge_correction_project(tmp_path, corrected, monkeypatch):
+    """One scene, one flagged timepoint; the model's split stubbed to return ``corrected``."""
+    import tifffile
+
+    from bfs2.segmentation import tracker_merge_correction
+
+    variant, scene = "Raw_Crop_3d_flows", "pos_S0"
+    stats = tmp_path / "tracked" / f"{variant}_tracked" / scene
+    masks = tmp_path / "segmented" / variant / scene
+    volumes = tmp_path / "preprocessed" / "Raw_Crop" / scene
+    for d in (stats, masks, volumes):
+        d.mkdir(parents=True)
+    (stats / "frame_statistics.csv").write_text("timepoint,merged_object_ids\n0,5\n", encoding="utf-8")
+    tifffile.imwrite(masks / "pos_S0_C0_T0000_cp_masks.tif", np.where(corrected > 0, 5, 0).astype(np.uint16))
+    tifffile.imwrite(volumes / "pos_S0_C0_T0000.tif", np.ones(corrected.shape, np.uint16))
+    monkeypatch.setattr(
+        tracker_merge_correction, "correct_merged_mask", lambda mask, volume, labels, model, **kw: (corrected, 1, [])
+    )
+    tracker_merge_correction.run_merge_correction(tmp_path, scene, variant, model=None, anisotropy=1.0, gpu_device=None)
+    return tifffile.imread(
+        tmp_path / "segmented" / f"{variant}_mergecorrected" / scene / "pos_S0_C0_T0000_cp_masks.tif"
+    )
+
+
+@pytest.mark.unit
+def test_run_merge_correction_writes_new_ids_above_uint16_whole(tmp_path, monkeypatch):
+    """A split's pieces past 65,535 are written as uint32, not wrapped (65,536 used to become background)."""
+    corrected = np.zeros((2, 6, 6), np.uint32)
+    corrected[0, :3] = 65536
+    corrected[0, 3:] = 65537
+    corrected[1] = 7
+    written = _merge_correction_project(tmp_path, corrected, monkeypatch)
+    assert written.dtype == np.uint32
+    np.testing.assert_array_equal(written, corrected)
+
+
+@pytest.mark.unit
+def test_run_merge_correction_keeps_uint16_while_ids_fit_and_refuses_invalid_ids(tmp_path, monkeypatch):
+    corrected = np.zeros((2, 6, 6), np.int64)
+    corrected[0] = 9
+    corrected[1, :2] = 65535
+    written = _merge_correction_project(tmp_path / "fits", corrected, monkeypatch)
+    assert written.dtype == np.uint16
+    np.testing.assert_array_equal(written, corrected)
+    corrected[1, 0, 0] = -1
+    with pytest.raises(ValueError, match="negative"):
+        _merge_correction_project(tmp_path / "negative", corrected, monkeypatch)

@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import pytest
 
-from bfs2.tracking.plausibility_gates import check_plausible_link
 from bfs2.tracking.nucleus_tracker import Nucleus
+from bfs2.tracking.plausibility_gates import check_plausible_link
 
 DIAM, RADIUS, JUMP, ZSTEP, ZSCALE = 80.0, 66.0, 1.8, 10.0, 1.0
 
@@ -86,3 +86,14 @@ def test_a_missing_area_does_not_reject_the_link():
 def test_distance_still_rejects_independently_of_volume():
     """The new gate must not have replaced the displacement check."""
     assert _check(_n(100_000), _n(100_000, centroid=(50.0, 50.0, 900.0))) is False
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("ratio", [5.3, 36.9, 230.5])
+def test_a_condensing_nucleus_still_links(ratio):
+    """A nucleus that shrinks in place is the same nucleus.
+
+    Ratios of real Fluo-N3DH-SIM+ 02 links (GT 48, 48, 52) whose centroid moved
+    under 1.2 um. The symmetric gate turned each into a new track.
+    """
+    assert _check(_n(int(100_000 * ratio)), _n(100_000)) is True

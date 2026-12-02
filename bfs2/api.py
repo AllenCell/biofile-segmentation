@@ -1312,6 +1312,31 @@ def run_labelfree_selection(
     return df
 
 
+def _intensity_images_for(request, mask_files) -> dict[str, Path]:
+    """Mask path -> intensity volume for the tracker's appearance term ({} = term off).
+
+    Uses ``intensity_image_folder`` when set, else the project's preprocessed folder the
+    masks were segmented from. Missing images are not an error: the term is a refinement,
+    and without images tracking is exactly what it was.
+    """
+    from .tracking.file_utils import default_intensity_image_folder, match_intensity_images
+
+    log = _get_logger()
+    if float(getattr(request, "appearance_weight", 0.0) or 0.0) <= 0:
+        return {}
+    explicit = str(getattr(request, "intensity_image_folder", "") or "").strip()
+    folder = Path(explicit) if explicit else default_intensity_image_folder(request.masks_dir)
+    if folder is None or not folder.is_dir():
+        if explicit:
+            log.warning("[appearance] intensity_image_folder %r is not a readable directory; term off", explicit)
+        else:
+            log.info("[appearance] no intensity images found for %s; tracking on masks alone", request.masks_dir)
+        return {}
+    matches = match_intensity_images(mask_files, folder)
+    log.info("[appearance] matched %d of %d masks to intensity images in %s", len(matches), len(mask_files), folder)
+    return matches
+
+
 def _group_tracks_json(tracks_dir, group_result):
     """This group's tracking_data.json, or None. Scoped to the POSITION, never json_paths[0].
 
@@ -1446,24 +1471,13 @@ def _bead_targets_for_group(tracks_dir, group_result, group_params, request):
         sum(len(c) for c in candidates.values()),
         len(candidates),
     )
-    bead_like = measure_bead_like_candidates(
-        candidates,
-        lambda tp: masks_by_tp.get(tp),
-        lambda tp: images_by_tp.get(tp),
-        voxel_volume_um3,
-        min_intensity=min_intensity,
-        max_volume_um3=bead_max_um3,
-    )
     # Divisions that are a nucleus shedding a bead it had fused with: one child bead-bright,
     # the other dim. Measured here because only this planner reads the intensity volumes;
     # applied after division recovery in pass 2.
-    from concurrent.futures import ThreadPoolExecutor as _Pool
-
     from .tracking.bead_filter import (
         BEAD_SPLIT_WINDOW,
         bead_lineage_candidates,
         division_children,
-        label_percentiles,
         plan_bead_hidden_lineage,
         plan_bead_split_divisions,
     )
@@ -1477,17 +1491,40 @@ def _bead_targets_for_group(tracks_dir, group_result, group_params, request):
                     tuple(float(c) for c in d["centroid"][:3]),
                     int(d["area"]),
                 )
-    # ...and the lineage a bead hid (a handoff, or a division with a bead-fused daughter),
-    # measured in the same sweep.
+    # ...and the lineage a bead hid (a handoff, or a division with a bead-fused daughter).
     scale_um = (voxel_z_um, voxel_xy_um, voxel_xy_um)
     for tp, labels in bead_lineage_candidates(tracks, scale_um).items():
         if tp in masks_by_tp and tp in images_by_tp:
             by_tp.setdefault(tp, {}).update(labels)
-    with _Pool(max_workers=4) as pool:
-        measured = pool.map(
-            lambda tp: (tp, label_percentiles(masks_by_tp[tp], images_by_tp[tp], by_tp[tp])), sorted(by_tp)
+    # All of it in the same sweep as the bead candidates: one read of each frame.
+    # Pass 1 measured every label of the frames it read; a frame counts only when the planner
+    # would read the very same mask and image files.
+    sources = group_result.get("percentile_sources") or {}
+    known = {
+        tp: p
+        for tp, p in (group_result.get("label_percentiles") or {}).items()
+        if tp in sources
+        and tp in masks_by_tp
+        and tp in images_by_tp
+        and all(
+            Path(a).resolve() == Path(b).resolve()
+            for a, b in zip(sources[tp], (masks_by_tp[tp], images_by_tp[tp]), strict=True)
         )
-        child_p99 = {(tp, lab): v for tp, vals in measured for lab, v in vals.items()}
+    }
+    if known:
+        log.info("[bead-filter] %d of %d frame(s) measured while tracking", len(known), len(timepoints))
+    child_p99: dict[tuple[int, int], float | None] = {}
+    bead_like = measure_bead_like_candidates(
+        candidates,
+        lambda tp: masks_by_tp.get(tp),
+        lambda tp: images_by_tp.get(tp),
+        voxel_volume_um3,
+        min_intensity=min_intensity,
+        max_volume_um3=bead_max_um3,
+        percentile_labels=by_tp,
+        percentiles_out=child_p99,
+        known_percentiles=known,
+    )
     bead_split = plan_bead_split_divisions(
         tracks, child_p99, min_intensity=min_intensity, voxel_volume_um3=voxel_volume_um3, max_volume_um3=bead_max_um3
     )
@@ -2016,6 +2053,11 @@ def run_tracking(
                     # Cost weights
                     "size_weight": request.size_weight,
                     "motion_weight": getattr(request, "motion_weight", 0.0),
+                    "appearance_weight": getattr(request, "appearance_weight", 0.0),
+                    "link_model": getattr(request, "link_model", "default"),
+                    "intensity_images": _intensity_images_for(
+                        request, [fp for fl in file_groups.values() for fp, _ in fl]
+                    ),
                     # Division handling
                     "allow_division": request.allow_division,
                     # Mitosis-precision gates (formerly hardcoded orchestrator defaults)
@@ -2086,7 +2128,6 @@ def run_tracking(
                     "gpu_devices": gpu_devices,
                     "gpu_slots_per_device": slots_per_device,
                     "gpu_auto_tune": auto_tune,
-                    "use_features": getattr(request, "use_features", False),
                     "max_workers": getattr(request, "num_workers", 8),
                     "chunk_frames": getattr(request, "chunk_frames", 100),
                     "prefetch": getattr(request, "prefetch", 2),
@@ -2134,6 +2175,8 @@ def run_tracking(
                         # rejoin), so that pass 1 is never the final result.
                         planning_pass = corrective_passes_enabled(request)
                         pass_one_params = dict(group_params, _planning_pass=True) if planning_pass else group_params
+                        if planning_pass and getattr(request, "bead_filter", False):
+                            pass_one_params["_record_label_percentiles"] = True
                         if skip_pass_one_masks:
                             pass_one_params["save_tracked_masks"] = False
                         result = process_position_group(

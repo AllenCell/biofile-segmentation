@@ -49,7 +49,7 @@ def _nucleus_91_shape(**kw):
 def test_a_nucleus_split_for_one_frame_is_rejoined_at_that_frame():
     plan = plan_split_rejoins(_nucleus_91_shape())
 
-    assert plan == {240: [{11, 12}]}
+    assert plan == {240: [[11, 12]]}
 
 
 @pytest.mark.unit
@@ -108,23 +108,45 @@ def test_pieces_that_stop_summing_to_the_nucleus_are_not_rejoined():
 
 
 @pytest.mark.unit
-def test_the_applier_joins_each_group_under_its_smallest_label():
+def test_the_applier_joins_each_group_under_its_first_label():
     mask = np.zeros((3, 10, 10), dtype=np.uint16)
     mask[:, :, :4] = 12
     mask[:, :, 4:8] = 11
     mask[:, :, 9] = 30
-    out, joined = union_labels(mask, [{11, 12}])
+    out, joined = union_labels(mask, [[11, 12]])
 
     assert joined == 1
     assert set(np.unique(out)) == {0, 11, 30}
     assert (out[:, :, :8] == 11).all()
 
     rejoiner = FragmentRejoiner(
-        {}, previous_volumes={}, voxel_volume_um3=1.0, median_volume_um3=100.0, unions={5: [{11, 12}]}
+        {}, previous_volumes={}, voxel_volume_um3=1.0, median_volume_um3=100.0, unions={5: [[11, 12]]}
     )
     assert (rejoiner.apply(mask, 4) == mask).all(), "only the planned frame is touched"
     assert (rejoiner.apply(mask, 5)[:, :, :8] == 11).all()
     assert rejoiner.summary()["split_nuclei_rejoined"] == 1
+
+
+@pytest.mark.unit
+def test_a_rejoined_nucleus_is_named_after_its_own_track_not_the_smallest_label():
+    """The same split with the pieces' labels swapped: the nucleus keeps its anchor piece's label.
+
+    Joined under the smallest id, the re-formed nucleus -- and every later plan keyed on it --
+    took whichever label the segmentation happened to number lower.
+    """
+    swapped = {
+        tid: [{**d, "label_id": {11: 12, 12: 11}[d["label_id"]]} for d in dets]
+        for tid, dets in _nucleus_91_shape().items()
+    }
+    plan = plan_split_rejoins(swapped)
+    assert plan == {240: [[12, 11]]}
+
+    mask = np.zeros((3, 10, 10), dtype=np.uint16)
+    mask[:, :, :4] = 12
+    mask[:, :, 4:8] = 11
+    out, joined = union_labels(mask, plan[240])
+    assert joined == 1
+    assert (out[:, :, :8] == 12).all(), "named after nucleus 91's piece, whatever its label"
 
 
 def _prophase_123_shape():
@@ -158,7 +180,7 @@ def _prophase_123_shape():
 
 @pytest.mark.unit
 def test_a_piece_whose_track_jumps_onto_another_object_is_rejoined():
-    assert plan_split_rejoins(_prophase_123_shape()) == {225: [{1, 2}]}
+    assert plan_split_rejoins(_prophase_123_shape()) == {225: [[1, 2]]}
 
 
 @pytest.mark.unit

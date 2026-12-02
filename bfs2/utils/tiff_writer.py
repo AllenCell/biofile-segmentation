@@ -50,7 +50,14 @@ def _write_whole(path: str | Path, data, **kwargs: Any) -> None:
     identical either way; only the number of filesystem calls changes.
     """
     buf = io.BytesIO()
-    tifffile.imwrite(buf, data, **kwargs)
+    if hasattr(data, "block"):
+        # A volume produced a block of planes at a time (bfs2.tracking.frame_stream.SparsePlanes):
+        # the file is the one its dense array gives, byte for byte, without that array existing.
+        from bfs2.tracking.frame_stream import write_tiff
+
+        write_tiff(buf, data, **kwargs)
+    else:
+        tifffile.imwrite(buf, data, **kwargs)
     # Release the buffer view explicitly: a view outliving the BytesIO makes its
     # finaliser raise BufferError, which pytest then reports against unrelated tests.
     with buf.getbuffer() as view:

@@ -25,9 +25,12 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Iterable
+from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+from .sparse_labels import copy_labels
 
 logger = logging.getLogger(__name__)
 
@@ -383,7 +386,7 @@ def measure_bead_like(
     return out
 
 
-def drop_labels(mask: np.ndarray, labels: set[int]) -> tuple[np.ndarray, int]:
+def drop_labels(mask: np.ndarray, labels: set[int], boxes: list | None = None) -> tuple[np.ndarray, int]:
     """Set ``labels`` to background. Returns ``(mask, number actually removed)``.
 
     One ``isin`` pass rather than two full-volume comparisons per label (an ``.any()``
@@ -392,7 +395,9 @@ def drop_labels(mask: np.ndarray, labels: set[int]) -> tuple[np.ndarray, int]:
     removing 7 labels: 1.89 s -> 1.23 s, identical output, about 2.2 min over 200 frames.
 
     The remaining second is memory bandwidth on a 1.38 GB volume, not algorithm: the copy
-    is deliberate because the caller owns ``mask``.
+    is deliberate because the caller owns ``mask``. Given ``boxes`` (``ndi.find_objects(mask)``,
+    which the corrective pass after this one needs anyway), each label is erased inside its
+    own box instead: the copy and a few small regions.
     """
     if not labels:
         return mask, 0
@@ -403,11 +408,23 @@ def drop_labels(mask: np.ndarray, labels: set[int]) -> tuple[np.ndarray, int]:
     wanted_ids = sorted(x for x in (int(v) for v in labels) if info.min <= x <= info.max)
     if not wanted_ids:
         return mask, 0
+    if boxes is not None and wanted_ids[0] > 0:
+        out, removed = mask, 0
+        for label in wanted_ids:
+            box = boxes[label - 1] if label <= len(boxes) else None
+            if box is None:  # absent from the frame
+                continue
+            if out is mask:
+                out = copy_labels(mask)
+            region = out[box]
+            region[region == label] = 0
+            removed += 1
+        return out, removed
     hit = np.isin(mask, np.array(wanted_ids, dtype=mask.dtype))
     if not hit.any():
         return mask, 0
     removed = int(np.unique(mask[hit]).size)
-    out = mask.copy()
+    out = copy_labels(mask)
     out[hit] = 0
     return out, removed
 
@@ -419,11 +436,28 @@ class BeadRemover:
         self.plan = {int(tp): {int(x) for x in labels} for tp, labels in plan.items()}
         self.removed = 0
 
-    def apply(self, mask: np.ndarray, timepoint: int) -> np.ndarray:
+    def apply(self, mask: np.ndarray, timepoint: int, index: dict | None = None) -> np.ndarray:
+        """Erase this frame's planned beads.
+
+        ``index``: the frame's ``{"mask": array, "boxes": ndi.find_objects(array)}``, shared with
+        the passes after this one (see FragmentRejoiner.apply). Given it, the beads are erased
+        inside their own boxes and the index is left describing the result.
+        """
         wanted = self.plan.get(int(timepoint))
         if not wanted:
             return mask
-        mask, removed = drop_labels(mask, wanted)
+        boxes = None
+        if index is not None:
+            from scipy import ndimage as ndi
+
+            if index.get("mask") is not mask:
+                index["mask"], index["boxes"] = mask, ndi.find_objects(mask)
+            boxes = index["boxes"]
+        before = mask
+        mask, removed = drop_labels(mask, wanted, boxes=boxes)
+        if index is not None and mask is not before:
+            gone = {int(x) for x in wanted}
+            index["mask"], index["boxes"] = mask, [None if i + 1 in gone else b for i, b in enumerate(boxes or [])]
         self.removed += removed
         if removed:
             logger.info("T%d: removed %d bead detection(s) %s", timepoint, removed, sorted(wanted)[:8])
@@ -522,6 +556,81 @@ class _StripWindowReader:
         return np.stack([self.rows(1, z, y0, y1)[:, x0:x1] for z in range(z0, z1)])[sel]
 
 
+def _open_mask(path):
+    """A label TIFF opened from memory.
+
+    Measuring a box reads each plane's IFD and strips with a small read apiece, and over a
+    network or WSL-mounted drive every one of those is a round trip: 10 nucleus-sized labels
+    of a lattice frame took ~4 s read from the files, ~2.5 s with the mask (4 MB compressed,
+    one read) parsed from memory. Intensity volumes stay on disk; they are 60x larger.
+    """
+    import io
+
+    import tifffile
+
+    return tifffile.TiffFile(io.BytesIO(Path(path).read_bytes()))
+
+
+class _FrameVolumes:
+    """A frame's mask and intensity volumes, decoded in full at most once and only on demand."""
+
+    def __init__(self, mtf, itf) -> None:
+        self.files = (mtf, itf)
+        self._arrays: tuple[np.ndarray, np.ndarray] | None = None
+
+    def __call__(self) -> tuple[np.ndarray, np.ndarray]:
+        if self._arrays is None:
+            self._arrays = (self.files[0].asarray(), self.files[1].asarray())
+        return self._arrays
+
+
+def _bead_like_with(
+    reader: _StripWindowReader,
+    full: _FrameVolumes,
+    candidates: dict[int, tuple[tuple[float, ...], int]],
+    voxel_volume_um3: float,
+    *,
+    min_intensity: float,
+    max_volume_um3: float,
+    percentile: float = 99.0,
+) -> set[int]:
+    """:func:`_bead_like_in_window` on an open frame."""
+    if not candidates or not reader.ok:
+        return set()
+    out: set[int] = set()
+    for lab, (centroid, area) in candidates.items():
+        values = reader.label_values(lab, centroid, area)
+        if values is None:
+            return bead_like_labels(
+                *full(),
+                voxel_volume_um3,
+                min_intensity=min_intensity,
+                max_volume_um3=max_volume_um3,
+            ) & set(candidates)
+        if area * voxel_volume_um3 >= max_volume_um3:
+            continue
+        if values.size and float(np.percentile(values, percentile)) >= min_intensity:
+            out.add(int(lab))
+    return out
+
+
+def _percentiles_with(
+    reader: _StripWindowReader,
+    full: _FrameVolumes,
+    labels: dict[int, tuple[tuple[float, ...], int]],
+    percentile: float = 99.0,
+) -> dict[int, float | None]:
+    """:func:`label_percentiles` on an open frame."""
+    out: dict[int, float | None] = {}
+    for lab, (centroid, area) in labels.items():
+        values = reader.label_values(lab, centroid, area) if reader.ok else None
+        if values is None:
+            masks, image = full()
+            values = image[masks == lab]
+        out[int(lab)] = float(np.percentile(values, percentile)) if values.size else None
+    return out
+
+
 def _bead_like_in_window(
     mask_path,
     image_path,
@@ -542,26 +651,48 @@ def _bead_like_in_window(
 
     if not candidates:
         return set()
-    with tifffile.TiffFile(str(mask_path)) as mtf, tifffile.TiffFile(str(image_path)) as itf:
-        reader = _StripWindowReader(mtf, itf)
-        if not reader.ok:
-            return set()
-        out: set[int] = set()
-        for lab, (centroid, area) in candidates.items():
-            values = reader.label_values(lab, centroid, area)
-            if values is None:
-                return bead_like_labels(
-                    mtf.asarray(),
-                    itf.asarray(),
-                    voxel_volume_um3,
-                    min_intensity=min_intensity,
-                    max_volume_um3=max_volume_um3,
-                ) & set(candidates)
-            if area * voxel_volume_um3 >= max_volume_um3:
-                continue
-            if values.size and float(np.percentile(values, percentile)) >= min_intensity:
-                out.add(int(lab))
-        return out
+    with _open_mask(mask_path) as mtf, tifffile.TiffFile(str(image_path)) as itf:
+        return _bead_like_with(
+            _StripWindowReader(mtf, itf),
+            _FrameVolumes(mtf, itf),
+            candidates,
+            voxel_volume_um3,
+            min_intensity=min_intensity,
+            max_volume_um3=max_volume_um3,
+            percentile=percentile,
+        )
+
+
+def foreground_percentiles(labels: np.ndarray, values: np.ndarray, percentile: float = 99.0) -> dict[int, float]:
+    """``{label: np.percentile(its values, percentile)}`` for every label of a frame's foreground.
+
+    ``labels``/``values``: every foreground voxel's label and image value (a tracked frame's
+    ``SparseLabels.labels`` and the image there). Each label's values go to ``np.percentile``
+    whole, so the result is what :func:`label_percentiles` reads out of the files: an order
+    statistic does not depend on the order the voxels come in. The grouping sort runs on the
+    GPU when there is one.
+    """
+    if not labels.size:
+        return {}
+    from bfs2.utils.xp import HAS_CUPY
+
+    if HAS_CUPY:  # pragma: no cover - GPU only
+        import cupy as cp
+
+        from bfs2.utils.xp import to_device_pinned
+
+        order = cp.argsort(to_device_pinned(labels))
+        grouped = cp.asnumpy(to_device_pinned(values)[order])
+        del order
+    else:
+        grouped = values[np.argsort(labels)]
+    counts = np.bincount(labels)
+    ends = np.cumsum(counts)
+    return {
+        int(lab): float(np.percentile(grouped[ends[lab] - counts[lab] : ends[lab]], percentile))
+        for lab in np.flatnonzero(counts)
+        if lab
+    }
 
 
 def label_percentiles(
@@ -570,18 +701,8 @@ def label_percentiles(
     """``{label: intensity percentile}`` over each label's own voxels; None if it cannot be measured."""
     import tifffile
 
-    out: dict[int, float | None] = {}
-    with tifffile.TiffFile(str(mask_path)) as mtf, tifffile.TiffFile(str(image_path)) as itf:
-        reader = _StripWindowReader(mtf, itf)
-        full = None
-        for lab, (centroid, area) in labels.items():
-            values = reader.label_values(lab, centroid, area) if reader.ok else None
-            if values is None:
-                if full is None:
-                    full = (mtf.asarray(), itf.asarray())
-                values = full[1][full[0] == lab]
-            out[int(lab)] = float(np.percentile(values, percentile)) if values.size else None
-    return out
+    with _open_mask(mask_path) as mtf, tifffile.TiffFile(str(image_path)) as itf:
+        return _percentiles_with(_StripWindowReader(mtf, itf), _FrameVolumes(mtf, itf), labels, percentile)
 
 
 def measure_bead_like_candidates(
@@ -593,34 +714,64 @@ def measure_bead_like_candidates(
     min_intensity: float,
     max_volume_um3: float = BEAD_MAX_UM3,
     workers: int = 4,
+    percentile_labels: dict[int, dict[int, tuple[tuple[float, ...], int]]] | None = None,
+    percentiles_out: dict[tuple[int, int], float | None] | None = None,
+    known_percentiles: dict[int, dict[int, float]] | None = None,
 ) -> dict[int, set[int]]:
     """Bead-like labels per frame, measured only where :func:`bead_candidate_labels` says it matters.
 
     Frames with no candidate are not read at all. Frames are independent and tifffile
     releases the GIL while decoding, so they are read side by side.
+
+    ``percentile_labels`` (``{timepoint: {label: (centroid, area)}}``) are measured in the
+    same sweep, into ``percentiles_out[(timepoint, label)]`` as :func:`label_percentiles`
+    would: each frame is opened, its IFDs parsed and its strips decoded once for both.
+    Measured apart, the two sweeps cost 8.3 min against main's 4.1 on the AICS61 series.
+
+    ``known_percentiles`` (``{timepoint: {label: percentile}}`` of EVERY label in the frame,
+    from :func:`foreground_percentiles` on these same mask and image files) stands in for
+    reading a frame: the tracking pass had each frame in memory, and reading the boxes back
+    was 6.7 min of the AICS61 run. A label it lacks is absent from the frame.
     """
-    from concurrent.futures import ThreadPoolExecutor
+    import tifffile
+
+    percentile_labels = percentile_labels or {}
+    known_percentiles = known_percentiles or {}
 
     def _one(tp: int):
         try:
             mp, ip = mask_path_for(tp), image_path_for(tp)
         except KeyError:
-            return tp, None
+            return tp, None, {}
         if mp is None or ip is None:
-            return tp, None
-        return tp, _bead_like_in_window(
-            mp,
-            ip,
-            candidates_by_tp[tp],
-            voxel_volume_um3,
-            min_intensity=min_intensity,
-            max_volume_um3=max_volume_um3,
-        )
+            return tp, None, {}
+        candidates, labels = candidates_by_tp.get(tp) or {}, percentile_labels.get(tp) or {}
+        if tp in known_percentiles:
+            known = known_percentiles[tp]
+            bead = {
+                int(lab)
+                for lab, (_centroid, area) in candidates.items()
+                if area * voxel_volume_um3 < max_volume_um3 and known.get(lab, -np.inf) >= min_intensity
+            }
+            return tp, bead, {int(lab): known.get(lab) for lab in labels}
+        with _open_mask(mp) as mtf, tifffile.TiffFile(str(ip)) as itf:
+            reader, full = _StripWindowReader(mtf, itf), _FrameVolumes(mtf, itf)
+            bead = _bead_like_with(
+                reader, full, candidates, voxel_volume_um3, min_intensity=min_intensity, max_volume_um3=max_volume_um3
+            )
+            return tp, bead, _percentiles_with(reader, full, labels)
+
+    from concurrent.futures import ThreadPoolExecutor
 
     out: dict[int, set[int]] = {}
-    tps = sorted(tp for tp, c in candidates_by_tp.items() if c)
+    candidate_tps = {tp for tp, c in candidates_by_tp.items() if c}
+    tps = sorted(candidate_tps | {tp for tp, labels in percentile_labels.items() if labels})
     with ThreadPoolExecutor(max_workers=max(1, int(workers)), thread_name_prefix="bead-win") as pool:
-        for tp, labels in pool.map(_one, tps):
+        for tp, labels, measured in pool.map(_one, tps):
+            if percentiles_out is not None:
+                percentiles_out.update({(tp, lab): v for lab, v in measured.items()})
+            if tp not in candidate_tps:
+                continue
             if labels is None:
                 logger.warning("bead filter: no mask or image for T%d; leaving that frame alone", tp)
                 continue

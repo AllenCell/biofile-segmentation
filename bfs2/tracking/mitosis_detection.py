@@ -20,11 +20,18 @@ classification-based detection in phenotype_splitter.
 
 from __future__ import annotations
 
+import bisect
 import logging
 import math
-from typing import TYPE_CHECKING
+from collections.abc import Callable, Iterator
+from operator import attrgetter
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
+from scipy.spatial import cKDTree
+
+from bfs2.tracking.plausibility_gates import detections_are_markers, equivalent_radius
+from bfs2.tracking.sparse_labels import as_sparse, overlap_pairs
 
 if TYPE_CHECKING:
     from .nucleus_tracker import Nucleus
@@ -141,6 +148,11 @@ def detect_mitosis_by_volume(
     # Pre-compute current-frame centroids for distance calculations
     curr_centroids = np.array([n.centroid for n in curr_nuclei], dtype=float)
     distance_gate = daughter_max_distance_factor * avg_diameter
+    # Candidates near each parent come from a KD-tree over the scaled centroids (a superset of the
+    # gate), then the same distances as before: measuring every parent against every nucleus was
+    # quadratic in the frame's nuclei.
+    scale = np.array([z_scale, 1.0, 1.0])
+    curr_tree = cKDTree(curr_centroids * scale)
 
     mitosis_count = 0
     next_track_id = next_track_id_container[0]
@@ -198,20 +210,24 @@ def detect_mitosis_by_volume(
 
         # Find nearby current-frame nuclei (anisotropic distance)
         parent_centroid = np.array(prev_n.centroid, dtype=float)
-        deltas = curr_centroids - parent_centroid
+        reach = distance_gate * (1 + 1e-9) + 1e-9
+        near = np.sort(np.asarray(curr_tree.query_ball_point(parent_centroid * scale, reach), dtype=np.intp))
+        deltas = curr_centroids[near] - parent_centroid
         deltas[:, 0] *= z_scale  # Scale z-axis to physical units (anisotropy)
         distances = np.sqrt(np.sum(deltas**2, axis=1))
 
-        nearby_indices = np.where(distances <= distance_gate)[0]
+        within = distances <= distance_gate
+        nearby_indices, distances = near[within], distances[within]
         # T10: drop candidates already claimed as daughters by an earlier parent
         # in this pass so the same nucleus cannot be split off twice.
         if claimed_daughters:
-            nearby_indices = nearby_indices[[int(i) not in claimed_daughters for i in nearby_indices]]
+            unclaimed = np.array([int(i) not in claimed_daughters for i in nearby_indices], dtype=bool)
+            nearby_indices, distances = nearby_indices[unclaimed], distances[unclaimed]
         if len(nearby_indices) < 2:
             continue
 
         # Sort by distance, take 2 closest
-        sorted_nearby = nearby_indices[np.argsort(distances[nearby_indices])]
+        sorted_nearby = nearby_indices[np.argsort(distances)]
         d1_idx, d2_idx = int(sorted_nearby[0]), int(sorted_nearby[1])
         daughter1 = curr_nuclei[d1_idx]
         daughter2 = curr_nuclei[d2_idx]
@@ -328,6 +344,550 @@ DIVISION_DAUGHTER_BALANCE_MIN = 0.40
 #: is not a population statistic -- on a one-object frame the median IS the object being
 #: tested, so it would lift its own ceiling and admit itself.
 DIVISION_PARENT_POPULATION_MIN = 5
+#: Frames of the parent's own track (ending at its last frame) searched for the volume it
+#: had before mitotic condensation. A mother compacts its chromatin in the frames before
+#: anaphase, so its last-frame volume understates what the daughters split: on
+#: Fluo-N3DH-CE 02, 82 of 140 true divisions left for this detector failed the one-frame
+#: volume gates (daughters summed to a median 1.28x the last-frame mother, 1.99x at p95),
+#: and 131 of 140 pass when the same gates are also allowed to use the peak of the last 3.
+DIVISION_CONDENSATION_WINDOW = 3
+#: The daughters' midpoint must lie within this many parent radii of where the parent was.
+#: Daughters leave on opposite sides of the mother, so their midpoint stays on it; a
+#: neighbour paired with another mother's daughter does not. On Fluo-N3DH-CE 02, 98.9% of
+#: 352 true divisions centre within 1.0 radius (median 0.35), while the pairs this
+#: detector wrongly accepted centred at a median of 1.5 radii.
+DIVISION_CENTRING_MAX_RADII = 1.0
+#: ...and the mother must project onto the segment joining the daughters, at least this
+#: fraction of its length in from either end. Centring alone admits a continuation that
+#: stayed where the mother was paired with another cell's daughter half a radius off to
+#: one side -- the commonest false division left on Fluo-N3DH-CE. Measured on the 694
+#: true divisions of CE 01+02 whose three nuclei are each one GT cell: the 1st percentile
+#: is 0.064 (median 0.41), while 11 of the 45 false divisions sat below it.
+DIVISION_BETWEEN_MIN = 0.06
+#: Largest daughter/daughter volume ratio. Divisions are not all symmetric (the early
+#: C. elegans P lineage is not): on the same 694 CE divisions the ratio has median 1.16,
+#: p97.5 1.79 and p99 2.09, and 11 of them (1.6%) exceed the 2.0 this gate used to apply.
+DIVISION_SISTER_RATIO_MAX = 2.09
+#: How much worse (in assignment-cost units, where a link is accepted below 1.0) the link
+#: from a neighbour to a newborn may be than the link it currently holds, for the newborn
+#: to be relinked to it so that the nucleus it held can be tested as a second daughter.
+#: The relink is only allowed where the assignment step was all but indifferent between
+#: the two, which is exactly the geometry of a daughter taken by a neighbour: on CE 01+02
+#: an unrestricted search found 12 true cases, 11 with a gap <= 0.10 (the 12th: 0.102),
+#: against a median gap of 0.48 for the 1413 false ones that also passed every division
+#: gate (66 of them <= 0.10). Scores are flat across 0.05-0.15; with no limit, the false
+#: relinks outnumber the true ones and both sequences end below the unrelinked baseline.
+DIVISION_RELINK_COST_MARGIN = 0.10
+#: Neighbours one relink may move along a chain to free a daughter (see _relink_chains).
+DIVISION_RELINK_DEPTH = 2
+#: The strict volume gates (``drop_min`` 0.20, ``conservation_max`` 1.40) are tolerances for
+#: noisy volumes. ``drop_min`` is lattice noise (a continuing track loses >30% in 0.6% of
+#: frame pairs), and in a dense embryo the 1.40 ceiling is what picks the right mother:
+#: raised to 2.0 everywhere, a continuing neighbour claimed another mother's daughter 8
+#: times on Fluo-N3DH-CE 01+02 (fp_div 11->13 and 22->25, no division gained).
+#:
+#: Neither is a physical bound. Across the GT divisions of every CTC 3D training set that
+#: has them (Fluo-N3DH-CE, -CHO, -SIM+, Fluo-C3DL-MDA231: 790 divisions, volumes from the
+#: benchmark's detection masks) the daughters sum to more than 1.40x the mother in 15
+#: (CE 10 of 707, SIM+ 2 of 77, CHO 2 of 5, MDA231 1 of 1); on SIM+ a daughter's size is
+#: independent of its mother's (r = 0.22), so the two smallest mothers' daughters sum to
+#: 1.64x and 1.71x. What does hold is that a daughter is no larger than its mother (786 of
+#: 790), which bounds the sum at 2x (2 of 790 exceed it).
+#:
+#: So in a QUIET frame -- one whose own continuing nuclei lose less than ``drop_min``
+#: (see DIVISION_NOISE_FLOOR_PERCENTILE) -- a continuing daughter that lost more than that
+#: frame's noise floor is evidence of a split by itself, and the daughters may sum up to
+#: this bound. Those explanations are resolved after every strict one, so they only
+#: explain a newborn from nuclei no strict division claimed. A noisy frame (CE, CHO,
+#: MDA231, whose continuing nuclei lose >10% in 8-18% of links) has no quiet gates at all.
+DIVISION_QUIET_CONSERVATION_MAX = 2.0
+#: Percentile of this frame's continuation volume losses (nuclei away from the edge of the
+#: imaged volume) taken as its noise floor. Fluo-N3DH-SIM+: 0.00-0.04 per frame. p95 rather
+#: than the max so one or two dividing mothers in the same frame cannot lift the floor to
+#: their own drop.
+DIVISION_NOISE_FLOOR_PERCENTILE = 95.0
+#: ...and a p95 is only an estimate from at least 1 / (1 - 0.95) = 20 losses: below that it
+#: is the frame's largest loss or an interpolation towards it, so a frame of a dozen cells
+#: reads "quiet" whenever none of its few links happened to hit the tail. CTC DIC-C2DH-HeLa
+#: (13 cells a frame) loses >20% of its area in 3.7% of GT links and its pooled p95 is
+#: 0.16-0.18, yet single frames reported floors of 0.083-0.096 and the quiet gates rewired
+#: two cells entering beside a mother into her daughters. Borrowing just enough earlier
+#: frames to reach 20 losses was not enough either: the p95 of 20 is their second-largest,
+#: still 0.10-0.13 there, and two more entering cells were rewired. So a frame with fewer
+#: losses than this takes the p95 of every continuation loss in the series so far -- the
+#: acquisition's noise, which a few cells can only sample -- and a series too short to have
+#: 20 has no quiet gates yet.
+DIVISION_NOISE_FLOOR_MIN_SAMPLES = 20
+#: Two daughters carry the mother's DNA and no more, so their summed signal above background
+#: cannot exceed the most she had over her last ``condensation_window`` frames by more than
+#: this acquisition's own frame-to-frame signal noise: the ``DIVISION_SIGNAL_CEILING_PERCENTILE``
+#: of the ratio s(t)/s(t-1) over every continuation linked so far. A pair that exceeds it is
+#: a mother plus a neighbour. Measured on every CTC development sequence with divisions (GT
+#: continuation ratios per sequence; 2353 true divisions and 6536 GT-derived false candidates
+#: on the benchmark detections), among candidates every other gate accepts it refuses
+#: 34 of 214 false and 0 of 901 true on PhC-C2DL-PSC, 7 of 20 false and 2 of 277 true on
+#: Fluo-N2DL-HeLa, 2 of 143 false and 0 of 656 true on Fluo-N3DH-CE, and nothing on the rest.
+#: Against the mother's LAST frame instead it refused 25 true CE divisions: a mother's signal
+#: dips in her last frame. Where the signal is noise (DIC, brightfield: continuation p99.5 of
+#: 18-64x) the ceiling is out of reach by itself, and without an image there is no signal.
+#: Not applied to the assignment step's own mitosis call (``swap_if_better``): refusing there
+#: cost PhC-C2DL-PSC 02 more true divisions than false ones (CLB 0.9524 -> 0.9505).
+DIVISION_SIGNAL_CEILING_PERCENTILE = 99.5
+#: ...estimated only once the series has linked this many continuations.
+DIVISION_SIGNAL_CEILING_MIN_SAMPLES = 200
+
+
+def _division_signal_ceiling(signal_ratios: list[float]) -> float | None:
+    """Most signal two daughters may carry, as a multiple of their mother's; None until the
+    series has enough continuations to say (see DIVISION_SIGNAL_CEILING_PERCENTILE)."""
+    if len(signal_ratios) < DIVISION_SIGNAL_CEILING_MIN_SAMPLES:
+        return None
+    return float(np.percentile(signal_ratios, DIVISION_SIGNAL_CEILING_PERCENTILE))
+
+
+def _exceeds_signal_ceiling(
+    mother_history: list[Nucleus], daughters: tuple[Nucleus, Nucleus], ceiling: float | None
+) -> float | None:
+    """The daughters' summed signal over the most their mother had in ``mother_history``,
+    when it exceeds ``ceiling``; None when it does not or any signal is missing."""
+    if ceiling is None:
+        return None
+    s_pair = [_signal_above_background(n) for n in daughters]
+    s_mother = max((x for x in map(_signal_above_background, mother_history) if x), default=None)
+    if not (s_mother and s_pair[0] and s_pair[1]):
+        return None
+    ratio = (s_pair[0] + s_pair[1]) / s_mother
+    return ratio if ratio > ceiling else None
+
+
+def _continuation_losses(nuclei: list[Nucleus], prev_by_track: dict) -> list[float]:
+    """Fractional size loss of each continuation away from the edge of the imaged volume."""
+    return [
+        (p.area - n.area) / p.area
+        for n in nuclei
+        if (p := prev_by_track[n.track_id]).area
+        and n.area
+        and not getattr(n, "touches_border", False)
+        and not getattr(p, "touches_border", False)
+    ]
+
+
+def _link_losses(ordered: list[Nucleus], times: list[int], losses: list[float]) -> None:
+    """Append the frame links of the time-ordered ``ordered`` to ``(times, losses)``: each loss
+    (see ``_continuation_losses``) keyed by the timepoint of the link's later nucleus."""
+    for p, n in zip(ordered, ordered[1:], strict=False):
+        if n.timepoint == p.timepoint + 1:
+            for loss in _continuation_losses([n], {n.track_id: p}):
+                times.append(n.timepoint)
+                losses.append(loss)
+
+
+class _TrackLinks:
+    """One track's members (held, so their ids cannot be reused), in time order, and its links."""
+
+    __slots__ = ("ids", "ordered", "times", "losses")
+
+    def __init__(self, track: list[Nucleus]) -> None:
+        self.ids = tuple(map(id, track))
+        self.ordered = sorted(track, key=attrgetter("timepoint"))
+        self.times: list[int] = []
+        self.losses: list[float] = []
+        _link_losses(self.ordered, self.times, self.losses)
+
+    def extended(self, track: list[Nucleus], ids: tuple[int, ...]) -> _TrackLinks | None:
+        """This entry grown by the members appended to ``track`` since, or None if it changed otherwise.
+
+        Appended members no earlier than every held one sort after them (the sort is stable), so
+        the time order and the links are this entry's plus those the new members add.
+        """
+        n = len(self.ids)
+        if len(ids) <= n or ids[:n] != self.ids:
+            return None
+        added = sorted(track[n:], key=attrgetter("timepoint"))
+        if self.ordered and added[0].timepoint < self.ordered[-1].timepoint:
+            return None
+        grown = object.__new__(_TrackLinks)
+        grown.ids = ids
+        grown.times, grown.losses = list(self.times), list(self.losses)
+        _link_losses(self.ordered[-1:] + added, grown.times, grown.losses)
+        grown.ordered = self.ordered + added
+        return grown
+
+
+class EarlierLosses:
+    """``_earlier_losses`` with each track's links remembered between calls.
+
+    The quiet-frame noise floor falls back to every earlier link of the series on a frame with
+    few continuations, which re-sorted every track on every frame: O(detections so far) of
+    Python per frame, the largest term that grew with series length on a few-cell sequence.
+    A nucleus's size and border flag never change once it is extracted, so a track's links
+    depend only on its members: an unchanged track is served from the cache, one that only
+    gained later members adds their links, anything else is recomputed. The result is
+    identical, in the same order.
+    """
+
+    def __init__(self) -> None:
+        self._tracks: dict[int, _TrackLinks] = {}
+
+    def __call__(self, tracks_dict: dict[int, list[Nucleus]], timepoint: int) -> list[float]:
+        cache: dict[int, _TrackLinks] = {}
+        losses: list[float] = []
+        for key, track in tracks_dict.items():
+            ids = tuple(map(id, track))
+            entry = self._tracks.get(key)
+            if entry is None or entry.ids != ids:
+                entry = (entry.extended(track, ids) if entry is not None else None) or _TrackLinks(track)
+            cache[key] = entry
+            losses.extend(entry.losses[: bisect.bisect_left(entry.times, timepoint)])
+        self._tracks = cache
+        return losses
+
+
+def _earlier_losses(tracks_dict: dict[int, list[Nucleus]], timepoint: int) -> list[float]:
+    """Continuation losses of every frame link before ``timepoint``."""
+    return EarlierLosses()(tracks_dict, timepoint)
+
+
+#: A division whose GEOMETRY alone is textbook -- the daughters' midpoint within this many
+#: radii of the mother's last position, and the mother at least ``..._BETWEEN_MIN`` of the
+#: daughter axis in from either end, i.e. in its middle 40% -- is accepted even when the
+#: daughters' sizes fail the volume or sister-ratio gates, provided the continuing daughter
+#: kept at least ``1 - drop_max`` of the mother and the pair stays under ``conservation_max``.
+#: Size is the noisiest of the division cues: a
+#: daughter out of the focal plane, a simulator that seeds daughters small and grows them,
+#: or a segmentation that splits a daughter unevenly. Position is not. Measured on every
+#: CTC development sequence with divisions (2353 true divisions and 6536 false candidates
+#: pairing a continuing cell with a neighbour's daughter or a newborn, all on the silver-truth
+#: detections the tracker is benchmarked on): 0.28 radii is the median centring of true
+#: divisions (false candidates: 1.02) and 0.40 the median ``between`` (false: 0.04). Of the
+#: candidates the size gates refuse, 8 true (6 on Fluo-N2DH-SIM+, 2 on Fluo-N2DL-HeLa) and
+#: 0 false ones pass these two thresholds with the drop and conservation-ceiling checks.
+#: Centring is the binding one: 0.35 radii admits the first false candidate. The count does
+#: not move for ``between`` anywhere in 0.2-0.35; 0.3 keeps it below the 0.40 median.
+#: Resolved after every size-based explanation, so it only explains a newborn that nothing
+#: else claimed.
+#:
+#: The continuing daughter need not have LOST volume: what refuses a neighbour that stayed
+#: put is that she stayed put, so both daughters must have left the mother's position by
+#: ``..._DEPARTURE_MIN`` of her radius. A drop test refused divisions whose continuing
+#: daughter segments larger than her mother (Fluo-N2DH-SIM+ 02 T28: 1154 px -> 1426 + 242 px,
+#: centred 0.22 radii, 0.43 in from the end). Measured on the GT of every 2D development
+#: sequence (1576 true divisions; false candidates pair a continuing cell with every newborn
+#: within three of her radii): the nearer daughter departs >= 0.28 radii in 95% of true
+#: divisions. Among the candidates the size gates refuse, these thresholds pass 8 true and 1
+#: false with the drop test, and 29 true (PhC-C2DL-PSC 21, Fluo-N2DH-SIM+ 6, Fluo-N2DL-HeLa 2)
+#: and 5 false (PhC-C2DL-PSC 4, BF-C2DL-MuSC 1) with the departure test instead, none of
+#: either departing less than 0.40. The conservation ceiling stays: lifted to 2.0 it adds 3
+#: true and 19 false (16 on BF-C2DL-HSC).
+DIVISION_GEOMETRY_ONLY_CENTRING_MAX_RADII = 0.3
+DIVISION_GEOMETRY_ONLY_BETWEEN_MIN = 0.3
+DIVISION_GEOMETRY_ONLY_DEPARTURE_MIN = 0.3
+
+#: Division gates for marker detections (``plausibility_gates.detections_are_markers``),
+#: measured on the 120 two-daughter GT divisions of the marker sequences Fluo-N3DL-TRIC
+#: 01/02 and Fluo-C2DL-Huh7 01/02 (marker centroids, z scaled, daughters' first frame):
+#:
+#: * sisters are born next to each other: in all 120 one sister is the other's nearest
+#:   neighbour (both ways in 95%), and they are closer together than the frame's median
+#:   nearest-neighbour spacing (at most 0.82x of it);
+#: * the daughters' midpoint lies within this many half-separations of where the mother
+#:   was: median 0.38, p95 0.88, max 1.73. It is the size-free form of the parent-radius
+#:   centring gate; held at 1.0 it refused 5 of the 120, and the mother's marker lies
+#:   outside the segment joining the daughters in 3, so ``between_min`` is not applied;
+#: * both sisters leave the mother's position: the nearer one is at least
+#:   ``MARKER_DAUGHTER_DEPARTURE_MIN`` half-separations from where she was (observed min
+#:   0.24, p5 0.54, median 0.89). A continuation that has not moved beside an adjacent
+#:   newborn is a still cell next to one that appeared, which the centring gate alone
+#:   passes at exactly 1.0 half-separations.
+#:
+#: Competing explanations are ranked by the sisters' separation. Ranked by centring, a
+#: real daughter went to a neighbour whose continuation happened to be her nearest cell
+#: (TRIC 01: 31.8 px from that neighbour against 7.8 px from her sister).
+MARKER_CENTRING_MAX_HALF_SEPARATIONS = 2.0
+MARKER_DAUGHTER_DEPARTURE_MIN = 0.2
+
+#: The same gates for nuclei segmented in a single plane (2D recordings), where every
+#: size is a pixel AREA. Each constant above was set at the 1st or 99th percentile of
+#: true 3D divisions; these are the same percentiles of the 1504 true divisions of the
+#: CTC 2D development sequences (BF-C2DL-HSC, Fluo-N2DH-SIM+, Fluo-N2DL-HeLa,
+#: PhC-C2DL-PSC; both sequences each), measured on the silver-truth detections the
+#: tracker is benchmarked on. Gates whose 2D percentile matched the 3D value keep it:
+#: conservation floor (p1 0.59), drop ceiling (p99 0.79), centring (p99 1.07 radii).
+#:
+#: * ``conservation_max``: area is not conserved at division. A rounded mitotic cell's
+#:   area scales as volume^(2/3), so two daughters holding 1.4x the mother's volume (the
+#:   3D ceiling) cover 2^(1/3) * 1.4^(2/3) = 1.58x its area; measured p99: 1.59.
+#: * ``parent_volume_max_ratio``: a G2 nucleus in 2D spans up to 2.16x the frame median
+#:   area (p99; p95 1.71), so the 3D 1.75x ceiling refused 5% of true mothers. In 2D a
+#:   two-nucleus merge (2.0x) overlaps true mothers and area alone cannot separate them.
+#: * ``sister_ratio_max``: daughter/daughter AREA ratio, p99 2.87.
+#: * ``daughter_balance_min``: the same p99 as a smaller/larger balance (1 / 2.87). The 3D
+#:   floor (DIVISION_DAUGHTER_BALANCE_MIN) is a VOLUME balance and does not carry over: an
+#:   area balance is the volume balance to the 2/3, so 0.40 of volume is 0.54 of area, which
+#:   would refuse more than 1% of the true 2D divisions measured here.
+#: * ``between_min``: on BF-C2DL-HSC 02, 19% of true mothers sit just beyond one
+#:   daughter along the daughter axis; pooled p1 is -0.067 of the axis length.
+PLANAR_DIVISION_GATES: dict[str, float] = {
+    "conservation_max": 1.6,
+    "parent_volume_max_ratio": 2.16,
+    "sister_ratio_max": 2.87,
+    "daughter_balance_min": 1 / 2.87,
+    "between_min": -0.067,
+}
+
+
+#: Image evidence against a division, for the one case the masks cannot settle: the pieces
+#: pass every size and geometry gate, yet the larger one kept most of the mother. The false
+#: divisions left after those gates are mostly a mother that simply continued plus a
+#: neighbour or a cell entering beside her taken as the second daughter (false
+#: divisions on the CTC development sequences: 103 of 133, besides 104 mistimed real ones;
+#: e.g. Fluo-C2DL-MSC 01 T27, DIC-C2DH-HeLa 01 T74, Fluo-C3DH-H157 02 T52).
+#: Seven mask cues do not separate them from true divisions. The raw image does: over the
+#: mother's footprint, the image of a cell that continued correlates with the next frame as
+#: well as any continuing cell's does, while a dividing cell's pixels reorganise (rounding,
+#: furrow, two daughters). Pearson r over the mother's footprint between her frame and the
+#: next, measured per sequence against the same r of ordinary GT continuation links:
+#: true divisions sit far below the links (Fluo-N2DL-HeLa median -0.2 vs 0.74, PhC-C2DL-PSC
+#: 0.62 vs 0.94, Fluo-N3DH-CE and SIM+ likewise) while these false ones sit among them.
+#: ROC AUC (false above true) 0.73-0.98 on fluorescence and phase contrast; it carries no
+#: information in DIC and brightfield, where frame-to-frame pixel correlation of a
+#: continuing cell is itself ~0 (links' median r 0.02-0.34), and there the rule below
+#: rarely fires. Alone it costs too many true divisions (at the links' median it refuses
+#: 98 true for 23 false), so it only decides where the masks are weakest:
+#:
+#: * the larger piece lost less than DIVISION_WEAK_DROP of the mother (her peak over the
+#:   condensation window) -- the weakest 3.3% of 2,061 true divisions, but 32 of the 103
+#:   mother-continued false ones; and
+#: * her footprint's r is at or above the DIVISION_IMAGE_LINK_PERCENTILE of the series'
+#:   continuation links so far.
+#:
+#: Pooled over the development sequences that rule refuses 8 true divisions and 17 of the
+#: mother-continued false ones (and 14 mistimed ones within 2 frames of a true division).
+DIVISION_WEAK_DROP = 0.25
+DIVISION_IMAGE_LINK_PERCENTILE = 25.0
+#: The links' percentile is only estimated from this many correlations (see
+#: DIVISION_NOISE_FLOOR_MIN_SAMPLES); before that the image evidence is not used.
+DIVISION_IMAGE_MIN_LINKS = 20
+
+
+#: A daughter cut by the lateral (x/y) image border covers at least this fraction of her mother's
+#: footprint in the frame before (the matcher's ``min_overlap_fraction``: less is no overlap).
+#: Pooled over the 2498 GT divisions of every CTC development sequence (silver-truth detections
+#: where the dataset has them, GT masks otherwise), the 17 daughters touching the border in x or
+#: y all overlap the mother by 13.5% or more. Not the z faces: a nucleus moving into the stack in
+#: z can appear beside its mother (Fluo-N3DL-TRIC 02 T30, overlap 0). The border-cut "daughters"
+#: of false divisions BFS made on
+#: DIC-C2DH-HeLa (01 T58, T74, T83; 02 T25) and Fluo-N2DL-HeLa (01 T63; 02 T9, T21) overlap her
+#: by at most 1.1%: cells entering the field beside a mother, most of them one frame before her
+#: real division.
+DAUGHTER_ENTERING_OVERLAP_MAX = 0.05
+
+
+def daughter_enters_field(mother: Nucleus, daughter: Nucleus, prev_mask, curr_mask) -> bool:
+    """True when ``daughter`` is cut by the x/y image border and covers none of ``mother``'s previous footprint.
+
+    See DAUGHTER_ENTERING_OVERLAP_MAX. ``prev_mask``/``curr_mask`` are the label images of the
+    mother's frame and the daughter's, dense or as ``SparseLabels``.
+    """
+    if not getattr(daughter, "touches_border", False):
+        return False
+    prev, curr = as_sparse(prev_mask), as_sparse(curr_mask)
+    own = curr.idx[curr.labels == daughter.label_id]
+    size = int(own.size)
+    if not size:
+        return False
+    y, x = np.unravel_index(own, curr.shape)[-2:]
+    if not ((y == 0) | (y == curr.shape[-2] - 1) | (x == 0) | (x == curr.shape[-1] - 1)).any():
+        return False
+    under, _ = overlap_pairs(prev.idx, prev.labels, own, own, np)
+    inside = int(np.count_nonzero(under == mother.label_id))
+    return inside < DAUGHTER_ENTERING_OVERLAP_MAX * size
+
+
+def footprint_values(mask: np.ndarray, image: np.ndarray) -> np.ndarray:
+    """``image`` on ``mask``'s foreground, in its own dtype and C order: the half of a footprint
+    correlation that a frame contributes as the EARLIER frame (see ``footprint_correlations``).
+
+    Kept instead of the frame itself, so a tracker that has read the next frame's image no longer
+    needs this one's: on the lattice series the foreground is ~6% of a 1.4 GB frame.
+    """
+    return np.asarray(image).reshape(mask.shape)[mask > 0]
+
+
+def _correlations_from_sums(n, sa, sb, saa, sbb, sab) -> dict[int, float]:
+    """Pearson r per label from its voxel count and the five float64 sums (index = label)."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        cov = sab - sa * sb / n
+        var = (saa - sa * sa / n) * (sbb - sb * sb / n)
+        r = cov / np.sqrt(var)
+    return {int(lab): float(r[lab]) for lab in np.flatnonzero(n > 1) if np.isfinite(r[lab]) and var[lab] > 0}
+
+
+def footprint_correlations_from_values(prev_mask, prev_values: np.ndarray, curr_values: np.ndarray) -> dict[int, float]:
+    """``footprint_correlations`` from both images on ``prev_mask``'s foreground (dense or ``SparseLabels``).
+
+    ``prev_values`` is ``footprint_values(prev_mask, prev_image)`` and ``curr_values`` the next
+    frame's image at the same voxels, in the same order.
+    """
+    labels = as_sparse(prev_mask).labels.astype(np.int64)
+    if not labels.size:
+        return {}
+    # Select, then widen: casting the whole frame to float64 first costs 8 bytes a voxel of the
+    # full volume (11 GB for a lattice frame) for the same values in the same order.
+    a = np.asarray(prev_values).astype(np.float64)
+    b = np.asarray(curr_values).astype(np.float64)
+    size = int(labels.max()) + 1
+    n = np.bincount(labels, minlength=size).astype(np.float64)
+    sa, sb = np.bincount(labels, a, size), np.bincount(labels, b, size)
+    saa, sbb, sab = np.bincount(labels, a * a, size), np.bincount(labels, b * b, size), np.bincount(labels, a * b, size)
+    return _correlations_from_sums(n, sa, sb, saa, sbb, sab)
+
+
+#: float64 represents every integer below this exactly, so a sum of integer-valued terms whose
+#: every partial sum stays below it is the exact integer whatever order it is added in.
+_EXACT_FLOAT64_INT = 2**53
+
+
+def footprint_correlations_on_device(labels, a, b, xp) -> dict[int, float] | None:
+    """``footprint_correlations`` from device arrays of the footprint voxels, or None when not exact.
+
+    ``labels``, ``a``, ``b``: the earlier frame's label, and both frames' intensity, of every
+    foreground voxel of the earlier frame. The GPU's bincount adds in no fixed order, so it
+    only stands in for the CPU's sequential sums when both are exact: integer intensities
+    whose largest possible partial sum -- a label's voxel count times the largest squared
+    magnitude -- is below 2**53. Otherwise (float images, or sums that large) returns None
+    and the caller computes on the CPU.
+    """
+    if not labels.size:
+        return {}
+    if a.dtype.kind not in "ui" or b.dtype.kind not in "ui":
+        return None
+    labels = labels.astype(xp.int64)
+    size = int(labels.max()) + 1
+    counts = xp.bincount(labels, minlength=size)
+    peak = max(int(xp.abs(a.astype(xp.int64)).max()), int(xp.abs(b.astype(xp.int64)).max()))
+    if int(counts.max()) * peak * peak >= _EXACT_FLOAT64_INT:
+        return None
+    a64, b64 = a.astype(xp.float64), b.astype(xp.float64)
+    # One product at a time: building the three squares/cross products up front held three more
+    # float64 copies of the footprint (the image evidence's device peak, 3.7 GB on a lattice frame).
+    sums = [xp.bincount(labels, a64, size), xp.bincount(labels, b64, size)]
+    for x, y in ((a64, a64), (b64, b64), (a64, b64)):
+        product = x * y
+        sums.append(xp.bincount(labels, product, size))
+        del product
+
+    def host(x):
+        return x.get() if hasattr(x, "get") else np.asarray(x)
+
+    return _correlations_from_sums(host(counts).astype(np.float64), *(host(x) for x in sums))
+
+
+def footprint_correlations(prev_mask: np.ndarray, prev_image: np.ndarray, curr_image: np.ndarray) -> dict[int, float]:
+    """Pearson r, per label of ``prev_mask``, between the two images over that label's footprint.
+
+    Labels whose footprint is flat in either image (r undefined) are left out.
+    """
+    return footprint_correlations_from_values(
+        prev_mask, footprint_values(prev_mask, prev_image), footprint_values(prev_mask, curr_image)
+    )
+
+
+def image_refutes_division(
+    parent: Nucleus,
+    daughters: tuple[Nucleus, Nucleus],
+    tracks_dict: dict[int, list[Nucleus]],
+    parent_r: dict[int, float],
+    link_r: list[float],
+    condensation_window: int = DIVISION_CONDENSATION_WINDOW,
+) -> bool:
+    """True when the image says ``parent`` continued rather than divided; see DIVISION_WEAK_DROP.
+
+    ``parent_r`` maps the parent frame's labels to their footprint correlation with the next
+    frame (``footprint_correlations``), ``link_r`` holds the same correlation for the series'
+    continuation links so far. Without enough of either there is no image evidence: False.
+    """
+    r = parent_r.get(parent.label_id)
+    if r is None or len(link_r) < DIVISION_IMAGE_MIN_LINKS:
+        return False
+    history = [
+        n
+        for n in tracks_dict.get(parent.track_id, ())
+        if parent.timepoint - condensation_window < n.timepoint <= parent.timepoint
+    ]
+    peak = max([parent.area, *(n.area for n in history)])
+    if not peak or 1.0 - max(d.area for d in daughters) / peak >= DIVISION_WEAK_DROP:
+        return False
+    return r >= float(np.percentile(link_r, DIVISION_IMAGE_LINK_PERCENTILE))
+
+
+def _signal_above_background(n: Nucleus) -> float | None:
+    """Integrated intensity above the frame's background, None without intensity data or when not positive."""
+    if n.intensity_mean is None or n.intensity_background is None:
+        return None
+    signal = n.area * (n.intensity_mean - n.intensity_background)
+    return signal if signal > 0 else None
+
+
+def _division_geometry(mother: Nucleus, cont: Nucleus, newborn: Nucleus, z_scale: float) -> tuple[float, float]:
+    """``(centring, along)`` of a candidate division: how far the daughters' midpoint lies
+    from ``mother`` (z-scaled pixels), and where ``mother`` projects onto the axis from
+    ``cont`` (0) to ``newborn`` (1)."""
+    mid = (np.asarray(cont.centroid, dtype=float) + np.asarray(newborn.centroid, dtype=float)) / 2
+    off = mid - np.asarray(mother.centroid, dtype=float)
+    off[0] *= z_scale
+    axis = np.asarray(newborn.centroid, dtype=float) - np.asarray(cont.centroid, dtype=float)
+    to_mother = np.asarray(mother.centroid, dtype=float) - np.asarray(cont.centroid, dtype=float)
+    axis[0] *= z_scale
+    to_mother[0] *= z_scale
+    length2 = float(np.dot(axis, axis))
+    along = float(np.dot(to_mother, axis)) / length2 if length2 > 0 else 0.0
+    return float(np.sqrt(np.dot(off, off))), along
+
+
+def _relink_chains(
+    newborn: Nucleus,
+    continuations: list[Nucleus],
+    prev_by_track: dict,
+    link_cost: Callable[[Nucleus, Nucleus], float | None],
+    reach: float,
+    margin: float,
+    depth: int,
+    separation: Callable[[Nucleus, Nucleus], float],
+    near: Callable[[Nucleus, float], list[Nucleus]] | None = None,
+) -> Iterator[tuple[tuple[Nucleus, Nucleus], ...]]:
+    """Every chain of at most ``depth`` neighbours whose links can move along to explain ``newborn``.
+
+    A chain ``((held_1, n_1), ..., (held_k, n_k))`` reads: ``n_1`` takes ``newborn`` in place of
+    ``held_1``, ``n_2`` takes ``held_1`` in place of ``held_2``, ..., and ``held_k`` is freed. Each
+    neighbour must be undivided and within ``reach`` of the nucleus it takes, every link it takes
+    one ``link_cost`` accepts, and the moved links may cost at most ``margin`` more in total than
+    the ones they replace. Chains are yielded shortest first, a chain before the ones it extends.
+    ``near(target, reach)``, when given, lists (in their order) the continuations whose neighbour
+    may be within ``reach`` of ``target``, a superset of those ``separation`` accepts.
+    """
+    frontier: list[tuple[tuple[tuple[Nucleus, Nucleus], ...], Nucleus, float]] = [((), newborn, 0.0)]
+    for _ in range(depth):
+        grown = []
+        for chain, target, extra in frontier:
+            moved = {id(newborn), *(id(n) for link in chain for n in link)}
+            for held in continuations if near is None else near(target, reach):
+                neighbour = prev_by_track.get(held.track_id)
+                if (
+                    neighbour is None
+                    or id(held) in moved
+                    or id(neighbour) in moved
+                    or neighbour.children_ids
+                    or separation(target, neighbour) > reach
+                ):
+                    continue
+                new_cost, held_cost = link_cost(neighbour, target), link_cost(neighbour, held)
+                if new_cost is None or held_cost is None or extra + new_cost - held_cost > margin:
+                    continue
+                link = (*chain, (held, neighbour))
+                yield link
+                grown.append((link, held, extra + new_cost - held_cost))
+        frontier = grown
 
 
 def detect_division_by_splitting(
@@ -346,6 +906,18 @@ def detect_division_by_splitting(
     conservation_min: float = 0.60,
     conservation_max: float = 1.40,
     daughter_balance_min: float = DIVISION_DAUGHTER_BALANCE_MIN,
+    sister_ratio_max: float = DIVISION_SISTER_RATIO_MAX,
+    condensation_window: int = DIVISION_CONDENSATION_WINDOW,
+    centring_max_radii: float = DIVISION_CENTRING_MAX_RADII,
+    between_min: float = DIVISION_BETWEEN_MIN,
+    link_cost: Callable[[Nucleus, Nucleus], float | None] | None = None,
+    relink_margin: float = DIVISION_RELINK_COST_MARGIN,
+    relink_depth: int = DIVISION_RELINK_DEPTH,
+    division_refuted: Callable[[Nucleus, Nucleus, Nucleus], bool] | None = None,
+    signal_ratios: list[float] | None = None,
+    next_nuclei: list[Nucleus] | None = None,
+    reappears: Callable[[Nucleus, Nucleus], bool] | None = None,
+    earlier_losses: EarlierLosses | None = None,
 ) -> int:
     """Rewire divisions that the assignment step split into a continuation + a new track.
 
@@ -375,13 +947,40 @@ def detect_division_by_splitting(
       continuing track loses more than 30% in only 0.6% of 38,107 frame pairs;
     * the two pieces together conserve it (``conservation_min``..``conservation_max``
       of the parent's previous volume) -- material does not appear or vanish
-      across one 5-minute frame;
-    * the two pieces are comparable in size (``daughter_balance_min``) -- a small piece
-      breaking off an object conserves volume too, but it is not a sister nucleus.
+      across one 5-minute frame. The drop and conservation tests pass against either
+      the parent's last-frame volume or its peak over the last ``condensation_window``
+      frames of its track, because a mother condenses before anaphase and its last
+      frame can hold far less volume than its daughters take away;
+    * the two pieces are within ``sister_ratio_max`` of each other's volume, and the
+      smaller holds at least ``daughter_balance_min`` of the larger -- a small piece
+      breaking off an object conserves volume too, but it is not a sister nucleus;
+    * the daughters' midpoint lies within ``centring_max_radii`` parent radii of where
+      the parent was, and the parent projects onto the segment between them at least
+      ``between_min`` of its length in from either end -- daughters separate on either
+      side of their mother, so a continuation paired with a newborn off to one side is
+      a neighbour, not a division.
 
     Both pieces then become daughter tracks of the parent, which is what the
     caller could not get before: the continuation kept the parent's id, so a
     division read as "parent survived, plus a mystery new track".
+
+    One-to-one assignment can also hand the second daughter to a live NEIGHBOUR whose own
+    next detection is then left over as the newborn. Given ``link_cost`` (the assignment
+    step's own link cost, None for a link it would refuse), a newborn is also explained
+    as that neighbour's continuation when the neighbour's link to it is at most
+    ``relink_margin`` worse than the link it holds; the nucleus the neighbour held is then
+    tested, under exactly the same gates, as the second daughter of a mother that kept
+    only one. Every explanation of every newborn competes in one best-centred-first pass.
+
+    The neighbour's own next detection can also be MISSING, so no newborn is left over: the
+    neighbour then jumps onto the daughter. Given the frame after this one (``next_nuclei``)
+    and the gap-closing test (``reappears``), a neighbour whose detection comes back there --
+    nearer to where it was than the nucleus it jumped to, and nearer to it than to anything in
+    this frame -- ends here for gap closing to relink, and the nucleus it held is tested under
+    the same gates as the second daughter of a mother that kept only one.
+
+    ``division_refuted(parent, cont, newborn)``, when given, vetoes a division that passed every
+    gate above on image evidence (``image_refutes_division``).
 
     Returns the number of divisions rewired.
     """
@@ -414,7 +1013,7 @@ def detect_division_by_splitting(
             len(_single),
             len(_no_parent) - len(_single),
         )
-    if not newborns:
+    if not newborns and not (next_nuclei and reappears is not None):
         return 0
 
     def _volume_um3(n: Nucleus) -> float:
@@ -425,14 +1024,6 @@ def detect_division_by_splitting(
         d = np.asarray(a.centroid, dtype=float) - np.asarray(b.centroid, dtype=float)
         d[0] *= z_scale
         return float(np.sqrt(np.dot(d, d)))
-
-    rewired = 0
-    claimed_parents: set[int] = set()
-    # A continuation that has already been rewired carries a BRAND-NEW track id,
-    # so looking it up in prev_by_track raises. Skip those outright rather than
-    # relying on .get(), which would silently treat them as eligible again.
-    rewired_continuations: set[int] = set()
-    next_track_id = next_track_id_container[0]
 
     # "One nucleus or two fused ones" is a question about THIS frame, so scale the ceiling
     # by the frame's own median rather than trusting an absolute number. Falls back to the
@@ -450,8 +1041,330 @@ def detect_division_by_splitting(
         else parent_volume_max_um3
     )
 
+    gate = search_radius * daughter_distance_factor
+
+    # Every newborn (and every nucleus a relink frees) is tested against the continuations, but
+    # only one whose PARENT lies within the distance gate can pass (see _division). The parents
+    # are indexed once, and each test visits the continuations a KD-tree finds within reach -- a
+    # superset (by a relative 1e-9) of those _separation puts within it -- in their original
+    # order, so the candidates and their order are those of the full scan: 1,000 newborns
+    # against 7,000 continuations was 2 s a frame on a tiled Fluo-N3DH-CE series.
+    def _scaled(n: Nucleus) -> np.ndarray:
+        q = np.array(n.centroid, dtype=float)
+        q[0] *= z_scale
+        return q
+
+    parent_points = np.array([prev_by_track[n.track_id].centroid for n in continuations], dtype=float).reshape(-1, 3)
+    parent_points[:, 0] *= z_scale
+    parent_tree = cKDTree(parent_points)
+
+    def _continuations_near(n: Nucleus, radius: float) -> list[Nucleus]:
+        found = parent_tree.query_ball_point(_scaled(n), radius * (1 + 1e-9) + 1e-9)
+        return [continuations[k] for k in sorted(found)]
+
+    # Stamped markers (see plausibility_gates.detections_are_markers) all have the stamp's
+    # volume: a marker mother and her marker daughters are the same size, so a continuing
+    # daughter "loses" nothing (drop 0 < drop_min) and the pair "conserves" 2.0x, and the
+    # volume gates below refuse every marker division by construction. Position is the only
+    # evidence a marker carries, so marker divisions are judged on geometry alone (see the
+    # MARKER_* constants), and ranked by how close the sisters are.
+    markers = detections_are_markers([n.area for n in prev_nuclei + curr_nuclei])
+    nearest: dict[int, int] = {}
+    marker_spacing = 0.0
+    if markers and len(curr_nuclei) > 1:
+        points = np.array([n.centroid for n in curr_nuclei], dtype=float)
+        points[:, 0] *= z_scale
+        gaps, idx = cKDTree(points).query(points, 2)
+        nearest = {id(n): id(curr_nuclei[j]) for n, j in zip(curr_nuclei, idx[:, 1], strict=True)}
+        marker_spacing = float(np.median(gaps[:, 1]))
+
+    # This frame's own volume noise: how much continuing nuclei lose between frames, away
+    # from the edge of the imaged volume (a nucleus leaving it "loses" volume it still has).
+    _losses = _continuation_losses(continuations, prev_by_track)
+    if len(_losses) < DIVISION_NOISE_FLOOR_MIN_SAMPLES:
+        _losses += (earlier_losses or _earlier_losses)(tracks_dict, curr_nuclei[0].timepoint)
+    # This acquisition's frame-to-frame signal noise, accumulated over the series in the
+    # caller's ``signal_ratios``; see DIVISION_SIGNAL_CEILING_PERCENTILE.
+    signal_ceiling: float | None = None
+    if signal_ratios is not None:
+        for n in continuations:
+            s_prev, s_curr = _signal_above_background(prev_by_track[n.track_id]), _signal_above_background(n)
+            if s_prev and s_curr:
+                signal_ratios.append(s_curr / s_prev)
+        signal_ceiling = _division_signal_ceiling(signal_ratios)
+    # Below ``drop_min`` the frame is "quiet" and the fallback gates exist; see
+    # DIVISION_QUIET_CONSERVATION_MAX.
+    quiet_floor: float | None = None
+    if len(_losses) >= DIVISION_NOISE_FLOOR_MIN_SAMPLES:
+        floor = max(0.0, float(np.percentile(_losses, DIVISION_NOISE_FLOOR_PERCENTILE)))
+        quiet_floor = floor if floor < drop_min else None
+
+    def _division(newborn: Nucleus, cont: Nucleus, parent: Nucleus) -> tuple[int, float, str | None]:
+        """``(tier, centring, None)`` when ``parent -> {cont, newborn}`` passes every gate, else ``(0, distance, why)``.
+
+        Tier 0 passed the strict volume gates; tier 1 only the quiet-frame ones (a continuing
+        daughter that lost more than this frame's own noise floor, daughters summing to at
+        most ``DIVISION_QUIET_CONSERVATION_MAX``), resolved after every tier-0 candidate.
+        Tier 2 failed on size (volume or sister ratio) but has textbook geometry
+        (DIVISION_GEOMETRY_ONLY_*), resolved last.
+        A refusal carries a real distance so the log below can rank refusals by how
+        plausible the candidate was.
+
+        ``centring`` is in parent radii, the unit of the gate that bounds it, so mothers of
+        different sizes compete on equal terms: ranked in pixels, a small neighbour a
+        fraction of its own radius off-centre beat the real mother (Fluo-N2DH-SIM+ 02).
+        """
+        sep_dbg = _separation(newborn, parent)
+        # Identify the candidate PHYSICALLY, not by track id. `compact_track_ids`
+        # renumbers every surviving track before the JSON is written, so a live log id
+        # and a JSON id are different namespaces; cross-referencing them is unsound,
+        # and doing it is exactly what made the true parent look absent from this
+        # list. Its volume and its distance to the newborn name the object itself.
+        tag = f"{cont.track_id}@{sep_dbg:.0f}v/p{_volume_um3(parent):.0f}"
+        if parent.children_ids:
+            return 0, sep_dbg, f"{tag}:parent-already-divided"
+        if not parent.area or parent.area <= 0 or not cont.area or not newborn.area:
+            return 0, sep_dbg, f"{tag}:zero-area"
+
+        parent_um3 = _volume_um3(parent)
+        # Skip the ceiling only when the caller supplied no physical volume;
+        # never silently treat an over-merge as a dividing nucleus.
+        if parent_um3 > 0 and parent_um3 >= parent_ceiling_um3:
+            return 0, sep_dbg, f"{tag}:ceiling({parent_um3:.0f}>={parent_ceiling_um3:.0f})"
+
+        # Distance is measured to where the PARENT was, not between the two
+        # siblings. `search_radius` is a frame-to-frame MOTION limit; by
+        # anaphase the daughters have already pulled apart by more than one
+        # radius, so gating on their separation rejects almost every real
+        # division. Measured over 42 hand-confirmed divisions:
+        #
+        #   sibling <-> sibling        median 100.2 vox, max 120.2  ->  2/42 inside 1x radius
+        #   daughter <-> parent(t-1)   median  57.2 vox, max  67.3  -> 40/42 inside 1x radius
+        #
+        # Both daughters must be within reach of the parent's last position,
+        # which is what conservation of position actually implies.
+        if sep_dbg > gate or _separation(cont, parent) > gate:
+            return 0, sep_dbg, f"{tag}:distance(newborn={sep_dbg:.0f},cont={_separation(cont, parent):.0f}>{gate:.0f})"
+
+        if markers:
+            separation = _separation(cont, newborn)
+            if nearest.get(id(cont)) != id(newborn) and nearest.get(id(newborn)) != id(cont):
+                return 0, sep_dbg, f"{tag}:not-adjacent(neither sister is the other's nearest neighbour)"
+            if separation > marker_spacing:
+                return 0, sep_dbg, f"{tag}:sisters-apart({separation:.0f}>spacing {marker_spacing:.0f})"
+            departed = min(_separation(cont, parent), _separation(newborn, parent))
+            if departed < MARKER_DAUGHTER_DEPARTURE_MIN * separation / 2:
+                return (
+                    0,
+                    sep_dbg,
+                    f"{tag}:mother-not-left({departed:.1f}<{MARKER_DAUGHTER_DEPARTURE_MIN}x{separation / 2:.0f})",
+                )
+            centring, _ = _division_geometry(parent, cont, newborn, z_scale)
+            if centring > MARKER_CENTRING_MAX_HALF_SEPARATIONS * separation / 2:
+                return (
+                    0,
+                    sep_dbg,
+                    f"{tag}:off-centre({centring:.0f}>{MARKER_CENTRING_MAX_HALF_SEPARATIONS}x{separation / 2:.0f})",
+                )
+            return 0, separation, None
+
+        # Test the volume against the last frame AND against the pre-condensation peak:
+        # a mother that compacted before anaphase fails the first, a parent that is
+        # not condensing gives the same answer to both.
+        history = [
+            n
+            for n in tracks_dict.get(parent.track_id, ())
+            if parent.timepoint - condensation_window < n.timepoint <= parent.timepoint and n.area
+        ]
+        peak = max(history, key=lambda n: n.area, default=parent)
+        if (excess := _exceeds_signal_ceiling([parent, *history], (cont, newborn), signal_ceiling)) is not None:
+            return 0, sep_dbg, f"{tag}:signal({excess:.2f}>{signal_ceiling:.2f}x the mother's)"
+        # A newborn cut by the edge of the imaged volume shows only part of itself: its
+        # measured volume is a lower bound, so a test it can fail only by being too SMALL
+        # is no evidence against the division -- the conservation floor, and the sister
+        # ratio when the newborn is the smaller sister. The one missed division on CTC
+        # Fluo-N3DH-SIM+ 01 has a 5 um3 sliver of a daughter at the y face beside its
+        # 73 um3 sister.
+        clipped = bool(getattr(newborn, "touches_border", False))
+        reference_area = None
+        reference = parent
+        tier = 0
+        for ref, ref_nucleus in sorted({parent.area: parent, peak.area: peak}.items(), key=lambda r: r[0]):
+            drop = (ref - cont.area) / ref
+            conservation = (cont.area + newborn.area) / ref
+            if drop > drop_max or not (clipped or conservation_min <= conservation):
+                continue
+            if drop >= drop_min and conservation <= conservation_max:
+                reference_area, reference, tier = ref, ref_nucleus, 0
+                break
+            if (
+                reference_area is None
+                and quiet_floor is not None
+                and drop > quiet_floor
+                and conservation <= DIVISION_QUIET_CONSERVATION_MAX
+            ):
+                reference_area, reference, tier = ref, ref_nucleus, 1
+        if reference_area is None:
+            # Chromatin compacts at division, so the daughters of a flat G2 nucleus can
+            # cover far less than ``conservation_min`` of its area, yet they still carry
+            # all of its DNA: when the daughters are too SMALL for the mother's area, test
+            # the same drop/conservation gates on the signal above background. Measured
+            # on CTC Fluo-N2DL-HeLa (silver-truth detections, 301 GT divisions): the
+            # daughters cover < 0.6 of the mother's area in 15, while their summed signal
+            # conserves hers at a median 1.02-1.04 (p5 0.92) and lies in 0.6-1.6 for 14 of
+            # the 15. Against the mother's LAST frame only: DNA content does not condense,
+            # so the peak window the area test needs adds nothing but segmentation noise
+            # (on PhC-C2DL-PSC 01 it let a merged-looking peak explain 2 false divisions).
+            # No signal (no image, or objects darker than the background, as in
+            # brightfield) leaves the area answer standing.
+            #
+            # The same holds when the mother's own history BRACKETS her daughters: they
+            # cover more than ``conservation_max`` of her condensed last frame and less than
+            # ``conservation_min`` of her peak, so no area reference fits and the size of
+            # the condensation is the only reason. Across every CTC development sequence
+            # with divisions (2353 true divisions, 6536 GT-derived false candidates) the
+            # bracket occurs in 7 true divisions and 1 false candidate (off-centre, signal
+            # 2.55x). The 4 on Fluo-N2DL-HeLa conserve the mother's signal at 0.76-1.05;
+            # the 3 on Fluo-N3DH-CE do not (1.8-2.4x) and stay refused.
+            #
+            # Planar nuclei only. Every case above is 2D, where a flat G2 nucleus spreads its
+            # DNA over an area its compact daughters do not cover. In 3D a nucleus that loses
+            # most of its volume in one frame is a prometaphase nucleus fragmenting, and its
+            # pieces carry its DNA too: on the lattice H2B series this admitted fragments of
+            # two such nuclei as daughters (T225, T286).
+            daughters = cont.area + newborn.area
+            bracketed = daughters / parent.area > conservation_max and daughters / peak.area < conservation_min
+            s_ref, s_cont, s_new = (_signal_above_background(n) for n in (parent, cont, newborn))
+            if (
+                parent.planar
+                and s_ref
+                and s_cont
+                and s_new
+                and (daughters / parent.area < conservation_min or bracketed)
+            ):
+                s_drop = (s_ref - s_cont) / s_ref
+                s_conservation = (s_cont + s_new) / s_ref
+                if drop_min <= s_drop <= drop_max and conservation_min <= s_conservation <= conservation_max:
+                    reference_area, reference = parent.area, parent
+
+        def _geometry_only() -> tuple[int, float, None] | None:
+            """Tier 2 when the sizes failed but the geometry is textbook; see DIVISION_GEOMETRY_ONLY_*.
+
+            Measured at the mother's last position and in her last-frame radius, the direct
+            evidence, not the pre-condensation peak the size gates may reach back to.
+
+            Planar nuclei only: every division it was measured to rescue is 2D (6 on
+            Fluo-N2DH-SIM+, 2 on Fluo-N2DL-HeLa), and on the 3D CTC sequences it never had a
+            candidate. On the lattice H2B series it accepted 8 divisions none of which is a
+            confirmed one it alone found, among them a prophase nucleus fragmenting at T171
+            (1434 um3, 1.62x the frame median): a condensing nucleus that segments into two
+            pieces is centred on itself by construction.
+            """
+            if not parent.planar:
+                return None
+            for ref in sorted({parent.area, peak.area}):
+                if (ref - cont.area) / ref > drop_max or (cont.area + newborn.area) / ref > conservation_max:
+                    continue
+                centring, along = _division_geometry(parent, cont, newborn, z_scale)
+                radius = equivalent_radius(parent.area, parent.planar, max(z_scale, 1e-12))
+                if (
+                    centring <= DIVISION_GEOMETRY_ONLY_CENTRING_MAX_RADII * radius
+                    and min(along, 1.0 - along) >= DIVISION_GEOMETRY_ONLY_BETWEEN_MIN
+                    and min(_separation(cont, parent), _separation(newborn, parent))
+                    >= DIVISION_GEOMETRY_ONLY_DEPARTURE_MIN * radius
+                ):
+                    return 2, centring / radius, None
+                return None
+            return None
+
+        if reference_area is None:
+            if (g := _geometry_only()) is not None:
+                return g
+            return (
+                0,
+                sep_dbg,
+                f"{tag}:volume(drop={drop:.2f} not {drop_min}-{drop_max} or "
+                f"conservation={conservation:.2f} not {conservation_min}-{conservation_max})",
+            )
+
+        # A small piece breaking off an object conserves volume too, but it is not a sister
+        # nucleus. Like the sister ratio below, it is no evidence against a clipped newborn
+        # that is only small because the edge of the volume cut it.
+        small_clipped = clipped and newborn.area < cont.area
+        balance = min(cont.area, newborn.area) / max(cont.area, newborn.area)
+        if balance < daughter_balance_min and not small_clipped:
+            if (g := _geometry_only()) is not None:
+                return g
+            return 0, sep_dbg, f"{tag}:balance({balance:.2f}<{daughter_balance_min:.2f})"
+        # Sisters are similar in size: a full-size continuation beside a half-size
+        # newborn is a neighbour that jittered, not a division.
+        sisters = max(cont.area, newborn.area) / max(min(cont.area, newborn.area), 1)
+        if sisters > sister_ratio_max and not small_clipped:
+            if (g := _geometry_only()) is not None:
+                return g
+            return 0, sep_dbg, f"{tag}:sisters({sisters:.2f}>{sister_ratio_max})"
+        # Daughters sit on either side of where the mother was, so the true mother is
+        # the one the pair is centred on. Nearest-to-the-newborn picks a neighbour
+        # whenever one sits closer than the mother (measured on Fluo-N3DH-CE).
+        # Radius of the parent, in the same z-scaled pixel units as the centroids, at her
+        # PRE-CONDENSATION size (her peak over the last ``condensation_window`` frames),
+        # whichever volume the gates above used. A mitotic mother rounds up and shrinks in
+        # her last frame, but her daughters separate over her full extent, and the centring
+        # limit was measured in that radius: across the CTC
+        # development sequences 98.6% of 2353 true divisions centre within 1.0 peak radius but
+        # only 96.2% within 1.0 last-frame radius (Fluo-N2DL-HeLa 97.0% vs 90.4%, where 4 of
+        # 01's 6 missed divisions were refused as off-centre by a condensed mother's radius).
+        parent_radius = equivalent_radius(peak.area, parent.planar, max(z_scale, 1e-12))
+        # "Where the mother was" is her last position or, when the volume gates had to
+        # reach back to her peak because she rounded up in her last frame, her position
+        # in that peak frame. A rounded mitotic cell's last outline can sit on one
+        # daughter. On the CTC 2D development sequences (silver-truth detections), 20 of
+        # the 199 true divisions whose volume passed only against the peak failed
+        # centring/between at the mother's last position and 5 at either position
+        # (BF-C2DL-HSC 02: 9 of 52 -> 1); a neighbour left unexplained this way was then
+        # claimed by a non-dividing cell under the quiet-frame gates. Planar nuclei only:
+        # the 3D gates were fitted at the last position, and on Fluo-N3DH-CE the peak
+        # position admitted 4-6 more false divisions per sequence (OP_CLB -0.003).
+        positions = [parent] if reference is parent or not parent.planar else [parent, reference]
+        why_geometry = ""
+        best: float | None = None
+        for mother in positions:
+            centring, along = _division_geometry(mother, cont, newborn, z_scale)
+            if centring > centring_max_radii * parent_radius:
+                why_geometry = (
+                    why_geometry or f"{tag}:off-centre({centring:.0f}>{centring_max_radii}x{parent_radius:.0f})"
+                )
+                continue
+            # ...and ON EITHER SIDE of it: the mother projects onto the segment between the
+            # two daughters, not beyond one end. Centring alone passes a continuation that
+            # stayed where the mother was beside a neighbour's daughter half a radius away.
+            if min(along, 1.0 - along) < between_min:
+                why_geometry = why_geometry or f"{tag}:not-between(mother at {along:.2f} of the daughter axis)"
+                continue
+            best = centring if best is None else min(best, centring)
+        if best is None:
+            return 0, sep_dbg, why_geometry
+        if division_refuted is not None and division_refuted(parent, cont, newborn):
+            return 0, sep_dbg, f"{tag}:refuted(a daughter entering the field, or the image)"
+        return tier, best / parent_radius, None
+
+    rewired = 0
+    next_track_id = next_track_id_container[0]
+
+    # (tier, centring, (daughter, continuation, parent), relink). ``relink`` is None when the
+    # daughter is the newborn itself, else (newborn, chain), the chain of (held, neighbour)
+    # links that frees the daughter (see _relink_chains) -- (None, neighbour) when the
+    # neighbour's own detection is missing: see the passes below.
+    candidates: list[
+        tuple[
+            int,
+            float,
+            tuple[Nucleus, Nucleus, Nucleus],
+            tuple[Nucleus, tuple[tuple[Nucleus, Nucleus], ...]] | tuple[None, Nucleus] | None,
+        ]
+    ] = []
     for newborn in newborns:
-        best: tuple[float, Nucleus, Nucleus] | None = None
+        found = False
         # Why each candidate parent was refused. Three rounds of offline arithmetic on
         # finished output failed to predict what this loop actually does during a run --
         # cases that pass every gate when replayed on the final JSON are still not rewired
@@ -464,100 +1377,208 @@ def detect_division_by_splitting(
         # parent whose refusal is the answer. Sort ascending so the nearest candidates,
         # the only plausible parents, are the ones that survive the cut.
         refused: list[tuple[float, str]] = []
-        for cont in continuations:
-            # The parent lookup and the separation come FIRST, before any gate, so every
-            # refusal carries a real distance. The previous version gave the two earliest
-            # exits sep=inf, which sorted them last and straight into the truncation --
-            # so a candidate refused as already-rewired was indistinguishable from one
-            # that was never a candidate at all. That is the state this investigation
-            # most needs to see, and it was the one state the log could not show.
+        # The refusal log lists far candidates too, so a DEBUG run scans them all.
+        for cont in continuations if logger.isEnabledFor(logging.DEBUG) else _continuations_near(newborn, gate):
             parent = prev_by_track.get(cont.track_id)
             if parent is None:
                 refused.append((float("inf"), f"track {cont.track_id}:no-parent-in-prev-frame"))
                 continue
-            sep_dbg = _separation(newborn, parent)
-            # Identify the candidate PHYSICALLY, not by track id. `compact_track_ids`
-            # renumbers every surviving track before the JSON is written, so a live log id
-            # and a JSON id are different namespaces; cross-referencing them is unsound,
-            # and doing it is exactly what made the true parent look absent from this
-            # list. Its volume and its distance to the newborn name the object itself.
-            tag = f"{cont.track_id}@{sep_dbg:.0f}v/p{_volume_um3(parent):.0f}"
-            if id(cont) in rewired_continuations:
-                refused.append((sep_dbg, f"{tag}:continuation-already-rewired"))
+            tier, score, why = _division(newborn, cont, parent)
+            if why is not None:
+                refused.append((score, why))
                 continue
-            if parent.track_id in claimed_parents:
-                refused.append((sep_dbg, f"{tag}:parent-already-claimed"))
-                continue
-            if parent.children_ids:
-                refused.append((sep_dbg, f"{tag}:parent-already-divided"))
-                continue
-            if not parent.area or parent.area <= 0 or not cont.area or not newborn.area:
-                refused.append((sep_dbg, f"{tag}:zero-area"))
-                continue
+            candidates.append((tier, score, (newborn, cont, parent), None))
+            found = True
 
-            parent_um3 = _volume_um3(parent)
-            # Skip the ceiling only when the caller supplied no physical volume;
-            # never silently treat an over-merge as a dividing nucleus.
-            if parent_um3 > 0 and parent_um3 >= parent_ceiling_um3:
-                refused.append((sep_dbg, f"{tag}:ceiling({parent_um3:.0f}>={parent_ceiling_um3:.0f})"))
-                continue
+        if not found and refused:
+            logger.debug(
+                "T%s: newborn track %s (%.0f um3) matched no dividing parent -- %s",
+                newborn.timepoint,
+                newborn.track_id,
+                _volume_um3(newborn),
+                "; ".join(m for _, m in sorted(refused, key=lambda r: r[0])[:12]),
+            )
 
-            # Distance is measured to where the PARENT was, not between the two
-            # siblings. `search_radius` is a frame-to-frame MOTION limit; by
-            # anaphase the daughters have already pulled apart by more than one
-            # radius, so gating on their separation rejects almost every real
-            # division. Measured over 42 hand-confirmed divisions:
-            #
-            #   sibling <-> sibling        median 100.2 vox, max 120.2  ->  2/42 inside 1x radius
-            #   daughter <-> parent(t-1)   median  57.2 vox, max  67.3  -> 40/42 inside 1x radius
-            #
-            # Both daughters must be within reach of the parent's last position,
-            # which is what conservation of position actually implies.
-            gate = search_radius * daughter_distance_factor
-            separation = sep_dbg
-            if separation > gate or _separation(cont, parent) > gate:
-                refused.append(
-                    (
-                        sep_dbg,
-                        f"{tag}:distance(newborn={separation:.0f},cont={_separation(cont, parent):.0f}>{gate:.0f})",
-                    )
-                )
-                continue
+    # The daughter the assignment step handed to a NEIGHBOUR. One-to-one assignment
+    # cannot give a mother two nuclei, so when the second daughter sits closer to a live
+    # neighbour than that neighbour's own next detection does, the neighbour takes the
+    # daughter and its real next detection is left over as a newborn. The pass above then
+    # sees only a newborn beside a neighbour that did not divide, and a continuation with
+    # nothing beside it. Measured on Fluo-N3DH-CE: this is the largest single class of
+    # missed divisions (16 of 54 on 02, 15 of 35 on 01). So also explain a newborn as the
+    # neighbour's continuation -- a link the assignment step itself would accept -- which
+    # frees the nucleus the neighbour held to be tested, under exactly the same gates, as
+    # the second daughter of a mother that kept only one.
+    #
+    # The neighbour's own next detection can in turn be held by a SECOND neighbour, whose next
+    # detection is the newborn: a chain of displaced links ending at the daughter
+    # (BF-C2DL-HSC 01 T1623, two sisters circling a dividing cell). Freeing the daughter then
+    # takes an augmenting path of the assignment -- each neighbour moves one link along it --
+    # and the chain is held to the same bound as a single relink: the links it moves may cost
+    # at most ``relink_margin`` more IN TOTAL than the ones they replace. Up to
+    # ``relink_depth`` neighbours; a longer chain only explains nuclei no shorter one claimed.
+    if link_cost is not None:
+        for newborn in newborns:
+            for chain in _relink_chains(
+                newborn,
+                continuations,
+                prev_by_track,
+                link_cost,
+                search_radius,
+                relink_margin,
+                relink_depth,
+                _separation,
+                _continuations_near,
+            ):
+                held = chain[-1][0]
+                for cont in _continuations_near(held, gate):
+                    parent = prev_by_track.get(cont.track_id)
+                    if (
+                        parent is None
+                        or any(parent is n or cont is h for h, n in chain)
+                        or _separation(held, parent) > gate
+                    ):
+                        continue
+                    tier, score, why = _division(held, cont, parent)
+                    if why is None:
+                        candidates.append((tier, score, (held, cont, parent), (newborn, chain)))
 
-            drop = (parent.area - cont.area) / parent.area
-            if not (drop_min <= drop <= drop_max):
-                refused.append((sep_dbg, f"{tag}:drop({drop:.2f} outside {drop_min}-{drop_max})"))
-                continue
-            conservation = (cont.area + newborn.area) / parent.area
-            if not (conservation_min <= conservation <= conservation_max):
-                refused.append(
-                    (
-                        sep_dbg,
-                        f"{tag}:conservation({conservation:.2f} outside {conservation_min}-{conservation_max})",
-                    )
-                )
-                continue
+    # The daughter taken by a neighbour whose own detection is missing in this frame
+    # (DIC-C2DH-HeLa 02 T49: a 136 px jump onto the daughter of a textbook division, the
+    # neighbour back at its old position one frame later). Its evidence is the reappearance,
+    # so there is no newborn and no cost margin to test.
+    if next_nuclei and reappears is not None and link_cost is not None:
+        # Every continuation tests every next-frame nucleus here, so the next frame is indexed
+        # once and each test only visits the nuclei a KD-tree finds within reach, a superset
+        # (by a relative 1e-9) of those _separation puts within it. The tests themselves are
+        # _separation's, on those nuclei in their original order, so the answers are the same
+        # as scanning the whole frame -- which was ~0.5 s a frame on the lattice series.
+        next_points = np.array([n.centroid for n in next_nuclei], dtype=float).reshape(-1, 3)
+        next_points[:, 0] *= z_scale
+        next_tree = cKDTree(next_points)
+        curr_points = np.array([n.centroid for n in curr_nuclei], dtype=float).reshape(-1, 3)
+        curr_points[:, 0] *= z_scale
+        curr_tree = cKDTree(curr_points)
 
-            balance = min(cont.area, newborn.area) / max(cont.area, newborn.area)
-            if balance < daughter_balance_min:
-                refused.append((sep_dbg, f"{tag}:balance({balance:.2f}<{daughter_balance_min})"))
+        def _next_within(n: Nucleus, radius: float) -> list[Nucleus]:
+            found = next_tree.query_ball_point(_scaled(n), radius * (1 + 1e-9) + 1e-9)
+            return [next_nuclei[k] for k in sorted(found)]
+
+        def _nearest_to(neighbour: Nucleus, n: Nucleus) -> bool:
+            """Whether ``neighbour`` is nearer ``n`` than every nucleus of this frame is.
+
+            Only this frame's nuclei within that distance of ``n`` can be as near; the rest are
+            not visited (the same answer as testing all of them).
+            """
+            reach = _separation(neighbour, n)
+            found = curr_tree.query_ball_point(_scaled(n), reach * (1 + 1e-9) + 1e-9)
+            return all(reach < _separation(curr_nuclei[k], n) for k in found)
+
+        for held in continuations:
+            neighbour = prev_by_track.get(held.track_id)
+            if neighbour is None or neighbour.children_ids:
                 continue
-
-            if best is None or separation < best[0]:
-                best = (separation, cont, parent)
-
-        if best is None:
-            if refused:
+            jump = _separation(neighbour, held)
+            # The held nucleus goes on to its own next detection, and the one that comes back
+            # sits nearer to where the neighbour was than to anything in this frame. Without the
+            # first test a slow cell's own next detection, jittering back towards its previous
+            # position, would read as the neighbour reappearing.
+            reach, _ = next_tree.query(_scaled(held), k=1)
+            onward = min(_next_within(held, float(reach)), key=lambda n: _separation(held, n))
+            back = [
+                n
+                for n in _next_within(neighbour, jump)
+                if n is not onward
+                and _separation(neighbour, n) < jump
+                and _nearest_to(neighbour, n)
+                and reappears(neighbour, n)
+            ]
+            if not back:
+                continue
+            held_cost = link_cost(neighbour, held)
+            for cont in _continuations_near(held, gate):
+                parent = prev_by_track.get(cont.track_id)
+                if cont is held or parent is None or parent is neighbour or _separation(held, parent) > gate:
+                    continue
+                # The mother's link to the nucleus must be clearly the better one -- by more than
+                # the margin within which the assignment step is all but indifferent (see
+                # DIVISION_RELINK_COST_MARGIN). A neighbour that merely moved fast beside a
+                # dividing cell, while a new cell appeared where it had been, holds a link about
+                # as good as hers (Fluo-N2DL-HeLa 01 T85: 29 vs 25 px).
+                daughter_cost = link_cost(parent, held)
+                if daughter_cost is None or (held_cost is not None and held_cost - daughter_cost <= relink_margin):
+                    continue
+                tier, score, why = _division(held, cont, parent)
                 logger.debug(
-                    "T%s: newborn track %s (%.0f um3) matched no dividing parent -- %s",
-                    newborn.timepoint,
-                    newborn.track_id,
-                    _volume_um3(newborn),
-                    "; ".join(m for _, m in sorted(refused, key=lambda r: r[0])[:12]),
+                    "T%s: neighbour %s reappears; held %s as daughter of %s: tier %s %s",
+                    held.timepoint,
+                    neighbour.track_id,
+                    held.label_id,
+                    parent.track_id,
+                    tier,
+                    why,
                 )
-            continue
+                if why is None and tier == 0:
+                    candidates.append((tier, score, (held, cont, parent), (None, neighbour)))
 
-        _, cont, parent = best
+    # Resolve every candidate globally, best-centred first, so one newborn's nearest
+    # neighbour cannot claim a parent another newborn fits better. A nucleus takes part in
+    # at most one accepted explanation, whatever its role in it. Every strict (tier-0)
+    # explanation is resolved before any fallback one, so the looser volume gates can only
+    # explain a newborn from nuclei no strict division claimed.
+    touched: set[int] = set()
+    relinked = 0
+
+    def _involved(relink) -> tuple[Nucleus | None, ...]:
+        if relink is None:
+            return ()
+        if relink[0] is None:
+            return relink
+        return (relink[0], *(n for link in relink[1] for n in link))
+
+    def _chain_depth(relink) -> int:
+        return len(relink[1]) if relink is not None and relink[0] is not None else 0
+
+    for tier, _, (daughter, cont, parent), relink in sorted(
+        candidates, key=lambda c: (c[0], _chain_depth(c[3]) > 1, c[1])
+    ):
+        involved = (daughter, cont, parent, *_involved(relink))
+        if any(id(n) in touched for n in involved if n is not None):
+            continue
+        touched.update(id(n) for n in involved if n is not None)
+        if relink is not None and relink[0] is None:
+            # The neighbour ends here (gap closing relinks it where it reappears); the nucleus
+            # it held starts its own track, ready to be a daughter.
+            neighbour = cast("Nucleus", relink[1])
+            track = tracks_dict[neighbour.track_id]
+            track[:] = [n for n in track if n is not daughter]
+            daughter.track_id = next_track_id
+            daughter.track_length = 1
+            tracks_dict[next_track_id] = [daughter]
+            track_history_dict[next_track_id] = [daughter.timepoint]
+            next_track_id += 1
+            relinked += 1
+        elif relink is not None:
+            # The newborn continues the first neighbour's track, the nucleus that neighbour
+            # held continues the next one's, and so on; the nucleus the last neighbour held
+            # takes over the newborn's single-detection track, ready to be a daughter.
+            newborn = cast("Nucleus", relink[0])
+            moves = cast("tuple[tuple[Nucleus, Nucleus], ...]", relink[1])
+            spare_id = newborn.track_id
+            target = newborn
+            for held, neighbour in moves:
+                track = tracks_dict[neighbour.track_id]
+                track[:] = [n for n in track if n is not held] + [target]
+                target.track_id = neighbour.track_id
+                target.track_length = held.track_length
+                target.parent_object_number = neighbour.label_id
+                target.parent_image_number = neighbour.timepoint
+                target = held
+            daughter.track_id = spare_id
+            daughter.track_length = 1
+            tracks_dict[spare_id] = [daughter]
+            track_history_dict[spare_id] = [daughter.timepoint]
+            relinked += 1
         # Detach the continuation from the parent's track -- keeping it there is
         # precisely the bug: the parent track would otherwise run straight through
         # the division into one of its own daughters.
@@ -577,27 +1598,44 @@ def detect_division_by_splitting(
         track_history_dict[next_track_id] = [cont.timepoint]
         next_track_id += 1
 
-        for daughter in (cont, newborn):
-            daughter.parent_id = parent.track_id
-            daughter.parent_object_number = parent.label_id
-            daughter.parent_image_number = parent.timepoint
-            parent.children_ids.append(daughter.track_id)
+        for d in (cont, daughter):
+            d.parent_id = parent.track_id
+            d.parent_object_number = parent.label_id
+            d.parent_image_number = parent.timepoint
+            parent.children_ids.append(d.track_id)
 
-        claimed_parents.add(parent.track_id)
-        rewired_continuations.add(id(cont))
         rewired += 1
         logger.debug(
-            "Division rewired: parent track %s (%.0f um3) -> daughters %s + %s at T%s",
+            "Division rewired: parent track %s (%.0f um3) -> daughters %s + %s at T%s%s%s",
             parent.track_id,
             _volume_um3(parent),
             cont.track_id,
-            newborn.track_id,
+            daughter.track_id,
             cont.timepoint,
+            (
+                ""
+                if relink is None
+                else " after ending the neighbour holding the daughter, which reappears next frame"
+                if relink[0] is None
+                else f" after relinking the newborn along {_chain_depth(relink)} neighbour(s)"
+            ),
+            (
+                f" under the quiet-frame volume gates (noise floor {quiet_floor:.3f})"
+                if tier == 1 and quiet_floor is not None
+                else " on its geometry alone"
+                if tier == 2
+                else ""
+            ),
         )
 
     next_track_id_container[0] = next_track_id
     if rewired:
-        logger.info("Rewired %d division(s) the assignment step had split into continuation + new track", rewired)
+        logger.info(
+            "Rewired %d division(s) the assignment step had split into continuation + new track "
+            "(%d after relinking a newborn to the neighbour holding the daughter)",
+            rewired,
+            relinked,
+        )
     return rewired
 
 

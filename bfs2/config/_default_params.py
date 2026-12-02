@@ -2402,6 +2402,41 @@ DEFAULT_PARAMS = [
         ),
     },
     {
+        "Parameter": "track_appearance_weight",
+        "Value": "0.03",
+        "Stage": "track",
+        "Description": (
+            "Weight of the intensity appearance term: the change in a nucleus's mean and std "
+            "intensity between frames, in units of the frame's spread of those values across nuclei, "
+            "capped at 1. Breaks near-ties the masks cannot (at 0.03 it can only change a link whose "
+            "geometric cost margin is under 0.03); larger weights broke more links than they fixed on "
+            "the CTC training data. Acts only when intensity images are found; 0 disables it."
+        ),
+    },
+    {
+        "Parameter": "track_link_model",
+        "Value": "default",
+        "Stage": "track",
+        "Description": (
+            "Learned scorer that may veto a division the tracking gates admitted: a small gradient-"
+            "boosted tree model over the candidate's geometry, sizes, signal, border contact, track "
+            "history, appearance, link costs and local density, trained on the Cell Tracking Challenge "
+            "ground truth (scripts/train_tracking_scorer.py). It only refuses candidates the gates "
+            "already admit, so it never creates a division. 'default' uses the model shipped with BFS2, a "
+            "path uses that model JSON, 'none' switches it off."
+        ),
+    },
+    {
+        "Parameter": "track_intensity_image_folder",
+        "Value": "",
+        "Stage": "track",
+        "Description": (
+            "Folder of the intensity volumes the masks were segmented from, matched to the masks by "
+            "name (<stem>_cp_masks.tif <- <stem>.tif), for the appearance term. Empty uses the "
+            "project's preprocessed folder for these masks (segmented/<P>_<method> -> preprocessed/<P>)."
+        ),
+    },
+    {
         "Parameter": "track_bead_filter",
         "Value": "false",
         "Stage": "track",
@@ -3106,7 +3141,7 @@ DEFAULT_PARAMS = [
         "Parameter": "track_max_z_step",
         "Value": "5.0",
         "Stage": "track",
-        "Description": "Max Z movement per frame (µm). Converted to voxels using voxel_z_um.",
+        "Description": "Max Z movement per frame (µm). Converted to voxels using voxel_z_um; the gate adds one z-slice for centroid quantisation.",
     },
     {
         "Parameter": "track_dist_weight_in_cost",
@@ -3289,12 +3324,6 @@ DEFAULT_PARAMS = [
         "Description": "Auto-tune tracking GPU slots",
     },
     {"Parameter": "track_workers", "Value": "8", "Stage": "track", "Description": "Worker threads for tracking"},
-    {
-        "Parameter": "track_use_features",
-        "Value": "False",
-        "Stage": "track",
-        "Description": "Use extracted features to refine tracking costs",
-    },
     {
         "Parameter": "track_min_division_separation",
         "Value": "5",

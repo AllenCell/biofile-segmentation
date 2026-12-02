@@ -120,3 +120,55 @@ def test_window_frames_are_not_evicted_before_they_are_committed():
         assert oldest_in_window in tracker.timepoint_masks, (
             f"mask for t={oldest_in_window} evicted while still in the window"
         )
+
+
+class _EveryPoint:
+    """A ``cKDTree`` stand-in whose ball holds every point: gap closing's old whole-frame scan."""
+
+    def __init__(self, points):
+        self.n = len(points)
+
+    def query_ball_point(self, x, r):
+        return list(range(self.n))
+
+
+def _crowd(seed, grid):
+    """Tracks ending at t=0 among a crowd of owned and unowned nuclei at t=2 (integer grid: tied distances)."""
+    import numpy as np
+
+    rng = np.random.default_rng(seed)
+
+    def at():
+        c = rng.integers(0, 25, 3) if grid else rng.uniform(0, 120, 3)
+        return tuple(float(v) for v in c)
+
+    ended = [_N(k, 0, at(), int(rng.integers(300, 1500)), label_id=k) for k in range(1, 80)]
+    tracks = {n.track_id: [n] for n in ended}
+    later = []
+    for k in range(120):
+        owner = int(rng.integers(1000, 1100)) if rng.random() < 0.4 else None
+        n = _N(owner, 2, at(), int(rng.integers(300, 1500)), label_id=500 + k)
+        later.append(n)
+        if owner is not None:
+            tracks.setdefault(owner, []).append(n)
+    return {0: ended, 2: later}, tracks
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("grid", [False, True])
+def test_gap_closing_links_the_same_nuclei_with_the_neighbour_index(monkeypatch, grid):
+    from bfs2.tracking import gap_closing
+
+    for seed in range(10):
+        results = []
+        for tree in (None, _EveryPoint):
+            if tree is not None:
+                monkeypatch.setattr(gap_closing, "cKDTree", tree)
+            timepoint_nuclei, tracks = _crowd(seed, grid)
+            close_gaps_across_skip(
+                0, 2, timepoint_nuclei, tracks, lambda a, b, frames=2: a.area < 1400, 20.0, 40.0, z_scale=1.5
+            )
+            monkeypatch.undo()
+            results.append({tid: [(n.timepoint, n.label_id) for n in ns] for tid, ns in tracks.items()})
+        assert results[0] == results[1]
+        assert sum(len(ns) == 2 for tid, ns in results[0].items() if tid < 1000) > 5, "the scene must close gaps"

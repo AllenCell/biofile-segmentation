@@ -75,6 +75,15 @@ def test_piece_is_merged_into_its_largest_contact_larger_neighbour():
 
 
 @pytest.mark.unit
+def test_a_single_plane_mask_is_merged_not_rejected():
+    """2D masks (the CTC 2D sequences) have two axes; asking for a third raised and the
+    re-track dropped the whole frame."""
+    out, merged, skipped = merge_fragment_labels(_piece_and_parent()[3], {2}, union_max_voxels=10**9, xp=np)
+    assert (merged, skipped) == (1, 0)
+    assert set(np.unique(out)) == {0, 1}
+
+
+@pytest.mark.unit
 def test_union_ceiling_blocks_gluing_a_piece_onto_a_whole_nucleus():
     out, merged, skipped = merge_fragment_labels(_piece_and_parent(), {2}, union_max_voxels=10, xp=np)
     assert (merged, skipped) == (0, 1)
@@ -159,3 +168,34 @@ def test_run_reads_timepoints_longer_than_four_digits(tmp_path):
     summary = run_fragment_correction(tmp_path, tmp_path / "out", voxel_volume_um3=1.0)
     out = tifffile.imread(tmp_path / "out" / "pos_C1_T12345_cp_masks.tif")
     assert 2 not in set(np.unique(out)), summary
+
+
+@pytest.mark.unit
+def test_which_of_two_pieces_fits_the_ceiling_does_not_depend_on_their_labels():
+    """The fixture above with the pieces' labels swapped: the same piece is merged."""
+    mask = np.zeros((4, 16, 16), dtype=np.uint16)
+    mask[:, 4:12, 4:12] = 1
+    mask[:, 4:12, 12:14] = 3  # piece A, now numbered after B
+    mask[:, 4:12, 2:4] = 2  # piece B
+    reference, _, _ = merge_fragment_labels(
+        np.where(mask == 2, 3, np.where(mask == 3, 2, mask)).astype(np.uint16), {2, 3}, union_max_voxels=320, xp=np
+    )
+    out, merged, skipped = merge_fragment_labels(mask, {2, 3}, union_max_voxels=320, xp=np)
+
+    assert (merged, skipped) == (1, 1)
+    assert ((out == 1) == (reference == 1)).all(), "the same piece joins the parent"
+
+
+@pytest.mark.parametrize("left, right", [(1, 3), (3, 1)])
+@pytest.mark.unit
+def test_a_piece_touching_two_neighbours_equally_joins_the_same_one_whatever_their_labels(left, right):
+    """A contact tie used to go to the larger label; it now goes to the neighbour that comes first."""
+    mask = np.zeros((4, 16, 24), dtype=np.uint16)
+    mask[:, 4:12, 2:10] = left
+    mask[:, 4:12, 10:12] = 2  # the piece, touching both over one face
+    mask[:, 4:12, 12:20] = right
+
+    out, merged, _ = merge_fragment_labels(mask, {2}, union_max_voxels=10**9, xp=np)
+
+    assert merged == 1
+    assert (out[:, 4:12, 10:12] == left).all()

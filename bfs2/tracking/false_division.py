@@ -13,6 +13,7 @@ import logging
 import math
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 from .nucleus_tracker import Nucleus
 
@@ -68,6 +69,19 @@ def return_daughters_to_ended_neighbours(
     for tid, ns in ordered.items():
         if len(ns) >= FALSE_DIVISION_NEIGHBOUR_MIN_LEN and not any(getattr(n, "children_ids", None) for n in ns):
             ended_at.setdefault(int(ns[-1].timepoint), []).append(tid)
+    # The neighbours that ended at t near a point, from a KD-tree over their last positions (a
+    # superset of the distance gate, re-checked exactly below): scanning every track that ended
+    # that frame for every division was quadratic in the nuclei a frame.
+    ended_trees = {
+        t: cKDTree(np.array([ordered[n][-1].centroid for n in ids], dtype=float) * scale) for t, ids in ended_at.items()
+    }
+
+    def ended_near(t: int, n: Nucleus) -> list[int]:
+        if t not in ended_trees:
+            return []
+        reach = FALSE_DIVISION_MAX_DIST_UM * (1 + 1e-9) + 1e-9
+        point = np.asarray(n.centroid, dtype=float) * scale
+        return [ended_at[t][k] for k in sorted(ended_trees[t].query_ball_point(point, reach))]
 
     plans = []
     for p, ns in ordered.items():
@@ -83,7 +97,7 @@ def return_daughters_to_ended_neighbours(
             if len(ordered[c]) < 2 or int(ordered[c][1].timepoint) != t + 1:
                 continue
             nxt = ordered[c][1]
-            for n in ended_at.get(t, ()):
+            for n in ended_near(t, nxt):
                 if n == p or n in kids:
                     continue
                 last = ordered[n][-1]
@@ -194,6 +208,22 @@ def detach_neighbour_pieces(
         for n in ns:
             at.setdefault(int(n.timepoint), {})[tid] = n
 
+    # The neighbours at t - 1 near a point, from a KD-tree per frame (a superset of the distance
+    # gate, re-checked exactly below): scanning every track of the frame for every division was
+    # quadratic in the nuclei a frame.
+    near_cache: dict[int, tuple[list[int], cKDTree | None]] = {}
+
+    def neighbours(t: int, point: np.ndarray) -> list[int]:
+        if t not in near_cache:
+            ids = list(at.get(t, {}))
+            points = np.array([pos(at[t][h]) for h in ids], dtype=float).reshape(-1, 3)
+            near_cache[t] = (ids, cKDTree(points) if ids else None)
+        ids, tree = near_cache[t]
+        if tree is None:
+            return []
+        reach = PIECE_MAX_DIST_UM * (1 + 1e-9) + 1e-9
+        return [ids[k] for k in sorted(tree.query_ball_point(point, reach))]
+
     plans = []
     for p, ns in ordered.items():
         kids = sorted({int(k) for n in ns for k in (getattr(n, "children_ids", None) or []) if int(k) in ordered})
@@ -212,7 +242,8 @@ def detach_neighbour_pieces(
             if vol(a) < PIECE_MIN_CONTINUATION * vol(parent):
                 continue
             hosts = []
-            for h, before in at.get(t - 1, {}).items():
+            for h in neighbours(t - 1, pos(c)):
+                before = at[t - 1][h]
                 now, after = at.get(t, {}).get(h), at.get(t + 1, {}).get(h)
                 if h in (p, piece, cont) or now is None or after is None or vol(before) <= 0:
                     continue

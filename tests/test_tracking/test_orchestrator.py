@@ -12,7 +12,14 @@ def test_resolve_search_radius_estimates_when_auto():
         resolved = _resolve_search_radius("auto", ["a.tif", "b.tif"])
 
     assert resolved == 37.5
-    mock_estimate.assert_called_once_with(["a.tif", "b.tif"], sample_size=5)
+    mock_estimate.assert_called_once_with(["a.tif", "b.tif"], sample_size=5, z_scale=None)
+
+
+def test_resolve_search_radius_measures_marker_spacing_with_the_voxel_z_scale():
+    with patch("bfs2.tracking.orchestrator.estimate_search_radius", return_value=37.5) as mock_estimate:
+        _resolve_search_radius("auto", ["a.tif"], {"voxel_z_um": 2.03, "voxel_xy_um": 0.406})
+
+    assert mock_estimate.call_args.kwargs["z_scale"] == pytest.approx(5.0)
 
 
 def test_resolve_search_radius_converts_numeric_strings():
@@ -119,6 +126,15 @@ def test_process_position_group_empty_max_z_step(tmp_path):
     assert result["files_processed"] == 0
 
 
+def _frame_read(mask):
+    """What ``read_frame`` returns for ``mask`` (no image)."""
+    from bfs2.tracking.frame_stream import FrameRead, border_labels
+    from bfs2.tracking.sparse_labels import SparseLabels
+
+    sparse = SparseLabels.from_dense(mask)
+    return FrameRead(sparse, border_labels(sparse))
+
+
 @pytest.mark.unit
 class TestFailedTimepointsAreVisible:
     """A per-timepoint exception must not be reported as a fully processed position.
@@ -133,12 +149,12 @@ class TestFailedTimepointsAreVisible:
 
         file_list = [(str(tmp_path / f"m_T{t}.tif"), t) for t in (1, 2, 3)]
 
-        def _boom_on_third(file_path, **kwargs):
+        def _boom_on_third(file_path, *args, **kwargs):
             if file_path.endswith("m_T3.tif"):
                 raise RuntimeError("simulated CUDA fault")
-            return np.ones((2, 4, 4), dtype=np.uint16)
+            return _frame_read(np.ones((2, 4, 4), dtype=np.uint16))
 
-        monkeypatch.setattr(orch, "load_single_mask", _boom_on_third)
+        monkeypatch.setattr(orch, "read_frame", _boom_on_third)
 
         result = orch.process_position_group(
             ("pos", "C0"),
@@ -159,7 +175,7 @@ class TestFailedTimepointsAreVisible:
         import bfs2.tracking.orchestrator as orch
 
         file_list = [(str(tmp_path / f"m_T{t}.tif"), t) for t in (1, 2)]
-        monkeypatch.setattr(orch, "load_single_mask", lambda file_path, **kw: np.ones((2, 4, 4), dtype=np.uint16))
+        monkeypatch.setattr(orch, "read_frame", lambda *a, **kw: _frame_read(np.ones((2, 4, 4), dtype=np.uint16)))
 
         result = orch.process_position_group(
             ("pos", "C0"),
@@ -189,11 +205,13 @@ class TestFailedMaskLoadCountsAsFailure:
         import bfs2.tracking.orchestrator as orch
 
         file_list = [(str(tmp_path / f"m_T{t}.tif"), t) for t in (1, 2, 3)]
-        monkeypatch.setattr(
-            orch,
-            "load_single_mask",
-            lambda fp, **kw: None if fp.endswith("m_T2.tif") else np.ones((2, 4, 4), dtype=np.uint16),
-        )
+
+        def _unreadable_second(fp, *args, **kwargs):
+            if fp.endswith("m_T2.tif"):
+                raise OSError("unreadable mask")
+            return _frame_read(np.ones((2, 4, 4), dtype=np.uint16))
+
+        monkeypatch.setattr(orch, "read_frame", _unreadable_second)
 
         result = orch.process_position_group(
             ("pos", "C0"),
@@ -214,11 +232,13 @@ class TestFailedMaskLoadCountsAsFailure:
         import bfs2.tracking.orchestrator as orch
 
         file_list = [(str(tmp_path / f"m_T{t}.tif"), t) for t in (1, 2)]
-        monkeypatch.setattr(
-            orch,
-            "load_single_mask",
-            lambda fp, **kw: None if fp.endswith("m_T2.tif") else np.ones((2, 4, 4), dtype=np.uint16),
-        )
+
+        def _unreadable_second(fp, *args, **kwargs):
+            if fp.endswith("m_T2.tif"):
+                raise OSError("unreadable mask")
+            return _frame_read(np.ones((2, 4, 4), dtype=np.uint16))
+
+        monkeypatch.setattr(orch, "read_frame", _unreadable_second)
         messages: list[str] = []
 
         orch.process_position_group(
@@ -288,7 +308,7 @@ class TestGlobalWindowFlushFailureIsRecorded:
         import bfs2.tracking.orchestrator as orch
 
         file_list = [(str(tmp_path / f"m_T{t}.tif"), t) for t in (1, 2, 3)]
-        monkeypatch.setattr(orch, "load_single_mask", lambda fp, **kw: np.ones((2, 4, 4), dtype=np.uint16))
+        monkeypatch.setattr(orch, "read_frame", lambda *a, **kw: _frame_read(np.ones((2, 4, 4), dtype=np.uint16)))
 
         real_tracker_cls = orch.NucleusTracker
 
@@ -528,7 +548,7 @@ def test_fragment_merge_stays_on_the_cpu_in_cpu_mode(monkeypatch, tmp_path):
         return mask, 0, 0
 
     monkeypatch.setattr(tmc, "merge_fragment_labels", fake_merge)
-    monkeypatch.setattr(orch, "load_single_mask", lambda file_path, **kw: np.ones((2, 4, 4), dtype=np.uint16))
+    monkeypatch.setattr(orch, "read_frame", lambda *a, **kw: _frame_read(np.ones((2, 4, 4), dtype=np.uint16)))
     orch.process_position_group(
         ("pos", "C0"),
         [(str(tmp_path / "m_T1.tif"), 1)],
@@ -537,3 +557,150 @@ def test_fragment_merge_stays_on_the_cpu_in_cpu_mode(monkeypatch, tmp_path):
         fragment_targets={1: {1}},
     )
     assert seen == [(np, 6400)], "CPU mode must pass xp=np, and the cap must use the voxel volume"
+
+
+@pytest.mark.unit
+def test_apply_tracked_mask_corrections_uses_each_frames_own_remap(tmp_path):
+    from bfs2.tracking.orchestrator import _apply_tracked_mask_corrections
+
+    for t in (1, 2, 3):
+        tifffile.imwrite(tmp_path / f"ctc_S0_C0_T{t:04d}_tracked.tif", np.array([[30, 39, 7]], dtype=np.uint16))
+
+    n = _apply_tracked_mask_corrections(tmp_path, {1: {39: 30, 30: 0}, 3: {7: 8}})
+
+    assert n == 2
+    assert tifffile.imread(tmp_path / "ctc_S0_C0_T0001_tracked.tif").tolist() == [[0, 30, 7]]
+    assert tifffile.imread(tmp_path / "ctc_S0_C0_T0002_tracked.tif").tolist() == [[30, 39, 7]]
+    assert tifffile.imread(tmp_path / "ctc_S0_C0_T0003_tracked.tif").tolist() == [[30, 39, 8]]
+
+
+@pytest.mark.unit
+def test_one_composed_relabel_sweep_equals_applying_each_remap_in_turn(tmp_path):
+    """Bead moves, rejoins, per-frame corrections and the continuation merge compose per frame."""
+    from bfs2.tracking.orchestrator import (
+        _apply_tracked_mask_corrections,
+        _compose_frame_remaps,
+        _relabel_one_tracked_mask,
+    )
+
+    rng = np.random.default_rng(2)
+    frames = {t: rng.integers(0, 12, size=(3, 9, 9)).astype(np.uint16) for t in range(1, 6)}
+    steps = [
+        ({3: 9, 9: 3}, {1, 2, 3}),  # a swap
+        ({5: 40, 40: 7}, {2, 3, 4}),  # a new id, chained on in the same step's keys
+        ({40: 2, 7: 0}, {3}),  # a correction naming the id an earlier step produced, and a clear
+        ({2: 11, 11: 2, 0: 5}, {1, 3, 5}),  # a 0 key is never remapped
+        ({9: 1}, {1, 2, 3, 4, 5}),
+    ]
+    seq, one = tmp_path / "seq", tmp_path / "one"
+    for d in (seq, one):
+        d.mkdir()
+        for t, m in frames.items():
+            tifffile.imwrite(d / f"p_S0_C0_T{t:04d}_tracked.tif", m, compression="zstd")
+    pending: dict = {}
+    for remap, tps in steps:
+        for t in tps:
+            _relabel_one_tracked_mask(seq / f"p_S0_C0_T{t:04d}_tracked.tif", remap, None, 0)
+        _compose_frame_remaps(pending, remap, tps)
+    _apply_tracked_mask_corrections(one, pending)
+    for t in frames:
+        name = f"p_S0_C0_T{t:04d}_tracked.tif"
+        assert np.array_equal(tifffile.imread(seq / name), tifffile.imread(one / name)), t
+
+
+@pytest.mark.unit
+def test_run_tracking_without_voxel_sampling_fails_the_position_not_the_run(tmp_path):
+    """Measuring marker spacing needs the z scale; a run without one still fails per position, as before."""
+    from bfs2.tracking.orchestrator import run_tracking
+
+    masks = tmp_path / "masks"
+    masks.mkdir()
+    for t in range(2):
+        mask = np.zeros((32, 32), dtype=np.uint16)
+        mask[4:12, 4:12] = 1
+        tifffile.imwrite(masks / f"pos_S0_C0_T{t:04d}_cp_masks.tif", mask)
+
+    summary = run_tracking(masks, tmp_path / "out", {"search_radius": "auto", "use_gpu": False})
+
+    assert summary["total_positions"] == 0
+
+
+@pytest.mark.unit
+def test_a_frame_whose_previous_image_cannot_be_reread_keeps_its_nuclei(monkeypatch, tmp_path):
+    """T2 fails to load, so T3's image on T1's foreground must be read again; when that read fails,
+    only the T1-T3 image evidence is lost, not T3's nuclei."""
+    import bfs2.tracking.orchestrator as orch
+    from bfs2.tracking.frame_stream import FrameRead, border_labels
+    from bfs2.tracking.sparse_labels import SparseLabels
+
+    mask = np.zeros((2, 8, 8), dtype=np.uint16)
+    mask[0, 2:5, 2:5] = 1
+    image = (np.arange(mask.size, dtype=np.uint16).reshape(mask.shape) % 50) + 1
+    sparse = SparseLabels.from_dense(mask)
+    flat = image.reshape(-1)
+
+    def read(path, image_path=None, prev_idx=None, **kw):
+        if path.endswith("m_T2.tif"):
+            raise OSError("unreadable mask")
+        return FrameRead(
+            sparse,
+            border_labels(sparse),
+            has_image=True,
+            values=flat[sparse.idx],
+            at_prev=None if prev_idx is None else flat[prev_idx],
+            image_hist=np.bincount(flat, minlength=1 << 16),
+            image_size=image.size,
+            image_dtype=image.dtype,
+        )
+
+    gathered = []
+    monkeypatch.setattr(orch, "read_frame", read)
+    monkeypatch.setattr(orch, "gather_image", lambda *a, **k: gathered.append(a) or None)
+    file_list = [(str(tmp_path / f"m_T{t}.tif"), t) for t in (1, 2, 3)]
+    result = orch.process_position_group(
+        ("pos", "C0"),
+        file_list,
+        tmp_path / "out",
+        {
+            "save_tracked_masks": False,
+            "write_outputs": False,
+            "voxel_xy_um": 0.5,
+            "voxel_z_um": 1.0,
+            "appearance_weight": 0.03,
+            "intensity_images": {fp: str(tmp_path / f"i_T{t}.tif") for fp, t in file_list},
+        },
+    )
+    assert gathered, "T3 had to read its image on T1's foreground again"
+    assert result["failed_timepoints"] == [2]
+
+
+@pytest.mark.unit
+def test_a_wide_lut_still_saves_a_frame_in_its_own_dtype(monkeypatch, tmp_path):
+    """A uint32 LUT (ids of nuclei absent from the frame) must not widen a frame whose ids all fit uint16."""
+    import bfs2.tracking.orchestrator as orch
+    from bfs2.tracking.nucleus_tracker import NucleusTracker
+
+    mask = np.zeros((2, 8, 8), dtype=np.uint16)
+    mask[0, 2:5, 2:5] = 1
+    mask[1, 5:7, 5:7] = 2
+    monkeypatch.setattr(orch, "read_frame", lambda *a, **kw: _frame_read(mask))
+    real = NucleusTracker.tracked_mask_lut
+
+    def wide(self, timepoint, original_mask):
+        lut = real(self, timepoint, original_mask)
+        return None if lut is None else np.append(lut.astype(np.uint32), np.uint32(70_000))
+
+    monkeypatch.setattr(NucleusTracker, "tracked_mask_lut", wide)
+    file_list = [(str(tmp_path / f"ctc_S0_C0_T{t:04d}_cp_masks.tif"), t) for t in (1, 2)]
+    out = tmp_path / "out"
+    orch.process_position_group(
+        ("ctc_S0", "C0"),
+        file_list,
+        out,
+        {"save_tracked_masks": True, "write_outputs": True, "voxel_xy_um": 0.5, "voxel_z_um": 1.0},
+    )
+    written = sorted(out.rglob("*_tracked.tif"))
+    assert len(written) == 2
+    for path in written:
+        tracked = tifffile.imread(path)
+        assert tracked.dtype == np.uint16 and set(np.unique(tracked)) - {0} and (tracked > 0).sum() == (mask > 0).sum()
