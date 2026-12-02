@@ -81,7 +81,7 @@ duckdb==2.0.0
 # Interactive Data Viewer (Dash dashboard) - pywebview omitted (GUI-only, not
 # importable headless; gated behind lazy import in dashboard/launch.py).
 plotly==7.1.0
-dash==4.4.1
+dash==4.5.0
 # Polished Data Viewer UI deps (DMC 2.x / Mantine 8, icons, ag-grid table,
 # draggable/resizable panel grid). Pure-Python, importable headless so CI can
 # test the analytics helpers. Pins track install/requirements/locked/* — the
