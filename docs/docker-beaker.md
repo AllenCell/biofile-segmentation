@@ -18,6 +18,7 @@ Run BFS2 batch processing on local multi-GPU workstations and AI2 Beaker H100 cl
   - [GPU Selection](#gpu-selection)
 - [Running on Beaker](#running-on-beaker)
   - [Beaker Setup](#beaker-setup)
+  - [Step by step: run BFS on AI Hub (`ai1`) yourself](#step-by-step-run-bfs-on-ai-hub-ai1-yourself)
   - [Single-Node Job](#single-node-job)
   - [Multi-Node Jobs (Dataset Sharding)](#multi-node-jobs-dataset-sharding)
   - [Preemptible Jobs (Low Priority)](#preemptible-jobs-low-priority)
@@ -192,28 +193,29 @@ docker pull ghcr.io/allencell/bfs2-gpu:abc1234
 git clone https://github.com/AllenCell/biofile-segmentation.git
 cd BFS
 
-# Build the slim bfs2-gpu image with the helper script
-./scripts/docker_build.sh
-
-# Or build directly
-docker build -t bfs2-gpu .
+# Build bfs2-gpu with your models bundle baked in
+./scripts/docker_build.sh --models-dir /path/to/models
 
 # Build and push to GHCR
-./scripts/docker_build.sh --push
+./scripts/docker_build.sh --models-dir /path/to/models --push
 ```
 
-**Engine-agnostic.** The model-bundle helper
-[`scripts/build_models_image.sh`](https://github.com/AllenCell/biofile-segmentation/blob/main/scripts/build_models_image.sh)
-auto-detects `docker`, then `podman`, then `buildah`, so you can build the
-`FROM scratch` model and full images on a workstation that only has the
-**daemonless** podman/buildah stack (no Docker Desktop / `dockerd`
-required). The slim-image helper `docker_build.sh` still calls `docker`
-directly; substitute `podman build` if that is all you have.
+`--models-dir` is required; see
+[Models: bake into image vs. mount at runtime](#models-bake-into-image-vs-mount-at-runtime).
+The script uses `docker`, or `podman` when `docker` is not installed, so a workstation with only
+the daemonless podman stack works. podman does not resolve the Dockerfile's short `nvidia/cuda:…`
+base-image name without an unqualified-search registry. Set it once in
+`~/.config/containers/registries.conf`; if the file already has an
+`unqualified-search-registries` line, add `"docker.io"` to that list rather than adding a second
+line, which podman rejects:
 
-To build a **fully self-contained image with the models baked in**
-(`bfs2-gpu-full`) on your own machine — and skip the ~1-hour GitHub
-Actions build — see
-[Build the full image locally](#c--build-locally-and-push-skip-ci-for-full-images).
+```toml
+unqualified-search-registries = ["docker.io"]
+```
+
+A local build takes about an hour (the CUDA base plus two Python environments), which keeps it
+off the metered GitHub Actions budget. Every release also builds and pushes the image through
+`docker.yml`, with the bundle baked in.
 
 ### Image Architecture
 
@@ -511,227 +513,26 @@ docker compose run --rm bfs-batch
 
 # Point at a different models folder without editing the compose file
 BFS_MODELS_DIR=/mnt/nfs/bfs2_models docker compose run --rm bfs-batch
-
-# Use a self-contained image with baked-in models (remove the volume mount via override)
-BFS_IMAGE=bfs2-gpu-full:latest docker compose -f docker-compose.yml \
-    -f docker-compose.no-models-mount.yml run --rm bfs-batch
 ```
 
 Note: `BFS_MODELS_DIR=` (empty) does **not** disable the volume mount — `${BFS_MODELS_DIR:-./models}` treats
-empty and unset identically, both resolving to `./models`. To rely on baked-in models, remove the mount
-via a `docker-compose.override.yml` that sets `volumes: []` for the `bfs-batch` service.
-
-### Baking models into an image (example)
-
-```bash
-# One-off build with your training bundle included
-docker build \
-    --build-arg MODELS_SRC=./models \
-    -t bfs2-gpu-full:$(date +%Y%m%d) \
-    .
-
-# Smoke-test the baked image (no mount needed)
-docker run --rm --entrypoint /app/.venv/bin/python \
-    bfs2-gpu-full:$(date +%Y%m%d) -c "\
-import os, pathlib
-root = pathlib.Path('/app/models')
-print('models root:', root, 'contents:', sorted(p.name for p in root.iterdir()))"
-
-# Push to your registry for reuse
-docker tag bfs2-gpu-full:$(date +%Y%m%d) ghcr.io/<you>/bfs2-gpu-full:$(date +%Y%m%d)
-docker push ghcr.io/<you>/bfs2-gpu-full:$(date +%Y%m%d)
-```
-
-### Baking models when CI builds the image (GitHub Actions)
-
-`MODELS_SRC=./models` only works if the path exists in the Docker build
-context. GitHub Actions runners don't have your local `models/` — they
-only see what `actions/checkout` produced plus the default
-`.dockerignore` (which excludes `models/` for slim builds). You have to
-put the bundle on the runner before `docker build` runs. Three options,
-in order of what we recommend:
-
-#### A — Separate models image on GHCR (recommended)
-
-Publish the bundle **once per retrain** as its own image, then `COPY
---from=...` it in a multi-stage build. The slim `bfs2-gpu:latest` image
-keeps rebuilding on every commit; the `bfs2-models:vN` image only
-rebuilds when you actually retrain. Same registry and auth as the main
-image — no extra secrets.
-
-This repo already ships everything wired:
-
-- [`Dockerfile.models`](https://github.com/AllenCell/biofile-segmentation/blob/main/Dockerfile.models) — minimal `FROM scratch`
-  image that copies `models/` to `/models`.
-- [`Dockerfile.models.dockerignore`](https://github.com/AllenCell/biofile-segmentation/blob/main/Dockerfile.models.dockerignore)
-  — empty companion so BuildKit does NOT apply the repo-wide
-  `.dockerignore` (which excludes `models/` for slim builds).
-- [`Dockerfile.full`](https://github.com/AllenCell/biofile-segmentation/blob/main/Dockerfile.full) — composes
-  `bfs2-gpu:<bfs2_tag>` + `bfs2-models:<models_tag>` via
-  `COPY --from=models /models /app/models`.
-- [`.github/workflows/docker-full.yml`](https://github.com/AllenCell/biofile-segmentation/blob/main/.github/workflows/docker-full.yml)
-  — `workflow_dispatch` job that builds and pushes
-  `ghcr.io/<owner>/bfs2-gpu-full:<tag>` on demand.
-
-**Step 1 (one-time, from your dev machine where `models/` lives).**
-Publish the models image with the helper — it fails fast on a missing
-Cellpose tree, canonicalizes a legacy `cellpose/` folder to
-`segmentation_models/`, and auto-detects docker / podman / buildah:
-
-```bash
-# Defaults: source C:\dev\models (Windows path auto-converted under WSL),
-# tag v1, owner derekthirstrup. Override with --tag / --owner / a path arg.
-./scripts/build_models_image.sh --tag v1 --push      # after: <engine> login ghcr.io
-
-# Or point at any models tree:
-./scripts/build_models_image.sh /path/to/models --tag v2 --push
-```
-
-Equivalent raw command if you prefer not to use the helper (note the
-build context is the models dir itself, since it may live outside the
-repo):
-
-```bash
-docker build -f Dockerfile.models --build-arg MODELS_SRC=. \
-    -t ghcr.io/<owner>/bfs2-models:v1 /path/to/models
-docker push ghcr.io/<owner>/bfs2-models:v1
-# podman/buildah work too: `podman build …` / `buildah bud …`
-```
-
-Repeat with a bumped tag (`v2`, `v3`, …) whenever you retrain. Old tags
-stay available for reproducibility.
-
-**Step 2 (every retrain, via the Actions UI).** Run the "Docker Full
-Image (bfs2-gpu + baked models)" workflow, pass:
-
-| Input        | Example     | Purpose |
-|--------------|-------------|---------|
-| `models_tag` | `v1`        | Tag of `ghcr.io/<owner>/bfs2-models` to bake in |
-| `bfs2_tag`   | `latest`    | Tag of `ghcr.io/<owner>/bfs2-gpu` to base on |
-| `image_tag`  | *(blank)*   | Resulting `bfs2-gpu-full` tag (blank = use `models_tag`) |
-| `tag_latest` | `false`     | Also tag the result as `:latest` |
-
-The workflow pulls the two source images from GHCR, runs the
-`Dockerfile.full` compose (effectively a manifest merge — no heavy
-build), and pushes
-`ghcr.io/<owner>/bfs2-gpu-full:<image_tag>` (plus `:latest` if
-requested). Each commit still rebuilds the cheap slim image via
-`docker.yml`; the fat image rebuilds only when you trigger it.
-
-#### B — Download from cloud storage before `docker build`
-
-Good if you already have a canonical bucket (S3 / GCS / Weka) that
-other tooling reads from. Pay the >2 GB download on every full-image
-build.
+empty and unset identically, both resolving to `./models`. An override file's `volumes:` list is merged
+with the base one, so `volumes: []` removes nothing either. To use the image's baked models, replace the
+list with `!override` (Compose 2.24.4+) in a `docker-compose.override.yml`, keeping every mount except
+`/app/models`:
 
 ```yaml
-# Additional step in .github/workflows/docker.yml, before "Build and push"
-      - name: Fetch models bundle from S3
-        if: inputs.bake_models == 'true'
-        env:
-          AWS_ACCESS_KEY_ID:     ${{ secrets.MODELS_AWS_KEY }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.MODELS_AWS_SECRET }}
-        run: |
-          # Allow models/ into the build context for this run only.
-          sed -i '/^models\/$/d' .dockerignore
-          aws s3 sync s3://<your-bucket>/bfs2-models/ ./models/ --no-progress
-          test -d ./models/segmentation_models || { echo "ERR: models/segmentation_models missing"; exit 1; }
-
-      - name: Build and push (full)
-        if: inputs.bake_models == 'true'
-        uses: docker/build-push-action@v5
-        with:
-          context: .
-          push: true
-          build-args: |
-            PYTHON_VERSION=3.13
-            MODELS_SRC=./models
-          tags: ghcr.io/${{ github.repository_owner }}/bfs2-gpu-full:${{ github.sha }}
+services:
+  bfs-batch:
+    volumes: !override
+      - ${BFS_DATA_DIR:-./data}:/data:ro
+      - ${BFS_OUTPUT_DIR:-./project}:/output
+      - ${BFS_PARAMS:-./processing_parameters.csv}:/config/params.csv:ro
+      - ${BFS_DATASET:-./dataset.csv}:/config/dataset.csv:ro
+      - bfs2-trt-cache:/var/cache/bfs2/trt
 ```
 
-Add a matching `workflow_dispatch` input:
-
-```yaml
-on:
-  workflow_dispatch:
-    inputs:
-      bake_models:
-        description: "Bake models into bfs2-gpu-full image"
-        type: boolean
-        default: false
-```
-
-Gotcha: `.dockerignore` still excludes `models/` for normal commits, so
-the `sed` line is what lets the bundle into the CI build context. If you
-prefer not to mutate `.dockerignore`, download into `./.bake-models/`
-instead (not matched by `models/`) and use
-`MODELS_SRC=./.bake-models`.
-
-#### C — Build locally and push, skip CI for full images
-
-The slim `bfs2-gpu` build takes **~1 hour** (CUDA 13.2 base + two Python
-venvs with torch/cupy/cellpose). Running it on a workstation once per
-release keeps that hour off the metered GitHub Actions budget — you can
-still fall back to the Actions path (option A) any time.
-
-This mirrors the CI design (`Dockerfile.full` = slim base + models image),
-so the local and Actions outputs are interchangeable. Works with
-**docker, podman, or buildah** — substitute your engine for `docker`
-below.
-
-```bash
-# 1. Build the slim base (the ~1h step). Same Dockerfile CI uses.
-docker build -f Dockerfile --build-arg PYTHON_VERSION=3.13 \
-    -t ghcr.io/allencell/bfs2-gpu:v1 .
-
-# 2. Build the models image from your local bundle (canonicalizes + fails fast).
-./scripts/build_models_image.sh --tag v1          # builds ghcr.io/derekthirstrup/bfs2-models:v1
-
-# 3. Compose base + models into the self-contained full image (fast — just a COPY).
-docker build -f Dockerfile.full \
-    --build-arg BFS2_IMAGE=ghcr.io/allencell/bfs2-gpu:v1 \
-    --build-arg MODELS_IMAGE=ghcr.io/derekthirstrup/bfs2-models:v1 \
-    -t ghcr.io/allencell/bfs2-gpu-full:v3 .
-
-# 4. Push (any/all of the three). Log in once with a PAT that has write:packages.
-docker login ghcr.io -u derekthirstrup
-docker push ghcr.io/allencell/bfs2-gpu-full:v3
-```
-
-**podman/buildah note.** podman won't resolve the Dockerfile's short
-`nvidia/cuda:…` base-image name without an unqualified-search registry.
-One-time local config:
-
-```bash
-mkdir -p ~/.config/containers
-echo 'unqualified-search-registries = ["docker.io"]' >> ~/.config/containers/registries.conf
-```
-
-Then run steps 1–4 with `podman build … ` / `podman push …` (or
-`buildah bud …`). All three engines are daemonless-capable, so no Docker
-Desktop is required.
-
-**One-shot alternative.** If you'd rather bake in a single build (no
-separate models image), re-include `models/` in your local
-`.dockerignore` and pass `MODELS_SRC` to the main Dockerfile:
-
-```bash
-docker build --build-arg MODELS_SRC=./models \
-    -t ghcr.io/allencell/bfs2-gpu-full:v3 .
-```
-
-Either way, keeps CI bandwidth at zero for the full image. Loses
-reproducibility unless you pin the source state (tag the repo, record
-`git describe`).
-
-#### Which to pick
-
-| Situation | Recommended |
-|-----------|-------------|
-| Models evolve independently of code (typical) | **A — separate models image** |
-| You already have a models bucket + tooling | B — cloud storage sync |
-| Full image built once per quarter | C — build locally, push manually |
-| Running on Beaker and prefer not to bake at all | Mount via `bfs beaker spec --models-source …` (no bake needed) |
+`docker compose config` shows the merged result; `/app/models` should not appear in it.
 
 ### Passing models to a Beaker job
 
@@ -765,7 +566,7 @@ The generator emits a `datasets:` entry mounting `--models-source` at
 `--models-mount` (default `/app/models`) and exports
 `BFS2_MODELS_DIR=<mount-path>` so the in-container discovery picks up the
 mounted bundle without any CSV edits. If you omit `--models-source` the
-spec assumes models are baked into `--docker-image` (the full-image path).
+spec uses the bundle baked into the image.
 
 ### Private images on Beaker
 
@@ -781,27 +582,29 @@ registry credential, pull secret, or SSO**. Use this when the image is
 private and an org policy blocks both public release and `internal`
 visibility (the AllenCell case). End to end:
 
-**1. Prerequisites.** A host with **Docker** (not just podman) and the
+**1. Prerequisites.** A host with a Docker API (Docker, or podman with
+`podman system service` and `DOCKER_HOST` pointing at its socket) and the
 **Beaker CLI**, authenticated:
 
 ```bash
 beaker account whoami        # confirms login; otherwise run: beaker configure
 ```
 
-This repo's dev box is podman-only, so steps 2–3 run on a Docker host.
+The podman route is what the README's Beaker quick start uses, uploading through
+beaker-py's `Beaker.image.create`; skip step 2 if you built the image on that host.
 
-**2. Get the image onto that host's Docker daemon** — either pull it (needs
-ghcr read on the private package) or transfer it from the podman box:
+**2. Get the image onto that host** — either pull it (needs
+ghcr read on the private package) or transfer it from another box:
 
 ```bash
 # Option 1: pull directly (read:packages token, SSO-authorized for the org)
 echo "$GHCR_TOKEN" | docker login ghcr.io -u <user> --password-stdin
-docker pull ghcr.io/allencell/bfs2-gpu-full:v3
+docker pull ghcr.io/allencell/bfs2-gpu:2.37.2
 
 # Option 2: export from the podman box, copy over, load on the Docker host
-podman save ghcr.io/allencell/bfs2-gpu-full:v3 -o bfs2-full-v3.tar
-scp bfs2-full-v3.tar <docker-host>:                 # then, on the Docker host:
-docker load -i bfs2-full-v3.tar                     # -> ghcr.io/allencell/bfs2-gpu-full:v3
+podman save ghcr.io/allencell/bfs2-gpu:2.37.2 -o bfs2-gpu-2.37.2.tar
+scp bfs2-gpu-2.37.2.tar <docker-host>:                 # then, on the Docker host:
+docker load -i bfs2-gpu-2.37.2.tar                  # -> ghcr.io/allencell/bfs2-gpu:2.37.2
 ```
 
 **3. Upload it into Beaker** (one-time per image build). The first argument is
@@ -809,16 +612,16 @@ the local Docker image as Docker sees it; upload it into the **same
 workspace** you'll run in (or one the cluster can read):
 
 ```bash
-beaker image create ghcr.io/allencell/bfs2-gpu-full:v3 \
-  --name bfs2-gpu-full-v3 \
+beaker image create ghcr.io/allencell/bfs2-gpu:2.37.2 \
+  --name bfs2-gpu-v2-37-2 \
   --workspace ai2/<ws>
 ```
 
-The ~19 GB upload takes a while. (Run `beaker image create --help` to confirm
+The ~23 GB upload takes a few minutes. (Run `beaker image create --help` to confirm
 flag names for your CLI version.)
 
 **4. Note the Beaker image reference.** The create output prints the image's
-full name `<username>/bfs2-gpu-full-v3` and an ID; list them anytime with
+full name `<username>/bfs2-gpu-v2-37-2` and an ID; list them anytime with
 `beaker image list`. Use either form in the spec.
 
 **5. Generate the spec** with `--beaker-image` (emits `image: {beaker: …}`,
@@ -826,7 +629,7 @@ overrides `--docker-image`):
 
 ```bash
 bfs beaker spec ai2/<config> ai2/<config> \
-  --beaker-image <username>/bfs2-gpu-full-v3 \
+  --beaker-image <username>/bfs2-gpu-v2-37-2 \
   --cluster ai2/jupiter-cirrascale-2 --gpu-count 8 --gpu-type h100 \
   --input-data <dataset> --input-mount /data \
   --stages preprocess,segment,features,track \
@@ -843,8 +646,8 @@ beaker experiment logs <experiment-id> --follow
 ```
 
 **Re-uploading after a rebuild.** Beaker images are immutable, so when you
-build a new `bfs2-gpu-full:vN`, repeat steps 2–3 with a **bumped** `--name`
-(e.g. `bfs2-gpu-full-v3`) and point `--beaker-image` at the new name rather
+build a new `bfs2-gpu`, repeat steps 2–3 with a **bumped** `--name`
+(e.g. `bfs2-gpu-v2-38-0`) and point `--beaker-image` at the new name rather
 than overwriting.
 
 #### Option B — Pull a private external image (needs a registry pull secret)
@@ -859,7 +662,7 @@ action, not a per-spec field**, so:
 1. **Mint a read token:** a classic PAT with **`read:packages`**, SSO-authorized
    for the org that owns the package (e.g. AllenCell). Test it:
    `echo $TOKEN | docker login ghcr.io -u <user> --password-stdin` then
-   `docker pull ghcr.io/<org>/bfs2-gpu-full:v3`.
+   `docker pull ghcr.io/<org>/bfs2-gpu:<version>`.
 2. **Register it with Beaker:** ask the **AI2 Beaker team** how registry
    pull credentials are attached to your workspace/cluster (it's typically an
    image pull secret installed on the cluster namespace, or a workspace-level
@@ -867,7 +670,7 @@ action, not a per-spec field**, so:
    is **not** something `bfs beaker spec` can emit — confirm the exact CLI
    with them.
 3. **Reference the image normally:** once the cluster can authenticate,
-   `--docker-image ghcr.io/<org>/bfs2-gpu-full:v3` works as-is.
+   `--docker-image ghcr.io/<org>/bfs2-gpu:<version>` works as-is.
 
 If you can't get registry credentials onto the cluster, fall back to
 **Option A** — uploading to Beaker sidesteps the pull-secret requirement
@@ -966,28 +769,340 @@ docker run --gpus all -e CUDA_VISIBLE_DEVICES=0,2,4,6 ...
 
 ### Beaker Setup
 
+The `bfs beaker` commands use beaker-py, which the `beaker` extra of BFS2 installs. The separate
+Go `beaker` CLI is optional; `pip install beaker-py` does not provide it. beaker-py reads your token
+from `~/.beaker/config.yml` (or `BEAKER_TOKEN`), the same file the Go CLI writes. Step 1 of the
+walkthrough below sets it up and checks it.
+
+### Step by step: run BFS on AI Hub (`ai1`) yourself
+
+These steps ran a 10-timepoint lattice series (segment + track) on `ai1/octo-hub-aws-l40s`
+from the workspace `ai1/aihub-cell-bioimage-suite2`. The masks matched a local run of the same
+parameters: identical object counts on every frame and a foreground Dice of 0.9998. Every command
+below is copied from that run; nothing here needs the Go `beaker` CLI.
+
+Run everything in one Linux or WSL shell. The values you change live in these variables, and
+every later command reads them:
+
 ```bash
-# Install Beaker CLI
-pip install beaker-py
-
-# Configure authentication
-beaker configure  # Enter your token when prompted
-
-# Verify
-beaker account whoami
+export WS_NAME=aihub-cell-bioimage-suite2       # your AI Hub workspace, without the ai1/ prefix
+export WS=ai1/$WS_NAME                          # workspace; AI Hub workspaces are also the budget
+export CLUSTER=ai1/octo-hub-aws-l40s            # see "Available clusters" in the README
+export IMAGE=derekt/bfs2-gpu-v2-37-2-classifiers   # Beaker image, see step 4
+export RUN=my_run                               # folder name for this run on the workspace storage
+export PROJECT=/mnt/d/BFS_training/my_project   # local BFS project folder holding the inputs
+export BUCKET=s3://octo.hub.workspaces/workspaces/$WS_NAME
 ```
 
-### Tester quick-start — full image + public EMT example (copy/paste)
+#### Step 0: check which BFS2 the shell runs
 
-> **Use the `bfs2-gpu-full` image, not the slim `bfs2-gpu`.** The *full* image bakes the
-> Cellpose + label-free models in at `/app/models`, so there is **no `--models-source` /
-> DataMount to add and nothing to download** — `BFS2_MODELS_DIR=/app/models` is already set and
-> the config's model paths resolve as-is. The slim `bfs2-gpu` image is only for runtime-mounted
-> models and is **not** what testers should use.
+The job spec below mounts a host path. Submitting one needs the fix from #837 (in BFS2 2.38.0, and
+on `main` since 2026-10-21); older code sends a field Beaker rejects with
+`json: unknown field "host_path"`. An editable install can point at a different checkout from the
+one you are in, so check the code the shell actually imports:
 
-**Image to test:** `ghcr.io/allencell/bfs2-gpu-full:v3` (rebuilt from current `main` — same
-code as the latest slim `bfs2-gpu:latest`; the AllenCell mirror copy is
-`ghcr.io/allencell/bfs2-gpu-full:v3`). This runs the **validated EMT timelapse** end-to-end,
+```bash
+python -c "import bfs2.beaker.submit as s; print(s.__file__, hasattr(s, '_type_data_sources'))"
+```
+
+If that prints `False`, or a path in another checkout, run the commands from the root of an
+up-to-date checkout through the module instead of the `bfs` script, and stay in that folder:
+
+```bash
+cd /path/to/BFS && git pull
+alias bfs='python -m bfs2.cli'
+python -c "import bfs2.beaker.submit as s; print(s.__file__, hasattr(s, '_type_data_sources'))"   # True, this checkout
+```
+
+#### Step 1: Beaker token
+
+Copy your token from the Beaker web UI (your user settings). The `read` prompts for it without
+echoing it, so it stays out of your shell history, and the subshell's `umask` creates the file
+readable only by you:
+
+```bash
+mkdir -p ~/.beaker
+( umask 077; read -rsp 'Beaker token: ' tok; echo; printf 'user_token: %s\n' "$tok" > ~/.beaker/config.yml )
+chmod 600 ~/.beaker/config.yml     # umask only applies to a new file
+python -c "from beaker import Beaker; print(Beaker.from_env().user.get().name)"
+```
+
+The last line prints your Beaker user name. Keep the token out of git, chat and shared folders.
+
+#### Step 2: smoke-test the cluster
+
+This submits the public `hello-world` image to the cluster, streams its log and exits. It costs
+nothing and proves the token, the workspace, the budget and the cluster all work:
+
+```bash
+bfs beaker hello --cluster $CLUSTER --budget $WS --workspace $WS
+```
+
+It ends with `Hello from Docker!` and `Submitted hello-world workload: 01…`. If no slot frees up
+within 300 s it fails instead of hanging; pick a cluster with free GPUs, or pass
+`--job-wait-timeout 1200`.
+
+#### Step 3: credentials for the workspace storage
+
+Every AI Hub workspace has a Lustre (FSx) folder that jobs on the AWS clusters see at
+`/workspacedata/<WS_NAME>`. It is synced with `$BUCKET` in `us-west-2`. Its access keys are
+stored as two secrets in the workspace. This writes them into an AWS CLI profile without
+printing them:
+
+```bash
+ws_secret() { python -c 'import sys
+from beaker import Beaker
+with Beaker.from_env(default_workspace=sys.argv[1], default_org="ai1") as b:
+    ws = b.workspace.get()
+    print(b.secret.read(b.secret.get(sys.argv[2], workspace=ws), workspace=ws))' "$WS" "$1"; }
+
+aws configure set aws_access_key_id     "$(ws_secret WS_FOLDER_ACCESS_KEY_ID)"     --profile aihub-storage
+aws configure set aws_secret_access_key "$(ws_secret WS_FOLDER_SECRET_ACCESS_KEY)" --profile aihub-storage
+aws configure set region us-west-2 --profile aihub-storage
+
+aws s3 ls $BUCKET/ --profile aihub-storage      # lists the folder; an error means the keys are wrong
+```
+
+The keys end up in `~/.aws/credentials`. Delete the `[aihub-storage]` section when you are done
+with the workspace.
+
+> **This storage is open to everyone at the institute** (and to vendors). It is a temporary
+> buffer for a run, not an archive: don't upload anything that shouldn't be shared, and delete
+> the run folder when you have the results (step 9).
+
+#### Step 4: the image on Beaker
+
+The ghcr packages are private and Beaker cannot pull them (`unauthorized`), so a job runs from a
+copy uploaded into Beaker. `derekt/bfs2-gpu-v2-37-2-classifiers` is already there: BFS2 2.37.2
+plus the fixes from #837, with the models bundle (fine-tuned Cellpose, label-free, classifiers),
+dinov3 and the Cellpose built-ins baked in. Check that it exists:
+
+```bash
+python -c "from beaker import Beaker; i = Beaker.from_env().image.get('$IMAGE'); print(i.id, i.name)"
+```
+
+To upload a newer build, build it with the models baked in and push it from the local podman
+store. Beaker images cannot be overwritten, so give every build a new name:
+
+```bash
+scripts/docker_build.sh --models-dir /path/to/models --tag 2.38.0
+podman system service --time=0 unix:///run/user/$(id -u)/podman/podman.sock &
+export DOCKER_HOST=unix:///run/user/$(id -u)/podman/podman.sock
+
+python - <<'PY'
+import os
+import docker
+_from_env = docker.from_env
+docker.from_env = lambda **k: _from_env(timeout=7200, **k)   # the SDK's 60 s default times out on ~23 GB
+from beaker import Beaker
+with Beaker.from_env(default_workspace=os.environ["WS"], default_org="ai1") as b:
+    img = b.image.create("bfs2-gpu-v2-38-0", "ghcr.io/allencell/bfs2-gpu:2.38.0")
+    print("uploaded", img.id, img.name)
+PY
+```
+
+The 22.7 GB 2.37.2 image took about 3 minutes. Set `IMAGE=<your-beaker-user>/bfs2-gpu-v2-38-0`
+afterwards. With the Go CLI installed, `beaker image create --name bfs2-gpu-v2-38-0
+ghcr.io/allencell/bfs2-gpu:2.38.0 --workspace $WS` does the same.
+
+#### Step 5: stage the inputs
+
+The job sees the workspace folder at `/data`, so this run's folder `$BUCKET/$RUN` appears as
+`/data/$RUN`. Upload it with the same layout as your local project:
+
+```text
+$RUN/
+  configs/processing_parameters.csv     # paths rewritten to /data/$RUN/...
+  paths_csv/<filelist>.csv
+  preprocessed/<chain>/<scene>/*.tif    # for --stages segment,track; raw files if you preprocess
+```
+
+Every path in the parameters CSV must be the **in-container** path. This copies the parameters
+into a staging folder and replaces your project root with `/data/$RUN`. Set `OLD_ROOT` to the root
+exactly as it is written in the CSV (look at the `project_root` row):
+
+```bash
+export OLD_ROOT='D:\BFS_training\my_project'
+export STAGE=$HOME/beaker_stage/$RUN
+mkdir -p $STAGE/configs $STAGE/paths_csv
+
+python - "$PROJECT" "$OLD_ROOT" "/data/$RUN" "$STAGE" <<'PY'
+import csv, sys
+project, old_root, new_root, stage = sys.argv[1:5]
+with open(f"{project}/configs/processing_parameters.csv", newline="", encoding="utf-8") as f:
+    rows = list(csv.reader(f))
+for row in rows[1:]:
+    if len(row) > 1 and row[1].startswith(old_root):
+        row[1] = new_root + row[1][len(old_root):].replace("\\", "/")
+        print(f"{row[0]} -> {row[1]}")
+with open(f"{stage}/configs/processing_parameters.csv", "w", newline="", encoding="utf-8") as f:
+    csv.writer(f, lineterminator="\n").writerows(rows)
+PY
+
+cp $PROJECT/paths_csv/*.csv $STAGE/paths_csv/
+```
+
+Read the printed rows and check that each now starts with `/data/$RUN/`. On the lattice project
+these were six: `raw`, `project_root`, `file_list_csv`, `csv_filepath`,
+`track_intensity_image_folder` and `track_bead_image_folder`. If you upload only some timepoints,
+set `tp_start`/`tp_end` in the staged filelist to that range.
+
+Upload the staged CSVs and the images:
+
+```bash
+aws s3 sync $STAGE/ $BUCKET/$RUN/ --profile aihub-storage --only-show-errors
+CH=preprocessed/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop/stitched_with_metadata_S0
+aws s3 sync $PROJECT/$CH/ $BUCKET/$RUN/$CH/ --profile aihub-storage --only-show-errors
+aws s3 ls $BUCKET/$RUN/ --recursive --profile aihub-storage | wc -l   # files that landed
+```
+
+The `CH` line is the lattice project's denoised chain; use the folder your segmentation reads
+(`seg_nuclei_input_source`). Add `--exclude "*" --include "<pattern>"` to the second sync to upload
+only some timepoints. S3 reaches the FSx folder a few minutes after the upload, so wait 2–3 minutes
+before submitting.
+
+> **Repeating the verified lattice run.** Use `PROJECT=/mnt/d/BFS_training/Lattice_AICS61_repro_cellpose`
+> and `OLD_ROOT='D:\BFS_training\Lattice_AICS61_repro_cellpose'`, upload timepoints 100–109 only
+> (`--exclude "*" --include "stitched_with_metadata_S0_C1_T010[0-9].tif"` on the image sync, 10
+> files, 2.4 GB), and set the staged filelist to that range before its upload:
+>
+> ```bash
+> python - $STAGE/paths_csv/lattice_filelist_full.csv <<'PY'
+> import csv, sys
+> rows = list(csv.DictReader(open(sys.argv[1], newline="", encoding="utf-8")))
+> for row in rows:
+>     row["tp_start"], row["tp_end"] = "100", "109"
+> with open(sys.argv[1], "w", newline="", encoding="utf-8") as f:
+>     w = csv.DictWriter(f, fieldnames=list(rows[0]), lineterminator="\n")
+>     w.writeheader()
+>     w.writerows(rows)
+> PY
+> ```
+>
+> Then `FILELIST=lattice_filelist_full.csv` in step 6. The run should end with 10 masks under
+> `segmented/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/stitched_with_metadata_S0/`.
+
+#### Step 6: write the job spec
+
+This writes the spec that ran, with your variables filled in (the heredoc is unquoted on purpose,
+so `$RUN`, `$IMAGE`, `$CLUSTER` and `$WS` expand). Change `FILELIST` to your filelist's name:
+
+```bash
+export FILELIST=lattice_filelist_full.csv
+cat > $RUN.yaml <<YAML
+version: v2
+budget: $WS
+description: BFS2 $RUN, segment + track
+tasks:
+- name: bfs-$RUN
+  image:
+    beaker: $IMAGE
+  command: [bfs]
+  arguments:
+  - batch
+  - /data/$RUN/configs/processing_parameters.csv
+  - /data/$RUN/paths_csv/$FILELIST
+  - --stages
+  - segment,track
+  - --output-dir
+  - /data/$RUN
+  - --gpu
+  result:
+    path: /results
+  context:
+    priority: low
+    preemptible: true
+  constraints:
+    cluster: [$CLUSTER]
+  resources:
+    gpu_count: 1
+    cpu_count: 12
+    memory: 90GiB
+    shared_memory: 16GiB
+  datasets:
+  - source:
+      hostPath: /workspacedata/$WS_NAME
+    mount_path: /data
+  env_vars:
+  - {name: BFS_LOG_LEVEL, value: INFO}
+  - {name: BFS2_TRT_CACHE_DIR, value: /data/trt_cache}
+YAML
+cat $RUN.yaml
+```
+
+| Field | Why it is set this way |
+|-------|------------------------|
+| `image: beaker:` | the uploaded copy from step 4; a `docker:` ghcr reference fails to pull |
+| `arguments` | the same `bfs batch` you run locally, with in-container paths. `--output-dir /data/$RUN` writes the results into the workspace folder, where step 8 downloads them |
+| `priority: low`, `preemptible: true` | uses idle capacity. A preempted job restarts, and the checkpoints let it skip files it already finished |
+| `resources` | one L40S slot. An `octo-hub-aws-l40s` node has 4 GPUs, 48 CPUs and 400 GB, so ask for at most 12 CPUs and about 90 GiB per GPU, or the job waits for a whole node |
+| `datasets: hostPath` | mounts the workspace FSx folder at `/data`. It exists only on the AWS clusters |
+| `BFS2_TRT_CACHE_DIR` | keeps the TensorRT engines on the workspace storage, so later jobs skip the 20–30 s build per engine |
+| `result: path` | Beaker's own result dataset. BFS writes to `/data/$RUN`, so this stays empty |
+
+For more GPUs, raise `gpu_count` and scale `cpu_count`/`memory` with it.
+
+#### Step 7: validate, then submit
+
+```bash
+bfs beaker submit $RUN.yaml --workspace $WS --dry_run   # parses the spec locally; submits nothing
+bfs beaker submit $RUN.yaml --workspace $WS             # prints: Submitted workload: 01...
+export WID=01...                                        # the id it printed
+```
+
+The dry run catches a malformed spec, not a wrong path, image name or cluster; those show up in the
+job's status or log.
+
+#### Step 8: monitor, and download the results
+
+```bash
+bfs beaker status $WID --workspace $WS     # STATUS_QUEUED -> STATUS_RUNNING -> STATUS_SUCCEEDED
+
+# Stream the job's log (Ctrl-C stops watching; the job keeps running)
+python - <<'PY'
+import os
+from beaker import Beaker
+with Beaker.from_env(default_workspace=os.environ["WS"], default_org="ai1") as b:
+    job = b.workload.get_latest_job(b.workload.get(os.environ["WID"]))
+    for line in b.job.logs(job, follow=True):
+        print(line.message.decode().rstrip())
+PY
+
+# Cancel the job, if you need to
+python -c 'import os; from beaker import Beaker; b = Beaker.from_env(default_org="ai1"); print(list(b.workload.cancel(b.workload.get(os.environ["WID"]))))'
+```
+
+`status` also prints the exit code and Beaker's scheduling message, which is where "no node has
+room" shows up while the job is queued.
+
+When the status is `STATUS_SUCCEEDED`, wait 2–3 minutes for FSx to sync back to S3, then download
+everything except the inputs you uploaded:
+
+```bash
+mkdir -p ./$RUN
+aws s3 sync $BUCKET/$RUN/ ./$RUN/ --exclude "preprocessed/*" --profile aihub-storage --only-show-errors
+find ./$RUN/segmented -name '*_cp_masks.tif' | wc -l     # one mask per timepoint
+ls ./$RUN/tracked
+```
+
+The 10-timepoint lattice run took about 23 minutes on one L40S and returned `segmented/`,
+`tracked/` and `performance_reports/`.
+
+#### Step 9: clean up
+
+```bash
+aws s3 rm $BUCKET/$RUN/ --recursive --profile aihub-storage --only-show-errors
+aws s3 ls $BUCKET/ --profile aihub-storage      # trt_cache/ can stay; it holds only engines
+```
+
+### Tester quick-start — public EMT example (copy/paste)
+
+> `bfs2-gpu` bakes the Cellpose, label-free and classifier models in at `/app/models`, so there
+> is **no `--models-source` / DataMount to add and nothing to download** —
+> `BFS2_MODELS_DIR=/app/models` is already set and the config's model paths resolve as-is.
+
+**Image to test:** `ghcr.io/allencell/bfs2-gpu:latest` (the AllenCell mirror copy is
+`ghcr.io/allencell/bfs2-gpu:latest`). This runs the **validated EMT timelapse** end-to-end,
 streaming the **public** AllenCell OME-Zarr straight from S3 — no data upload, no private bucket,
 no models mount. The only values you fill in are the three `<...>` Beaker account fields.
 
@@ -1010,7 +1125,7 @@ cp project/configs/processing_parameters.csv bfs2-emt-config/params.csv
 ```
 
 The validated config (nuclei = ch1 mEGFP, anisotropy ≈ 10.63, crop + black-ref + denoise +
-label-free on) references the **baked** model paths that exist inside the full image —
+label-free on) references the **baked** model paths that exist inside the image —
 `seg_model_nuc=/app/models/segmentation_models/nuclei/cpsam_20250926_160202` and
 `cp3_python=/app/.venv-cp3/bin/python` — so no edits are needed. See
 [Worked example — EMT timelapse from public S3](pipeline-tuning.md#worked-example--emt-timelapse-from-public-s3).
@@ -1021,32 +1136,32 @@ Upload it as a Beaker dataset:
 beaker dataset create --name bfs2-emt-config ./bfs2-emt-config/
 ```
 
-**Step 2 — generate + submit the Beaker job** (full image; **no** `--models-source`). Replace only
+**Step 2 — generate + submit the Beaker job** (**no** `--models-source`). Replace only
 `<WORKSPACE>` (e.g. `ai2/your-workspace`), `<CLUSTER>` (e.g. `ai2/jupiter-cirrascale-2`), and
 `<BUDGET>` (e.g. `ai2/your-budget`):
 
 ```bash
 bfs beaker spec <WORKSPACE>/bfs2-emt-config <WORKSPACE>/bfs2-emt-config \
-  --docker-image ghcr.io/allencell/bfs2-gpu-full:v3 \
+  --docker-image ghcr.io/allencell/bfs2-gpu:latest \
   --cluster <CLUSTER> \
   --budget <BUDGET> \
   --gpu-count 1 \
   --gpu-type h100 \
   --memory 64GiB \
   --stages preprocess,segment,features,postprocess \
-  --description "BFS2 full-image smoke test — public EMT timelapse"
+  --description "BFS2 smoke test — public EMT timelapse"
 
 beaker experiment create beaker-spec.yaml --workspace <WORKSPACE>
 ```
 
-> If your cluster can't pull from GHCR (private image), first `beaker image create` the full image
-> and pass `--beaker-image <user>/bfs2-gpu-full-v3` instead of `--docker-image` — see
+> If your cluster can't pull from GHCR (private image), first `beaker image create` the image
+> and pass `--beaker-image <user>/bfs2-gpu-v2-37-2` instead of `--docker-image` — see
 > [Private images on Beaker](#private-images-on-beaker).
 
 **Expected output** under `/results`: `preprocessed/` (`Raw_Crop`,
 `FixedOffsetCorrected[_Denoised]_Crop`, `LabelFree_Crop`), `segmented/` masks,
 `features/*.parquet`, and `ome_zarr/` + `manifests/`. A clean run with non-empty masks and a
-populated `features/` parquet means the full image + baked models are working end-to-end.
+populated `features/` parquet means the image and its baked models are working end-to-end.
 
 ---
 
@@ -1443,7 +1558,7 @@ Push to main → Release Please → Creates release PR
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--docker-image` | `ghcr.io/allencell/bfs2-gpu:latest` | Docker image tag (registry pull) |
-| `--beaker-image` | (none) | Beaker-hosted image (e.g. `user/bfs2-gpu-full-v3` from `beaker image create`). Emits `image: {beaker: …}` instead of a registry pull. Takes precedence over `--docker-image`. See [Private images on Beaker](#private-images-on-beaker). |
+| `--beaker-image` | (none) | Beaker-hosted image (e.g. `user/bfs2-gpu-v2-37-2` from `beaker image create`). Emits `image: {beaker: …}` instead of a registry pull. Takes precedence over `--docker-image`. See [Private images on Beaker](#private-images-on-beaker). |
 | `--cluster` | (any) | Beaker cluster name |
 | `--budget` | (none) | Beaker budget account |
 | `--gpu-count` | 8 | GPUs per node |

@@ -6987,7 +6987,7 @@ class BeakerCommands:
             params_csv: Beaker dataset ID containing params CSV (or host path).
             dataset_csv: Beaker dataset ID containing dataset CSV (or host path).
             docker_image: Docker image tag for BFS2.
-            beaker_image: Beaker-hosted image (e.g. "username/bfs2-gpu-full-v2" from
+            beaker_image: Beaker-hosted image (e.g. "username/bfs2-gpu-v2-37-2" from
                 ``beaker image create``). When set, the spec references this Beaker
                 image instead of pulling docker_image from a registry — use for
                 private images the cluster can't pull externally. Takes precedence

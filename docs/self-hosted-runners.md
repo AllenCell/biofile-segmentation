@@ -239,10 +239,10 @@ uv cache periodically either way.
 **If the box is off, jobs queue** — up to 24 hours, then fail. Clear the runner
 variables if it will be down for a while.
 
-**Docker builds still run hosted.** `docker.yml` and `docker-full.yml` use
-`cache-to: type=gha`, which is the likely bulk of the Actions Cache Storage
-line. Moving that build to a self-hosted runner and switching to `type=local`
-would remove it, but it needs Docker and substantial free disk on the runner.
+**Docker builds run self-hosted too.** `docker.yml` runs on `LINUX_RUNNER` (skipped when
+it is unset) and builds with `podman build --layers`, so its build cache is podman's local
+overlay store on the runner rather than `cache-to: type=gha`. The runner needs podman and
+substantial free disk.
 
 ## Provisioning gaps a fresh box will hit
 
