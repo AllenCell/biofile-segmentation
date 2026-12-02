@@ -464,3 +464,89 @@ def test_division_splitting_runs_only_with_mitosis_enabled(enable_mitosis):
             tracker.add_timepoint(t, nuclei, mask)
             tracker.track_timepoint(t)
     assert bool(calls) is enable_mitosis
+
+
+def _dividing_series():
+    """Four steady nuclei and a mother that condenses at T4 and splits into two daughters at T5."""
+    shape = (24, 80, 140)
+    zz, yy, xx = np.ogrid[: shape[0], : shape[1], : shape[2]]
+
+    def sphere(mask, centre, r, label):
+        mask[(zz - centre[0]) ** 2 + (yy - centre[1]) ** 2 + (xx - centre[2]) ** 2 <= r * r] = label
+
+    steady = [(12, 20, 20), (12, 20, 120), (12, 60, 20), (12, 60, 120)]
+    frames = []
+    for t in range(9):
+        mask = np.zeros(shape, np.uint16)
+        # Distinct sizes: a frame whose detections mostly share one voxel count reads as markers.
+        for label, (centre, r) in enumerate(zip(steady, (5.6, 6.0, 6.8, 7.2), strict=True), start=1):
+            sphere(mask, centre, r, label)
+        if t < 4:
+            sphere(mask, (12, 40, 70), 6.5, 5)
+        elif t == 4:
+            sphere(mask, (12, 40, 70), 4.6, 5)  # condensed to ~0.35 of its volume
+        else:
+            sphere(mask, (12, 40, 63.5), 5.1, 5)  # two daughters of about half its volume
+            sphere(mask, (12, 40, 76.5), 5.1, 6)
+        frames.append(mask)
+    return frames
+
+
+@pytest.mark.unit
+def test_track_timepoint_sliding_window_keeps_avg_diameter_unset_and_skips_volume_mitosis(monkeypatch, caplog):
+    """The sliding-window path must keep its search-radius gates and never run the volume detector.
+
+    Setting avg_diameter there (so detect_mitosis_by_volume and the diameter gates run, as on
+    the per-frame path) regressed the Figure 5 lattice series from 106/106 confirmed divisions
+    with 1 false call to 83/106 with 4. This pins the measured-good behaviour so that change
+    is not made again without re-scoring that series.
+    """
+    calls = []
+    monkeypatch.setattr(
+        tracker_module.mitosis_detection,
+        "detect_mitosis_by_volume",
+        lambda *a, **k: calls.append(1) or 0,
+    )
+    tracker = NucleusTracker(search_radius=30.0, z_scale=1.0, global_window=6, enable_mitosis=True)
+    with caplog.at_level("WARNING", logger=tracker_module.logger.name):
+        for t, mask in enumerate(_dividing_series()):
+            tracker.add_timepoint(t, extract_nuclei_from_mask(mask, t), mask)
+            tracker.track_timepoint(t)
+        while len(tracker.window_timepoints) >= 2:  # the orchestrator's flush
+            tracker._optimize_window_and_commit_first()
+
+    # A frame whose linking raised is committed unlinked, and would pass both checks below.
+    assert not [r for r in caplog.records if "Tracking failed for window frame" in r.getMessage()]
+    assert tracker.avg_diameter is None
+    assert not calls
+
+
+@pytest.mark.parametrize(
+    ("global_window", "enable_mitosis", "overrides", "ignored"),
+    [
+        (6, True, {"daughter_max_distance_factor": 3.0}, ["track_daughter_max_distance_factor=3.0"]),
+        (
+            5,
+            True,
+            {"mitosis_volume_percentile": 30.0, "min_track_length_for_mitosis": 5},
+            ["track_mitosis_volume_percentile=30.0", "track_min_track_length_for_mitosis=5"],
+        ),
+        (6, True, {}, []),
+        (0, True, {"daughter_max_distance_factor": 3.0}, []),
+        (6, False, {"daughter_volume_ratio_max": 2.0}, []),
+    ],
+)
+@pytest.mark.unit
+def test_nucleus_tracker_sliding_window_warns_only_for_changed_volume_mitosis_settings(
+    caplog, global_window, enable_mitosis, overrides, ignored
+):
+    """A volume-mitosis setting the caller changed is named when the sliding window ignores it."""
+    with caplog.at_level("WARNING", logger=tracker_module.logger.name):
+        NucleusTracker(search_radius=30.0, global_window=global_window, enable_mitosis=enable_mitosis, **overrides)
+    warnings = [r.getMessage() for r in caplog.records if "will not apply" in r.getMessage()]
+    if ignored:
+        assert len(warnings) == 1
+        assert all(name in warnings[0] for name in ignored)
+        assert f"track_global_window {global_window}" in warnings[0]
+    else:
+        assert not warnings

@@ -383,6 +383,25 @@ guard in the planner replaced a whole 20-minute pass and got a better answer.
 - Deleting the extra pass is a better outcome than optimising it. The planned follow-up here was an
   in-place undo to make pass 3 cheap — wasted work, because the pass should not have existed.
 
+### The sliding-window tracker never sets `avg_diameter` — "fixing" that regressed Figure 5 (CRITICAL)
+On the default path (`track_global_window > 0`) `NucleusTracker` never sets `avg_diameter`, so
+`detect_mitosis_by_volume` never runs and every diameter gate falls back to the search radius. It
+reads like a bug: the detector has been dead on that path since it was added, and the four settings
+only it reads (`track_mitosis_volume_percentile`, `track_daughter_max_distance_factor`,
+`track_daughter_volume_ratio_max`, `track_min_track_length_for_mitosis`) do nothing there.
+Setting `avg_diameter` on the window path was built, unit-tested green, and then re-run on the
+Figure 5 lattice series (T100–T299, scored with the figure's own reference): **106/106 confirmed
+divisions with 1 false call became 83/106 with 4**. The volume detector reads a mother's prophase
+condensation (0.4–0.7x her usual volume) as a division one to five frames early and takes an
+established neighbour 10–15 µm away as the second daughter, giving double divisions, orphaned real
+daughters and identity swaps. The window path keeps the search-radius gates on purpose, warns when
+one of those four settings is changed, and
+`test_track_timepoint_sliding_window_keeps_avg_diameter_unset_and_skips_volume_mitosis` pins it.
+- **A tracking change is validated on a scored real series, not on synthetic tests.** The synthetic
+  division was found correctly before and after; only the 200-frame series showed the damage.
+- **"The code never runs" is not "the code is safe to turn on".** Measure what dead code does on
+  real data before reviving it; deleting or documenting it may be the better fix.
+
 ### numpy dtype promotion — two traps that silently double memory or lose labels
 - **`np.min_scalar_type()` returns an UNSIGNED dtype for every non-negative integer** (it is signed
   only for negatives, float for floats), and label ids are always non-negative — so folding it into
