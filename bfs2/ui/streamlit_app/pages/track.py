@@ -2016,6 +2016,51 @@ def render_linking_tab(params: dict):
                 "(0.87-1.24x their own median, against 1.57-2.68x for every confirmed split). 0 disables it."
             ),
         )
+        sm.checkbox(
+            "Fall back to the next frame's nuclei (volume-conserving)",
+            "track_merge_split_next_frame",
+            default=False,
+            help=(
+                "When the previous frame cannot divide a merge (its nuclei are already fused there, or an "
+                "earlier split cut one short), divide it with the NEXT frame's two nuclei instead -- only if "
+                "the merged object holds at least 0.9x their usual volumes together and neither is itself "
+                "oversized in that frame."
+            ),
+        )
+        sm.checkbox(
+            "Split a neighbour swollen by a newborn daughter, backward",
+            "track_merge_split_backward",
+            default=False,
+            help=(
+                "A daughter that fuses into a neighbour right after birth makes it swell for a frame or more, "
+                'then "divide" into its own size plus her. Splits those swollen frames (up to 3) backward from '
+                "the frame they come apart in, so she keeps a mask of her own -- only when the swelling begins "
+                "as a nucleus beside it divides."
+            ),
+        )
+        sm.checkbox(
+            "Clean the cut (give back plane pieces left on the wrong side)",
+            "track_merge_split_clean_cut",
+            default=False,
+            help=(
+                "After a split, the plane pieces its cut leaves stuck to the other nucleus go back to the "
+                "nucleus they touch, by the same rule as the segmentation's flow-bleed fix. Only the new "
+                "pieces are touched."
+            ),
+        )
+
+    sm.checkbox(
+        "Write corrected segmentation masks",
+        "track_write_corrected_masks",
+        default=False,
+        help=(
+            "Also save the segmentation masks AFTER the tracking corrections (beads removed, mitotic "
+            "resplit, fragments merged or rejoined, merges split), in segmentation label ids, to "
+            "segmented/<segmentation folder>_corrected/. The original Cellpose masks are never overwritten; "
+            "pick the corrected folder as the mask set for features or a later harmonization. Written "
+            "only when a corrective pass runs."
+        ),
+    )
 
     sm.checkbox(
         "Mitotic resplit (second tracking pass)",

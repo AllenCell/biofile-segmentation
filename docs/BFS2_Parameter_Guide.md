@@ -72,7 +72,7 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **814** — io: 22, preprocessing: 93, denoise: 70, segment: 224, track: 107, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
+_Total parameters: **825** — io: 22, preprocessing: 93, denoise: 70, segment: 227, track: 115, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
 
 ## I/O & Input Selection
 
@@ -282,7 +282,7 @@ _70 parameter(s) in stage `denoise`._
 
 ## Segmentation (Cellpose 4)
 
-_224 parameter(s) in stage `segment`._
+_227 parameter(s) in stage `segment`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -502,6 +502,9 @@ _224 parameter(s) in stage `segment`._
 | `seg_fix_fragments_before` | `false` | Fix fragmented masks before merge detection |
 | `seg_fix_fragments_after` | `false` | Fix fragmented masks after merge detection |
 | `seg_fragment_max_pct` | `10` | Maximum fragment size (percent of parent) to merge |
+| `seg_fix_plane_bleed` | `false` | Give voxels Cellpose's 3-D flows carried into a neighbouring nucleus back to it, one z-plane at a time (segmentation/plane_bleed.fix_plane_bleed). A plane piece goes to the nucleus it mostly touches when it is small for its own label or a concave crescent pressed into a convex neighbour. Runs on nuclei before fragment merge and harmonization, with or without cells; refused by the out-of-core path. |
+| `seg_mitotic_correction` | `false` | Repair the nuclei masks of strongly anisotropic data (e.g. 2 um planes at 0.26 um pixels) before tracking (segmentation/mitotic_correction.py): join a mitotic figure's pieces, give flow-bleed plane pieces back (includes seg_fix_plane_bleed), join a nucleus cut into pieces, split two nuclei stacked in z, and re-cut boundaries along the nucleus's own curve. With seg_mitotic_correction_membrane_dir it also moves seams onto the membrane and splits labels holding two cells. Fitted on a mouse organoid; leave off for data that segments cleanly. CPU; needs the nuclei intensity volume; refused by the out-of-core path. |
+| `seg_mitotic_correction_membrane_dir` | `_(empty)_` | Folder of membrane-channel volumes (e.g. denoised CAAX) for seg_mitotic_correction, one per timepoint, named like the nuclei input with _C<nuclei_channel_index>_ replaced by _C<cyto_channel_index>_. A relative folder is read from the nuclei input's own folder, so '.' is this run's own denoised membrane channel (denoise both channels). Blank = run only the steps that need no membrane. |
 | `seg_merge_fragments` | `false` | Merge over-segmented nucleus fragments back into their parent label before the mask is written, via segmentation/fragment_merge.merge_oversegmented_nuclei. Distinct from seg_fix_fragments_before/after, which repair plane-DISCONNECTED voxels inside one label: this joins SEPARATE labels that are pieces of one nucleus. Rule A catches a sliver beside a large parent, Rule B a mitotic ~50/50 split (sphericity-gated), Rule C a crosswise-sliced elongated mitotic figure (cross-contact, shape-agnostic -- the rule that fires on anaphase and telophase chromatin, where merging two halves of a dumbbell LOWERS sphericity and so Rule B cannot help). |
 | `seg_reject_hot_specks` | `_(empty)_` | Erase fiducial beads before the merge rules run. A phagocytosed bead segments as a small near-point-source object far brighter than any nucleus (measured: p99 53899 against a population median of 9645, at 218 um^3 against 839); left in it becomes a track and can be absorbed INTO a real nucleus's mask. Blank or false = off. |
 | `seg_hot_speck_brightness_factor` | `3.0` | How many times the frame's MEDIAN per-object p99 intensity an object must reach to count as a bead. Relative, not an absolute count, so gain/exposure changes cannot silently switch the test off. 0 disables it. |
@@ -513,7 +516,7 @@ _224 parameter(s) in stage `segment`._
 
 ## Tracking
 
-_107 parameter(s) in stage `track`._
+_115 parameter(s) in stage `track`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -535,6 +538,10 @@ _107 parameter(s) in stage `track`._
 | `track_merge_split` | `false` | After tracking, split objects the tracks reveal as two nuclei fused, then TRACK AGAIN. A merged object jumps to >=1.6x its own recent volume while covering two nuclei that each have their own history in the previous frame; those two seed a watershed inside it. Refuses a mitotic nucleus flickering between whole and pieces, and any seed covering less than 30% of its own volume. Costs a second tracking pass. |
 | `track_merge_split_min_history` | `5` | Frames a candidate's track must LIVE in total for it to seed a split -- not frames it had already run when the merge happened. Those differ: a nucleus entering the field and merging on its second frame has 1 frame of history and 100 frames of life, and judging it on the former threw away real splits. A transient over-segmentation still fails, because a 1-2 frame blip has a short track either way. Lower it and mitotic figures get cut in half. |
 | `track_merge_split_min_own_median` | `1.4` | A merged object is split only when its volume reaches this multiple of the merged track's OWN median volume over its whole life. A chronically large nucleus that dips for one frame clears the 1.6x-baseline test the moment it returns to its usual size, because the baseline measured the dip. On the AICS61 series that shape was every reviewer-confirmed false split (0.87-1.24x their own median, against 1.57-2.68x for every confirmed split). Lower it and those return; raise it past about 1.5 and real fusions start being refused. 0 disables the guard. |
+| `track_merge_split_next_frame` | `false` | When the previous frame cannot divide a planned merge (its nuclei are already fused there, or were cut short by an earlier split), divide it with the NEXT frame's two nuclei instead -- only if the merged object holds at least 0.9x their usual volumes together (volume conservation) and neither is itself oversized in that frame. Needs track_merge_split. On a 600-frame mouse organoid series it split 14 of 88 merges the previous frame could not: 12 two-nucleus merges and 2 newborn sisters still fused at birth, and refused every single-nucleus case. |
+| `track_merge_split_backward` | `false` | When a neighbour swells by a nucleus for up to 3 frames and then divides into its own size plus that nucleus, split the swollen frames backward from the frame it comes apart in, so a newborn daughter that fused into it keeps a mask of her own. Only when the swelling begins as a nucleus beside it divides. Needs track_merge_split. On the Liberali mouse organoid (v5 fine-tune + seg_mitotic_correction) it raised the gold divisions found T13-T272 from 20/26 with 8 false to 21/26 with 7 false, held out unchanged (14/15, 8 false). |
+| `track_merge_split_clean_cut` | `false` | After a merge split, give the plane pieces its cut leaves on the wrong side back to the nucleus they touch (the plane-bleed rule of seg_fix_plane_bleed, applied to the new pieces only). Needs track_merge_split; dense frames only. |
+| `track_write_corrected_masks` | `false` | Also write the segmentation masks AFTER the tracking corrections (bead removal, mitotic resplit, fragment merge and rejoin, merge splits), keeping segmentation label ids, to segmented/<segmentation folder>_corrected/<position>/<stem>_cp_masks.tif. The original Cellpose masks are never overwritten; point features or harmonization at the corrected folder to use them. Written only when a corrective pass runs. |
 | `track_mitotic_resplit` | `false` | After tracking, give a mitotic nucleus back the chromatin the segmentation handed to a touching interphase neighbour, then TRACK AGAIN. The tracks show it: a bright track loses volume while a neighbour within 15 um swells by about as much, for the few frames of the mitosis. Their masks are re-divided on the image: the neighbour is seeded by its own footprint in the frame before, the chromatin outside it goes back to the mitotic nucleus, a second separate chromatin mass becomes a new object (a daughter) and dim haze is dropped. Built on a mouse intestinal organoid H2B light-sheet series (~10 min, 2 um z steps); on in the mouse_organoid profile only. Reads the image the masks were segmented from (see track_mitotic_resplit_image_folder). Costs a second tracking pass. |
 | `track_lineage_override_csv` | `_(empty)_` | A curated object_id_to_track_id.csv (BFS's own format: scene_id, timepoint, object_id, track_id, parent_id). After tracking and the corrective passes, the tracker's assignment of detections to tracks and the track parents are replaced by it, and every output -- tracked masks, tracking_data.json, the LUT, the statistics, the GEFF -- is rebuilt from it. Every row must name a detection the run has, or the override is refused and the run's own tracking is kept; run detections it does not cover keep their run identity, renumbered above its largest track id. Blank = off. |
 | `track_mitotic_resplit_image_folder` | `_(empty)_` | Folder of the intensity volumes the masks were segmented from, for the mitotic resplit, matched to the masks by name. Blank (the usual case): track_intensity_image_folder, else the project's preprocessed folder the masks were segmented from (segmented/<P>_<method> -> preprocessed/<P>). |
@@ -612,6 +619,10 @@ _107 parameter(s) in stage `track`._
 | `track_division_recovery_conservation_hi` | `1.25` | Division recovery: max combined daughter volume as a fraction of the parent |
 | `track_division_recovery_ratio_max` | `1.5` | Division recovery: max volume ratio between the two daughters; sister nuclei are near-equal (measured 1.00-1.35) |
 | `track_division_birth_order` | `False` | Mitosis cleanup: a mother left with more than two daughters first loses the ones born while she was still alive (she did not divide into them), instead of keeping the two longest, which can keep one daughter from each of two events and break the real division |
+| `track_sister_refusion_max_frames` | `1` | Mitosis cleanup: a daughter of up to this many frames whose mask then fuses into its own sister was half of a mother cut in two by segmentation, so the division is removed. 1 tests one-frame daughters only; the Liberali mouse organoid's 8:1 sampling needs 10 |
+| `track_reclaim_stolen_daughters` | `False` | Mitosis repair: when a neighbour that kept its own size took a dividing mother's second daughter, give the daughter back, so the mother divides and no daughter keeps her id |
+| `track_merge_hidden_max_frames` | `2` | Merge-hidden rejoin: a nucleus the segmentation fused into a neighbour for up to this many frames gets its own track back when it re-emerges. The Liberali mouse organoid needs 10 |
+| `track_merge_hidden_newborn_daughters` | `False` | Merge-hidden rejoin: also give a newborn daughter that fused into a neighbour her own track back when the neighbour comes apart, so her mother's division is kept |
 | `track_save_tracked_masks` | `True` | Write per-timepoint *_tracked.tif label masks (default True; set False for fast param-tuning when only the lineage/geff is needed) |
 | `track_save_merged_masks` | `False` | Write a subfolder of TIFF masks containing only nuclei flagged as merged (for napari inspection) |
 | `track_save_mitosis_masks` | `False` | Write a subfolder of TIFF masks containing mitotic parent/daughter nuclei (for napari inspection) |

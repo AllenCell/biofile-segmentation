@@ -35,7 +35,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, ClassVar, Literal
 
-from bfs2.recipes import RECIPE_PARAM, MemoryStore
+from bfs2.recipes import RECIPE_PARAM, MemoryStore, shipped_guidance
 
 from .notes import Note, learning_nudge, list_notes, note_changes, notes_block
 from .project import project_unchosen
@@ -101,7 +101,9 @@ prepared. Call bfs_set_project again with on_existing="keep" or on_existing="mer
 run you start; the list of saved recipes comes with each message. For new data, call bfs_find_recipe before \
 optimizing anything, and tell the user which recipe you use and why. A recipe holds processing settings only: \
 still set the input path, channel roles and calibration (voxel sizes, frame interval) from the data as usual. The reason \
-for a recipe's values is its notes and run record; do not invent another. Recipes with source "shipped" come \
+for a recipe's values is its notes and run record; do not invent another. A shipped recipe's guidance is what its \
+author learned running the workflow: follow it like the notes, and tell the user where their data differs from \
+what it assumes. Recipes with source "shipped" come \
 with BFS2 from its workflow guides and are read-only; a shipped "draft" holds a guide's starter settings and \
 has not been validated:
   - strong match, validated, no warning: apply it with bfs_apply_recipe and do not re-optimize; check it with \
@@ -425,6 +427,39 @@ def recipe_index() -> str:
     )
 
 
+#: Most guidance text sent with one message, apart from the notes' own cap; bfs_get_recipe returns all of it.
+MAX_GUIDANCE_PROMPT_CHARS = 3000
+
+
+def guidance_block(recipe_id: str) -> str:
+    """The guidance of the recipe the settings came from, within ``MAX_GUIDANCE_PROMPT_CHARS``; "" when it has none."""
+    if not recipe_id:
+        return ""
+    try:
+        guidance = shipped_guidance(MemoryStore().get_recipe(recipe_id))
+    except (OSError, ValueError):
+        return ""  # a recipe that is gone or cannot be read has no guidance to send
+    lines, used = [], 0
+    for entry in guidance:
+        line = f"- {entry}"
+        if used + len(line) > MAX_GUIDANCE_PROMPT_CHARS:
+            break
+        lines.append(line)
+        used += len(line)
+    if not lines:
+        return ""
+    left_out = (
+        f"\n({len(guidance) - len(lines)} more left out for length; bfs_get_recipe returns them all.)"
+        if len(lines) < len(guidance)
+        else ""
+    )
+    return (
+        f"Guidance for {recipe_id} (what its author learned running it; follow it like the notes):\n"
+        + "\n".join(lines)
+        + left_out
+    )
+
+
 #: The run-mode line each message carries; the tools enforce the same mode.
 RUN_MODE_PROMPTS = {
     "app": "Run mode: Drive the app. Run stages and the pipeline by pressing their page buttons (bfs_press_button); "
@@ -452,13 +487,16 @@ def build_prompt(request: dict[str, Any], session: AssistantSession) -> str:
     CLI runs with hooks switched off, and only the bfs_* tools reach it.
     """
     nudge = learning_nudge(request, session.snapshot()["requests"], session.claude_session_id)
+    recipe_id = session.current_params().get(RECIPE_PARAM, "").strip()
+    guidance = guidance_block(recipe_id)
     return (
         f"{project_line(session.project_root)}\n"
         f"Parameters file: {session.params_csv}\n"
-        f"Recipe these settings came from: {session.current_params().get(RECIPE_PARAM) or 'none'}\n"
+        f"Recipe these settings came from: {recipe_id or 'none'}\n"
         f"{RUN_MODE_PROMPTS[session.request_run_mode(request.get('id'))]}\n"
         f"{recipe_index()}\n\n"
         f"{notes_block(session.project_root)}\n\n"
+        + (f"{guidance}\n\n" if guidance else "")
         + (f"{nudge}\n\n" if nudge else "")
         + f"The user wrote:\n<message>\n{request['text']}\n</message>"
     )

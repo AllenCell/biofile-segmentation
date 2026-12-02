@@ -76,10 +76,18 @@ def close_gaps_across_skip(
     if not prev_nuclei or not next_nuclei:
         return
 
-    # Identify tracks that ended at t_prev
+    # Identify tracks that ended at t_prev. A track that divided ended at its division: its
+    # daughters carry on and it does not. Extending one took another mother's daughter on the
+    # Liberali organoid gold masks (track 26 divided at T217, was carried to 27's daughter at T218).
+    mothers = {ns[0].parent_id for ns in tracks_dict.values() if ns and getattr(ns[0], "parent_id", None) is not None}
     candidate_track_ids: set[int] = set()
     for track_id, nuclei_list in tracks_dict.items():
-        if nuclei_list and nuclei_list[-1].timepoint == t_prev:
+        if (
+            nuclei_list
+            and nuclei_list[-1].timepoint == t_prev
+            and track_id not in mothers
+            and not getattr(nuclei_list[-1], "children_ids", None)
+        ):
             candidate_track_ids.add(track_id)
 
     if not candidate_track_ids:

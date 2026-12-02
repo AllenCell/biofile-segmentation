@@ -347,6 +347,13 @@ TRACKING_PROFILES: dict[str, _ProfileEntry] = {
         # mouse_organoid, or 'Apply Preset Only' on the Track page), never detected.
         "settings": {
             "track_fragment_correction": True,
+            # Fragment limits sized to these nuclei, not the registry's (600 / 1600 um^3, made for
+            # ~800 um^3 human nuclei). Established tracks here run 205 um^3 (5th percentile) to 323
+            # (median), so a 600 um^3 "piece" admitted whole nuclei and a 1600 union let two of them
+            # be glued into one (Liberali series T137, T138, T300). A piece stays below the smallest
+            # interphase nucleus; piece + parent below ~1.5x the median nucleus.
+            "track_fragment_max_um3": 150,
+            "track_fragment_union_max_um3": 500,
             "track_fragment_rejoin": True,
             "track_link_model": "none",
             "track_merge_split": True,
@@ -368,7 +375,7 @@ TRACKING_PROFILES: dict[str, _ProfileEntry] = {
         "description": "Mouse organoid masks made with the mitotic mask correction (seg_mitotic_correction)",
         # The same series segmented by the v5 fine-tune with seg_mitotic_correction, scored against
         # the hand-made gold divisions (T13-T400) and a curated T7-T300 lineage corrected by
-        # review: 18/26 divisions found with 11 false (T13-T272) and 14/15 with 11 false held
+        # review: 21/26 divisions found with 7 false (T13-T272) and 14/15 with 8 false held
         # out (T273-T400), founder lineage 21/27 at T300 (the mouse_organoid profile on these
         # masks: 14/15 with 29 false, 7/27). A one-factor sweep of 28 tracking settings around
         # it found none better on all three. The resplit and the fragment rejoin are off: the
@@ -386,6 +393,14 @@ TRACKING_PROFILES: dict[str, _ProfileEntry] = {
             "track_fragment_union_max_um3": 500.0,
             "track_link_model": "none",
             "track_merge_split": True,
+            # The validated run's merge split seeded from the next frame and cut cleanly, and it
+            # wrote the corrected masks (segmented/<folder>_corrected) used for review and retraining.
+            "track_merge_split_next_frame": True,
+            "track_merge_split_clean_cut": True,
+            "track_write_corrected_masks": True,
+            # A newborn daughter fused into a neighbour is split out of it backward (gold T13-T272 20/26 with
+            # 8 false -> 21/26 with 7 false; held out unchanged at 14/15 with 8 false).
+            "track_merge_split_backward": True,
             "track_max_z_step": 10.0,
             "track_mitosis_cost_threshold": 0.9,
             "track_daughter_max_distance_factor": 3.0,
@@ -397,6 +412,8 @@ TRACKING_PROFILES: dict[str, _ProfileEntry] = {
             "track_division_birth_order": True,
             "track_sister_refusion_max_frames": 10,
             "track_reclaim_stolen_daughters": True,
+            "track_merge_hidden_max_frames": 10,
+            "track_merge_hidden_newborn_daughters": True,
         },
     },
     "spinning_disk": {

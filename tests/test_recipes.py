@@ -440,6 +440,10 @@ def test_every_shipped_recipe_can_be_prepared_and_read_elsewhere(tmp_path, monke
         assert set(store.recipe_params(rid)) <= names, f"{rid}: params.csv holds non-recipe settings"
         uris = recipe["dataset"]["uris"]
         assert uris and not any(recipes.is_local_path(u) for u in uris), rid
+        assert isinstance(recipe["guidance"], list), f"{rid}: guidance is a list of sentences"
+        for entry in recipe["guidance"]:
+            assert isinstance(entry, str) and entry.strip(), f"{rid}: empty guidance entry {entry!r}"
+            assert recipes.guidance_problem(entry) is None, f"{rid}: {entry!r} {recipes.guidance_problem(entry)}"
         project = store.prepare_project(rid, tmp_path / rid)
         assert load_params_csv(Path(project["params_csv"]))["recipe_id"] == rid
 
@@ -534,6 +538,111 @@ def test_export_drops_named_settings_from_both_parts_and_refuses_trials(store, c
 )
 def test_is_local_path_names_every_form_of_a_path_on_this_machine(value, local):
     assert recipes.is_local_path(value) is local
+
+
+# ---------------------------------------------------------------------- guidance shipped with a recipe
+def test_export_ships_the_projects_notes_as_guidance_and_never_the_notes_for_all_projects(store, tmp_path, capsys):
+    from bfs2.ui.assistant.notes import MAX_NOTE_CHARS, add_note
+
+    assert recipes.MAX_GUIDANCE_CHARS == MAX_NOTE_CHARS, "an entry is copied from a note, so it holds one"
+    project = tmp_path / "project"
+    add_note(project, "Nuclei touch after T40: check the masks in XZ there.", "project", by="claude")
+    add_note(project, "Reply in short bullet points.", "all_projects", by="user")
+    recipe_id = _validated_url_recipe(store)
+    _bfs("recipes", "export", recipe_id, "--as-id", "lumenoid-example", "--notes-from", str(project))
+    assert "Exported" in capsys.readouterr().out
+    shipped = json.loads((store.library / "lumenoid-example" / "recipe.json").read_text(encoding="utf-8"))
+    assert shipped["guidance"] == ["Nuclei touch after T40: check the masks in XZ there."]
+    [match] = MemoryStore(tmp_path / "another_workstation", library=store.library).match(FP)
+    assert match["guidance"] == shipped["guidance"], "bfs_find_recipe hands the guidance on"
+    with pytest.raises(recipes.RecipeRefused, match="No project notes at"):
+        store.export(recipe_id, "lumenoid-example", notes_from=tmp_path / "not_a_project")
+
+
+def test_a_users_own_recipe_hands_on_no_guidance_even_when_edited_to_hold_some(store):
+    recipe_id = _validated(store)
+    path = store.root / "recipes" / f"{recipe_id}.json"
+    own = json.loads(path.read_text(encoding="utf-8"))
+    edited = {**own, "source": "shipped", "guidance": ["Hand-written, never reviewed."]}
+    path.write_text(json.dumps(edited), encoding="utf-8")
+    [match] = store.match(FP)
+    assert match["source"] == "own" and match["guidance"] == [], "the folder decides, not the file's claim"
+    assert store.get_recipe(recipe_id)["source"] == "own"
+    assert recipes.shipped_guidance(store.get_recipe(recipe_id)) == []
+    assert store.retire(recipe_id)["status"] == "retired", "still the user's own: not refused as read-only"
+
+
+def test_a_re_export_keeps_hand_edited_guidance_and_drops_repeats_whatever_their_case(store, tmp_path):
+    from bfs2.ui.assistant.notes import add_note
+
+    project = tmp_path / "project"
+    add_note(project, "Check the masks in XZ: the bottom slices merge.", "project", by="claude")
+    recipe_id = _validated_url_recipe(store)
+    descriptor = store.export(recipe_id, "lumenoid-example", notes_from=project) / "recipe.json"
+    edited = json.loads(descriptor.read_text(encoding="utf-8"))
+    edited["guidance"] = ["check the masks in xz: the bottom slices merge.", "Expect about 120 nuclei per field."]
+    descriptor.write_text(json.dumps(edited), encoding="utf-8")
+    add_note(project, "Tracking needs every timepoint of a scene.", "project", by="user")
+    store.export(recipe_id, "lumenoid-example", notes_from=project)
+    assert json.loads(descriptor.read_text(encoding="utf-8"))["guidance"] == [
+        "check the masks in xz: the bottom slices merge.",
+        "Expect about 120 nuclei per field.",
+        "Tracking needs every timepoint of a scene.",
+    ]
+    store.export(recipe_id, "lumenoid-example")
+    shipped = json.loads(descriptor.read_text(encoding="utf-8"))
+    assert len(shipped["guidance"]) == 3 and shipped["revision"] == 3, "no --notes-from keeps what shipped"
+
+
+def test_export_refuses_guidance_that_names_a_local_path_or_runs_too_long(store, tmp_path):
+    from bfs2.ui.assistant.notes import add_note, remove_note
+
+    project = tmp_path / "project"
+    note = add_note(project, "The dark frame is (D:\\refs\\dark.tif), on this workstation.", "project", by="claude")
+    recipe_id = _validated_url_recipe(store)
+    with pytest.raises(recipes.RecipeRefused, match=rf"Project note {note.note_id} names 'D:.*Claude window"):
+        store.export(recipe_id, "lumenoid-example", notes_from=project)
+    assert not (store.library / "lumenoid-example").exists(), "a refused export writes nothing"
+    remove_note(project, note.note_id)
+    descriptor = store.export(recipe_id, "lumenoid-example", notes_from=project) / "recipe.json"
+    edited = json.loads(descriptor.read_text(encoding="utf-8"))
+    edited["guidance"] = ["x" * 501]
+    descriptor.write_text(json.dumps(edited), encoding="utf-8")
+    with pytest.raises(recipes.RecipeRefused, match="Guidance entry 1 of .* is 501 characters, over the limit of 500"):
+        store.export(recipe_id, "lumenoid-example")
+
+
+@pytest.mark.parametrize(
+    ("entry", "names"),
+    [
+        ("The dark frame is (D:\\refs\\dark.tif).", "D:\\refs\\dark.tif"),
+        ("Inputs were copied to `/data/plate1.nd2` first.", "/data/plate1.nd2"),
+        ("Models live in ~/models on the GPU box.", "~/models"),
+        ("Read from \\\\server\\share\\plates, not S3.", "\\\\server\\share\\plates"),
+        ("Opened file:///C:/data/a.nd2 to check.", "file:///C:/data/a.nd2"),
+        ("Start from [the input](/data/x.nd2), not a copy.", "/data/x.nd2"),
+        ("Set br_path=D:\\refs\\dark.tif for this camera.", "D:\\refs\\dark.tif"),
+        ("The input was raw:/home/alice/images.nd2 on this box.", "/home/alice/images.nd2"),
+        ("The input was raw:path:/home/alice/images.nd2 on this box.", "/home/alice/images.nd2"),
+        ("Inputs: src:https://host/a.nd2 and src:s3://bucket/a.nd2, at a 1:2 ratio.", None),
+        ("Nuclei are ~8 um across; nuclei / cells split in the parameters file: see s3://bucket/a.nd2.", None),
+    ],
+)
+def test_guidance_names_a_local_path_only_when_a_word_is_one(entry, names):
+    problem = recipes.guidance_problem(entry)
+    assert (problem is None) if names is None else (problem == f"names {names!r}, a path on this machine")
+
+
+def test_a_draft_ships_no_guidance_and_its_index_line_names_it(store, tmp_path):
+    starter = tmp_path / "starter.csv"
+    starter.write_text("Parameter,Value,Stage,Description\nseg_nuclei_min_size,120,segment,d\n", encoding="utf-8")
+    folder = store.draft(
+        "lls-seg-track", [S3], starter, name="Lattice light-sheet tracking", doc="docs/x.md", stages=["segment"]
+    )
+    assert json.loads((folder / "recipe.json").read_text(encoding="utf-8"))["guidance"] == []
+    [line] = store.index_lines()
+    assert line.startswith("lls-seg-track | Lattice light-sheet tracking (no data fingerprint"), line
+    assert "None ch" not in line
 
 
 def test_a_shipped_recipe_is_prepared_even_when_an_own_recipe_has_its_id(store, tmp_path):

@@ -24,7 +24,8 @@ Layout under :func:`memory_root` (``BFS_MEMORY_DIR``, default ``~/.bfs/memory``)
 Recipes shipped with BFS2 live in :func:`library_root` (``bfs2/recipe_library``), read-only,
 one folder per workflow guide::
 
-    <recipe_id>/recipe.json          status (draft or validated), revision, dataset URIs, evidence, guide
+    <recipe_id>/recipe.json          status (draft or validated), revision, dataset URIs, evidence, guide,
+                                     and the author's reviewed guidance (sent to the assistant with the recipe)
     <recipe_id>/params.csv           the processing settings
     <recipe_id>/example_params.csv   the example dataset's own settings (channels, calibration, crops)
     <recipe_id>/file_list.csv        the example's inputs, as s3:// or https:// URLs
@@ -102,6 +103,10 @@ PROJECT_PARAMS = frozenset({"project_root", "file_list_csv", RECIPE_PARAM})
 _URL = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 #: What a shipped example's inputs may be: storage a reader can fetch from anywhere.
 _FETCHABLE = re.compile(r"^(s3|gs|https?)://", re.IGNORECASE)
+#: Longest guidance entry: a note's limit (``MAX_NOTE_CHARS``), since entries are copied from notes.
+MAX_GUIDANCE_CHARS = 500
+#: What separates a path from the prose around it: "(C:\data)," and "[input](/data/x.nd2)" both name a path.
+_PROSE_SEPARATORS = re.compile(r"[\s()\[\]{}<>\"'`,;=]+")
 
 
 def memory_root() -> Path:
@@ -126,6 +131,28 @@ def is_local_path(value: str) -> bool:
     if _URL.match(text):
         return False
     return text.startswith(("/", "\\", "~"))
+
+
+def guidance_problem(entry: str) -> str | None:
+    """Why ``entry`` cannot ship as a recipe's guidance, else None: it is too long or names a path on this machine."""
+    if len(entry) > MAX_GUIDANCE_CHARS:
+        return f"is {len(entry)} characters, over the limit of {MAX_GUIDANCE_CHARS}"
+    for word in _PROSE_SEPARATORS.split(entry):
+        candidate = word.strip(".:!?")  # "the parameters file:" ends a phrase; it is not a file: URL
+        # Labels glued on by colons hide a path ("raw:path:/home/a.nd2"), so try the text after each colon in turn.
+        while candidate:
+            # "~8 um" means about 8 um and a lone "/" separates two words: neither names a file.
+            if len(candidate) > 1 and is_local_path(candidate) and not re.fullmatch(r"~[^/\\]*", candidate):
+                return f"names {candidate!r}, a path on this machine"
+            if _URL.match(candidate):
+                break  # s3:// and https:// name storage a reader can fetch; the colon after a scheme is no label
+            candidate = candidate.partition(":")[2]
+    return None
+
+
+def shipped_guidance(recipe: dict[str, Any]) -> list[str]:
+    """A recipe's guidance when it ships with BFS2; a user's own recipe has none, even one edited to hold some."""
+    return list(recipe.get("guidance") or []) if recipe.get("source") == "shipped" else []
 
 
 def recipe_param_names() -> frozenset[str]:
@@ -548,13 +575,19 @@ class MemoryStore:
         """The user's recipes, then shipped ones (a user's recipe of the same id takes precedence)."""
         folder = self.root / "recipes"
         found = (_read_json(p) for p in sorted(folder.glob("*.json"))) if folder.is_dir() else iter(())
-        own = [r for r in found if r and r.get("recipe_id")]
+        # Where a recipe was read from decides its source, never a "source" its file claims.
+        own = [{**r, "source": "own"} for r in found if r and r.get("recipe_id")]
         taken = {r["recipe_id"] for r in own}
         return own + [r for r in self.shipped_recipes() if r["recipe_id"] not in taken]
 
     def get_recipe(self, recipe_id: str) -> dict[str, Any]:
         own = self._recipe_path(recipe_id)
-        recipe = _read_json(own) if own.exists() else self._shipped(recipe_id)
+        if own.exists():
+            recipe = _read_json(own)
+            if recipe is not None:
+                recipe = {**recipe, "source": "own"}  # as in recipes(): the folder decides, not the file
+        else:
+            recipe = self._shipped(recipe_id)
         if recipe is None:
             raise ValueError(f"No recipe {recipe_id!r}. bfs_find_recipe lists the saved ones.")
         return recipe
@@ -709,6 +742,7 @@ class MemoryStore:
                     "environment_changes": changes,
                     "warning": env_warning(changes),
                     "notes": recipe.get("notes", ""),
+                    "guidance": shipped_guidance(recipe),
                     "_rank": (order[fit["confidence"]], recipe.get("status") != "validated", fit["distance"]),
                 }
             )
@@ -760,13 +794,24 @@ class MemoryStore:
         return sorted(differences)
 
     # -------------------------------------------------------------- shipped recipes
-    def export(self, recipe_id: str, as_id: str, *, drop: Sequence[str] = (), notes: str | None = None) -> Path:
+    def export(
+        self,
+        recipe_id: str,
+        as_id: str,
+        *,
+        drop: Sequence[str] = (),
+        notes: str | None = None,
+        notes_from: Path | str | None = None,
+    ) -> Path:
         """Write a recipe the user validated into the shipped library as ``as_id``: its settings
         (``params.csv``), the dataset-specific settings of its source run (``example_params.csv``), the file
         list that run read (``file_list.csv``) and a descriptor with the run's evidence (``recipe.json``).
 
         Refused unless every input and setting a reader needs can be fetched from another machine:
         a local path in the file list, or in a setting not named in ``drop``, stops the export.
+
+        The descriptor's ``guidance`` keeps the previous revision's and adds the notes of the project
+        folder ``notes_from`` (see :func:`_export_guidance`); the author reviews them before committing.
         """
         import pandas as pd
 
@@ -815,6 +860,7 @@ class MemoryStore:
                 "https:// URL, or pass them in drop if the example does not need them."
             )
         previous = self._shipped(as_id) or {}
+        guidance = _export_guidance(previous.get("guidance") or [], notes_from, self.library / as_id / "recipe.json")
         stats = self.validation(recipe)
         descriptor = {
             "recipe_id": as_id,
@@ -830,6 +876,7 @@ class MemoryStore:
             "env": recipe.get("env") or {},
             "stages": recipe.get("stages") or [],
             "notes": recipe.get("notes", "") if notes is None else notes,
+            "guidance": guidance,
             "validation": {
                 k: stats[k] for k in ("n_runs_ok", "n_runs_failed", "n_runs_qc_fail", "last_ok", "last_ok_env")
             },
@@ -878,6 +925,7 @@ class MemoryStore:
             "revision": 0,
             "stages": list(stages),
             "notes": "The guide's starter settings bound to its example data; not yet run to a validated result.",
+            "guidance": [],
             "dataset": {
                 "uris": inputs,
                 "public": False,
@@ -990,10 +1038,17 @@ class MemoryStore:
                 continue
             stats = self.validation(recipe, runs)
             changed = " | environment changed" if env_changes(stats["last_ok_env"] or {}) else ""
+            fingerprint = recipe.get("fingerprint")
+            # A draft has no fingerprint, so nothing describes its data and bfs_find_recipe never lists it.
+            data = (
+                describe_fingerprint(fingerprint)
+                if fingerprint
+                else f"{recipe.get('name') or recipe['recipe_id']} (no data fingerprint: bfs_find_recipe never lists it)"
+            )
             rows.append(
                 (
                     recipe.get("status") != "validated",
-                    f"{recipe['recipe_id']} | {describe_fingerprint(recipe.get('fingerprint') or {})} | "
+                    f"{recipe['recipe_id']} | {data} | "
                     f"{recipe.get('status')} | {stats['n_runs_ok']} ok, {stats['n_runs_failed']} failed | "
                     f"last ok {stats['last_ok'] or 'never'}{changed}",
                 )
@@ -1021,6 +1076,45 @@ def _params_csv_text(params: dict[str, str]) -> str:
     return out.getvalue()
 
 
+def _export_guidance(previous: Sequence[str], notes_from: Path | str | None, descriptor: Path) -> list[str]:
+    """A shipped recipe's guidance: the previous revision's entries (hand edits included), then the notes of the
+    project ``notes_from`` it does not hold yet, the same text counted once whatever its case.
+
+    Only the project's own notes are read: notes for all projects say how one user works, not how the
+    workflow runs. An entry that is too long or names a path on this machine stops the export.
+    """
+    from bfs2.ui.assistant.notes import notes_path, read_notes
+
+    entries = [
+        (str(e), f"Guidance entry {i + 1} of {descriptor}", f"edit it in {descriptor}") for i, e in enumerate(previous)
+    ]
+    if notes_from is not None:
+        path = notes_path(Path(notes_from).expanduser(), "project")
+        if not path.is_file():
+            raise RecipeRefused(
+                f"No project notes at {path}. Pass the project folder the example ran in (the one holding "
+                ".bfs_assistant/notes.jsonl), or leave out --notes-from when that project has no notes."
+            )
+        entries += [
+            (n.text, f"Project note {n.note_id}", "reword or forget it in the Claude window")
+            for n in read_notes(path, "project")
+        ]
+    guidance: list[str] = []
+    seen: set[str] = set()
+    for entry, source, fix in entries:
+        text = " ".join(entry.split())
+        if not text or text.casefold() in seen:
+            continue
+        problem = guidance_problem(text)
+        if problem:
+            raise RecipeRefused(
+                f"{source} {problem}. Guidance ships to every reader of the recipe: {fix}, then export again."
+            )
+        seen.add(text.casefold())
+        guidance.append(text)
+    return guidance
+
+
 def params_digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
@@ -1028,6 +1122,7 @@ def params_digest(text: str) -> str:
 __all__ = [
     "DEFAULT_CONFIG",
     "LIBRARY_ENV",
+    "MAX_GUIDANCE_CHARS",
     "MEMORY_ENV",
     "RECIPE_PARAM",
     "RUN_ID_ENV",
@@ -1039,6 +1134,7 @@ __all__ = [
     "env_changes",
     "env_warning",
     "fingerprint_from_metadata",
+    "guidance_problem",
     "is_local_path",
     "library_root",
     "measure_qc",
@@ -1048,4 +1144,5 @@ __all__ = [
     "recipe_differences",
     "recipe_param_names",
     "run_provenance",
+    "shipped_guidance",
 ]

@@ -17,7 +17,7 @@ import threading
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -2625,6 +2625,8 @@ def _ooc_config(
         cell=cell,
         merge_fragments=merge_active,
         reject_hot_specks=reject_hot_specks,
+        fix_plane_bleed=bool(get_param(params, "seg_fix_plane_bleed", False)),
+        mitotic_correction=bool(get_param(params, "seg_mitotic_correction", False)),
         roi_source=params.get("seg_roi_source", "channel"),
         roi_source_channel_index=roi_channel,
         roi_viz_every_n=roi_viz_every_n,
@@ -2852,11 +2854,18 @@ def run_segmentation(
     nuclei_merge_done = False
 
     def _merge_nuclei(masks):
-        # Runs at most once: before harmonization when that runs, else before return.
+        # Runs at most once: before harmonization when that runs, else before return. The plane-bleed fix goes
+        # first, so the fragment merge and harmonization judge nuclei that own their voxels.
         nonlocal nuclei_merge_done
-        if not merge_fragments or nuclei_merge_done:
+        if nuclei_merge_done:
             return masks
         nuclei_merge_done = True
+        if get_param(params, "seg_mitotic_correction", False):  # includes the plane-bleed fix
+            masks = apply_mitotic_correction(masks, params, "nuclei", intensity_path=fragment_merge_intensity_path)
+        else:
+            masks = apply_plane_bleed_fix(masks, params, "nuclei")
+        if not merge_fragments:
+            return masks
         return apply_fragment_merge(masks, params, "nuclei", intensity_path=fragment_merge_intensity_path)
 
     # Parse parameters
@@ -5992,6 +6001,89 @@ def _reject_hot_specks(masks, params: dict, label: str, intensity_path):
         # it must say so -- a silent pass-through here looks like "no beads".
         logger.warning("Hot-speck rejection failed for %s (%s); masks left untouched", label, exc)
         return masks
+
+
+def apply_plane_bleed_fix(masks, params: dict, label: str = "nuclei"):
+    """Give back voxels Cellpose's 3-D flows carried into a neighbour (``seg_fix_plane_bleed``), plane by plane.
+
+    Returns ``masks`` untouched when the option is off, so existing projects stay bit-identical.
+    """
+    if masks is None or not get_param(params, "seg_fix_plane_bleed", False):
+        return masks
+    from bfs2.utils.xp import HAS_CUPY
+
+    from .plane_bleed import fix_plane_bleed
+
+    fixed, audit = fix_plane_bleed(np.asarray(masks), use_gpu=HAS_CUPY)
+    logger.info(f"[plane-bleed] {label}: {audit.as_dict()}")
+    return fixed
+
+
+def membrane_file_for(intensity_path, params: dict) -> Path | None:
+    """The membrane volume ``seg_mitotic_correction_membrane_dir`` holds for this nuclei file: the same file name with
+    its trailing channel token (``_C<n>`` just before ``_T<n>`` or the end of the stem, as ``_channel_from_path``
+    reads it) replaced by ``_C<cyto_channel_index>``. The token comes from the file, not ``nuclei_channel_index``:
+    label-free and dual-nuclei inputs carry another channel number. A relative folder is read from the nuclei file's
+    own folder, so ``.`` is the run's own preprocessed channels and a project CSV needs no absolute output path.
+    None when no folder is set. Raises when the name carries no such token or no cell channel is configured, since
+    guessing would pair a frame with another frame's membrane."""
+    folder = str(get_param(params, "seg_mitotic_correction_membrane_dir", "") or "").strip()
+    if not folder:
+        return None
+    cyto = int(float(get_param(params, "cyto_channel_index", -1.0)))
+    if cyto < 0:
+        raise ValueError(
+            "seg_mitotic_correction_membrane_dir is set but cyto_channel_index is not: set it to the membrane "
+            "channel (Load Data) so each nuclei file can be paired with its membrane file"
+        )
+    path = Path(str(intensity_path))
+    m = re.search(r"_C(\d+)(?=(?:_T\d+)?$)", path.stem)
+    if not m:
+        raise ValueError(f"Cannot pair {path.name} with a membrane file: its name has no trailing _C<n> channel token")
+    channel = f"_C{cyto:0{len(m.group(1))}d}"  # keep the token's zero padding (_C01 -> _C02)
+    # A drive-letter or UNC folder is absolute even when read on Linux, where Path calls it relative.
+    absolute = Path(folder).is_absolute() or bool(PureWindowsPath(folder).drive)
+    membrane_dir = Path(folder) if absolute else path.parent / folder
+    return membrane_dir / f"{path.stem[: m.start()]}{channel}{path.stem[m.end() :]}{path.suffix}"
+
+
+def apply_mitotic_correction(masks, params: dict, label: str = "nuclei", intensity_path=None):
+    """Repair mitotic and anisotropic-flow mask errors (``seg_mitotic_correction``; see mitotic_correction.py).
+
+    Returns ``masks`` untouched when the option is off. When it is on, a missing or mismatched intensity image
+    raises rather than skipping, because the run would otherwise be reported as corrected when it was not. A missing
+    membrane file runs the steps that need no membrane and says so.
+    """
+    if masks is None or not get_param(params, "seg_mitotic_correction", False):
+        return masks
+    import tifffile as _tiff
+
+    from bfs2.config.voxel_sampling import resolve_voxel_sampling
+
+    from .mitotic_correction import correct_mitotic_masks
+
+    if intensity_path is None:
+        raise ValueError(f"seg_mitotic_correction needs the {label} intensity image, and none was supplied")
+    image = _tiff.imread(win_safe_path(str(intensity_path)))
+    if image.ndim != 3 or image.shape != np.shape(masks):
+        raise ValueError(
+            f"seg_mitotic_correction: intensity image {intensity_path} has shape {image.shape}, but the {label} "
+            f"masks are {np.shape(masks)}; it needs the single-channel volume the masks were segmented from"
+        )
+    membrane = None
+    membrane_path = membrane_file_for(intensity_path, params)
+    if membrane_path is not None:
+        if membrane_path.exists():
+            membrane = _tiff.imread(win_safe_path(str(membrane_path)))
+        else:
+            logger.warning(
+                f"[mitotic-correction] {label}: no membrane file {membrane_path}; the membrane steps are skipped "
+                "for this frame"
+            )
+    voxel_xy_um, voxel_z_um, _ = resolve_voxel_sampling(params)
+    fixed, audit = correct_mitotic_masks(np.asarray(masks), image, membrane, (voxel_z_um, voxel_xy_um, voxel_xy_um))
+    logger.info(f"[mitotic-correction] {label}: voxels changed per step {audit.as_dict()}")
+    return fixed
 
 
 def apply_fragment_merge(masks, params: dict, label: str = "nuclei", intensity_path=None):

@@ -172,3 +172,29 @@ def test_gap_closing_links_the_same_nuclei_with_the_neighbour_index(monkeypatch,
             results.append({tid: [(n.timepoint, n.label_id) for n in ns] for tid, ns in tracks.items()})
         assert results[0] == results[1]
         assert sum(len(ns) == 2 for tid, ns in results[0].items() if tid < 1000) > 5, "the scene must close gaps"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("divided", [False, True])
+def test_a_track_that_divided_is_not_extended_past_its_division(divided):
+    """Liberali organoid gold masks: track 26 divided at T217 and gap closing carried it on to T218, onto
+    another mother's daughter. A mother that divided ends at its division; one that did not still closes."""
+    ended = _N(1, 0, (0, 0, 0), 1000)
+    tracks = {1: [ended]}
+    if divided:
+        for tid, x in ((2, -8), (3, 8)):
+            daughter = _N(tid, 1, (0, 0, x), 500)
+            daughter.parent_id = 1
+            tracks[tid] = [daughter]
+    nearby = _N(None, 2, (0, 0, 2), 500)
+    close_gaps_across_skip(
+        0,
+        2,
+        {0: [ended], 2: [nearby]},
+        tracks,
+        lambda a, b, frames=2: True,
+        avg_diameter=100.0,
+        search_radius=100.0,
+    )
+    assert (len(tracks[1]) == 1) is divided
+    assert (nearby.track_id is None) is divided

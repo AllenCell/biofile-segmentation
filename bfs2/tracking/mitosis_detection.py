@@ -2072,6 +2072,11 @@ MERGE_HIDDEN_HOST_RECOVERY = (0.75, 1.25)
 #: and pieces fits the volumes exactly (AICS61 133 at T214-T219, whose 3-frame piece 360 it
 #: "hid" before dividing into 372 + 374) and is refused only by this.
 MERGE_HIDDEN_SPLIT_MIN_HISTORY = 5
+#: With ``newborn_daughters``, a nucleus that fits both of the host's "daughters" goes to the one
+#: whose sister lies at least this much closer to where the host was before the merge. Liberali
+#: organoid T124-T131: host 23 came apart as 32 (3.2 um from 23's T124 position) and 33 (9.3 um);
+#: the run on the hand-painted gold masks keeps the host at 32's place and the daughter at 33's.
+MERGE_HIDDEN_TIEBREAK_MARGIN_UM = 2.0
 
 
 def rejoin_merge_hidden_tracks(
@@ -2085,6 +2090,7 @@ def rejoin_merge_hidden_tracks(
     conservation: tuple[float, float] = MERGE_HIDDEN_CONSERVATION,
     host_recovery: tuple[float, float] = MERGE_HIDDEN_HOST_RECOVERY,
     moved_timepoints: set[int] | None = None,
+    newborn_daughters: bool = False,
 ) -> dict[int, int]:
     """Give a nucleus that re-emerges from under a merge its old id back.
 
@@ -2101,6 +2107,14 @@ def rejoin_merge_hidden_tracks(
     479's daughters. The daughter that recovers the host's own volume is then the host's
     continuation: the re-emerged daughter rejoins the vanished track and its sister is folded
     into the host, both returned in the remap.
+
+    ``newborn_daughters`` lets a vanished nucleus younger than ``MERGE_HIDDEN_SPLIT_MIN_HISTORY``
+    re-emerge from such a split when it is a newborn daughter of a mother other than the host,
+    which a piece of the host itself never is. Liberali organoid T120-T123: 12 divided into 25
+    and 24, 24 (one frame old) fused into neighbour 21 (twelve frames old) at T121-T122, and 21
+    came apart at T123 as 26 and 27; the run on the hand-painted gold masks follows the daughter
+    to 27's place. A nucleus that fits both of the host's children goes to the one whose sister
+    is nearer the host's position before the merge (``MERGE_HIDDEN_TIEBREAK_MARGIN_UM``).
     """
     if not tracks_dict or not math.isfinite(voxel_xy_um) or voxel_xy_um <= 0:
         return {}
@@ -2145,6 +2159,13 @@ def rejoin_merge_hidden_tracks(
         and (not any(getattr(n, "parent_id", None) for n in ns) or split_host(t) is not None)
     ]
 
+    def mother_of(e: int) -> int | None:
+        """The track ``e`` was born from, when that mother ended the frame before ``e`` began."""
+        p = getattr(ordered[e][0], "parent_id", None)
+        if p is None or int(p) not in ordered or int(ordered[int(p)][-1].timepoint) != int(ordered[e][0].timepoint) - 1:
+            return None
+        return int(p)
+
     def hidden_under_host(e: int, b: int) -> bool:
         tail, head = ordered[e][-1], ordered[b][0]
         te, tb = int(tail.timepoint), int(head.timepoint)
@@ -2153,10 +2174,13 @@ def rejoin_merge_hidden_tracks(
         if vol(tail) <= 0 or not volume_band[0] <= vol(head) / vol(tail) <= volume_band[1]:
             return False
         split = split_host(b)
-        if split and min(len(ordered[e]), sum(1 for n in ordered[split[0]] if int(n.timepoint) <= te)) < (
-            MERGE_HIDDEN_SPLIT_MIN_HISTORY
-        ):
-            return False
+        if split:
+            host_history = sum(1 for n in ordered[split[0]] if int(n.timepoint) <= te)
+            if host_history < MERGE_HIDDEN_SPLIT_MIN_HISTORY or (
+                len(ordered[e]) < MERGE_HIDDEN_SPLIT_MIN_HISTORY
+                and not (newborn_daughters and mother_of(e) not in (None, split[0]))
+            ):
+                return False
         hosts = []
         for h, before in at[te].items():
             hidden = [at.get(tp, {}).get(h) for tp in range(te + 1, tb)]
@@ -2173,6 +2197,8 @@ def rejoin_merge_hidden_tracks(
         return len(hosts) == 1 and (split is None or hosts[0] == split[0])
 
     pairs = [(e, b) for e in ends for b in births if hidden_under_host(e, b)]
+    if newborn_daughters:
+        pairs = _break_host_ties(pairs, ordered, at, split_host, dist)
     paired_births = {b for _, b in pairs}
     remap: dict[int, int] = {}
 
@@ -2234,6 +2260,31 @@ def rejoin_merge_hidden_tracks(
             b,
         )
     return remap
+
+
+def _break_host_ties(
+    pairs: list[tuple[int, int]],
+    ordered: dict[int, list[Nucleus]],
+    at: dict[int, dict[int, Nucleus]],
+    split_host: Callable[[int], tuple[int, int] | None],
+    dist: Callable[[Nucleus, Nucleus], float],
+) -> list[tuple[int, int]]:
+    """Drop the worse of two pairs that give one vanished nucleus both children of one split host."""
+    by_end: dict[int, list[int]] = {}
+    for e, b in pairs:
+        by_end.setdefault(e, []).append(b)
+    dropped = set()
+    for e, bs in by_end.items():
+        splits = [split_host(b) for b in bs]
+        if len(bs) != 2 or splits[0] is None or splits[1] is None or splits[0][0] != splits[1][0]:
+            continue
+        before = at[int(ordered[e][-1].timepoint)][splits[0][0]]
+        # A pair's host continuation is the OTHER child, so the pair to keep has its sister nearest.
+        gap = {bs[0]: dist(ordered[splits[0][1]][0], before), bs[1]: dist(ordered[splits[1][1]][0], before)}
+        keep, drop = sorted(bs, key=gap.__getitem__)
+        if gap[drop] - gap[keep] >= MERGE_HIDDEN_TIEBREAK_MARGIN_UM:
+            dropped.add((e, drop))
+    return [pair for pair in pairs if pair not in dropped]
 
 
 #: Two neighbours dividing in the same frame can have their daughters crossed: on AICS61 at

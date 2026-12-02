@@ -516,6 +516,8 @@ _LATTICE_SETTINGS = {
 
 _MOUSE_ORGANOID_SETTINGS = {
     "track_fragment_correction": True,
+    "track_fragment_max_um3": 150,
+    "track_fragment_union_max_um3": 500,
     "track_fragment_rejoin": True,
     "track_link_model": "none",
     "track_merge_split": True,
@@ -542,10 +544,25 @@ def test_the_registry_and_the_lattice_profile_are_unchanged_by_the_mouse_organoi
         "track_division_birth_order",
         "track_sister_refusion_max_frames",
         "track_reclaim_stolen_daughters",
+        "track_merge_hidden_max_frames",
+        "track_merge_hidden_newborn_daughters",
+        "track_merge_split_next_frame",
+        "track_merge_split_backward",
+        "track_merge_split_clean_cut",
+        "track_write_corrected_masks",
     )
     assert {k: v for k, v in track_rows.items() if k not in added} == _REGISTRY_TRACK_DEFAULTS
     assert track_rows["track_sister_refusion_max_frames"] == "1", "only one-frame daughters unless a project asks"
     assert track_rows["track_reclaim_stolen_daughters"] == "False", "the stolen-daughter repair is off unless asked"
+    assert track_rows["track_merge_hidden_max_frames"] == "2", "the merge-hidden window stays at two frames"
+    assert track_rows["track_merge_hidden_newborn_daughters"] == "False", "newborn rejoins are off unless asked"
+    for key in (
+        "track_merge_split_next_frame",
+        "track_merge_split_backward",
+        "track_merge_split_clean_cut",
+        "track_write_corrected_masks",
+    ):
+        assert track_rows[key] == "false", key  # off by default: no existing run changes
     assert track_rows["track_mitotic_resplit"] == "false"
     assert track_rows["track_mitotic_resplit_image_folder"] == ""
     assert track_rows["track_division_birth_order"] == "False", "the birth-order cleanup is off unless a profile asks"
@@ -597,10 +614,16 @@ _MOUSE_ORGANOID_MITOTIC_SETTINGS = {
     "track_mitotic_resplit": False,
     "track_fragment_max_um3": 150.0,
     "track_fragment_union_max_um3": 500.0,
+    "track_merge_split_next_frame": True,
+    "track_merge_split_backward": True,
+    "track_merge_split_clean_cut": True,
+    "track_write_corrected_masks": True,
     "track_dist_weight_in_cost": 0.4,
     "track_size_weight": 0.15,
     "track_sister_refusion_max_frames": 10,
     "track_reclaim_stolen_daughters": True,
+    "track_merge_hidden_max_frames": 10,
+    "track_merge_hidden_newborn_daughters": True,
 }
 # Named at their defaults on purpose: switching from mouse_organoid on the Track page turns them off.
 _SWITCHED_OFF = ("track_fragment_rejoin", "track_mitotic_resplit")

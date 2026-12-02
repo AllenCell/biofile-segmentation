@@ -1386,6 +1386,11 @@ class TrackingRequest(BaseRequest):
     # Mitosis repair: a neighbour that kept its own size gives back the second daughter it
     # took from a dividing mother, so the mother divides and no daughter keeps her id.
     reclaim_stolen_daughters: bool = False
+    # Merge-hidden rejoin: a nucleus fused into a neighbour for up to this many frames gets its
+    # own track back when it re-emerges ...
+    merge_hidden_max_frames: int = 2
+    # ... also when it was a newborn daughter of another mother, which a host's own piece never is.
+    merge_hidden_newborn_daughters: bool = False
 
     # Post-hoc continuation-relabel merge: fold single-child, volume-conserving
     # relabels (fragmentation) back into one track. Volume-conservation band
@@ -1419,6 +1424,16 @@ class TrackingRequest(BaseRequest):
     #: and the 3-frame baseline cannot tell them apart -- it is the thing that dipped.
     #: 0 disables the guard.
     merge_split_min_own_median: float = 1.4
+    #: When the previous frame cannot divide a planned merge, divide it with the next frame's two
+    #: nuclei if the merged volume is at least 0.9x theirs (merge_split.plan_next_frame_seeds).
+    merge_split_next_frame: bool = False
+    #: Split a neighbour swollen by a newborn daughter backward, from the frame it comes apart in
+    #: (merge_split.plan_backward_splits).
+    merge_split_backward: bool = False
+    #: Give back the plane pieces a merge split's cut leaves on the wrong side (plane_bleed).
+    merge_split_clean_cut: bool = False
+    #: Also write the corrected segmentation masks (segmentation ids) to segmented/<folder>_corrected.
+    write_corrected_masks: bool = False
     #: Give a mitotic nucleus back the chromatin the segmentation handed to a touching
     #: neighbour (the neighbour swells, the mitotic track shrinks, volume is conserved),
     #: re-dividing their masks on the image. Reads the image the masks were segmented from:

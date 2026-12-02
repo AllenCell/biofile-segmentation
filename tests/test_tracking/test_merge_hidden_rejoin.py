@@ -7,6 +7,7 @@ them again and 134 carried on as a new parentless track (185, 825 um3, 8.8 um aw
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from bfs2.tracking.mitosis_detection import rejoin_merge_hidden_tracks
@@ -145,3 +146,98 @@ def test_a_mitotic_host_flickering_around_a_short_piece_keeps_its_division():
     assert _run(tracks) == {}
     assert tracks[479][-1].children_ids == [488, 489]
     assert tracks[489][0].parent_id == 479
+
+
+def _newborn_scene():
+    """Liberali organoid T119-T124: 12 divides into 25 + 24; 24 (one frame old) fuses into
+    neighbour 21 over T121-T122 (289 + 179 against 502 and 487 um3), and 21 "divides" at T123
+    into 26 (275 um3, 21 carrying on) and 27 (224 um3, 24 back again)."""
+    x = 5.0 / VX
+    mother = [_n(12, tp, 477, 400.0) for tp in range(110, 120)]
+    mother[-1].children_ids = [24, 25]
+    sisters = {24: [_n(24, 120, 179, 400.0 + x)], 25: [_n(25, tp, 215, 400.0 - x) for tp in range(120, 126)]}
+    for ns in sisters.values():
+        ns[0].parent_id = 12
+    host = [_n(21, tp, 289, 400.0 + 2 * x) for tp in range(109, 121)]
+    host += [_n(21, 121 + i, v, 400.0 + 1.5 * x) for i, v in enumerate((502, 487))]
+    host[-1].children_ids = [26, 27]
+    split = {
+        26: [_n(26, tp, 275, 400.0 + 2 * x) for tp in range(123, 127)],
+        27: [_n(27, tp, 224, 400.0 + x) for tp in range(123, 127)],
+    }
+    for ns in split.values():
+        ns[0].parent_id = 21
+    return {12: mother, **sisters, 21: host, **split, 7: [_n(7, tp, 900, 3000.0) for tp in range(109, 127)]}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("newborn_daughters, expected", [(False, {}), (True, {26: 21, 27: 24})])
+def test_a_newborn_daughter_hidden_in_a_neighbour_gets_her_track_back_when_asked(newborn_daughters, expected):
+    tracks = _newborn_scene()
+    remap = rejoin_merge_hidden_tracks(tracks, voxel_xy_um=VX, voxel_z_um=VX, newborn_daughters=newborn_daughters)
+    assert remap == expected
+    if newborn_daughters:
+        assert [n.timepoint for n in tracks[24]] == [120, *range(123, 127)]
+        assert tracks[24][0].parent_id == 12 and tracks[12][-1].children_ids == [24, 25]  # the division stays
+        assert [n.timepoint for n in tracks[21]] == list(range(109, 127)) and not tracks[21][-1].children_ids
+
+
+@pytest.mark.unit
+def test_a_piece_of_the_host_is_not_a_newborn_daughter():
+    """The flickering mitotic host's 3-frame piece has no mother of its own, so it stays refused."""
+    tracks = _split_scene(vanished_frames=3)
+    assert rejoin_merge_hidden_tracks(tracks, voxel_xy_um=VX, voxel_z_um=VX, newborn_daughters=True) == {}
+    assert tracks[479][-1].children_ids == [488, 489]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("newborn_daughters, expected", [(False, {}), (True, {488: 479, 489: 480})])
+def test_a_nucleus_fitting_both_halves_of_a_host_goes_to_the_one_whose_sister_stayed_put(newborn_daughters, expected):
+    """Liberali organoid T124-T131: the run on the gold masks keeps host 23 at the place of the
+    child 3.2 um from it, and the hidden daughter at the other child's (9.3 um)."""
+    tracks = _split_scene()
+    tracks[488][0].volume_um3 = 640.0  # both children now fit the host and the vanished nucleus
+    tracks[489][0].volume_um3 = 620.0
+    remap = rejoin_merge_hidden_tracks(tracks, voxel_xy_um=VX, voxel_z_um=VX, newborn_daughters=newborn_daughters)
+    assert remap == expected
+
+
+@pytest.mark.unit
+def test_the_orchestrator_forwards_the_merge_hidden_settings(tmp_path, monkeypatch):
+    import tifffile
+
+    from bfs2.tracking import mitosis_detection
+    from bfs2.tracking.orchestrator import process_position_group
+
+    seen = {}
+
+    def spy(tracks, **kwargs):
+        seen.update(kwargs)
+        return {}
+
+    monkeypatch.setattr(mitosis_detection, "rejoin_merge_hidden_tracks", spy)
+    files = []
+    for t in range(4):
+        a = np.zeros((4, 20, 20), np.uint16)
+        a[1:3, 5:10, 5:10] = 1
+        p = tmp_path / f"S0_T{t:04d}_cp_masks.tif"
+        tifffile.imwrite(p, a, photometric="minisblack")
+        files.append((str(p), t))
+    out = tmp_path / "out"
+    out.mkdir()
+    params = {
+        "use_gpu": False,
+        "write_outputs": True,
+        "save_tracked_masks": True,
+        "search_radius": 10,
+        "voxel_xy_um": 1,
+        "voxel_z_um": 1,
+        "tracking_method": "overlap",
+        "export_geff": False,
+        "mask_writer_workers": 1,
+        "track_merge_continuations": True,
+        "track_merge_hidden_max_frames": 10,
+        "track_merge_hidden_newborn_daughters": True,
+    }
+    process_position_group(position_key=("S0", "C0"), file_list=files, output_dir=out, params=params)
+    assert (seen["max_frames"], seen["newborn_daughters"]) == (10, True)

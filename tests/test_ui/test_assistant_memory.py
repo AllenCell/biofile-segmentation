@@ -420,6 +420,28 @@ def test_the_prompt_carries_the_recipe_index(tools):
     assert "Recipe these settings came from: none" in prompt
 
 
+def test_bfs_get_recipe_hands_on_guidance_only_from_a_shipped_recipe(tools):
+    store = MemoryStore()
+    taught = memory.library_root() / "taught"
+    taught.mkdir(parents=True)
+    (taught / "params.csv").write_text(
+        "Parameter,Value,Stage,Description\nseg_nuclei_min_size,17,segment,d\n", encoding="utf-8"
+    )
+    (taught / "recipe.json").write_text(
+        json.dumps({"status": "draft", "guidance": ["Check the masks in XZ."]}), encoding="utf-8"
+    )
+    assert tools.bfs_get_recipe("taught")["recipe"]["guidance"] == ["Check the masks in XZ."]
+    own_id = store.create_recipe(_run(store), "lumenoid")["recipe_id"]
+    path = store.root / "recipes" / f"{own_id}.json"
+    path.write_text(
+        json.dumps(
+            {**json.loads(path.read_text(encoding="utf-8")), "source": "shipped", "guidance": ["Hand-written."]}
+        ),
+        encoding="utf-8",
+    )
+    assert tools.bfs_get_recipe(own_id)["recipe"]["guidance"] == []
+
+
 def test_the_memory_tools_are_registered():
     assert {
         "bfs_find_recipe",

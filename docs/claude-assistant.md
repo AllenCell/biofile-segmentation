@@ -285,12 +285,23 @@ The [training guides](workflows/training/index.md) come with **shipped recipes**
 - `params.csv`: the processing settings;
 - `example_params.csv`: the example dataset's own settings (channels, calibration, crops);
 - `file_list.csv`: its inputs, as `s3://` or `https://` URLs;
-- `recipe.json`: status, revision, the dataset, the guide, and the evidence its author
-  recorded (validation counts, the QC of the run it came from, the environment).
+- `recipe.json`: status, revision, the dataset, the guide, the evidence its author
+  recorded (validation counts, the QC of the run it came from, the environment), and its
+  **guidance**: what the author learned running the example, reviewed before it shipped.
 
 A shipped recipe is found, applied and counted like your own, and is read-only: you
 cannot validate or retire it. A *draft* holds a guide's starter settings and has not been
-run to a validated result yet; treat it like a candidate. To run a guide's example:
+run to a validated result yet; treat it like a candidate. A draft has no data fingerprint,
+so `bfs_find_recipe` never lists it; the recipe list sent with each message names it
+instead.
+
+The guidance reaches Claude wherever the recipe does. Once your parameters came from a
+shipped recipe (`recipe_id`), every message carries a `Guidance for <recipe>` block after
+your notes, capped at about 3,000 characters apart from the notes' own limit;
+`bfs_find_recipe` and `bfs_get_recipe` return it too. Claude follows it like your notes and
+tells you where your data differs from what it assumes. Guidance comes only from the shipped
+library, never from anyone's personal notes: a recipe of your own carries none, even one
+edited to hold some. To run a guide's example:
 
 ```bash
 bfs recipes list
@@ -305,8 +316,12 @@ in the environment; BFS2 reads `s3://` anonymously when none are set.
 A guide's author makes its shipped recipe on the workstation with the example data, using
 the `/author-recipe` command in `.claude/commands/`: run the example headless through the
 assistant's tools, validate the result in the Claude window, then
-`bfs recipes export <your recipe> --as-id <guide>`. Export refuses a recipe whose file list
-or settings name a path on the author's machine.
+`bfs recipes export <your recipe> --as-id <guide> --notes-from <project>`. Export refuses a
+recipe whose file list or settings name a path on the author's machine. `--notes-from` adds
+that project's notes to the guidance (the notes for all projects never ship) and keeps the
+previous revision's entries, so hand edits survive a re-export. An entry over 500
+characters or naming a local path stops the export. The author reviews the guidance in the
+`recipe.json` diff and removes personal preferences before committing it.
 
 `bfs assistant_mcp --project <folder>` serves the Claude window's tools over stdio, so a
 Claude Code session can use them too:

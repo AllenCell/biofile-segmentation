@@ -7282,7 +7282,7 @@ class RecipeCommands:
         bfs recipes list
         bfs recipes check 40x-spinning-disk-seg-track
         bfs recipes prepare 40x-spinning-disk-seg-track /path/to/new/project
-        bfs recipes export my_validated_recipe --as-id 40x-spinning-disk-seg-track
+        bfs recipes export my_validated_recipe --as-id 40x-spinning-disk-seg-track --notes-from /path/to/project
         bfs recipes draft lls-seg-track --uris s3://bucket/lls.czi --stages preprocess,segment,features,track
     """
 
@@ -7389,18 +7389,28 @@ class RecipeCommands:
         )
         print(f"Drafted {recipe_id} in {folder}")
 
-    def export(self, recipe_id: str, as_id: str, drop: str | Sequence[str] = "", notes: str | None = None) -> None:
+    def export(
+        self,
+        recipe_id: str,
+        as_id: str,
+        drop: str | Sequence[str] = "",
+        notes: str | None = None,
+        notes_from: str = "",
+    ) -> None:
         """Write a recipe you validated into the shipped library as ``as_id`` (a new revision if it exists).
 
         The recipe's source run must have read its inputs from URLs (``s3://``/``https://``), and no
         setting may name a file on this machine; ``--drop a,b`` leaves out settings the example does not
-        need. Commit ``bfs2/recipe_library/<as_id>/`` with the guide that uses it.
+        need. ``--notes-from <project>`` adds that project's notes (not the notes for all projects) to the
+        recipe's guidance, which the assistant follows on every machine that runs it; the previous
+        revision's guidance is kept. Review the guidance in the diff, then commit
+        ``bfs2/recipe_library/<as_id>/`` with the guide that uses it.
         """
         from .recipes import MemoryStore
 
         # Fire hands `--drop a,b` over as a tuple; a single name arrives as a string.
         names = [str(n).strip() for n in (drop.split(",") if isinstance(drop, str) else drop) if str(n).strip()]
-        folder = MemoryStore().export(recipe_id, as_id, drop=names, notes=notes)
+        folder = MemoryStore().export(recipe_id, as_id, drop=names, notes=notes, notes_from=notes_from or None)
         print(f"Exported {recipe_id} to {folder}")
 
 

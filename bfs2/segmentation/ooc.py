@@ -173,6 +173,10 @@ class Config:
     composite_before_nuclei_eval: bool = False
     #: seg_nuclei_method: it also preprocesses the cell composite's nuclei channel when nuclei are not segmented
     nuclei_method: str = "3d_flows"
+    #: seg_fix_plane_bleed: needs the whole label volume in memory (plane_bleed.fix_plane_bleed)
+    fix_plane_bleed: bool = False
+    #: seg_mitotic_correction: needs the whole label and intensity volumes in memory (mitotic_correction.py)
+    mitotic_correction: bool = False
     #: seg_tile_grid: "anchored" tiles the network on the absolute lattice (band_run3d)
     tile_grid: str = "anchored"
     #: seg_tile_grid_halo: anchored over the ROI grown by the dynamics halo, with real context beyond it
@@ -233,6 +237,10 @@ def check_supported(cfg: Config) -> None:
             "hot-speck rejection (seg_reject_hot_specks: it reads the whole intensity image; the fragment merge "
             "itself runs out of core)"
         )
+    if cfg.fix_plane_bleed:
+        bad.append("plane-bleed fix (seg_fix_plane_bleed)")
+    if cfg.mitotic_correction:
+        bad.append("mitotic mask correction (seg_mitotic_correction)")
     if cfg.save_preprocess_crops or cfg.save_preprocess_seg_crops:
         bad.append("debug crops (seg_save_preprocess_crops / _seg_crops)")
     if cfg.cell is not None:
