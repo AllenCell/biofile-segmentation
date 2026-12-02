@@ -34,6 +34,7 @@ from .assistant_panel import (
 )
 from .assistant_sync import follow_assistant_project, render_assistant_sync, sync_assistant_work
 from .examples import DOCS_BASE_URL, render_examples_page
+from .native_dialog import native_dialogs_available, pick_file, pick_folder, start_folder
 from .params import get_param, get_params, set_param
 from .params import load_params_csv_simple as load_params_csv
 from .params import save_params_csv_simple as save_params_csv
@@ -158,6 +159,60 @@ def abbreviate_path(path: str, limit: int = 32) -> str:
     return f"...{tail[cut:] if cut >= 0 else tail}"
 
 
+def _select_project_folder(folder: Path) -> None:
+    """Open ``folder`` as the project and rerun (the Browse… dialog and "Select This" both land here)."""
+    # Pending value: applied before the Project Root text_input on the next run, which
+    # avoids Streamlit's error for writing a widget's key after it is created.
+    set_state("_pending_project_root", str(folder))
+    set_state("browse_dir_path", str(folder))
+    # Also update non-widget project_root state now so init_params reads the new CSV
+    # location (not the previous project's).
+    from .project_switch import open_project
+
+    open_project(str(folder))
+    # Force sync so widget state matches the new project's CSV values
+    sync_widget_state_from_params(get_params())
+    st.rerun()
+
+
+def _read_params_table(source):
+    """Read a parameters CSV as text, so a value such as ``1`` is not saved back as ``1.0``.
+
+    pandas parses a Value column of numbers with a blank cell as floats; parameters are
+    strings, and the project CSV must keep what the user wrote.
+    """
+    import pandas as pd
+
+    return pd.read_csv(source, dtype=str, keep_default_na=False)
+
+
+def _import_params_csv(df, configs_path: Path, params_path: Path) -> bool:
+    """Make ``df`` this project's parameters CSV; False (with an error shown) if it is not one."""
+    # Validate this is a processing_parameters CSV (must have Parameter and Value columns)
+    required_cols = {"Parameter", "Value"}
+    if not required_cols.issubset(set(df.columns)):
+        st.error(f"Invalid parameters CSV. Must have 'Parameter' and 'Value' columns. Found: {list(df.columns)[:5]}...")
+        return False
+    configs_path.mkdir(parents=True, exist_ok=True)
+    from .params import save_params_csv as save_csv_func
+
+    save_csv_func(params_path, df.to_dict(orient="records"))
+    load_params_csv(str(params_path))
+    set_state("params_csv_path", str(params_path))
+    return True
+
+
+def _after_params_import(message: str) -> None:
+    """Show ``message`` and rerun with every widget reading the imported parameters.
+
+    The sidebar widgets above the import already rendered with the old values, so without the
+    sync and rerun they kept them until the next interaction. A toast survives the rerun.
+    """
+    st.toast(message, icon=":material/check_circle:")
+    sync_widget_state_from_params(get_params())
+    st.rerun()
+
+
 def render_sidebar():
     """Render the sidebar navigation with project management."""
     if PAGE_ICON.is_file():
@@ -197,6 +252,16 @@ def render_sidebar():
             )
         with change_project:
             st.text_input("Project Root", key="sidebar_project_root", help="Directory for all output files")
+            if native_dialogs_available(st.context.ip_address) and st.button(
+                "Browse…",
+                key="browse_project_native",
+                icon=":material/folder_open:",
+                width="stretch",
+                help="Choose the project folder in your system's folder dialog, starting at the current project",
+            ):
+                chosen = pick_folder(start_folder(current_project), "Choose the BFS2 project folder")
+                if chosen is not None:
+                    _select_project_folder(chosen)
         project_root = st.session_state.get("sidebar_project_root", current_project)
 
         with project_summary:
@@ -214,6 +279,7 @@ def render_sidebar():
             from .project_switch import open_project
 
             open_project(project_root)
+            set_state("browse_dir_path", str(project_root))  # browse from the new project, not the old one
             # sync_widget_state_from_params runs later in main() (line ~627)
             # so widget state will be updated before pages render.
             # Do NOT call st.rerun() here — it causes a rerun loop that
@@ -222,9 +288,7 @@ def render_sidebar():
         # Browse directory functionality
         with change_project:
             st.caption("Browse folders")
-            browse_path = get_state(
-                "browse_dir_path", str(Path(current_project).parent if current_project else Path.cwd())
-            )
+            browse_path = get_state("browse_dir_path", str(current_project) if current_project else str(Path.cwd()))
             browse_dir = Path(browse_path)
 
             # Ensure browse_dir exists, fallback to cwd
@@ -241,18 +305,7 @@ def render_sidebar():
                     set_state("browse_dir_path", str(parent))
                     st.rerun()
             if st.button("Select This", key="browse_select", type="primary", width="stretch"):
-                # Use pending value pattern to avoid widget-key error
-                # The pending value will be applied before the text_input widget on next rerun
-                set_state("_pending_project_root", str(browse_dir))
-                # Also update non-widget project_root state now so init_params
-                # reads the new CSV location (not the previous project's).
-                from .project_switch import open_project
-
-                open_project(str(browse_dir))
-                # Force sync so widget state matches the new project's CSV values
-                fresh_params = get_params()
-                sync_widget_state_from_params(fresh_params)
-                st.rerun()
+                _select_project_folder(browse_dir)
 
             # List subdirectories
             try:
@@ -286,9 +339,26 @@ def render_sidebar():
         configs_path = project_path / "configs"
         params_path = configs_path / "processing_parameters.csv"
 
-        # Parameters CSV management: one collapsed expander so the nav buttons below fit a 1080p sidebar
-        with st.expander("Parameters", icon=":material/tune:"):
+        # Parameters CSV management. Open by default: importing a parameters CSV is a
+        # first step for most sessions, and a collapsed section hid it.
+        with st.expander("Parameters", icon=":material/tune:", expanded=True):
             parameter_actions = st.container()
+            if native_dialogs_available(st.context.ip_address) and st.button(
+                "Import CSV…",
+                key="browse_params_csv_native",
+                icon=":material/upload_file:",
+                help="Import a processing_parameters.csv chosen in your system's file dialog, "
+                "starting in this project's configs folder",
+            ):
+                chosen = pick_file(start_folder(configs_path, project_path), "Import a BFS2 processing_parameters.csv")
+                if chosen is not None:
+                    imported = False
+                    try:
+                        imported = _import_params_csv(_read_params_table(chosen), configs_path, params_path)
+                    except Exception as e:
+                        st.error(f"Import failed: {e}")
+                    if imported:
+                        _after_params_import(f"Parameters imported from {chosen.name}")
             # Import CSV via file uploader (drag & drop support)
             uploaded_csv = st.file_uploader(
                 "Import Parameters CSV",
@@ -300,30 +370,14 @@ def render_sidebar():
                 # Only process if not already processed
                 upload_key = f"processed_{uploaded_csv.name}_{uploaded_csv.size}"
                 if not get_state(upload_key):
+                    imported = False
                     try:
-                        import pandas as pd
-
-                        df = pd.read_csv(uploaded_csv)
-
-                        # Validate this is a processing_parameters CSV (must have Parameter and Value columns)
-                        required_cols = {"Parameter", "Value"}
-                        if not required_cols.issubset(set(df.columns)):
-                            st.error(
-                                f"Invalid parameters CSV. Must have 'Parameter' and 'Value' columns. "
-                                f"Found: {list(df.columns)[:5]}..."
-                            )
-                        else:
-                            # Ensure configs directory exists
-                            configs_path.mkdir(parents=True, exist_ok=True)
-                            from .params import save_params_csv as save_csv_func
-
-                            save_csv_func(params_path, df.to_dict(orient="records"))
-                            load_params_csv(str(params_path))
-                            set_state("params_csv_path", str(params_path))
-                            set_state(upload_key, True)
-                            st.success("Parameters imported!")
+                        imported = _import_params_csv(_read_params_table(uploaded_csv), configs_path, params_path)
                     except Exception as e:
                         st.error(f"Import failed: {e}")
+                    if imported:
+                        set_state(upload_key, True)
+                        _after_params_import("Parameters imported!")
 
         with parameter_actions:
             action_row = st.container(horizontal=True)

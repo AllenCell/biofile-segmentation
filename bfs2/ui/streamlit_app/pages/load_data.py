@@ -470,6 +470,9 @@ def _load_file_list_csv_into_state(csv_path: Path, *, show_feedback: bool = Fals
         clear_dataset_state()
 
     set_state("dataset_paths", df)
+    # A new table needs a fresh editor: a keyed st.data_editor re-applies its pending edits by
+    # row position, so an edit made to the previous list would land on the new one.
+    _bump_file_table_version()
     set_state("csv_filepath", str(csv_path))
     set_param("input_mode", "CSV File of Paths")
     set_param("raw", str(csv_path))
@@ -6567,6 +6570,53 @@ def render_directory_scan_mode(directory: str, params: dict):
     render_file_table(dataset_paths, params)
 
 
+def _import_file_list_df(df: pd.DataFrame, paths_csv_dir: Path) -> tuple[int, Path]:
+    """Normalize a file paths table, save a timestamped copy in ``paths_csv`` and load it.
+
+    Returns (row count, saved CSV). Raises ValueError when the table has no path column.
+    """
+    # Validate this is a file paths CSV (must have path or File Path column)
+    if "File Path" in df.columns:
+        df = df.rename(columns={"File Path": "path"})
+    if "path" not in df.columns:
+        raise ValueError(
+            f"Invalid file paths CSV. Must have 'path' or 'File Path' column. Found columns: {list(df.columns)[:5]}..."
+        )
+    for col, default in [
+        ("selected", True),
+        ("scenes", "all"),
+        ("tp_start", ""),
+        ("tp_end", ""),
+        ("channels", ""),
+    ]:
+        if col not in df.columns:
+            df[col] = default
+    # Ensure boolean columns are proper bools after CSV round-trip. astype(bool) would read the
+    # string "False" as True and re-select a file the CSV deselected.
+    for bool_col in ("selected", "valid"):
+        if bool_col in df.columns:
+            df[bool_col] = coerce_bool_series(df[bool_col])
+    if "valid" not in df.columns:
+        df["valid"] = df["path"].apply(lambda p: is_url_path(str(p)) or safe_path_exists(str(p)))
+    # Save into the project, then load via the shared helper (which handles cache
+    # clearing, dataset_paths, and param updates).
+    paths_csv_dir.mkdir(parents=True, exist_ok=True)
+    stem = f"file_list_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+    for attempt in range(1000):
+        new_csv_path = paths_csv_dir / (f"{stem}.csv" if attempt == 0 else f"{stem}_{attempt}.csv")
+        try:
+            # Exclusive creation: a list saved in the same second must not be overwritten.
+            with open(new_csv_path, "x", encoding="utf-8", newline="") as handle:
+                df.to_csv(handle, index=False)
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise ValueError(f"Could not find a free file name for {stem}.csv in {paths_csv_dir}")
+    _load_file_list_csv_into_state(new_csv_path, show_feedback=False)
+    return len(df), new_csv_path
+
+
 def render_csv_mode(params: dict):
     """Render UI for CSV batch processing mode."""
     # Get paths_csv directory from project root
@@ -6575,6 +6625,32 @@ def render_csv_mode(params: dict):
 
     # Option 1: Browse existing CSV files in paths_csv folder
     st.markdown("**Load from paths_csv folder:**")
+    from ..native_dialog import native_dialogs_available, pick_file, start_folder
+
+    if native_dialogs_available(st.context.ip_address) and st.button(
+        "Browse…",
+        key="browse_file_list_native",
+        icon=":material/folder_open:",
+        help=f"Choose a file paths CSV in your system's file dialog, starting in {paths_csv_dir}",
+    ):
+        chosen = pick_file(start_folder(paths_csv_dir, project_root), "Choose a BFS2 file paths CSV")
+        if chosen is not None:
+            if chosen.parent.resolve() == paths_csv_dir.resolve():
+                if _load_file_list_csv_into_state(chosen, show_feedback=True):
+                    st.rerun()
+            else:
+                imported = None
+                try:
+                    imported = _import_file_list_df(pd.read_csv(chosen), paths_csv_dir)
+                except ValueError as e:
+                    st.error(str(e))
+                except Exception as e:
+                    st.error(f"Failed: {e}")
+                if imported is not None:
+                    count, saved = imported
+                    # A toast survives the rerun that shows the table and lists the saved copy.
+                    st.toast(f"Loaded {count} paths from {chosen.name}. Saved to {saved.name}")
+                    st.rerun()
     existing_csvs = []
     if paths_csv_dir.exists():
         existing_csvs = sorted(paths_csv_dir.glob("*.csv"), key=lambda p: p.stat().st_mtime, reverse=True)
@@ -6618,46 +6694,12 @@ def render_csv_mode(params: dict):
         upload_key = f"csv_{csv_file.name}_{csv_file.size}"
         if not get_state(upload_key):
             try:
-                df = pd.read_csv(csv_file)
-
-                # Validate this is a file paths CSV (must have path or File Path column)
-                if "File Path" in df.columns:
-                    df = df.rename(columns={"File Path": "path"})
-                if "path" not in df.columns:
-                    st.error(
-                        f"Invalid file paths CSV. Must have 'path' or 'File Path' column. "
-                        f"Found columns: {list(df.columns)[:5]}..."
-                    )
-                    return
-
-                for col, default in [
-                    ("selected", True),
-                    ("scenes", "all"),
-                    ("tp_start", ""),
-                    ("tp_end", ""),
-                    ("channels", ""),
-                ]:
-                    if col not in df.columns:
-                        df[col] = default
-                # Ensure boolean columns are proper bools after CSV round-trip
-                for bool_col in ("selected", "valid"):
-                    if bool_col in df.columns:
-                        df[bool_col] = df[bool_col].fillna(False).astype(bool)
-                if "valid" not in df.columns:
-                    df["valid"] = df["path"].apply(lambda p: is_url_path(str(p)) or safe_path_exists(str(p)))
+                count, saved = _import_file_list_df(pd.read_csv(csv_file), paths_csv_dir)
                 set_state(upload_key, True)
-
-                # Save the uploaded CSV to project directory, then load via shared helper
-                # (which handles cache clearing, dataset_paths, and param updates)
-                paths_csv_dir.mkdir(parents=True, exist_ok=True)
-                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                # new_csv_path, not saved_csv_path: that name already holds the
-                # configured CSV path as a str earlier in this function.
-                new_csv_path = paths_csv_dir / f"file_list_{timestamp}.csv"
-                df.to_csv(new_csv_path, index=False)
-                _load_file_list_csv_into_state(new_csv_path, show_feedback=False)
-
-                st.success(f"Loaded {len(df)} paths. Saved to {new_csv_path.name}")
+                st.success(f"Loaded {count} paths. Saved to {saved.name}")
+            except ValueError as e:
+                st.error(str(e))
+                return
             except Exception as e:
                 st.error(f"Failed: {e}")
                 return

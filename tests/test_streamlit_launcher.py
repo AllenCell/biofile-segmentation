@@ -409,3 +409,25 @@ def test_app_icon_ships_with_the_package():
     assert icon.is_file()
     pyproject = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text())
     assert "assets/*.png" in pyproject["tool"]["setuptools"]["package-data"]["bfs2.ui.streamlit_app"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("argv", "preset", "expected"),
+    [
+        ([], None, "1"),  # app window or tab on this machine
+        (["--server.headless", "true"], None, None),  # remote or scripted
+        (["--server.headless=true"], None, None),
+        ([], "0", "0"),  # an explicit value wins
+        (["--server.headless=false"], None, "1"),  # Streamlit opens a local browser itself
+        (["--server.headless", "false"], None, "1"),
+        (["--server.headless"], None, None),  # bare flag means true
+    ],
+)
+def test_only_a_launch_for_this_machine_enables_native_dialogs(argv, preset, expected):
+    from bfs2.ui.streamlit_app.native_dialog import NATIVE_DIALOGS_ENV
+    from bfs2.ui.streamlit_launcher import _enable_native_dialogs
+
+    env = {} if preset is None else {NATIVE_DIALOGS_ENV: preset}
+    _enable_native_dialogs(argv, env)
+    assert env.get(NATIVE_DIALOGS_ENV) == expected

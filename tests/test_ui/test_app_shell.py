@@ -159,15 +159,19 @@ def test_home_sections_are_h2_headings_and_the_featured_card_title_is_not_markdo
     assert not [m for m in at.markdown if m.value.lstrip().startswith("#")]
 
 
-def test_sidebar_parameter_actions_live_in_one_collapsed_expander(tmp_path):
-    """Load / Save / Export / Import were four rows (~190 px) above the nav and pushed Settings off a 1080p screen."""
+def test_sidebar_parameter_actions_live_in_one_open_expander(tmp_path):
+    """Load / Save / Export / Import sit in one Parameters expander, open on arrival.
+
+    It was collapsed to keep Settings on a 1080p screen, which hid the parameters import that most
+    sessions start with; users asked for it open.
+    """
     at = _sidebar(tmp_path)
     blocks = expanders(at.sidebar)
     labels = [block.label for block in blocks]
     assert "Parameters" in labels
     assert "Import parameters CSV" not in labels, "the import uploader sits inside the Parameters expander"
     assert not [c for c in at.sidebar.caption if c.value == "Parameters"], "no separate Parameters caption row"
-    assert not blocks[labels.index("Parameters")].proto.expanded
+    assert blocks[labels.index("Parameters")].proto.expanded
 
 
 def test_sidebar_nav_buttons_are_compact():

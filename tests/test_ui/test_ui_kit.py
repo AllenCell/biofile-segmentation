@@ -22,7 +22,7 @@ def _run(script, **kwargs) -> AppTest:
 
 @pytest.mark.unit
 def test_inject_global_css_emits_one_style_block_with_every_rule_family(monkeypatch):
-    """The stylesheet carries the width cap, the zoom-safe image cap, focus rings and nav alignment."""
+    """The stylesheet carries the zoom-safe image cap, focus rings and nav alignment, and no width cap."""
     emitted: list[str] = []
     monkeypatch.setattr(ui_kit.st, "html", emitted.append)
 
@@ -31,7 +31,8 @@ def test_inject_global_css_emits_one_style_block_with_every_rule_family(monkeypa
     assert len(emitted) == 1
     css = emitted[0]
     assert css.startswith("<style>") and css.endswith("</style>")
-    assert "max-width: 1600px" in css
+    # A fixed cap left a maximized window on a large display mostly empty; the wide layout fills it.
+    assert "stMainBlockContainer" not in css
     assert '[data-testid="stImage"] img' in css and "60vh" in css
     assert ":focus-visible" in css
     assert "st-key-nav_" in css and "justify-content: flex-start" in css
