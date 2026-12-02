@@ -167,11 +167,13 @@ All ten recipes include portable synthetic datasets, ready-to-use file lists and
 
 **Model fine-tuning**
 
-Fine-tune a custom Cellpose model on your own 3D masks — 3D→2D slicing, class-aware sampling, slice/volumetric evaluation, and a learning-curve sweep — then use it in `bfs segment`.
+Fine-tune a custom Cellpose model on your own 3D masks — 3D→2D slicing, class-aware sampling, slice/volumetric evaluation, and a learning-curve sweep — then use it in `bfs segment`. Label-free (brightfield-to-fluorescence) models are fine-tuned separately with `bfs train_labelfree`.
 
 | Guide | Markdown | Rendered HTML |
 |---|---|---|
 | Fine-Tuning Cellpose Models | [view](docs/cellpose-finetuning.md) | [view](https://allencell.github.io/biofile-segmentation/latest/cellpose-finetuning/) |
+| Fine-Tuning Label-free Models — nuclei | [view](docs/workflows/training/labelfree-finetune-nuclei.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-nuclei.html) |
+| Fine-Tuning Label-free Models — cell / membrane | [view](docs/workflows/training/labelfree-finetune-cell.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-cell.html) |
 
 > **Why two columns.** GitHub's web UI shows committed `.html` files as raw source code, not rendered pages. The "Rendered HTML" links point at the GitHub Pages site at <https://allencell.github.io/biofile-segmentation/> — `latest` is an alias for whichever release is current (and tracks `dev` between releases). The Pages site is deployed by `.github/workflows/docs.yml` on every push to `main`, with frozen per-release snapshots from `release-please.yml`'s `build-versioned-docs` job on each tag. The Pages site is publicly viewable; the source repo remains private. Click "Suggest an edit" or "Report a problem" on any rendered page to propose changes — the docs evolve with the codebase.
 
@@ -411,6 +413,7 @@ See the **[Data Viewer guide](docs/data-viewer.md)** for the full walkthrough an
 - **[Docker & Beaker Guide](docs/docker-beaker.md)** - Run on local Docker or AI2 Beaker H100 clusters
 - **[Fine-Tuning Cellpose Models](docs/cellpose-finetuning.md)** - Train custom segmentation models with `bfs train`
 - **[Curating Fine-Tuning Crops](docs/finetune-crop-review.md)** - Cut, review and stage clean training crops
+- **[Fine-Tuning Label-free Models (Nuclei)](docs/workflows/training/labelfree-finetune-nuclei.md)** and **[(Cell)](docs/workflows/training/labelfree-finetune-cell.md)** - Train brightfield-to-fluorescence models with `bfs train_labelfree`
 - **[Membrane Boundary Annotation](docs/membrane-boundary-review.md)** - Shared raw/restored membrane-point review in napari
 - **[Nellie Structure Tuning](docs/nellie_structure_tuning.md)** - Detailed guidance for improving structure segmentation quality and runtime
 - **[Plugin System](docs/PLUGINS.md)** - Write custom postprocessing plugins (7 built-in plugins)

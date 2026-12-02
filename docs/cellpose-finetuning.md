@@ -256,5 +256,8 @@ bfs segment \
 ## See also
 
 - [Curating Fine-Tuning Crops](finetune-crop-review.md) — cut, clean, review and stage training crops.
+- [Label-free fine-tuning: nuclei](workflows/training/labelfree-finetune-nuclei.md) and
+  [cell/membrane](workflows/training/labelfree-finetune-cell.md) — fine-tune the brightfield-to-fluorescence
+  models with `bfs train_labelfree` (this guide covers Cellpose segmentation models only).
 - [CLI Usage](cli.md) — full `bfs train` / `bfs train_sweep` flag reference and custom-model usage.
 - [Parameter Guide](BFS2_Parameter_Guide.md) — segmentation parameters for the inference side.
