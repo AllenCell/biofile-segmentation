@@ -545,6 +545,16 @@ class TestAutoRegister:
         assert sorted(df["object_id"].tolist()) == [1, 2]
         assert df["area"].sum() == 30.0
 
+    def test_auto_register_features_skips_a_run_that_wrote_no_rows(self, tmp_path, monkeypatch):
+        """An earlier run's Parquet table in features/ must not be registered under a run that wrote nothing."""
+        monkeypatch.setenv(ENV_CATALOG_DIR, str(tmp_path / "cat"))
+        request, result = self._build_request_result(tmp_path)
+        result.num_objects = 0
+        from bfs2.api import _auto_register_features
+
+        assert _auto_register_features(request, result, None) is None
+        assert FeatureCatalog.from_global().get_run("auto_run") is None
+
     def test_auto_register_features_when_result_failed_skips_and_returns_none(self, tmp_path, monkeypatch):
         """Verifies the hook is a no-op when result.success is False."""
         monkeypatch.setenv(ENV_CATALOG_DIR, str(tmp_path / "cat"))

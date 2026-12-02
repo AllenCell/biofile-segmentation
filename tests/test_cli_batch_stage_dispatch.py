@@ -338,6 +338,49 @@ def test_a_stale_checkpoint_that_cannot_be_removed_fails_its_stage_not_the_batch
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    ("table_on_disk", "num_objects", "checkpointed"),
+    [(False, 0, False), (True, 0, False), (True, 3, True)],
+    ids=["no-table", "earlier-runs-table", "table"],
+)
+def test_features_stage_checkpoints_only_when_it_wrote_a_table(
+    tmp_path, monkeypatch, capsys, table_on_disk, num_objects, checkpointed
+):
+    """A features run that wrote no table (every mask empty) must not be checkpointed.
+
+    It reported success with 0 objects and the checkpoint was written anyway, so every
+    rerun skipped features, even once new masks gave it something to measure. A file
+    under the table's name with 0 objects reported is an earlier run's, not this one's.
+    """
+    from types import SimpleNamespace
+
+    import bfs2.cli as cli_module
+
+    params, filelist, out = _project(tmp_path, n_files=2)
+    features_dir = out / "features"
+
+    def fake_run_features(request, progress_callback=None):
+        features_dir.mkdir(parents=True, exist_ok=True)
+        table = features_dir / "Raw_features.parquet"
+        if table_on_disk:
+            table.write_bytes(b"")
+        return SimpleNamespace(
+            success=True,
+            features_path=table if table_on_disk else features_dir,
+            num_objects=num_objects,
+            num_features=5 if num_objects else 0,
+        )
+
+    monkeypatch.setattr(cli_module, "run_features", fake_run_features)
+
+    code = BFS2CLI().batch(str(params), str(filelist), stages="features", output_dir=str(out), gpu=False)
+
+    assert code == 0
+    assert (out / ".checkpoints" / "features").is_dir() == checkpointed
+    assert ("No features table was written" in capsys.readouterr().out) != checkpointed
+
+
+@pytest.mark.unit
 def test_editing_params_invalidates_the_checkpoint(tmp_path, monkeypatch):
     """A checkpoint recorded under different params must not skip the stage.
 

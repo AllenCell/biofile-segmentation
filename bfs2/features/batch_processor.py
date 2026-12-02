@@ -3120,6 +3120,9 @@ def run_feature_extraction_pipeline(
     if selected_scene_keys:
         selected_set = set(selected_scene_keys)
         before = len(scenes)
+        # Discovery keeps only scenes with both masks and images, so a selected scene that
+        # was not segmented is already gone here; named below instead of left out silently.
+        undiscovered = sorted(selected_set - set(scenes))
         scenes = [s for s in scenes if s in selected_set]
         dropped = before - len(scenes)
         if dropped:
@@ -3136,6 +3139,14 @@ def run_feature_extraction_pipeline(
                 f"({sorted(selected_set)}). "
                 "Mark at least one row selected, or run preprocessing/segmentation "
                 "for one of the selected scenes first."
+            )
+        if undiscovered:
+            # Same reason: the run would be checkpointed for the whole selection, so no
+            # rerun would measure these scenes.
+            raise ValueError(
+                f"{len(undiscovered)} of {len(selected_set)} selected scene(s) have no masks with images "
+                f"under {masks_dir} and {raw_dir}: {', '.join(undiscovered[:10])}"
+                f"{' ...' if len(undiscovered) > 10 else ''}. Segment those scenes, or deselect them in the file list."
             )
 
     # Checked against the scenes this run measures, after the filelist selection.
@@ -3484,6 +3495,8 @@ def run_feature_extraction_pipeline(
     all_tasks = []
     # Track scene dirs for CP phase
     scene_info: list[tuple[str, Path, Path]] = []  # (scene_id, scene_masks_dir, scene_raw_dir)
+    # Set before skip-if-exists, which may legitimately leave nothing to measure.
+    scenes_with_primary_masks: set[int] = set()
 
     for scene_idx, scene in enumerate(scenes):
         if scene:
@@ -3511,6 +3524,8 @@ def run_feature_extraction_pipeline(
             )
             if not timepoints:
                 continue
+            if comp_idx == 0:
+                scenes_with_primary_masks.add(scene_idx)
 
             # Skip-if-exists filter (only for primary compartment)
             if skip_if_exists and existing_scene_timepoints and comp_idx == 0:
@@ -3542,6 +3557,28 @@ def run_feature_extraction_pipeline(
                         _source_suffix,  # source_suffix
                     )
                 )
+
+    _missing_primary = [info for idx, info in enumerate(scene_info) if idx not in scenes_with_primary_masks]
+    if _missing_primary:
+        # Same reason as the scene guards above: a scene with no task is left out of a run
+        # the batch runner checkpoints for the whole project, so no rerun measures it,
+        # even after the pattern is fixed or the scene is segmented.
+        _primary = compartments[0]
+        _range = ""
+        if _t_start or _t_stop is not None:
+            _range = f" within timepoints {_t_start}-{_t_stop if _t_stop is not None else 'end'}"
+        if len(_missing_primary) == len(scene_info):
+            _searched = ", ".join(str(info[1]) for info in scene_info[:3]) + (" ..." if len(scene_info) > 3 else "")
+            raise ValueError(
+                f"No '{_primary['label']}' masks to measure: no file matches {_primary['pattern']!r}{_range} "
+                f"in {_searched}. Check the mask pattern (feat_mask_sets) against the mask file names "
+                "segmentation wrote, or run segmentation first."
+            )
+        _names = ", ".join(info[0] for info in _missing_primary[:10]) + (" ..." if len(_missing_primary) > 10 else "")
+        raise ValueError(
+            f"{len(_missing_primary)} of {len(scene_info)} scene(s) have no '{_primary['label']}' mask matching "
+            f"{_primary['pattern']!r}{_range}: {_names}. Segment those scenes, or deselect them in the file list."
+        )
 
     # Sort tasks to interleave scenes for optimal GPU distribution
     all_tasks.sort(key=lambda t: (t[4], t[1], t[3]))  # (timepoint, scene_idx, comp_idx)
@@ -4058,6 +4095,9 @@ def run_feature_extraction_pipeline(
             dual_nuclei=_dual,
             output_format=_output_format,
         )
+    # Nothing measured and nothing retained: a table left under the same name by an earlier
+    # run is not this run's output, so it is neither re-derived nor reported.
+    reports_table = bool(scene_csvs) or bool(existing_scene_timepoints)
     if streamed is not None:
         sys.stderr.write(
             f"[info] Combined {len(scene_csvs)} scene(s) -> {streamed.total_rows} rows in {streamed.output_path.name}\n"
@@ -4070,6 +4110,8 @@ def run_feature_extraction_pipeline(
         feature_names = [c for c in streamed.columns if c.startswith("gpu_")]
         num_features = len(feature_names)
         total_objects = streamed.total_rows
+    elif not reports_table:
+        total_objects, num_features, feature_names = 0, 0, []
     else:
         total_objects, num_features, feature_names, per_scene_files, per_compartment_files = _combine_in_memory(
             scene_csvs,
@@ -4120,7 +4162,7 @@ def run_feature_extraction_pipeline(
 
     # Plate columns go on the FINISHED table, after the CP merge and the skip-if-exists
     # merge, so every writer path ends with the same Metadata_* columns.
-    if plate_metadata is not None and safe_path_exists(output_file):
+    if reports_table and plate_metadata is not None and safe_path_exists(output_file):
         from bfs2.io.plate_metadata import attach_plate_metadata
 
         n_rows = attach_plate_metadata(output_file, plate_metadata)
@@ -4130,7 +4172,7 @@ def run_feature_extraction_pipeline(
         "num_objects": total_objects,
         "num_features": num_features,
         "feature_names": feature_names,
-        "output_path": output_file,
+        "output_path": output_file if reports_table else None,
     }
     if per_scene_files:
         result["per_scene_files"] = [str(p) for p in per_scene_files]

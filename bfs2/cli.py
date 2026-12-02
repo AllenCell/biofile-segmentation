@@ -6977,6 +6977,15 @@ class BFS2CLI:
                 print(
                     f"  Features complete: {features_result.num_objects} objects, {features_result.num_features} features"
                 )
+                if not features_result.num_objects or not (
+                    features_path_from_run and Path(features_path_from_run).is_file()
+                ):
+                    # Every mask was empty, so no table was written (a file under the same
+                    # name is an earlier run's). Nothing is complete: a checkpoint here skipped
+                    # the stage on every rerun, even after new masks gave it something to measure.
+                    print("  No features table was written; the stage is not checkpointed, so a rerun measures again")
+                    features_path_from_run = None
+                    stage_skipped = True
 
         # Run classification if in stages
         if "classify" in stages:
