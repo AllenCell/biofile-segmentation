@@ -133,7 +133,7 @@ def test_advanced_expander_is_collapsed_by_default_and_holds_its_children():
             st.checkbox("Other", key="other")
 
     at = _run(script)
-    expanders = [c for c in at.main.children.values() if c.type == "status"]
+    expanders = [c for c in at.main.children.values() if c.type in ("expander", "status")]
     assert [(e.label, e.proto.expanded) for e in expanders] == [("Advanced & diagnostics", False), ("Extras", True)]
     assert at.checkbox(key="dbg").label == "Debug mode"
 

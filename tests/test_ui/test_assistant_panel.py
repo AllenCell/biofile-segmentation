@@ -14,6 +14,7 @@ from bfs2.config.params_io import ensure_default_params, load_params_csv
 from bfs2.ui import assistant
 from bfs2.ui.assistant.router import EFFORT_CHOICES, MODEL_CHOICES
 from bfs2.ui.assistant.session import AssistantSession
+from tests.test_ui.conftest import expanders
 
 pytestmark = pytest.mark.integration
 
@@ -461,7 +462,7 @@ def test_the_claude_window_shows_the_whole_conversation_and_takes_no_navigation(
     assert not at.exception
     assert any(t.value == "Claude for BFS2" for t in at.title)
     assert [md.value for md in at.markdown if md.value.startswith("answer")] == ["answer 0", "answer 1", "answer 2"]
-    assert any("Settings Claude changed (1)" in e.label for e in at.status)
+    assert any("Settings Claude changed (1)" in e.label for e in expanders(at))
     assert session.take_navigation() == "segmentation", "only the BFS tab follows Claude's page changes"
     assert not at.chat_input, "the prompt sits under the model and effort pickers, not at the bottom"
     prompt = at.text_area(key="assistant_prompt")
@@ -488,7 +489,7 @@ def test_the_claude_window_lists_adds_and_deletes_notes(setup, tmp_path, monkeyp
     at, _router, root = _open_window(setup)
     saved = add_note(root, "Reuse the crop box from the local file list for the S3 copy.", "project", by="claude")
     at.run()
-    assert any(e.label == "Notes Claude keeps (1)" for e in at.status)
+    assert any(e.label == "Notes Claude keeps (1)" for e in expanders(at))
     at.button(key="assistant_note_add").click().run()
     assert any("needs text" in e.value for e in at.error) and len(list_notes(root)) == 1
     at.text_input(key="assistant_note_text").set_value("I always preview two scenes.")

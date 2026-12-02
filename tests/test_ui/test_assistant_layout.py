@@ -16,6 +16,7 @@ from bfs2.config.params_io import ensure_default_params, load_params_csv
 from bfs2.ui import assistant
 from bfs2.ui.assistant.session import AssistantSession
 from bfs2.ui.streamlit_app import assistant_layout, assistant_panel, ui_kit
+from tests.test_ui.conftest import expanders
 from tests.test_ui.test_assistant_panel import PANEL_APP, StubRouter
 
 PANEL_SOURCE = Path(assistant_panel.__file__).read_text(encoding="utf-8")
@@ -237,7 +238,7 @@ def test_apply_and_undo_are_primary_and_reject_and_keep_are_secondary(setup):
 def test_secondary_blocks_are_consistent_expanders_at_the_bottom(setup):
     at, router = setup
     _open_window(at, router.session.project_root)
-    labels = [s.label for s in at.status]
+    labels = [s.label for s in expanders(at)]
     assert labels[-2:] == ["Notes Claude keeps (0)", "Report a problem"]
     assert any(label.startswith("Recipes (") for label in labels)
 

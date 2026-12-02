@@ -13,6 +13,7 @@ pytest.importorskip("streamlit")
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
 from bfs2.ui.streamlit_app import app, stage_jobs  # noqa: E402
+from tests.test_ui.conftest import expanders  # noqa: E402
 
 pytestmark = pytest.mark.unit
 
@@ -108,8 +109,8 @@ def test_sidebar_without_a_project_warns_with_a_material_icon_and_opens_the_proj
     assert not at.exception, at.exception
     assert at.warning, "the no-project warning is gone"
     assert at.warning[0].icon == ":material/warning:"
-    assert [block.label for block in at.status if block.label == "Change project"]
-    assert at.status[0].proto.expanded
+    assert [block.label for block in expanders(at) if block.label == "Change project"]
+    assert expanders(at)[0].proto.expanded
 
 
 @pytest.mark.parametrize(
@@ -161,12 +162,12 @@ def test_home_sections_are_h2_headings_and_the_featured_card_title_is_not_markdo
 def test_sidebar_parameter_actions_live_in_one_collapsed_expander(tmp_path):
     """Load / Save / Export / Import were four rows (~190 px) above the nav and pushed Settings off a 1080p screen."""
     at = _sidebar(tmp_path)
-    expanders = at.sidebar.get("status")
-    labels = [expander.label for expander in expanders]
+    blocks = expanders(at.sidebar)
+    labels = [block.label for block in blocks]
     assert "Parameters" in labels
     assert "Import parameters CSV" not in labels, "the import uploader sits inside the Parameters expander"
     assert not [c for c in at.sidebar.caption if c.value == "Parameters"], "no separate Parameters caption row"
-    assert not expanders[labels.index("Parameters")].proto.expanded
+    assert not blocks[labels.index("Parameters")].proto.expanded
 
 
 def test_sidebar_nav_buttons_are_compact():

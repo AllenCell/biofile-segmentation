@@ -28,7 +28,7 @@ from bfs2.ui.assistant import tools as tools_mod
 from bfs2.ui.assistant.session import AssistantSession
 from bfs2.ui.assistant.tools import JOB_STAGES, AssistantTools
 from bfs2.ui.streamlit_app import background_jobs
-from tests.test_ui.conftest import JOB_WAIT_SECONDS
+from tests.test_ui.conftest import JOB_WAIT_SECONDS, expanders
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("no_host_probes")]
 
@@ -443,7 +443,7 @@ def test_the_user_validates_a_candidate_in_the_claude_window(tmp_path):
         at.query_params["project"] = str(tmp_path)
         at.run()
         assert not at.exception
-        assert any(e.label == "Recipes (2, 2 to review)" for e in at.status)
+        assert any(e.label == "Recipes (2, 2 to review)" for e in expanders(at))
         at.selectbox(key="assistant_recipe_choice").set_value(weak).run()
         at.button(key="assistant_recipe_validate").click().run()
         assert any("was not validated" in e.value and "below the minimum" in e.value for e in at.error)
@@ -454,7 +454,7 @@ def test_the_user_validates_a_candidate_in_the_claude_window(tmp_path):
         assert "@" in store.get_recipe(good)["approved_by"]
         at.button(key="assistant_recipe_retire").click().run()
         assert store.get_recipe(good)["status"] == "retired"
-        assert any(e.label == "Recipes (1, 1 to review)" for e in at.status)
+        assert any(e.label == "Recipes (1, 1 to review)" for e in expanders(at))
     finally:
         assistant._routers.pop(key, None)
 

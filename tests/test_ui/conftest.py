@@ -14,6 +14,20 @@ JOB_WAIT_SECONDS = 60
 _HOST_PROBES = ("nvidia-smi", "git")
 
 
+def expanders(node) -> list:
+    """The expanders under ``node`` (an AppTest or one of its blocks), in page order.
+
+    Streamlit 1.64's AppTest reports an ``st.expander`` with an ``icon`` as a ``status`` block;
+    1.65 reports it as an ``expander``. Accepting both keeps these tests valid on either.
+    """
+    found = []
+    for child in getattr(getattr(node, "_tree", node), "children", {}).values():
+        if child.type in ("expander", "status"):
+            found.append(child)
+        found.extend(expanders(child))
+    return found
+
+
 @pytest.fixture(autouse=True)
 def _isolated_memory(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("BFS_MEMORY_DIR", str(tmp_path_factory.mktemp("bfs_memory")))
