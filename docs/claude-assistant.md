@@ -259,8 +259,9 @@ The Postprocess stage converts through per-position folders, which is how BFS2 l
 its outputs. Folders of loose files and timepoint-combined stores get no `bfs` block yet.
 
 The store is a folder of plain files, `~/.bfs/memory` by default. Set `BFS_MEMORY_DIR`
-to a network share (or a git working copy, for an audit trail) to share recipes between
-workstations and users:
+to a network share to share recipes between workstations and users, or to a private git
+clone for a history of them (see
+[Moving memory between your workstations](#moving-memory-between-your-workstations)):
 
 - `config.json`: match tolerances and QC thresholds. The only threshold by default is
   at least one object per mask, as a placeholder: set yours.
@@ -274,7 +275,7 @@ workstations and users:
 Files are replaced atomically, notes and known-bad entries are only appended, and run counts are
 derived from the run logs, so two workstations logging runs at once cannot overwrite each other's
 counts. To move the store instead of sharing it, see
-[Moving memory to a new workstation](#moving-memory-to-a-new-workstation).
+[Moving memory between your workstations](#moving-memory-between-your-workstations).
 
 ### Recipes shipped with BFS2
 
@@ -344,14 +345,20 @@ out (the message says how many), so delete notes that no longer apply.
 | Notes for | File | Moves with |
 |---|---|---|
 | This project | `<project>/.bfs_assistant/notes.jsonl` | the project folder: copy or open the folder on another workstation |
-| All projects | `assistant_notes.jsonl` in the memory store (`BFS_MEMORY_DIR`, default `~/.bfs/memory`) | an export, or a shared `BFS_MEMORY_DIR` (below) |
+| All projects | `assistant_notes.jsonl` in the memory store (`BFS_MEMORY_DIR`, default `~/.bfs/memory`) | an export, a shared `BFS_MEMORY_DIR`, or a private git clone (below) |
 
 The memory store also holds your recipes, their run logs and known-bad settings, so moving it
 moves everything Claude learned that is not tied to one project. Claude Code's own memory and
 `CLAUDE.md` files are switched off for the assistant: BFS2's notes are the only memory it
 carries between sessions, so nothing is left behind in a per-machine folder.
 
-### Moving memory to a new workstation
+### Moving memory between your workstations
+
+The memory store is yours: your notes, your recipes and the run logs behind them. It is how
+what Claude learned follows *you* to another workstation, and a backup of it. It is not how a
+workflow reaches other people: for that, export a validated recipe into BFS2's library (see
+[Recipes shipped with BFS2](#recipes-shipped-with-bfs2)). `bfs memory where` prints where the
+store is and what it holds. There are three ways to move it:
 
 - **Export and merge.** In the Claude window, open *Notes Claude keeps*, press **Export memory**
   and **Download memory export** (one `.zip`). On the new workstation, choose the file under
@@ -370,9 +377,45 @@ carries between sessions, so nothing is left behind in a per-machine folder.
   If OneDrive does report a conflict, it keeps a second copy of the file named after the
   workstation: copy that file's lines onto the end of `assistant_notes.jsonl` (a note whose
   text is already there is listed once) and delete the copy.
+- **A private git repository**, for history as well as a backup. Clone it on each workstation
+  and set `BFS_MEMORY_DIR` to the clone. BFS2 never commits, pulls or pushes: pull before you
+  start BFS2, and commit and push when you are done. Add two files to the repository once:
+
+  ```text
+  # .gitattributes
+  *.jsonl merge=union
+
+  # .gitignore
+  index.md
+  ```
+
+  The notes and known-bad files are only ever appended to, so a union merge keeps the lines
+  both workstations added, and a deletion marker applies wherever the merge puts it.
+  `index.md` is regenerated on every recipe change and nothing reads it, so tracking it would
+  conflict on every merge. Run logs are named after the workstation that wrote them and never
+  collide. A recipe changed on both workstations (validated on one, retired on the other) is a
+  real conflict: keep the version you mean. Keep the repository **private**: notes and run
+  logs name your datasets, folders and file lists (they never hold image data). Do not put the
+  clone in a synced folder too: OneDrive's conflict copies are files git knows nothing about.
 - **This project's notes** are in the project folder and need nothing extra. A project's
   conversation does not move: Claude Code keeps it on the workstation that ran it, so the first
   message on another workstation starts a new conversation, with every note.
+
+To set `BFS_MEMORY_DIR`, close BFS2, set the variable, and start BFS2 again from the Start
+menu or a **new** terminal. A terminal that was already open keeps the old value, and so do
+BFS2 and any `bfs memory` command started from it:
+
+```powershell
+setx BFS_MEMORY_DIR "C:\Users\<you>\OneDrive\bfs-memory"   # Windows, for your account
+```
+
+```bash
+echo 'export BFS_MEMORY_DIR=~/bfs-memory' >> ~/.bashrc   # Linux
+```
+
+A new `BFS_MEMORY_DIR` starts empty. To carry over the memory you already have, run
+`bfs memory export` before you change it and `bfs memory merge` after, in a new terminal
+(`bfs memory where` shows which store it will use).
 
 ## Report a problem
 
@@ -412,7 +455,7 @@ In the project folder (recipes and run logs are in the memory store, see above):
 |---|---|
 | `BFS_ASSISTANT_MODE=off` | Turns the assistant off |
 | `BFS_ASSISTANT_COMMAND` | How to start Claude Code, for example `npx claude` (default `claude`) |
-| `BFS_MEMORY_DIR` | Where notes for all projects, recipes and run logs are kept (default `~/.bfs/memory`); point it at a synced folder or share to share them between workstations |
+| `BFS_MEMORY_DIR` | Where notes for all projects, recipes and run logs are kept (default `~/.bfs/memory`); point it at a synced folder, a share or a private git clone to move them between workstations ([how](#moving-memory-between-your-workstations)) |
 | `ANTHROPIC_API_KEY` | Bill an API key instead of the signed-in account (runs Claude Code with `--bare`) |
 
 ## For developers
