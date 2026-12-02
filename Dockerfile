@@ -356,14 +356,19 @@ ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility
 # reject hosts running the Linux 595+ drivers that NVIDIA actually
 # recommends for CUDA 13.2.
 #
-# Setting a simple "cuda>=13.2" requirement relies on NVIDIA's Minor
-# Version Compatibility guarantee: any driver >= 580 can run any CUDA
-# 13.x toolkit. This accepts:
+# Require cuda>=13.0, not 13.2. The runtime compares this against the CUDA
+# version the HOST DRIVER reports, and a 580-594 driver reports 13.0 (or
+# 13.1), so "cuda>=13.2" refused exactly the hosts the MVC guarantee below
+# covers: the AI Hub H200 nodes run 580.105.08 and every Beaker job failed
+# with "unsatisfied condition: cuda>=13.2" before the container started.
+# NVIDIA's Minor Version Compatibility lets any driver >= 580 run any CUDA
+# 13.x toolkit, and 13.0 is the oldest version a 580 driver reports, so
+# this still refuses drivers < 580. It accepts:
 #   - Hosts with native CUDA 13.2 drivers (>= 595.45.04 Linux)
 #   - Older LTS hosts (580–594) via MVC forward compat
 #   - Windows WSL2 hosts running R595 branch drivers (e.g. 595.97)
 #   - Future driver branches without requiring image rebuilds
-ENV NVIDIA_REQUIRE_CUDA="cuda>=13.2"
+ENV NVIDIA_REQUIRE_CUDA="cuda>=13.0"
 
 # BFS2-specific: tell denoising subprocess where CP3 env lives
 ENV BFS2_CP3_PYTHON="/app/.venv-cp3/bin/python"
