@@ -47,6 +47,7 @@ from .image_utils import (
     is_ome_tiff,
     is_plain_tiff,
     load_plain_tiff_zyx,
+    locate_mask_file,
     normalize,
 )
 
@@ -505,7 +506,4 @@ class MaskReader:
         return TiffZSlabSource.open(path, _as_integer_labels) if is_plain_tiff(path) else None
 
     def _locate(self, t: int) -> str:
-        path = format_dir_path(self.masks, self.mask_pattern, t, None)
-        if not os.path.exists(path):
-            raise FileNotFoundError(f"Mask not found for t={t}: {path}")
-        return path
+        return locate_mask_file(self.masks, self.mask_pattern, t)

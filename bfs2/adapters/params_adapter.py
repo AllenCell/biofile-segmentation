@@ -990,6 +990,35 @@ def _opt_float(params: dict[str, Any], key: str) -> float | None:
         return None
 
 
+def default_feature_compartments(params: dict[str, Any], masks_dir: Path, output_dir: Path) -> list[dict[str, str]]:
+    """The compartments measured when no mask set is configured (``feat_mask_sets`` blank).
+
+    Nuclei only, as on the Features page, which preselects one mask set: cells are
+    measured once a cell mask set is selected too (the guides' "select both mask sets
+    in Features"). The pattern names the ``_C<n>_`` in the nuclei mask's filename: the
+    channel segmentation read nuclei from, except in dual nuclei mode, which segments the
+    merged channel but names the masks after ``nuclei_channel_index``
+    (``segmentation.channel_utils.nuclei_mask_stem``). It matches the nuclei mask and
+    not the cell mask segmentation writes beside it. The bare ``*_cp_masks*.tif`` this
+    default used to resolve to matched both. Without a nuclei channel the bare pattern
+    is kept, and a folder holding both masks is refused (``locate_mask_file``).
+    """
+    from bfs2.config.preflight import MissingParamError, nuclei_segmentation_channel
+
+    try:
+        nuclei_idx, route = nuclei_segmentation_channel(params, params.get("seg_nuclei_input_source"))
+        if route == "merged":
+            nuclei_idx = get_param(params, "nuclei_channel_index", nuclei_idx)
+        pattern = f"*_C{nuclei_idx}_*_cp_masks*.tif"
+    except MissingParamError:
+        pattern = "*_cp_masks*.tif"
+    try:
+        masks_rel = masks_dir.resolve().relative_to(output_dir.resolve()).as_posix()
+    except (ValueError, OSError):
+        masks_rel = masks_dir.name
+    return [{"dir": masks_rel, "pattern": pattern, "label": "nuclei"}]
+
+
 def params_to_feature_request(
     params: dict[str, str],
     masks_dir: Path,
@@ -1132,7 +1161,9 @@ def params_to_feature_request(
         add_timestamp=_get_param(params, "feat_output_add_timestamp", True),
         # Multi-compartment extraction + encoding (GUI runtime-derived compartments;
         # compartment_encoding from the CSV widget). Default to nuclei-only.
-        compartments=compartments if compartments is not None else ["nuclei"],
+        compartments=compartments
+        if compartments is not None
+        else default_feature_compartments(params, masks_dir, output_dir),
         compartment_encoding=_get_param(params, "feat_compartment_encoding", "Column prefix (nuclei_Area, cyto_Area)"),
         selected_scene_keys=selected_scene_keys,
         plate_metadata_csv=_get_param(params, "feat_plate_metadata_csv", ""),

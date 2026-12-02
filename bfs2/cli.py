@@ -949,7 +949,7 @@ def _feature_compartments(
 
     Mirrors the GUI's ``run_features_action``: every selected mask set is measured, not
     just the primary one. ``None`` (no mask sets configured) lets the adapter apply its
-    ``["nuclei"]`` default.
+    nuclei-only default, ``params_adapter.default_feature_compartments``.
 
     The FIRST entry must be the project-relative form of ``masks_dir``:
     ``batch_processor._resolve_comp_masks_dir_for`` infers the project root by walking
