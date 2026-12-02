@@ -900,7 +900,7 @@ class TestGenerateRequirementsCI:
 
     @pytest.mark.unit
     def test_keeps_pins_absent_from_the_lockfile(self, tmp_path, monkeypatch):
-        """btrack/h5py/numba/llvmlite have no LOCK_EXTRAS path, so there is
+        """h5py/numba/llvmlite have no LOCK_EXTRAS path, so there is
         nothing authoritative to copy and their hand-written pin must survive."""
         lock = tmp_path / "locked" / sync_deps.DEFAULT_LOCK_FILENAME
         lock.parent.mkdir(parents=True)

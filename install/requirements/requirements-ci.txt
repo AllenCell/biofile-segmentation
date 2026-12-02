@@ -11,7 +11,7 @@
 # installs cannot drift from the set users actually get. Editing a version here
 # will be overwritten; change the resolve instead.
 #
-# A package with no lockfile entry (btrack, h5py, numba, llvmlite) keeps the pin
+# A package with no lockfile entry (h5py, numba, llvmlite) keeps the pin
 # written here, since there is nothing authoritative to copy it from.
 
 # Core scientific computing
@@ -55,9 +55,6 @@ h5py==3.15.1
 lxml==6.1.3
 xarray==2026.7.0
 pyarrow==25.0.1
-
-# Tracking
-btrack==0.7.0
 
 # Visualization (minimal - no PyQt for headless CI)
 matplotlib==3.11.1
