@@ -1,0 +1,145 @@
+50 Counter({'high': 25, 'low': 25}) Counter({1820: 25, 224: 25})
+['figure', 'id', 'irradiance_mW_cm2', 'layers', 'power', 'scene', 'shape_zyx', 'spacing_zyx_um']
+LAYER h2b_denoised
+    high 25 F:/Project_3.13_single tp_25%_488_40.6%_640/Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_train
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S24
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S21
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S0
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S1
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S2
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S3
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S4
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S5
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S6
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S7
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S8
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S9
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S10
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S11
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S12
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S13
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S14
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S15
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S16
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S17
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S18
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S19
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S20
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S22
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S23
+LAYER caax_denoised
+    high 1 F:/Project_3.13_single tp_25%_488_40.6%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S24
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S24
+    high 1 F:/Project_3.13_single tp_25%_488_40.6%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S21
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S21
+    high 1 F:/Project_3.13_single tp_25%_488_40.6%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S0
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S0
+    high 1 F:/Project_3.13_single tp_25%_488_40.6%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S1
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S1
+    high 1 F:/Project_3.13_single tp_25%_488_40.6%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S2
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S2
+    high 1 F:/Project_3.13_single tp_25%_488_40.6%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S3
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S3
+    high 1 F:/Project_3.13_single tp_25%_488_40.6%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S4
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S4
+    high 1 F:/Project_3.13_single tp_25%_488_40.6%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S5
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S5
+    high 1 F:/Project_3.13_single tp_25%_488_40.6%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S6
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S6
+    high 1 F:/Project_3.13_single tp_25%_488_40.6%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S7
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S7
+    high 1 F:/Project_3.13_single tp_25%_488_40.6%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S8
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S8
+    high 1 F:/Project_3.13_single tp_25%_488_40.6%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S9
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S9
+    high 1 F:/Project_3.13_single tp_25%_488_40.6%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S10
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S10
+    high 1 F:/Project_3.13_single tp_25%_488_40.6%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S11
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S11
+    high 1 F:/Project_3.13_single tp_25%_488_40.6%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S12
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S12
+    high 1 F:/Project_3.13_single tp_25%_488_40.6%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S13
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S13
+    high 1 F:/Project_3.13_single tp_25%_488_40.6%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S14
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S14
+    high 1 F:/Project_3.13_single tp_25%_488_40.6%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S15
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S15
+    high 1 F:/Project_3.13_single tp_25%_488_40.6%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S16
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S16
+    high 1 F:/Project_3.13_single tp_25%_488_40.6%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S17
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S17
+    high 1 F:/Project_3.13_single tp_25%_488_40.6%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S18
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S18
+    high 1 F:/Project_3.13_single tp_25%_488_40.6%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S19
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S19
+    high 1 F:/Project_3.13_single tp_25%_488_40.6%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S20
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S20
+    high 1 F:/Project_3.13_single tp_25%_488_40.6%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S22
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S22
+    high 1 F:/Project_3.13_single tp_25%_488_40.6%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S23
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008568_20260501_25_5_S23
+LAYER raw_image
+    high 25 F:/Project_3.13_single tp_25%_488_40.6%_640/Training/Raw_Crop_nuclei_train
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/Raw_Crop/3500008568_20260501_25_5_S24
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/Raw_Crop/3500008568_20260501_25_5_S21
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/Raw_Crop/3500008568_20260501_25_5_S0
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/Raw_Crop/3500008568_20260501_25_5_S1
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/Raw_Crop/3500008568_20260501_25_5_S2
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/Raw_Crop/3500008568_20260501_25_5_S3
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/Raw_Crop/3500008568_20260501_25_5_S4
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/Raw_Crop/3500008568_20260501_25_5_S5
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/Raw_Crop/3500008568_20260501_25_5_S6
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/Raw_Crop/3500008568_20260501_25_5_S7
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/Raw_Crop/3500008568_20260501_25_5_S8
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/Raw_Crop/3500008568_20260501_25_5_S9
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/Raw_Crop/3500008568_20260501_25_5_S10
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/Raw_Crop/3500008568_20260501_25_5_S11
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/Raw_Crop/3500008568_20260501_25_5_S12
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/Raw_Crop/3500008568_20260501_25_5_S13
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/Raw_Crop/3500008568_20260501_25_5_S14
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/Raw_Crop/3500008568_20260501_25_5_S15
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/Raw_Crop/3500008568_20260501_25_5_S16
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/Raw_Crop/3500008568_20260501_25_5_S17
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/Raw_Crop/3500008568_20260501_25_5_S18
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/Raw_Crop/3500008568_20260501_25_5_S19
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/Raw_Crop/3500008568_20260501_25_5_S20
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/Raw_Crop/3500008568_20260501_25_5_S22
+    low 1 F:/single_tp_3500008568_20260501_25_5/preprocessed/Raw_Crop/3500008568_20260501_25_5_S23
+LAYER reference
+    high 25 F:/Project_3.13_single tp_25%_488_40.6%_640/Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_train
+    low 1 F:/single_tp_3500008568_20260501_25_5/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/3500008568_20260501_25_5_S24
+    low 1 F:/single_tp_3500008568_20260501_25_5/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/3500008568_20260501_25_5_S21
+    low 1 F:/single_tp_3500008568_20260501_25_5/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/3500008568_20260501_25_5_S0
+    low 1 F:/single_tp_3500008568_20260501_25_5/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/3500008568_20260501_25_5_S1
+    low 1 F:/single_tp_3500008568_20260501_25_5/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/3500008568_20260501_25_5_S2
+    low 1 F:/single_tp_3500008568_20260501_25_5/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/3500008568_20260501_25_5_S3
+    low 1 F:/single_tp_3500008568_20260501_25_5/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/3500008568_20260501_25_5_S4
+    low 1 F:/single_tp_3500008568_20260501_25_5/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/3500008568_20260501_25_5_S5
+    low 1 F:/single_tp_3500008568_20260501_25_5/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/3500008568_20260501_25_5_S6
+    low 1 F:/single_tp_3500008568_20260501_25_5/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/3500008568_20260501_25_5_S7
+    low 1 F:/single_tp_3500008568_20260501_25_5/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/3500008568_20260501_25_5_S8
+    low 1 F:/single_tp_3500008568_20260501_25_5/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/3500008568_20260501_25_5_S9
+    low 1 F:/single_tp_3500008568_20260501_25_5/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/3500008568_20260501_25_5_S10
+    low 1 F:/single_tp_3500008568_20260501_25_5/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/3500008568_20260501_25_5_S11
+    low 1 F:/single_tp_3500008568_20260501_25_5/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/3500008568_20260501_25_5_S12
+    low 1 F:/single_tp_3500008568_20260501_25_5/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/3500008568_20260501_25_5_S13
+    low 1 F:/single_tp_3500008568_20260501_25_5/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/3500008568_20260501_25_5_S14
+    low 1 F:/single_tp_3500008568_20260501_25_5/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/3500008568_20260501_25_5_S15
+    low 1 F:/single_tp_3500008568_20260501_25_5/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/3500008568_20260501_25_5_S16
+    low 1 F:/single_tp_3500008568_20260501_25_5/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/3500008568_20260501_25_5_S17
+    low 1 F:/single_tp_3500008568_20260501_25_5/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/3500008568_20260501_25_5_S18
+    low 1 F:/single_tp_3500008568_20260501_25_5/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/3500008568_20260501_25_5_S19
+    low 1 F:/single_tp_3500008568_20260501_25_5/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/3500008568_20260501_25_5_S20
+    low 1 F:/single_tp_3500008568_20260501_25_5/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/3500008568_20260501_25_5_S22
+    low 1 F:/single_tp_3500008568_20260501_25_5/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/3500008568_20260501_25_5_S23
+LAYER raw_prediction
+    high 25 F:/Project_3.13_single tp_25%_488_40.6%_640/Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_FineTunedModel/training/H2B_3D_compare_raw_models/eval_raw_models_25stacks/raw/model_cpsam/eval_masks
+    low 25 F:/single_tp_3500008568_20260501_25_5/Training/H2B_3D_compare_models_200_epoch_eval_25stacks/raw/model_cpsam/eval_masks
+LAYER preprocessed_prediction
+    high 25 F:/Project_3.13_single tp_25%_488_40.6%_640/Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_FineTunedModel/training/H2B_3D_compare_models_200_epoch/model_cpsam/eval_25stacks/eval_masks
+    low 25 F:/single_tp_3500008568_20260501_25_5/Training/H2B_3D_compare_models_200_epoch_eval_25stacks/preprocessed/model_cpsam/eval_masks
+Counter({('high', (0.5, 0.161888, 0.161888)): 25, ('low', (0.5, 0.1625, 0.1625)): 25})
+F2-H-S21 3500008161_20251118_Nikon1_25.23_40.6_S21 [268, 1451, 1665] {'h2b_denoised': 'H2B denoised', 'caax_denoised': 'CAAX denoised', 'raw_image': 'H2B raw', 'reference': 'Nuclear reference (training masks) | original', 'raw_prediction': 'CPSAM (raw-trained) | raw input | original', 'preprocessed_prediction': 'CPSAM (restored-trained) | restored input | original'} {'id': 'F2-H-S21', 'figure': 2, 'power': 'high', 'scene': '3500008161_20251118_Nikon1_25.23_40.6_S21', 'shape_zyx': [268, 1451, 1665], 'spacing_zyx_um': [0.5, 0.161888, 0.161888], 'irradiance_mW_cm2': 1820}
+F2-L-S21 3500008568_20260501_25_5_S21 [221, 807, 917] {'h2b_denoised': 'H2B denoised', 'caax_denoised': 'CAAX denoised', 'raw_image': 'H2B raw', 'reference': 'CPSAM reference (separate custom model) | original', 'raw_prediction': 'CPSAM (restored-trained) | raw input | original', 'preprocessed_prediction': 'CPSAM (restored-trained) | restored input | original'} {'id': 'F2-L-S21', 'figure': 2, 'power': 'low', 'scene': '3500008568_20260501_25_5_S21', 'shape_zyx': [221, 807, 917], 'spacing_zyx_um': [0.5, 0.1625, 0.1625], 'irradiance_mW_cm2': 224}
+F2-H-S00 3500008161_20251118_Nikon1_25.23_40.6_S0 [226, 1035, 926] {'h2b_denoised': 'H2B denoised', 'caax_denoised': 'CAAX denoised', 'raw_image': 'H2B raw', 'reference': 'Nuclear reference (training masks) | original', 'raw_prediction': 'CPSAM (raw-trained) | raw input | original', 'preprocessed_prediction': 'CPSAM (restored-trained) | restored input | original'} {'id': 'F2-H-S00', 'figure': 2, 'power': 'high', 'scene': '3500008161_20251118_Nikon1_25.23_40.6_S0', 'shape_zyx': [226, 1035, 926], 'spacing_zyx_um': [0.5, 0.161888, 0.161888], 'irradiance_mW_cm2': 1820}
+F2-L-S00 3500008568_20260501_25_5_S0 [192, 778, 799] {'h2b_denoised': 'H2B denoised', 'caax_denoised': 'CAAX denoised', 'raw_image': 'H2B raw', 'reference': 'CPSAM reference (separate custom model) | original', 'raw_prediction': 'CPSAM (restored-trained) | raw input | original', 'preprocessed_prediction': 'CPSAM (restored-trained) | restored input | original'} {'id': 'F2-L-S00', 'figure': 2, 'power': 'low', 'scene': '3500008568_20260501_25_5_S0', 'shape_zyx': [192, 778, 799], 'spacing_zyx_um': [0.5, 0.1625, 0.1625], 'irradiance_mW_cm2': 224}

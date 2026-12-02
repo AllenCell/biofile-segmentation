@@ -1,0 +1,93 @@
+panel,tracker,quantity,value,source
+original,BFS,Reviewed division checks passed,52,data README + TRAINING_GUIDE (52/52)
+original,BFS,Reviewed division checks total,52,data README
+original,BFS,Tracking follow-up checks passed,17,data README (17/17)
+original,BFS,Tracking follow-up checks total,17,data README
+original,BFS,False-division checks passed,13,data README (rejects 13/13)
+original,BFS,False-division checks total,13,data README
+original,HOCT,Reviewed division checks passed,34,data README (34/52)
+original,HOCT,Tracking follow-up checks passed,7,data README (7/17)
+original,HOCT,False-division checks passed,7,data README (7/13)
+summary,BFS,tracks,372,legend A (BFS writes 372 IDs)
+summary,BFS,detections,38132,score.json summary
+summary,BFS,divisions,106,legend C (106 recorded BFS binary calls)
+summary,HOCT,tracks,516,legend A (archived HOCT holds 516 IDs)
+summary,HOCT,divisions,157,legend E (75 + 82 HOCT predictions)
+C-legend,BFS,39-event CTC strict division recall passed,37,legend C (BFS37/39 strict)
+C-legend,BFS,39-event CTC strict division recall total,39,legend C
+C-legend,HOCT,39-event CTC strict division recall passed,24,legend C (HOCT24/39 strict)
+C-legend,BFS,39-event event-window recall passed,39,legend C (39/39 by event rule)
+C-legend,HOCT,39-event event-window recall passed,27,legend C (27/39 by event rule)
+A,budget,N0 starting cells,131,legend A (N0=131)
+A,budget,D(t_f) confirmed divisions,106,legend A
+A,budget,A(t_f) confirmed apoptotic cells,2,legend A (BFS218/219)
+A,budget,expected IDs N0+2D,343,legend A (131+2x106=343)
+A,budget,expected cells N0+D,237,legend A (131+106=237)
+A,budget,expected viable cells N0+D-A,235,legend A (131+106-2=235)
+A,BFS,final cumulative IDs,351,legend A (372-5-16=351)
+A,BFS,final cells,233,legend A
+A,BFS,difference vs viable budget (%),-0.851063829787234,legend A (-0.85%); apoptosis_adjusted_cell_counts.csv
+A,HOCT,final cumulative IDs,477,legend A (516-39=477)
+A,HOCT,final cells,234,legend A
+A,HOCT,difference vs viable budget (%),-0.425531914893617,legend A (-0.43%)
+A,BFS,tracker output IDs,372,legend A
+A,BFS,fiducial IDs excluded,5,legend A (IDs 1-4 and 20)
+A,BFS,reviewed noncell IDs excluded,16,legend A
+A,BFS,reviewed noncell excluded: bead,11,legend A
+A,BFS,reviewed noncell excluded: apoptotic_debris,5,legend A
+A,HOCT,tracker output IDs,516,legend A
+A,HOCT,reviewed noncell IDs excluded,39,legend A
+A,HOCT,reviewed noncell excluded: bead,20,legend A
+A,HOCT,reviewed noncell excluded: apoptotic_debris,19,legend A
+A,HOCT,noncell candidates retained (descendants/mixed),3,legend A
+B,BFS,Reviewed division checks passed,105,legend B (105/106)
+B,BFS,Reviewed division checks total,106,legend B
+B,BFS,Tracking follow-up checks passed,17,legend B (17/17)
+B,BFS,False-division checks passed,88,legend B (88/89)
+B,BFS,False-division checks total,89,legend B
+B,HOCT,Reviewed division checks passed,75,legend B (75/106)
+B,HOCT,Tracking follow-up checks passed,7,legend B (7/17)
+B,HOCT,False-division checks passed,7,legend B (7/89)
+C,BFS,recorded binary division calls,106,legend C (pale-blue bar)
+C,BFS,author-rejected recorded calls,1,legend C (T278 parent347)
+C,BFS,matched confirmed events,105,legend C (BFS105/106)
+C,BFS,recall (%),99.05660377358491,legend C (99.06%)
+C,HOCT,matched confirmed events,75,legend C (HOCT75/106)
+C,HOCT,recall (%),70.75471698113208,legend C (70.75%)
+D,BFS,origin initial,131,legend D
+D,BFS,origin division_daughters,212,legend D
+D,BFS,origin continuation_children,6,legend D
+D,BFS,origin parentless_later,2,legend D
+D,HOCT,origin initial,131,legend D
+D,HOCT,origin division_daughters,314,legend D
+D,HOCT,origin parentless_later,32,legend D
+D,expected,origin initial,131,legend D
+D,expected,origin division_daughters,212,legend D
+E,BFS,true_positive_checks,105,legend E (105/1/1/88)
+E,BFS,false_negative_checks,1,legend E
+E,BFS,false_positive_checks,1,legend E
+E,BFS,true_negative_checks,88,legend E
+E,BFS,precision,0.9905660377358491,legend E (0.990566); joint_review_metrics.csv sha 6bc8b9b9
+E,BFS,recall,0.9905660377358491,legend E
+E,BFS,f1,0.9905660377358491,legend E
+E,HOCT,true_positive_checks,75,legend E (75/31/82/7)
+E,HOCT,false_negative_checks,31,legend E
+E,HOCT,false_positive_checks,82,legend E
+E,HOCT,true_negative_checks,7,legend E
+E,HOCT,precision,0.47770700636942676,legend E (0.477707)
+E,HOCT,recall,0.7075471698113207,legend E (0.707547)
+E,HOCT,f1,0.5703422053231939,legend E (0.570342)
+E,HOCT,prediction audit: author_rejected_event,75,legend E (75 direct rejections)
+E,HOCT,prediction audit: matched_reviewed_non_division,7,legend E (seven earlier negative windows)
+E,HOCT,prediction audit: matched_confirmed_event,74,legend E (74 joint-reference matches)
+E,HOCT,prediction audit: confirmed_event,1,legend E (one directly confirmed HOCT event)
+F,BFS,initial_cells,131,legend F (131+106+2-6=233)
+F,BFS,predicted_divisions,106,legend F
+F,BFS,later_starts_without_parent,2,legend F
+F,BFS,ends_without_children,6,legend F
+F,BFS,final_cells,233,legend F
+F,HOCT,initial_cells,131,legend F (131+157+32-86=234)
+F,HOCT,predicted_divisions,157,legend F
+F,HOCT,later_starts_without_parent,32,legend F
+F,HOCT,ends_without_children,86,legend F
+F,HOCT,final_cells,234,legend F

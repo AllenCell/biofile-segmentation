@@ -1,0 +1,20 @@
+pytest tests/test_performance_scaling.py:
+.......                                                                  [100%]
+7 passed in 0.69s
+scripts/verify_segmentation_scaling_reproduction.py (compares with reviews/performance-scaling-2026-10-05):
+  File "<FIGREPO>/scripts/verify_segmentation_scaling_reproduction.py", line 71, in main
+    assert sha(left) == sha(right) and np.array_equal(left_pixels, right_pixels), name
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: segmentation_scaling
+exit 1
+review copy vs rebuilt S9 page and tables:
+  segmentation_scaling.pdf review 25055dcb0d4ffab6 rebuilt bd590be1e0455633
+  segmentation_scaling_companion.pdf review 71860b694c8ad5da rebuilt 70c900fb09bc9fc6
+  segmentation_points_audited.csv review 3e99aff77d98e55c rebuilt 3e99aff77d98e55c
+  native_windows_points.csv review 9a52a3d0a3b53b89 rebuilt 9a52a3d0a3b53b89
+  exponents: rebuilt table == review table minus its F3/F5 rows
+git log of the review PDF and of scaling_panels.py:
+  27bfef1 2026-10-08 chore(figures): publish completed 353 Gvox scaling endpoint
+  9e99b9a 2026-10-22 feat(figures): add matched volume views and audited tracking supplements
+  c92c3ba 2026-10-22 feat(figures): pair Tom20 views and expand model and boundary supplements
+  cbc2069 2026-10-21 fix(figures): publish current supplements and support Linux font exports

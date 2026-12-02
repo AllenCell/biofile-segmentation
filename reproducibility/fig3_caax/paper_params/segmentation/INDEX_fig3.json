@@ -1,0 +1,74 @@
+{
+ "/mnt/d/BFS_tracking_figure/paper_params/fig3/F3_cpdino-vitb_raw_cellpose.csv": {
+  "figure": "fig3",
+  "source": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino-vitb_raw_00/runs/cpdino-vitb/F3-H-S00/a3.09_p-6_normal/processing_parameters.csv",
+  "source_sha256": "9ed10d6397d95a5da425ddb31c609d2cbb982d53422ef933db5bd3105da7f44a",
+  "seg_tile_grid": "cellpose",
+  "note": "Figure 3 matched benchmark job CSV (variant a3.09_p-6_normal; per model x input). Published masks: jobs/<group>_*/runs/<model>/<record>/a3.09_p-6_normal/.",
+  "seg_tile_grid_halo": false,
+  "use": "REPRODUCTION of the published masks: main reproduces them bit for bit with this CSV on the original platform and engine (regen_test/REPORT.md)."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig3/F3_cpdino-vitb_restored_cellpose.csv": {
+  "figure": "fig3",
+  "source": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino-vitb_restored_00/runs/cpdino-vitb/F3-H-S00/a3.09_p-6_normal/processing_parameters.csv",
+  "source_sha256": "d7ba155e7f412d715c4972542ec54a0cbab3bf69f2e9a21325ada1c57c34277d",
+  "seg_tile_grid": "cellpose",
+  "note": "Figure 3 matched benchmark job CSV (variant a3.09_p-6_normal; per model x input). Published masks: jobs/<group>_*/runs/<model>/<record>/a3.09_p-6_normal/.",
+  "seg_tile_grid_halo": false,
+  "use": "REPRODUCTION of the published masks: main reproduces them bit for bit with this CSV on the original platform and engine (regen_test/REPORT.md)."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig3/F3_cpdino_raw_cellpose.csv": {
+  "figure": "fig3",
+  "source": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_raw_00/runs/cpdino/F3-H-S00/a3.09_p-6_normal/processing_parameters.csv",
+  "source_sha256": "08fb5b72b6a43f9b3c29d6fc883a03fe69d0dff733a0ec453ea32d79ff8ad905",
+  "seg_tile_grid": "cellpose",
+  "note": "Figure 3 matched benchmark job CSV (variant a3.09_p-6_normal; per model x input). Published masks: jobs/<group>_*/runs/<model>/<record>/a3.09_p-6_normal/.",
+  "seg_tile_grid_halo": false,
+  "use": "REPRODUCTION of the published masks: main reproduces them bit for bit with this CSV on the original platform and engine (regen_test/REPORT.md)."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig3/F3_cpdino_restored_cellpose.csv": {
+  "figure": "fig3",
+  "source": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpdino_restored_00/runs/cpdino/F3-H-S00/a3.09_p-6_normal/processing_parameters.csv",
+  "source_sha256": "edf82bd5cf266cd0971ab5dcc199d33601bdaec2655c9af60cd4a1154804cc8d",
+  "seg_tile_grid": "cellpose",
+  "note": "Figure 3 matched benchmark job CSV (variant a3.09_p-6_normal; per model x input). Published masks: jobs/<group>_*/runs/<model>/<record>/a3.09_p-6_normal/.",
+  "seg_tile_grid_halo": false,
+  "use": "REPRODUCTION of the published masks: main reproduces them bit for bit with this CSV on the original platform and engine (regen_test/REPORT.md)."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig3/F3_cpsam_raw_cellpose.csv": {
+  "figure": "fig3",
+  "source": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_raw_00/runs/cpsam/F3-H-S00/a3.09_p-6_normal/processing_parameters.csv",
+  "source_sha256": "c3330a035ac1a47b98e736a3d7b5119b4b40871aa00aa6d008b51593d0f44bc5",
+  "seg_tile_grid": "cellpose",
+  "note": "Figure 3 matched benchmark job CSV (variant a3.09_p-6_normal; per model x input). Published masks: jobs/<group>_*/runs/<model>/<record>/a3.09_p-6_normal/.",
+  "seg_tile_grid_halo": false,
+  "use": "REPRODUCTION of the published masks: main reproduces them bit for bit with this CSV on the original platform and engine (regen_test/REPORT.md)."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig3/F3_cpsam_restored_cellpose.csv": {
+  "figure": "fig3",
+  "source": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_restored_00/runs/cpsam/F3-H-S00/a3.09_p-6_normal/processing_parameters.csv",
+  "source_sha256": "c1c28a8a2fa3f3f73d58754740073c9c3cc5b43f9b2da1fd70bef069201e2948",
+  "seg_tile_grid": "cellpose",
+  "note": "Figure 3 matched benchmark job CSV (variant a3.09_p-6_normal; per model x input). Published masks: jobs/<group>_*/runs/<model>/<record>/a3.09_p-6_normal/.",
+  "seg_tile_grid_halo": false,
+  "use": "REPRODUCTION of the published masks: main reproduces them bit for bit with this CSV on the original platform and engine (regen_test/REPORT.md)."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig3/F3_cpsam_v2_raw_cellpose.csv": {
+  "figure": "fig3",
+  "source": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_v2_raw_00/runs/cpsam_v2/F3-H-S00/a3.09_p-6_normal/processing_parameters.csv",
+  "source_sha256": "2ead63dde62b772f0ff9a38223400e3c26e77ca5d36109003f23f096ef95b876",
+  "seg_tile_grid": "cellpose",
+  "note": "Figure 3 matched benchmark job CSV (variant a3.09_p-6_normal; per model x input). Published masks: jobs/<group>_*/runs/<model>/<record>/a3.09_p-6_normal/.",
+  "seg_tile_grid_halo": false,
+  "use": "REPRODUCTION of the published masks: main reproduces them bit for bit with this CSV on the original platform and engine (regen_test/REPORT.md)."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig3/F3_cpsam_v2_restored_cellpose.csv": {
+  "figure": "fig3",
+  "source": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_v2_restored_00/runs/cpsam_v2/F3-H-S00/a3.09_p-6_normal/processing_parameters.csv",
+  "source_sha256": "ac04c5f1a0d4be88e9a7e77163e684640242c1b12d24246d9f56e0e34af120c2",
+  "seg_tile_grid": "cellpose",
+  "note": "Figure 3 matched benchmark job CSV (variant a3.09_p-6_normal; per model x input). Published masks: jobs/<group>_*/runs/<model>/<record>/a3.09_p-6_normal/.",
+  "seg_tile_grid_halo": false,
+  "use": "REPRODUCTION of the published masks: main reproduces them bit for bit with this CSV on the original platform and engine (regen_test/REPORT.md)."
+ }
+}

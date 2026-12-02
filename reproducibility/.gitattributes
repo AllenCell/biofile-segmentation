@@ -1,0 +1,9 @@
+# Recorded outputs and copied parameter files keep their original bytes. The
+# guides compare re-runs against them byte for byte and record their sha256,
+# and many are CRLF: Windows-written parameter CSVs, Python's csv module and
+# Windows command output.
+*.csv -text
+*.tsv -text
+*.out -text
+*.jobs -text
+regen_main/preprocessing/out/local_br_file_search.txt -text

@@ -1,0 +1,2 @@
+# params CSV	file list	stages	what (validated by ../../common/tune_analyze_pins.sh; output in tune_analyze.out)
+z_smoothing_F3-L-S00_cpsam_restored_processing_parameters.csv	-	segment	The abstract's labels: z-smoothing study run cpsam/restored/F3-L-S00 (job runner, not bfs batch)

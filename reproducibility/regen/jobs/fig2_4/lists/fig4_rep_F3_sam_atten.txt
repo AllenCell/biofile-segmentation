@@ -1,0 +1,12 @@
+# fig4_rep_F3_sam_atten (chain fig4_rep): files its items read that no earlier route of the chain uploads, as
+# paths inside the VAST archive (BFS_paper_2026). Written by make_lists.py; uploaded with
+# beaker_run.py plan --upload-tree to inputs/vast/<path>, linked back by job.sh (harness_paths.tsv).
+Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/inputs/BFS_figure4_ablation_20260923/diagnostics/roi_control_F3-H-S10/D_F3_HS10_cpsam_br_atten_no_roi/project.json
+Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/inputs/BFS_figure4_ablation_20260923/jobs/F3_cpsam_br_atten_00/project.json
+Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/inputs/BFS_figure4_ablation_20260923/jobs/F3_cpsam_br_atten_10/project.json
+Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/inputs/BFS_figure4_ablation_20260923/jobs/F3_cpsam_br_atten_20/project.json
+Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/inputs/BFS_figure4_ablation_20260923/jobs/F3_cpsam_br_atten_30/project.json
+Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/inputs/BFS_figure4_ablation_20260923/jobs/F3_cpsam_br_atten_40/project.json
+Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/inputs/BFS_figure4_ablation_20260923/repairs/F3-H-S10_full_field/R_F3_HS10_cpsam_br_no_roi/project.json
+Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/inputs/BFS_figure4_ablation_20260923/repairs/F3-H-S10_full_field/R_F3_HS10_cpsam_raw_no_roi/project.json
+Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/inputs/BFS_figure4_ablation_20260923/repairs/F3-H-S10_full_field/R_F3_HS10_cpsam_restored_no_roi/project.json

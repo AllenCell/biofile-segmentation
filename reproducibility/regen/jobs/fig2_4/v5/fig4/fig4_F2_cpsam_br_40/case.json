@@ -1,0 +1,52 @@
+{
+ "case_id": "fig4_F2_cpsam_br_40",
+ "published_job": "F2_cpsam_br_40",
+ "kind": "nuclei",
+ "model": "cpsam",
+ "stage": "br",
+ "sources": [
+  "/mnt/f/BFS_figure4_ablation_20260923/jobs/F2_cpsam_br_40"
+ ],
+ "records": [
+  [
+   0,
+   "F2-L-S15"
+  ],
+  [
+   0,
+   "F2-L-S16"
+  ],
+  [
+   0,
+   "F2-L-S17"
+  ],
+  [
+   0,
+   "F2-L-S18"
+  ],
+  [
+   0,
+   "F2-L-S19"
+  ],
+  [
+   0,
+   "F2-L-S20"
+  ],
+  [
+   0,
+   "F2-L-S21"
+  ],
+  [
+   0,
+   "F2-L-S22"
+  ],
+  [
+   0,
+   "F2-L-S23"
+  ],
+  [
+   0,
+   "F2-L-S24"
+  ]
+ ]
+}

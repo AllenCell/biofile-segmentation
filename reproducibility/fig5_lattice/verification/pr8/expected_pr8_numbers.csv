@@ -1,0 +1,45 @@
+panel,tracker,quantity,expected,decimals,source
+A,BFS,retained_track_ids,354,0,LEGENDS.md Fig 5 (A): BFS retains 354 IDs
+A,HOCT,retained_track_ids,477,0,LEGENDS.md Fig 5 (A): HOCT 477
+A,BFS,raw_track_ids,374,0,figure scope note: BFS 374 - 20 noncell IDs = 354
+A,BFS,removed_noncell_ids,20,0,figure scope note: BFS 374 - 20 noncell IDs = 354
+A,HOCT,raw_track_ids,516,0,figure scope note: HOCT 516 - 39 = 477
+A,budget,expected_track_ids,343,0,LEGENDS.md Fig 5 (A): 131+2x106=343 IDs
+A,budget,expected_cells,237,0,LEGENDS.md Fig 5 (A): 131+106=237 cells
+A,budget,viable_cells,235,0,LEGENDS.md Fig 5 (A): 131+106-2=235 viable cells
+A,budget,confirmed_divisions,106,0,LEGENDS.md Fig 5: 106 confirmed divisions
+A,budget,confirmed_apoptosis,2,0,LEGENDS.md Fig 5 (A): two confirmed apoptotic deaths
+B,BFS,division_checks_passed,106,0,LEGENDS.md Fig 5 (B)/(C): BFS matches 106/106
+B,BFS,division_checks_total,106,0,LEGENDS.md Fig 5 (B): 106 cases
+B,BFS,followup_checks_passed,17,0,LEGENDS.md Fig 5 (B): BFS passes 17/17
+B,HOCT,followup_checks_passed,6,0,LEGENDS.md Fig 5 (B): HOCT 6/17
+B,BFS,followup_checks_total,17,0,LEGENDS.md Fig 5 (B): 17 cases
+B,BFS,false_division_checks_passed,88,0,docs/figure5-evaluation-methods.md: BFS TN=88
+B,HOCT,false_division_checks_passed,7,0,docs/figure5-evaluation-methods.md: HOCT TN=7
+B,BFS,false_division_checks_total,89,0,LEGENDS.md Fig 5 (B): 89 cases
+C,BFS,predicted_divisions,107,0,LEGENDS.md Fig 5 (C): BFS makes 107 calls
+C,HOCT,division_checks_passed,75,0,LEGENDS.md Fig 5 (C): HOCT matches 75/106
+E,BFS,true_positive,106,0,docs/figure5-evaluation-methods.md: BFS TP=106
+E,BFS,false_negative,0,0,docs/figure5-evaluation-methods.md: BFS FN=0
+E,BFS,false_positive,1,0,LEGENDS.md Fig 5 (C): including one false positive
+E,BFS,true_negative,88,0,docs/figure5-evaluation-methods.md: BFS TN=88
+E,HOCT,true_positive,75,0,docs/figure5-evaluation-methods.md: HOCT TP=75
+E,HOCT,false_negative,31,0,docs/figure5-evaluation-methods.md: HOCT FN=31
+E,HOCT,false_positive,82,0,docs/figure5-evaluation-methods.md: HOCT FP=82
+E,HOCT,true_negative,7,0,docs/figure5-evaluation-methods.md: HOCT TN=7
+E,BFS,precision,0.9907,4,LEGENDS.md Fig 5 (E): BFS 0.9907/1.0000/0.9953
+E,BFS,recall,1.0000,4,LEGENDS.md Fig 5 (E): BFS 0.9907/1.0000/0.9953
+E,BFS,f1,0.9953,4,LEGENDS.md Fig 5 (E): BFS 0.9907/1.0000/0.9953
+E,HOCT,precision,0.4777,4,LEGENDS.md Fig 5 (E): HOCT 0.4777/0.7075/0.5703
+E,HOCT,recall,0.7075,4,LEGENDS.md Fig 5 (E): HOCT 0.4777/0.7075/0.5703
+E,HOCT,f1,0.5703,4,LEGENDS.md Fig 5 (E): HOCT 0.4777/0.7075/0.5703
+F,BFS,initial_cells,131,0,LEGENDS.md Fig 5 (F): 131+107+6-11=233
+F,BFS,predicted_divisions,107,0,LEGENDS.md Fig 5 (F): 131+107+6-11=233
+F,BFS,later_starts_without_parent,6,0,LEGENDS.md Fig 5 (F): 131+107+6-11=233
+F,BFS,ends_without_children,11,0,LEGENDS.md Fig 5 (F): 131+107+6-11=233
+F,BFS,final_cells,233,0,LEGENDS.md Fig 5 (F): 131+107+6-11=233
+F,HOCT,initial_cells,131,0,LEGENDS.md Fig 5 (F): 131+157+32-86=234
+F,HOCT,predicted_divisions,157,0,LEGENDS.md Fig 5 (F): 131+157+32-86=234
+F,HOCT,later_starts_without_parent,32,0,LEGENDS.md Fig 5 (F): 131+157+32-86=234
+F,HOCT,ends_without_children,86,0,LEGENDS.md Fig 5 (F): 131+157+32-86=234
+F,HOCT,final_cells,234,0,LEGENDS.md Fig 5 (F): 131+157+32-86=234

@@ -1,0 +1,52 @@
+{
+ "case_id": "fig4_F3_cpdino_br_20",
+ "published_job": "F3_cpdino_br_20",
+ "kind": "caax",
+ "model": "cpdino",
+ "stage": "br",
+ "sources": [
+  "/mnt/f/BFS_figure4_ablation_20260923/jobs/F3_cpdino_br_20"
+ ],
+ "records": [
+  [
+   0,
+   "F3-H-S20"
+  ],
+  [
+   0,
+   "F3-H-S21"
+  ],
+  [
+   0,
+   "F3-H-S22"
+  ],
+  [
+   0,
+   "F3-H-S23"
+  ],
+  [
+   0,
+   "F3-H-S24"
+  ],
+  [
+   0,
+   "F3-L-S00"
+  ],
+  [
+   0,
+   "F3-L-S01"
+  ],
+  [
+   0,
+   "F3-L-S02"
+  ],
+  [
+   0,
+   "F3-L-S03"
+  ],
+  [
+   0,
+   "F3-L-S04"
+  ]
+ ]
+}

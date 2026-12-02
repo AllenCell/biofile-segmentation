@@ -1,0 +1,38 @@
+# Figure S10 A/B (and Figure 1D) parameter CSVs and file list, pinned with ../../common/pin_params.py (CR removed; source hashes in SOURCES.out)
+# seg_*: the archived copies, byte-identical to F:\bfs_3.14t_ProcessingTest\configs\bench\ (the files the runs loaded).
+# den_*: the bench files the runs loaded (mtime 09:20, before the 09:21-09:34 runs); the archived configs\ copies differ in one row.
+s10/seg_A_cp_default.csv	/mnt/f/BFS2_perf_benchmark_20260826/configs/seg_A_cp_default.csv
+s10/seg_B_bf16.csv	/mnt/f/BFS2_perf_benchmark_20260826/configs/seg_B_bf16.csv
+s10/seg_C_roi.csv	/mnt/f/BFS2_perf_benchmark_20260826/configs/seg_C_roi.csv
+s10/seg_D_ds2.csv	/mnt/f/BFS2_perf_benchmark_20260826/configs/seg_D_ds2.csv
+s10/seg_E_roi_ds2.csv	/mnt/f/BFS2_perf_benchmark_20260826/configs/seg_E_roi_ds2.csv
+s10/seg_F_trt_roi_ds2.csv	/mnt/f/BFS2_perf_benchmark_20260826/configs/seg_F_trt_roi_ds2.csv
+s10/seg_G_trt_only.csv	/mnt/f/BFS2_perf_benchmark_20260826/configs/seg_G_trt_only.csv
+s10/seg_H_compile_roi_ds2.csv	/mnt/f/BFS2_perf_benchmark_20260826/configs/seg_H_compile_roi_ds2.csv
+s10/den_P_pytorch.csv	/mnt/f/bfs_3.14t_ProcessingTest/configs/bench/den_P_pytorch.csv
+s10/den_Q_bf16.csv	/mnt/f/bfs_3.14t_ProcessingTest/configs/bench/den_Q_bf16.csv
+s10/den_R_trt.csv	/mnt/f/bfs_3.14t_ProcessingTest/configs/bench/den_R_trt.csv
+s10/file_list_20260825_115904.csv	/mnt/f/bfs_3.14t_ProcessingTest/paths_csv/file_list_20260825_115904.csv
+# S10 C (TensorRT rebuild reproducibility, 2026-10-13): the CSVs and file lists the bfs batch arms loaded (mtime = run start)
+s10c/dntest_a_processing_parameters.csv	/mnt/d/BFS2_Projects/Project_Liberali_Organoid/sweeps/repro_dntest/a/configs/processing_parameters.csv
+s10c/dntest_a_file_list.csv	/mnt/d/BFS2_Projects/Project_Liberali_Organoid/sweeps/repro_dntest/a/paths_csv/file_list.csv
+s10c/dntest_b_processing_parameters.csv	/mnt/d/BFS2_Projects/Project_Liberali_Organoid/sweeps/repro_dntest/b/configs/processing_parameters.csv
+s10c/dntest_b_file_list.csv	/mnt/d/BFS2_Projects/Project_Liberali_Organoid/sweeps/repro_dntest/b/paths_csv/file_list.csv
+s10c/dntest_c_processing_parameters.csv	/mnt/d/BFS2_Projects/Project_Liberali_Organoid/sweeps/repro_dntest/c/configs/processing_parameters.csv
+s10c/dntest_c_file_list.csv	/mnt/d/BFS2_Projects/Project_Liberali_Organoid/sweeps/repro_dntest/c/paths_csv/file_list.csv
+s10c/dntest_d_processing_parameters.csv	/mnt/d/BFS2_Projects/Project_Liberali_Organoid/sweeps/repro_dntest/d/configs/processing_parameters.csv
+s10c/dntest_d_file_list.csv	/mnt/d/BFS2_Projects/Project_Liberali_Organoid/sweeps/repro_dntest/d/paths_csv/file_list.csv
+s10c/dntest_e_processing_parameters.csv	/mnt/d/BFS2_Projects/Project_Liberali_Organoid/sweeps/repro_dntest/e/configs/processing_parameters.csv
+s10c/dntest_e_file_list.csv	/mnt/d/BFS2_Projects/Project_Liberali_Organoid/sweeps/repro_dntest/e/paths_csv/file_list.csv
+s10c/dntest_f_processing_parameters.csv	/mnt/d/BFS2_Projects/Project_Liberali_Organoid/sweeps/repro_dntest/f/configs/processing_parameters.csv
+s10c/dntest_f_file_list.csv	/mnt/d/BFS2_Projects/Project_Liberali_Organoid/sweeps/repro_dntest/f/paths_csv/file_list.csv
+s10c/dntest_g_processing_parameters.csv	/mnt/d/BFS2_Projects/Project_Liberali_Organoid/sweeps/repro_dntest/g/configs/processing_parameters.csv
+s10c/dntest_g_file_list.csv	/mnt/d/BFS2_Projects/Project_Liberali_Organoid/sweeps/repro_dntest/g/paths_csv/file_list.csv
+s10c/segtest_s1_processing_parameters.csv	/mnt/d/BFS2_Projects/Project_Liberali_Organoid/sweeps/repro_segtest/s1/configs/processing_parameters.csv
+s10c/segtest_s1_file_list.csv	/mnt/d/BFS2_Projects/Project_Liberali_Organoid/sweeps/repro_segtest/s1/paths_csv/file_list.csv
+s10c/segtest_s2_processing_parameters.csv	/mnt/d/BFS2_Projects/Project_Liberali_Organoid/sweeps/repro_segtest/s2/configs/processing_parameters.csv
+s10c/segtest_s2_file_list.csv	/mnt/d/BFS2_Projects/Project_Liberali_Organoid/sweeps/repro_segtest/s2/paths_csv/file_list.csv
+s10c/segtest_s3_processing_parameters.csv	/mnt/d/BFS2_Projects/Project_Liberali_Organoid/sweeps/repro_segtest/s3/configs/processing_parameters.csv
+s10c/segtest_s3_file_list.csv	/mnt/d/BFS2_Projects/Project_Liberali_Organoid/sweeps/repro_segtest/s3/paths_csv/file_list.csv
+s10c/segtest_s4_processing_parameters.csv	/mnt/d/BFS2_Projects/Project_Liberali_Organoid/sweeps/repro_segtest/s4/configs/processing_parameters.csv
+s10c/segtest_s4_file_list.csv	/mnt/d/BFS2_Projects/Project_Liberali_Organoid/sweeps/repro_segtest/s4/paths_csv/file_list.csv

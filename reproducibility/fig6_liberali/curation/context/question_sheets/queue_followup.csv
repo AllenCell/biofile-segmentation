@@ -1,0 +1,13 @@
+status,orphan,t,orphan_len,reconnects,priority,rank,cand,kind,score,is_cont,dist,gap,drop,cons_err,bright,cand_t,z,y,x,cz,cy,cx,truth
+unreviewed,55,229,0,1,1,1,3,child,0,0,0,0,0,0,0,229,18.2,253.6,146.8,20.1,237.8,161.1,"Q1 FOUNDER 3 at T229: you said 3 and 54 are pieces of one daughter, but they then move apart (12 um at T250, 29 um at T300) at normal nucleus size, so they look like the TWO real daughters. Is that right? If so, what is 55 (red, 213 um3, born beside them, lives to T297): debris, a fragment of 3 or 54, or a neighbour?"
+unreviewed,55,229,0,1,1,2,54,child,0,0,0,0,0,0,0,229,18.2,253.6,146.8,19.9,233.7,147.4,
+unreviewed,55,229,0,1,1,3,3,child,0,0,0,0,0,0,0,250,18.2,253.6,146.8,19.6,224.2,149.1,
+unreviewed,330,524,0,1,1,1,185,child,0,0,0,0,0,0,0,519,25.6,212.5,137.8,19.7,227.3,174.1,"Q2 186 at T529: 330 (red, T524-528) divides into 332 + 333 at T529, a frame before 186 divides into 334 + 335. 327 lives on to T715, so 330 is not 327. Whose nucleus is 330 before T524? Candidate 185 ends at T519 (cyan, shown at T519). If 330 is 185, say '330 is 185'; if it is a piece of 186, say so."
+unreviewed,330,524,0,1,1,2,327,child,0,0,0,0,0,0,0,524,25.6,212.5,137.8,19.4,238.5,144.2,
+unreviewed,330,524,0,1,1,3,186,child,0,0,0,0,0,0,0,524,25.6,212.5,137.8,24.0,233.8,139.0,
+unreviewed,238,440,0,1,1,1,239,child,0,0,0,0,0,0,0,440,14.5,229.7,200.9,17.8,251.8,208.3,"Q3 88 at T437-440: 180 (piece of 88) divides at T437 into 236 + 237; then 88's own track divides at T440 into 238 (red) + 239 (cyan). You said two nuclei merged at T439 and were relabelled 238 and 239. Which tracks were 238 and 239 before T437? If you can't tell, say 'can't tell' and they become unlinked roots."
+unreviewed,238,440,0,1,1,2,88,child,0,0,0,0,0,0,0,439,14.5,229.7,200.9,16.4,239.9,203.2,
+unreviewed,238,440,0,1,1,3,180,child,0,0,0,0,0,0,0,436,14.5,229.7,200.9,18.7,250.2,204.9,
+unreviewed,53,547,0,1,1,1,279,child,0,0,0,0,0,0,0,547,30.8,286.2,153.3,33.5,306.1,187.0,"Q4 53 at T548: 279 (cyan, a fragment of 53) ends at T547 and 348 + 349 are born at T548; 53 (red) then divides again at T568 into 363 + 364. Should the T548 division be 279 -> 348 + 349, with 53 continuing to its own division at T568? Say 'yes', or describe which pieces pair up."
+unreviewed,53,547,0,1,1,2,348,child,0,0,0,0,0,0,0,548,30.8,286.2,153.3,34.7,300.3,191.2,
+unreviewed,53,547,0,1,1,3,349,child,0,0,0,0,0,0,0,548,30.8,286.2,153.3,31.9,318.2,177.1,

@@ -1,0 +1,100 @@
+24
+{
+"figure": "figure_2",
+"complete_figure": true,
+"built_at": "2026-10-22T19:22:21+00:00",
+"figure_repo": {
+"commit": "c92c3ba",
+"branch": "feat/related-supplement-organization",
+"dirty": true
+},
+"bfs": {
+"version": "2.32.0",
+"ref": "origin/main",
+"commit": "458e2bfe"
+},
+"outputs": {
+"ai": {
+"name": "figure_2.ai",
+"sha256": "9241bcd2250e860b"
+},
+"pdf": {
+"name": "figure_2.pdf",
+"sha256": "9241bcd2250e860b"
+},
+"svg": {
+"name": "figure_2.svg",
+"sha256": "557ded77a0662a85"
+}
+},
+"version": 22
+}
+['data/figure2_matched/high_sections.npz', 'data/figure2_matched/low_sections.npz', 'data/figure2_matched/metadata.json', 'data/figure2_reference_options_2026-09-23/matched_cpdino/figure_2_nuclei_ap.csv', 'data/figure2_reference_options_2026-09-23/matched_cpdino/figure_2_nuclei_depth_and_cnr.csv', 'data/figure2_reference_options_2026-09-23/matched_cpdino/stack_scores.csv']
+{
+"figure": "figure_2",
+"complete_figure": true,
+"built_at": "2026-10-22T19:44:11+00:00",
+"figure_repo": {
+"commit": "9e99b9a",
+"branch": "feat/related-supplement-organization",
+"dirty": false
+},
+"bfs": {
+"version": "2.32.0",
+"ref": "origin/main",
+"commit": "458e2bfe"
+},
+"outputs": {
+"ai": {
+"name": "figure_2.ai",
+"sha256": "9241bcd2250e860b"
+},
+"pdf": {
+"name": "figure_2.pdf",
+"sha256": "9241bcd2250e860b"
+},
+"svg": {
+"name": "figure_2.svg",
+"sha256": "4bde5e39e1d21031"
+}
+},
+"version": 23
+}
+['data/figure2_matched/high_sections.npz', 'data/figure2_matched/low_sections.npz', 'data/figure2_matched/metadata.json', 'data/figure2_reference_options_2026-09-23/matched_cpdino/figure_2_nuclei_ap.csv', 'data/figure2_reference_options_2026-09-23/matched_cpdino/figure_2_nuclei_depth_and_cnr.csv', 'data/figure2_reference_options_2026-09-23/matched_cpdino/stack_scores.csv']
+{
+"figure": "figure_2",
+"complete_figure": true,
+"built_at": "2026-10-27T21:02:59+00:00",
+"figure_repo": {
+"commit": "995c91b",
+"branch": "HEAD",
+"dirty": false
+},
+"bfs": {
+"version": "2.32.0",
+"ref": "origin/main",
+"commit": "458e2bfe"
+},
+"outputs": {
+"ai": {
+"name": "figure_2.ai",
+"sha256": "9241bcd2250e860b"
+},
+"pdf": {
+"name": "figure_2.pdf",
+"sha256": "9241bcd2250e860b"
+},
+"svg": {
+"name": "figure_2.svg",
+"sha256": "8c402d505c350a33"
+}
+},
+"version": 24
+}
+['data/figure2_matched/high_sections.npz', 'data/figure2_matched/low_sections.npz', 'data/figure2_matched/metadata.json', 'data/figure2_reference_options_2026-09-23/matched_cpdino/figure_2_nuclei_ap.csv', 'data/figure2_reference_options_2026-09-23/matched_cpdino/figure_2_nuclei_depth_and_cnr.csv', 'data/figure2_reference_options_2026-09-23/matched_cpdino/stack_scores.csv']
+5057 [('scoring_record', 3194), ('scored_prediction_or_run_evidence', 510), ('inference_source_or_settings;scored_prediction_or_run_evidence', 445), ('reference_scoring_cache', 150), ('legacy_evaluation_source;scored_prediction_or_run_evidence', 150), ('scored_prediction_or_run_evidence;superseded_repair_evidence', 120), ('inference_project', 112), ('inference_source_or_settings;processed_image', 72), ('inference_workstation_code', 56), ('inference_source_or_settings;legacy_evaluation_source;scored_prediction_or_run_evidence', 50), ('inference_source_or_settings;reference_mask;reference_source', 50), ('inference_source_or_settings;processed_image;reference_source', 48), ('cnr_source;inference_source_or_settings;processed_image', 25), ('bfs_inference_source', 22), ('image_panel_source;scoring_record', 6), ('image_panel_source;inference_source_or_settings;scored_prediction_or_run_evidence', 6), ('calibration_and_metric_provenance', 6), ('committed_render_input', 6), ('complete_analysis_table', 4), ('inference_source_or_settings;scored_prediction_or_run_evidence;superseded_repair_evidence', 4)]
+Counter({'verified_cached_size_mtime': 4874, 'pending_full_hash': 168, 'verified_full_content': 11, 'unavailable_in_this_environment': 4})
+original_acquisition //allen/aics/lumenoid/assay_optimization/data/3500008568_Nikon1_20260501/3500008568_20260501_25_5.nd2 Scenes 0–24, timepoint 1, channel 1 H2B. Use corrected project references and registered input repairs. Figure 1B uses scene 21 (the Figure 2F example
+black_reference //allen/aics/microscopy/PRODUCTION/OpticalControl/BlackReference/Nikon1/br_20251118/br_20251118_Nikon1.nd2 
+black_reference //allen/aics/microscopy/PRODUCTION/OpticalControl/BlackReference/Nikon1/br_20260428/br_20260428.nd2 
+original_acquisition https://s3.us-west-2.amazonaws.com/production.files.allencell.org/643/9cb/7ac/168/b52/9f8/64e/c91/a26/bb3/f9/3500008161_20251118_Nikon1_25.23_40.6.nd2 Scenes 0–24, timepoint 1; channel 1 H2B and channel 0 CAAX. Crops differ by analysis; retain original full container.

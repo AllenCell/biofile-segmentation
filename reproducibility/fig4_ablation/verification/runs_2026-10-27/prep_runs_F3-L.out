@@ -1,0 +1,13 @@
+preprocessing runs 2
+RUN run_20260419_063814_559053f6 success True scenes 25 stages ('save_raw', 'black_reference', 'z_attenuation') 2026-04-19 06:38:14 -> 07:03:48
+RUN run_20260419_071411_20b75427 success True scenes 25 stages ('save_raw', 'black_reference', 'z_attenuation', 'denoise') 2026-04-19 07:14:11 -> 07:45:45
+SETTINGS shared by 2 runs: {"bfs2_version": "2.8.0", "black_reference_mode": "image", "black_reference_offset": 100, "black_reference_path": "\\\\allen\\aics\\microscopy\\PRODUCTION\\OpticalControl\\BlackReference\\Nikon1\\br_20251119\\br_20251119_Nikon1.nd2", "channels": [], "crop_percentage": 115, "denoise_model": "denoise_cyto3", "git_commit": null, "gpu": "NVIDIA RTX PRO 5000 Blackwell", "hostname": "DT100426", "input": "\\\\allen\\programs\\allencell\\data\\proj0\\886\\6e2\\b76\\915\\116\\2eb\\d4f\\b9c\\1e4\\967\\0f\\3500008161_20251118_Nikon1_3.15_40.6.nd2", "platform": "Windows-11-10.0.22631-SP0", "python": "3.13.12", "z_attenuation_method": "exp"}
+MATCH br run_20260419_063814_559053f6 25
+MATCH br_atten run_20260419_063814_559053f6 25
+MATCH raw run_20260419_063814_559053f6 25
+MATCH restored run_20260419_071411_20b75427 25
+stage images matched to exactly one run window: 100/100
+preprocessing logs 2 extra-parameter counts [578, 579]
+keys that vary between logs: {'const_ch0_out_min': ['0.0', '0.055'], 'const_ch0_raw_max': ['150', '2000'], 'const_ch1_out_min': ['0.0', '0.055'], 'const_ch1_raw_max': ['2000', '500'], 'cp3_env_path': ['', 'C:\\dev\\BFS2_main_2.8.0_WinInstaller\\BFS\\.venv-cp3'], 'denoise_channels': ['0', '0,1'], 'denoise_enabled': ['False', 'true'], 'denoise_input_source': ['br_attenuationcorrected', 'raw'], 'denoise_method': ['constant', 'dynamic'], 'intensity_sample_count': ['1', '5'], 'preproc_output_folder': ['<absent>', 'BROffsetCorrected_AttenuationCorrected_Crop'], 'stages_completed': ['load_data', 'load_data,preprocessing']}
+candidate processing_parameters_20260419_063814.csv rows 578 shared with log 578 only in log [] only in csv []
+differing shared keys 0

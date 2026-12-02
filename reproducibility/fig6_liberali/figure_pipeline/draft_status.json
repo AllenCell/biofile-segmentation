@@ -1,0 +1,6 @@
+{
+  "manuscript_figure": 6,
+  "status": "final",
+  "segmentation_status": "The 2 x 2 comparison on the v5 fine-tuned Cellpose-SAM segmentation with the mitotic mask correction (BFS PR #848), segmented on BFS main with the TensorRT engines of PR #864 and tracked with PR #903, scored against the gold annotation.",
+  "reported_on": "2026-11-11"
+}

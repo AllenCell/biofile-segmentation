@@ -1,0 +1,149 @@
+rebuild_from_vast.py in a fresh clone of the clean figures repository (2026-11-17)
+==================================================================================
+
+What ran : uv run --frozen python scripts/rebuild_from_vast.py (no arguments: every covered table), in a fresh
+           `git clone --no-local` of the clean figures repository at the build commit
+           8f7b9936f0ac0a0a590185dcfbbcfed9178132cd (FIGREPO_COMMIT), after `uv sync --frozen --extra images`,
+           with BFS_REPRO_VAST_MOUNT=/allen/aics/bfs (the archive at /allen/aics/bfs/BFS_paper_2026).
+Guard    : the overnight run's drive blocker (a sitecustomize hook on PYTHONPATH) refused every access to /mnt/*
+           (except the Windows font store), to /home/derekt (except uv's cache and Pythons) and to /allen other
+           than reads under /allen/aics/bfs/BFS_paper_2026; writes there were refused too. It refused 12 accesses,
+           all stat/list probes of /home/derekt (font and config folders). Every file written was inside the
+           clone's results/from_vast/ or a Python temporary folder under /tmp; git status was empty afterwards.
+Where    : the author's workstation (WSL2), 2026-11-17 04:49-05:17 PST (1,685 s), CPU only, alongside the guide
+           tier-1 scripts in another clone.
+--list   : the same nine tables, with the sources printed below (first source only per line; the full list is
+           `--list`).
+
+Result   : exit 0; all nine tables identical to the committed copies (per file: trt_reproducibility 1,
+           tracking_ooc 1, tracking_fresh 78, ctc_review 1, tom20_label_free 8, perimeter_human 11, figure4_overlays 5,
+           boundary_alignment 5 identical; abstract_tiles 2 "same", i.e. equal arrays in tiles.npz and metadata.json
+           equal once its recorded tiles.npz sha256 is taken as the committed one). The earlier run on byte-identical
+           root content (2026-11-17 03:14, before the history was regenerated) gave the same nine lines.
+
+=== stdout
+trt_reproducibility	Fig6_S1_S8-S11_TableS4_organoid_and_scaling/published_run_records/BFS2_Projects/Project_Liberali_Organoid/sweeps	identical
+tracking_ooc	Fig6_S1_S8-S11_TableS4_organoid_and_scaling/published_run_records/WSL_home/ooctrack_dev	identical
+tracking_fresh	CTC_Tracking_Data/BFS_tracking_figure/fresh_2026-10-22	identical
+ctc_review	CTC_Tracking_Data/BFS_tracking_figure/repro_main_d41/ctc_lodo_cpu	identical
+tom20_label_free	Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/Tom20_str	identical
+perimeter_human	Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/regen_run_outputs/BFS_repro_main_20261027/republish_v5/s5_perimeter/v5_round1	identical
+figure4_overlays	Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/inputs/BFS_figure4_ablation_20260923	identical
+boundary_alignment	Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/regen_run_outputs/BFS_repro_main_20261027/republish_v5/s3s5	identical
+abstract_tiles	Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/published_run_records/bfs_movies	identical (same; same arrays)
+# exit=0  1685 s  end 2026-11-17T05:17:42-08:00
+
+=== results/from_vast/report.tsv
+table	committed	result
+trt_reproducibility	data/trt_reproducibility_2026-10-22/comparisons.csv	identical
+tracking_ooc	data/tracking_ooc_2026-10-22/points.csv	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/fits.csv	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/identity_gate.csv	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job2/gpu_tests.out	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job3/gen_t32.guard.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job3/gen_t64.guard.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job3/trif_t32_off.guard.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job3/trif_t32_off_runtime.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job3/trif_t32_on.guard.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job3/trif_t32_on_runtime.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job3/trif_t64_off.guard.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job3/trif_t64_off_runtime.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job3/trif_t64_on.guard.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job3/trif_t64_on_runtime.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job3/trif_x1n10_off.guard.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job3/trif_x1n10_off_runtime.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job3/trif_x1n10_on.guard.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job3/trif_x1n10_on_runtime.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job3/trif_x1n6_off.guard.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job3/trif_x1n6_off_runtime.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job3/trif_x1n6_on.guard.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job3/trif_x1n6_on_runtime.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job4/gen_ref.guard.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job4/gen_ref.log	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job4/gen_tvox.guard.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job4/gen_tvox.log	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job4/ref_tiles.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job4/tvox_ooc.guard.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job4/tvox_ooc_frame_statistics.csv	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job4/tvox_ooc_runtime.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job4/tvox_ref_ooc.guard.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job4/tvox_ref_ooc_runtime.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job4/tvox_tiles.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/bfs_ctl1000k_r7/gate.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/bfs_ctl1000k_r7/point.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/bfs_ctl1000k_r7/pool.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/bfs_ctl1000k_r7/scores.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/bfs_syn1000k/gate.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/bfs_syn1000k/point.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/bfs_syn1000k/pool.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/bfs_syn1000k/scores.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/bfs_syn100k/gate.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/bfs_syn100k/point.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/bfs_syn100k/pool.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/bfs_syn100k/scores.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/bfs_syn250k/gate.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/bfs_syn250k/point.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/bfs_syn250k/pool.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/bfs_syn250k/scores.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/bfs_syn500k/gate.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/bfs_syn500k/point.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/bfs_syn500k/pool.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/bfs_syn500k/scores.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/bfs_syn50k/gate.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/bfs_syn50k/point.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/bfs_syn50k/pool.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/bfs_syn50k/scores.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/fits.csv	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/hoct_syn50k/gate.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/hoct_syn50k/point.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/hoct_syn50k_nocap/gate.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/hoct_syn50k_nocap/point.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/ladder.csv	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/scaling_objects.pdf	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/scaling_objects.png	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/synth_ctl1000k_r7.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/synth_syn1000k.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/synth_syn100k.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/synth_syn250k.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/synth_syn500k.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job5/synth_syn50k.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job6/bytes_ram_vs_ooc.txt	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job6/zoom4_ooc.guard.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job6/zoom4_ooc_runtime.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job6/zoom4_ram.guard.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/job6/zoom4_ram_runtime.json	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/ladder.csv	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/points.csv	identical
+tracking_fresh	data/tracking_fresh_2026-10-24/source_audit.json	identical
+ctc_review	data/ctc_review_2026-10-22/paired_scores.csv	identical
+tom20_label_free	data/platform_examples/tom20_label_free.json	identical
+tom20_label_free	data/platform_examples/tom20_label_free_brightfield_xy.npz	identical
+tom20_label_free	data/platform_examples/tom20_label_free_nuclei_xy.npz	identical
+tom20_label_free	data/platform_examples/tom20_label_free_nuclei_volume.npz	identical
+tom20_label_free	data/platform_examples/tom20_label_free_nuclei_3d.npz	identical
+tom20_label_free	data/platform_examples/tom20_label_free_cells_xy.npz	identical
+tom20_label_free	data/platform_examples/tom20_label_free_cells_volume.npz	identical
+tom20_label_free	data/platform_examples/tom20_label_free_cells_3d.npz	identical
+perimeter_human	data/perimeter_human_2026-10-23/all_edges.csv	identical
+perimeter_human	data/perimeter_human_2026-10-23/boundary_cells.csv	identical
+perimeter_human	data/perimeter_human_2026-10-23/boundary_cnr_bins.csv	identical
+perimeter_human	data/perimeter_human_2026-10-23/cells.csv	identical
+perimeter_human	data/perimeter_human_2026-10-23/cnr_bins.csv	identical
+perimeter_human	data/perimeter_human_2026-10-23/cnr_cells.csv	identical
+perimeter_human	data/perimeter_human_2026-10-23/cnr_stacks.csv	identical
+perimeter_human	data/perimeter_human_2026-10-23/examples.json	identical
+perimeter_human	data/perimeter_human_2026-10-23/examples.npz	identical
+perimeter_human	data/perimeter_human_2026-10-23/paired_edges.csv	identical
+perimeter_human	data/perimeter_human_2026-10-23/provenance.json	identical
+figure4_overlays	data/figure4_overlays/F2-H-S24.npz	identical
+figure4_overlays	data/figure4_overlays/F2-L-S21.npz	identical
+figure4_overlays	data/figure4_overlays/F3-H-S00.npz	identical
+figure4_overlays	data/figure4_overlays/F3-L-S00.npz	identical
+figure4_overlays	data/figure4_overlays/metadata.json	identical
+boundary_alignment	data/boundary_alignment_2026-10-15/figure2/curves.csv	identical
+boundary_alignment	data/boundary_alignment_2026-10-15/figure2/reference_objects.csv.gz	identical
+boundary_alignment	data/boundary_alignment_2026-10-15/figure2/provenance.json	identical
+boundary_alignment	data/boundary_alignment_2026-10-15/figure3/curves.csv	identical
+boundary_alignment	data/boundary_alignment_2026-10-15/figure3/reference_objects.csv.gz	identical
+abstract_tiles	data/abstract_modalities/tiles.npz	same arrays
+abstract_tiles	data/abstract_modalities/metadata.json	same

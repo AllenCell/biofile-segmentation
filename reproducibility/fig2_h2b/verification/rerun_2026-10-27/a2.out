@@ -1,0 +1,108 @@
+FIG2 records [
+ {
+  "id": "F2-H-S24",
+  "figure": 2,
+  "power": "high",
+  "scene": "3500008161_20251118_Nikon1_25.23_40.6_S24",
+  "shape_zyx": [
+   220,
+   880,
+   895
+  ],
+  "spacing_zyx_um": [
+   0.5,
+   0.161888,
+   0.161888
+  ],
+  "irradiance_mW_cm2": 1820,
+  "layers": {
+   "h2b_denoised": {
+    "path": "F:/Project_3.13_single tp_25%_488_40.6%_640/Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_train/3500008161_20251118_Nikon1_25.23_40.6_S24_C1_T0001.tif",
+    "name": "H2B denoised",
+    "kind": "image",
+    "visible": true,
+    "shape_zyx": [
+     220,
+     880,
+     895
+    ],
+    "dtype": "uint16",
+    "bytes": 203260853,
+    "mtime_ns": 1774810382337832100
+   },
+   "caax_denoised": {
+    "path": "F:/Project_3.13_single tp_25%_488_40.6%_640/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S24/3500008161_20251118_Nikon1_25.23_40.6_S24_C0_T0001.tif",
+    "name": "CAAX denoised",
+    "kind": "image",
+    "visible": false,
+    "shape_zyx": [
+     220,
+     880,
+     895
+    ],
+    "dtype": "uint16",
+    "bytes": 186131822,
+    "mtime_ns": 1774810381292010900
+   },
+   "raw_image": {
+    "path": "F:/Project_3.13_single tp_25%_488_40.6%_640/Training/Raw_Crop_nuclei_train/3500008161_20251118_Nikon1_25.23_40.6_S24_C1_T0001.tif",
+    "name": "H2B raw",
+    "kind": "image",
+    "visible": false,
+    "shape_zyx": [
+     220,
+     880,
+     895
+    ],
+    "dtype": "uint16",
+    "bytes": 180716533,
+    "mtime_ns": 178216...
+FIG2 models {
+ "cpsam": "F:/Project_3.13_single tp_25%_488_40.6%_640/Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_FineTunedModel/training/H2B_3D_compare_models_200_epoch/model_cpsam/models/models/H2B_3D_compare_cpsam",
+ "cpsam_v2": "F:/Project_3.13_single tp_25%_488_40.6%_640/Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_FineTunedModel/training/H2B_3D_compare_models_200_epoch/model_cpsam_v2/models/models/H2B_3D_compare_cpsam_v2",
+ "cpdino": "F:/Project_3.13_single tp_25%_488_40.6%_640/Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_FineTunedModel/training/H2B_3D_compare_models_200_epoch/model_cpdino/models/models/H2B_3D_compare_cpdino",
+ "cpdino-vitb": "F:/Project_3.13_single tp_25%_488_40.6%_640/Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_FineTunedModel/training/H2B_3D_compare_models_200_epoch/model_cpdino-vitb/models/models/H2B_3D_compare_cpdino-vitb"
+}
+FIG2 model_sha256 {
+ "cpsam": "c5a5f0b2bac9de767b6ae307a0bd50052728d0e19dd97bd5afb59ddb555bc390",
+ "cpsam_v2": "9351f5aa620bbebdda903e3be8afa8cf3c1fb3e2a4a6d2274835e490ba33a10e",
+ "cpdino": "614022963be86e765802c14bf13aedb3dc6130b074edec87c409f80284027acc",
+ "cpdino-vitb": "7374a8548baabeaff5f0321525308071b4c4938e96998b752ed9b55460be4b3d"
+}
+FIG2 n_cases 400
+FIG2 settings {
+ "anisotropy": 3.09,
+ "downsample": 2,
+ "nuclear_cellprob": 0,
+ "nuclear_flow_smoothing_zyx": [
+  2,
+  0,
+  0
+ ],
+ "nuclear_min_size_downsampled_voxels": 1000,
+ "normalization_percentiles": [
+  1,
+  90
+ ],
+ "harmonization": "none; nucleus-only benchmark",
+ "source_parameter_csv": "/mnt/f/Project_3.13_single tp_25%_488_40.6%_640/configs/processing_parameters.csv",
+ "source_parameter_csv_sha256": "8013ce82b847d4e4e03427fab20f508aee385d14ff699b7be7f19c585e6138ed",
+ "same_restored_trained_checkpoint_for_all_inputs": true
+}
+FIG2 reference "Original fixed model-assisted reference; no new gold standard chosen."
+DIAG {
+ "created": 1790046677.790365,
+ "purpose": "Investigate S21 ROI exclusion and CAAX minimum-size unit mismatch; not included in the 800-case benchmark.",
+ "cases": 6,
+ "slots_per_gpu": 1
+}
+['F2-H-S21/cpsam/raw', 'F2-H-S21/cpsam/restored', 'F2-H-S21/cpsam_v2/raw', 'F2-H-S21/cpsam_v2/restored', 'F2-H-S21/cpdino/raw', 'F2-H-S21/cpdino/restored', 'F2-H-S21/cpdino-vitb/raw', 'F2-H-S21/cpdino-vitb/restored', 'F2-H-S11/cpsam/restored', 'F2-H-S12/cpsam/restored', 'F2-H-S11/cpsam/raw', 'F2-H-S12/cpsam/raw', 'F2-H-S11/cpsam_v2/restored', 'F2-H-S12/cpsam_v2/restored', 'F2-H-S11/cpdino/restored', 'F2-H-S12/cpdino/restored', 'F2-H-S11/cpdino/raw', 'F2-H-S12/cpdino/raw', 'F2-H-S11/cpsam_v2/raw', 'F2-H-S12/cpsam_v2/raw', 'F2-H-S11/cpdino-vitb/restored', 'F2-H-S12/cpdino-vitb/restored', 'F2-H-S11/cpdino-vitb/raw', 'F2-H-S12/cpdino-vitb/raw', 'F2-H-S15/cpsam/restored', 'F2-H-S15/cpsam/raw', 'F2-H-S15/cpsam_v2/restored', 'F2-H-S15/cpsam_v2/raw', 'F2-H-S15/cpdino/restored', 'F2-H-S15/cpdino/raw', 'F2-H-S15/cpdino-vitb/restored', 'F2-H-S15/cpdino-vitb/raw', 'F3-L-S14/cpsam/restored', 'F3-L-S14/cpsam/raw', 'F3-L-S14/cpsam_v2/restored', 'F3-L-S14/cpsam_v2/raw', 'F3-L-S14/cpdino/restored', 'F3-L-S14/cpdino/raw', 'F3-L-S14/cpdino-vitb/restored', 'F3-L-S14/cpdino-vitb/raw', 'F2-L-S23/cpsam/restored', 'F2-L-S23/cpsam/raw', 'F2-L-S23/cpsam_v2/raw', 'F2-L-S23/cpsam_v2/restored', 'F2-L-S23/cpdino/raw', 'F2-L-S23/cpdino/restored', 'F2-L-S23/cpdino-vitb/raw', 'F2-L-S23/cpdino-vitb/restored', 'F3-L-S24/cpsam/restored', 'F3-L-S24/cpsam/raw', 'F3-L-S24/cpsam_v2/restored', 'F3-L-S24/cpsam_v2/raw', 'F3-L-S24/cpdino/restored', 'F3-L-S24/cpdino/raw', 'F3-L-S24/cpdino-vitb/restored', 'F3-L-S24/cpdino-vitb/raw']
+{
+ "corrected_receipt": "/mnt/f/BFS_final_figures_20260921/diagnostics/D_F2_cpsam_raw_cellpose_normalization/runs/F2-H-S21/result.json",
+ "original_receipt": "/mnt/f/BFS_final_figures_20260921/jobs/F2_cpsam_raw_00/runs/F2-H-S21/result.json",
+ "original_receipt_sha256": "cf45eb5356f1cb875b57921c768642e5c18782490e444d15c65140ec181057cc",
+ "original_scored_predictions": 0,
+ "reason": "Repair an empty-prediction input failure: retain full volume and use Cellpose-only normalization. Apply the same correction to all four models and both inputs; references and scoring filters remain fixed.",
+ "failed_score": "/mnt/f/BFS_final_figures_20260921/diagnostics/review/baseline/analysis/cases/F2-H-S21/cpsam/raw/nuclei/complete.json"
+}
+40 ['F2-H-S21/cpsam/raw', 'F2-H-S21/cpsam/restored', 'F2-H-S21/cpsam_v2/raw', 'F2-H-S21/cpsam_v2/restored', 'F2-H-S21/cpdino/raw', 'F2-H-S21/cpdino/restored', 'F2-H-S21/cpdino-vitb/raw', 'F2-H-S21/cpdino-vitb/restored', 'F2-H-S11/cpsam/restored', 'F2-H-S12/cpsam/restored', 'F2-H-S11/cpsam/raw', 'F2-H-S12/cpsam/raw', 'F2-H-S11/cpsam_v2/restored', 'F2-H-S12/cpsam_v2/restored', 'F2-H-S11/cpdino/restored', 'F2-H-S12/cpdino/restored', 'F2-H-S11/cpdino/raw', 'F2-H-S12/cpdino/raw', 'F2-H-S11/cpsam_v2/raw', 'F2-H-S12/cpsam_v2/raw', 'F2-H-S11/cpdino-vitb/restored', 'F2-H-S12/cpdino-vitb/restored', 'F2-H-S11/cpdino-vitb/raw', 'F2-H-S12/cpdino-vitb/raw', 'F2-H-S15/cpsam/restored', 'F2-H-S15/cpsam/raw', 'F2-H-S15/cpsam_v2/restored', 'F2-H-S15/cpsam_v2/raw', 'F2-H-S15/cpdino/restored', 'F2-H-S15/cpdino/raw', 'F2-H-S15/cpdino-vitb/restored', 'F2-H-S15/cpdino-vitb/raw', 'F2-L-S23/cpsam/restored', 'F2-L-S23/cpsam/raw', 'F2-L-S23/cpsam_v2/raw', 'F2-L-S23/cpsam_v2/restored', 'F2-L-S23/cpdino/raw', 'F2-L-S23/cpdino/restored', 'F2-L-S23/cpdino-vitb/raw', 'F2-L-S23/cpdino-vitb/restored']

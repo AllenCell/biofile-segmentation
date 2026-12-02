@@ -1,0 +1,14 @@
+paired nuclei (reference objects paired for >=1 model): high 1468 low 749 | legend 1,468 and 749
+stacks per irradiance: {'high': 4, 'low': 4} | legend 4 and 4
+signed offset, high, restored, CNR 10.5 (median of 4 models): -0.250 | legend -0.25
+signed offset, high, raw, CNR 2.5 (median of 4 models): 0.250 | legend +0.25
+signed offset, low, all bins and inputs (median of 4 models): -0.149 to 0.063 | legend -0.15 to +0.06
+SA:V ratio, low, raw vs restored (pooled median over the 4 models' paired objects): 1.328 vs 1.103 | legend 1.33 against 1.10
+lateral |offset|, low, raw vs restored (pooled median): 0.309 vs 0.216 um | legend 0.31 against 0.22
+fraction of edge ceiling, high, preprocessed: median of models 0.971, pooled 0.973 | legend 97%
+fraction of edge ceiling, low, preprocessed: median of models 0.983, pooled 0.982 | legend 98%
+fraction of edge ceiling, high, raw: median of models 0.966, pooled 0.967 | legend 97%
+fraction of edge ceiling, low, raw: median of models 0.905, pooled 0.903 | legend 90%
+excluded nuclei applied: 26 of 161 listed | legend 26
+PSF FWHM lateral/axial um: 0.286 1.192
+min objects per plotted bin: 30 | legend at least 30

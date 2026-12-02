@@ -1,0 +1,19 @@
+  SOURCE CHANGED /mnt/d/BFS_tracking_figure/segooc/analysis/points.csv
+  SOURCE CHANGED /mnt/d/BFS_tracking_figure/segooc/analysis/fits.csv
+  SOURCE CHANGED /mnt/d/BFS_tracking_figure/segooc/windows_runs/win__s1_ds2__lat_T0200_xy64__OOC/result.json
+  SOURCE CHANGED /mnt/d/BFS_tracking_figure/work/segscale/PLAN.md
+  SOURCE CHANGED /mnt/d/BFS_tracking_figure/work/segooc/PROGRESS.md
+  SOURCE CHANGED /mnt/d/BFS_tracking_figure/work/segooc/analyze_ooc.py
+performance_scaling_2026-10-05: 914 files; repo copy matches index 914/914; source on drive matches 908/914; source missing 0
+segmentation_scaling_2026-10-06_corrected: 7 files; repo copy matches index 7/7; source on drive matches 7/7; source missing 0
+segmentation_scaling_2026-10-06_windows: 21 files; repo copy matches index 21/21; source on drive matches 21/21; source missing 0
+  mask nuclei_cp_masks.tif in win__s1_ds2__lat_T0200_xy8__OOC: bytes 24719394 (index 24719394) ok; sha256 matches dff465170f3ec78a
+  mask nuclei_cp_masks.tif in win__s1_ds2__lat_T0200_xy64__OOC: bytes 192689314 (index 192689314) ok; sha256 matches 92cbf777fdad5b50
+  mask nuclei_cp_masks.tif in win__s1_ds2__lat_T0200_xy256__OOC: bytes 752266776 (index 752266776) ok; sha256 matches 90c3eca915172942
+  mask nuclei_cp_masks.tif in win__s1_ds2__lat_T0200_xy8__C0: bytes 24719394; sha256 matches dff465170f3ec78a
+segmentation_scaling_2026-10-08_windows: 6 files; repo copy matches index 6/6; source on drive matches 6/6; source missing 0
+  mask nuclei_cp_masks.tif in win__s1_ds2__lat_T0200_xy512__OOC: bytes 1874756496 (index 1874756496) ok; sha256 matches 1bf5a97c0f8f88a2
+tracking_fresh_2026-10-24: 79 source entries (79 distinct paths); match 79/79; missing 0
+tracking_ooc_2026-10-22: 32 source entries (28 distinct paths); match 32/32; missing 0
+trt_reproducibility_2026-10-22: 44 source entries (44 distinct paths); match 44/44; missing 0
+FAIL (6 digest or size failures)

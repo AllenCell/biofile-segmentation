@@ -1,0 +1,16 @@
+{
+ "case_id": "fig4_R_F3_HS10_cpsam_br_no_roi",
+ "published_job": "R_F3_HS10_cpsam_br_no_roi",
+ "kind": "caax",
+ "model": "cpsam",
+ "stage": "br",
+ "sources": [
+  "/mnt/f/BFS_figure4_ablation_20260923/repairs/F3-H-S10_full_field/R_F3_HS10_cpsam_br_no_roi"
+ ],
+ "records": [
+  [
+   0,
+   "F3-H-S10"
+  ]
+ ]
+}

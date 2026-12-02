@@ -1,0 +1,653 @@
+{
+ "source": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES",
+ "gt": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial",
+ "official_metrics": [
+  {
+   "tolerance": 0,
+   "tp": 24,
+   "fp": 133,
+   "fn": 15
+  },
+  {
+   "tolerance": 1,
+   "tp": 24,
+   "fp": 133,
+   "fn": 15
+  },
+  {
+   "tolerance": 2,
+   "tp": 24,
+   "fp": 133,
+   "fn": 15
+  },
+  {
+   "tolerance": 3,
+   "tp": 24,
+   "fp": 133,
+   "fn": 15
+  }
+ ],
+ "excluded_fiducial_tracks": [],
+ "inputs": [
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track008.tif",
+   "sha256": "03648a21da728831af8f5c43aaf282bcf69cb9fab26a2d95455bd22f9bc9c63f"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask008.tif",
+   "sha256": "c2f2c0f43981199eb4db63c80ba2b3e93cbe161eb60d12403fd73b25688c5de9"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track009.tif",
+   "sha256": "ca9eac033d5b70eba6e09a815679de323cf9333bfb5656f5e40fb5e6bde00275"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask009.tif",
+   "sha256": "5cceaaace058a851c1a079b170bb42b8d35c7859b713f038a3bd8663ed87ce91"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track010.tif",
+   "sha256": "11301680d5ce0d0b46a08dd8af904620f16236d04446705c082f3cd0e857db25"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask010.tif",
+   "sha256": "c84fb7dca64448a4370d6e8cba423ea1c7c869231feab2198bb25fd2978824b1"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track011.tif",
+   "sha256": "16e6a5ca1eafba0193199ec7b95b683948955b032f05ea13483614c883503418"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask011.tif",
+   "sha256": "1b5a2474e472ca2da3bd26cf0d1d8aa8a79acbeec0e34d0e3ac032768a288aab"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track030.tif",
+   "sha256": "74c505977bc6d6a371005466e83acc46546189bd850d903c7ea94c9506697a01"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask030.tif",
+   "sha256": "195d895834c92ea496bcf8960afd6ff5055aef0253dbe306f068460191d2aeeb"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track031.tif",
+   "sha256": "f62c7c56519dc49c6705eb8b3081a41c8e8dda067c201e92544a3487c9cd6872"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask031.tif",
+   "sha256": "bbef09e0eefe67967263c054d1d7ed9e36f36765b339b9b431ae004b7fbccbf2"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track038.tif",
+   "sha256": "03d7611a9e91f14d7d21ee4ac253368af27c6564012e254c10ac7192fad3c4cf"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask038.tif",
+   "sha256": "2a5c64abcfe43f3997db13e0102c2e026f9fbd344d265e2cbc3f36ef5e4b0449"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track039.tif",
+   "sha256": "b5bc12962c4a8519e176503e86992919c5febbbeead8dcad22a08287696751fe"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask039.tif",
+   "sha256": "2b967fc02823f7a22e0c1dbba107227e8973b5a01dd6f706c549f011512437ab"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track042.tif",
+   "sha256": "76d8721328ed521b5e3e34891174f66fda036dc5f58d0e028ac0286929dce706"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask042.tif",
+   "sha256": "6bfc437bdc0de4ebf191a1c24a9353c4d1ce8638c9a2105c98509e9cb35b31e5"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track043.tif",
+   "sha256": "412634226fca8fdec1a6ac595845a073288031aed22d4354d5345ef899383222"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask043.tif",
+   "sha256": "f3fdd4fc96c61ea2187cd2f4975393363b9d37121fdc6925e1f7b6c78922dd6d"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track047.tif",
+   "sha256": "687067b479d2a9b489c8eac0db80af6f8ec7c26dc6cee53dec73cd212585e260"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask047.tif",
+   "sha256": "cf62d97d4e7d4c972dc62c5ac3a7b5495cf7cfb729da1af10ec14c8f4c3d4031"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track048.tif",
+   "sha256": "19837ce0dd194478c5305f7b0500bce7d124df794abdf9e80e155624c9cc9896"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask048.tif",
+   "sha256": "5ade2b326f271029a6bd735808e6bffc64bd7ce3383cb0b1f811c3ce4a889d8c"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track049.tif",
+   "sha256": "f806bbdf3bcc479cd5a9ac2055238b21df38517d2c2d85fe8c030ba531d8fd41"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask049.tif",
+   "sha256": "9d2b4f69bf2039b66a9e1dd344ca2f9b9c58e4d2d3fb03afc1ca47b158574feb"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track060.tif",
+   "sha256": "db37e71237e03bcd2a2cf685d9e9cd135d5e760948d7152314c63e6c96b53e48"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask060.tif",
+   "sha256": "180bb368a0db6620fc31530d890f369d8916bf7cc5af17cefb0a5312ecf7324f"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track061.tif",
+   "sha256": "cb0b9cdde60ed639f10cde1757ef21f17a5847d1371682e71341e2c5fc79f7b0"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask061.tif",
+   "sha256": "ef31377635005af39add5ee7127a6090cc316dd18ab84f97702f3598e0c20592"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track066.tif",
+   "sha256": "534b5b6e66b63b0aeb71b1abfc180db7afd29f4d59237413f98a12c032c4c897"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask066.tif",
+   "sha256": "6240d1a905746a21d2c9f057c4cbafd7f43e0ecd156cf5fbc341a537dfbb34a6"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track067.tif",
+   "sha256": "5ac7d2e04f3b78b6ee0e5a7d08c8fe3e52c3a3a6b6f0fdb9166abb96ad98161b"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask067.tif",
+   "sha256": "5396765ce229666b36e96790253207081d249f31a3008d7f48cfe3518a3d87ce"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track068.tif",
+   "sha256": "bb97e4ad32726fba412e415b1849f0d68ace6b03a7e7c4238fcf0268c6c82aa7"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask068.tif",
+   "sha256": "e44389d501a6008e532184418e8f0cbe87f1844a647c57c378b0cd734cdf860c"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track069.tif",
+   "sha256": "fc84b3f0c11151e1b820513243f7b9dd6944f95a07fedbfa611c8c0489a15ef1"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask069.tif",
+   "sha256": "3138f425458090fe3f88f9a4acbab16adbbb75ad9df311721b1e2b1c7dfdf296"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track071.tif",
+   "sha256": "3d68e4d58a921a9253ee42a596a23ffd607be9816b89c9d0dfa0586222068c38"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask071.tif",
+   "sha256": "713eee2f125882c8a68c20b6fb05c067c14c98ed14b2bcc41d0849355858d8e4"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track072.tif",
+   "sha256": "1101e2a141cd93f182e31430f073b224687c45a584436ec441ffb12884c8e5f8"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask072.tif",
+   "sha256": "9a2b3eb825169ec34e2abdb42cec2e125fa3a7332f4a62e08036aba42dbb62ad"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track081.tif",
+   "sha256": "4072514cd4ea94627797fb1a5d17645c471bf3828ded7dc51ffb3d44158142a6"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask081.tif",
+   "sha256": "b9cbbf2ea22e5ec6fd51f75a396fede56a0c8df6f8479df6b9a90a03a1c903eb"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track082.tif",
+   "sha256": "e5a47ec028fa90b730d0bef1fe979e19e2ea764b9d24e397d4f41d482b0527e8"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask082.tif",
+   "sha256": "e13bc2ca558897b9d59331ea6fab50d8cdb0678a92cee20ccbdbcc07a71e278f"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track087.tif",
+   "sha256": "94a4a12471f29afbdc3c9a2a805a902132af76d489eefbb5b2a1955281eb95e2"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask087.tif",
+   "sha256": "31ab1d8f76b1977a5cd58471d55eeea45dc8218c65a7d6995973d316a03ac306"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track088.tif",
+   "sha256": "facb5ebcadb7211b7a9ae13a46df1ca5d8fae9768739ce4e70fa10194bf6b6f8"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask088.tif",
+   "sha256": "b472021833374cee66d97699067f9c357b1736190463cfe8122c30483aab989c"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track092.tif",
+   "sha256": "cc17cb88a4212e825ac77c080c0471617d4b46ecab109c7648ac9f400abc60bf"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask092.tif",
+   "sha256": "dfe92bc60576e30382a8c76f98735ed929300ed94c6956805d3fee9bac5cba29"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track093.tif",
+   "sha256": "1ecc1cfdbfa69416e0772ffbf28985b48b1198a7aac725ce24b90b970440f2c9"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask093.tif",
+   "sha256": "38ce5efe0ffbf0c562837cb45cc27d4e49924216fa3047ee928427a2b69da6e3"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track094.tif",
+   "sha256": "ddf5c8707f2fcc8e2cd9981bca73d78e0c64b94d3368d1b14922f22f71879749"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask094.tif",
+   "sha256": "182d40666e0eefb92c0b2cc100ac336945402fa278ab2f9afaa1d12da8a220f3"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track097.tif",
+   "sha256": "720ad990513cbe421bf5985146689f9a94a4246ff3acb94c114462dee819b72f"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask097.tif",
+   "sha256": "61c3872955e2acb831e65ba74c589aa372b4c2a44ae3904a3620dcc003d0b81a"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track098.tif",
+   "sha256": "bf78ec339573d21f597dec859a834779f59d00e81b4bb9eb41f29891fb760889"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask098.tif",
+   "sha256": "dd7838ba2ff4b671a0a4607d3b0977ea43ee96918a915e2d7983b63f4fdd8e42"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track099.tif",
+   "sha256": "6eae7d0e7ad775844e6342758626201c7e59f523472e5140e9e3347483be4987"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask099.tif",
+   "sha256": "d4b41ab82c5ff1603889725ac53209312ebce7c655cfdb160746310032d0830a"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track100.tif",
+   "sha256": "7727a3cebcfc80445476a06756fda0ea4595f2f578f3faccae9aa7fa528b143f"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask100.tif",
+   "sha256": "0c35d7125aa2f4658524f5f13975d7df83bca5ac012968e6a451dd2555aaa573"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track101.tif",
+   "sha256": "6e86d76b13a6b7e98b57b7f6b6abb540ed2c96b10932cfe8c844f6eb570b9999"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask101.tif",
+   "sha256": "c8149989e2c04e22be9150a1c2c9d5989b6543d0a6a5441a59ad9b2605910880"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track102.tif",
+   "sha256": "3f0e5c78d175bbc736f0a3a1736648a0239c5aaf020f1f5d42a80be6547207ef"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask102.tif",
+   "sha256": "307507f75ec5f9f898529168b22ba2c922babfe25bdfc5c7e66f5df33ac3c332"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track105.tif",
+   "sha256": "49a6df0423a23e7316da2a5bdf0a17f00158519462c2308f436173d6fd56cf56"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask105.tif",
+   "sha256": "2b129818a39081ac80515edc0b4dde1940d27dee7f5a1794448b44d8bdcad5b5"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track106.tif",
+   "sha256": "931801d3f813dbedce9b105a32da581768b594737dd4b5e3ddff388d13850eb2"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask106.tif",
+   "sha256": "15ddae733bda2f6af75adf3bf5172ff5d919e55d153ea28ae0a96178294f0532"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track107.tif",
+   "sha256": "9ef1a94ea346936233d8d9ccc0524902ef992cf2746be589ef61c4ae807b55a7"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask107.tif",
+   "sha256": "5cd4309de6c9d8707a73bba13476b7585a1029ef6bbeb8ac5e9a6de4a31ba609"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track122.tif",
+   "sha256": "de72f5aa9dd9433c0107449e6a8f0ac76014616d850f4b6a1f7c6ff14808f898"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask122.tif",
+   "sha256": "c8827a9cc8bd3986798776d067ca8e20f3a506a93174c41af77b9b459effc5d9"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track123.tif",
+   "sha256": "b5c579415df15f3ef3cfe2ccdd125c297f08a9c98bf3ebee10cf46b2f64200d6"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask123.tif",
+   "sha256": "0447a53194cefb6fcb0a6d81d3f6952277bf03e52cc4a831a454d128ae056c01"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track124.tif",
+   "sha256": "57223db3796658bca3fcf298271a2c81e1d977c38e7d718f4672f69e4ecc220d"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask124.tif",
+   "sha256": "2a91c2d090efc15a852d92f1cdd0cce4a9333dab5cca44460f5829bec727d072"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track125.tif",
+   "sha256": "40cd5d701a65b2b700bdfc9c23dfca3ad557cf8dca15d2bcabfc7806bcd62097"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask125.tif",
+   "sha256": "02af018f5e31b00b8c3981f4811a8bccd91c0c61426cc768f052a9d505fe773b"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track126.tif",
+   "sha256": "ad551654d1e01502c280818f83e47dd662bcb536e322c5937e46371fc840bf57"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask126.tif",
+   "sha256": "f808da4624324eb918a9c73f3a93b803ff7cb4259b9e8ec031f1966bbfc00900"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track127.tif",
+   "sha256": "e47d4c8778d19dbd4a324ed4fe120f5b48eb53b0c3c126f698845247c844479f"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask127.tif",
+   "sha256": "c0db46f09a2d3c7d71cb97817d04392e9d164cffa3fa762662843a7cc7457423"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track128.tif",
+   "sha256": "aa6aa11eb448ccd68b35a0fd68d55e6522296e2bc14bfcebfa12210ef7d90016"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask128.tif",
+   "sha256": "92bc1fbdcdfc53b7cdf6fad5096b42184a1fdc3bcaa99b8404c2920ab933111c"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track129.tif",
+   "sha256": "82ecde8b632b847d99be7ee2e9cbb2bff983c41d5a0d1c63c84b14685b5f119b"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask129.tif",
+   "sha256": "d31862b3f6621b589aa7ff7433f3fd8eb7d1ed2162849d35044785a39ac0ec65"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track130.tif",
+   "sha256": "4f14f43937c55db9c8397ec9352f81319aaf767bc022e2e6d4fafeb4f046374a"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask130.tif",
+   "sha256": "0f1f7881bee6fb9d4a2679364e870af850300146fff1aa3556c2004637a730a9"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track131.tif",
+   "sha256": "d9de53f1098cb3a8a89c35511ed1546f66b9b0c78e686a796f81c518cd7fc07d"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask131.tif",
+   "sha256": "be92a79d9e4902608cf0fac9e0d1e1b3164d41741413cd1839caab94a226752f"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track132.tif",
+   "sha256": "8b68319b758549947e8028d4f5eb0244232ad56c81bceb00730eec94f54d51a1"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask132.tif",
+   "sha256": "83ab169e438157ebf888e9813607b56972220a5d332746740edaa236f36ee808"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track135.tif",
+   "sha256": "d657fc029920d4ebec36006aa677c62ee2e93a17e66e75b35724e3be22ef3ba5"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask135.tif",
+   "sha256": "fe0812133d32b9333bcf112cdfafa423d0f73c4aa49d1ca76a04808d22cf8385"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track136.tif",
+   "sha256": "039d1a5961dd09cd8036e844a353a015a15123d40c03a7dc671008fb271aba12"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask136.tif",
+   "sha256": "3963e24c6329bd27cef55a399167dd3bcbc070aa697f17a1543dc334256af673"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track169.tif",
+   "sha256": "83d72cf214bd766034bdbe00925ee58ab4a65424e9f4dab0adbd199e2557ecdf"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask169.tif",
+   "sha256": "5b9e27d95e0dd37e9905eee68b5f2549a8dde4e613515cd4845b079d82965183"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track170.tif",
+   "sha256": "b1575092da97b468d429a663fdb1cb51c11a8f3a3cefd38c2d9aeb2fa108c447"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask170.tif",
+   "sha256": "3b3f8c1afe091f32a86a3311f16b1333d9ce52d9e2f1b867ab2e90fa054a08f5"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track175.tif",
+   "sha256": "b6bba1c75435ff9d11c4bb54c2b696d16c4a7c6919a5e278c61d53411b00d0f8"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask175.tif",
+   "sha256": "9b80a092451869d6706a0c322d77d3b54e5aafded369e07b0332636de1a713c0"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track176.tif",
+   "sha256": "c06d017e134c02e72301204c8197d44ca7c161274f3b939a5a34e3f10cefe9c1"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask176.tif",
+   "sha256": "554c0a5d50b160669129fb922af3744aabdb018acc65f14de133a2975b687c0f"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track184.tif",
+   "sha256": "f3b467ec9bbb1cda5d6ea7ac58b2a7ae53d673901ad4d4835ffbef6c10d6b0e4"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask184.tif",
+   "sha256": "741cd1e20f4006c218862144af8e00607a103ee3655179e73b0af5dcad7e13dc"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track185.tif",
+   "sha256": "91a7f254bce8e7b31a7f79f729f539318591b9506370a8ed78578080c575dc2d"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask185.tif",
+   "sha256": "cbe59e5c7a4b596e2e1c5434e58c02531bf04523857adbc14627a21127449bdb"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track186.tif",
+   "sha256": "4312113ea3faa54febb06b3d4abcb6ceca3cdbb86d4410026f03633370061204"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask186.tif",
+   "sha256": "15a9835cc0d5abafc8a5fd7fc8b20371099740d55dc56f53ab3105943dd33430"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track188.tif",
+   "sha256": "9c9c221e1a8692a42dc955a225bfc17db79b61227c19bf71817e3e998f587501"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask188.tif",
+   "sha256": "2e4c691638e248208a5b9612d0c34919ac7fc823b8b36e339f207cd2ca8a861f"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track189.tif",
+   "sha256": "165ba6aa7fc58aa5e6b6cac319d8d38e7f287714bf6549ee84ef0e75140becbf"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask189.tif",
+   "sha256": "02d58f7c0cd318b87d31aca3560d600cc82ff942f3fd4b126f24a3b298305614"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track190.tif",
+   "sha256": "afe12c9da998cfbe7ac8227122d9bfe7d1e35e0b986d55f5786d291d5ffe16a0"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask190.tif",
+   "sha256": "9d82dbe94f6801f944b9fe96de894fe249fe1fa64c4a07c1a259f06168920e11"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track197.tif",
+   "sha256": "269bd033a3a7b4723877bb9aa8030f42ed39672895b5e4814df12243b5d32180"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask197.tif",
+   "sha256": "2b513f8121f66e974b512b5f46631a1f145ddc0ca36bce2a5179d145629fcc07"
+  },
+  {
+   "role": "reference_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/ctc_gt_partial/TRA/man_track198.tif",
+   "sha256": "386dc06ef1c70e4e4417acd244da1e0adf9f47dcd8f895d3296c3ea33a81a220"
+  },
+  {
+   "role": "prediction_mask",
+   "path": "/mnt/d/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/RES/mask198.tif",
+   "sha256": "ad4b46d15ba562e4ef04d5fdaf48d45a454359fdf893f570d5d5ac7a1dd7bc93"
+  }
+ ]
+}

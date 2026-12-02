@@ -1,0 +1,46 @@
+ap50 max abs diff 1.1102230246251565e-16
+mean_best_iou max abs diff 1.1102230246251565e-16
+recall05 max abs diff 1.1102230246251565e-16
+n_reference max abs diff 0.0
+n_prediction_scored max abs diff 0.0
+ref totals {'high': 7743, 'low': 4675}
+['figure', 'stack', 'power', 'model', 'input', 'variant', 'reference_option', 'self_reference', 'iou_threshold', 'tp', 'fp', 'fn', 'ap'] 4000
+figure AP rows 160 merged 160 max diff 1.1102230246251565e-16
+ap_per_stack@0.5 vs stack_scores ap50 max diff 0.0
+iou_threshold                     0.50    0.75    0.90
+power model       condition                           
+high  cpdino      preprocessed  1.0000  1.0000  1.0000
+                  raw           0.8229  0.6219  0.3713
+      cpdino-vitb preprocessed  0.9620  0.9239  0.8017
+                  raw           0.8332  0.6540  0.3640
+      cpsam       preprocessed  0.9602  0.9143  0.7968
+                  raw           0.7274  0.3399  0.0873
+      cpsam_v2    preprocessed  0.9670  0.9282  0.8293
+                  raw           0.8112  0.5486  0.2660
+low   cpdino      preprocessed  1.0000  1.0000  1.0000
+                  raw           0.1628  0.0116  0.0000
+      cpdino-vitb preprocessed  0.9694  0.9157  0.7191
+                  raw           0.5480  0.2566  0.0242
+      cpsam       preprocessed  0.9496  0.8521  0.5679
+                  raw           0.1709  0.0088  0.0000
+      cpsam_v2    preprocessed  0.9587  0.8950  0.7216
+                  raw           0.4186  0.1601  0.0004
+                                 min    max  count
+power row                                         
+high  accuracy_vs_local_cnr      1.5   12.5     96
+      accuracy_vs_z_centroid_um  5.0  105.0     88
+      mean_iou_vs_local_cnr      1.5   12.5     96
+      mean_iou_vs_z_centroid_um  5.0  105.0     88
+low   accuracy_vs_local_cnr      0.5    4.5     40
+      accuracy_vs_z_centroid_um  5.0  105.0     88
+      mean_iou_vs_local_cnr      0.5    4.5     40
+      mean_iou_vs_z_centroid_um  5.0  105.0     88
+n>=30 all True
+F: table ap_per_stack.csv 7b22e33866f52cea branch 7b22e33866f52cea
+F: table figure_2_nuclei_ap.csv a6d367dd04e3eb2c branch a6d367dd04e3eb2c
+F: table figure_2_nuclei_cnr_depth_facets.csv 9ec16938dcb472e9 branch 9ec16938dcb472e9
+F: table figure_2_nuclei_depth_and_cnr.csv 02a4af2d97b8a27a branch 02a4af2d97b8a27a
+F: table model_summary.csv 5f0f9c8057203f17 branch 5f0f9c8057203f17
+F: table provenance.json 20aa924cdf04a65d branch 20aa924cdf04a65d
+F: table reference_object_scores.csv.gz 3cc30bd8a71ab257 branch 3cc30bd8a71ab257
+F: table stack_scores.csv 93fa47e27fbb0bdf branch 93fa47e27fbb0bdf

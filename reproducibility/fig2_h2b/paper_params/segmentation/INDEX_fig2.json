@@ -1,0 +1,74 @@
+{
+ "/mnt/d/BFS_tracking_figure/paper_params/fig2/F2_cpdino-vitb_raw_cellpose.csv": {
+  "figure": "fig2",
+  "source": "/mnt/f/BFS_final_figures_20260921/jobs/F2_cpdino-vitb_raw_00/runs/F2-H-S00/processing_parameters.csv",
+  "source_sha256": "7574726886e064283dd5e183260b07a44080f2b5105aa864946070926f69f3c0",
+  "seg_tile_grid": "cellpose",
+  "note": "Figure 2 matched benchmark job CSV (per model x input; jobs of a group differ only in project_root / GPU index). Published masks: jobs/<group>_*/runs/<record>/nuclei.tif. S21 records were replaced by validated no-ROI, no-stretch repairs (study.json validated_replacements).",
+  "seg_tile_grid_halo": false,
+  "use": "REPRODUCTION of the published masks: main reproduces them bit for bit with this CSV on the original platform and engine (regen_test/REPORT.md)."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig2/F2_cpdino-vitb_restored_cellpose.csv": {
+  "figure": "fig2",
+  "source": "/mnt/f/BFS_final_figures_20260921/jobs/F2_cpdino-vitb_restored_00/runs/F2-H-S00/processing_parameters.csv",
+  "source_sha256": "4d46adac17a2f401aa6f563ceaeb32de1fce5c042c57a6d7b84b5b67bec8f967",
+  "seg_tile_grid": "cellpose",
+  "note": "Figure 2 matched benchmark job CSV (per model x input; jobs of a group differ only in project_root / GPU index). Published masks: jobs/<group>_*/runs/<record>/nuclei.tif. S21 records were replaced by validated no-ROI, no-stretch repairs (study.json validated_replacements).",
+  "seg_tile_grid_halo": false,
+  "use": "REPRODUCTION of the published masks: main reproduces them bit for bit with this CSV on the original platform and engine (regen_test/REPORT.md)."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig2/F2_cpdino_raw_cellpose.csv": {
+  "figure": "fig2",
+  "source": "/mnt/f/BFS_final_figures_20260921/jobs/F2_cpdino_raw_00/runs/F2-H-S00/processing_parameters.csv",
+  "source_sha256": "c9053b8c24c7b9495a597b44273ef82a35ddbafb3439c05ee95e29fcb25409ef",
+  "seg_tile_grid": "cellpose",
+  "note": "Figure 2 matched benchmark job CSV (per model x input; jobs of a group differ only in project_root / GPU index). Published masks: jobs/<group>_*/runs/<record>/nuclei.tif. S21 records were replaced by validated no-ROI, no-stretch repairs (study.json validated_replacements).",
+  "seg_tile_grid_halo": false,
+  "use": "REPRODUCTION of the published masks: main reproduces them bit for bit with this CSV on the original platform and engine (regen_test/REPORT.md)."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig2/F2_cpdino_restored_cellpose.csv": {
+  "figure": "fig2",
+  "source": "/mnt/f/BFS_final_figures_20260921/jobs/F2_cpdino_restored_00/runs/F2-H-S00/processing_parameters.csv",
+  "source_sha256": "67e5b5fb447bd2573d6378288635e27c6ad389ed11f93218cb5a2c99fce589b5",
+  "seg_tile_grid": "cellpose",
+  "note": "Figure 2 matched benchmark job CSV (per model x input; jobs of a group differ only in project_root / GPU index). Published masks: jobs/<group>_*/runs/<record>/nuclei.tif. S21 records were replaced by validated no-ROI, no-stretch repairs (study.json validated_replacements).",
+  "seg_tile_grid_halo": false,
+  "use": "REPRODUCTION of the published masks: main reproduces them bit for bit with this CSV on the original platform and engine (regen_test/REPORT.md)."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig2/F2_cpsam_raw_cellpose.csv": {
+  "figure": "fig2",
+  "source": "/mnt/f/BFS_final_figures_20260921/jobs/F2_cpsam_raw_00/runs/F2-H-S00/processing_parameters.csv",
+  "source_sha256": "885a98772c888edaccd1bd9e86a21520bbb8f0452b20d53c5fa3a2e99dee6a12",
+  "seg_tile_grid": "cellpose",
+  "note": "Figure 2 matched benchmark job CSV (per model x input; jobs of a group differ only in project_root / GPU index). Published masks: jobs/<group>_*/runs/<record>/nuclei.tif. S21 records were replaced by validated no-ROI, no-stretch repairs (study.json validated_replacements).",
+  "seg_tile_grid_halo": false,
+  "use": "REPRODUCTION of the published masks: main reproduces them bit for bit with this CSV on the original platform and engine (regen_test/REPORT.md)."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig2/F2_cpsam_restored_cellpose.csv": {
+  "figure": "fig2",
+  "source": "/mnt/f/BFS_final_figures_20260921/jobs/F2_cpsam_restored_00/runs/F2-H-S00/processing_parameters.csv",
+  "source_sha256": "e0d51e90cbc40d37eba884714fccdefc133febf18e476954de2804ee9f5c3e0f",
+  "seg_tile_grid": "cellpose",
+  "note": "Figure 2 matched benchmark job CSV (per model x input; jobs of a group differ only in project_root / GPU index). Published masks: jobs/<group>_*/runs/<record>/nuclei.tif. S21 records were replaced by validated no-ROI, no-stretch repairs (study.json validated_replacements).",
+  "seg_tile_grid_halo": false,
+  "use": "REPRODUCTION of the published masks: main reproduces them bit for bit with this CSV on the original platform and engine (regen_test/REPORT.md)."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig2/F2_cpsam_v2_raw_cellpose.csv": {
+  "figure": "fig2",
+  "source": "/mnt/f/BFS_final_figures_20260921/jobs/F2_cpsam_v2_raw_00/runs/F2-H-S00/processing_parameters.csv",
+  "source_sha256": "93da71be77fd1e4f18e5fbfbd3529c327d68d3697ab531ed8de8dcc0a3fa5766",
+  "seg_tile_grid": "cellpose",
+  "note": "Figure 2 matched benchmark job CSV (per model x input; jobs of a group differ only in project_root / GPU index). Published masks: jobs/<group>_*/runs/<record>/nuclei.tif. S21 records were replaced by validated no-ROI, no-stretch repairs (study.json validated_replacements).",
+  "seg_tile_grid_halo": false,
+  "use": "REPRODUCTION of the published masks: main reproduces them bit for bit with this CSV on the original platform and engine (regen_test/REPORT.md)."
+ },
+ "/mnt/d/BFS_tracking_figure/paper_params/fig2/F2_cpsam_v2_restored_cellpose.csv": {
+  "figure": "fig2",
+  "source": "/mnt/f/BFS_final_figures_20260921/jobs/F2_cpsam_v2_restored_00/runs/F2-H-S00/processing_parameters.csv",
+  "source_sha256": "9d5278079b921c4ac312f4ebd48ce1c1f31f9dffc32ed3c97013908ce5ea425a",
+  "seg_tile_grid": "cellpose",
+  "note": "Figure 2 matched benchmark job CSV (per model x input; jobs of a group differ only in project_root / GPU index). Published masks: jobs/<group>_*/runs/<record>/nuclei.tif. S21 records were replaced by validated no-ROI, no-stretch repairs (study.json validated_replacements).",
+  "seg_tile_grid_halo": false,
+  "use": "REPRODUCTION of the published masks: main reproduces them bit for bit with this CSV on the original platform and engine (regen_test/REPORT.md)."
+ }
+}

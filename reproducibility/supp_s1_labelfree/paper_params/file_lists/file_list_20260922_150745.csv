@@ -1,0 +1,2 @@
+path,br_path,bead_path,scene_index,valid,selected,scenes,tp_start,tp_end,channels,crop_z_min,crop_z_max,crop_y_min,crop_y_max,crop_x_min,crop_x_max
+\\allen\programs\allencell\data\proj0\0b2\280\366\a62\182\dba\a48\128\e9d\faa\8b\3500008832_20260623_F7_10.nd2,\\allen\aics\microscopy\PRODUCTION\OpticalControl\BlackReference\Nikon0\br_20260622\br_20260622.nd2,,0,True,True,"Scene_0 (X=-5236, Y=11167) [F7]",1,100,all,,,,,,

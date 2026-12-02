@@ -1,0 +1,14 @@
+# copy	source	mode (bytes = byte copy; lf = CRLF converted to LF)
+segmentation/F3_cpdino-vitb_raw_cellpose.csv	/mnt/d/BFS_tracking_figure/paper_params/fig3/F3_cpdino-vitb_raw_cellpose.csv	bytes
+segmentation/F3_cpdino-vitb_restored_cellpose.csv	/mnt/d/BFS_tracking_figure/paper_params/fig3/F3_cpdino-vitb_restored_cellpose.csv	bytes
+segmentation/F3_cpdino_raw_cellpose.csv	/mnt/d/BFS_tracking_figure/paper_params/fig3/F3_cpdino_raw_cellpose.csv	bytes
+segmentation/F3_cpdino_restored_cellpose.csv	/mnt/d/BFS_tracking_figure/paper_params/fig3/F3_cpdino_restored_cellpose.csv	bytes
+segmentation/F3_cpsam_raw_cellpose.csv	/mnt/d/BFS_tracking_figure/paper_params/fig3/F3_cpsam_raw_cellpose.csv	bytes
+segmentation/F3_cpsam_restored_cellpose.csv	/mnt/d/BFS_tracking_figure/paper_params/fig3/F3_cpsam_restored_cellpose.csv	bytes
+segmentation/F3_cpsam_v2_raw_cellpose.csv	/mnt/d/BFS_tracking_figure/paper_params/fig3/F3_cpsam_v2_raw_cellpose.csv	bytes
+segmentation/F3_cpsam_v2_restored_cellpose.csv	/mnt/d/BFS_tracking_figure/paper_params/fig3/F3_cpsam_v2_restored_cellpose.csv	bytes
+preprocessing/F3-H_nearest_snapshot_20260809_150911.csv	/mnt/f/CAAX_FineTuning/processing_parameters_20260809_150911.csv	bytes
+preprocessing/F3-L_raw_br_br_atten_run_20260419_063814.csv	/mnt/f/Project_3.13_single tp_3.15%_488_40.7%_640/configs/processing_parameters_20260419_063814.csv	bytes
+preprocessing/F3-L_restored_run_20260419_071411.csv	/mnt/f/Project_3.13_single tp_3.15%_488_40.7%_640/configs/processing_parameters_20260419_071411.csv	bytes
+file_lists/F3-H_file_list_20260325_181524_cloud_nd2path.csv	/mnt/f/CAAX_FineTuning/file_list_20260325_181524_cloud_nd2path.csv	lf
+file_lists/F3-L_file_list_20260419_055854.csv	/mnt/f/Project_3.13_single tp_3.15%_488_40.7%_640/paths_csv/file_list_20260419_055854.csv	lf

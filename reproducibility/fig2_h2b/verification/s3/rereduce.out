@@ -1,0 +1,4 @@
+exclusions listed for figure 2: 161, applied: 26; rows 39,200; 24 s
+curves.csv: IDENTICAL (sha256 934ca8aee7adca52 vs 934ca8aee7adca52)
+summary.csv: IDENTICAL (sha256 d6b98e1959ba7a69 vs d6b98e1959ba7a69)
+reference_objects.csv.gz: IDENTICAL decompressed IDENTICAL (sha256 48b39dc4ad4ec0e1 vs 48b39dc4ad4ec0e1)

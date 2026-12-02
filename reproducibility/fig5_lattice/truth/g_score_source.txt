@@ -1,0 +1,351 @@
+"""Score lattice-check arms against the user's hand annotations (rebuilt copy of guards/g_score.py).
+
+Usage (from a worktree root, for bfs2.analytics.lineage_qc):
+    SCORE_OUT=<json> python - <name=run_dir> [<name=run_dir> ...] < g_score.py
+"""
+
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+
+from bfs2.analytics import lineage_qc
+
+V = 0.14499219272808386
+F = Path("/mnt/f/Lattice_20260626_AICS61_H2B_2.34_3.13/testing")
+RADIUS_UM, JUMP, ZSTEP_UM = 9.5, 1.8, 10.0
+
+
+def load(run_dir):
+    p = next(Path(run_dir).rglob("tracking_data.json"))
+    raw = json.loads(p.read_text())["tracks"]
+    return {int(t): sorted(v, key=lambda d: int(d["timepoint"])) for t, v in raw.items() if v}
+
+
+def kids(tr, t):
+    return sorted({int(k) for d in tr[t] for k in (d.get("children_ids") or []) if k})
+
+
+def c_um(d):
+    return np.asarray(d["centroid"], float) * V
+
+
+def index_by_tp(tr):
+    by = {}
+    for t, v in tr.items():
+        for d in v:
+            by.setdefault(int(d["timepoint"]), []).append((t, c_um(d), d))
+    return by
+
+
+def near(by, tp, c, r):
+    best = (1e9, None)
+    for t, cc, _d in by.get(tp, []):
+        dd = float(np.linalg.norm(cc - c))
+        if dd < best[0]:
+            best = (dd, t)
+    return best[1] if best[0] <= r else None
+
+
+def div_events(tr):
+    out = []
+    for t in tr:
+        ks = [k for k in kids(tr, t) if k in tr]
+        if len(ks) < 2:
+            continue
+        b = min(int(tr[k][0]["timepoint"]) for k in ks)
+        prev = [d for d in tr[t] if int(d["timepoint"]) < b]
+        pd_ = prev[-1] if prev else tr[t][-1]
+        pv = float(pd_.get("volume_um3") or 0)
+        dsum = sum(float(tr[k][0].get("volume_um3") or 0) for k in ks)
+        out.append(
+            dict(
+                b=b,
+                parent=t,
+                pc=c_um(pd_),
+                cc=[c_um(tr[k][0]) for k in ks],
+                kids=ks,
+                ratio=dsum / pv if pv else float("nan"),
+                pvol=pv,
+                kvol=[round(float(tr[k][0].get("volume_um3") or 0)) for k in ks],
+            )
+        )
+    return out
+
+
+def event_near(evs, lo, hi, c, r=8.0):
+    for e in evs:
+        if lo <= e["b"] <= hi:
+            if np.linalg.norm(e["pc"] - c) <= r or any(np.linalg.norm(x - c) <= r for x in e["cc"]):
+                return e
+    return None
+
+
+def summary(tr):
+    ids = set(tr)
+    spans = {t: (int(v[0]["timepoint"]), int(v[-1]["timepoint"])) for t, v in tr.items()}
+    fv = {t: float(v[0].get("volume_um3") or 0) for t, v in tr.items()}
+    lv = {t: float(v[-1].get("volume_um3") or 0) for t, v in tr.items()}
+    graph = {}
+    for t, v in tr.items():
+        for k in kids(tr, t):
+            graph.setdefault(k, []).append(t)
+    links = lineage_qc.find_continuation_links(graph, spans, fv, lv)
+    chains = lineage_qc.collapse_continuation_chains(links)
+    evs = div_events(tr)
+    cons = sum(1 for e in evs if not (0.85 <= e["ratio"] <= 1.15))
+    cons_wide = sum(1 for e in evs if not (0.6 <= e["ratio"] <= 1.25))
+    gate, gate_ex = 0, []
+    lim = RADIUS_UM * JUMP
+    for t, v in tr.items():
+        pairs = list(zip(v[:-1], v[1:]))
+        for k in kids(tr, t):
+            if k in tr:
+                pairs.append((v[-1], tr[k][0]))
+        for a, b in pairs:
+            dc = c_um(b) - c_um(a)
+            if np.linalg.norm(dc) > lim or abs(dc[0]) > ZSTEP_UM:
+                gate += 1
+                gate_ex.append((int(b["timepoint"]), t, round(float(np.linalg.norm(dc)), 1), round(float(dc[0]), 1)))
+    dangling = sum(1 for t in tr for k in kids(tr, t) if k not in ids)
+    parentless = sum(1 for v in tr.values() if int(v[0]["timepoint"]) > 100 and not v[0].get("parent_id"))
+    lens = [len(v) for v in tr.values()]
+    return dict(
+        tracks=len(tr),
+        detections=sum(lens),
+        divisions=len(evs),
+        len200=sum(1 for n in lens if n >= 200),
+        le10=sum(1 for n in lens if n <= 10),
+        parentless_born=parentless,
+        dangling=dangling,
+        continuation_links=len(links),
+        continuation_chains=len(chains),
+        multi_relabel_chains=sum(1 for c in chains if c.n_links >= 2),
+        conservation_viol_085_115=cons,
+        conservation_viol_060_125=cons_wide,
+        gate_violations=gate,
+        gate_examples=sorted(gate_ex)[:30],
+    )
+
+
+def vox(z, y, x):
+    return np.asarray([z, y, x], float) * V
+
+
+REAL = [
+    ("v4_T160_206", 160, 162, vox(526.8, 507.2, 377.7)),
+    ("v4_T168_225", 168, 170, vox(317.5, 507.1, 241.4)),
+    ("v4_T181_47", 181, 183, vox(142.7, 517.0, 696.8)),
+    ("v4_T197_37", 197, 199, vox(189.0, 311.5, 641.4)),
+    ("v4_T201_21", 201, 203, vox(169.8, 430.9, 313.1)),
+    ("v4_T205_39", 205, 207, vox(186.7, 718.9, 629.0)),
+    ("v4_T225_256", 225, 227, vox(472.5, 543.9, 696.7)),
+    ("v4_T231_408", 231, 233, vox(362.0, 520.4, 218.5)),
+    ("v4_T235_67", 235, 237, vox(521.6, 376.8, 393.1)),
+    ("v4_T275_38", 275, 277, vox(145.4, 319.4, 426.9)),
+    ("v4a_T108_145", 108, 110, vox(130.7, 639.3, 375.1)),
+    ("v4a_T110_56", 110, 112, vox(252.1, 469.9, 265.1)),
+    ("v4a_T167_73", 167, 169, vox(429.0, 480.2, 279.8)),
+    ("v4a_T171_6", 171, 173, vox(183.5, 464.0, 308.3)),
+    ("v4a_T193_66", 193, 195, vox(263.1, 287.5, 672.1)),
+    ("v4a_T199_311", 199, 201, vox(347.0, 766.9, 539.9)),
+    ("v4a_T222_45", 222, 224, vox(217.9, 696.4, 321.4)),
+    ("v4a_T223_12", 222, 228, vox(157.7, 474.7, 329.3)),
+    ("v4a_T226_389", 223, 228, vox(447.7, 257.4, 597.9)),
+    ("v4a_T285_138", 285, 287, vox(505.6, 704.9, 628.2)),
+    ("v4a_T288_63", 288, 290, vox(522.1, 353.6, 619.8)),
+    ("v4d_T155_110", 156, 162, vox(515.6, 503.5, 351.2)),
+    ("v4d_T165_41", 166, 170, vox(320.2, 543.1, 240.7)),
+    ("v4d_T190_51", 191, 194, vox(253.4, 591.5, 275.7)),
+    ("v4d_T297_18", 297, 299, vox(105.3, 619.2, 624.9)),
+    ("rec_T130_44", 130, 132, vox(162.1, 357.6, 298.1)),
+    ("rec_T142_64", 142, 144, vox(255.5, 492.7, 737.2)),
+    ("rec_T147_11", 147, 149, vox(124.5, 387.5, 485.4)),
+    ("rec_T148_127", 148, 150, vox(461.8, 684.4, 519.5)),
+    ("rec_T198_97", 198, 200, vox(297.1, 317.2, 272.3)),
+    ("rec_T206_119", 206, 208, vox(221.5, 743.1, 412.8)),
+    ("rec_T228_61", 228, 230, vox(358.3, 546.7, 792.4)),
+    ("rec_T284_26", 284, 286, vox(159.6, 678.9, 625.5)),
+    ("rc_T138_48", 138, 140, vox(254.1, 390.2, 717.3)),
+    ("rc_T166_50", 166, 168, vox(301.5, 666.2, 720.9)),
+    ("f3_T182_71_88", 181, 183, vox(416.6, 453.2, 748.8)),
+    ("u37_T101_124", 100, 102, vox(496.6, 482.1, 378.0)),
+    ("u37_T102_77", 101, 103, vox(281.0, 382.6, 256.5)),
+    ("u37_T139_48", 138, 140, vox(273.4, 369.9, 715.2)),
+    ("u37_T157_57", 156, 158, vox(215.6, 198.5, 554.9)),
+    ("u37_T166_107", 164, 168, vox(506.9, 653.2, 323.8)),
+    ("u37_T167_50", 166, 168, vox(329.5, 650.2, 714.0)),
+    ("u37_T182_71", 181, 183, vox(452.9, 452.8, 783.2)),
+    ("u37_T190_16", 189, 191, vox(119.8, 631.2, 332.4)),
+    ("u37_T193_135", 192, 194, vox(458.4, 739.7, 508.4)),
+    ("u37_T199_34", 198, 200, vox(171.8, 630.2, 639.4)),
+    ("u37_T200_137", 199, 201, vox(440.4, 710.1, 332.1)),
+    ("u37_T205_117", 204, 206, vox(457.6, 380.7, 252.5)),
+    ("u37_T227_30", 226, 228, vox(128.0, 617.4, 427.2)),
+    ("u37_T237_432", 236, 238, vox(483.5, 376.8, 667.5)),
+    ("u37_T290_147", 289, 291, vox(151.7, 373.2, 636.5)),
+    ("u37_T290_35", 289, 291, vox(184.9, 229.3, 429.3)),
+]
+FALSE = [
+    ("v4_T269_426_merge", 269, 271, vox(624.1, 515.5, 545.3)),
+    ("v4_T277_406_merge", 277, 279, vox(529.6, 587.3, 701.4)),
+    ("v4_T215_132_G2", 214, 216, vox(541.3, 547.0, 559.5)),
+    ("rc_T136_bead", 136, 138, vox(559.2, 534.5, 433.0)),
+    ("rc_T219_bead", 219, 221, vox(93.3, 647.2, 556.8)),
+    ("rc_T257_bead", 257, 259, vox(463.0, 258.2, 668.6)),
+    ("rc_T294_bead", 294, 296, vox(576.0, 735.3, 400.7)),
+    ("rc_T225_371_bead", 224, 226, vox(555.3, 650.4, 446.9)),
+    ("f3_T218_54_prophase", 218, 220, vox(173.5, 243.4, 526.9)),
+    ("f3_T194_93_prophase", 194, 199, vox(352.6, 761.9, 526.0)),
+    ("v4d_T190_273_bead_debris", 190, 192, vox(600.4, 521.8, 438.2)),
+    ("v4d_T233_301_bead", 233, 235, vox(261.4, 536.7, 211.2)),
+    ("v4d_T297_98_segsplit", 297, 299, vox(282.2, 594.1, 185.2)),
+]
+BEADS = [
+    ("rc_bead_377", 233, vox(79.8, 874.5, 94.8)),
+    ("rc_bead_181", 153, vox(490.0, 591.7, 424.3)),
+    ("rc_bead_262", 188, vox(478.9, 622.3, 430.1)),
+    ("rc_bead_386", 224, vox(56.8, 676.2, 556.0)),
+    ("rc_bead_451", 254, vox(219.0, 546.5, 897.4)),
+    ("f3_bead_275", 185, vox(464.0, 614.4, 421.6)),
+    ("f3_bead_375", 230, vox(51.0, 678.3, 552.4)),
+    ("u37_bead_T137", 137, vox(508.7, 540.0, 423.2)),
+    ("u37_bead_T175", 175, vox(481.7, 571.5, 437.6)),
+    ("u37_bead_T218", 218, vox(86.0, 870.2, 103.6)),
+    ("u37_bead_T241", 241, vox(185.9, 549.5, 877.6)),
+    ("u37_bead_T258", 258, vox(472.2, 327.6, 629.3)),
+    ("u37_bead_T154", 154, vox(267.4, 588.3, 280.9)),
+    ("u37_bead_T227", 227, vox(562.7, 725.2, 386.6)),
+    ("u37_bead_T295", 295, vox(520.2, 729.7, 403.2)),
+    ("v4_bead_T220", 220, vox(59.0, 674.0, 557.2)),
+    ("v4_bead_T252", 252, vox(55.4, 675.9, 558.6)),
+    ("v4_bead_T255", 255, vox(54.9, 674.8, 558.3)),
+    ("v4_bead_T267", 267, vox(100.0, 780.1, 538.1)),
+]
+SAME_ID = [
+    ("v4_T187_156->279", 187, 188, vox(290.6, 299.6, 643.0)),
+    ("v4_T230_340->425", 229, 230, vox(98.3, 697.7, 535.9)),
+    ("v4_T270_426->478", 269, 270, vox(606.2, 510.1, 556.1)),
+    ("u37_T188_156->279", 187, 188, vox(224.8, 329.5, 669.7)),
+]
+
+
+def truth(tr, evs, fid):
+    by = index_by_tp(tr)
+    res = {}
+    for name, lo, hi, c in REAL:
+        e = event_near(evs, lo, hi, c)
+        res[name] = ("FOUND", e["b"], e["parent"], e["kids"], round(e["ratio"], 2)) if e else ("MISSED",)
+    for name, lo, hi, c in FALSE:
+        e = event_near(evs, lo, hi, c, r=6.0)
+        res[name] = ("FALSE_DIV_PRESENT", e["b"], e["parent"], e["kids"], round(e["ratio"], 2)) if e else ("ok_absent",)
+    for name, tp, c in BEADS:
+        t = near(by, tp, c, 3.0)
+        fidhit = any(abs(int(r[1]) - tp) == 0 and np.linalg.norm(np.asarray(r[4:7], float) * V - c) <= 3.0 for r in fid)
+        res[name] = ("TRACKED" if t is not None else "removed", t, len(tr[t]) if t else 0, "fiducial" if fidhit else "")
+    for name, a, b, c in SAME_ID:
+        ta, tb = near(by, a, c, 6.0), near(by, b, c, 6.0)
+        res[name] = ("same_id" if ta is not None and ta == tb else "RELABEL", ta, tb)
+    return res
+
+
+def followup_checks(tr):
+    by = index_by_tp(tr)
+
+    def ld(n):
+        raw = json.loads((F / n / "stitched_with_metadata_S0" / "tracking_data.json").read_text())["tracks"]
+        return {int(t): v for t, v in raw.items()}
+
+    old, p3 = ld("REVIEW2_FULL"), ld("FOLLOWUP3_FULL")
+
+    def pos(src, t, tp):
+        return c_um(next(d for d in src[t] if int(d["timepoint"]) == tp))
+
+    out = {}
+
+    def same(label, a, ca, b, cb, r=4.0):
+        x, y = near(by, a, ca, r), near(by, b, cb, r)
+        out[label] = ("OK" if x is not None and x == y else "NO", x, y)
+
+    def divides(label, tp, c, want):
+        p = near(by, tp - 1, c, 4.0)
+        ks = kids(tr, p) if p is not None else []
+        out[label] = ("OK" if (len(ks) >= 2) == want else "NO", p, ks)
+
+    divides("137 divides at T200", 200, pos(old, 137, 199), True)
+    same("137's bead-fused daughter carries on as 343 at T202", 200, pos(old, 137, 200), 202, pos(old, 343, 202))
+    same("96 keeps its id when the bead leaves it at T232", 231, pos(old, 96, 231), 232, pos(old, 439, 232))
+    divides("432 divides at T237", 237, pos(old, 439, 236), True)
+    divides("136 divides at T210 (real)", 210, pos(old, 136, 209), True)
+    divides("364@T214 is NOT a division (bead off)", 214, pos(old, 364, 213), False)
+    same("364 carries on as 371", 213, pos(old, 364, 213), 215, pos(old, 371, 215))
+    divides("371@T242 is NOT a division (bead off)", 242, pos(old, 371, 241), False)
+    same("371 carries on as 452", 241, pos(old, 371, 241), 243, pos(old, 452, 243))
+    same("134 keeps its id through T137-138 merge", 136, pos(old, 134, 136), 139, pos(old, 185, 139))
+    divides("debris 282 at T191 is NOT a division", 191, pos(old, 282, 190), False)
+    divides("debris 60 at T205 is NOT a division", 205, pos(old, 60, 204), False)
+    same("T175: 131 continues as 258's object", 174, pos(p3, 131, 174), 176, pos(p3, 258, 176))
+    same("T175: 122 continues as 256's object", 174, pos(p3, 122, 174), 176, pos(p3, 256, 176))
+    same("T226: 123 continues", 224, pos(p3, 123, 224), 227, pos(p3, 123, 227))
+    same("T285: 479 continues through re-separation", 284, pos(p3, 479, 284), 285, pos(p3, 488, 285))
+    divides("T285: 479 is NOT a division", 285, pos(p3, 479, 284), False)
+    return out
+
+
+def main():
+    arms = dict(a.split("=", 1) for a in sys.argv[1:])
+    report = {}
+    for name, rd in arms.items():
+        tr = load(rd)
+        evs = div_events(tr)
+        fp = next(Path(rd).rglob("fiducials.csv"), None)
+        fid = [ln.split(",") for ln in fp.read_text().splitlines()[1:]] if fp else []
+        report[name] = dict(
+            summary=summary(tr),
+            truth=truth(tr, evs, fid),
+            followup=followup_checks(tr),
+            n_fiducial_rows=len(fid),
+            events=[
+                (
+                    e["b"],
+                    e["parent"],
+                    e["kids"],
+                    [round(float(x), 1) for x in e["pc"]],
+                    round(e["ratio"], 2),
+                    round(e["pvol"]),
+                    e["kvol"],
+                )
+                for e in evs
+            ],
+        )
+    out = Path(__import__("os").environ.get("SCORE_OUT", "/mnt/d/BFS_tracking_figure/perf2/score.json"))
+    out.write_text(json.dumps(report, indent=1, default=str))
+    for name, r in report.items():
+        s = r["summary"]
+        print(f"== {name}: " + " ".join(f"{k}={v}" for k, v in s.items() if k != "gate_examples"))
+        t = r["truth"]
+        real = [k for k, _l, _h, _c in REAL]
+        print(
+            f"   real divisions found {sum(t[k][0] == 'FOUND' for k in real)}/{len(real)}; "
+            f"false divisions present {sum(t[k][0] != 'ok_absent' for k, *_ in FALSE)}/{len(FALSE)}; "
+            f"beads tracked {sum(t[k][0] == 'TRACKED' for k, *_ in BEADS)}/{len(BEADS)}; "
+            f"relabels {sum(t[k][0] == 'RELABEL' for k, *_ in SAME_ID)}/{len(SAME_ID)}; "
+            f"followup OK {sum(v[0] == 'OK' for v in r['followup'].values())}/{len(r['followup'])}"
+        )
+    names = list(report)
+    if len(names) >= 2:
+        base = names[0]
+        for other in names[1:]:
+            print(f"\n-- truth rows differing {base} vs {other}:")
+            for k in report[base]["truth"]:
+                a, b = report[base]["truth"][k], report[other]["truth"][k]
+                if a[0] != b[0]:
+                    print(f"   {k:28} {base}: {a}   {other}: {b}")
+            for k in report[base]["followup"]:
+                a, b = report[base]["followup"][k], report[other]["followup"][k]
+                if a[0] != b[0]:
+                    print(f"   {k:50} {base}: {a}   {other}: {b}")
+
+
+main()

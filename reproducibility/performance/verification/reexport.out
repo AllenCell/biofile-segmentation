@@ -1,0 +1,6 @@
+tracking_fresh_2026-10-24 via scripts/stage_fresh_queue_tracking.py: 84 committed files, 84 re-exported; byte-identical 84; differ 0; only committed 0; only re-exported 0
+CRLF check of the 4 differing files (source on D: with CR removed vs committed):
+  ladder.csv: source 2345 bytes, 9 CRLF lines; CR-stripped sha256 f3fa4dfdc9bee136; committed 50d2b3e8a1941ed0, job5/ladder.csv 50d2b3e8a1941ed0
+  fits.csv: source 261 bytes, 4 CRLF lines; CR-stripped sha256 4b298e11d86c709e; committed c69a9e09f038b73d, job5/fits.csv c69a9e09f038b73d
+tracking_ooc_2026-10-22 via scripts/stage_ooc_tracking_scaling.py: 1 committed files, 1 re-exported; byte-identical 1; differ 0; only committed 0; only re-exported 0
+trt_reproducibility_2026-10-22 via scripts/stage_trt_reproducibility.py: 1 committed files, 1 re-exported; byte-identical 1; differ 0; only committed 0; only re-exported 0

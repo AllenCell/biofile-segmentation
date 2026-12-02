@@ -1,0 +1,8 @@
+# The guides cite these files as evidence, and the repository's ignore rules
+# (*.log, build/, lib/, ENV/ under core.ignorecase, original_scripts/) would
+# otherwise leave them out of every clone.
+!*.log
+!build/
+!lib/
+!env/
+!original_scripts/

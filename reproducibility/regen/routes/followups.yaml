@@ -1,0 +1,58 @@
+# Follow-ups of the Figure 2-4 chains (fig2_4.yaml): S3/S5 GPU items that need more GPU memory than the L40S has,
+# rerun on an H200 with the published arguments. Nothing here changes a method; only where the items run.
+#
+# In the 2026-11-08 queue (v2.40.0) both chains ran these items on the L40S (48 GB), and they failed there:
+#   s3_f2h05_h200  fig2_rep_dino's S3 stage ran 14 of its 16 items. S3 A and B on F2-H-S05 stopped with cupy
+#                  OutOfMemoryError (6,777,995,264 bytes short with 40,667,971,584 allocated). job.sh fails a stage only
+#                  when every item fails, so the route was collected; the gap shows in beaker/FAILED_ITEMS.tsv.
+#   s5_s18_h200    fig3_rep_s5 ran 30 of its 33 items. S5 A, B and C on F3-L-S18 stopped in 20 s each with
+#                  MemoryError: GPU Meijering: not enough free GPU memory for a Y-slab with a 142-voxel halo.
+# The run of record ran them on the workstation with the same arguments (republish_v5/jobs/s3s5.jobs). Each route runs
+# only its items (jobs/fig2_4/cases/<route>.txt), in its own run folder, on the delivered project of its chain's last
+# route (--project-dir {local:<route>}: the masks and the chain's other results; the items already done are not in
+# the case list). Its inputs are the edge-metric scripts and the stack's raw and restored images
+# (jobs/fig2_4/lists/<route>.txt, archive paths, written by make_lists.py).
+#
+# The S3/S5 reduction (post.py fig3) runs as s5_s18_h200's post, once both follow-ups are delivered; post.py
+# --followup puts a follow-up's stack folder in place of the chain's only where the chain's item failed (it holds only
+# its .claim), so a follow-up never displaces a result the chain produced. The Figure 4 chain waits for s5_s18_h200,
+# and its posts pass both follow-ups too. Its assembly is delivered as <s5_s18_h200 delivered folder>__assembly.
+#
+# 2026-11-08 queue: s3_f2h05_h200 (attempt 2) and s5_s18_h200 were collected on derekt/bfs2-gpu-v2-40-0
+# (reproduction_runs/2026-11-08_s3_f2h05_h200_v2.40.0_a2, 2026-11-08_s5_s18_h200_v2.40.0); the queue ran them from a
+# 20 MB and a 178 MB subset of the chains' deliveries on D: and passed --followup to post.py by hand.
+group: followups
+vars:
+  J: reproducibility/regen/jobs/fig2_4
+  STATE: ${REGEN_STATE_DIR}
+  POST: ${BFS_REPRO_ENV_BASE}/bin/python -I reproducibility/regen/jobs/fig2_4/post.py
+routes:
+  - name: s3_f2h05_h200
+    slots: 1   # one GPU slot (12 CPUs / 90 GiB)
+    figures: [S3 (F2-H-S05 A, B)]
+    after: [fig2_rep_dino]
+    plan: [--run, s3_f2h05, --stages, 's3s5:s3_f2h05_h200', --script, '${J}/job.sh',
+           --params, '${J}/route_params.csv', --filelist, '${J}/route_filelist.csv',
+           --upload, '${J}', --upload-tree, '${J}/lists/s3_f2h05_h200.txt',
+           --project-dir, '{local:fig2_rep_dino}/republish_v5=republish_v5',
+           --cluster, ai1/octo-hub-aws-h200]
+    upload: the two edge-metric scripts, the F2-H-S05 raw and restored stacks (1.4 GB), and fig2_rep_dino's delivered
+      project (0.9 GB)
+    out_gb_est: 1
+    gpu_hours_est: 0.3
+
+  - name: s5_s18_h200
+    slots: 1   # one GPU slot (12 CPUs / 90 GiB)
+    figures: [S5 (F3-L-S18 A, B, C), S3, Membrane perimeter review]
+    after: [fig3_rep_s5, s3_f2h05_h200]
+    plan: [--run, s5_s18, --stages, 's3s5:s5_s18_h200', --script, '${J}/job.sh',
+           --params, '${J}/route_params.csv', --filelist, '${J}/route_filelist.csv',
+           --upload, '${J}', --upload-tree, '${J}/lists/s5_s18_h200.txt',
+           --project-dir, '{local:fig3_rep_s5}/republish_v5=republish_v5',
+           --cluster, ai1/octo-hub-aws-h200]
+    upload: the two edge-metric scripts, the F3-L-S18 raw and restored stacks (1.2 GB), and fig3_rep_s5's delivered
+      project (3.9 GB)
+    out_gb_est: 5
+    gpu_hours_est: 0.3
+    reads_local: [fig2_rep_dino]   # post.py reads its local copy through regen_state.json
+    post: ['${POST} fig3 --local {local:fig3_rep_s5} --out {out} --state ${STATE} --followup {local:s3_f2h05_h200} --followup {local}']

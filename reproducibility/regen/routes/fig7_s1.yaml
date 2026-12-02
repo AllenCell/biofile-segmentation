@@ -1,0 +1,158 @@
+# Figure 7 (per-stage mitotic-phase classifiers on plate 3500008816) and what Figure S1 still lacked on Beaker.
+# Explained route by route in fig7_s1.md next to this file. Read by ../regen.py (README.md there).
+#
+# Figure 7: step 3 of ../../fig7_mitotic/README.md, the feature tables, one route per preprocessing stage. `bfs batch`
+# cannot measure one stage inside another stage's masks, so each job runs the guide's own driver
+# (fig7_mitotic/verification/run_features_8816.py, unchanged) through jobs/fig7_s1/fig7_features.sh (--script).
+# Each route uploads only the 526 images it reads (C0 + C1 of the 263 masked scenes, --upload-subset; the stage
+# folders on F: also hold C3 and 116 unmasked scenes) plus the 526 July masks (1.45 GB). The four uploads are
+# 158.4 / 157.0 / 149.8 / 101.7 GB, so they run one after another (`after`), each run folder deleted after its
+# verified delivery before the next one uploads. Steps 4-5 (intensity-and-texture tables, classifiers and
+# statistics) are CPU steps: the last route's post runs them on the four delivered tables with the guide's tier-2
+# script and compares every table with the published one.
+#
+# The masks: the E: drive that held them is disconnected (failed November 2026). The VAST archive holds the copy
+# made from the \\allen\aics\lumenoid backup (Fig7_mitotic_phase_classifier\inputs\bfs_projects\3500008816\...),
+# checked against fig7_mitotic/verification/runs/mask_manifest.tsv (526/526 sha256 match); F7M is that copy.
+# Every input is read from the VAST archive (${VAST_ARCHIVE} = $BFS_REPRO_VAST_MOUNT/BFS_paper_2026).
+#
+# Figure S1: the validation routes s1_run1 -> s1_run3 -> s1_segment run BFS's three stages. The workstation rerun
+# (regen_main/s1/bin/run_s1.sh) has two more steps, which S1 needs and no route ran: MegaSeg (step 4, GPU: the
+# figures repo's runner, not a bfs batch stage) and compare.py (step 5, CPU). s1_megaseg runs step 4 on the denoised
+# C1 T0001 of s1_segment's delivered project ({local:s1_segment}, the copy collect keeps under $BFS_REPRO_LOCAL_ROOT),
+# and its post runs step 5 on both delivered projects.
+group: fig7_s1
+vars:
+  R: reproducibility
+  J: reproducibility/regen/jobs/fig7_s1
+  G6: ${VAST_ARCHIVE}/Fig6_S1_S8-S11_TableS4_organoid_and_scaling
+  G7: ${VAST_ARCHIVE}/Fig7_mitotic_phase_classifier
+  # the four stage folders (F:\Labelfree_8816_3D_BoundingBox\preprocessed): the archive holds C0 + C1 of the 263
+  # masked scenes of each, the files F7LIST names
+  F7F: ${G7}/inputs/Labelfree_8816_3D_BoundingBox/preprocessed
+  F7M: ${G7}/inputs/bfs_projects/3500008816/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows
+  F7LIST: reproducibility/regen/jobs/fig7_s1/stage_files_263scenes.txt
+  # the published tables (D:\classifier annotations_8816_nikon_mitotic\features; sha256 in
+  # fig7_mitotic/verification/runs/input_hashes.tsv, checked by the post)
+  F7REF3: ${G7}/regen_run_outputs/classifier annotations_8816_nikon_mitotic/features
+  F7REFD: ${G7}/regen_run_outputs/classifier annotations_8816_nikon_mitotic/features
+  F7PY: ${BFS_REPRO_ENV_ABLATION}/bin/python
+  S1PY: ${BFS_REPRO_ENV_BFS2_T114}/bin/python
+  # s1_segment's delivered project as collect kept it under $BFS_REPRO_LOCAL_ROOT; plan-all, which delivers nothing,
+  # needs --var S1RUN=$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/regen_run_outputs/BFS_repro_main_20261027/republish_v5/s1/project
+  # (the workstation rerun's project, archived)
+  S1RUN: '{local:s1_segment}'
+  S1SCENE: 3500008832_20260623_F7_10_S0
+  # the published MegaSeg inputs, archived with republish_v5/s1 (the Nellie labels: a byte copy of F:\Tom20_str's)
+  S1MS: ${G6}/regen_run_outputs/BFS_repro_main_20261027/republish_v5/s1/megaseg_project/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/${S1SCENE}
+  MEGASEG_CKPT: ${G6}/models/dev/megaseg_checkpoint/last.ckpt
+routes:
+  - name: fig7_feat_raw
+    slots: 1   # one GPU slot (12 CPUs / 90 GiB); runs beside another one-slot route
+    figures: [Fig 7 (raw)]
+    image: derekt/bfs2-gpu-v2-40-0-cpfix   # v2.40.0 + mahotas/tests kept, so CellProfiler features compute (IMAGE note below)
+    image_label: v2.40.0-cpfix
+    # IMAGE (2026-11-10): the v2.40.0 release image computes no CellProfiler features. Its Dockerfile strips every
+    # tests/ folder from site-packages, and mahotas/__init__.py imports mahotas.tests, so cp_measure's texture import
+    # fails, HAS_CP_MEASURE is False and `features` only warns and writes the 48 GPU columns (the reference tables
+    # have 635 cp_ columns). The four Fig 7 routes and fig1c_classify run on derekt/bfs2-gpu-v2-40-0-cpfix: the
+    # v2.40.0 image's commit (f0dec5b6e) and models bundle, with only mahotas/tests kept (86cb6100e). The `after`
+    # makes fig1c_classify (0.2 GPU h, which needs 291 cp_ features) the image's check before these 20+ GPU hours.
+    after: [fig1c_classify]
+    plan: [--run, fig7_feat_raw, --stages, features, --allow-local,
+           --params, '${R}/fig7_mitotic/paper_params/features_three_stages_nuclei_20261031_113555.csv',
+           --filelist, '${R}/fig7_mitotic/paper_params/file_lists/file_list_20260808_213231.csv',
+           --upload-subset, '${F7F}/Raw_Crop=${F7LIST}', --upload, '${F7M}',
+           --upload, '${R}/fig7_mitotic/verification/run_features_8816.py',
+           --set, feat_input_source=preprocessed/Raw_Crop,
+           --set, br_path=, --set, bead_path=, --set, seg_model_nuc=, --set, seg_model_cyto=,
+           --set, cls_pool_search_dir=, --set, cls_model_file=,
+           --script, '${J}/fig7_features.sh']
+    upload: Raw_Crop C0+C1 of the 263 masked scenes (158.42 GB, 526 files) + the 526 July masks (1.45 GB, the
+      archive copy) + the driver; writes Raw_Crop_features.csv (1.23 GB, 108,295 rows)
+    out_gb_est: 2
+    gpu_hours_est: 2.0
+    post: ['bash ${J}/post_checks.sh {out} compare_table -- env PY=${F7PY} bash ${J}/fig7_post_table.sh {local} Raw_Crop ${F7REF3}/Raw_Crop_features.csv']
+
+  - name: fig7_feat_br
+    slots: 1   # one GPU slot (12 CPUs / 90 GiB); runs beside another one-slot route
+    figures: [Fig 7 (+ black reference)]
+    image: derekt/bfs2-gpu-v2-40-0-cpfix
+    image_label: v2.40.0-cpfix
+    after: [fig7_feat_raw]
+    plan: [--run, fig7_feat_br, --stages, features, --allow-local,
+           --params, '${R}/fig7_mitotic/paper_params/features_three_stages_nuclei_20261031_113555.csv',
+           --filelist, '${R}/fig7_mitotic/paper_params/file_lists/file_list_20260808_213231.csv',
+           --upload-subset, '${F7F}/BROffsetCorrected_Crop=${F7LIST}', --upload, '${F7M}',
+           --upload, '${R}/fig7_mitotic/verification/run_features_8816.py',
+           --set, feat_input_source=preprocessed/BROffsetCorrected_Crop,
+           --set, br_path=, --set, bead_path=, --set, seg_model_nuc=, --set, seg_model_cyto=,
+           --set, cls_pool_search_dir=, --set, cls_model_file=,
+           --script, '${J}/fig7_features.sh']
+    upload: BROffsetCorrected_Crop C0+C1 of the 263 scenes (157.01 GB) + the masks (1.45 GB) + the driver; after
+      fig7_feat_raw so only one stage is on the storage at a time
+    out_gb_est: 2
+    gpu_hours_est: 2.2
+    post: ['bash ${J}/post_checks.sh {out} compare_table -- env PY=${F7PY} bash ${J}/fig7_post_table.sh {local} BROffsetCorrected_Crop ${F7REF3}/BROffsetCorrected_Crop_features.csv']
+
+  - name: fig7_feat_zatt
+    slots: 1   # one GPU slot (12 CPUs / 90 GiB); runs beside another one-slot route
+    figures: [Fig 7 (+ z attenuation)]
+    image: derekt/bfs2-gpu-v2-40-0-cpfix
+    image_label: v2.40.0-cpfix
+    after: [fig7_feat_br]
+    plan: [--run, fig7_feat_zatt, --stages, features, --allow-local,
+           --params, '${R}/fig7_mitotic/paper_params/features_three_stages_nuclei_20261031_113555.csv',
+           --filelist, '${R}/fig7_mitotic/paper_params/file_lists/file_list_20260808_213231.csv',
+           --upload-subset, '${F7F}/BROffsetCorrected_AttenuationCorrected_Crop=${F7LIST}', --upload, '${F7M}',
+           --upload, '${R}/fig7_mitotic/verification/run_features_8816.py',
+           --set, feat_input_source=preprocessed/BROffsetCorrected_AttenuationCorrected_Crop,
+           --set, br_path=, --set, bead_path=, --set, seg_model_nuc=, --set, seg_model_cyto=,
+           --set, cls_pool_search_dir=, --set, cls_model_file=,
+           --script, '${J}/fig7_features.sh']
+    upload: BROffsetCorrected_AttenuationCorrected_Crop C0+C1 of the 263 scenes (149.84 GB) + the masks + the driver
+    out_gb_est: 2
+    gpu_hours_est: 2.4
+    post: ['bash ${J}/post_checks.sh {out} compare_table -- env PY=${F7PY} bash ${J}/fig7_post_table.sh {local} BROffsetCorrected_AttenuationCorrected_Crop ${F7REF3}/BROffsetCorrected_AttenuationCorrected_Crop_features.csv']
+
+  - name: fig7_feat_den
+    slots: 1   # one GPU slot (12 CPUs / 90 GiB); runs beside another one-slot route
+    figures: [Fig 7 (+ denoising, data version leaf3_features_rerun; the headline leaf3_sisters reads the same tables)]
+    image: derekt/bfs2-gpu-v2-40-0-cpfix
+    image_label: v2.40.0-cpfix
+    after: [fig7_feat_zatt]
+    plan: [--run, fig7_feat_den, --stages, features, --allow-local,
+           --params, '${R}/fig7_mitotic/paper_params/features_denoised_nuclei_cell_20261028_131525.csv',
+           --filelist, '${R}/fig7_mitotic/paper_params/file_lists/file_list_20260808_213231.csv',
+           --upload-subset, '${F7F}/BROffsetCorrected_AttenuationCorrected_Denoised_Crop=${F7LIST}', --upload, '${F7M}',
+           --upload, '${R}/fig7_mitotic/verification/run_features_8816.py',
+           --set, feat_input_source=preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop,
+           --set, br_path=, --set, bead_path=, --set, seg_model_nuc=, --set, seg_model_cyto=,
+           --set, cls_model_file=,
+           --script, '${J}/fig7_features.sh']
+    upload: the August denoise (the one in use), C0+C1 of the 263 scenes (101.65 GB) + the masks + the driver;
+      nuclei and cell masks, writes the 117,288-row denoised table (2.54 GB)
+    out_gb_est: 3
+    gpu_hours_est: 3.0
+    post: ['bash ${J}/post_checks.sh {out} compare_table -- env PY=${F7PY} bash ${J}/fig7_post_table.sh {local} BROffsetCorrected_AttenuationCorrected_Denoised_Crop ${F7REFD}/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_features.csv',
+           'bash ${J}/post_checks.sh {out} classifiers -- env PY=${F7PY} bash ${J}/fig7_classifiers.sh {local:fig7_feat_raw} {local:fig7_feat_br} {local:fig7_feat_zatt} {local}']
+
+  - name: s1_megaseg
+    slots: 1   # one GPU slot (12 CPUs / 90 GiB); runs beside another one-slot route
+    figures: [S1 (MegaSeg panels; compare.py over the whole S1 Beaker run)]
+    after: [s1_segment]
+    plan: [--run, s1_megaseg, --stages, megaseg, --allow-local,
+           --params, '${R}/regen_main/s1/params/megaseg_source_processing_parameters_20260922.csv',
+           --filelist, '${R}/regen_main/s1/params/file_list_s1.csv',
+           --upload, '${S1RUN}/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/${S1SCENE}/${S1SCENE}_C1_T0001.tif',
+           --upload, '${S1MS}/nellie_output/nellie_necessities/${S1SCENE}_C1_T0001-ZYX-Z0p3_Y0p16_X0p16-ch0-im_instance_label.ome.tif',
+           --upload, '${MEGASEG_CKPT}',
+           --upload, '${R}/regen_main/s1/params/megaseg_source_processing_parameters_20260922.csv',
+           --upload, '${R}/regen_main/s1/bin/run_tom20_megaseg.py',
+           --set, br_path=,
+           --script, '${J}/s1_megaseg.sh']
+    upload: s1_segment's denoised C1 T0001 (11 MB, from its kept local copy) + the published Nellie labels (147.5 MB)
+      + the MegaSeg checkpoint (200 MB), both from the archive + the published MegaSeg CSV + the runner
+    out_gb_est: 1
+    gpu_hours_est: 0.1
+    post: ['bash ${J}/post_checks.sh {out} s1_compare -- env PY=${S1PY} bash ${J}/s1_compare.sh ${S1RUN} {local}']

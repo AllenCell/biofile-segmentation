@@ -1,0 +1,421 @@
+This folder's tier-2 CPU checks against the VAST mount (2026-11-16)
+=================================================================
+
+Where   : the author's workstation (WSL2), 2026-11-16 23:00-23:25 PST, CPU only. \\allen\aics\bfs was mounted at
+          /allen/aics/bfs (BFS_REPRO_VAST_MOUNT=/allen/aics/bfs). <FIGREPO> is a fresh clone of
+          AllenCell/bfs2-paper-figures at FIGREPO_COMMIT f9b3e4db27bf5890d2c9acd2d961ba8fafa36fb8.
+What    : the guide's tier-2 checks that the 2026-11-16 changes point at the archive (through
+          reproducibility/common/repro_settings.py: a recorded workstation path is opened at its VAST copy).
+          Unlike tier2_from_vast.out, no drive blocker ran here, so a step that still names a workstation
+          folder read it; each such step is listed below.
+
+Summary
+-------
+PASS  fig1_platform/verification/tier2/t2_params.py: 0 failures. Every file read from VAST. One input,
+      F:\CAAX_FineTuning\processing_parameters_backup_pre_models_163710.csv, is neither pinned nor archived and
+      is reported "not checked".
+PASS  fig2_h2b/verification/s3/inputs.py <FIGREPO>, its metric folder now the main defadd9e6 republish
+      (republish_v5/s3s5, the source of the published S3 tables): manifest paths == stack_scores 64/64,
+      sha256 64/64, references 8/8, image layers 8/8, 128/128 and 64/64 result files, metric script sha256
+      == provenance.
+PASS  ctc/verification/s7/tier2_checks.sh <FIGREPO> <scratch> (PY = the bfs2 environment): ALL: PASS, steps
+      1-5c. D:\BFS_tracking_figure and F:'s curated HOCT runs and logs are read from VAST; the public CTC data
+      (CTC/), the September review inputs (ctc_review_v2_2026-09-29/) and logs/final_pass.log are not
+      archived and were read from F_TRACKING_FIGURE (default the workstation's F:\BFS_tracking_figure).
+      check_dryrun.sh: 38 BFS commands and 40 HOCT CLI calls IDENTICAL to the published runs.
+PART  performance/verification/run_all.sh (TRACKING_FIGURE = the VAST copy, S10_BENCH = the unarchived
+      August benchmark on F:). Re-baselined from this run: tier1_build.out, tier1_compare.out (every S8,
+      S9, S10 PDF/AI and table_S4.csv IDENTICAL to FIGREPO_COMMIT), reexport.out (tracking_fresh 83/84
+      byte-identical, source_audit.json differs only in the recorded source paths; tracking_ooc and trt
+      write 29 and 1 receipt files the clean repository no longer carries), rederive_s10.out (August table:
+      ALL MATCH) and legend_numbers.out (33/40: the 6 S8 division-rate wording lines as before, and the S9
+      attempt count, now 79 / 59 against the guide's 78 / 58). Not re-baselined, because they check files the
+      clean repository dropped: verify_sources.out (stops on data/performance_scaling_2026-10-05) and
+      existing_checks.out (reviews/performance-scaling-2026-10-05, scripts/verify_segmentation_scaling_
+      reproduction.py and docs/segmentation-scaling-reproduction.json are not in the clean repository).
+FAIL  supp_s5_cell_boundary/verification/tier2_population.py (WORK = <scratch>, metric folder = the
+      republish_v5/s3s5 copy): stops at the copy of data/boundary_alignment_2026-10-15/excluded_objects.csv,
+      which the clean repository does not carry (it has figure2/ and figure3/ only).
+PART  supp_s5_cell_boundary/verification/tier2_replay.py (review rounds read from VAST):
+      boundary_paired 5/5 BYTE-IDENTICAL; round 2 measurements BYTE-IDENTICAL; round 1 equal to 4.4e-16;
+      the 11 perimeter_human tables and round 2 receipt.json DIFFERENT: the script scores with the original
+      2026-10-23 review's arguments, while the committed tables come from the defadd9e6 rescore
+      (tier2_from_vast.out, B: stage_perimeter_human_review.py with the manifest's arguments is
+      byte-identical).
+
+Outputs follow (paths normalised).
+
+=== t2_params_vast.out
+Panel B: log bfs2_20260624_163344.jsonl, run ids ['run_20260624_163345_98844736'], 3409 lines
+OK   file list: CSV file_list_csv='F:\\single_tp_3500008568_20260501_25_5\\paths_csv\\file_list_20260624_163324.csv'; log 'Reading file paths from CSV: ...file_list_20260624_163324.csv'
+OK   GPU devices and slots: log devices=[0, 1], slots_per_device=4, auto_tune=True; CSV gpu_devices='0,1', gpu_slots_per_device=4
+OK   parallel scenes: log Using 4 parallel workers per stage; CSV parallel_scenes=4
+OK   stages: log ['save_raw', 'black_reference', 'z_attenuation', 'denoise']; CSV {'save_raw': 'true', 'black_reference': 'true', 'z_attenuation': 'true', 'denoise': 'true'}
+OK   z-attenuation models: log Z-model: exp, Time-model: auto; CSV zatt_z_model=exp, zatt_time_model=auto
+OK   black reference: CSV blackref_mode=image, br_path ...br_20260428.nd2; log 'Using manual BR paths ... br_20260428.nd2'
+OK   denoise input: CSV denoise_input_source=br_attenuationcorrected; log 'Input source override: br_attenuationcorrected -> ...'
+  not printed by the log, so not checked: denoise_model=denoise_cyto3, denoise_use_tensorrt=true, denoise_use_bfloat16=true, denoise_p_low/high=1.0/99.0, crop_percentage=115
+
+Panel C: S0 and S8 SegmentationRequest differ only in ['analysis_id', 'cyto_input_override', 'extra_params', 'input_path', 'nuclei_input_override', 'output_dir', 'run_id']
+  processing_parameters_backup_pre_segmeasure_175354.csv: 92 of 97 same-named fields agree
+    differs  project_root: request 'None' vs CSV 'F:\\CAAX_FineTuning'
+    differs  seg_nuclei_niter: request '0' vs CSV '1000'
+    differs  gpu_devices: request '[0, 1]' vs CSV '0,1'
+    differs  gpu_slots_per_device: request '2' vs CSV '8'
+    differs  seg_fragment_max_pct: request '0.1' vs CSV '10'
+  processing_parameters_backup_pre_models_163710.csv: not checked: F:\CAAX_FineTuning/processing_parameters_backup_pre_models_163710.csv is not in the VAST archive: no folder of reproducibility/common/vast_paths.tsv holds it (built from BFS_paper_2026/00_index/path_map.tsv; if the file was archived since, run `repro_settings.py build-map`)
+
+Panel C features: receipt run_20260825_073725_bee206bd started 2026-08-25T07:37:25.951682, BFS 2.31.0
+OK   selected channels: request '488,640', CSV '488,640'
+OK   input source: request 'preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop', CSV 'preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop'
+OK   CSV snapshot time = run start: snapshot processing_parameters_20260825_073725.csv
+
+0 failure(s)
+
+=== s3_inputs_vast.out
+stacks ['F2-H-S00', 'F2-H-S05', 'F2-H-S17', 'F2-H-S24', 'F2-L-S05', 'F2-L-S11', 'F2-L-S14', 'F2-L-S21']
+manifest prediction paths == Figure 2 stack_scores paths: 64/64
+prediction sha256 == stack_scores sha256: 64/64
+reference path == stack_scores reference_path: 8/8 (asserted)
+raw/restored image paths == study.json layers: 8/8 (asserted)
+restored-image scoring: 128/128 files, newest 2026-10-30 10:39
+raw-image scoring: 64/64 files, newest 2026-10-30 10:45
+shift results (F2): 256 files, e.g. ['matched_benchmark_results_shifts/F2-H-S00/cpdino-vitb_raw_shift-1.csv', 'matched_benchmark_results_shifts/F2-H-S00/cpdino-vitb_raw_shift-2.csv', 'matched_benchmark_results_shifts/F2-H-S00/cpdino-vitb_raw_shift1.csv']
+figure2_shape.csv.gz True 1d6c388908ae7ac5
+metric script sha256 414be59f9d328e1f51437ce06ac694ab5f08fe0e88f6b46da691ef38cecb9b3d == provenance True
+
+=== s7_tier2_vast.out
+
+== 1. source score hashes (figures repo copy, D: run folder, source_audit.json)
+OK   scores_dev.csv d8b46bf66cdd9375e74a0896b8f358a515adcb81b19b7e651b45fd1dbea5c970
+OK   scores_heldout.csv 2be583da84f27c460688567725d49dae35d0482af82f04195c2ab16febf4a9af
+OK   scores_training.csv faa912e76a7504c598156448cc9941373b3822af903e3ae9791934337daf6c3b
+OK   scores_tric.csv 57ac81ab2023e4770804f8f20fdefa342853fdd204dc6c9ed054cdaf80339858
+
+== 2. build_tables.py on the S7 scores vs the S7 tables
+All n=38  CLB BFS 0.9357  HOCT 0.9320  W/T/L 19/13/6  BFS>=HOCT 32 (full precision 32)
+ 3D n=18  CLB BFS 0.9516  HOCT 0.9448  W/T/L 10/7/1  BFS>=HOCT 17 (full precision 17)
+ 2D n=20  CLB BFS 0.9214  HOCT 0.9205  W/T/L 9/6/5  BFS>=HOCT 15 (full precision 15)
+tables written to <scratch>/s7_t2/s7_rebuild
+paired_scores: 38 rows x 23 shared columns, 0 mismatches, max float diff 0
+metric_summary: 27 rows x 7 shared columns, 0 mismatches, max float diff 3.83e-16
+exit 0 (as expected)
+-- negative control: published 175cfb187 BFS scores
+metric_summary: 27 rows x 7 shared columns, 36 mismatches, max float diff 0.000323
+exit 1 (as expected)
+
+== 3. fresh py-ctcmetrics score of PhC-C2DL-PSC 01
+result files: 301 in receipt, 0 hash mismatches
+OK   BC(0)        fresh=0.871304347826087 archived=0.871304347826087
+OK   BIO(0)       fresh=0.8591251009627865 archived=0.8591251009627865
+OK   CCA          fresh=0.9503974562798092 archived=0.9503974562798092
+OK   CT           fresh=0.6725844998292932 archived=0.6725844998292932
+OK   DET          fresh=0.9952943153649008 archived=0.9952943153649008
+OK   LNK          fresh=0.9852062002874492 archived=0.9852062002874492
+OK   OP_CLB(0)    fresh=0.9221656506251178 archived=0.9221656506251178
+OK   TF           fresh=0.9422140999159564 archived=0.9422140999159564
+OK   TRA          fresh=0.9939817124464644 archived=0.9939817124464644
+RESULT: IDENTICAL
+exit 0 (as expected)
+
+== 4. published hidden-test context (panels C, D)
+48 panel rows ({'Trackastra': 16, 'ByoTrack': 16, 'HOCT': 16}), 0 problems
+exit 0 (as expected)
+published_panel_scores.csv repo=4b43b011557c79a7790cb3ef2a79d23cd1fc031bca3a624a900750ecba1d588f review bundle=4b43b011557c79a7790cb3ef2a79d23cd1fc031bca3a624a900750ecba1d588f IDENTICAL
+
+== 5a. check_dryrun.sh (archived inputs, then a copy with one changed driver flag)
+BFS CTC: 38 commands IDENTICAL
+HOCT: 40 CLI calls IDENTICAL to the published logs
+exit 0 (as expected)
+<scratch>/s7_t2/broken/ctc/verification/check_dryrun.sh: line 12: <scratch>/s7_t2/broken/ctc/../common/repro_settings.sh: No such file or directory
+exit 1 (as expected)
+
+== 5b. build_tables.py --reference on the published runs, and its two failure paths
+ctc_paired_scores.csv: 0 differing cells; byte-identical: True
+ctc_metric_summary.csv: 0 differing cells; byte-identical: True
+trif_heldout_scores.csv: 0 differing cells; byte-identical: True
+REFERENCE: IDENTICAL
+exit 0 (as expected)
+REFERENCE: 3 cells differ (a missing or reshaped table counts as one)
+exit 1 (as expected)
+/allen/aics/bfs/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/trif_compact/out/hoct/scores.csv: expected method 'bfs' on every row, got ['hoct']
+exit 1 (as expected)
+
+== 5c. models/SHA256SUMS
+lodo/lodo_BF-C2DL-HSC.json: OK
+lodo/lodo_BF-C2DL-MuSC.json: OK
+lodo/lodo_DIC-C2DH-HeLa.json: OK
+lodo/lodo_Fluo-C3DH-H157.json: OK
+lodo/lodo_Fluo-C3DL-MDA231.json: OK
+lodo/lodo_Fluo-N2DH-SIM+.json: OK
+lodo/lodo_Fluo-N2DL-HeLa.json: OK
+lodo/lodo_Fluo-N3DH-CE.json: OK
+lodo/lodo_Fluo-N3DH-SIM+.json: OK
+lodo/lodo_PhC-C2DL-PSC.json: OK
+lodo/lodo_division.csv: OK
+div.parquet: OK
+lodo_eval.log: OK
+exit 0 (as expected)
+
+ALL: PASS
+exit=0
+
+=== perf_run_all.log
+docs/segmentation-scaling-reproduction.json: CHANGED by the run; restore it with git
+Outputs in <scratch>/perf_scratch/out. Compared with the recorded files beside this script:
+  tier1_build.out: 13 lines differ (see <scratch>/perf_scratch/out/tier1_build.diff)
+  tier1_compare.out: 30 lines differ (see <scratch>/perf_scratch/out/tier1_compare.diff)
+  legend_numbers.out: 8 lines differ (see <scratch>/perf_scratch/out/legend_numbers.diff)
+  verify_sources.out: 31 lines differ (see <scratch>/perf_scratch/out/verify_sources.diff)
+  reexport.out: 45 lines differ (see <scratch>/perf_scratch/out/reexport.diff)
+  rederive_s10.out: 2 lines differ (see <scratch>/perf_scratch/out/rederive_s10.diff)
+  existing_checks.out: 32 lines differ (see <scratch>/perf_scratch/out/existing_checks.diff)
+exit 1 (1 is expected: legend_numbers.out has 6 FAIL lines for the S8 division-rate wording and one for
+the S9 attempt count; at FIGREPO_COMMIT verify_sources.out and existing_checks.out differ from their records,
+which were made against the earlier figures repository's layout: see ../EVIDENCE.md)
+exit=1
+
+=== s5_population_vast.out
+cache figure3_shape.csv.gz sha256 abdf12ad874bce498c06d44e7ba154fd652c151a75584c2a6493e7839e7053d1
+cache figure3_preharmonization_best_matches.csv sha256 2969018576b7b2c08aace1d7de97654c3fd7ded87f6e8cda1d006a5921f21119
+Traceback (most recent call last):
+  File "<BFS checkout>/reproducibility/supp_s5_cell_boundary/verification/tier2_population.py", line 44, in <module>
+    shutil.copy2(frozen / "excluded_objects.csv", out / "excluded_objects.csv")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/miniforge3/lib/python3.13/shutil.py", line 468, in copy2
+    copyfile(src, dst, follow_symlinks=follow_symlinks)
+    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/miniforge3/lib/python3.13/shutil.py", line 260, in copyfile
+    with open(src, 'rb') as fsrc:
+         ~~~~^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '<FIGREPO>/data/boundary_alignment_2026-10-15/excluded_objects.csv'
+exit=1
+
+=== s5_replay_vast.out
+bfs_figures <FIGREPO>/src/bfs_figures/__init__.py python 3.13.12 pandas 2.3.3 numpy 2.5.2
+Scored 768 guides, 664 located, 3072 mask rows
+BYTE-IDENTICAL round2 mask_measurements_with_coverage.csv 2012649f7f5d2dc2
+BYTE-IDENTICAL round2 cnr_orientation_diagnostic.csv 8cffe248df7c3f75
+BYTE-IDENTICAL round2 human_metadata.csv dab6a6dec2dd8b99
+DIFFERENT round2 receipt.json 51484971c16791e8
+Scored 576 guides, 550 located, 2304 mask rows
+EQUAL<=1e-12 round1 mask_measurements_with_coverage.csv (shared columns): 2304 rows, 17 columns, max |diff| 4.44e-16
+EQUAL-EXCEPT-BLANK-STATUS round1 cnr_orientation_diagnostic.csv: 576 guides; orientation_status identical; normal_cnr identical (NaN-aware) = True; normal_cnr_status identical on 546; 30 blank in the committed file are 'unavailable' now, all neighbors_unlocated with NaN CNR
+cells  edges
+power model               
+H     cpdino     28    641
+      cpsam      28    639
+L     cpdino     23    514
+      cpsam      21    474
+DIFFERENT perimeter_human/all_edges.csv 05a7d147603ad0a8
+DIFFERENT perimeter_human/boundary_cells.csv 2e7d8f2d620ba77d
+DIFFERENT perimeter_human/boundary_cnr_bins.csv 6b2286f6a54b58fc
+DIFFERENT perimeter_human/cells.csv 70436ca277f6f467
+DIFFERENT perimeter_human/cnr_bins.csv 3fd26575f9f04d39
+DIFFERENT perimeter_human/cnr_cells.csv 6c6728b538501c3a
+DIFFERENT perimeter_human/cnr_stacks.csv 94fc889a0ab28ef1
+DIFFERENT perimeter_human/examples.json 4bbfd4732a59f358
+DIFFERENT examples.npz: 56 arrays; bytes differ (zip timestamps)
+DIFFERENT perimeter_human/paired_edges.csv f3024aa9296eac64
+DIFFERENT perimeter_human/provenance.json 93cf873fcfe92f66
+metric power       model  n_stacks  n_pairs  median_stack_delta  min_stack_delta  max_stack_delta
+no_abs_offset_shared_median_um  high      cpdino         4     1732           -0.002825         -0.00300         -0.00220
+no_abs_offset_shared_median_um  high cpdino-vitb         4     1727           -0.003125         -0.00390         -0.00280
+no_abs_offset_shared_median_um  high       cpsam         4     1732           -0.001800         -0.00280         -0.00090
+no_abs_offset_shared_median_um  high    cpsam_v2         4     1734           -0.000750         -0.00220         -0.00015
+no_abs_offset_shared_median_um   low      cpdino         4     2825           -0.017350         -0.02415         -0.01590
+no_abs_offset_shared_median_um   low cpdino-vitb         4     2793           -0.018100         -0.02895         -0.01700
+no_abs_offset_shared_median_um   low       cpsam         4     2733           -0.019450         -0.02195         -0.01450
+no_abs_offset_shared_median_um   low    cpsam_v2         4     2769           -0.020850         -0.02865         -0.01570
+      no_ridge_fraction_median  high      cpdino         4     1734            0.003500          0.00320          0.00460
+      no_ridge_fraction_median  high cpdino-vitb         4     1729            0.006475          0.00510          0.00855
+      no_ridge_fraction_median  high       cpsam         4     1734            0.000575         -0.00080          0.00160
+      no_ridge_fraction_median  high    cpsam_v2         4     1734           -0.000350         -0.00090          0.00090
+      no_ridge_fraction_median   low      cpdino         4     2850            0.016200          0.01485          0.02030
+      no_ridge_fraction_median   low cpdino-vitb         4     2819            0.018850          0.01390          0.02030
+      no_ridge_fraction_median   low       cpsam         4     2750            0.016350          0.01115          0.01960
+      no_ridge_fraction_median   low    cpsam_v2         4     2786            0.019300          0.01610          0.02095
+                     roughness  high      cpdino         4     1635           -0.002000         -0.00300         -0.00200
+                     roughness  high cpdino-vitb         4     1640           -0.002500         -0.00300         -0.00200
+                     roughness  high       cpsam         4     1616           -0.002000         -0.00300         -0.00200
+                     roughness  high    cpsam_v2         4     1615           -0.003000         -0.00300         -0.00200
+                     roughness   low      cpdino         4     2826           -0.011500         -0.01750         -0.00600
+                     roughness   low cpdino-vitb         4     2790           -0.011000         -0.01800         -0.00500
+                     roughness   low       cpsam         4     2700           -0.009500         -0.01500         -0.00700
+                     roughness   low    cpsam_v2         4     2759           -0.010500         -0.01500         -0.00700
+BYTE-IDENTICAL boundary_paired/object_pairs.csv.gz 85ec3ca4e493e44c
+BYTE-IDENTICAL boundary_paired/pairing_coverage.csv a8be60d049ca261a
+BYTE-IDENTICAL boundary_paired/provenance.json 4c1d230800f2e6a0
+BYTE-IDENTICAL boundary_paired/stack_summary.csv a57640493629f9fc
+BYTE-IDENTICAL boundary_paired/summary.csv 9007d96650a4392d
+FAILURES: ['round2 receipt.json', 'perimeter_human/all_edges.csv', 'perimeter_human/boundary_cells.csv', 'perimeter_human/boundary_cnr_bins.csv', 'perimeter_human/cells.csv', 'perimeter_human/cnr_bins.csv', 'perimeter_human/cnr_cells.csv', 'perimeter_human/cnr_stacks.csv', 'perimeter_human/examples.json', 'examples.npz', 'perimeter_human/paired_edges.csv', 'perimeter_human/provenance.json']
+exit=1
+
+=== performance run_all: tier1_build.out
+figures repo: f9b3e4db27bf5890d2c9acd2d961ba8fafa36fb8 build: publish every display item from 1274abb
+uv: uv 0.12.1 (x86_64-unknown-linux-gnu)
+ + tzdata==2026.3
+ + virtualenv==21.7.7
+python 3.13.12 matplotlib 3.11.1 numpy 2.5.2 pandas 2.3.3 scipy 1.18.1
+bfs-figures supp-figure-8: exit 0 in 33 s
+bfs-figures supp-figure-9: exit 0 in 20 s
+bfs-figures supp-figure-10: exit 0 in 8 s
+bfs-figures build-supp-tables: exit 0 in 1 s
+
+=== performance run_all: tier1_compare.out
+supp_figure_8.pdf: IDENTICAL sha256 2701ed48bfc6aef1c134642b3f92adf9b69085eb0e5af909601afcbc439ca993
+supp_figure_8_page1.pdf: IDENTICAL sha256 4bbe8611abbe2a53ec4f0acf431cd9bc20d8230dfe5346223f3e58e372c89d97
+supp_figure_8_page2.pdf: IDENTICAL sha256 e5668877ae0370cef67dc3ba17cd26f606496d33e6e60a831ecbf65b0c37e26a
+supp_figure_8_page3.pdf: IDENTICAL sha256 10418a63c1e15888a94c85113a6136be618102215872f74d47b5f9ee3ef8c881
+supp_figure_8.ai: IDENTICAL sha256 2701ed48bfc6aef1c134642b3f92adf9b69085eb0e5af909601afcbc439ca993
+supp_figure_8.svg: bytes differ (published 8b534acbb320e8f2, rebuilt 0f16d430380333c3); after renaming random m/p ids and blanking dc:date: IDENTICAL
+supp_figure_8_page2.svg: bytes differ (published 8f8ff189f51655c4, rebuilt 074fdf6e84e6d171); after renaming random m/p ids and blanking dc:date: IDENTICAL
+supp_figure_8_page3.svg: bytes differ (published 8d89b89cd9042e7f, rebuilt 310e7d258628a00b); after renaming random m/p ids and blanking dc:date: IDENTICAL
+supp_figure_9.pdf: IDENTICAL sha256 283371c716bed2fe5d1c7389b3869d93741db026c70b89cc3664120d852f0f8a
+supp_figure_9.ai: IDENTICAL sha256 283371c716bed2fe5d1c7389b3869d93741db026c70b89cc3664120d852f0f8a
+supp_figure_9.svg: bytes differ (published 6e3e048ef8d508e0, rebuilt a0919880b7622a39); after renaming random m/p ids and blanking dc:date: IDENTICAL
+supp_figure_10.pdf: IDENTICAL sha256 25c5fe1c358afd194866f680b69a928aff39a65aac048e4ce6293386feb8ea7e
+supp_figure_10.ai: IDENTICAL sha256 25c5fe1c358afd194866f680b69a928aff39a65aac048e4ce6293386feb8ea7e
+supp_figure_10.svg: bytes differ (published 1ed34f28ec18ff21, rebuilt 510b7881f5696619); after renaming random m/p ids and blanking dc:date: IDENTICAL
+table_S4.csv: IDENTICAL sha256 0da2eb1297402a09eb65cc1501e516b8a60331e70cdc802b489091a2555a1c12
+supplementary_tables.md: IDENTICAL sha256 0265a50ce55e3cf7c60034a080581affb1e01f193558b473a1399db9417a7b3e
+supplementary_tables.xlsx: bytes differ (published c35b87ea13f7cdce, rebuilt 3158b1d68c63a862); all sheets cell-identical (S1 8 rows, S2 1600 rows, S3 5 rows, S4 238 rows, S5 24 rows)
+
+=== performance run_all: reexport.out
+tracking_fresh_2026-10-24 via scripts/stage_fresh_queue_tracking.py: 84 committed files, 84 re-exported; byte-identical 83; differ 1; only committed 0; only re-exported 0
+  DIFFER source_audit.json
+CRLF check of the 4 differing files (source on D: with CR removed vs committed):
+  ladder.csv: source 2345 bytes, 9 CRLF lines; CR-stripped sha256 f3fa4dfdc9bee136; committed 50d2b3e8a1941ed0, job5/ladder.csv 50d2b3e8a1941ed0
+  fits.csv: source 261 bytes, 4 CRLF lines; CR-stripped sha256 4b298e11d86c709e; committed c69a9e09f038b73d, job5/fits.csv c69a9e09f038b73d
+tracking_ooc_2026-10-22 via scripts/stage_ooc_tracking_scaling.py: 1 committed files, 30 re-exported; byte-identical 1; differ 0; only committed 0; only re-exported 29
+  only re-exported: big155_ooc_runtime.json
+  only re-exported: big155_tiles.json
+  only re-exported: big155x1_ooc_runtime.json
+  only re-exported: big155x1_ram_runtime.json
+  only re-exported: provenance_run_provenance_tracking_run_20261006_114756_209614ef.json
+  only re-exported: provenance_run_provenance_tracking_run_20261006_114804_93241a31.json
+  only re-exported: provenance_run_provenance_tracking_run_20261006_114829_7c19c2d7.json
+  only re-exported: provenance_run_provenance_tracking_run_20261006_114934_c3a7c13a.json
+  only re-exported: provenance_run_provenance_tracking_run_20261006_114944_b7c96815.json
+  only re-exported: provenance_run_provenance_tracking_run_20261006_115049_8aa31342.json
+  only re-exported: provenance_run_provenance_tracking_run_20261006_115511_86d11492.json
+  only re-exported: provenance_run_provenance_tracking_run_20261006_123906_2bdce5e3.json
+  only re-exported: provenance_run_provenance_tracking_run_20261006_124658_945c8f2a.json
+  only re-exported: provenance_run_provenance_tracking_run_20261006_132604_82da2998.json
+  only re-exported: provenance_run_provenance_tracking_run_20261006_141943_864f9078.json
+  only re-exported: provenance_run_provenance_tracking_run_20261006_141946_269cc30f.json
+  only re-exported: source_audit.json
+  only re-exported: z3_tiles.json
+  only re-exported: z4_tiles.json
+  only re-exported: z8_tiles.json
+  only re-exported: zoom1_ooc_runtime.json
+  only re-exported: zoom1_ram_runtime.json
+  only re-exported: zoom2_ooc_runtime.json
+  only re-exported: zoom2_ram_runtime.json
+  only re-exported: zoom3_ooc_runtime.json
+  only re-exported: zoom3_ram_runtime.json
+  only re-exported: zoom4_ooc_runtime.json
+  only re-exported: zoom6_ooc_runtime.json
+  only re-exported: zoom8_ooc_runtime.json
+trt_reproducibility_2026-10-22 via scripts/stage_trt_reproducibility.py: 1 committed files, 2 re-exported; byte-identical 1; differ 0; only committed 0; only re-exported 1
+  only re-exported: source_audit.json
+
+=== performance run_all: rederive_s10.out
+A seg_A_cp_default.log: nuclei 748.5923 s (table 748.6), cell 761.2244 s (table 761.2), total table 1509.8; objects [189, 241] (table [189.0, 241.0]) -> MATCH
+B seg_B_bf16.log: nuclei 413.4901 s (table 413.5), cell 426.6003 s (table 426.6), total table 840.1; objects [191, 242] (table [191.0, 242.0]) -> MATCH
+C seg_C_roi.log: nuclei 670.7148 s (table 670.7), cell 682.1560 s (table 682.2), total table 1352.9; objects [181, 228] (table [181.0, 228.0]) -> MATCH
+D seg_D_ds2.log: nuclei 140.7330 s (table 140.7), cell 141.3440 s (table 141.3), total table 282.0; objects [175, 201] (table [175.0, 201.0]) -> MATCH
+E seg_E_roi_ds2.log: nuclei 52.3573 s (table 52.4), cell 53.4393 s (table 53.4), total table 105.8; objects [176, 199] (table [176.0, 199.0]) -> MATCH
+F seg_F_trt_roi_ds2.log: nuclei 16.7985 s (table 16.8), cell 17.6762 s (table 17.7), total table 34.5; objects [176, 199] (table [176.0, 199.0]) -> MATCH
+G seg_G_trt_only.log: nuclei 233.8341 s (table 233.8), cell 242.7932 s (table 242.8), total table 476.6; objects [190, 242] (table [190.0, 242.0]) -> MATCH
+H seg_H_compile_roi_ds2.log: nuclei 76.0428 s (table 76.0), cell 53.3671 s (table 53.4), total table 129.4; objects [176, 199] (table [176.0, 199.0]) -> MATCH
+den_P_pytorch.log: preprocessing_total 85.60 s; first channel line -> end of preprocessing_total 82.42 s; log spans 85.7 s
+den_Q_bf16.log: preprocessing_total 62.74 s; first channel line -> end of preprocessing_total 61.49 s; log spans 62.8 s
+den_R_trt.log: preprocessing_total 30.29 s; first channel line -> end of preprocessing_total 29.11 s; log spans 30.3 s
+den_R_trt_firstbuild.log: preprocessing_total 59.50 s; first channel line -> end of preprocessing_total 58.22 s; log spans 59.5 s
+variant  inference_total_s  wall_s                                       notes
+      P               82.4    94.8               cold (first-run warmup incl.)
+     P2               61.7    64.6                       warm pytorch baseline
+      Q               61.5    66.9    bf16: no measurable gain for CP3 denoise
+      R               29.1    34.4 OPTIMAL; one-time engine build ~30s, cached
+segmentation rows: ALL MATCH
+results.csv in S10_BENCH: 1678 bytes, CR-stripped sha256 0fa215a052036e9f; committed results_august_2026.csv 0fa215a052036e9f
+
+=== performance run_all: legend_numbers.out
+PASS  S8 A-I: series CE 10 f, CE 40 f, TRIF 20 f  [['ce10', 'ce40', 'trif20']]
+PASS  S8 A-I: 33 plotted attempts of 46 source rows (27 complete, 2 incumbent, 4 limit)  [33 of 46; {'complete': 27, 'limit': 4, 'incumbent': 2}]
+PASS  S8 (README): largest completed TRIF point 14.196 Gvox/frame, 283.92 Gvox per movie  [14.196 Gvox/frame, 283.92 Gvox]
+PASS  S8 J/K: 2,400-2,464 objects per frame, five frames  [2400-2464, frames [np.int64(5)]]
+PASS  S8 L: four CPU threads run 155.3 Gvox/frame  [155.3]
+PASS  S8 L: 155,648 objects/frame  [155648]
+PASS  S8 L: tracked in 29.3 min  [29.3]
+PASS  S8 L: 3.77 GiB peak RSS  [3.77]
+PASS  S8 L: 1,001.1 Gvox/frame  [1001.1]
+PASS  S8 L: 1,003,200 objects/frame  [1003200.0]
+PASS  S8 L: 16 GiB slab budget  [16.0]
+PASS  S8 L: tracked in 240.4 min  [240.4]
+PASS  S8 L: 43.37 GiB peak RSS  [43.37]
+PASS  S8 L: 1.9 GiB of device memory (whole-device nvidia-smi peak; includes the idle baseline)  [peak 1956.0 MiB = 1.91 GiB (idle 383.0 MiB)]
+PASS  S8 L: 1,016,400 track identifiers  [1016400]
+PASS  S8 L: 308 tracks and 8 parent links per tile, both runs  [big155 308.0/8.0, tvox 308.0/8.0]
+PASS  S8 L: the 1 Tvox run matches its single tile tracked alone  [True]
+PASS  S8 M-O: five completed BFS points, 50,000 to 1,000,000 nuclei/frame  [[50000, 100000, 250000, 500000, 1000000]]
+PASS  S8 M-O: control of 125,000 nuclei in the same 4.27 Gvox volume as the 1,000,000 point  [125000 nuclei, 4.27414276 vs 4.27414276 Gvox]
+PASS  S8 M-O: HOCT at 50,000 objects/frame exceeded the 90% cap  [GPU limit (90% cap): torch OutOfMemoryError]
+PASS  S8 M-O: in the validation run without the cap HOCT exceeded the 47.8 GiB device (job5/summary.md; ladder.csv status says 'crash')  [summary: GPU limit (device): torch OutOfMemoryError [no cap: validation]; device peak 47.29 GiB]
+FAIL  S8 M-O: radius 3.5 um and 4.5% dividing per frame (syn50k; the 1M control is 7.0 um)  [radius_um 3.5, --div-rate 0.045 (attempts; crowded ones cancelled), realised 0.79% per object and frame (0.70-0.88%)]
+FAIL  S8 M-O: radius 3.5 um and 4.5% dividing per frame (syn100k; the 1M control is 7.0 um)  [radius_um 3.5, --div-rate 0.045 (attempts; crowded ones cancelled), realised 0.75% per object and frame (0.69-0.80%)]
+FAIL  S8 M-O: radius 3.5 um and 4.5% dividing per frame (syn250k; the 1M control is 7.0 um)  [radius_um 3.5, --div-rate 0.045 (attempts; crowded ones cancelled), realised 0.73% per object and frame (0.68-0.80%)]
+FAIL  S8 M-O: radius 3.5 um and 4.5% dividing per frame (syn500k; the 1M control is 7.0 um)  [radius_um 3.5, --div-rate 0.045 (attempts; crowded ones cancelled), realised 0.70% per object and frame (0.66-0.75%)]
+FAIL  S8 M-O: radius 3.5 um and 4.5% dividing per frame (syn1000k; the 1M control is 7.0 um)  [radius_um 3.5, --div-rate 0.045 (attempts; crowded ones cancelled), realised 0.70% per object and frame (0.67-0.74%)]
+FAIL  S8 M-O: radius 3.5 um and 4.5% dividing per frame (ctl1000k_r7; the 1M control is 7.0 um)  [radius_um 7.0, --div-rate 0.045 (attempts; crowded ones cancelled), realised 0.74% per object and frame (0.69-0.80%)]
+PASS  S8 M-O: exponents fit the five completed BFS points  [[{'metric': 's_per_frame', 'n': 5, 'b': 1.1098574439930582}, {'metric': 'peak_ram_gb', 'n': 5, 'b': 0.960737253947728}, {'metric': 'gpu_alloc_gb', 'n': 5, 'b': 0.3202896444779914}]]
+PASS  S8 P: every completed point has TRA, LNK, BIO(0), OP_CLB(0)  [True]
+PASS  S9: largest Windows run processes 353.522 input Gvox  [353.522]
+PASS  S9: and saves 103,044 nuclei  [103044]
+PASS  S9: rows nuclei ds2, nuclei full resolution, two-compartment  [['s1_ds1', 's1_ds2', 's3']]
+FAIL  S9: 78 audited attempts, 58 plot-eligible, 20 excluded  [79 / 59]
+PASS  S9: drawn points C0 11 (6 complete, 5 limit), OOC WSL 14, OOC Windows 4 (guide count)  [{('C0', 'complete'): 6, ('C0', 'limit'): 5, ('OOC', 'complete'): 14, ('OOC_WIN', 'complete'): 4}]
+PASS  S10 A/B: 197 x 810 x 803 voxels  [197x810x803]
+PASS  Fig 1D (same table): 28.4-fold, A / F inference  [28.4]
+PASS  Fig 1D (same table): 3.18-fold, E / F (matched ROI/downsampling)  [3.18]
+PASS  S10 C: cache replay (and the same saved engine) gives identical arrays  [18 comparisons, changed voxels 0]
+PASS  S10 C: segmentation frames contain 1, 1 and 3 instances  [{1: [np.float64(1.0)], 2: [np.float64(1.0)], 3: [np.float64(3.0)]}]
+PASS  S10 C: three frames  [[np.int64(1), np.int64(2), np.int64(3)]]
+33/40 legend numbers confirmed
+
+=== performance run_all: verify_sources.out
+reading sources under /mnt/d/BFS_tracking_figure from <TRACKING_FIGURE>
+Traceback (most recent call last):
+  File "<BFS checkout>/reproducibility/performance/verification/verify_sources.py", line 143, in <module>
+    sys.exit(main(*sys.argv[1:]))
+             ~~~~^^^^^^^^^^^^^^^
+  File "<BFS checkout>/reproducibility/performance/verification/verify_sources.py", line 70, in main
+    if sha(copy) == entry["sha256"] and copy.stat().st_size == entry["bytes"]:
+       ~~~^^^^^^
+  File "<BFS checkout>/reproducibility/performance/verification/verify_sources.py", line 45, in sha
+    with open(path, "rb") as f:
+         ~~~~^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '<FIGREPO>/data/performance_scaling_2026-10-05/raw/tracking/README.md'
+
+=== performance run_all: existing_checks.out
+pytest tests/test_performance_scaling.py:
+..........                                                               [100%]
+10 passed in 0.91s
+scripts/verify_segmentation_scaling_reproduction.py (compares with reviews/performance-scaling-2026-10-05):
+cp: cannot stat 'docs/segmentation-scaling-reproduction.json': No such file or directory
+<FIGREPO>/.venv/bin/python3: can't open file '<FIGREPO>/scripts/verify_segmentation_scaling_reproduction.py': [Errno 2] No such file or directory
+exit 2
+review copy vs rebuilt S9 page and tables:
+sha256sum: reviews/performance-scaling-2026-10-05/segmentation_scaling.pdf: No such file or directory
+  segmentation_scaling.pdf review  rebuilt 283371c716bed2fe
+sha256sum: reviews/performance-scaling-2026-10-05/segmentation_scaling_companion.pdf: No such file or directory
+  segmentation_scaling_companion.pdf review  rebuilt cd4c123706114540
+sha256sum: reviews/performance-scaling-2026-10-05/segmentation_points_audited.csv: No such file or directory
+  segmentation_points_audited.csv review  rebuilt 651e00dc8a89cf2e
+sha256sum: reviews/performance-scaling-2026-10-05/native_windows_points.csv: No such file or directory
+  native_windows_points.csv review  rebuilt 0e27569c241e8784
+grep: reviews/performance-scaling-2026-10-05/segmentation_scaling_exponents.csv: No such file or directory
+  exponents: DIFFER beyond the F3/F5 rows
+git log of the review PDF and of scaling_panels.py:
+  1274abb 2026-11-16 feat: figure code, data and annotations for the BFS2 manuscript

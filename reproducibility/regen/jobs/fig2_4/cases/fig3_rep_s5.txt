@@ -1,0 +1,33 @@
+A F3-H-S00
+B F3-H-S00
+C F3-H-S00
+A F3-H-S17
+B F3-H-S17
+C F3-H-S17
+A F3-H-S13
+B F3-H-S13
+C F3-H-S13
+A F3-H-S07
+B F3-H-S07
+C F3-H-S07
+A F3-L-S00
+B F3-L-S00
+C F3-L-S00
+A F3-L-S08
+B F3-L-S08
+C F3-L-S08
+A F3-L-S12
+B F3-L-S12
+C F3-L-S12
+A F3-L-S18
+B F3-L-S18
+C F3-L-S18
+shift F3-H-S00
+shift F3-H-S17
+shift F3-H-S13
+shift F3-H-S07
+shift F3-L-S00
+shift F3-L-S08
+shift F3-L-S12
+shift F3-L-S18 cpsam_raw,cpsam_restored,cpsam_v2_raw,cpsam_v2_restored
+shift F3-L-S18 cpdino_raw,cpdino_restored,cpdino-vitb_raw,cpdino-vitb_restored

@@ -1,0 +1,4 @@
+# params CSV	file list	stages	what (validated by ../../common/tune_analyze_pins.sh; output in tune_analyze.out)
+panel_b/processing_parameters_20260624_163345.csv	panel_b/file_list_20260624_163324.csv	preprocess	Panel B: preprocessing of the low-irradiance Figure 2 acquisition (run_20260624_163345_98844736)
+panel_c/processing_parameters_backup_pre_segmeasure_175354.csv	panel_c/file_list_20260325_181524_cloud_nd2path.csv	segment	Panel C: S0/S8 segmentation (2026-08-09; best available CSV, not the run's own)
+panel_c/processing_parameters_20260825_073725.csv	panel_c/file_list_20260325_181524_cloud_nd2path.csv	features,classify	Panel C: features and classification (run_20260825_073725_bee206bd, run_20260825_075550_1a932f34)

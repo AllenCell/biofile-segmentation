@@ -1,0 +1,17 @@
+track_id,annotation_class,case_id,first_timepoint,last_timepoint,removed_records,notes,exclusion_scope
+204,apoptotic_debris,T151:unlinked204,151,155,4,,Complete reviewed later-start noncell track
+205,bead,T154:unlinked205,154,159,5,,Complete reviewed later-start noncell track
+273,bead,T185:unlinked273,185,187,3,,Complete reviewed later-start noncell track
+320,apoptotic_debris,T199:unlinked320,199,201,3,,Complete reviewed later-start noncell track
+331,bead,T202:unlinked331,202,204,3,,Complete reviewed later-start noncell track
+336,apoptotic_debris,T205:unlinked336,205,224,16,,Complete reviewed later-start noncell track
+355,bead,T214:unlinked355,214,216,3,,Complete reviewed later-start noncell track
+360,apoptotic_debris,T217:unlinked360,217,221,4,,Complete reviewed later-start noncell track
+368,bead,T220:unlinked368,220,230,9,,Complete reviewed later-start noncell track
+403,apoptotic_debris,T227:unlinked403,227,229,3,,Complete reviewed later-start noncell track
+414,bead,T231:unlinked414,231,234,4,,Complete reviewed later-start noncell track
+507,bead,T232:unlinked507,232,236,5,,Complete reviewed later-start noncell track
+419,bead,T233:unlinked419,233,289,49,,Complete reviewed later-start noncell track
+431,bead,T241:unlinked431,241,268,26,,Complete reviewed later-start noncell track
+452,bead,T258:unlinked452,258,265,8,,Complete reviewed later-start noncell track
+500,bead,T295:unlinked500,295,299,5,,Complete reviewed later-start noncell track

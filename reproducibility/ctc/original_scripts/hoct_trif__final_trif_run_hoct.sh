@@ -1,0 +1,2 @@
+cd /tmp/claude-1000/-mnt-c-dev-BFS-main-local-github-runners-BFS/64defd66-1c75-437b-8ba4-c01798ac8fa9/scratchpad/wt_port780
+for s in 01 02; do CUDA_VISIBLE_DEVICES=1 timeout 14400 python scripts/benchmark_ctc_tracking.py run --ctc-root /mnt/d/BFS_tracking_figure/CTC/dev --out /mnt/d/BFS_tracking_figure/final_trif/hoct_run --methods hoct --datasets Fluo-N3DL-TRIF --sequences $s --scale 0.38 0.38 0.38 --hoct-cmd "/home/derekt/miniforge3/envs/hoct/bin/python /mnt/f/BFS_tracking_figure/tools/hoct_cuda_first.py" || echo "FAIL hoct $s"; done; echo HOCT_DONE

@@ -1,0 +1,815 @@
+Parameter,Value,Stage,Description
+bead_path,,io,Path to bead calibration stack for the channel-alignment affine (blank = no alignment)
+bf_channel_index,,io,Brightfield channel index for label-free prediction (set in Load Data)
+br_path,,io,Path to black reference file
+ch0_name,,io,Channel 0 name
+ch1_name,,io,Channel 1 name
+ch2_name,,io,Channel 2 name
+ch3_name,,io,Channel 3 name
+channel_count,0,io,Number of channels in raw data
+channel_name_map,,io,JSON blob mapping channel index -> name (used for BR channel matching)
+channels_to_process,0,io,Channels to process (comma-separated or 'all')
+csv_filepath,,io,Path to the input CSV-of-paths selected on the Pipeline tab (mirrors file_list_csv)
+cyto_channel_index,1,io,Cytoplasm channel index (set in Load Data)
+file_list_csv,,io,Path to file list CSV for multi-file mode
+input_mode,Single Path,io,Input mode: Single Path or CSV File of Paths
+nuclei_channel_index,0,io,Nuclei channel index (set in Load Data)
+nuclei_channel_index_secondary,-1,io,Second nuclei channel index for dual H2B experiments (-1 = disabled)
+project_root,,io,Root folder for outputs
+raw,,io,Path to raw image file or directory
+scene,,io,"Scene selection (name, index, range, or 'all')"
+tiff_filename_regex,,io,Custom regex for TIFF filename parsing (empty = use named_groups_STC preset)
+tiff_scene_layout,auto,io,"TIFF-folder scene layout: auto, single_scene, flat_multi_scene, subdir_per_scene"
+tp_range,,io,"Timepoint range (e.g., '1-10' or '5')"
+anisotropy_ratio,,metadata,Z/XY anisotropy ratio
+frame_interval_min,5,metadata,Minutes per frame (time axis for exports/metrics; blank = label frames by index)
+pixel_size_xy,,metadata,XY pixel size in micrometers (alias for voxel_xy_um)
+voxel_xy_um,0.26,metadata,XY pixel size in micrometers
+voxel_xy_um_from_file,,metadata,XY pixel size last copied from image metadata ('unknown' = the data reported none). Bookkeeping: voxel_xy_um differing from it is a user override that file metadata never replaces. Blank = not yet recorded.
+voxel_z_um,2.0,metadata,Z step size in micrometers
+voxel_z_um_from_file,,metadata,Z step last copied from image metadata ('unknown' = the data reported none). Bookkeeping: voxel_z_um differing from it is a user override that file metadata never replaces. Blank = not yet recorded.
+crop_apply_br,True,load_data,Apply BR subtraction before ROI detection
+crop_enabled,True,load_data,Enable 3D bounding box cropping
+crop_min_component_pct,30.0,load_data,Minimum component percentage for crop ROI
+crop_min_roi_x,256,load_data,3D crop: minimum ROI width in X voxels
+crop_min_roi_y,256,load_data,3D crop: minimum ROI height in Y voxels
+crop_min_roi_z,10,load_data,3D crop: minimum ROI depth in Z voxels
+crop_percentage,115,load_data,"Crop percentage (5-200%, >100% pads ROI)"
+crop_remove_zero_padding,False,load_data,Remove zero-padded borders
+crop_roi_channel,0,load_data,Channel for ROI detection
+crop_save_outputs,False,load_data,Save ROI visualization and histogram stats to LoadData folder
+crop_threshold_manual,100,load_data,Manual threshold for crop ROI detection
+crop_threshold_mode,percentile,load_data,"Crop threshold mode: percentile, manual"
+crop_threshold_percentile,95.0,load_data,Percentile threshold for crop ROI detection
+crop_timepoint,0,load_data,Timepoint for crop calculation
+crop_use_gpu,True,load_data,Use GPU for crop calculation
+crop_use_label_free,False,load_data,Use label-free prediction for crop ROI detection
+crop_use_specific_timepoint,False,load_data,Use specific timepoint for crop
+crop_x_max,,load_data,Crop X maximum
+crop_x_min,,load_data,Crop X minimum
+crop_xy_mip_close_iter,10,load_data,XY-crop detection: binary_closing iterations to consolidate the fragmented membrane MIP mask into a solid tissue region before taking its largest-connected-component bbox. Larger = fills bigger gaps in the membrane network.
+crop_xy_mip_open_iter,3,load_data,XY-crop detection: binary_opening iterations to drop isolated scatter specks from the membrane MIP mask before the largest-connected-component bbox. Larger = removes bigger specks (raise if peripheral scatter still inflates the XY box).
+crop_xy_mip_stretch_pct,98.5,load_data,XY-crop detection: high percentile for contrast-stretching the ROI-channel Z-MIP before a low Otsu threshold finds the tissue edge. A LOW value (98-99) blows out the brightest few % of pixels so the DIM membrane edge survives — missing dim edge signal (cropping into tissue) is worse than saturating hot pixels. Robust to granular out-of-focus scatter that makes a raw percentile/robust threshold blow the XY box up to the full frame.
+crop_xy_only,False,load_data,Crop XY only
+crop_y_max,,load_data,Crop Y maximum
+crop_y_min,,load_data,Crop Y minimum
+crop_z_detect_channels,,load_data,Comma-separated channel indices for Z-extent detection
+crop_z_max,,load_data,Crop Z maximum
+crop_z_min,,load_data,Crop Z minimum
+crop_z_obj_count,True,load_data,"3D-bbox Z-extent from a per-slice OBJECT count instead of a pixel fraction: count compact bright connected components per slice and set the Z end at the last slice with any. Robust to autofluorescence / out-of-focus scatter, which stays above the noise floor well past the objects (fooling a pixel-fraction) but forms no compact objects. Computed on the original volumes before the BR rescale. GPU-accelerated (batched in-slice connected components)."
+crop_z_obj_max_area,4000,load_data,Only used when crop_z_obj_count=True: maximum connected-component area (px) to count as an object. Excludes very large diffuse blobs. Raise if objects are larger at your resolution.
+crop_z_obj_min_area,30,load_data,Only used when crop_z_obj_count=True: minimum connected-component area (px) to count as a nucleus/membrane object. Excludes single-pixel noise specks. Lower to keep dimmer/smaller boundary objects.
+crop_z_obj_min_count,1,load_data,Only used when crop_z_obj_count=True: minimum number of compact objects a slice must have to be inside the Z-extent. 1 = most inclusive (stop at the last slice with any object).
+crop_z_obj_min_count_frac,0.10,load_data,"Only used when crop_z_obj_count=True: a slice must also reach this fraction of the PEAK per-slice object count to be inside the Z-extent. Scales the floor to how dense the sample is, so a stack whose empty planes still yield a stray object or two does not extend the Z range to the full stack. 0 disables (crop_z_obj_min_count alone)."
+crop_z_obj_pad,4,load_data,"Only used when crop_z_obj_count=True: extend the object-count Z bounds by this many slices on each side (clamped to the stack). A small generous margin so dim boundary slices just past the last countable object are kept (bias toward more slices, never crop too early)."
+crop_z_scatter_fallback,True,load_data,"Only used when crop_z_obj_count=True: when the object-count Z-extent covers the WHOLE stack (no boundary found), trim the stack ends where the object count still sees objects but no nucleus-scale band-pass blob (DoG, thresholded per slice against its own noise) persists across 3 slices inside the XY box. Granular-scatter plates (e.g. 3500008806) make the far side's out-of-focus glow break into thousands of compact noise objects on every slice, which the object count cannot tell from nuclei. Only a run of >= crop_z_scatter_min_trim such end slices is trimmed; extents that already end inside the stack, and XY-only crops, are never changed."
+crop_z_scatter_min_trim,10,load_data,"Only used by crop_z_scatter_fallback: the fewest contiguous end slices it may trim. A slice is trimmable only when the object count calls it occupied but it holds no band-pass blob persisting across 3 slices; a shorter run is left alone, so sparse real tissue at the stack ends is never shaved off."
+debug_auto_reload,False,debug,Auto-reload previous settings on startup
+debug_filelist_csv_path,,debug,Path to filelist CSV to auto-load
+debug_params_csv_path,,debug,Path to processing_parameters.csv to auto-load
+blackref_channels,all,preprocessing,Channels to correct (comma-separated or 'all')
+blackref_compression,zlib,preprocessing,Black reference: TIFF compression codec
+blackref_compresslevel,6,preprocessing,Black reference: TIFF compression level
+blackref_enabled,True,preprocessing,Enable black reference correction
+blackref_glob,*.tif*,preprocessing,Black reference: filename glob for input frames
+blackref_mode,offset,preprocessing,Mode: offset or image
+blackref_nd2_pattern,*_BR*,preprocessing,BR file glob pattern
+blackref_pixel_offset,100,preprocessing,Fixed pixel offset value
+blackref_qc_per_position,False,preprocessing,"BR QC scope: False = one set per BR file (default), True = one set per position (shows each position's own crop / fixed-pattern noise). Only applies when blackref_save_projections is on."
+blackref_save_projections,False,preprocessing,"Save BR QC outputs (median projection, column-profile TIFF/MP4, sensor metrics). Written once per BR file, not per image."
+blackref_skip_if_exists,True,preprocessing,Skip if output exists
+cpu_workers,8,preprocessing,CPU workers for black ref/z-attenuation
+dataset_modality,auto,preprocessing,"Dataset modality: auto | epifluorescence | lattice_lightsheet. 'auto' detects lattice lightsheet from voxel isotropy (a deskewed LLS volume is near-isotropic, voxel_z/voxel_xy <= 1.5; a confocal/epi stack is ~3x anisotropic). LLS enables the oblique beam-axis attenuation correction and its XZ/YZ MIP QC page. Auto-detection warns rather than falling back silently when the voxel sizes are unset."
+debug_mode_preproc,False,preprocessing,Enable debug mode for preprocessing
+gpu_auto_tune,True,preprocessing,Auto-tune GPU slots per device
+gpu_device,0,preprocessing,Primary GPU device ID
+gpu_devices,auto,preprocessing,"GPU device IDs (comma-separated, or 'auto' for all)"
+gpu_slots_per_device,1,preprocessing,Max concurrent GPU tasks per device
+gpu_workers,2,preprocessing,GPU workers for denoising
+intensity_sample_count,5,preprocessing,Timepoints to sample for intensity analysis
+io_workers,4,preprocessing,I/O workers for downloads/file operations (optimal: 4 for ND2)
+label_free_backend,tensorrt,preprocessing,"Label-free inference backend (pytorch or tensorrt). tensorrt uses an engine only after it matches PyTorch in a post-build check, and runs on PyTorch when TensorRT, CUDA or a verified engine is unavailable"
+label_free_enabled,False,preprocessing,Enable label-free prediction from brightfield
+label_free_model_dir,models/labelfree,preprocessing,Directory containing label-free model subdirectories
+lf_cell_channel_index,,preprocessing,Virtual channel index for label-free cell (auto-set)
+lf_cell_ckpt_path,,preprocessing,Full path to cell label-free model checkpoint (for provenance)
+lf_ch0_out_max,1.0,preprocessing,Label-free nuclei (ch0) output float max threshold
+lf_ch0_out_min,0.0,preprocessing,Label-free nuclei (ch0) output float min threshold
+lf_ch1_out_max,1.0,preprocessing,Label-free cell (ch1) output float max threshold
+lf_ch1_out_min,0.0,preprocessing,Label-free cell (ch1) output float min threshold
+lf_model_variant,,preprocessing,"Label-free model variant name (e.g., Nikon_40x_WI_case0)"
+lf_model_variant_path,,preprocessing,Full resolved path to label-free model variant directory (for provenance)
+lf_models_to_run,both,preprocessing,"Which label-free compartments to run: both, nuclei, or cell"
+lf_nuclei_channel_index,,preprocessing,Virtual channel index for label-free nuclei (auto-set)
+lf_nuclei_ckpt_path,,preprocessing,Full path to nuclei label-free model checkpoint (for provenance)
+lf_overlap,0.25,preprocessing,"Sliding window overlap ratio (0.0-0.5, higher = better stitching, slower)"
+lf_rescale_mode,dynamic,preprocessing,Label-free rescaling method: dynamic (percentile) or constant (user-set thresholds)
+lf_roi_size,,preprocessing,"Label-free inference patch size (e.g., 32,256,256). Empty = use model config default."
+lf_sw_batch_size,4,preprocessing,"Sliding window batch size for label-free inference (higher = faster TRT, more VRAM)"
+merged_nuclei_channel_index,,preprocessing,Synthetic merged nuclei channel index written by preprocessing (dual nuclei mode)
+nuclei_merge_enabled,False,preprocessing,Merge two nuclei channels into a synthetic channel after preprocessing
+nuclei_merge_method,sum,preprocessing,Method to merge nuclei channels: sum | max | mean
+parallel_scenes,4,preprocessing,Scenes to process in parallel per stage (higher = more memory)
+raw_skip_if_exists,True,preprocessing,Skip raw extraction if exists
+save_raw,False,preprocessing,Save raw TIFFs
+zatt_apply_gain,True,preprocessing,Apply gain correction
+zatt_boost_only_t,auto,preprocessing,"Boost only along time: True | False | auto (auto -> True for falling stats, False for rising)"
+zatt_boost_only_z,True,preprocessing,Boost only Z (not time)
+zatt_channels,all,preprocessing,Channels to correct (comma-separated or 'all')
+zatt_debris_area_max,60,preprocessing,"Only used when zatt_debris_mask=True: maximum connected-component area (pixels, at processing resolution) for a bright object to be treated as apoptotic/mitotic and masked. Compact blobs (<= this) are apoptotic bodies / mitotic figures; larger bright components are interphase nuclei and are kept. Raise if apoptotic objects are larger at your resolution; lower to be more conservative."
+zatt_debris_area_max_um2,20.0,preprocessing,"Debris-mask max object area in um^2 (magnification-adaptive; converted to pixels via voxel_xy_um). Bright compact objects at or below this area are treated as debris - apoptotic bodies, mitotic figures, calibration beads - and excluded from the per-slice signal the z-attenuation exp fit is built on; larger bright components are interphase nuclei and are kept. Matches the denoise self-calibration knob (selfcal_area_max_um2). Supersedes the pixel-valued zatt_debris_area_max, which is only used when voxel_xy_um is unknown: 60 px is 1.26 um^2 at 0.145 um voxels, far too small to catch beads."
+zatt_debris_bright_k,2.0,preprocessing,"Only used when zatt_debris_mask=True: bright-pixel threshold for apoptotic/mitotic detection = bg + zatt_debris_bright_k * (p90 - bg), where p90 is the interphase-robust bright-nucleus anchor (the sparse apoptotic fraction can't move it). Lower to catch dimmer outliers (risks interphase); raise to only catch the brightest."
+zatt_debris_clamp_fit_end,True,preprocessing,"Clamp z_fit_end to the deepest slice that still carries non-debris signal. A manual/LLS nuclei range and zatt_trust_crop_extent both bypass the object-extent detector; when the crop's own object counter counted debris (beads pass its area window), the trusted extent runs past the last nucleus and the exp fit extrapolates a large gain onto bead-and-noise planes. Applies only to those authoritative extents (nuclei range, manual or trusted-crop z_fit_end), never to the auto-detected one. A no-op when the trusted extent was correct."
+zatt_debris_clamp_frac,0.1,preprocessing,"Only used when zatt_debris_clamp_fit_end=True: the debris-masked signal must stay above this fraction of its peak for a slice to count as containing objects. Raise to cut the fit back further, lower to keep more dim slices."
+zatt_debris_mask,True,preprocessing,"Mask compact bright apoptotic/mitotic objects from the per-slice signal used for the z-attenuation exp fit. Apoptotic bodies / mitotic figures are small, very-bright condensed blobs that inflate a slice's p99.5 signal where they sit, tilting the gain fit (deep slices, where interphase signal is dim, are hit hardest -> the fit tail flattens -> deep gain drops -> the top of the stack is under-boosted/too dim). They overlap bright interphase nuclei in intensity but are morphologically compact. When True, per slice: threshold bright pixels at bg + zatt_debris_bright_k*(p90-bg), label connected components, drop those with area <= zatt_debris_area_max (compact), and compute the signal on the rest. Nuclei-specific (membrane channels have no such outliers)."
+zatt_enabled,False,preprocessing,Enable z-attenuation correction
+zatt_gain_taper,True,preprocessing,Positional boundary taper: ease the z-gain to 1 over the last zatt_gain_taper_width slices below z_fit_end so there is no hard seam. Unlike a signal-level taper it never reduces gain inside the object range — dim object slices keep full normalization.
+zatt_gain_taper_width,4,preprocessing,Number of z-slices below z_fit_end over which the gain is eased to 1 (0 = hard cut at the boundary). Keep small so full gain is preserved through the object range.
+zatt_gpu_slots,auto,preprocessing,"Concurrent volumes per GPU for the z-attenuation APPLY step. 'auto' sizes it from free VRAM, which is conservative and commonly lands on 1 slot/device (2 concurrent files on a 2-GPU box) regardless of cpu_workers - cpu_workers governs the CPU prepass, not this. Set an integer to force more concurrency when VRAM allows; too high will OOM the apply step."
+zatt_input_source,auto,preprocessing,"Z-attenuation input source override: auto, raw, blackref_corrected, denoised, custom"
+zatt_lattice_n_t_bins,64,preprocessing,Number of bins along the oblique beam axis for LLS attenuation profile
+zatt_lattice_sheet_angle_deg,30.0,preprocessing,"Lattice light-sheet angle measured from the COVERSLIP PLANE, in degrees (typical LLS: 30-32.45). Only used when dataset_modality resolves to lattice_lightsheet. This is the optical geometry and it is what decides the oblique beam axis: dx/dz = 1/tan(angle), scaled by voxel_z/voxel_xy for index space, so 30 deg on isotropic voxels gives |m|=1.73 (60 deg from the z axis). The bright-voxel-centroid tilt estimator tracks the SPECIMEN rather than the beam, so it is used only to pick the direction and is rescaled to this magnitude - with a warning - when the two disagree by more than 15 deg."
+zatt_max_gain,10.0,preprocessing,Maximum allowed gain factor
+zatt_nuclei_hi_frac,0.5,preprocessing,Threshold fraction of max per-z hi for auto nuclei range detection
+zatt_nuclei_z_hi,,preprocessing,Manual upper z bound for nuclei range (blank = auto)
+zatt_nuclei_z_lo,,preprocessing,Manual lower z bound for nuclei range (blank = auto)
+zatt_nuclei_zrange_auto,True,preprocessing,"Lattice-lightsheet only: auto-detect bright-nuclei z range to restrict the z exp fit (keeps the dim background slabs outside the wedge from flattening the fit). Ignored for epifluorescence, which fits/applies the exp across the full stack so the gain stays a continuous monotonic inverse of the depth decay."
+zatt_occ_floor,0.01,preprocessing,"Minimum above-noise pixel fraction (1% = fraction of a slice above the object-noise threshold) for a slice to still count as containing objects. z_fit_end is the deepest slice above this floor; higher cuts z_fit_end lower (at the object thin-out), lower runs z_fit_end to the top of the stack and boosts empty/dim top slices. Robust to a single small/dim nucleus (which barely moves a percentile), so full gain is kept through dim object slices and only the truly empty top is cut."
+zatt_occ_k,4.0,preprocessing,"Occupancy object threshold = global_bg + zatt_occ_k * global_noise. Pixels above this count as object. Lower to include dimmer objects (deeper z_fit_end), raise to require brighter objects."
+zatt_prepass_fast,True,preprocessing,Fast prepass mode
+zatt_regenerate_plots_only,False,preprocessing,Only regenerate diagnostic plots without reprocessing
+zatt_save_fits,True,preprocessing,Save fit data
+zatt_save_plots,True,preprocessing,Save diagnostic plots
+zatt_save_z_fits,True,preprocessing,Save Z fit data separately
+zatt_skip_if_exists,True,preprocessing,Skip if output exists
+zatt_snr_end,0.30,preprocessing,"Only used when zatt_z_fit_end_auto='snr': z_fit_end SNR floor. Fraction of per-volume peak SNR when zatt_snr_relative=True (default), else absolute."
+zatt_snr_relative,True,preprocessing,"Only used when zatt_z_fit_end_auto='snr': interpret zatt_snr_end as a fraction of per-volume peak SNR (real data never reaches SNR~0 at the out-of-focus top, so an absolute floor never fires). Set False for an absolute SNR."
+zatt_stream_write,True,preprocessing,Stream write output
+zatt_target_percentile,99.0,preprocessing,Target percentile for normalization
+zatt_time_auto_exp_margin,0.98,preprocessing,Auto-exposure margin (0.98 = exp must be 2% better)
+zatt_time_edge_trim,3,preprocessing,Trim edge timepoints
+zatt_time_fit_auto,max,preprocessing,Time exp fit window: max -> fit on decay tail from smoothed peak; none -> full series
+zatt_time_hi_pct,75.0,preprocessing,"Signal percentile used for the TIME (photobleaching) curve only; the z-axis fit keeps zatt q_hi (99.5). A proliferating culture puts its cell-cycle variation at the TOP of the intensity distribution - H2B roughly doubles from G1 to G2 as DNA replicates, and condensed mitotic chromatin is 2-4x an interphase nucleus - so p99.5 tracks cycle phase as much as bleaching. A lower quantile follows the G1/interphase population and leaves a cleaner decay for the fit. Raise toward 99.5 to recover the old behaviour."
+zatt_time_model,auto,preprocessing,"Time model: auto, exp, ma, none"
+zatt_time_window,7,preprocessing,Moving average window
+zatt_trust_crop_extent,True,preprocessing,"When the input's Z was object-count 3D-bbox cropped (crop_enabled=True, not crop_xy_only, crop_z_obj_count=True), the cropped Z already IS the object extent (the crop trims to the last slice with a compact object + crop_z_obj_pad). Trust it: fit and boost the z-gain across the FULL cropped stack instead of re-detecting z_fit_end via occupancy. The two detectors disagree — a few dim nuclei near the top cover <1% of the frame area, so occupancy (an areal fraction) truncates z_fit_end early even though the crop's compact-object count kept those slices — which left the dim top uncorrected and inflated the target over the truncated bright band (~1.5x over-boost of the lower band). Only affects object-count Z-cropped, non-LLS inputs without a manual z_fit_end/nuclei-range override; set False to always re-detect z_fit_end."
+zatt_use_gpu,True,preprocessing,Use GPU acceleration
+zatt_xy_stride,16,preprocessing,XY stride for sampling
+zatt_z_boost_min_auto,fit_start,preprocessing,"Z boost min detection: none, max_hi, max_stat, fit_start"
+zatt_z_chunk,32,preprocessing,Z chunking for processing
+zatt_z_fit_auto,max_hi,preprocessing,"Z fit detection: none, max_hi, max_stat"
+zatt_z_fit_end_auto,occupancy,preprocessing,"How to find z_fit_end, the object z-extent above which the exp fit stops and the gain is pinned to 1 (so the out-of-focus slices above the objects are not boosted, which amplifies the noise floor). 'occupancy' (recommended) = deepest slice with enough above-noise pixels; 'snr' = SNR floor; 'frac' = fraction-of-peak signal; 'none' = disable."
+zatt_z_model,exp,preprocessing,"Z model: exp, ma, none"
+align_crop_siblings,True,denoise,"Propagate the bead-aligned edge-crop to the other preprocessing outputs (Raw, BROffsetCorrected, AttenuationCorrected, LabelFree, ... with whatever crop suffix is in use) so every preprocessing output shares the same Z/XY dims. Crop-only (intermediates are not re-warped)."
+align_edge_crop,True,denoise,Crop all channels to their common valid FOV after warping (no zero rim)
+align_enabled,False,denoise,Apply bead channel alignment (moving FL -> reference/brightfield) after denoise
+align_interp_order,1,denoise,Interpolation order for the channel-alignment warp (1 = linear)
+align_ref_camera_channels,,denoise,"Channel names (comma-separated, as they appear in the image metadata) sharing the reference camera. These are never warped — they are co-registered by construction. Blank = auto-derive from the channel-role table (brightfield + nuclei)."
+align_ref_channel,,denoise,"Which reference-camera channel is the fixed volume every moving channel is registered against. Must be a fluorescence channel (beads are bright point sources there; in brightfield they are rings the fit would chase). Blank = auto-derive (nuclei, else brightfield)."
+align_transform_kind,affine,denoise,"Transform model fit from the bead stack: affine (default; full 3D, also corrects rotation/scale/shear) or translation (rigid only). Affine on per-scene cropped stacks is rebased by each scene's crop origin."
+align_transform_path,configs/channel_alignment.json,denoise,Per-barcode channel-alignment transforms JSON (relative to project root)
+const_ch0_out_max,1.0,denoise,Ch0 float threshold: maps to 65535
+const_ch0_out_min,0.0,denoise,Ch0 float threshold: values below become 0
+const_ch0_raw_max,3200,denoise,"Ch0 input raw max for [0,1] scaling"
+const_ch1_out_max,1.0,denoise,Ch1 float threshold: maps to 65535
+const_ch1_out_min,0.0,denoise,Ch1 float threshold: values below become 0
+const_ch1_raw_max,2000,denoise,"Ch1 input raw max for [0,1] scaling"
+const_ch2_out_max,1.0,denoise,Ch2 float threshold: maps to 65535
+const_ch2_out_min,0.0,denoise,Ch2 float threshold: values below become 0
+const_ch2_raw_max,2000,denoise,"Ch2 input raw max for [0,1] scaling"
+const_ch3_out_max,1.0,denoise,Ch3 float threshold: maps to 65535
+const_ch3_out_min,0.0,denoise,Ch3 float threshold: values below become 0
+const_ch3_raw_max,2000,denoise,"Ch3 input raw max for [0,1] scaling"
+cp3_env_name,bfs2-cp3,denoise,Environment name for CP3
+cp3_env_path,,denoise,Path to venv/uv environment (if not using conda)
+cp3_env_type,venv,denoise,"Environment type: conda, uv, or venv"
+cp3_python,/home/derekt/miniforge3/envs/bfs2-cp3/bin/python,denoise,Cellpose 3 Python executable path (takes priority)
+denoise_channels,0,denoise,Channels to denoise
+denoise_compile_model,False,denoise,Use torch.compile for the denoise net
+denoise_compression,zstd,denoise,"TIFF compression codec for denoised output: zstd, zlib, none"
+denoise_cuda_visible_devices,0,denoise,Denoise subprocess CUDA_VISIBLE_DEVICES override (empty = derive from gpu_device)
+denoise_cudnn_benchmark,true,denoise,"Enable cuDNN benchmark autotune (one-time cost, faster subsequent inference)"
+denoise_dynamic_baseline,none,denoise,"Dynamic denoise recast baseline: none (per-stack dynamic recast), selfcal (scene selfcal recast) or constant (the const_ch recast, e.g. from the cross-project profile); drift from the scene's first timepoint is bounded and smoothed"
+denoise_dynamic_max_adjust,0.1,denoise,"Dynamic baseline: largest per-timepoint drift correction, as a fraction of the baseline recast (scale and black point)"
+denoise_dynamic_smoothing,0.3,denoise,Dynamic baseline: EMA weight of each new timepoint's drift (1 = no smoothing)
+denoise_enabled,True,denoise,Run CP3 denoising
+denoise_eval_mode,3d,denoise,Evaluation mode: slice or 3d
+denoise_force_device_sharding,true,denoise,Use single subprocess with fair slot queue across GPUs
+denoise_gpu_tiler,False,denoise,Run Cellpose tiling/averaging on the GPU instead of per-plane in NumPy (same output; lifts the GIL ceiling on gpu_slots scaling)
+denoise_input_path,,denoise,Custom input path (used when input_source=custom)
+denoise_input_source,raw,denoise,"Input source: raw, blackref_corrected, zatt_corrected, custom"
+denoise_max_inflight,0,denoise,Max in-flight GPU tasks (0 = auto: gpu_slots + 2)
+denoise_max_runtime_s,0,denoise,Denoise watchdog: kill a shard after this many seconds (0 = no limit)
+denoise_method,constant,denoise,"Rescaling method: selfcal, dynamic, constant (selfcal: per-position recast computed in one pass and held across timepoints)"
+denoise_model,denoise_cyto3,denoise,"Cellpose 3 restoration model: `denoise_`, `deblur_` or `oneclick_` (trained on every degradation: noise, blur and downsampling) followed by `cyto3`, `cyto2` or `nuclei`, and for cyto2/nuclei the `per_`/`seg_`/`rec_` loss variants (e.g. `deblur_nuclei`, `denoise_per_nuclei`); also `upsample_cyto3` and `upsample_nuclei`"
+denoise_norm,percentile,denoise,"Normalization: none, minmax, percentile"
+denoise_p_high,99.0,denoise,Upper percentile
+denoise_p_low,1.0,denoise,Lower percentile
+denoise_profile_anchor,percentile,denoise,Cross-project denoise profile signal anchor: percentile (high percentile of foreground) or control (the same percentile over denoise_profile_control_scenes only)
+denoise_profile_anchor_pct,99.0,denoise,Cross-project denoise profile: percentile of the debris-masked foreground used as the signal anchor
+denoise_profile_control_scenes,,denoise,Cross-project denoise profile: this project's control scene indices (control wells) for anchor=control
+denoise_profile_json,,denoise,"Cross-project denoise profile: the shared JSON the last profile wrote (every plate's statistics, the reference, sampled scenes/timepoints, code version)"
+denoise_profile_project_roots,,denoise,"Cross-project denoise profile: project roots for scope=projects, separated by ';' (plates from different scopes or days that feed one classifier)"
+denoise_profile_reference,,denoise,"Cross-project denoise profile reference: a project root (designated reference plate), 'median' (median of plates), or empty for this project"
+denoise_profile_scenes,,denoise,"Cross-project denoise profile: scene indices for scope=scenes, e.g. 0-11 or 0,3,5"
+denoise_profile_scope,filelist,denoise,"Cross-project denoise profile scope: filelist (every scene row of this project), scenes (denoise_profile_scenes of this project) or projects (every project in denoise_profile_project_roots)"
+denoise_profile_timepoints,first,denoise,Cross-project denoise profile sample: first (first timepoint of each scene) or N (N timepoints spread across each time-lapse)
+denoise_recast_use_tile_levels,False,denoise,Optimize-contrast recast from sidecar tile-norm levels (floor/ceiling) instead of mode/P99.99
+denoise_save_queue_depth,0,denoise,Save queue depth (0 = auto: file_workers * 2)
+denoise_skip_if_exists,True,denoise,Skip if output exists
+denoise_stall_timeout_s,1800,denoise,Denoise watchdog: kill a shard after this many seconds without output
+denoise_trt_batch_size,36,denoise,Tiles per forward pass for the GPU tiler; also the TensorRT engine's max batch
+denoise_trt_cache_dir,/mnt/d/BFS2_Projects/Project_Liberali_Organoid/sweeps/repro_dntest/d/engine,denoise,"Override TensorRT .plan cache location (default: $BFS2_TRT_CACHE_DIR/denoise when set, as in the Docker image, else the Cellpose model dir, <cellpose_models>/<model>_trt; honors CELLPOSE_LOCAL_MODELS_PATH)"
+denoise_use_bfloat16,False,denoise,Use bfloat16 precision for denoise inference
+denoise_use_gpu,True,denoise,Use GPU for denoising
+denoise_use_tensorrt,True,denoise,Use ONNX->TensorRT engine for denoise net (cached .plan)
+denoise_vram_per_slot_gb,8.0,denoise,Denoise sharding: VRAM budget per GPU slot in GB
+selfcal_area_max_um2,20.0,denoise,Self-calibrated debris mask: largest compact bright object (um^2) excluded from out_max
+selfcal_black_k,3.0,denoise,Self-calibrated black point: out_min = modal background + k x background-noise sigma (higher clips more dim background)
+selfcal_black_k_sweep,,denoise,Comma-separated black point k values: writes one extra uint16 stack per k for inspection
+selfcal_black_point_frac,0.1,denoise,Self-calibrated black point cap as a fraction of out_max
+selfcal_bright_k,3.0,denoise,Self-calibrated debris mask brightness: mask = mode + k x (p90 - mode); masked objects do not set out_max
+selfcal_headroom,0.2,denoise,Self-calibrated out_max headroom: out_max = masked P99.99 x (1 + headroom) (higher keeps bright mitotic nuclei below saturation)
+cellpose_model_dir,models/segmentation_models,segment,Root folder for bundled Cellpose models (relative to repo root)
+cellpose_variant,,segment,Selected Cellpose model variant folder under cellpose_model_dir (empty = flat layout)
+megaseg_min_volume_um3,0.1,segment,"Drop MegaSeg objects (3-D connected components) smaller than this volume in um3 before the mask is saved; 0 keeps every speck. Needs voxel_xy_um / voxel_z_um. On Tom20, 0.1 removes 23-54% of objects and <0.25% of the volume (docs/nellie_structure_tuning.md)."
+megaseg_model_path,models/megaseg,segment,Path to MegaSeg CytoDL checkpoint dir (or .ckpt file)
+megaseg_overlap,0.25,segment,MegaSeg sliding-window overlap ratio (0.0-0.5)
+megaseg_roi_size,,segment,"Optional MegaSeg patch size override 'Z,Y,X' (blank uses checkpoint value)"
+megaseg_sw_batch_size,1,segment,MegaSeg sliding-window batch size (tiles per forward pass)
+megaseg_threshold,0.5,segment,MegaSeg sigmoid probability threshold for the binary structure mask
+seg_anisotropy_override,false,segment,Override auto-calculated anisotropy ratio
+seg_anisotropy_override_value,1.0,segment,Explicit anisotropy ratio value when override enabled
+seg_band_dir,,segment,"seg_memfix band: directory for the disk-backed network output, or 'ram' (empty = automatic: a local disk with room, else RAM)"
+seg_band_ram_gb,,segment,seg_memfix band: host RAM budget in GiB for one block of the band-streamed Cellpose run_3D (empty = a quarter of the available RAM)
+seg_batch_size,32,segment,Batch size for inference
+seg_batch_workers,1,segment,Parallel workers for batch processing
+seg_boundary_mode,none,segment,"Boundary handling: shave nuclei, reassign nuclei, expand_cells to contain matched nuclei, none"
+seg_brightfield_channel,0,segment,Brightfield channel index for structure segmentation
+seg_cell_cellprob_threshold,0.0,segment,Cell probability threshold
+seg_cell_flow3d_smooth_xy,0.0,segment,Cell 3D flow smoothing XY-axis
+seg_cell_flow3d_smooth_z,0.0,segment,Cell 3D flow smoothing Z-axis
+seg_cell_flow_enable_percentile_stretch,True,segment,Cell 3D flows enable stretch
+seg_cell_flow_invert,False,segment,Cell 3D flows invert intensity
+seg_cell_flow_minmax_auto,True,segment,"Min/Max stretch: auto per-timepoint tile-norm bounds (robust floor/ceiling, not literal min/max) (cell 3D-flows); False = fixed bounds held constant across the timelapse"
+seg_cell_flow_minmax_max,65535,segment,"Min/Max stretch: fixed maximum (cell 3D-flows, used when auto is False)"
+seg_cell_flow_minmax_min,0,segment,"Min/Max stretch: fixed minimum (cell 3D-flows, used when auto is False)"
+seg_cell_flow_noise_floor_enable,False,segment,Cell 3D flows noise floor
+seg_cell_flow_noise_floor_min,0,segment,Noise floor minimum value (cell 3D-flows preprocessing)
+seg_cell_flow_noise_floor_scale,2.0,segment,Noise floor scale factor (cell 3D-flows preprocessing)
+seg_cell_flow_norm3d,True,segment,Cell 3D flows normalize 3D
+seg_cell_flow_percentile_high,99.0,segment,Cell 3D flows percentile high
+seg_cell_flow_percentile_low,1.0,segment,Cell 3D flows percentile low
+seg_cell_flow_sharpen_radius,0,segment,Sharpening radius (cell 3D-flows preprocessing)
+seg_cell_flow_smooth_radius,0,segment,Smoothing radius (cell 3D-flows preprocessing)
+seg_cell_flow_stretch_method,Percentile Stretch,segment,Cell 3D flows stretch type
+seg_cell_flow_threshold,0.0,segment,Cell flow threshold
+seg_cell_flow_tile_norm_blocksize,0,segment,Tile normalization blocksize (cell 3D-flows; 0 = disabled)
+seg_cell_flow_tile_norm_smooth3d,0,segment,Tile normalization 3D smoothing (cell 3D-flows)
+seg_cell_input_source,auto,segment,"Input source for cell segmentation. auto: the folder the enabled preprocessing writes, without denoising (brightfield is segmented un-denoised). Or name one, e.g. 'Fixed Offset Corrected'"
+seg_cell_method,3d_flows,segment,"Cell segmentation method: 2d_stitched, 3d_flows"
+seg_cell_min_size,200,segment,Cell minimum size (voxels)
+seg_cell_niter,0,segment,Cellpose iterations for cells (0=auto)
+seg_cell_normalize,True,segment,Normalize 3D volume for cells
+seg_cell_stitch_enable_percentile_stretch,True,segment,Cell stitched method enable stretch
+seg_cell_stitch_invert,False,segment,Cell stitched method invert intensity
+seg_cell_stitch_minmax_auto,True,segment,"Min/Max stretch: auto per-timepoint tile-norm bounds (robust floor/ceiling, not literal min/max) (cell 2D-stitched); False = fixed bounds held constant across the timelapse"
+seg_cell_stitch_minmax_max,65535,segment,"Min/Max stretch: fixed maximum (cell 2D-stitched, used when auto is False)"
+seg_cell_stitch_minmax_min,0,segment,"Min/Max stretch: fixed minimum (cell 2D-stitched, used when auto is False)"
+seg_cell_stitch_noise_floor_enable,False,segment,Cell stitched method noise floor
+seg_cell_stitch_noise_floor_min,0,segment,Noise floor minimum value (cell 2D-stitched preprocessing)
+seg_cell_stitch_noise_floor_scale,2.0,segment,Noise floor scale factor (cell 2D-stitched preprocessing)
+seg_cell_stitch_norm3d,True,segment,Cell stitched method normalize 3D
+seg_cell_stitch_percentile_high,99.0,segment,Cell stitched method percentile high
+seg_cell_stitch_percentile_low,1.0,segment,Cell stitched method percentile low
+seg_cell_stitch_sharpen_radius,0,segment,Sharpening radius (cell 2D-stitched preprocessing)
+seg_cell_stitch_smooth_radius,0,segment,Smoothing radius (cell 2D-stitched preprocessing)
+seg_cell_stitch_stretch_method,Percentile Stretch,segment,Cell stitched method stretch type
+seg_cell_stitch_threshold,0.5,segment,Cell stitch threshold for 2D stitching
+seg_cell_stitch_tile_norm_blocksize,0,segment,Tile normalization blocksize (cell 2D-stitched; 0 = disabled)
+seg_cell_stitch_tile_norm_smooth3d,0,segment,Tile normalization 3D smoothing (cell 2D-stitched)
+seg_crop_invert,False,segment,Invert crop intensity for re-segmentation
+seg_crop_norm3d,True,segment,Normalize crop across 3D volume
+seg_crop_normalize,True,segment,Normalize crop for re-segmentation
+seg_crop_percentile_high,90.0,segment,Crop percentile high for contrast stretch
+seg_crop_percentile_low,1.0,segment,Crop percentile low for contrast stretch
+seg_crop_sharpen_radius,0,segment,Sharpen radius for crop preprocessing
+seg_crop_smooth_radius,0,segment,Smooth radius for crop preprocessing
+seg_crop_tile_norm_blocksize,0,segment,Tile normalization block size for crop preprocessing
+seg_debug_mode,False,segment,Debug mode
+seg_downsample,1,segment,Downsample factor
+seg_enable_crop_preprocessing,True,segment,Enable crop preprocessing for re-segmentation
+seg_enable_merged,False,segment,Enable merged cell detection
+seg_ensure_sequential,True,segment,Relabel masks to sequential IDs for CellProfiler
+seg_filter_cyto_by_nuclei,False,segment,Filter cell masks by nuclei overlap
+seg_fix_fragments_after,false,segment,Fix fragmented masks after merge detection
+seg_fix_fragments_before,false,segment,Fix fragmented masks before merge detection
+seg_flow3d_smooth,2.0,segment,3D flow smoothing factor
+seg_flow_enable_percentile_stretch,True,segment,3D flows enable stretch
+seg_flow_invert,False,segment,3D flows invert intensity
+seg_flow_minmax_auto,True,segment,"Min/Max stretch: auto per-timepoint tile-norm bounds (robust floor/ceiling, not literal min/max) (3D-flows); False = fixed bounds held constant across the timelapse"
+seg_flow_minmax_max,65535,segment,"Min/Max stretch: fixed maximum (3D-flows, used when auto is False)"
+seg_flow_minmax_min,0,segment,"Min/Max stretch: fixed minimum (3D-flows, used when auto is False)"
+seg_flow_noise_floor_enable,False,segment,3D flows noise floor
+seg_flow_noise_floor_min,0,segment,Noise floor minimum value (3D-flows preprocessing)
+seg_flow_noise_floor_scale,2.0,segment,Noise floor scale factor (3D-flows preprocessing)
+seg_flow_norm3d,True,segment,3D flows normalize 3D
+seg_flow_percentile_high,99.0,segment,3D flows percentile high
+seg_flow_percentile_low,1.0,segment,3D flows percentile low
+seg_flow_sharpen_radius,0,segment,Sharpening radius (3D-flows preprocessing)
+seg_flow_smooth_radius,0,segment,Smoothing radius (3D-flows preprocessing)
+seg_flow_stretch_method,Percentile Stretch,segment,3D flows stretch type
+seg_flow_tile_norm_blocksize,0,segment,Tile normalization blocksize (3D-flows; 0 = disabled)
+seg_flow_tile_norm_smooth3d,0,segment,Tile normalization 3D smoothing (3D-flows)
+seg_fragment_max_pct,10,segment,Maximum fragment size (percent of parent) to merge
+seg_generate_performance_report,False,segment,Generate performance report CSV after segmentation
+seg_gpu_auto_tune,True,segment,Auto-tune segmentation GPU slots
+seg_gpu_device,auto,segment,Primary GPU device ID
+seg_gpu_devices,0,segment,"GPU device IDs (comma-separated, or 'auto' for all)"
+seg_gpu_roi,True,segment,Use GPU for ROI detection
+seg_gpu_slots_per_device,1,segment,Max concurrent segmentation tasks per GPU
+seg_hot_speck_brightness_factor,3.0,segment,"How many times the frame's MEDIAN per-object p99 intensity an object must reach to count as a bead. Relative, not an absolute count, so gain/exposure changes cannot silently switch the test off. 0 disables it."
+seg_hot_speck_max_um3,600,segment,"A bead must ALSO be smaller than this. Brightness alone would reject a genuinely bright mitotic nucleus, so both conditions are required."
+seg_keep_unmatched,False,segment,Keep cells without nuclei overlap (assign new IDs)
+seg_load_from_seg_crops,false,segment,Load segmentation input from previously saved preprocessed crops
+seg_memfix,,segment,"Opt-in bounded-memory segmentation, comma-separated (empty = off; masks are identical): pct, lean, input, read, alloc, upsample, band, block, block_cuda, ooc (see bfs2/segmentation/memfix.py). The BFS_SEG_MEMFIX environment variable overrides it"
+seg_merge_fragments,false,segment,"Merge over-segmented nucleus fragments back into their parent label before the mask is written, via segmentation/fragment_merge.merge_oversegmented_nuclei. Distinct from seg_fix_fragments_before/after, which repair plane-DISCONNECTED voxels inside one label: this joins SEPARATE labels that are pieces of one nucleus. Rule A catches a sliver beside a large parent, Rule B a mitotic ~50/50 split (sphericity-gated), Rule C a crosswise-sliced elongated mitotic figure (cross-contact, shape-agnostic -- the rule that fires on anaphase and telophase chromatin, where merging two halves of a dumbbell LOWERS sphericity and so Rule B cannot help)."
+seg_merge_min_volume_um3,,segment,"Objects below this volume are dropped after merging (blank or 0 = keep everything). Applies only when seg_merge_fragments is on. Expressed in um^3 and converted to voxels from the resolved voxel sampling, so the same value carries across datasets with different sampling. Set it to the smallest real nucleus for the biology: for H2B the smallest mitotic nuclei are ~150-200 um^3, so 150 removes apoptotic debris and beads without touching a real nucleus. Leaving it blank keeps sub-nuclear debris, which becomes short spurious tracks downstream."
+seg_merge_rounds,1,segment,"How many times to re-run the merge rules on their own output, stopping early when a round changes nothing. MEASURED AS A NO-OP on a lattice H2B series: rounds=1 and rounds=3 gave identical output (1884 objects over 10 frames, 27 Rule D merges), because the union-find already chains merges transitively within a single pass. Default 1; raising it costs a full extra pass per round for no measured gain. Kept because a dataset whose median nucleus volume shifts sharply after merging (Rule A's threshold is a fraction of that median) could behave differently -- measure before raising it."
+seg_merge_union_max_um3,,segment,"Rule D ceiling in um^3 (blank or 0 = rule off). Two TOUCHING labels are merged when their COMBINED volume stays below this and their contact fraction clears the rule's threshold. This is stoichiometry, not geometry: set it below twice the smallest real interphase nucleus and two pieces summing under it cannot BE two nuclei whatever shape they make. It catches the anaphase/telophase halves that Rule B rejects, because merging two lobes of a dumbbell LOWERS sphericity. For H2B (interphase 600-1400 um^3) a 1000 um^3 ceiling was measured to separate cleanly: pairs under it had contact fraction 0.11-0.19 against 0.03-0.04 for the 3000 pairs above it. Contact fraction alone does NOT separate them (real neighbours reach 0.14-0.16), so the ceiling is what makes the rule safe."
+seg_merged_min_overlap_ratio,0.5,segment,Minimum overlap ratio for merge assignment
+seg_merged_padding,"1,1,1",segment,"ROI padding for re-segmentation (z,y,x)"
+seg_merged_peak_distance,4,segment,Minimum peak distance in Z
+seg_merged_peak_height_ratio,0.15,segment,Minimum peak height ratio
+seg_merged_peak_prominence_ratio,0.1,segment,Minimum peak prominence ratio
+seg_merged_score_threshold,0.4,segment,Detection score threshold
+seg_merged_smoothing_sigma,1.0,segment,Smoothing sigma for intensity profile
+seg_merged_volume_threshold,2.0,segment,Volume threshold ratio for merge detection
+seg_merged_z_peak_threshold,2,segment,Z-axis peak threshold for merge detection
+seg_min_object_volume,5000,segment,Minimum object volume
+seg_min_z_slices,4,segment,Minimum Z slices per object
+seg_model_cyto,,segment,"Cellpose cell model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), or empty for the built-in 'cpsam' default"
+seg_model_nuc,cpdino,segment,"Cellpose nuclei model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), or empty for the built-in 'cpsam' default"
+seg_model_type,cpsam,segment,Cellpose model type for the direct CLI segmentation request
+seg_multi_roi_enable,False,segment,Enable multi-ROI (multiple disconnected regions)
+seg_multi_roi_max_components,5,segment,Maximum ROI components
+seg_multi_roi_open_radius,3,segment,Morphological opening radius
+seg_nellie_device,auto,segment,"Nellie execution backend: auto, cpu, gpu"
+seg_nellie_features,False,segment,Export Nellie's own organelle/branch/image features per timepoint (~9 s per timepoint); collected into features_nellie_<level>.csv
+seg_nellie_filter_alpha_sq,0.5,segment,Nellie Frangi alpha_sq parameter
+seg_nellie_filter_beta_sq,0.5,segment,Nellie Frangi beta_sq parameter
+seg_nellie_filter_frob_thresh,,segment,Optional fixed Nellie Frangi Frobenius threshold
+seg_nellie_filter_frob_thresh_division,4.0,segment,"Division factor for Nellie's auto Frobenius threshold: higher keeps dimmer structure, 0 turns the threshold off (4 tuned on Tom20; the Nellie plugin default is 2)"
+seg_nellie_filter_max_radius_um,1.75,segment,"Maximum Frangi structure radius in micrometers (1.75 tuned on Tom20 mitochondria; the Nellie plugin default 1.0 splits dim mitochondria, see docs/nellie_structure_tuning.md)"
+seg_nellie_filter_max_threshold_samples,1000000,segment,Maximum samples for Nellie filter threshold estimation
+seg_nellie_filter_min_radius_um,0.25,segment,Minimum Frangi structure radius in micrometers
+seg_nellie_filter_remove_edges,False,segment,Aggressively zero edge responses in Nellie filter
+seg_nellie_label_chunk_z,,segment,Optional Z chunk size for Nellie labelling
+seg_nellie_label_flush_interval,1,segment,How often Nellie flushes label memmaps to disk
+seg_nellie_label_histogram_nbins,256,segment,Histogram bins for Nellie label threshold estimation
+seg_nellie_label_min_radius_um,0.25,segment,Minimum object radius kept after Nellie labelling
+seg_nellie_label_otsu_thresh_intensity,False,segment,Use Otsu intensity thresholding in Nellie labelling
+seg_nellie_label_threshold,,segment,Optional fixed threshold for Nellie labelling
+seg_nellie_label_threshold_sampling_pixels,1000000,segment,Maximum sampled pixels for Nellie label threshold estimation
+seg_nellie_low_memory,False,segment,Use Nellie low-memory execution paths
+seg_nellie_max_chunk_voxels,1000000,segment,Maximum voxels per Nellie low-memory chunk
+seg_nellie_min_volume_um3,0.1,segment,"Drop Nellie organelle and branch objects smaller than this volume in um3 before the masks are saved (3-D images only; a 2-D image has no volume to filter); 0 keeps every speck. seg_nellie_label_min_radius_um does not do this: it runs before Nellie's final smoothing, which shrinks objects. On Tom20, 0.1 removes 10-13% of organelles and ~0.1% of the volume. Nellie's own feature tables (seg_nellie_features) drop the same objects."
+seg_nellie_network_max_radius_um,1.0,segment,Maximum radius for Nellie network analysis
+seg_nellie_network_min_radius_um,0.20,segment,Minimum radius for Nellie network analysis
+seg_nellie_track,False,segment,"Track Nellie organelles and branches over time (BFS2 overlap tracker on the per-timepoint masks; writes `tracked/<masks>_tracked/<scene>_C<ch>/` like nuclei tracking: `*_tracked.tif`, `object_id_to_track_id.csv`, `track_events.csv` with motility in um/min)"
+seg_nellie_track_max_gap,1,segment,Nellie tracking: frames an object may vanish for and still keep its track (0 = no gap closing)
+seg_nellie_track_max_speed_um_min,15.0,segment,Nellie tracking: max speed (um/min) for linking an object that overlaps nothing; times frame_interval_min gives the allowed distance per frame (x frames skipped for a gap)
+seg_nellie_track_min_overlap_frac,0.0,segment,Nellie tracking: an overlap links two objects only if it covers at least this fraction of the smaller one (0-1; 0 = any contact)
+seg_nellie_track_min_volume_um3,0.1,segment,"Nellie tracking: objects smaller than this (um3) are not tracked (per-frame segmentation flickers at that size, and each speck would start a track)"
+seg_nellie_workers,1,segment,"Timepoints Nellie segments at once, each in its own process: a number, or auto (by CPU cores and ~8 GB of RAM per worker). 1 by default: on a GPU the remaining Nellie steps queue on the device, and 8 workers ran no faster than 1 on Tom20. Worth raising for seg_nellie_device=cpu."
+seg_nuclei_cellprob_threshold,0.0,segment,Nuclei cell probability threshold
+seg_nuclei_flow3d_smooth_xy,0.0,segment,Nuclei 3D flow smoothing XY-axis
+seg_nuclei_flow3d_smooth_z,0.0,segment,Nuclei 3D flow smoothing Z-axis
+seg_nuclei_flow_threshold,0.0,segment,Nuclei flow threshold
+seg_nuclei_input_source,auto,segment,"Input source for nuclei segmentation. auto: the folder the enabled preprocessing writes (black reference, attenuation correction, denoising), so 'Raw (no preprocessing)' when none is enabled. Or name one, e.g. 'Raw Denoised'"
+seg_nuclei_method,3d_flows,segment,"Nuclei segmentation method: 2d_stitched, 3d_flows"
+seg_nuclei_min_size,100,segment,Nuclei minimum size (voxels)
+seg_nuclei_niter,0,segment,Cellpose iterations for nuclei (0=auto)
+seg_nuclei_normalize,True,segment,Normalize 3D volume for nuclei
+seg_nuclei_stitch_threshold,0.5,segment,Nuclei stitch threshold for 2D stitching
+seg_obj_filtering,False,segment,Enable object filtering
+seg_ooc_dir,,segment,seg_memfix ooc: scratch directory for the out-of-core segmentation (~21 bytes per downsampled voxel; empty = automatic: a local disk with room)
+seg_ooc_ram_gb,,segment,"seg_memfix ooc: host RAM budget in GiB for the out-of-core segmentation's chunks and slabs (empty = 16); a smaller budget changes only buffer sizes, never the masks"
+seg_output_folder,,segment,Custom output folder
+seg_reject_hot_specks,,segment,"Erase fiducial beads before the merge rules run. A phagocytosed bead segments as a small near-point-source object far brighter than any nucleus (measured: p99 53899 against a population median of 9645, at 218 um^3 against 839); left in it becomes a track and can be absorbed INTO a real nucleus's mask. Blank or false = off."
+seg_relabel_mode,cell_by_nuclei,segment,"Mask relabeling: cell_by_nuclei, nuclei_by_cell, none"
+seg_reseg_batch_size,16,segment,Batch size for re-segmentation
+seg_reseg_cellprob_threshold,0.0,segment,Cell probability threshold for re-segmentation; lower splits more readily
+seg_reseg_flow3d_smooth,1.5,segment,3D flow smoothing sigma for re-segmentation (lower preserves finer separations)
+seg_reseg_flow_threshold,0.0,segment,Flow error threshold for merged-nucleus re-segmentation (0 = accept all flows)
+seg_reseg_min_size,1000,segment,Minimum voxel count for a re-segmented fragment to be kept
+seg_roi_enable,True,segment,Enable ROI detection
+seg_roi_manual_threshold,,segment,"ROI intensity threshold for seg_roi_threshold_method=manual, in the segmentation input's units (required by manual; ignored otherwise)"
+seg_roi_min_size,1000,segment,Minimum ROI size (voxels)
+seg_roi_padding,"5,8,8",segment,"ROI padding (z,y,x pixels)"
+seg_roi_percentile_value,85.0,segment,ROI percentile threshold value
+seg_roi_source,auto,segment,"ROI source: auto, nuclei, cyto, channel"
+seg_roi_source_channel_index,0,segment,Channel index for ROI detection
+seg_roi_threshold_method,robust,segment,"ROI threshold method: robust, otsu, percentile, manual"
+seg_roi_top_z_include_margin,5,segment,Include margin at top Z
+seg_roi_viz_every_n,10,segment,ROI viz frequency (every N slices)
+seg_run_cyto,False,segment,Run cell segmentation
+seg_run_nuclei,True,segment,Run nuclei segmentation
+seg_save_merged_analysis,True,segment,Save merged cell analysis data
+seg_save_merged_crops,True,segment,Save merged cell crop images
+seg_save_preprocess_crops,False,segment,Save preprocessed crops
+seg_save_preprocess_seg_crops,False,segment,Save segmentation masks at preprocessed crop resolution
+seg_save_roi_binary_mask,False,segment,Save ROI binary masks
+seg_save_roi_visualization,False,segment,Save ROI visualization images
+seg_skip_if_exists,False,segment,Skip if output exists
+seg_stitch_enable_percentile_stretch,True,segment,Stitched method enable stretch
+seg_stitch_invert,False,segment,Stitched method invert intensity
+seg_stitch_minmax_auto,True,segment,"Min/Max stretch: auto per-timepoint tile-norm bounds (robust floor/ceiling, not literal min/max) (2D-stitched); False = fixed bounds held constant across the timelapse"
+seg_stitch_minmax_max,65535,segment,"Min/Max stretch: fixed maximum (2D-stitched, used when auto is False)"
+seg_stitch_minmax_min,0,segment,"Min/Max stretch: fixed minimum (2D-stitched, used when auto is False)"
+seg_stitch_noise_floor_enable,False,segment,Stitched method noise floor
+seg_stitch_noise_floor_min,0,segment,Noise floor minimum value (2D-stitched preprocessing)
+seg_stitch_noise_floor_scale,2.0,segment,Noise floor scale factor (2D-stitched preprocessing)
+seg_stitch_norm3d,True,segment,Stitched method normalize 3D
+seg_stitch_percentile_high,99.0,segment,Stitched method percentile high
+seg_stitch_percentile_low,1.0,segment,Stitched method percentile low
+seg_stitch_sharpen_radius,0,segment,Sharpening radius (2D-stitched preprocessing)
+seg_stitch_smooth_radius,0,segment,Smoothing radius (2D-stitched preprocessing)
+seg_stitch_stretch_method,Percentile Stretch,segment,Stitched method stretch type
+seg_stitch_tile_norm_blocksize,0,segment,Tile normalization blocksize (2D-stitched; 0 = disabled)
+seg_stitch_tile_norm_smooth3d,0,segment,Tile normalization 3D smoothing (2D-stitched)
+seg_structure_channel_index,0,segment,Channel index for structure segmentation input (legacy single-channel)
+seg_structure_channels,,segment,"Selected FL channels for structure segmentation (comma list, one mask per channel)"
+seg_structure_debris_filter,cell,segment,"Drop structure objects (MegaSeg and Nellie) that touch no object of this compartment's Cellpose masks before the masks are saved: none, nuclei (for nuclei-only datasets) or cell. Objects partly inside are kept. Needs exactly one segmentation folder holding that compartment's masks for the scene, and is skipped with a warning otherwise. On Tom20, cell drops ~8% of Nellie organelles, 3.5% of the volume."
+seg_structure_enable,False,segment,Enable structure segmentation (Nellie)
+seg_structure_input_source,Raw (no preprocessing),segment,Input source for structure segmentation
+seg_structure_model,nellie,segment,Structure segmentation engine: nellie or megaseg
+seg_tile_grid,anchored,segment,"Cellpose segmentation frame: anchored (default: tiles on a fixed lattice at absolute coordinates over the ROI crop, absolute z resampling, full batches, pixel-unit flow following, statistics of the whole volume: content that moves with its crop gets the same masks, at about cellpose's cost; seg_tile_grid_halo also makes them independent of where the crop is cut; refuses the ROI-relative noise floor) or cellpose (Cellpose's own tiles spread over the ROI crop, statistics of the crop, flow following in normalised coordinates: the masks of BFS releases before anchored became the default)"
+seg_tile_grid_halo,False,segment,"seg_tile_grid=anchored only: segment the ROI grown by a 64-voxel halo, every lattice tile over it reading real image context from the whole volume, so the masks inside the ROI do not depend on where the ROI is cut (exact for flow paths within the halo). Costs about 3x the network time"
+seg_use_bfloat16,True,segment,Use bfloat16 precision for Cellpose model weights (matches the Cellpose 4 default; ~5x higher TFLOPS than fp32 on Blackwell and ~50% less VRAM)
+seg_use_cropped,False,segment,Use cropped data for segmentation
+seg_use_denoised,True,segment,Segment from denoised outputs when available
+seg_use_gpu,True,segment,Use GPU for Cellpose segmentation
+seg_use_gpu_filtering,True,segment,Use GPU for mask filtering
+seg_use_raw,False,segment,Segment from raw extraction outputs instead of preprocessed
+seg_use_tensorrt,True,segment,Use TensorRT optimization for faster Cellpose inference
+seg_verbose_logging,False,segment,Verbose logging
+phenotype_split,False,track,Enable phenotype-based track splitting using classifier predictions
+phenotype_split_confidence,0.5,track,Minimum prediction confidence for phenotype splitting
+phenotype_split_predictions,,track,Path to predictions CSV (auto-detected from classify stage if empty)
+phenotype_split_transitions,,track,Phenotype transitions that trigger splits (e.g. mitotic:interphase)
+post_filter,False,track,Enable trajectory post-filtering after tracking
+post_filter_batch_size,1000,track,Post-filter: tracks per processing batch
+post_filter_early_tp,10,track,Post-filter: timepoint threshold separating early from late track starts
+post_filter_max_area_cv,0.5,track,Post-filter: max area coefficient of variation
+post_filter_max_disp_cv,1.0,track,Post-filter: max displacement coefficient of variation
+post_filter_max_dpf,50.0,track,Post-filter: max displacement per frame
+post_filter_max_total,300.0,track,Post-filter: max total displacement
+post_filter_min_track_len,10,track,Post-filter: min length for tracks starting after the early-timepoint threshold
+track_allow_division,True,track,Enable tracking of dividing cells
+track_anisotropy,True,track,Enable anisotropy correction
+track_appearance_weight,0.03,track,"Weight of the intensity appearance term: the change in a nucleus's mean and std intensity between frames, in units of the frame's spread of those values across nuclei, capped at 1. Breaks near-ties the masks cannot (at 0.03 it can only change a link whose geometric cost margin is under 0.03); larger weights broke more links than they fixed on the CTC training data. Acts only when intensity images are found; 0 disables it."
+track_bead_fiducial_max_drift_um,3.0,track,"Upper limit on a fiducial's PEAK per-frame displacement, in microns. NOT 'never moves': the stage itself drifts and that drift is the signal being measured. On the AICS61 lattice series the fiducials peak at 2.51-2.77 um per frame (17-19 voxels) while averaging only 0.46-0.50, so a limit applied to the mean would delete every marker on a drifting stage."
+track_bead_fiducial_min_nucleus_dist_um,10.0,track,"How far a fiducial must stay from every nucleus, in microns. A phagocytosed bead travels with the cell and is useless as a drift reference: on the AICS61 series the three beads that were taken up came within 7.8-8.6 um of a nucleus, while every usable fiducial stayed at least 14.9 um away."
+track_bead_filter,false,track,"This dataset contains fiducial beads: filter them out of tracking. A property of the SAMPLE, unrelated to the Load Data bead_path (the bead stack for channel alignment), which tracking never reads. After tracking, beads are removed -- keeping the best track_bead_keep_fiducials as stage-drift references -- and the masks are TRACKED AGAIN. A detection is removed only when its whole TRACK is bright and small: at least track_bead_min_run consecutive frames above track_bead_min_intensity and under track_bead_max_um3, and at least 80% of that track's own detections bead-like. One frame cannot separate a bead from an anaphase daughter -- both measure p99 48-55k at 326-548 um3 -- and neither can the run length alone; the track must also live track_bead_min_track_frames and move under track_bead_max_motion_um. Reads the intensity volumes the masks were segmented from (see track_bead_image_folder) and needs track_bead_min_intensity; when either is missing the run says so and tracks without it."
+track_bead_image_folder,,track,"Folder of intensity volumes for the bead filter, matching the masks by timepoint. Blank (the usual case): track_intensity_image_folder, else the project's preprocessed folder the masks were segmented from (segmented/<P>_<method> -> preprocessed/<P>). Not the Load Data bead_path: that is the channel-alignment bead stack, a separate acquisition."
+track_bead_keep_fiducials,5,track,"Beads KEPT as stage-drift references instead of erased. Deleting every bead destroys the fixed markers downstream drift correction depends on. The best few are retained: full length, least drift, furthest from any nucleus, nearest the coverslip (z minimum). 0 restores the old behaviour of erasing all of them. Retained fiducials are excluded from tracking_statistics.csv, which reports nuclei only."
+track_bead_max_motion_um,2.5,track,"Mean centroid step, in microns per frame, above which an object moves like a nucleus rather than a fixed fiducial marker. Applied together with track_bead_min_track_frames. This decides what IS a bead; track_bead_fiducial_max_drift_um decides which beads are kept."
+track_bead_max_um3,600,track,Objects at or above this volume are nuclei whatever their intensity.
+track_bead_min_intensity,0,track,"Absolute p99 intensity at or above which an object may be a bead, in the units of the preprocessed volumes (48000 on the AICS61 lattice denoised data: beads 51-56k, interphase nuclei below ~37k). Set per dataset, not derived: it depends on the camera, the dye and the denoise rescale, and the one data-derived form tried, a ratio to the frame median, missed 17% of bead detections because a frame crowded with mitotic chromatin lifts the median. 0 with track_bead_filter on: the run says the threshold is missing and tracks without the filter."
+track_bead_min_run,3,track,Consecutive frames a track must stay bright AND small before its detections are dropped. This alone does not separate beads from anaphase daughters: annotated daughters stayed bright and small for up to 6 frames. track_bead_min_track_frames and track_bead_max_motion_um are what protect them.
+track_bead_min_track_frames,10,track,"Frames a track must live before it can be called a bead. A bright+small RUN is NOT enough: on an annotated series, confirmed anaphase nuclei stayed bright and small for 6 frames, so a run rule alone deleted eight real nuclei, six of them mitotic. A fiducial bead is a fixed marker that persists. A second review (2026-09-25) confirmed beads of 25-28 frames that a 35-frame floor let through; nothing but those beads is removed at 10 on that series, and the anaphase tracks that looked bead-like lasted at most 8 frames. Tuned for precision: leaving a bead in costs one object, deleting a mitotic nucleus teaches the model to erase them."
+track_compact_ids,,track,"Renumber tracks to a contiguous 1..N after every deletion (mitosis rewiring, fragment correction, continuation merge, quality filters). Without it the tracked masks carry a sparse label space -- one real series produced 388 tracks numbered 1..565 with 177 holes. Off by default because it shifts the label space, which would invalidate annotations saved against an earlier run."
+track_continuation_max_dist_um,15.0,track,Continuation merge: max parent-child centroid distance (micrometers) to merge
+track_continuation_max_gap,2,track,Continuation merge: max frame gap between parent end and child start
+track_continuation_ratio_hi,1.4,track,Continuation merge: max child/parent volume ratio to treat a single-child link as a relabel
+track_continuation_ratio_lo,0.7,track,Continuation merge: min child/parent volume ratio to treat a single-child link as a relabel
+track_daughter_max_distance_factor,2.0,track,Mitosis: max daughter-from-parent distance as a factor of the base link distance
+track_daughter_volume_ratio_max,3.0,track,Mitosis: max allowed volume ratio between the two daughters
+track_debug,False,track,Debug mode for tracking
+track_dist_weight_in_cost,0.10,track,Distance weight in cost function
+track_division_birth_order,False,track,"Mitosis cleanup: a mother left with more than two daughters first loses the ones born while she was still alive (she did not divide into them), instead of keeping the two longest, which can keep one daughter from each of two events and break the real division"
+track_division_recovery,False,track,"Post-tracking division recovery: link a parent track that simply ENDS to the two brand-new unparented tracks that are its daughters. The per-frame detectors need the parent to survive the division, so this topology is invisible to them; 19 of 92 divisions were missed this way on a validated series. Writes lineage links only -- no track is created, deleted or renumbered"
+track_division_recovery_conservation_hi,1.25,track,Division recovery: max combined daughter volume as a fraction of the parent
+track_division_recovery_conservation_lo,0.6,track,Division recovery: min combined daughter volume as a fraction of the parent; material does not vanish across one frame (measured 0.62-1.10)
+track_division_recovery_max_dist_um,11.0,track,Division recovery: max daughter-from-parent centroid distance (micrometers); measured range on confirmed divisions was 6.9-9.9
+track_division_recovery_ratio_max,1.5,track,Division recovery: max volume ratio between the two daughters; sister nuclei are near-equal (measured 1.00-1.35)
+track_dump_diagnostics,False,track,Write per-link track_link_diagnostics.parquet (cost matrix + chosen links) for the lineage-QC export; no effect on tracking results
+track_end_after,0,track,Must end after this frame (0=disabled)
+track_export_geff,True,track,Export the tracking lineage graph as a geff (Graph Exchange File Format) Zarr store (tracking_graph.geff)
+track_fragment_correction,false,track,"After tracking, merge over-segmented pieces back into their parent and TRACK AGAIN. Uses the one signal a per-frame merger cannot have: how long the object survived. Volume alone cannot separate a piece from a real mitotic nucleus (both are 150-600 um^3), but duration can -- at a ~5 min cadence a real mitotic figure lasts ~9-12 frames. Costs a second tracking pass."
+track_fragment_max_frames,5,track,"A sub-interphase track this short or shorter is treated as an over-segmented piece. Keep it well BELOW the number of frames a real mitotic figure spans at your cadence (~9-12 frames at 5 min), or real mitotic nuclei will be merged away."
+track_fragment_max_um3,600,track,Only tracks whose median volume is below this are eligible. Set it to the bottom of the interphase range (H2B: 600 um^3) so a whole nucleus is never treated as a piece.
+track_fragment_rejoin,false,track,"After tracking, rejoin the pieces a prophase nucleus was segmented into, then TRACK AGAIN. A nucleus that loses a real share of its volume in one frame, while a small piece sits inside the footprint it occupied last frame and touches it more than anything else, gets that piece back. Refuses a real division, whose two daughters conserve the parent's volume. Costs a second tracking pass."
+track_fragment_union_max_um3,1600,track,"A piece is merged only when piece + parent stays below this, so a piece cannot be glued onto a nucleus that is already whole. Set just above the top of the interphase range."
+track_gap_closing,True,track,Enable gap closing
+track_gap_frames,2,track,Max frames to skip when linking
+track_global_window,6,track,Global tracking window size
+track_gpu_auto_tune,True,track,Auto-tune tracking GPU slots
+track_gpu_device,auto,track,GPU device ID
+track_gpu_devices,auto,track,"GPU device IDs (comma-separated, or 'auto' for all)"
+track_gpu_slots_per_device,1,track,Max concurrent tracking tasks per GPU
+track_intensity_image_folder,,track,"Folder of the intensity volumes the masks were segmented from, matched to the masks by name (<stem>_cp_masks.tif <- <stem>.tif), for the appearance term. Empty uses the project's preprocessed folder for these masks (segmented/<P>_<method> -> preprocessed/<P>)."
+track_lineage_override_csv,,track,"A curated object_id_to_track_id.csv (BFS's own format: scene_id, timepoint, object_id, track_id, parent_id). After tracking and the corrective passes, the tracker's assignment of detections to tracks and the track parents are replaced by it, and every output -- tracked masks, tracking_data.json, the LUT, the statistics, the GEFF -- is rebuilt from it. Every row must name a detection the run has, or the override is refused and the run's own tracking is kept; run detections it does not cover keep their run identity, renumbered above its largest track id. Blank = off."
+track_link_model,default,track,"Learned scorer that may veto a division the tracking gates admitted: a small gradient-boosted tree model over the candidate's geometry, sizes, signal, border contact, track history, appearance, link costs and local density, trained on the Cell Tracking Challenge ground truth (scripts/train_tracking_scorer.py). It only refuses candidates the gates already admit, so it never creates a division. 'default' uses the model shipped with BFS2, a path uses that model JSON, 'none' switches it off."
+track_mask_channel_index,,track,Channel index filter for selected tracking mask source
+track_masks_folder,,track,Input mask folder for tracking
+track_max_displacement,0.0,track,Maximum total displacement (0=unlimited)
+track_max_gap,3,track,Maximum gap length
+track_max_gap_dist,100.0,track,Max gap closing distance (pixels)
+track_max_gap_dist_um,50.0,track,Max gap closing distance in micrometers (physical units)
+track_max_gap_frac,1.0,track,Max fraction of track that can be gaps
+track_max_jump_factor,1.5,track,Max jump multiplier for search radius
+track_max_length,0,track,Maximum track length (0=unlimited)
+track_max_z_step,5.0,track,Max Z movement per frame (µm). Converted to voxels using voxel_z_um; the gate adds one z-slice for centroid quantisation.
+track_merge_continuations,False,track,Post-tracking cleanup: merge single-child continuation-relabel tracks (fragmentation) into one track. Only clean relabels merge; ratio~0.5 half-divisions are left alone
+track_merge_split,false,track,"After tracking, split objects the tracks reveal as two nuclei fused, then TRACK AGAIN. A merged object jumps to >=1.6x its own recent volume while covering two nuclei that each have their own history in the previous frame; those two seed a watershed inside it. Refuses a mitotic nucleus flickering between whole and pieces, and any seed covering less than 30% of its own volume. Costs a second tracking pass."
+track_merge_split_min_history,5,track,"Frames a candidate's track must LIVE in total for it to seed a split -- not frames it had already run when the merge happened. Those differ: a nucleus entering the field and merging on its second frame has 1 frame of history and 100 frames of life, and judging it on the former threw away real splits. A transient over-segmentation still fails, because a 1-2 frame blip has a short track either way. Lower it and mitotic figures get cut in half."
+track_merge_split_min_own_median,1.4,track,"A merged object is split only when its volume reaches this multiple of the merged track's OWN median volume over its whole life. A chronically large nucleus that dips for one frame clears the 1.6x-baseline test the moment it returns to its usual size, because the baseline measured the dip. On the AICS61 series that shape was every reviewer-confirmed false split (0.87-1.24x their own median, against 1.57-2.68x for every confirmed split). Lower it and those return; raise it past about 1.5 and real fusions start being refused. 0 disables the guard."
+track_method,overlap,track,Frame-linking method. overlap (Hungarian assignment on an overlap + distance cost) is the only one implemented; hungarian and hybrid are older names for it and run the same matcher
+track_min_displacement,0.0,track,Minimum total displacement (pixels)
+track_min_division_separation,5,track,Minimum frames between successive divisions of one track
+track_min_length,1,track,Minimum track length (frames); 1=disabled
+track_min_overlap_fraction,0.03,track,Minimum overlap fraction for linking
+track_min_track_length_for_mitosis,3,track,Mitosis: a parent must persist at least this many frames before it may divide
+track_min_volume_um3,0.0,track,Drop nuclei below this volume (µm³) at extraction; 0=no filter
+track_mitosis_cost_threshold,0.7,track,Mitosis: both parent→daughter link costs must be below this to call a division (lower = stricter)
+track_mitosis_detection,True,track,Enable mitosis detection (read by the tune-tracking sweep harness)
+track_mitosis_phenotype_validation,False,track,Mitosis: use the classifier phenotype (metaphase/anaphase) as an orthogonal check to recover under-segmented daughters / reject volume-only false divisions (reuses phenotype_split_predictions)
+track_mitosis_volume_percentile,25.0,track,Mitosis: percentile of a track's volumes defining its normal pre-division volume
+track_mitotic_resplit,false,track,"After tracking, give a mitotic nucleus back the chromatin the segmentation handed to a touching interphase neighbour, then TRACK AGAIN. The tracks show it: a bright track loses volume while a neighbour within 15 um swells by about as much, for the few frames of the mitosis. Their masks are re-divided on the image: the neighbour is seeded by its own footprint in the frame before, the chromatin outside it goes back to the mitotic nucleus, a second separate chromatin mass becomes a new object (a daughter) and dim haze is dropped. Built on a mouse intestinal organoid H2B light-sheet series (~10 min, 2 um z steps); on in the mouse_organoid profile only. Reads the image the masks were segmented from (see track_mitotic_resplit_image_folder). Costs a second tracking pass."
+track_mitotic_resplit_image_folder,,track,"Folder of the intensity volumes the masks were segmented from, for the mitotic resplit, matched to the masks by name. Blank (the usual case): track_intensity_image_folder, else the project's preprocessed folder the masks were segmented from (segmented/<P>_<method> -> preprocessed/<P>)."
+track_motion_weight,0.0,track,Weight for motion prediction in cost function
+track_ooc,False,track,"Out-of-core tracking for frames too large for memory: each frame is read a z-slab at a time together with the frame before it, and the tracker keeps only per-object tables (sizes, centroids, overlaps between consecutive frames), so memory follows the number of objects rather than the number of voxels. Tracks, lineage and tracked masks are the same as without it. The corrective second passes (bead filter, fragment correction, rejoin, merge split) work on each object's bounding box, read from the file on demand."
+track_ooc_ram_gb,8.0,track,Host memory (GB) for the z-slabs an out-of-core tracking pass holds at once (track_ooc).
+track_outlier_k_sigma,3.0,track,Outlier detection threshold (sigma)
+track_output_folder,,track,Explicit tracking output folder override (empty = auto)
+track_output_format,csv,track,"Output format: parquet, csv, hdf5"
+track_physical_units,False,track,Use physical units (µm) instead of pixels
+track_profile,auto,track,"Tracking profile for this dataset. auto: when tracking is set up for a run, detect it from the acquisition -- Zeiss Lattice Lightsheet data (CZI Microscope 'Lattice Lightsheet' / AcquisitionMode 'LatticeLightsheet', also carried into stitched OME-TIFFs) or dataset_modality=lattice_lightsheet gets the 'lattice' profile, the Figure 5 lattice settings, written into every tracking setting still at its default; a setting you changed is kept. Anything else is left on the defaults. Once applied this row holds the profile name and the CSV is used as written. none: never apply a profile automatically (turning the profile off on the Track page also restores the defaults it replaced)."
+track_remove_div_artifacts,False,track,Remove short daughter tracks
+track_remove_edge,False,track,Remove tracks touching image edges
+track_remove_incomplete,False,track,Remove tracks not spanning full series
+track_save_merged_masks,False,track,Write a subfolder of TIFF masks containing only nuclei flagged as merged (for napari inspection)
+track_save_mitosis_masks,False,track,Write a subfolder of TIFF masks containing mitotic parent/daughter nuclei (for napari inspection)
+track_save_tracked_masks,True,track,Write per-timepoint *_tracked.tif label masks (default True; set False for fast param-tuning when only the lineage/geff is needed)
+track_search_radius,auto,track,Search radius (auto or pixels)
+track_search_radius_um,25.0,track,Search radius in micrometers (physical units)
+track_size_weight,0.3,track,Weight for size similarity in cost function
+track_skip_existing,False,track,Skip if tracking output exists
+track_split_on_outlier_step,True,track,Split tracks on outlier steps
+track_start_before,0,track,Must start before this frame (0=disabled)
+track_use_gpu,True,track,GPU acceleration for tracking
+track_workers,8,track,Worker threads for tracking
+cp_coloc_threshold,15,features,CP: Colocalization threshold percentile
+cp_enable_coloc_overlap,False,features,CP: Overlap coefficient and K1/K2 (colocalization)
+cp_enable_costes,False,features,CP: Costes correlation (colocalization)
+cp_enable_ferret,False,features,CP: Feret diameter (caliper)
+cp_enable_granularity,False,features,CP: Granularity spectrum
+cp_enable_intensity,True,features,"CP: Intensity statistics (mean, std, quartiles)"
+cp_enable_manders,False,features,CP: Manders coefficients (colocalization)
+cp_enable_neighbors,False,features,CP: Neighbor relationships (touching)
+cp_enable_overlap,False,features,CP: Object overlap metrics
+cp_enable_pearson,False,features,CP: Pearson correlation (colocalization)
+cp_enable_radial_distribution,False,features,CP: Radial intensity distribution
+cp_enable_radial_zernikes,False,features,CP: Radial Zernike descriptors
+cp_enable_rwc,False,features,CP: Rank-weighted colocalization
+cp_enable_sizeshape,True,features,CP: Size and shape morphology
+cp_enable_sizeshape_moments,False,features,CP: Emit 3D moment/inertia features (matches CPU schema; ~3x sizeshape cost)
+cp_enable_texture,False,features,CP: Haralick texture (GLCM) - slow
+cp_enable_zernike,False,features,CP: Zernike shape moments
+cp_granularity_element_size,10,features,CP: Granularity structuring element size
+cp_granularity_image_sample,0.25,features,CellProfiler granularity: image subsampling fraction
+cp_granularity_spectrum_length,16,features,CP: Granularity spectrum bins
+cp_granularity_subsample,0.25,features,CP: Granularity subsampling factor
+cp_neighbor_distance_method,Adjacent (touching),features,Neighbor detection method
+cp_neighbor_expand_distance,5,features,Neighbor expansion distance (pixels)
+cp_neighbor_mask,Same as primary,features,Mask for neighbor detection
+cp_neighbor_mask_path,,features,Relative path to neighbor detection mask directory
+cp_neighbor_mask_pattern,,features,Glob pattern for neighbor mask files
+cp_radial_bin_count,4,features,CP: Number of radial bins
+cp_radial_max_radius,100,features,CellProfiler radial metrics: max radius in pixels
+cp_radial_scaled,True,features,CP: Scale radial bins to object size
+cp_sizeshape_advanced,True,features,CP: Calculate advanced moments (Hu)
+cp_sizeshape_new_features,True,features,CP: Include features not in CellProfiler 4
+cp_texture_gray_levels,256,features,CP: Texture gray level quantization
+cp_texture_scales,3,features,CP: Texture distance scales
+cp_timing_logs,True,features,Log per-metric CellProfiler timing
+cp_use_gpu,True,features,Use GPU for CellProfiler measurements
+cp_zernike_3d_mode,projections,features,CP: 3D Zernike mode (projections or full3d)
+cp_zernike_degree,9,features,CP: Maximum Zernike polynomial degree
+feat_all_channels,true,features,Extract features from all channels
+feat_all_timepoints,true,features,Process all timepoints
+feat_basic_metrics,"voxels,int_mean,int_std",features,GPU intensity statistics to compute
+feat_channel_prefix,True,features,Prefix feature names with channel name
+feat_channels,0,features,Channels to measure
+feat_chunk_size,4,features,Timepoints per feature-extraction chunk
+feat_clear_cache,True,features,Clear GPU cache per timepoint
+feat_compartment_encoding,"Column prefix (nuclei_Area, cyto_Area)",features,Multi-compartment column encoding
+feat_compute_workers,8,features,Compute workers
+feat_cp_areashape,,features,CellProfiler AreaShape metrics to compute
+feat_cp_enabled,False,features,Enable CellProfiler measurements
+feat_cp_intensity,,features,CellProfiler Intensity metrics to compute
+feat_cp_neighbors,,features,CellProfiler Neighbors metrics to compute (empty = none)
+feat_cp_texture,,features,CellProfiler Texture metrics to compute (empty = none)
+feat_csv_compression,none,features,"CSV output compression: none, gzip, bz2"
+feat_end_tp,-1,features,End timepoint (-1=all)
+feat_gpu_auto_tune,True,features,Auto-tune feature GPU slot count
+feat_gpu_basic_enabled,True,features,Enable GPU basic measurements (fast intensity stats)
+feat_gpu_batch,10000,features,Objects per GPU batch
+feat_gpu_device,auto,features,"GPU device IDs (comma-separated, or 'auto' for all)"
+feat_gpu_slots,2,features,Concurrent GPU slots
+feat_include_meta,True,features,Include metadata columns
+feat_input_source,,features,Input source directory for feature extraction
+feat_io_workers,4,features,I/O workers
+feat_mask_sets,,features,"JSON blob of mask sets: [{""dir"":..., ""pattern"":..., ""label"":...}, ...]"
+feat_masks_count,0,features,Number of configured mask sets (see feat_mask_sets)
+feat_masks_selected,,features,Selected mask directories (comma-separated)
+feat_memory_limit,32,features,Feature-extraction memory budget in GB
+feat_n_neighbors,5,features,Neighbor metrics: number of nearest neighbors
+feat_n_rings,5,features,Radial metrics: number of concentric rings
+feat_neighbors,False,features,Compute request-level neighbor metrics
+feat_normalize_channel,True,features,Normalize intensity values per channel
+feat_output_add_timestamp,False,features,Add timestamp to output filename
+feat_percentiles,,features,Intensity percentiles to compute (empty = none; non-empty auto-enables CellProfiler intensity)
+feat_physical_units,True,features,Convert to physical units (um)
+feat_position_metrics,"centroid,bbox",features,"Position metrics: centroid, bbox"
+feat_prefetch,16,features,Prefetch queue size
+feat_radial,False,features,Compute radial distribution metrics
+feat_selected_channel_indices,,features,Selected channel indices (comma-separated)
+feat_selected_channels,,features,Selected channel names (comma-separated)
+feat_shape_advanced,,features,Advanced shape metrics to compute
+feat_shape_basic,,features,Basic shape metrics to compute (empty = none; non-empty auto-enables CellProfiler sizeshape)
+feat_skip_if_exists,false,features,Skip feature extraction if output already exists
+feat_split_scene,False,features,Split output by scene
+feat_split_tp,False,features,Split output by timepoint
+feat_start_tp,0,features,Start timepoint
+feat_struct_instances,True,features,"Per-structure-object tables (<features>_structure_<engine>_C<ch>.csv: shape, intensity, parent nucleus/cell ids) + per-compartment counts and aggregates"
+feat_struct_intensity,True,features,Measure structure-channel intensity stats within structure-compartment overlap
+feat_struct_volume,True,features,"Measure structure volume (voxels, um3, fraction) per compartment from *_megaseg/nellie_masks"
+feat_tp_step,1,features,Timepoint step interval
+feature_output_format,parquet,features,"Output format: parquet, csv, hdf5"
+feature_use_gpu,True,features,Use GPU acceleration
+label_free_models,,features,"LF models that produced channels in this project (e.g. nuclei,cell; empty = none)"
+track_input_source,,features,Batch features: tracked-directory prefix to read ({name}_tracked; empty = auto)
+classification_model_dir,models/classification,classification,Directory of bundled classifiers resolved by name (project-local models take priority)
+classify_use_gpu,True,classification,Use GPU acceleration for classifier training and inference
+cls_ann_add_timestamp,True,classification,Add timestamp to annotation file
+cls_ann_existing_file,,classification,Path to existing annotation file (used when cls_ann_file_mode selects existing)
+cls_ann_file_mode,New annotation file,classification,Annotation file mode: New annotation file or Existing annotation file
+cls_annotation_image_sources,,classification,Image sources for annotation (comma-separated)
+cls_annotation_mask_sources,,classification,Mask sources for annotation (comma-separated)
+cls_annotation_save_name,annotations,classification,Annotation file name
+cls_annotations_file,,classification,Path to annotations file for training
+cls_custom_classes,,classification,Custom class labels (comma-separated)
+cls_cv_folds,5,classification,Cross-validation folds
+cls_features_file,,classification,Path to features file for classification
+cls_min_confidence,0.5,classification,Minimum classification confidence
+cls_model_file,,classification,Path to trained model file
+cls_model_type,random_forest,classification,Classifier model type
+cls_n_top_features,50,classification,Number of top features to use
+cls_normalize,standard,classification,"Feature normalization: standard, minmax, none"
+cls_pool_project_roots,,classification,Project roots pooled for multi-project classifier training (semicolon-separated)
+cls_pool_search_dir,,classification,Folder scanned for poolable BFS projects (defaults to the parent of the project root)
+cls_template_source,Mitotic Stages (Default),classification,Annotation template source
+cls_use_balanced_weights,False,classification,Use class-balanced sample weights during training
+cls_use_top_features,False,classification,Use top features only
+class_plot_type,pie,visualization,Classification plot type
+count_error,True,visualization,Show error bars
+count_group,none,visualization,Cell count grouping
+dist_features,,visualization,Feature-distribution figure: features to plot (empty = auto)
+dist_plot_type,histogram,visualization,Distribution plot type
+export_format,PNG,visualization,Export format
+export_name,,visualization,Export file name
+export_path,,visualization,Export directory
+export_scale,1x,visualization,Export scale factor
+export_scalebar,True,visualization,Add scale bar
+export_timestamp,False,visualization,Add timestamp
+export_type,Max Projection,visualization,Export type
+fig_dpi,300,visualization,Figure DPI
+fig_fontsize,12,visualization,Figure font size
+fig_height,6.0,visualization,Figure height (inches)
+fig_style,default,visualization,Figure style
+fig_width,8.0,visualization,Figure width (inches)
+figure_type,Cell Count Over Time,visualization,Figure type
+heatmap_cmap,viridis,visualization,Heatmap colormap
+heatmap_feature,int_mean,visualization,Heatmap feature
+heatmap_normalize,True,visualization,Normalize heatmap
+montage_cols,4,visualization,Montage columns
+montage_spacing,5,visualization,Montage spacing
+montage_type,timepoints,visualization,Montage type
+preview_channel,0,visualization,Preview channel
+preview_colorbar,True,visualization,Show colorbar
+preview_log,False,visualization,Log scale display
+preview_source,,visualization,Preview data source
+preview_timepoint,0,visualization,Preview timepoint
+preview_z,50,visualization,Preview Z slice
+proj_opacity,0.3,visualization,Overlay opacity
+proj_overlay_masks,False,visualization,Overlay masks
+proj_type,max,visualization,Projection type
+proj_z_range,,visualization,Z range for projection
+series_num,0,visualization,Number of frames
+series_step,1,visualization,Series step
+spatial_color,density,visualization,Spatial color by
+spatial_projection,xy,visualization,Spatial projection
+track_color_by,track_id,visualization,Track coloring
+track_fps,10,visualization,Track video FPS
+track_metrics,"track_length,velocity",visualization,Track-statistics figure: metrics to plot
+track_show_ids,False,visualization,Show track IDs
+track_tail,10,visualization,Track tail length
+viz_3d,False,visualization,Enable 3D rendering mode
+viz_ann_add_timestamp,True,visualization,Add timestamp to annotation output file
+viz_annotation_save_name,annotations,visualization,Annotation output file name
+viz_auto_contrast,True,visualization,Auto contrast adjustment
+viz_colormap,gray,visualization,Image colormap
+viz_custom_classes,,visualization,Comma-separated custom annotation class labels
+viz_data_source,Local TIFs,visualization,"Napari data source: Local TIFs, OME-Zarr (Postprocessed), Network OME-Zarr Path"
+viz_enable_annotations,False,visualization,Enable annotation mode in the napari launch
+viz_export_add_timestamp,True,visualization,Add timestamp to annotation training-export file
+viz_export_format,CSV,visualization,"Annotation training-export format: CSV, JSON"
+viz_export_name,training_annotations,visualization,Annotation training-export file name
+viz_image_sources,,visualization,Comma-separated napari image source picks
+viz_label_colormap,default,visualization,Labels colormap
+viz_mask_sources,,visualization,Comma-separated napari mask source picks
+viz_network_image_sources,,visualization,Comma-separated network napari image source picks
+viz_network_mask_sources,,visualization,Comma-separated network napari mask source picks
+viz_network_zarr_root,,visualization,Network ZarrOut root path for Network OME-Zarr data source
+viz_outlines,False,visualization,Show label outlines only
+viz_selected_annotation_file,,visualization,Annotation file selected in the data viewer (empty = latest)
+viz_template_format,JSON,visualization,"Annotation template save format: JSON, CSV"
+viz_template_name,custom_annotation_template,visualization,Custom annotation template name
+viz_template_source,Mitotic Stages (Default),visualization,Annotation template source for napari
+viz_tracks_display,both,visualization,Track display mode
+zstack_bounce,False,visualization,Z-stack bounce
+zstack_fps,10,visualization,Z-stack movie FPS
+zstack_loops,0,visualization,Z-stack loops
+post_chunk_mode,auto,postprocess,"Chunking mode: auto (targets ~16 MB per chunk, fastest to read), fixed (xy_chunk/z_chunk), or nvme (one chunk per volume - fastest to write, ~7x slower to read)"
+post_clevel,1,postprocess,Compression level (0-5)
+post_compression_backend,blosc,postprocess,Compression backend
+post_copy_workers,8,postprocess,Threads for network copy
+post_export_masks,True,postprocess,Export segmentation masks to Zarr
+post_export_preprocessed,True,postprocess,Export preprocessed images to Zarr
+post_export_raw,True,postprocess,Export raw images to Zarr
+post_full_xy_chunk,False,postprocess,Use full XY extent as chunk size
+post_full_z_chunk,False,postprocess,Use full Z extent as chunk size
+post_gpu_batch_size,8,postprocess,"Volumes per GPU batch encode (nvCOMP). Higher=faster but more VRAM. 4=safe, 8=balanced, 12=aggressive."
+post_include_classification_artifacts,True,postprocess,Include classification artifacts
+post_include_config_artifacts,true,postprocess,Include config artifacts in packaging
+post_include_feature_artifacts,True,postprocess,Include feature artifacts
+post_include_image_folders,True,postprocess,Include image folders in conversion
+post_include_image_zarrs,True,postprocess,Include image zarrs for copy/manifest
+post_include_mask_folders,True,postprocess,Include mask folders in conversion
+post_include_mask_zarrs,True,postprocess,Include mask zarrs for copy/manifest
+post_include_performance_report_artifacts,false,postprocess,Include performance report artifacts in packaging
+post_include_tracking_artifacts,True,postprocess,Include tracking artifacts
+post_layer_name_components,Subfolder|Position,postprocess,Pipe-delimited layer name components: Folder|Subfolder|Position
+post_manifest,True,postprocess,Generate manifest file
+post_manifest_checksums,False,postprocess,Calculate file checksums (MD5)
+post_manifest_format,yaml,postprocess,"Manifest format: json, yaml, csv"
+post_manifest_grouping,per_scene,postprocess,"Manifest grouping mode: per_scene, per_type (anything else groups per_scene)"
+post_manifest_metadata,True,postprocess,Include file metadata in manifest
+post_manifest_name,,postprocess,Short manifest name
+post_manifest_output,,postprocess,Manifest output directory
+post_manifest_params,True,postprocess,Include processing parameters in manifest
+post_manifest_provenance,True,postprocess,Include provenance info in manifest
+post_network_base,,postprocess,Network base path for copy
+post_nvcomp_devices,,postprocess,GPU devices for nvCOMP compression
+post_output_dir_name,ZarrOut,postprocess,Output subdirectory for zarr files
+post_overwrite,False,postprocess,Overwrite existing files
+post_prefetch_readers,4,postprocess,Prefetch reader count
+post_pyramid_enabled,False,postprocess,Generate multi-resolution pyramid levels
+post_pyramid_levels,0,postprocess,Number of pyramid levels (0 = auto)
+post_selected_artifact_items,,postprocess,Pipe-delimited selected artifact items for packaging
+post_selected_channel_indices,,postprocess,Comma-delimited selected channel indices
+post_selected_tiff_targets,,postprocess,Pipe-delimited selected folder targets for conversion
+post_selected_zarr_dirs,,postprocess,Pipe-delimited selected zarr dirs for copy
+post_shard_z_blocks,0,postprocess,Z-chunk blocks per shard (0 = full Z stack)
+post_sharding_enabled,False,postprocess,Enable chunk sharding (requires Zarr v3)
+post_threads,8,postprocess,Threads per worker
+post_workers,4,postprocess,Parallel workers
+post_xy_chunk,1024,postprocess,XY chunk size for zarr
+post_z_chunk,8,postprocess,"Z chunk size for zarr (fixed mode). 8 planes is ~14 MB on a 917x958 uint16 stack, which reads fastest"
+post_zarr_chunk,auto,postprocess,"Zarr chunk size: auto, 64, 128, 256, 512"
+post_zarr_compression,blosc,postprocess,"Zarr compression: blosc, zlib, none"
+post_zarr_export,True,postprocess,Enable OME-Zarr export
+post_zarr_format,2,postprocess,"Zarr format version: 2 (default, widest viewer compatibility) or 3. Sharding (post_sharding_enabled) needs 3"
+pipeline_continue_from,beginning,pipeline,"Resume from stage: beginning, last_completed, or stage name"
+pipeline_continue_on_error,False,pipeline,Pipeline page: continue with remaining files after a failure
+pipeline_dry_run,False,pipeline,Validate configuration without running
+pipeline_force_rerun,False,pipeline,Force rerun ignoring existing outputs
+pipeline_run_classify,False,pipeline,Run classification
+pipeline_run_features,True,pipeline,Run feature extraction
+pipeline_run_plugins,False,pipeline,Run selected plugins (custom analyses)
+pipeline_run_postprocess,False,pipeline,Run postprocessing
+pipeline_run_preprocess,True,pipeline,Run preprocessing
+pipeline_run_segment,True,pipeline,Run segmentation
+pipeline_run_track,True,pipeline,Run tracking
+pipeline_selected_scenes,,pipeline,Comma-separated scenes to process (empty = all)
+pipeline_use_gpu,True,pipeline,Pipeline page: run stages with GPU enabled
+recipe_id,,pipeline,Recipe or preset these processing settings came from (set when one is applied; recorded with any setting changed since in the OME-Zarr provenance)
+stages_completed,,state,Comma-separated list of completed pipeline stages
+debug_mode,False,general,Enable verbose debug logging
+analytics_auto_register,True,analytics,Auto-register feature runs to the catalog after run_features() completes
+analytics_catalog_dir,,analytics,Override location for the global feature catalog (default: ~/.bfs2/catalog)
+analytics_default_union_mode,by_name,analytics,DuckDB union mode for cross-run aggregation: all | by_name | intersect
+plugin_selected,,plugins,Comma-separated plugin names to run in the plugins stage

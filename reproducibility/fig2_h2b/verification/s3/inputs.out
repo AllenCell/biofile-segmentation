@@ -1,0 +1,10 @@
+stacks ['F2-H-S00', 'F2-H-S05', 'F2-H-S17', 'F2-H-S24', 'F2-L-S05', 'F2-L-S11', 'F2-L-S14', 'F2-L-S21']
+manifest prediction paths == Figure 2 stack_scores paths: 64/64
+prediction sha256 == stack_scores sha256: 64/64
+reference path == stack_scores reference_path: 8/8 (asserted)
+raw/restored image paths == study.json layers: 8/8 (asserted)
+restored-image scoring: 128/128 files, newest 2026-09-28 21:14
+raw-image scoring: 64/64 files, newest 2026-09-28 21:43
+shift results (F2): 256 files, e.g. ['matched_benchmark_results_shifts/F2-H-S00/cpdino-vitb_raw_shift-1.csv', 'matched_benchmark_results_shifts/F2-H-S00/cpdino-vitb_raw_shift-2.csv', 'matched_benchmark_results_shifts/F2-H-S00/cpdino-vitb_raw_shift1.csv']
+figure2_shape.csv.gz True 170a4f0d06e58506
+metric script sha256 414be59f9d328e1f51437ce06ac694ab5f08fe0e88f6b46da691ef38cecb9b3d == provenance True

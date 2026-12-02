@@ -1,0 +1,8 @@
+ap_per_stack.csv IDENTICAL 
+figure_2_nuclei_ap.csv IDENTICAL 
+figure_2_nuclei_cnr_depth_facets.csv IDENTICAL 
+figure_2_nuclei_depth_and_cnr.csv IDENTICAL 
+model_summary.csv IDENTICAL 
+provenance.json DIFFERENT 
+reference_object_scores.csv.gz IDENTICAL (decompressed)
+stack_scores.csv IDENTICAL 

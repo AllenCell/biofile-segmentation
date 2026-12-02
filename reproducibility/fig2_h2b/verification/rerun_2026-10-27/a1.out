@@ -1,0 +1,26 @@
+<class 'dict'> ['created', 'scope', 'figure3', 'jobs', 'figure2', 'diagnostic_scope', 'validated_replacements']
+created 1790029111.4196851
+scope 'Publication figures first, low-power GIFs afterward'
+figure3 dict 8
+jobs list 215
+figure2 dict 6
+diagnostic_scope dict 4
+validated_replacements dict 56
+{
+ "id": "F3_cpsam_restored_00",
+ "figure": 3,
+ "model": "cpsam",
+ "condition": "restored",
+ "project": "/mnt/f/BFS_final_figures_20260921/jobs/F3_cpsam_restored_00",
+ "records": "list5",
+ "priority": 1,
+ "cases": 5,
+ "reused": 4,
+ "kind": "caax"
+}
+80
+F2_cpsam_restored_00 ['F2-H-S24', 'F2-L-S24', 'F2-H-S21', 'F2-L-S21', 'F2-H-S00'] /mnt/f/BFS_final_figures_20260921/jobs/F2_cpsam_restored_00 0
+F2_cpsam_restored_05 ['F2-L-S00', 'F2-H-S01', 'F2-L-S01', 'F2-H-S02', 'F2-L-S02'] /mnt/f/BFS_final_figures_20260921/jobs/F2_cpsam_restored_05 500
+F2_cpsam_restored_10 ['F2-H-S03', 'F2-L-S03', 'F2-H-S04', 'F2-L-S04', 'F2-H-S05'] /mnt/f/BFS_final_figures_20260921/jobs/F2_cpsam_restored_10 1000
+50 {8}
+['F2-H-S00', 'F2-H-S01', 'F2-H-S02', 'F2-H-S03', 'F2-H-S04', 'F2-H-S05', 'F2-H-S06', 'F2-H-S07', 'F2-H-S08', 'F2-H-S09', 'F2-H-S10', 'F2-H-S11', 'F2-H-S12', 'F2-H-S13', 'F2-H-S14', 'F2-H-S15', 'F2-H-S16', 'F2-H-S17', 'F2-H-S18', 'F2-H-S19', 'F2-H-S20', 'F2-H-S21', 'F2-H-S22', 'F2-H-S23', 'F2-H-S24', 'F2-L-S00', 'F2-L-S01', 'F2-L-S02', 'F2-L-S03', 'F2-L-S04', 'F2-L-S05', 'F2-L-S06', 'F2-L-S07', 'F2-L-S08', 'F2-L-S09', 'F2-L-S10', 'F2-L-S11', 'F2-L-S12', 'F2-L-S13', 'F2-L-S14', 'F2-L-S15', 'F2-L-S16', 'F2-L-S17', 'F2-L-S18', 'F2-L-S19', 'F2-L-S20', 'F2-L-S21', 'F2-L-S22', 'F2-L-S23', 'F2-L-S24']

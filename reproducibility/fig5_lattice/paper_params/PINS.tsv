@@ -1,0 +1,7 @@
+# params CSV	file list	stages	what (validated by ../../common/tune_analyze_pins.sh; output in tune_analyze.out)
+training/lattice_training_cellpose.csv	training/lattice_filelist_full.csv	preprocess,segment,track	BFS from raw on current main (the training CSV; GUI or bfs batch)
+published_masks/processing_parameters_20260911_135313.csv	published_masks/file_list_20260910_144250.csv	preprocess	Published masks, step 1: preprocessing (2026-09-11, GUI, 2.34.0)
+published_masks/lattice_20260626_cellpose.csv	published_masks/file_list_20260910_144250.csv	segment	Published masks, step 2: segmentation (full_run.py settings)
+published_masks/lattice_20260626_ruleE_bridgefix_merged.csv	published_masks/file_list_20260910_144250.csv	segment	Published masks, steps 2+3: segmentation with the rule E + bridge-fix merge in one pass
+pr8/step2_processing_parameters.csv	pr8/step2_lattice_filelist_full.csv	segment,track	PR #8 step 2: 2.37.2 re-segmentation and first tracking (bfs batch, container)
+pr8/step3_processing_parameters.csv	-	track	PR #8 step 3: the plotted tracking run (run_tracking.py)

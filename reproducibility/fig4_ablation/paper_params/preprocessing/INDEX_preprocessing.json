@@ -1,0 +1,813 @@
+[
+ {
+  "cohort": "F2-H",
+  "stages": [
+   "raw"
+  ],
+  "pin": "F2-H_raw_run_20260328_232002.csv",
+  "pin_sha256": "efc4a0cd0abd0835711b11b044ff9325ba353f11fa71d039b1f234dcc8746eb3",
+  "source": "/mnt/f/Project_3.13_WinInstaller_allscenes_gui/configs/processing_parameters_20260328_232002.csv",
+  "relation": "all 25 Raw_Crop C1 mtimes inside the run window (start + logged duration)",
+  "run_log": "/mnt/f/Project_3.13_WinInstaller_allscenes_gui/performance_reports/ProcessingLogs/preprocessing_20260328T232002440620_d7b877.log",
+  "run_log_sha256": "5a82052f6a08a9bc9252336904bb937ffd8d4a19e0c0472a2303df60d287de84",
+  "run": {
+   "Timestamp": "2026-03-28T23:20:02.614149",
+   "Run ID": "run_20260328_232002_4f6e74bc",
+   "Mode": "GUI (Streamlit)",
+   "duration": "18m 46.2s",
+   "status": "SUCCESS",
+   "request_parameters": {
+    "analysis_id": "analysis_97ff3259ff01",
+    "black_reference": "True",
+    "black_reference_mode": "image",
+    "black_reference_offset": "100",
+    "black_reference_path": "\\\\allen\\aics\\microscopy\\PRODUCTION\\OpticalControl\\BlackReference\\Nikon1\\br_20251118\\br_20251118_Nikon1.nd2",
+    "channels": "[]",
+    "config_hash": "None",
+    "config_path": "None",
+    "crop_enabled": "True",
+    "crop_percentage": "115",
+    "crop_roi_channel": "0",
+    "crop_use_gpu": "True",
+    "denoise": "True",
+    "denoise_model": "denoise_cyto3",
+    "dry_run": "False",
+    "gpu_auto_tune": "True",
+    "gpu_device": "0",
+    "gpu_devices": "[0, 1]",
+    "gpu_slots_per_device": "8",
+    "input_path": "F:\\Project_3.13_WinInstaller_allscenes_gui\\paths_csv\\file_list_20260325_181524.csv",
+    "label_free_backend": "pytorch",
+    "label_free_enabled": "False",
+    "label_free_model_dir": "models/labelfree",
+    "label_free_model_variant": "",
+    "output_dir": "F:\\Project_3.13_WinInstaller_allscenes_gui",
+    "run_id": "run_20260328_232002_4f6e74bc",
+    "save_intermediate": "False",
+    "save_raw": "True",
+    "scenes": "None",
+    "skip_existing": "False",
+    "timepoints": "None",
+    "z_attenuation": "True",
+    "z_attenuation_method": "exp"
+   }
+  },
+  "bfs2_version": null,
+  "git_commit": null,
+  "note": "no provenance_run record for this run; BFS version and commit not recorded"
+ },
+ {
+  "cohort": "F2-H",
+  "stages": [
+   "br",
+   "br_atten"
+  ],
+  "pin": "F2-H_br_br_atten_run_20260329_094350.csv",
+  "pin_sha256": "f5f73c3992304f1ff7c8c46253d8145170493a1c931b45c1a6d1df9c960b3065",
+  "source": "/mnt/f/Project_3.13_WinInstaller_allscenes_gui/configs/processing_parameters_20260329_094350.csv",
+  "relation": "PROBABLE, not proven: images written 09:43:55-09:46:25, after this run started (09:43:50) and before the next run (09:59:09); the log records no end time or status",
+  "run_log": "/mnt/f/Project_3.13_WinInstaller_allscenes_gui/performance_reports/ProcessingLogs/preprocessing_20260329T094350735300_0fcbe3.log",
+  "run_log_sha256": "dd8bd407c1787f9e9cf8d1ccc8cc2ec91b74763fed452c0aeadf36f7f8cfebfc",
+  "run": {
+   "Timestamp": "2026-03-29T09:43:50.885147",
+   "Run ID": "run_20260329_094350_4ab48b0c",
+   "Mode": "GUI (Streamlit)",
+   "duration": null,
+   "status": null,
+   "request_parameters": {
+    "analysis_id": "analysis_5c9b31bdb566",
+    "black_reference": "True",
+    "black_reference_mode": "image",
+    "black_reference_offset": "100",
+    "black_reference_path": "None",
+    "channels": "[]",
+    "config_hash": "None",
+    "config_path": "None",
+    "crop_enabled": "True",
+    "crop_percentage": "115",
+    "crop_roi_channel": "0",
+    "crop_use_gpu": "True",
+    "denoise": "True",
+    "denoise_model": "denoise_cyto3",
+    "dry_run": "False",
+    "gpu_auto_tune": "True",
+    "gpu_device": "0",
+    "gpu_devices": "[0, 1]",
+    "gpu_slots_per_device": "8",
+    "input_path": "F:\\Project_3.13_WinInstaller_allscenes_gui\\paths_csv\\file_paths_20260328_214841.csv",
+    "label_free_backend": "pytorch",
+    "label_free_enabled": "False",
+    "label_free_model_dir": "models/labelfree",
+    "label_free_model_variant": "",
+    "output_dir": "F:\\Project_3.13_WinInstaller_allscenes_gui",
+    "run_id": "run_20260329_094350_4ab48b0c",
+    "save_intermediate": "False",
+    "save_raw": "False",
+    "scenes": "None",
+    "skip_existing": "False",
+    "timepoints": "None",
+    "z_attenuation": "True",
+    "z_attenuation_method": "exp"
+   }
+  },
+  "bfs2_version": null,
+  "git_commit": null,
+  "note": "no provenance_run record for this run; BFS version and commit not recorded"
+ },
+ {
+  "cohort": "F2-H",
+  "stages": [
+   "restored"
+  ],
+  "pin": "F2-H_restored_run_20260329_114406.csv",
+  "pin_sha256": "cc3e54a660438f48a844c20a79e2c1554de19a73ee25ba806bb4fb3aa62ca832",
+  "source": "/mnt/f/Project_3.13_WinInstaller_allscenes_gui/configs/processing_parameters_20260329_114406.csv",
+  "relation": "all 25 restored C1 mtimes inside the run window (start + logged duration)",
+  "run_log": "/mnt/f/Project_3.13_WinInstaller_allscenes_gui/performance_reports/ProcessingLogs/preprocessing_20260329T114406934806_612cba.log",
+  "run_log_sha256": "79a14e26b9d27be5960f859a29eb2618bec07a9cad21dc05be366fc1c02ad061",
+  "run": {
+   "Timestamp": "2026-03-29T11:44:06.936385",
+   "Run ID": "run_20260329_114406_87b1ed6c",
+   "Mode": "GUI (Streamlit)",
+   "duration": "10m 21.0s",
+   "status": "SUCCESS",
+   "request_parameters": {
+    "analysis_id": "analysis_83ec06f38ebd",
+    "black_reference": "True",
+    "black_reference_mode": "image",
+    "black_reference_offset": "100",
+    "black_reference_path": "None",
+    "channels": "[]",
+    "config_hash": "None",
+    "config_path": "None",
+    "crop_enabled": "True",
+    "crop_percentage": "115",
+    "crop_roi_channel": "0",
+    "crop_use_gpu": "True",
+    "denoise": "True",
+    "denoise_model": "denoise_cyto3",
+    "dry_run": "False",
+    "gpu_auto_tune": "True",
+    "gpu_device": "0",
+    "gpu_devices": "[0, 1]",
+    "gpu_slots_per_device": "4",
+    "input_path": "F:\\Project_3.13_WinInstaller_allscenes_gui\\paths_csv\\file_paths_20260328_214841.csv",
+    "label_free_backend": "pytorch",
+    "label_free_enabled": "False",
+    "label_free_model_dir": "models/labelfree",
+    "label_free_model_variant": "",
+    "output_dir": "F:\\Project_3.13_WinInstaller_allscenes_gui",
+    "run_id": "run_20260329_114406_87b1ed6c",
+    "save_intermediate": "False",
+    "save_raw": "False",
+    "scenes": "None",
+    "skip_existing": "False",
+    "timepoints": "None",
+    "z_attenuation": "True",
+    "z_attenuation_method": "exp"
+   }
+  },
+  "bfs2_version": null,
+  "git_commit": null,
+  "note": "no provenance_run record for this run; BFS version and commit not recorded"
+ },
+ {
+  "cohort": "F2-L",
+  "stages": [
+   "raw",
+   "br",
+   "br_atten",
+   "restored"
+  ],
+  "pin": "F2-L_all_stages_run_20260624_163345.csv",
+  "pin_sha256": "f285dd13883dabe824630cbafbdc39a608df9d9ddea7c4b455c166c4c7e071d5",
+  "source": "/mnt/f/single_tp_3500008568_20260501_25_5/configs/processing_parameters_20260624_163345.csv",
+  "relation": "100/100 stage images inside the run window",
+  "run_log": "/mnt/f/single_tp_3500008568_20260501_25_5/performance_reports/ProcessingLogs/file_list_20260624_163324/preprocessing_20260624T163345294527_2a8131.log",
+  "run_log_sha256": "01a0f0ee159facab36ac1d02cd59c4c0de89e998047d65652358075bb3c30d04",
+  "run": {
+   "Timestamp": "2026-06-24T16:33:45.521534",
+   "Run ID": "run_20260624_163345_98844736",
+   "Mode": "GUI (Streamlit)",
+   "duration": "10m 42.2s",
+   "status": "SUCCESS",
+   "request_parameters": {
+    "analysis_id": "analysis_eaff2dff0e5e",
+    "black_reference": "True",
+    "black_reference_mode": "image",
+    "black_reference_offset": "100",
+    "black_reference_path": "\\\\allen\\aics\\microscopy\\PRODUCTION\\OpticalControl\\BlackReference\\Nikon1\\br_20260428\\br_20260428.nd2",
+    "channels": "[]",
+    "config_hash": "None",
+    "config_path": "None",
+    "crop_enabled": "True",
+    "crop_percentage": "115",
+    "crop_roi_channel": "0",
+    "crop_use_gpu": "True",
+    "denoise": "True",
+    "denoise_model": "denoise_cyto3",
+    "dry_run": "False",
+    "gpu_auto_tune": "True",
+    "gpu_device": "0",
+    "gpu_devices": "[0, 1]",
+    "gpu_slots_per_device": "4",
+    "input_path": "F:\\single_tp_3500008568_20260501_25_5\\paths_csv\\file_list_20260624_163324.csv",
+    "label_free_backend": "pytorch",
+    "label_free_enabled": "False",
+    "label_free_model_dir": "models/labelfree",
+    "label_free_model_variant": "",
+    "output_dir": "F:\\single_tp_3500008568_20260501_25_5",
+    "project_root": "F:\\single_tp_3500008568_20260501_25_5",
+    "run_id": "run_20260624_163345_98844736",
+    "save_intermediate": "False",
+    "save_raw": "True",
+    "scenes": "None",
+    "skip_existing": "False",
+    "timepoints": "None",
+    "z_attenuation": "True",
+    "z_attenuation_method": "exp"
+   }
+  },
+  "provenance": "/mnt/f/single_tp_3500008568_20260501_25_5/performance_reports/provenance_run/file_list_20260624_163324/provenance_run_20260624_163345_98844736.json",
+  "provenance_sha256": "2aca943f1c5abae2e4aa789797601f6b599d5047fddac44e539280a45816aacb",
+  "bfs2_version": "2.22.3",
+  "git_commit": "c5351fe126d9e748de60fb053134feb07fb8c4c5",
+  "started_at": "2026-06-24T16:33:45.292014",
+  "completed_at": "2026-06-24T16:44:27.479262",
+  "stages_run": [
+   "save_raw",
+   "black_reference",
+   "z_attenuation",
+   "denoise"
+  ],
+  "python": "3.13.12",
+  "platform": "Windows-11-10.0.22631-SP0",
+  "hostname": "DT100426",
+  "gpu": "NVIDIA RTX PRO 5000 Blackwell"
+ },
+ {
+  "cohort": "F3-H",
+  "stages": [
+   "raw",
+   "br",
+   "br_atten",
+   "restored"
+  ],
+  "pin": "F3-H_nearest_snapshot_20260809_150911.csv",
+  "pin_sha256": "f5ad7392414a474da6cba08717dc015005bbdfd61e88448f27798026069a2c07",
+  "source": "/mnt/f/CAAX_FineTuning/processing_parameters_20260809_150911.csv",
+  "relation": "NEAREST snapshot, not exact: 25 per-scene CLI runs (run_20260809_*), 100/100 stage images inside their run windows; their logged CSV block differs from this file in 4 I/O keys (br_path, file_list_csv, raw, scene) and adds channels/tp_start/tp_end; the request's black_reference_path overrides br_path",
+  "bfs2_version": "2.30.1",
+  "git_commit": null,
+  "python": "3.13.13",
+  "platform": "Windows-11-10.0.22631-SP0",
+  "hostname": "DT100426",
+  "gpu": "NVIDIA RTX PRO 5000 Blackwell",
+  "stages_run": [
+   "save_raw",
+   "black_reference",
+   "z_attenuation",
+   "denoise"
+  ],
+  "runs": [
+   {
+    "run_id": "run_20260809_154152_229cd176",
+    "scenes": [
+     1
+    ],
+    "started_at": "2026-08-09T15:41:55.002728",
+    "completed_at": "2026-08-09T16:00:11.000597",
+    "provenance": "/mnt/f/CAAX_FineTuning/performance_reports/provenance_run/3500008161_20251118_Nikon1_25.23_40.6/provenance_run_20260809_154152_229cd176.json",
+    "provenance_sha256": "04ec5c39be8ee67f07eaf0be8c53bc6e2b394e1bf1feccf2c74a390ebaa0eb3b"
+   },
+   {
+    "run_id": "run_20260809_154152_24d2a886",
+    "scenes": [
+     7
+    ],
+    "started_at": "2026-08-09T15:41:55.041493",
+    "completed_at": "2026-08-09T16:00:04.049079",
+    "provenance": "/mnt/f/CAAX_FineTuning/performance_reports/provenance_run/3500008161_20251118_Nikon1_25.23_40.6/provenance_run_20260809_154152_24d2a886.json",
+    "provenance_sha256": "18ed42e72083131d6d77c7955e8cc2640f91b58a0edc15dcf3d3cd78345d0270"
+   },
+   {
+    "run_id": "run_20260809_154152_38465d9b",
+    "scenes": [
+     4
+    ],
+    "started_at": "2026-08-09T15:41:55.092579",
+    "completed_at": "2026-08-09T15:59:24.513986",
+    "provenance": "/mnt/f/CAAX_FineTuning/performance_reports/provenance_run/3500008161_20251118_Nikon1_25.23_40.6/provenance_run_20260809_154152_38465d9b.json",
+    "provenance_sha256": "336421d39ebff2156e38831133d499dbe0665caa0005fb9a08f0d246cbe6295d"
+   },
+   {
+    "run_id": "run_20260809_154152_566fe136",
+    "scenes": [
+     2
+    ],
+    "started_at": "2026-08-09T15:41:55.070531",
+    "completed_at": "2026-08-09T15:59:59.124055",
+    "provenance": "/mnt/f/CAAX_FineTuning/performance_reports/provenance_run/3500008161_20251118_Nikon1_25.23_40.6/provenance_run_20260809_154152_566fe136.json",
+    "provenance_sha256": "5186cdaf412db945357dc030535d5d0f8024463bc48a3dcf6fb731340cf02da5"
+   },
+   {
+    "run_id": "run_20260809_154152_6f5c9639",
+    "scenes": [
+     6
+    ],
+    "started_at": "2026-08-09T15:41:54.983048",
+    "completed_at": "2026-08-09T16:00:13.317617",
+    "provenance": "/mnt/f/CAAX_FineTuning/performance_reports/provenance_run/3500008161_20251118_Nikon1_25.23_40.6/provenance_run_20260809_154152_6f5c9639.json",
+    "provenance_sha256": "1ba11af7c4c7251206b3cd205bde50c5c9508006a6cd2ef3c7afee81a637dd5d"
+   },
+   {
+    "run_id": "run_20260809_154152_7ee88828",
+    "scenes": [
+     5
+    ],
+    "started_at": "2026-08-09T15:41:55.025459",
+    "completed_at": "2026-08-09T15:59:55.186352",
+    "provenance": "/mnt/f/CAAX_FineTuning/performance_reports/provenance_run/3500008161_20251118_Nikon1_25.23_40.6/provenance_run_20260809_154152_7ee88828.json",
+    "provenance_sha256": "db797e745d9a104ed90a3ae2405ba10ba52fb19d06482da733298e72d11d3688"
+   },
+   {
+    "run_id": "run_20260809_154152_912dc120",
+    "scenes": [
+     3
+    ],
+    "started_at": "2026-08-09T15:41:55.024937",
+    "completed_at": "2026-08-09T16:00:02.635299",
+    "provenance": "/mnt/f/CAAX_FineTuning/performance_reports/provenance_run/3500008161_20251118_Nikon1_25.23_40.6/provenance_run_20260809_154152_912dc120.json",
+    "provenance_sha256": "0bdcbd0481222a3518756ee99fb9e5715967e9f7d812a3ed707d41015571e552"
+   },
+   {
+    "run_id": "run_20260809_154152_eb70fcec",
+    "scenes": [
+     0
+    ],
+    "started_at": "2026-08-09T15:41:55.092865",
+    "completed_at": "2026-08-09T16:00:18.937725",
+    "provenance": "/mnt/f/CAAX_FineTuning/performance_reports/provenance_run/3500008161_20251118_Nikon1_25.23_40.6/provenance_run_20260809_154152_eb70fcec.json",
+    "provenance_sha256": "4a2ae46fa7579d0f2cb3009748ef3753ca2cc20508e7ac2d47e685a27f7e27cd"
+   },
+   {
+    "run_id": "run_20260809_155924_d2e904f4",
+    "scenes": [
+     8
+    ],
+    "started_at": "2026-08-09T15:59:24.698997",
+    "completed_at": "2026-08-09T16:11:09.899640",
+    "provenance": "/mnt/f/CAAX_FineTuning/performance_reports/provenance_run/3500008161_20251118_Nikon1_25.23_40.6/provenance_run_20260809_155924_d2e904f4.json",
+    "provenance_sha256": "13b142bfa6ccd946c126ffaf57c1519ffc2b58066951ea1adde67a1d037764a4"
+   },
+   {
+    "run_id": "run_20260809_155955_9252c8f7",
+    "scenes": [
+     9
+    ],
+    "started_at": "2026-08-09T15:59:55.360760",
+    "completed_at": "2026-08-09T16:14:39.305821",
+    "provenance": "/mnt/f/CAAX_FineTuning/performance_reports/provenance_run/3500008161_20251118_Nikon1_25.23_40.6/provenance_run_20260809_155955_9252c8f7.json",
+    "provenance_sha256": "93bf5d003b120596ec189f749ef197a3442e4e665c5cc76cd7cfede241b736ec"
+   },
+   {
+    "run_id": "run_20260809_155959_13352ecc",
+    "scenes": [
+     10
+    ],
+    "started_at": "2026-08-09T15:59:59.338736",
+    "completed_at": "2026-08-09T16:14:37.744482",
+    "provenance": "/mnt/f/CAAX_FineTuning/performance_reports/provenance_run/3500008161_20251118_Nikon1_25.23_40.6/provenance_run_20260809_155959_13352ecc.json",
+    "provenance_sha256": "1c5dadfce7189b3d32d5d9c171b8344cd7fd6d20e9ad5e52c636c404897cf3a4"
+   },
+   {
+    "run_id": "run_20260809_160002_63d6d16d",
+    "scenes": [
+     11
+    ],
+    "started_at": "2026-08-09T16:00:02.770697",
+    "completed_at": "2026-08-09T16:13:36.709789",
+    "provenance": "/mnt/f/CAAX_FineTuning/performance_reports/provenance_run/3500008161_20251118_Nikon1_25.23_40.6/provenance_run_20260809_160002_63d6d16d.json",
+    "provenance_sha256": "2750e934e90f6da9e642a81de4d29e62d19c063f195c7b35e8a50010bc56624c"
+   },
+   {
+    "run_id": "run_20260809_160004_271c2650",
+    "scenes": [
+     12
+    ],
+    "started_at": "2026-08-09T16:00:04.390717",
+    "completed_at": "2026-08-09T16:14:23.840640",
+    "provenance": "/mnt/f/CAAX_FineTuning/performance_reports/provenance_run/3500008161_20251118_Nikon1_25.23_40.6/provenance_run_20260809_160004_271c2650.json",
+    "provenance_sha256": "c99e34f8f89194d38c9933a511551557a3ca5ff8da4f67174343f7ad687dbd08"
+   },
+   {
+    "run_id": "run_20260809_160011_7fb46e0b",
+    "scenes": [
+     13
+    ],
+    "started_at": "2026-08-09T16:00:11.446093",
+    "completed_at": "2026-08-09T16:14:38.643603",
+    "provenance": "/mnt/f/CAAX_FineTuning/performance_reports/provenance_run/3500008161_20251118_Nikon1_25.23_40.6/provenance_run_20260809_160011_7fb46e0b.json",
+    "provenance_sha256": "75010b2b570bd46f31dfa4fb7d1d8de164454e88bb3c45856a80f12caa14f32f"
+   },
+   {
+    "run_id": "run_20260809_160013_087f9e1f",
+    "scenes": [
+     14
+    ],
+    "started_at": "2026-08-09T16:00:13.723088",
+    "completed_at": "2026-08-09T16:13:59.720066",
+    "provenance": "/mnt/f/CAAX_FineTuning/performance_reports/provenance_run/3500008161_20251118_Nikon1_25.23_40.6/provenance_run_20260809_160013_087f9e1f.json",
+    "provenance_sha256": "1a410beec23f9f2b20d088dc7d93770cf12b56c801c703ecef9361f1a54f2147"
+   },
+   {
+    "run_id": "run_20260809_160019_c8ab18ea",
+    "scenes": [
+     15
+    ],
+    "started_at": "2026-08-09T16:00:19.250400",
+    "completed_at": "2026-08-09T16:14:24.589620",
+    "provenance": "/mnt/f/CAAX_FineTuning/performance_reports/provenance_run/3500008161_20251118_Nikon1_25.23_40.6/provenance_run_20260809_160019_c8ab18ea.json",
+    "provenance_sha256": "9e9ae9033bcc0c66666e7c43dffa8f3802370d5489a7c5a53eab1c93390726c6"
+   },
+   {
+    "run_id": "run_20260809_161110_ea2566d0",
+    "scenes": [
+     16
+    ],
+    "started_at": "2026-08-09T16:11:10.122193",
+    "completed_at": "2026-08-09T16:20:48.995619",
+    "provenance": "/mnt/f/CAAX_FineTuning/performance_reports/provenance_run/3500008161_20251118_Nikon1_25.23_40.6/provenance_run_20260809_161110_ea2566d0.json",
+    "provenance_sha256": "b6fdf7f8bd196f7d9cd084fbcf5edef60b54205801540583c9032bfdf3e06fec"
+   },
+   {
+    "run_id": "run_20260809_161336_1c8061b2",
+    "scenes": [
+     17
+    ],
+    "started_at": "2026-08-09T16:13:36.787190",
+    "completed_at": "2026-08-09T16:27:59.580034",
+    "provenance": "/mnt/f/CAAX_FineTuning/performance_reports/provenance_run/3500008161_20251118_Nikon1_25.23_40.6/provenance_run_20260809_161336_1c8061b2.json",
+    "provenance_sha256": "9dc7e439d7e680902ff75c83b4271703f76521abf032d1fb07939324a404aa52"
+   },
+   {
+    "run_id": "run_20260809_161359_4898344c",
+    "scenes": [
+     18
+    ],
+    "started_at": "2026-08-09T16:13:59.829045",
+    "completed_at": "2026-08-09T16:28:03.162125",
+    "provenance": "/mnt/f/CAAX_FineTuning/performance_reports/provenance_run/3500008161_20251118_Nikon1_25.23_40.6/provenance_run_20260809_161359_4898344c.json",
+    "provenance_sha256": "b89ccedc3cd80f0d614f014c5e6e0950c7fd5620dc1c651b6c948e0e5f60a8a4"
+   },
+   {
+    "run_id": "run_20260809_161424_3b536db4",
+    "scenes": [
+     20
+    ],
+    "started_at": "2026-08-09T16:14:24.817138",
+    "completed_at": "2026-08-09T16:27:14.437382",
+    "provenance": "/mnt/f/CAAX_FineTuning/performance_reports/provenance_run/3500008161_20251118_Nikon1_25.23_40.6/provenance_run_20260809_161424_3b536db4.json",
+    "provenance_sha256": "ad09f60b68984cc9159b562e56558723886dc0e649c54d1e9ae6778d9fa6edd6"
+   },
+   {
+    "run_id": "run_20260809_161424_c8caf9d9",
+    "scenes": [
+     19
+    ],
+    "started_at": "2026-08-09T16:14:24.035599",
+    "completed_at": "2026-08-09T16:27:44.215636",
+    "provenance": "/mnt/f/CAAX_FineTuning/performance_reports/provenance_run/3500008161_20251118_Nikon1_25.23_40.6/provenance_run_20260809_161424_c8caf9d9.json",
+    "provenance_sha256": "d1373f570b6bc178c146419e56ca07e20f3f6d4ca10244087b0695f3f68af4e5"
+   },
+   {
+    "run_id": "run_20260809_161437_8323b963",
+    "scenes": [
+     21
+    ],
+    "started_at": "2026-08-09T16:14:37.983546",
+    "completed_at": "2026-08-09T16:26:58.681895",
+    "provenance": "/mnt/f/CAAX_FineTuning/performance_reports/provenance_run/3500008161_20251118_Nikon1_25.23_40.6/provenance_run_20260809_161437_8323b963.json",
+    "provenance_sha256": "72d0d38ce3603a85c0bef904e9bb1afd7a4ce9424585221f0a80d9189f960d14"
+   },
+   {
+    "run_id": "run_20260809_161438_bd3e2f02",
+    "scenes": [
+     22
+    ],
+    "started_at": "2026-08-09T16:14:38.953008",
+    "completed_at": "2026-08-09T16:27:56.924398",
+    "provenance": "/mnt/f/CAAX_FineTuning/performance_reports/provenance_run/3500008161_20251118_Nikon1_25.23_40.6/provenance_run_20260809_161438_bd3e2f02.json",
+    "provenance_sha256": "afcc79702c5c9c266f4b1d900ab3b5c18e2a91e926753c1a64f5461636fad47c"
+   },
+   {
+    "run_id": "run_20260809_161439_1bcb089e",
+    "scenes": [
+     23
+    ],
+    "started_at": "2026-08-09T16:14:39.760841",
+    "completed_at": "2026-08-09T16:27:59.899634",
+    "provenance": "/mnt/f/CAAX_FineTuning/performance_reports/provenance_run/3500008161_20251118_Nikon1_25.23_40.6/provenance_run_20260809_161439_1bcb089e.json",
+    "provenance_sha256": "f13adeb0a84c955038275055eb7a3ae6aacf54b2f92c3fa686b7f5b62e2803d8"
+   },
+   {
+    "run_id": "run_20260809_162049_06673d32",
+    "scenes": [
+     24
+    ],
+    "started_at": "2026-08-09T16:20:49.096744",
+    "completed_at": "2026-08-09T16:28:11.684324",
+    "provenance": "/mnt/f/CAAX_FineTuning/performance_reports/provenance_run/3500008161_20251118_Nikon1_25.23_40.6/provenance_run_20260809_162049_06673d32.json",
+    "provenance_sha256": "334c1cd46111026d784f46ee90cf339f0a5106552d321199449e7f6dd0a407f9"
+   }
+  ],
+  "run_logs": [
+   {
+    "path": "/mnt/f/CAAX_FineTuning/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_25.23_40.6/preprocessing_20260809T154154985193_ee56c9.log",
+    "sha256": "9daff41d0ec10e93c7e90239e9aebb40d933150588e751a0d4f6e0a2ad3ca514"
+   },
+   {
+    "path": "/mnt/f/CAAX_FineTuning/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_25.23_40.6/preprocessing_20260809T154155003417_c0fbe1.log",
+    "sha256": "74e31a332f994f0a0ad294efc34887546df2bef9ce03dfa23214af680857b1e6"
+   },
+   {
+    "path": "/mnt/f/CAAX_FineTuning/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_25.23_40.6/preprocessing_20260809T154155025814_201e9e.log",
+    "sha256": "fd116d4c5cade975d2eb93e16c9cdf0ceb3cccbd6c4c7b96c7afac6d91b6d3a5"
+   },
+   {
+    "path": "/mnt/f/CAAX_FineTuning/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_25.23_40.6/preprocessing_20260809T154155026064_3f45d5.log",
+    "sha256": "bb7fa5e74be1ac76c424dc5d1f8f80e8b3ec26e3aef7c7864d44937b20ec4cd5"
+   },
+   {
+    "path": "/mnt/f/CAAX_FineTuning/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_25.23_40.6/preprocessing_20260809T154155041713_7d32fa.log",
+    "sha256": "6172431e85a0f3d04f8c3b8f1f9fa272362665b99fb6c92e70f2ac93f24da7af"
+   },
+   {
+    "path": "/mnt/f/CAAX_FineTuning/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_25.23_40.6/preprocessing_20260809T154155070661_0d46ad.log",
+    "sha256": "b25cc3870230390016d49be4add501848ea0ea8b11f48b7f23a14e9d0cf2dd8c"
+   },
+   {
+    "path": "/mnt/f/CAAX_FineTuning/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_25.23_40.6/preprocessing_20260809T154155093012_9fbf79.log",
+    "sha256": "74bc4cef8baea4e8a475f70121c1f9844fed5307cfa79357bc08f290cbcbbc5f"
+   },
+   {
+    "path": "/mnt/f/CAAX_FineTuning/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_25.23_40.6/preprocessing_20260809T154155093146_a15add.log",
+    "sha256": "30518da8328b9b6931455a11b03779c7bede1ef196c93d51b0f4edfb3dead965"
+   },
+   {
+    "path": "/mnt/f/CAAX_FineTuning/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_25.23_40.6/preprocessing_20260809T155924699439_ea72ac.log",
+    "sha256": "424b6687b22bb47993dd28fe4163f054c1d493368320bea3f0622102b93a1f02"
+   },
+   {
+    "path": "/mnt/f/CAAX_FineTuning/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_25.23_40.6/preprocessing_20260809T155955361692_1d3564.log",
+    "sha256": "1b7781b4b76740ce16e2a83b84fc3617c007d706b514fad82fbe0f197e579349"
+   },
+   {
+    "path": "/mnt/f/CAAX_FineTuning/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_25.23_40.6/preprocessing_20260809T155959339035_6bfe9f.log",
+    "sha256": "499256487582ee1d64e2494dadec35f0a9ab9485285069f4dc50f80547ff4113"
+   },
+   {
+    "path": "/mnt/f/CAAX_FineTuning/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_25.23_40.6/preprocessing_20260809T160002773558_c7fdca.log",
+    "sha256": "69008ae3817510d4784f1dd5cb63a04fd0d51ea06a45d296d7e7cdfa183c3e3b"
+   },
+   {
+    "path": "/mnt/f/CAAX_FineTuning/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_25.23_40.6/preprocessing_20260809T160004392311_3a4a81.log",
+    "sha256": "75528a6ec446f90dbcc672118a26e08e15f94b6d16553d502cc028d646f27883"
+   },
+   {
+    "path": "/mnt/f/CAAX_FineTuning/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_25.23_40.6/preprocessing_20260809T160011449156_427809.log",
+    "sha256": "82f870da44e0ec79d95f17d799b9c4f208e661367cdf36cae66d771aa4f9ed1a"
+   },
+   {
+    "path": "/mnt/f/CAAX_FineTuning/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_25.23_40.6/preprocessing_20260809T160013762154_ebb9cf.log",
+    "sha256": "d6b1322b6c02638a6de35f5645b45590a8b03e3ca259e8a319dada6d3941ebcc"
+   },
+   {
+    "path": "/mnt/f/CAAX_FineTuning/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_25.23_40.6/preprocessing_20260809T160019255312_c84f4f.log",
+    "sha256": "565c4365432d82a2d73c02e9157ffb50b4ca8e189ad2cddcc2171324477edbdf"
+   },
+   {
+    "path": "/mnt/f/CAAX_FineTuning/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_25.23_40.6/preprocessing_20260809T161110122318_d6c7c6.log",
+    "sha256": "90ac17959bc17e5c3c8e62f190ee3ece80b6f4d1199210d9a80bda58c4785af2"
+   },
+   {
+    "path": "/mnt/f/CAAX_FineTuning/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_25.23_40.6/preprocessing_20260809T161336787627_cf1ad3.log",
+    "sha256": "c9e3276b6c01610e6a6c212d853969e9fece9d831e92e54b9755c209ec47f17f"
+   },
+   {
+    "path": "/mnt/f/CAAX_FineTuning/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_25.23_40.6/preprocessing_20260809T161359847500_da7df6.log",
+    "sha256": "fe4e0acc670c83e74f5ca3484bd2b981e70b82a21af9c907e4219e9d6bb5b219"
+   },
+   {
+    "path": "/mnt/f/CAAX_FineTuning/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_25.23_40.6/preprocessing_20260809T161424038997_a30183.log",
+    "sha256": "5014e3a275f8f1559e6be07f779f70be7e2f519bb6b446b05ac1ceebfb7c0781"
+   },
+   {
+    "path": "/mnt/f/CAAX_FineTuning/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_25.23_40.6/preprocessing_20260809T161424817419_626db5.log",
+    "sha256": "979236b8dae6c7265f473804324c9beab308271403934aad2e3aaa71d8b83d98"
+   },
+   {
+    "path": "/mnt/f/CAAX_FineTuning/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_25.23_40.6/preprocessing_20260809T161437989329_21f9aa.log",
+    "sha256": "1311fc72bbcef9b628814164ce59122b570a286c055e640d0869013def629a6d"
+   },
+   {
+    "path": "/mnt/f/CAAX_FineTuning/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_25.23_40.6/preprocessing_20260809T161438955783_951f27.log",
+    "sha256": "522a1d2ad7241fa4783300656d97028d0a7d11bf8c7572a98147f169d6337a21"
+   },
+   {
+    "path": "/mnt/f/CAAX_FineTuning/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_25.23_40.6/preprocessing_20260809T161439769318_c23555.log",
+    "sha256": "72fc018b0cc69e1b1b13c909e8211cb7c2d82ce6f0c2db965edf8616b15e6a0a"
+   },
+   {
+    "path": "/mnt/f/CAAX_FineTuning/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_25.23_40.6/preprocessing_20260809T162049096980_5743ee.log",
+    "sha256": "d4990d5a854f5e1a25395e776122ba7f4a244a1f01f1d3feb57076468a3536a1"
+   }
+  ],
+  "run": {
+   "Timestamp": "2026-08-09T15:41:55.159994",
+   "Run ID": "run_20260809_154152_6f5c9639",
+   "Mode": "CLI (headless)",
+   "duration": "18m 18.3s",
+   "status": "SUCCESS",
+   "request_parameters": {
+    "analysis_id": "analysis_1c132a15a205",
+    "black_reference": "True",
+    "black_reference_mode": "image",
+    "black_reference_offset": "100",
+    "black_reference_path": "\\\\allen\\aics\\microscopy\\PRODUCTION\\OpticalControl\\BlackReference\\Nikon1\\br_20251118\\br_20251118_Nikon1.nd2",
+    "channels": "['0', '1', '3']",
+    "config_hash": "None",
+    "config_path": "None",
+    "crop_enabled": "True",
+    "crop_percentage": "115",
+    "crop_roi_channel": "0",
+    "crop_use_gpu": "True",
+    "denoise": "True",
+    "denoise_model": "denoise_cyto3",
+    "dry_run": "False",
+    "gpu_auto_tune": "True",
+    "gpu_device": "0",
+    "gpu_devices": "[0, 1]",
+    "gpu_slots_per_device": "8",
+    "input_path": "https://s3.us-west-2.amazonaws.com/production.files.allencell.org/643/9cb/7ac/168/b52/9f8/64e/c91/a26/bb3/f9/3500008161_20251118_Nikon1_25.23_40.6.nd2",
+    "label_free_backend": "pytorch",
+    "label_free_enabled": "False",
+    "label_free_model_dir": "F:\\CAAX_FineTuning\\models\\labelfree",
+    "label_free_model_variant": "",
+    "output_dir": "F:\\CAAX_FineTuning",
+    "project_root": "F:\\CAAX_FineTuning",
+    "run_id": "run_20260809_154152_6f5c9639",
+    "save_intermediate": "False",
+    "save_raw": "True",
+    "scenes": "[6]",
+    "skip_existing": "False",
+    "timepoints": "[1]",
+    "z_attenuation": "True",
+    "z_attenuation_method": "exp"
+   }
+  }
+ },
+ {
+  "cohort": "F3-L",
+  "stages": [
+   "raw",
+   "br",
+   "br_atten"
+  ],
+  "pin": "F3-L_raw_br_br_atten_run_20260419_063814.csv",
+  "pin_sha256": "e6eed42baaa30bccc80385cc4318e09ce83ea0dc9260846e3ab703a95f2b956f",
+  "source": "/mnt/f/Project_3.13_single tp_3.15%_488_40.7%_640/configs/processing_parameters_20260419_063814.csv",
+  "relation": "75/75 raw/br/br_atten images inside the run window",
+  "run_log": "/mnt/f/Project_3.13_single tp_3.15%_488_40.7%_640/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_3.15_40.6/preprocessing_20260419T063814418153_8ccf04.log",
+  "run_log_sha256": "7a528895373011d1ca938e98bd5b71d15d4db3412583464cc111bf3eedae3e56",
+  "run": {
+   "Timestamp": "2026-04-19T06:38:14.833409",
+   "Run ID": "run_20260419_063814_559053f6",
+   "Mode": "GUI (Streamlit)",
+   "duration": "25m 34.0s",
+   "status": "SUCCESS",
+   "request_parameters": {
+    "analysis_id": "analysis_824eac58e90e",
+    "black_reference": "True",
+    "black_reference_mode": "image",
+    "black_reference_offset": "100",
+    "black_reference_path": "\\\\allen\\aics\\microscopy\\PRODUCTION\\OpticalControl\\BlackReference\\Nikon1\\br_20251119\\br_20251119_Nikon1.nd2",
+    "channels": "[]",
+    "config_hash": "None",
+    "config_path": "None",
+    "crop_enabled": "True",
+    "crop_percentage": "115",
+    "crop_roi_channel": "0",
+    "crop_use_gpu": "True",
+    "denoise": "False",
+    "denoise_model": "denoise_cyto3",
+    "dry_run": "False",
+    "gpu_auto_tune": "True",
+    "gpu_device": "0",
+    "gpu_devices": "[0, 1]",
+    "gpu_slots_per_device": "8",
+    "input_path": "\\\\allen\\programs\\allencell\\data\\proj0\\886\\6e2\\b76\\915\\116\\2eb\\d4f\\b9c\\1e4\\967\\0f\\3500008161_20251118_Nikon1_3.15_40.6.nd2",
+    "label_free_backend": "pytorch",
+    "label_free_enabled": "False",
+    "label_free_model_dir": "models/labelfree",
+    "label_free_model_variant": "",
+    "output_dir": "F:\\Project_3.13_single tp_3.15%_488_40.7%_640",
+    "project_root": "F:\\Project_3.13_single tp_3.15%_488_40.7%_640",
+    "run_id": "run_20260419_063814_559053f6",
+    "save_intermediate": "False",
+    "save_raw": "True",
+    "scenes": "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]",
+    "skip_existing": "False",
+    "timepoints": "None",
+    "z_attenuation": "True",
+    "z_attenuation_method": "exp"
+   }
+  },
+  "provenance": "/mnt/f/Project_3.13_single tp_3.15%_488_40.7%_640/performance_reports/provenance_run/3500008161_20251118_Nikon1_3.15_40.6/provenance_run_20260419_063814_559053f6.json",
+  "provenance_sha256": "5219c459c0ab91d0b8ee6725799f5f4ec039df550d17ac96489c811acb167a74",
+  "bfs2_version": "2.8.0",
+  "git_commit": null,
+  "started_at": "2026-04-19T06:38:14.416004",
+  "completed_at": "2026-04-19T07:03:48.440803",
+  "stages_run": [
+   "save_raw",
+   "black_reference",
+   "z_attenuation"
+  ],
+  "python": "3.13.12",
+  "platform": "Windows-11-10.0.22631-SP0",
+  "hostname": "DT100426",
+  "gpu": "NVIDIA RTX PRO 5000 Blackwell"
+ },
+ {
+  "cohort": "F3-L",
+  "stages": [
+   "restored"
+  ],
+  "pin": "F3-L_restored_run_20260419_071411.csv",
+  "pin_sha256": "850c694c72541e5f0c230374cf58168c9828945cee238aa08c3f8afa7151dd78",
+  "source": "/mnt/f/Project_3.13_single tp_3.15%_488_40.7%_640/configs/processing_parameters_20260419_071411.csv",
+  "relation": "25/25 restored images inside the run window",
+  "run_log": "/mnt/f/Project_3.13_single tp_3.15%_488_40.7%_640/performance_reports/ProcessingLogs/3500008161_20251118_Nikon1_3.15_40.6/preprocessing_20260419T071411272406_b66dab.log",
+  "run_log_sha256": "6f918922e587008900bc619e755a7ee4be6c0548445cf60bc0e2f3e9e8734db8",
+  "run": {
+   "Timestamp": "2026-04-19T07:14:11.278861",
+   "Run ID": "run_20260419_071411_20b75427",
+   "Mode": "GUI (Streamlit)",
+   "duration": "31m 34.7s",
+   "status": "SUCCESS",
+   "request_parameters": {
+    "analysis_id": "analysis_87bfd145815e",
+    "black_reference": "True",
+    "black_reference_mode": "image",
+    "black_reference_offset": "100",
+    "black_reference_path": "\\\\allen\\aics\\microscopy\\PRODUCTION\\OpticalControl\\BlackReference\\Nikon1\\br_20251119\\br_20251119_Nikon1.nd2",
+    "channels": "[]",
+    "config_hash": "None",
+    "config_path": "None",
+    "crop_enabled": "True",
+    "crop_percentage": "115",
+    "crop_roi_channel": "0",
+    "crop_use_gpu": "True",
+    "denoise": "True",
+    "denoise_model": "denoise_cyto3",
+    "dry_run": "False",
+    "gpu_auto_tune": "True",
+    "gpu_device": "0",
+    "gpu_devices": "[0, 1]",
+    "gpu_slots_per_device": "8",
+    "input_path": "\\\\allen\\programs\\allencell\\data\\proj0\\886\\6e2\\b76\\915\\116\\2eb\\d4f\\b9c\\1e4\\967\\0f\\3500008161_20251118_Nikon1_3.15_40.6.nd2",
+    "label_free_backend": "pytorch",
+    "label_free_enabled": "False",
+    "label_free_model_dir": "models/labelfree",
+    "label_free_model_variant": "",
+    "output_dir": "F:\\Project_3.13_single tp_3.15%_488_40.7%_640",
+    "project_root": "F:\\Project_3.13_single tp_3.15%_488_40.7%_640",
+    "run_id": "run_20260419_071411_20b75427",
+    "save_intermediate": "False",
+    "save_raw": "True",
+    "scenes": "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]",
+    "skip_existing": "False",
+    "timepoints": "None",
+    "z_attenuation": "True",
+    "z_attenuation_method": "exp"
+   }
+  },
+  "provenance": "/mnt/f/Project_3.13_single tp_3.15%_488_40.7%_640/performance_reports/provenance_run/3500008161_20251118_Nikon1_3.15_40.6/provenance_run_20260419_071411_20b75427.json",
+  "provenance_sha256": "807bf1efafa43443f84fe7f80d6f6df2fed9904ffa87203f835dbb0ed8f52101",
+  "bfs2_version": "2.8.0",
+  "git_commit": null,
+  "started_at": "2026-04-19T07:14:11.272098",
+  "completed_at": "2026-04-19T07:45:45.994650",
+  "stages_run": [
+   "save_raw",
+   "black_reference",
+   "z_attenuation",
+   "denoise"
+  ],
+  "python": "3.13.12",
+  "platform": "Windows-11-10.0.22631-SP0",
+  "hostname": "DT100426",
+  "gpu": "NVIDIA RTX PRO 5000 Blackwell"
+ }
+]

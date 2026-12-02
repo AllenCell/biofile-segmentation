@@ -1,0 +1,11 @@
+\\allen\programs\allencell\data\proj0\643\9cb\7ac\168\b52\9f8\64e\c91\a26\bb3\f9\3500008161_20251118_Nikon1_25.23_40.6.nd2
+\\allen\aics\lumenoid\assay_optimization\data\3500008568_Nikon1_20260501\3500008568_20260501_25_5.nd2
+\\allen\programs\allencell\data\proj0\886\6e2\b76\915\116\2eb\d4f\b9c\1e4\967\0f\3500008161_20251118_Nikon1_3.15_40.6.nd2
+\\allen\programs\allencell\data\proj0\0b2\280\366\a62\182\dba\a48\128\e9d\faa\8b\3500008832_20260623_F7_10.nd2
+\\allen\aics\microscopy\PRODUCTION\OpticalControl\BlackReference\Nikon1\br_20251118\br_20251118_Nikon1.nd2
+\\allen\aics\microscopy\PRODUCTION\OpticalControl\BlackReference\Nikon1\br_20251119\br_20251119_Nikon1.nd2
+\\allen\aics\microscopy\PRODUCTION\OpticalControl\BlackReference\Nikon1\br_20260428\br_20260428.nd2
+\\allen\aics\microscopy\PRODUCTION\OpticalControl\BlackReference\Nikon0\br_20260622\br_20260622.nd2
+\\allen\programs\allencell\data\proj0\28e\25e\983\159\08c\488\045\965\dde\313\4d\br_20260622.nd2
+\\allen\programs\allencell\data\proj0\a12\85f\189\ece\070\699\042\861\a3a\785\04\3500008293_20260622_40X_Nikon0_Beads.nd2
+\\allen\programs\allencell\data\proj0\306\8e6\8b2\cc5\646\8e9\447\16d\69f\876\65\3500008816_20260624_B2_1.nd2

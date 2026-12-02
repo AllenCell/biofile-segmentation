@@ -1,0 +1,57 @@
+# VERDICT VOCABULARY - put one of these in YOUR_VERDICT:
+#   DIVISION      = one nucleus really divided into two here
+#   MERGE_SPLIT   = the 'parent' was 2+ fused nuclei that the segmentation finally separated
+#   NEW_OBJECT    = a nucleus that genuinely appears (enters field / becomes resolvable)
+#   SAME_OBJECT   = the new track is the SAME nucleus as the parent (a relabel, not a split)
+#   DEBRIS        = apoptotic fragment / not a nucleus
+#   UNSURE        = cannot tell
+# look_at_timepoint is the frame the new track APPEARS; also_look_at is the frame before.
+# LABEL NUMBERING DIFFERS BY LAYER: use *_in_SEGMENTED on testing/ruleE_merged,
+#   and *_in_TRACKED on testing/RULEE_final. They are different numbering systems.
+# my_call is MY guess - ignore it while judging, it is there only so we can compare after.
+YOUR_VERDICT,YOUR_NOTES,look_at_timepoint,also_look_at_timepoint,new_obj_label_in_SEGMENTED,new_obj_label_in_TRACKED,parent_label_in_TRACKED,z,y,x,new_obj_volume,parent_vol_before,parent_vol_after,separation_um,new_track_lives_frames,my_call
+,,105,104,23,149,11,94,405,405,381.5,738.8,394.2,7.6,195,LOST DIVISION LINK
+,,113,112,62,163,51,201,250,321,408.3,709.2,419.4,7.0,187,LOST DIVISION LINK
+,,130,129,33,177,16,127,430,626,411.4,759.7,414.6,7.2,170,LOST DIVISION LINK
+,,131,130,34,180,173,140,373,357,386.1,787.4,376.2,9.4,169,borderline (parent just over p25)
+,,138,137,74,186,34,246,349,309,335.1,675.7,361.8,7.2,162,LOST DIVISION LINK
+,,139,138,132,189,136,454,737,539,824.7,2361.8,1514.5,7.2,161,OVER-MERGED SEG SPLITS
+,,140,139,88,190,50,296,354,704,372.5,1205.0,460.4,8.9,160,candidate shrank partially
+,,141,140,43,191,8,161,526,422,422.3,742.8,385.1,7.5,80,LOST DIVISION LINK
+,,143,142,89,193,74,290,784,523,390.7,779.4,406.6,8.4,157,LOST DIVISION LINK
+,,148,147,34,202,12,134,410,538,353.1,717.5,331.1,8.5,152,LOST DIVISION LINK
+,,148,147,145,204,138,491,572,414,328.3,1011.4,625.6,7.5,18,borderline (parent just over p25)
+,,148,147,129,203,113,444,533,716,382.5,1090.0,1063.4,5.6,152,genuinely new object
+,,149,148,150,205,105,484,677,573,394.0,1385.0,1341.0,8.2,151,reappears after dropout
+,,150,149,7,206,6,80,451,585,709.3,1725.0,1027.6,7.5,150,OVER-MERGED SEG SPLITS
+,,157,156,156,217,108,501,356,563,497.7,949.3,993.7,6.8,143,genuinely new object
+,,164,163,127,224,104,431,307,647,322.9,1089.9,1080.2,7.3,136,genuinely new object
+,,165,164,152,225,94,486,496,387,346.3,593.5,278.8,8.0,135,LOST DIVISION LINK
+,,167,166,131,233,212,438,489,694,501.1,1442.6,1142.8,7.9,7,OVER-MERGED SEG SPLITS
+,,169,168,115,239,43,364,502,231,374.5,709.2,396.2,6.9,131,borderline (parent just over p25)
+,,169,168,164,240,133,496,545,715,628.6,3618.8,2956.1,9.1,6,OVER-MERGED SEG SPLITS
+,,171,170,128,243,130,432,523,772,676.9,1434.4,147.0,5.3,129,candidate shrank partially
+,,175,174,170,254,244,542,485,651,906.4,2381.1,640.2,6.5,4,candidate shrank partially
+,,182,181,47,268,49,159,566,726,351.5,784.9,337.2,8.6,118,borderline (parent just over p25)
+,,182,181,149,269,73,453,453,783,377.7,719.3,412.7,7.2,118,borderline (parent just over p25)
+,,189,188,123,288,85,384,610,249,451.0,829.5,464.0,6.6,111,borderline (parent just over p25)
+,,190,189,125,293,127,385,705,334,413.8,1491.3,1394.3,7.8,110,genuinely new object
+,,194,193,30,310,286,115,358,686,812.2,815.3,412.6,7.5,106,candidate shrank partially
+,,200,199,149,327,307,405,742,540,517.0,983.9,381.9,9.1,100,borderline (parent just over p25)
+,,202,201,199,332,306,529,675,386,498.5,939.2,543.2,6.9,44,borderline (parent just over p25)
+,,203,202,82,333,201,232,753,323,777.1,1697.9,686.2,7.6,97,OVER-MERGED SEG SPLITS
+,,205,204,159,341,119,458,381,252,350.8,688.3,315.8,7.3,95,borderline (parent just over p25)
+,,205,204,209,342,118,590,492,457,72.5,1152.4,1144.3,8.4,41,reappears after dropout
+,,207,206,217,345,342,599,532,448,128.4,47.8,100.5,6.4,72,reappears after dropout
+,,208,207,213,350,334,627,567,385,59.7,462.0,,10.0,4,lost link / relabel (candidate ends)
+,,212,211,208,357,84,590,562,353,789.4,1954.8,1117.6,8.5,88,OVER-MERGED SEG SPLITS
+,,221,220,53,387,374,182,285,602,402.3,639.6,382.3,7.0,79,LOST DIVISION LINK
+,,221,220,99,388,48,292,518,752,357.0,814.7,389.7,8.5,79,borderline (parent just over p25)
+,,223,222,179,397,131,481,702,294,427.3,870.7,478.8,6.6,77,borderline (parent just over p25)
+,,224,223,33,400,248,125,430,353,386.3,817.5,786.2,6.8,76,reappears after dropout
+,,226,225,44,412,14,132,779,548,171.5,1464.6,1228.9,9.2,27,OVER-MERGED SEG SPLITS
+,,237,236,130,444,437,343,766,416,309.7,686.9,331.2,8.7,63,LOST DIVISION LINK
+,,276,275,46,511,40,137,339,369,350.8,762.2,328.6,9.0,24,LOST DIVISION LINK
+,,281,280,234,533,276,583,523,455,86.5,1088.8,964.2,6.4,7,borderline (parent just over p25)
+,,287,286,56,551,405,165,264,357,821.8,1694.0,708.7,6.8,13,OVER-MERGED SEG SPLITS
+,,289,288,65,557,70,185,294,273,406.9,678.8,442.8,6.6,11,LOST DIVISION LINK

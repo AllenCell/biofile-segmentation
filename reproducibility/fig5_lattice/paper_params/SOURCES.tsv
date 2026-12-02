@@ -1,0 +1,10 @@
+# Figure 5 parameter CSVs and file lists, pinned with ../../common/pin_params.py (CR removed; source hashes in SOURCES.out)
+training/lattice_training_cellpose.csv	/mnt/d/BFS_tracking_figure/paper_params/training/lattice_training_cellpose.csv
+training/lattice_filelist_full.csv	/mnt/d/BFS_tracking_figure/paper_params/training/lattice_filelist_full.csv
+published_masks/processing_parameters_20260911_135313.csv	/mnt/f/Lattice_20260626_AICS61_H2B_2.34_3.13/configs/processing_parameters_20260911_135313.csv
+published_masks/file_list_20260910_144250.csv	/mnt/f/Lattice_20260626_AICS61_H2B_2.34_3.13/paths_csv/file_list_20260910_144250.csv
+published_masks/lattice_20260626_cellpose.csv	/mnt/d/BFS_tracking_figure/paper_params/fig5/lattice_20260626_cellpose.csv
+published_masks/lattice_20260626_ruleE_bridgefix_merged.csv	/mnt/d/BFS_tracking_figure/paper_params/fig5/lattice_20260626_ruleE_bridgefix_merged.csv
+pr8/step2_processing_parameters.csv	/mnt/d/BFS_tracking_figure/exp/rerun_2.37.2_dualgpu/configs/processing_parameters.csv
+pr8/step2_lattice_filelist_full.csv	/mnt/d/BFS_tracking_figure/exp/rerun_2.37.2_dualgpu/paths_csv/lattice_filelist_full.csv
+pr8/step3_processing_parameters.csv	/mnt/d/BFS_tracking_figure/exp/rerun_rejoin_lineage_fix_20261022_v2/configs/processing_parameters.csv

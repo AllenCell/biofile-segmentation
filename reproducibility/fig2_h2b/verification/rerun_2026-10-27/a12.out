@@ -1,0 +1,11 @@
+inputs size+mtime unchanged 100 of 100 bad []
+distinct input sha per (stack,input) across 4 models: max 1
+F2-H-S24 raw 3500008161_20251118_Nikon1_25.23_40.6_S24_C1_T0001.tif 7c8632a5d55baaad == receipt True
+F2-H-S24 restored 3500008161_20251118_Nikon1_25.23_40.6_S24_C1_T0001.tif 50d71c3883965e2a == receipt True
+F2-H-S24 stack_scores raw_sha256 matches raw file True
+F2-L-S21 raw 3500008568_20260501_25_5_S21_C1_T0001.tif 85c9f2eb08806874 == receipt True
+F2-L-S21 restored 3500008568_20260501_25_5_S21_C1_T0001.tif 0087138b2a88103b == receipt True
+F2-L-S21 stack_scores raw_sha256 matches raw file True
+S24 restored training copy == preprocessed True 50d71c3883965e2a
+S24 raw training copy == preprocessed Raw_Crop True 7c8632a5d55baaad
+secs 14
