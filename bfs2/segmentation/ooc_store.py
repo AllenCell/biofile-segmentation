@@ -39,6 +39,7 @@ from typing import Any
 import numpy as np
 
 from bfs2.segmentation import band_run3d, memfix
+from bfs2.utils.memory import available_ram_bytes, cgroup_headroom
 
 logger = logging.getLogger(__name__)
 
@@ -52,68 +53,6 @@ class ScratchSpaceError(OSError):
     """No scratch directory has the room the out-of-core path needs."""
 
 
-#: cgroup mount and this process's membership (``0::<path>`` on v2, ``<id>:memory:<path>`` on v1).
-CGROUP_ROOT = Path("/sys/fs/cgroup")
-PROC_SELF_CGROUP = Path("/proc/self/cgroup")
-#: (subdirectory, limit, usage, reclaimable key of memory.stat) per cgroup version; v1's "no limit" is a huge number.
-_CGROUP_FILES = (
-    ("", "memory.max", "memory.current", "inactive_file"),
-    ("memory", "memory.limit_in_bytes", "memory.usage_in_bytes", "total_inactive_file"),
-)
-
-
-def _read_int(path: Path) -> int | None:
-    try:
-        text = path.read_text().strip()
-    except OSError:
-        return None
-    return int(text) if text.isdigit() and int(text) < 1 << 60 else None
-
-
-def _cgroup_dirs(sub: str) -> list[Path]:
-    """This process's cgroup directory and its ancestors up to the mount root, deepest first (the root alone when
-    the membership is unreadable or names a path not visible here, as in a container without a cgroup namespace)."""
-    root = CGROUP_ROOT / sub if sub else CGROUP_ROOT
-    rel = ""
-    try:
-        for line in PROC_SELF_CGROUP.read_text().splitlines():
-            _, controllers, path = line.split(":", 2)
-            if (not sub and controllers == "") or (sub and sub in controllers.split(",")):
-                rel = path.strip("/")
-                break
-    except (OSError, ValueError):
-        rel = ""
-    dirs = [root]
-    for part in rel.split("/") if rel else []:
-        dirs.append(dirs[-1] / part)
-    return [d for d in reversed(dirs) if d.is_dir()]
-
-
-def _cgroup_headroom() -> int | None:
-    """Bytes this process's cgroups can still take (limit - usage + inactive page cache), the least over the
-    process's cgroup and its ancestors; None when none of them sets a limit."""
-    least = None
-    for sub, limit_name, usage_name, reclaim_key in _CGROUP_FILES:
-        for d in _cgroup_dirs(sub):
-            limit = _read_int(d / limit_name)
-            if limit is None:
-                continue
-            usage = _read_int(d / usage_name) or 0
-            reclaimable = 0
-            try:
-                for line in (d / "memory.stat").read_text().splitlines():
-                    key, _, value = line.partition(" ")
-                    if key == reclaim_key and value.strip().isdigit():
-                        reclaimable = int(value)
-            except OSError:
-                pass
-            headroom = max(0, limit - max(0, usage - reclaimable))
-            least = headroom if least is None else min(least, headroom)
-        if least is not None:
-            return least
-    return None
-
-
 def ram_budget() -> int:
     """Bytes the out-of-core path may use for its buffers: ``seg_ooc_ram_gb``, else a quarter of the available RAM
     (band_run3d's fraction), at least :data:`DEFAULT_RAM_GB`. Under a cgroup memory limit (a container, a systemd
@@ -122,13 +61,10 @@ def ram_budget() -> int:
     gb = memfix.parse_ram_gb(memfix.setting("ooc_ram_gb"), "seg_ooc_ram_gb")
     if gb is not None:
         return max(1, int(gb * 2**30))
-    import psutil
-
-    available = psutil.virtual_memory().available
+    available = available_ram_bytes()
     floor = int(DEFAULT_RAM_GB * 2**30)
-    headroom = _cgroup_headroom()
+    headroom = cgroup_headroom()
     if headroom is not None:
-        available = min(available, headroom)
         floor = min(floor, headroom // 2)
     return max(1, floor, int(band_run3d.RAM_BUDGET_FRACTION * available))
 

@@ -308,10 +308,10 @@ def nellie_worker_count(params: dict, n_work: int) -> int:
             return max(1, min(int(float(raw)), max(1, n_work)))
         except ValueError:
             logger.warning("seg_nellie_workers=%r is not a number or 'auto'; using auto", raw)
-    import psutil
+    from bfs2.utils.memory import available_ram_bytes
 
     by_cpu = max(1, (os.cpu_count() or 1) // 4)
-    by_ram = max(1, int(psutil.virtual_memory().available / 2**30 // NELLIE_WORKER_RAM_GB))
+    by_ram = max(1, int(available_ram_bytes() / 2**30 // NELLIE_WORKER_RAM_GB))
     return max(1, min(NELLIE_MAX_AUTO_WORKERS, by_cpu, by_ram, n_work))
 
 

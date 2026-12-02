@@ -189,9 +189,9 @@ _PREFETCH_FALLBACK_BUDGET_BYTES = 2 * 1024**3
 def _host_ram_budget_bytes(fraction: float, fallback: int) -> int:
     """``fraction`` of the host RAM available right now; ``fallback`` when it cannot be queried."""
     try:
-        import psutil
+        from bfs2.utils.memory import available_ram_bytes
 
-        return int(psutil.virtual_memory().available * fraction)
+        return int(available_ram_bytes() * fraction)
     except Exception:
         return fallback
 

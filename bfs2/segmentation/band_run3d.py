@@ -548,9 +548,9 @@ def band_ram_budget() -> int:
     gb = memfix.parse_ram_gb(memfix.setting("band_ram_gb"))
     if gb is not None:
         return max(1, int(gb * 2**30))
-    import psutil
+    from bfs2.utils.memory import available_ram_bytes
 
-    return max(MIN_RAM_BUDGET, int(RAM_BUDGET_FRACTION * psutil.virtual_memory().available))
+    return max(MIN_RAM_BUDGET, int(RAM_BUDGET_FRACTION * available_ram_bytes()))
 
 
 def _block_bytes(

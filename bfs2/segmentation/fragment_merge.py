@@ -1062,9 +1062,9 @@ def _bytes_per_voxel(kind: str, itemsize: int) -> int:
 
 
 def _host_budget() -> int:
-    import psutil
+    from bfs2.utils.memory import available_ram_bytes
 
-    return min(AUTO_BUDGET_CAP, int(psutil.virtual_memory().available * HOST_HEADROOM))
+    return min(AUTO_BUDGET_CAP, int(available_ram_bytes() * HOST_HEADROOM))
 
 
 def _gpu_budget() -> int:  # pragma: no cover - CuPy only

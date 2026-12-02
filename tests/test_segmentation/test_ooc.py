@@ -25,6 +25,7 @@ from scipy import ndimage
 from bfs2.segmentation import memfix, ooc, ooc_input, ooc_net, ooc_roi, ooc_store
 from bfs2.segmentation import orchestrator as orch  # imported before any test swaps in the CuPy stand-in
 from bfs2.segmentation import roi_detection as rd
+from bfs2.utils import memory
 
 pytestmark = pytest.mark.unit
 
@@ -967,7 +968,7 @@ def test_ooc_token_and_settings(monkeypatch, tmp_path):
     assert ooc_store.ram_budget() == int(2.5 * 2**30)
     assert memfix.setting("ooc_dir") == "/scratch"
     memfix.configure({"seg_memfix": "ooc"})
-    monkeypatch.setattr(ooc_store, "CGROUP_ROOT", tmp_path / "no_cgroup")
+    monkeypatch.setattr(memory, "CGROUP_ROOT", tmp_path / "no_cgroup")
     psutil = pytest.importorskip("psutil")
     monkeypatch.setattr(psutil, "virtual_memory", lambda: types.SimpleNamespace(available=1000 << 30))
     assert ooc_store.ram_budget() == 250 << 30  # a quarter of the available RAM
@@ -1030,8 +1031,8 @@ def test_ooc_ram_budget_is_capped_by_the_cgroup_headroom(monkeypatch, tmp_path, 
     monkeypatch.delenv("BFS_SEG_OOC_RAM_GB", raising=False)
     memfix.configure({"seg_memfix": "ooc"})
     root = tmp_path / "cgroup"
-    monkeypatch.setattr(ooc_store, "PROC_SELF_CGROUP", _cgroup_tree(root, membership, files))
-    monkeypatch.setattr(ooc_store, "CGROUP_ROOT", root)
+    monkeypatch.setattr(memory, "PROC_SELF_CGROUP", _cgroup_tree(root, membership, files))
+    monkeypatch.setattr(memory, "CGROUP_ROOT", root)
     monkeypatch.setattr(psutil, "virtual_memory", lambda: types.SimpleNamespace(available=1000 << 30))
     assert ooc_store.ram_budget() == budget_gib << 30
     memfix.configure({})

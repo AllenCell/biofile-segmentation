@@ -63,6 +63,7 @@ from tqdm import tqdm
 
 from ..config.params_io import get_param
 from ..utils.channel_naming import parse_channel_index
+from ..utils.memory import available_ram_bytes
 from ..utils.path_utils import safe_path_exists, win_safe_path
 from ..utils.stop_flag import StopProcessing, is_stop_requested
 from .feature_tables import FeaturePartStore, stream_final_tables
@@ -165,15 +166,6 @@ try:
     _HAS_CP_WRAPPER = True
 except ImportError:
     _HAS_CP_WRAPPER = False
-
-# Optional psutil for RAM detection
-try:
-    import psutil
-
-    _PSUTIL_AVAILABLE = True
-except ImportError:
-    _PSUTIL_AVAILABLE = False
-
 
 # Supported GPU metrics (imported from gpu_measurements)
 _GPU_METRIC_KEYS = {"voxels", "int_mean", "int_std", "min", "max", "centroid", "bbox"}
@@ -966,10 +958,7 @@ def run_feature_extraction(args) -> None:
         if args.mem_budget_gb is not None:
             budget_bytes = int(args.mem_budget_gb * (1024**3))
         else:
-            if _PSUTIL_AVAILABLE:
-                budget_bytes = int(0.40 * psutil.virtual_memory().available)
-            else:
-                budget_bytes = int(8 * (1024**3))
+            budget_bytes = int(0.40 * available_ram_bytes())
 
         max_by_ram = max(1, budget_bytes // bytes_per_tp)
         user_prefetch = args.prefetch if args.prefetch is not None else 2 * max(1, args.workers)
@@ -1311,9 +1300,7 @@ def _run_gpu_features_flat(
             budget_bytes = int(mem_budget_gb * (1024**3))
         else:
             try:
-                import psutil
-
-                budget_bytes = int(0.40 * psutil.virtual_memory().available)
+                budget_bytes = int(0.40 * available_ram_bytes())
             except Exception:
                 budget_bytes = int(8 * (1024**3))
         max_by_ram = max(1, budget_bytes // bytes_per_tp)

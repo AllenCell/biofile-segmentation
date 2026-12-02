@@ -495,9 +495,9 @@ def _relabel_workers(max_workers: int, n_jobs: int) -> int:
     decoded, relabelled and cast), not the frame, so this bound does not move with the frame size.
     """
     try:
-        import psutil
+        from bfs2.utils.memory import available_ram_bytes
 
-        available = int(psutil.virtual_memory().available)
+        available = available_ram_bytes()
     except Exception:  # noqa: BLE001 - no reading, no bound beyond max_workers
         return max(1, min(int(max_workers), n_jobs))
     per_worker = (RELABEL_READ_WORKERS + 1) * STREAM_GROUP_BYTES * 3
