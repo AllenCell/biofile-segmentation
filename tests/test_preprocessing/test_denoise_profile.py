@@ -499,8 +499,20 @@ def test_profile_projects_blank_reference_row_is_left_as_the_user_wrote_it(tmp_p
 @pytest.mark.unit
 @pytest.mark.parametrize(
     ("gpu_device", "inherited", "device_arg", "visible"),
-    [("1", "0", "0", "1"), ("0,1", "1", "0,1", None), ("", "1", None, None)],
-    ids=["one-gpu-pinned", "multi-gpu-unpinned", "unset"],
+    [
+        ("1", None, "0", "1"),
+        ("1", "2,3", "0", "3"),
+        ("0,1", "2,3", "0,1", "2,3"),
+        ("", "2,3", None, "2,3"),
+        ("", None, None, None),
+    ],
+    ids=[
+        "one-gpu-pinned",
+        "one-gpu-under-parent-restriction",
+        "multi-gpu-keeps-inherited",
+        "unset-keeps-inherited",
+        "unset",
+    ],
 )
 def test_run_runner_profile_gpu_device_pins_the_subprocess_like_the_denoise_stage(
     monkeypatch, tmp_path, gpu_device, inherited, device_arg, visible
@@ -514,7 +526,10 @@ def test_run_runner_profile_gpu_device_pins_the_subprocess_like_the_denoise_stag
 
     monkeypatch.setattr(dp, "_cp3_python", lambda _params: sys.executable)
     monkeypatch.setattr(subprocess, "run", _run)
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", inherited)
+    if inherited is None:
+        monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    else:
+        monkeypatch.setenv("CUDA_VISIBLE_DEVICES", inherited)
     assert _REAL_RUNNER_PROFILE([{"t": 1}], tmp_path / "work", {"gpu_device": gpu_device}) == [{"ok": 1}]
     cmd = seen["cmd"]
     assert (cmd[cmd.index("--device") + 1] if "--device" in cmd else None) == device_arg

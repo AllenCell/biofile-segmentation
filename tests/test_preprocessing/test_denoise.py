@@ -1680,3 +1680,78 @@ class TestDenoiseGpuTilerForwarding:
 
         assert rows["denoise_gpu_tiler"] == "False"
         assert int(rows["denoise_trt_batch_size"]) >= 36
+
+
+# ---------------------------------------------------------------------------
+# denoise_cp3's subprocess CUDA_VISIBLE_DEVICES must be relative to our own
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("params", "gpu_device", "inherited", "expected"),
+    [
+        ({}, 1, None, "1"),
+        ({}, 0, "1", "1"),
+        ({}, 1, "2,3", "3"),
+        ({}, None, "2,3", None),
+        ({"denoise_use_gpu": "false"}, 1, "2,3", None),
+        ({"denoise_cuda_visible_devices": "5"}, 1, "2,3", "5"),
+        ({"denoise_cuda_visible_devices": ""}, 1, "2,3", "3"),
+    ],
+    ids=[
+        "unrestricted",
+        "single-gpu-parent",
+        "multi-gpu-parent",
+        "no-device",
+        "gpu-off",
+        "explicit-wins",
+        "blank-override",
+    ],
+)
+def test_subprocess_cuda_visible_devices_maps_gpu_device_through_ours(
+    monkeypatch, params, gpu_device, inherited, expected
+):
+    """Test gpu_device is mapped through the parent's CUDA_VISIBLE_DEVICES, never used as a physical id."""
+    from bfs2.preprocessing.denoise import _subprocess_cuda_visible_devices
+
+    if inherited is None:
+        monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    else:
+        monkeypatch.setenv("CUDA_VISIBLE_DEVICES", inherited)
+    assert _subprocess_cuda_visible_devices(params, gpu_device) == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("gpu_device", "expected"),
+    [(1, {"CUDA_VISIBLE_DEVICES": "3"}), (None, {})],
+    ids=["pinned-through-parent", "no-device-inherits"],
+)
+def test_denoise_cp3_sequential_subprocess_env_follows_the_parent_restriction(
+    temp_output_dir, tmp_path, monkeypatch, gpu_device, expected
+):
+    """Test the single-channel path hands its subprocess the physical GPU, or nothing to inherit ours."""
+    import bfs2.preprocessing.denoise as denoise_mod
+
+    raw_file = tmp_path / "test.nd2"
+    raw_file.touch()
+    captured: dict = {}
+
+    def fake_run(cmd, output_callback=None, debug_mode=False, env_overrides=None):
+        captured["env_overrides"] = env_overrides
+        return 0, []
+
+    monkeypatch.setattr(denoise_mod, "build_denoise_command", lambda **kwargs: ["python", "runner.py"])
+    monkeypatch.setattr(denoise_mod, "run_denoise_subprocess", fake_run)
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2,3")
+
+    exit_code, _ = denoise_mod.denoise_cp3(
+        raw_path=str(raw_file),
+        output_dir=temp_output_dir,
+        params={"denoise_method": "Dynamic Rescaling", "denoise_channels": "0", "tp_range": "1"},
+        gpu_device=gpu_device,
+    )
+
+    assert exit_code == 0
+    assert captured["env_overrides"] == expected

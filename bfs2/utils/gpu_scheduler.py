@@ -593,15 +593,34 @@ def format_gpu_runtime_summary(
     return ", ".join(parts)
 
 
-def cuda_visible_devices_for(device: int | None) -> str | None:
+def cuda_visible_devices_for(device: int | str | None, inherited: str | None = None) -> str | None:
     """
-    Return a CUDA_VISIBLE_DEVICES string for subprocess pinning.
+    Return the CUDA_VISIBLE_DEVICES string that pins a subprocess to ``device``.
 
-    Returns ``None`` when device is not specified.
+    ``device`` is an id in this process's own numbering. A child's
+    ``CUDA_VISIBLE_DEVICES`` is resolved against the machine, not against its
+    parent's, so when this process already runs under a restriction
+    (``inherited``, usually ``os.environ.get("CUDA_VISIBLE_DEVICES")``) the id is
+    mapped through it: logical ``1`` under ``"2,3"`` is physical ``3``. Entries are
+    passed through verbatim, so GPU UUIDs and MIG ids map the same way.
+
+    Returns ``None`` when device is not specified. Raises ``ValueError`` when
+    ``device`` is not one of the devices this process can see.
     """
     if device is None:
         return None
-    return str(int(device))
+    index = int(device)
+    if inherited is None:
+        return str(index)
+    visible = [entry.strip() for entry in inherited.split(",") if entry.strip()]
+    if not 0 <= index < len(visible):
+        numbered = f"numbered 0-{len(visible) - 1}" if visible else "so none can be used"
+        raise ValueError(
+            f"GPU {index} is not visible to this process: CUDA_VISIBLE_DEVICES={inherited!r} "
+            f"exposes {len(visible)} device(s), {numbered}. "
+            f"Choose a gpu_device inside that range, or unset CUDA_VISIBLE_DEVICES."
+        )
+    return visible[index]
 
 
 @contextlib.contextmanager

@@ -1243,6 +1243,26 @@ def _normalize_cuda_visible_devices(value):
     return str(value).strip()
 
 
+def _subprocess_cuda_visible_devices(params, gpu_device):
+    """CUDA_VISIBLE_DEVICES for the denoise subprocess, or None to inherit ours.
+
+    An explicit ``denoise_cuda_visible_devices`` wins and is taken as physical.
+    Otherwise a GPU-enabled run pins to ``gpu_device``, which is in this process's
+    numbering and so goes through our own CUDA_VISIBLE_DEVICES.
+    """
+    explicit = _normalize_cuda_visible_devices(params.get("denoise_cuda_visible_devices", None))
+    if explicit is not None:
+        return explicit
+    use_gpu = params.get("denoise_use_gpu", True)
+    if isinstance(use_gpu, str):
+        use_gpu = use_gpu.lower() in ("true", "1", "yes")
+    if gpu_device is None or not use_gpu:
+        return None
+    from bfs2.utils.gpu_scheduler import cuda_visible_devices_for
+
+    return cuda_visible_devices_for(gpu_device, os.environ.get("CUDA_VISIBLE_DEVICES"))
+
+
 def denoise_cp3(
     raw_path: str,
     output_dir: Path,
@@ -1466,14 +1486,9 @@ def denoise_cp3(
     # Execute subprocess
     log_step("Executing denoise subprocess", debug_mode)
     env_overrides: dict[str, str] = {}
-    use_gpu = params.get("denoise_use_gpu", True)
-    if isinstance(use_gpu, str):
-        use_gpu = use_gpu.lower() in ("true", "1", "yes")
-    effective_device = _normalize_cuda_visible_devices(params.get("denoise_cuda_visible_devices", None))
-    if effective_device is None and gpu_device is not None and use_gpu:
-        effective_device = str(int(gpu_device))
+    effective_device = _subprocess_cuda_visible_devices(params, gpu_device)
     if effective_device is not None:
-        env_overrides["CUDA_VISIBLE_DEVICES"] = str(effective_device)
+        env_overrides["CUDA_VISIBLE_DEVICES"] = effective_device
 
     exit_code, output_lines = run_denoise_subprocess(
         cmd,

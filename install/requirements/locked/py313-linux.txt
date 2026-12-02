@@ -191,7 +191,7 @@ fastremap==1.21.0
     # via
     #   cellpose
     #   fill-voids
-filelock==4.2.5
+filelock==4.2.6
     # via torch
 fill-voids==2.1.2
     # via cellpose
@@ -634,7 +634,7 @@ pint==0.26.2
     #   ome-types
 pip==26.2.2
     # via napari-plugin-manager
-platformdirs==4.14.0
+platformdirs==4.14.2
     # via
     #   choreographer
     #   jupyter-core
@@ -757,7 +757,7 @@ python-dateutil==2.9.0.post0
     #   pandas
 python-dotenv==1.2.4
     # via pydantic-settings
-python-multipart==0.0.32
+python-multipart==0.0.33
     # via
     #   mcp
     #   streamlit

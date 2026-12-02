@@ -1,11 +1,11 @@
 # Third-party software notices — BFS2 2.39.0
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
-Generated: 2026-10-30  
+Generated: 2026-10-31  
 Third-party packages: **258**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=258 sha256=4e74b287f80524228cef1180277bf46348902c9cb41044864ca523e44070a32f options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=258 sha256=5a0733bc02e462627163f02744cfb84d6d3c7b926cecb5c0b6600a0df19a8855 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -75,7 +75,7 @@ release, it will be provided on request.
 - propcache 0.5.4 — <https://matrix.to/#/#aio-libs:matrix.org>
 - pyarrow 26.0.0 — <https://arrow.apache.org/>
 - pydeck 0.9.3 — declared as "Apache License 2.0" — <https://github.com/visgl/deck.gl/tree/master/bindings/pydeck>
-- python-multipart 0.0.32 — <https://github.com/Kludex/python-multipart>
+- python-multipart 0.0.33 — <https://github.com/Kludex/python-multipart>
 - requests 2.34.2 — <https://github.com/psf/requests>
 - retrying 1.4.2 — <https://github.com/groodt/retrying>
 - segment-anything 1.0 — not declared by the package; read from <https://pypi.org/project/segment-anything/1.0/>
@@ -290,7 +290,7 @@ release, it will be provided on request.
 - elementpath 5.1.4 — <https://github.com/sissaschool/elementpath>
 - executing 2.3.0 — <https://github.com/alexmojaki/executing>
 - fastapi 0.162.0 — <https://github.com/fastapi/fastapi>
-- filelock 4.2.5 — <https://github.com/tox-dev/filelock>
+- filelock 4.2.6 — <https://github.com/tox-dev/filelock>
 - fonttools 4.68.0 — <http://github.com/fonttools/fonttools>
 - geff 1.3.1.1.3 — <https://github.com/live-image-tracking-tools/geff>
 - geff-spec 1.3.0 — <https://github.com/live-image-tracking-tools/geff>
@@ -317,7 +317,7 @@ release, it will be provided on request.
 - ome-zarr-models 1.8.1 — declared as "MIT License" — <https://github.com/ome-zarr-models/ome-zarr-models-py>
 - parso 0.8.7 — <https://github.com/davidhalter/parso>
 - pip 26.2.2 — <https://pip.pypa.io/>
-- platformdirs 4.14.0 — <https://github.com/tox-dev/platformdirs>
+- platformdirs 4.14.2 — <https://github.com/tox-dev/platformdirs>
 - plotly 7.1.0 — <https://plotly.com/python/>
 - proxy_tools 0.1.0 — <http://github.com/jtushman/proxy_tools>
 - pure_eval 0.2.4 — <http://github.com/alexmojaki/pure_eval>
@@ -4197,7 +4197,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### filelock 4.2.5 — licenses/LICENSE
+### filelock 4.2.6 — licenses/LICENSE
 
 ```text
 MIT License
@@ -23228,7 +23228,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### platformdirs 4.14.0 — licenses/LICENSE
+### platformdirs 4.14.2 — licenses/LICENSE
 
 ```text
 MIT License
@@ -27707,7 +27707,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### python-multipart 0.0.32 — licenses/LICENSE.txt
+### python-multipart 0.0.33 — licenses/LICENSE.txt
 
 ```text
 

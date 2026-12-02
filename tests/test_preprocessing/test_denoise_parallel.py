@@ -1186,6 +1186,31 @@ def test_resolve_device_isolation_strips_whitespace():
 
 
 @pytest.mark.unit
+def test_resolve_device_isolation_single_gpu_maps_through_a_single_gpu_parent():
+    """Parent started with CUDA_VISIBLE_DEVICES=1: its logical GPU 0 is physical GPU 1."""
+    assert denoise_parallel.resolve_device_isolation("0", "1") == ("0", "1")
+
+
+@pytest.mark.unit
+def test_resolve_device_isolation_single_gpu_maps_through_a_multi_gpu_parent():
+    """Parent with CUDA_VISIBLE_DEVICES=2,3: its logical GPU 1 is physical GPU 3."""
+    assert denoise_parallel.resolve_device_isolation("1", "2,3") == ("0", "3")
+
+
+@pytest.mark.unit
+def test_resolve_device_isolation_single_gpu_outside_the_parent_restriction_raises():
+    """A gpu_device the parent cannot see must not silently run on another job's GPU."""
+    with pytest.raises(ValueError, match="GPU 1 is not visible"):
+        denoise_parallel.resolve_device_isolation("1", "1")
+
+
+@pytest.mark.unit
+def test_resolve_device_isolation_multi_gpu_keeps_the_parent_restriction():
+    """No pinning means the child keeps the inherited variable, so --device ids stay logical."""
+    assert denoise_parallel.resolve_device_isolation("0,1", "2,3") == ("0,1", None)
+
+
+@pytest.mark.unit
 def test_denoise_all_channels_task_pins_single_gpu_via_cuda_visible_devices(tmp_path, monkeypatch):
     """Sharded single-GPU launch sets CUDA_VISIBLE_DEVICES and remaps --device to 0."""
     captured: dict = {}
@@ -1214,6 +1239,7 @@ def test_denoise_all_channels_task_pins_single_gpu_via_cuda_visible_devices(tmp_
             return 0 if self.stdout._done else None
 
     monkeypatch.setattr(subprocess, "Popen", lambda **kwargs: _FakeProc(**kwargs))
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
 
     denoise_parallel.denoise_all_channels_task(
         raw_path=str(tmp_path),
@@ -1237,8 +1263,90 @@ def test_denoise_all_channels_task_pins_single_gpu_via_cuda_visible_devices(tmp_
 
 
 @pytest.mark.unit
+def test_denoise_all_channels_task_pins_the_physical_gpu_under_a_parent_restriction(tmp_path, monkeypatch):
+    """Parent with CUDA_VISIBLE_DEVICES=2,3 and gpu_device=1 must pin the child to physical GPU 3."""
+    captured: dict = {}
+
+    class _FakeStdout:
+        def __init__(self) -> None:
+            self._done = False
+
+        def readline(self) -> str:
+            if self._done:
+                return ""
+            self._done = True
+            return "ok\n"
+
+        def close(self) -> None:
+            return None
+
+    class _FakeProc:
+        def __init__(self, **kwargs) -> None:
+            captured["args"] = kwargs.get("args")
+            captured["env"] = kwargs.get("env")
+            self.stdout = _FakeStdout()
+            self.returncode = 0
+
+        def poll(self):
+            return 0 if self.stdout._done else None
+
+    monkeypatch.setattr(subprocess, "Popen", lambda **kwargs: _FakeProc(**kwargs))
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2,3")
+
+    denoise_parallel.denoise_all_channels_task(
+        raw_path=str(tmp_path),
+        output_dir=str(tmp_path / "out"),
+        channels=[0],
+        tp_start=1,
+        tp_end=1,
+        mode="dynamic",
+        norm="percentile",
+        p_low=1.0,
+        p_high=99.0,
+        channel_params={},
+        cp3_python=sys.executable,
+        gpu_device="1",
+    )
+
+    argv = captured["args"]
+    assert argv[argv.index("--device") + 1] == "0"
+    assert captured["env"].get("CUDA_VISIBLE_DEVICES") == "3"
+
+
+@pytest.mark.unit
+def test_denoise_all_channels_task_invisible_gpu_fails_before_writing_sidecars(tmp_path, monkeypatch):
+    """A gpu_device the parent cannot see must raise before any .denoise_*.json sidecar exists.
+
+    The sidecars are removed in the launch's own ``finally``, which an earlier raise never reaches.
+    """
+    out = tmp_path / "out"
+    monkeypatch.setattr(subprocess, "Popen", lambda **kwargs: pytest.fail("subprocess must not start"))
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "1")
+
+    with pytest.raises(ValueError, match="GPU 1 is not visible"):
+        denoise_parallel.denoise_all_channels_task(
+            raw_path=str(tmp_path),
+            output_dir=str(out),
+            channels=[0],
+            tp_start=1,
+            tp_end=1,
+            mode="dynamic",
+            norm="percentile",
+            p_low=1.0,
+            p_high=99.0,
+            channel_params={},
+            cp3_python=sys.executable,
+            gpu_device="1",
+            channel_tasks={0: [1]},
+            scene_manifest=[{"raw_path": "a", "output_dir": "a"}, {"raw_path": "b", "output_dir": "b"}],
+        )
+
+    assert not out.exists() or list(out.glob(".denoise_*.json")) == []
+
+
+@pytest.mark.unit
 def test_denoise_all_channels_task_multi_gpu_does_not_pin(tmp_path, monkeypatch):
-    """Non-sharded multi-GPU launch passes the list through and leaves CUDA_VISIBLE_DEVICES unset."""
+    """Non-sharded multi-GPU launch passes the list through and keeps the inherited CUDA_VISIBLE_DEVICES."""
     captured: dict = {}
 
     class _FakeStdout:
@@ -1284,8 +1392,8 @@ def test_denoise_all_channels_task_multi_gpu_does_not_pin(tmp_path, monkeypatch)
 
     argv = captured["args"]
     assert argv[argv.index("--device") + 1] == "0,1"
-    # Legacy behavior: inherited CUDA_VISIBLE_DEVICES is stripped (not pinned).
-    assert "CUDA_VISIBLE_DEVICES" not in captured["env"]
+    # The child keeps the restriction its parent ran under; deleting it would expose every GPU.
+    assert captured["env"].get("CUDA_VISIBLE_DEVICES") == "0,1,2,3"
 
 
 @pytest.mark.unit
