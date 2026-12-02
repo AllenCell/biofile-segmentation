@@ -145,7 +145,9 @@ a:hover { color: var(--clay); text-decoration: underline; }
   gap: 48px;
 }
 @media (max-width: 960px) {
-  .page { grid-template-columns: 1fr; }
+  .page { grid-template-columns: minmax(0, 1fr); }
+  .page main { min-width: 0; }
+  .page main table { display: block; overflow-x: auto; }
   aside { order: 2; position: static !important; }
 }
 
@@ -186,6 +188,8 @@ ul, ol { margin: 0 0 12px 24px; max-width: min(1280px, 78vw); }
 li { margin-bottom: 4px; }
 
 code { font-family: var(--mono); font-size: 13px; }
+/* Long parameter names and paths must fit narrow recipe pages. */
+:not(pre) > code { overflow-wrap: anywhere; }
 pre {
   background: var(--gray-150);
   border: 1.5px solid var(--gray-300);

@@ -211,6 +211,9 @@ class TestF25GpuSerialization:
             patch("bfs2.features.measurement_pipeline.RawReader", return_value=raw_reader),
             patch("bfs2.features.measurement_pipeline.MaskReader", return_value=mask_reader),
             patch("bfs2.features.measurement_pipeline._init_cupy"),
+            # This test is about GPU serialization, so state its precondition:
+            # the GPU branch now also requires a usable CuPy.
+            patch("bfs2.features.measurement_pipeline._CUPY_AVAILABLE", True),
             patch("bfs2.features.measurement_pipeline.gpu_label_reductions", side_effect=fake_reductions),
         ):
             process_timepoint(

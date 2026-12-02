@@ -228,6 +228,7 @@ class CSVParityBFS2CLI:
         self.beaker = self._base.beaker
         self.tune = self._base.tune
         self.analytics = self._base.analytics
+        self.examples = self._base.examples
 
     def __getattr__(self, name: str) -> Any:
         """Delegate attribute access for base-CLI internals to the composed instance.

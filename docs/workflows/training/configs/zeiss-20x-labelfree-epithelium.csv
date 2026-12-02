@@ -1,22 +1,42 @@
 Parameter,Value,Stage,Description
-input_mode,Single File,io,Input mode
-nuclei_channel_index,0,metadata,Predicted nuclei become channel 0 after label-free
-voxel_xy_um,0.46,metadata,XY voxel size in microns (Zeiss 20x air typical)
-voxel_z_um,1.0,metadata,Z voxel size in microns
-blackref_enabled,False,preprocess,Skip black-ref (label-free predictor handles it)
-zatt_enabled,False,preprocess,Z-attenuation correction
-denoise_enabled,False,preprocess,Disabled — predictor input must stay raw
-label_free_enabled,True,preprocess,Run the label-free predictor
-label_free_model,labelfree_zeiss20x_v2,preprocess,Replace with your trained label-free model
+input_mode,Single Path,io,Input mode: Single Path or CSV File of Paths
+nuclei_channel_index,,io,Required for the selected channels/stages: detect and verify in Load Data before running
+cyto_channel_index,,io,Required for the selected channels/stages: detect and verify in Load Data before running
+bf_channel_index,,io,Required for the selected channels/stages: detect and verify in Load Data before running
+voxel_xy_um,,metadata,Required for the selected channels/stages: detect and verify in Load Data before running
+voxel_z_um,,metadata,Required for the selected channels/stages: detect and verify in Load Data before running
+anisotropy_ratio,,metadata,Z/XY anisotropy ratio
+save_raw,True,preprocessing,Save raw TIFFs
+crop_enabled,False,load_data,Enable 3D bounding box cropping
+blackref_enabled,False,preprocessing,Enable black reference correction
+zatt_enabled,False,preprocessing,Enable z-attenuation correction
+denoise_enabled,False,denoise,Run CP3 denoising
+label_free_enabled,True,preprocessing,Enable label-free prediction from brightfield
 seg_run_nuclei,True,segment,Run nuclei segmentation
-seg_model_nuc,cpsam,segment,Cellpose model on predicted channel
-seg_nuclei_method,3D,segment,3D segmentation
-seg_diameter,22,segment,Nucleus diameter at 20x (smaller pixel scale)
-seg_min_size,80,segment,Minimum object size at 20x
-cp_enable_intensity,True,features,Enable intensity features
-cp_enable_shape,True,features,Enable shape features
-pp_plugins,epithelium_thickness,plugins,Plugin chain (comma-separated)
-thickness_xy_grid_um,5.0,plugins,Thickness sampling grid in microns
-thickness_smoothing,1.5,plugins,Smoothing radius in pixels
-pp_enabled,True,postprocess,Run postprocessing
-zarr_format,2,postprocess,OME-Zarr format version
+seg_run_cyto,True,segment,Run cell segmentation
+seg_model_nuc,cpsam,segment,"Cellpose nuclei model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), or empty for the built-in 'cpsam' default"
+seg_nuclei_method,3d_flows,segment,"Nuclei segmentation method: 2d_stitched, 3d_flows"
+seg_nuclei_input_source,Label-Free,segment,Input source for nuclei segmentation (denoised for fluorescent)
+seg_nuclei_min_size,100,segment,Nuclei minimum size (voxels)
+seg_use_denoised,False,segment,Segment from denoised outputs when available
+feat_cp_enabled,True,features,Enable CellProfiler measurements
+cp_enable_intensity,True,features,"CP: Intensity statistics (mean, std, quartiles)"
+cp_enable_sizeshape,True,features,CP: Size and shape morphology
+cp_enable_texture,False,features,CP: Haralick texture (GLCM) - slow
+feat_normalize_channel,False,features,Normalize intensity values per channel
+feature_output_format,parquet,features,"Output format: parquet, csv, hdf5"
+plugin_selected,Epithelium Thickness,plugins,Comma-separated plugin names to run in the plugins stage
+post_network_base,,postprocess,Network base path for copy
+label_free_backend,pytorch,preprocessing,Label-free inference backend (pytorch or tensorrt)
+label_free_model_dir,,preprocessing,Directory containing label-free model subdirectories
+lf_model_variant,,preprocessing,"Label-free model variant name (e.g., Nikon_40x_WI_case0)"
+lf_models_to_run,both,preprocessing,"Which label-free compartments to run: both, nuclei, or cell"
+seg_model_cyto,cpsam,segment,"Cellpose cell model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), or empty for the built-in 'cpsam' default"
+seg_cell_method,3d_flows,segment,"Cell segmentation method: 2d_stitched, 3d_flows"
+seg_cell_min_size,100,segment,Cell minimum size (voxels)
+seg_cell_input_source,Label-Free,segment,Input source for cell segmentation (non-denoised for brightfield)
+lf_nuclei_channel_index,,preprocessing,Virtual channel index for label-free nuclei (auto-set)
+lf_cell_channel_index,,preprocessing,Virtual channel index for label-free cell (auto-set)
+plugin_epithelium_thickness_labels_path,,plugins,"One ZYX TIFF per scene/timepoint. Use cell-body or tissue masks, never nuclei or membrane outlines."
+plugin_epithelium_thickness_voxel_xy_um,0.0,plugins,Enter the measured sampling of the mask grid.
+plugin_epithelium_thickness_voxel_z_um,0.0,plugins,Enter the measured sampling of the mask grid.

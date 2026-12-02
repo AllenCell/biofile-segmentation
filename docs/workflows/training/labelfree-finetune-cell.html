@@ -20,12 +20,12 @@
     <div class="eyebrow">BFS2 · training · label-free · train</div>
     <h1>Label-free fine-tune — cell / membrane (ACM)</h1>
 
-    
+
     <div class="prompt-box">
       <span class="label">Outcome</span>
       Fine-tune the Allen Cell Model (ACM) label-free predictor from your own BFS project so it reproduces your microscope's fluorescent cell/membrane channel from brightfield. Exhaustive recipe: data requirements, the raw-vs-preprocessed experiment, how to choose the loss function (with the stability lessons), how to sharpen boundaries for segmentation, and how to adapt it to a brand-new microscope dataset.
     </div>
-    
+
 
     <p>This recipe fine-tunes the bundled <strong>Allen Cell Model (ACM)</strong> label-free predictor on your own data. The trainer pairs the brightfield channel (model input) with the fluorescent cell/membrane channel (regression target) from an existing BFS project, fine-tunes the DynUNet backbone, and emits a drop-in <code>&lt;model_name&gt;_epoch&lt;NNN&gt;.ckpt</code> for the label-free preprocessing path.</p>
 <p>It is the cell/membrane twin of <a href="labelfree-finetune-nuclei.html"><code>labelfree-finetune-nuclei</code></a> — <strong>the code path is identical</strong>, just reading <code>cyto_channel_index</code> instead of <code>nuclei_channel_index</code> and starting from an ACM (not ANM) checkpoint. The cell and nuclei checkpoints are the <strong>same <code>monai DynUNet</code> architecture</strong> (3D, 1→1 channels, strides <code>[1,2,2,2,2]</code>, res-block); the only difference is the inference <code>roi_size</code> the checkpoint carries (cell ≈ <code>[16,256,256]</code> — flatter in z, wider in XY, because cells are bigger than nuclei). So everything you learn for nuclei transfers to cell.</p>
@@ -44,6 +44,38 @@
 <li>With <code>--seg-eval</code>, an <strong>instance-level</strong> accuracy report on the held-out volumes (<code>accuracy_vs_iou.csv</code>) using the project's cell Cellpose model.</li>
 <li>A <strong>raw vs preprocessed</strong> comparison telling you whether z-attenuation is a training-data or preprocessing-pipeline property for your scope.</li>
 </ul>
+<h2 id="follow-along-example">Follow-along example</h2>
+<p>Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>examples<span class="w"> </span>prepare<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>labelfree-finetune-cell
+bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>labelfree-finetune-cell
+</code></pre></div>
+<p>The generated <code>bfs-examples/labelfree-finetune-cell/</code> folder contains the actual OME-TIFF images, reference masks, annotations, a ready-to-use <code>paths_csv/file_list.csv</code>, and a complete <code>configs/processing_parameters.csv</code>. Paths, channels and voxel spacing are filled in for this machine. Read its <code>README.md</code> for the matching GUI steps and inspect the JSON/CSV report in <code>bfs-examples/</code> after running.</p>
+<p>Four paired brightfield/cell fluorescence volumes. The existing training command discovers channel 2 inputs and channel 1 targets, writes three training pairs, holds out example_03 and exports its reproducible recipe. It uses --init scratch with --dry-run=True to avoid requiring weights during staging; this is not a completed fine-tune.</p>
+<p>All examples use <strong>generated synthetic data</strong>. The dry run executes preprocessing and reference-mask measurements plus the recipe-specific checks above. Neural segmentation, label-free inference and neural model fitting are listed as not run. Use the <a href="catalog.html#run-the-follow-along-examples">example instructions and expected results</a> before adapting the general acquisition recipe below.</p>
+<h2 id="sample-expectations">Sample expectations</h2>
+<p>Use paired transmitted-light and cell/membrane fluorescence volumes from the same scene, timepoint, and grid. Keep independent scenes/specimens for evaluation and retain the raw fluorescence reference. The detailed data requirements and measured experiments below explain how to choose sampling, training support, and holdouts; their measured results are evidence for those datasets, not a guarantee for a new microscope.</p>
+<h2 id="starter-configuration">Starter configuration</h2>
+<p>The <a href="configs/labelfree-finetune-cell.csv">starter CSV</a> is a <strong>processing-parameter preset for preparing a BFS project</strong>, not a trainer argument file. Import it into a new project before Load Data, assign the actual brightfield, nuclei, and cell channels, verify XY/Z sampling, and save the effective project configuration. It enables raw extraction and preparation of both mask compartments for evaluation. Choose suitable segmentation models and verify the resulting masks.</p>
+<p>Training options such as <code>--init</code>, <code>--compartment</code>, <code>--loss</code>, and <code>--n-epochs</code> belong on <code>bfs train_labelfree</code>, as shown in the complete commands below. The old CSV rows named <code>base_model</code> and <code>use_amp</code> were not supported processing controls. Do not import training hyperparameters as if they configured the GUI pipeline.</p>
+<h2 id="gui-walkthrough">GUI walkthrough</h2>
+<ol>
+<li><strong>Load Data:</strong> import the preparation preset, select a representative paired acquisition, assign brightfield and fluorescence channels, and check axes, spacing, and alignment. Save the file list and effective parameters.</li>
+<li><strong>Preprocess:</strong> save the raw reference and prepare the target source you intend to train against. If comparing raw and corrected targets, preserve both and document the exact correction chain.</li>
+<li><strong>Segment:</strong> generate and review the fluorescent reference masks with the appropriate nuclei/cell models. These are evaluation references, separate from the label-free predictions being assessed.</li>
+<li><strong>Visualize:</strong> inspect paired brightfield, fluorescence, and masks at multiple depths. Exclude or separately record misaligned, clipped, saturated, or unusable examples according to a rule fixed before the comparison.</li>
+<li><strong>Prepare the split:</strong> record the actual surviving scene stems used for training and holdout. Keep related observations together; do not split nearby frames of the same specimen across train and evaluation.</li>
+<li><strong>Train from the CLI:</strong> run the preflight and the full training command below in the model-training environment. The GUI preparation CSV does not launch label-free training.</li>
+<li><strong>Deploy for inspection:</strong> select the resulting model directory/configuration in <strong>Preprocess → Label-Free</strong>, run a separate held-out project, and compare predictions and resulting instance masks against its fluorescent reference. Retain the checkpoint, config, metrics, and split record.</li>
+</ol>
+<h2 id="cli-alternative">CLI alternative</h2>
+<p>First run a trainer preflight with an actual compatible initialization checkpoint and prepared project:</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--init<span class="w"> </span>/path/to/models/cell/model.ckpt<span class="w"> </span>--compartment<span class="w"> </span>cell<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--fl-source<span class="w"> </span>preprocessed<span class="w"> </span>--output-dir<span class="w"> </span>/path/to/training-output<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--model-name<span class="w"> </span>cell_training_trial<span class="w"> </span>--dry-run<span class="o">=</span>True<span class="w"> </span>--gpu<span class="o">=</span>True
+</code></pre></div>
+<p>Use the detailed <strong>Quick start</strong> and <strong>exact recipe</strong> commands below for a full run, replacing their checkpoint/project paths and holdout stems with your own. Copy the chosen command to the training record, including all loss, gate, evaluation, and stopping options. Preflight success checks data discovery; it does not complete training or validate predictions. If using class-aware oversampling, supply the matching predictions CSV and verify object identities as described below.</p>
+<p>The checkpoint determines the model architecture and default ROI when <code>--roi-size</code> is omitted. Do not pass the literal string <code>from-checkpoint</code> as a size. Confirm GPU memory use on the first training run before increasing batch size or concurrency.</p>
 <p><a id="best-result"></a></p>
 <h2 id="best-result-and-it-depends-which-metric-you-need">Best result — and it depends which metric you need</h2>
 <p>Cell has no single winner: the top runs trade off, and they are not the same run. All are scored on
@@ -2448,71 +2480,77 @@ verify on your own data before treating 16 as sufficient here.</p>
 
     <section class="changelog">
       <h2>Changelog for this page</h2>
-      
+
       <table>
         <thead>
           <tr><th>SHA</th><th>When</th><th>Change</th></tr>
         </thead>
         <tbody>
-          
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/eff24a865bd21013b550de6c8900dd6f3b5a188c">eff24a8</a></td>
+            <td class="when">2026-09-07</td>
+            <td>feat(training): complete recipes and implement epithelial thickness</td>
+          </tr>
+
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/7b56596793057c20358e9643e96d34900538899d">7b56596</a></td>
             <td class="when">2026-09-08</td>
             <td>docs(training): cell alpha/beta sweep, 200-epoch crop curve, and the AP-cluster noise floor (#745)</td>
           </tr>
-          
+
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/c957b72b189119f23baa3bf706001a00c37c96d6">c957b72</a></td>
             <td class="when">2026-09-03</td>
             <td>docs(training): close the sweep follow-ups — tile-gate checklist step, standalone ckpt, gate CSVs (#716)</td>
           </tr>
-          
+
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/960c3376f1f58fb690b3a8f76812350efb8c15a9">960c337</a></td>
             <td class="when">2026-08-26</td>
             <td>docs(training): 2026-08 label-free sweep results, plus the checkpoint, contrast and gate fixes it surfaced (#648)</td>
           </tr>
-          
+
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/f7aac557179adeb5bd6b0f7bebb5d8ffa3d68870">f7aac55</a></td>
             <td class="when">2026-06-29</td>
             <td>docs(training): exhaustive label-free cell fine-tune recipe + lessons (match nuclei)</td>
           </tr>
-          
+
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/118d1270abf9291f47c31481062b85ceda313a66">118d127</a></td>
             <td class="when">2026-06-25</td>
             <td>feat(cli): expose label-free training commands; recipe record + seg-eval wiring</td>
           </tr>
-          
+
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/697fa6f7be6bec243003be1bae0a49d6559e9d44">697fa6f</a></td>
             <td class="when">2026-06-25</td>
             <td>feat(preprocessing): label-free eval metrics, model selection, recipe export, docs</td>
           </tr>
-          
+
         </tbody>
       </table>
-      
+
     </section>
 
     <section class="feedback">
       <h2>Living document</h2>
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
-        
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/labelfree-finetune-cell%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-cell.html&commit=7b56596793057c20358e9643e96d34900538899d" target="_blank" rel="noopener">Suggest changes</a>
-        
+
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/labelfree-finetune-cell%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-cell.html&commit=eff24a865bd21013b550de6c8900dd6f3b5a188c" target="_blank" rel="noopener">Suggest changes</a>
+
       </div>
-      
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/7b56596793057c20358e9643e96d34900538899d"><code>7b56596</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
-      
+
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/eff24a865bd21013b550de6c8900dd6f3b5a188c"><code>eff24a8</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+
     </section>
 
-    
+
   </main>
 
-  
+
 </div>
 
 <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Image viewer" hidden>

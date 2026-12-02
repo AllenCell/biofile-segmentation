@@ -264,7 +264,7 @@ print(f"Success: {result.success}")
 
 ## Included Example Plugins
 
-BFS2 ships with five example plugins in `bfs2/plugins/`:
+BFS2 ships with six example plugins in `bfs2/plugins/`:
 
 ### 1. Threshold Filter (`plugin_threshold_filter.py`)
 
@@ -293,8 +293,7 @@ Creates composite images with mask contour overlays for visual QC and figures.
 
 ### 3. Cell Sorting Kinetics (`plugin_cell_sorting_kinetics.py`)
 
-Quantifies cadherin-mediated cell sorting dynamics in 3D spheroids by computing
-sorting metrics over time from tracked + classified cells.
+Measures spatial organization of two classified populations over time. Use one scene and one mask compartment with unique `(object_id, timepoint)` keys. Every classified object must have a matching feature row. A complete `gpu_centroid_*_um` triplet is preferred; otherwise a complete voxel-coordinate triplet is used. The result records `coordinate_units` and `neighbor_distance`. For anisotropic volumes, use calibrated physical coordinates. This analysis does not establish a sorting mechanism.
 
 **Widgets:**
 - Classification CSV and Features CSV/Parquet file paths
@@ -304,7 +303,9 @@ sorting metrics over time from tracked + classified cells.
 - Individual graph toggles (sorting index, cluster metrics, Moran's I, cell counts, dashboard)
 - Figure DPI
 
-**Output:** `plugin_output/cell_sorting_kinetics/sorting_kinetics.csv` + optional PNG figures
+**Output:** `plugin_output/cell_sorting_kinetics/tables/sorting_kinetics.csv` + optional PNG figures in `plots/`.
+
+Follow the [complete sorting exercise](workflows/training/seg-cell-sorting-plugin.md) for input preparation and validation.
 
 ### 4. Spheroid Fluidization Metrics (`plugin_spheroid_fluidization.py`)
 
@@ -364,6 +365,14 @@ inner diameter predictions. Supports single-file and batch mode.
 - `per_label/<basename>/label_####_theta_profile.png` — θ profiles
 - `per_label/<basename>/*.npy` — raw thickness/R_inner/R_outer arrays
 - `spheroid_metrics_all.csv` — combined table (batch mode)
+
+### 6. Epithelium Thickness (`plugin_epithelium_thickness.py`)
+
+Measures Z-directed thickness from one ZYX integer TIFF or a selected folder of filled cell/tissue masks. Adjacent positive labels form a continuous tissue column. A run of N occupied voxels has thickness N × Z sampling between voxel faces. Background, columns touching either Z boundary, and columns with internal empty voxels are excluded from thickness statistics and stored as NaN in the map. This is axial extent for a sheet aligned with XY, not a surface-normal measurement.
+
+Select the actual labels path/pattern and enter positive XY and Z sampling in micrometers. Nuclei and unfilled membrane outlines are not tissue boundaries. The plugin writes `tables/epithelium_thickness.csv`, `arrays/*_axial_thickness_um.tif`, and `labels/*_thickness_qc.tif` below `plugin_output/epithelium_thickness/`. QC values are 0 background, 1 measured, 2 clipped, 3 discontinuous, and 4 both. The table includes occupied/measured column counts, excluded-column counts, projected/measured area, volume, and thickness statistics. Clipped and discontinuous counts can overlap.
+
+The [complete epithelium exercise](workflows/training/zeiss-20x-labelfree-epithelium.md) covers prediction prerequisites, cell segmentation, manual comparison, and coverage QC. A result with zero measured columns requires investigation even when files were written successfully.
 
 ## Plugin Discovery and Validation
 

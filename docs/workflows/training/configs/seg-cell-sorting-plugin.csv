@@ -1,19 +1,41 @@
 Parameter,Value,Stage,Description
-input_mode,Single File,io,Input mode
-nuclei_channel_index,0,metadata,Index of the nuclear channel
-voxel_xy_um,0.27,metadata,XY voxel size in microns
-voxel_z_um,0.5,metadata,Z voxel size in microns
-blackref_enabled,True,preprocess,Subtract black reference frame
+input_mode,Single Path,io,Input mode: Single Path or CSV File of Paths
+nuclei_channel_index,,io,Required for the selected channels/stages: detect and verify in Load Data before running
+cyto_channel_index,,io,Required for the selected channels/stages: detect and verify in Load Data before running
+bf_channel_index,,io,Required for the selected channels/stages: detect and verify in Load Data before running
+voxel_xy_um,,metadata,Required for the selected channels/stages: detect and verify in Load Data before running
+voxel_z_um,,metadata,Required for the selected channels/stages: detect and verify in Load Data before running
+anisotropy_ratio,,metadata,Z/XY anisotropy ratio
+save_raw,True,preprocessing,Save raw TIFFs
+crop_enabled,False,load_data,Enable 3D bounding box cropping
+blackref_enabled,False,preprocessing,Enable black reference correction
+zatt_enabled,False,preprocessing,Enable z-attenuation correction
+denoise_enabled,False,denoise,Run CP3 denoising
+label_free_enabled,False,preprocessing,Enable label-free prediction from brightfield
 seg_run_nuclei,True,segment,Run nuclei segmentation
-seg_model_nuc,cpsam,segment,Cellpose model
-seg_nuclei_method,3D,segment,3D segmentation
-seg_diameter,28,segment,Nucleus diameter
-seg_min_size,150,segment,Minimum object size
-cp_enable_intensity,True,features,Enable intensity features
-cp_enable_shape,True,features,Enable shape features
-cp_enable_texture,True,features,Texture features
-pp_plugins,cell_sorting,plugins,Plugin chain
-cell_sorting_gates,"[{\"name\":\"high_marker\",\"expr\":\"marker_mean > 1500\"},{\"name\":\"mid_marker\",\"expr\":\"marker_mean between 500 1500\"},{\"name\":\"low_marker\",\"expr\":\"marker_mean <= 500\"}]",plugins,JSON gate spec; edit thresholds for your data
-cell_sorting_class_names,"high_marker,mid_marker,low_marker,unclassified",plugins,Output class labels
-pp_enabled,True,postprocess,Run postprocessing
-zarr_format,2,postprocess,OME-Zarr format version
+seg_run_cyto,False,segment,Run cell segmentation
+seg_model_nuc,cpsam,segment,"Cellpose nuclei model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), or empty for the built-in 'cpsam' default"
+seg_nuclei_method,3d_flows,segment,"Nuclei segmentation method: 2d_stitched, 3d_flows"
+seg_nuclei_input_source,Raw (no preprocessing),segment,Input source for nuclei segmentation (denoised for fluorescent)
+seg_nuclei_min_size,100,segment,Nuclei minimum size (voxels)
+seg_use_denoised,False,segment,Segment from denoised outputs when available
+feat_cp_enabled,True,features,Enable CellProfiler measurements
+cp_enable_intensity,True,features,"CP: Intensity statistics (mean, std, quartiles)"
+cp_enable_sizeshape,True,features,CP: Size and shape morphology
+cp_enable_texture,False,features,CP: Haralick texture (GLCM) - slow
+feat_normalize_channel,False,features,Normalize intensity values per channel
+feature_output_format,parquet,features,"Output format: parquet, csv, hdf5"
+plugin_selected,Cell Sorting Kinetics,plugins,Comma-separated plugin names to run in the plugins stage
+post_network_base,,postprocess,Network base path for copy
+cls_custom_classes,"type_A,type_B",classification,Custom class labels (comma-separated)
+cls_model_type,random_forest,classification,Classifier model type
+cls_model_file,,classification,Path to trained model file
+cls_features_file,,classification,Path to features file for classification
+cls_annotations_file,,classification,Path to annotations file for training
+plugin_cell_sorting_kinetics_classification_file,,plugins,"Path to classification predictions CSV. Expected columns: object_id, timepoint, predicted_class, confidence. Relative paths resolved from project root."
+plugin_cell_sorting_kinetics_features_file,,plugins,Path to features file with centroid columns (gpu_centroid_x/y/z or centroid_x/y/z). Relative paths resolved from project root.
+plugin_cell_sorting_kinetics_class_a,type_A,plugins,Name of cell type A (must match predicted_class). Leave empty to auto-detect the two most frequent classes.
+plugin_cell_sorting_kinetics_class_b,type_B,plugins,Name of cell type B (must match predicted_class). Leave empty to auto-detect the two most frequent classes.
+plugin_cell_sorting_kinetics_neighbor_distance,30.0,plugins,Micrometers with a complete gpu_centroid_*_um triplet; otherwise voxel coordinates. See output coordinate_units.
+plugin_cell_sorting_kinetics_min_probability,0.5,plugins,Exclude cells with classification confidence below this
+plugin_cell_sorting_kinetics_n_permutations,100,plugins,Random label permutations for estimating H_random in sorting index

@@ -1,26 +1,43 @@
 Parameter,Value,Stage,Description
-input_mode,Single File,io,Input mode
-nuclei_channel_index,0,metadata,Index of the nuclear channel
-voxel_xy_um,0.27,metadata,XY voxel size in microns
-voxel_z_um,0.5,metadata,Z voxel size in microns
-blackref_enabled,True,preprocess,Subtract black reference frame
-zatt_enabled,False,preprocess,Z-attenuation correction
+input_mode,Single Path,io,Input mode: Single Path or CSV File of Paths
+nuclei_channel_index,,io,Required for the selected channels/stages: detect and verify in Load Data before running
+cyto_channel_index,,io,Required for the selected channels/stages: detect and verify in Load Data before running
+bf_channel_index,,io,Required for the selected channels/stages: detect and verify in Load Data before running
+voxel_xy_um,,metadata,Required for the selected channels/stages: detect and verify in Load Data before running
+voxel_z_um,,metadata,Required for the selected channels/stages: detect and verify in Load Data before running
+anisotropy_ratio,,metadata,Z/XY anisotropy ratio
+save_raw,True,preprocessing,Save raw TIFFs
+crop_enabled,False,load_data,Enable 3D bounding box cropping
+blackref_enabled,False,preprocessing,Enable black reference correction
+zatt_enabled,False,preprocessing,Enable z-attenuation correction
+denoise_enabled,False,denoise,Run CP3 denoising
+label_free_enabled,False,preprocessing,Enable label-free prediction from brightfield
 seg_run_nuclei,True,segment,Run nuclei segmentation
-seg_model_nuc,cpsam,segment,Cellpose model
-seg_nuclei_method,3D,segment,3D segmentation
-seg_diameter,28,segment,Expected nucleus diameter
-seg_min_size,150,segment,Minimum object size
-cp_enable_intensity,True,features,Enable intensity features
-cp_enable_shape,True,features,Enable shape features
-cp_enable_texture,True,features,Texture features (required for mitotic-stage discrimination)
-class_enabled,True,classify,Run the classification stage
-class_model,mitotic_v3,classify,Classifier model name (replace with your fine-tuned model path)
-class_features,"morphology,intensity,texture",classify,Feature subsets fed to the classifier
-class_min_confidence,0.6,classify,Drop predictions below this confidence
-track_method,hybrid,track,Tracking method
-track_search_radius,50,track,Search radius for linking
-track_gap_frames,1,track,Tighter gap closing for fast-frame mitosis runs
-track_min_track_length,3,track,Minimum track length
-track_split_on_mitosis,True,track,Use classifier output to seed parent/daughter splits
-pp_enabled,True,postprocess,Run postprocessing
-zarr_format,2,postprocess,OME-Zarr format version
+seg_run_cyto,False,segment,Run cell segmentation
+seg_model_nuc,cpsam,segment,"Cellpose nuclei model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), or empty for the built-in 'cpsam' default"
+seg_nuclei_method,3d_flows,segment,"Nuclei segmentation method: 2d_stitched, 3d_flows"
+seg_nuclei_input_source,Raw (no preprocessing),segment,Input source for nuclei segmentation (denoised for fluorescent)
+seg_nuclei_min_size,100,segment,Nuclei minimum size (voxels)
+seg_use_denoised,False,segment,Segment from denoised outputs when available
+feat_cp_enabled,True,features,Enable CellProfiler measurements
+cp_enable_intensity,True,features,"CP: Intensity statistics (mean, std, quartiles)"
+cp_enable_sizeshape,True,features,CP: Size and shape morphology
+cp_enable_texture,True,features,CP: Haralick texture (GLCM) - slow
+feat_normalize_channel,False,features,Normalize intensity values per channel
+feature_output_format,parquet,features,"Output format: parquet, csv, hdf5"
+plugin_selected,,plugins,Comma-separated plugin names to run in the plugins stage
+post_network_base,,postprocess,Network base path for copy
+track_method,hybrid,track,"Method: overlap, hungarian, hybrid"
+track_search_radius,auto,track,Search radius (auto or pixels)
+track_gap_frames,2,track,Max frames to skip when linking
+track_min_length,1,track,Minimum track length (frames); 1=disabled
+track_anisotropy,True,track,Enable anisotropy correction
+track_allow_division,True,track,Enable tracking of dividing cells
+track_output_format,csv,track,"Output format: parquet, csv, hdf5"
+cls_model_type,random_forest,classification,Classifier model type
+cls_template_source,Mitotic Stages (Default),classification,Annotation template source
+cls_min_confidence,0.5,classification,Minimum classification confidence
+cls_model_file,,classification,Path to trained model file
+cls_features_file,,classification,Path to features file for classification
+cls_annotations_file,,classification,Path to annotations file for training
+track_mitosis_phenotype_validation,False,track,Mitosis: use the classifier phenotype (metaphase/anaphase) as an orthogonal check to recover under-segmented daughters / reject volume-only false divisions (reuses phenotype_split_predictions)

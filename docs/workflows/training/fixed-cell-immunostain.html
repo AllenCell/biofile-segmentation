@@ -20,134 +20,213 @@
     <div class="eyebrow">BFS2 · training · fixed · multi-ch</div>
     <h1>3D fixed-cell immunostain analysis</h1>
 
-    
+
     <div class="prompt-box">
       <span class="label">Outcome</span>
-      Segment nuclei in a fixed-cell IF stack and produce intensity statistics per cell across every antibody channel — no time, no tracking.
-    </div>
-    
+      Segment nuclei in a fixed-cell IF stack and produce intensity statistics per nucleus across every antibody channel — no time, no tracking.
 
-    <p>The simplest BFS2 recipe: one timepoint, one ROI, multiple fluorescent channels. Because there's no time component, this skips tracking entirely and runs preprocess → segment → features → postprocess.</p>
+    </div>
+
+
+    <p><a href="https://allencell.github.io/biofile-segmentation/latest/workflows/training/board.html">Training board</a> · <a href="catalog.html">All recipes</a></p>
 <h2 id="what-this-recipe-gives-you">What this recipe gives you</h2>
-<p>A per-cell feature table with morphology, integrated intensity, mean intensity, and standard deviation per antibody channel — directly useful for ratio plots, gating, and clustering.</p>
-<h2 id="sample-expectations">Sample expectations</h2>
+<p>A fixed-sample workflow producing 3D nuclear instance masks and per-nucleus intensity and morphology measurements across selected antibody channels. An optional cell-mask extension measures whole-cell compartments when a suitable cell boundary signal exists.</p>
 <table>
 <thead>
 <tr>
-<th>Field</th>
-<th>Expected</th>
+<th>Output</th>
+<th>Interpretation</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>File format</td>
-<td>ND2 / CZI / OME-TIFF</td>
+<td>Nuclear masks in <code>segmented/</code></td>
+<td>Each positive label is an object in one scene</td>
 </tr>
 <tr>
-<td>Voxel size</td>
-<td>0.27 µm XY × 0.5 µm Z (40x typical)</td>
+<td>Feature CSV/Parquet at the reported Features path</td>
+<td>Intensities are measured inside the selected mask compartment</td>
 </tr>
 <tr>
-<td>Channels</td>
-<td>DAPI in channel 0; 1–3 antibody channels</td>
+<td>Raw/mask/channel overlays</td>
+<td>Evidence for segmentation and marker assignment</td>
 </tr>
 <tr>
-<td>Sample</td>
-<td>Fixed PFA, mounted, imaged once</td>
+<td>Optional OME-Zarr in <code>ZarrOut/</code></td>
+<td>Shareable image/mask layers after Postprocess</td>
 </tr>
 </tbody>
 </table>
+<p>A nuclear mask supports nuclear measurements. It does not define a whole-cell boundary, and a texture feature is not a punctum count.</p>
+<h2 id="follow-along-example">Follow-along example</h2>
+<p>Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>examples<span class="w"> </span>prepare<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>fixed-cell-immunostain
+bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>fixed-cell-immunostain
+</code></pre></div>
+<p>The generated <code>bfs-examples/fixed-cell-immunostain/</code> folder contains the actual OME-TIFF images, reference masks, annotations, a ready-to-use <code>paths_csv/file_list.csv</code>, and a complete <code>configs/processing_parameters.csv</code>. Paths, channels and voxel spacing are filled in for this machine. Read its <code>README.md</code> for the matching GUI steps and inspect the JSON/CSV report in <code>bfs-examples/</code> after running.</p>
+<p>Four nuclei in a fixed volume with an alternating strong/weak marker signal. The check compares every object’s measured mean in all four channels and its physical volume directly with the source voxels.</p>
+<p>All examples use <strong>generated synthetic data</strong>. The dry run executes preprocessing and reference-mask measurements plus the recipe-specific checks above. Neural segmentation, label-free inference and neural model fitting are listed as not run. Use the <a href="catalog.html#run-the-follow-along-examples">example instructions and expected results</a> before adapting the general acquisition recipe below.</p>
+<h2 id="sample-expectations">Sample expectations</h2>
+<p>Use a supported ND2, CZI, or OME-TIFF with a nuclear stain and one or more antibody channels. Start with one field containing negative, positive, and touching cells if available. Include appropriate experiment controls in a separate review subset.</p>
+<p>Record the nuclear channel, each marker's channel name/index, XY/Z calibration, exposure or laser settings, bit depth, and staining batch. Inspect saturation and background before interpreting intensities. Fixed data may still be a deep Z stack: whether attenuation correction is appropriate depends on depth and signal, not the absence of timepoints.</p>
 <h2 id="starter-configuration">Starter configuration</h2>
-<p><code>configs/fixed-cell-immunostain.csv</code>:</p>
-<ul>
-<li><code>seg_run_nuclei = True</code> (DAPI as input)</li>
-<li><code>cp_enable_intensity = True</code>, <code>cp_enable_shape = True</code>, <code>cp_enable_texture = True</code> — texture matters for IF (foci, puncta).</li>
-<li><code>track_*</code> parameters omitted; the <code>--stages</code> flag in the CLI line skips tracking.</li>
-</ul>
+<p>Download the <a href="configs/fixed-cell-immunostain.csv">starter CSV</a> and import it into a <strong>new training project</strong> using the sidebar parameter import. It is a set of processing overrides; BFS supplies the remaining registered defaults. Import it <strong>before</strong> loading your acquisition, because channel and calibration cells intentionally start blank.</p>
+<p>In <strong>Load Data</strong>, select <code>/data/experiment_001.nd2</code> (or your supported file), assign the actual channel indices, inspect the scene list, and verify XY and Z sampling in micrometers. Magnification alone does not determine pixel size. Start with one scene and a bounded ROI; use a separate output project for the full run. Save the selected file list to <code>/path/to/project/paths_csv/file_list.csv</code> and the effective parameters to <code>/path/to/project/configs/processing_parameters.csv</code>.</p>
+<p>The commands below use that <strong>saved project CSV</strong>, which includes your acquisition, source-folder, and model choices. Do not run directly from the repository preset. Preserve the file list's scene/timepoint selections and inspect the exported rows before starting a batch.</p>
+<p>The starting preset saves raw channels and disables black-reference correction, attenuation correction, denoising, and intensity normalization. Enable a correction only after checking its inputs and effect, then select its resulting source explicitly in Segment and Features. <code>3d_flows</code> is the canonical 3D segmentation method; minimum size is in voxels and needs calibration on your images.</p>
+<p>The preset segments nuclei only and enables all-channel feature extraction with <code>cp_enable_intensity=True</code>, <code>cp_enable_sizeshape=True</code>, and <code>feat_normalize_channel=False</code>. Select the actual marker channels in the GUI; exclude unrelated transmitted light or unused channels from the final assay table.</p>
+<p>To measure cells, additionally set <code>seg_run_cyto=True</code>, select an appropriate cell model/channel and its source, and select both mask sets in Features. Review their alignment and compartment naming before combining tables.</p>
 <h2 id="gui-walkthrough">GUI walkthrough</h2>
 <ol>
-<li><strong>Load Data</strong> — pick the file; set DAPI as channel 0; voxel sizes from your scope.</li>
-<li><strong>Preprocess</strong> — black-reference subtraction on (helpful for IF), z-attenuation off (single timepoint, less risk of bleaching artefacts).</li>
-<li><strong>Segment</strong> — run on DAPI; defaults from the CSV are tuned for fixed cells.</li>
-<li><strong>Features</strong> — select all relevant channels; turn texture on.</li>
-<li><strong>Save Parameters</strong> and run via <code>bfs batch</code> with <code>--stages preprocess,segment,features,postprocess</code>.</li>
+<li><strong>Load Data:</strong> import the preset and choose one field. Assign the nuclear and optional cell channel. Preview every marker; record saturated regions, debris, and background. Verify sampling rather than copying another microscope's values.</li>
+<li><strong>Preprocess:</strong> save raw channels. Test black-reference/fixed-offset correction only with a justified reference or offset. For quantitative fluorescence, compare corrected and raw intensities and document any normalization or attenuation correction.</li>
+<li><strong>Segment:</strong> select the nuclear source/model and <strong>3D Flows</strong>. Review isolated and touching nuclei through Z. Lowering a size cutoff may recover small objects, while raising it removes objects; neither operation by itself separates a merged nucleus.</li>
+<li><strong>Optional cell segmentation:</strong> use a cell-body/membrane signal and a suitable model, then inspect filled cell masks in orthogonal views. Confirm one biological compartment is being measured and document exclusions at the field boundary.</li>
+<li><strong>Features → Channels:</strong> choose the matching source and mask set(s). Select the nuclear and antibody channels, keep normalization off for the starting intensity assay, and enable intensity and size/shape measurements. Enable texture only for a defined texture question.</li>
+<li><strong>Features → Output Settings:</strong> write CSV for the first field and inspect several mask IDs in a spreadsheet. Check units and channel prefixes; look for duplicate rows caused by mixing masks/sources. Choose Parquet when the dataset grows.</li>
+<li><strong>Visualize:</strong> overlay masks on both the nuclear stain and marker images. Review positive and negative controls using the same processing settings and record background/saturation concerns.</li>
+<li><strong>Pipeline:</strong> save parameters and file list. Run <code>preprocess,segment,features</code>; omit tracking for single-timepoint data. If sharing image layers, configure <strong>Postprocess</strong>, select the actual targets, and run it after checking the measurements.</li>
 </ol>
 <h2 id="cli-alternative">CLI alternative</h2>
-<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>batch<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>docs/workflows/training/configs/fixed-cell-immunostain.csv<span class="w"> </span><span class="se">\</span>
+<p>Use BFS from the same environment and source version as the GUI. In Bash, the backslashes below continue a command; in PowerShell, paste each command on one line.</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>tune<span class="w"> </span>analyze<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--dataset-csv<span class="w"> </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features
+
+bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,postprocess<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--gpu
+<span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features<span class="w"> </span>--gpu<span class="o">=</span>True
 </code></pre></div>
+<p>Resolve reported errors first; read conditional warnings against the stages you enabled. The analyzer checks configuration and selected outputs, not biological accuracy. A successful exit must still be followed by the checklist below. After changing a completed stage, use a fresh output project, or rerun that stage <strong>and every stage downstream of it</strong> with <code>--force=True</code> (for example <code>--stages segment,features,track --force=True</code> after changing segmentation). <code>--force</code> clears checkpoints only for the stages named in <code>--stages</code>, so forcing the changed stage alone leaves the downstream checkpoints in place and a normal batch run resumes them — mixing new masks with stale features and tracks.</p>
+<p>After selecting export targets and saving Postprocess settings, export with:</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span>--stages<span class="w"> </span>postprocess<span class="w"> </span>--gpu<span class="o">=</span>True
+</code></pre></div>
+<p>Inspect <code>ZarrOut/</code> (or the configured <code>post_output_dir_name</code>) and open the resulting image/mask layers before sharing.</p>
 <h2 id="verification-checklist">Verification checklist</h2>
 <ul>
-<li>[ ] <code>features/*_features.parquet</code> has one row per cell with intensity columns for each antibody channel.</li>
-<li>[ ] DAPI integrated intensity correlates with nuclear volume (sanity check: scatter <code>dapi_integrated</code> vs <code>volume</code> and confirm ~linear).</li>
-<li>[ ] No <code>track_*</code> outputs were written (proves you correctly skipped tracking).</li>
-<li>[ ] Feature counts match expectations for your wells (~few hundred to few thousand per FOV at 40x).</li>
+<li>[ ] Raw images include the expected nuclear and marker channels with correct calibration.</li>
+<li>[ ] Reviewed masks identify nuclei separately in dense and sparse regions without systematically dropping small true objects.</li>
+<li>[ ] Each feature row can be traced to a scene, object, mask compartment, and image source.</li>
+<li>[ ] Known positive/negative controls behave as expected under the same settings; saturated values are recorded.</li>
+<li>[ ] Nuclear measurements are labeled as nuclear; whole-cell measurements use reviewed cell masks.</li>
+<li>[ ] Units, channel names, background treatment, and normalization choices accompany exported tables.</li>
+<li>[ ] Optional Zarr layers reopen with matching dimensions, scale, and mask alignment.</li>
 </ul>
+<p>Set assay-specific acceptance criteria using the controls. Do not interpret generic feature presence or table row count as assay validation.</p>
 <h2 id="common-pitfalls">Common pitfalls</h2>
-<ul>
-<li><strong>Antibody channel bleed-through</strong> — verify with single-stain controls before trusting per-channel intensity numbers.</li>
-<li><strong>Out-of-focus stacks</strong> — fixed-cell focus is set once; reject stacks where the median plane sharpness is below a hand-picked threshold.</li>
-<li><strong>Confluent monolayers</strong> — DAPI segmentation can over-merge in confluent epithelia. Bump <code>seg_min_size</code> and turn on <code>seg_enable_merged</code>.</li>
-</ul>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Marker table looks unexpectedly uniform</td>
+<td>Check saturation and per-channel normalization</td>
+</tr>
+<tr>
+<td>Cytoplasmic marker appears absent</td>
+<td>Check whether the selected compartment is nuclei only</td>
+</tr>
+<tr>
+<td>Many tiny labels</td>
+<td>Inspect debris and model suitability before increasing minimum size</td>
+</tr>
+<tr>
+<td>Dense regions have too few nuclei</td>
+<td>Review merges and segmentation settings, not just size filtering</td>
+</tr>
+<tr>
+<td>Different batches have shifted intensities</td>
+<td>Compare controls, acquisition settings, and staining before pooling</td>
+</tr>
+<tr>
+<td>Requested puncta count is missing</td>
+<td>Use a separately validated spot-detection analysis; Haralick texture is not a spot count</td>
+</tr>
+</tbody>
+</table>
 <h2 id="next-steps">Next steps</h2>
-<ul>
-<li>For phenotype-driven sorting on the resulting features, follow the <a href="seg-cell-sorting-plugin.html">3D segmentation and cell sorting plugin</a>.</li>
-<li>For multi-well screens, switch the file list CSV to one row per well and run <code>bfs batch</code> against all wells in parallel.</li>
-</ul>
+<p>For a phenotype classifier, follow <a href="mitotic-classification.html">mitotic classification</a> with experiment-specific classes. For spatial organization of two validated classes, continue to <a href="seg-cell-sorting-plugin.html">Cell Sorting Kinetics</a>. Include controls and representative overlays in the training submission.</p>
 
     <section class="changelog">
       <h2>Changelog for this page</h2>
-      
+
       <table>
         <thead>
           <tr><th>SHA</th><th>When</th><th>Change</th></tr>
         </thead>
         <tbody>
-          
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ce1e0d1920d0e54ed31a78cc9abf42ec3b0e29cc">ce1e0d1</a></td>
+            <td class="when">2026-09-09</td>
+            <td>docs(training): make rerun guidance name the full dependency chain</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/c28bedb2525f25f099bf2e3f77f983e9be0a2556">c28bedb</a></td>
+            <td class="when">2026-09-09</td>
+            <td>fix(features): use CPU reductions when CuPy is unusable, plus review findings</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/4f10400f4443403d6ea3649b2c61fb8931585007">4f10400</a></td>
+            <td class="when">2026-09-07</td>
+            <td>feat(training): add runnable example packs for all ten recipes</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/eff24a865bd21013b550de6c8900dd6f3b5a188c">eff24a8</a></td>
+            <td class="when">2026-09-07</td>
+            <td>feat(training): complete recipes and implement epithelial thickness</td>
+          </tr>
+
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640">ce40187</a></td>
             <td class="when">2026-05-10</td>
             <td>fix(docs): switch rendered HTML links to GitHub Pages + fix mike alias-type (#234)</td>
           </tr>
-          
+
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/1d51be67036f658e1cb116820d2322614d880436">1d51be6</a></td>
             <td class="when">2026-05-10</td>
             <td>fix(docs): use htmlpreview.github.io for HTML links + harden Pages deploy (#231)</td>
           </tr>
-          
+
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ad42f0a1a5cab414728de6a09b3abef7319090d8">ad42f0a</a></td>
             <td class="when">2026-05-10</td>
             <td>docs(workflows): add step-by-step example workflow guides (#230)</td>
           </tr>
-          
+
         </tbody>
       </table>
-      
+
     </section>
 
     <section class="feedback">
       <h2>Living document</h2>
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
-        
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/fixed-cell-immunostain%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/fixed-cell-immunostain.html&commit=ce4018788a5b0c96bc7cbe9ac1593bb3cae62640" target="_blank" rel="noopener">Suggest changes</a>
-        
+
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/fixed-cell-immunostain%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/fixed-cell-immunostain.html&commit=ce1e0d1920d0e54ed31a78cc9abf42ec3b0e29cc" target="_blank" rel="noopener">Suggest changes</a>
+
       </div>
-      
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640"><code>ce40187</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
-      
+
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/ce1e0d1920d0e54ed31a78cc9abf42ec3b0e29cc"><code>ce1e0d1</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+
     </section>
 
-    
+
   </main>
 
-  
+
 </div>
 
 <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Image viewer" hidden>

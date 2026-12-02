@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Training recipes — BFS2 workflow</title>
+<link rel="stylesheet" href="../_assets/workflow.css">
+</head>
+<body>
+
+<div class="page">
+  <main>
+    <div class="breadcrumb">
+      <a href="../home.html">Step-by-step Workflows</a>
+      <span>›</span>
+      <span>Training recipes</span>
+      <span class="version">v2.33.0</span>
+    </div>
+
+    <div class="eyebrow">BFS2 · training examples</div>
+    <h1>Training recipes</h1>
+
+
+
+    <p><a href="board.html">Open the interactive training board</a> to record progress. The board stores progress in the current browser and can export a training record; moving a card does not run BFS or verify results.</p>
+<p>Ten recipes cover acquisition preparation, segmentation, tracking, classification, label-free model training, plugin analysis, and parameter tuning. Each includes a starter processing preset, a GUI walkthrough, a CLI path, output checks, and troubleshooting. The spheroid guide also includes an illustrated/narrated example; the two model-training guides retain their detailed measured experiments.</p>
+<h2 id="recipes-at-a-glance">Recipes at a glance</h2>
+<table>
+<thead>
+<tr>
+<th>Recipe</th>
+<th>Training result</th>
+<th>Prerequisite</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="40x-spinning-disk-seg-track.html">40x spinning-disk segmentation and tracking</a></td>
+<td>Reviewed nuclear masks, features, and trajectories</td>
+<td>Calibrated fluorescence time series</td>
+</tr>
+<tr>
+<td><a href="mitotic-classification.html">Mitotic classification</a></td>
+<td>Annotations, trained classifier, held-out predictions</td>
+<td>Reviewed nuclear masks/features and phase examples</td>
+</tr>
+<tr>
+<td><a href="zeiss-20x-labelfree-epithelium.html">Zeiss 20x label-free epithelium</a></td>
+<td>Nuclear counts and axial tissue-thickness maps with QC</td>
+<td>Compatible validated nuclei/cell predictors and filled tissue masks</td>
+</tr>
+<tr>
+<td><a href="labelfree-finetune-nuclei.html">Label-free fine-tuning: nuclei</a></td>
+<td>Checkpoint, training record, held-out evaluation</td>
+<td>Paired transmitted-light/nuclear fluorescence and initialization checkpoint</td>
+</tr>
+<tr>
+<td><a href="labelfree-finetune-cell.html">Label-free fine-tuning: cell/membrane</a></td>
+<td>Checkpoint, training record, held-out evaluation</td>
+<td>Paired transmitted-light/cell fluorescence and initialization checkpoint</td>
+</tr>
+<tr>
+<td><a href="lls-seg-track.html">Lattice light sheet segmentation and tracking</a></td>
+<td>Geometry-checked masks, features, and trajectories</td>
+<td>Reconstructed/deskewed calibrated time series</td>
+</tr>
+<tr>
+<td><a href="fixed-cell-immunostain.html">Fixed-cell immunostain</a></td>
+<td>Compartment-specific intensity/morphology table</td>
+<td>Nuclear stain, marker channels, and experiment controls</td>
+</tr>
+<tr>
+<td><a href="seg-cell-sorting-plugin.html">Cell Sorting Kinetics</a></td>
+<td>Per-timepoint spatial mixing metrics and plots</td>
+<td>Two validated classes and matching centroids from one scene</td>
+</tr>
+<tr>
+<td><a href="3d-spheroid-thickness-pipeline.html">Spheroid thickness and VAST export</a></td>
+<td>Shell/lumen geometry, interface QC, and image export</td>
+<td>Reviewed cell/tissue shell masks; network destination optional</td>
+</tr>
+<tr>
+<td><a href="tune-grid-search.html">Segmentation parameter sweep</a></td>
+<td>Ranked candidates and a held-out-validated configuration</td>
+<td>A working baseline and reusable preprocessing</td>
+</tr>
+</tbody>
+</table>
+<p>Runtime labels on the board describe rough workload classes, not measured guarantees for your data. Time a representative ROI and record stack dimensions, selected stages, model, and hardware before estimating a full dataset.</p>
+<h2 id="run-the-follow-along-examples">Run the follow-along examples</h2>
+<p>Every recipe has a small, self-contained <strong>synthetic example dataset</strong>, a file list and a calibrated parameter CSV. BFS generates the packs locally, so their absolute paths work on your computer without editing someone else’s drive letters. Use a BFS installation containing the <code>examples</code> command; if an older installer does not list it under <code>bfs --help</code>, update to a build containing these recipe changes.</p>
+<p>From a BFS terminal, these two single-line commands prepare and check all ten:</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>examples<span class="w"> </span>prepare<span class="w"> </span>bfs-examples
+bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w"> </span>bfs-examples
+</code></pre></div>
+<p>On the Windows standalone installation, use its BFS command terminal. If that installation exposes <code>bfs2-cli</code> instead of <code>bfs</code>, substitute <code>bfs2-cli</code> in both commands. Quote an output path containing spaces. To choose one recipe, append <code>--recipe</code> and its identifier from the table below to each command.</p>
+<p>Preparation refuses to overwrite an existing recipe project. A dry run repeats the CPU checks in the generated project and replaces its derived outputs, bypassing old batch checkpoints. Keep the source images, file list and parameter CSV unchanged for the reproducibility check. Generate another pack in a fresh directory when experimenting with settings or moving to another computer.</p>
+<p>Each project contains:</p>
+<table>
+<thead>
+<tr>
+<th>Path inside the recipe project</th>
+<th>What it provides</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>input/example_00/example_00.tif</code></td>
+<td>OME-TIFF microscopy-like data; training examples include three more volumes</td>
+</tr>
+<tr>
+<td><code>paths_csv/file_list.csv</code></td>
+<td>Existing local source paths, scene selections, channel selections and frame ranges</td>
+</tr>
+<tr>
+<td><code>configs/processing_parameters.csv</code></td>
+<td>Full BFS defaults plus calibrated example controls and reference-mask paths</td>
+</tr>
+<tr>
+<td><code>reference_masks/nuclei/</code> and <code>reference_masks/cell/</code></td>
+<td>Known integer labels, kept separately from predictions</td>
+</tr>
+<tr>
+<td><code>reference/annotations.csv</code></td>
+<td>Explicit scene, timepoint, object ID and synthetic class labels</td>
+</tr>
+<tr>
+<td><code>README.md</code> and <code>example.json</code></td>
+<td>Follow-along instructions, dimensions, provenance and SHA-256 asset checksums</td>
+</tr>
+<tr>
+<td><code>dry_run/</code></td>
+<td>Logs containing the exact commands and stage results</td>
+</tr>
+</tbody>
+</table>
+<p>All volumes have Z=24, Y=64, X=64 and four channels: <strong>0 nuclei, 1 cell/tissue, 2 schematic brightfield, 3 marker</strong>. XY spacing is <strong>0.5 µm</strong>, Z spacing <strong>1 µm</strong>. Live examples have five frames, with a nominal one-minute acquisition interval; label-free training packs have four separate volumes. The examples do not need a GPU, network downloads or private model weights. Their sizes and signals are teaching fixtures, not measurements from the named microscopes.</p>
+<table>
+<thead>
+<tr>
+<th>Recipe identifier</th>
+<th>Executed checks / expected result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>40x-spinning-disk-seg-track</code></td>
+<td>20 feature rows; four uninterrupted five-frame tracks</td>
+</tr>
+<tr>
+<td><code>mitotic-classification</code></td>
+<td>20 rows, four tracks, fitted classifier and predictions for two synthetic marker classes</td>
+</tr>
+<tr>
+<td><code>zeiss-20x-labelfree-epithelium</code></td>
+<td>Four nuclear objects; epithelial axial thickness 8 µm across 2,304 columns</td>
+</tr>
+<tr>
+<td><code>labelfree-finetune-nuclei</code></td>
+<td>16 feature rows; C2→C0 pairs; three training volumes with the fourth held out</td>
+</tr>
+<tr>
+<td><code>labelfree-finetune-cell</code></td>
+<td>16 feature rows; C2→C1 pairs; three training volumes with the fourth held out</td>
+</tr>
+<tr>
+<td><code>lls-seg-track</code></td>
+<td>20 feature rows; four uninterrupted five-frame tracks</td>
+</tr>
+<tr>
+<td><code>fixed-cell-immunostain</code></td>
+<td>Four objects; source-verified means in all four channels and calibrated volumes</td>
+</tr>
+<tr>
+<td><code>seg-cell-sorting-plugin</code></td>
+<td>Classifier plus five sorting frames, two cells per class and physical-coordinate neighbor graphs</td>
+</tr>
+<tr>
+<td><code>3d-spheroid-thickness-pipeline</code></td>
+<td>One closed shell, positive lumen, known shell volume, approximately 3.5 µm wall; verified OME-Zarr export</td>
+</tr>
+<tr>
+<td><code>tune-grid-search</code></td>
+<td>Four measured objects; nine validated candidate parameter CSVs, no fabricated scores</td>
+</tr>
+</tbody>
+</table>
+<p>The <a href="example-validation.csv">recorded CPU validation results</a> include all ten completed examples from this implementation. They are a recorded run, not a promise of identical runtimes or a substitute for running the checks on your installation. Native Windows execution remains to be checked on a build containing these changes.</p>
+<p>The parent folder receives <code>dry_run_all.json</code> and <code>dry_run_all.csv</code> (or a recipe-specific filename). Each record includes commands, elapsed time, verified outputs, errors and <strong>not-run</strong> items. A nonzero command exit signals failure; read the named stage log. The report never treats an ID-only feature table, missing output or failed subprocess as success.</p>
+<p>The CPU exercise uses reference masks, so <strong>Cellpose segmentation, label-free inference and neural model fitting are not executed</strong>. Label-free preflight uses the real <code>train_labelfree --init scratch --dry-run=True</code> path, writes its training list and exported recipe, and checks that <code>example_03</code> is excluded from training. No checkpoint or training-quality claim is produced. The simple classifier demonstration uses its teaching labels again for prediction; its result is not a held-out accuracy estimate or a validated mitosis detector. Tuning produces candidate configurations without choosing a model or winner.</p>
+<p>For the GUI, select a generated recipe project, import its completed parameter CSV and load its file list. Features and Track already point to the reference masks. Run the dry run first for the sorting exercise, then import its generated <code>configs/sorting_parameters.csv</code> to use the real predictions and selected nuclear centroids in Plugins. The spheroid preset explicitly selects extracted images, reference masks and plugin label outputs for local export; original multi-axis source TIFFs remain in <code>input/</code>.</p>
+<h3 id="moving-from-examples-to-real-data">Moving from examples to real data</h3>
+<p>The acquisition guides below use their general starter presets, whose channels and calibration must be filled from your own data. Keep the generated example CSVs specific to the example images. For public microscopy, <a href="https://www.allencell.org/data-downloading.html">Allen Cell downloads</a> and the <a href="https://cfe.allencell.org/">Cell Feature Explorer</a> provide source data and access instructions. <a href="https://celltrackingchallenge.net/datasets/">Cell Tracking Challenge datasets</a> provide their own access and usage terms; they are not copied into these packs. Record the dataset version and license, verify axes and channels, and follow each recipe’s real-data verification checklist.</p>
+<h2 id="how-to-use-a-recipe">How to use a recipe</h2>
+<ol>
+<li>If new to BFS, complete <a href="../gui-to-batch.html">GUI to Headless Batch</a> first.</li>
+<li>Create a new training project and import the recipe's linked CSV <strong>before Load Data</strong>. Presets are processing overrides; BFS fills registered defaults. Channel indices and calibration are intentionally blank until checked on your acquisition.</li>
+<li>Load a small representative subset, assign channels, verify sampling and axes, and select real models/input paths where the recipe requires them. A model-dependent recipe needs those weights; a preset is not a dataset or model bundle.</li>
+<li>Follow the GUI walkthrough and inspect the stated outputs. Save the <strong>effective project CSV</strong> and selected file list. Use those saved files for CLI runs, rather than the unconfigured repository preset.</li>
+<li>For model-training recipes, use the processing preset to prepare data and the documented <code>bfs train_labelfree</code> commands to train. Hyperparameters are CLI arguments, not processing-CSV keys.</li>
+<li>Complete the recipe's verification checklist on your outputs, including a held-out scene when tuning or training. Preserve baseline results before a deliberate rerun.</li>
+<li>Record BFS/model versions, inputs, effective parameters, elapsed time, reviewed overlays, error counts, and unresolved limitations. Export the board record when reporting completion.</li>
+</ol>
+<p>The guides are implemented workflows. Dataset-specific performance remains something to measure: successful execution, a populated table, or a high object count does not by itself establish biological accuracy. New plugin measurements have analytic regression tests; real-data validation still uses the evidence described in each recipe.</p>
+<h2 id="contributing-a-recipe">Contributing a recipe</h2>
+<p>Follow <a href="https://github.com/AllenCell/biofile-segmentation/blob/main/CONTRIBUTING-WORKFLOWS.md">the workflow contribution guide</a> in the repository. Edit Markdown and presets, validate parameter names and commands, regenerate the sibling HTML and board with <code>python scripts/build_workflow_html.py</code>, and commit source and generated files together.</p>
+
+    <section class="changelog">
+      <h2>Changelog for this page</h2>
+
+      <table>
+        <thead>
+          <tr><th>SHA</th><th>When</th><th>Change</th></tr>
+        </thead>
+        <tbody>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/4f10400f4443403d6ea3649b2c61fb8931585007">4f10400</a></td>
+            <td class="when">2026-09-07</td>
+            <td>feat(training): add runnable example packs for all ten recipes</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/eff24a865bd21013b550de6c8900dd6f3b5a188c">eff24a8</a></td>
+            <td class="when">2026-09-07</td>
+            <td>feat(training): complete recipes and implement epithelial thickness</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/668df7e567e0bb879edf4dc16d72ff15f6ea4e58">668df7e</a></td>
+            <td class="when">2026-06-29</td>
+            <td>docs(tune): add grid-search training recipe + surface pipeline-tuning in nav (#488)</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/8019f4062e5c78f70c9d929d20c4ec02a43c453f">8019f40</a></td>
+            <td class="when">2026-05-10</td>
+            <td>feat(workflows): add 3D spheroid thickness training recipe + scaffolding docs (#235)</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640">ce40187</a></td>
+            <td class="when">2026-05-10</td>
+            <td>fix(docs): switch rendered HTML links to GitHub Pages + fix mike alias-type (#234)</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/1d51be67036f658e1cb116820d2322614d880436">1d51be6</a></td>
+            <td class="when">2026-05-10</td>
+            <td>fix(docs): use htmlpreview.github.io for HTML links + harden Pages deploy (#231)</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ad42f0a1a5cab414728de6a09b3abef7319090d8">ad42f0a</a></td>
+            <td class="when">2026-05-10</td>
+            <td>docs(workflows): add step-by-step example workflow guides (#230)</td>
+          </tr>
+
+        </tbody>
+      </table>
+
+    </section>
+
+    <section class="feedback">
+      <h2>Living document</h2>
+      <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
+      <div class="actions">
+
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/catalog%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/catalog.html&commit=4f10400f4443403d6ea3649b2c61fb8931585007" target="_blank" rel="noopener">Suggest changes</a>
+
+      </div>
+
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/4f10400f4443403d6ea3649b2c61fb8931585007"><code>4f10400</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+
+    </section>
+
+
+  </main>
+
+
+</div>
+
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Image viewer" hidden>
+  <button type="button" class="close" id="lightbox-close" aria-label="Close image viewer">Close ✕</button>
+  <img id="lightbox-img" alt="">
+</div>
+<script>
+(function () {
+  const lb = document.getElementById('lightbox');
+  if (!lb) return;
+  const lbImg = document.getElementById('lightbox-img');
+  const closeBtn = document.getElementById('lightbox-close');
+  let lastActive = null;
+  let prevOverflow = '';
+  function open(src, alt) {
+    lastActive = document.activeElement;
+    prevOverflow = document.body.style.overflow;
+    lbImg.src = src;
+    lbImg.alt = alt || '';
+    lb.hidden = false;
+    lb.classList.add('on');
+    document.body.style.overflow = 'hidden';
+    closeBtn.focus();
+  }
+  function close() {
+    lb.classList.remove('on');
+    lb.hidden = true;
+    lbImg.removeAttribute('src');
+    document.body.style.overflow = prevOverflow;
+    if (lastActive && typeof lastActive.focus === 'function') lastActive.focus();
+  }
+  document.querySelectorAll('.page main img').forEach(img => {
+    img.tabIndex = 0;
+    img.setAttribute('role', 'button');
+    if (!img.getAttribute('aria-label')) {
+      img.setAttribute('aria-label', img.alt ? `Open image: ${img.alt}` : 'Open image');
+    }
+    img.addEventListener('click', () => open(img.currentSrc || img.src, img.alt));
+    img.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        open(img.currentSrc || img.src, img.alt);
+      }
+    });
+  });
+  lb.addEventListener('click', e => { if (e.target === lb) close(); });
+  closeBtn.addEventListener('click', close);
+  document.addEventListener('keydown', e => {
+    if (lb.hidden) return;
+    if (e.key === 'Escape') {
+      close();
+      return;
+    }
+    if (e.key === 'Tab') {
+      // Only one focusable element inside the lightbox (the close button),
+      // so the trap collapses to "keep focus on close".
+      e.preventDefault();
+      closeBtn.focus();
+    }
+  });
+})();
+</script>
+
+
+</body>
+</html>

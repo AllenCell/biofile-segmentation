@@ -12,6 +12,21 @@ BFS2 installs three console scripts, defined in `pyproject.toml` `[project.scrip
 
 `bfs` covers everything below. `bfs --help` lists the top-level subcommands; the most important are `preprocess`, `segment`, `track`, `features`, `classify`, `pipeline`, `postprocess`, `batch`, `service`, `info`, `version`, `profile-timing` (measured ND2/CZI timelapse intervals), `analytics` (catalog), `query` (legacy per-project SQL), and `beaker` (cluster spec/submit).
 
+## Portable training examples
+
+```bash
+bfs examples prepare bfs-examples
+bfs examples dry-run bfs-examples
+```
+
+These commands generate ten synthetic training projects with OME-TIFF inputs,
+reference masks, annotations, complete parameter CSVs and file lists containing
+local paths. Add `--recipe fixed-cell-immunostain` (or another recipe identifier)
+to both commands to run one example. Preparation requires fresh project folders.
+Dry runs execute real CPU stages and check known outputs, writing JSON/CSV reports
+and exact command logs. Neural segmentation, label-free inference and neural model
+fitting are explicitly not run. See [all example checks and GUI instructions](workflows/training/index.md#run-the-follow-along-examples).
+
 ## Execution styles
 
 The pipeline supports three execution styles, all converging on the same engine:

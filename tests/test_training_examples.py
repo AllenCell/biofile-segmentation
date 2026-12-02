@@ -1,0 +1,126 @@
+"""Portable sample packs must retain real inputs, calibrated measurements and CLI routing."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pandas as pd
+import pytest
+import tifffile
+
+from bfs2.config._default_params import DEFAULT_PARAMS
+from bfs2.config.params_io import load_params_csv, migrate_params_csv
+from bfs2.plugins import builtin_plugins_dir, discover_all_plugins
+from bfs2.training.examples import EXAMPLE_RECIPES, TrainingExamplesRequest, prepare_training_examples
+from bfs2.training.examples_runner import _validate_inputs, dry_run_training_examples
+
+
+@pytest.fixture(scope="module")
+def example_root(tmp_path_factory):
+    root = tmp_path_factory.mktemp("sample packs with spaces")
+    result = prepare_training_examples(TrainingExamplesRequest(root))
+    assert result.success, result.errors
+    return root
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("recipe", EXAMPLE_RECIPES)
+def test_every_example_has_loadable_axes_filelist_registered_parameters_and_reference_ids(example_root, recipe):
+    project = example_root / recipe
+    manifest = _validate_inputs(project, recipe)
+    rows = pd.read_csv(project / "paths_csv" / "file_list.csv")
+    assert len(rows) == manifest["source_volumes"]
+    assert rows.selected.all() and rows.scene_index.eq(0).all()
+    annotations = pd.read_csv(project / "reference" / "annotations.csv")
+    assert len(annotations) == len(rows) * manifest["shape_tczyx"][0] * 4
+    assert not annotations.duplicated(["scene_id", "object_id", "timepoint"]).any()
+    for row in rows.itertuples():
+        with tifffile.TiffFile(row.path) as image:
+            assert image.is_ome
+            series = image.series[0]
+            dims = dict(zip(series.axes, series.shape, strict=True))
+            assert [dims.get(axis, 1) for axis in "TCZYX"] == manifest["shape_tczyx"]
+        assert row.tp_start == 1 and row.tp_end == manifest["shape_tczyx"][0]
+        assert row.channels == "0,1,2,3"
+    config = project / "configs" / "processing_parameters.csv"
+    values = load_params_csv(config)
+    allowed = {row["Parameter"] for row in DEFAULT_PARAMS}
+    allowed |= {f"ch{i}_name" for i in range(4)}
+    plugins = discover_all_plugins(builtin_plugins_dir())
+    allowed |= {p.csv_key(w.key) for p in plugins.values() for w in p.get_widgets()}
+    assert set(values) <= allowed
+    assert float(values["voxel_xy_um"]) == 0.5 and float(values["voxel_z_um"]) == 1
+    assert values["feature_use_gpu"] == "False"
+    before = config.read_bytes()
+    migrate_params_csv(config)
+    assert config.read_bytes() == before, "Batch import must not invalidate example checksums"
+    _validate_inputs(project, recipe)
+
+
+@pytest.mark.integration
+def test_preparation_is_reproducible_and_refuses_to_overwrite(example_root, tmp_path):
+    recipe = "fixed-cell-immunostain"
+    result = prepare_training_examples(TrainingExamplesRequest(tmp_path, recipe))
+    assert result.success
+    first = json.loads((example_root / recipe / "example.json").read_text())
+    second = json.loads((tmp_path / recipe / "example.json").read_text())
+
+    def image_hashes(manifest):
+        return {f["path"]: f["sha256"] for f in manifest["files"] if f["path"].endswith(".tif")}
+
+    assert image_hashes(first) == image_hashes(second)
+    marker = tmp_path / recipe / "user-notes.txt"
+    marker.write_text("keep my work")
+    blocked = prepare_training_examples(TrainingExamplesRequest(tmp_path, recipe))
+    assert not blocked.success and "already exists" in blocked.errors[0]
+    assert marker.read_text() == "keep my work"
+
+
+@pytest.mark.integration
+def test_changed_input_fails_before_any_stage_runs(tmp_path):
+    recipe = "fixed-cell-immunostain"
+    assert prepare_training_examples(TrainingExamplesRequest(tmp_path, recipe)).success
+    source = next((tmp_path / recipe / "input").rglob("*.tif"))
+    source.write_bytes(b"not the reference image")
+    result = dry_run_training_examples(TrainingExamplesRequest(tmp_path, recipe))
+    assert not result.success
+    report = json.loads(result.report_path.read_text())
+    assert report["recipes"][0]["steps"] == []
+    assert "Example asset changed" in result.errors[0]
+
+
+@pytest.mark.unit
+def test_unknown_recipe_cannot_escape_output_directory(tmp_path):
+    with pytest.raises(ValueError, match="Unknown recipe"):
+        TrainingExamplesRequest(tmp_path, "../other-project")
+
+
+@pytest.mark.unit
+def test_sample_catalog_matches_all_recipe_presets():
+    root = Path(__file__).resolve().parents[1]
+    assert set(EXAMPLE_RECIPES) == {p.stem for p in (root / "docs/workflows/training/configs").glob("*.csv")}
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_actual_cli_prepare_and_dry_run_with_spaces(tmp_path):
+    """Exercise Fire routing and the actual public CPU pipeline, without mocks."""
+    import subprocess
+    import sys
+
+    root = tmp_path / "portable example data"
+    recipe = "40x-spinning-disk-seg-track"
+    for command in ("prepare", "dry-run"):
+        completed = subprocess.run(
+            [sys.executable, "-m", "bfs2.cli_entry", "examples", command, str(root), "--recipe", recipe],
+            capture_output=True,
+            text=True,
+            timeout=900,
+        )
+        assert completed.returncode == 0, completed.stdout + completed.stderr
+    report = json.loads((root / f"dry_run_{recipe}.json").read_text())
+    assert report["success"]
+    assert any("no identity switches" in check for check in report["recipes"][0]["checks"])
+    assert report["recipes"][0]["not_run"]
+    _validate_inputs(root / recipe, recipe)
