@@ -20,12 +20,12 @@
     <div class="eyebrow">BFS2 · training · label-free · train</div>
     <h1>Label-free fine-tune — cell / membrane (ACM)</h1>
 
-    
+
     <div class="prompt-box">
       <span class="label">Outcome</span>
       Fine-tune the Allen Cell Model (ACM) label-free predictor from your own BFS project so it reproduces your microscope's fluorescent cell/membrane channel from brightfield. Exhaustive recipe: data requirements, the raw-vs-preprocessed experiment, how to choose the loss function (with the stability lessons), how to sharpen boundaries for segmentation, and how to adapt it to a brand-new microscope dataset.
     </div>
-    
+
 
     <p>This recipe fine-tunes the bundled <strong>Allen Cell Model (ACM)</strong> label-free predictor on your own data. The trainer pairs the brightfield channel (model input) with the fluorescent cell/membrane channel (regression target) from an existing BFS project, fine-tunes the DynUNet backbone, and emits a drop-in <code>&lt;model_name&gt;_epoch&lt;NNN&gt;.ckpt</code> for the label-free preprocessing path.</p>
 <p>It is the cell/membrane twin of <a href="labelfree-finetune-nuclei.html"><code>labelfree-finetune-nuclei</code></a> — <strong>the code path is identical</strong>, just reading <code>cyto_channel_index</code> instead of <code>nuclei_channel_index</code> and starting from an ACM (not ANM) checkpoint. The cell and nuclei checkpoints are the <strong>same <code>monai DynUNet</code> architecture</strong> (3D, 1→1 channels, strides <code>[1,2,2,2,2]</code>, res-block); the only difference is the inference <code>roi_size</code> the checkpoint carries (cell ≈ <code>[16,256,256]</code> — flatter in z, wider in XY, because cells are bigger than nuclei). So everything you learn for nuclei transfers to cell.</p>
@@ -44,6 +44,38 @@
 <li>With <code>--seg-eval</code>, an <strong>instance-level</strong> accuracy report on the held-out volumes (<code>accuracy_vs_iou.csv</code>) using the project's cell Cellpose model.</li>
 <li>A <strong>raw vs preprocessed</strong> comparison telling you whether z-attenuation is a training-data or preprocessing-pipeline property for your scope.</li>
 </ul>
+<h2 id="follow-along-example">Follow-along example</h2>
+<p>Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>examples<span class="w"> </span>prepare<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>labelfree-finetune-cell
+bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>labelfree-finetune-cell
+</code></pre></div>
+<p>The generated <code>bfs-examples/labelfree-finetune-cell/</code> folder contains the actual OME-TIFF images, reference masks, annotations, a ready-to-use <code>paths_csv/file_list.csv</code>, and a complete <code>configs/processing_parameters.csv</code>. Paths, channels and voxel spacing are filled in for this machine. Read its <code>README.md</code> for the matching GUI steps and inspect the JSON/CSV report in <code>bfs-examples/</code> after running.</p>
+<p>Four paired brightfield/cell fluorescence volumes. The existing training command discovers channel 2 inputs and channel 1 targets, writes three training pairs, holds out example_03 and exports its reproducible recipe. It uses --init scratch with --dry-run=True to avoid requiring weights during staging; this is not a completed fine-tune.</p>
+<p>All examples use <strong>generated synthetic data</strong>. The dry run executes preprocessing and reference-mask measurements plus the recipe-specific checks above. Neural segmentation, label-free inference and neural model fitting are listed as not run. Use the <a href="catalog.html#run-the-follow-along-examples">example instructions and expected results</a> before adapting the general acquisition recipe below.</p>
+<h2 id="sample-expectations">Sample expectations</h2>
+<p>Use paired transmitted-light and cell/membrane fluorescence volumes from the same scene, timepoint, and grid. Keep independent scenes/specimens for evaluation and retain the raw fluorescence reference. The detailed data requirements and measured experiments below explain how to choose sampling, training support, and holdouts; their measured results are evidence for those datasets, not a guarantee for a new microscope.</p>
+<h2 id="starter-configuration">Starter configuration</h2>
+<p>The <a href="configs/labelfree-finetune-cell.csv">starter CSV</a> is a <strong>processing-parameter preset for preparing a BFS project</strong>, not a trainer argument file. Import it into a new project before Load Data, assign the actual brightfield, nuclei, and cell channels, verify XY/Z sampling, and save the effective project configuration. It enables raw extraction and preparation of both mask compartments for evaluation. Choose suitable segmentation models and verify the resulting masks.</p>
+<p>Training options such as <code>--init</code>, <code>--compartment</code>, <code>--loss</code>, and <code>--n-epochs</code> belong on <code>bfs train_labelfree</code>, as shown in the complete commands below. The old CSV rows named <code>base_model</code> and <code>use_amp</code> were not supported processing controls. Do not import training hyperparameters as if they configured the GUI pipeline.</p>
+<h2 id="gui-walkthrough">GUI walkthrough</h2>
+<ol>
+<li><strong>Load Data:</strong> import the preparation preset, select a representative paired acquisition, assign brightfield and fluorescence channels, and check axes, spacing, and alignment. Save the file list and effective parameters.</li>
+<li><strong>Preprocess:</strong> save the raw reference and prepare the target source you intend to train against. If comparing raw and corrected targets, preserve both and document the exact correction chain.</li>
+<li><strong>Segment:</strong> generate and review the fluorescent reference masks with the appropriate nuclei/cell models. These are evaluation references, separate from the label-free predictions being assessed.</li>
+<li><strong>Visualize:</strong> inspect paired brightfield, fluorescence, and masks at multiple depths. Exclude or separately record misaligned, clipped, saturated, or unusable examples according to a rule fixed before the comparison.</li>
+<li><strong>Prepare the split:</strong> record the actual surviving scene stems used for training and holdout. Keep related observations together; do not split nearby frames of the same specimen across train and evaluation.</li>
+<li><strong>Train from the CLI:</strong> run the preflight and the full training command below in the model-training environment. The GUI preparation CSV does not launch label-free training.</li>
+<li><strong>Deploy for inspection:</strong> select the resulting model directory/configuration in <strong>Preprocess → Label-Free</strong>, run a separate held-out project, and compare predictions and resulting instance masks against its fluorescent reference. Retain the checkpoint, config, metrics, and split record.</li>
+</ol>
+<h2 id="cli-alternative">CLI alternative</h2>
+<p>First run a trainer preflight with an actual compatible initialization checkpoint and prepared project:</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--init<span class="w"> </span>/path/to/models/cell/model.ckpt<span class="w"> </span>--compartment<span class="w"> </span>cell<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--fl-source<span class="w"> </span>preprocessed<span class="w"> </span>--output-dir<span class="w"> </span>/path/to/training-output<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--model-name<span class="w"> </span>cell_training_trial<span class="w"> </span>--dry-run<span class="o">=</span>True<span class="w"> </span>--gpu<span class="o">=</span>True
+</code></pre></div>
+<p>Use the detailed <strong>Quick start</strong> and <strong>exact recipe</strong> commands below for a full run, replacing their checkpoint/project paths and holdout stems with your own. Copy the chosen command to the training record, including all loss, gate, evaluation, and stopping options. Preflight success checks data discovery; it does not complete training or validate predictions. If using class-aware oversampling, supply the matching predictions CSV and verify object identities as described below.</p>
+<p>The checkpoint determines the model architecture and default ROI when <code>--roi-size</code> is omitted. Do not pass the literal string <code>from-checkpoint</code> as a size. Confirm GPU memory use on the first training run before increasing batch size or concurrency.</p>
 <p><a id="best-result"></a></p>
 <h2 id="best-result-and-it-depends-which-metric-you-need">Best result — and it depends which metric you need</h2>
 <p>Cell has no single winner: the top runs trade off, and they are not the same run. All are scored on
@@ -106,11 +138,11 @@ The 200-epoch arm is the same recipe on twice the budget; it holds the best boun
 but at a matched white point it is worth <strong>less than the run-to-run spread</strong> on mAP for 2.8× the GPU,
 and <a href="#e-how-long-the-cell-crop-curve">(e)</a> shows the curve is flat from ~130 epochs.</p>
 <blockquote>
-<p>⚠️ <strong>Read the AP@0.5 / AP@0.75 split in this table with care.</strong> Eight late snapshots of a <em>single</em>
-run — same weights lineage, same seed, same holdout — separate into <a href="#two-ap-states">two clusters</a>
-that differ by 0.048 AP@0.5 and 0.064 AP@0.75 in opposite directions while their mAP differs by
-0.0003. Differences of that size between two single checkpoints are not evidence about the recipe;
-<strong>mAP is the column to rank on</strong>, and the rows above span just 0.010 mAP.</p>
+<p>⚠️ <strong>Every number in this table is a single scoring run, and the eval is not reproducible.</strong>
+Re-scoring one unchanged checkpoint five times spans <strong>0.018 mAP</strong>, with AP@0.5 and AP@0.75 swinging
+~0.05 in opposite directions between runs — see <a href="#two-ap-states">(f)</a>. The rows above span 0.010 mAP,
+which is <em>inside</em> that. Treat the ranking as unresolved, prefer mAP over either AP column, and score
+your own candidates several times before choosing between them.</p>
 </blockquote>
 <p><img alt="AP against IoU threshold for the best nuclei and best cell runs; cell falls from 0.679 at IoU 0.5 to 0.208 at 0.75" src="assets/labelfree-sweep-2026-08/ap-vs-iou-best.png" /></p>
 <p>Cell finds its objects nearly as well as nuclei (AP@0.5 0.679 vs 0.729) and then loses them fast as
@@ -166,7 +198,7 @@ re-scored at 97 should beat both rows above. It costs one re-score and no traini
 </tr>
 <tr>
 <td>How many epochs?</td>
-<td><strong>100 with early stopping</strong> is a sound default, and the curve has now been measured: scoring 20 snapshots of a 200-epoch run puts the knee at <strong>~1.0M crops (~130 epochs)</strong> on 39 stacks, with mAP moving &lt;0.005 over the following 70 epochs — see <a href="#e-how-long-the-cell-crop-curve">(e)</a>. Past 130 epochs you are buying wall-clock, not accuracy. Read your own curve anyway. At <code>--tile-overlap 0</code> on 21 stacks the <code>16×256×256</code> cell arms bottomed at epoch <strong>82–98</strong> and then crept up ~0.1–1%, so 100 bracketed the minimum without wasting much. The <code>64×160×160</code> arms are the exception and show why the number is not portable: changing the patch changes the crop budget, so <code>c_l1gbdice_roi64</code> bottomed at 72 (of 92) and the matched-budget <code>c_l1gbdice_roi64m</code> needed 126 (of 168). Earlier 30-epoch runs were still descending when they stopped. The saved checkpoint holds the best-test-loss weights <strong>when a holdout exists</strong>, so overshooting costs time, not quality; with no held-out set there is no test loss to select on and you get the final epoch instead (the run report's <code>Weights:</code> line says which case you are in). Set <code>--eval-every-n-epochs 2 --early-stop-patience 10</code> together — see the patience trap below.</td>
+<td><strong>100 with early stopping</strong> is a sound default, and the curve has now been measured: scoring 20 snapshots of a 200-epoch run puts the knee at <strong>~1.0M crops (~130 epochs)</strong> on 39 stacks, with mAP moving &lt;0.005 over the following 70 epochs — see <a href="#e-how-long-the-cell-crop-curve">(e)</a>. Past that the curve is flat, and the completed 100-epoch arms already sit level with plateau mAP, so the extra budget buys wall-clock rather than accuracy. Read your own curve anyway. At <code>--tile-overlap 0</code> on 21 stacks the <code>16×256×256</code> cell arms bottomed at epoch <strong>82–98</strong> and then crept up ~0.1–1%, so 100 bracketed the minimum without wasting much. The <code>64×160×160</code> arms are the exception and show why the number is not portable: changing the patch changes the crop budget, so <code>c_l1gbdice_roi64</code> bottomed at 72 (of 92) and the matched-budget <code>c_l1gbdice_roi64m</code> needed 126 (of 168). Earlier 30-epoch runs were still descending when they stopped. The saved checkpoint holds the best-test-loss weights <strong>when a holdout exists</strong>, so overshooting costs time, not quality; with no held-out set there is no test loss to select on and you get the final epoch instead (the run report's <code>Weights:</code> line says which case you are in). Set <code>--eval-every-n-epochs 2 --early-stop-patience 10</code> together — see the patience trap below.</td>
 </tr>
 <tr>
 <td>How many <strong>crops</strong>?</td>
@@ -646,84 +678,164 @@ build ran the held-out eval far more often and had none of the later data-loader
 <table>
 <thead>
 <tr>
+<th>recipe</th>
 <th></th>
-<th>100 epochs (<code>c_l1gbdice_tilegate</code>)</th>
-<th>200 epochs (<code>…_ep200</code>)</th>
+<th>100 epochs</th>
+<th>200 epochs</th>
 <th>Δ</th>
 </tr>
 </thead>
 <tbody>
 <tr>
+<td><code>l1grad_boundary</code>+dice, α/β 0.3/0.7</td>
 <td>mAP @ <strong>97</strong></td>
 <td>0.3448</td>
 <td>0.3493</td>
 <td><strong>+0.0044</strong></td>
 </tr>
 <tr>
+<td></td>
 <td>mAP @ <strong>99.5</strong></td>
 <td>0.3455</td>
 <td>0.3430</td>
 <td><strong>−0.0025</strong></td>
 </tr>
 <tr>
+<td></td>
 <td>AP@0.75 @ 99.5 (same cluster)</td>
 <td>0.2081</td>
 <td>0.2189</td>
 <td>+0.0108</td>
 </tr>
+<tr>
+<td>same, α/β <strong>0.5/0.5</strong> (<code>c_ab_even</code>)</td>
+<td>mAP @ <strong>97</strong></td>
+<td>0.3532</td>
+<td>0.3556</td>
+<td><strong>+0.0024</strong></td>
+</tr>
+<tr>
+<td></td>
+<td>mAP @ <strong>99.5</strong></td>
+<td>0.3472</td>
+<td>0.3486</td>
+<td><strong>+0.0014</strong></td>
+</tr>
 </tbody>
 </table>
-<p>(Δ is computed before rounding — 0.349266 − 0.344835 — so it can differ by 0.0001 from subtracting the two displayed cells.)</p>
-<p><strong>Doubling the budget moves mAP by less than the 0.0048 <a href="#two-ap-states">within-run checkpoint spread</a>, and the sign flips with the white point.</strong> On mAP the second hundred epochs buy nothing resolvable for 2.8× the wall-clock. The one effect that survives at a matched white point <em>and</em> a matched cluster is a modest boundary gain: +0.011 AP@0.75 at 99.5. Train to ~130 epochs if you have the GPU; do not expect 200 to pay.</p>
+<p>(Δ is computed before rounding, so it can differ by 0.0001 from subtracting the two displayed cells.)</p>
+<p><strong>Doubling the budget moves mAP by less than the single-run <a href="#two-ap-states">reproducibility floor</a> in all four matched comparisons</strong>, on two independent recipes, and on the 0.3/0.7 pair the sign even flips with the white point. The second hundred epochs buy nothing resolvable for <strong>2.6–2.8×</strong> the wall-clock (24.7 h against 9.0 h for the 0.3/0.7 pair, 31.9 h against 12.3 h for 0.5/0.5). (An earlier version of this section credited a +0.011 AP@0.75 gain at 99.5 as surviving; at a ~0.05 run-to-run swing on that metric it does not, and it is withdrawn.) This is the one conclusion on the page that the reproducibility problem <em>strengthens</em>: it was already a null result, and the null is now better supported. Note what this does <em>not</em> license: no dedicated 130-epoch run exists, and the epoch-130 point is a snapshot of a schedule annealing over 200, so it is not a prescription to train for 130. The practical reading is the opposite and simpler — the <strong>completed</strong> 100-epoch arms already score level with the plateau (0.3448 and 0.3532 at 97, against a 0.3450–0.3498 plateau — the first is 0.0002 under its floor, far inside the <a href="#two-ap-states">reproducibility floor</a>), so <code>--n-epochs 100</code> with early stopping stays the recommendation and the second hundred epochs are the part that does not pay.</p>
 <blockquote>
 <p>⚠️ <strong>The anneal spans the whole budget, so early points understate a dedicated short run.</strong> The cosine reaches its floor at epoch 200, so the epoch-100 snapshot here sat at a much higher LR than the <em>completed</em> 100-epoch arm did at its end, and scores lower than it (0.3369 vs 0.3455 mAP). Read the curve for the location of the knee, not as a prediction of what an <em>N</em>-epoch run would score. The completed 100-epoch <code>c_l1gbdice_tilegate</code> is the calibration point.</p>
 </blockquote>
 <p>The finished 200-epoch arm restored epoch <strong>188</strong> (best test loss 0.65154, against 0.66241 for its 100-epoch twin <code>c_l1gbdice_tilegate</code>; <code>c_ab_control</code> reaches a lower 0.64384 on the same objective) and, at 97, scored AP@0.5 0.6786 / AP@0.75 <strong>0.2343</strong> / mAP 0.3493 / detected <strong>82.1%</strong> / mean IoU <strong>0.6181</strong>: the best AP@0.75, detection rate and mean IoU of any completed cell arm, and still 0.006 mAP <em>behind</em> <code>c_l1gbdice_nogate</code> re-scored at 97. (That boundary sweep is measured on one checkpoint which sits in cluster <strong>B</strong> of <a href="#two-ap-states">(f)</a>, so treat the AP@0.75 margin as provisional and the mAP as the solid number.) <strong>Lower held-out loss did not buy mAP</strong> — the same pattern as <a href="#what-we-measured-for-cell-final_loss_sweep">(d)</a> and <a href="#regression-loss-does-not-predict-segmentation-quality">regression loss does not predict segmentation</a>, now with 24.7 h of training behind it.</p>
 <p><a id="two-ap-states"></a></p>
-<p><strong>(f) A single checkpoint's AP@0.5 / AP@0.75 split is NOT a property of the recipe.</strong> This is the most important thing the crop curve measured, and it changes how every AP table on this page should be read. Take the eight snapshots of that <em>one</em> run from epoch 130 on — same weights lineage, same data, same seed, same holdout, same white point, differing only in which epoch was saved — and they fall into <strong>two clean clusters</strong>:</p>
+<p><strong>(f) The seg-eval is not reproducible, and that — not the checkpoint — is what the two AP "clusters" were.</strong></p>
+<blockquote>
+<p>⚠️ <strong>This section previously reported the AP@0.5 / AP@0.75 split as a stable property of a given
+checkpoint-and-white-point, and told you to average several checkpoints per arm. That was wrong,
+and the remedy it prescribed does not work.</strong> Re-scoring one checkpoint repeatedly, changing
+nothing at all, reproduces the same split. Corrected below.</p>
+</blockquote>
+<p>Take <strong>one</strong> checkpoint — <code>c_ab_even</code> epoch 100 — and score it five times on the pinned 808-object
+holdout at white point 97. Identical weights every time (all 148 tensors verified byte-equal against
+the arm's own final checkpoint, same architecture, same <code>inference_args</code>):</p>
 <table>
 <thead>
 <tr>
-<th>cluster</th>
-<th>epochs</th>
+<th>run</th>
+<th>flags</th>
+<th>GPU</th>
+<th>mAP</th>
 <th>AP@0.5</th>
 <th>AP@0.75</th>
-<th>mAP 0.5:0.9</th>
-<th>detected</th>
 <th>mean IoU</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><strong>A</strong> — blobbier masks</td>
-<td>130, 140, 160, 180, 200</td>
-<td>0.7145</td>
-<td>0.1658</td>
-<td>0.3467</td>
-<td>78.6%</td>
-<td>0.5883</td>
+<td>A</td>
+<td><code>--gpu-resident-stacks False</code></td>
+<td>0</td>
+<td>0.345844</td>
+<td>0.6786</td>
+<td>0.2181</td>
+<td>0.6156</td>
 </tr>
 <tr>
-<td><strong>B</strong> — tighter masks</td>
-<td>150, 170, 190</td>
-<td>0.6662</td>
-<td>0.2296</td>
-<td>0.3470</td>
-<td>81.6%</td>
-<td>0.6187</td>
+<td>B</td>
+<td>identical to A</td>
+<td>0</td>
+<td><strong>0.335221</strong></td>
+<td><strong>0.7205</strong></td>
+<td><strong>0.1515</strong></td>
+<td><strong>0.5851</strong></td>
+</tr>
+<tr>
+<td>C</td>
+<td>identical to A</td>
+<td>1</td>
+<td>0.345844</td>
+<td>0.6786</td>
+<td>0.2181</td>
+<td>0.6156</td>
+</tr>
+<tr>
+<td>D</td>
+<td>identical to A</td>
+<td>1</td>
+<td>0.345844</td>
+<td>0.6786</td>
+<td>0.2181</td>
+<td>0.6156</td>
+</tr>
+<tr>
+<td>E</td>
+<td><code>--gpu-resident-stacks True</code></td>
+<td>0</td>
+<td>0.353202</td>
+<td>0.6985</td>
+<td>0.2168</td>
+<td>0.6113</td>
 </tr>
 </tbody>
 </table>
-<p>The clusters are separated, not a continuum: mean IoU is 0.587–0.591 in A and 0.618–0.620 in B with nothing in the 0.027 gap between, and the AP@0.5 and AP@0.75 ranges do not overlap either. <strong>A and B differ by 0.048 AP@0.5 and 0.064 AP@0.75 in opposite directions — and by 0.0003 mAP.</strong></p>
-<p>Two consequences, both load-bearing:</p>
+<p>Three findings, in order of how much they should change what you do:</p>
 <ol>
-<li><strong>Compare recipes on mAP.</strong> Across those eight checkpoints mAP spans 0.0048 end to end (0.3450–0.3498) while the AP@0.5/AP@0.75 split swings by ~0.05 in each direction. Any single-checkpoint claim of the form "recipe X finds more cells and delineates them worse" is, at this effect size, a claim about which cluster X's best epoch happened to land in. The α/β result in (g) is exactly that mistake, caught.</li>
-<li><strong>The cluster is a property of the <em>scored prediction</em>, not of the weights.</strong> <code>c_ab_tight</code> sits in A when scored at 99.5 (AP@0.5 0.7150 / AP@0.75 0.1598, mean IoU 0.5815) and in B when the <em>same checkpoint</em> is re-scored at 97 (0.6814 / 0.2235, mean IoU 0.6151). The white point moved it across the gap. <code>c_l1gbdice_tilegate</code> — this page's own boundary-best run — does the same thing in the other direction: at 99.5 it sits in B (AP@0.75 0.2081, mean IoU 0.6046) and at 97 in A (0.1582, 0.5894), while its mAP moves 0.0007. <code>c_ab_control</code> barely moves under the same change (0.7228 → 0.7220). So the split reflects where a given prediction's intensity distribution falls relative to Cellpose's thresholds — the same "brighter and blobbier: easier to find, harder to delineate" axis as <a href="#the-out_max_percentile-lever-lower-it-dont-raise-it">the white-point lever</a> — and both the checkpoint and the white point can move it.</li>
+<li><strong>The same weights and the same flags give different answers.</strong> Runs A, B and C differ only in
+   being separate invocations. A and C agree to the last digit — across <em>different GPUs</em> — so the
+   eval is capable of bit-reproducibility; B is the same command on the same GPU as A and lands
+   0.0106 mAP away. Roughly one run in three diverged in this test.</li>
+<li><strong>What B produced is exactly the "cluster" this page used to describe.</strong> B differs from A by
+   +0.042 AP@0.5, −0.067 AP@0.75 and −0.031 mean IoU. The two clusters previously reported across
+   <em>different checkpoints</em> differ by 0.048, 0.064 and 0.030. That is the same phenomenon, and the
+   earlier reading attributed it to the checkpoints only because each was scored once.</li>
+<li><strong><code>--gpu-resident-stacks</code> changes the number too</strong> (run E, +0.0074 mAP over A), reproducibly.
+   Pin it across every arm you intend to compare; this page's older single-checkpoint re-scores used
+   <code>True</code> and the snapshot sweeps used <code>False</code>, which is not a like-for-like comparison.</li>
 </ol>
-<blockquote>
-<p><strong>What this does not overturn.</strong> The large, ordered results on this page were measured across gaps far wider than 0.05 AP and were consistent on <em>both</em> AP axes at once, which a cluster flip cannot produce: fine-tuning versus none ((a), AP@0.75 2.6×), <code>l1grad_boundary+dice</code> versus <code>l1</code> ((b), mAP +61%, AP@0.75 3.7×), pretrained versus scratch ((c), AP@0.75 0.179 vs 0.052). Those stand. What is now known to be under-powered is any single-arm comparison whose whole story is a ~0.05 trade between AP@0.5 and AP@0.75 with mAP flat — including the <strong>+15.9% AP@0.75 / −0.027 AP@0.5</strong> framing of <a href="#the-per-tile-cnr-gate-wins-for-cell-and-it-is-the-new-recommended-default">the per-tile gate</a>. The gate's <em>mAP</em> advantage was ~0.000 even as originally reported, and its crop-efficiency argument (same mAP on 26.6% fewer crops/epoch) is untouched; but "sharper boundaries for fewer detections" should be treated as unproven until it is measured across several checkpoints per arm.</p>
-</blockquote>
-<p><strong>How to measure it properly, cheaply:</strong> snapshot every ~10 epochs (<code>--snapshot-every-n-epochs 10</code>), score 3–5 late snapshots per arm, and report the per-arm mean and range rather than the single best-test-loss checkpoint. Scoring is ~2 min per snapshot on an idle GPU (40–100 min if it shares one with training), so this costs far less than the training it qualifies.</p>
+<p><strong>The practical noise floor for a single scoring run on this holdout is therefore ~0.018 mAP</strong>
+(0.335221 to 0.353202 across the five runs above), not the 0.0048 this page previously quoted from
+the spread of one run's late snapshots. And the distribution is not a tidy bell around a mean — it
+sits at a small number of discrete outcomes, so averaging three runs is not obviously well behaved
+either.</p>
+<p><strong>Why it happens (mechanism not confirmed).</strong> Label-free inference runs under
+<code>torch.amp.autocast(float16)</code> with no seeding and no deterministic-algorithm flags, so half-precision
+kernel selection is free to vary between invocations. The float prediction then goes through a
+percentile contrast stretch and Cellpose thresholding, either of which can turn a small float
+difference into a different mask boundary. <code>use_amp</code> exists on the request object but is <strong>not</strong>
+exposed as a <code>bfs train_labelfree</code> flag, so this could not be tested by toggling it; confirming the
+mechanism needs that flag added first.</p>
+<p><strong>What this means for every table on this page.</strong> Any difference below ~0.02 mAP measured from single
+scoring runs is not resolvable, which covers most of the one-flag comparisons here — the α/β sweep in
+(g), the epoch-budget deltas in (e), the per-tile gate's boundary trade, and the white-point transfer
+note. It does <strong>not</strong> touch the large results — fine-tuning versus none, <code>l1grad_boundary+dice</code> versus
+<code>l1</code>, pretrained versus scratch — which are 0.06 to 0.26 mAP and move both AP axes together. Where a
+conclusion was already "no resolvable difference", such as (e)'s verdict that the second hundred
+epochs do not pay, this strengthens it rather than undermining it.</p>
+<p><strong>Until the harness is fixed, score every arm you intend to compare at least three times</strong> and report
+the range, not one number; pin <code>--gpu-resident-stacks</code>; and rank on mAP, which is still the least
+volatile of these metrics but is not stable either.</p>
 <p><a id="g-tversky-alpha-beta"></a></p>
 <p><strong>(g) Tversky α/β is unresolved for cell — keep the default.</strong> The recipe carries <code>--tversky-alpha 0.3 --tversky-beta 0.7</code> (β &gt; α penalises false negatives harder), inherited from nuclei and never tested here. Three arms, identical in every other flag — 39 stacks, the pinned holdout, the per-tile gate, the fixed 2.32 cosine, <code>--n-epochs 100</code>:</p>
 <table>
@@ -774,9 +886,20 @@ build ran the held-out eval far more often and had none of the later data-loader
 <td>0.5815</td>
 <td>11.49 h</td>
 </tr>
+<tr>
+<td>0.5 / 0.5, <strong>200 epochs</strong></td>
+<td>176</td>
+<td>0.65090</td>
+<td>0.6629</td>
+<td><strong>0.2200</strong></td>
+<td><strong>0.3486</strong></td>
+<td>79.5%</td>
+<td><strong>0.6118</strong></td>
+<td>31.86 h</td>
+</tr>
 </tbody>
 </table>
-<p>and the same three checkpoints re-scored at the cell white point <strong>97</strong>:</p>
+<p>and the same checkpoints re-scored at the cell white point <strong>97</strong>:</p>
 <table>
 <thead>
 <tr>
@@ -813,12 +936,82 @@ build ran the held-out eval far more often and had none of the later data-loader
 <td>81.6%</td>
 <td>0.6151</td>
 </tr>
+<tr>
+<td>0.5 / 0.5, <strong>200 epochs</strong> (<code>c_ab_even_ep200</code>)</td>
+<td><strong>0.7289</strong></td>
+<td>0.1842</td>
+<td><strong>0.3556</strong></td>
+<td>79.5%</td>
+<td>0.5913</td>
+</tr>
 </tbody>
 </table>
-<p><strong>Verdict: keep <code>0.3 / 0.7</code>, but this is "not resolved", not "no effect".</strong> The mAP spread is 0.0037 at 99.5 — below the 0.0048 <a href="#two-ap-states">within-run checkpoint spread</a>, i.e. indistinguishable — and 0.0122 at 97, which is <em>above</em> it, with the default finishing <strong>last</strong> behind both alternatives. The two readings disagree on the ordering as well: at 99.5 the default beats <code>0.7/0.3</code>, at 97 it loses to both. Every arm here is a single best-test-loss checkpoint, which (f) shows is exactly the sampling that cannot separate 0.01-scale mAP differences.</p>
-<p>So: no α/β setting has been shown to beat the default, and none has been shown not to. Keep <code>0.3 / 0.7</code> — it is what every other result on this page was measured with, so changing it would invalidate the comparisons — and do not spend a sweep of your own on this knob. If you want to settle it, the test is (f)'s: 3–5 late snapshots per arm, ranked on mean mAP. <code>0.5 / 0.5</code> leading at 97, the recommended cell white point, is the specific thing worth re-testing that way.</p>
-<p>The nuclei page probed the same three settings from a different angle — its per-phenotype section swept them against the mitotic under-segmentation and found "no direction, all inside the noise" (see <a href="labelfree-finetune-nuclei.html">the nuclei recipe</a>). Neither compartment has produced a reason to move off the default.</p>
-<p>The AP@0.5 and AP@0.75 columns <em>look</em> like a large, ordered α/β effect and are a textbook instance of (f): at 97 the two β extremes (0.7 and 0.3) land in <strong>different</strong> clusters while the middle setting shares a cluster with one of them, so nothing is monotone in β. Had only the default and <code>0.5/0.5</code> been run, the same table would have read as "+0.06 AP@0.75 from balancing α/β" — a finding that the third arm and the snapshot clusters together refute.</p>
+<p>The fourth row is the 0.5/0.5 recipe re-run on the doubled budget of <a href="#e-how-long-the-cell-crop-curve">(e)</a> — added because it is a second, independent draw of the same α/β setting rather than another epoch of the same run.</p>
+<p><strong>Verdict: keep <code>0.3 / 0.7</code>. The evidence that it was the <em>worst</em> setting did not survive being measured properly, and nothing has replaced it.</strong></p>
+<blockquote>
+<p>⚠️ <strong>This section previously called the default "the weakest setting measured at 97" and "this
+page's largest open question", from the single-checkpoint table above. Scoring four late
+checkpoints per arm reverses the ranking outright, and <a href="#two-ap-states">(f)</a> shows why neither
+number is trustworthy on its own.</strong></p>
+</blockquote>
+<p>Four late snapshots per arm (epochs 70/80/90/100, matched across arms), each scored once at 97:</p>
+<table>
+<thead>
+<tr>
+<th>Tversky α / β</th>
+<th>ep70</th>
+<th>ep80</th>
+<th>ep90</th>
+<th>ep100</th>
+<th><strong>mean</strong></th>
+<th>single ckpt (the table above)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0.3 / 0.7 (the default)</td>
+<td>0.3431</td>
+<td>0.3448</td>
+<td>0.3461</td>
+<td>0.3439</td>
+<td><strong>0.3445</strong></td>
+<td>0.3410 (ranked <em>last</em>)</td>
+</tr>
+<tr>
+<td>0.5 / 0.5</td>
+<td>0.3289</td>
+<td>0.3289</td>
+<td>0.3385</td>
+<td>0.3458</td>
+<td>0.3355</td>
+<td>0.3532 (ranked <em>first</em>)</td>
+</tr>
+<tr>
+<td>0.7 / 0.3</td>
+<td>0.3256</td>
+<td>0.3369</td>
+<td>0.3435</td>
+<td>0.3435</td>
+<td>0.3374</td>
+<td>0.3511</td>
+</tr>
+</tbody>
+</table>
+<p>On the means the default is now <strong>first</strong> rather than last. On a matched epoch it wins at 70, 80 and
+90 and ties at 100, where all three sit within <strong>0.0024</strong> mAP of each other — so the readable pattern
+is not that α/β changes where you converge, but that the default converges soonest.</p>
+<p><strong>Do not treat that as the new answer either.</strong> Every cell in the table is a single scoring run, and
+(f) puts the floor for that at ~0.018 mAP — larger than the 0.0089 gap between the arm means and far
+larger than the 0.0024 at epoch 100. The reversal is strong evidence the <em>original</em> claim was an
+artefact; it is not evidence for its opposite. Two things do argue the default is at worst harmless:
+its four checkpoints are unusually tight (0.0030 spread against 0.0170 and 0.0180 for the others), and
+it is never behind at a matched epoch.</p>
+<p>So: <strong>keep <code>0.3 / 0.7</code>.</strong> It is what every other result on this page was measured with, no setting has
+been shown to beat it, and the one table that suggested otherwise reversed under better sampling.
+Settling this properly needs the repeat-scoring protocol in (f) — three or more scoring runs per
+checkpoint — which is a harness fix away, not a training run away.</p>
+<p>The nuclei page probed the same three settings from a different angle — its per-phenotype section swept them against the mitotic under-segmentation and found "no direction, all inside the noise" (see <a href="labelfree-finetune-nuclei.html">the nuclei recipe</a>). That result is about mitotic recall, not overall mAP, so it neither confirms nor contradicts what the 97 column shows here.</p>
+<p>The AP@0.5 and AP@0.75 columns <em>look</em> like a large, ordered α/β effect and are a textbook instance of (f): at 97 the two β extremes (0.7 and 0.3) land in <strong>different</strong> clusters while the middle setting shares a cluster with one of them, so nothing is monotone in β. Had only the default and the 100-epoch <code>0.5/0.5</code> been run, the same table would have read as "+0.06 AP@0.75 from balancing α/β" — a finding the third arm and the snapshot clusters together refute, and which the 200-epoch <code>0.5/0.5</code> row inverts outright: same α/β, and its AP@0.75 (0.1842) is <em>below</em> the default's 100-epoch sibling while its mAP is the highest of the four.</p>
 <h2 id="reproducing-this-the-exact-run-parameters">Reproducing this: the exact run parameters</h2>
 <p>Every table below is generated from the run artifacts (<code>training_report.json</code>, <code>config.yaml</code>,
 <code>accuracy_vs_iou.csv</code>, <code>volumetric_object_eval.csv</code>, <code>crop_cnr_gate.csv</code>), not transcribed.
@@ -1296,6 +1489,15 @@ first three columns of this table, not the total.</p>
 <td>0.65225</td>
 <td>0.65380</td>
 <td>+0.2%</td>
+</tr>
+<tr>
+<td><code>c_ab_even_ep200</code> (α/β 0.5/0.5, 200 ep)</td>
+<td>200</td>
+<td>176</td>
+<td>no</td>
+<td>0.65090</td>
+<td>0.65383</td>
+<td>+0.4%</td>
 </tr>
 </tbody>
 </table>
@@ -2169,8 +2371,9 @@ harder to <em>delineate</em>. Take 97 when boundary fidelity matters (it is cell
 <code>c_l1gbdice_nogate</code> re-scored. Running the same 99.5 → 97 move on <code>c_l1gbdice_tilegate</code> gives the
 <strong>opposite</strong> sign on the boundary metric: AP@0.75 <strong>0.2081 → 0.1582</strong> (−0.050) where nogate gained
 +0.014, with mAP flat both times (0.3455 → 0.3448 here, +0.011 there). In the language of
-<a href="#two-ap-states">(f)</a> the white point moved that checkpoint from cluster B into cluster A. So
-<strong>97 is not a universal cell constant</strong> — it is where <em>this</em> arm's predictions happened to sit.
+<strong>this comparison is not safe</strong>: a 0.050 AP@0.75 swing is the size <a href="#two-ap-states">(f)</a> sees between
+two runs of one unchanged checkpoint, and each of these is a single run. The honest statement is that
+<strong>97 has only been established for the arm it was swept on</strong>, not that it fails elsewhere.
 Re-score your own checkpoint at 97 and 99.5 before picking; it is two evals and it is free. Rank
 the result on mAP, which is the axis the clusters leave alone.</p>
 </blockquote>
@@ -2448,71 +2651,89 @@ verify on your own data before treating 16 as sufficient here.</p>
 
     <section class="changelog">
       <h2>Changelog for this page</h2>
-      
+
       <table>
         <thead>
           <tr><th>SHA</th><th>When</th><th>Change</th></tr>
         </thead>
         <tbody>
-          
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/9f94197104a1004e5919c9722bfc77195be383ba">9f94197</a></td>
+            <td class="when">2026-09-09</td>
+            <td>feat(training): complete all recipes with runnable example datasets (#747)</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/8937fcde481d458f22794c4ae0f68ab266b79e75">8937fcd</a></td>
+            <td class="when">2026-09-09</td>
+            <td>docs(training): address CodeRabbit CLI pass on the even-200 update</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ab0a74aa5de6b5ce830c4f9a2c2943c116223dbf">ab0a74a</a></td>
+            <td class="when">2026-09-09</td>
+            <td>docs(training): add the 200-epoch 0.5/0.5 arm -- budget confirmed, alpha/beta signal sharpens</td>
+          </tr>
+
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/7b56596793057c20358e9643e96d34900538899d">7b56596</a></td>
             <td class="when">2026-09-08</td>
             <td>docs(training): cell alpha/beta sweep, 200-epoch crop curve, and the AP-cluster noise floor (#745)</td>
           </tr>
-          
+
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/c957b72b189119f23baa3bf706001a00c37c96d6">c957b72</a></td>
             <td class="when">2026-09-03</td>
             <td>docs(training): close the sweep follow-ups — tile-gate checklist step, standalone ckpt, gate CSVs (#716)</td>
           </tr>
-          
+
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/960c3376f1f58fb690b3a8f76812350efb8c15a9">960c337</a></td>
             <td class="when">2026-08-26</td>
             <td>docs(training): 2026-08 label-free sweep results, plus the checkpoint, contrast and gate fixes it surfaced (#648)</td>
           </tr>
-          
+
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/f7aac557179adeb5bd6b0f7bebb5d8ffa3d68870">f7aac55</a></td>
             <td class="when">2026-06-29</td>
             <td>docs(training): exhaustive label-free cell fine-tune recipe + lessons (match nuclei)</td>
           </tr>
-          
+
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/118d1270abf9291f47c31481062b85ceda313a66">118d127</a></td>
             <td class="when">2026-06-25</td>
             <td>feat(cli): expose label-free training commands; recipe record + seg-eval wiring</td>
           </tr>
-          
+
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/697fa6f7be6bec243003be1bae0a49d6559e9d44">697fa6f</a></td>
             <td class="when">2026-06-25</td>
             <td>feat(preprocessing): label-free eval metrics, model selection, recipe export, docs</td>
           </tr>
-          
+
         </tbody>
       </table>
-      
+
     </section>
 
     <section class="feedback">
       <h2>Living document</h2>
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
-        
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/labelfree-finetune-cell%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-cell.html&commit=7b56596793057c20358e9643e96d34900538899d" target="_blank" rel="noopener">Suggest changes</a>
-        
+
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/labelfree-finetune-cell%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-cell.html&commit=9f94197104a1004e5919c9722bfc77195be383ba" target="_blank" rel="noopener">Suggest changes</a>
+
       </div>
-      
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/7b56596793057c20358e9643e96d34900538899d"><code>7b56596</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
-      
+
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/9f94197104a1004e5919c9722bfc77195be383ba"><code>9f94197</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+
     </section>
 
-    
+
   </main>
 
-  
+
 </div>
 
 <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Image viewer" hidden>

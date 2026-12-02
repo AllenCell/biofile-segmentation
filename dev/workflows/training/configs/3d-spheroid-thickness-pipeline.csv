@@ -1,24 +1,40 @@
 Parameter,Value,Stage,Description
-input_mode,Single File,io,Input mode
-nuclei_channel_index,0,metadata,Index of the nuclear channel (DAPI / H2B)
-voxel_xy_um,0.27,metadata,XY voxel size in microns; auto-detected from OME-TIFF when present
-voxel_z_um,0.5,metadata,Z voxel size in microns
-blackref_enabled,True,preprocess,Subtract black reference frame
+input_mode,Single Path,io,Input mode: Single Path or CSV File of Paths
+nuclei_channel_index,,io,Required for the selected channels/stages: detect and verify in Load Data before running
+cyto_channel_index,,io,Required for the selected channels/stages: detect and verify in Load Data before running
+bf_channel_index,,io,Required for the selected channels/stages: detect and verify in Load Data before running
+voxel_xy_um,,metadata,Required for the selected channels/stages: detect and verify in Load Data before running
+voxel_z_um,,metadata,Required for the selected channels/stages: detect and verify in Load Data before running
+anisotropy_ratio,,metadata,Z/XY anisotropy ratio
+save_raw,True,preprocessing,Save raw TIFFs
+crop_enabled,False,load_data,Enable 3D bounding box cropping
+blackref_enabled,False,preprocessing,Enable black reference correction
+zatt_enabled,False,preprocessing,Enable z-attenuation correction
+denoise_enabled,False,denoise,Run CP3 denoising
+label_free_enabled,False,preprocessing,Enable label-free prediction from brightfield
 seg_run_nuclei,True,segment,Run nuclei segmentation
-seg_model_nuc,cpsam,segment,Cellpose model
-seg_nuclei_method,3D,segment,3D segmentation
-seg_diameter,28,segment,Nucleus diameter in voxels (drop to 18-22 at 20x air)
-seg_min_size,150,segment,Minimum object size; bump to 250+ if the shell is over-fragmenting
-cp_enable_intensity,True,features,Enable intensity features
-cp_enable_shape,True,features,Enable shape features
-cp_enable_texture,True,features,Enable texture features (matters for membrane vs cytoplasm)
-class_enabled,False,classify,Enable classifier stage; flip to True and set class_model when you have one
-track_enabled,False,track,Enable tracking; flip to True for 3D+time spheroid imaging
-pp_plugins,spheroid_thickness,plugins,Plugin chain
-theta_bins,181,plugins,Polar bins for the spherical-grid thickness map
-phi_bins,360,plugins,Azimuthal bins for the spherical-grid thickness map
-save_npy_arrays,False,plugins,Set True to dump the raw thickness arrays as .npy alongside the CSV
-min_cell_contact_voxels,3,plugins,Voxel threshold for monolayer-vs-multilayer cell classification
-pp_enabled,True,postprocess,Run postprocessing (OME-Zarr conversion + manifest)
-zarr_format,2,postprocess,OME-Zarr format version
-post_network_base,\\vast.example.com\share\zarr_outputs,postprocess,VAST UNC path; replace with your share or leave blank to skip network copy
+seg_run_cyto,True,segment,Run cell segmentation
+seg_model_nuc,cpsam,segment,"Cellpose nuclei model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), or empty for the built-in 'cpsam' default"
+seg_nuclei_method,3d_flows,segment,"Nuclei segmentation method: 2d_stitched, 3d_flows"
+seg_nuclei_input_source,Raw (no preprocessing),segment,Input source for nuclei segmentation (denoised for fluorescent)
+seg_nuclei_min_size,100,segment,Nuclei minimum size (voxels)
+seg_use_denoised,False,segment,Segment from denoised outputs when available
+feat_cp_enabled,True,features,Enable CellProfiler measurements
+cp_enable_intensity,True,features,"CP: Intensity statistics (mean, std, quartiles)"
+cp_enable_sizeshape,True,features,CP: Size and shape morphology
+cp_enable_texture,False,features,CP: Haralick texture (GLCM) - slow
+feat_normalize_channel,False,features,Normalize intensity values per channel
+feature_output_format,parquet,features,"Output format: parquet, csv, hdf5"
+plugin_selected,Spheroid Thickness Metrics,plugins,Comma-separated plugin names to run in the plugins stage
+post_network_base,,postprocess,Network base path for copy
+seg_model_cyto,cpsam,segment,"Cellpose cell model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), or empty for the built-in 'cpsam' default"
+seg_cell_input_source,Raw (no preprocessing),segment,Input source for cell segmentation (non-denoised for brightfield)
+seg_cell_method,3d_flows,segment,"Cell segmentation method: 2d_stitched, 3d_flows"
+seg_cell_min_size,100,segment,Cell minimum size (voxels)
+post_zarr_export,True,postprocess,Enable OME-Zarr export
+post_zarr_format,2,postprocess,Zarr format version (2 or 3)
+plugin_spheroid_thickness_metrics_labels_path,,plugins,Path to a single 3D labeled TIFF or a directory for batch mode. Label 0 = background; each spheroid has a unique positive integer. Leave empty to auto-discover from the project's segmented/tracked output directory.
+plugin_spheroid_thickness_metrics_spacing,,plugins,"Comma-separated voxel spacing in µm: z,y,x. Leave empty to auto-detect from processing_parameters.csv (voxel_z_um, voxel_xy_um) or OME metadata."
+plugin_spheroid_thickness_metrics_theta_bins,181,plugins,Number of θ bins for spherical thickness map (pole-to-pole)
+plugin_spheroid_thickness_metrics_phi_bins,360,plugins,Number of φ bins for spherical thickness map (azimuthal)
+plugin_spheroid_thickness_metrics_save_npy_arrays,False,plugins,Save raw numpy arrays alongside PNGs for downstream analysis.

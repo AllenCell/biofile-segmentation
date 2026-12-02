@@ -31,7 +31,7 @@
 </div>
 
 <section class="recipe-board">
-  
+
   <article class="artboard">
     <span class="tag">confocal · 3d+t</span>
     <div class="stage">
@@ -45,7 +45,7 @@
       <strong><a href="40x-spinning-disk-seg-track.html">40x 3D spinning-disk confocal — segmentation and tracking</a></strong> — Live nuclei or membrane tracking on a workhorse spinning-disk acquisition.
     </p>
   </article>
-  
+
   <article class="artboard">
     <span class="tag">classify · 3d+t</span>
     <div class="stage">
@@ -62,7 +62,7 @@
       <strong><a href="mitotic-classification.html">Cell mitotic classification</a></strong> — Time-lapse pipeline with the classifier stage tuned for mitosis events.
     </p>
   </article>
-  
+
   <article class="artboard">
     <span class="tag">label-free · plugin</span>
     <div class="stage">
@@ -76,15 +76,15 @@
     <path d="M98 55 v10 M93 60 h10" stroke="white" stroke-width="2" stroke-linecap="round"/>
   </svg>
   <h3>Zeiss 20x label-free</h3>
-  <p>Label-free predictor feeding into the epithelium-thickness postprocess plugin.</p>
+  <p>Validated nuclei/cell predictions, reviewed filled tissue masks, and axial thickness maps with coverage QC.</p>
   <span class="btn">Start recipe</span>
 </div>
     </div>
     <p class="rationale">
-      <strong><a href="zeiss-20x-labelfree-epithelium.html">Zeiss 20x label-free — segmentation, cell count, 3D epithelium thickness</a></strong> — Label-free predictor feeding into the epithelium-thickness postprocess plugin.
+      <strong><a href="zeiss-20x-labelfree-epithelium.html">Zeiss 20x label-free — segmentation, cell count, axial epithelium thickness</a></strong> — Validated nuclei/cell predictions, reviewed filled tissue masks, and axial thickness maps with coverage QC.
     </p>
   </article>
-  
+
   <article class="artboard">
     <span class="tag">label-free · train</span>
     <div class="stage">
@@ -106,7 +106,7 @@
       <strong><a href="labelfree-finetune-nuclei.html">Label-free fine-tune — nuclei (ANM)</a></strong> — Fine-tune the Allen nuclei label-free model from your own BFS project; raw-vs-preprocessed z-attenuation experiment.
     </p>
   </article>
-  
+
   <article class="artboard">
     <span class="tag">label-free · train</span>
     <div class="stage">
@@ -128,7 +128,7 @@
       <strong><a href="labelfree-finetune-cell.html">Label-free fine-tune — cell / membrane (ACM v2)</a></strong> — Fine-tune the Allen cell label-free model from your own BFS project; raw-vs-preprocessed z-attenuation experiment.
     </p>
   </article>
-  
+
   <article class="artboard">
     <span class="tag">lls · 3d+t</span>
     <div class="stage">
@@ -140,14 +140,14 @@
   </div>
   <div class="shadow"></div>
   <h3>Lattice light sheet</h3>
-  <p>Anisotropic LLS volumes with tuned tracking radius and gap closing.</p>
+  <p>Reconstructed LLS volumes with verified calibration, reviewed masks, and linked trajectories.</p>
 </div>
     </div>
     <p class="rationale">
-      <strong><a href="lls-seg-track.html">Lattice light sheet — segmentation and tracking</a></strong> — Anisotropic LLS volumes with tuned tracking radius and gap closing.
+      <strong><a href="lls-seg-track.html">Lattice light sheet — segmentation and tracking</a></strong> — Reconstructed LLS volumes with verified calibration, reviewed masks, and linked trajectories.
     </p>
   </article>
-  
+
   <article class="artboard">
     <span class="tag">fixed · multi-ch</span>
     <div class="stage">
@@ -161,12 +161,12 @@
       <strong><a href="fixed-cell-immunostain.html">3D fixed-cell immunostain analysis</a></strong> — Multi-channel intensity features on fixed IF samples — no time, no tracking.
     </p>
   </article>
-  
+
   <article class="artboard">
     <span class="tag">plugin · sorting</span>
     <div class="stage">
       <div class="r-plugin">
-  <h3>3D segmentation and cell sorting plugin</h3>
+  <h3>3D segmentation and Cell Sorting Kinetics</h3>
   <ol>
     <li>Open the recipe<span>Read the outcome statement and channel layout.</span></li>
     <li>Load the starter CSV<span>Drop it into the GUI sidebar to seed every page.</span></li>
@@ -175,10 +175,10 @@
 </div>
     </div>
     <p class="rationale">
-      <strong><a href="seg-cell-sorting-plugin.html">3D segmentation and cell sorting plugin</a></strong> — Phenotype-driven sorting using a downstream plugin against extracted features.
+      <strong><a href="seg-cell-sorting-plugin.html">3D segmentation and Cell Sorting Kinetics</a></strong> — Spatial mixing of two validated classes using matched object identities and consistently calibrated centroids.
     </p>
   </article>
-  
+
   <article class="artboard">
     <span class="tag">spheroid · plugin</span>
     <div class="stage">
@@ -195,9 +195,9 @@
       <strong><a href="3d-spheroid-thickness-pipeline.html">3D spheroid thickness pipeline with VAST export</a></strong> — Full pipeline ending in spheroid wall-thickness metrics and OME-Zarr export to a VAST network share.
     </p>
   </article>
-  
+
   <article class="artboard">
-    <span class="tag">tuning · any stage</span>
+    <span class="tag">tuning · segmentation</span>
     <div class="stage">
       <div class="r-plugin">
   <h3>Pipeline tuning</h3>
@@ -209,10 +209,10 @@
 </div>
     </div>
     <p class="rationale">
-      <strong><a href="tune-grid-search.html">Pipeline tuning — grid-search any parameter with bfs tune grid</a></strong> — Grid-search any processing parameter across a stage, score the outputs, rank, and write back the winning values.
+      <strong><a href="tune-grid-search.html">Pipeline tuning — a reproducible segmentation parameter sweep</a></strong> — Sweep segmentation settings, inspect actual masks and count-based rankings, and validate the selected candidate on held-out data.
     </p>
   </article>
-  
+
 </section>
 
 <section style="max-width: 1180px; margin: 56px auto 0; padding: 0 32px;">
@@ -240,7 +240,7 @@
      training.js. The tojson filter handles HTML-script escaping (e.g.
      </script>, U+2028/U+2029) so injection-unsafe characters in any
      future recipe field can't break out of the <script> tag. -->
-<script id="recipes-json" type="application/json">[{"modality": "r-confocal", "runtime": "M", "slug": "40x-spinning-disk-seg-track", "title": "40x 3D spinning-disk confocal — segmentation and tracking"}, {"modality": "r-mitotic", "runtime": "M", "slug": "mitotic-classification", "title": "Cell mitotic classification"}, {"modality": "r-labelfree", "runtime": "M", "slug": "zeiss-20x-labelfree-epithelium", "title": "Zeiss 20x label-free — segmentation, cell count, 3D epithelium thickness"}, {"modality": "r-labelfree", "runtime": "M", "slug": "labelfree-finetune-nuclei", "title": "Label-free fine-tune — nuclei (ANM)"}, {"modality": "r-labelfree", "runtime": "M", "slug": "labelfree-finetune-cell", "title": "Label-free fine-tune — cell / membrane (ACM v2)"}, {"modality": "r-lls", "runtime": "M", "slug": "lls-seg-track", "title": "Lattice light sheet — segmentation and tracking"}, {"modality": "r-fixed", "runtime": "M", "slug": "fixed-cell-immunostain", "title": "3D fixed-cell immunostain analysis"}, {"modality": "r-plugin", "runtime": "M", "slug": "seg-cell-sorting-plugin", "title": "3D segmentation and cell sorting plugin"}, {"modality": "r-plugin", "runtime": "M", "slug": "3d-spheroid-thickness-pipeline", "title": "3D spheroid thickness pipeline with VAST export"}, {"modality": "r-plugin", "runtime": "M", "slug": "tune-grid-search", "title": "Pipeline tuning — grid-search any parameter with bfs tune grid"}]</script>
+<script id="recipes-json" type="application/json">[{"modality": "r-confocal", "runtime": "M", "slug": "40x-spinning-disk-seg-track", "title": "40x 3D spinning-disk confocal — segmentation and tracking"}, {"modality": "r-mitotic", "runtime": "M", "slug": "mitotic-classification", "title": "Cell mitotic classification"}, {"modality": "r-labelfree", "runtime": "M", "slug": "zeiss-20x-labelfree-epithelium", "title": "Zeiss 20x label-free — segmentation, cell count, axial epithelium thickness"}, {"modality": "r-labelfree", "runtime": "M", "slug": "labelfree-finetune-nuclei", "title": "Label-free fine-tune — nuclei (ANM)"}, {"modality": "r-labelfree", "runtime": "M", "slug": "labelfree-finetune-cell", "title": "Label-free fine-tune — cell / membrane (ACM v2)"}, {"modality": "r-lls", "runtime": "M", "slug": "lls-seg-track", "title": "Lattice light sheet — segmentation and tracking"}, {"modality": "r-fixed", "runtime": "M", "slug": "fixed-cell-immunostain", "title": "3D fixed-cell immunostain analysis"}, {"modality": "r-plugin", "runtime": "M", "slug": "seg-cell-sorting-plugin", "title": "3D segmentation and Cell Sorting Kinetics"}, {"modality": "r-plugin", "runtime": "M", "slug": "3d-spheroid-thickness-pipeline", "title": "3D spheroid thickness pipeline with VAST export"}, {"modality": "r-plugin", "runtime": "M", "slug": "tune-grid-search", "title": "Pipeline tuning — a reproducible segmentation parameter sweep"}]</script>
 <script>
 window.BFS2_RECIPES = JSON.parse(document.getElementById('recipes-json').textContent);
 </script>

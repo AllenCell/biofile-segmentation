@@ -1,11 +1,30 @@
 Parameter,Value,Stage,Description
-input_mode,CSV File List,io,Input mode — point bfs tune grid at a dataset.csv file list
-nuclei_channel_index,0,io,Index of the nuclear channel (edit to your acquisition)
-voxel_xy_um,0.27,metadata,XY voxel size in microns (edit to your acquisition)
-voxel_z_um,0.5,metadata,Z voxel size in microns (edit to your acquisition)
+input_mode,Single Path,io,Input mode: Single Path or CSV File of Paths
+nuclei_channel_index,,io,Required for the selected channels/stages: detect and verify in Load Data before running
+cyto_channel_index,,io,Required for the selected channels/stages: detect and verify in Load Data before running
+bf_channel_index,,io,Required for the selected channels/stages: detect and verify in Load Data before running
+voxel_xy_um,,metadata,Required for the selected channels/stages: detect and verify in Load Data before running
+voxel_z_um,,metadata,Required for the selected channels/stages: detect and verify in Load Data before running
+anisotropy_ratio,,metadata,Z/XY anisotropy ratio
+save_raw,True,preprocessing,Save raw TIFFs
+crop_enabled,False,load_data,Enable 3D bounding box cropping
+blackref_enabled,False,preprocessing,Enable black reference correction
+zatt_enabled,False,preprocessing,Enable z-attenuation correction
+denoise_enabled,False,denoise,Run CP3 denoising
+label_free_enabled,False,preprocessing,Enable label-free prediction from brightfield
 seg_run_nuclei,True,segment,Run nuclei segmentation
-seg_model_nuc,cpsam,segment,Cellpose nuclei model — built-in name (cpsam) or path to a .pth
-seg_nuclei_flow_threshold,0.4,segment,Cellpose flow-error threshold — TUNABLE
-seg_nuclei_cellprob_threshold,0.0,segment,Cellpose cell-probability threshold — TUNABLE
-seg_nuclei_min_size,150,segment,Minimum object size in voxels — TUNABLE
-seg_enable_merged,True,segment,Detect and re-segment merged nuclei
+seg_run_cyto,False,segment,Run cell segmentation
+seg_model_nuc,cpsam,segment,"Cellpose nuclei model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), or empty for the built-in 'cpsam' default"
+seg_nuclei_method,3d_flows,segment,"Nuclei segmentation method: 2d_stitched, 3d_flows"
+seg_nuclei_input_source,Raw (no preprocessing),segment,Input source for nuclei segmentation (denoised for fluorescent)
+seg_nuclei_min_size,100,segment,Nuclei minimum size (voxels)
+seg_use_denoised,False,segment,Segment from denoised outputs when available
+feat_cp_enabled,True,features,Enable CellProfiler measurements
+cp_enable_intensity,True,features,"CP: Intensity statistics (mean, std, quartiles)"
+cp_enable_sizeshape,True,features,CP: Size and shape morphology
+cp_enable_texture,False,features,CP: Haralick texture (GLCM) - slow
+feat_normalize_channel,False,features,Normalize intensity values per channel
+feature_output_format,parquet,features,"Output format: parquet, csv, hdf5"
+plugin_selected,,plugins,Comma-separated plugin names to run in the plugins stage
+post_network_base,,postprocess,Network base path for copy
+seg_nuclei_cellprob_threshold,0.0,segment,Nuclei cell probability threshold

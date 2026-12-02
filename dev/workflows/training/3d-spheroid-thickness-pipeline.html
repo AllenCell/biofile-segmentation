@@ -20,7 +20,7 @@
     <div class="eyebrow">BFS2 · training · spheroid · plugin</div>
     <h1>3D spheroid thickness pipeline with VAST export</h1>
 
-    
+
     <div class="prompt-box">
       <span class="label">Outcome</span>
       Per-spheroid wall-thickness metrics (mean / std / min / max), shell vs lumen
@@ -28,7 +28,7 @@ volumes, principal-axis diameters, and per-cell monolayer-vs-multilayer
 classification — exported as a CSV alongside an OME-Zarr volume copied to a
 VAST network share for downstream analysis.
     </div>
-    
+
 
     <p>A full pipeline for 3D spheroid and organoid imaging: segment nuclei and cell compartments, extract nuclei and cell features, run the <a href="../../plugins/spheroid_thickness_metrics/"><code>spheroid_thickness_metrics</code></a> postprocess plugin to compute shell-vs-lumen geometry and per-cell monolayer/multilayer classification, then convert the volume to OME-Zarr and copy the result to a VAST network share for downstream analysis.</p>
 <h2 id="narrated-walkthrough">Narrated walkthrough</h2>
@@ -40,11 +40,19 @@ VAST network share for downstream analysis.
 <p>An 8-minute voice-over walkthrough of this recipe in the BFS2 GUI, page by page, calling out only the settings this recipe changes from a fresh install. Prefer to skim? The annotated screenshots for every step are inlined below.</p>
 <h2 id="what-this-recipe-gives-you">What this recipe gives you</h2>
 <ul>
-<li>A per-spheroid metrics CSV (<code>&lt;scene&gt;_spheroid_metrics.csv</code>) with the ~40 columns documented in the <a href="../../plugins/spheroid_thickness_metrics/">spheroid_thickness_metrics column reference</a>: solid / lumen / shell volumes, equivalent-sphere diameters, principal-axis diameters, and surface-normal thickness statistics.</li>
+<li>A per-spheroid metrics CSV (<code>&lt;scene&gt;_spheroid_metrics.csv</code>) with the columns documented in the <a href="../../plugins/spheroid_thickness_metrics/">spheroid_thickness_metrics column reference</a>: solid / lumen / shell volumes, equivalent-sphere diameters, principal-axis diameters, and surface-normal thickness statistics.</li>
 <li>A 3D classification volume (<code>&lt;scene&gt;_classification.tif</code>) labelling exterior (1), lumen (2) and shell (3..n) so a reviewer can drop the result straight into napari and validate the geometry.</li>
-<li>A per-cell <code>frac_both</code> metric distinguishing monolayer cells (touching a single bounding surface) from multilayer cells (between two surfaces) — useful for characterising shell maturation across timepoints.</li>
+<li>A per-colony <code>frac_both</code> fraction of classified cells touching both apical and basal interfaces, plus per-cell interface classifications when enabled. Interpret these with the actual contact definitions and reviewed cell masks; there is no universal fraction cutoff for monolayering.</li>
 <li>An OME-Zarr export of the preprocessed volume copied to your VAST share, with a manifest YAML alongside it for provenance.</li>
 </ul>
+<h2 id="follow-along-example">Follow-along example</h2>
+<p>Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>examples<span class="w"> </span>prepare<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>3d-spheroid-thickness-pipeline
+bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>3d-spheroid-thickness-pipeline
+</code></pre></div>
+<p>The generated <code>bfs-examples/3d-spheroid-thickness-pipeline/</code> folder contains the actual OME-TIFF images, reference masks, annotations, a ready-to-use <code>paths_csv/file_list.csv</code>, and a complete <code>configs/processing_parameters.csv</code>. Paths, channels and voxel spacing are filled in for this machine. Read its <code>README.md</code> for the matching GUI steps and inspect the JSON/CSV report in <code>bfs-examples/</code> after running.</p>
+<p>A closed synthetic shell with an inner radius of 6 µm and an outer radius of 9.5 µm. The check measures shell/lumen geometry, requires the shell volume to match the reference voxels, and checks mean wall thickness within one Z voxel of 3.5 µm. It also exports OME-Zarr, reopens the result and compares all four channels and physical spacing with the original extracted images.</p>
+<p>All examples use <strong>generated synthetic data</strong>. The dry run executes preprocessing and reference-mask measurements plus the recipe-specific checks above. Neural segmentation, label-free inference and neural model fitting are listed as not run. Use the <a href="catalog.html#run-the-follow-along-examples">example instructions and expected results</a> before adapting the general acquisition recipe below.</p>
 <h2 id="sample-expectations">Sample expectations</h2>
 <table>
 <thead>
@@ -60,11 +68,11 @@ VAST network share for downstream analysis.
 </tr>
 <tr>
 <td>Voxel size</td>
-<td>0.1625 µm XY (40x WI) × 0.5-1.0 µm Z typical (auto-detected from ND2,CZI, or OME metadata)</td>
+<td>Read and verify acquisition metadata; the illustrated 40x example uses 0.1625 µm XY, but other acquisitions differ</td>
 </tr>
 <tr>
 <td>Channels</td>
-<td>At least one nuclear marker; membrane / protein channels optional</td>
+<td>Nuclear marker plus a signal/model that supports filled cell or tissue masks for shell geometry</td>
 </tr>
 <tr>
 <td>Sample geometry</td>
@@ -77,22 +85,18 @@ VAST network share for downstream analysis.
 </tbody>
 </table>
 <h2 id="starter-configuration">Starter configuration</h2>
-<p><code>configs/3d-spheroid-thickness-pipeline.csv</code> enables:</p>
-<ul>
-<li><code>pp_plugins = spheroid_thickness</code> and the plugin's tuned defaults (<code>theta_bins = 181</code>, <code>phi_bins = 360</code>, <code>min_cell_contact_voxels = 3</code>).</li>
-<li><code>seg_diameter = 28</code> — typical for 40x spinning-disk; bump to 18–22 for 20x air.</li>
-<li><code>seg_min_size = 150</code> — lifts background out of the shell once the nuclei are dense.</li>
-<li><code>post_network_base = \\vast.example.com\share\zarr_outputs</code> — the VAST UNC the postprocess stage copies the OME-Zarr to. Replace with your share, or leave blank to skip the network copy.</li>
-</ul>
-<p>Open the CSV in a spreadsheet to tune <code>theta_bins</code> / <code>phi_bins</code> for higher angular resolution (cost: longer runtime and larger PNG outputs), or <code>min_cell_contact_voxels</code> to change how aggressive the monolayer / multilayer classifier is.</p>
+<p>Import the <a href="configs/3d-spheroid-thickness-pipeline.csv">starter CSV</a> into a new project <strong>before Load Data</strong>, then assign real channels and verify voxel sizes. The preset enables nuclei and cell segmentation with <code>3d_flows</code>, selects <strong>Spheroid Thickness Metrics</strong> using <code>plugin_selected</code>, and uses correctly namespaced <code>plugin_spheroid_thickness_metrics_*</code> settings.</p>
+<p>The starter saves raw volumes and leaves correction stages off until their inputs have been checked. The illustrated walkthrough below adds the black-reference, attenuation, and denoising chain used for its example. Save those choices in your project's effective CSV before running the CLI. Its screenshots document one acquisition and software revision; tab layout, resource counts, and numerical settings may differ on your workstation.</p>
+<p>Choose the actual filled cell/tissue label source in Plugins, confirm <code>spacing</code> in Z,Y,X micrometers, and inspect how the plugin groups cells into colony shells. A nuclear-only mask is not a substitute for a tissue shell. <code>theta_bins=181</code> and <code>phi_bins=360</code> are an angular-map starting resolution, not physical calibration.</p>
+<p>Leave <code>post_network_base</code> blank for a local export. For VAST, enter your existing writable destination in Postprocess and save it in the CSV. The preset does not contain a sample network address. Save the complete project parameters to <code>/path/to/project/configs/processing_parameters.csv</code> and the selected file list to <code>/path/to/project/paths_csv/file_list.csv</code>.</p>
 <h2 id="gui-walkthrough">GUI walkthrough</h2>
 <ol>
-<li><strong>Set Project Root Path</strong> — point at the project directory; the GUI seeds <code>configs/processing_parameters.csv</code> from the bundled CSV. Enter the name of the project root which will be the output path for the BFS processing steps.
+<li><strong>Set Project Root Path</strong> — point at the project directory; import the bundled CSV explicitly, then save the effective parameters to <code>configs/processing_parameters.csv</code>. Enter the name of the project root which will be the output path for the BFS processing steps.
 <strong>Load Data</strong> — pick a spheroid file path from the list of files that need to be processed, copy the path to the black reference image into the path widget below the input path, set voxel sizes (auto-detected from ND2, CZI, OME-ZARR, and OME-TIFF when metadata tags are present; override <code>voxel_xy_um</code> / <code>voxel_z_um</code> if metadata is missing), and set the nuclear and/or cell wavelength channels. Also set the timepoint range and channels to process. Check Enable 3D Bounding Box Cropping. Set Crop % to 115 and Min Component Size to 30. Set ROI Detection Channel to the cell channel and Z Detection Channel to both the cell and nuclei channels. Check Use Specific Timepoint and set it to the last timepoint to determine the 3D bounding box crop regions from that frame. Click Calculate All Scenes; once it finishes click Save &amp; Mark Complete. Also click the Save CSV button so the file list (now including the detected 3D bounding box crop region per scene) is written out.</li>
 </ol>
 <p><img alt="Load Data page — 25 scenes calculated, 488/640 channels selected, 3D bounding box cropping enabled, spheroid preview rendered" src="assets/3d-spheroid-thickness-pipeline/1.png" /></p>
 <ol start="2">
-<li><strong>Preprocess</strong> — apply black-reference subtraction, z-attenuation correction, and Cellpose 3 denoising. Leave Save Raw TIFFs, Skip if exists, and Debug Mode checked at the top of the page. The page has four tabs: Black Reference, Z-Attenuation, Denoise, Performance. Configure each in order, then click Save Parameters at the bottom.</li>
+<li><strong>Preprocess</strong> — apply black-reference subtraction, z-attenuation correction, and Cellpose 3 denoising. Leave Save Raw TIFFs, Skip if exists, and Debug Mode checked at the top of the page. Configure the Black Reference, Z-Attenuation, Denoise, and Performance controls relevant to this fluorescence example. Configure each in order, then click Save Parameters at the bottom.</li>
 </ol>
 <p><strong>Black Reference tab.</strong> Check Enable Black Reference Correction and set Correction Mode = Image Subtraction (<code>blackref_enabled = True</code>). Under Channels to Correct check only the fluorescence channels (488 and 640 here; leave Dummy and TL unchecked). The Black Reference path itself comes from the Load Data page — the panel links back there if it isn't set. Check Save BR Projections (QC) so you get diagnostic projections per scene.</p>
 <p><img alt="Preprocess → Black Reference tab — Image Subtraction mode, 488 and 640 selected for correction" src="assets/3d-spheroid-thickness-pipeline/2a.png" /></p>
@@ -100,10 +104,10 @@ VAST network share for downstream analysis.
 <p><img alt="Preprocess → Z-Attenuation tab — exp model, target percentile 99, max gain 50, photobleaching boost-only mode" src="assets/3d-spheroid-thickness-pipeline/2b.png" /></p>
 <p><strong>Denoise tab.</strong> Check Enable Denoising. Set Denoise Model = <code>denoise_cyto3</code>, Rescaling Method = Dynamic Rescaling, and Input Source = Black Ref + Attenuation (consumes the z-attenuation output). Channels to Denoise: the fluorescence channels (488, 640). Leave the Advanced Denoise Settings and Cellpose 3 Environment sections at defaults unless you have a specialized denoise model.</p>
 <p><img alt="Preprocess → Denoise tab — Cellpose 3 denoise_cyto3 model, Dynamic Rescaling, consumes Black Ref + Attenuation" src="assets/3d-spheroid-thickness-pipeline/2c.png" /></p>
-<p><strong>Performance tab.</strong> Under Thread Pools set I/O Workers in the 8–16 range, CPU Workers = 16, GPU Workers = 8 (slider range 1–64). Under Multi-GPU Scheduler select the available GPUs (GPU 0 and GPU 1 on dual-GPU workstations) and set GPU Slots Per Device to 7–8 depending on stack size and workstation resources; leave Auto-Tune GPU Slots checked. Under Stage Parallelism set Parallel Scenes to 1–4. Click Save Parameters to persist the widget settings to the parameter CSV.</p>
+<p><strong>Performance tab.</strong> Under Thread Pools set I/O Workers in the 8–16 range, CPU Workers = 16, GPU Workers = 8 (slider range 1–64). Under Multi-GPU Scheduler select only available GPUs. Start with one slot per device and a small ROI, then increase concurrency after observing memory use; leave Auto-Tune GPU Slots checked. The screenshot shows the original workstation, not required capacity. Under Stage Parallelism set Parallel Scenes to 1–4. Click Save Parameters to persist the widget settings to the parameter CSV.</p>
 <p><img alt="Preprocess → Performance tab — I/O 16 workers, CPU 16, GPU 8, 2 GPU devices × 8 slots, 4 parallel scenes" src="assets/3d-spheroid-thickness-pipeline/2d.png" /></p>
 <ol start="3">
-<li><strong>Segment</strong> — segment nuclei and cell compartments with Cellpose. Leave Debug Mode and Skip if Exists checked at the top of the page. The page has four tabs: Input &amp; Model, ROI Detection, Preprocessing, Performance.</li>
+<li><strong>Segment</strong> — segment nuclei and cell compartments with Cellpose. Leave Debug Mode and Skip if Exists checked at the top of the page. Use the Input &amp; Model, ROI Detection, Preprocessing, and Performance controls shown in this example.</li>
 </ol>
 <p><strong>Input &amp; Model tab.</strong> Set both Nuclei Input Source and Cell Input Source to the same preprocess output — typically <code>Black Ref + Attenuation + Denoised</code> when all three preprocess stages are enabled; the Load Data 3D bounding box crop is honored automatically via the <code>*_Crop</code> folders. Check Run nuclei segmentation and Run cell segmentation.</p>
 <p><em>Model selection.</em> Set Nuclei Model and Cell Model — point at your fine-tuned models if you have them under <code>models/cellpose/nuclei</code> and <code>models/cellpose/cell</code>, otherwise the default built-in Cellpose 4 <code>cpsam</code> (shown as <code>(built-in nuclei: cpsam)</code> / <code>(built-in cell: cpsam)</code>) is a sensible starting point. Set Nuclei Segmentation Method and Cell Segmentation Method to <code>3d_flows</code> for both compartments.</p>
@@ -137,9 +141,9 @@ VAST network share for downstream analysis.
 <p><strong>Performance tab.</strong> Set GPU Devices to the number of GPUs available on the workstation; the remaining settings can stay at defaults.</p>
 <p><img alt="Features → Performance tab — GPU 0 + GPU 1, 2 slots per device, batch size 10000, 4 I/O workers, 8 compute workers" src="assets/3d-spheroid-thickness-pipeline/4e.png" /></p>
 <ol start="5">
-<li><strong>Classify</strong> — skip unless you have a trained classifier; the bundled CSV ships with <code>class_enabled = False</code>. To enable, set <code>class_enabled = True</code> and point <code>class_model</code> at your model.</li>
-<li><strong>Track</strong> — skip for single-timepoint acquisitions. For 3D + time, set <code>track_enabled = True</code> and consult the <a href="40x-spinning-disk-seg-track.html">40x spinning-disk recipe</a> for tracking parameters.</li>
-<li><strong>Plugins</strong> — enable <code>spheroid_thickness</code>. Confirm the auto-detected voxel spacing in the plugin sidebar matches your file. Leave the angular-bin defaults unless your samples need very high curvature resolution.</li>
+<li><strong>Classify</strong> — omit this stage unless using a validated classifier. To include it, select the actual <code>cls_model_file</code> and matching features in Classify, save the settings, and include <code>classify</code> in the selected pipeline stages.</li>
+<li><strong>Track</strong> — omit this stage for single-timepoint acquisitions. For 3D + time, configure Track and include <code>track</code> in the selected stages; consult the <a href="40x-spinning-disk-seg-track.html">40x spinning-disk recipe</a> for tracking parameters.</li>
+<li><strong>Plugins</strong> — select <strong>Spheroid Thickness Metrics</strong> and explicitly choose the reviewed cell/tissue label file or directory. Confirm the auto-detected voxel spacing in the plugin sidebar matches your file. Leave the angular-bin defaults unless your samples need very high curvature resolution.</li>
 </ol>
 <p><img alt="Plugins page — spheroid_thickness enabled with voxel-aware geometry settings, theta/phi bins, advanced binning options" src="assets/3d-spheroid-thickness-pipeline/7.png" /></p>
 <ol start="8">
@@ -150,30 +154,64 @@ VAST network share for downstream analysis.
 <li><strong>Save Parameters</strong> and run the rest of the dataset via <code>bfs batch</code>.</li>
 </ol>
 <h2 id="cli-alternative">CLI alternative</h2>
-<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>batch<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>docs/workflows/training/configs/3d-spheroid-thickness-pipeline.csv<span class="w"> </span><span class="se">\</span>
+<p>Use the saved <strong>project</strong> CSV after configuring the full source chain, label input, export targets, and optional network destination:</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--network-base<span class="w"> </span><span class="s1">'\\vast.example.com\share\zarr_outputs'</span><span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,plugins,postprocess<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--gpu
+<span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,plugins,postprocess<span class="w"> </span>--gpu<span class="o">=</span>True
 </code></pre></div>
-<p>The <code>--network-base</code> flag overrides the CSV's <code>post_network_base</code> for ad-hoc runs (e.g. when copying to a scratch share for one-off validation).</p>
+<p><code>bfs batch</code> reads <code>post_network_base</code> from the CSV; it does not accept a <code>--network-base</code> flag. For a local-only run, leave that CSV value blank. Inspect the local export before copying a large project to a share. In PowerShell, paste the command on one line instead of using Bash continuation characters.</p>
 <h2 id="verification-checklist">Verification checklist</h2>
 <ul>
-<li>[ ] <code>plugin_outputs/spheroid_thickness/&lt;scene&gt;_spheroid_metrics.csv</code> exists with one row per spheroid label and non-zero <code>solid_volume_um3</code>.</li>
-<li>[ ] <code>lumen_fraction</code> is populated (non-NaN) for every spheroid where you expect a lumen by eye in the raw data.</li>
-<li>[ ] <code>&lt;scene&gt;_classification.tif</code> opens in napari and shows three label values (1 = exterior, 2 = lumen, 3+ = shell).</li>
-<li>[ ] <code>frac_both</code> per cell is plausible for the sample — typically 0.05–0.30 for an early-stage shell, climbing toward 0.5 as the wall thickens to multilayer.</li>
-<li>[ ] The VAST share contains a new <code>&lt;scene&gt;.zarr</code> directory plus <code>manifests/&lt;scene&gt;.yaml</code>. The manifest's <code>network_base_path</code> field matches your <code>post_network_base</code>.</li>
+<li>[ ] Selected scenes/timepoints, crop bounds, channels, and voxel sizes match the acquisition. The full shell lies inside the analyzed volume.</li>
+<li>[ ] Nuclei and filled cell masks are reviewed separately in XY, XZ, and YZ; neither compartment is silently skipped.</li>
+<li>[ ] The plugin reads the intended cell/tissue source and its manifest identifies the actual inputs and spacing.</li>
+<li>[ ] Metrics exist under <code>plugin_output/spheroid_thickness/tables/spheroid_metrics/</code> (including scene subfolders), with nonzero volume for valid colonies.</li>
+<li>[ ] <code>lumen_fraction</code> and thickness are checked against visible cavities. A missing lumen or excluded colony is investigated instead of being assigned an arbitrary acceptable range.</li>
+<li>[ ] Classification TIFFs under <code>plugin_output/spheroid_thickness/labels/classification/</code> align with raw images: 1 exterior, 2 lumen, and 3+ colony shells when those regions exist.</li>
+<li>[ ] Per-cell interface classifications and aggregate <code>frac_both</code> are inspected against visible apical/basal contacts when enabled.</li>
+<li>[ ] The local <code>ZarrOut/</code> export (or configured output directory) reopens with matching scale and layers. If network copy is enabled, verify the destination and generated manifest reported by Postprocess.</li>
+<li>[ ] Effective CSV, selected file list, model identity, plugin settings, reviewed overlays, and export location are saved with the training record.</li>
 </ul>
 <h2 id="common-pitfalls">Common pitfalls</h2>
-<ul>
-<li><strong>No lumen detected.</strong> The shell is so thin that <code>binary_fill_holes</code> returns the same voxel set — <code>lumen_fraction</code> is 0. Bump <code>seg_min_size</code> to 250+ to drop dim shell fragments, or fall back to a manual XY hull fill before the plugin runs.</li>
-<li><strong>Voxel size wrong.</strong> Spheroid metrics are physical-units-aware; if <code>voxel_xy_um</code> / <code>voxel_z_um</code> are stale from an earlier file, you'll see plausible-but-shifted diameters. Always re-run <strong>Load Data</strong> when switching files unless OME metadata is present.</li>
-<li><strong>VAST share unmounted on the runner.</strong> <code>copy_to_network</code> raises a clear error if the UNC isn't reachable. Either map / SMB-mount the share on the GPU host first, or set <code>post_network_base</code> blank and skip the network copy (the local OME-Zarr still gets written under <code>&lt;output-dir&gt;/zarr/</code>).</li>
-<li><strong>Spherical-bin grid too coarse.</strong> For very high-curvature samples (small spheroids with deep invaginations), bump <code>theta_bins</code> to 361 and <code>phi_bins</code> to 721. Runtime scales linearly with the bin count; PNG output sizes grow as well.</li>
-</ul>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>Check and correction</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>No lumen detected</td>
+<td>Inspect open/cropped shells, true solid colonies, and cell-mask continuity before changing plugin hole/gap controls</td>
+</tr>
+<tr>
+<td>Thickness looks plausible but scale is wrong</td>
+<td>Recheck XY/Z metadata and the plugin's Z,Y,X spacing</td>
+</tr>
+<tr>
+<td>Nuclear-only masks were analyzed</td>
+<td>Select filled cell/tissue labels and rerun; nuclei do not define the shell</td>
+</tr>
+<tr>
+<td>Missing/fragmented shell</td>
+<td>Review model and cell boundaries; increasing minimum object size only removes objects</td>
+</tr>
+<tr>
+<td>Network share unavailable</td>
+<td>Verify the runner can access it or leave <code>post_network_base</code> blank for local export</td>
+</tr>
+<tr>
+<td>OOM with screenshot settings</td>
+<td>Reduce concurrency and validate the ROI; the screenshot's workstation capacity is not a prerequisite</td>
+</tr>
+<tr>
+<td>Plugin changes seem ignored</td>
+<td>Save plugin settings and deliberately rerun the completed plugin stage, preserving prior results</td>
+</tr>
+</tbody>
+</table>
 <h2 id="next-steps">Next steps</h2>
 <ul>
 <li>See the <a href="../../plugins/spheroid_thickness_metrics/"><code>spheroid_thickness_metrics</code> column reference</a> for the full output schema, including the surface-normal thickness statistics not summarised here.</li>
@@ -183,59 +221,65 @@ VAST network share for downstream analysis.
 
     <section class="changelog">
       <h2>Changelog for this page</h2>
-      
+
       <table>
         <thead>
           <tr><th>SHA</th><th>When</th><th>Change</th></tr>
         </thead>
         <tbody>
-          
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/9f94197104a1004e5919c9722bfc77195be383ba">9f94197</a></td>
+            <td class="when">2026-09-09</td>
+            <td>feat(training): complete all recipes with runnable example datasets (#747)</td>
+          </tr>
+
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/afebf391cef6de0cca3c3fa256ed520ff0a46528">afebf39</a></td>
             <td class="when">2026-07-07</td>
             <td>feat(docs): add demo-gui skill + narrated-video tooling (#499)</td>
           </tr>
-          
+
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/722105cbb4e5fcf07a322dc212c6a6d071facd3d">722105c</a></td>
             <td class="when">2026-05-19</td>
             <td>docs(workflows): restructure 3D spheroid guide + add lightbox image viewer (#290)</td>
           </tr>
-          
+
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/19d0ab374340e128581f24f1e69b12d225349d14">19d0ab3</a></td>
             <td class="when">2026-05-19</td>
             <td>docs(workflows): spheroid recipe walkthrough + 4K-fluid layout (#289)</td>
           </tr>
-          
+
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/8019f4062e5c78f70c9d929d20c4ec02a43c453f">8019f40</a></td>
             <td class="when">2026-05-10</td>
             <td>feat(workflows): add 3D spheroid thickness training recipe + scaffolding docs (#235)</td>
           </tr>
-          
+
         </tbody>
       </table>
-      
+
     </section>
 
     <section class="feedback">
       <h2>Living document</h2>
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
-        
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/3d-spheroid-thickness-pipeline%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/3d-spheroid-thickness-pipeline.html&commit=afebf391cef6de0cca3c3fa256ed520ff0a46528" target="_blank" rel="noopener">Suggest changes</a>
-        
+
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/3d-spheroid-thickness-pipeline%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/3d-spheroid-thickness-pipeline.html&commit=9f94197104a1004e5919c9722bfc77195be383ba" target="_blank" rel="noopener">Suggest changes</a>
+
       </div>
-      
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/afebf391cef6de0cca3c3fa256ed520ff0a46528"><code>afebf39</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
-      
+
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/9f94197104a1004e5919c9722bfc77195be383ba"><code>9f94197</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+
     </section>
 
-    
+
   </main>
 
-  
+
 </div>
 
 <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Image viewer" hidden>
