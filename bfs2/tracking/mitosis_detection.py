@@ -146,6 +146,22 @@ def detect_mitosis_by_volume(
     # A real nucleus should be at least 20% of the population median
     min_parent_volume = 0.2 * median_volume
 
+    # Daughters are only nuclei the matcher left unexplained: each started its own track in
+    # this frame and has no parent, and the mother's own track has ended. The two nearest nuclei
+    # of any kind used to be taken. Re-tracking the Figure 5 lattice series (its 200 frames
+    # rebuilt from the archived detections), 25 of the detector's 26 calls paired the mother's
+    # own continuation with an established neighbour (a track 2-99 frames old), mostly one to five
+    # frames before the real division. Of the 106 reviewed divisions, the sliding-window path
+    # found 101 without the detector and 88 with it (106 -> 83 on the real masks), and the
+    # per-frame path, where the detector runs today, found 82, against 97 with this rule.
+    # A mother whose own track continues is still condensing, or is detect_division_by_splitting's case.
+    newborn = {
+        i
+        for i, n in enumerate(curr_nuclei)
+        if n.parent_id is None and len(track := tracks_dict.get(n.track_id, [])) == 1 and track[0] is n
+    }
+    continuing = {n.track_id for n in curr_nuclei if n.track_id is not None}
+
     # Pre-compute current-frame centroids for distance calculations
     curr_centroids = np.array([n.centroid for n in curr_nuclei], dtype=float)
     distance_gate = daughter_max_distance_factor * avg_diameter
@@ -175,7 +191,7 @@ def detect_mitosis_by_volume(
             continue
         if prev_n.track_id is None or prev_n.track_id not in tracks_dict:
             continue
-        if prev_n.children_ids:
+        if prev_n.children_ids or prev_n.track_id in continuing:
             continue
 
         # Fragment gate: parent must be a substantial nucleus
@@ -217,13 +233,12 @@ def detect_mitosis_by_volume(
         deltas[:, 0] *= z_scale  # Scale z-axis to physical units (anisotropy)
         distances = np.sqrt(np.sum(deltas**2, axis=1))
 
-        within = distances <= distance_gate
+        # T10: candidates already claimed as daughters by an earlier parent in this pass are
+        # dropped, so the same nucleus cannot be split off twice.
+        within = (distances <= distance_gate) & np.array(
+            [int(i) in newborn and int(i) not in claimed_daughters for i in near], dtype=bool
+        )
         nearby_indices, distances = near[within], distances[within]
-        # T10: drop candidates already claimed as daughters by an earlier parent
-        # in this pass so the same nucleus cannot be split off twice.
-        if claimed_daughters:
-            unclaimed = np.array([int(i) not in claimed_daughters for i in nearby_indices], dtype=bool)
-            nearby_indices, distances = nearby_indices[unclaimed], distances[unclaimed]
         if len(nearby_indices) < 2:
             continue
 
@@ -1827,14 +1842,13 @@ def recover_missed_divisions(
 ) -> int:
     """Link a vanished parent to the two orphan tracks that are its daughters.
 
-    The third division topology, and the one nothing else here can see. The other
-    two detectors both need the parent to survive into the next frame:
-    ``detect_mitosis_by_volume`` scores a *condensed* parent against the following
-    frame, and ``detect_division_by_splitting`` requires one object to have KEPT the
-    parent's track id so it can pair that continuation with a newborn. When the
-    matcher hands both daughters brand-new ids and simply ENDS the parent track,
-    neither fires, and the division is absent from the lineage with nothing in the
-    log to say so.
+    The third division topology. ``detect_division_by_splitting`` requires one object
+    to have KEPT the parent's track id so it can pair that continuation with a newborn,
+    and ``detect_mitosis_by_volume``, the only per-frame detector for an ended parent,
+    takes only a *condensed* one and runs only with ``track_global_window`` 0. When the
+    matcher hands both daughters brand-new ids and simply ENDS the parent track, the
+    split detector cannot fire and the volume detector mostly does not, and the division
+    is absent from the lineage with nothing in the log to say so.
 
     Measured on the lattice H2B series: 73 divisions were recorded and 19 more were
     present in the pixel data carrying no link at all, a miss rate near 21%. Those 19
