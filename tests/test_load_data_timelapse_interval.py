@@ -30,8 +30,26 @@ def _load_data():
 # ---------------------------------------------------------------------------
 
 
+def _record_set_param(monkeypatch) -> None:
+    """Route load_data.set_param into the running app's session state, restored after the test.
+
+    AppTest runs the app in this same process, so assigning ``load_data.set_param`` inside the
+    app replaced it on the real, process-wide module and nothing put it back: every later test
+    on the same xdist worker that saves a param through load_data wrote into a stale list
+    instead. That is what made test_load_data_single_path fail whenever it landed after this
+    file on one worker.
+    """
+    import streamlit as st
+
+    from bfs2.ui.streamlit_app.pages import load_data
+
+    monkeypatch.setattr(
+        load_data, "set_param", lambda key, value: st.session_state.setdefault("written", []).append((key, value))
+    )
+
+
 @pytest.mark.unit
-def test_interval_widget_follows_the_newly_loaded_file():
+def test_interval_widget_follows_the_newly_loaded_file(monkeypatch):
     """Test that loading a file with a different interval replaces the shown value.
 
     The widget key is its identity in Streamlit, so a new ``value=`` alone did not reset
@@ -39,13 +57,14 @@ def test_interval_widget_follows_the_newly_loaded_file():
     """
     from streamlit.testing.v1 import AppTest
 
+    _record_set_param(monkeypatch)
+
     def app():
         import streamlit as st
 
         from bfs2.ui.streamlit_app.pages import load_data
 
-        written = st.session_state.setdefault("written", [])
-        load_data.set_param = lambda key, value: written.append((key, value))
+        st.session_state.setdefault("written", [])
         load_data.render_timelapse_interval_widget(st.session_state["meta"], {})
 
     at = AppTest.from_function(app, default_timeout=120)
@@ -68,17 +87,18 @@ def test_interval_widget_follows_the_newly_loaded_file():
 
 
 @pytest.mark.unit
-def test_interval_widget_does_not_rewrite_an_unchanged_saved_interval():
+def test_interval_widget_does_not_rewrite_an_unchanged_saved_interval(monkeypatch):
     """Test that a saved interval equal to the shown value is not written again."""
     from streamlit.testing.v1 import AppTest
+
+    _record_set_param(monkeypatch)
 
     def app():
         import streamlit as st
 
         from bfs2.ui.streamlit_app.pages import load_data
 
-        written = st.session_state.setdefault("written", [])
-        load_data.set_param = lambda key, value: written.append((key, value))
+        st.session_state.setdefault("written", [])
         load_data.render_timelapse_interval_widget({"time_interval_ms": 300000}, {"frame_interval_min": "5.0"})
 
     at = AppTest.from_function(app, default_timeout=120)
