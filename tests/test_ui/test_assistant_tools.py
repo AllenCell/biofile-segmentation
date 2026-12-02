@@ -766,6 +766,16 @@ def test_summarize_outputs_counts_objects_and_flags_empty_masks(tools):
     assert not tools.bfs_summarize_outputs(str(tools.project_root / "nope"))["ok"]
 
 
+def test_summarize_outputs_counts_the_tracked_masks_tracking_writes(tools):
+    # Tracking writes tracked/<masks>_tracked/<scene>/*_tracked.tif, never under segmented/: counted there, a
+    # finished tracking run read as "0 tracked masks" and Claude told the user its masks might be missing.
+    scene = tools.project_root / "tracked" / "Raw_3d_flows_tracked" / "fused.ome_S0"
+    scene.mkdir(parents=True)
+    for t in (1, 2, 3):
+        tifffile.imwrite(scene / f"fused.ome_S0_C0_T{t:04d}_tracked.tif", np.zeros((1, 4, 4), np.uint16))
+    assert tools.bfs_summarize_outputs()["tracked_masks"] == 3
+
+
 def test_contrast_metrics_measure_clipping_per_step_and_channel(tmp_path):
     step = tmp_path / "preprocessed" / "Raw_Denoised" / "a_S0"
     step.mkdir(parents=True)

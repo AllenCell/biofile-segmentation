@@ -205,6 +205,19 @@ def profile_reverts(profile: str, params: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def profile_kept(profile: str, params: Mapping[str, Any]) -> dict[str, Any]:
+    """Settings of ``profile`` the user changed after it was applied: neither the profile's value nor the
+    registry default. Turning the profile off leaves them where the user put them."""
+    defaults = _registry_defaults()
+    return {
+        key: params.get(key)
+        for key, value in profile_settings(profile).items()
+        if key in defaults
+        and not same_setting(params.get(key), value)
+        and not _is_default(params, key, value, defaults)
+    }
+
+
 def read_profile_metadata(source: str | Path | None) -> dict[str, str]:
     """Instrument and acquisition-mode fields of a raw input, for :func:`detect_tracking_profile`.
 

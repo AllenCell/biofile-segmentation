@@ -311,11 +311,138 @@ class TestRenderPendingRun:
         assert resumed == [] and history == ["completed"]
         assert ("success", "Pipeline completed successfully!") in rec.calls
 
-    def test_a_pending_entry_whose_job_is_gone_is_dropped(self, monkeypatch, tmp_path):
-        rec, resumed = self._wire(monkeypatch)
+    def test_a_run_detached_in_its_place_is_left_pending(self, monkeypatch, tmp_path):
+        history: list[str] = []
+        rec, resumed = self._wire(monkeypatch, completed=("segmentation",), history=history)
+        job = bj.start_job("segmentation", tmp_path, lambda j: {"ok": True})
+        _wait(job)
+        self._pending(tmp_path, stages=("segment", "track"))
+        newer = pipeline.PendingPipelineRun(["track", "features"], "track", False)
+        real_take = pipeline._take_pending_run
+
+        def detach_newer_then_take(root, expected=None):
+            pipeline._remember_pending_run(root, newer)
+            return real_take(root, expected)
+
+        monkeypatch.setattr(pipeline, "_take_pending_run", detach_newer_then_take)
+        pipeline.render_pending_run({}, tmp_path)
+        assert pipeline.pending_run(tmp_path) is newer
+        assert resumed == [] and history == []
+
+    def test_a_pending_entry_whose_job_is_gone_is_dropped_and_filed_as_ended(self, monkeypatch, tmp_path):
+        """Dropped silently, the run's record kept saying "detached" and refused Claude's presses for good."""
+        history: list[str] = []
+        rec, resumed = self._wire(monkeypatch, history=history)
+        bj.record_pipeline_run(tmp_path, stages=["segment", "track"])
         self._pending(tmp_path)
         pipeline.render_pending_run({}, tmp_path)
         assert pipeline.pending_run(tmp_path) is None and rec.calls == [] and resumed == []
+        assert history == ["ended: segment (its job is no longer registered) after the UI session ended"]
+        assert bj.pipeline_run(tmp_path)["outcome"] == "ended: segment (its job is no longer registered)"
+
+
+@pytest.mark.unit
+class TestSettleDetachedRun:
+    """A run detached during its last stage is filed once that stage ends, without the Pipeline page."""
+
+    @pytest.fixture(autouse=True)
+    def _history(self, monkeypatch, tmp_path):
+        self.history: list[str] = []
+        monkeypatch.setattr(pipeline, "save_run_history", lambda _root, _stages, status: self.history.append(status))
+        yield
+        with bj._registry_lock:
+            bj._pipeline_runs.pop(str(tmp_path.resolve()), None)
+
+    def _detach(self, root, stages=("preprocess", "segment"), in_flight="segment"):
+        bj.record_pipeline_run(root, stages=list(stages))
+        bj.record_pipeline_run(root, current=in_flight, outcome=f"detached: UI session ended during {in_flight}")
+        pipeline._remember_pending_run(root, pipeline.PendingPipelineRun(list(stages), in_flight, False))
+
+    def test_the_last_stage_finishing_files_the_run_as_ended(self, tmp_path):
+        job = bj.start_job("segmentation", tmp_path, lambda j: {"total_objects": 7297})
+        _wait(job)
+        self._detach(tmp_path)
+        assert pipeline.settle_detached_run(tmp_path) is True
+        assert pipeline.pending_run(tmp_path) is None
+        assert bj.pipeline_run(tmp_path)["outcome"] == "ended: segment finished in the background"
+        assert self.history == ["ended: segment finished in the background after the UI session ended"]
+        assert not job.acknowledged, "the Segment page still applies the stage's own completion"
+
+    def test_a_failed_last_stage_files_a_failure(self, tmp_path):
+        def _boom(_job):
+            raise RuntimeError("cuda gone")
+
+        job = bj.start_job("segmentation", tmp_path, _boom)
+        _wait(job)
+        self._detach(tmp_path)
+        assert pipeline.settle_detached_run(tmp_path) is True
+        assert bj.pipeline_run(tmp_path)["outcome"] == "failed: segment (failed)"
+
+    def test_a_running_stage_is_left_alone(self, tmp_path):
+        release = threading.Event()
+        job = bj.start_job("segmentation", tmp_path, lambda j: release.wait(5) and {})
+        self._detach(tmp_path)
+        try:
+            assert pipeline.settle_detached_run(tmp_path) is False
+            assert pipeline.pending_run(tmp_path) is not None
+            assert bj.pipeline_run(tmp_path)["outcome"].startswith("detached")
+        finally:
+            release.set()
+            _wait(job)
+
+    def test_stages_left_to_start_wait_for_the_pipeline_page(self, tmp_path):
+        job = bj.start_job("segmentation", tmp_path, lambda j: {"total_objects": 1})
+        _wait(job)
+        self._detach(tmp_path, stages=("segment", "track"))
+        assert pipeline.settle_detached_run(tmp_path) is False
+        assert pipeline.pending_run(tmp_path).remaining() == ["track"]
+        assert self.history == []
+
+    def test_a_run_detached_meanwhile_is_not_claimed_in_place_of_the_one_inspected(self, monkeypatch, tmp_path):
+        job = bj.start_job("segmentation", tmp_path, lambda j: {"total_objects": 1})
+        _wait(job)
+        self._detach(tmp_path)
+        newer = pipeline.PendingPipelineRun(["track", "features"], "track", False)
+        real_get_job = pipeline.get_job
+
+        def get_job_then_detach_another(stage, root):
+            found = real_get_job(stage, root)
+            with pipeline._PENDING_LOCK:
+                pipeline._PENDING_RUNS[str(root)] = newer
+            return found
+
+        monkeypatch.setattr(pipeline, "get_job", get_job_then_detach_another)
+        assert pipeline.settle_detached_run(tmp_path) is False
+        assert pipeline.pending_run(tmp_path) is newer
+        assert self.history == []
+
+    def test_a_failed_history_write_still_files_the_outcome(self, monkeypatch, tmp_path):
+        def unreadable_history(*_a):
+            raise ValueError("bad .bfs_history.json")
+
+        monkeypatch.setattr(pipeline, "save_run_history", unreadable_history)
+        job = bj.start_job("segmentation", tmp_path, lambda j: {"total_objects": 1})
+        _wait(job)
+        self._detach(tmp_path)
+        assert pipeline.settle_detached_run(tmp_path) is True
+        assert bj.pipeline_run(tmp_path)["outcome"] == "ended: segment finished in the background"
+
+    def test_a_failed_stage_with_stages_left_is_filed_too(self, tmp_path):
+        """The page would record the failure and start nothing, so there is nothing to wait for."""
+
+        def _boom(_job):
+            raise RuntimeError("cuda gone")
+
+        job = bj.start_job("segmentation", tmp_path, _boom)
+        _wait(job)
+        self._detach(tmp_path, stages=("segment", "track"))
+        assert pipeline.settle_detached_run(tmp_path) is True
+        assert pipeline.pending_run(tmp_path) is None
+        assert bj.pipeline_run(tmp_path)["outcome"] == "failed: segment (failed)"
+
+    def test_nothing_pending_is_a_no_op(self, tmp_path):
+        assert pipeline.settle_detached_run(tmp_path) is False
+        assert self.history == []
 
 
 def _synchronous_start(monkeypatch):
