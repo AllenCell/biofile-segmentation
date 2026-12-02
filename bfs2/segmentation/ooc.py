@@ -186,6 +186,8 @@ class Config:
     #: seg_roi_timeout seconds (0 = no limit) and seg_skip_roi_if_slow, as in RAM (roi_detection.roi_time_budget)
     roi_timeout: float = 0.0
     skip_roi_if_slow: bool = True
+    #: seg_roi_extend_dim_edges: grow the ROI through dim tissue at the specimen's edges, as in RAM
+    roi_extend_dim_edges: bool = True
 
 
 def check_supported(cfg: Config) -> None:
@@ -995,6 +997,7 @@ def run(
                     roi_top_z_include_margin=cfg.roi_top_z_include_margin,
                     z_extra_volumes=z_extra,
                     budget=budget,
+                    extend_dim_edges=cfg.roi_extend_dim_edges,
                 )
             roi_vol = z_extra = None
         logger.info(f"out-of-core ROI detected: {roi}")
