@@ -24,7 +24,7 @@ exclude = ["tests*", "configs*", "scripts*", "install*"]
 
 [project]
 name = "bfs2"
-version = "2.43.0"
+version = "2.44.0"
 description = "BFS2: Bioimage Feature Suite 2 - 3D nuclei segmentation and tracking pipeline"
 authors = [
     {name = "Derek Thirstrup"}

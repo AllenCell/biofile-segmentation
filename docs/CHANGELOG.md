@@ -5,6 +5,24 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.44.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.43.0...v2.44.0) (2026-12-02)
+
+
+### Added
+
+* **segmentation:** add SubCellSeg as a third structure segmentation engine ([#950](https://github.com/AllenCell/biofile-segmentation/issues/950)) ([6eaa8a9](https://github.com/AllenCell/biofile-segmentation/commit/6eaa8a91bfd69194a9ad26883898af9478ce08b1))
+
+
+### Fixed
+
+* **scripts:** take the rechunk output path from RECHUNK_OUTPUT_PATH ([#951](https://github.com/AllenCell/biofile-segmentation/issues/951)) ([4663264](https://github.com/AllenCell/biofile-segmentation/commit/46632648e19c0647e325e6b1dade86428a6ee810))
+
+
+### Documentation
+
+* **reproducibility:** reproduce main Figures 1-7 and every supplementary figure and table ([#841](https://github.com/AllenCell/biofile-segmentation/issues/841)) ([4d90099](https://github.com/AllenCell/biofile-segmentation/commit/4d900996df8db3974dbb0fd6a7a6a95551875dcd))
+* split CLAUDE.md into nested per-area files; record the 5090 workstation ([#948](https://github.com/AllenCell/biofile-segmentation/issues/948)) ([cc3e2cc](https://github.com/AllenCell/biofile-segmentation/commit/cc3e2cca0c68599bc6b6970dc154465bc81408ef))
+
 ## [2.43.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.42.2...v2.43.0) (2026-12-01)
 
 
