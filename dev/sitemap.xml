@@ -65,6 +65,10 @@
          <lastmod>2026-12-02</lastmod>
     </url>
     <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/finetune-crop-review/</loc>
+         <lastmod>2026-12-02</lastmod>
+    </url>
+    <url>
          <loc>https://allencell.github.io/biofile-segmentation/dev/installation/</loc>
          <lastmod>2026-12-02</lastmod>
     </url>
@@ -182,6 +186,10 @@
     </url>
     <url>
          <loc>https://allencell.github.io/biofile-segmentation/dev/testing/writing-tests/</loc>
+         <lastmod>2026-12-02</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/tracking-regressions/terminal-merge-T210-T211/</loc>
          <lastmod>2026-12-02</lastmod>
     </url>
     <url>
