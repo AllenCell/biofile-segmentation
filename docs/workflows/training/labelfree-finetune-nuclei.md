@@ -409,13 +409,15 @@ It excludes the post-run Cellpose seg-eval (another 40–100 min per arm; see
 [Wall-clock](#wall-clock-40-of-an-arm-is-not-training)). Arms that shared a GPU with a concurrent
 job read longer than the recipe alone would cost, so compare the column within a table, not across sweeps.
 
+Every arm table also carries **crops @ plateau** — `crops_seen_at_plateau` from the same report, i.e. what the **saved** checkpoint actually trained on — for the validation-selected runs on this page. The trainer restores best-test-loss weights when a holdout exists, so this sits below `crops_seen_total`, and two arms with the same total can differ here purely because their best epochs differ. **With no held-out set** there is no plateau to select on: the saved checkpoint is the final epoch and the report computes this field as `crops_per_epoch × (plateau_epoch or 0)` = **0**, so read `crops_seen_total` instead. The run report's `Weights:` line says which case you are in; every arm tabulated here is validation-selected. Compare arms on crops, not epochs: `--roi-size`, `--tile-overlap` and the CNR gates all change crops per epoch silently.
+
 **(a) The loss ranking replicates — and is about three times smaller than Experiment 2 reported.**
 
-| loss | AP@0.5 | AP@0.75 | mAP 0.5:0.9 | detected | mean IoU | Pearson | wall-clock |
-|---|---|---|---|---|---|---|---|
-| `l1` | 0.7251 | 0.4585 | 0.4582 | 79.71% | 0.6549 | 0.8362 | 3.10 h |
-| `l1grad_boundary` | **0.7308** | 0.4543 | **0.4633** | 79.80% | 0.6587 | 0.8396 | 3.52 h |
-| `l1grad_boundary` + dice 0.3 | 0.7177 | **0.4682** | 0.4629 | **80.29%** | **0.6613** | **0.8411** | 3.48 h |
+| loss | AP@0.5 | AP@0.75 | mAP 0.5:0.9 | detected | mean IoU | Pearson | crops @ plateau | wall-clock |
+|---|---|---|---|---|---|---| --- |---|
+| `l1` | 0.7251 | 0.4585 | 0.4582 | 79.71% | 0.6549 | 0.8362 | 243,360 | 3.10 h |
+| `l1grad_boundary` | **0.7308** | 0.4543 | **0.4633** | 79.80% | 0.6587 | 0.8396 | 243,360 | 3.52 h |
+| `l1grad_boundary` + dice 0.3 | 0.7177 | **0.4682** | 0.4629 | **80.29%** | **0.6613** | **0.8411** | 243,360 | 3.48 h |
 
 Mean IoU, detection rate, Pearson and AP@0.75 all improve monotonically `l1` → `l1gb` →
 `+dice` — the same ordering Experiment 2 found, and four independent metrics agreeing on it is
@@ -434,10 +436,10 @@ without them.** Identical architecture, patch, gate, holdout, loss and 270,400-c
 only the initial weights differ (`--from-scratch True --init <ckpt>` keeps the architecture and
 randomises the weights):
 
-| init | AP@0.5 | AP@0.75 | mAP | **detected** | mean IoU | Pearson | best test loss | wall-clock |
-|---|---|---|---|---|---|---|---|---|
-| fine-tuned from `epoch_590` | **0.7308** | **0.4543** | **0.4633** | **79.8%** | **0.6587** | 0.8396 | 0.33124 | 3.52 h |
-| from scratch, same arch | 0.3999 | 0.0474 | 0.1534 | **48.0%** | 0.4556 | 0.7583 | 0.37432 | 3.20 h |
+| init | AP@0.5 | AP@0.75 | mAP | **detected** | mean IoU | Pearson | best test loss | crops @ plateau | wall-clock |
+|---|---|---|---|---|---|---|---| --- |---|
+| fine-tuned from `epoch_590` | **0.7308** | **0.4543** | **0.4633** | **79.8%** | **0.6587** | 0.8396 | 0.33124 | 243,360 | 3.52 h |
+| from scratch, same arch | 0.3999 | 0.0474 | 0.1534 | **48.0%** | 0.4556 | 0.7583 | 0.37432 | 237,952 | 3.20 h |
 
 Pretraining is worth **3.0× mAP** and **9.6× AP@0.75**, and from-scratch finds **only 48% of
 the nuclei** at all. This dwarfs every loss effect on this page by two orders of magnitude:
@@ -459,10 +461,10 @@ held-out loss (0.374 vs 0.331) while being **3× worse** on mAP. See
 
 **(c) The CNR gate cost accuracy here.** One flag against an otherwise identical arm:
 
-| `l1grad_boundary` | train stacks | AP@0.5 | AP@0.75 | mAP | mean IoU | Pearson | wall-clock |
-|---|---|---|---|---|---|---|---|
-| `--cnr-gate` on (0.30) | 14 | **0.7308** | 0.4543 | 0.4633 | **0.6587** | 0.8396 | 3.52 h |
-| `--cnr-gate False` | **15** | 0.7286 | **0.4879** | **0.4693** | 0.6578 | **0.8426** | 3.65 h |
+| `l1grad_boundary` | train stacks | AP@0.5 | AP@0.75 | mAP | mean IoU | Pearson | crops @ plateau | wall-clock |
+|---|---|---|---|---|---|---| --- |---|
+| `--cnr-gate` on (0.30) | 14 | **0.7308** | 0.4543 | 0.4633 | **0.6587** | 0.8396 | 243,360 | 3.52 h |
+| `--cnr-gate False` | **15** | 0.7286 | **0.4879** | **0.4693** | 0.6578 | **0.8426** | 271,260 | 3.65 h |
 
 Gate-off takes AP@0.75 by **+0.034 (+7.4%)**, mAP by +0.006 and Pearson by +0.003; gate-on wins
 AP@0.5 and mean IoU by ~0.002, i.e. noise. This is the *cleaner* of the two gate tests — it is a
@@ -766,14 +768,14 @@ of each epoch's crops on a mitotic object (±`--mitotic-center-jitter` voxels so
 differ) changes the *composition* of the step. On the Nikon set (`no_batch_norm_trainingset`,
 pinned 4-stack holdout, 100 epochs, `l1grad_boundary` grad 1.5, cosine 2e-4, no early stop):
 
-| arm | change vs baseline | AP@0.5 | AP@0.75 | elongation recovery | mitotic MSD | interphase MSD | wall-clock |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `g_grad15` (baseline) | — | 0.7507 | 0.4969 | −62.7% | 0.832 | 0.386 | 3.68 h |
-| **`mc_c50`** | centred 0.5 | 0.7578 | 0.4966 | **−26.6%** | 0.769 | 0.393 | 3.89 h |
-| `mc_seed1` | centred 0.5, seed 1 | 0.7430 | 0.4761 | −29.9% | 0.709 | 0.386 | 5.48 h |
-| `mc_c75` | centred 0.75 | 0.7442 | 0.4799 | −43.5% | 0.708 | 0.394 | 5.13 h |
-| `mc_combo` | centred 0.5 + perceptual 0.3 | 0.7520 | 0.4929 | −41.6% | 0.673 | 0.392 | 4.93 h |
-| `mc_warm` | centred 0.5, warm-started | 0.7426 | 0.4607 | −58.1% | 0.782 | 0.397 | 3.39 h |
+| arm | change vs baseline | AP@0.5 | AP@0.75 | elongation recovery | mitotic MSD | interphase MSD | crops @ plateau | wall-clock |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `g_grad15` (baseline) | — | 0.7507 | 0.4969 | −62.7% | 0.832 | 0.386 | 266,552 | 3.68 h |
+| **`mc_c50`** | centred 0.5 | 0.7578 | 0.4966 | **−26.6%** | 0.769 | 0.393 | 296,842 | 3.89 h |
+| `mc_seed1` | centred 0.5, seed 1 | 0.7430 | 0.4761 | −29.9% | 0.709 | 0.386 | 266,552 | 5.48 h |
+| `mc_c75` | centred 0.75 | 0.7442 | 0.4799 | −43.5% | 0.708 | 0.394 | 260,494 | 5.13 h |
+| `mc_combo` | centred 0.5 + perceptual 0.3 | 0.7520 | 0.4929 | −41.6% | 0.673 | 0.392 | 296,842 | 4.93 h |
+| `mc_warm` | centred 0.5, warm-started | 0.7426 | 0.4607 | −58.1% | 0.782 | 0.397 | 213,240 | 3.39 h |
 
 Centring at 0.5 moved recovery **−62.7% → −26.6%**, the seed replicate lands at −29.9%, and
 interphase MSD is untouched (0.386 → 0.393). Class-blind AP does not move at all — which is the
@@ -797,10 +799,10 @@ centred crop overhang the volume with replicated edges, so a mitotic cell near t
 not silently pushed off-centre; `--shallow-centered-fraction 0.25` additionally centres a quarter
 of crops on *any* object within half an ROI of the coverslip, where the gold masks are best.
 
-| arm (100 epochs) | AP@0.5 | AP@0.75 | mitotic R@0.5 (n=142) | metaphase R@0.5 (n=13) | elongation recovery | mit / int MSD | RF AUC 0–30 µm / <80 µm | wall-clock |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **`pad_mit50`** | **0.608** | 0.222 | 0.331 | 0.08 | **−27.7%** | 0.758 / 0.410 | **0.853** / 0.687 | 5.83 h |
-| `pad_mit50_sh25` | 0.603 | **0.230** | 0.331 | 0.08 | −53.5% | 0.770 / 0.398 | 0.826 / 0.711 | 5.87 h |
+| arm (100 epochs) | AP@0.5 | AP@0.75 | mitotic R@0.5 (n=142) | metaphase R@0.5 (n=13) | elongation recovery | mit / int MSD | RF AUC 0–30 µm / <80 µm | crops @ plateau | wall-clock |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **`pad_mit50`** | **0.608** | 0.222 | 0.331 | 0.08 | **−27.7%** | 0.758 / 0.410 | **0.853** / 0.687 | 334,880 | 5.83 h |
+| `pad_mit50_sh25` | 0.603 | **0.230** | 0.331 | 0.08 | −53.5% | 0.770 / 0.398 | 0.826 / 0.711 | 320,320 | 5.87 h |
 
 Padding holds the Nikon gain on a new plate (−27.7%); shallow centring does not help shape and is
 not recommended. Interphase R@0.5 is 0.86 on this plate against 0.94 on the Nikon set — CAAX is the
@@ -823,16 +825,16 @@ All texture arms are 30-epoch fine-tunes on the CAAX plate from the same `mc_c50
 unclipped output. `tex_ctrl` is the 30-epoch control; compare the texture arms to it, not to the
 100-epoch `pad_mit50`.
 
-| arm (30 epochs) | flags | AP@0.5 | AP@0.75 | mitotic R@0.5 | metaphase R@0.5 | elongation recovery | mit hf ratio 0–30 µm | mit hf_corr | RF AUC 0–30 / <80 µm | wall-clock |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `tex_ctrl` | — | 0.586 | 0.213 | 0.317 | 0.00 | −41.1% | 0.30 | 0.06 | 0.849 / 0.679 | 2.13 h |
-| `tex_hf1` | `--hf-weight 1.0 --hf-sigma 2.0` | 0.587 | 0.212 | 0.296 | 0.08 | −57.7% | 0.30 | 0.07 | 0.832 / 0.700 | 1.83 h |
-| `tex_mw3` | `--mitotic-weight 3.0` | 0.582 | 0.201 | 0.310 | 0.00 | −67.6% | 0.28 | 0.06 | 0.769 / 0.671 | 2.01 h |
-| `tex_adv` | `--adv-weight 0.2 --adv-gate mitotic` | 0.559 | 0.201 | 0.275 | 0.08 | −31.8% | 0.77 | 0.04 | 0.742 / 0.671 | 3.14 h |
-| `tex_adv_hf` † | adv + hf | 0.529 | 0.137 | 0.197 | 0.08 | −30.1% | 0.50 | 0.03 | 0.836 / 0.642 | 2.57 h |
-| `tex_adv_hf_ep30` | adv + hf, epoch-30 snapshot | 0.575 | 0.192 | 0.254 | 0.00 | −52.5% | 0.72 | 0.02 | 0.791 / 0.646 | (same run) |
-| `tex_mw3_hf1` | `--mitotic-weight 3.0 --hf-weight 1.0 --hf-sigma 2.0` | 0.578 | 0.203 | 0.331 | 0.08 | −55.4% | 0.29 | 0.06 | 0.783 / 0.685 | 3.03 h |
-| `tex_pcgate` | `--perceptual-weight 0.3 --perceptual-gate mitotic` | 0.584 | 0.216 | 0.296 | 0.00 | −69.9% | 0.29 | 0.06 | 0.843 / 0.677 | 2.75 h |
+| arm (30 epochs) | flags | AP@0.5 | AP@0.75 | mitotic R@0.5 | metaphase R@0.5 | elongation recovery | mit hf ratio 0–30 µm | mit hf_corr | RF AUC 0–30 / <80 µm | crops @ plateau | wall-clock |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `tex_ctrl` | — | 0.586 | 0.213 | 0.317 | 0.00 | −41.1% | 0.30 | 0.06 | 0.849 / 0.679 | 87,360 | 2.13 h |
+| `tex_hf1` | `--hf-weight 1.0 --hf-sigma 2.0` | 0.587 | 0.212 | 0.296 | 0.08 | −57.7% | 0.30 | 0.07 | 0.832 / 0.700 | 87,360 | 1.83 h |
+| `tex_mw3` | `--mitotic-weight 3.0` | 0.582 | 0.201 | 0.310 | 0.00 | −67.6% | 0.28 | 0.06 | 0.769 / 0.671 | 87,360 | 2.01 h |
+| `tex_adv` | `--adv-weight 0.2 --adv-gate mitotic` | 0.559 | 0.201 | 0.275 | 0.08 | −31.8% | 0.77 | 0.04 | 0.742 / 0.671 | 87,360 | 3.14 h |
+| `tex_adv_hf` † | adv + hf | 0.529 | 0.137 | 0.197 | 0.08 | −30.1% | 0.50 | 0.03 | 0.836 / 0.642 | 10,920 | 2.57 h |
+| `tex_adv_hf_ep30` | adv + hf, epoch-30 snapshot | 0.575 | 0.192 | 0.254 | 0.00 | −52.5% | 0.72 | 0.02 | 0.791 / 0.646 | 87,360 (ep30) | (same run) |
+| `tex_mw3_hf1` | `--mitotic-weight 3.0 --hf-weight 1.0 --hf-sigma 2.0` | 0.578 | 0.203 | 0.331 | 0.08 | −55.4% | 0.29 | 0.06 | 0.783 / 0.685 | 87,360 | 3.03 h |
+| `tex_pcgate` | `--perceptual-weight 0.3 --perceptual-gate mitotic` | 0.584 | 0.216 | 0.296 | 0.00 | −69.9% | 0.29 | 0.06 | 0.843 / 0.677 | 87,360 | 2.75 h |
 
 † The trainer restores the best-test-loss weights as the final model, and for `tex_adv_hf` that was
 **epoch 3** (test loss 0.5815 vs 0.5841 at epoch 24) — so this row scores a model that had barely

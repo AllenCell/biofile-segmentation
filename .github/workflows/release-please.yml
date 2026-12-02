@@ -101,6 +101,12 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ inputs.tag_name || github.sha }}
+          # The narrated walkthrough MP4s under docs/workflows/training/assets/
+          # are Git LFS objects (.gitattributes). Without this the checkout leaves
+          # 133-byte pointer files, mkdocs copies those into the site verbatim, and
+          # the <video> element serves text -- the poster image renders and playback
+          # silently never starts.
+          lfs: true
           # Explicit token (defaults to ${{ github.token }}, but the v2.15.0
           # release run failed here with `could not read Username for github.com`,
           # which means the implicit token wasn't injected. Stating it explicitly
