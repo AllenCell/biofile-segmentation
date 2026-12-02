@@ -351,14 +351,14 @@ def run_runner_profile(tasks: list[dict], work_dir: Path, params: dict[str, str]
         "--selfcal_bright_k", str(s["bright_k"]), "--selfcal_area_max", str(s["area_max"]),
         "--selfcal_black_k", str(s["black_k"]),
     ]  # fmt: skip
-    device, visible_devices = resolve_device_isolation(str(params.get("gpu_device", "") or "") or None)
+    device, visible_devices = resolve_device_isolation(
+        str(params.get("gpu_device", "") or "") or None, os.environ.get("CUDA_VISIBLE_DEVICES")
+    )
     if device is not None:
         cmd.extend(["--device", device])
     env = os.environ.copy()
     if visible_devices is not None:
         env["CUDA_VISIBLE_DEVICES"] = visible_devices
-    else:
-        env.pop("CUDA_VISIBLE_DEVICES", None)
     subprocess.run(cmd, check=True, env=env)  # noqa: S603 - argv list, no shell
     return json.loads(out_json.read_text(encoding="utf-8"))["results"]
 

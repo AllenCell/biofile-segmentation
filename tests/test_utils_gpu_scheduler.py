@@ -7,6 +7,7 @@ import pytest
 from bfs2.utils.gpu_scheduler import (
     GPUDeviceScheduler,
     autotune_gpu_slots_per_device,
+    cuda_visible_devices_for,
     format_gpu_runtime_summary,
     normalize_gpu_devices,
     parse_gpu_devices,
@@ -332,3 +333,36 @@ def test_detect_gpus_torch_fallback_keeps_name_when_properties_lookup_fails():
         patch("bfs2.utils.gpu_scheduler.torch", mock_torch),
     ):
         assert detect_gpus() == [(0, "RTX PRO 5000 Blackwell", 0)]
+
+
+def test_cuda_visible_devices_for_unset_device_is_none():
+    assert cuda_visible_devices_for(None) is None
+    assert cuda_visible_devices_for(None, "2,3") is None
+
+
+@pytest.mark.parametrize("device", [1, "1", " 1 "])
+def test_cuda_visible_devices_for_unrestricted_parent_is_identity(device):
+    """With no inherited restriction logical and physical numbering agree."""
+    assert cuda_visible_devices_for(device) == "1"
+
+
+@pytest.mark.parametrize(
+    ("device", "inherited", "expected"),
+    [
+        (0, "1", "1"),
+        (0, "2,3", "2"),
+        (1, "2,3", "3"),
+        ("1", "2, 3", "3"),
+        (1, "GPU-aaaa,GPU-bbbb", "GPU-bbbb"),
+    ],
+    ids=["single-gpu-parent", "first-of-two", "second-of-two", "whitespace", "uuid"],
+)
+def test_cuda_visible_devices_for_maps_through_the_inherited_restriction(device, inherited, expected):
+    """A child's CUDA_VISIBLE_DEVICES is not relative to its parent's, so the id must be mapped."""
+    assert cuda_visible_devices_for(device, inherited) == expected
+
+
+@pytest.mark.parametrize(("device", "inherited"), [(1, "1"), (2, "2,3"), (-1, "2,3"), (0, "")])
+def test_cuda_visible_devices_for_device_outside_the_restriction_raises(device, inherited):
+    with pytest.raises(ValueError, match="not visible to this process"):
+        cuda_visible_devices_for(device, inherited)

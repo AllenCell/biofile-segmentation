@@ -14,7 +14,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from bfs2.utils.gpu_scheduler import resolve_gpu_devices
+from bfs2.utils.gpu_scheduler import cuda_visible_devices_for, resolve_gpu_devices
 from bfs2.utils.memory import host_ram_budget_bytes
 
 from .denoise import (
@@ -293,31 +293,38 @@ def get_expected_output_filename(raw_path: str, channel: int, timepoint: int, sc
     return f"{raw_stem}{scene_suffix}_C{channel}_T{timepoint:04d}.tif"
 
 
-def resolve_device_isolation(gpu_device: str | None) -> tuple[str | None, str | None]:
+def resolve_device_isolation(
+    gpu_device: str | None, inherited_visible_devices: str | None = None
+) -> tuple[str | None, str | None]:
     """Decide CUDA device pinning for a single denoise subprocess.
+
+    ``gpu_device`` is in this process's own device numbering. ``inherited_visible_devices``
+    is this process's ``CUDA_VISIBLE_DEVICES`` (``None`` when unset): the child's variable
+    is not resolved relative to its parent's, so a pinned id is mapped through it.
 
     Returns ``(device_arg, visible_devices)``:
 
     - ``device_arg``: value to pass to the runner's ``--device`` flag.
     - ``visible_devices``: value for ``CUDA_VISIBLE_DEVICES``; ``None`` means leave
-      the variable unset (and strip any inherited value).
+      the inherited value untouched.
 
-    When ``gpu_device`` names exactly one physical GPU (e.g. ``"1"``), the
-    subprocess is pinned to that GPU via ``CUDA_VISIBLE_DEVICES`` and the runner
-    is told ``--device 0`` (the only visible device). This stops default-device
+    When ``gpu_device`` names exactly one GPU (e.g. ``"1"``), the subprocess is
+    pinned to the physical GPU that id refers to via ``CUDA_VISIBLE_DEVICES`` and the
+    runner is told ``--device 0`` (the only visible device). This stops default-device
     (``cuda:0``) init paths — e.g. the cuBLASLt probe's ``device="cuda"``
     allocation, cudnn warmup — from leaking a stray context onto physical GPU 0
     from a subprocess that actually owns a different GPU. In per-GPU sharded runs
     that leak made GPU 0 carry ~2x the VRAM and extra load versus its peers.
 
-    Multi-GPU (e.g. ``"0,1"``) and unset cases keep the legacy behavior: no
-    isolation, the device list is passed through unchanged.
+    Multi-GPU (e.g. ``"0,1"``) and unset cases do no pinning: the device list is passed
+    through unchanged and the child keeps the inherited restriction, so its ids mean the
+    same GPUs they do here.
     """
     if gpu_device is None:
         return None, None
     ids = [d.strip() for d in str(gpu_device).split(",") if d.strip()]
     if len(ids) == 1:
-        return "0", ids[0]
+        return "0", cuda_visible_devices_for(ids[0], inherited_visible_devices)
     return str(gpu_device), None
 
 
@@ -550,6 +557,13 @@ def denoise_all_channels_task(
 
     runner_script = Path(__file__).parent / "denoise_cp3_runner.py"
 
+    # When a single GPU is named, pin the subprocess to it via CUDA_VISIBLE_DEVICES (see env
+    # build below) and remap --device to 0 so the only visible GPU is used; visible_devices is
+    # the physical GPU gpu_device names under this process's own CUDA_VISIBLE_DEVICES. Resolved
+    # before the sidecars below: a gpu_device the parent cannot see raises here, and the
+    # sidecars are only removed by the launch's own `finally`, which a raise this early skips.
+    device_arg, visible_devices = resolve_device_isolation(gpu_device, os.environ.get("CUDA_VISIBLE_DEVICES"))
+
     # Write manifest file for batched multi-scene mode
     manifest_path = None
     if scene_manifest and len(scene_manifest) > 1:
@@ -612,10 +626,7 @@ def denoise_all_channels_task(
 
     # Pass GPU device IDs to the runner for multi-GPU model loading.
     # Each GPU gets gpu_slots model instances for concurrent inference.
-    # When a single GPU is named, pin the subprocess to it via
-    # CUDA_VISIBLE_DEVICES (see env build below) and remap --device to 0 so the
-    # only visible GPU is used; the original id is preserved as visible_devices.
-    device_arg, visible_devices = resolve_device_isolation(gpu_device)
+    # (device_arg / visible_devices are resolved above, before any sidecar is written.)
     if device_arg is not None:
         base_args.extend(["--device", device_arg])
     if gpu_slots > 1:
@@ -756,7 +767,6 @@ def denoise_all_channels_task(
             logger.error(f"[{task_id}] Runner script not found: {runner_script}")
             return 1, f"[X] Runner script not found: {runner_script}", 0
 
-        import os
         import platform
 
         use_shell = platform.system() == "Windows" and cmd[0] == "conda"
@@ -836,8 +846,6 @@ def denoise_all_channels_task(
                 f"[{task_id}] Pinned to physical GPU {visible_devices} "
                 f"(CUDA_VISIBLE_DEVICES={visible_devices}, runner --device {device_arg})"
             )
-        elif "CUDA_VISIBLE_DEVICES" in env:
-            del env["CUDA_VISIBLE_DEVICES"]
 
         # CUDA module loading mode. EAGER is the Blackwell + CUDA 13.0 workaround
         # for the cellpose eager-inference path (lazy loading can segfault on new
