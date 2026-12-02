@@ -324,6 +324,219 @@ def test_dominant_signal_run_bridges_short_dropout():
     assert (z0, z1) == (0, 120)
 
 
+# Per-slice occupancy the GPU ROI's flat Z cutoff saw on the published Fig 2 stack F2-H-S12 (ds2,
+# 143 planes, recomputed from the reference input; the recomputed ROI equals the logged one). The
+# spheroid fills planes 2-75; planes 119-143 are a bright full-frame haze slab whose occupancy
+# reaches 99.9%. Keeping only the strongest run kept the slab and dropped the spheroid.
+_F2_H_S12_Z_PROFILE = [
+    0.0, 0.0001, 0.0126, 0.0254, 0.0388, 0.0516, 0.0641, 0.0762, 0.0878, 0.096, 0.0998, 0.0993,
+    0.0967, 0.0901, 0.0868, 0.0855, 0.0839, 0.0835, 0.0813, 0.077, 0.0765, 0.0799, 0.0872, 0.092,
+    0.0937, 0.0928, 0.0893, 0.0876, 0.0869, 0.0868, 0.0871, 0.0864, 0.0865, 0.0853, 0.0824, 0.0827,
+    0.0855, 0.0875, 0.0893, 0.0915, 0.0905, 0.0877, 0.0856, 0.083, 0.08, 0.0784, 0.0754, 0.0752,
+    0.0749, 0.077, 0.0818, 0.081, 0.0803, 0.0809, 0.081, 0.0824, 0.0882, 0.0939, 0.094, 0.0934,
+    0.0936, 0.095, 0.0956, 0.09, 0.0849, 0.0789, 0.0696, 0.059, 0.0486, 0.0394, 0.0353, 0.0307,
+    0.0237, 0.018, 0.013, 0.0086, 0.0046, 0.0028, 0.0018, 0.0006, 0.0007, 0.0002, 0.0002, 0.0001,
+    0.0001, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    0.0, 0.0, 0.0, 0.0, 0.0001, 0.0003, 0.0005, 0.0006, 0.0003, 0.0056, 0.0066, 0.0248,
+    0.0259, 0.0568, 0.0725, 0.1292, 0.2017, 0.2478, 0.4382, 0.4342, 0.5377, 0.6338, 0.6455, 0.6962,
+    0.7343, 0.7524, 0.8097, 0.8494, 0.8978, 0.9387, 0.9579, 0.9913, 0.9963, 0.9984, 0.9993,
+]  # fmt: skip
+
+
+@pytest.mark.unit
+def test_dominant_signal_run_keeps_a_second_layer_beyond_the_gap_debounce():
+    """Two equal cell layers separated by more than ``max_gap`` empty planes must both be kept."""
+    from bfs2.segmentation.roi_detection import _dominant_signal_run
+
+    above = np.zeros(200, dtype=bool)
+    above[30:80] = True
+    above[100:150] = True  # 20 empty planes between the layers, max_gap is 5
+    weights = above * 0.2
+
+    assert _dominant_signal_run(above, weights, max_gap=5) == (30, 150)
+
+
+@pytest.mark.unit
+def test_dominant_signal_run_keeps_a_weaker_layer_above_the_keep_share():
+    """A layer with half the signal of the strongest is a layer, not debris."""
+    from bfs2.segmentation.roi_detection import _dominant_signal_run
+
+    above = np.zeros(200, dtype=bool)
+    above[30:80] = True
+    above[100:150] = True
+    weights = np.where(np.arange(200) < 90, 0.2, 0.1) * above
+
+    assert _dominant_signal_run(above, weights, max_gap=5) == (30, 150)
+
+
+@pytest.mark.unit
+def test_dominant_signal_run_warns_when_it_discards_a_substantial_run(caplog):
+    """A discarded run between the warn and keep shares is reported; a debris speck is not."""
+    import logging
+
+    from bfs2.segmentation.roi_detection import _dominant_signal_run
+
+    above = np.zeros(200, dtype=bool)
+    above[30:80] = True
+    above[100:105] = True  # 5 slices at the same occupancy: 10% of the main run
+    above[180:181] = True  # 1 slice: 2%
+    weights = above * 0.2
+
+    with caplog.at_level(logging.INFO, logger="bfs2.segmentation.roi_detection"):
+        assert _dominant_signal_run(above, weights, max_gap=5) == (30, 80)
+    warnings = [
+        r.getMessage() for r in caplog.records if r.levelno == logging.WARNING and "discarding z-run" in r.getMessage()
+    ]
+    assert len(warnings) == 1
+    assert "Z[100:105]" in warnings[0] and "10.0%" in warnings[0]
+    assert any("Z[180:181]" in r.getMessage() for r in caplog.records if r.levelno == logging.INFO)
+
+
+@pytest.mark.unit
+def test_dominant_signal_run_does_not_extend_into_glow_rising_to_the_stack_end(caplog):
+    """Out-of-focus glow above the specimen (occupancy rising to the last plane) stays out, with a warning.
+
+    Shape of F3-L-S02: the glow run carried 92% of the specimen run's signal, so signal share alone
+    would have added 24 empty planes to a published ROI.
+    """
+    import logging
+
+    from bfs2.segmentation.roi_detection import _dominant_signal_run
+
+    weights = np.zeros(153)
+    weights[2:86] = 0.2
+    weights[129:153] = np.linspace(0.07, 1.0, 24)
+    above = weights > 0.03
+
+    with caplog.at_level(logging.WARNING, logger="bfs2.segmentation.roi_detection"):
+        assert _dominant_signal_run(above, weights, max_gap=3) == (2, 86)
+    assert any("Z[129:153]" in r.getMessage() and "glow" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.unit
+def test_dominant_signal_run_keeps_a_flat_layer_that_touches_the_stack_end():
+    """Touching the first plane is not glow by itself: a steady layer there is kept."""
+    from bfs2.segmentation.roi_detection import _dominant_signal_run
+
+    above = np.zeros(120, dtype=bool)
+    above[0:20] = True
+    above[50:90] = True
+    weights = above * 0.2
+
+    assert _dominant_signal_run(above, weights, max_gap=3) == (0, 90)
+
+
+@pytest.mark.unit
+def test_flat_threshold_z_bounds_keeps_the_specimen_below_a_brighter_haze_slab():
+    """Regression (F2-H-S12): the spheroid must stay inside the Z bounds, not only the haze slab."""
+    from bfs2.segmentation.roi_detection import _flat_threshold_z_bounds
+
+    profile = np.asarray(_F2_H_S12_Z_PROFILE)
+    assert len(profile) == 143
+
+    z0, z1 = _flat_threshold_z_bounds(profile)
+
+    assert z0 <= 3 and z1 == 143  # spheroid (planes 2-75) and the slab (119-143)
+
+
+def _two_layer_volume(gap: int) -> np.ndarray:
+    """Two identical layers of bright blobs on a smooth, denoised-like background."""
+    from scipy import ndimage as ndi
+
+    rng = np.random.default_rng(3)
+    nz, ny, nx = 160, 96, 96
+    signal = np.zeros((nz, ny, nx), np.float32)
+    z0 = 20
+    z1 = z0 + 30
+    for layer_start in (z0, z1 + gap):
+        for _ in range(25):
+            zc = int(rng.integers(layer_start + 4, layer_start + 26))
+            yc, xc = (int(v) for v in rng.integers(16, 80, size=2))
+            signal[zc - 4 : zc + 5, yc - 5 : yc + 6, xc - 5 : xc + 6] = 800.0
+    noise = ndi.gaussian_filter(rng.normal(0, 6.0, size=signal.shape).astype(np.float32), 2.0) * 4.0
+    return np.clip(100.0 + ndi.gaussian_filter(signal, 1.0) + noise, 0, 65535).astype(np.uint16)
+
+
+@pytest.mark.unit
+def test_cpu_roi_with_an_extra_z_channel_keeps_both_layers():
+    """End to end through the CPU ROI path: the extra-channel Z recompute must not drop a layer.
+
+    With a z_extra volume the CPU path recomputes Z with the flat cutoff, which kept one run
+    only, so the upper layer (20 empty planes above the lower one) fell outside the ROI.
+    """
+    from bfs2.segmentation.roi_detection import detect_roi_connected_components
+
+    vol = _two_layer_volume(gap=20)
+    extra = (vol.astype(np.float32) * 0.7).astype(np.uint16)
+
+    roi = detect_roi_connected_components(vol, method="robust", padding=(0, 0, 0), z_extra_volumes=[extra])
+
+    assert roi is not None
+    assert roi[0] <= 20 and roi[1] >= 100  # lower layer starts at 20, upper layer ends at 100
+
+
+# Per-slice occupancy on the published Fig 2 stack F2-H-S11 (ds2, 119 planes, recomputed from the
+# reference input). The specimen holds ~5-8% occupancy over planes 4-106; out-of-focus glow then
+# rises to 81% at the top plane. The edge-aware phase measured its threshold against that glow and
+# kept only Z[90:119].
+_F2_H_S11_Z_PROFILE = [
+    0.0039, 0.0054, 0.0106, 0.0196, 0.0315, 0.0453, 0.0546, 0.0598, 0.0675, 0.0708, 0.0719, 0.0728,
+    0.075, 0.0775, 0.0752, 0.0738, 0.0732, 0.0737, 0.0732, 0.073, 0.0733, 0.0723, 0.0717, 0.0721,
+    0.0723, 0.072, 0.0733, 0.0727, 0.0727, 0.0727, 0.0744, 0.0757, 0.0751, 0.0753, 0.0749, 0.0737,
+    0.0726, 0.0719, 0.0707, 0.0691, 0.0677, 0.067, 0.0676, 0.0673, 0.0661, 0.0656, 0.0667, 0.0658,
+    0.0651, 0.0634, 0.0633, 0.0623, 0.0614, 0.0616, 0.0599, 0.0581, 0.0557, 0.0553, 0.0533, 0.0529,
+    0.0529, 0.052, 0.051, 0.0508, 0.0516, 0.0526, 0.0536, 0.0537, 0.055, 0.0562, 0.059, 0.0583,
+    0.0628, 0.0606, 0.0622, 0.069, 0.0662, 0.07, 0.0793, 0.076, 0.0796, 0.0821, 0.0876, 0.0909,
+    0.0991, 0.1007, 0.1085, 0.1126, 0.1212, 0.1252, 0.1371, 0.1483, 0.1613, 0.1687, 0.1893, 0.196,
+    0.2202, 0.2349, 0.2653, 0.28, 0.3073, 0.3168, 0.3556, 0.3683, 0.4017, 0.4383, 0.4778, 0.4233,
+    0.4477, 0.4901, 0.5251, 0.5688, 0.6103, 0.6518, 0.6771, 0.7275, 0.7508, 0.7878, 0.8097,
+]  # fmt: skip
+
+
+@pytest.mark.unit
+def test_find_z_bounds_from_signal_profile_keeps_the_specimen_below_top_edge_glow(caplog):
+    """Regression (F2-H-S11): glow in the preserved top edge must not move z0 into the glow."""
+    import logging
+
+    from bfs2.segmentation.roi_detection import _find_z_bounds_from_signal_profile
+
+    profile = np.asarray(_F2_H_S11_Z_PROFILE)
+    assert len(profile) == 119
+
+    with caplog.at_level(logging.WARNING, logger="bfs2.segmentation.roi_detection"):
+        z0, z1 = _find_z_bounds_from_signal_profile(profile, dropoff_fraction=0.05)
+
+    assert z0 <= 5 and z1 == 119
+    assert any("preserved top edge" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.unit
+def test_find_z_bounds_from_signal_profile_keeps_bottom_specimen_under_synthetic_glow():
+    """A dim plateau (the specimen) under a glow ramp to the top plane keeps the plateau."""
+    from bfs2.segmentation.roi_detection import _find_z_bounds_from_signal_profile
+
+    profile = np.concatenate([np.linspace(0.005, 0.06, 6), np.full(90, 0.06), np.linspace(0.07, 0.9, 24)])
+
+    z0, z1 = _find_z_bounds_from_signal_profile(profile, dropoff_fraction=0.05)
+
+    assert z0 <= 6 and z1 == len(profile)
+
+
+@pytest.mark.unit
+def test_find_z_bounds_from_signal_profile_still_trims_floor_under_tissue_at_the_top():
+    """Tissue reaching the top plane over a few floor slices: the edge-aware trim is unchanged."""
+    from bfs2.segmentation.roi_detection import _find_z_bounds_from_signal_profile
+
+    floor = np.full(8, 0.05)
+    tissue = np.linspace(0.08, 0.6, 92)
+    profile = np.concatenate([floor, tissue])
+
+    z0, z1 = _find_z_bounds_from_signal_profile(profile, dropoff_fraction=0.05)
+
+    assert z0 >= 4 and z1 == len(profile)
+
+
 @pytest.mark.unit
 def test_find_z_bounds_from_signal_profile_ignores_top_debris_speck():
     """Mid-stack object + a bright debris speck near the top must NOT extend z1 to the debris.
