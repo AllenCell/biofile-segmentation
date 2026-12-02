@@ -631,7 +631,7 @@ def render_float_output_rescaling(
                 # Save button
                 if st.button(
                     "Save", key=f"save_{state_prefix}_outplot_ch{ch}", help="Save plot to preprocessed folder"
-                ):
+                ) or pressed_by_assistant(f"save_{state_prefix}_outplot_ch{ch}"):
                     save_fig, _ = create_float_histogram_figure(
                         output_stats, current_out_min, current_out_max, f"{ch_name} Float Output"
                     )
@@ -662,7 +662,9 @@ def render_float_output_rescaling(
         with out_btn1:
             st.caption("Out Min (float)")
             if mode_val is not None:
-                if st.button(f"Mode: {mode_val:.4f}", key=f"apply_{state_prefix}_outmin_mode_ch{ch}"):
+                if st.button(
+                    f"Mode: {mode_val:.4f}", key=f"apply_{state_prefix}_outmin_mode_ch{ch}"
+                ) or pressed_by_assistant(f"apply_{state_prefix}_outmin_mode_ch{ch}"):
                     _apply_param_and_sync(f"{param_prefix}{ch}_out_min", mode_val)
                     st.rerun()
             if tile_low_val is not None:
@@ -670,17 +672,21 @@ def render_float_output_rescaling(
                     f"Tile floor: {tile_low_val:.4f}",
                     key=f"apply_{state_prefix}_outmin_tile_ch{ch}",
                     help="Median per-tile P1 - the typical local background floor (tile-norm calc)",
-                ):
+                ) or pressed_by_assistant(f"apply_{state_prefix}_outmin_tile_ch{ch}"):
                     _apply_param_and_sync(f"{param_prefix}{ch}_out_min", tile_low_val)
                     st.rerun()
         with out_btn2:
             st.caption("Out Max (float)")
             if p99_val is not None:
-                if st.button(f"P99: {p99_val:.4f}", key=f"apply_{state_prefix}_outmax_p99_ch{ch}"):
+                if st.button(
+                    f"P99: {p99_val:.4f}", key=f"apply_{state_prefix}_outmax_p99_ch{ch}"
+                ) or pressed_by_assistant(f"apply_{state_prefix}_outmax_p99_ch{ch}"):
                     _apply_param_and_sync(f"{param_prefix}{ch}_out_max", p99_val)
                     st.rerun()
             if max_val is not None:
-                if st.button(f"Max: {max_val:.4f}", key=f"apply_{state_prefix}_outmax_max_ch{ch}"):
+                if st.button(
+                    f"Max: {max_val:.4f}", key=f"apply_{state_prefix}_outmax_max_ch{ch}"
+                ) or pressed_by_assistant(f"apply_{state_prefix}_outmax_max_ch{ch}"):
                     _apply_param_and_sync(f"{param_prefix}{ch}_out_max", max_val)
                     st.rerun()
             if tile_high_val is not None:
@@ -688,7 +694,7 @@ def render_float_output_rescaling(
                     f"Tile P99: {tile_high_val:.4f}",
                     key=f"apply_{state_prefix}_outmax_tile_ch{ch}",
                     help="Max per-tile P99 - the brightest tile's ceiling (tile-norm calc)",
-                ):
+                ) or pressed_by_assistant(f"apply_{state_prefix}_outmax_tile_ch{ch}"):
                     _apply_param_and_sync(f"{param_prefix}{ch}_out_max", tile_high_val)
                     st.rerun()
 
@@ -1079,7 +1085,9 @@ def render_constant_rescaling_ui(params: dict, paths: dict, channels_to_denoise:
                             st.pyplot(fig)
 
                         # Save button for input plot
-                        if st.button("Save", key=f"save_input_plot_ch{ch}", help="Save plot to preprocessed folder"):
+                        if st.button(
+                            "Save", key=f"save_input_plot_ch{ch}", help="Save plot to preprocessed folder"
+                        ) or pressed_by_assistant(f"save_input_plot_ch{ch}"):
                             # Recreate figure for saving (since pyplot closes it)
                             save_fig = create_intensity_histogram_figure(
                                 input_stats, current_raw_max, f"{ch_name} Input"
@@ -1102,22 +1110,31 @@ def render_constant_rescaling_ui(params: dict, paths: dict, channels_to_denoise:
                     st.markdown("**Apply to Raw Max:**")
                     btn_r1, btn_r2, btn_r3, btn_r4 = st.columns(4)
                     with btn_r1:
-                        if st.button(f"P99×2\n{recs['raw_max_p99_2x']:,}", key=f"apply_input_p99_ch{ch}"):
+                        if st.button(
+                            f"P99×2\n{recs['raw_max_p99_2x']:,}", key=f"apply_input_p99_ch{ch}"
+                        ) or pressed_by_assistant(f"apply_input_p99_ch{ch}"):
                             _apply_param_and_sync(f"const_ch{ch}_raw_max", recs["raw_max_p99_2x"])
                             st.rerun()
                     with btn_r2:
-                        if st.button(f"P99.9×2\n{recs['raw_max_p999_2x']:,}", key=f"apply_input_p999_ch{ch}"):
+                        if st.button(
+                            f"P99.9×2\n{recs['raw_max_p999_2x']:,}", key=f"apply_input_p999_ch{ch}"
+                        ) or pressed_by_assistant(f"apply_input_p999_ch{ch}"):
                             _apply_param_and_sync(f"const_ch{ch}_raw_max", recs["raw_max_p999_2x"])
                             st.rerun()
                     with btn_r3:
-                        if st.button(f"Max\n{recs['raw_max_max']:,}", key=f"apply_input_max_ch{ch}"):
+                        if st.button(
+                            f"Max\n{recs['raw_max_max']:,}", key=f"apply_input_max_ch{ch}"
+                        ) or pressed_by_assistant(f"apply_input_max_ch{ch}"):
                             _apply_param_and_sync(f"const_ch{ch}_raw_max", recs["raw_max_max"])
                             st.rerun()
                     with btn_r4:
-                        if recs.get("raw_max_tile_2x") is not None and st.button(
-                            f"Tile P99\u00d72\n{recs['raw_max_tile_2x']:,}",
-                            key=f"apply_input_tile_ch{ch}",
-                            help="Brightest tile's P99 with 2x headroom (tile-norm calc)",
+                        if recs.get("raw_max_tile_2x") is not None and (
+                            st.button(
+                                f"Tile P99\u00d72\n{recs['raw_max_tile_2x']:,}",
+                                key=f"apply_input_tile_ch{ch}",
+                                help="Brightest tile's P99 with 2x headroom (tile-norm calc)",
+                            )
+                            or pressed_by_assistant(f"apply_input_tile_ch{ch}")
                         ):
                             _apply_param_and_sync(f"const_ch{ch}_raw_max", recs["raw_max_tile_2x"])
                             st.rerun()
@@ -1180,7 +1197,9 @@ def render_constant_rescaling_ui(params: dict, paths: dict, channels_to_denoise:
                                 f"[HIGH] Above out_max (->65535): {pixel_stats['above_max']:,} ({above_pct:.1f}%)"
                             )
 
-                        if st.button("Save", key=f"save_output_plot_ch{ch}", help="Save plot to preprocessed folder"):
+                        if st.button(
+                            "Save", key=f"save_output_plot_ch{ch}", help="Save plot to preprocessed folder"
+                        ) or pressed_by_assistant(f"save_output_plot_ch{ch}"):
                             from bfs2.preprocessing.intensity_analysis import create_output_histogram_figure
 
                             save_fig, _ = create_output_histogram_figure(
@@ -1210,22 +1229,32 @@ def render_constant_rescaling_ui(params: dict, paths: dict, channels_to_denoise:
                     with out_btn1:
                         st.caption("Out Min")
                         if mode_val is not None:
-                            if st.button(f"Mode: {mode_val:,}", key=f"apply_outmin_mode_ch{ch}"):
+                            if st.button(
+                                f"Mode: {mode_val:,}", key=f"apply_outmin_mode_ch{ch}"
+                            ) or pressed_by_assistant(f"apply_outmin_mode_ch{ch}"):
                                 _apply_param_and_sync(f"const_ch{ch}_out_min", mode_val)
                                 st.rerun()
-                        if st.button(f"Min: {overall['min']:,}", key=f"apply_outmin_min_ch{ch}"):
+                        if st.button(
+                            f"Min: {overall['min']:,}", key=f"apply_outmin_min_ch{ch}"
+                        ) or pressed_by_assistant(f"apply_outmin_min_ch{ch}"):
                             _apply_param_and_sync(f"const_ch{ch}_out_min", overall["min"])
                             st.rerun()
-                        if st.button("0", key=f"apply_outmin_0_ch{ch}"):
+                        if st.button("0", key=f"apply_outmin_0_ch{ch}") or pressed_by_assistant(
+                            f"apply_outmin_0_ch{ch}"
+                        ):
                             _apply_param_and_sync(f"const_ch{ch}_out_min", 0)
                             st.rerun()
 
                     with out_btn2:
                         st.caption("Out Max")
-                        if st.button(f"Max: {overall['max']:,}", key=f"apply_outmax_max_ch{ch}"):
+                        if st.button(
+                            f"Max: {overall['max']:,}", key=f"apply_outmax_max_ch{ch}"
+                        ) or pressed_by_assistant(f"apply_outmax_max_ch{ch}"):
                             _apply_param_and_sync(f"const_ch{ch}_out_max", overall["max"])
                             st.rerun()
-                        if st.button(f"P99.9: {overall['p99.9_max']:,}", key=f"apply_outmax_p999_ch{ch}"):
+                        if st.button(
+                            f"P99.9: {overall['p99.9_max']:,}", key=f"apply_outmax_p999_ch{ch}"
+                        ) or pressed_by_assistant(f"apply_outmax_p999_ch{ch}"):
                             _apply_param_and_sync(f"const_ch{ch}_out_max", overall["p99.9_max"])
                             st.rerun()
             elif output_stats and "error" in output_stats:
@@ -1335,7 +1364,9 @@ def render_preprocessing_page():
         )
 
         # Provide button to scan for existing data
-        if st.button("Scan Project for Existing Data", key="scan_project_preproc"):
+        if st.button("Scan Project for Existing Data", key="scan_project_preproc") or pressed_by_assistant(
+            "scan_project_preproc"
+        ):
             # Show what we're scanning
             st.info(f"Scanning: {project_root}")
             restored = restore_completed_stages_from_disk(project_root)
@@ -2988,7 +3019,7 @@ def render_label_free_tab(params: dict):
             key="lf_load_stats_btn",
             disabled=not has_lf_output,
             help="Load lf_float_stats.json from LabelFree output folder",
-        )
+        ) or pressed_by_assistant("lf_load_stats_btn", disabled=not has_lf_output)
         generate_btn = st.button(
             "Generate Float Stats",
             key="lf_generate_stats_btn",

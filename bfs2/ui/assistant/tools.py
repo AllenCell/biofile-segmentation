@@ -149,6 +149,74 @@ Button = Literal[
     "generate_manifest",
     "run_all_postprocessing",
     "load_visualize_preview",
+    "save_and_mark_complete",
+    "save_crop_table",
+    "preview_tiff_parse",
+    "apply_tiff_configuration",
+    "reconfigure_tiff_folder",
+    "reset_tiff_voxel",
+    "scan_directory",
+    "rescan_directory",
+    "load_selected_file_list",
+    "select_all_files",
+    "deselect_all_files",
+    "validate_files",
+    "crop_all_listed_files",
+    "save_file_table",
+    "save_and_mark_file_list_complete",
+    "select_all_scenes",
+    "deselect_all_scenes",
+    "apply_scene_selection",
+    "apply_scenes_to_all_files",
+    "show_crop_histogram",
+    "show_file_crop_histogram",
+    "scan_project_preprocessing",
+    "load_label_free_stats",
+    "apply_raw_max_p99",
+    "apply_raw_max_p999",
+    "apply_raw_max_max",
+    "apply_raw_max_tile",
+    "save_input_histogram",
+    "save_output_histogram",
+    "apply_out_min_min",
+    "apply_out_min_zero",
+    "apply_out_min_mode",
+    "apply_out_max_max",
+    "apply_out_max_p999",
+    "save_float_output_histogram",
+    "apply_float_out_min_mode",
+    "apply_float_out_min_tile",
+    "apply_float_out_max_p99",
+    "apply_float_out_max_max",
+    "apply_float_out_max_tile",
+    "scan_project_segmentation",
+    "scan_project_features",
+    "scan_project_classification",
+    "add_annotation_class",
+    "toggle_sample_data",
+    "build_pooled_training_set",
+    "apply_pool_tag",
+    "disable_pool",
+    "disable_unavailable_pool",
+    "save_pooled_model",
+    "save_classification_settings",
+    "apply_autotune_all",
+    "apply_autotune_high_confidence",
+    "apply_all_refinements",
+    "save_scene_selection",
+    "scan_pipeline_directory",
+    "apply_pipeline_preset",
+    "select_full_pipeline",
+    "select_seg_track_steps",
+    "select_features_only_steps",
+    "save_pipeline_parameters",
+    "refresh_pipeline_status",
+    "rescan_zarr_network",
+    "save_napari_template",
+    "export_annotations_for_training",
+    "add_napari_class",
+    "export_visualization",
+    "generate_figure",
 ]
 
 #: Buttons Claude may press: name -> (page, widget key). Each key's button also reads
@@ -195,6 +263,74 @@ BUTTONS: dict[str, tuple[str, str]] = {
     "generate_manifest": ("postprocessing", "btn_gen_manifest"),
     "run_all_postprocessing": ("postprocessing", "btn_run_all_postproc"),
     "load_visualize_preview": ("visualization", "viz_preview_btn"),
+    "save_and_mark_complete": ("load_data", "mark_load_complete"),
+    "save_crop_table": ("load_data", "single_path_save_csv_btn"),
+    "preview_tiff_parse": ("load_data", "re:^tiff_preview_.*$"),
+    "apply_tiff_configuration": ("load_data", "re:^tiff_apply_.*$"),
+    "reconfigure_tiff_folder": ("load_data", "re:^tiff_folder_reconfig_.*$"),
+    "reset_tiff_voxel": ("load_data", "re:^tiff_folder_reset_voxel_.*$"),
+    "scan_directory": ("load_data", "scan_dir_btn"),
+    "rescan_directory": ("load_data", "rescan_btn"),
+    "load_selected_file_list": ("load_data", "load_selected_csv_btn"),
+    "select_all_files": ("load_data", "sel_all"),
+    "deselect_all_files": ("load_data", "desel_all"),
+    "validate_files": ("load_data", "validate"),
+    "crop_all_listed_files": ("load_data", "crop_all_btn"),
+    "save_file_table": ("load_data", "file_table_save_csv_btn"),
+    "save_and_mark_file_list_complete": ("load_data", "mark_complete"),
+    "select_all_scenes": ("load_data", "re:^.*scene_sel_all$"),
+    "deselect_all_scenes": ("load_data", "re:^.*scene_desel_all$"),
+    "apply_scene_selection": ("load_data", "re:^.*apply_scene_sel$"),
+    "apply_scenes_to_all_files": ("load_data", "re:^csv_apply_scene_all_.*$"),
+    "show_crop_histogram": ("load_data", "show_crop_histogram"),
+    "show_file_crop_histogram": ("load_data", "csv_show_crop_histogram"),
+    "scan_project_preprocessing": ("preprocessing", "scan_project_preproc"),
+    "load_label_free_stats": ("preprocessing", "lf_load_stats_btn"),
+    "apply_raw_max_p99": ("preprocessing", "re:^apply_input_p99_ch.*$"),
+    "apply_raw_max_p999": ("preprocessing", "re:^apply_input_p999_ch.*$"),
+    "apply_raw_max_max": ("preprocessing", "re:^apply_input_max_ch.*$"),
+    "apply_raw_max_tile": ("preprocessing", "re:^apply_input_tile_ch.*$"),
+    "save_input_histogram": ("preprocessing", "re:^save_input_plot_ch.*$"),
+    "save_output_histogram": ("preprocessing", "re:^save_output_plot_ch.*$"),
+    "apply_out_min_min": ("preprocessing", "re:^apply_outmin_min_ch.*$"),
+    "apply_out_min_zero": ("preprocessing", "re:^apply_outmin_0_ch.*$"),
+    "apply_out_min_mode": ("preprocessing", "re:^apply_outmin_mode_ch.*$"),
+    "apply_out_max_max": ("preprocessing", "re:^apply_outmax_max_ch.*$"),
+    "apply_out_max_p999": ("preprocessing", "re:^apply_outmax_p999_ch.*$"),
+    "save_float_output_histogram": ("preprocessing", "re:^save_.*_outplot_ch.*$"),
+    "apply_float_out_min_mode": ("preprocessing", "re:^apply_.*_outmin_mode_ch.*$"),
+    "apply_float_out_min_tile": ("preprocessing", "re:^apply_.*_outmin_tile_ch.*$"),
+    "apply_float_out_max_p99": ("preprocessing", "re:^apply_.*_outmax_p99_ch.*$"),
+    "apply_float_out_max_max": ("preprocessing", "re:^apply_.*_outmax_max_ch.*$"),
+    "apply_float_out_max_tile": ("preprocessing", "re:^apply_.*_outmax_tile_ch.*$"),
+    "scan_project_segmentation": ("segmentation", "scan_project_seg"),
+    "scan_project_features": ("features", "scan_project_feat"),
+    "scan_project_classification": ("classification", "scan_project_cls"),
+    "add_annotation_class": ("classification", "cls_add_class"),
+    "toggle_sample_data": ("classification", "cls_toggle_sample_data"),
+    "build_pooled_training_set": ("classification", "cls_pool_build"),
+    "apply_pool_tag": ("classification", "cls_pool_apply_tag"),
+    "disable_pool": ("classification", "cls_pool_disable"),
+    "disable_unavailable_pool": ("classification", "cls_pool_disable_unavail"),
+    "save_pooled_model": ("classification", "cls_pool_save"),
+    "save_classification_settings": ("classification", "cls_save_settings"),
+    "apply_autotune_all": ("tracking", "autotune_apply_all"),
+    "apply_autotune_high_confidence": ("tracking", "autotune_apply_high"),
+    "apply_all_refinements": ("tracking", "refine_apply_all"),
+    "save_scene_selection": ("pipeline", "save_selection"),
+    "scan_pipeline_directory": ("pipeline", "scan_dir_btn"),
+    "apply_pipeline_preset": ("pipeline", "pipeline_preset_apply"),
+    "select_full_pipeline": ("pipeline", "pipeline_steps_full"),
+    "select_seg_track_steps": ("pipeline", "pipeline_steps_seg_track"),
+    "select_features_only_steps": ("pipeline", "pipeline_steps_features"),
+    "save_pipeline_parameters": ("pipeline", "save_params_pipeline"),
+    "refresh_pipeline_status": ("pipeline", "pipeline_refresh_status"),
+    "rescan_zarr_network": ("visualization", "viz_zarr_rescan"),
+    "save_napari_template": ("visualization", "viz_save_template"),
+    "export_annotations_for_training": ("visualization", "viz_export_annotations"),
+    "add_napari_class": ("visualization", "viz_add_class"),
+    "export_visualization": ("visualization", "viz_export_btn"),
+    "generate_figure": ("visualization", "viz_figure_btn"),
 }
 
 #: Buttons on a tab: name -> (the page's st.tabs key, tab label). The tab opens before the click,
@@ -216,6 +352,35 @@ BUTTON_TABS: dict[str, tuple[str, str]] = {
     "predict_cells": ("classification_tab", "Predict"),
     "estimate_search_radius": ("track_tab", "Linking"),
     "load_visualize_preview": ("visualize_tab", "Quick Preview"),
+    "load_label_free_stats": ("preprocessing_tab", "Label-Free Prediction"),
+    "apply_raw_max_p99": ("preprocessing_tab", "Denoise"),
+    "apply_raw_max_p999": ("preprocessing_tab", "Denoise"),
+    "apply_raw_max_max": ("preprocessing_tab", "Denoise"),
+    "apply_raw_max_tile": ("preprocessing_tab", "Denoise"),
+    "save_input_histogram": ("preprocessing_tab", "Denoise"),
+    "save_output_histogram": ("preprocessing_tab", "Denoise"),
+    "apply_out_min_min": ("preprocessing_tab", "Denoise"),
+    "apply_out_min_zero": ("preprocessing_tab", "Denoise"),
+    "apply_out_min_mode": ("preprocessing_tab", "Denoise"),
+    "apply_out_max_max": ("preprocessing_tab", "Denoise"),
+    "apply_out_max_p999": ("preprocessing_tab", "Denoise"),
+    "add_annotation_class": ("classification_tab", "Annotation Template"),
+    "toggle_sample_data": ("classification_tab", "Training Data"),
+    "save_pooled_model": ("classification_tab", "Pool Projects"),
+    "save_classification_settings": ("classification_tab", "Model Management"),
+    "save_scene_selection": ("pipeline_tab", "Data Selection"),
+    "scan_pipeline_directory": ("pipeline_tab", "Data Selection"),
+    "select_full_pipeline": ("pipeline_tab", "Pipeline Steps"),
+    "select_seg_track_steps": ("pipeline_tab", "Pipeline Steps"),
+    "select_features_only_steps": ("pipeline_tab", "Pipeline Steps"),
+    "save_pipeline_parameters": ("pipeline_tab", "Run Pipeline"),
+    "refresh_pipeline_status": ("pipeline_tab", "Progress"),
+    "rescan_zarr_network": ("visualize_tab", "Napari Viewer"),
+    "save_napari_template": ("visualize_tab", "Napari Viewer"),
+    "export_annotations_for_training": ("visualize_tab", "Napari Viewer"),
+    "add_napari_class": ("visualize_tab", "Napari Viewer"),
+    "export_visualization": ("visualize_tab", "Export"),
+    "generate_figure": ("visualize_tab", "Figures"),
 }
 
 #: When a page draws (and enables) each button, for the not_shown and failed reports.
@@ -257,7 +422,123 @@ BUTTON_SHOWN_WHEN: dict[str, str] = {
     "generate_manifest": "outputs to package exist",
     "run_all_postprocessing": "outputs to package exist",
     "load_visualize_preview": "an image or mask source is available (Quick Preview tab)",
+    "save_and_mark_complete": "single-file mode with a file loaded",
+    "save_crop_table": "single-file mode once crop dimensions are calculated",
+    "preview_tiff_parse": "the input is a TIFF folder still being set up",
+    "apply_tiff_configuration": "the input is a TIFF folder still being set up",
+    "reconfigure_tiff_folder": "the input is a configured TIFF folder",
+    "reset_tiff_voxel": "the input is a configured TIFF folder",
+    "scan_directory": "input_mode is the directory scan",
+    "rescan_directory": "input_mode is the directory scan and a scan ran",
+    "load_selected_file_list": "input_mode is 'CSV File of Paths' and a file-list CSV is chosen",
+    "select_all_files": "a file list or directory scan is loaded",
+    "deselect_all_files": "a file list or directory scan is loaded",
+    "validate_files": "a file list or directory scan is loaded",
+    "crop_all_listed_files": "a file list or directory scan is loaded; enabled with crop on",
+    "save_file_table": "a file list or directory scan is loaded",
+    "save_and_mark_file_list_complete": "a file list or directory scan is loaded",
+    "select_all_scenes": "the file inspected has several scenes",
+    "deselect_all_scenes": "the file inspected has several scenes",
+    "apply_scene_selection": "the file inspected has several scenes",
+    "apply_scenes_to_all_files": "file-list mode and the file inspected has several scenes",
+    "show_crop_histogram": "single-file mode with crop enabled",
+    "show_file_crop_histogram": "file-list mode with crop enabled",
+    "scan_project_preprocessing": "always, once a project is open",
+    "load_label_free_stats": "label-free prediction is on; enabled once its outputs exist",
+    "apply_raw_max_p99": "denoise is on with the Constant Rescaling recast and the input histogram was analyzed",
+    "apply_raw_max_p999": "denoise is on with the Constant Rescaling recast and the input histogram was analyzed",
+    "apply_raw_max_max": "denoise is on with the Constant Rescaling recast and the input histogram was analyzed",
+    "apply_raw_max_tile": "denoise is on with the Constant Rescaling recast and the input histogram was analyzed with tile statistics",
+    "save_input_histogram": "the input histogram was analyzed (Constant Rescaling)",
+    "save_output_histogram": "the output histogram was analyzed (Constant Rescaling)",
+    "apply_out_min_min": "the output histogram was analyzed (Constant Rescaling)",
+    "apply_out_min_zero": "the output histogram was analyzed (Constant Rescaling)",
+    "apply_out_min_mode": "the output histogram was analyzed (Constant Rescaling) and found a mode",
+    "apply_out_max_max": "the output histogram was analyzed (Constant Rescaling)",
+    "apply_out_max_p999": "the output histogram was analyzed (Constant Rescaling)",
+    "save_float_output_histogram": "a float output histogram was analyzed (Denoise or Label-Free tab)",
+    "apply_float_out_min_mode": "a float output histogram was analyzed and found a mode",
+    "apply_float_out_min_tile": "a float output histogram was analyzed with tile statistics",
+    "apply_float_out_max_p99": "a float output histogram was analyzed",
+    "apply_float_out_max_max": "a float output histogram was analyzed",
+    "apply_float_out_max_tile": "a float output histogram was analyzed with tile statistics",
+    "scan_project_segmentation": "always, once a project is open",
+    "scan_project_features": "always, once a project is open",
+    "scan_project_classification": "always, once a project is open",
+    "add_annotation_class": "always (set cls_new_class_input first)",
+    "toggle_sample_data": "a features file is chosen",
+    "build_pooled_training_set": "the run catalog lists runs to pool (cls_selected_runs_widget)",
+    "apply_pool_tag": "the run catalog lists runs to pool (set cls_pool_save_tag first)",
+    "disable_pool": "the run catalog lists runs to pool",
+    "disable_unavailable_pool": "the pool is on but the run catalog is unavailable",
+    "save_pooled_model": "a pooled model was trained (set cls_pool_model_name first)",
+    "save_classification_settings": "always, once a project is open",
+    "apply_autotune_all": "auto-tune results are shown",
+    "apply_autotune_high_confidence": "auto-tune results are shown",
+    "apply_all_refinements": "refinement analysis results are shown",
+    "save_scene_selection": "input_mode is 'CSV File of Paths' with a file list loaded",
+    "scan_pipeline_directory": "the Pipeline page's input is a directory scan",
+    "apply_pipeline_preset": "a saved preset exists (pick it with the preset selectbox first)",
+    "select_full_pipeline": "always, once a project is open",
+    "select_seg_track_steps": "always, once a project is open",
+    "select_features_only_steps": "always, once a project is open",
+    "save_pipeline_parameters": "always, once a project is open",
+    "refresh_pipeline_status": "always, once a project is open",
+    "rescan_zarr_network": "OME-Zarr stores are on a network path",
+    "save_napari_template": "always, once a project is open",
+    "export_annotations_for_training": "an annotation file is chosen",
+    "add_napari_class": "always (set viz_new_class_input first)",
+    "export_visualization": "an image or mask source is available",
+    "generate_figure": "an image or mask source is available",
 }
+
+#: Buttons that save settings themselves (an Apply, a preset, a Save): what they saved is listed on its
+#: page with Undo, or waits for approval on Home while auto-apply is off.
+SETTINGS_BUTTONS: frozenset[str] = frozenset(
+    {
+        "save_and_mark_complete",
+        "save_crop_table",
+        "apply_tiff_configuration",
+        "reconfigure_tiff_folder",
+        "reset_tiff_voxel",
+        "scan_directory",
+        "rescan_directory",
+        "load_selected_file_list",
+        "crop_all_listed_files",
+        "save_and_mark_file_list_complete",
+        "apply_scene_selection",
+        "apply_scenes_to_all_files",
+        "load_label_free_stats",
+        "apply_raw_max_p99",
+        "apply_raw_max_p999",
+        "apply_raw_max_max",
+        "apply_raw_max_tile",
+        "apply_out_min_min",
+        "apply_out_min_zero",
+        "apply_out_min_mode",
+        "apply_out_max_max",
+        "apply_out_max_p999",
+        "apply_float_out_min_mode",
+        "apply_float_out_min_tile",
+        "apply_float_out_max_p99",
+        "apply_float_out_max_max",
+        "apply_float_out_max_tile",
+        "build_pooled_training_set",
+        "disable_pool",
+        "disable_unavailable_pool",
+        "save_classification_settings",
+        "apply_autotune_all",
+        "apply_autotune_high_confidence",
+        "apply_all_refinements",
+        "save_scene_selection",
+        "scan_pipeline_directory",
+        "apply_pipeline_preset",
+        "select_full_pipeline",
+        "select_seg_track_steps",
+        "select_features_only_steps",
+        "save_pipeline_parameters",
+    }
+)
 
 #: Page Run buttons that start pipeline stages: they pass the same start-of-stage checks and overwrite
 #: question as bfs_run_pipeline before Claude presses them. run_pipeline runs the ticked steps.
@@ -277,6 +558,8 @@ _NETWORK_COPY_BUTTONS = frozenset({"run_all_postprocessing", "run_pipeline", "ge
 
 #: How long bfs_press_button waits for a BFS tab to draw the button (the tab polls every 2 s).
 PRESS_WAIT_SECONDS = 30.0
+#: After a click, how long the tool waits for the page to report what that button saved.
+SETTINGS_WAIT_SECONDS = 10.0
 #: How long applying settings waits for the BFS tab to open each page and tab, and to show each change.
 TAB_WAIT_SECONDS = 5.0
 #: How long applying settings waits for the BFS tab to finish drawing a page it opened (a first
@@ -780,6 +1063,57 @@ def json_safe(value: Any, *, depth: int = 4) -> Any:
     return repr(value)[:200]
 
 
+def _button_name(page: str, key: str) -> str | None:
+    """The BUTTONS name Claude presses widget ``key`` of ``page`` with, or None when it is not pressable."""
+    for name, (button_page, registered) in BUTTONS.items():
+        if button_page != page:
+            continue
+        if registered == key or (registered.startswith("re:") and re.match(registered[3:], key)):
+            return name
+    return None
+
+
+def _button_key(button: str, registered: str, key: str | None) -> tuple[str, str | None]:
+    """The widget key to click: the registered one, or for a button whose key names a channel, file or
+    folder (a ``re:`` pattern) the exact ``key`` Claude passes, which must match it. (key, error)."""
+    if not registered.startswith("re:"):
+        if key is not None and key != registered:
+            return registered, f"{button} has the fixed key {registered!r}; leave key out"
+        return registered, None
+    if key is None:
+        return registered, (
+            f"{button}'s key names its channel, file or folder ({registered[3:]}): pass the exact key, "
+            "from bfs_list_widgets on its page"
+        )
+    if re.match(registered[3:], key) is None:
+        return registered, f"{key!r} is not a key of {button} ({registered[3:]})"
+    return key, None
+
+
+def _widget_value(kind: str, value: Any) -> Any:
+    """``value`` as the type a widget of ``kind`` holds: a number box given "3" would fail the page,
+    and a checkbox given "yes" would hold the string."""
+    if kind in ("checkbox", "toggle"):
+        if isinstance(value, bool):
+            return value
+        text = str(value).strip().lower()
+        if text in _TRUE | _FALSE:
+            return text in _TRUE
+        raise ValueError(f"{value!r} is not true or false")
+    if kind in ("number_input", "slider"):
+        if isinstance(value, list | tuple):
+            return tuple(_widget_value(kind, v) for v in value)
+        if isinstance(value, bool) or not isinstance(value, int | float | str):
+            raise TypeError(f"{value!r} is not a number")
+        number = float(value)
+        return int(number) if isinstance(value, int) or (isinstance(value, str) and number.is_integer()) else number
+    if kind in ("text_input", "text_area", "color_picker"):
+        return str(value)
+    if kind == "multiselect":
+        return list(value) if isinstance(value, list | tuple) else [value]
+    return tuple(value) if kind == "select_slider" and isinstance(value, list) else value
+
+
 def press_refusal(button: str, params: dict[str, str], project_root: Path) -> str | None:
     """Why Claude must not press ``button`` now, or None.
 
@@ -834,6 +1168,8 @@ class AssistantTools:
         "bfs_propose_params",
         "bfs_focus_page",
         "bfs_press_button",
+        "bfs_list_widgets",
+        "bfs_set_widgets",
         "bfs_check_setup",
         "bfs_tune_grid",
         "bfs_optimize_preprocessing",
@@ -1235,7 +1571,7 @@ class AssistantTools:
 
     @structured_errors
     def bfs_press_button(
-        self, button: Button, scene: int | None = None, confirm_overwrite: bool = False
+        self, button: Button, scene: int | None = None, confirm_overwrite: bool = False, key: str | None = None
     ) -> dict[str, Any]:
         """Click a button in the user's BFS2 tab, as if they clicked it: the tab opens the button's page (and tab) first, so the user watches the click and its result. Settings the button reads must be saved first with bfs_propose_params; stage runs use the saved settings and show their progress on the page.
         Load Data: load_preview (one scene at the chosen timepoint, Z and channels; scene picks which, 0-based), calculate_crop and calculate_crop_all_scenes (single-file mode), crop_this_file and crop_all_files (file-list mode).
@@ -1246,6 +1582,7 @@ class AssistantTools:
         Classification: compute_feature_curve, train_classifier, evaluate_classifier (cls_* settings, annotated data), predict_cells.
         Tracking: run_tracking / stop_tracking (track_* settings), auto_tune_tracking (estimates from track_masks_folder; read them with bfs_job_status('auto_tuning') and set them with bfs_propose_params), estimate_search_radius, analyze_tracking_refinements.
         Plugins: run_plugins / stop_plugins. Postprocessing: convert_to_omezarr / stop_conversion, generate_manifest, run_all_postprocessing (post_* settings). Visualize: load_visualize_preview.
+        The rest of each page's buttons too: the Scan Project buttons; Load Data's file-table buttons (select/deselect all, validate, crop all, save, save & mark complete), scene select/apply, crop histograms, directory scan, TIFF folder parse/apply/reconfigure/reset voxel; the Constant Rescaling Apply and Save buttons (Denoise tab) and the float-output ones; pipeline presets, step presets, Save Parameters, Save Selection, Refresh Status; tracking's auto-tune and refinement Apply; classification's pool, tag, class and settings buttons; Visualize's export, figure and Napari template/class buttons. Text a button reads (a class name, a tag) is a widget: set it first with bfs_set_widgets, or in one call with its then_press. A button whose key names a channel, file or folder (apply_raw_max_p99 is apply_input_p99_ch<channel>) takes that exact key in key, from bfs_list_widgets. Buttons that save settings themselves (an Apply, a preset, a Save) list what they saved on its page with Undo, or leave it waiting on Home while auto-apply is off. Deleting, publishing, resetting progress and opening desktop windows stay the user's.
         Run buttons that start stages (run_pipeline, run_preprocessing, run_segmentation, run_features, run_tracking, run_plugins, run_all_postprocessing) first pass the same checks as bfs_run_pipeline: no project chosen or a stage that would fail at start is refused with ready=false and the fixes (apply them with bfs_check_setup); a run that would replace a stage's existing outputs (no skip-if-exists setting on, or pipeline_force_rerun) is refused with would_overwrite: ask the user, and press again with confirm_overwrite=True only once they agree.
         Returns status pressed (the click ran; the run continues on the page: follow it with bfs_job_status), not_shown (the page did not draw the button; detail says when it does), failed (e.g. no such scene, or the button is disabled), refused (not pressed, detail says why) or no_tab (no BFS2 tab took it)."""
         if button not in BUTTONS:
@@ -1254,34 +1591,171 @@ class AssistantTools:
             return {"ok": False, "error": "scene applies to load_preview only"}
         if scene is not None and scene < 0:
             return {"ok": False, "error": "scene is 0-based and cannot be negative"}
-        page, key = BUTTONS[button]
+        page, widget_key = BUTTONS[button]
+        widget_key, key_error = _button_key(button, widget_key, key)
+        if key_error is not None:
+            return {"ok": False, "error": key_error}
         refusal = press_refusal(button, self.session.current_params(), self.project_root)
         if refusal is not None:
             return {"ok": False, "button": button, "page": page, "status": "refused", "detail": refusal}
         if (run_refusal := self._run_press_refusal(button, page, confirm_overwrite)) is not None:
             return run_refusal
         press_id = self.session.request_press(
-            page, key, scene=scene, tab=BUTTON_TABS.get(button), hint=BUTTON_SHOWN_WHEN.get(button, "")
+            page,
+            widget_key,
+            scene=scene,
+            tab=BUTTON_TABS.get(button),
+            hint=BUTTON_SHOWN_WHEN.get(button, ""),
+            track_settings=button in SETTINGS_BUTTONS,
         )
+        result = self._wait_for_press(press_id, page, "the button", settings=button in SETTINGS_BUTTONS)
+        return {"ok": result["status"] == "pressed", "button": button, "page": page, "scene": scene, **result}
+
+    def _wait_for_press(self, press_id: str, page: str, what: str, *, settings: bool = False) -> dict[str, Any]:
+        """Wait for the BFS tab to settle a queued press; settle it here when no tab does in time.
+
+        With ``settings`` (a press whose page may save settings), a click is reported once the page
+        said what it saved, or ``SETTINGS_WAIT_SECONDS`` later with a note that it is still saving.
+        """
         deadline = time.monotonic() + PRESS_WAIT_SECONDS
         while (result := self.session.press_result(press_id)) is None and time.monotonic() < deadline:
             time.sleep(0.25)
         if result is None and self.session.withdraw_press(press_id):
             result = {
                 "status": "no_tab",
-                "detail": f"No BFS2 tab picked the click up within {PRESS_WAIT_SECONDS:.0f} s. "
+                "detail": f"No BFS2 tab picked the request up within {PRESS_WAIT_SECONDS:.0f} s. "
                 "Ask the user to open the BFS2 app in a browser tab (not only the Claude window).",
             }
         elif result is None:
-            # A tab took it but has not drawn the button: settle it so the tab cannot click it later.
+            # A tab took it but has not drawn it: settle it so the tab cannot act on it later.
             self.session.finish_press(
                 press_id,
                 "not_shown",
-                f"A BFS2 tab opened the {page} page but did not draw the button within "
-                f"{PRESS_WAIT_SECONDS:.0f} s; it may still be loading the file. Press again once it is shown.",
+                f"A BFS2 tab opened the {page} page but did not draw {what} within "
+                f"{PRESS_WAIT_SECONDS:.0f} s; it may still be loading the file. Try again once it is shown.",
             )
             result = self.session.press_result(press_id) or {"status": "not_shown", "detail": ""}
-        return {"ok": result["status"] == "pressed", "button": button, "page": page, "scene": scene, **result}
+        if settings and result["status"] == "pressed":
+            deadline = time.monotonic() + SETTINGS_WAIT_SECONDS
+            while "settings" not in result and time.monotonic() < deadline:
+                time.sleep(0.25)
+                result = self.session.press_result(press_id) or result
+            if "settings" not in result:
+                return {
+                    **result,
+                    "settings_note": "The page is still working; settings it saves will be listed on its page "
+                    "with Undo (or wait on Home while auto-apply is off).",
+                }
+        return dict(result)
+
+    @structured_errors
+    def bfs_list_widgets(self, page: Page) -> dict[str, Any]:
+        """The widgets on a page that hold screen state rather than a saved setting: which file-list row Load Data inspects (inspect_sel, a 0-based row index), the preview's scene, timepoint, Z and channel boxes, channel and crop pickers, TIFF layout pickers, and the like. Each has its key, kind, label and, once the user's BFS2 tab has drawn the page, its current value. Set them with bfs_set_widgets. The page's buttons Claude can press are listed too (kind button, press_with: the bfs_press_button name), with the real key of one whose key names a channel, file or folder. Saved settings are not listed: change those with bfs_propose_params."""
+        from bfs2.ui.streamlit_app.widget_catalog import find_widget, page_widgets
+
+        catalog = [w for w in page_widgets() if w.page == page]
+        drawn = self.session.page_widgets(page)
+        widgets: list[dict[str, Any]] = []
+        for info in catalog:
+            keys = (
+                [k for k in (drawn or {}) if find_widget(page, k) == info] if info.key.startswith("re:") else [info.key]
+            )
+            for key in keys or [info.key]:
+                entry: dict[str, Any] = {"key": key, "kind": info.kind, "label": info.label}
+                if info.kind == "button":
+                    name = _button_name(page, key)
+                    if name is None:
+                        continue  # the user's to press: deleting, publishing, desktop windows
+                    entry["press_with"] = name
+                    if drawn is not None:
+                        entry["shown"] = key in drawn
+                elif drawn is not None and key in drawn:
+                    entry["value"] = json_safe(drawn[key])
+                elif drawn is not None:
+                    entry["shown"] = False
+                widgets.append(entry)
+        listed = {w["press_with"] for w in widgets if "press_with" in w}
+        # Run and Stop are drawn by ui_kit.run_bar, outside the page's own source.
+        for name, (button_page, registered) in BUTTONS.items():
+            if button_page == page and name not in listed:
+                widgets.append({"key": registered, "kind": "button", "label": None, "press_with": name})
+        note = (
+            "Values are as the user's BFS2 tab last drew this page."
+            if drawn is not None
+            else "The user's BFS2 tab has not drawn this page yet, so no values are known (open it with bfs_focus_page). "
+            "Keys shown as re:... patterns take their real keys from the page once it is drawn."
+        )
+        return {"ok": True, "page": page, "widgets": widgets, "note": note}
+
+    @structured_errors
+    def bfs_set_widgets(
+        self,
+        page: Page,
+        values: dict[str, Any],
+        then_press: Button | None = None,
+        scene: int | None = None,
+        press_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Set widgets on a page in the user's BFS2 tab as the user would (key -> value, keys from bfs_list_widgets), then optionally press one of that page's buttons with them in place (then_press; scene and press_key as scene and key in bfs_press_button). Example: show file-list row 2 in Load Data's preview with values={"inspect_sel": 2}, then_press="load_preview"; step through rows by calling again with the next row. The tab opens the page, sets each value and runs the widget's own on_change, so anything the page does on a change happens. A value must be one of the widget's options (a selectbox's option, not its label) and within its range.
+        Returns status set / pressed, or failed, with widgets: each key's status (set, with shows: what the widget displays when that is not the value itself, such as the file name of an Inspect row; rejected, with the value the page fell back to, after which its previous value is restored; not_shown; disabled). A widget whose change saves settings lists them under settings: applied (each listed on its page with Undo) or needs_approval (auto-apply is off, so they were put back and wait as proposals on Home). Saved settings themselves are changed with bfs_propose_params, not here. Stage Run buttons are pressed with bfs_press_button after the widgets are set."""
+        from bfs2.ui.streamlit_app.widget_catalog import find_widget, page_widgets
+
+        if not values:
+            return {"ok": False, "error": "values is empty: name at least one widget key and its value"}
+        drawn = self.session.page_widgets(page) or {}
+        coerced: dict[str, Any] = {}
+        for key, value in values.items():
+            if key in _REGISTRY:
+                return {"ok": False, "error": f"{key} is a saved setting: change it with bfs_propose_params"}
+            info = find_widget(page, key)
+            if info is not None and info.kind == "button":
+                pressable = _button_name(page, key)
+                how = f"bfs_press_button({pressable!r})" if pressable else "the user (Claude does not press it)"
+                return {"ok": False, "error": f"{key} is a button: it is pressed with {how}, not set"}
+            if info is None:
+                known = sorted(w.key for w in page_widgets() if w.page == page)
+                return {"ok": False, "error": f"No widget {key!r} on the {page} page. Its widgets: {', '.join(known)}"}
+            try:
+                coerced[key] = _widget_value(info.kind, value)
+            except (TypeError, ValueError) as exc:
+                return {"ok": False, "error": f"{key} is a {info.kind}: {exc}"}
+            if (
+                isinstance(drawn.get(key), float)
+                and isinstance(coerced[key], int)
+                and not isinstance(coerced[key], bool)
+            ):
+                coerced[key] = float(coerced[key])  # a float number box refuses an int
+        button_key: str | None = None
+        if then_press is not None:
+            if then_press not in BUTTONS:
+                return {"ok": False, "error": f"Unknown button {then_press!r}. Choose one of: {', '.join(BUTTONS)}"}
+            button_page, button_key = BUTTONS[then_press]
+            button_key, key_error = _button_key(then_press, button_key, press_key)
+            if key_error is not None:
+                return {"ok": False, "error": key_error}
+            if button_page != page:
+                return {"ok": False, "error": f"{then_press} is on the {button_page} page, not {page}"}
+            if self._run_press_stages(then_press, self.session.current_params()) is not None:
+                return {
+                    "ok": False,
+                    "error": f"{then_press} starts a run: set the widgets first, check what they saved, then press "
+                    "it with bfs_press_button (which checks the run can start).",
+                }
+            if (refusal := press_refusal(then_press, self.session.current_params(), self.project_root)) is not None:
+                return {"ok": False, "button": then_press, "page": page, "status": "refused", "detail": refusal}
+        if scene is not None and then_press != "load_preview":
+            return {"ok": False, "error": "scene applies to then_press='load_preview' only"}
+        press_id = self.session.request_press(
+            page,
+            button_key,
+            scene=scene,
+            tab=BUTTON_TABS.get(then_press) if then_press else None,
+            hint=BUTTON_SHOWN_WHEN.get(then_press, "") if then_press else "",
+            values=coerced,
+        )
+        result = self._wait_for_press(press_id, page, "the widgets", settings=True)
+        ok = result["status"] == ("pressed" if then_press else "set")
+        return {"ok": ok, "page": page, "button": then_press, **json_safe(result)}
 
     # ------------------------------------------------------------------ check and optimize
     @structured_errors

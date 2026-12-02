@@ -40,6 +40,10 @@ MAX_APPLIED = 200
 
 STATE_DIRNAME = ".bfs_assistant"
 
+#: Written by the pages as progress bookkeeping ("Save & Mark Complete"), never a setting to list,
+#: undo or hold for approval (:meth:`AssistantSession.record_page_changes`).
+PAGE_BOOKKEEPING_KEYS = frozenset({"stages_completed"})
+
 #: How Claude runs stages, chosen by the user next to the model picker: "app" presses the page
 #: buttons so the run happens where the user watches; "background" may also start its own jobs.
 RUN_MODES = ("app", "background")
@@ -91,7 +95,9 @@ class AssistantSession:
         self._navigation_taken_at = 0
         #: A button click Claude asked for, until a BFS tab takes it, and each click's outcome by id.
         self._press: dict[str, Any] | None = None
-        self._press_results: dict[str, dict[str, str]] = {}
+        self._press_results: dict[str, dict[str, Any]] = {}
+        #: The keyed widgets the BFS tab last drew on each page, with their values, for bfs_list_widgets.
+        self._page_widgets: dict[str, dict[str, Any]] = {}
         self.claude_session_id: str | None = None
         #: Where Claude Code runs once :meth:`relocate` moved the project mid-conversation: the CLI
         #: files its conversations by working folder, so ``--resume`` only finds one from there.
@@ -617,16 +623,21 @@ class AssistantSession:
     def request_press(
         self,
         page: str,
-        key: str,
+        key: str | None,
         *,
         scene: int | None = None,
         tab: tuple[str, str] | None = None,
         hint: str = "",
+        values: dict[str, Any] | None = None,
+        track_settings: bool = False,
     ) -> str:
         """Queue a click on the button with widget ``key``; the BFS tab opens ``page`` to draw it.
 
         ``tab`` is ``(tabs widget key, tab label)`` when the button sits on a tab the page must show;
-        ``hint`` says when the page draws the button, for the not_shown report.
+        ``hint`` says when the page draws the button, for the not_shown report. ``values`` (widget
+        key -> value) are set on the page first, as the user would set them; with ``key`` None
+        nothing is clicked. ``track_settings`` (a button that saves settings itself) and ``values``
+        make the tab list what the page saved (:meth:`record_page_changes`).
         Only the latest request waits: an earlier one still queued is reported as replaced.
         """
         with self._lock:
@@ -634,6 +645,10 @@ class AssistantSession:
                 self._press_results[self._press["id"]] = {"status": "replaced", "detail": "A newer press replaced it."}
             press_id = uuid.uuid4().hex[:12]
             self._press = {"id": press_id, "page": page, "key": key, "scene": scene, "tab": tab, "hint": hint}
+            if values:
+                self._press["values"] = dict(values)
+            if track_settings:
+                self._press["track_settings"] = True
             self._navigation = page
             self.revision += 1
             return press_id
@@ -656,21 +671,115 @@ class AssistantSession:
             self._press = None
             return True
 
-    def finish_press(self, press_id: str, status: str, detail: str = "") -> bool:
-        """Record a press's outcome (``pressed``, ``not_shown``, ``failed``...) unless one is recorded.
+    def finish_press(
+        self,
+        press_id: str,
+        status: str,
+        detail: str = "",
+        *,
+        widgets: dict[str, dict[str, Any]] | None = None,
+        settings: dict[str, list[str]] | None = None,
+    ) -> bool:
+        """Record a press's outcome (``pressed``, ``set``, ``not_shown``, ``failed``...) unless one is recorded.
 
-        The first outcome wins, so a tab's click and Claude's timeout cannot both be reported:
-        False means another outcome came first and this one did not happen.
+        ``widgets`` holds each requested widget's own outcome, ``settings`` what the page saved
+        (:meth:`record_page_changes`). The first outcome wins, so a tab's click and Claude's
+        timeout cannot both be reported: False means another outcome came first and this one did
+        not happen.
         """
         with self._lock:
             if press_id in self._press_results:
                 return False
             self._press_results[press_id] = {"status": status, "detail": detail}
+            if widgets:
+                self._press_results[press_id]["widgets"] = widgets
+            if settings is not None:
+                self._press_results[press_id]["settings"] = settings
             return True
 
-    def press_result(self, press_id: str) -> dict[str, str] | None:
+    def press_result(self, press_id: str) -> dict[str, Any] | None:
         with self._lock:
             return self._press_results.get(press_id)
+
+    def add_press_settings(self, press_id: str, settings: dict[str, list[str]]) -> None:
+        """Add the settings a press's page saved (see :meth:`record_page_changes`) to its outcome,
+        empty lists included: they say the page finished saving."""
+        with self._lock:
+            result = self._press_results.get(press_id)
+            if result is not None:
+                result["settings"] = settings
+
+    def record_page_changes(
+        self,
+        before: dict[str, str],
+        *,
+        stages: dict[str, str],
+        reason: str,
+        since: float,
+        request_id: str | None = None,
+    ) -> dict[str, list[str]]:
+        """List the settings a page saved itself while Claude drove it, like Claude's own changes.
+
+        A widget's ``on_change`` or a button can save settings; those never went through
+        :meth:`propose`. With auto-apply on they are recorded as applied, with Undo. With it off
+        they are put back and become pending proposals, so the user approves them as any other.
+        ``before`` is the saved settings when the press started; a setting Claude itself changed
+        since ``since`` (``propose`` from another thread) is not the page's doing and is left out.
+        """
+        after = self.current_params()
+        with self._lock:
+            recent = {c["name"] for c in self._applied if c["at"] >= since}
+            recent |= {p.name for p in self._proposals if p.created_at >= since}
+            changed = {
+                k: v
+                for k, v in after.items()
+                if before.get(k, "") != v and k not in recent and k not in PAGE_BOOKKEEPING_KEYS
+            }
+            if not changed:
+                return {"applied": [], "needs_approval": []}
+            proposals = [
+                Proposal(
+                    id=uuid.uuid4().hex[:8],
+                    request_id=request_id,
+                    name=name,
+                    stage=stages.get(name, ""),
+                    current=before.get(name, ""),
+                    value=value,
+                    reason=reason,
+                    evidence="saved by the page",
+                )
+                for name, value in changed.items()
+            ]
+            names = sorted(changed)
+            if self.auto_apply:
+                for p in proposals:
+                    p.status = "applied"
+                self._log_changes(proposals, status="applied", by="page")
+                self._record_applied(proposals, before, by="page")
+                outcome = {"applied": names, "needs_approval": []}
+            else:
+                update_params_in_csv(self.params_csv, {n: before.get(n, "") for n in changed}, backup=True)
+                for old in self._proposals:
+                    if old.status == "pending" and old.name in changed:
+                        old.status = "superseded"
+                self._log_changes(proposals, status="pending", by="page")
+                self._proposals = [p for p in [*self._proposals, *proposals] if p.status == "pending"][-200:]
+                outcome = {"applied": [], "needs_approval": names}
+            # The page wrote the CSV (and with auto-apply off, so did this): every BFS tab reloads it.
+            self.params_revision += 1
+            self._changed()
+            return outcome
+
+    def set_page_widgets(self, page: str, values: dict[str, Any]) -> None:
+        """The keyed widgets the BFS tab just drew on ``page`` and their values."""
+        with self._lock:
+            self._page_widgets[page] = dict(values)
+
+    def page_widgets(self, page: str) -> dict[str, Any] | None:
+        """What :meth:`set_page_widgets` last recorded for ``page``; None if the tab never drew it."""
+        with self._lock:
+            values = self._page_widgets.get(page)
+            return None if values is None else dict(values)
 
     # ------------------------------------------------------------------ page view
     def snapshot(self) -> dict[str, Any]:

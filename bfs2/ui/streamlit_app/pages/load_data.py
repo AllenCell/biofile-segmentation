@@ -2222,7 +2222,9 @@ def render_single_file_mode(file_path: str, params: dict):
 
     # Save and complete button at bottom
     st.markdown("---")
-    if st.button("Save & Mark Complete", key="mark_load_complete", type="primary"):
+    if st.button("Save & Mark Complete", key="mark_load_complete", type="primary") or pressed_by_assistant(
+        "mark_load_complete"
+    ):
         from ..params import batch_update_params
         from ..widget_collectors import collect_load_data_widgets
 
@@ -2505,17 +2507,23 @@ def render_scene_selector(meta: dict, params: dict, file_path: str, key_prefix: 
         # Quick actions
         bcol1, bcol2, bcol3 = st.columns(3)
         with bcol1:
-            if st.button("Select All", key=f"{key_prefix}scene_sel_all"):
+            if st.button("Select All", key=f"{key_prefix}scene_sel_all") or pressed_by_assistant(
+                f"{key_prefix}scene_sel_all"
+            ):
                 for idx in range(n_scenes):
                     st.session_state[f"{key_prefix}scene_sel_{idx}"] = True
                 st.rerun()
         with bcol2:
-            if st.button("Deselect All", key=f"{key_prefix}scene_desel_all"):
+            if st.button("Deselect All", key=f"{key_prefix}scene_desel_all") or pressed_by_assistant(
+                f"{key_prefix}scene_desel_all"
+            ):
                 for idx in range(n_scenes):
                     st.session_state[f"{key_prefix}scene_sel_{idx}"] = False
                 st.rerun()
         with bcol3:
-            if st.button("Apply Selection", key=f"{key_prefix}apply_scene_sel"):
+            if st.button("Apply Selection", key=f"{key_prefix}apply_scene_sel") or pressed_by_assistant(
+                f"{key_prefix}apply_scene_sel"
+            ):
                 if not scene_selections:
                     st.error("At least one scene must be selected")
                 else:
@@ -2652,7 +2660,9 @@ def render_scene_selector_csv(df: pd.DataFrame, file_path: str, meta: dict, para
                 st.rerun()
 
         # "Apply to All Files" — batch-applies this file's scene selection to all files
-        if st.button("Apply to All Files", key=f"csv_apply_scene_all_{path_hash}"):
+        if st.button("Apply to All Files", key=f"csv_apply_scene_all_{path_hash}") or pressed_by_assistant(
+            f"csv_apply_scene_all_{path_hash}"
+        ):
             if not scene_selections:
                 st.error("At least one scene must be selected")
             else:
@@ -3200,7 +3210,7 @@ def render_crop_dimensions_table(file_path: str, meta: dict):
     )
 
     # Save CSV button
-    if st.button("Save CSV", key="single_path_save_csv_btn"):
+    if st.button("Save CSV", key="single_path_save_csv_btn") or pressed_by_assistant("single_path_save_csv_btn"):
         project_root = Path(get_state("project_root", "project"))
         paths_csv_dir = project_root / "paths_csv"
         paths_csv_dir.mkdir(parents=True, exist_ok=True)
@@ -4354,7 +4364,7 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
     with hist_col1:
         show_histogram = st.button(
             "Show Histogram", key="show_crop_histogram", help="Generate intensity histogram for the selected channel"
-        )
+        ) or pressed_by_assistant("show_crop_histogram")
 
     # Auto-regenerate when scene changes so ROI image stays in sync
     hist_data = get_state("crop_histogram_data")
@@ -5139,7 +5149,7 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict, selected_
             "Show Histogram",
             key="csv_show_crop_histogram",
             help="Generate intensity histogram for the selected channel",
-        )
+        ) or pressed_by_assistant("csv_show_crop_histogram")
 
     _csv_hist_nuclei_ch, _csv_hist_cell_ch = _resolve_crop_histogram_channels(roi_channel, params, bool(crop_use_lf))
 
@@ -6278,7 +6288,9 @@ def render_tiff_folder_setup(directory: str, params: dict) -> bool:
     if st.session_state.get(applied_key):
         col_r, col_v = st.columns([1, 1])
         with col_r:
-            if st.button("Reconfigure TIFF folder", key=f"tiff_folder_reconfig_{dir_key}"):
+            if st.button("Reconfigure TIFF folder", key=f"tiff_folder_reconfig_{dir_key}") or pressed_by_assistant(
+                f"tiff_folder_reconfig_{dir_key}"
+            ):
                 st.session_state[applied_key] = False
                 clear_file_caches()
                 st.rerun()
@@ -6287,7 +6299,9 @@ def render_tiff_folder_setup(directory: str, params: dict) -> bool:
             # persisted there's no way back to "use autodetected per-file metadata"
             # short of editing params manually. Clearing both keys lets the next
             # render seed from autodetect again.
-            if st.button("Reset voxel to autodetect", key=f"tiff_folder_reset_voxel_{dir_key}"):
+            if st.button("Reset voxel to autodetect", key=f"tiff_folder_reset_voxel_{dir_key}") or pressed_by_assistant(
+                f"tiff_folder_reset_voxel_{dir_key}"
+            ):
                 for key in ("voxel_xy_um", "voxel_z_um"):
                     set_param(key, "")
                     set_param(key + VOXEL_FILE_RECORD_SUFFIX, "")
@@ -6496,7 +6510,7 @@ def render_tiff_folder_setup(directory: str, params: dict) -> bool:
     render_embedded_metadata_table(first_tif, dir_key)
 
     # -- Preview parse --
-    if st.button("Preview parse", key=f"tiff_preview_{dir_key}"):
+    if st.button("Preview parse", key=f"tiff_preview_{dir_key}") or pressed_by_assistant(f"tiff_preview_{dir_key}"):
         from bfs2.io.tiff_folder import scan_tiff_folder
 
         try:
@@ -6517,7 +6531,9 @@ def render_tiff_folder_setup(directory: str, params: dict) -> bool:
         except Exception as exc:  # noqa: BLE001
             st.error(f"Parse preview failed: {exc}")
 
-    if st.button("Apply Configuration", type="primary", key=f"tiff_apply_{dir_key}"):
+    if st.button("Apply Configuration", type="primary", key=f"tiff_apply_{dir_key}") or pressed_by_assistant(
+        f"tiff_apply_{dir_key}"
+    ):
         # Force users to supply pixel sampling — defaults were removed because
         # incorrect values silently corrupt Cellpose anisotropy and tracking
         # z_scale while making the pipeline appear to succeed.
@@ -6563,7 +6579,7 @@ def render_directory_scan_mode(directory: str, params: dict):
     dataset_paths = get_state("dataset_paths")
 
     if cached_dir != directory or dataset_paths is None:
-        if st.button("Scan Directory", key="scan_dir_btn", type="primary"):
+        if st.button("Scan Directory", key="scan_dir_btn", type="primary") or pressed_by_assistant("scan_dir_btn"):
             with st.spinner("Scanning..."):
                 dataset_df = scan_directory_for_files(directory)
                 set_state("dataset_paths", dataset_df)
@@ -6581,7 +6597,7 @@ def render_directory_scan_mode(directory: str, params: dict):
         return
 
     st.success(f"Scanned: {len(dataset_paths)} files")
-    if st.button("Rescan", key="rescan_btn"):
+    if st.button("Rescan", key="rescan_btn") or pressed_by_assistant("rescan_btn"):
         set_state("scanned_directory", None)
         set_state("dataset_paths", None)
         st.rerun()
@@ -6699,7 +6715,9 @@ def render_csv_mode(params: dict):
         )
         if selected_csv != "(Select a file)":
             selected_path = paths_csv_dir / selected_csv
-            if st.button("Load Selected CSV", key="load_selected_csv_btn"):
+            if st.button("Load Selected CSV", key="load_selected_csv_btn") or pressed_by_assistant(
+                "load_selected_csv_btn"
+            ):
                 if _load_file_list_csv_into_state(selected_path, show_feedback=True):
                     st.rerun()
     else:
@@ -6745,21 +6763,21 @@ def render_file_table(df: pd.DataFrame, params: dict):
 
     btn_cols = st.columns([1, 1, 1, 1, 1, 1])
     with btn_cols[0]:
-        if st.button("Select All", key="sel_all"):
+        if st.button("Select All", key="sel_all") or pressed_by_assistant("sel_all"):
             df["selected"] = True
             set_state("dataset_paths", df)
             set_state("_scene_selected_changed_by_table", True)
             _bump_file_table_version()
             st.rerun()
     with btn_cols[1]:
-        if st.button("Deselect All", key="desel_all"):
+        if st.button("Deselect All", key="desel_all") or pressed_by_assistant("desel_all"):
             df["selected"] = False
             set_state("dataset_paths", df)
             set_state("_scene_selected_changed_by_table", True)
             _bump_file_table_version()
             st.rerun()
     with btn_cols[2]:
-        if st.button("Validate", key="validate"):
+        if st.button("Validate", key="validate") or pressed_by_assistant("validate"):
             df["valid"] = df["path"].apply(lambda p: is_url_path(str(p)) or safe_path_exists(str(p)))
             set_state("dataset_paths", df)
             st.rerun()
@@ -6770,7 +6788,7 @@ def render_file_table(df: pd.DataFrame, params: dict):
             key="crop_all_btn",
             disabled=not crop_enabled,
             help="Calculate crop coordinates for all selected files (enable crop first)",
-        ):
+        ) or pressed_by_assistant("crop_all_btn", disabled=not crop_enabled):
             action_params = _sync_load_data_widget_params(save=True)
             # Re-assert CSV mode after batch sync (mirror keys may be stale)
             set_param("input_mode", "CSV File of Paths")
@@ -6782,7 +6800,7 @@ def render_file_table(df: pd.DataFrame, params: dict):
             calculate_crop_for_all_files(action_params)
             st.rerun()
     with btn_cols[4]:
-        if st.button("Save CSV", key="file_table_save_csv_btn"):
+        if st.button("Save CSV", key="file_table_save_csv_btn") or pressed_by_assistant("file_table_save_csv_btn"):
             # Save to {project_root}/paths_csv/ with datetime stamp (use cached project root)
             project_root = Path(get_state("project_root", "project"))
             paths_csv_dir = project_root / "paths_csv"
@@ -7001,7 +7019,7 @@ def render_file_table(df: pd.DataFrame, params: dict):
                     render_image_preview(selected_path, params, meta)
 
     st.markdown("---")
-    if st.button("Save & Mark Complete", key="mark_complete", type="primary"):
+    if st.button("Save & Mark Complete", key="mark_complete", type="primary") or pressed_by_assistant("mark_complete"):
         # Re-sync channel metadata before saving. bio_metadata is one file of a
         # multi-file project, so a 2-D one must not clear the others' Z spacing.
         sync_metadata_to_params(clear_unknown=False)

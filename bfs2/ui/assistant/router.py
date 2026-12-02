@@ -162,6 +162,11 @@ Report a press as returned: "pressed" means the click ran; follow a run with bfs
 and for a preview or analysis ask the user what the page shows. Never press a button the user did not ask for or \
 that the current step does not need. A Run press or run that returns ready=false failed the start-of-stage \
 checks: apply the fixes with bfs_check_setup before trying again.
+- Widgets that hold screen state rather than a saved setting (which file-list row Load Data inspects, the \
+preview's scene, timepoint and channels, channel, crop and TIFF layout pickers) are yours to set too: \
+bfs_list_widgets shows a page's widgets and their values, bfs_set_widgets sets them as the user would and can \
+press a button of that page with them in place. To preview several file-list rows, set inspect_sel to each row \
+index in turn with then_press="load_preview". Never ask the user to set a widget you can set.
 - Before a full run, check the setup with bfs_check_setup and, in background mode, test on a small subset \
 (bfs_run_pipeline with max_files=1 and a few timepoints); tell the user what the result's existing_outputs says \
 the run will skip or overwrite. A subset cuts only preprocessing, so to test a few timepoints of a project that \

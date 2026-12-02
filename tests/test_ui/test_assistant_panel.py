@@ -177,6 +177,16 @@ def test_a_refused_send_is_explained_and_the_prompt_is_kept(setup):
     assert at.text_area(key="assistant_prompt").value == "fail"
 
 
+def test_ctrl_enter_sends_from_home_and_from_the_claude_window(setup):
+    at, _router, csv = setup
+    at.run()
+    assert at.button(key="assistant_send").proto.shortcut == "ctrl+enter"
+    at.query_params["view"] = "claude"
+    at.query_params["project"] = str(csv.parent.parent)
+    at.run()
+    assert at.button(key="assistant_send").proto.shortcut == "ctrl+enter"
+
+
 def test_check_sign_in_reports_the_result(setup):
     at, _router, _csv = setup
     at.run()

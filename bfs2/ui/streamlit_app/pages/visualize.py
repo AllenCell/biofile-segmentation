@@ -732,7 +732,7 @@ def render_napari_tab(params: dict, project_root: Path):
             # U18: network Zarr discovery used to run uncached on every rerun.
             # Cache the (slow, network) scan and give the user an explicit
             # "Rescan" button to bust it when the share contents change.
-            if st.button("Rescan network path", key="viz_zarr_rescan"):
+            if st.button("Rescan network path", key="viz_zarr_rescan") or pressed_by_assistant("viz_zarr_rescan"):
                 _cached_discover_zarr_subdirs.clear()
             try:
                 discovered = _cached_discover_zarr_subdirs(network_root)
@@ -1074,7 +1074,7 @@ def render_napari_tab(params: dict, project_root: Path):
                     label_visibility="collapsed",
                 )
             with col_add2:
-                if st.button("Add", key="viz_add_class"):
+                if st.button("Add", key="viz_add_class") or pressed_by_assistant("viz_add_class"):
                     if new_class_name.strip():
                         if new_class_name.strip() not in st.session_state.viz_custom_class_list:
                             st.session_state.viz_custom_class_list.append(new_class_name.strip())
@@ -1112,7 +1112,7 @@ def render_napari_tab(params: dict, project_root: Path):
         with col_save3:
             st.markdown("")  # Spacer to align button
             st.markdown("")
-            if st.button("Save Template", key="viz_save_template"):
+            if st.button("Save Template", key="viz_save_template") or pressed_by_assistant("viz_save_template"):
                 if class_names:
                     templates_dir = project_root / "annotation_templates"
                     saved_path = save_annotation_template(
@@ -1204,7 +1204,9 @@ def render_napari_tab(params: dict, project_root: Path):
             export_add_timestamp = sm.get("viz_export_add_timestamp")
 
         with col_exp4:
-            if st.button("Export for Training", key="viz_export_annotations"):
+            if st.button("Export for Training", key="viz_export_annotations") or pressed_by_assistant(
+                "viz_export_annotations"
+            ):
                 annotations_dir = project_root / "annotations"
                 annotations = load_annotations_for_export(annotations_dir)
                 if annotations:
@@ -1499,7 +1501,9 @@ def render_export_tab(params: dict, project_root: Path):
     )
     export_name = sm.get("export_name")
 
-    if st.button("Export", type="primary", width="stretch"):
+    if st.button("Export", type="primary", width="stretch", key="viz_export_btn") or pressed_by_assistant(
+        "viz_export_btn"
+    ):
         run_export(export_type, export_format, export_path, export_name, params, project_root)
 
 
@@ -1592,7 +1596,9 @@ def render_figures_tab(params: dict, project_root: Path):
     elif figure_type == "Spatial Distribution":
         render_spatial_figure_options(params)
 
-    if st.button("Generate Figure", type="primary", width="stretch"):
+    if st.button("Generate Figure", type="primary", width="stretch", key="viz_figure_btn") or pressed_by_assistant(
+        "viz_figure_btn"
+    ):
         generate_figure(figure_type, params, project_root)
     else:
         last_figure = st.session_state.get(_FIGURE_STATE_KEY)

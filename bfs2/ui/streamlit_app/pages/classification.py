@@ -66,7 +66,9 @@ def _render_catalog_pool_panel(project_root: Path) -> None:
     with st.expander("Pool runs from feature catalog (cross-run training)", expanded=False):
         if error or catalog is None:
             st.info(error or "Analytics catalog unavailable.")
-            if st.button("Disable catalog pool", key="cls_pool_disable_unavail"):
+            if st.button("Disable catalog pool", key="cls_pool_disable_unavail") or pressed_by_assistant(
+                "cls_pool_disable_unavail"
+            ):
                 set_state("cls_features_pool_active", False)
                 set_state("cls_selected_runs", [])
             return
@@ -123,12 +125,16 @@ def _render_catalog_pool_panel(project_root: Path) -> None:
 
         col_a, col_b, col_c = st.columns(3)
         with col_a:
-            do_pool = st.button("Build pooled training set", key="cls_pool_build")
+            do_pool = st.button("Build pooled training set", key="cls_pool_build") or pressed_by_assistant(
+                "cls_pool_build"
+            )
         with col_b:
             save_tag = st.text_input("Save selection as tag", key="cls_pool_save_tag")
-            apply_tag = st.button("Apply tag", key="cls_pool_apply_tag")
+            apply_tag = st.button("Apply tag", key="cls_pool_apply_tag") or pressed_by_assistant("cls_pool_apply_tag")
         with col_c:
-            if st.button("Disable pool", key="cls_pool_disable") and get_state("cls_features_pool_active", False):
+            if (
+                st.button("Disable pool", key="cls_pool_disable") or pressed_by_assistant("cls_pool_disable")
+            ) and get_state("cls_features_pool_active", False):
                 set_state("cls_features_pool_active", False)
                 set_state("cls_features_path", None)
                 st.success("Pool disabled; falling back to single-file selection.")
@@ -593,7 +599,9 @@ def render_classification_page():
     if not is_stage_completed("features") and not has_features:
         st.warning("Please run feature extraction first (Features tab). Classification requires extracted features.")
 
-        if st.button("Scan Project for Existing Data", key="scan_project_cls"):
+        if st.button("Scan Project for Existing Data", key="scan_project_cls") or pressed_by_assistant(
+            "scan_project_cls"
+        ):
             restore_completed_stages_from_disk(project_root)
             st.rerun()
     elif has_features and not is_stage_completed("features"):
@@ -929,7 +937,7 @@ def _render_pool_result(result: dict, manifest, project_root: Path, measure_only
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     default_name = f"pooled_classifier_{timestamp}.pkl"
     name = st.text_input("Save pooled model as", value=default_name, key="cls_pool_model_name")
-    if st.button("Save pooled model", key="cls_pool_save"):
+    if st.button("Save pooled model", key="cls_pool_save") or pressed_by_assistant("cls_pool_save"):
         # `name` is free text. "../../x.pkl" or an absolute path would escape
         # models_dir and write a pickle wherever it pointed, so the name must be
         # a bare .pkl filename with no directory part at all.
@@ -1043,7 +1051,7 @@ def render_annotation_template_tab(params: dict, project_root: Path):
                 label_visibility="collapsed",
             )
         with col_add2:
-            if st.button("Add", key="cls_add_class"):
+            if st.button("Add", key="cls_add_class") or pressed_by_assistant("cls_add_class"):
                 if new_class_name.strip():
                     if new_class_name.strip() not in st.session_state.cls_custom_class_list:
                         st.session_state.cls_custom_class_list.append(new_class_name.strip())
@@ -1641,7 +1649,9 @@ def render_training_data_tab(params: dict, project_root: Path):
         # because Streamlit executes code inside `st.expander(...)` even
         # when the expander is collapsed, making unrelated toggles on the
         # page (e.g. Template Source) re-read the entire features file.
-        if st.button("Show / Hide Sample Data", key="cls_toggle_sample_data"):
+        if st.button("Show / Hide Sample Data", key="cls_toggle_sample_data") or pressed_by_assistant(
+            "cls_toggle_sample_data"
+        ):
             set_state("cls_sample_data_visible", not bool(get_state("cls_sample_data_visible", False)))
         if bool(get_state("cls_sample_data_visible", False)):
             try:
@@ -2166,7 +2176,7 @@ def render_model_management_tab(params: dict, project_root: Path):
 
     # Save classification settings
     st.divider()
-    if st.button("Save Classification Settings", key="cls_save_settings"):
+    if st.button("Save Classification Settings", key="cls_save_settings") or pressed_by_assistant("cls_save_settings"):
         cls_settings = {
             # Training settings
             "cls_model_type": get_param(params, "cls_model_type", "random_forest"),

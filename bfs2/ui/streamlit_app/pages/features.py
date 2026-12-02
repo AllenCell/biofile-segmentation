@@ -17,6 +17,7 @@ from bfs2.types import FeatureRequest
 from bfs2.utils.channel_naming import CHANNEL_REGEX_LAST_RE, parse_channel_index
 from bfs2.utils.gpu_scheduler import detect_gpus as _detect_gpus
 
+from ..assistant_panel import pressed_by_assistant
 from ..background_jobs import JobState
 from ..params import get_param, get_params, set_param
 from ..perf_helpers import dir_mtime_token, scan_channel_indices
@@ -514,7 +515,9 @@ def render_features_page():
         can_run = False
 
         # Provide button to scan for existing data
-        if st.button("Scan Project for Existing Data", key="scan_project_feat"):
+        if st.button("Scan Project for Existing Data", key="scan_project_feat") or pressed_by_assistant(
+            "scan_project_feat"
+        ):
             restore_completed_stages_from_disk(project_root)
             st.rerun()
     elif has_segmentation and not seg_complete:

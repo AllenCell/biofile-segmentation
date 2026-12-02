@@ -111,11 +111,15 @@ def test_displayed_histograms_take_the_page_theme_but_saved_plots_do_not():
     calls = [c for b in BUILDERS for c in _calls(b) if isinstance(c.func, ast.Name)]
 
     assert len(calls) == 6
+
+    def is_button_click(test: ast.expr) -> bool:
+        """``st.button(...)``, or ``st.button(...) or pressed_by_assistant(...)`` (Claude can press Save too)."""
+        if isinstance(test, ast.BoolOp):
+            return any(is_button_click(v) for v in test.values)
+        return isinstance(test, ast.Call) and _callee(test) == "button"
+
     for call in calls:
-        in_save_branch = any(
-            isinstance(a, ast.If) and isinstance(a.test, ast.Call) and _callee(a.test) == "button"
-            for a in _ancestors(call)
-        )
+        in_save_branch = any(isinstance(a, ast.If) and is_button_click(a.test) for a in _ancestors(call))
         theme = _keyword(call, "theme")
         if in_save_branch:
             assert theme is None, f"line {call.lineno}: a saved plot must keep the legacy look"
