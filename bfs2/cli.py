@@ -3491,11 +3491,11 @@ class BFS2CLI:
         project_path: Path,
         output_dir_name: str = "ZarrOut",
         xy_chunk: int = 1024,
-        z_chunk: int = 64,
+        z_chunk: int = 8,
         clevel: int = 1,
         threads: int = 8,
         workers: int = 4,
-        zarr_format: int = 2,
+        zarr_format: int | None = None,
         voxel_xy_um: float | None = None,
         voxel_z_um: float | None = None,
         network_base: str = "",
@@ -3517,7 +3517,7 @@ class BFS2CLI:
         nvcomp_devices: str | None = None,
         prefetch_readers: int = 4,
         gpu_batch_size: int = 8,
-        chunk_mode: str = "fixed",
+        chunk_mode: str = "auto",
         layer_name_components: list[str] | None = None,
         # --- Network copy filtering ---
         selected_zarr_dirs: list[str] | None = None,
@@ -3543,7 +3543,7 @@ class BFS2CLI:
                 f"Invalid pyramid_levels={pyramid_levels}. "
                 "Use 0 to disable, -1 for auto, or a positive integer for explicit level count."
             )
-        if enable_sharding and zarr_format != 3:
+        if enable_sharding and zarr_format not in (None, 3):
             raise ValueError(
                 f"Chunk sharding requires zarr_format=3, but zarr_format={zarr_format} was specified. "
                 "Set zarr_format=3 or disable sharding with enable_sharding=False."
@@ -4063,11 +4063,11 @@ class BFS2CLI:
         project_dir: str,
         output_dir_name: str = "ZarrOut",
         xy_chunk: int = 1024,
-        z_chunk: int = 64,
+        z_chunk: int = 8,
         clevel: int = 1,
         threads: int = 8,
         workers: int = 4,
-        zarr_format: int = 2,
+        zarr_format: int | None = None,
         network_base: str = "",
         copy_workers: int = 8,
         manifest_format: str = "yaml",
@@ -4090,7 +4090,8 @@ class BFS2CLI:
             clevel: Compression level 0-5 (default: 1)
             threads: Threads per worker (default: 8)
             workers: Parallel workers (default: 4)
-            zarr_format: Zarr format version 2 or 3 (default: 2)
+            zarr_format: Zarr format version 2 or 3; unset picks v3 when the
+                zstd strip pass-through applies, else v2 (default: unset)
             network_base: Network path for copy (empty = skip)
             copy_workers: Threads for network copy (default: 8)
             manifest_format: Manifest format yaml or csv (default: yaml)
@@ -4854,6 +4855,19 @@ class BFS2CLI:
                 return int(float(raw))
             except Exception as exc:
                 raise ValueError(f"Invalid integer value for {', '.join(keys)}: {raw!r}") from exc
+
+        def zarr_format_param(*keys: str) -> int | None:
+            """``auto`` (the default) means "let the converter pick"; 2 and 3 pin the format."""
+            raw = str(_raw_param(*keys) or "").strip().lower()
+            if raw in ("", "auto", "none"):
+                return 2  # historical default; v3 sharding is opt-in
+            try:
+                value = float(raw)
+            except Exception as exc:
+                raise ValueError(f"Invalid zarr_format for {', '.join(keys)}: {raw!r} (use auto, 2 or 3)") from exc
+            if not value.is_integer() or int(value) not in (2, 3):
+                raise ValueError(f"Invalid zarr_format for {', '.join(keys)}: {raw!r} (use auto, 2 or 3)")
+            return int(value)
 
         def optional_param_int(*keys: str, default: int | None = None) -> int | None:
             raw = _raw_param(*keys)
@@ -6132,7 +6146,7 @@ class BFS2CLI:
             _compression_backend = optional_param("post_compression_backend", default="blosc") or "blosc"
             _nvcomp_devices = optional_param("post_nvcomp_devices", default="", allow_empty=True) or None
             _prefetch_readers = optional_param_int("post_prefetch_readers", default=4) or 4
-            _chunk_mode = optional_param("post_chunk_mode", default="fixed") or "fixed"
+            _chunk_mode = optional_param("post_chunk_mode", default="auto") or "auto"
             _layer_components_raw = (
                 optional_param("post_layer_name_components", default="Subfolder|Position") or "Subfolder|Position"
             )
@@ -6163,7 +6177,7 @@ class BFS2CLI:
                 "clevel": require_param_int("post_clevel"),
                 "threads": require_param_int("post_threads"),
                 "workers": require_param_int("post_workers"),
-                "zarr_format": require_param_int("post_zarr_format"),
+                "zarr_format": zarr_format_param("post_zarr_format"),
                 "voxel_xy_um": optional_param_float("voxel_xy_um"),
                 "voxel_z_um": optional_param_float("voxel_z_um"),
                 "copy_workers": require_param_int("post_copy_workers"),
@@ -6191,7 +6205,7 @@ class BFS2CLI:
                 clevel=require_param_int("post_clevel"),
                 threads=require_param_int("post_threads"),
                 workers=require_param_int("post_workers"),
-                zarr_format=require_param_int("post_zarr_format"),
+                zarr_format=zarr_format_param("post_zarr_format"),
                 voxel_xy_um=optional_param_float("voxel_xy_um"),
                 voxel_z_um=optional_param_float("voxel_z_um"),
                 network_base=require_param("post_network_base", allow_empty=True),

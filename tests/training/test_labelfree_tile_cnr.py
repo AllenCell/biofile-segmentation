@@ -10,12 +10,12 @@ import pytest
 
 from bfs2.training.labelfree_tile_cnr import (
     TILE_CNR_CSV_COLUMNS,
+    TileCnrRow,
     filter_tiles,
     plane_signal_stats,
     tile_cnr_flags,
     tile_local_cnr,
     tile_local_cnr_batch,
-    TileCnrRow,
     write_tile_cnr_csv,
 )
 

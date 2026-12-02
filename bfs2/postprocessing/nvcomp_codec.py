@@ -70,21 +70,19 @@ def _as_uint8_view(buf: Any) -> Any:
 
 
 def decode_zstd_strips_on_gpu(
-    payload: np.ndarray,
-    sizes: Sequence[int],
+    frames: Sequence[Any],
     shape: tuple[int, ...],
     source_dtype: np.dtype,
     target_dtype: np.dtype,
     device_id: int,
 ) -> Any:
-    """Decode a TIFF's packed zstd strips on *device_id* into a device volume of *target_dtype*.
+    """Decode a TIFF's zstd strips on *device_id* into a device volume of *target_dtype*.
 
-    *payload* holds the strips back to back and *sizes* delimits them. One
-    host->device copy of the compressed bytes (a 1.22 GB file for a 1.75 GB
-    stack), one batch decode -- 6,972 strips at 12.85 GB/s measured -- and the
-    dtype conversion on the device, so the uncompressed volume never crosses
-    PCIe upward and never touches the CPU. Returns a C-contiguous device array
-    of *shape* that encode_batch_on_gpu takes as-is.
+    *frames* are the individual compressed strips. They are uploaded in one
+    copy, batch-decoded -- 6,972 strips at 12.85 GB/s measured -- and converted
+    on the device, so the uncompressed volume never crosses PCIe upward and
+    never touches the CPU. Returns a C-contiguous device array of *shape* that
+    encode_batch_on_gpu takes as-is.
     """
     cupy = _get_cupy()
     if cupy is None:
@@ -92,7 +90,13 @@ def decode_zstd_strips_on_gpu(
     _set_cuda_device(device_id)
     codec = get_nvcomp_codec(device_id, 1 << 22)
     with cupy.cuda.Device(device_id) as device:
-        packed = cupy.asarray(payload)
+        sizes = [len(frame) for frame in frames]
+        packed_host = _staging_buffer(None, sum(sizes))
+        offset = 0
+        for frame, size in zip(frames, sizes, strict=True):
+            packed_host[offset : offset + size] = np.frombuffer(memoryview(frame), dtype=np.uint8)
+            offset += size
+        packed = cupy.asarray(packed_host)
         views = []
         offset = 0
         for size in sizes:
@@ -188,12 +192,35 @@ def _get_cupy() -> Any:
 NVCOMP_PINNED_MIN_BATCHES = 10
 
 
+def _single_frame_capacity(uncomp_chunk_size: int) -> int:
+    """Largest input nvCOMP can still encode as ONE frame at this chunk size.
+
+    ``_split_for_nvcomp`` aligns segments down to ``uncomp_chunk_size``, so the
+    usable limit is below ``NVCOMP_MAX_INPUT_BYTES``; a source over it would be
+    split into several frames, which is exactly what single_frame forbids.
+    """
+    step = max(1, int(uncomp_chunk_size))
+    return (NVCOMP_MAX_INPUT_BYTES // step) * step or NVCOMP_MAX_INPUT_BYTES
+
+
+def _segment_for(single_frame: bool) -> int | None:
+    """Segment size for the encoders: None keeps the throughput default.
+
+    Segmenting a chunk into 4 MiB pieces is 2.3x faster on the GPU but makes
+    the chunk a CONCATENATION of zstd frames, which only numcodecs >= 0.16.4
+    decodes (the zstandard binding silently returns the first frame). A chunk
+    written straight to its key must therefore be one frame.
+    """
+    return NVCOMP_MAX_INPUT_BYTES if single_frame else None
+
+
 def _encode_staged(
     codec: Any,
     sources: list[np.ndarray],
     device_id: int,
     uncomp_chunk_size: int,
     stage_pinned: bool = True,
+    segment_bytes: int | None = None,
 ) -> tuple[list[np.ndarray], int]:
     """Batch-compress *sources*; stage each source's frames back-to-back in host memory.
 
@@ -225,7 +252,7 @@ def _encode_staged(
             counts: list[int] = []
             views: list[Any] = []
             for device_src in device_sources:
-                parts = _split_for_nvcomp(device_src, uncomp_chunk_size)
+                parts = _split_for_nvcomp(device_src, uncomp_chunk_size, segment_bytes)
                 counts.append(len(parts))
                 views.extend(parts)
             encoded = codec.encode(nvcomp.as_arrays(views))
@@ -257,7 +284,7 @@ def _encode_staged(
     counts = []
     segments: list[np.ndarray] = []
     for src in sources:
-        parts = _split_for_nvcomp(src, uncomp_chunk_size)
+        parts = _split_for_nvcomp(src, uncomp_chunk_size, segment_bytes)
         counts.append(len(parts))
         segments.extend(parts)
     encoded = codec.encode([nvcomp.as_array(seg).cuda() for seg in segments])
@@ -437,6 +464,7 @@ def encode_on_gpu(
     level: int = 1,
     uncomp_chunk_size: int = 1 << 22,
     stage_pinned: bool = True,
+    single_frame: bool = False,
 ) -> memoryview | bytes:
     """Encode a single buffer using nvCOMP GPU Zstd.
 
@@ -458,7 +486,13 @@ def encode_on_gpu(
         # The buffer goes to the GPU in pieces; the concatenated zstd frames
         # decode as one stream (numcodecs.Zstd, and therefore zarr v2 and v3,
         # read across frames).
-        payloads, _n = _encode_staged(codec, [src], device_id, uncomp_chunk_size, stage_pinned)
+        if single_frame and int(src.size) > _single_frame_capacity(uncomp_chunk_size):
+            # nvCOMP cannot emit one frame past its input limit; CPU zstd can,
+            # at any size, and a portable chunk matters more than the speed.
+            return _cpu_zstd(src, level)
+        payloads, _n = _encode_staged(
+            codec, [src], device_id, uncomp_chunk_size, stage_pinned, _segment_for(single_frame)
+        )
         result: memoryview | bytes = memoryview(payloads[0])
         elapsed = _time.perf_counter() - t0
 
@@ -495,6 +529,7 @@ def encode_batch_on_gpu(
     level: int = 1,
     uncomp_chunk_size: int = 1 << 22,
     stage_pinned: bool = True,
+    single_frame: bool = False,
 ) -> list[memoryview | bytes]:
     """Batch-compress multiple buffers in a single GPU kernel launch.
 
@@ -517,11 +552,37 @@ def encode_batch_on_gpu(
 
     t0 = _time.perf_counter()
     sources = [_as_uint8_view(b) for b in buffers]
+    if single_frame:
+        capacity = _single_frame_capacity(uncomp_chunk_size)
+        oversized = [i for i, src in enumerate(sources) if int(src.size) > capacity]
+        if oversized:
+            # These cannot come back as one frame from nvCOMP at any batch
+            # size, and a multi-frame chunk is unreadable by numcodecs < 0.16.4.
+            logger.info(
+                "single-frame encode: %d of %d buffers exceed nvCOMP's %d-byte one-frame limit; "
+                "compressing those on the CPU",
+                len(oversized),
+                len(sources),
+                capacity,
+            )
+            out: list[memoryview | bytes | None] = [None] * len(sources)
+            for i in oversized:
+                out[i] = _cpu_zstd(sources[i], level)
+            rest = [i for i in range(len(sources)) if out[i] is None]
+            if rest:
+                encoded = encode_batch_on_gpu(
+                    [buffers[i] for i in rest], device_id, level, uncomp_chunk_size, stage_pinned, True
+                )
+                for i, blob in zip(rest, encoded, strict=True):
+                    out[i] = blob
+            return [blob for blob in out if blob is not None]
     t_upload = _time.perf_counter()
 
     try:
         # Single batch encode — one kernel launch for every segment of every buffer
-        payloads, n_segments = _encode_staged(codec, sources, device_id, uncomp_chunk_size, stage_pinned)
+        payloads, n_segments = _encode_staged(
+            codec, sources, device_id, uncomp_chunk_size, stage_pinned, _segment_for(single_frame)
+        )
         t_enc = _time.perf_counter()
         results: list[memoryview | bytes] = [memoryview(payload) for payload in payloads]
         t_download = _time.perf_counter()
@@ -560,7 +621,7 @@ def encode_batch_on_gpu(
     # device buffer of the failed batch: an 8-volume batch that OOMed left
     # 28 GB "allocated so far" and the one-by-one retry OOMed as well.
     _release_device_memory(device_id)
-    return [encode_on_gpu(buf, device_id, level, uncomp_chunk_size, stage_pinned) for buf in buffers]
+    return [encode_on_gpu(buf, device_id, level, uncomp_chunk_size, stage_pinned, single_frame) for buf in buffers]
 
 
 class NvcompZstdCompat(numcodecs.Zstd):

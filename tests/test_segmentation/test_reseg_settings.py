@@ -10,7 +10,7 @@ import importlib.util
 
 import pytest
 
-from bfs2.segmentation.reseg_settings import RoleSettings, ResegSettings, reseg_availability
+from bfs2.segmentation.reseg_settings import ResegSettings, RoleSettings, reseg_availability
 
 
 @pytest.mark.unit

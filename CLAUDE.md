@@ -648,6 +648,54 @@ as a *warning*: output stays correct, it just silently runs on the CPU.
   fails with error 87 -- the first A/B "showed no gain" because every file fell back to the
   buffered path and the harness had WARNING filtered out; (d) `typeperf`'s header line
   contains `(PDH-CSV 4.0)`, so a `"PDH" not in line` filter drops it.
+- **Chunk shape decides READ speed, and one chunk per volume is the worst choice.** A reader
+  turns each zarr chunk into one dask task, so the "compressed fast path" layout -- chunks forced
+  to the full spatial extent so the direct writer can put one buffer at one key -- gives ONE task
+  per timepoint and no parallelism at all. Measured through `napari-ome-zarr` on a real 1.75 GB
+  lattice volume, reading one full-resolution timepoint:
+
+      chunk 0.26 MB (a TIFF strip)   13944 tasks    123 MB/s
+      chunk 1.8 MB                    1992 tasks    554 MB/s
+      chunk 3.5 MB                     996 tasks   1069 MB/s
+      chunk 7.0 MB                     498 tasks   1803 MB/s
+      chunk  14 MB                     249 tasks   2147 MB/s   <- the default (target 16 MB)
+      chunk  21 MB                     166 tasks   2232 MB/s
+      chunk  28 MB                     124 tasks   2224 MB/s
+      chunk 1750 MB (one volume)         2 tasks    219 MB/s   <- the old default
+
+  (median of 8 interleaved passes through napari's own slicing context; the single-pass numbers
+  in an earlier revision of this note were within run-to-run noise of each other below 14 MB.)
+
+  The knee is 7-14 MB either way; sharding costs ~10-20% of read against plain chunks and buys
+  one file per volume instead of hundreds. `chunk_mode="auto"` targets 16 MB and is the default;
+  `nvme` still asks for the whole-volume layout. End to end on 8 real stacks: auto chunks write
+  770 MB/s and read 2147, the whole-volume layout writes 180 and reads 463 -- the fine chunking
+  is faster on BOTH sides, because zarr's multi-threaded zstd codec (what `blosc` resolves to
+  when `zstandard` is installed) beats one giant GPU encode per volume.
+- **Per-chunk GPU compression is a trap at these sizes.** `NvcompZstdCompat` re-uploads per chunk:
+  0.14 GB/s at 7 MB chunks and 0.44 at 28 MB, against 1.28-1.38 GB/s for the multi-threaded CPU
+  zstd codec. The GPU only wins when it gets a whole 1.75 GB volume in one call (~2.3 GB/s), which
+  is exactly the layout that reads slowest. Chunked output belongs on the CPU codec.
+- **A chunk of concatenated zstd frames is NOT portable.** `numcodecs` **0.16.5** reads it;
+  **0.15.1** raises `Zstd decompression error: Destination buffer is too small`, and the
+  `zstandard` binding returns **only the first frame with no error at all** -- silently truncated
+  data. BFS2 pins `numcodecs>=0.16.4` so its own env was fine, which is why every test passed
+  while a napari conda env at 0.15.1 could not open a single store. Anything written straight to
+  a chunk key therefore asks the encoder for `single_frame=True`, which skips the 4 MiB
+  segmentation (2.3 GB/s -> 1.0 GB/s on an idle GPU) and falls back to CPU zstd past nvCOMP's
+  2 GiB input limit. Verify a store with the READER THE USER HAS: every round-trip test passed
+  against `zarr.open_array` in BFS2's own environment while the published data was unreadable
+  everywhere else.
+- **A zstd TIFF's strips can be passed through verbatim as v3 shard inner chunks -- and it is not
+  worth it.** Each strip is its own zstd frame, so a shard whose inner chunk IS a strip can be
+  the file's bytes plus a 16-byte-per-chunk index: 2.9 GB/s to write against ~1.0. But a strip is
+  0.26 MB, which is the slowest layout in the table above (123 MB/s), and `rowsperstrip` rarely
+  divides the plane height (the real stacks are 917 rows in strips of 136), so each page's short
+  last strip has to be decoded, zero-padded and re-encoded because zarr stores an edge inner
+  chunk FULL. Built, measured, and removed. If it is ever revived: `array.chunks` is the INNER
+  chunk of a sharded array and `array.shards` is the shard; the index is (offset, nbytes) uint64
+  pairs in C order plus a crc32c, at the end, and the payload order inside a shard is arbitrary
+  (zarr writes morton order), which is what lets the index point at strips where they already lie.
 - **Check `nvidia-smi` BEFORE EVERY multi-GPU measurement, not once per session.** A
   `bfs train_labelfree --gpu-device 1` job sat at 98% util and its 300 W cap on GPU 1 for most
   of a session in which every dual-GPU number was taken; two early spot checks had caught it

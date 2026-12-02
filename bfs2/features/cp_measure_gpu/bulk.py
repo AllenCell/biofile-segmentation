@@ -39,11 +39,13 @@ def get_core_measurements_gpu(use_gpu: bool | None = None) -> dict[str, Callable
     if use_gpu is False or not GPU_AVAILABLE:
         if use_gpu is True and not GPU_AVAILABLE:
             import warnings
+
             warnings.warn(
                 "GPU requested but not available, falling back to CPU",
                 stacklevel=2,
             )
         from cp_measure.bulk import get_core_measurements
+
         return get_core_measurements()
 
     return {
@@ -85,11 +87,13 @@ def get_correlation_measurements_gpu(use_gpu: bool | None = None) -> dict[str, C
     if use_gpu is False or not GPU_AVAILABLE:
         if use_gpu is True and not GPU_AVAILABLE:
             import warnings
+
             warnings.warn(
                 "GPU requested but not available, falling back to CPU",
                 stacklevel=2,
             )
         from cp_measure.bulk import get_correlation_measurements
+
         return get_correlation_measurements()
 
     return {
@@ -125,11 +129,13 @@ def get_multimask_measurements_gpu(use_gpu: bool | None = None) -> dict[str, Cal
     if use_gpu is False or not GPU_AVAILABLE:
         if use_gpu is True and not GPU_AVAILABLE:
             import warnings
+
             warnings.warn(
                 "GPU requested but not available, falling back to CPU",
                 stacklevel=2,
             )
         from cp_measure.bulk import get_multimask_measurements
+
         return get_multimask_measurements()
 
     return {

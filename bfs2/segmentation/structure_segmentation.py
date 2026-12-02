@@ -24,7 +24,6 @@ from bfs2.utils.channel_naming import parse_channel_index
 logger = logging.getLogger(__name__)
 
 
-
 def structure_mask_filename(input_stem: str, method: str) -> str:
     """Build a structure-mask filename following the BFS segmentation convention.
 

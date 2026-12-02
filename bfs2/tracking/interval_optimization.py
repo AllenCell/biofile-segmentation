@@ -22,7 +22,7 @@ def evaluate_time_intervals(
     base_interval_minutes: float = 1.0,
     max_skip: int = 5,
     quality_threshold: float = 0.95,
-    progress_callback: Callable | None = None
+    progress_callback: Callable | None = None,
 ) -> dict:
     """Evaluate tracking quality across different time sampling intervals.
 
@@ -97,7 +97,7 @@ def evaluate_time_intervals(
             progress_callback(skip, total_evaluations, f"Evaluating skip={skip}")
 
         # Subsample file list
-        subsampled_files = mask_files[::skip + 1] if skip > 0 else mask_files
+        subsampled_files = mask_files[:: skip + 1] if skip > 0 else mask_files
 
         if len(subsampled_files) < 2:
             logger.warning(f"Skip={skip}: Only {len(subsampled_files)} frames, skipping")
@@ -107,19 +107,16 @@ def evaluate_time_intervals(
 
         # Run tracking on subsampled data
         try:
-            metrics = _evaluate_single_skip(
-                mask_files=subsampled_files,
-                tracker_factory=tracker_factory
-            )
+            metrics = _evaluate_single_skip(mask_files=subsampled_files, tracker_factory=tracker_factory)
 
             # Compute effective interval
             effective_interval_min = base_interval_minutes * (skip + 1)
 
             result = {
-                'skip': skip,
-                'effective_interval_min': effective_interval_min,
-                'num_frames': len(subsampled_files),
-                **metrics
+                "skip": skip,
+                "effective_interval_min": effective_interval_min,
+                "num_frames": len(subsampled_files),
+                **metrics,
             }
             results.append(result)
 
@@ -139,19 +136,18 @@ def evaluate_time_intervals(
     # Find optimal skip
     optimal_skip = 0
     for r in results:
-        if (r['continuity'] >= quality_threshold and
-            r['linked_fraction'] >= quality_threshold):
-            if r['skip'] >= optimal_skip:
-                optimal_skip = r['skip']
+        if r["continuity"] >= quality_threshold and r["linked_fraction"] >= quality_threshold:
+            if r["skip"] >= optimal_skip:
+                optimal_skip = r["skip"]
 
     optimal_interval_minutes = base_interval_minutes * (optimal_skip + 1)
 
     # Save results
-    csv_path = output_dir / 'interval_evaluation.csv'
+    csv_path = output_dir / "interval_evaluation.csv"
     _save_results_csv(results, csv_path, quality_threshold)
 
     # Generate plot if matplotlib available
-    plot_path = output_dir / 'interval_evaluation.png'
+    plot_path = output_dir / "interval_evaluation.png"
     try:
         _generate_plot(results, plot_path, quality_threshold)
     except Exception as e:
@@ -164,18 +160,15 @@ def evaluate_time_intervals(
     )
 
     return {
-        'results': results,
-        'optimal_skip': optimal_skip,
-        'optimal_interval_minutes': optimal_interval_minutes,
-        'csv_path': str(csv_path),
-        'plot_path': str(plot_path) if plot_path else None,
+        "results": results,
+        "optimal_skip": optimal_skip,
+        "optimal_interval_minutes": optimal_interval_minutes,
+        "csv_path": str(csv_path),
+        "plot_path": str(plot_path) if plot_path else None,
     }
 
 
-def _evaluate_single_skip(
-    mask_files: list[Path],
-    tracker_factory: Callable
-) -> dict:
+def _evaluate_single_skip(mask_files: list[Path], tracker_factory: Callable) -> dict:
     """Evaluate tracking quality for a single skip configuration.
 
     Parameters
@@ -225,13 +218,13 @@ def _evaluate_single_skip(
     fraction_long_tracks = num_long_tracks / len(all_track_lengths) if all_track_lengths else 0.0
 
     return {
-        'continuity': stats.get('continuity', 0.0),
-        'linked_fraction': stats.get('linked_fraction', 0.0),
-        'fraction_long_tracks': fraction_long_tracks,
-        'avg_track_length': stats.get('avg_track_length', 0.0),
-        'median_track_length': stats.get('median_track_length', 0.0),
-        'total_tracks': stats.get('total_tracks', 0),
-        'total_nuclei': stats.get('total_nuclei', 0),
+        "continuity": stats.get("continuity", 0.0),
+        "linked_fraction": stats.get("linked_fraction", 0.0),
+        "fraction_long_tracks": fraction_long_tracks,
+        "avg_track_length": stats.get("avg_track_length", 0.0),
+        "median_track_length": stats.get("median_track_length", 0.0),
+        "total_tracks": stats.get("total_tracks", 0),
+        "total_nuclei": stats.get("total_nuclei", 0),
     }
 
 
@@ -242,20 +235,20 @@ def _save_results_csv(results: list[dict], csv_path: Path, quality_threshold: fl
 
         # Metric definitions
         definitions = [
-            {'metric': 'skip', 'definition': 'Frame skip factor. 0=every frame; 1=every other frame'},
-            {'metric': 'effective_interval_min', 'definition': 'Physical interval (min) = base × (skip+1)'},
-            {'metric': 'continuity', 'definition': 'Fraction of possible links realized between adjacent frames'},
-            {'metric': 'linked_fraction', 'definition': 'Fraction of nuclei in tracks with length ≥ 2'},
-            {'metric': 'fraction_long_tracks', 'definition': 'Fraction of tracks spanning ≥80% of frames'},
-            {'metric': 'avg_track_length', 'definition': 'Mean track length (frames)'},
-            {'metric': 'median_track_length', 'definition': 'Median track length (frames)'},
-            {'metric': 'num_frames', 'definition': 'Number of frames processed at this skip'},
-            {'metric': 'quality_threshold', 'definition': f'{quality_threshold} (configured threshold)'},
+            {"metric": "skip", "definition": "Frame skip factor. 0=every frame; 1=every other frame"},
+            {"metric": "effective_interval_min", "definition": "Physical interval (min) = base × (skip+1)"},
+            {"metric": "continuity", "definition": "Fraction of possible links realized between adjacent frames"},
+            {"metric": "linked_fraction", "definition": "Fraction of nuclei in tracks with length ≥ 2"},
+            {"metric": "fraction_long_tracks", "definition": "Fraction of tracks spanning ≥80% of frames"},
+            {"metric": "avg_track_length", "definition": "Mean track length (frames)"},
+            {"metric": "median_track_length", "definition": "Median track length (frames)"},
+            {"metric": "num_frames", "definition": "Number of frames processed at this skip"},
+            {"metric": "quality_threshold", "definition": f"{quality_threshold} (configured threshold)"},
         ]
 
         defs_df = pd.DataFrame(definitions)
         results_df = pd.DataFrame(results)
-        sep_df = pd.DataFrame([{'metric': '', 'definition': ''}])
+        sep_df = pd.DataFrame([{"metric": "", "definition": ""}])
 
         combined_df = pd.concat([defs_df, sep_df, results_df], ignore_index=True)
         combined_df.to_csv(csv_path, index=False)
@@ -264,19 +257,19 @@ def _save_results_csv(results: list[dict], csv_path: Path, quality_threshold: fl
 
     except ImportError:
         # Fallback: write CSV manually
-        with open(csv_path, 'w') as f:
-            f.write('metric,definition\n')
-            f.write('skip,Frame skip factor. 0=every frame; 1=every other frame\n')
-            f.write('effective_interval_min,Physical interval (min) = base × (skip+1)\n')
-            f.write('continuity,Fraction of possible links realized\n')
-            f.write('linked_fraction,Fraction of nuclei in tracks ≥ 2 frames\n')
-            f.write('\n')
+        with open(csv_path, "w") as f:
+            f.write("metric,definition\n")
+            f.write("skip,Frame skip factor. 0=every frame; 1=every other frame\n")
+            f.write("effective_interval_min,Physical interval (min) = base × (skip+1)\n")
+            f.write("continuity,Fraction of possible links realized\n")
+            f.write("linked_fraction,Fraction of nuclei in tracks ≥ 2 frames\n")
+            f.write("\n")
 
             if results:
                 headers = list(results[0].keys())
-                f.write(','.join(headers) + '\n')
+                f.write(",".join(headers) + "\n")
                 for r in results:
-                    f.write(','.join(str(r.get(h, '')) for h in headers) + '\n')
+                    f.write(",".join(str(r.get(h, "")) for h in headers) + "\n")
 
         logger.info(f"Saved interval evaluation (basic) to {csv_path}")
 
@@ -284,21 +277,22 @@ def _save_results_csv(results: list[dict], csv_path: Path, quality_threshold: fl
 def _generate_plot(results: list[dict], plot_path: Path, quality_threshold: float):
     """Generate interval evaluation plot."""
     import matplotlib
-    matplotlib.use('Agg')
+
+    matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    x = [r['effective_interval_min'] for r in results]
-    y_continuity = [r['continuity'] for r in results]
-    y_linked = [r['linked_fraction'] for r in results]
+    x = [r["effective_interval_min"] for r in results]
+    y_continuity = [r["continuity"] for r in results]
+    y_linked = [r["linked_fraction"] for r in results]
 
     plt.figure(figsize=(8, 5))
-    plt.plot(x, y_continuity, '-o', label='Continuity', linewidth=2)
-    plt.plot(x, y_linked, '-s', label='Linked Fraction', linewidth=2)
-    plt.axhline(quality_threshold, color='r', linestyle='--', label=f'Threshold ({quality_threshold})')
+    plt.plot(x, y_continuity, "-o", label="Continuity", linewidth=2)
+    plt.plot(x, y_linked, "-s", label="Linked Fraction", linewidth=2)
+    plt.axhline(quality_threshold, color="r", linestyle="--", label=f"Threshold ({quality_threshold})")
 
-    plt.xlabel('Effective Interval (minutes)', fontsize=12)
-    plt.ylabel('Quality Metric', fontsize=12)
-    plt.title('Tracking Quality vs. Time Interval', fontsize=14)
+    plt.xlabel("Effective Interval (minutes)", fontsize=12)
+    plt.ylabel("Quality Metric", fontsize=12)
+    plt.title("Tracking Quality vs. Time Interval", fontsize=14)
     plt.ylim(0.0, 1.05)
     plt.grid(True, alpha=0.3)
     plt.legend(fontsize=10)

@@ -429,9 +429,10 @@ def migrate_params_csv(csv_path: Path) -> tuple[int, int, int]:
             else:
                 df.at[idx, "Value"] = "true"
         elif param_name == "post_zarr_format":
-            # Display label -> canonical int string ("v2 (napari compatible)" -> "2").
-            if current_val not in ("2", "3"):
-                df.at[idx, "Value"] = "3" if "v3" in current_val.lower() else "2"
+            # Display label -> canonical token ("v2 (napari compatible)" -> "2").
+            if current_val not in ("2", "3", "auto"):
+                low = current_val.lower()
+                df.at[idx, "Value"] = "auto" if "auto" in low else ("3" if "v3" in low else "2")
         elif param_name == "post_compression_backend":
             # Display label -> canonical backend token.
             if current_val not in ("blosc", "nvcomp"):

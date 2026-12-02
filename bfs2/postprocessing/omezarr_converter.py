@@ -32,7 +32,6 @@ pip install bioio bioio-nd2 bioio-czi  # For ND2/CZI files
 from __future__ import annotations
 
 import gc
-import io
 import json
 import logging
 import os
@@ -78,9 +77,7 @@ from .nvcomp_codec import (
     MultiThreadZstdCodec,
     NvcompZstdCompat,
     _release_device_memory,
-    _staging_buffer,
     cap_batch_for_device_memory,
-    decode_zstd_strips_on_gpu,
     encode_batch_on_gpu,
     encode_on_gpu,
 )
@@ -526,46 +523,10 @@ if sys.platform == "win32":  # pragma: no cover - exercised by the Windows CI jo
     _k32.CreateFileW.restype = _wt.HANDLE
     _k32.CreateFileW.argtypes = [_wt.LPCWSTR, _wt.DWORD, _wt.DWORD, ctypes.c_void_p, _wt.DWORD, _wt.DWORD, _wt.HANDLE]
     _k32.WriteFile.argtypes = [_wt.HANDLE, ctypes.c_void_p, _wt.DWORD, ctypes.POINTER(_wt.DWORD), ctypes.c_void_p]
-    _k32.ReadFile.argtypes = [_wt.HANDLE, ctypes.c_void_p, _wt.DWORD, ctypes.POINTER(_wt.DWORD), ctypes.c_void_p]
-    _k32.SetFilePointerEx.argtypes = [_wt.HANDLE, ctypes.c_longlong, ctypes.c_void_p, _wt.DWORD]
     _k32.CloseHandle.argtypes = [_wt.HANDLE]
     _GENERIC_WRITE, _CREATE_ALWAYS = 0x40000000, 2
-    _GENERIC_READ, _OPEN_EXISTING, _SHARE_READ = 0x80000000, 3, 1
     _NO_BUFFERING, _WRITE_THROUGH, _SEQUENTIAL = 0x20000000, 0x80000000, 0x08000000
     _INVALID_HANDLE = ctypes.c_void_p(-1).value
-    # Bytes per ReadFile call. Each call releases and re-takes the GIL, and next to
-    # threads parsing IFDs and compacting strips that wait dominated: 1 MiB blocks
-    # ran the 8-reader pipeline at 4.0 GB/s, 16 MiB at 7.8, 64 MiB at 8.1.
-    _READ_BLOCK = 64 << 20
-
-    def _read_span_unbuffered(path: str, start: int, buf: np.ndarray) -> int:  # pragma: no cover - Windows only
-        """Read ``len(buf)`` bytes from file offset ``start`` into ``buf``, bypassing the cache.
-
-        ``start``, ``len(buf)`` and the buffer address must all be sector
-        multiples. Returns the byte count, short only at end of file.
-        """
-        handle = _k32.CreateFileW(
-            path, _GENERIC_READ, _SHARE_READ, None, _OPEN_EXISTING, _NO_BUFFERING | _SEQUENTIAL, None
-        )
-        if not handle or handle == _INVALID_HANDLE:
-            raise OSError(ctypes.get_last_error(), f"CreateFileW({path}) failed")
-        try:
-            if start and not _k32.SetFilePointerEx(handle, start, None, 0):
-                raise OSError(ctypes.get_last_error(), f"SetFilePointerEx({path}, {start}) failed")
-            done = _wt.DWORD()
-            base = buf.ctypes.data
-            size = int(buf.size)
-            pos = 0
-            while pos < size:
-                want = min(_READ_BLOCK, size - pos)
-                if not _k32.ReadFile(handle, base + pos, want, ctypes.byref(done), None):
-                    raise OSError(ctypes.get_last_error(), f"ReadFile({path}) failed at {start + pos}")
-                pos += done.value
-                if done.value < want:
-                    break  # end of file: the span is rounded up to a sector, the file is not
-            return pos
-        finally:
-            _k32.CloseHandle(handle)
 
     def _write_chunk_file_unbuffered(path: Path, payload: Any) -> None:  # pragma: no cover - Windows only
         view = np.frombuffer(payload, dtype=np.uint8)
@@ -612,9 +573,6 @@ else:
 
     def _write_chunk_file_unbuffered(path: Path, payload: Any) -> None:
         raise OSError("unbuffered chunk writes are only implemented on Windows")
-
-    def _read_span_unbuffered(path: str, start: int, buf: np.ndarray) -> int:
-        raise OSError("unbuffered reads are only implemented on Windows")
 
 
 def _write_chunk_file(path: Path, payload: Any) -> None:
@@ -869,300 +827,6 @@ def _gpu_partition_worker_main() -> None:
     )
 
 
-_ZSTD_FRAME_MAGIC = b"\x28\xb5\x2f\xfd"
-
-
-class _ZstdStrips:
-    """A TIFF's zstd-compressed strips, packed in page and row order, plus what they decode to.
-
-    ``payload`` is one sector-aligned buffer holding every strip back to back
-    -- exactly the bytes of a zstd-coded chunk -- and ``sizes`` says where each
-    frame ends, which is what a batch decoder needs.
-    """
-
-    __slots__ = ("payload", "sizes", "shape", "dtype")
-
-    def __init__(self, payload: np.ndarray, sizes: list[int], shape: tuple[int, int, int], dtype: np.dtype) -> None:
-        self.payload = payload
-        self.sizes = sizes
-        self.shape = shape
-        self.dtype = dtype
-
-    @property
-    def nbytes(self) -> int:
-        return int(np.prod(self.shape)) * self.dtype.itemsize
-
-
-class _Precompressed:
-    """A chunk payload that needs no compression: the source's zstd frames, verbatim."""
-
-    __slots__ = ("payload", "nbytes")
-
-    def __init__(self, payload: np.ndarray, nbytes: int) -> None:
-        self.payload = payload
-        self.nbytes = nbytes
-
-
-class _MemFile(io.RawIOBase):
-    """A seekable read-only file over an in-memory buffer, for tifffile to parse from."""
-
-    def __init__(self, view: memoryview, name: str) -> None:
-        self.view = view
-        self.name = name
-        self.pos = 0
-
-    def readable(self) -> bool:
-        return True
-
-    def seekable(self) -> bool:
-        return True
-
-    def tell(self) -> int:
-        return self.pos
-
-    def seek(self, offset: int, whence: int = 0) -> int:
-        base = (0, self.pos, len(self.view))[whence]
-        self.pos = max(0, base + offset)
-        return self.pos
-
-    def readinto(self, b: Any) -> int:
-        n = max(0, min(len(b), len(self.view) - self.pos))
-        b[:n] = self.view[self.pos : self.pos + n]
-        self.pos += n
-        return n
-
-
-def _tiff_zstd_strips(path: str) -> _ZstdStrips | None:
-    """Return the zstd strips of *path* if they can stand in for the decoded volume.
-
-    tifffile compresses each strip as an independent zstd frame, and a
-    concatenation of zstd frames is exactly what a zstd-coded zarr chunk is
-    (numcodecs reads across frames). When the pages are one plane each, in Z
-    order, untiled, unpredicted and single-sample, the strips concatenated in
-    file order ARE the C-ordered (Z, Y, X) volume, compressed. Anything else
-    returns None and the caller decodes normally.
-
-    The first page is checked from disk (one IFD), then the whole file is read
-    once into a sector-aligned buffer -- unbuffered on Windows -- and every
-    IFD is parsed from that buffer: walking 996 IFDs through the cache on a
-    cold file cost 0.27 s per file against 0.02 s from memory, more than the
-    data itself took to read. The strips are then shifted left over the IFD
-    gaps in place, so the buffer's head is the finished chunk with no copy.
-    """
-    try:
-        return _tiff_zstd_strips_unguarded(path)
-    except Exception as exc:  # noqa: BLE001 - malformed metadata: the normal decode reports it
-        logger.debug("pass-through declined for %s: %s", path, exc)
-        return None
-
-
-def _tiff_zstd_strips_unguarded(path: str) -> _ZstdStrips | None:
-    import tifffile
-
-    with tifffile.TiffFile(path) as tif:
-        if tif.byteorder != "<" or _zstd_layout(tif.pages[0]) is None:
-            return None
-    size = os.path.getsize(path)
-    buf = _staging_buffer(None, -(-size // _SECTOR) * _SECTOR)
-    if _read_file(path, buf) < size:
-        return None  # truncated while we looked: let the normal decode report it
-    with tifffile.TiffFile(io.BufferedReader(_MemFile(memoryview(buf)[:size], path))) as tif:
-        pages = list(tif.series[0].pages)
-        if not pages:
-            return None
-        layout = _zstd_layout(pages[0])
-        if layout is None:
-            return None
-        plane_shape, dtype = layout
-        rows_per_strip = int(getattr(pages[0], "keyframe", pages[0]).rowsperstrip)
-        strips_per_page = -(-plane_shape[0] // rows_per_strip)
-        sizes: list[int] = []
-        runs: list[tuple[int, int]] = []
-        for page in pages:
-            if page is None or _zstd_layout(page) != layout or len(page.dataoffsets) != strips_per_page:
-                return None
-            # Collect the strips as contiguous file runs: tifffile writes a
-            # page's strips back to back with only the next IFD between pages.
-            for offset, count in zip(page.dataoffsets, page.databytecounts, strict=True):
-                offset, count = int(offset), int(count)
-                if runs and offset < runs[-1][0] + runs[-1][1]:
-                    # Strips stored out of file order. _compact_runs shifts each
-                    # run left over the ones before it, so a strip that sits
-                    # before the previous one would be overwritten before it is
-                    # read; the normal decode path handles such layouts.
-                    return None
-                sizes.append(count)
-                if runs and runs[-1][0] + runs[-1][1] == offset:
-                    runs[-1] = (runs[-1][0], runs[-1][1] + count)
-                else:
-                    runs.append((offset, count))
-    total = sum(sizes)
-    if total == 0 or runs[-1][0] + runs[-1][1] > size:
-        return None
-    _compact_runs(buf, runs, 0)
-    payload = buf[:total]
-    if not payload[:4].tobytes().startswith(_ZSTD_FRAME_MAGIC):
-        return None
-    # Every frame must decode to exactly the rows its slot holds. The TIFF
-    # metadata says how many rows a strip covers; the zstd frame header says
-    # how many bytes it decodes to. A file where the two disagree would pass
-    # every metadata check and decode to a shifted volume.
-    starts = np.cumsum([0, *sizes[:-1]])
-    rows = np.full(strips_per_page, rows_per_strip, dtype=np.int64)
-    rows[-1] = plane_shape[0] - rows_per_strip * (strips_per_page - 1)
-    expected = np.tile(rows * (plane_shape[1] * dtype.itemsize), len(pages))
-    if not np.array_equal(_zstd_frame_content_sizes(payload, starts), expected):
-        return None
-    return _ZstdStrips(payload, sizes, (len(pages), plane_shape[0], plane_shape[1]), dtype)
-
-
-def _zstd_frame_content_sizes(payload: np.ndarray, starts: np.ndarray) -> np.ndarray:
-    """The decoded size each zstd frame at *starts* declares in its header, -1 when it does not.
-
-    Vectorised over the frames: a 996-page stack has ~7,000 of them and a
-    per-frame Python call would cost more than the compaction. Layout (RFC
-    8878): magic, a descriptor byte whose bits 7-6 give the content-size
-    field width (0/2/4/8 bytes, the 0 case being 1 byte when bit 5 marks a
-    single segment, else absent), then a window byte unless single-segment,
-    then 0/1/2/4 bytes of dictionary id per bits 1-0, then the content size,
-    little-endian, plus 256 in the 2-byte form.
-    """
-    starts = np.asarray(starts, dtype=np.int64)
-    if starts.size == 0:
-        return np.empty(0, dtype=np.int64)
-    limit = int(payload.size)
-    at = np.minimum(starts + 4, limit - 1)
-    desc = payload[at].astype(np.int64)
-    fcs_flag = desc >> 6
-    single = (desc >> 5) & 1
-    did = np.array([0, 1, 2, 4], dtype=np.int64)[desc & 3]
-    width = np.array([0, 2, 4, 8], dtype=np.int64)[fcs_flag]
-    width = np.where((fcs_flag == 0) & (single == 1), 1, width)
-    pos = starts + 5 + (1 - single) + did
-    idx = np.minimum(pos[:, None] + np.arange(8, dtype=np.int64)[None, :], limit - 1)
-    raw = payload[idx].astype(np.int64)
-    keep = np.arange(8, dtype=np.int64)[None, :] < width[:, None]
-    value = (raw * keep * (np.int64(1) << (8 * np.arange(8, dtype=np.int64)))[None, :]).sum(axis=1)
-    value = np.where(fcs_flag == 1, value + 256, value)
-    magic_ok = np.all(
-        payload[np.minimum(starts[:, None] + np.arange(4)[None, :], limit - 1)]
-        == np.frombuffer(_ZSTD_FRAME_MAGIC, np.uint8)[None, :],
-        axis=1,
-    )
-    return np.where((width == 0) | ~magic_ok, -1, value)
-
-
-def _zstd_layout(page: Any) -> tuple[tuple[int, int], np.dtype] | None:
-    """The (plane shape, dtype) of a page whose strips are plain zstd frames of rows, else None.
-
-    After the first page tifffile yields TiffFrame objects: they carry their
-    own strip offsets/sizes but borrow the layout from their keyframe.
-    """
-    import tifffile
-
-    try:
-        zstd_code = tifffile.COMPRESSION.ZSTD
-    except AttributeError:  # pragma: no cover - older tifffile spelling
-        zstd_code = 50000
-    layout = getattr(page, "keyframe", page)
-    if (
-        layout.ndim != 2
-        or layout.compression != zstd_code
-        or int(layout.predictor) != 1
-        or layout.is_tiled
-        or layout.samplesperpixel != 1
-        or len(page.dataoffsets) != len(page.databytecounts)
-    ):
-        return None
-    return (int(layout.shape[0]), int(layout.shape[1])), np.dtype(layout.dtype)
-
-
-_unbuffered_read_warned = False
-
-
-def _read_file(path: str, buf: np.ndarray) -> int:
-    """Read the whole file at *path* into the front of *buf*; returns the byte count.
-
-    On Windows the read bypasses the cache: cold buffered reads of these
-    files measured 2.4 GB/s from eight threads with the disk mostly idle (the
-    cache manager's read-ahead is the ceiling) against 8.5 GB/s unbuffered,
-    10.5 GB/s while four writers were streaming to the same array. If the
-    unbuffered open fails (network share, odd sector size) the file is read
-    through the cache instead, and the log says so once. Elsewhere the page
-    cache reads ahead well enough on its own.
-    """
-    global _unbuffered_read_warned
-    if sys.platform == "win32":
-        try:
-            return _read_span_unbuffered(path, 0, buf)
-        except OSError as exc:
-            if not _unbuffered_read_warned:
-                _unbuffered_read_warned = True
-                logger.warning(
-                    "Unbuffered read of %s failed (%s); reading sources through the cache instead, "
-                    "which is several times slower on a local NVMe array.",
-                    path,
-                    exc,
-                )
-    view = memoryview(buf)
-    pos = 0
-    with open(path, "rb", buffering=0) as raw:
-        while pos < len(view):
-            got = raw.readinto(view[pos:])
-            if not got:
-                break
-            pos += got
-    return pos
-
-
-def _compact_runs(buf: np.ndarray, runs: list[tuple[int, int]], span_start: int) -> int:
-    """Shift each run left over the gaps so ``buf[:total]`` is the runs concatenated.
-
-    numpy's overlapping slice assignment does this at 43 ms per 1.22 GB
-    (``ctypes.memmove`` measured 176 ms).
-    """
-    pos = 0
-    for offset, count in runs:
-        src = offset - span_start
-        if src != pos:
-            buf[pos : pos + count] = buf[src : src + count]
-        pos += count
-    return pos
-
-
-def _decode_strips(strips: _ZstdStrips, target_dtype: np.dtype, device_id: int) -> Any:
-    """Decode packed strips to *target_dtype*, on the device when it can, on the CPU otherwise.
-
-    The device path needs cupy and a healthy nvCOMP; without them the strips
-    still decode through numcodecs (which reads across frames), so a missing
-    GPU costs speed, never the conversion.
-    """
-    device_failed = False
-    try:
-        return decode_zstd_strips_on_gpu(
-            strips.payload, strips.sizes, strips.shape, strips.dtype, target_dtype, device_id
-        )
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(
-            "Device decode failed (device=%d, %d strips, %.0f MB): %s — decoding on the CPU.",
-            device_id,
-            len(strips.sizes),
-            strips.payload.nbytes / (1024 * 1024),
-            exc,
-        )
-        device_failed = True
-    # Outside the except block: its traceback would pin any device buffers the
-    # failed attempt allocated for the whole CPU decode.
-    assert device_failed
-    raw = numcodecs.Zstd().decode(strips.payload)
-    return np.frombuffer(raw, strips.dtype).reshape(strips.shape).astype(target_dtype, copy=False)
-
-
-def _precompressed_payload(strips: _ZstdStrips) -> _Precompressed:
-    """The packed strips are already a complete, sector-aligned chunk file."""
-    return _Precompressed(strips.payload, strips.nbytes)
-
-
 def _direct_store_compressed(
     organized: dict[tuple[int, int], str],
     zarr_array: zarr.Array,
@@ -1251,15 +915,20 @@ def _direct_store_compressed(
 
     # Pass-through: a zstd-coded chunk covering the whole volume is, byte for
     # byte, the concatenation of the source TIFF's zstd strips when the TIFF
-    # has one plane per page (see _tiff_zstd_strips). Then nothing needs to be
-    # decoded or compressed: the reader copies strips and the writer writes
-    # them. Measured on the real lattice stacks the decode (7.7 s / 16 stacks)
-    # and the GPU compress (11.6 s) were the whole cost once the writer was
-    # fixed; the strips are also what the GPU can decode when the dtype has to
-    # change (a mask downcast), which keeps the uncompressed volume off PCIe.
-    zstd_passthrough = store_path is not None and direct_chunk_writes
-    gpu_decode = zstd_passthrough and use_nvcomp
-    volume_shape = (z_size, y_size, x_size)
+    # This writer puts ONE compressed buffer at the chunk key (t, c, 0, 0, 0),
+    # so it is only correct when a chunk is the whole (t, c) volume. Any finer
+    # chunking goes through zarr, which encodes and places each chunk itself.
+    if direct_chunk_writes and getattr(zarr_array, "shards", None) is not None:
+        # A shard key holds a shard: inner chunks plus an index. One compressed
+        # buffer there reads back as garbage.
+        direct_chunk_writes = False
+        logger.info("direct_store_compressed: level 0 is sharded; encoding through zarr")
+    elif direct_chunk_writes and tuple(zarr_array.chunks[2:]) != tuple(zarr_array.shape[2:]):
+        direct_chunk_writes = False
+        logger.info(
+            "direct_store_compressed: chunks %s are finer than the volume; encoding through zarr",
+            tuple(zarr_array.chunks),
+        )
 
     # Writer thread count: enough to keep NVMe busy during write phase
     n_writers = max(4, threads // 2)
@@ -1288,15 +957,13 @@ def _direct_store_compressed(
 
         def _cpu_read_compress_write(idx_item: tuple[int, tuple[tuple[int, int], str]]) -> int:
             _idx, ((chan_idx, time_idx), file_path) = idx_item
-            strips = _tiff_zstd_strips(file_path) if zstd_passthrough else None
-            if strips is not None and strips.shape == volume_shape and strips.dtype == dtype:
-                pre = _precompressed_payload(strips)
-                chunk_file = _chunk_key_path(store_path, (time_idx, chan_idx, 0, 0, 0), v3_fmt)
-                chunk_file.parent.mkdir(parents=True, exist_ok=True)
-                _write_chunk_file(chunk_file, memoryview(pre.payload))
-                return pre.nbytes
             vol = tifffile.imread(file_path)
             vol = _normalize_tiff_volume(vol)
+            if not direct_chunk_writes:
+                # Chunks are finer than the volume, so zarr has to place and
+                # encode them; one compressed volume is not a chunk payload.
+                zarr_array[time_idx, chan_idx] = vol.astype(dtype, copy=False)
+                return int(vol.nbytes)
             if vol.dtype != dtype:
                 vol = vol.astype(dtype)
             nbytes = vol.nbytes
@@ -1464,21 +1131,16 @@ def _direct_store_compressed(
                 return
             idx, ((chan_idx, time_idx), file_path) = idx_item
             try:
-                strips = _tiff_zstd_strips(file_path) if zstd_passthrough else None
-                item: Any
-                if strips is not None and strips.shape == volume_shape and strips.dtype == dtype:
-                    item = _precompressed_payload(strips)
-                elif strips is not None and strips.shape == volume_shape and gpu_decode:
-                    item = strips  # decoded on the device, converted there, encoded from there
-                else:
-                    vol = tifffile.imread(file_path)
-                    vol = _normalize_tiff_volume(vol)
-                    if vol.dtype != dtype:
-                        vol = vol.astype(dtype)
-                    item = vol
+                vol = _normalize_tiff_volume(tifffile.imread(file_path))
+                if vol.dtype != dtype:
+                    vol = vol.astype(dtype)
                 with _stats_lock:
-                    total_read_bytes += item.nbytes
-                _put(read_q, (idx, (chan_idx, time_idx), item))
+                    total_read_bytes += vol.nbytes
+                if not direct_chunk_writes:
+                    # See the CPU path: zarr places and encodes the chunks.
+                    zarr_array[time_idx, chan_idx] = vol
+                    return
+                _put(read_q, (idx, (chan_idx, time_idx), vol))
             except Exception as exc:
                 with _stats_lock:
                     read_errors.append(f"{file_path}: {exc}")
@@ -1512,28 +1174,14 @@ def _direct_store_compressed(
             # the peak RAM -- for nothing: the codec takes a zero-copy uint8
             # view of a C-contiguous array, and `batch` holds these same arrays
             # alive anyway, so the bytes bought no earlier release either.
-            # Pass-through payloads never touch the GPU: hand them to the
-            # writers now and compress only what is left.
-            for idx, key, obj in batch:
-                if isinstance(obj, _Precompressed):
-                    with _stats_lock:
-                        total_comp_bytes += obj.payload.nbytes
-                    if not _put(write_q, (idx, key, memoryview(obj.payload))):
-                        return False
-            batch = [entry for entry in batch if not isinstance(entry[2], _Precompressed)]
-            if not batch:
-                return True
-            bufs = [
-                _decode_strips(obj, np.dtype(dtype), gpu_id)
-                if isinstance(obj, _ZstdStrips)
-                else np.ascontiguousarray(obj)
-                for _, _, obj in batch
-            ]
+            bufs = [np.ascontiguousarray(obj) for _, _, obj in batch]
             batch_mb = sum(b.nbytes for b in bufs) / (1024 * 1024)
 
             batch_failed = False
             try:
-                comp_list = encode_batch_on_gpu(bufs, device_id=gpu_id, level=clevel, stage_pinned=stage_pinned)
+                comp_list = encode_batch_on_gpu(
+                    bufs, device_id=gpu_id, level=clevel, stage_pinned=stage_pinned, single_frame=direct_chunk_writes
+                )
             except Exception as batch_err:
                 logger.warning(
                     "nvCOMP batch encode failed (device=%d, %d bufs, %.0f MB): %s — falling back to sequential.",
@@ -1546,7 +1194,12 @@ def _direct_store_compressed(
             if batch_failed:
                 # Outside the except block: its traceback would pin the failed
                 # batch's device buffers for the whole retry (see nvcomp_codec).
-                comp_list = [encode_on_gpu(b, device_id=gpu_id, level=clevel, stage_pinned=stage_pinned) for b in bufs]
+                comp_list = [
+                    encode_on_gpu(
+                        b, device_id=gpu_id, level=clevel, stage_pinned=stage_pinned, single_frame=direct_chunk_writes
+                    )
+                    for b in bufs
+                ]
 
             # A short comp_list drops chunks silently, and an unwritten chunk reads
             # back as the fill value — zeros — indistinguishable from real black
@@ -1617,7 +1270,7 @@ def _direct_store_compressed(
     def _write_one(item: tuple) -> None:
         idx, (chan_idx, time_idx), compressed = item
         wrote = False
-        if store_path is not None:
+        if store_path is not None and direct_chunk_writes:
             chunk_file = _chunk_key_path(store_path, (time_idx, chan_idx, 0, 0, 0), v3_fmt)
             chunk_file.parent.mkdir(parents=True, exist_ok=True)
             try:
@@ -1750,7 +1403,7 @@ def resolve_chunk_shape(
     chunk_mode: str,
     xy_chunk: int,
     z_chunk: int,
-    target_chunk_mb: int = 32,
+    target_chunk_mb: int = 16,
 ) -> tuple[int, int, int, int, int]:
     """Resolve a practical chunk tuple for the given array shape.
 
@@ -1761,6 +1414,20 @@ def resolve_chunk_shape(
             Uses 2048 XY and full Z extent to produce ~512 MB+ chunks,
             reducing filesystem overhead and GPU round-trips.
     auto  : Target a configurable chunk size in MB.
+
+    The target decides READ speed: a viewer turns each chunk into one dask
+    task, so too few chunks means no parallelism and too many means task
+    overhead. Measured through napari's slicing context on a real 1.75 GB
+    lattice volume (median of 8 passes, MB/s, and the converter's write rate):
+
+        chunk  7.0 MB (498 chunks)   1803 read   570-603 write
+        chunk 14.1 MB (249 chunks)   2147 read       770 write   <- default
+        chunk 21.1 MB (166 chunks)   2232 read       728 write
+        chunk 28.1 MB (124 chunks)   2224 read       836 write
+        chunk 1750 MB (one volume)    219 read       180 write
+
+    Reads plateau from ~14 MB, so 16 MB takes nearly all of the gain while
+    keeping a partial read (one z-plane touches one chunk) cheap.
     """
     t, c, z, y, x = shape_5d
     chunk_mode = str(chunk_mode or "fixed").strip().lower()
@@ -1949,7 +1616,10 @@ def compute_shard_shape(
         return math.ceil(val / multiple) * multiple
 
     t_s = chunk_shape[0]  # 1 timepoint per shard
-    c_s = _round_up(level_shape[1], chunk_shape[1])
+    # One CHANNEL per shard too. A shard spanning both channels is one file
+    # that two writers read-modify-write at once, and the loser's half is lost:
+    # a (1, 2, ...) shard corrupted level 0 in roughly half of concurrent runs.
+    c_s = chunk_shape[1]
     y_s = _round_up(level_shape[3], chunk_shape[3])
     x_s = _round_up(level_shape[4], chunk_shape[4])
 
@@ -3183,7 +2853,7 @@ def validate_ome_zarr_metadata(zarr_path: str) -> list[str]:
 def open_zarr_group(
     out_path: str,
     overwrite: bool,
-    zarr_format: int | None = 2,
+    zarr_format: int | None = None,
 ) -> zarr.Group:
     """
     Open/create a Zarr group with v2/v3 compatibility.
@@ -3725,9 +3395,9 @@ def write_omezarr(
 def convert_single_file(
     in_path: str,
     out_dir: str,
-    chunk_mode: str = "fixed",
+    chunk_mode: str = "auto",
     xy_chunk: int = 1024,
-    z_chunk: int = 64,
+    z_chunk: int = 8,
     clevel: int = 1,
     compression_backend: str = "blosc",
     nvcomp_device: int | None = None,
@@ -3737,7 +3407,7 @@ def convert_single_file(
     dtype: str | None = None,
     overwrite: bool = False,
     channel_token: str | None = None,
-    zarr_format: int | None = 2,
+    zarr_format: int | None = None,
     is_mask: bool = False,
     voxel_size_um: tuple[float, float, float] | None = None,
 ) -> Path:
@@ -3934,9 +3604,9 @@ def convert_folder(
     channels: str | None = None,
     times: str | None = None,
     channel_regex: str = CHANNEL_REGEX_LAST,
-    chunk_mode: str = "fixed",
+    chunk_mode: str = "auto",
     xy_chunk: int = 1024,
-    z_chunk: int = 64,
+    z_chunk: int = 8,
     clevel: int = 1,
     compression_backend: str = "blosc",
     nvcomp_devices: str | list[int] | tuple[int, ...] | None = None,
@@ -3948,7 +3618,7 @@ def convert_folder(
     time_regex: str = r"_T(\d+)",
     dtype: str | None = None,
     overwrite: bool = False,
-    zarr_format: int | None = 2,
+    zarr_format: int | None = None,
     preserve_structure: bool = True,
     selected_subdirs: list[str] | None = None,
     channel_name_map: dict[int, str] | None = None,
@@ -4522,7 +4192,7 @@ def _convert_position_worker(
     time_regex: str = r"_T(\d+)",
     dtype: str | None = None,
     overwrite: bool = False,
-    zarr_format: int | None = 2,
+    zarr_format: int | None = None,
     channel_name_map: dict[int, str] | None = None,
     voxel_size_um: tuple[float, float, float] | None = None,
     nvcomp_device_ids: list[int] | None = None,
@@ -4916,8 +4586,11 @@ def _convert_position_to_zarr(
                 len(organized),
             )
 
+    # Sharding needs v3; an unset format picks it when sharding was requested.
+    effective_zarr_format = 3 if (enable_sharding and zarr_format is None) else (zarr_format or 2)
+
     # Create output zarr
-    root = open_zarr_group(str(out_path), overwrite=True, zarr_format=zarr_format or 2)
+    root = open_zarr_group(str(out_path), overwrite=True, zarr_format=effective_zarr_format)
 
     # Align chunks to data shape
     chunks_eff = resolve_chunk_shape(
@@ -4932,12 +4605,12 @@ def _convert_position_to_zarr(
     # reached level 0 — only the pyramid levels — so the documented feature was
     # inert for the array that holds the full-resolution data. It needs zarr v3.
     lvl0_shape = (n_timepoints, n_channels, z_size, y_size, x_size)
-    sharding_ok = enable_sharding and (zarr_format or 2) >= 3
+    sharding_ok = enable_sharding and effective_zarr_format >= 3
     if enable_sharding and not sharding_ok:
         logger.warning(
             "Sharding requested but zarr_format=%s; sharding requires zarr v3 and is not applied. "
             "Pass zarr_format=3 to enable sharding.",
-            zarr_format or 2,
+            effective_zarr_format,
         )
     lvl0_shards: tuple[int, ...] | None = (
         compute_shard_shape(lvl0_shape, chunks_eff, shard_z_blocks) if sharding_ok else None
@@ -5005,36 +4678,26 @@ def _convert_position_to_zarr(
             threads=threads,
         )
     else:
-        # ---- Compressed path: pipelined read → compress → write ----
-        # Force chunks to full spatial extent so every (t,c) is exactly one
-        # chunk file.  Without this, non-square images (e.g. Y=871, X=847)
-        # get multiple spatial chunks but _direct_store_compressed writes
-        # the whole volume into a single chunk file → shape mismatch on read.
-        full_spatial_chunks = (1, 1, z_size, y_size, x_size)
-        # Same reasoning as the mmap path: this writer also writes one
-        # compressed chunk straight to the chunk key, which is not a valid
-        # shard payload, so a sharded level 0 must be recreated unsharded even
-        # when the chunk shape needs no override.
-        if full_spatial_chunks != chunks_eff or lvl0_shards is not None:
-            if full_spatial_chunks != chunks_eff:
-                logger.info(
-                    "compressed fast path: overriding chunks %s -> %s (full spatial extent)",
-                    chunks_eff,
-                    full_spatial_chunks,
-                )
-            if lvl0_shards is not None:
-                logger.warning("Sharding is not supported on the raw-chunk fast path; level 0 is written unsharded.")
-                lvl0_shards = None
+        # ---- Compressed path ----
+        # The chunk shape resolved above is what gets written. One chunk per
+        # volume is the fastest thing to WRITE (the direct writer puts one
+        # buffer at one key) and the slowest thing to READ: a reader turns each
+        # chunk into one task, so a 1.75 GB chunk is a single-threaded 219 MB/s
+        # and a 7-14 MB chunk is 1.2-1.7 GB/s. ``chunk_mode="nvme"`` still asks
+        # for the whole-volume layout; everything else stays chunked and is
+        # encoded through zarr by the multi-threaded zstd codec (1.3 GB/s).
+        if lvl0_shards is not None and chunks_eff != tuple(zds.chunks):
             zds = create_zarr_array(
                 root,
                 "0",
                 shape=lvl0_shape,
-                chunks=full_spatial_chunks,
+                chunks=chunks_eff,
                 dtype=arr_dtype,
                 clevel=clevel,
                 compression_backend=compression_backend,
                 nvcomp_device_ids=nvcomp_device_ids,
                 dimension_names=["t", "c", "z", "y", "x"],
+                shards=lvl0_shards,
             )
 
         blosc_thr = 1 if (compression_backend == "nvcomp" and HAVE_NVCOMP) else 4
@@ -5644,7 +5307,7 @@ if __name__ == "__main__":
         channels: str | None = None,
         times: str | None = None,
         channel_regex: str = r"_([^_]+)_T\d+",
-        chunk_mode: str = "fixed",
+        chunk_mode: str = "auto",
         xy: int = 1024,
         z: int = 64,
         clevel: int = 1,

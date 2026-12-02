@@ -612,9 +612,7 @@ def wait_for_pending_postprocess(timeout: float | None = None):
             if critical:
                 critical_failures.append(f"{label}: {e}")
     if critical_failures:
-        raise RuntimeError(
-            "Required segmentation output failed to write: " + "; ".join(critical_failures)
-        )
+        raise RuntimeError("Required segmentation output failed to write: " + "; ".join(critical_failures))
 
 
 def shutdown_postprocess_executor():
@@ -4821,11 +4819,12 @@ def run_segmentation_batch(
     allow_compartment_split = compartment_split_policy(n_workers=batch_workers) == "true"
     if gpu and len(gpu_devices) > 1:
         logger.info(
-            "GPU parallelism: %d timepoint worker(s) over %d device(s); "
-            "nuclei/cyto compartment split %s",
+            "GPU parallelism: %d timepoint worker(s) over %d device(s); nuclei/cyto compartment split %s",
             batch_workers,
             len(gpu_devices),
-            "ENABLED (single worker owns all devices)" if allow_compartment_split else "disabled (each worker owns one device)",
+            "ENABLED (single worker owns all devices)"
+            if allow_compartment_split
+            else "disabled (each worker owns one device)",
         )
 
     model_devices: list[int | None] = scheduler.devices if scheduler.enabled else [None]
