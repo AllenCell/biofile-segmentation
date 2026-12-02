@@ -1128,6 +1128,18 @@ DEFAULT_PARAMS = [
         "Description": "XY pixel size in micrometers (alias for voxel_xy_um)",
     },
     {"Parameter": "anisotropy_ratio", "Value": "", "Stage": "metadata", "Description": "Z/XY anisotropy ratio"},
+    {
+        "Parameter": "voxel_xy_um_from_file",
+        "Value": "",
+        "Stage": "metadata",
+        "Description": "XY pixel size last copied from image metadata ('unknown' = the data reported none). Bookkeeping: voxel_xy_um differing from it is a user override that file metadata never replaces. Blank = not yet recorded.",
+    },
+    {
+        "Parameter": "voxel_z_um_from_file",
+        "Value": "",
+        "Stage": "metadata",
+        "Description": "Z step last copied from image metadata ('unknown' = the data reported none). Bookkeeping: voxel_z_um differing from it is a user override that file metadata never replaces. Blank = not yet recorded.",
+    },
     # Segmentation - General
     {
         "Parameter": "seg_nuclei_input_source",

@@ -24,6 +24,12 @@ import pandas as pd
 import streamlit as st
 
 from bfs2.config.params_io import resolve_merged_nuclei_channel_index
+from bfs2.config.voxel_sampling import (
+    FILE_REPORTED_NO_VALUE,
+    VOXEL_FILE_RECORD_SUFFIX,
+    voxel_file_updates,
+    voxel_follows_file,
+)
 from bfs2.io.formats import (
     DIRECTORY_EXTENSIONS,
     SUPPORTED_EXTENSIONS,
@@ -513,12 +519,12 @@ except Exception:
     cp = None
 
 
-def sync_metadata_to_params() -> None:
+def sync_metadata_to_params(*, include_voxels: bool = True, clear_unknown: bool = True) -> None:
     """Re-sync channel metadata from bio_metadata to params.
 
-    This ensures channel names and voxel sizes from the current file's
-    metadata are saved to processing_parameters.csv, overwriting any
-    stale values from previously loaded files.
+    Channel names from the current file's metadata overwrite stale values from
+    previously loaded files. Voxel sizes do too unless they hold a user
+    override; see :func:`voxel_param_updates`.
     """
     meta = get_state("bio_metadata")
     if not meta:
@@ -544,22 +550,16 @@ def sync_metadata_to_params() -> None:
     if "num_timepoints" in meta:
         set_param("num_timepoints", str(meta["num_timepoints"]))
 
-    # Also sync voxel sizes
-    if "voxel_size_x_um" in meta:
-        set_param("voxel_xy_um", str(meta["voxel_size_x_um"]))
-    if "voxel_size_z_um" in meta:
-        voxel_z = meta["voxel_size_z_um"]
-        if voxel_z is not None:
-            set_param("voxel_z_um", str(voxel_z))
-        else:
-            # A 2-D file has no Z spacing. This function overwrites from the file, so
-            # an unknown Z must CLEAR the previous file's value -- skipping it left that
-            # file's spacing in place for this one, and str(None) stored "None". The
-            # derived ratio goes with it, as voxel_param_updates clears it too.
-            set_param("voxel_z_um", "")
-            set_param("anisotropy_ratio", "")
-    if "anisotropy_ratio" in meta:
-        set_param("anisotropy_ratio", str(meta["anisotropy_ratio"]))
+    # Voxel sizes follow this file unless the user overrode them -- this used to
+    # overwrite unconditionally, so Save reverted a corrected Z spacing (#792). A
+    # legacy project with no provenance record keeps the old overwrite. A TIFF
+    # folder's metadata echoes the voxel params back (render_tiff_folder_setup owns
+    # them), so its caller passes include_voxels=False.
+    updates = voxel_param_updates(
+        meta, get_params(), include_voxels=include_voxels, clear_unknown=clear_unknown, legacy_follows=True
+    )
+    for key, value in updates.items():
+        set_param(key, value)
 
 
 def gpu_max_projection(volume: np.ndarray) -> np.ndarray:
@@ -2195,7 +2195,7 @@ def render_single_file_mode(file_path: str, params: dict):
         from ..widget_collectors import collect_load_data_widgets
 
         # Re-sync channel metadata before saving
-        sync_metadata_to_params()
+        sync_metadata_to_params(include_voxels=not is_tiff_folder_input)
 
         # Sync project_root from session state to params
         project_root = get_state("project_root", "project")
@@ -2273,11 +2273,20 @@ def resolved_voxel_sizes(meta: dict | None, params: dict) -> tuple[float | None,
     return pick("voxel_xy_um", "voxel_size_x_um"), pick("voxel_z_um", "voxel_size_z_um")
 
 
-def voxel_param_updates(meta: dict | None, params: dict, *, include_voxels: bool = True) -> dict[str, str]:
+def voxel_param_updates(
+    meta: dict | None,
+    params: dict,
+    *,
+    include_voxels: bool = True,
+    clear_unknown: bool = True,
+    legacy_follows: bool = False,
+) -> dict[str, str]:
     """Return the voxel / anisotropy params that should change for this file.
 
-    ``voxel_xy_um`` and ``voxel_z_um`` are filled from the file only when the
-    params leave them blank, so an explicit override always survives.
+    ``voxel_xy_um`` and ``voxel_z_um`` follow the file's metadata unless they
+    hold a user override, which always survives -- see
+    :func:`bfs2.config.voxel_sampling.voxel_file_updates` for the rule,
+    ``clear_unknown`` and ``legacy_follows``.
 
     ``anisotropy_ratio`` is different: it is *derived* (z / xy), never typed, and
     was previously written only when blank. That froze whatever a project first
@@ -2289,11 +2298,8 @@ def voxel_param_updates(meta: dict | None, params: dict, *, include_voxels: bool
     ``seg_anisotropy_override`` / ``seg_anisotropy_override_value``.
     """
     updates: dict[str, str] = {}
-    if include_voxels and meta:
-        for param_key, meta_key in (("voxel_xy_um", "voxel_size_x_um"), ("voxel_z_um", "voxel_size_z_um")):
-            value = meta.get(meta_key)
-            if value is not None and not str(get_param(params, param_key, "") or "").strip():
-                updates[param_key] = str(value)
+    if include_voxels:
+        updates = voxel_file_updates(meta, params, clear_unknown=clear_unknown, legacy_follows=legacy_follows)
 
     # Resolve against the updates just staged, not only what is already saved:
     # on the first load both voxels arrive together and the ratio must follow.
@@ -6264,8 +6270,9 @@ def render_tiff_folder_setup(directory: str, params: dict) -> bool:
             # short of editing params manually. Clearing both keys lets the next
             # render seed from autodetect again.
             if st.button("Reset voxel to autodetect", key=f"tiff_folder_reset_voxel_{dir_key}"):
-                set_param("voxel_xy_um", "")
-                set_param("voxel_z_um", "")
+                for key in ("voxel_xy_um", "voxel_z_um"):
+                    set_param(key, "")
+                    set_param(key + VOXEL_FILE_RECORD_SUFFIX, "")
                 st.session_state[applied_key] = False
                 clear_file_caches()
                 st.rerun()
@@ -6415,7 +6422,14 @@ def render_tiff_folder_setup(directory: str, params: dict) -> bool:
                 pass
         return None
 
-    seed_xy = _seed(detected.get("x") or detected.get("y"), persisted_xy)
+    detected_xy = detected.get("x") or detected.get("y")
+    # A persisted value copied from an earlier folder's metadata is not an
+    # override: this folder's own detected value wins over it (#792).
+    if detected_xy is not None and voxel_follows_file(params, "voxel_xy_um"):
+        persisted_xy = ""
+    if detected.get("z") is not None and voxel_follows_file(params, "voxel_z_um"):
+        persisted_z = ""
+    seed_xy = _seed(detected_xy, persisted_xy)
     seed_z = _seed(detected.get("z"), persisted_z)
 
     col_xy, col_z = st.columns(2)
@@ -6514,6 +6528,11 @@ def render_tiff_folder_setup(directory: str, params: dict) -> bool:
         set_param("voxel_xy_um", str(voxel_xy))
         set_param("voxel_z_um", str(voxel_z))
         set_param("anisotropy_ratio", str(voxel_z / voxel_xy))
+        # Record what the folder itself reported, so a typed value reads as an
+        # override that later metadata never replaces.
+        for key, detected_value in (("voxel_xy_um", detected_xy), ("voxel_z_um", detected.get("z"))):
+            record = str(detected_value) if detected_value is not None else FILE_REPORTED_NO_VALUE
+            set_param(key + VOXEL_FILE_RECORD_SUFFIX, record)
         st.session_state[applied_key] = True
         clear_file_caches()
         st.rerun()
@@ -6888,15 +6907,10 @@ def render_file_table(df: pd.DataFrame, params: dict):
                         for i in range(num_channels, 4):
                             meta_updates[f"ch{i}_name"] = ""
 
-                    # Auto-save voxel sizes and anisotropy (only when unset)
-                    if "voxel_size_x_um" in meta and get_param(params, "voxel_xy_um", "") == "":
-                        meta_updates["voxel_xy_um"] = str(meta["voxel_size_x_um"])
-                    if meta.get("voxel_size_z_um") is not None and get_param(params, "voxel_z_um", "") == "":
-                        meta_updates["voxel_z_um"] = str(meta["voxel_size_z_um"])
-                    if "anisotropy_ratio" in meta:
-                        current_aniso = get_param(params, "anisotropy_ratio", "")
-                        if current_aniso == "" or current_aniso is None:
-                            meta_updates["anisotropy_ratio"] = str(meta["anisotropy_ratio"])
+                    # Voxel sizes follow the inspected row unless overridden. A row
+                    # with no Z (a 2-D file) leaves Z alone: the project's 3-D files
+                    # still need it (#789, #792).
+                    meta_updates.update(voxel_param_updates(meta, params, clear_unknown=False))
 
                     # Diff against current params; persist only genuine changes.
                     _current_params = get_params()
@@ -6944,8 +6958,9 @@ def render_file_table(df: pd.DataFrame, params: dict):
 
     st.markdown("---")
     if st.button("Save & Mark Complete", key="mark_complete", type="primary"):
-        # Re-sync channel metadata before saving
-        sync_metadata_to_params()
+        # Re-sync channel metadata before saving. bio_metadata is one file of a
+        # multi-file project, so a 2-D one must not clear the others' Z spacing.
+        sync_metadata_to_params(clear_unknown=False)
 
         # Sync project_root from session state to params
         project_root = get_state("project_root", "project")

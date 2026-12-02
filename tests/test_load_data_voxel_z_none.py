@@ -15,9 +15,10 @@ from bfs2.ui.streamlit_app.pages import load_data
 pytestmark = pytest.mark.unit
 
 
-def _sync(monkeypatch, meta):
+def _sync(monkeypatch, meta, params=None):
     written: dict[str, str] = {}
     monkeypatch.setattr(load_data, "get_state", lambda key: meta if key == "bio_metadata" else None)
+    monkeypatch.setattr(load_data, "get_params", lambda: dict(params or {}))
     monkeypatch.setattr(load_data, "set_param", lambda key, value: written.__setitem__(key, value))
     load_data.sync_metadata_to_params()
     return written
@@ -30,7 +31,11 @@ def test_sync_metadata_clears_the_previous_files_z_spacing_for_a_2d_file(monkeyp
     measures nothing about this file -- and str(None) stored "None". Blank is how
     this codebase says "unknown".
     """
-    written = _sync(monkeypatch, {"channels": [], "num_channels": 0, "voxel_size_x_um": 1.083, "voxel_size_z_um": None})
+    written = _sync(
+        monkeypatch,
+        {"channels": [], "num_channels": 0, "voxel_size_x_um": 1.083, "voxel_size_z_um": None},
+        {"voxel_xy_um": "0.145", "voxel_z_um": "0.3", "anisotropy_ratio": "2.0689655172413794"},
+    )
 
     assert written.get("voxel_xy_um") == "1.083"
     assert written.get("voxel_z_um") == "", f"voxel_z_um={written.get('voxel_z_um')!r} for an unknown Z spacing"

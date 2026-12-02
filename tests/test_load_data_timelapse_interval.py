@@ -262,7 +262,13 @@ def test_voxel_param_updates_returns_nothing_when_already_correct():
     """Test that an up-to-date project produces no spurious CSV writes."""
     updates = _load_data().voxel_param_updates(
         {"voxel_size_x_um": 0.145, "voxel_size_z_um": 0.145},
-        {"voxel_xy_um": "0.145", "voxel_z_um": "0.145", "anisotropy_ratio": "1.0"},
+        {
+            "voxel_xy_um": "0.145",
+            "voxel_z_um": "0.145",
+            "anisotropy_ratio": "1.0",
+            "voxel_xy_um_from_file": "0.145",
+            "voxel_z_um_from_file": "0.145",
+        },
     )
 
     assert updates == {}
