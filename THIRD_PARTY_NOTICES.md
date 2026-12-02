@@ -1,11 +1,11 @@
 # Third-party software notices — BFS2 2.38.0
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
-Generated: 2026-10-29  
+Generated: 2026-10-30  
 Third-party packages: **258**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=258 sha256=b6edd33da30e63b7d13015fed48c55388033f5aa04334a8e1a84d3932d13396c options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=258 sha256=cd63107c940f845439777e59cea0d937d5a38faf3bca81acdb3433eaced2e7d6 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -19,10 +19,10 @@ These packages are under the GNU Lesser General Public License:
 - **fastremap** 1.21.0 — LGPL-3.0
 - **fill_voids** 2.1.2 — LGPL-3.0-or-later
 - **pylibCZIrw** 6.1.0 — GNU Lesser General Public License v3 (LGPLv3)
-- **PySide6** 6.11.2 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
-- **PySide6_Addons** 6.11.2 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
-- **PySide6_Essentials** 6.11.2 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
-- **shiboken6** 6.11.2 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+- **PySide6** 6.11.3 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+- **PySide6_Addons** 6.11.3 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+- **PySide6_Essentials** 6.11.3 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+- **shiboken6** 6.11.3 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 
 BFS2 uses each of them as a separate, unmodified, prebuilt library, loaded
 while BFS2 runs. None is modified, compiled into BFS2's own files, or copied
@@ -152,7 +152,7 @@ release, it will be provided on request.
 - ome-zarr 0.21.0 — <https://github.com/ome/ome-zarr-py>
 - Pygments 2.21.0 — <https://pygments.org>
 - tblib 3.2.2 — <https://github.com/ionelmc/python-tblib>
-- wrapt 2.5.1 — <https://github.com/GrahamDumpleton/wrapt>
+- wrapt 2.5.2 — <https://github.com/GrahamDumpleton/wrapt>
 
 ### BSD-3-Clause  (58)
 
@@ -171,7 +171,7 @@ release, it will be provided on request.
 - imagecodecs 2026.10.10 — <https://github.com/cgohlke/imagecodecs/issues>
 - in-n-out 0.2.1 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/in-n-out>
 - ipykernel 7.4.0 — <https://ipython.org>
-- ipython 9.17.1 — <https://ipython.org>
+- ipython 9.18.0 — <https://ipython.org>
 - joblib 1.6.0 — <https://joblib.readthedocs.io>
 - jupyter_core 5.9.1 — <https://jupyter.org>
 - lazy-loader 0.6 — <https://github.com/scientific-python/lazy-loader>
@@ -242,10 +242,10 @@ release, it will be provided on request.
 
 ### LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only  (4)
 
-- PySide6 6.11.2 — <https://pyside.org>
-- PySide6_Addons 6.11.2 — <https://pyside.org>
-- PySide6_Essentials 6.11.2 — <https://pyside.org>
-- shiboken6 6.11.2 — <https://pyside.org>
+- PySide6 6.11.3 — <https://pyside.org>
+- PySide6_Addons 6.11.3 — <https://pyside.org>
+- PySide6_Essentials 6.11.3 — <https://pyside.org>
+- shiboken6 6.11.3 — <https://pyside.org>
 
 ### LGPL-3.0-or-later  (1)
 
@@ -277,13 +277,13 @@ release, it will be provided on request.
 - clr_loader 0.3.1 — not declared by the package; read from <https://github.com/pythonnet/clr-loader/blob/v0.3.1/LICENSE> — <https://github.com/pythonnet/clr-loader>
 - cp_measure 0.2.0 — not declared by the package; read from <https://github.com/afermg/cp_measure/blob/v0.2.0/LICENSE> — <https://github.com/afermg/cp_measure>
 - cupy-cuda13x 14.2.0 — <https://cupy.dev/>
-- dash 4.4.1 — <https://github.com/plotly/dash>
+- dash 4.5.0 — <https://github.com/plotly/dash>
 - dash-iconify 0.1.2 — <https://github.com/snehilvj/dash-iconify>
 - dash_ag_grid 35.3.0 — <https://github.com/plotly/dash-ag-grid>
 - dash_dynamic_grid_layout 0.1.3
 - dash_mantine_components 2.8.1 — <https://github.com/snehilvj/dash-mantine-components>
 - debugpy 1.8.22 — <https://github.com/microsoft/debugpy>
-- Deprecated 3.0.0 — <https://github.com/laurent-laporte-pro/deprecated>
+- Deprecated 3.0.1 — <https://github.com/laurent-laporte-pro/deprecated>
 - docstring_parser 0.18.0 — <https://github.com/rr-/docstring_parser>
 - donfig 0.8.1.post1 — <https://github.com/pytroll/donfig>
 - duckdb 2.0.0 — declared as "MIT License" — <https://github.com/duckdb/duckdb-python>
@@ -3584,7 +3584,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### dash 4.4.1 — licenses/LICENSE
+### dash 4.5.0 — licenses/LICENSE
 
 ```text
 MIT License
@@ -3790,7 +3790,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
     CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### Deprecated 3.0.0 — licenses/LICENSE.md
+### Deprecated 3.0.1 — licenses/LICENSE.md
 
 ```text
 The MIT License (MIT)
@@ -6491,7 +6491,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### ipython 9.17.1 — licenses/COPYING.rst
+### ipython 9.18.0 — licenses/COPYING.rst
 
 ```text
 =============================
@@ -6537,7 +6537,7 @@ to indicate the copyright and license terms:
     # Distributed under the terms of the Modified BSD License.
 ```
 
-### ipython 9.17.1 — licenses/LICENSE
+### ipython 9.18.0 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -27577,7 +27577,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### PySide6 6.11.2 — licenses/LicenseRef-Qt-Commercial.txt
+### PySide6 6.11.3 — licenses/LicenseRef-Qt-Commercial.txt
 
 ```text
 Licensees holding valid commercial Qt licenses may use this software in
@@ -27590,7 +27590,7 @@ For the latest licensing terms and conditions, see https://www.qt.io/terms-condi
 For further information use the contact form at https://www.qt.io/contact-us.
 ```
 
-### PySide6_Addons 6.11.2 — licenses/LicenseRef-Qt-Commercial.txt
+### PySide6_Addons 6.11.3 — licenses/LicenseRef-Qt-Commercial.txt
 
 ```text
 Licensees holding valid commercial Qt licenses may use this software in
@@ -27603,7 +27603,7 @@ For the latest licensing terms and conditions, see https://www.qt.io/terms-condi
 For further information use the contact form at https://www.qt.io/contact-us.
 ```
 
-### PySide6_Essentials 6.11.2 — licenses/LicenseRef-Qt-Commercial.txt
+### PySide6_Essentials 6.11.3 — licenses/LicenseRef-Qt-Commercial.txt
 
 ```text
 Licensees holding valid commercial Qt licenses may use this software in
@@ -31929,7 +31929,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### shiboken6 6.11.2 — licenses/LicenseRef-Qt-Commercial.txt
+### shiboken6 6.11.3 — licenses/LicenseRef-Qt-Commercial.txt
 
 ```text
 Licensees holding valid commercial Qt licenses may use this software in
@@ -39607,7 +39607,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### wrapt 2.5.1 — licenses/LICENSE
+### wrapt 2.5.2 — licenses/LICENSE
 
 ```text
 Copyright (c) 2013-2026, Graham Dumpleton

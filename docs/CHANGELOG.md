@@ -5,6 +5,27 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.39.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.38.0...v2.39.0) (2026-10-30)
+
+
+### Added
+
+* **recipes:** validate the recipe library against public example datasets ([#862](https://github.com/AllenCell/biofile-segmentation/issues/862)) ([45ecea8](https://github.com/AllenCell/biofile-segmentation/commit/45ecea8c165f351627e0578faf36bb28679f4a78))
+
+
+### Fixed
+
+* **features:** port Costes to cp_measure 0.3; the &lt;0.3 cap from [#864](https://github.com/AllenCell/biofile-segmentation/issues/864) stays until its own re-lock ([#867](https://github.com/AllenCell/biofile-segmentation/issues/867)) ([dc26983](https://github.com/AllenCell/biofile-segmentation/commit/dc26983c554cfe525e5fe8093f9407765ba80f95))
+* **segmentation:** make TensorRT engines match PyTorch; TensorRT 11.4 + torch 2.15 ([#864](https://github.com/AllenCell/biofile-segmentation/issues/864)) ([defadd9](https://github.com/AllenCell/biofile-segmentation/commit/defadd9e6cc561e2b37fd8c3c4d491e2b65c4849))
+* **ui:** show objects in the Data Viewer for projects without tracking ([#868](https://github.com/AllenCell/biofile-segmentation/issues/868)) ([4d728c5](https://github.com/AllenCell/biofile-segmentation/commit/4d728c5c6ac7c9f8c21c6e604af6a9c091ae19b7))
+
+
+### Documentation
+
+* bring the README and roadmap up to date with v2.38 ([#863](https://github.com/AllenCell/biofile-segmentation/issues/863)) ([5c2ecb2](https://github.com/AllenCell/biofile-segmentation/commit/5c2ecb234c208abd9f134d1212e3e9b67b867090))
+* **workflows:** regenerate HTML [skip ci] ([64c268c](https://github.com/AllenCell/biofile-segmentation/commit/64c268cbb0f6854e677ec1eecdce70e6e4f728b4))
+* **workflows:** regenerate HTML [skip ci] ([3ccace7](https://github.com/AllenCell/biofile-segmentation/commit/3ccace757363e220e4422e83311ab885e066efab))
+
 ## [2.38.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.37.2...v2.38.0) (2026-10-28)
 
 
