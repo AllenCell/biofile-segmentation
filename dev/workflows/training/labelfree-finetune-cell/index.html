@@ -3072,9 +3072,9 @@
 </ul>
 <p><a id="best-result"></a></p>
 <h2 id="best-result-and-it-depends-which-metric-you-need">Best result — and it depends which metric you need<a class="headerlink" href="#best-result-and-it-depends-which-metric-you-need" title="Permanent link">&para;</a></h2>
-<p>Cell has <strong>two</strong> winners from the 2026-08 sweep, and they are not the same run. Both are scored on
-the same pinned holdout; the difference is the loss/gate recipe versus the white point used at
-scoring time.</p>
+<p>Cell has no single winner: the top runs trade off, and they are not the same run. All are scored on
+the same pinned holdout; what differs is the loss/gate recipe, the epoch budget, and the white point
+used at scoring time.</p>
 <table>
 <thead>
 <tr>
@@ -3092,22 +3092,33 @@ scoring time.</p>
 <tbody>
 <tr>
 <td><strong>best boundaries</strong></td>
+<td><code>c_l1gbdice_tilegate_ep200</code> @ <strong>97</strong></td>
+<td>0.6786</td>
+<td><strong>0.2343</strong></td>
+<td>0.3493</td>
+<td><strong>82.1%</strong></td>
+<td><strong>0.6181</strong></td>
+<td><strong>0.7337</strong></td>
+<td>24.73 h</td>
+</tr>
+<tr>
+<td>best boundaries, 2.8× cheaper</td>
 <td><code>c_l1gbdice_tilegate</code> @ 99.5</td>
 <td>0.6790</td>
-<td><strong>0.2081</strong></td>
+<td>0.2081</td>
 <td>0.3455</td>
 <td>80.1%</td>
-<td><strong>0.6046</strong></td>
-<td><strong>0.7312</strong></td>
+<td>0.6046</td>
+<td>0.7312</td>
 <td>8.96 h</td>
 </tr>
 <tr>
-<td><strong>best overall / detection</strong></td>
+<td><strong>best overall (mAP)</strong></td>
 <td><code>c_l1gbdice_nogate</code> re-scored @ <strong>97</strong></td>
 <td><strong>0.7155</strong></td>
 <td>0.1937</td>
 <td><strong>0.3556</strong></td>
-<td><strong>81.8%</strong></td>
+<td>81.8%</td>
 <td>0.6046</td>
 <td>0.7262</td>
 <td>8.54 h + 2 min re-score</td>
@@ -3115,7 +3126,18 @@ scoring time.</p>
 </tbody>
 </table>
 <p>Take the <strong>per-tile gate</strong> run when boundary fidelity is what you need (AP@0.75 is cell's weak
-axis). Take the <strong>97 white point</strong> when you want detection and the best average.</p>
+axis). Take the <strong>97 white point</strong> when you want detection and the best average — but re-score your
+own checkpoint at both, because <a href="#the-out_max_percentile-lever-lower-it-dont-raise-it">the optimum does not transfer between arms</a>.
+The 200-epoch arm is the same recipe on twice the budget; it holds the best boundary numbers measured,
+but at a matched white point it is worth <strong>less than the run-to-run spread</strong> on mAP for 2.8× the GPU,
+and <a href="#e-how-long-the-cell-crop-curve">(e)</a> shows the curve is flat from ~130 epochs.</p>
+<blockquote>
+<p>⚠️ <strong>Read the AP@0.5 / AP@0.75 split in this table with care.</strong> Eight late snapshots of a <em>single</em>
+run — same weights lineage, same seed, same holdout — separate into <a href="#two-ap-states">two clusters</a>
+that differ by 0.048 AP@0.5 and 0.064 AP@0.75 in opposite directions while their mAP differs by
+0.0003. Differences of that size between two single checkpoints are not evidence about the recipe;
+<strong>mAP is the column to rank on</strong>, and the rows above span just 0.010 mAP.</p>
+</blockquote>
 <p><img alt="AP against IoU threshold for the best nuclei and best cell runs; cell falls from 0.679 at IoU 0.5 to 0.208 at 0.75" src="../assets/labelfree-sweep-2026-08/ap-vs-iou-best.png" /></p>
 <p>Cell finds its objects nearly as well as nuclei (AP@0.5 0.679 vs 0.729) and then loses them fast as
 the threshold tightens — the curve <em>is</em> the boundary problem, and it is why <code>l1grad_boundary +
@@ -3170,7 +3192,7 @@ re-scored at 97 should beat both rows above. It costs one re-score and no traini
 </tr>
 <tr>
 <td>How many epochs?</td>
-<td><strong>100 with early stopping</strong>, and read your own curve. At <code>--tile-overlap 0</code> on 21 stacks the <code>16×256×256</code> cell arms bottomed at epoch <strong>82–98</strong> and then crept up ~0.1–1%, so 100 bracketed the minimum without wasting much. The <code>64×160×160</code> arms are the exception and show why the number is not portable: changing the patch changes the crop budget, so <code>c_l1gbdice_roi64</code> bottomed at 72 (of 92) and the matched-budget <code>c_l1gbdice_roi64m</code> needed 126 (of 168). Earlier 30-epoch runs were still descending when they stopped. The saved checkpoint holds the best-test-loss weights <strong>when a holdout exists</strong>, so overshooting costs time, not quality; with no held-out set there is no test loss to select on and you get the final epoch instead (the run report's <code>Weights:</code> line says which case you are in). Set <code>--eval-every-n-epochs 2 --early-stop-patience 10</code> together — see the patience trap below.</td>
+<td><strong>100 with early stopping</strong> is a sound default, and the curve has now been measured: scoring 20 snapshots of a 200-epoch run puts the knee at <strong>~1.0M crops (~130 epochs)</strong> on 39 stacks, with mAP moving &lt;0.005 over the following 70 epochs — see <a href="#e-how-long-the-cell-crop-curve">(e)</a>. Past 130 epochs you are buying wall-clock, not accuracy. Read your own curve anyway. At <code>--tile-overlap 0</code> on 21 stacks the <code>16×256×256</code> cell arms bottomed at epoch <strong>82–98</strong> and then crept up ~0.1–1%, so 100 bracketed the minimum without wasting much. The <code>64×160×160</code> arms are the exception and show why the number is not portable: changing the patch changes the crop budget, so <code>c_l1gbdice_roi64</code> bottomed at 72 (of 92) and the matched-budget <code>c_l1gbdice_roi64m</code> needed 126 (of 168). Earlier 30-epoch runs were still descending when they stopped. The saved checkpoint holds the best-test-loss weights <strong>when a holdout exists</strong>, so overshooting costs time, not quality; with no held-out set there is no test loss to select on and you get the final epoch instead (the run report's <code>Weights:</code> line says which case you are in). Set <code>--eval-every-n-epochs 2 --early-stop-patience 10</code> together — see the patience trap below.</td>
 </tr>
 <tr>
 <td>How many <strong>crops</strong>?</td>
@@ -3517,8 +3539,312 @@ build ran the held-out eval far more often and had none of the later data-loader
 <p><strong>The bottleneck hypothesis is not supported.</strong> At a 99.8%-matched crop budget the taller-Z patch is slightly <em>worse</em> on AP. Keep the checkpoint's <code>roi_size</code>.</p>
 <p>Two things that matter more than the verdict:</p>
 <p><em>Matching the budget was essential and nearly produced a false result.</em> A taller Z patch tiles a stack into <strong>fewer, larger</strong> crops (2,878/epoch vs 4,826), so at the same 100-epoch cap it saw only <strong>54.9%</strong> of the crops (264,776 vs 482,600 total) — and early-stopped at 92 with its best at 72, i.e. <strong>46.7%</strong> at plateau (207,216 vs the sibling's 443,992). Mind the denominators: those two percentages are total-vs-total and plateau-vs-plateau, not interchangeable. That run lost by 0.029 mAP and looked like a clean refutation; at matched budget the gap shrinks to 0.007. <strong>Changing <code>--roi-size</code> silently changes your crop budget.</strong> If you compare patch sizes, match on crops (<code>crops_seen_total</code> in <code>training_report.json</code>) and disable early stopping, or you are measuring budget rather than geometry.</p>
-<p><em>The taller patch fit the fluorescence best and segmented slightly worse.</em> <code>roi64m</code> has the <strong>lowest held-out regression loss of any cell arm</strong> (0.64492) yet lower AP. This sweep hit that pattern repeatedly — see <a href="#regression-loss-does-not-predict-segmentation-quality">regression loss does not predict segmentation</a>. Rank patch sizes (and losses) on AP, never on the loss curve.</p>
+<p><em>The taller patch fit the fluorescence best and segmented slightly worse.</em> <code>roi64m</code> has the <strong>lowest held-out regression loss of the patch-geometry arms</strong> (0.64492) yet lower AP. (The α/β arms added later push lower still — <code>c_ab_control</code> reaches 0.64384 — and land mid-table on mAP, which only sharpens the point.) This sweep hit that pattern repeatedly — see <a href="#regression-loss-does-not-predict-segmentation-quality">regression loss does not predict segmentation</a>. Rank patch sizes (and losses) on AP, never on the loss curve.</p>
 <p>Both gaps here are small — 0.007 mAP, 0.012 AP@0.75 on 808 objects, comparable to the nuclei loss spread we call noise. The honest statement is <strong>"no benefit detected"</strong>, from one seed on one holdout, not "<code>64×160×160</code> is worse".</p>
+<p><a id="e-how-long-the-cell-crop-curve"></a></p>
+<p><strong>(e) How long to train: the curve flattens at ~1.0M crops (~130 epochs).</strong> The boundary-best 100-epoch arm (<code>c_l1gbdice_tilegate</code>) never plateaued — its best epoch was its <em>last</em> — so "100 epochs" was a budget, not a measurement. <code>c_l1gbdice_tilegate_ep200</code> re-runs that recipe verbatim with <code>--n-epochs 200 --early-stop-patience 0 --snapshot-every-n-epochs 10</code>, on the fixed 2.32 cosine, and scores all 20 snapshots on the pinned holdout at the cell white point 97:</p>
+<table>
+<thead>
+<tr>
+<th>epoch</th>
+<th>crops seen</th>
+<th>AP@0.5</th>
+<th>AP@0.75</th>
+<th>mAP 0.5:0.9</th>
+<th>detected</th>
+<th>mean IoU</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>10</td>
+<td>0.08M</td>
+<td>0.7026</td>
+<td>0.0592</td>
+<td>0.2717</td>
+<td>77.2%</td>
+<td>0.5541</td>
+</tr>
+<tr>
+<td>20</td>
+<td>0.16M</td>
+<td>0.6691</td>
+<td>0.1082</td>
+<td>0.3034</td>
+<td>80.4%</td>
+<td>0.5890</td>
+</tr>
+<tr>
+<td>40</td>
+<td>0.32M</td>
+<td>0.6799</td>
+<td>0.1379</td>
+<td>0.3180</td>
+<td>80.7%</td>
+<td>0.5969</td>
+</tr>
+<tr>
+<td>60</td>
+<td>0.47M</td>
+<td>0.6971</td>
+<td>0.0983</td>
+<td>0.2936</td>
+<td>77.6%</td>
+<td>0.5656</td>
+</tr>
+<tr>
+<td>80</td>
+<td>0.63M</td>
+<td>0.6615</td>
+<td>0.1751</td>
+<td>0.3248</td>
+<td>80.3%</td>
+<td>0.6029</td>
+</tr>
+<tr>
+<td>100</td>
+<td>0.79M</td>
+<td>0.6647</td>
+<td>0.1914</td>
+<td>0.3369</td>
+<td>80.2%</td>
+<td>0.6081</td>
+</tr>
+<tr>
+<td>120</td>
+<td>0.95M</td>
+<td>0.7191</td>
+<td>0.1531</td>
+<td>0.3372</td>
+<td>79.1%</td>
+<td>0.5867</td>
+</tr>
+<tr>
+<td><strong>130</strong></td>
+<td><strong>1.02M</strong></td>
+<td>0.7212</td>
+<td>0.1583</td>
+<td><strong>0.3457</strong></td>
+<td>79.0%</td>
+<td>0.5898</td>
+</tr>
+<tr>
+<td>150</td>
+<td>1.18M</td>
+<td>0.6589</td>
+<td>0.2185</td>
+<td>0.3450</td>
+<td>81.3%</td>
+<td>0.6202</td>
+</tr>
+<tr>
+<td>170</td>
+<td>1.34M</td>
+<td>0.6640</td>
+<td>0.2366</td>
+<td>0.3474</td>
+<td>81.3%</td>
+<td>0.6181</td>
+</tr>
+<tr>
+<td>190</td>
+<td>1.50M</td>
+<td>0.6758</td>
+<td>0.2336</td>
+<td>0.3485</td>
+<td>82.1%</td>
+<td>0.6179</td>
+</tr>
+<tr>
+<td>200</td>
+<td>1.58M</td>
+<td>0.7114</td>
+<td>0.1628</td>
+<td>0.3455</td>
+<td>78.3%</td>
+<td>0.5868</td>
+</tr>
+</tbody>
+</table>
+<p>(Every tenth epoch was scored; the table shows every twentieth plus the knee. <code>--tile-overlap 0</code>, 39 stacks, 7,878 crops/epoch.)</p>
+<p><strong>Along this curve mAP climbs to 0.337 by 100 epochs and 0.346 by 130, then moves less than 0.005 over the remaining 70 epochs.</strong> The knee is ~1.0M crops, and the second half of a 200-epoch budget returns almost nothing.</p>
+<p><em>Within</em> this curve the plateau is +0.009 mAP over its own epoch-100 snapshot — but that is inflated by the anneal caveat below, and the number to budget against is the <strong>completed</strong> 100-epoch arm. <code>c_l1gbdice_tilegate</code> was therefore re-scored at 97 so the two can be compared at the same white point, in both directions:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>100 epochs (<code>c_l1gbdice_tilegate</code>)</th>
+<th>200 epochs (<code>…_ep200</code>)</th>
+<th>Δ</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>mAP @ <strong>97</strong></td>
+<td>0.3448</td>
+<td>0.3493</td>
+<td><strong>+0.0044</strong></td>
+</tr>
+<tr>
+<td>mAP @ <strong>99.5</strong></td>
+<td>0.3455</td>
+<td>0.3430</td>
+<td><strong>−0.0025</strong></td>
+</tr>
+<tr>
+<td>AP@0.75 @ 99.5 (same cluster)</td>
+<td>0.2081</td>
+<td>0.2189</td>
+<td>+0.0108</td>
+</tr>
+</tbody>
+</table>
+<p>(Δ is computed before rounding — 0.349266 − 0.344835 — so it can differ by 0.0001 from subtracting the two displayed cells.)</p>
+<p><strong>Doubling the budget moves mAP by less than the 0.0048 <a href="#two-ap-states">within-run checkpoint spread</a>, and the sign flips with the white point.</strong> On mAP the second hundred epochs buy nothing resolvable for 2.8× the wall-clock. The one effect that survives at a matched white point <em>and</em> a matched cluster is a modest boundary gain: +0.011 AP@0.75 at 99.5. Train to ~130 epochs if you have the GPU; do not expect 200 to pay.</p>
+<blockquote>
+<p>⚠️ <strong>The anneal spans the whole budget, so early points understate a dedicated short run.</strong> The cosine reaches its floor at epoch 200, so the epoch-100 snapshot here sat at a much higher LR than the <em>completed</em> 100-epoch arm did at its end, and scores lower than it (0.3369 vs 0.3455 mAP). Read the curve for the location of the knee, not as a prediction of what an <em>N</em>-epoch run would score. The completed 100-epoch <code>c_l1gbdice_tilegate</code> is the calibration point.</p>
+</blockquote>
+<p>The finished 200-epoch arm restored epoch <strong>188</strong> (best test loss 0.65154, against 0.66241 for its 100-epoch twin <code>c_l1gbdice_tilegate</code>; <code>c_ab_control</code> reaches a lower 0.64384 on the same objective) and, at 97, scored AP@0.5 0.6786 / AP@0.75 <strong>0.2343</strong> / mAP 0.3493 / detected <strong>82.1%</strong> / mean IoU <strong>0.6181</strong>: the best AP@0.75, detection rate and mean IoU of any completed cell arm, and still 0.006 mAP <em>behind</em> <code>c_l1gbdice_nogate</code> re-scored at 97. (That boundary sweep is measured on one checkpoint which sits in cluster <strong>B</strong> of <a href="#two-ap-states">(f)</a>, so treat the AP@0.75 margin as provisional and the mAP as the solid number.) <strong>Lower held-out loss did not buy mAP</strong> — the same pattern as <a href="#what-we-measured-for-cell-final_loss_sweep">(d)</a> and <a href="#regression-loss-does-not-predict-segmentation-quality">regression loss does not predict segmentation</a>, now with 24.7 h of training behind it.</p>
+<p><a id="two-ap-states"></a></p>
+<p><strong>(f) A single checkpoint's AP@0.5 / AP@0.75 split is NOT a property of the recipe.</strong> This is the most important thing the crop curve measured, and it changes how every AP table on this page should be read. Take the eight snapshots of that <em>one</em> run from epoch 130 on — same weights lineage, same data, same seed, same holdout, same white point, differing only in which epoch was saved — and they fall into <strong>two clean clusters</strong>:</p>
+<table>
+<thead>
+<tr>
+<th>cluster</th>
+<th>epochs</th>
+<th>AP@0.5</th>
+<th>AP@0.75</th>
+<th>mAP 0.5:0.9</th>
+<th>detected</th>
+<th>mean IoU</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>A</strong> — blobbier masks</td>
+<td>130, 140, 160, 180, 200</td>
+<td>0.7145</td>
+<td>0.1658</td>
+<td>0.3467</td>
+<td>78.6%</td>
+<td>0.5883</td>
+</tr>
+<tr>
+<td><strong>B</strong> — tighter masks</td>
+<td>150, 170, 190</td>
+<td>0.6662</td>
+<td>0.2296</td>
+<td>0.3470</td>
+<td>81.6%</td>
+<td>0.6187</td>
+</tr>
+</tbody>
+</table>
+<p>The clusters are separated, not a continuum: mean IoU is 0.587–0.591 in A and 0.618–0.620 in B with nothing in the 0.027 gap between, and the AP@0.5 and AP@0.75 ranges do not overlap either. <strong>A and B differ by 0.048 AP@0.5 and 0.064 AP@0.75 in opposite directions — and by 0.0003 mAP.</strong></p>
+<p>Two consequences, both load-bearing:</p>
+<ol>
+<li><strong>Compare recipes on mAP.</strong> Across those eight checkpoints mAP spans 0.0048 end to end (0.3450–0.3498) while the AP@0.5/AP@0.75 split swings by ~0.05 in each direction. Any single-checkpoint claim of the form "recipe X finds more cells and delineates them worse" is, at this effect size, a claim about which cluster X's best epoch happened to land in. The α/β result in (g) is exactly that mistake, caught.</li>
+<li><strong>The cluster is a property of the <em>scored prediction</em>, not of the weights.</strong> <code>c_ab_tight</code> sits in A when scored at 99.5 (AP@0.5 0.7150 / AP@0.75 0.1598, mean IoU 0.5815) and in B when the <em>same checkpoint</em> is re-scored at 97 (0.6814 / 0.2235, mean IoU 0.6151). The white point moved it across the gap. <code>c_l1gbdice_tilegate</code> — this page's own boundary-best run — does the same thing in the other direction: at 99.5 it sits in B (AP@0.75 0.2081, mean IoU 0.6046) and at 97 in A (0.1582, 0.5894), while its mAP moves 0.0007. <code>c_ab_control</code> barely moves under the same change (0.7228 → 0.7220). So the split reflects where a given prediction's intensity distribution falls relative to Cellpose's thresholds — the same "brighter and blobbier: easier to find, harder to delineate" axis as <a href="#the-out_max_percentile-lever-lower-it-dont-raise-it">the white-point lever</a> — and both the checkpoint and the white point can move it.</li>
+</ol>
+<blockquote>
+<p><strong>What this does not overturn.</strong> The large, ordered results on this page were measured across gaps far wider than 0.05 AP and were consistent on <em>both</em> AP axes at once, which a cluster flip cannot produce: fine-tuning versus none ((a), AP@0.75 2.6×), <code>l1grad_boundary+dice</code> versus <code>l1</code> ((b), mAP +61%, AP@0.75 3.7×), pretrained versus scratch ((c), AP@0.75 0.179 vs 0.052). Those stand. What is now known to be under-powered is any single-arm comparison whose whole story is a ~0.05 trade between AP@0.5 and AP@0.75 with mAP flat — including the <strong>+15.9% AP@0.75 / −0.027 AP@0.5</strong> framing of <a href="#the-per-tile-cnr-gate-wins-for-cell-and-it-is-the-new-recommended-default">the per-tile gate</a>. The gate's <em>mAP</em> advantage was ~0.000 even as originally reported, and its crop-efficiency argument (same mAP on 26.6% fewer crops/epoch) is untouched; but "sharper boundaries for fewer detections" should be treated as unproven until it is measured across several checkpoints per arm.</p>
+</blockquote>
+<p><strong>How to measure it properly, cheaply:</strong> snapshot every ~10 epochs (<code>--snapshot-every-n-epochs 10</code>), score 3–5 late snapshots per arm, and report the per-arm mean and range rather than the single best-test-loss checkpoint. Scoring is ~2 min per snapshot on an idle GPU (40–100 min if it shares one with training), so this costs far less than the training it qualifies.</p>
+<p><a id="g-tversky-alpha-beta"></a></p>
+<p><strong>(g) Tversky α/β is unresolved for cell — keep the default.</strong> The recipe carries <code>--tversky-alpha 0.3 --tversky-beta 0.7</code> (β &gt; α penalises false negatives harder), inherited from nuclei and never tested here. Three arms, identical in every other flag — 39 stacks, the pinned holdout, the per-tile gate, the fixed 2.32 cosine, <code>--n-epochs 100</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Tversky α / β</th>
+<th>best epoch</th>
+<th>best test loss</th>
+<th>AP@0.5</th>
+<th>AP@0.75</th>
+<th>mAP</th>
+<th>detected</th>
+<th>mean IoU</th>
+<th>wall-clock</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0.3 / 0.7 (the default)</td>
+<td>92</td>
+<td><strong>0.64384</strong></td>
+<td>0.7228</td>
+<td>0.1571</td>
+<td>0.3459</td>
+<td>78.2%</td>
+<td>0.5849</td>
+<td>11.52 h</td>
+</tr>
+<tr>
+<td>0.5 / 0.5</td>
+<td>100</td>
+<td>0.65969</td>
+<td>0.6825</td>
+<td>0.2117</td>
+<td><strong>0.3472</strong></td>
+<td>80.2%</td>
+<td>0.6038</td>
+<td>12.34 h</td>
+</tr>
+<tr>
+<td>0.7 / 0.3</td>
+<td>92</td>
+<td>0.65225</td>
+<td>0.7150</td>
+<td>0.1598</td>
+<td>0.3435</td>
+<td>77.5%</td>
+<td>0.5815</td>
+<td>11.49 h</td>
+</tr>
+</tbody>
+</table>
+<p>and the same three checkpoints re-scored at the cell white point <strong>97</strong>:</p>
+<table>
+<thead>
+<tr>
+<th>Tversky α / β</th>
+<th>AP@0.5</th>
+<th>AP@0.75</th>
+<th>mAP</th>
+<th>detected</th>
+<th>mean IoU</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0.3 / 0.7 (the default)</td>
+<td>0.7220</td>
+<td>0.1552</td>
+<td>0.3410</td>
+<td>79.0%</td>
+<td>0.5855</td>
+</tr>
+<tr>
+<td>0.5 / 0.5</td>
+<td>0.6985</td>
+<td>0.2168</td>
+<td><strong>0.3532</strong></td>
+<td>81.8%</td>
+<td>0.6113</td>
+</tr>
+<tr>
+<td>0.7 / 0.3</td>
+<td>0.6814</td>
+<td><strong>0.2235</strong></td>
+<td>0.3511</td>
+<td>81.6%</td>
+<td>0.6151</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Verdict: keep <code>0.3 / 0.7</code>, but this is "not resolved", not "no effect".</strong> The mAP spread is 0.0037 at 99.5 — below the 0.0048 <a href="#two-ap-states">within-run checkpoint spread</a>, i.e. indistinguishable — and 0.0122 at 97, which is <em>above</em> it, with the default finishing <strong>last</strong> behind both alternatives. The two readings disagree on the ordering as well: at 99.5 the default beats <code>0.7/0.3</code>, at 97 it loses to both. Every arm here is a single best-test-loss checkpoint, which (f) shows is exactly the sampling that cannot separate 0.01-scale mAP differences.</p>
+<p>So: no α/β setting has been shown to beat the default, and none has been shown not to. Keep <code>0.3 / 0.7</code> — it is what every other result on this page was measured with, so changing it would invalidate the comparisons — and do not spend a sweep of your own on this knob. If you want to settle it, the test is (f)'s: 3–5 late snapshots per arm, ranked on mean mAP. <code>0.5 / 0.5</code> leading at 97, the recommended cell white point, is the specific thing worth re-testing that way.</p>
+<p>The nuclei page probed the same three settings from a different angle — its per-phenotype section swept them against the mitotic under-segmentation and found "no direction, all inside the noise" (see <a href="../labelfree-finetune-nuclei/">the nuclei recipe</a>). Neither compartment has produced a reason to move off the default.</p>
+<p>The AP@0.5 and AP@0.75 columns <em>look</em> like a large, ordered α/β effect and are a textbook instance of (f): at 97 the two β extremes (0.7 and 0.3) land in <strong>different</strong> clusters while the middle setting shares a cluster with one of them, so nothing is monotone in β. Had only the default and <code>0.5/0.5</code> been run, the same table would have read as "+0.06 AP@0.75 from balancing α/β" — a finding that the third arm and the snapshot clusters together refute.</p>
 <h2 id="reproducing-this-the-exact-run-parameters">Reproducing this: the exact run parameters<a class="headerlink" href="#reproducing-this-the-exact-run-parameters" title="Permanent link">&para;</a></h2>
 <p>Every table below is generated from the run artifacts (<code>training_report.json</code>, <code>config.yaml</code>,
 <code>accuracy_vs_iou.csv</code>, <code>volumetric_object_eval.csv</code>, <code>crop_cnr_gate.csv</code>), not transcribed.
@@ -3951,6 +4277,51 @@ first three columns of this table, not the total.</p>
 <td>0.69709</td>
 <td>0.69713</td>
 <td>+0.0%</td>
+</tr>
+<tr>
+<td><code>c_l1gbdice_tilegate</code></td>
+<td>100</td>
+<td>100</td>
+<td>no</td>
+<td>0.66241</td>
+<td>0.66241</td>
+<td>+0.0%</td>
+</tr>
+<tr>
+<td><code>c_l1gbdice_tilegate_ep200</code></td>
+<td>200</td>
+<td>188</td>
+<td>no</td>
+<td><strong>0.65154</strong></td>
+<td>0.65317</td>
+<td>+0.3%</td>
+</tr>
+<tr>
+<td><code>c_ab_control</code> (α/β 0.3/0.7)</td>
+<td>100</td>
+<td>92</td>
+<td>no</td>
+<td>0.64384</td>
+<td>0.64539</td>
+<td>+0.2%</td>
+</tr>
+<tr>
+<td><code>c_ab_even</code> (α/β 0.5/0.5)</td>
+<td>100</td>
+<td>100</td>
+<td>no</td>
+<td>0.65969</td>
+<td>0.65969</td>
+<td>+0.0%</td>
+</tr>
+<tr>
+<td><code>c_ab_tight</code> (α/β 0.7/0.3)</td>
+<td>100</td>
+<td>92</td>
+<td>no</td>
+<td>0.65225</td>
+<td>0.65380</td>
+<td>+0.2%</td>
 </tr>
 </tbody>
 </table>
@@ -4819,6 +5190,16 @@ re-score. Note the metric split: <strong>AP@0.5 keeps improving all the way down
 turns over at 97 — harder clipping makes objects brighter and blobbier, so easier to <em>find</em> and
 harder to <em>delineate</em>. Take 97 when boundary fidelity matters (it is cell's weak axis); consider
 95 if you only care about detection.</p>
+<blockquote>
+<p>⚠️ <strong>This sweep is one arm, and the optimum does not transfer.</strong> All seven rows are
+<code>c_l1gbdice_nogate</code> re-scored. Running the same 99.5 → 97 move on <code>c_l1gbdice_tilegate</code> gives the
+<strong>opposite</strong> sign on the boundary metric: AP@0.75 <strong>0.2081 → 0.1582</strong> (−0.050) where nogate gained
++0.014, with mAP flat both times (0.3455 → 0.3448 here, +0.011 there). In the language of
+<a href="#two-ap-states">(f)</a> the white point moved that checkpoint from cluster B into cluster A. So
+<strong>97 is not a universal cell constant</strong> — it is where <em>this</em> arm's predictions happened to sit.
+Re-score your own checkpoint at 97 and 99.5 before picking; it is two evals and it is free. Rank
+the result on mAP, which is the axis the clusters leave alone.</p>
+</blockquote>
 <p><strong>Why raising it backfires.</strong> Saturation is real but is not damage. On a held-out stack scored at
 99.5, clipping lands almost entirely inside the cells — <strong>3.18% of in-mask voxels vs 0.072%
 outside, a 44x concentration</strong> — which looks alarming and is why the old advice existed. But the
@@ -4892,6 +5273,7 @@ harness is wrong and the comparison means nothing.</p>
 pessimistic by roughly the 99.5→97 gap. Rankings are unaffected (identical setting for every
 arm), but do not compare them against a run scored at a different white point.</p>
 </blockquote>
+<p><a id="the-per-tile-cnr-gate-wins-for-cell-and-it-is-the-new-recommended-default"></a></p>
 <h2 id="the-per-tile-cnr-gate-wins-for-cell-and-it-is-the-new-recommended-default">The per-tile CNR gate WINS for cell — and it is the new recommended default<a class="headerlink" href="#the-per-tile-cnr-gate-wins-for-cell-and-it-is-the-new-recommended-default" title="Permanent link">&para;</a></h2>
 <p><code>--tile-cnr-gate</code> drops individual crops whose local CNR is too low to define an edge, instead of
 discarding a whole volume the way <code>--cnr-gate</code> does. On cell it is the single best flag in the sweep:</p>
@@ -4933,6 +5315,13 @@ works <em>against</em> this one and it won anyway, which makes it the strongest 
 trade is legible: gross detection at IoU 0.5 drops ~0.027 while boundary precision rises sharply and
 mAP holds — dropping edge-less crops costs you some detections and sharpens the ones you keep. For
 cell, whose weak axis IS boundary localisation, that is the right trade.</p>
+<p>⚠️ <strong>The boundary half of that trade is under-powered; the crop-efficiency half is not.</strong> The two
+arms differ by 0.0005 mAP, and their whole story is a ~0.05 swap between AP@0.5 and AP@0.75 —
+exactly the size and shape of the <a href="#two-ap-states">two-cluster spread</a> seen across late snapshots of
+a <em>single</em> run. What survives that caveat is the part the clusters cannot explain: the gate reaches
+the <strong>same mAP on 26.6% fewer crops per epoch</strong>, which is a real efficiency win and is why it stays
+the default. "Sharper boundaries for fewer detections" needs several checkpoints per arm before it
+can be quoted as a recipe property.</p>
 <blockquote>
 <p>⚠️ <strong>Set the threshold by RETENTION, not by copying the number — and the payoff is
 compartment-specific.</strong> Cell at <code>--tile-cnr-min 2</code> keeps ~80% of measurable tiles and gains

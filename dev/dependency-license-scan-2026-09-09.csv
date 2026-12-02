@@ -1,0 +1,1474 @@
+scope,package,version,source,license,category,verdict
+1-default-install (win),aiobotocore,3.9.1,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),aiohappyeyeballs,2.7.1,PyPI,PSF-2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),aiohttp,3.14.3,PyPI,Apache-2.0 AND MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),aioitertools,0.13.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),aiosignal,1.4.0,PyPI,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),altair,6.2.2,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),annotated-doc,0.0.5,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),annotated-types,0.8.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),anyio,4.15.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),app-model,0.5.1,PyPI,BSD 3-Clause License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),array-api-compat,1.15.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),asttokens,3.0.2,PyPI,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),attrs,26.1.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),bioio,3.5.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),bioio-base,3.5.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),bioio-dv,1.2.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),bioio-nd2,2.4.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),bioio-ome-tiff,1.4.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),bioio-ome-zarr,3.8.1,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),bioio-tifffile,1.3.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),botocore,1.43.75,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),build,1.6.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),cachey,0.2.1,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),cellpose,4.2.1.1,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),centrosome,1.3.4,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),certifi,2026.7.22,PyPI,MPL-2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),charset-normalizer,3.5.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),click,8.5.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),cloudpickle,3.1.2,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),cmake,4.4.3,PyPI,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),colorama,0.4.6,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),comm,0.2.3,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),contourpy,1.3.3,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),cp-measure,0.2.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),cycler,0.12.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),dask,2026.8.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),debugpy,1.8.21,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),deprecated,1.3.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),deprecation,2.1.0,PyPI,Apache 2,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),distributed,2026.8.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),docstring-parser,0.18.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),donfig,0.8.1.post1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),elementpath,5.1.4,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),executing,2.2.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),fastremap,1.20.0,PyPI,LGPL-3.0,LGPL (weak copyleft),OK (dynamic link)
+1-default-install (win),filelock,3.32.6,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),fill-voids,2.1.2,PyPI,LGPL-3.0-or-later,LGPL (weak copyleft),OK (dynamic link)
+1-default-install (win),fire,0.7.1,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),flexcache,0.3,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),flexparser,0.4,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),fonttools,4.64.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),freetype-py,2.5.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),frozenlist,1.8.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),fsspec,2026.7.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),geff,1.3.1.1.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),geff-spec,1.3.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),google-crc32c,1.8.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),h11,0.16.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),heapdict,1.0.1,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),hsluv,5.0.4,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),httptools,0.8.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),idna,3.19,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),imagecodecs,2026.8.16,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),imageio,2.37.4,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),imageio-ffmpeg,0.6.0,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),in-n-out,0.2.1,PyPI,BSD 3-Clause License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),ipykernel,6.31.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),ipython,9.17.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),ipython-pygments-lexers,1.1.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),itsdangerous,2.2.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),jedi,0.20.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),jinja2,3.1.6,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),jmespath,1.1.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),joblib,1.6.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),jsonschema,4.26.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),jsonschema-specifications,2025.9.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),jupyter-client,8.10.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),jupyter-core,5.9.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),kerchunk,0.2.10,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),kiwisolver,1.5.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),lazy-loader,0.5,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),locket,1.0.0,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),lxml,6.1.3,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),magicgui,0.10.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),mahotas,1.4.18,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),markdown-it-py,4.2.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),markupsafe,3.0.3,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),matplotlib,3.11.1,PyPI,Python Software Foundation License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),matplotlib-inline,0.2.2,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),mdurl,0.1.2,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),mpmath,1.3.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),mrc,0.4.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),msgpack,1.2.2,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),multidict,6.8.0,PyPI,Apache License 2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),napari,0.9.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),napari-arboretum,0.2.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),napari-console,0.1.4,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),napari-matplotlib,3.0.2,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),napari-ome-zarr,0.10.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),napari-plugin-engine,0.2.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),napari-plugin-manager,0.1.11,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),napari-svg,0.2.1,PyPI,BSD-3,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),narwhals,2.26.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),natsort,8.4.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),nd2,0.11.3,PyPI,BSD 3-Clause License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),nellie,1.0.4,PyPI,CC-BY-4.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),nest-asyncio,1.6.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),networkx,3.6.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),npe2,0.9.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),numcodecs,0.16.5,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),numpy,2.5.3,PyPI,BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),ome-types,0.6.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),ome-zarr,0.19.2,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),ome-zarr-models,1.8.1,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),opencv-python-headless,5.0.0.93,PyPI,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),packaging,26.3,PyPI,Apache-2.0 OR BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),pandas,3.0.5,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),parso,0.8.7,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),partd,1.4.2,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),pillow,12.3.0,PyPI,MIT-CMU,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),pint,0.25.3,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),pip,26.2.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),platformdirs,4.11.8,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),pooch,1.9.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),prompt-toolkit,3.0.53,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),propcache,0.5.2,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),protobuf,7.36.1,PyPI,3-Clause BSD License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),psutil,7.2.2,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),psygnal,0.15.1,PyPI,BSD 3-Clause License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),pure-eval,0.2.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),pyarrow,25.0.1,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),pyconify,0.2.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),pydantic,2.12.5,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),pydantic-core,2.41.5,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),pydantic-extra-types,2.11.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),pydantic-settings,2.15.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),pydantic-zarr,0.10.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),pydeck,0.9.3,PyPI,Apache License 2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),pygments,2.21.0,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),pylibczirw,6.1.0,PyPI,GNU Lesser General Public License v3 (LGPLv3),LGPL (weak copyleft),OK (dynamic link)
+1-default-install (win),pyopengl,3.1.10,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),pyparsing,3.3.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),pyproject-hooks,1.2.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),pyside6,6.11.2,PyPI,LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only,dual: GPL or non-GPL,OK (non-GPL option)
+1-default-install (win),pyside6-addons,6.11.2,PyPI,LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only,dual: GPL or non-GPL,OK (non-GPL option)
+1-default-install (win),pyside6-essentials,6.11.2,PyPI,LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only,dual: GPL or non-GPL,OK (non-GPL option)
+1-default-install (win),python-dateutil,2.9.0.post0,PyPI,Dual License,other,REVIEW
+1-default-install (win),python-dotenv,1.2.3,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),python-multipart,0.0.32,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),pywin32,312,PyPI,PSF,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),pyyaml,6.0.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),pyzmq,27.2.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),qtconsole,5.7.2,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),qtpy,2.4.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),rangehttpserver,1.4.0,PyPI,Apache Software License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),referencing,0.37.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),requests,2.34.2,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),resource-backed-dask-array,0.1.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),rich,15.0.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),roifile,2026.7.30,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),rpds-py,2026.6.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),s3fs,2026.7.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),scikit-image,0.26.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),scikit-learn,1.9.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),scipy,1.18.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),segment-anything,1.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),semver,3.0.4,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),setuptools,84.0.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),shellingham,1.5.4,PyPI,ISC License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),shiboken6,6.11.2,PyPI,LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only,dual: GPL or non-GPL,OK (non-GPL option)
+1-default-install (win),six,1.17.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),sortedcontainers,2.4.0,PyPI,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),stack-data,0.6.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),starlette,1.6.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),streamlit,1.63.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),superqt,0.8.2,PyPI,BSD 3-Clause License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),sympy,1.14.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),tblib,3.2.2,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),termcolor,3.3.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),threadpoolctl,3.6.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),tifffile,2026.9.9,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),tinycss2,1.5.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),toml,0.10.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),tomli-w,1.2.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),toolz,1.1.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),torch,2.14.0,PyPI,Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),torchvision,0.29.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),tornado,6.5.8,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),tqdm,4.70.0,PyPI,MPL-2.0 AND MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),traitlets,5.16.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),transformnd,0.7.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),typer,0.27.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),typing-extensions,4.16.0,PyPI,PSF-2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),typing-inspection,0.4.4,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),tzdata,2026.3,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),ujson,6.0.0,PyPI,BSD-3-Clause AND TCL,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),urllib3,2.7.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),uvicorn,0.52.4,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),validators,0.35.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),vispy,0.16.2,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),watchdog,6.0.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),wcwidth,0.8.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),webencodings,0.6.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),websockets,16.1.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),wrapt,2.4.0,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),xarray,2026.7.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),xmlschema,4.3.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),xmltodict,1.0.4,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),xsdata,26.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),yarl,1.24.5,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),zarr,3.3.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),zict,3.0.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+1-default-install (win),zstandard,0.25.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),aiobotocore,3.9.1,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),aiohappyeyeballs,2.7.1,PyPI,PSF-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),aiohttp,3.14.3,PyPI,Apache-2.0 AND MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),aioitertools,0.13.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),aiosignal,1.4.0,PyPI,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),altair,6.2.2,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),annotated-doc,0.0.5,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),annotated-types,0.8.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),antlr4-python3-runtime,4.9.3,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),anyio,4.15.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),app-model,0.5.1,PyPI,BSD 3-Clause License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),array-api-compat,1.15.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),ast-serialize,0.11.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),asttokens,3.0.2,PyPI,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),attrs,26.1.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),babel,2.18.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),backrefs,8.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),beaker-gantry,3.7.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),beaker-py,2.7.2,PyPI,UNDETERMINED,UNDETERMINED,REVIEW
+2-all-extra (win),beautifulsoup4,4.15.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),bioio,3.5.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),bioio-base,3.5.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),bioio-dv,1.2.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),bioio-nd2,2.4.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),bioio-ome-tiff,1.4.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),bioio-ome-zarr,3.8.1,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),bioio-tifffile,1.3.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),blinker,1.9.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),botocore,1.43.75,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),bottle,0.13.4,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),brotli,1.2.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),build,1.6.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),cachey,0.2.1,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),cellpose,4.2.1.1,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),centrosome,1.3.4,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),certifi,2026.7.22,PyPI,MPL-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),cffi,2.1.1,PyPI,MIT-0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),cfgv,3.5.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),charset-normalizer,3.5.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),choreographer,1.3.0,PyPI,"# MIT License  Copyright (c) Plotly, Inc.  Permission is hereby granted, free of",permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),click,8.5.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),click-help-colors,0.9.4,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),click-option-group,0.5.9,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),cloudpickle,3.1.2,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),clr-loader,0.3.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),cmake,4.4.3,PyPI,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),colorama,0.4.6,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),comm,0.2.3,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),contourpy,1.3.3,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),coverage,7.16.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),cp-measure,0.2.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),cssselect2,0.10.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),cuda-pathfinder,1.8.1,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),cupy-cuda13x,14.2.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),cycler,0.12.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),dash,4.4.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),dash-ag-grid,35.3.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),dash-dynamic-grid-layout,0.1.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),dash-iconify,0.1.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),dash-mantine-components,2.8.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),dask,2026.8.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),dataclass-extensions,0.5.0,PyPI,"Apache License                                    Version 2.0, January 2004     ",permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),debugpy,1.8.21,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),deprecated,1.3.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),deprecation,2.1.0,PyPI,Apache 2,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),distlib,0.4.3,PyPI,PSF-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),distributed,2026.8.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),docstring-parser,0.18.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),donfig,0.8.1.post1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),duckdb,1.5.5,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),elementpath,5.1.4,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),execnet,2.1.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),executing,2.2.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),fastapi,0.141.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),fastremap,1.20.0,PyPI,LGPL-3.0,LGPL (weak copyleft),OK (dynamic link)
+2-all-extra (win),filelock,3.32.6,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),fill-voids,2.1.2,PyPI,LGPL-3.0-or-later,LGPL (weak copyleft),OK (dynamic link)
+2-all-extra (win),fire,0.7.1,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),flask,3.1.3,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),flexcache,0.3,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),flexparser,0.4,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),fonttools,4.64.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),freetype-py,2.5.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),frozenlist,1.8.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),fsspec,2026.7.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),geff,1.3.1.1.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),geff-spec,1.3.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),ghp-import,2.1.0,PyPI,Apache Software License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),gitdb,4.0.12,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),gitpython,3.1.62,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),google-crc32c,1.8.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),grpcio,1.83.1,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),h11,0.16.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),heapdict,1.0.1,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),hsluv,5.0.4,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),httpcore,1.0.9,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),httptools,0.8.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),httpx,0.28.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),hydra-core,1.3.6,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),identify,2.6.19,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),idna,3.19,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),imagecodecs,2026.8.16,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),imageio,2.37.4,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),imageio-ffmpeg,0.6.0,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),importlib-metadata,9.0.1,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),in-n-out,0.2.1,PyPI,BSD 3-Clause License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),iniconfig,2.3.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),ipykernel,6.31.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),ipython,9.17.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),ipython-pygments-lexers,1.1.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),itsdangerous,2.2.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),janus,2.0.0,PyPI,Apache 2,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),jedi,0.20.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),jinja2,3.1.6,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),jmespath,1.1.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),joblib,1.6.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),jsonschema,4.26.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),jsonschema-specifications,2025.9.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),jupyter-client,8.10.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),jupyter-core,5.9.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),kaleido,1.4.0,PyPI,"The MIT License (MIT)                  Copyright (c) Plotly, Inc                ",permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),kerchunk,0.2.10,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),kiwisolver,1.5.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),lazy-loader,0.5,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),librt,0.15.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),libsass,0.23.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),locket,1.0.0,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),logistro,2.0.1,PyPI,MIT License                  Copyright (c) 2025 GeoPozo                  Permiss,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),lxml,6.1.3,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),magicgui,0.10.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),mahotas,1.4.18,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),markdown,3.10.3,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),markdown-it-py,4.2.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),markupsafe,3.0.3,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),matplotlib,3.11.1,PyPI,Python Software Foundation License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),matplotlib-inline,0.2.2,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),mdurl,0.1.2,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),mergedeep,1.3.4,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),mike,2.2.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),mkdocs,1.6.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),mkdocs-get-deps,0.2.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),mkdocs-material,9.7.7,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),mkdocs-material-extensions,1.3.1,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),mkdocs-with-pdf,0.9.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),monai,1.6.0,PyPI,Apache License 2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),mpmath,1.3.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),mrc,0.4.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),msgpack,1.2.2,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),multidict,6.8.0,PyPI,Apache License 2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),mypy,2.3.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),mypy-extensions,1.1.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),napari,0.9.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),napari-arboretum,0.2.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),napari-console,0.1.4,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),napari-matplotlib,3.0.2,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),napari-ome-zarr,0.10.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),napari-plugin-engine,0.2.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),napari-plugin-manager,0.1.11,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),napari-svg,0.2.1,PyPI,BSD-3,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),narwhals,2.26.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),natsort,8.4.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),nd2,0.11.3,PyPI,BSD 3-Clause License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),nellie,1.0.4,PyPI,CC-BY-4.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),nest-asyncio,1.6.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),networkx,3.6.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),nodeenv,1.10.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),npe2,0.9.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),numcodecs,0.16.5,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),numpy,2.5.3,PyPI,BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),nvidia-libnvcomp-cu13,5.3.0.16,PyPI,LICENSE AGREEMENT FOR NVIDIA SOFTWARE DEVELOPMENT KITS,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),nvidia-nvcomp-cu13,5.3.0.16,PyPI,LICENSE AGREEMENT FOR NVIDIA SOFTWARE DEVELOPMENT KITS,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),ome-types,0.6.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),ome-zarr,0.19.2,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),ome-zarr-models,1.8.1,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),omegaconf,2.3.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),opencv-python-headless,5.0.0.93,PyPI,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),orjson,3.12.0,PyPI,MPL-2.0 AND (Apache-2.0 OR MIT),permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),outcome,1.3.0.post0,PyPI,MIT OR Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),packaging,26.3,PyPI,Apache-2.0 OR BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),paginate,0.5.7,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pandas,3.0.5,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),parso,0.8.7,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),partd,1.4.2,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pathspec,1.1.1,PyPI,Mozilla Public License 2.0 (MPL 2.0),permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),petname,2.9,PyPI,Apache2,other,REVIEW
+2-all-extra (win),pillow,12.3.0,PyPI,MIT-CMU,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pint,0.25.3,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pip,26.2.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),platformdirs,4.11.8,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),plotly,7.0.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pluggy,1.6.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pooch,1.9.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pre-commit,4.6.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),prompt-toolkit,3.0.53,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),propcache,0.5.2,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),protobuf,6.33.6,PyPI,3-Clause BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),proxy-tools,0.1.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),psutil,7.2.2,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),psygnal,0.15.1,PyPI,BSD 3-Clause License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pure-eval,0.2.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),py-cpuinfo2,10.1.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pyarrow,25.0.1,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pyconify,0.2.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pycparser,3.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pydantic,2.12.5,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pydantic-core,2.41.5,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pydantic-extra-types,2.11.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pydantic-settings,2.15.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pydantic-zarr,0.10.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pydeck,0.9.3,PyPI,Apache License 2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pydot,4.0.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pydyf,0.12.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pygments,2.21.0,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pylibczirw,6.1.0,PyPI,GNU Lesser General Public License v3 (LGPLv3),LGPL (weak copyleft),OK (dynamic link)
+2-all-extra (win),pymdown-extensions,11.0.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pyopengl,3.1.10,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pyparsing,3.3.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pyphen,0.18.1,PyPI,GNU General Public License v2 or later (GPLv2+); GNU Lesser General Public License v2 or later (LGPLv2+); Mozilla Public License 1.1 (MPL 1.1),dual: GPL or non-GPL,OK (non-GPL option)
+2-all-extra (win),pyproject-hooks,1.2.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pyside6,6.11.2,PyPI,LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only,dual: GPL or non-GPL,OK (non-GPL option)
+2-all-extra (win),pyside6-addons,6.11.2,PyPI,LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only,dual: GPL or non-GPL,OK (non-GPL option)
+2-all-extra (win),pyside6-essentials,6.11.2,PyPI,LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only,dual: GPL or non-GPL,OK (non-GPL option)
+2-all-extra (win),pysocks,1.7.1,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pytest,9.1.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pytest-asyncio,1.4.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pytest-benchmark,5.3.0,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pytest-cov,7.1.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pytest-timeout,2.4.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pytest-xdist,3.8.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),python-dateutil,2.9.0.post0,PyPI,Dual License,other,REVIEW
+2-all-extra (win),python-discovery,1.6.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),python-dotenv,1.2.3,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),python-multipart,0.0.32,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pythonnet,3.1.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pywebview,6.2.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pywin32,312,PyPI,PSF,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pyyaml,6.0.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pyyaml-env-tag,1.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),pyzmq,27.2.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),qtconsole,5.7.2,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),qtpy,2.4.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),rangehttpserver,1.4.0,PyPI,Apache Software License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),referencing,0.37.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),requests,2.34.2,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),resource-backed-dask-array,0.1.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),retrying,1.4.2,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),rich,15.0.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),roifile,2026.7.30,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),rpds-py,2026.6.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),ruff,0.16.6,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),s3fs,2026.7.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),scikit-image,0.26.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),scikit-learn,1.9.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),scipy,1.18.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),segment-anything,1.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),selenium,4.49.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),semver,3.0.4,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),setuptools,81.0.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),shellingham,1.5.4,PyPI,ISC License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),shiboken6,6.11.2,PyPI,LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only,dual: GPL or non-GPL,OK (non-GPL option)
+2-all-extra (win),simplejson,4.1.2,PyPI,MIT OR AFL-2.1,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),simulariumio,1.13.0,PyPI,Apache Software License 2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),six,1.17.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),smmap,5.0.3,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),sniffio,1.3.1,PyPI,MIT OR Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),sortedcontainers,2.4.0,PyPI,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),soupsieve,2.9.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),stack-data,0.6.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),starlette,1.6.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),streamlit,1.63.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),structlog,26.1.0,PyPI,MIT OR Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),superqt,0.8.2,PyPI,BSD 3-Clause License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),sympy,1.14.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),tach,0.35.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),tblib,3.2.2,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),termcolor,3.3.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),threadpoolctl,3.6.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),tifffile,2026.9.9,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),tinycss2,1.5.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),tinyhtml5,2.1.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),toml,0.10.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),tomli,2.4.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),tomli-w,1.2.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),toolz,1.1.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),torch,2.12.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),torchvision,0.27.1,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),tornado,6.5.8,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),tqdm,4.70.0,PyPI,MPL-2.0 AND MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),traitlets,5.16.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),transformnd,0.7.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),trio,0.34.0,PyPI,MIT OR Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),trio-websocket,0.12.2,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),typer,0.27.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),typing-extensions,4.16.0,PyPI,PSF-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),typing-inspection,0.4.4,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),tzdata,2026.3,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),ujson,6.0.0,PyPI,BSD-3-Clause AND TCL,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),urllib3,2.7.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),uvicorn,0.52.4,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),validators,0.35.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),verspec,0.1.0,PyPI,BSD 2-Clause or Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),virtualenv,21.7.9,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),vispy,0.16.2,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),watchdog,6.0.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),wcwidth,0.8.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),weasyprint,70.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),webdriver-manager,4.1.2,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),webencodings,0.6.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),websocket-client,1.9.2,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),websockets,16.1.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),werkzeug,3.1.8,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),wrapt,2.4.0,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),wsproto,1.3.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),xarray,2026.7.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),xmlschema,4.3.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),xmltodict,1.0.4,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),xsdata,26.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),yarl,1.24.5,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),zarr,3.3.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),zict,3.0.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),zipp,4.1.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),zopfli,0.4.3,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+2-all-extra (win),zstandard,0.25.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),aiobotocore,3.9.1,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),aiohappyeyeballs,2.7.1,PyPI,PSF-2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),aiohttp,3.14.3,PyPI,Apache-2.0 AND MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),aioitertools,0.13.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),aiosignal,1.4.0,PyPI,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),altair,6.2.2,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),annotated-doc,0.0.5,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),annotated-types,0.8.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),anyio,4.15.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),app-model,0.5.1,PyPI,BSD 3-Clause License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),array-api-compat,1.15.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),asttokens,3.0.2,PyPI,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),attrs,26.1.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),bioio,3.5.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),bioio-base,3.5.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),bioio-dv,1.2.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),bioio-nd2,2.4.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),bioio-ome-tiff,1.4.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),bioio-ome-zarr,3.8.1,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),bioio-tifffile,1.3.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),blinker,1.9.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),botocore,1.43.75,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),bottle,0.13.4,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),build,1.6.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),cachey,0.2.1,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),cellpose,4.2.1.1,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),centrosome,1.3.4,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),certifi,2026.7.22,PyPI,MPL-2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),charset-normalizer,3.5.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),choreographer,1.3.0,PyPI,"# MIT License  Copyright (c) Plotly, Inc.  Permission is hereby granted, free of",permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),click,8.5.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),cloudpickle,3.1.2,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),cmake,4.4.3,PyPI,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),comm,0.2.3,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),cp-measure,0.2.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),cuda-bindings,13.3.1,PyPI,LicenseRef-NVIDIA-SOFTWARE-LICENSE,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),cuda-pathfinder,1.8.1,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),cuda-toolkit,13.0.2,PyPI,UNDETERMINED,UNDETERMINED,REVIEW
+3-conda-env pip (linux),dash,4.4.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),dash-ag-grid,35.3.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),dash-dynamic-grid-layout,0.1.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),dash-iconify,0.1.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),dash-mantine-components,2.8.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),dask,2026.8.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),debugpy,1.8.21,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),deprecated,1.3.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),deprecation,2.1.0,PyPI,Apache 2,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),distributed,2026.8.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),docstring-parser,0.18.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),donfig,0.8.1.post1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),duckdb,1.5.5,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),elementpath,5.1.4,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),executing,2.2.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),fastapi,0.141.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),fastremap,1.20.0,PyPI,LGPL-3.0,LGPL (weak copyleft),OK (dynamic link)
+3-conda-env pip (linux),filelock,3.32.6,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),fill-voids,2.1.2,PyPI,LGPL-3.0-or-later,LGPL (weak copyleft),OK (dynamic link)
+3-conda-env pip (linux),fire,0.7.1,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),flask,3.1.3,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),flexcache,0.3,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),flexparser,0.4,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),freetype-py,2.5.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),frozenlist,1.8.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),fsspec,2026.7.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),google-crc32c,1.8.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),h11,0.16.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),heapdict,1.0.1,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),hsluv,5.0.4,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),httptools,0.8.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),idna,3.19,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),imagecodecs,2026.8.16,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),imageio,2.37.4,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),importlib-metadata,9.0.1,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),in-n-out,0.2.1,PyPI,BSD 3-Clause License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),ipykernel,6.31.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),ipython,9.17.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),ipython-pygments-lexers,1.1.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),itsdangerous,2.2.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),janus,2.0.0,PyPI,Apache 2,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),jedi,0.20.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),jinja2,3.1.6,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),jmespath,1.1.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),jsonschema,4.26.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),jsonschema-specifications,2025.9.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),jupyter-client,8.10.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),jupyter-core,5.9.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),kaleido,1.4.0,PyPI,"The MIT License (MIT)                  Copyright (c) Plotly, Inc                ",permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),kerchunk,0.2.10,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),kiwisolver,1.5.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),lazy-loader,0.5,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),locket,1.0.0,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),logistro,2.0.1,PyPI,MIT License                  Copyright (c) 2025 GeoPozo                  Permiss,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),lxml,6.1.3,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),magicgui,0.10.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),mahotas,1.4.18,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),markdown-it-py,4.2.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),markupsafe,3.0.3,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),matplotlib-inline,0.2.2,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),mdurl,0.1.2,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),mpmath,1.3.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),mrc,0.4.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),msgpack,1.2.2,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),multidict,6.8.0,PyPI,Apache License 2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),napari,0.9.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),napari-console,0.1.4,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),napari-ome-zarr,0.10.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),napari-plugin-engine,0.2.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),napari-svg,0.2.1,PyPI,BSD-3,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),narwhals,2.26.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),natsort,8.4.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),nd2,0.11.3,PyPI,BSD 3-Clause License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),nest-asyncio,1.6.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),networkx,3.6.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),npe2,0.9.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),numcodecs,0.16.5,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),numpy,2.5.3,PyPI,BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),nvidia-cublas,13.1.1.3,PyPI,LicenseRef-NVIDIA-Proprietary,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),nvidia-cuda-cupti,13.0.85,PyPI,LicenseRef-NVIDIA-Proprietary,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),nvidia-cuda-nvrtc,13.0.88,PyPI,LicenseRef-NVIDIA-Proprietary,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),nvidia-cuda-runtime,13.0.96,PyPI,LGPL,LGPL (weak copyleft),OK (dynamic link)
+3-conda-env pip (linux),nvidia-cudnn-cu13,9.20.0.48,PyPI,NVIDIA-Proprietary,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),nvidia-cufft,12.0.0.61,PyPI,LicenseRef-NVIDIA-Proprietary,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),nvidia-cufile,1.15.1.6,PyPI,LicenseRef-NVIDIA-Proprietary,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),nvidia-curand,10.4.0.35,PyPI,LicenseRef-NVIDIA-Proprietary,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),nvidia-cusolver,12.0.4.66,PyPI,LicenseRef-NVIDIA-Proprietary,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),nvidia-cusparse,12.6.3.3,PyPI,LicenseRef-NVIDIA-Proprietary,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),nvidia-cusparselt-cu13,0.8.1,PyPI,NVIDIA Proprietary Software,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),nvidia-nccl-cu13,2.29.7,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),nvidia-nvjitlink,13.0.88,PyPI,LicenseRef-NVIDIA-Proprietary,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),nvidia-nvshmem-cu13,3.4.5,PyPI,LGPL,LGPL (weak copyleft),OK (dynamic link)
+3-conda-env pip (linux),nvidia-nvtx,13.0.85,PyPI,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),ome-types,0.6.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),ome-zarr,0.19.2,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),ome-zarr-models,1.8.1,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),opencv-python-headless,5.0.0.93,PyPI,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),orjson,3.12.0,PyPI,MPL-2.0 AND (Apache-2.0 OR MIT),permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),packaging,26.3,PyPI,Apache-2.0 OR BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),pandas,3.0.5,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),parso,0.8.7,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),partd,1.4.2,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),pexpect,4.9.0,PyPI,ISC license,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),pillow,12.3.0,PyPI,MIT-CMU,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),pint,0.25.3,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),platformdirs,4.11.8,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),plotly,7.0.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),pooch,1.9.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),prompt-toolkit,3.0.53,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),propcache,0.5.2,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),protobuf,7.36.1,PyPI,3-Clause BSD License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),proxy-tools,0.1.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),psutil,7.2.2,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),psygnal,0.15.1,PyPI,BSD 3-Clause License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),ptyprocess,0.7.0,PyPI,ISC License (ISCL),permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),pure-eval,0.2.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),pyarrow,25.0.1,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),pyconify,0.2.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),pydantic,2.12.5,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),pydantic-core,2.41.5,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),pydantic-extra-types,2.11.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),pydantic-settings,2.15.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),pydantic-zarr,0.10.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),pydeck,0.9.3,PyPI,Apache License 2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),pygments,2.21.0,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),pylibczirw,6.1.0,PyPI,GNU Lesser General Public License v3 (LGPLv3),LGPL (weak copyleft),OK (dynamic link)
+3-conda-env pip (linux),pyopengl,3.1.10,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),pyproject-hooks,1.2.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),pyside6,6.11.2,PyPI,LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only,dual: GPL or non-GPL,OK (non-GPL option)
+3-conda-env pip (linux),pyside6-addons,6.11.2,PyPI,LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only,dual: GPL or non-GPL,OK (non-GPL option)
+3-conda-env pip (linux),pyside6-essentials,6.11.2,PyPI,LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only,dual: GPL or non-GPL,OK (non-GPL option)
+3-conda-env pip (linux),python-dateutil,2.9.0.post0,PyPI,Dual License,other,REVIEW
+3-conda-env pip (linux),python-dotenv,1.2.3,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),python-multipart,0.0.32,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),pywebview,6.2.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),pyyaml,6.0.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),pyzmq,27.2.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),qtconsole,5.7.2,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),qtpy,2.4.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),rangehttpserver,1.4.0,PyPI,Apache Software License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),referencing,0.37.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),requests,2.34.2,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),resource-backed-dask-array,0.1.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),retrying,1.4.2,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),rich,15.0.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),roifile,2026.7.30,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),rpds-py,2026.6.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),s3fs,2026.7.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),scikit-image,0.26.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),scipy,1.18.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),segment-anything,1.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),semver,3.0.4,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),setuptools,81.0.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),shellingham,1.5.4,PyPI,ISC License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),shiboken6,6.11.2,PyPI,LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only,dual: GPL or non-GPL,OK (non-GPL option)
+3-conda-env pip (linux),simplejson,4.1.2,PyPI,MIT OR AFL-2.1,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),six,1.17.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),sortedcontainers,2.4.0,PyPI,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),stack-data,0.6.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),starlette,1.6.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),streamlit,1.63.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),structlog,26.1.0,PyPI,MIT OR Apache-2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),superqt,0.8.2,PyPI,BSD 3-Clause License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),sympy,1.14.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),tblib,3.2.2,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),termcolor,3.3.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),tifffile,2026.9.9,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),toml,0.10.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),tomli-w,1.2.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),toolz,1.1.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),torch,2.12.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),torchvision,0.27.1,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),tornado,6.5.8,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),tqdm,4.70.0,PyPI,MPL-2.0 AND MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),traitlets,5.16.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),transformnd,0.7.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),triton,3.7.1,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),typer,0.27.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),typing-extensions,4.16.0,PyPI,PSF-2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),typing-inspection,0.4.4,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),ujson,6.0.0,PyPI,BSD-3-Clause AND TCL,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),urllib3,2.7.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),uvicorn,0.52.4,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),validators,0.35.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),vispy,0.16.2,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),watchdog,6.0.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),wcwidth,0.8.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),websockets,16.1.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),werkzeug,3.1.8,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),wrapt,2.4.0,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),xarray,2026.7.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),xmlschema,4.3.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),xmltodict,1.0.4,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),xsdata,26.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),yarl,1.24.5,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),zarr,3.3.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),zict,3.0.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+3-conda-env pip (linux),zipp,4.1.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),aiobotocore,3.9.1,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),aiohappyeyeballs,2.7.1,PyPI,PSF-2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),aiohttp,3.14.3,PyPI,Apache-2.0 AND MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),aioitertools,0.13.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),aiosignal,1.4.0,PyPI,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),altair,6.2.2,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),annotated-doc,0.0.5,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),annotated-types,0.8.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),anyio,4.15.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),app-model,0.5.1,PyPI,BSD 3-Clause License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),array-api-compat,1.15.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),asttokens,3.0.2,PyPI,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),attrs,26.1.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),bioio,3.5.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),bioio-base,3.5.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),bioio-dv,1.2.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),bioio-nd2,2.4.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),bioio-ome-tiff,1.4.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),bioio-ome-zarr,3.8.1,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),bioio-tifffile,1.3.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),blinker,1.9.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),botocore,1.43.75,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),bottle,0.13.4,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),build,1.6.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),cachey,0.2.1,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),cellpose,4.2.1.1,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),centrosome,1.3.4,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),certifi,2026.7.22,PyPI,MPL-2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),cffi,2.1.1,PyPI,MIT-0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),charset-normalizer,3.5.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),choreographer,1.3.0,PyPI,"# MIT License  Copyright (c) Plotly, Inc.  Permission is hereby granted, free of",permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),click,8.5.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),cloudpickle,3.1.2,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),clr-loader,0.3.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),cmake,4.4.3,PyPI,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),colorama,0.4.6,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),comm,0.2.3,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),cp-measure,0.2.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),dash,4.4.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),dash-ag-grid,35.3.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),dash-dynamic-grid-layout,0.1.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),dash-iconify,0.1.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),dash-mantine-components,2.8.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),dask,2026.8.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),debugpy,1.8.21,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),deprecated,1.3.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),deprecation,2.1.0,PyPI,Apache 2,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),distributed,2026.8.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),docstring-parser,0.18.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),donfig,0.8.1.post1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),duckdb,1.5.5,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),elementpath,5.1.4,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),executing,2.2.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),fastapi,0.141.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),fastremap,1.20.0,PyPI,LGPL-3.0,LGPL (weak copyleft),OK (dynamic link)
+4-conda-env pip (win),filelock,3.32.6,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),fill-voids,2.1.2,PyPI,LGPL-3.0-or-later,LGPL (weak copyleft),OK (dynamic link)
+4-conda-env pip (win),fire,0.7.1,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),flask,3.1.3,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),flexcache,0.3,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),flexparser,0.4,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),freetype-py,2.5.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),frozenlist,1.8.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),fsspec,2026.7.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),google-crc32c,1.8.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),h11,0.16.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),heapdict,1.0.1,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),hsluv,5.0.4,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),httptools,0.8.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),idna,3.19,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),imagecodecs,2026.8.16,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),imageio,2.37.4,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),importlib-metadata,9.0.1,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),in-n-out,0.2.1,PyPI,BSD 3-Clause License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),ipykernel,6.31.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),ipython,9.17.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),ipython-pygments-lexers,1.1.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),itsdangerous,2.2.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),janus,2.0.0,PyPI,Apache 2,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),jedi,0.20.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),jinja2,3.1.6,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),jmespath,1.1.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),jsonschema,4.26.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),jsonschema-specifications,2025.9.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),jupyter-client,8.10.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),jupyter-core,5.9.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),kaleido,1.4.0,PyPI,"The MIT License (MIT)                  Copyright (c) Plotly, Inc                ",permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),kerchunk,0.2.10,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),kiwisolver,1.5.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),lazy-loader,0.5,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),locket,1.0.0,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),logistro,2.0.1,PyPI,MIT License                  Copyright (c) 2025 GeoPozo                  Permiss,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),lxml,6.1.3,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),magicgui,0.10.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),mahotas,1.4.18,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),markdown-it-py,4.2.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),markupsafe,3.0.3,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),matplotlib-inline,0.2.2,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),mdurl,0.1.2,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),mpmath,1.3.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),mrc,0.4.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),msgpack,1.2.2,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),multidict,6.8.0,PyPI,Apache License 2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),napari,0.9.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),napari-console,0.1.4,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),napari-ome-zarr,0.10.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),napari-plugin-engine,0.2.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),napari-svg,0.2.1,PyPI,BSD-3,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),narwhals,2.26.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),natsort,8.4.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),nd2,0.11.3,PyPI,BSD 3-Clause License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),nest-asyncio,1.6.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),networkx,3.6.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),npe2,0.9.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),numcodecs,0.16.5,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),numpy,2.5.3,PyPI,BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),ome-types,0.6.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),ome-zarr,0.19.2,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),ome-zarr-models,1.8.1,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),opencv-python-headless,5.0.0.93,PyPI,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),orjson,3.12.0,PyPI,MPL-2.0 AND (Apache-2.0 OR MIT),permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),packaging,26.3,PyPI,Apache-2.0 OR BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),pandas,3.0.5,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),parso,0.8.7,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),partd,1.4.2,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),pillow,12.3.0,PyPI,MIT-CMU,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),pint,0.25.3,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),platformdirs,4.11.8,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),plotly,7.0.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),pooch,1.9.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),prompt-toolkit,3.0.53,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),propcache,0.5.2,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),protobuf,7.36.1,PyPI,3-Clause BSD License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),proxy-tools,0.1.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),psutil,7.2.2,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),psygnal,0.15.1,PyPI,BSD 3-Clause License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),pure-eval,0.2.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),pyarrow,25.0.1,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),pyconify,0.2.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),pycparser,3.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),pydantic,2.12.5,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),pydantic-core,2.41.5,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),pydantic-extra-types,2.11.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),pydantic-settings,2.15.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),pydantic-zarr,0.10.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),pydeck,0.9.3,PyPI,Apache License 2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),pygments,2.21.0,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),pylibczirw,6.1.0,PyPI,GNU Lesser General Public License v3 (LGPLv3),LGPL (weak copyleft),OK (dynamic link)
+4-conda-env pip (win),pyopengl,3.1.10,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),pyproject-hooks,1.2.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),pyside6,6.11.2,PyPI,LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only,dual: GPL or non-GPL,OK (non-GPL option)
+4-conda-env pip (win),pyside6-addons,6.11.2,PyPI,LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only,dual: GPL or non-GPL,OK (non-GPL option)
+4-conda-env pip (win),pyside6-essentials,6.11.2,PyPI,LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only,dual: GPL or non-GPL,OK (non-GPL option)
+4-conda-env pip (win),python-dateutil,2.9.0.post0,PyPI,Dual License,other,REVIEW
+4-conda-env pip (win),python-dotenv,1.2.3,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),python-multipart,0.0.32,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),pythonnet,3.1.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),pywebview,6.2.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),pywin32,312,PyPI,PSF,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),pyyaml,6.0.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),pyzmq,27.2.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),qtconsole,5.7.2,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),qtpy,2.4.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),rangehttpserver,1.4.0,PyPI,Apache Software License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),referencing,0.37.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),requests,2.34.2,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),resource-backed-dask-array,0.1.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),retrying,1.4.2,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),rich,15.0.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),roifile,2026.7.30,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),rpds-py,2026.6.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),s3fs,2026.7.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),scikit-image,0.26.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),scipy,1.18.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),segment-anything,1.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),semver,3.0.4,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),setuptools,81.0.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),shellingham,1.5.4,PyPI,ISC License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),shiboken6,6.11.2,PyPI,LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only,dual: GPL or non-GPL,OK (non-GPL option)
+4-conda-env pip (win),simplejson,4.1.2,PyPI,MIT OR AFL-2.1,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),six,1.17.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),sortedcontainers,2.4.0,PyPI,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),stack-data,0.6.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),starlette,1.6.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),streamlit,1.63.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),structlog,26.1.0,PyPI,MIT OR Apache-2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),superqt,0.8.2,PyPI,BSD 3-Clause License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),sympy,1.14.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),tblib,3.2.2,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),termcolor,3.3.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),tifffile,2026.9.9,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),toml,0.10.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),tomli-w,1.2.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),toolz,1.1.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),torch,2.12.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),torchvision,0.27.1,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),tornado,6.5.8,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),tqdm,4.70.0,PyPI,MPL-2.0 AND MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),traitlets,5.16.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),transformnd,0.7.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),typer,0.27.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),typing-extensions,4.16.0,PyPI,PSF-2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),typing-inspection,0.4.4,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),tzdata,2026.3,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),ujson,6.0.0,PyPI,BSD-3-Clause AND TCL,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),urllib3,2.7.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),uvicorn,0.52.4,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),validators,0.35.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),vispy,0.16.2,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),watchdog,6.0.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),wcwidth,0.8.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),websockets,16.1.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),werkzeug,3.1.8,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),wrapt,2.4.0,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),xarray,2026.7.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),xmlschema,4.3.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),xmltodict,1.0.4,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),xsdata,26.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),yarl,1.24.5,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),zarr,3.3.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),zict,3.0.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+4-conda-env pip (win),zipp,4.1.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),_openmp_mutex,4.5,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),alsa-lib,1.2.9,conda-forge,LGPL-2.1-or-later,LGPL (weak copyleft),OK (dynamic link)
+5-conda-env conda (linux-64),aom,3.9.1,conda-forge,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),arrow-cpp,9.0.0,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),aws-c-auth,0.10.5,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),aws-c-cal,0.9.15,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),aws-c-common,0.14.5,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),aws-c-compression,0.3.3,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),aws-c-event-stream,0.7.2,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),aws-c-http,0.11.1,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),aws-c-io,0.27.7,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),aws-c-mqtt,0.16.2,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),aws-c-s3,0.13.1,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),aws-c-sdkutils,0.2.7,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),aws-checksums,0.2.11,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),aws-crt-cpp,0.43.5,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),aws-sdk-cpp,1.11.833,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),blosc,1.21.6,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),bokeh,3.9.2,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),brotli,1.2.0,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),brotli-bin,1.2.0,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),brunsli,0.1,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),bzip2,1.0.8,conda-forge,bzip2-1.0.6,other,REVIEW
+5-conda-env conda (linux-64),c-ares,1.34.8,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),c-blosc2,3.3.3,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),ca-certificates,2026.7.22,conda-forge,ISC,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),cached-property,2.0.1,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),cached_property,2.0.1,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),cairo,1.18.4,conda-forge,LGPL-2.1-only or MPL-1.1,LGPL (weak copyleft),OK (dynamic link)
+5-conda-env conda (linux-64),certifi,2026.7.22,conda-forge,ISC,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),charls,2.4.4,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),click,8.5.0,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),cloudpickle,3.1.2,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),contourpy,1.3.3,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),cycler,0.12.1,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),cyrus-sasl,2.1.28,conda-forge,BSD-3-Clause-Attribution,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),cytoolz,1.1.0,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),dask,2026.8.0,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),dask-core,2026.8.0,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),dbus,1.16.2,conda-forge,AFL-2.1 OR GPL-2.0-or-later,dual: GPL or non-GPL,OK (non-GPL option)
+5-conda-env conda (linux-64),deprecated,1.3.1,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),distributed,2026.8.0,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),donfig,0.8.1.post1,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),double-conversion,3.4.0,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),enum34,1.1.10,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),font-ttf-dejavu-sans-mono,2.37,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),font-ttf-inconsolata,3.000,conda-forge,OFL-1.1,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),font-ttf-source-code-pro,2.038,conda-forge,OFL-1.1,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),font-ttf-ubuntu,0.83,conda-forge,LicenseRef-Ubuntu-Font-Licence-Version-1.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),fontconfig,2.18.3,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),fonts-conda-ecosystem,1,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),fonts-conda-forge,1,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),fonttools,4.63.0,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),freetype,2.14.3,conda-forge,GPL-2.0-only OR FTL,dual: GPL or non-GPL,OK (non-GPL option)
+5-conda-env conda (linux-64),fsspec,2026.7.0,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),futures,3.3.0,conda-forge,PSF,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),gflags,2.3.1,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),giflib,6.1.3,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),glog,0.7.1,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),google-crc32c,1.8.0,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),graphite2,1.3.15,conda-forge,LGPL-2.0-or-later,LGPL (weak copyleft),OK (dynamic link)
+5-conda-env conda (linux-64),h5py,3.16.0,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),harfbuzz,7.3.0,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),hdf5,2.2.0,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),icu,78.3,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),imagecodecs,2026.8.16,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),imageio,2.6.1,conda-forge,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),importlib-metadata,9.0.1,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),jinja2,3.1.6,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),joblib,1.6.0,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),jxrlib,1.1,conda-forge,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),keyutils,1.6.3,conda-forge,LGPL-2.1-or-later,LGPL (weak copyleft),OK (dynamic link)
+5-conda-env conda (linux-64),kiwisolver,1.5.1,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),krb5,1.22.2,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),lazy-loader,0.5,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),lcms2,2.19.1,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),ld_impl_linux-64,2.46.1,conda-forge,GPL-3.0-only,STRONG COPYLEFT (GPL/AGPL),FLAG
+5-conda-env conda (linux-64),lerc,4.2.0,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libabseil,20260817.0,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libaec,1.1.5,conda-forge,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libavif16,1.4.2,conda-forge,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libblas,3.8.0,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libbrotlicommon,1.2.0,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libbrotlidec,1.2.0,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libbrotlienc,1.2.0,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libcblas,3.8.0,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libclang-cpp21.1,21.1.8,conda-forge,Apache-2.0 WITH LLVM-exception,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libclang-cpp23.1,23.1.0,conda-forge,Apache-2.0 WITH LLVM-exception,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libclang13,23.1.0,conda-forge,Apache-2.0 WITH LLVM-exception,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libcrc32c,1.1.2,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libcups,2.3.3,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libcurl,8.22.0,conda-forge,curl,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libdav1d7,1.5.4,conda-forge,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libdeflate,1.26,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libdrm,2.4.129,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libedit,3.1.20250104,conda-forge,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libegl,1.7.0,conda-forge,LicenseRef-libglvnd,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libev,4.33,conda-forge,BSD-2-Clause OR GPL-2.0-or-later,dual: GPL or non-GPL,OK (non-GPL option)
+5-conda-env conda (linux-64),libevent,2.1.12,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libexpat,2.8.1,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libffi,3.7.0,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libfreetype,2.14.3,conda-forge,GPL-2.0-only OR FTL,dual: GPL or non-GPL,OK (non-GPL option)
+5-conda-env conda (linux-64),libfreetype6,2.14.3,conda-forge,GPL-2.0-only OR FTL,dual: GPL or non-GPL,OK (non-GPL option)
+5-conda-env conda (linux-64),libgcc,16.2.0,conda-forge,GPL-3.0-only WITH GCC-exception-3.1,GPL w/ linking exception,OK
+5-conda-env conda (linux-64),libgcc-ng,16.2.0,conda-forge,GPL-3.0-only WITH GCC-exception-3.1,GPL w/ linking exception,OK
+5-conda-env conda (linux-64),libgfortran,16.2.0,conda-forge,GPL-3.0-only WITH GCC-exception-3.1,GPL w/ linking exception,OK
+5-conda-env conda (linux-64),libgfortran-ng,7.5.0,conda-forge,GPL-3.0-only WITH GCC-exception-3.1,GPL w/ linking exception,OK
+5-conda-env conda (linux-64),libgfortran4,7.5.0,conda-forge,GPL-3.0-only WITH GCC-exception-3.1,GPL w/ linking exception,OK
+5-conda-env conda (linux-64),libgfortran5,16.2.0,conda-forge,GPL-3.0-only WITH GCC-exception-3.1,GPL w/ linking exception,OK
+5-conda-env conda (linux-64),libgl,1.7.0,conda-forge,LicenseRef-libglvnd,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libglib,2.88.3,conda-forge,LGPL-2.1-or-later,LGPL (weak copyleft),OK (dynamic link)
+5-conda-env conda (linux-64),libglvnd,1.7.0,conda-forge,LicenseRef-libglvnd,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libglx,1.7.0,conda-forge,LicenseRef-libglvnd,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libgomp,16.2.0,conda-forge,GPL-3.0-only WITH GCC-exception-3.1,GPL w/ linking exception,OK
+5-conda-env conda (linux-64),libgoogle-cloud,3.8.0,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libgrpc,1.83.1,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libhwloc,2.13.0,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libhwy,1.4.0,conda-forge,Apache-2.0 OR BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libiconv,1.18,conda-forge,LGPL-2.1-only,LGPL (weak copyleft),OK (dynamic link)
+5-conda-env conda (linux-64),libjpeg-turbo,3.2.0,conda-forge,IJG AND BSD-3-Clause AND Zlib,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libjxl,0.12.0,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),liblapack,3.9.0,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libllvm21,21.1.8,conda-forge,Apache-2.0 WITH LLVM-exception,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libllvm23,23.1.1,conda-forge,Apache-2.0 WITH LLVM-exception,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),liblzma,5.8.3,conda-forge,0BSD,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),liblzma-devel,5.8.3,conda-forge,0BSD,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libnghttp2,1.68.1,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libnsl,2.0.1,conda-forge,LGPL-2.1-only,LGPL (weak copyleft),OK (dynamic link)
+5-conda-env conda (linux-64),libntlm,1.8,conda-forge,LGPL-2.1-or-later,LGPL (weak copyleft),OK (dynamic link)
+5-conda-env conda (linux-64),libopengl,1.7.0,conda-forge,LicenseRef-libglvnd,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libopentelemetry-cpp,1.27.0,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libopentelemetry-cpp-headers,1.27.0,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libpciaccess,0.19,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libpng,1.6.58,conda-forge,zlib-acknowledgement,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libpq,18.6,conda-forge,PostgreSQL,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libprotobuf,7.36.1,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libpsl,0.23.1,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libre2-11,2025.11.05,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libsqlite,3.53.4,conda-forge,blessing,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libssh2,1.11.1,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libstdcxx,16.2.0,conda-forge,GPL-3.0-only WITH GCC-exception-3.1,GPL w/ linking exception,OK
+5-conda-env conda (linux-64),libstdcxx-ng,16.2.0,conda-forge,GPL-3.0-only WITH GCC-exception-3.1,GPL w/ linking exception,OK
+5-conda-env conda (linux-64),libtcl,9.0.4,conda-forge,TCL,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libthrift,0.22.0,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libtiff,4.7.2,conda-forge,HPND,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libtk,9.0.4,conda-forge,TCL,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libtommath,1.3.0,conda-forge,Unlicense,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libutf8proc,2.9.0,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libuuid,2.42.3,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libvulkan-loader,1.4.357.0,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libwebp-base,1.6.0,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libxcb,1.17.0,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libxcrypt,4.4.38,conda-forge,LGPL-2.1-or-later,LGPL (weak copyleft),OK (dynamic link)
+5-conda-env conda (linux-64),libxkbcommon,1.13.2,conda-forge,MIT AND MIT-open-group AND HPND AND HPND-sell-variant AND ISC,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libxml2,2.9.14,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libxml2-16,2.15.4,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libxslt,1.1.45,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libzlib,1.3.2,conda-forge,Zlib,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),libzopfli,1.0.3,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),llvm-openmp,8.0.1,conda-forge,NCSA,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),locket,1.0.0,conda-forge,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),lz4,4.4.5,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),lz4-c,1.9.4,conda-forge,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),markupsafe,3.0.3,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),matplotlib,3.9.4,conda-forge,PSF-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),matplotlib-base,3.9.4,conda-forge,PSF-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),mkl,2026.1.0,conda-forge,LicenseRef-IntelSimplifiedSoftwareOct2022,other,REVIEW
+5-conda-env conda (linux-64),msgpack-python,1.2.2,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),munkres,1.1.4,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),narwhals,2.26.0,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),natsort,8.4.0,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),ncurses,6.6,conda-forge,X11 AND BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),networkx,3.6.1,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),nlohmann_json,3.9.1,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),numcodecs,0.16.5,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),numpy,2.5.3,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),openjpeg,2.5.4,conda-forge,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),openjph,0.31.0,conda-forge,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),openldap,2.6.13,conda-forge,OLDAP-2.8,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),openssl,4.0.1,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),orc,2.3.1,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),packaging,26.3,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),pandas,3.0.5,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),parquet-cpp,1.5.1,conda-forge,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),partd,1.4.2,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),pcre2,10.47,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),pillow,9.5.0,conda-forge,LicenseRef-PIL,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),pip,26.2.1,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),pixman,0.46.4,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),prometheus-cpp,1.3.0,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),psutil,7.2.2,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),pthread-stubs,0.4,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),pyarrow,9.0.0,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),pyparsing,3.3.2,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),pyside6,6.11.2,conda-forge,LGPL-3.0-only,LGPL (weak copyleft),OK (dynamic link)
+5-conda-env conda (linux-64),python,3.9.23,conda-forge,Python-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),python-dateutil,2.9.0.post0,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),python_abi,3.9,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),pyyaml,6.0.3,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),qhull,2020.2,conda-forge,LicenseRef-Qhull,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),qt6-main,6.9.3,conda-forge,LGPL-3.0-only,LGPL (weak copyleft),OK (dynamic link)
+5-conda-env conda (linux-64),rav1e,0.8.1,conda-forge,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),re2,2025.11.05,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),readline,8.3,conda-forge,GPL-3.0-only,STRONG COPYLEFT (GPL/AGPL),FLAG
+5-conda-env conda (linux-64),s2n,1.7.9,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),scikit-image,0.26.0,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),scikit-learn,1.9.0,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),scipy,1.8.0,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),six,1.17.0,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),snappy,1.2.2,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),sortedcontainers,2.4.0,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),svt-av1,4.2.0,conda-forge,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),tbb,2023.1.0,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),tblib,3.2.2,conda-forge,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),threadpoolctl,3.6.0,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),tifffile,2026.9.9,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),tk,9.0.4,conda-forge,TCL,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),toolz,1.1.0,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),tornado,6.5.8,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),tqdm,4.70.0,conda-forge,MPL-2.0 and MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),typing_extensions,4.5.0,conda-forge,PSF-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),tzdata,2026c,conda-forge,LicenseRef-Public-Domain,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),unicodedata2,17.0.1,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),wayland,1.26.0,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),wrapt,2.4.0,conda-forge,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),xarray,2026.7.0,conda-forge,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),xcb-util,0.4.1,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),xcb-util-cursor,0.1.6,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),xcb-util-image,0.4.0,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),xcb-util-keysyms,0.4.1,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),xcb-util-renderutil,0.3.10,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),xcb-util-wm,0.4.2,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),xkeyboard-config,2.48,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),xorg-libice,1.1.2,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),xorg-libsm,1.2.6,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),xorg-libx11,1.8.13,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),xorg-libxau,1.0.12,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),xorg-libxcomposite,0.4.7,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),xorg-libxcursor,1.2.3,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),xorg-libxdamage,1.1.6,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),xorg-libxdmcp,1.1.5,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),xorg-libxext,1.3.7,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),xorg-libxfixes,6.0.2,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),xorg-libxi,1.8.3,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),xorg-libxrandr,1.5.5,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),xorg-libxrender,0.9.12,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),xorg-libxtst,1.2.5,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),xorg-libxxf86vm,1.1.7,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),xyzservices,2026.9.1,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),xz,5.8.3,conda-forge,0BSD AND LGPL-2.1-or-later AND GPL-2.0-or-later,dual: GPL or non-GPL,OK (non-GPL option)
+5-conda-env conda (linux-64),xz-gpl-tools,5.8.3,conda-forge,0BSD AND LGPL-2.1-or-later AND GPL-2.0-or-later,dual: GPL or non-GPL,OK (non-GPL option)
+5-conda-env conda (linux-64),xz-tools,5.8.3,conda-forge,0BSD AND LGPL-2.1-or-later,LGPL (weak copyleft),OK (dynamic link)
+5-conda-env conda (linux-64),yaml,0.2.5,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),zarr,3.3.0,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),zfp,1.0.1,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),zict,3.0.0,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),zipp,4.1.0,conda-forge,MIT,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),zlib,1.3.2,conda-forge,Zlib,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),zlib-ng,2.3.3,conda-forge,Zlib,permissive/proprietary-nonreciprocal,OK
+5-conda-env conda (linux-64),zstd,1.5.7,conda-forge,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),aicspylibczi,4.0.0,PyPI,GPL-3.0-or-later,STRONG COPYLEFT (GPL/AGPL),FLAG
+6-OPTIN-gpl-extras (win),aiobotocore,3.9.1,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),aiohappyeyeballs,2.7.1,PyPI,PSF-2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),aiohttp,3.14.3,PyPI,Apache-2.0 AND MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),aioitertools,0.13.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),aiosignal,1.4.0,PyPI,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),altair,6.2.2,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),annotated-doc,0.0.5,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),annotated-types,0.8.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),anyio,4.15.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),app-model,0.5.1,PyPI,BSD 3-Clause License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),array-api-compat,1.15.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),asttokens,3.0.2,PyPI,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),attrs,26.1.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),beautifulsoup4,4.15.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),bioio,3.5.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),bioio-base,3.5.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),bioio-czi,2.9.1,PyPI,GNU General Public License v3 (GPLv3),STRONG COPYLEFT (GPL/AGPL),FLAG
+6-OPTIN-gpl-extras (win),bioio-dv,1.2.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),bioio-lif,1.5.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),bioio-nd2,2.4.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),bioio-ome-tiff,1.4.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),bioio-ome-zarr,3.8.1,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),bioio-tifffile,1.3.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),botocore,1.43.75,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),build,1.6.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),cachey,0.2.1,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),cellpose,4.2.1.1,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),centrosome,1.3.4,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),certifi,2026.7.22,PyPI,MPL-2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),charset-normalizer,3.5.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),click,8.5.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),cloudpickle,3.1.2,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),cmake,4.4.3,PyPI,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),colorama,0.4.6,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),comm,0.2.3,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),contourpy,1.3.3,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),cp-measure,0.2.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),cycler,0.12.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),dask,2026.8.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),debugpy,1.8.21,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),deprecated,1.3.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),deprecation,2.1.0,PyPI,Apache 2,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),distributed,2026.8.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),docstring-parser,0.18.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),donfig,0.8.1.post1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),elementpath,5.1.4,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),executing,2.2.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),fastremap,1.20.0,PyPI,LGPL-3.0,LGPL (weak copyleft),OK (dynamic link)
+6-OPTIN-gpl-extras (win),filelock,3.32.6,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),fill-voids,2.1.2,PyPI,LGPL-3.0-or-later,LGPL (weak copyleft),OK (dynamic link)
+6-OPTIN-gpl-extras (win),fire,0.7.1,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),flexcache,0.3,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),flexparser,0.4,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),fonttools,4.64.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),freetype-py,2.5.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),frozenlist,1.8.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),fsspec,2026.7.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),geff,1.3.1.1.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),geff-spec,1.3.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),google-crc32c,1.8.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),h11,0.16.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),heapdict,1.0.1,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),hsluv,5.0.4,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),httptools,0.8.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),idna,3.19,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),imagecodecs,2026.8.16,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),imageio,2.37.4,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),imageio-ffmpeg,0.6.0,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),in-n-out,0.2.1,PyPI,BSD 3-Clause License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),ipykernel,6.31.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),ipython,9.17.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),ipython-pygments-lexers,1.1.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),itsdangerous,2.2.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),jedi,0.20.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),jinja2,3.1.6,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),jmespath,1.1.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),joblib,1.6.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),jsonschema,4.26.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),jsonschema-specifications,2025.9.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),jupyter-client,8.10.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),jupyter-core,5.9.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),kerchunk,0.2.10,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),kiwisolver,1.5.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),lazy-loader,0.5,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),locket,1.0.0,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),lxml,6.1.3,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),magicgui,0.10.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),mahotas,1.4.18,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),markdown-it-py,4.2.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),markupsafe,3.0.3,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),matplotlib,3.11.1,PyPI,Python Software Foundation License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),matplotlib-inline,0.2.2,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),mdurl,0.1.2,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),mpmath,1.3.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),mrc,0.4.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),msgpack,1.2.2,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),multidict,6.8.0,PyPI,Apache License 2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),napari,0.9.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),napari-arboretum,0.2.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),napari-console,0.1.4,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),napari-matplotlib,3.0.2,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),napari-ome-zarr,0.10.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),napari-plugin-engine,0.2.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),napari-plugin-manager,0.1.11,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),napari-svg,0.2.1,PyPI,BSD-3,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),narwhals,2.26.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),natsort,8.4.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),nd2,0.11.3,PyPI,BSD 3-Clause License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),nellie,1.0.4,PyPI,CC-BY-4.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),nest-asyncio,1.6.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),networkx,3.6.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),npe2,0.9.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),numcodecs,0.16.5,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),numpy,2.5.3,PyPI,BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),ome-types,0.6.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),ome-zarr,0.19.2,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),ome-zarr-models,1.8.1,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),opencv-python-headless,5.0.0.93,PyPI,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),packaging,26.3,PyPI,Apache-2.0 OR BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),pandas,3.0.5,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),parso,0.8.7,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),partd,1.4.2,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),pillow,12.3.0,PyPI,MIT-CMU,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),pint,0.25.3,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),pip,26.2.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),platformdirs,4.11.8,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),pooch,1.9.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),prompt-toolkit,3.0.53,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),propcache,0.5.2,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),protobuf,7.36.1,PyPI,3-Clause BSD License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),psutil,7.2.2,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),psygnal,0.15.1,PyPI,BSD 3-Clause License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),pure-eval,0.2.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),pyarrow,25.0.1,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),pyconify,0.2.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),pydantic,2.12.5,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),pydantic-core,2.41.5,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),pydantic-extra-types,2.11.1,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),pydantic-settings,2.15.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),pydantic-zarr,0.10.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),pydeck,0.9.3,PyPI,Apache License 2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),pygments,2.21.0,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),pylibczirw,6.1.0,PyPI,GNU Lesser General Public License v3 (LGPLv3),LGPL (weak copyleft),OK (dynamic link)
+6-OPTIN-gpl-extras (win),pyopengl,3.1.10,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),pyparsing,3.3.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),pyproject-hooks,1.2.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),pyside6,6.11.2,PyPI,LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only,dual: GPL or non-GPL,OK (non-GPL option)
+6-OPTIN-gpl-extras (win),pyside6-addons,6.11.2,PyPI,LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only,dual: GPL or non-GPL,OK (non-GPL option)
+6-OPTIN-gpl-extras (win),pyside6-essentials,6.11.2,PyPI,LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only,dual: GPL or non-GPL,OK (non-GPL option)
+6-OPTIN-gpl-extras (win),python-dateutil,2.9.0.post0,PyPI,Dual License,other,REVIEW
+6-OPTIN-gpl-extras (win),python-dotenv,1.2.3,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),python-multipart,0.0.32,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),pywin32,312,PyPI,PSF,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),pyyaml,6.0.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),pyzmq,27.2.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),qtconsole,5.7.2,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),qtpy,2.4.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),rangehttpserver,1.4.0,PyPI,Apache Software License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),readlif,0.6.6,PyPI,GPLv3,STRONG COPYLEFT (GPL/AGPL),FLAG
+6-OPTIN-gpl-extras (win),referencing,0.37.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),requests,2.34.2,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),resource-backed-dask-array,0.1.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),rich,15.0.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),roifile,2026.7.30,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),rpds-py,2026.6.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),s3fs,2026.7.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),scikit-image,0.26.0,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),scikit-learn,1.9.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),scipy,1.18.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),segment-anything,1.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),semver,3.0.4,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),setuptools,84.0.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),shellingham,1.5.4,PyPI,ISC License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),shiboken6,6.11.2,PyPI,LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only,dual: GPL or non-GPL,OK (non-GPL option)
+6-OPTIN-gpl-extras (win),six,1.17.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),sortedcontainers,2.4.0,PyPI,Apache 2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),soupsieve,2.9.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),stack-data,0.6.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),starlette,1.6.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),streamlit,1.63.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),superqt,0.8.2,PyPI,BSD 3-Clause License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),sympy,1.14.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),tblib,3.2.2,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),termcolor,3.3.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),threadpoolctl,3.6.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),tifffile,2026.9.9,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),tinycss2,1.5.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),toml,0.10.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),tomli-w,1.2.0,PyPI,MIT License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),toolz,1.1.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),torch,2.14.0,PyPI,Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),torchvision,0.29.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),tornado,6.5.8,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),tqdm,4.70.0,PyPI,MPL-2.0 AND MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),traitlets,5.16.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),transformnd,0.7.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),typer,0.27.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),typing-extensions,4.16.0,PyPI,PSF-2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),typing-inspection,0.4.4,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),tzdata,2026.3,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),ujson,6.0.0,PyPI,BSD-3-Clause AND TCL,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),urllib3,2.7.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),uvicorn,0.52.4,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),validators,0.35.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),vispy,0.16.2,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),watchdog,6.0.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),wcwidth,0.8.3,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),webencodings,0.6.1,PyPI,BSD License,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),websockets,16.1.1,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),wrapt,2.4.0,PyPI,BSD-2-Clause,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),xarray,2026.7.0,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),xmlschema,4.3.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),xmltodict,1.0.4,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),xsdata,26.2,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),yarl,1.24.5,PyPI,Apache-2.0,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),zarr,3.3.0,PyPI,MIT,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),zict,3.0.0,PyPI,BSD,permissive/proprietary-nonreciprocal,OK
+6-OPTIN-gpl-extras (win),zstandard,0.25.0,PyPI,BSD-3-Clause,permissive/proprietary-nonreciprocal,OK
