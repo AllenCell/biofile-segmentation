@@ -450,12 +450,14 @@ analytics = [
     "plotly>=5.0",
     "dash>=2.18",
     "pywebview>=5.3",
-    # Polished Data Viewer UI: Dash Mantine Components (DMC 1.x / Mantine 7),
-    # icon set, and the ag-grid data table. Imported lazily inside the dashboard
-    # subprocess builder so the rest of BFS2 never hard-depends on them.
-    "dash-mantine-components>=2,<3",
+    # Polished Data Viewer UI: Dash Mantine Components (DMC 3 needs React 19, which
+    # build_dash_app switches Dash to), the icon set, and the ag-grid data table.
+    # Imported lazily inside the dashboard subprocess builder so the rest of BFS2
+    # never hard-depends on them.
+    "dash-mantine-components>=2,<4",
     "dash-iconify>=0.1.2",
-    "dash-ag-grid>=31,<36",
+    # 32.2 adds the rowSelection object API the plate-map editor grid uses.
+    "dash-ag-grid>=32.2,<36",
     # Draggable + resizable plot panels (F18). The customizable view grid; the
     # component is imported lazily inside the dashboard builder so the rest of
     # BFS2 (and CI, which lacks it) never hard-depends on it.
@@ -463,6 +465,25 @@ analytics = [
     # Optional static figure export (PNG/SVG) for the Data Viewer. Imported
     # lazily in figure_export.py; HTML export degrades gracefully without it.
     "kaleido>=0.2",
+    # UMAP maps in the Data Viewer's embedding panel (imported lazily; PCA and
+    # t-SNE come from scikit-learn). BSD-3 over pynndescent (BSD-2), numba (BSD-2)
+    # and llvmlite (BSD-2 AND Apache-2.0 WITH LLVM-exception), so nothing copyleft
+    # enters the default install. numba and llvmlite ship cp313, cp314 and cp314t
+    # wheels for win_amd64 and manylinux x86_64, so every installer interpreter
+    # resolves them from PyPI. This puts numba in the locks, and numba caps numpy
+    # (0.68: numpy<2.6): a numpy bump now waits for a numba release that admits it.
+    "umap-learn>=0.5.12",
+]
+
+# PaCMAP maps in the Data Viewer's embedding panel: pip install bfs2[pacmap].
+# Apache-2.0 over faiss-cpu (MIT) and numba, so the licences are fine. It is
+# opt-in for wheels, not licensing: faiss-cpu stopped publishing cp314t wheels
+# after 1.12.0, so free-threaded Python would resolve a faiss a year older than
+# every other interpreter, and its wheel is ~17 MB for a method UMAP already
+# covers. Kept OUT of `all`, LOCK_EXTRAS in scripts/sync_deps.py and the
+# generated conda envs.
+pacmap = [
+    "pacmap>=0.9.1",
 ]
 
 # Development dependencies

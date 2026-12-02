@@ -39,6 +39,9 @@ MAX_NOTES = 60
 MAX_APPLIED = 200
 
 STATE_DIRNAME = ".bfs_assistant"
+#: Figures a tool showed under a reply, one folder per request in the state folder; a folder goes when its
+#: request drops off the kept history.
+FIGURES_DIRNAME = "figures"
 
 #: Written by the pages as progress bookkeeping ("Save & Mark Complete"), never a setting to list,
 #: undo or hold for approval (:meth:`AssistantSession.record_page_changes`).
@@ -285,8 +288,54 @@ class AssistantSession:
             if len(finished) > KEEP_FINISHED:
                 drop = {r["id"] for r in finished[: len(finished) - KEEP_FINISHED]}
                 self._requests = [r for r in self._requests if r["id"] not in drop]
+            self._prune_figures()
             self._changed()
             return dict(request)
+
+    def _prune_figures(self) -> None:
+        """Delete the figure folders of requests no longer kept (also those a restart left behind:
+        ``_save`` keeps only the newest ``KEEP_FINISHED`` requests)."""
+        root = self.state_dir / FIGURES_DIRNAME
+        if not root.is_dir():
+            return
+        kept = {r["id"] for r in self._requests}
+        for folder in root.iterdir():
+            if folder.is_dir() and folder.name not in kept:
+                shutil.rmtree(folder, ignore_errors=True)
+
+    def attach_figure(self, request_id: str, png: bytes, caption: str = "") -> dict[str, Any]:
+        """Keep a PNG a tool showed Claude with request ``request_id``, to show under its reply.
+
+        Returns the entry added to ``request["figures"]``: ``file`` (relative to the state folder, so it
+        moves with :meth:`relocate`; resolve it with :meth:`figure_path`), ``caption`` and ``at``.
+        Raises KeyError for a request that is not kept.
+        """
+        with self._lock:
+            request = self._find(request_id)
+            figures = list(request.get("figures") or [])
+            folder = self.state_dir / FIGURES_DIRNAME / request_id
+            folder.mkdir(parents=True, exist_ok=True)
+            name = f"fig_{len(figures) + 1}.png"
+            (folder / name).write_bytes(png)
+            entry = {"file": f"{FIGURES_DIRNAME}/{request_id}/{name}", "caption": caption, "at": time.time()}
+            request["figures"] = [*figures, entry]
+            self._changed()
+            return dict(entry)
+
+    def figure_path(self, figure: dict[str, Any]) -> Path:
+        """Where a figure entry of ``request["figures"]`` is on disk."""
+        return self.state_dir / str(figure["file"])
+
+    def record_grounding(self, request_id: str, *, checked: int, ungrounded: list[str]) -> None:
+        """Keep the result of checking a reply's numbers against the tool results: ``checked`` numbers
+        looked up, and the ones no tool returned, which the panel flags under the reply."""
+        with self._lock:
+            try:
+                request = self._find(request_id)
+            except KeyError:
+                return
+            request["grounding"] = {"checked": checked, "ungrounded": list(ungrounded)}
+            self._changed()
 
     def claim_next_request(self) -> dict[str, Any] | None:
         with self._lock:
@@ -818,6 +867,7 @@ class AssistantSession:
 
 __all__ = [
     "DEFAULT_RUN_MODE",
+    "FIGURES_DIRNAME",
     "KEEP_FINISHED",
     "MAX_WAITING",
     "RUN_MODES",

@@ -37,9 +37,10 @@ def _make_project(
     """Build a tiny project with features + tracking LUT + predictions.
 
     When ``with_tracking_stats`` is set, also writes a realistic
-    ``tracked/<run>/<scene>/tracking_statistics.csv`` (nested one level deeper
-    than the LUT, like the 3d-flow layout) carrying the per-(track, timepoint)
-    tracking feature columns the Data Viewer exposes (F22).
+    ``tracking_statistics.csv`` beside the LUT (the tracker writes both into the
+    run's folder, and the store joins statistics only from the LUT's own run)
+    carrying the per-(track, timepoint) tracking feature columns the Data Viewer
+    exposes (F22).
 
     When ``second_classifier`` is set, writes a SECOND
     ``classifier_predictions/<run>/predictions.csv`` with a newer mtime and
@@ -140,10 +141,9 @@ def _make_project(
     lut.to_csv(trk / "object_id_to_track_id.csv", index=False)
 
     if with_tracking_stats:
-        # Nested tracked/<run>/<scene>/ layout; scene column is "position"
-        # (e.g. "S0_C1") exactly as the orchestrator writes it.
-        stats_dir = root / "tracked" / "run_001" / "Position_S0"
-        stats_dir.mkdir(parents=True, exist_ok=True)
+        # Beside the LUT, as the orchestrator writes it; scene column is
+        # "position" (e.g. "S0_C1").
+        stats_dir = trk
         pd.DataFrame(
             {
                 "position": ["S0_C1"] * 4,
@@ -223,6 +223,14 @@ def test_norm_scene_value_extracts_token():
     assert norm_scene_value("S12") == "S12"
     assert norm_scene_value("weird_name") == "weird_name"
     assert norm_scene_value(None) == ""
+
+
+@pytest.mark.unit
+def test_norm_scene_value_keeps_the_dataset_of_a_composite_scene():
+    # The query memo keys on this value: two projects' S0 must not share an entry.
+    assert norm_scene_value("L3::Position_S0") == "L3::S0"
+    assert norm_scene_value("L3::S0") != norm_scene_value("L25::S0")
+    assert norm_scene_value("Lattice_AICS61_H2B_S3") == "S3"
 
 
 @pytest.mark.unit
@@ -534,11 +542,11 @@ def test_where_numeric_range_quotes_validated_column(tmp_path):
 
 
 @pytest.mark.unit
-def test_where_min_confidence_bound_param(tmp_path):
+def test_where_confidence_range_bound_params(tmp_path):
     store = TrackDataStore(discover_sources(_make_project(tmp_path)))
-    where, params = store._where(FilterSpec(min_confidence=0.85))
-    assert where == "confidence >= ?"
-    assert params == [0.85]
+    where, params = store._where(FilterSpec(confidence_range=(0.85, 0.95)))
+    assert where == "confidence BETWEEN ? AND ?"
+    assert params == [0.85, 0.95]
 
 
 @pytest.mark.unit
@@ -550,14 +558,14 @@ def test_where_composes_all_filters_with_and(tmp_path):
         classes=("G1",),
         timepoint_range=(0.0, 1.0),
         numeric_ranges=(("volume", 5.0, 15.0),),
-        min_confidence=0.5,
+        confidence_range=(0.5, 1.0),
     )
     where, params = store._where(spec)
     assert where == (
         'scene_key = ? AND track_id IN (?) AND "predicted_class" IN (?) '
-        'AND timepoint BETWEEN ? AND ? AND "volume" BETWEEN ? AND ? AND confidence >= ?'
+        'AND timepoint BETWEEN ? AND ? AND "volume" BETWEEN ? AND ? AND confidence BETWEEN ? AND ?'
     )
-    assert params == ["S0", 100, "G1", 0.0, 1.0, 5.0, 15.0, 0.5]
+    assert params == ["S0", 100, "G1", 0.0, 1.0, 5.0, 15.0, 0.5, 1.0]
 
 
 @pytest.mark.unit
@@ -695,7 +703,14 @@ def _make_centroid_project(root: Path) -> Path:
 def test_get_track_centroids_3d_mean_across_timepoints(tmp_path):
     store = TrackDataStore(discover_sources(_make_centroid_project(tmp_path)))
     df = store.get_track_centroids_3d()
-    assert set(df.columns) == {"track_id", "centroid_x", "centroid_y", "centroid_z"}
+    # No scene: a track is its id within its scene (ids repeat across scenes), so scene_key leads.
+    assert set(df.columns) == {"scene_key", "track_id", "centroid_x", "centroid_y", "centroid_z"}
+    assert set(store.get_track_centroids_3d(scene="S0").columns) == {
+        "track_id",
+        "centroid_x",
+        "centroid_y",
+        "centroid_z",
+    }
     assert sorted(df["track_id"]) == [100, 200]
     t100 = df[df["track_id"] == 100].iloc[0]
     # MEAN of x over t0/t1: (0+2)/2 = 1.0
@@ -935,9 +950,9 @@ def test_column_median_rejects_injection_column(tmp_path):
 
 @pytest.mark.unit
 def test_outlier_filter_above_selects_large_volume(tmp_path):
-    """The above-rule selects only the 1000-volume outlier row."""
+    """The above-rule flags only the 1000-volume outlier row ('Show only flagged')."""
     store = TrackDataStore(discover_sources(_make_qc_project(tmp_path)))
-    spec = FilterSpec(outlier_col=VOLUME_SENTINEL, outlier_factor=2.5, outlier_direction="above")
+    spec = FilterSpec(outlier_col=VOLUME_SENTINEL, outlier_factor=2.5, outlier_direction="above", qc_invert=True)
     vol = store.volume_column()
     page = store.get_table_page(["track_id", "timepoint", vol], spec=spec)
     assert len(page) == 1
@@ -947,10 +962,10 @@ def test_outlier_filter_above_selects_large_volume(tmp_path):
 
 @pytest.mark.unit
 def test_outlier_filter_below_selects_small_volume(tmp_path):
-    """The below-rule (col < median / N) selects rows well under the median."""
+    """The below-rule (col < median / N) flags rows well under the median."""
     store = TrackDataStore(discover_sources(_make_qc_project(tmp_path)))
     # median 30.0; below with factor 2.0 -> col < 15.0 -> only the two 10.0 rows.
-    spec = FilterSpec(outlier_col=VOLUME_SENTINEL, outlier_factor=2.0, outlier_direction="below")
+    spec = FilterSpec(outlier_col=VOLUME_SENTINEL, outlier_factor=2.0, outlier_direction="below", qc_invert=True)
     vol = store.volume_column()
     page = store.get_table_page([vol], spec=spec)
     assert sorted(page[vol]) == [10.0, 10.0]
@@ -960,7 +975,7 @@ def test_outlier_filter_below_selects_small_volume(tmp_path):
 def test_outlier_filter_both_selects_high_and_low(tmp_path):
     store = TrackDataStore(discover_sources(_make_qc_project(tmp_path)))
     # both: col > 75.0 OR col < 12.0 -> {1000.0} U {10.0, 10.0}.
-    spec = FilterSpec(outlier_col=VOLUME_SENTINEL, outlier_factor=2.5, outlier_direction="both")
+    spec = FilterSpec(outlier_col=VOLUME_SENTINEL, outlier_factor=2.5, outlier_direction="both", qc_invert=True)
     vol = store.volume_column()
     page = store.get_table_page([vol], spec=spec)
     assert sorted(page[vol]) == [10.0, 10.0, 1000.0]
@@ -989,27 +1004,28 @@ def test_min_track_length_composes_with_scene(tmp_path):
     store = TrackDataStore(discover_sources(_make_qc_project(tmp_path)))
     spec = FilterSpec(scene="S0", min_track_length=2)
     where, params = store._where(spec)
-    # Scene predicate AND the track-length subquery. The subquery reuses the same
-    # ordinary-filter WHERE (here just scene) and counts DISTINCT timepoints so a
-    # predictions-join fan-out can't inflate the length.
+    # Scene predicate AND NOT(short-track flag). The subquery reuses the same
+    # ordinary-filter WHERE (here just scene), ignores untracked rows and counts
+    # DISTINCT timepoints so a predictions-join fan-out can't inflate the length.
     assert where == (
-        "scene_key = ? AND track_id IN (SELECT track_id FROM merged WHERE scene_key = ? "
-        "GROUP BY track_id HAVING COUNT(DISTINCT timepoint) >= ?)"
+        "scene_key = ? AND NOT (COALESCE((scene_key, track_id) IN (SELECT scene_key, track_id FROM merged "
+        "WHERE scene_key = ? AND track_id IS NOT NULL GROUP BY scene_key, track_id "
+        "HAVING COUNT(DISTINCT timepoint) < ?), FALSE))"
     )
     assert params == ["S0", "S0", 2]
 
 
 @pytest.mark.unit
 def test_qc_invert_flips_membership(tmp_path):
-    """qc_invert turns 'show only flagged' into 'exclude flagged'."""
+    """qc_invert turns 'hide flagged' (the default) into 'show only flagged'."""
     store = TrackDataStore(discover_sources(_make_qc_project(tmp_path)))
     vol = store.volume_column()
-    flag = FilterSpec(outlier_col=VOLUME_SENTINEL, outlier_factor=2.5, outlier_direction="above")
-    excl = FilterSpec(outlier_col=VOLUME_SENTINEL, outlier_factor=2.5, outlier_direction="above", qc_invert=True)
+    excl = FilterSpec(outlier_col=VOLUME_SENTINEL, outlier_factor=2.5, outlier_direction="above")
+    flag = FilterSpec(outlier_col=VOLUME_SENTINEL, outlier_factor=2.5, outlier_direction="above", qc_invert=True)
     flagged = store.get_table_page([vol], spec=flag, limit=1000)
     kept = store.get_table_page([vol], spec=excl, limit=1000)
     assert list(flagged[vol]) == [1000.0]
-    # The inverted set is everything except the flagged row (9 - 1 = 8 rows).
+    # The default set is everything except the flagged row (9 - 1 = 8 rows).
     assert 1000.0 not in list(kept[vol])
     assert len(kept) == 8
 
@@ -1032,12 +1048,15 @@ def test_outlier_median_reflects_ordinary_filters(tmp_path):
 
 @pytest.mark.unit
 def test_qc_invert_only_affects_qc_predicates(tmp_path):
-    """Inversion wraps ONLY the QC predicate, leaving ordinary filters intact."""
+    """The QC mode wraps ONLY the QC predicate, leaving ordinary filters intact."""
     store = TrackDataStore(discover_sources(_make_qc_project(tmp_path)))
-    spec = FilterSpec(track_ids=(200,), min_track_length=4, qc_invert=True)
-    where, _ = store._where(spec)
-    # track_ids clause stays un-negated; only the min_track_length subquery is NOT(...).
+    hide = FilterSpec(track_ids=(200,), min_track_length=4)
+    where, _ = store._where(hide)
+    # track_ids clause stays un-negated; only the short-track flag is NOT(...).
     assert where.startswith("track_id IN (?) AND NOT (")
+    show = FilterSpec(track_ids=(200,), min_track_length=4, qc_invert=True)
+    where, _ = store._where(show)
+    assert where.startswith("track_id IN (?) AND (COALESCE(")
 
 
 @pytest.mark.unit
@@ -1067,6 +1086,74 @@ def test_short_tracks_none_when_all_long(tmp_path):
     store = TrackDataStore(discover_sources(_make_qc_project(tmp_path)))
     df = store.short_tracks(min_len=1)
     assert df.empty
+
+
+@pytest.mark.unit
+def test_short_tracks_keys_a_track_on_its_scene(tmp_path):
+    """Each scene's tracker numbers its tracks from 1, so S1's one-frame track 1 is short
+    although S0 also has a (three-frame) track 1. Grouped on the id alone the two read as
+    one four-frame track: the All-scenes export missed it while the min-track-length
+    filter flagged it."""
+    feat = tmp_path / "features"
+    feat.mkdir()
+    pd.DataFrame(
+        {"scene_id": ["S0", "S0", "S0", "S1"], "timepoint": [0, 1, 2, 0], "object_id": 1, "volume": 1.0}
+    ).to_parquet(feat / "features.parquet")
+    for scene, timepoints in (("S0", [0, 1, 2]), ("S1", [0])):
+        run = tmp_path / "tracked" / f"plate_{scene}"
+        run.mkdir(parents=True)
+        pd.DataFrame(
+            {"scene_id": scene, "timepoint": timepoints, "object_id": 1, "track_id": 1, "parent_id": -1}
+        ).to_csv(run / "object_id_to_track_id.csv", index=False)
+    store = TrackDataStore(discover_sources(tmp_path), use_cache=False)
+    try:
+        short = store.short_tracks(2)
+        assert short["track_id"].tolist() == [1] and short["length"].tolist() == [1]
+        assert short["scene_key"].tolist() == ["S1"]  # which scene's track 1 it is
+        flagged = store.get_table_page(["scene_key", "track_id"], spec=FilterSpec(min_track_length=2, qc_invert=True))
+        assert flagged.values.tolist() == [["S1", 1]]
+        assert store.short_tracks(2, scene="S0").empty
+    finally:
+        store.close()
+
+
+def _two_tracked_projects(tmp_path):
+    """Two projects with the same scene and track ids; only project "a" has a large object."""
+    from bfs2.analytics.multi_store import MultiProjectDataStore
+    from bfs2.analytics.workspace import ProjectEntry
+
+    entries = []
+    for name, volumes in (("a", [10.0, 10.0, 100.0]), ("b", [10.0, 10.0, 10.0])):
+        root = tmp_path / name
+        (root / "features").mkdir(parents=True)
+        keys = {"scene_id": "S0", "timepoint": [0, 1, 0], "object_id": [1, 1, 2]}
+        pd.DataFrame({**keys, "gpu_volume_um3": volumes}).to_parquet(root / "features" / "features.parquet")
+        run = root / "tracked" / "plate_S0"
+        run.mkdir(parents=True)
+        pd.DataFrame({**keys, "track_id": [1, 1, 2], "parent_id": -1}).to_csv(
+            run / "object_id_to_track_id.csv", index=False
+        )
+        entries.append(ProjectEntry(root=root, dataset_id=name))
+    return MultiProjectDataStore(entries)
+
+
+@pytest.mark.unit
+def test_qc_exports_name_the_project_of_each_row(tmp_path):
+    """A comparison of two projects: their scene keys and track ids repeat, so an export row
+    is only identified with its dataset_id. Grouped on the id alone, each project's one-frame
+    track 2 and two-frame track 1 merged into tracks of 2 and 4 frames and no short track was
+    exported; the outlier rows did not say which project the large object belongs to."""
+    store = _two_tracked_projects(tmp_path)
+    try:
+        short = store.short_tracks(2)
+        assert short[["dataset_id", "scene_key", "track_id", "length"]].values.tolist() == [
+            ["a", "S0", 2, 1],
+            ["b", "S0", 2, 1],
+        ]
+        rows = store.export_outlier_rows(VOLUME_SENTINEL, 2.0)
+        assert rows[["dataset_id", "scene_key", "track_id", "value"]].values.tolist() == [["a", "S0", 2, 100.0]]
+    finally:
+        store.close()
 
 
 @pytest.mark.unit
@@ -1141,7 +1228,7 @@ def test_get_track_centroids_3d_at_timepoint_carries_class(tmp_path):
 
 @pytest.mark.unit
 def test_discover_sources_finds_tracking_statistics(tmp_path):
-    """tracking_statistics.csv under tracked/<run>/<scene>/ is discovered."""
+    """tracking_statistics.csv in the scene's tracking-run folder is discovered."""
     _make_project(tmp_path, with_tracking_stats=True)
     src = discover_sources(tmp_path)
     assert len(src.tracking_stats_globs) == 1
@@ -1238,8 +1325,7 @@ def test_tracking_stats_scene_match_no_cross_scene_bleed(tmp_path):
                 "parent_id": [-1, -1],
             }
         ).to_csv(lut / "object_id_to_track_id.csv", index=False)
-        stats = tmp_path / "tracked" / "run_001" / scene
-        stats.mkdir(parents=True)
+        stats = lut  # one tracking run per scene: its statistics sit beside its LUT
         pd.DataFrame(
             {
                 "position": [scene, scene],
@@ -1649,6 +1735,63 @@ def test_track_first_last_volumes_returns_float_maps(tmp_path):
     assert all(isinstance(v, float) for v in last_vol.values())
 
 
+def _colliding_track_ids_project(root: Path) -> Path:
+    """Two scenes whose trackers both numbered a track 1, with different volumes.
+
+    S0: parent 1 (80 then 100 um3) divides into 2 (60) and 3 (50) at t2. S1: its own
+    track 1 (500 then 700) and track 9 (9).
+    """
+    feat = root / "features"
+    feat.mkdir(parents=True)
+    pd.DataFrame(
+        {
+            "scene_id": ["S0"] * 4 + ["S1"] * 3,
+            "timepoint": [0, 1, 2, 2, 0, 1, 0],
+            "object_id": [1, 1, 2, 3, 1, 1, 4],
+            "gpu_volume_um3_C1": [80.0, 100.0, 60.0, 50.0, 500.0, 700.0, 9.0],
+        }
+    ).to_parquet(feat / "features.parquet")
+    for scene, rows in (
+        ("S0", [(0, 1, 1), (1, 1, 1), (2, 2, 2), (2, 3, 3)]),
+        ("S1", [(0, 1, 1), (1, 1, 1), (0, 4, 9)]),
+    ):
+        trk = root / "tracked" / scene
+        trk.mkdir(parents=True)
+        pd.DataFrame(
+            {
+                "scene_id": [scene] * len(rows),
+                "timepoint": [t for t, _, _ in rows],
+                "object_id": [o for _, o, _ in rows],
+                "track_id": [k for _, _, k in rows],
+                "parent_id": [-1] * len(rows),
+            }
+        ).to_csv(trk / "object_id_to_track_id.csv", index=False)
+    return root
+
+
+@pytest.mark.unit
+def test_volume_helpers_over_every_scene_leave_out_a_track_id_two_scenes_share(tmp_path):
+    """Follow-up 3: with no scene the helpers grouped on ``track_id`` alone.
+
+    S0's track 1 and S1's track 1 were one group, so its first/last volumes and the
+    division ratio of S0's parent 1 mixed the two scenes' objects. Like ``track_volumes``,
+    an id naming tracks in two scenes has no single value and is left out.
+    """
+    store = TrackDataStore(discover_sources(_colliding_track_ids_project(tmp_path)), use_cache=False)
+    graph = {2: [1], 3: [1]}
+
+    first, last = store.track_first_last_volumes()
+    assert first == {2: 60.0, 3: 50.0, 9: 9.0}
+    assert last == {2: 60.0, 3: 50.0, 9: 9.0}
+    assert store.division_volume_conservation(graph) == {}
+    assert store.parent_predivision_volumes(graph) == {}
+
+    # One scene still names one track per id.
+    assert store.track_first_last_volumes("S1") == ({1: 500.0, 9: 9.0}, {1: 700.0, 9: 9.0})
+    assert store.division_volume_conservation(graph, "S0") == {1: pytest.approx(1.1)}
+    assert store.parent_predivision_volumes(graph, "S0") == {1: 100.0}
+
+
 @pytest.mark.unit
 def test_track_first_last_volumes_no_volume_column_returns_empty(tmp_path):
     """No volume column -> both maps empty (lineage QC)."""
@@ -1735,8 +1878,7 @@ def _make_instance_diag_project(root: Path) -> Path:
         }
     ).to_csv(trk / "object_id_to_track_id.csv", index=False)
 
-    stats_dir = root / "tracked" / "run_001" / "Position_S0"
-    stats_dir.mkdir(parents=True, exist_ok=True)
+    stats_dir = trk  # beside the LUT: the store joins statistics only from the LUT's own run
     pd.DataFrame(
         {
             "position": ["S0_C1"] * 4,
@@ -1794,7 +1936,7 @@ def test_get_instance_diagnostics_frame_ordered_by_track_then_timepoint(tmp_path
     """Rows are ordered by track_id then timepoint (the diagnostics builder relies on it)."""
     store = TrackDataStore(discover_sources(_make_instance_diag_project(tmp_path)))
     df = store.get_instance_diagnostics_frame()
-    ordered = list(zip(df["track_id"].tolist(), df["timepoint"].tolist()))
+    ordered = list(zip(df["track_id"].tolist(), df["timepoint"].tolist(), strict=True))
     assert ordered == sorted(ordered)
     assert ordered == [(100, 0), (100, 1), (200, 0), (200, 1)]
 
@@ -1831,3 +1973,351 @@ def test_a_2d_area_column_is_not_reported_as_a_volume(tmp_path):
     store = TrackDataStore(discover_sources(root))
     assert store.volume_column() is None
     assert store.track_volumes() == {}
+
+
+# ---------------------------------------------------------------------------
+# Persistent merged-table cache (bfs2.analytics.store_cache) and query memo keys
+# ---------------------------------------------------------------------------
+
+
+def _aged_project(root: Path, **kwargs) -> Path:
+    """``_make_project`` with every input at least an hour old.
+
+    Inputs written within the last two seconds are never cached (their mtime cannot
+    tell two versions apart), which is why every other test in this file builds
+    without a cache. Mtimes already older (the second-classifier fixture's) are kept,
+    so the newest-run order does not change.
+    """
+    import os
+    import time
+
+    _make_project(root, **kwargs)
+    hour_ago = time.time() - 3600
+    for p in root.rglob("*"):
+        if p.is_file():
+            when = min(p.stat().st_mtime, hour_ago)
+            os.utime(p, (when, when))
+    return root
+
+
+def _sorted_merged(store) -> pd.DataFrame:
+    df = store._con.execute("SELECT * FROM merged").fetch_df()
+    return df.sort_values(list(df.columns)).reset_index(drop=True)
+
+
+def _merged_kind(store) -> str:
+    row = store._con.execute("SELECT table_type FROM information_schema.tables WHERE table_name = 'merged'").fetchone()
+    return row[0]
+
+
+def _first_and_cached(root: Path, **kwargs):
+    """Open once (cache miss, background write joined), then again (cache hit)."""
+    first = TrackDataStore(discover_sources(root, **kwargs))
+    assert first._cache_writer is not None, "an aged project should be written to the cache"
+    first._cache_writer.join()
+    second = TrackDataStore(discover_sources(root, **kwargs))
+    return first, second
+
+
+@pytest.mark.unit
+def test_store_cache_second_open_is_a_view_with_identical_content(tmp_path):
+    root = _aged_project(tmp_path, with_tracking_stats=True, with_division=True, second_classifier=True)
+    selection = {
+        "predictions_name": "classifier_predictions/random_forest_classifier_20260202",
+        "extra_predictions_names": ["classifier_predictions/random_forest_classifier_20260101"],
+    }
+    first, cached = _first_and_cached(root, **selection)
+    uncached = TrackDataStore(discover_sources(root, **selection), use_cache=False)
+    assert _merged_kind(first) == "BASE TABLE"
+    assert _merged_kind(cached) == "VIEW"
+    assert _merged_kind(uncached) == "BASE TABLE"
+
+    # Same rows, columns and dtypes as the table that wrote it AND as a fresh build.
+    pd.testing.assert_frame_equal(_sorted_merged(cached), _sorted_merged(first), check_exact=True)
+    pd.testing.assert_frame_equal(_sorted_merged(cached), _sorted_merged(uncached), check_exact=True)
+    assert any(c.startswith(PER_RUN_CLASS_PREFIX) for c in cached.all_columns())
+    assert any(c.startswith(TRACKING_STAT_PREFIX) for c in cached.all_columns())
+
+    graph = {600: [500], 700: [500]}
+    for name, query in {
+        "all_columns": lambda s: s.all_columns(),
+        "numeric_feature_columns": lambda s: s.numeric_feature_columns(),
+        "categorical_columns": lambda s: s.categorical_columns(),
+        "scenes": lambda s: s.scenes(),
+        "track_ids": lambda s: s.track_ids("S0"),
+        "summary_stats": lambda s: s.summary_stats("volume", spec=FilterSpec(scene="S0")),
+        "track_volumes": lambda s: s.track_volumes("S0"),
+        "conservation": lambda s: s.division_volume_conservation(graph),
+        "timeseries": lambda s: s.get_track_timeseries([100, 200], ["volume", "predicted_class"]).to_dict("list"),
+        "class_proportions": lambda s: s.get_class_proportions().to_dict("list"),
+    }.items():
+        assert query(cached) == query(uncached), name
+    for store in (first, cached, uncached):
+        store.close()
+
+
+@pytest.mark.unit
+def test_store_cache_rebuilds_and_replaces_the_entry_when_an_input_changes(tmp_path):
+    import os
+
+    root = _aged_project(tmp_path)
+    first, cached = _first_and_cached(root)
+    old_file = next((root / ".data_viewer" / "cache").glob("*.parquet"))
+    first.close()
+    cached.close()
+
+    # Same size, new content and a new (still old enough) mtime.
+    pred = root / "classifier_predictions" / "m1" / "predictions.csv"
+    pred.write_text(pred.read_text(encoding="utf-8").replace("G1", "G2"), encoding="utf-8")
+    st = pred.stat()
+    os.utime(pred, (st.st_mtime - 3000, st.st_mtime - 3000))
+
+    rebuilt = TrackDataStore(discover_sources(root))
+    assert _merged_kind(rebuilt) == "BASE TABLE", "a changed input must miss the cache"
+    assert "G1" not in rebuilt.category_values("predicted_class")
+    rebuilt._cache_writer.join()
+    files = list((root / ".data_viewer" / "cache").glob("*.parquet"))
+    assert len(files) == 1 and files[0] != old_file, "the stale entry is replaced, not kept"
+    hit = TrackDataStore(discover_sources(root))
+    assert _merged_kind(hit) == "VIEW"
+    assert "G1" not in hit.category_values("predicted_class")
+    rebuilt.close()
+    hit.close()
+
+
+@pytest.mark.unit
+def test_store_cache_is_not_written_for_freshly_written_inputs(tmp_path):
+    store = TrackDataStore(discover_sources(_make_project(tmp_path)))
+    assert store._cache_writer is None
+    assert not (tmp_path / ".data_viewer").exists()
+    store.close()
+
+
+@pytest.mark.unit
+def test_store_cache_use_cache_false_never_touches_disk(tmp_path):
+    root = _aged_project(tmp_path)
+    store = TrackDataStore(discover_sources(root), use_cache=False)
+    assert store._cache_writer is None
+    assert _merged_kind(store) == "BASE TABLE"
+    assert not (root / ".data_viewer").exists()
+    store.close()
+
+
+@pytest.mark.unit
+def test_store_cache_unreadable_entry_falls_back_to_a_build(tmp_path):
+    root = _aged_project(tmp_path)
+    first, cached = _first_and_cached(root)
+    expected = _sorted_merged(first)
+    first.close()
+    cached.close()
+    next((root / ".data_viewer" / "cache").glob("*.parquet")).write_bytes(b"truncated")
+
+    store = TrackDataStore(discover_sources(root))
+    assert _merged_kind(store) == "BASE TABLE"
+    pd.testing.assert_frame_equal(_sorted_merged(store), expected, check_exact=True)
+    store._cache_writer.join()  # and the broken entry is rewritten
+    again = TrackDataStore(discover_sources(root))
+    assert _merged_kind(again) == "VIEW"
+    store.close()
+    again.close()
+
+
+@pytest.mark.unit
+def test_store_close_during_a_cache_write_defers_closing_the_connection(tmp_path, monkeypatch):
+    import threading
+
+    import duckdb
+
+    from bfs2.analytics import store_cache
+
+    gate = threading.Event()
+    real_write = store_cache.write_cache
+
+    def slow_write(con, entry, **kwargs):
+        gate.wait(10)
+        return real_write(con, entry, **kwargs)
+
+    monkeypatch.setattr(store_cache, "write_cache", slow_write)
+    store = TrackDataStore(discover_sources(_aged_project(tmp_path)))
+    assert store._cache_writer.is_alive()
+    store.close()
+    # The write still owns the connection: closing now would kill it mid-file.
+    assert store._con.execute("SELECT COUNT(*) FROM merged").fetchone() == (4,)
+    gate.set()
+    store._cache_writer.join()
+    assert next((tmp_path / ".data_viewer" / "cache").glob("*.parquet")).is_file()
+    with pytest.raises(duckdb.ConnectionException):
+        store._con.execute("SELECT 1")
+
+
+@pytest.mark.unit
+def test_store_close_releases_its_cache_file(tmp_path):
+    from bfs2.analytics import store_cache
+
+    first, cached = _first_and_cached(_aged_project(tmp_path))
+    path = next((tmp_path / ".data_viewer" / "cache").glob("*.parquet"))
+    assert store_cache._is_live(path)
+    cached.close()
+    assert not store_cache._is_live(path)
+    cached.close()  # closing twice is harmless
+    first.close()
+
+
+class _CountingCon:
+    """Forwards to a DuckDB connection, counting ``execute`` calls (memo hits run none)."""
+
+    def __init__(self, con):
+        self._inner = con
+        self.calls = 0
+
+    def execute(self, *args, **kwargs):
+        self.calls += 1
+        return self._inner.execute(*args, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+def _counting_store(root: Path) -> tuple[TrackDataStore, _CountingCon]:
+    store = TrackDataStore(discover_sources(root), use_cache=False)
+    counter = _CountingCon(store._con)
+    store._con = counter
+    return store, counter
+
+
+@pytest.mark.unit
+def test_query_memo_shares_one_result_across_equivalent_spellings(tmp_path):
+    store, con = _counting_store(_make_project(tmp_path))
+    # The column list is memoized on its first use (a one-off DESCRIBE); warm it so the
+    # counts below measure only the memo sharing between spellings.
+    store.all_columns()
+
+    def runs(call):
+        before = con.calls
+        call()
+        return con.calls - before
+
+    # Filter spelled differently: Position_S0 vs S0, track order, duplicates.
+    assert runs(lambda: store.summary_stats("volume", spec=FilterSpec(scene="Position_S0", track_ids=(200, 100)))) == 1
+    assert runs(lambda: store.summary_stats("volume", FilterSpec(scene="S0", track_ids=(100, 200, 100)))) == 0
+    # spec=None is the empty spec; positional == keyword.
+    assert runs(lambda: store.summary_stats("volume")) == 1
+    assert runs(lambda: store.summary_stats(y="volume", spec=FilterSpec())) == 0
+    # A scene kwarg folds into the spec the method merges it into.
+    assert runs(lambda: store.get_feature_distribution("volume", scene="S0")) == 1
+    assert runs(lambda: store.get_feature_distribution("volume", spec=FilterSpec(scene="Position_S0"))) == 0
+    assert runs(lambda: store.get_feature_distribution("volume", "S0", None, None)) == 0
+    assert runs(lambda: store.track_ids("Position_S0")) == 1
+    assert runs(lambda: store.track_ids(scene="S0")) == 0
+    # The table page is memoized (and copy-returned) too.
+    assert runs(lambda: store.get_table_page(["track_id", "volume"], spec=FilterSpec(classes=("S", "G1")))) == 1
+    page = store.get_table_page(["track_id", "volume"], spec=FilterSpec(classes=("G1", "S", "G1")))
+    page.loc[:, "volume"] = -1.0
+    again = store.get_table_page(["track_id", "volume"], spec=FilterSpec(classes=("G1", "S")))
+    assert (again["volume"] != -1.0).all()
+    store.close()
+
+
+@pytest.mark.unit
+def test_query_memo_keeps_calls_with_different_results_apart(tmp_path):
+    store, _ = _counting_store(_make_project(tmp_path))
+    only_100 = FilterSpec(track_ids=(100,))
+    # track_ids=[] overrides the spec's track filter (all rows); None keeps it.
+    assert len(store.get_feature_distribution("volume", track_ids=[], spec=only_100)) == 4
+    assert len(store.get_feature_distribution("volume", spec=only_100)) == 2
+    # get_track_timeseries returns nothing for an empty id list, whatever the spec.
+    assert store.get_track_timeseries([], ["volume"], spec=only_100).empty
+    assert len(store.get_track_timeseries([100], ["volume"])) == 2
+    assert store.track_ids("S0") == [100, 200]
+    assert store.track_ids("S1") == []
+    assert store.summary_stats("volume", spec=FilterSpec(scene="S0"))["n_objects"] == 4
+    assert store.summary_stats("volume", spec=FilterSpec(scene="S1"))["n_objects"] == 0
+    store.close()
+
+
+@pytest.mark.unit
+def test_normalize_spec_canonicalizes_only_order_and_spelling():
+    from bfs2.analytics.track_data import _normalize_spec
+
+    a = FilterSpec(
+        scene="Position_S3",
+        track_ids=(5, 2, 5),
+        classes=("b", "a"),
+        numeric_ranges=(("y", 2.0, 3.0), ("x", 0, 1)),
+        timepoint_range=(0, 10),
+    )
+    b = FilterSpec(
+        scene="S3",
+        track_ids=(2, 5),
+        classes=("a", "b", "a"),
+        numeric_ranges=(("x", 0.0, 1.0), ("y", 2, 3), ("x", 0, 1)),
+        timepoint_range=(0.0, 10.0),
+    )
+    assert _normalize_spec(a) == _normalize_spec(b)
+    assert _normalize_spec(None) == _normalize_spec(FilterSpec(scene="")) == FilterSpec()
+    assert _normalize_spec(FilterSpec(confidence_range=(0.5, 1.0))) != _normalize_spec(
+        FilterSpec(confidence_range=(0.6, 1.0))
+    )
+    # A list range (as the UI sends it) normalizes to the same key as the tuple.
+    assert _normalize_spec(FilterSpec(confidence_range=[0.5, 1.0])) == _normalize_spec(  # type: ignore[arg-type]
+        FilterSpec(confidence_range=(0.5, 1.0))
+    )
+    assert _normalize_spec(FilterSpec(scene="S1")) != _normalize_spec(FilterSpec(scene="S10"))
+    with pytest.raises(ValueError):
+        _normalize_spec(FilterSpec(numeric_ranges=(("x", "low", 1.0),)))
+
+
+@pytest.mark.unit
+def test_query_memo_runs_a_malformed_call_uncached(tmp_path):
+    store, con = _counting_store(_make_project(tmp_path))
+    # A list where the spec expects a tuple: unhashable, so the query runs every time
+    # (and still answers correctly) instead of raising from the memo.
+    spec = FilterSpec(numeric_ranges=(["volume", 10.5, 100.0],))  # type: ignore[arg-type]
+    store.all_columns()  # the column list is memoized on its first use (a one-off DESCRIBE)
+    before = con.calls
+    first = store.summary_stats("volume", spec=spec)
+    second = store.summary_stats("volume", spec=spec)
+    assert con.calls - before == 2
+    assert first == second and first["n_objects"] == 3
+    store.close()
+
+
+@pytest.mark.unit
+def test_memoize_query_rejects_a_fold_the_method_cannot_take():
+    from bfs2.analytics.track_data import _memoize_query
+
+    def no_spec(self, scene=None):
+        return scene
+
+    with pytest.raises(TypeError, match="fold"):
+        _memoize_query(fold=("scene",))(no_spec)
+
+
+@pytest.mark.unit
+def test_merge_code_fingerprint_is_stable():
+    from bfs2.analytics.track_data import _merge_code_fingerprint
+
+    fp = _merge_code_fingerprint()
+    assert fp == _merge_code_fingerprint()
+    assert len(fp) == 16 and int(fp, 16) >= 0
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("owner", "name", "value"),
+    [
+        ("module", "_SCENE_TOKEN_SQL", "^.*(S[0-9]+)"),
+        ("module", "_SCENE_ANY_SQL", "(S[0-9]+)"),
+        ("store", "_timepoint_key", lambda self, columns, alias: ("CAST(NULL AS BIGINT)", "")),
+    ],
+)
+def test_merge_code_fingerprint_covers_the_scene_regexes_and_the_timepoint_key(monkeypatch, owner, name, value):
+    """The persisted merged-table cache is keyed on this fingerprint, so every piece of the
+    merge SQL must move it: ``_norm_scene_sql`` interpolates the scene regexes by name and
+    ``_build_view`` keys the predictions joins through ``_timepoint_key``. A change to either
+    alone left the fingerprint unchanged, so a viewer would reopen a cache the old code built."""
+    from bfs2.analytics import track_data
+
+    before = track_data._merge_code_fingerprint.__wrapped__()
+    monkeypatch.setattr(track_data if owner == "module" else track_data.TrackDataStore, name, value)
+    assert track_data._merge_code_fingerprint.__wrapped__() != before

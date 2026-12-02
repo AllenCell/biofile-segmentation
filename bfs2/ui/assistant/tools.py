@@ -7,6 +7,9 @@ recorded as proposals the user approves on Home (see ``session.py``); runs go
 through ``bfs batch`` in a subprocess registered as a background job, so they
 outlive the Claude request and the browser tab and show in the sidebar.
 
+The setup, run and memory tools are defined here; the analysis themes add theirs in their own
+mixin files, which ``AssistantTools`` is composed from (``tool_base``).
+
 Nothing here calls Streamlit: the tools run on the MCP server's worker threads.
 """
 
@@ -27,7 +30,7 @@ import time
 from collections.abc import Callable, Collection, Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 import pandas as pd
 from pydantic import BaseModel, Field
@@ -62,8 +65,12 @@ from bfs2.ui.streamlit_app.background_jobs import (
 )
 from bfs2.ui.streamlit_app.setting_tabs import page_tabs, setting_tab
 
+from .analysis_guide import GuideTools
+from .batch_tools import BatchTools
+from .data_tools import DataTools
 from .notes import Scope as NoteScope
 from .notes import add_note, remove_note
+from .plot_tools import PlotTools
 from .project import (
     PARAMS_RELPATH,
     carry_file_list,
@@ -74,6 +81,8 @@ from .project import (
     project_unchosen,
 )
 from .session import AssistantSession
+from .tool_base import structured_errors
+from .viewer_tools import ViewerTools
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +123,7 @@ PageJob = Literal[
     "pipeline_profiling",
     "pipeline_plugins",
     "pipeline_postprocess",
+    "qc_report",
 ]
 Button = Literal[
     "load_preview",
@@ -544,6 +554,30 @@ SETTINGS_BUTTONS: frozenset[str] = frozenset(
     }
 )
 
+
+class ToolButton(NamedTuple):
+    """A button only a tool presses (``ToolMixin.press_tool_button``), never ``bfs_press_button``."""
+
+    page: str
+    #: The widget key, or the ``re:`` pattern of a key the page draws once per tab (it names the tab's session).
+    key: str
+    #: (``st.tabs`` key, tab label) the button sits on, if any.
+    tab: tuple[str, str] | None
+    shown_when: str
+
+
+#: Buttons that open desktop windows are not in BUTTONS: opening one is the user's decision. The tool
+#: that opens one presses it here, only once the user's message asked for it. Each key's button reads
+#: ``pressed_by_assistant`` like BUTTONS' (a test checks the binding in the page source).
+TOOL_BUTTONS: dict[str, ToolButton] = {
+    "open_data_viewer": ToolButton(
+        "visualization",
+        "re:^dv_open_.*$",
+        ("visualize_tab", "Napari Viewer"),
+        "the Data Viewer checkbox (viz_enable_data_viewer) is on and the project has a features table",
+    ),
+}
+
 #: Page Run buttons that start pipeline stages: they pass the same start-of-stage checks and overwrite
 #: question as bfs_run_pipeline before Claude presses them. run_pipeline runs the ticked steps.
 RUN_BUTTON_STAGES: dict[str, tuple[str, ...]] = {
@@ -746,20 +780,6 @@ def coerce_param_value(name: str, value: str | int | float | bool) -> tuple[str,
             raise ValueError(f"'{name}' takes a whole number of 0 or more; got {value!r}.")
         return str(int(numbers[0])), None
     return text, None
-
-
-def structured_errors(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
-    """Return a tool failure as ``{"ok": False, "error": ...}`` so Claude can read and correct it."""
-
-    @functools.wraps(fn)
-    def wrapper(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        try:
-            return fn(*args, **kwargs)
-        except Exception as exc:  # noqa: BLE001 - every failure goes back to the model as data
-            logger.info("Assistant tool %s failed: %s", fn.__name__, exc)
-            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
-
-    return wrapper
 
 
 #: Stages each stage needs run first in a fresh trial folder.
@@ -1126,7 +1146,7 @@ def press_refusal(button: str, params: dict[str, str], project_root: Path) -> st
     another page reruns that tab and detaches the run. Publishing runs (network copy, replacing
     published OME-Zarr stores) are the user's own decision.
     """
-    page = BUTTONS[button][0]
+    page = BUTTONS[button][0] if button in BUTTONS else TOOL_BUTTONS[button].page
     run = pipeline_run(project_root)
     outcome = None if run is None else run.get("outcome")
     if run is not None and (outcome is None or str(outcome).startswith("detached")):
@@ -1161,10 +1181,14 @@ def press_refusal(button: str, params: dict[str, str], project_root: Path) -> st
     )
 
 
-class AssistantTools:
-    """Tool methods registered on the MCP server; ``session`` supplies the project and its params CSV."""
+class AssistantTools(DataTools, PlotTools, ViewerTools, BatchTools, GuideTools):
+    """Tool methods registered on the MCP server; ``session`` supplies the project and its params CSV.
 
-    TOOL_NAMES = (
+    The setup, run and memory tools are defined here (``CORE_TOOL_NAMES``); each mixin adds its
+    theme's tools and names them in its own ``TOOL_NAMES``.
+    """
+
+    CORE_TOOL_NAMES = (
         "bfs_status",
         "bfs_set_project",
         "bfs_inspect_data",
@@ -1191,6 +1215,14 @@ class AssistantTools:
         "bfs_remember",
         "bfs_forget",
     )
+    TOOL_NAMES = (
+        CORE_TOOL_NAMES
+        + DataTools.TOOL_NAMES
+        + PlotTools.TOOL_NAMES
+        + ViewerTools.TOOL_NAMES
+        + BatchTools.TOOL_NAMES
+        + GuideTools.TOOL_NAMES
+    )
 
     def __init__(self, session: AssistantSession, *, request_id: Callable[[], str | None] = lambda: None) -> None:
         self.session = session
@@ -1204,14 +1236,6 @@ class AssistantTools:
         #: User messages that already ran an unconfirmed CPU sweep, and the last CPU sweep's seconds per case.
         self._cpu_sweep_requests: set[str | None] = set()
         self._cpu_seconds_per_case: float | None = None
-
-    @property
-    def project_root(self) -> Path:
-        return self.session.project_root
-
-    def run_mode(self) -> str:
-        """The run mode of the request being answered ("app" or "background")."""
-        return self.session.request_run_mode(self.request_id())
 
     def _app_mode_refusal(self, tool: str, instead: str) -> dict[str, Any] | None:
         """The refusal a background-run tool returns while the user has Claude drive the app."""
@@ -1615,6 +1639,15 @@ class AssistantTools:
         )
         result = self._wait_for_press(press_id, page, "the button", settings=button in SETTINGS_BUTTONS)
         return {"ok": result["status"] == "pressed", "button": button, "page": page, "scene": scene, **result}
+
+    def press_tool_button(self, name: str) -> dict[str, Any]:
+        button = TOOL_BUTTONS[name]
+        refusal = press_refusal(name, self.session.current_params(), self.project_root)
+        if refusal is not None:
+            return {"ok": False, "button": name, "page": button.page, "status": "refused", "detail": refusal}
+        press_id = self.session.request_press(button.page, button.key, tab=button.tab, hint=button.shown_when)
+        result = self._wait_for_press(press_id, button.page, "the button")
+        return {"ok": result["status"] == "pressed", "button": name, "page": button.page, **result}
 
     def _wait_for_press(self, press_id: str, page: str, what: str, *, settings: bool = False) -> dict[str, Any]:
         """Wait for the BFS tab to settle a queued press; settle it here when no tab does in time.
@@ -2242,7 +2275,7 @@ class AssistantTools:
     def bfs_job_status(
         self, job: JobKind | PageJob | None = None, wait_seconds: int = 0, log_lines: int = 30
     ) -> dict[str, Any]:
-        """Read-only status of background work in this project: a job you started ('run', 'tune', 'preprocess', 'autotune'), or a stage the pages run, including the ones you started with bfs_press_button ('preprocessing', 'segmentation', 'features', 'tracking', 'auto_tuning', 'plugins', 'classifier_training', 'classifier_prediction', 'zarr_conversion', 'manifest_generation', 'postprocessing', 'denoise_profile', and 'pipeline_classify' / 'pipeline_plugins' / 'pipeline_postprocess' for those Pipeline-page stages). With no job: every job plus the Pipeline page's run (its stages, the stage running and how it ended). Each job has status, progress, the current step, elapsed time, the last log lines, and when finished its result or error; a finished preprocessing job (and a run that included preprocess) also has preprocessing: the steps it was set to do, and a note when none was enabled and it was skipped. wait_seconds blocks until it finishes or the time is up."""
+        """Read-only status of background work in this project: a job you started ('run', 'tune', 'preprocess', 'autotune'), or a stage the pages run, including the ones you started with bfs_press_button ('preprocessing', 'segmentation', 'features', 'tracking', 'auto_tuning', 'plugins', 'classifier_training', 'classifier_prediction', 'zarr_conversion', 'manifest_generation', 'postprocessing', 'denoise_profile', 'pipeline_classify' / 'pipeline_plugins' / 'pipeline_postprocess' for those Pipeline-page stages, and 'qc_report' for the Visualization page's QC report). With no job: every job plus the Pipeline page's run (its stages, the stage running and how it ended). Each job has status, progress, the current step, elapsed time, the last log lines, and when finished its result or error; a finished preprocessing job (and a run that included preprocess) also has preprocessing: the steps it was set to do, and a note when none was enabled and it was skipped. wait_seconds blocks until it finishes or the time is up."""
         if job is None:
             return {
                 "ok": True,
@@ -3027,6 +3060,7 @@ __all__ = [
     "BUTTONS",
     "JOB_STAGES",
     "PARAM_STAGE_PAGES",
+    "TOOL_BUTTONS",
     "AssistantTools",
     "ParamChange",
     "coerce_param_value",

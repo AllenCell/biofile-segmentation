@@ -55,6 +55,13 @@ _LAZY_IMPORTS = {
     "VisualizationExportResult": (".results", "VisualizationExportResult"),
     "PipelineResult": (".results", "PipelineResult"),
     "ArtifactManifest": (".results", "ArtifactManifest"),
+    # Data Viewer contracts
+    "EmbeddingRequest": (".requests", "EmbeddingRequest"),
+    "QCReportRequest": (".requests", "QCReportRequest"),
+    "BatchCorrectionRequest": (".requests", "BatchCorrectionRequest"),
+    "EmbeddingResult": (".results", "EmbeddingResult"),
+    "QCReportResult": (".results", "QCReportResult"),
+    "BatchCorrectionResult": (".results", "BatchCorrectionResult"),
     # Protocols
     "ProgressCallback": (".protocols", "ProgressCallback"),
     "OutputCallback": (".protocols", "OutputCallback"),
@@ -71,7 +78,9 @@ if TYPE_CHECKING:
     )
     from .requests import (
         BaseRequest,
+        BatchCorrectionRequest,
         ClassificationRequest,
+        EmbeddingRequest,
         FeatureHeatmapExportRequest,
         FeatureRequest,
         LabelFreeTrainingRequest,
@@ -80,6 +89,7 @@ if TYPE_CHECKING:
         PipelineRequest,
         PreprocessRequest,
         ProfilingRequest,
+        QCReportRequest,
         SegmentationRequest,
         TimepointSeriesExportRequest,
         TrackingRequest,
@@ -91,13 +101,16 @@ if TYPE_CHECKING:
     from .results import (
         ArtifactManifest,
         BaseResult,
+        BatchCorrectionResult,
         ClassificationResult,
         DiagnosticReportResult,
+        EmbeddingResult,
         FeatureResult,
         LabelFreeTrainingResult,
         PipelineResult,
         PreprocessResult,
         ProfilingResult,
+        QCReportResult,
         SegmentationResult,
         TrackingResult,
         TrainingResult,

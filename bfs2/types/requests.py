@@ -17,7 +17,7 @@ from __future__ import annotations
 import math
 import numbers
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, is_dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, cast, get_args
@@ -1741,6 +1741,9 @@ class FeatureRequest(BaseRequest):
     plate_metadata_csv: str = ""
     plate_annotations: str = ""
     plate_annotation_columns: str = ""
+    # Opt-in features/batch_metadata.csv (per-scene acquisition metadata for batch QC, read
+    # from each source file's header; bfs2.io.batch_metadata).
+    write_batch_metadata: bool = False
 
     # --- embeddings (W5): bfs2.features.embeddings. Off unless emb_enabled. ---
     emb_enabled: bool = False
@@ -2504,3 +2507,671 @@ class PipelineRequest(BaseRequest):
             "plugins": self.plugins,
         }
         return stage_map.get(stage)
+
+
+#: Per-well readouts of a dose-response run (``bfs2.analytics.dose_response``): a statistic of an
+#: object feature (``median``/``mean``/``sum``), the object count, or the fraction of positive objects.
+DoseReadout = Literal["median", "mean", "sum", "count", "fraction_positive"]
+DOSE_READOUTS: tuple[DoseReadout, ...] = get_args(DoseReadout)
+
+#: How each per-well readout is scaled before fitting, against the vehicle (dose 0 / negcon) wells
+#: and, for ``percent_inhibition``, the positive-control wells.
+DoseNormalization = Literal["none", "percent_of_vehicle", "percent_inhibition", "robust_z_vehicle"]
+DOSE_NORMALIZATIONS: tuple[DoseNormalization, ...] = get_args(DoseNormalization)
+
+#: What makes an object "positive" for the ``fraction_positive`` readout: its class equals a label,
+#: a feature passes a fixed threshold, or a feature passes a percentile of the vehicle objects.
+PositiveKind = Literal["class", "threshold", "vehicle_percentile"]
+POSITIVE_KINDS: tuple[PositiveKind, ...] = get_args(PositiveKind)
+
+#: Aggregation level of the fitted points: one per site (scene) or one per well.
+DoseAggregationLevel = Literal["site", "well"]
+DOSE_AGGREGATION_LEVELS: tuple[DoseAggregationLevel, ...] = get_args(DoseAggregationLevel)
+
+
+def _name_tuple(value: str | tuple[object, ...] | list[object]) -> tuple[str, ...]:
+    """A tuple of names; a CSV/CLI string is split on commas (``"hill4,hill3"``), not into characters."""
+    items = value.split(",") if isinstance(value, str) else value
+    return tuple(name for name in (str(v).strip() for v in items) if name)
+
+
+@dataclass
+class DoseResponseRequest(BaseRequest):
+    """
+    Request for a dose-response analysis (:func:`bfs2.analytics.dose_response.run_dose_response`).
+
+    Objects are aggregated to sites and wells first (fitting individual objects is pseudoreplication),
+    normalised against the control wells, then fitted per group with ``bfs2.analytics.curve_fits``.
+    The viewer passes its store; a headless caller reads ``feature_table`` (default
+    ``<output_dir>/features/features.parquet`` or ``.csv``) joined with the plate map.
+
+    Attributes:
+        feature: Object feature the readout summarises (median/mean/sum; default column of threshold rules)
+        dose_column: Column holding the concentration (text such as ``"10 uM"`` or numbers)
+        dose_unit_column: Column holding the unit of bare numbers (None: ``<dose_column>Unit`` when present)
+        dose_unit: Unit of bare numbers when there is no unit column (e.g. ``"uM"``)
+        display_unit: Unit the doses are converted to (None: uM, ug/mL or % by unit family)
+        group_column: One curve per value of this column (None or ``""``: one curve)
+        readout: Per-well statistic: median, mean, sum, count or fraction_positive
+        positive_column / positive_kind / positive_value / positive_above: the fraction_positive rule:
+            class label, fixed threshold or vehicle percentile on ``positive_column`` (empty column:
+            ``predicted_class`` for class rules, ``feature`` otherwise); ``positive_above=False`` counts
+            values below the threshold
+        aggregation_level: Fitted points per ``site`` or per ``well`` (well needs ``Metadata_Well``)
+        normalization: none, percent_of_vehicle, percent_inhibition or robust_z_vehicle
+        normalize_per_plate: Normalise each ``Metadata_Plate`` against its own controls
+        control_column / negcon_label / poscon_label: Control wells (same defaults as profiling)
+        batch_columns: Columns checked for dose/batch confounding
+        classes / classes_column: Keep only objects of these classes (empty: all objects)
+        models / criterion: Candidate curve models and the selection criterion
+        robust ... confidence: Fit options (``bfs2.analytics.curve_fits.FitOptions``); ``include_zero_dose``
+            uses the vehicle wells as the zero-dose asymptote of the Hill models
+        feature_table: Feature table for a headless run (ignored when a store is passed)
+        plate_map: Plate-map CSV (``scene_id`` + ``Metadata_*``) joined onto a headless run's objects
+            (None: ``<output_dir>/.data_viewer/plate_map.csv`` when it exists)
+        write_outputs: Write ``wells.csv`` and ``fits.csv`` under ``<output_dir>/dose_response/``
+    """
+
+    feature: str = ""
+    dose_column: str = "Metadata_Concentration"
+    dose_unit_column: str | None = None
+    dose_unit: str | None = None
+    display_unit: str | None = None
+    group_column: str | None = "Metadata_Compound"
+    readout: DoseReadout = "median"
+    positive_column: str = ""
+    positive_kind: PositiveKind = "class"
+    positive_value: str | float = ""
+    positive_above: bool = True
+    aggregation_level: DoseAggregationLevel = "well"
+    normalization: DoseNormalization = "none"
+    normalize_per_plate: bool = True
+    control_column: str = "Metadata_control_type"
+    negcon_label: str = "negcon"
+    poscon_label: str = "poscon"
+    batch_columns: tuple[str, ...] = ("Metadata_Plate", "Metadata_Batch", "project")
+    classes: tuple[str, ...] = ()
+    classes_column: str = "predicted_class"
+    models: tuple[str, ...] = ("constant", "hill4", "hill3")
+    criterion: Literal["aicc", "bic"] = "aicc"
+    robust: bool = False
+    weighting: Literal["none", "inverse_variance", "relative", "binomial"] = "none"
+    fixed: dict[str, float] = field(default_factory=dict)
+    include_zero_dose: bool = True
+    ci_method: Literal["wald", "bootstrap"] = "wald"
+    n_bootstrap: int = 200
+    seed: int = 0
+    exclude_outliers: bool = False
+    confidence: float = 0.95
+    feature_table: Path | None = None
+    plate_map: Path | None = None
+    write_outputs: bool = True
+
+    def __post_init__(self):
+        super().__post_init__()
+        if isinstance(self.feature_table, str):
+            self.feature_table = Path(self.feature_table) if self.feature_table else None
+        if isinstance(self.plate_map, str):
+            self.plate_map = Path(self.plate_map) if self.plate_map else None
+        self.group_column = self.group_column or None
+        self.readout = as_literal(str(self.readout), DOSE_READOUTS, field="readout")
+        self.positive_kind = as_literal(str(self.positive_kind), POSITIVE_KINDS, field="positive_kind")
+        self.aggregation_level = as_literal(
+            str(self.aggregation_level), DOSE_AGGREGATION_LEVELS, field="aggregation_level"
+        )
+        self.normalization = as_literal(str(self.normalization), DOSE_NORMALIZATIONS, field="normalization")
+        self.criterion = as_literal(str(self.criterion), ("aicc", "bic"), field="criterion")
+        self.weighting = as_literal(
+            str(self.weighting), ("none", "inverse_variance", "relative", "binomial"), field="weighting"
+        )
+        self.ci_method = as_literal(str(self.ci_method), ("wald", "bootstrap"), field="ci_method")
+        self.models = _name_tuple(self.models)
+        self.batch_columns = _name_tuple(self.batch_columns)
+        self.classes = _name_tuple(self.classes)
+        if not self.dose_column:
+            raise ValueError("dose_column is empty; name the column holding the concentration.")
+        if self.normalization == "percent_inhibition" and not self.poscon_label:
+            raise ValueError(
+                "normalization='percent_inhibition' needs poscon_label (the positive-control label in "
+                f"{self.control_column!r}); set it or choose percent_of_vehicle."
+            )
+        # Models, fit options, units and the readout rule are validated by
+        # bfs2.analytics.dose_response.validate_request when the run starts: that module owns those
+        # vocabularies, and bfs2.types may not import bfs2.analytics (tach.toml).
+
+
+# =============================================================================
+# Data Viewer contracts: embeddings, QC report, batch correction
+# =============================================================================
+
+#: Dimensionality-reduction methods the embedding panel offers. PCA runs in every
+#: install; UMAP needs ``umap-learn`` (the ``[analytics]`` extra), PaCMAP the
+#: opt-in ``[pacmap]`` extra, and t-SNE uses scikit-learn.
+EmbeddingMethod = Literal["pca", "umap", "pacmap", "tsne"]
+EMBEDDING_METHODS: tuple[EmbeddingMethod, ...] = get_args(EmbeddingMethod)
+
+#: What one point of an embedding is: an object, a track (per-track medians) or
+#: a site/well (per-scene medians).
+EmbeddingUnit = Literal["object", "track", "site"]
+EMBEDDING_UNITS: tuple[EmbeddingUnit, ...] = get_args(EmbeddingUnit)
+
+#: How missing feature values are handled. ``auto`` keeps columns with at most
+#: ``max_nan_frac`` missing, then drops incomplete rows when that loses at most a
+#: quarter of them and median-imputes otherwise.
+EmbeddingNanPolicy = Literal["auto", "drop_rows", "drop_columns", "impute_median"]
+EMBEDDING_NAN_POLICIES: tuple[EmbeddingNanPolicy, ...] = get_args(EmbeddingNanPolicy)
+
+#: Per-column scaling before the embedding: robust z ((x - median) / (1.4826 * MAD)),
+#: plain z-score, or none.
+EmbeddingScaling = Literal["robust_z", "zscore", "none"]
+EMBEDDING_SCALINGS: tuple[EmbeddingScaling, ...] = get_args(EmbeddingScaling)
+
+#: Objects embedded per method: (default cap, hard maximum, or None for no maximum).
+#: Measured on a 64-core box (PCA < 2 s at 323k; UMAP 3.2 s at 80k warm; PaCMAP 60 s
+#: at 117k; t-SNE 34 s at 30k) and expected 4-8x slower on a laptop. The embedding
+#: core samples down to the default when ``max_objects`` is None, and the request
+#: refuses anything above the maximum, so one table states both limits.
+EMBEDDING_OBJECT_CAPS: dict[EmbeddingMethod, tuple[int, int | None]] = {
+    "pca": (1_000_000, None),
+    "umap": (100_000, 500_000),
+    "pacmap": (50_000, 200_000),
+    "tsne": (20_000, 50_000),
+}
+
+#: Compartment suffixes the features stage writes (``..._C0_nuclei``, ``..._C1_cell``); ``cyto`` is the
+#: label ``batch_processor._derive_compartment_label`` gives a ``*_cyto`` mask folder.
+FEATURE_COMPARTMENTS = ("nuclei", "cell", "cyto", "cytoplasm")
+
+#: Feature-level batch corrections (``bfs2.analytics.batch_qc.corrections``). ComBat
+#: is the in-house BSD implementation; Harmony is GPL and needs the opt-in
+#: ``[harmony]`` extra.
+CorrectionMethod = Literal[
+    "robust_z",
+    "control_robust_z",
+    "ratio_median",
+    "ratio_control",
+    "quantile",
+    "combat",
+    "sphering",
+    "harmony",
+]
+CORRECTION_METHODS: tuple[CorrectionMethod, ...] = get_args(CorrectionMethod)
+
+#: Corrections defined against negative-control rows, so they need
+#: ``control_column`` and ``control_label``.
+CONTROL_CORRECTIONS: tuple[CorrectionMethod, ...] = ("control_robust_z", "ratio_control", "sphering")
+
+#: How the QC report fingerprints its input tables: ``fast`` (size, mtime and the
+#: first and last MiB), ``full`` (sha256 of the whole file) or ``none``.
+QCHashInputs = Literal["fast", "full", "none"]
+QC_HASH_INPUTS: tuple[QCHashInputs, ...] = get_args(QCHashInputs)
+
+#: Files the QC report can write. The PDF is printed from the HTML.
+QCReportFormat = Literal["html", "json", "csv", "pdf"]
+QC_REPORT_FORMATS: tuple[QCReportFormat, ...] = get_args(QCReportFormat)
+
+#: Placeholder in ``batch_columns``/``biology_columns`` asking BFS to choose.
+_AUTO = "auto"
+
+
+def _str_tuple(value: str | tuple[str, ...] | list[str] | None) -> tuple[str, ...]:
+    """A CSV cell (``"a, b"``), a CLI tuple or a JSON list as a tuple of non-blank names.
+
+    Iterating a bare string would split it into characters, so ``"pca"`` would
+    be validated as ``('p', 'c', 'a')``; a string is split on commas instead.
+    """
+    if value is None:
+        return ()
+    parts = value.split(",") if isinstance(value, str) else [str(v) for v in value]
+    return tuple(part.strip() for part in parts if part.strip())
+
+
+def _whole_number(value: Any, *, field: str, minimum: int) -> int:
+    """``value`` as an int of at least ``minimum``; bools and fractions are refused."""
+    # bool is an int in Python, but True is not a neighbour count.
+    if isinstance(value, bool) or not isinstance(value, numbers.Integral):
+        raise ValueError(f"{field}={value!r} must be a whole number {minimum} or greater.")
+    if value < minimum:
+        raise ValueError(f"{field}={value} must be {minimum} or greater.")
+    return int(value)
+
+
+def _real(value: Any, *, field: str) -> float:
+    """``value`` as a float; bools, non-numbers and NaN are refused (infinity passes)."""
+    if isinstance(value, bool) or not isinstance(value, numbers.Real) or math.isnan(value):
+        raise ValueError(f"{field}={value!r} must be a number.")
+    return float(value)
+
+
+def _severity_cutoffs(value: Any, *, field: str) -> tuple[float, float, float]:
+    """Three increasing cut-offs in [0, 1] (mild, moderate, severe).
+
+    Every graded metric here (epsilon-squared, unit omega-squared, classifier
+    skill) is at most 1, so a cut-off above 1 would leave its grade unreachable
+    without saying so.
+    """
+    try:
+        cutoffs = [_real(v, field=field) for v in value]
+    except (TypeError, ValueError):
+        cutoffs = []  # not a sequence of numbers: report the whole value below
+    if len(cutoffs) != 3 or not 0.0 <= cutoffs[0] < cutoffs[1] < cutoffs[2] <= 1.0:
+        raise ValueError(
+            f"{field}={value!r} must be three increasing cut-offs between 0 and 1 "
+            f"(mild, moderate, severe), for example (0.01, 0.06, 0.14)."
+        )
+    return (cutoffs[0], cutoffs[1], cutoffs[2])
+
+
+def _project_roots(value: Any, *, request: str) -> list[Path]:
+    """One or more absolute, distinct project roots."""
+    raw = [value] if isinstance(value, (str, Path)) else list(value)
+    roots = [Path(p) for p in raw]
+    if not roots:
+        raise ValueError(f"{request} needs at least one project root. Pass project_roots=[<project folder>, ...].")
+    relative = [str(p) for p in roots if not p.is_absolute()]
+    if relative:
+        raise ValueError(
+            f"{request}.project_roots holds relative paths {relative}. Pass absolute project folders, "
+            f"so the result does not depend on the working directory."
+        )
+    # Path equality is case-insensitive on Windows, which is what "the same folder" means there.
+    duplicates = sorted({str(p) for i, p in enumerate(roots) if p in roots[:i]})
+    if duplicates:
+        raise ValueError(
+            f"{request}.project_roots lists {duplicates} more than once; every object would be counted twice. "
+            f"Give each project once."
+        )
+    return roots
+
+
+def _refuse_features_dir(output_dir: Path, roots: list[Path], *, request: str) -> None:
+    """Refuse an output folder inside any project's ``features/``.
+
+    The Data Viewer adopts a table it finds under ``features/`` as the project's
+    measurements (``track_data._resolve_features`` prefers parquet there), so a
+    cached or batch-corrected table written into it would silently replace them.
+    """
+    resolved = output_dir.resolve()
+    for root in roots:
+        features = (root / "features").resolve()
+        if resolved.is_relative_to(features):
+            raise ValueError(
+                f"{request}: output_dir={str(output_dir)!r} is inside {str(features)!r}. The Data Viewer reads "
+                f"any table under features/ as the project's measurements, so writing there would replace them. "
+                f"Choose an output_dir outside features/."
+            )
+
+
+def _require_control_pair(control_column: str, control_label: str, *, request: str) -> None:
+    """Controls are the rows where ``control_column == control_label``: both are needed, or neither."""
+    if bool(control_column) != bool(control_label):
+        raise ValueError(
+            f"{request}: control_column={control_column!r} and control_label={control_label!r} must be set "
+            f"together (controls are the rows where control_column equals control_label), or both left empty."
+        )
+
+
+def _require_controls_for(methods: tuple[str, ...], control_column: str, *, field: str) -> None:
+    """Refuse a control-based correction when no control rows are defined."""
+    needs_controls = [m for m in methods if m in CONTROL_CORRECTIONS]
+    if needs_controls and not control_column:
+        raise ValueError(
+            f"{field} names {needs_controls}, which are computed against negative-control rows, but no "
+            f"control_column is set. Set control_column and control_label, or choose a correction that needs "
+            f"no controls ({', '.join(m for m in CORRECTION_METHODS if m not in CONTROL_CORRECTIONS)})."
+        )
+
+
+def _batch_columns(value: Any, *, request: str) -> tuple[str, ...]:
+    """``("auto",)`` or the columns whose combined value defines a batch."""
+    columns = _str_tuple(value)
+    if not columns:
+        raise ValueError(
+            f"{request}.batch_columns is empty. Use ('auto',) to let BFS choose, or name the columns that "
+            f"define a batch, e.g. ('Metadata_Instrument', 'Metadata_AcquisitionDate')."
+        )
+    if _AUTO in columns and len(columns) > 1:
+        raise ValueError(
+            f"{request}.batch_columns={columns!r} mixes 'auto' with column names. Use ('auto',) alone, "
+            f"or list only the columns that define a batch."
+        )
+    return columns
+
+
+@dataclass
+class EmbeddingRequest(BaseRequest):
+    """
+    Request for a Data Viewer embedding: a PCA, UMAP, PaCMAP or t-SNE map of objects.
+
+    ``output_dir`` defaults to ``<project_root>/.data_viewer/embeddings``, the
+    cache the viewer reuses across sessions; it may never sit inside the
+    project's ``features/``.
+
+    Attributes:
+        method: ``pca`` (computed automatically), ``umap``, ``pacmap`` or ``tsne``
+        unit: One point per ``object``, ``track`` (per-track medians) or ``site`` (per-scene medians)
+        scene: Restrict to one scene; None embeds every scene (the whole plate)
+        feature_families: The feature-family grammar (``gpu``, ``cp``, ``emb``, ``emb:<model>``, ``all``)
+        categories: Feature categories to keep (Intensity, Texture, Zernike, ...); empty keeps all
+        channels: Channels to keep (``C0``, ``C1``, ...); empty keeps all
+        compartments: Compartments to keep (``nuclei``, ``cell``, ``cytoplasm``); empty keeps all
+        exclude_position: Drop centroid, bounding-box and location columns
+        nan_policy / max_nan_frac: Missing-value handling (see ``EmbeddingNanPolicy``)
+        corr_threshold: Greedy pruning of columns correlated above this |r| (1.0 disables it)
+        scaling / clip: Per-column scaling, then clipping to +/- ``clip``
+        balance_categories: Weight each column by 1/sqrt(columns in its category), so an
+            84-column Zernike block counts like one category
+        batch_column: Normalize per value of this column first (None: no per-batch normalization)
+        max_objects: Objects to embed; None uses the method's default cap in ``EMBEDDING_OBJECT_CAPS``
+        stratify_by: Columns the sample keeps proportional (each stratum keeps a floor of rows)
+        filtered_only: Embed only the objects ``filter_spec`` keeps (otherwise filters only grey points)
+        filter_spec: The viewer's ``bfs2.analytics.track_data.FilterSpec``. Typed ``Any``
+            because ``bfs2.types`` may not import ``bfs2.analytics`` (tach.toml): the
+            embedding core imports this request, so the reverse edge would be a cycle.
+        n_neighbors / min_dist: UMAP parameters
+        perplexity: t-SNE perplexity (the core lowers it to (n - 1) / 3 for small n)
+        pca_components: PCA dimensions (also the input of the nonlinear methods)
+        deterministic: Seed the nonlinear layout; about 9x slower for UMAP, so off by default
+            (results are cached, so a map stays stable when re-viewed)
+        seed: Sampling and layout seed
+    """
+
+    method: EmbeddingMethod = "pca"
+    unit: EmbeddingUnit = "object"
+    scene: str | None = None
+    feature_families: tuple[str, ...] = ("all",)
+    categories: tuple[str, ...] = ()
+    channels: tuple[str, ...] = ()
+    compartments: tuple[str, ...] = ()
+    exclude_position: bool = True
+    nan_policy: EmbeddingNanPolicy = "auto"
+    max_nan_frac: float = 0.2
+    corr_threshold: float = 0.9
+    scaling: EmbeddingScaling = "robust_z"
+    clip: float = 5.0
+    balance_categories: bool = True
+    batch_column: str | None = None
+    max_objects: int | None = None
+    stratify_by: tuple[str, ...] = ("scene_key",)
+    filtered_only: bool = False
+    filter_spec: Any = None
+    n_neighbors: int = 15
+    min_dist: float = 0.1
+    perplexity: float = 30.0
+    pca_components: int = 50
+    deterministic: bool = False
+    seed: int = 0
+
+    def __post_init__(self):
+        # ``is``, not ``==``: an explicitly passed Path("project") was supplied.
+        if self.output_dir is _DEFAULT_OUTPUT_DIR:
+            if self.project_root is None:
+                raise ValueError(
+                    "EmbeddingRequest needs project_root (maps are cached under "
+                    "<project_root>/.data_viewer/embeddings) or an absolute output_dir."
+                )
+            self.output_dir = Path(self.project_root) / ".data_viewer" / "embeddings"
+        super().__post_init__()
+        if self.project_root is not None:
+            _refuse_features_dir(self.output_dir, [self.project_root], request="EmbeddingRequest")
+
+        self.method = as_literal(self.method, EMBEDDING_METHODS, field="method")
+        self.unit = as_literal(self.unit, EMBEDDING_UNITS, field="unit")
+        self.nan_policy = as_literal(self.nan_policy, EMBEDDING_NAN_POLICIES, field="nan_policy")
+        self.scaling = as_literal(self.scaling, EMBEDDING_SCALINGS, field="scaling")
+        # A blank CSV cell or widget means "no restriction", the same as None.
+        self.scene = self.scene or None
+        self.batch_column = self.batch_column or None
+
+        self.feature_families = tuple(validate_feature_families(self.feature_families))
+        self.categories = _str_tuple(self.categories)
+        self.channels = _str_tuple(self.channels)
+        malformed = [c for c in self.channels if not (c[:1] == "C" and c[1:].isascii() and c[1:].isdigit())]
+        if malformed:
+            raise ValueError(f"channels has {malformed}; name channels as they appear in columns: C0, C1, ...")
+        self.compartments = _str_tuple(self.compartments)
+        _check_members(self.compartments, FEATURE_COMPARTMENTS, field="compartments")
+        self.stratify_by = _str_tuple(self.stratify_by)
+
+        self.max_nan_frac = _real(self.max_nan_frac, field="max_nan_frac")
+        if not 0.0 <= self.max_nan_frac <= 1.0:
+            raise ValueError(f"max_nan_frac={self.max_nan_frac} is a fraction of rows; use a value from 0 to 1.")
+        self.corr_threshold = _real(self.corr_threshold, field="corr_threshold")
+        if not 0.0 < self.corr_threshold <= 1.0:
+            raise ValueError(
+                f"corr_threshold={self.corr_threshold} is an |r| cut-off; use a value above 0 and at most 1 "
+                f"(1.0 turns correlation pruning off)."
+            )
+        self.clip = _real(self.clip, field="clip")
+        if self.clip <= 0:
+            raise ValueError(f"clip={self.clip} must be positive (scaled values are clipped to +/- clip).")
+        self.min_dist = _real(self.min_dist, field="min_dist")
+        if not 0.0 <= self.min_dist <= 1.0:
+            raise ValueError(f"min_dist={self.min_dist}: UMAP needs 0 <= min_dist <= 1 (its spread).")
+        self.perplexity = _real(self.perplexity, field="perplexity")
+        if not 0.0 < self.perplexity < math.inf:
+            raise ValueError(f"perplexity={self.perplexity} must be a positive, finite number.")
+        self.n_neighbors = _whole_number(self.n_neighbors, field="n_neighbors", minimum=2)
+        # Two components at least: the map is drawn from the first two.
+        self.pca_components = _whole_number(self.pca_components, field="pca_components", minimum=2)
+        self.seed = _whole_number(self.seed, field="seed", minimum=0)
+
+        if self.max_objects is not None:
+            self.max_objects = _whole_number(self.max_objects, field="max_objects", minimum=1)
+            hard_max = EMBEDDING_OBJECT_CAPS[self.method][1]
+            if hard_max is not None and self.max_objects > hard_max:
+                raise ValueError(
+                    f"max_objects={self.max_objects:,} is above the {self.method} limit of {hard_max:,} objects. "
+                    f"Lower max_objects, or use PCA, which has no limit."
+                )
+
+        if self.filter_spec is not None and (not is_dataclass(self.filter_spec) or isinstance(self.filter_spec, type)):
+            raise TypeError(
+                f"filter_spec must be a FilterSpec instance (bfs2.analytics.track_data), "
+                f"got {type(self.filter_spec).__name__}."
+            )
+        if self.filtered_only and self.filter_spec is None:
+            raise ValueError(
+                "filtered_only=True embeds only the objects the viewer's filters keep, but no filter_spec was "
+                "given. Pass the viewer's FilterSpec, or set filtered_only=False to embed every object."
+            )
+
+
+@dataclass
+class QCReportRequest(BaseRequest):
+    """
+    Request for a batch-effect QC report over one or more projects (``bfs qc_report``).
+
+    One project gives a per-scene QC; several give a cross-project batch QC.
+    The report grades each feature group with effect sizes, never p-values, and
+    always prints the cut-offs next to the grade. ``output_dir`` defaults to
+    ``<first project root>/qc_reports`` and may never sit inside a
+    project's ``features/``; the inputs are only read.
+
+    Attributes:
+        project_roots: One or more absolute project folders
+        chain: Preprocessing chain of the features table to read in every project
+            (e.g. ``BROffsetCorrected_Crop``); empty picks each project's main table.
+            Projects measured on different chains are a processing batch by
+            construction, so the report flags them.
+        predictions_name: Classifier run whose ``predicted_class`` is used; empty picks the newest
+        batch_columns: Columns whose combined value defines a batch, or ``("auto",)``:
+            harvested instrument + acquisition date when present, else one batch per
+            project, and per scene for a single project
+        batch_map: CSV of ``project,batch`` grouping projects into batches (use with ``("auto",)``)
+        biology_columns: Columns holding the biology a correction must keep (treatment,
+            ``predicted_class``); ``("auto",)`` picks them, ``()`` turns the confounding check off
+        control_column / control_label: Negative-control rows, both or neither
+        unit_column: Unit for unit-level statistics (scene or well medians)
+        bridge_column: Column whose values imaged in two or more batches are bridges, the
+            only evidence that separates a technical shift from a biological one
+        feature_families: The feature-family grammar (``gpu``, ``cp``, ``emb``, ``emb:<model>``, ``all``)
+        max_cells_per_batch: Seeded per-batch sample for cell-level and multivariate metrics
+        eps2_thresholds: Kruskal-Wallis epsilon-squared cut-offs (mild, moderate, severe)
+        unit_omega2_thresholds: Unit-level omega-squared cut-offs
+        classifier_skill_thresholds: Chance-rescaled batch-classifier skill cut-offs
+        embedding_methods: Maps drawn in the report (``EMBEDDING_METHODS``); a method whose
+            package is missing becomes a skipped section with its reason
+        candidate_corrections: Corrections tried on the QC sample and re-scored before one is
+            recommended (``CORRECTION_METHODS``); empty recommends without trying any
+        run_classifier_gap: Score classifier transfer between batches when annotations allow
+        hash_inputs: How input tables are fingerprinted in the provenance section
+        formats: Files to write (``html``, ``json``, ``csv``, ``pdf``; the PDF needs the HTML)
+        seed: Sampling seed
+        title: Report title; empty derives one from the projects
+    """
+
+    project_roots: list[Path] = field(default_factory=list)
+    chain: str = ""
+    predictions_name: str = ""
+    batch_columns: tuple[str, ...] = (_AUTO,)
+    batch_map: Path | None = None
+    biology_columns: tuple[str, ...] = (_AUTO,)
+    control_column: str = ""
+    control_label: str = ""
+    unit_column: str = "scene_key"
+    bridge_column: str = "Metadata_Well"
+    feature_families: tuple[str, ...] = ("all",)
+    max_cells_per_batch: int = 3000
+    eps2_thresholds: tuple[float, float, float] = (0.01, 0.06, 0.14)
+    unit_omega2_thresholds: tuple[float, float, float] = (0.10, 0.25, 0.50)
+    classifier_skill_thresholds: tuple[float, float, float] = (0.10, 0.30, 0.60)
+    embedding_methods: tuple[str, ...] = ("pca",)
+    candidate_corrections: tuple[str, ...] = ("robust_z", "ratio_median", "quantile", "combat")
+    run_classifier_gap: bool = True
+    hash_inputs: QCHashInputs = "fast"
+    formats: tuple[str, ...] = ("html", "json", "csv")
+    seed: int = 0
+    title: str = ""
+
+    def __post_init__(self):
+        self.project_roots = _project_roots(self.project_roots, request="QCReportRequest")
+        if self.output_dir is _DEFAULT_OUTPUT_DIR:
+            self.output_dir = self.project_roots[0] / "qc_reports"
+        super().__post_init__()
+        _refuse_features_dir(self.output_dir, self.project_roots, request="QCReportRequest")
+
+        if isinstance(self.batch_map, str):
+            self.batch_map = Path(self.batch_map) if self.batch_map else None
+        self.batch_columns = _batch_columns(self.batch_columns, request="QCReportRequest")
+        if self.batch_map is not None and self.batch_columns != (_AUTO,):
+            raise ValueError(
+                f"QCReportRequest: batch_map={str(self.batch_map)!r} and batch_columns={self.batch_columns!r} "
+                f"both define the batch. Give one: the map with batch_columns=('auto',), or the columns alone."
+            )
+        self.biology_columns = _str_tuple(self.biology_columns)
+        if _AUTO in self.biology_columns and len(self.biology_columns) > 1:
+            raise ValueError(
+                f"QCReportRequest.biology_columns={self.biology_columns!r} mixes 'auto' with column names. "
+                f"Use ('auto',) alone, list the biology columns, or () for none."
+            )
+        _require_control_pair(self.control_column, self.control_label, request="QCReportRequest")
+
+        self.feature_families = tuple(validate_feature_families(self.feature_families))
+        self.embedding_methods = _str_tuple(self.embedding_methods)
+        _check_members(self.embedding_methods, EMBEDDING_METHODS, field="embedding_methods")
+        self.candidate_corrections = _str_tuple(self.candidate_corrections)
+        _check_members(self.candidate_corrections, CORRECTION_METHODS, field="candidate_corrections")
+        _require_controls_for(self.candidate_corrections, self.control_column, field="candidate_corrections")
+
+        self.formats = _str_tuple(self.formats)
+        _check_members(self.formats, QC_REPORT_FORMATS, field="formats")
+        if not self.formats:
+            raise ValueError("formats is empty, so the report would write nothing. Use any of html, json, csv, pdf.")
+        if "pdf" in self.formats and "html" not in self.formats:
+            raise ValueError(f"formats={self.formats!r}: the PDF is printed from the HTML report, so add 'html'.")
+        self.hash_inputs = as_literal(self.hash_inputs, QC_HASH_INPUTS, field="hash_inputs")
+
+        self.eps2_thresholds = _severity_cutoffs(self.eps2_thresholds, field="eps2_thresholds")
+        self.unit_omega2_thresholds = _severity_cutoffs(self.unit_omega2_thresholds, field="unit_omega2_thresholds")
+        self.classifier_skill_thresholds = _severity_cutoffs(
+            self.classifier_skill_thresholds, field="classifier_skill_thresholds"
+        )
+        # Below ~100 cells a batch's effect sizes and 5-fold classifier are noise.
+        self.max_cells_per_batch = _whole_number(self.max_cells_per_batch, field="max_cells_per_batch", minimum=100)
+        self.seed = _whole_number(self.seed, field="seed", minimum=0)
+
+
+@dataclass
+class BatchCorrectionRequest(BaseRequest):
+    """
+    Request to write a batch-corrected copy of the features of one or more projects
+    (``bfs batch_correct``).
+
+    The corrected table is for the Data Viewer and the QC report only.
+    ``output_dir`` defaults to
+    ``~/.bfs2/data_viewer/workspaces/<workspace>/batch_corrected`` and may never
+    sit inside a project's ``features/``, where the viewer would read the
+    corrected table as the raw measurements. Each run writes its own
+    ``<timestamp>_<method>/`` folder there with a provenance file.
+
+    Attributes:
+        project_roots: One or more absolute project folders
+        method: The correction (``CORRECTION_METHODS``)
+        chain: Preprocessing chain of the features table to read; empty picks each project's main table
+        predictions_name: Classifier run whose ``predicted_class`` is available as a covariate
+        batch_columns: Columns whose combined value defines a batch, or ``("auto",)`` (see QCReportRequest)
+        batch_map: CSV of ``project,batch`` (use with ``("auto",)``)
+        feature_families: Feature columns to correct (the feature-family grammar)
+        group: Correct only this QC feature group (e.g. ``intensity:C0``); empty corrects every column
+        exclude_columns: Columns left uncorrected (e.g. the zero-inflated ones a recommendation names)
+        control_column / control_label: Negative-control rows; required by ``CONTROL_CORRECTIONS``
+        covariates: Biology columns ComBat protects; only ``combat`` takes them
+        reference_batch: Batch the others are matched to; empty lets the method choose
+        workspace: Viewer workspace whose folder holds the default output_dir
+    """
+
+    project_roots: list[Path] = field(default_factory=list)
+    method: CorrectionMethod = "robust_z"
+    chain: str = ""
+    predictions_name: str = ""
+    batch_columns: tuple[str, ...] = (_AUTO,)
+    batch_map: Path | None = None
+    feature_families: tuple[str, ...] = ("all",)
+    group: str = ""
+    exclude_columns: tuple[str, ...] = ()
+    control_column: str = ""
+    control_label: str = ""
+    covariates: tuple[str, ...] = ()
+    reference_batch: str = ""
+    workspace: str = "default"
+
+    def __post_init__(self):
+        self.project_roots = _project_roots(self.project_roots, request="BatchCorrectionRequest")
+        if not self.workspace or self.workspace in (".", "..") or Path(self.workspace).name != self.workspace:
+            raise ValueError(
+                f"workspace={self.workspace!r} must be a plain folder name (no slashes), e.g. 'default' or "
+                f"'laser_power_set'."
+            )
+        if self.output_dir is _DEFAULT_OUTPUT_DIR:
+            self.output_dir = Path.home() / ".bfs2" / "data_viewer" / "workspaces" / self.workspace / "batch_corrected"
+        super().__post_init__()
+        _refuse_features_dir(self.output_dir, self.project_roots, request="BatchCorrectionRequest")
+
+        self.method = as_literal(self.method, CORRECTION_METHODS, field="method")
+        if isinstance(self.batch_map, str):
+            self.batch_map = Path(self.batch_map) if self.batch_map else None
+        self.batch_columns = _batch_columns(self.batch_columns, request="BatchCorrectionRequest")
+        if self.batch_map is not None and self.batch_columns != (_AUTO,):
+            raise ValueError(
+                f"BatchCorrectionRequest: batch_map={str(self.batch_map)!r} and "
+                f"batch_columns={self.batch_columns!r} both define the batch. Give one: the map with "
+                f"batch_columns=('auto',), or the columns alone."
+            )
+        self.feature_families = tuple(validate_feature_families(self.feature_families))
+        _require_control_pair(self.control_column, self.control_label, request="BatchCorrectionRequest")
+        _require_controls_for((self.method,), self.control_column, field="method")
+        self.covariates = _str_tuple(self.covariates)
+        self.exclude_columns = _str_tuple(self.exclude_columns)
+        if self.covariates and self.method != "combat":
+            raise ValueError(
+                f"covariates={self.covariates!r} are protected only by ComBat, but method={self.method!r}. "
+                f"Use method='combat', or drop the covariates."
+            )
+
+
+__all__ += [
+    "EmbeddingRequest",
+    "QCReportRequest",
+    "BatchCorrectionRequest",
+]

@@ -11,8 +11,8 @@
 # installs cannot drift from the set users actually get. Editing a version here
 # will be overwritten; change the resolve instead.
 #
-# A package with no lockfile entry (h5py, numba, llvmlite) keeps the pin
-# written here, since there is nothing authoritative to copy it from.
+# A package with no lockfile entry (h5py) keeps the pin written here, since
+# there is nothing authoritative to copy it from.
 
 # Core scientific computing
 numpy==2.5.4
@@ -97,12 +97,13 @@ aiohttp==3.14.5
 fsspec==2026.9.0
 s3fs==2026.9.0
 
-# Numba for JIT compilation (CPU only). Not in the lockfile — no LOCK_EXTRAS
-# path reaches it — so sync_deps.py leaves these two alone and they are pinned
-# by hand. That makes them the one place this file can still go stale: numba
-# caps numpy, so a numpy bump in the lock can render the whole file
-# unresolvable (0.64.0 caps numpy<2.5, which the numpy 2.5.2 bump broke).
-# If a numpy bump fails to resolve here, this is the pin to move.
+# Numba for JIT compilation (CPU only). umap-learn in [analytics] brings numba
+# and llvmlite into the lockfile, so sync_deps.py rewrites these two pins from
+# it like every other line. CI still installs no umap-learn: the Data Viewer's
+# UMAP wiring is tested with fake modules. numba caps numpy (0.68 caps
+# numpy<2.6), so a numpy bump that numba does not admit now fails the lock
+# resolve itself rather than only this file (0.64.0's numpy<2.5 cap once made
+# this file unresolvable after the numpy 2.5.2 bump).
 numba==0.67.0
 llvmlite==0.49.0
 

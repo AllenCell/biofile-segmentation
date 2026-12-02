@@ -15,7 +15,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:  # annotation-only: importing them here would pull scipy/pandas into every result import
+    import pandas as pd
 
 __all__ = [
     "BaseResult",
@@ -705,3 +708,221 @@ class PipelineResult(BaseResult):
             }
         )
         return result
+
+
+@dataclass
+class DoseResponseResult(BaseResult):
+    """
+    Result of a dose-response analysis (:func:`bfs2.analytics.dose_response.run_dose_response`).
+
+    Attributes:
+        output_dir: ``<output_dir>/dose_response`` when outputs were written
+        wells_path / fits_path: ``wells.csv`` (the points fitted, per group) and ``fits.csv``
+            (``curve_fits.fits_to_frame``), or None when not written
+        fits: One ``bfs2.analytics.curve_fits.CurveFit`` per group x model (typed ``Any``:
+            bfs2.types may not import bfs2.analytics, tach.toml)
+        wells: The fitted points: one row per well (or site) and group, vehicle wells repeated in
+            every group they anchor, with ``dose``, ``role``, ``value``, ``response`` and ``excluded``.
+            Left out of :meth:`to_dict` (it can hold thousands of rows); ``wells_path`` has it.
+        n_wells: Distinct wells (or sites) that reached the fit
+        n_groups: Groups fitted (one set of curves each)
+        dose_unit: Unit of ``dose`` (None for bare numbers)
+        flags: Flag codes of the best fit of each group, plus ``confounded_with_batch``
+        warnings: Wells or objects that were left out, and why
+    """
+
+    output_dir: Path | None = None
+    wells_path: Path | None = None
+    fits_path: Path | None = None
+    fits: list[Any] = field(default_factory=list)
+    wells: pd.DataFrame | None = None
+    n_wells: int = 0
+    n_groups: int = 0
+    dose_unit: str | None = None
+    flags: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        result = super().to_dict()
+        result.update(
+            {
+                "output_dir": str(self.output_dir) if self.output_dir else None,
+                "wells_path": str(self.wells_path) if self.wells_path else None,
+                "fits_path": str(self.fits_path) if self.fits_path else None,
+                "fits": [f.to_dict() for f in self.fits],
+                "n_wells": self.n_wells,
+                "n_groups": self.n_groups,
+                "dose_unit": self.dose_unit,
+                "flags": list(self.flags),
+                "warnings": list(self.warnings),
+            }
+        )
+        return result
+
+
+# =============================================================================
+# Data Viewer contracts: embeddings, QC report, batch correction
+# =============================================================================
+
+
+@dataclass
+class EmbeddingResult(BaseResult):
+    """
+    Result of an embedding (``EmbeddingRequest``).
+
+    Attributes:
+        coords_path: ``coords.parquet``: scene_key, timepoint, object_id, track_id, x, y, sample_rank
+        n_embedded: Points in the map
+        n_total: Objects (or tracks, or sites) available before sampling
+        sampled: True when the map holds a sample of ``n_total``
+        features_used: Feature columns the map was computed from, in order
+        dropped: Columns removed, by reason (missing values, constant, correlated, position, ...)
+        rows_dropped: Objects removed for missing values
+        explained_variance_ratio: Per PCA component (also the pre-PCA scree for nonlinear methods)
+        cache_key: Key of the cache entry under ``<output_dir>/<key16>/``
+        cache_hit: True when the map was read from the cache instead of computed
+        timings: Seconds per stage (loading, preparing, PCA, layout, writing)
+    """
+
+    coords_path: Path | None = None
+    n_embedded: int = 0
+    n_total: int = 0
+    sampled: bool = False
+    features_used: list[str] = field(default_factory=list)
+    dropped: dict[str, list[str]] = field(default_factory=dict)
+    rows_dropped: int = 0
+    explained_variance_ratio: list[float] = field(default_factory=list)
+    cache_key: str = ""
+    cache_hit: bool = False
+    timings: dict[str, float] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        result = super().to_dict()
+        result.update(
+            {
+                "coords_path": str(self.coords_path) if self.coords_path else None,
+                "n_embedded": self.n_embedded,
+                "n_total": self.n_total,
+                "sampled": self.sampled,
+                "features_used": list(self.features_used),
+                "dropped": {reason: list(columns) for reason, columns in self.dropped.items()},
+                "rows_dropped": self.rows_dropped,
+                "explained_variance_ratio": list(self.explained_variance_ratio),
+                "cache_key": self.cache_key,
+                "cache_hit": self.cache_hit,
+                "timings": dict(self.timings),
+            }
+        )
+        return result
+
+
+@dataclass
+class QCReportResult(BaseResult):
+    """
+    Result of a batch-effect QC report (``QCReportRequest``).
+
+    Attributes:
+        output_dir: ``<output_dir>/qc_report_<label>_<timestamp>/``
+        html_path / json_path / pdf_path: The written report files (None when not requested or skipped)
+        csv_paths: CSV tables by name (feature severity, completeness, per-well summary, ...)
+        n_batches / n_objects / n_features_scored: What the report covered
+        overall_grade: Worst grade of an acquisition-relevant feature group (``none``, ``mild``,
+            ``moderate``, ``severe``, or ``n/a`` when nothing could be graded)
+        overall_group: The feature group that set ``overall_grade``
+        severity_counts: Feature groups per grade
+        batch_classifier_balanced_accuracy / chance_accuracy: How often a classifier tells which
+            batch a cell came from, against chance (1 / number of batches)
+        recommendations: Each recommendation's ``to_dict()``, most important first
+        skipped_sections: Report section -> why it was skipped (missing package, no annotations, ...)
+        warnings: Everything the reader should know that is not a grade
+    """
+
+    output_dir: Path | None = None
+    html_path: Path | None = None
+    json_path: Path | None = None
+    pdf_path: Path | None = None
+    csv_paths: dict[str, Path] = field(default_factory=dict)
+    n_batches: int = 0
+    n_objects: int = 0
+    n_features_scored: int = 0
+    overall_grade: str = "n/a"
+    overall_group: str | None = None
+    severity_counts: dict[str, int] = field(default_factory=dict)
+    batch_classifier_balanced_accuracy: float | None = None
+    chance_accuracy: float | None = None
+    recommendations: list[dict[str, Any]] = field(default_factory=list)
+    skipped_sections: dict[str, str] = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        result = super().to_dict()
+        result.update(
+            {
+                "output_dir": str(self.output_dir) if self.output_dir else None,
+                "html_path": str(self.html_path) if self.html_path else None,
+                "json_path": str(self.json_path) if self.json_path else None,
+                "pdf_path": str(self.pdf_path) if self.pdf_path else None,
+                "csv_paths": {name: str(path) for name, path in self.csv_paths.items()},
+                "n_batches": self.n_batches,
+                "n_objects": self.n_objects,
+                "n_features_scored": self.n_features_scored,
+                "overall_grade": self.overall_grade,
+                "overall_group": self.overall_group,
+                "severity_counts": dict(self.severity_counts),
+                "batch_classifier_balanced_accuracy": self.batch_classifier_balanced_accuracy,
+                "chance_accuracy": self.chance_accuracy,
+                "recommendations": list(self.recommendations),
+                "skipped_sections": dict(self.skipped_sections),
+                "warnings": list(self.warnings),
+            }
+        )
+        return result
+
+
+@dataclass
+class BatchCorrectionResult(BaseResult):
+    """
+    Result of a batch correction (``BatchCorrectionRequest``).
+
+    Attributes:
+        corrected_path: ``features_corrected.parquet`` in the run's own folder
+        provenance_path: ``provenance.json`` beside it (inputs, method, parameters, per-batch
+            statistics, metrics before and after, BFS version)
+        method: The correction that ran
+        n_rows: Rows written
+        n_features_corrected: Feature columns the correction changed
+        metrics_before / metrics_after: Batch-effect metrics on the same sample before and after
+        warnings: Batches left uncorrected (too few rows) and anything else the reader should know
+    """
+
+    corrected_path: Path | None = None
+    provenance_path: Path | None = None
+    method: str = ""
+    n_rows: int = 0
+    n_features_corrected: int = 0
+    metrics_before: dict[str, Any] = field(default_factory=dict)
+    metrics_after: dict[str, Any] = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        result = super().to_dict()
+        result.update(
+            {
+                "corrected_path": str(self.corrected_path) if self.corrected_path else None,
+                "provenance_path": str(self.provenance_path) if self.provenance_path else None,
+                "method": self.method,
+                "n_rows": self.n_rows,
+                "n_features_corrected": self.n_features_corrected,
+                "metrics_before": dict(self.metrics_before),
+                "metrics_after": dict(self.metrics_after),
+                "warnings": list(self.warnings),
+            }
+        )
+        return result
+
+
+__all__ += [
+    "EmbeddingResult",
+    "QCReportResult",
+    "BatchCorrectionResult",
+]

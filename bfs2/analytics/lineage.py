@@ -16,7 +16,15 @@ lazily (it pulls in scipy/numpy) only when actually resolving a graph.
 from __future__ import annotations
 
 import functools
+import logging
+import os
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .track_data import TrackingRun
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "build_lineage_tree_figure",
@@ -49,33 +57,75 @@ _PAD_Y = 70.0
 def resolve_lineage_json(project_root: str | Path, scene: str | None) -> str | None:
     """Locate the per-scene ``tracking_data.json`` under ``tracked/``.
 
-    Scans ``{project_root}/tracked`` for a ``*_tracked`` subdir holding a
-    per-scene folder matched on the normalized scene token (like the rest of
-    the Data Viewer's scene resolution) that contains ``tracking_data.json``.
-    Returns the resolved path string, or ``None`` when no such file exists.
+    The lineage must describe the tracks the Data Viewer joined, so it comes from
+    the run whose LUT the store joins for the scene (the run
+    :func:`bfs2.analytics.track_data.discover_sources` selects, matched on the
+    normalized scene token): that run folder's ``tracking_data.json``, or ``None``
+    with a logged reason when the folder has none (another run's lineage numbers
+    other tracks). With no ``scene``, the first joined run that has one answers.
 
-    Cached (on the str(project_root), scene key): the Data Viewer re-resolves +
-    re-reads the lineage on every ``dv-panels`` change (a right-click config edit
+    A scene no run gave a LUT keeps the older scan: a ``*_tracked`` subdir holding
+    a per-scene folder (matched on the normalized scene token) that contains
+    ``tracking_data.json`` and no LUT. Returns the resolved path string, or
+    ``None`` when no such file exists.
+
+    The joined runs are the latest Data Viewer store's over ``project_root`` in this
+    process (:func:`bfs2.analytics.track_data.store_tracking_runs`), else the runs on
+    disk. Cached on ``(project_root, scene, those runs)``: the Data Viewer re-resolves
+    + re-reads the lineage on every ``dv-panels`` change (a right-click config edit
     re-fires the lineage callback), so an uncached disk scan + JSON re-parse made
-    every edit feel laggy. The tracking output is immutable for a completed run.
+    every edit feel laggy. A store rebuilt over a newer run therefore resolves anew,
+    while a newer run on disk does not move the lineage off the tracks the current
+    store joined.
     """
-    return _resolve_lineage_json_cached(str(project_root), scene)
+    from .track_data import store_tracking_runs
+
+    return _resolve_lineage_json_cached(str(project_root), scene, store_tracking_runs(project_root))
 
 
 @functools.lru_cache(maxsize=64)
-def _resolve_lineage_json_cached(project_root: str, scene: str | None) -> str | None:
-    from .track_data import norm_scene_value
+def _resolve_lineage_json_cached(
+    project_root: str, scene: str | None, store_runs: tuple[tuple[TrackingRun, ...], str | None] | None = None
+) -> str | None:
+    from .track_data import _LUT_NAME, _runs_per_scene, list_tracking_runs, norm_scene_value
 
     tracked_root = Path(project_root) / "tracked"
     if not tracked_root.is_dir():
         return None
 
     token = norm_scene_value(scene) if scene else None
+    runs, selection = store_runs if store_runs is not None else (tuple(list_tracking_runs(project_root)), None)
+    joined = {key: picked.lut for key, picked in _runs_per_scene(runs, selection).items() if picked.lut is not None}
+    for key, run in joined.items():
+        if token is not None and key != token:
+            continue
+        json_path = Path(run.lut).parent / "tracking_data.json"
+        if json_path.is_file():
+            return str(json_path)
+        if token is not None:
+            logger.warning(
+                "Data Viewer: no lineage for scene %s. Its joined tracking run '%s' wrote no tracking_data.json, "
+                "and another run's lineage would number other tracks than the joined track ids.",
+                scene,
+                run.name,
+            )
+            return None
 
+    lut_folders = {Path(run.lut).parent for run in runs if run.lut}
     for subdir in sorted(tracked_root.iterdir()):
         if not (subdir.is_dir() and subdir.name.endswith("_tracked")):
             continue
-        scene_folders = [p for p in subdir.iterdir() if p.is_dir()]
+        # A folder holding a LUT is a run, so never legacy: ``runs`` may be the store's, which
+        # predate a run written after it was built, and that run's lineage numbers tracks the
+        # store never joined.
+        scene_folders = [
+            p
+            for p in subdir.iterdir()
+            if p.is_dir()
+            and p not in lut_folders
+            and norm_scene_value(p.name) not in joined
+            and not (p / _LUT_NAME).is_file()
+        ]
         if token is not None:
             match = next((p for p in scene_folders if norm_scene_value(p.name) == token), None)
             candidates = [match] if match is not None else []
@@ -98,16 +148,32 @@ def load_lineage(project_root: str | Path, scene: str | None) -> dict[int, list[
     Returns an empty dict when the tracking JSON is absent.
     """
     json_path = resolve_lineage_json(project_root, scene)
-    if json_path is None:
+    stamp = _file_stamp(json_path)
+    if json_path is None or stamp is None:
         return {}
     # Return a FRESH dict of fresh lists each call so a caller can't mutate the
     # cached (tuple-valued) parse.
-    return {k: list(v) for k, v in _load_lineage_cached(json_path).items()}
+    return {k: list(v) for k, v in _load_lineage_cached(json_path, stamp).items()}
+
+
+def _file_stamp(path: str | None) -> tuple[int, int] | None:
+    """``(mtime_ns, size)`` of ``path``, or ``None`` when it is absent or unreadable.
+
+    The parse caches key on it beside the path: a re-run into the same folder rewrites
+    ``tracking_data.json`` in place, and a path-only key served the old parse.
+    """
+    if path is None:
+        return None
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
 
 
 @functools.lru_cache(maxsize=16)
-def _load_lineage_cached(json_path: str) -> dict[int, tuple[int, ...]]:
-    """Parse + cache the lineage graph for a resolved json path (immutable values)."""
+def _load_lineage_cached(json_path: str, stamp: tuple[int, int] | None = None) -> dict[int, tuple[int, ...]]:
+    """Parse + cache the lineage graph for a resolved json path (immutable values); ``stamp`` keys a rewrite."""
     from bfs2.visualization.napari_viewer import load_lineage_graph_from_json
 
     return {int(k): tuple(v) for k, v in load_lineage_graph_from_json(json_path).items()}
@@ -145,15 +211,16 @@ def load_track_time_spans(project_root: str | Path, scene: str | None) -> dict[i
     tracking JSON exists, so the figure falls back to generation-based Y.
     """
     json_path = resolve_lineage_json(project_root, scene)
-    if json_path is None:
+    stamp = _file_stamp(json_path)
+    if json_path is None or stamp is None:
         return {}
     # Shallow copy: span values are immutable tuples, so the cached entry is safe.
-    return dict(_load_time_spans_cached(json_path))
+    return dict(_load_time_spans_cached(json_path, stamp))
 
 
 @functools.lru_cache(maxsize=16)
-def _load_time_spans_cached(json_path: str) -> dict[int, tuple[int, int]]:
-    """Parse + cache each track's (t_start, t_end) span for a resolved json path."""
+def _load_time_spans_cached(json_path: str, stamp: tuple[int, int] | None = None) -> dict[int, tuple[int, int]]:
+    """Parse + cache each track's (t_start, t_end) span for a resolved json path; ``stamp`` keys a rewrite."""
     import json
 
     try:

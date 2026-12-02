@@ -72,7 +72,7 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **872** — io: 22, preprocessing: 93, denoise: 71, segment: 231, track: 116, features: 101, analytics: 3, visualization: 69, classification: 34, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 15, plugins: 1, postprocess: 50, profiling: 18, state: 1_
+_Total parameters: **894** — io: 22, preprocessing: 93, denoise: 71, segment: 231, track: 116, features: 102, analytics: 3, visualization: 69, classification: 34, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 15, plugins: 1, postprocess: 50, profiling: 18, qc: 21, state: 1_
 
 ## I/O & Input Selection
 
@@ -644,7 +644,7 @@ _116 parameter(s) in stage `track`._
 
 ## Feature Extraction
 
-_101 parameter(s) in stage `features`._
+_102 parameter(s) in stage `features`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -667,6 +667,7 @@ _101 parameter(s) in stage `features`._
 | `feat_plate_metadata_csv` | `_(empty)_` | Plate site table (plate_sites.csv or a filelist with Metadata_* columns); adds Metadata_Source/Batch/Plate/Well/Site to every object row (empty = off) |
 | `feat_plate_annotations` | `_(empty)_` | Per-well perturbation table (CSV/Parquet keyed Metadata_Plate + Metadata_Well) joined onto the plate columns; needs feat_plate_metadata_csv (empty = off) |
 | `feat_plate_annotation_columns` | `_(empty)_` | Comma-separated annotation columns to carry (empty = all non-key columns) |
+| `feat_write_batch_metadata` | `False` | Write features/batch_metadata.csv (plate, well, instrument, date, black reference, channel settings per scene) after the features table; reads each source file's header |
 | `emb_enabled` | `False` | Add self-supervised image embeddings (emb_<model>_<i> columns) to the feature table |
 | `emb_model_dir` | `models/embeddings` | Embedding model folder holding <name>/config.yaml + weights (relative = under the working directory, the project or the install; `bfs models fetch-embedding <name>` fills it) |
 | `emb_models` | `_(empty)_` | Comma-separated embedding models to run (empty = every model in emb_model_dir) |
@@ -1063,6 +1064,34 @@ _18 parameter(s) in stage `profiling`._
 | `prof_engine` | `dense` | AP engine: dense (exact, scales to whole screens) or copairs (same numbers) |
 | `prof_embedding_methods` | `umap,tsne` | 2-D maps of the profiles, comma-separated from umap, tsne (blank = none) |
 | `prof_seed` | `0` | Random seed (mAP null, Harmony, UMAP, t-SNE) |
+
+## Qc
+
+_21 parameter(s) in stage `qc`._
+
+| Parameter | Default | Description |
+|---|---|---|
+| `qc_chain` | `_(empty)_` | Preprocessing chain of the features table read in every project, e.g. BROffsetCorrected_Crop (blank = each project's main table; projects on different chains are refused) |
+| `qc_predictions_name` | `_(empty)_` | Classifier run whose predicted_class is read (blank = the newest) |
+| `qc_batch_columns` | `auto` | Columns whose combined value is the batch, comma-separated, or auto (harvested instrument + acquisition date when they differ, else one batch per project, else per scene) |
+| `qc_batch_map` | `_(empty)_` | CSV with columns project,batch grouping projects into batches (relative to the first project; needs qc_batch_columns=auto) |
+| `qc_biology_columns` | `auto` | Biology a correction must keep (treatment, predicted_class), comma-separated; auto picks those with values in every batch; blank turns the confounding check off |
+| `qc_control_column` | `_(empty)_` | Column marking negative-control rows (set with qc_control_label, or leave both blank) |
+| `qc_control_label` | `_(empty)_` | Value of qc_control_column on negative-control rows |
+| `qc_unit_column` | `scene_key` | Unit nested in batch for unit-level statistics (scene_key or a well column) |
+| `qc_bridge_column` | `Metadata_Well` | Column whose values imaged in two or more batches are bridges (separates technical shifts from biology) |
+| `qc_feature_families` | `all` | Feature columns to assess: gpu, cp, emb, emb:<model> (comma-separated) or all |
+| `qc_max_cells_per_batch` | `3000` | Seeded cells sampled per batch for cell-level and multivariate metrics (at least 100) |
+| `qc_eps2_thresholds` | `0.01,0.06,0.14` | Kruskal-Wallis epsilon-squared cut-offs for mild, moderate, severe |
+| `qc_unit_omega2_thresholds` | `0.1,0.25,0.5` | Unit-level omega-squared cut-offs for mild, moderate, severe |
+| `qc_classifier_skill_thresholds` | `0.1,0.3,0.6` | Chance-rescaled batch-classifier skill cut-offs for mild, moderate, severe |
+| `qc_embedding_methods` | `pca` | Maps drawn in the report, comma-separated from pca, umap, pacmap, tsne (the report draws PCA; others are listed as skipped) |
+| `qc_candidate_corrections` | `robust_z,ratio_median,quantile,combat` | Corrections tried on the QC sample and re-scored before one is recommended (blank = recommend without trying any) |
+| `qc_run_classifier_gap` | `True` | Score classifier transfer between batches when annotations allow |
+| `qc_hash_inputs` | `fast` | Fingerprint of each input table in the provenance: fast (size, mtime, first and last MiB), full or none |
+| `qc_report_formats` | `html,json,csv` | Report files to write, comma-separated from html, json, csv, pdf |
+| `qc_seed` | `0` | Seed of every sample and model in the report |
+| `qc_title` | `_(empty)_` | Report title (blank = derived from the batches) |
 
 ## State
 

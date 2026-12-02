@@ -13,6 +13,12 @@ files under ``<project_root>/.napari_ipc/<session_id>/``:
 - ``selection.json`` — napari tells the Dash dashboard which tracks the user
   selected in the 3D viewer (the reverse of ``napari_command.json``), so a
   selection made in napari can cross-filter the dashboard plots.
+- ``view_state.json`` / ``view_schema.json`` — the Data Viewer publishes what it
+  shows (its whole view config) and what its controls offer (columns, scenes,
+  classes), so the in-app assistant can read the user's view.
+- ``view_command.json`` / ``view_ack.json`` — the assistant asks the Data Viewer
+  to change its view (``VIEW_ACTIONS``); the viewer applies it and acknowledges
+  the ``seq`` (see ``bfs2/ui/dashboard/assistant_bridge.py``).
 
 Writes are atomic (``os.replace``) and carry a monotonically increasing ``seq``
 so readers can ignore already-applied commands. Liveness is judged purely by
@@ -27,6 +33,7 @@ import os
 import threading
 import time
 from pathlib import Path
+from typing import Any, NamedTuple
 
 # Serializes the read-compute-write of the per-file ``seq`` so concurrent
 # writer threads (Dash callbacks run in a thread pool) can't publish the same
@@ -36,18 +43,31 @@ from pathlib import Path
 _SEQ_LOCK = threading.Lock()
 
 __all__ = [
+    "VIEW_ACTIONS",
+    "VIEW_COMMAND_TTL_S",
+    "DashboardSession",
     "dashboard_port",
     "ipc_dir",
     "is_alive",
+    "live_dashboards",
     "napari_poll_source",
     "read_command",
     "read_heartbeat",
     "read_selection",
+    "read_view_ack",
+    "read_view_command",
+    "read_view_schema",
+    "read_view_state",
     "should_apply",
+    "wait_for_view_ack",
     "write_dashboard_command",
     "write_heartbeat",
     "write_napari_command",
     "write_selection",
+    "write_view_ack",
+    "write_view_command",
+    "write_view_schema",
+    "write_view_state",
 ]
 
 _NAPARI_CMD = "napari_command.json"
@@ -55,6 +75,17 @@ _NAPARI_HB = "napari_heartbeat.json"
 _DASH_CMD = "dashboard_command.json"
 _DASH_HB = "dashboard_heartbeat.json"
 _SELECTION = "selection.json"
+_VIEW_STATE = "view_state.json"
+_VIEW_SCHEMA = "view_schema.json"
+_VIEW_CMD = "view_command.json"
+_VIEW_ACK = "view_ack.json"
+
+#: What the assistant may ask the Data Viewer to do: apply a whole or partial view config, set
+#: filter/control values only, append panels, select tracks, or switch the header's view mode.
+VIEW_ACTIONS = ("apply_view", "set_filters", "add_panel", "select_objects", "set_mode")
+#: A view command the viewer has not applied within this many seconds is dropped, so a viewer opened
+#: later never replays a change the assistant has already reported as not acknowledged.
+VIEW_COMMAND_TTL_S = 30.0
 
 _HEARTBEAT_FILES = {"napari": _NAPARI_HB, "dashboard": _DASH_HB}
 _COMMAND_FILES = {"napari": _NAPARI_CMD, "dashboard": _DASH_CMD}
@@ -127,7 +158,9 @@ def write_napari_command(
     timepoint; when ``zoom`` is True it centers/zooms the camera on the focused
     track at that timepoint (see :func:`napari_poll_source`). When ``select_cell``
     is True (a single-track click), napari also highlights the clicked mask and
-    drives the annotation widget to that cell so it can be re-labeled.
+    drives the annotation widget to that cell so it can be re-labeled. With
+    ``object_id`` and no ``track_ids`` (an untracked object) napari instead centres
+    on that label at ``timepoint`` and selects it in the segmentation layer.
     """
     path = ipc_dir(project_root, session_id) / _NAPARI_CMD
     with _SEQ_LOCK:
@@ -164,12 +197,19 @@ def write_dashboard_command(
     annotation_save_name: str = "annotations",
     annotation_add_timestamp: bool = True,
     annotation_file: str = "",
+    project_roots: list[str] | None = None,
+    workspace: str = "",
+    chain: str = "",
 ) -> int:
     """Tell the Dash process to set sources/scene or reload. Returns ``seq``.
 
     The annotation_* fields ride along so the running Data Viewer picks up the
     Visualize-tab annotation settings on its NEXT napari launch (a live napari
     window can't grow widgets over IPC — see launch.py ``_command_loop``).
+
+    ``project_roots`` (two or more) or a saved ``workspace`` name swaps the window
+    to a comparison of those projects, read on ``chain`` ("" picks one every
+    project has); ``project_root`` is then only where this command file lives.
     """
     path = ipc_dir(project_root, session_id) / _DASH_CMD
     with _SEQ_LOCK:
@@ -189,6 +229,9 @@ def write_dashboard_command(
                 "annotation_save_name": str(annotation_save_name),
                 "annotation_add_timestamp": bool(annotation_add_timestamp),
                 "annotation_file": str(annotation_file),
+                "project_roots": [str(r) for r in project_roots or []],
+                "workspace": str(workspace),
+                "chain": str(chain),
                 "ts": time.time(),
             },
         )
@@ -273,6 +316,152 @@ def should_apply(command: dict | None, last_seq: int) -> bool:
     return int(command.get("seq", 0)) > last_seq
 
 
+# --------------------------------------------------------------------------- the assistant's view bridge
+
+
+class DashboardSession(NamedTuple):
+    """A Data Viewer whose heartbeat is fresh: its session folder, HTTP port (when advertised) and last beat."""
+
+    session_id: str
+    port: int | None
+    last_seen: float
+
+
+def _session_path(project_root: str | Path, session_id: str) -> Path:
+    """The session's IPC folder, NOT created: a reader must not leave empty session folders behind."""
+    return Path(project_root) / ".napari_ipc" / session_id
+
+
+def live_dashboards(project_root: str | Path, stale_secs: float = 6.0) -> list[DashboardSession]:
+    """Every Data Viewer of ``project_root`` with a heartbeat younger than ``stale_secs``, newest beat first.
+
+    The assistant cannot know the per-browser session id the Streamlit page made up, so it scans every
+    session folder under ``<project_root>/.napari_ipc``. Creates nothing.
+    """
+    try:
+        folders = [p for p in (Path(project_root) / ".napari_ipc").iterdir() if p.is_dir()]
+    except OSError:
+        return []
+    now = time.time()
+    live: list[DashboardSession] = []
+    for folder in folders:
+        beat = _read_json(folder / _DASH_HB)
+        if not isinstance(beat, dict):
+            continue
+        try:
+            last_seen = float(beat.get("last_seen", 0))
+        except (TypeError, ValueError):
+            continue
+        if now - last_seen > stale_secs:
+            continue
+        port = beat.get("port")
+        live.append(DashboardSession(folder.name, int(port) if isinstance(port, int) and port else None, last_seen))
+    return sorted(live, key=lambda s: s.last_seen, reverse=True)
+
+
+def _write_best_effort(path: Path, payload: dict) -> bool:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write_json(path, payload)
+        return True
+    except OSError:
+        return False
+
+
+def write_view_state(project_root: str | Path, session_id: str, state: dict[str, Any]) -> bool:
+    """Publish the Data Viewer's current view (``state`` plus a ``ts``); False when the write failed.
+
+    Best effort like the heartbeat: the viewer publishes again on its next tick, and the callback that
+    calls this must never answer HTTP 500 for a briefly locked file.
+    """
+    return _write_best_effort(_session_path(project_root, session_id) / _VIEW_STATE, {**state, "ts": time.time()})
+
+
+def read_view_state(project_root: str | Path, session_id: str) -> dict | None:
+    """The view the Data Viewer of ``session_id`` last published, or None."""
+    return _read_json(_session_path(project_root, session_id) / _VIEW_STATE)
+
+
+def write_view_schema(project_root: str | Path, session_id: str, schema: dict[str, Any]) -> bool:
+    """Publish what the Data Viewer's controls offer (columns, scenes, classes...); False when it failed."""
+    return _write_best_effort(_session_path(project_root, session_id) / _VIEW_SCHEMA, {**schema, "ts": time.time()})
+
+
+def read_view_schema(project_root: str | Path, session_id: str) -> dict | None:
+    """What the Data Viewer of ``session_id`` offers, or None."""
+    return _read_json(_session_path(project_root, session_id) / _VIEW_SCHEMA)
+
+
+def write_view_command(
+    project_root: str | Path,
+    session_id: str,
+    *,
+    action: str,
+    config: dict[str, Any] | None = None,
+    panels: list[dict[str, Any]] | None = None,
+    tracks: list[int] | None = None,
+    preset: str | None = None,
+    mode: str | None = None,
+) -> int:
+    """Ask the Data Viewer of ``session_id`` to change its view. Returns the command ``seq``.
+
+    ``action`` is one of :data:`VIEW_ACTIONS`: ``apply_view`` / ``set_filters`` carry a view
+    ``config`` (``set_filters`` leaves controls the config does not name as they are),
+    ``add_panel`` the ``panels`` to append, ``select_objects`` the ``tracks`` to select and
+    ``set_mode`` the view ``mode`` to switch the header to. ``preset`` names the saved preset the
+    change corresponds to, so the viewer can select it.
+    """
+    if action not in VIEW_ACTIONS:
+        raise ValueError(f"Unknown view action {action!r}; use one of {', '.join(VIEW_ACTIONS)}.")
+    path = ipc_dir(project_root, session_id) / _VIEW_CMD
+    with _SEQ_LOCK:
+        seq = _next_seq(path)
+        _atomic_write_json(
+            path,
+            {
+                "seq": seq,
+                "action": action,
+                "config": config,
+                "panels": list(panels or []),
+                "tracks": [int(t) for t in tracks or []],
+                "preset": preset,
+                "mode": mode,
+                "ts": time.time(),
+            },
+        )
+    return seq
+
+
+def read_view_command(project_root: str | Path, session_id: str) -> dict | None:
+    """The assistant's latest view command for ``session_id``, or None."""
+    return _read_json(_session_path(project_root, session_id) / _VIEW_CMD)
+
+
+def write_view_ack(project_root: str | Path, session_id: str, seq: int, *, status: str, detail: str = "") -> bool:
+    """Acknowledge view command ``seq`` (``status`` "applied" or "failed"); False when the write failed."""
+    payload = {"seq": int(seq), "status": status, "detail": detail}
+    return _write_best_effort(_session_path(project_root, session_id) / _VIEW_ACK, {**payload, "ts": time.time()})
+
+
+def read_view_ack(project_root: str | Path, session_id: str) -> dict | None:
+    """The Data Viewer's latest acknowledgement, or None."""
+    return _read_json(_session_path(project_root, session_id) / _VIEW_ACK)
+
+
+def wait_for_view_ack(
+    project_root: str | Path, session_id: str, seq: int, timeout: float, poll_secs: float = 0.1
+) -> dict | None:
+    """Wait up to ``timeout`` seconds for the viewer to acknowledge command ``seq`` (or a later one)."""
+    deadline = time.monotonic() + timeout
+    while True:
+        ack = read_view_ack(project_root, session_id)
+        if isinstance(ack, dict) and int(ack.get("seq", 0)) >= seq:
+            return ack
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(poll_secs)
+
+
 def napari_poll_source(ipc_dir_path: str, viewer_var: str = "viewer", state_var: str = "state") -> str:
     """Return Python source injecting a napari poll loop for filter commands.
 
@@ -290,6 +479,7 @@ from pathlib import Path as _BfsPath
 from qtpy.QtCore import QTimer as _BfsQTimer
 from bfs2.visualization.widgets import (
     apply_track_filter as _bfs_apply_filter,
+    focus_object_label as _bfs_focus_object,
     select_track_at_timepoint as _bfs_select_track,
     track_focus_coord as _bfs_track_focus_coord,
 )
@@ -448,7 +638,19 @@ def _bfs_poll_commands():
             cmd = _bfs_json.loads(_BFS_CMD.read_text(encoding="utf-8"))
             if _bfs_ipc.should_apply(cmd, _BFS_LAST_SEQ["v"]):
                 _BFS_LAST_SEQ["v"] = int(cmd.get("seq", 0))
-                if cmd.get("action") == "filter_tracks":
+                _bfs_oid = cmd.get("object_id")
+                if cmd.get("action") == "filter_tracks" and not cmd.get("track_ids") and _bfs_oid is not None:
+                    # Object focus (untracked data): no track to filter, so centre on and
+                    # select the object's label in the segmentation layer at its timepoint.
+                    if _bfs_switch_scene_if_needed(cmd):
+                        _bfs_focus_object(
+                            {state_var},
+                            int(_bfs_oid),
+                            cmd.get("timepoint"),
+                            zoom=bool(cmd.get("zoom")),
+                            zoom_level=_BFS_FOCUS_ZOOM,
+                        )
+                elif cmd.get("action") == "filter_tracks":
                     # Switch scene first; skip the filter entirely if the command
                     # targets a scene we cannot load (avoids wrong-scene highlight).
                     if _bfs_switch_scene_if_needed(cmd):

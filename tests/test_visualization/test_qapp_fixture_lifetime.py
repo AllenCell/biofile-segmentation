@@ -53,6 +53,27 @@ def test_the_app_survived_and_the_window_did_not(qapp):
 """
 
 
+def _inner_env() -> dict[str, str]:
+    """Environment for the inner pytest: Qt offscreen, and ``bfs2`` from this tree.
+
+    The inner process runs from ``tmp_path``, outside the repo, so without the repo
+    root on PYTHONPATH it imports whichever ``bfs2`` is installed -- another
+    checkout, or a release whose ``bfs2.utils.memory`` has no ``CGROUP_ROOT`` for
+    the copied conftest to patch.
+    """
+    pythonpath = os.pathsep.join(p for p in (str(_REPO_ROOT), os.environ.get("PYTHONPATH", "")) if p)
+    return {**os.environ, "QT_QPA_PLATFORM": "offscreen", "PYTHONPATH": pythonpath}
+
+
+@pytest.mark.unit
+def test_inner_env_puts_the_repo_root_first_and_keeps_the_callers_pythonpath(monkeypatch):
+    monkeypatch.setenv("PYTHONPATH", "elsewhere")
+    assert _inner_env()["PYTHONPATH"].split(os.pathsep) == [str(_REPO_ROOT), "elsewhere"]
+
+    monkeypatch.delenv("PYTHONPATH")
+    assert _inner_env()["PYTHONPATH"] == str(_REPO_ROOT)
+
+
 @pytest.mark.gui
 def test_qapp_outlives_each_test_and_disposes_its_windows(tmp_path):
     pytest.importorskip("qtpy.QtWidgets", reason="no Qt binding installed", exc_type=ImportError)
@@ -61,7 +82,19 @@ def test_qapp_outlives_each_test_and_disposes_its_windows(tmp_path):
     )
     (tmp_path / "test_inner.py").write_text(_INNER_TESTS, encoding="utf-8")
 
-    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
+    env = _inner_env()
+    probe = subprocess.run(
+        [sys.executable, "-c", "import bfs2; print(bfs2.__file__)"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        cwd=str(tmp_path),
+        env=env,
+    )
+    location = probe.stdout.strip()  # empty when the import failed; Path("") would resolve to cwd
+    assert location and Path(location).resolve().is_relative_to(_REPO_ROOT), (
+        f"the inner pytest would test {location or probe.stderr[-2000:]}, not {_REPO_ROOT}"
+    )
     proc = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:xdist", str(tmp_path)],
         capture_output=True,

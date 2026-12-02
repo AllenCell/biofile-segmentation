@@ -15,21 +15,33 @@ All functions here are pure (no Dash/server state) so they unit-test directly.
 
 from __future__ import annotations
 
+import numbers
+import re
 from dataclasses import dataclass, field, replace
 from math import ceil
 
+from .store_filters import TRACK_SCOPE_COLUMNS
+
 __all__ = [
     "CHART_TYPES",
+    "DOSE_RESPONSE_CHART",
+    "POPULATION_CHART_TYPE",
     "ChartSpec",
     "add_fit_overlay",
     "bin_series",
+    "build_dose_response",
     "build_figure",
+    "build_population_timecourse",
     "build_scatter3d",
     "compute_bin_edges",
+    "dose_level_summary",
+    "drop_shown_tracks",
     "figure_to_html",
     "pick_default_y",
+    "point_scenes",
     "selection_to_track_ids",
     "short_axis_label",
+    "track_keys",
 ]
 
 # Chart types exposed in the UI dropdown.
@@ -63,6 +75,42 @@ _MAX_UNSELECTED_3D_POINTS = 4000
 # When coloring by track_id, suppress the per-track legend above this many tracks
 # (one proxy trace per track would otherwise flood the legend).
 _MAX_TRACK_LEGEND = 12
+
+
+def track_keys(df, track_col: str):
+    """Each row's track, to group a frame's rows into tracks.
+
+    ``df[track_col]`` itself, unless the frame carries :data:`TRACK_SCOPE_COLUMNS`
+    (rows from several scenes): then one number per ``(dataset_id, scene_key,
+    track_col)``, numbered in order of first appearance, so two scenes' track 1 are
+    two tracks. NaN where the row has no track id, which a ``groupby`` drops like a
+    missing id.
+    """
+    cols = getattr(df, "columns", [])
+    scope = [c for c in TRACK_SCOPE_COLUMNS if c in cols]
+    if not scope:
+        return df[track_col]
+    codes = df.groupby([*scope, track_col], sort=False, dropna=False).ngroup()
+    return codes.where(df[track_col].notna())
+
+
+def drop_shown_tracks(context, shown, track_col: str):
+    """``context`` without the tracks ``shown`` plots (the grey 3D context, pure).
+
+    A track is matched on its id and the :data:`TRACK_SCOPE_COLUMNS` both frames
+    carry, so a frame over several scenes drops only the shown scene's track 1, not
+    every scene's.
+    """
+    ccols = getattr(context, "columns", [])
+    if context is None or track_col not in ccols or shown is None or track_col not in getattr(shown, "columns", []):
+        return context
+    names = [*(c for c in TRACK_SCOPE_COLUMNS if c in ccols and c in shown.columns), track_col]
+    if len(names) == 1:
+        return context[~context[track_col].isin(shown[track_col].dropna().unique())]
+    import pandas as pd
+
+    plotted = pd.MultiIndex.from_frame(shown[names].dropna(subset=[track_col]).drop_duplicates())
+    return context[~pd.MultiIndex.from_frame(context[names]).isin(plotted)]
 
 
 @dataclass
@@ -190,14 +238,46 @@ def _track_ids_all_null(df, spec: ChartSpec) -> bool:
     return spec.track_col in getattr(df, "columns", []) and bool(df[spec.track_col].isna().all())
 
 
+#: Where a customdata row carries the object's key (P1-13): ``customdata[4]`` is its scene
+#: (:func:`point_scenes`; ``None`` when the frame has none) and ``customdata[5]`` its
+#: ``object_id``, beside ``customdata[1]`` = timepoint. Present only when the frame carries
+#: ``object_id`` and ``timepoint``; a box/lasso maps these back to ``(scene, timepoint,
+#: object_id)`` keys and a double-click to the napari scene and label.
+CUSTOMDATA_SCENE_SLOT = 4
+CUSTOMDATA_OBJECT_SLOT = 5
+
+
+def point_scenes(df) -> list:
+    """Each row's scene for its customdata (:data:`CUSTOMDATA_SCENE_SLOT`), ``None`` where it has none.
+
+    The row's ``scene_key``, or the composite ``<dataset_id>::<scene_key>`` when the frame
+    carries ``dataset_id`` (a multi-project store), because a scene key is only unique within
+    its project: a click or a selection then names the point's own project, which is what
+    the napari router and the object-key filter narrow by.
+    """
+    cols = getattr(df, "columns", [])
+    if "scene_key" not in cols:
+        return [None] * len(df)
+    scenes = df["scene_key"].tolist()
+    if "dataset_id" not in cols:
+        return scenes
+    from bfs2.analytics.multi_store import encode_scene
+
+    return [
+        encode_scene(dataset, scene) if isinstance(dataset, str) and isinstance(scene, str) else scene
+        for dataset, scene in zip(df["dataset_id"].tolist(), scenes, strict=True)
+    ]
+
+
 def _customdata_rows(df, spec: ChartSpec, ycol: str):
     """Build a per-point 2D customdata array of rows for hover/selection.
 
-    Each row is ``[track_id, timepoint, predicted_class, primary_y_value]``.
-    ``track_id`` is always at index 0 (so :func:`selection_to_track_ids` keeps
-    working); any column that is absent is filled with ``None`` so the row shape
-    stays constant. Returns ``None`` when the track column is absent (no
-    selection mapping is possible).
+    Each row is ``[track_id, timepoint, predicted_class, primary_y_value]``, plus
+    ``[scene, object_id]`` when the frame carries ``object_id`` and
+    ``timepoint`` (see :data:`CUSTOMDATA_OBJECT_SLOT`). ``track_id`` is always at
+    index 0 (so :func:`selection_to_track_ids` keeps working); any column that is
+    absent is filled with ``None`` so the row shape stays constant. Returns
+    ``None`` when the track column is absent (no selection mapping is possible).
     """
     cols = getattr(df, "columns", [])
     if spec.track_col not in cols:
@@ -217,7 +297,11 @@ def _customdata_rows(df, spec: ChartSpec, ycol: str):
     else:
         classes = [None] * len(tids)
     yvals = df[ycol].tolist() if ycol in cols else [None] * len(tids)
-    return [list(row) for row in zip(tids, times, classes, yvals, strict=False)]
+    columns = [tids, times, classes, yvals]
+    if _has_object_keys(cols):
+        columns.append(point_scenes(df))
+        columns.append(df["object_id"].tolist())
+    return [list(row) for row in zip(*columns, strict=False)]
 
 
 # hovertemplate referencing the per-point customdata row built above.
@@ -385,12 +469,273 @@ def _empty_figure(message: str):
     return _apply_theme(fig)
 
 
+# --- Grouping axes (bar / box / violin / stacked_area, and Color-by splits) ---
+
+# A numeric column with at most this many distinct values is always a valid
+# grouping axis (a dose series, a few timepoints, a small test frame).
+_ALWAYS_GROUPABLE = 12
+# Above that, a numeric column groups only when its values repeat (each group
+# holds >= 2 objects on average) and it has at most this many distinct values.
+# A continuous measurement has about one object per value and would draw one
+# hair-thin bar (or box, or area stripe) per value.
+_MAX_NUMERIC_GROUPS = 500
+
+# NULL group values get a visible label: pandas groupby and plotly express drop
+# NaN groups silently, which turned an all-NULL class column into a blank chart.
+_UNCLASSIFIED_LABEL = "unclassified"
+_MISSING_LABEL = "(none)"
+
+# Name of the explanatory note annotation the aggregate builders add.
+_NOTE_NAME = "dv-note"
+
+# Columns of a precomputed per-group box summary (go.Box's own names); see
+# :func:`build_figure`.
+_QUARTILE_COLUMNS = ("q1", "median", "q3")
+_OPTIONAL_BOX_STATS = ("lowerfence", "upperfence", "mean")
+
+
+def _is_class_column(col: str | None) -> bool:
+    """True for a classifier output column (``predicted_class`` or a per-run ``class__*``)."""
+    from .track_data import PER_RUN_CLASS_PREFIX
+
+    return bool(col) and (col == "predicted_class" or str(col).startswith(PER_RUN_CLASS_PREFIX))
+
+
+def _missing_label(col: str) -> str:
+    """Label shown for NULL values of grouping column ``col``."""
+    return _UNCLASSIFIED_LABEL if _is_class_column(col) else _MISSING_LABEL
+
+
+def _empty_column_note(col: str) -> str:
+    """Note explaining that grouping column ``col`` has no values at all."""
+    if _is_class_column(col):
+        return f"'{short_axis_label(col)}' is empty here (no classifier results), so nothing is split by class."
+    return f"'{short_axis_label(col)}' has no values for this selection, so nothing is split by it."
+
+
+def _natural_key(value) -> tuple:
+    """Sort key ordering embedded numbers numerically (``S2`` before ``S10``, ``A2`` before ``A10``)."""
+    text = str(value)
+    parts = tuple((0, int(p), "") if p.isdecimal() else (1, 0, p.lower()) for p in re.split(r"(\d+)", text) if p)
+    return parts, text
+
+
+def _ordered_groups(values, missing_label: str | None = None) -> list:
+    """Distinct ``values`` in display order: numbers ascending, text in natural order, the NULL label last."""
+    values = list(values)
+    distinct = [v for v in dict.fromkeys(values) if missing_label is None or v != missing_label]
+    if all(isinstance(v, numbers.Real) and not isinstance(v, bool) for v in distinct):
+        ordered = sorted(distinct)
+    else:
+        ordered = sorted(distinct, key=_natural_key)
+    if missing_label is not None and missing_label in values:
+        ordered.append(missing_label)
+    return ordered
+
+
+def _format_group_value(value) -> str:
+    """Text for a group value once its column has to hold the NULL label too."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    if isinstance(value, float):
+        return f"{value:g}"
+    return str(value)
+
+
+def _label_missing(df, cols) -> tuple:
+    """Return ``(frame, orders)`` with NULLs in each grouping column replaced by a label.
+
+    ``orders`` maps each column to its display order (:func:`_ordered_groups`),
+    ready for plotly express ``category_orders``. A column with NULLs becomes
+    text (numbers formatted compactly) so the label can sit beside its values.
+    ``df`` is copied only when a column actually changes.
+    """
+    import pandas as pd
+
+    out = df
+    orders: dict[str, list] = {}
+    for col in dict.fromkeys(c for c in cols if c):
+        series = out[col]
+        label = None
+        numeric_order = None
+        if bool(series.isna().any()):
+            label = _missing_label(col)
+            present = series.dropna().tolist()
+            if all(isinstance(v, numbers.Real) and not isinstance(v, bool) for v in present):
+                # Ordered by value before the numbers become text, where "-2" sorts before "-10".
+                numeric_order = [*dict.fromkeys(_format_group_value(v) for v in sorted(set(present))), label]
+            series = series.map(lambda v, lbl=label: lbl if pd.isna(v) else _format_group_value(v))
+            if out is df:
+                out = df.copy()
+            out[col] = series
+        orders[col] = numeric_order or _ordered_groups(series.tolist(), label)
+    return out, orders
+
+
+def _sort_by_order(df, col: str, order: list):
+    """Rows of ``df`` sorted so ``col`` follows ``order`` (stable within a group)."""
+    rank = {v: i for i, v in enumerate(order)}
+    return df.iloc[df[col].map(rank).argsort(kind="stable")]
+
+
+def _continuous_axis_reason(values, counts=None, *, max_groups: int | None = _MAX_NUMERIC_GROUPS) -> str | None:
+    """Why ``values`` cannot be a grouping axis, or ``None`` when it can.
+
+    Text, categorical and boolean columns always group. A numeric column groups
+    when it has at most :data:`_ALWAYS_GROUPABLE` distinct values, or when its
+    values repeat (on average >= 2 objects per value) and it has at most
+    ``max_groups`` of them (``None``: any number) -- a timepoint, a dose, a well
+    index. ``counts`` (aligned with ``values``) weights each row when the frame is
+    already aggregated, e.g. the stacked-area proportions frame.
+    """
+    import pandas as pd
+
+    if not pd.api.types.is_numeric_dtype(values) or pd.api.types.is_bool_dtype(values):
+        return None
+    present = values.notna()
+    n_distinct = int(values[present].nunique())
+    n_objects = float(counts[present].sum()) if counts is not None else float(present.sum())
+    return _numeric_continuous_reason(n_distinct, n_objects, max_groups=max_groups)
+
+
+def _numeric_continuous_reason(
+    n_distinct: int, n_objects: float, *, max_groups: int | None = _MAX_NUMERIC_GROUPS
+) -> str | None:
+    """:func:`_continuous_axis_reason` of a numeric column from its distinct-value and object counts."""
+    if n_distinct <= _ALWAYS_GROUPABLE:
+        return None
+    if (max_groups is None or n_distinct <= max_groups) and n_objects >= 2 * n_distinct:
+        return None
+    return f"a continuous feature ({n_distinct:,} distinct values)"
+
+
+def _continuous_color_note(col: str, reason: str) -> str:
+    """The note of a Color-by column dropped as continuous (``reason`` from :func:`_continuous_axis_reason`)."""
+    return f"Color by '{short_axis_label(col)}' is {reason}: too many values to split by."
+
+
+def _continuous_x_message(chart: str, col: str, reason: str) -> str:
+    """Empty-figure text refusing a continuous X for an aggregate chart."""
+    return (
+        f"{chart} needs a grouping X, but '{short_axis_label(col)}' is {reason}<br>"
+        "and would draw one sliver per value. Pick a categorical X (scene, well,<br>"
+        "class, compound or timepoint), or bin X to group it."
+    )
+
+
+def _split_column(
+    df, col: str | None, *, exclude: str | None, chart: str, counts=None
+) -> tuple[str | None, str | None]:
+    """Resolve a Color-by column for an aggregate chart: ``(column or None, note or None)``.
+
+    The column is dropped (with a note saying why) when the frame does not carry
+    it, when it is entirely NULL, or when it is continuous; it is dropped
+    silently when unset or equal to ``exclude`` (the grouping axis). ``counts``
+    weights each row for the continuity test when ``df`` holds one row per group
+    (see :func:`_continuous_axis_reason`).
+    """
+    if not col or col == exclude:
+        return None, None
+    name = short_axis_label(col)
+    if col not in df.columns:
+        return None, f"Color by '{name}' is not available for {chart} charts, so values are not split by it."
+    if not bool(df[col].notna().any()):
+        return None, _empty_column_note(col)
+    reason = _continuous_axis_reason(df[col], counts)
+    if reason:
+        return None, _continuous_color_note(col, reason)
+    return col, None
+
+
+def _add_note(fig, text: str | None) -> None:
+    """Add (or extend) one small explanatory note above the plot area, in place."""
+    if not text:
+        return
+    for ann in fig.layout.annotations:
+        if getattr(ann, "name", None) == _NOTE_NAME:
+            ann.text = f"{ann.text}<br>{text}"
+            return
+    fig.add_annotation(
+        name=_NOTE_NAME,
+        text=text,
+        xref="paper",
+        yref="paper",
+        x=0.0,
+        y=1.0,
+        xanchor="left",
+        yanchor="bottom",
+        align="left",
+        showarrow=False,
+        font={"size": 11, "color": _UNMAPPED_MARKER_COLOR},
+    )
+
+
+def _no_class_message(spec: ChartSpec) -> str:
+    """Why a stacked area has nothing to stack."""
+    col = short_axis_label(_normalize_color_by(spec.color_by) or "predicted_class")
+    return (
+        f"Nothing to stack: '{col}' has no values for this selection.<br>"
+        "Stacked area shows class fractions: run a classification, or set Color by<br>"
+        "to a categorical column (scene, well, compound) to stack by it."
+    )
+
+
+def _centroid_columns_problem(cols) -> str | None:
+    """Why the 3D scatter cannot place objects with these columns, or ``None``."""
+    centroid = [c for c in cols if "centroid" in str(c).lower()]
+    if not centroid:
+        return (
+            "No centroid columns in this data.<br>The 3D scatter places objects at their centroid x/y/z measurements."
+        )
+    if len(centroid) < 3:
+        return (
+            "This dataset has no z centroid (2D data), so there is no 3D view.<br>"
+            "Plot the centroid x/y columns in a 2D scatter instead."
+        )
+    return None
+
+
+def _empty_frame_message(df, spec: ChartSpec) -> str:
+    """Why ``spec`` has nothing to draw when the query returned no rows."""
+    if spec.chart_type == "stacked_area":
+        return _no_class_message(spec)
+    if spec.chart_type == "scatter3d":
+        cols = list(getattr(df, "columns", []))
+        problem = _centroid_columns_problem(cols)
+        if problem:
+            return problem
+        if spec.track_col in cols:
+            return (
+                "No tracked objects to place in 3D.<br>The 3D scatter plots track centroids; this scene has<br>"
+                "no tracking results, or the filters exclude every track."
+            )
+        return "No objects to place in 3D: the filters exclude every object in this selection."
+    if not spec.y:
+        return "Select a Y feature."
+    return (
+        f"No objects to plot: nothing in this selection has a '{short_axis_label(spec.y)}' value.<br>"
+        "Check the scene, the class and numeric filters, and the QC settings."
+    )
+
+
+def _no_y_values_message(spec: ChartSpec) -> str:
+    """Why ``spec`` has nothing to draw when every selected object is missing Y."""
+    return (
+        f"'{short_axis_label(spec.y)}' has no values in this selection (every object is missing it).<br>"
+        "Pick another Y feature, or check the scene and filters."
+    )
+
+
 def _color_kwargs(spec: ChartSpec, color_by: str | None) -> dict:
     if not color_by:
         return {}
     kwargs: dict = {"color": color_by}
     if spec.color_map:
-        kwargs["color_discrete_map"] = spec.color_map
+        # NULL groups (labelled by _label_missing) take the grey of unmapped scatter points.
+        null_grey = {_UNCLASSIFIED_LABEL: _UNMAPPED_MARKER_COLOR, _MISSING_LABEL: _UNMAPPED_MARKER_COLOR}
+        kwargs["color_discrete_map"] = {**null_grey, **spec.color_map}
     return kwargs
 
 
@@ -693,6 +1038,8 @@ def build_scatter3d(df, spec: ChartSpec):
     is ``[track_id, timepoint]`` when a timepoint exists and ``[track_id]`` in mean
     mode; the timepoint line is only shown when present. ``customdata[0]`` is always
     the track id so clicks map back to tracks via :func:`selection_to_track_ids`.
+    Per-object rows (untracked data) carry their object key at the 2-D slots instead
+    (:func:`_scatter3d_customdata`), so a double-click focuses napari on the label.
     """
     import plotly.graph_objects as go
 
@@ -724,7 +1071,9 @@ def build_scatter3d(df, spec: ChartSpec):
         taken_cols = {xcol, ycol}
         zcol = next((c for c in cols if "centroid" in c.lower() and c not in taken_cols), None)
     if not xcol or not ycol or not zcol:
-        return _empty_figure("Need 3D centroid columns (x/y/z) for the spatial scatter.")
+        return _empty_figure(
+            _centroid_columns_problem(cols) or "Need 3D centroid columns (x/y/z) for the spatial scatter."
+        )
 
     # F26: draw one continuous trajectory per track (lines+markers, ordered by
     # timepoint) ONLY when the frame spans multiple timepoints — i.e. per-timepoint
@@ -750,7 +1099,7 @@ def build_scatter3d(df, spec: ChartSpec):
             gy: list = []
             gz: list = []
             used = 0
-            for _tid, g in udf.groupby(spec.track_col, sort=False):
+            for _tid, g in udf.groupby(track_keys(udf, spec.track_col), sort=False):
                 if used >= _MAX_UNSELECTED_3D_POINTS:
                     break
                 g = g.sort_values("timepoint")
@@ -800,9 +1149,11 @@ def build_scatter3d(df, spec: ChartSpec):
         # Cap the number of trajectory traces so a large experiment (thousands of
         # tracks) can't emit thousands of Scatter3d traces and hang the browser;
         # an explicit track selection (FilterSpec) already narrows the frame.
-        total_tracks = int(df[spec.track_col].nunique())
+        # A track is its id within its scene (and project) when the rows span several.
+        keys = track_keys(df, spec.track_col)
+        total_tracks = int(keys.nunique())
         drawn = 0
-        for _tid, g in df.groupby(spec.track_col, sort=False):
+        for _tid, g in df.groupby(keys, sort=False):
             if drawn >= _MAX_3D_TRAJECTORY_TRACKS:
                 break
             g = g.sort_values("timepoint")
@@ -875,16 +1226,29 @@ def _add_class_legend_3d(fig, color_map: dict[str, str], classes) -> None:
         )
 
 
+def _has_object_keys(cols) -> bool:
+    """True when a frame's rows carry an object key (``object_id`` and ``timepoint``)."""
+    return "object_id" in cols and "timepoint" in cols
+
+
 def _scatter3d_customdata(df, track_col: str):
     """Build the 3D ``customdata`` rows (F27): ``[track_id, timepoint?]``.
 
     ``customdata[0]`` is always the track id (preserving the selection contract).
     A ``timepoint`` value is appended ONLY when the frame carries a ``timepoint``
     column, so the 3D hovertemplate can omit the time line in per-track-mean mode
-    rather than rendering ``t=null``. Returns ``None`` when the track column is
-    absent (no selection mapping possible).
+    rather than rendering ``t=null``. A frame with object keys (the per-object
+    centroids of untracked data) gets the 2-D layout instead, ``[track_id, timepoint,
+    None, None, scene, object_id]``, so a double-click focuses napari on the object's
+    label (:data:`CUSTOMDATA_OBJECT_SLOT`). Returns ``None`` when the frame has neither
+    a track column nor object keys (no selection mapping possible).
     """
     cols = getattr(df, "columns", [])
+    if _has_object_keys(cols):
+        n = len(df)
+        tids = df[track_col].tolist() if track_col in cols else [None] * n
+        columns = [tids, df["timepoint"].tolist(), [None] * n, [None] * n, point_scenes(df), df["object_id"].tolist()]
+        return [list(row) for row in zip(*columns, strict=True)]
     if track_col not in cols:
         return None
     tids = df[track_col].tolist()
@@ -899,6 +1263,17 @@ def _scatter3d_customdata(df, track_col: str):
 _HOVERTEMPLATE_3D_NO_TIME = "Track %{customdata[0]}<br>x=%{x}<br>y=%{y}<br>z=%{z}<extra></extra>"
 # 3D hovertemplate WITH a real per-object timepoint (per-timepoint / playback mode).
 _HOVERTEMPLATE_3D_TIME = "Track %{customdata[0]}<br>t=%{customdata[1]}<br>x=%{x}<br>y=%{y}<br>z=%{z}<extra></extra>"
+# 3D hovertemplate of an untracked object (its label instead of a track).
+_HOVERTEMPLATE_3D_OBJECT = "Object %{customdata[5]}<br>t=%{customdata[1]}<br>x=%{x}<br>y=%{y}<br>z=%{z}<extra></extra>"
+
+
+def _scatter3d_hovertemplate(cols, track_col: str, has_customdata: bool) -> str | None:
+    """The 3D hovertemplate for a frame with ``cols``: track + time, track only, or the object label."""
+    if not has_customdata:
+        return None
+    if track_col not in cols:
+        return _HOVERTEMPLATE_3D_OBJECT
+    return _HOVERTEMPLATE_3D_TIME if "timepoint" in cols else _HOVERTEMPLATE_3D_NO_TIME
 
 
 def _add_scatter3d_trace(fig, g, spec: ChartSpec, xcol, ycol, zcol, color_by, *, mode: str) -> None:
@@ -917,13 +1292,7 @@ def _add_scatter3d_trace(fig, g, spec: ChartSpec, xcol, ycol, zcol, color_by, *,
     if colors is not None:
         marker["color"] = colors
     customdata = _scatter3d_customdata(g, spec.track_col)
-    has_time = "timepoint" in cols
-    if customdata is None:
-        hovertemplate = None
-    elif has_time:
-        hovertemplate = _HOVERTEMPLATE_3D_TIME
-    else:
-        hovertemplate = _HOVERTEMPLATE_3D_NO_TIME
+    hovertemplate = _scatter3d_hovertemplate(cols, spec.track_col, customdata is not None)
     fig.add_trace(
         go.Scatter3d(
             x=g[xcol],
@@ -1029,53 +1398,155 @@ def add_fit_overlay(fig, x, y_fit, label: str, fit: dict | None = None, unit: st
 def _build_histogram(df, spec: ChartSpec):
     import plotly.express as px
 
-    color_by = _normalize_color_by(spec.color_by)
+    # A Color by the distribution frame does not carry, that is all NULL, or that is
+    # continuous is dropped with a note instead of raising (HTTP 500) or drawing a
+    # trace per value; partly NULL classes keep their NULL rows as their own group.
+    color, note = _split_column(df, _normalize_color_by(spec.color_by), exclude=None, chart="histogram")
+    plot_df, orders = _label_missing(df, [color])
     fig = px.histogram(
-        df,
+        plot_df,
         x=spec.y,
         nbins=spec.nbins,
         barmode=spec.barmode,
-        **_color_kwargs(spec, color_by),
+        category_orders=orders,
+        **_color_kwargs(spec, color),
     )
+    _add_note(fig, note)
+    return fig
+
+
+def _build_distribution(df, spec: ChartSpec, *, violin: bool):
+    """Box or violin of Y per group.
+
+    The group is ``spec.x`` when the frame carries it (a scene, well, class,
+    compound or timepoint column; a continuous X is refused with a message),
+    otherwise the Color-by column, otherwise one box of every value. Groups are
+    ordered naturally (``S2`` before ``S10``) and NULL groups are kept under a
+    label. Color by splits each group further when it is a different column.
+    """
+    import plotly.express as px
+
+    if _is_quartile_frame(df, spec):
+        return _build_quartile_box(df, spec, violin=violin)
+    chart = "violin" if violin else "box"
+    color_by = _normalize_color_by(spec.color_by)
+    note = None
+    if spec.x in df.columns and spec.x != spec.y:
+        reason = _continuous_axis_reason(df[spec.x])
+        if reason:
+            return _empty_figure(_continuous_x_message(f"A {chart} plot", spec.x, reason))
+        group: str | None = spec.x
+        if not bool(df[spec.x].notna().any()):
+            note = _empty_column_note(spec.x)
+        color, color_note = _split_column(df, color_by, exclude=group, chart=chart)
+    else:
+        group, color_note = _split_column(df, color_by, exclude=None, chart=chart)
+        color = group
+    plot_df, orders = _label_missing(df, [group, color])
+    builder = px.violin if violin else px.box
+    extra = {"box": True} if violin else {}
+    fig = builder(plot_df, x=group, y=spec.y, category_orders=orders, **extra, **_color_kwargs(spec, color))
+    if group:
+        fig.update_xaxes(type="category", title_text=short_axis_label(group))
+    fig.update_yaxes(title_text=short_axis_label(spec.y))
+    _add_note(fig, note)
+    _add_note(fig, color_note)
     return fig
 
 
 def _build_box(df, spec: ChartSpec):
-    import plotly.express as px
-
-    color_by = _normalize_color_by(spec.color_by)
-    fig = px.box(df, x=color_by, y=spec.y, **_color_kwargs(spec, color_by))
-    return fig
+    return _build_distribution(df, spec, violin=False)
 
 
 def _build_violin(df, spec: ChartSpec):
-    import plotly.express as px
+    return _build_distribution(df, spec, violin=True)
 
-    color_by = _normalize_color_by(spec.color_by)
-    fig = px.violin(df, x=color_by, y=spec.y, box=True, **_color_kwargs(spec, color_by))
+
+def _is_quartile_frame(df, spec: ChartSpec) -> bool:
+    """True when ``df`` is a per-group box summary rather than raw values (see :func:`build_figure`)."""
+    cols = set(getattr(df, "columns", []))
+    return bool(spec.y) and set(_QUARTILE_COLUMNS) <= cols and spec.y not in cols
+
+
+def _build_quartile_box(df, spec: ChartSpec, *, violin: bool):
+    """Box per group drawn from precomputed quartiles (``go.Box`` q1/median/q3/fences).
+
+    Used for large selections, where the per-group statistics come from SQL and
+    the raw values never reach the browser. A violin needs every value, so it is
+    drawn as the same boxes with a note.
+    """
+    import plotly.graph_objects as go
+
+    group = spec.x if spec.x in df.columns else ("group" if "group" in df.columns else None)
+    color, note = _split_column(df, _normalize_color_by(spec.color_by), exclude=group, chart="box")
+    plot_df, orders = _label_missing(df, [group, color])
+    if group:
+        plot_df = _sort_by_order(plot_df, group, orders[group])
+    splits = [(v, plot_df[plot_df[color] == v]) for v in orders[color]] if color else [(None, plot_df)]
+    fig = go.Figure()
+    for value, sub in splits:
+        stats = {k: sub[k].tolist() for k in (*_QUARTILE_COLUMNS, *_OPTIONAL_BOX_STATS) if k in sub.columns}
+        trace: dict = {"boxmean": "mean" in stats}
+        if value is not None and str(value) in spec.color_map:
+            trace["marker"] = {"color": spec.color_map[str(value)]}
+            trace["line"] = {"color": spec.color_map[str(value)]}
+        fig.add_trace(
+            go.Box(
+                x=sub[group].tolist() if group else ["all objects"] * len(sub),
+                name=str(value) if value is not None else short_axis_label(spec.y),
+                showlegend=value is not None,
+                **stats,
+                **trace,
+            )
+        )
+    fig.update_layout(boxmode="group" if color else "overlay", yaxis={"title": short_axis_label(spec.y)})
+    if group:
+        fig.update_xaxes(
+            type="category", categoryorder="array", categoryarray=orders[group], title_text=short_axis_label(group)
+        )
+    _add_note(fig, note)
+    if violin:
+        _add_note(fig, "Violins need every value; showing quartile boxes from the per-group summary.")
     return fig
 
 
 def _build_bar(df, spec: ChartSpec):
+    """Bar of mean Y per group.
+
+    The group is ``spec.x`` (a scene, well, class, compound or timepoint column;
+    a continuous X is refused with a message instead of one hair-thin bar per
+    value), or the Color-by column when the frame has no X. NULL groups are kept
+    under a label rather than dropped, so an all-NULL class column still draws.
+    Color by splits each group when it is a different, usable column.
+    """
+    import pandas as pd
     import plotly.express as px
 
     color_by = _normalize_color_by(spec.color_by)
-    if _track_ids_all_null(df, spec) and spec.x in df.columns and spec.y in df.columns:
-        # Untracked objects: one bar per X value, split by the color column when it
-        # has values. Grouping by track (or by an all-null class column) would drop
-        # every row, so keep NULL groups too.
-        has_color = color_by in df.columns and color_by != spec.x and bool(df[color_by].notna().any())
-        color = color_by if has_color else None
-        keys = [spec.x, color] if color else [spec.x]
-        agg = df.groupby(keys, as_index=False, dropna=False)[spec.y].mean()
-        return px.bar(agg, x=spec.x, y=spec.y, barmode=spec.barmode, **_color_kwargs(spec, color))
-    group = color_by or (spec.track_col if spec.track_col in df.columns else spec.x)
-    # Aggregate to a mean per group so bars are meaningful.
-    if group in df.columns and spec.y in df.columns:
-        agg = df.groupby(group, as_index=False)[spec.y].mean()
+    note = None
+    if spec.x in df.columns and spec.x != spec.y:
+        reason = _continuous_axis_reason(df[spec.x])
+        if reason:
+            return _empty_figure(_continuous_x_message("A bar chart", spec.x, reason))
+        group: str | None = spec.x
+        if not bool(df[spec.x].notna().any()):
+            note = _empty_column_note(spec.x)
+        color, color_note = _split_column(df, color_by, exclude=group, chart="bar")
     else:
-        agg = df
-    fig = px.bar(agg, x=group, y=spec.y, barmode=spec.barmode, **_color_kwargs(spec, color_by))
+        group, color_note = _split_column(df, color_by, exclude=None, chart="bar")
+        color = None
+    keys = [c for c in (group, color) if c]
+    plot_df, orders = _label_missing(df, keys)
+    if keys:
+        agg = plot_df.groupby(keys, as_index=False, dropna=False, sort=False)[spec.y].mean()
+    else:
+        group = "selection"
+        agg = pd.DataFrame({group: ["all objects"], spec.y: [plot_df[spec.y].mean()]})
+    fig = px.bar(agg, x=group, y=spec.y, barmode=spec.barmode, category_orders=orders, **_color_kwargs(spec, color))
+    fig.update_xaxes(type="category", title_text=short_axis_label(group))
+    fig.update_yaxes(title_text=short_axis_label(spec.y))
+    _add_note(fig, note)
+    _add_note(fig, color_note)
     return fig
 
 
@@ -1083,20 +1554,42 @@ def _build_stacked_area(df, spec: ChartSpec):
     """Build a 100%-stacked area plot from a class-proportions frame.
 
     Expects columns ``x``, ``category``, ``fraction`` (as produced by
-    :meth:`TrackDataStore.get_class_proportions`).
+    :meth:`TrackDataStore.get_class_proportions`). A timepoint X stays a time
+    axis; a text X (scene, well, compound) is a category axis in natural order.
+    A continuous X or a continuous stacking column is refused with a message.
     """
     import plotly.express as px
 
-    color_map = spec.color_map or None
+    if not {"x", "category", "fraction"} <= set(df.columns):
+        return _empty_figure(_no_class_message(spec))
+    counts = df["count"] if "count" in df.columns else None
+    # An area runs along X instead of drawing one shape per value, so a timelapse of any
+    # length stacks; only an X whose values do not repeat (a measurement) is refused.
+    reason = _continuous_axis_reason(df["x"], counts, max_groups=None)
+    if reason:
+        return _empty_figure(_continuous_x_message("A stacked area", spec.x, reason))
+    reason = _continuous_axis_reason(df["category"], counts)
+    if reason:
+        col = short_axis_label(_normalize_color_by(spec.color_by) or "predicted_class")
+        return _empty_figure(
+            f"Stacked area stacks the categories of Color by, but '{col}' is {reason}.<br>"
+            "Set Color by to a class or categorical column (scene, well, compound)."
+        )
+    plot_df, orders = _label_missing(df, ["x", "category"])
+    # Areas connect points in row order, so the rows must follow the axis order.
+    plot_df = _sort_by_order(plot_df, "x", orders["x"])
     fig = px.area(
-        df,
+        plot_df,
         x="x",
         y="fraction",
         color="category",
-        color_discrete_map=color_map,
+        color_discrete_map=spec.color_map or None,
         groupnorm="fraction",
+        category_orders=orders,
     )
     fig.update_layout(yaxis={"tickformat": ".0%", "title": "fraction"}, xaxis={"title": short_axis_label(spec.x)})
+    if any(isinstance(v, str) for v in orders["x"]):
+        fig.update_xaxes(type="category", categoryorder="array", categoryarray=orders["x"])
     return fig
 
 
@@ -1250,25 +1743,32 @@ def _build_binned(df, spec: ChartSpec):
     if len(edges) < 2:
         return None
 
-    color_by = _normalize_color_by(spec.color_by)
+    # A Color by the frame lacks, that is all NULL or continuous is dropped with a
+    # note (px would raise on a missing column); NULL classes keep a labelled group.
+    color, note = _split_column(df, _normalize_color_by(spec.color_by), exclude=None, chart="binned")
+    labelled, orders = _label_missing(df, [color])
     if axis == "x":
         if spec.y not in getattr(df, "columns", []):
             return None
         labels = bin_series(df[col].tolist(), edges)
-        plot_df = df.assign(_xbin=labels)
+        plot_df = labelled.assign(_xbin=labels)
         plot_df = plot_df[plot_df["_xbin"].notna()]
         if len(plot_df) == 0:
             return None
         # Order the categorical bins low->high (the bin labels in edge order).
         ordered = [f"{_fmt_edge(edges[i])}-{_fmt_edge(edges[i + 1])}" for i in range(len(edges) - 1)]
-        fig = px.box(plot_df, x="_xbin", y=spec.y, **_color_kwargs(spec, color_by))
+        fig = px.box(plot_df, x="_xbin", y=spec.y, category_orders=orders, **_color_kwargs(spec, color))
         fig.update_xaxes(categoryorder="array", categoryarray=ordered, title_text=short_axis_label(spec.x))
         fig.update_yaxes(title_text=short_axis_label(spec.y))
+        _add_note(fig, note)
         return fig
 
     # Binned Y, X unbinned -> a histogram of Y over its bins.
-    fig = px.histogram(df, x=spec.y, nbins=max(1, len(edges) - 1), **_color_kwargs(spec, color_by))
+    fig = px.histogram(
+        labelled, x=spec.y, nbins=max(1, len(edges) - 1), category_orders=orders, **_color_kwargs(spec, color)
+    )
     fig.update_xaxes(title_text=short_axis_label(spec.y))
+    _add_note(fig, note)
     return fig
 
 
@@ -1286,34 +1786,69 @@ _DISPATCH = {
 }
 
 
-def build_figure(df, spec: ChartSpec):
+def _builder(chart_type: str, fast: bool):
+    """The figure builder for ``chart_type``: the fast_traces one when ``fast`` and it has one."""
+    if fast:
+        # Imported here: fast_traces imports this module.
+        from bfs2.analytics.fast_traces import FAST_DISPATCH
+
+        if chart_type in FAST_DISPATCH:
+            return FAST_DISPATCH[chart_type]
+    return _DISPATCH[chart_type]
+
+
+def build_figure(df, spec: ChartSpec, *, fast: bool = False):
     """Build a Plotly figure for ``spec`` from ``df``.
 
-    Returns an informative empty figure when ``df`` is empty. Raises
-    ``ValueError`` for an unknown ``chart_type``.
+    ``fast`` draws scatter, line, line+markers, trellis and scatter3d with
+    :data:`bfs2.analytics.fast_traces.FAST_DISPATCH` (host arrays, numeric marker
+    colours, WebGL above 10k points; same picture and click payloads). The Data
+    Viewer passes it; a caller that adds an SVG overlay to such a figure then calls
+    :func:`bfs2.analytics.fast_traces.promote_overlays_to_webgl`.
+
+    When there is nothing to draw, returns a themed empty figure whose message
+    says why (no class values to stack, no centroid columns or no z for the 3D
+    scatter, no tracked objects, no values of Y in the selection, a continuous X
+    for a bar/box/violin/stacked area). Raises ``ValueError`` for an unknown
+    ``chart_type``.
+
+    For ``box`` and ``violin``, a frame carrying precomputed ``q1``, ``median``
+    and ``q3`` columns (optionally ``lowerfence``, ``upperfence``, ``mean``) and
+    no ``spec.y`` column is a per-group summary: one row per group, the group in
+    ``spec.x`` (or a ``group`` column), optionally split by ``spec.color_by``.
+    The boxes are drawn from those statistics so large selections never ship
+    their raw values to the browser.
     """
     if spec.chart_type not in _DISPATCH:
         raise ValueError(f"Unknown chart_type '{spec.chart_type}'. Valid types: {', '.join(CHART_TYPES)}.")
     if df is None or len(df) == 0:
-        return _empty_figure("No data for the current selection.")
+        return _empty_figure(_empty_frame_message(df, spec))
+    note = None
     # A line/trellis draws one path per track, and groupby drops NULL track ids, so
     # untracked objects (no tracking results, e.g. a fixed single-timepoint sample)
-    # would render as an empty chart. Draw them as points instead.
+    # would render as an empty chart. Draw them as points instead, and say so.
     if spec.chart_type in _PER_TRACK_TYPES and _track_ids_all_null(df, spec):
         spec = replace(spec, chart_type="scatter")
-    # Every chart except stacked_area (fixed x/fraction columns) and scatter3d
-    # (resolves its own centroid x/y/z axes) needs a resolvable Y feature; guard
-    # the empty/removed-Y case instead of crashing on df[""].
-    if spec.chart_type not in ("stacked_area", "scatter3d") and not _y_columns(df, spec):
-        return _empty_figure("Select a Y feature.")
+        note = "No tracking results for this selection: objects are drawn as points (per-track lines need tracks)."
+    quartiles = spec.chart_type in ("box", "violin") and _is_quartile_frame(df, spec)
+    # Every chart except stacked_area (fixed x/fraction columns), scatter3d
+    # (resolves its own centroid x/y/z axes) and a quartile summary needs a
+    # resolvable Y feature; guard the empty/removed-Y case instead of crashing on
+    # df[""], and say so when the Y column holds no value at all.
+    raw_y = spec.chart_type not in ("stacked_area", "scatter3d") and not quartiles
+    if raw_y:
+        y_cols = _y_columns(df, spec)
+        if not y_cols:
+            return _empty_figure("Select a Y feature.")
+        if not any(bool(df[c].notna().any()) for c in y_cols):
+            return _empty_figure(_no_y_values_message(spec))
     # F68: when an axis bin mode is active, render the aggregated binned view
     # (box-of-Y-per-X-bin, or a Y histogram for a binned Y) instead of the raw
     # chart. stacked_area/scatter3d resolve their own axes and are left unbinned.
     # _build_binned returns None on degenerate input -> fall through to the chart.
-    binned = None
-    if spec.chart_type not in ("stacked_area", "scatter3d"):
-        binned = _build_binned(df, spec)
-    fig = binned if binned is not None else _DISPATCH[spec.chart_type](df, spec)
+    binned = _build_binned(df, spec) if raw_y else None
+    fig = binned if binned is not None else _builder(spec.chart_type, fast)(df, spec)
+    _add_note(fig, note)
     _apply_theme(fig)
     # Multi-feature line/scatter legends label features; otherwise label the color column.
     multi_y = len(_y_columns(df, spec)) > 1 and spec.chart_type in ("line", "line+markers", "scatter")
@@ -1325,6 +1860,125 @@ def build_figure(df, spec: ChartSpec):
     # modebar — so it is excluded here to preserve the pan default.
     if spec.chart_type in _SELECTABLE_TYPES and spec.chart_type not in ("scatter3d", "trellis"):
         fig.update_layout(dragmode="select")
+    return fig
+
+
+POPULATION_CHART_TYPE = "population"
+_POPULATION_BAND_ALPHA = 0.18
+_POPULATION_COUNT_TITLE = "Objects per frame"
+
+
+def _hex_rgba(color: str, alpha: float) -> str:
+    """``#rrggbb`` as ``rgba(r,g,b,alpha)``; any other colour string unchanged."""
+    if isinstance(color, str) and len(color) == 7 and color.startswith("#"):
+        r, g, b = (int(color[i : i + 2], 16) for i in (1, 3, 5))
+        return f"rgba({r},{g},{b},{alpha})"
+    return color
+
+
+def build_population_timecourse(df, spec: ChartSpec, *, y: str | None = None, note: str | None = None):
+    """The population time course of a timelapse: one line per group over time.
+
+    ``df`` is :func:`bfs2.analytics.viewer_kpis.population_timecourse` output (``timepoint``,
+    optional ``group``, ``n``, ``median``, ``q1``, ``q3``). With a ``y`` feature each group
+    draws its median per frame with the interquartile range as a band, and its objects per
+    frame as a dotted line on a right-hand axis; without one, the objects per frame are the
+    line. Groups are coloured from ``spec.color_map`` (the Color-by palette) in natural order;
+    the X axis follows the time units (``spec.x_time_interval_min`` / ``x_time_unit``). The
+    median points carry ``customdata`` ``[None, timepoint, group, n]`` like the track charts,
+    so hover and selection read them the same way. ``note`` is shown above the plot (e.g.
+    groups that were left out).
+    """
+    import plotly.colors
+    import plotly.graph_objects as go
+
+    if df is None or len(df) == 0:
+        return _empty_figure("No objects in the filtered timepoints.")
+    spec = replace(spec, x="timepoint")
+    frame = df.sort_values("timepoint")
+    has_y = bool(y) and "median" in frame.columns and frame["median"].notna().any()
+    grouped = "group" in frame.columns
+    groups = _ordered_groups(frame["group"].dropna().tolist()) if grouped else [None]
+    if grouped and frame["group"].isna().any():
+        groups.append(None)
+    palette = plotly.colors.qualitative.Plotly
+    fig = go.Figure()
+    count_axis = {"yaxis": "y2"} if has_y else {}
+    for i, group in enumerate(groups):
+        part = frame if not grouped else frame[frame["group"].isna() if group is None else frame["group"] == group]
+        if part.empty:
+            continue
+        label = (
+            _MISSING_LABEL if (grouped and group is None) else (None if group is None else _format_group_value(group))
+        )
+        mapped = spec.color_map.get(str(group)) or spec.color_map.get(str(label))
+        color = mapped or palette[i % len(palette)]
+        xs = _x_series(part, spec).tolist()
+        tps = part["timepoint"].tolist()
+        counts = part["n"].astype(int).tolist()
+        if has_y:
+            q1, q3 = part["q1"].tolist(), part["q3"].tolist()
+            fig.add_trace(
+                go.Scatter(
+                    x=xs + xs[::-1],
+                    y=q3 + q1[::-1],
+                    fill="toself",
+                    fillcolor=_hex_rgba(color, _POPULATION_BAND_ALPHA),
+                    line={"width": 0},
+                    mode="lines",
+                    hoverinfo="skip",
+                    showlegend=False,
+                    legendgroup=str(label),
+                    name=f"IQR · {label}" if label else "IQR",
+                )
+            )
+            fig.add_trace(
+                go.Scatter(
+                    x=xs,
+                    y=part["median"].tolist(),
+                    mode="lines+markers",
+                    line={"color": color, "width": 2},
+                    marker={"color": color, "size": max(int(spec.marker_size) - 1, 3)},
+                    name=label or f"median {short_axis_label(str(y))}",
+                    legendgroup=str(label),
+                    customdata=[[None, tp, label, n] for tp, n in zip(tps, counts, strict=True)],
+                    hovertemplate=(
+                        "t=%{customdata[1]}<br>" + (f"{label}<br>" if label else "") + "median=%{y:.4g}<br>"
+                        "n=%{customdata[3]}<extra></extra>"
+                    ),
+                )
+            )
+        fig.add_trace(
+            go.Scatter(
+                x=xs,
+                y=counts,
+                mode="lines",
+                line={"color": color, "width": 1.5 if has_y else 2, "dash": "dot" if has_y else "solid"},
+                name=(f"{label} · objects" if label else "objects") if has_y else (label or "objects per frame"),
+                legendgroup=str(label),
+                showlegend=not has_y or not grouped,
+                customdata=[[None, tp, label, n] for tp, n in zip(tps, counts, strict=True)],
+                hovertemplate="t=%{customdata[1]}<br>"
+                + (f"{label}<br>" if label else "")
+                + "objects=%{y}<extra></extra>",
+                **count_axis,
+            )
+        )
+    y_title = f"median {short_axis_label(str(y))} (IQR band)" if has_y else _POPULATION_COUNT_TITLE
+    fig.update_layout(xaxis={"title": _x_axis_title(spec)}, yaxis={"title": y_title}, hovermode="closest")
+    if has_y:
+        fig.update_layout(
+            yaxis2={
+                "title": _POPULATION_COUNT_TITLE,
+                "overlaying": "y",
+                "side": "right",
+                "showgrid": False,
+                "rangemode": "tozero",
+                "automargin": True,
+            }
+        )
+    _apply_theme(fig)
+    _add_note(fig, note)
     return fig
 
 
@@ -1347,6 +2001,159 @@ def pick_default_y(numeric_cols) -> str:
 def figure_to_html(fig) -> str:
     """Render a figure to a standalone interactive HTML document (CDN Plotly)."""
     return fig.to_html(include_plotlyjs="cdn", full_html=True)
+
+
+# --- Dose-response chart ---
+
+# The Data Viewer's per-well dose-response chart. It is drawn from a per-well table
+# (bfs2.analytics.dose_response.dose_chart_data), not a ChartSpec frame, so it is not
+# one of CHART_TYPES; the plate view mode offers it as a primary chart type.
+DOSE_RESPONSE_CHART = "dose_response"
+_DOSE_PALETTE = ("#636EFA", "#EF553B", "#00CC96", "#AB63FA", "#FFA15A", "#19D3F3", "#FF6692", "#B6E880")
+_VEHICLE_COLOR = "#9aa0aa"
+_POSCON_COLOR = "#f5f5f5"
+_DOSE_GROUP_ALL = "all wells"
+
+
+def dose_level_summary(wells, value: str = "value") -> list[tuple[float, float, float, int]]:
+    """``(dose, mean, sd, n)`` per distinct dose of ``wells`` (pure), doses ascending.
+
+    ``sd`` is the sample SD of the wells at that dose (0 for a single well); non-finite values are skipped.
+    """
+    import numpy as np
+
+    out: list[tuple[float, float, float, int]] = []
+    doses = np.asarray(wells["dose"], dtype=float)
+    values = np.asarray(wells[value], dtype=float)
+    keep = np.isfinite(doses) & np.isfinite(values)
+    for dose in np.unique(doses[keep]):
+        vals = values[keep & (doses == dose)]
+        sd = float(np.std(vals, ddof=1)) if vals.size > 1 else 0.0
+        out.append((float(dose), float(np.mean(vals)), sd, int(vals.size)))
+    return out
+
+
+def _dose_hover(wells, group: str | None, value: str) -> list[str]:
+    site = "Metadata_Well" if "Metadata_Well" in wells.columns and wells["Metadata_Well"].notna().any() else None
+    site = site or ("scene_id" if "scene_id" in wells.columns else None)
+    rows = []
+    for _, row in wells.iterrows():
+        parts = [f"{site}: {row[site]}"] if site else []
+        if group:
+            parts.append(f"{group}: {row[group]}")
+        parts.append(f"dose: {row['dose']:.4g}" if row["role"] == "treated" else f"role: {row['role']}")
+        parts.append(f"{value}: {row[value]:.4g}")
+        if "n_objects" in wells.columns:
+            parts.append(f"objects: {int(row['n_objects'])}")
+        rows.append("<br>".join(parts))
+    return rows
+
+
+def build_dose_response(
+    wells,
+    axis,
+    *,
+    value: str = "value",
+    group: str | None = None,
+    color_map: dict | None = None,
+    y_title: str = "",
+):
+    """Per-well readouts against a log dose axis, the vehicle at the left margin (pure figure code).
+
+    ``wells`` has one row per well (or site) with ``dose``, ``role`` (``treated``/``vehicle``/
+    ``poscon``/``undosed``) and ``value``, plus ``group`` when given. ``axis`` is a
+    :class:`bfs2.analytics.dose_response.DoseAxis`: the vehicle wells sit at its ``vehicle_x``
+    behind an axis-break mark, under a ``vehicle`` tick. Positive controls (no dose of their own)
+    sit one dilution step above the top dose under a ``poscon`` tick. Each group gets its wells as
+    markers and its per-dose mean +/- SD (:func:`dose_level_summary`) as a line with error bars.
+    Undosed wells are left out.
+    """
+    import math
+
+    import plotly.graph_objects as go
+
+    color_map = color_map or {}
+    roles = wells["role"].astype(str)
+    treated = wells[(roles == "treated").to_numpy(dtype=bool)]
+    if treated.empty:
+        return _empty_figure("No well has a dose above 0: set concentrations in the plate map.")
+    fig = go.Figure()
+    labels = treated[group].astype("string").fillna(_MISSING_LABEL) if group else None
+    order = _ordered_groups(labels.tolist(), _MISSING_LABEL) if labels is not None else [_DOSE_GROUP_ALL]
+    spare = iter(c for c in _DOSE_PALETTE * 4 if c not in color_map.values())
+    for name in order:
+        part = treated if labels is None else treated[(labels == name).to_numpy(dtype=bool)]
+        color = color_map.get(str(name)) or next(spare, _DOSE_PALETTE[0])
+        legend = str(name)
+        fig.add_trace(
+            go.Scatter(
+                x=part["dose"].tolist(),
+                y=part[value].tolist(),
+                mode="markers",
+                name=legend,
+                legendgroup=legend,
+                marker={"color": color, "size": 9, "opacity": 0.85},
+                hovertext=_dose_hover(part, group, value),
+                hoverinfo="text",
+            )
+        )
+        levels = dose_level_summary(part, value)
+        fig.add_trace(
+            go.Scatter(
+                x=[lv[0] for lv in levels],
+                y=[lv[1] for lv in levels],
+                error_y={"type": "data", "array": [lv[2] for lv in levels], "visible": True, "thickness": 1.2},
+                mode="lines+markers",
+                name=f"{legend} mean ± SD",
+                legendgroup=legend,
+                showlegend=False,
+                line={"color": color, "width": 1.5, "dash": "dot"},
+                marker={"color": color, "size": 5, "symbol": "line-ew-open"},
+                hoverinfo="skip",
+            )
+        )
+    tickvals, ticktext = list(axis.tickvals), list(axis.ticktext)
+    lo, hi = axis.range_log10
+    vehicle = wells[(roles == "vehicle").to_numpy(dtype=bool)]
+    if not vehicle.empty and axis.vehicle_x is not None:
+        fig.add_trace(
+            go.Scatter(
+                x=[axis.vehicle_x] * len(vehicle),
+                y=vehicle[value].tolist(),
+                mode="markers",
+                name="vehicle",
+                marker={"color": _VEHICLE_COLOR, "size": 9, "symbol": "diamond-open", "line": {"width": 2}},
+                hovertext=_dose_hover(vehicle, group, value),
+                hoverinfo="text",
+            )
+        )
+    poscon = wells[(roles == "poscon").to_numpy(dtype=bool)]
+    if not poscon.empty:
+        poscon_x = float(treated["dose"].max()) * axis.step
+        hi = max(hi, math.log10(poscon_x) + 0.15)
+        tickvals.append(poscon_x)
+        ticktext.append("poscon")
+        fig.add_trace(
+            go.Scatter(
+                x=[poscon_x] * len(poscon),
+                y=poscon[value].tolist(),
+                mode="markers",
+                name="positive control",
+                marker={"color": _POSCON_COLOR, "size": 9, "symbol": "x-thin-open", "line": {"width": 2}},
+                hovertext=_dose_hover(poscon, group, value),
+                hoverinfo="text",
+            )
+        )
+    if axis.break_x is not None:
+        # The axis break between the vehicle placeholder and the first real dose.
+        fig.add_annotation(
+            x=math.log10(axis.break_x), y=0, xref="x", yref="paper", text="⫽", showarrow=False, yshift=-2
+        )
+    fig.update_xaxes(type="log", tickvals=tickvals, ticktext=ticktext, range=[lo, hi], title_text=axis.title)
+    fig.update_yaxes(title_text=y_title or short_axis_label(value))
+    if group:
+        fig.update_layout(legend_title_text=short_axis_label(group))
+    return _apply_theme(fig)
 
 
 def selection_to_track_ids(selected_data: dict | None) -> list[int]:

@@ -96,19 +96,26 @@ __all__ = [
     "PRESET_FILE_KIND",
     "PRESETS_DIRNAME",
     "PRESETS_FILENAME",
+    "VIEWER_SETTINGS_FILENAME",
     "delete_preset",
     "exports_dir",
     "export_preset",
     "import_preset",
     "load_presets",
+    "load_viewer_settings",
     "presets_path",
     "presets_store_path",
     "sanitize_preset_name",
     "save_preset",
+    "save_viewer_settings",
+    "viewer_settings_path",
 ]
 
 PRESETS_DIRNAME = ".data_viewer"
 PRESETS_FILENAME = "presets.json"
+# Per-project viewer settings that are not part of any view, e.g. the view-mode
+# override ({"mode": "plate"}) the header's mode Select persists.
+VIEWER_SETTINGS_FILENAME = "viewer_settings.json"
 # Sub-directory of PRESETS_DIRNAME holding individually-exported, shareable configs.
 EXPORTS_DIRNAME = "exports"
 # Marker stored in exported files so import can recognise (and unwrap) them.
@@ -201,6 +208,34 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     except BaseException:
         tmp_path.unlink(missing_ok=True)
         raise
+
+
+def viewer_settings_path(project_root: str | os.PathLike[str]) -> Path:
+    """Return ``<project_root>/.data_viewer/viewer_settings.json`` (not created here)."""
+    return Path(project_root) / PRESETS_DIRNAME / VIEWER_SETTINGS_FILENAME
+
+
+def load_viewer_settings(project_root: str | os.PathLike[str]) -> dict[str, Any]:
+    """Load the project's viewer settings; a missing, corrupt or non-object file gives ``{}``."""
+    try:
+        data = json.loads(viewer_settings_path(project_root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {str(k): v for k, v in data.items()} if isinstance(data, dict) else {}
+
+
+def save_viewer_settings(project_root: str | os.PathLike[str], settings: dict[str, Any]) -> Path | None:
+    """Write the project's viewer settings atomically (LF) and return the path.
+
+    Empty ``settings`` delete the file instead (returning ``None``), so clearing the
+    last override (the mode Select back on Auto) leaves no settings file behind.
+    """
+    path = viewer_settings_path(project_root)
+    if not settings:
+        path.unlink(missing_ok=True)
+        return None
+    _atomic_write_json(path, dict(settings))
+    return path
 
 
 def save_preset(project_root: str | os.PathLike[str], name: str, config: dict[str, Any]) -> str:

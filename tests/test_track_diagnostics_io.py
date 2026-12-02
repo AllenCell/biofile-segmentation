@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import os
 from pathlib import Path
 
 import numpy as np
@@ -11,6 +12,7 @@ import tifffile
 
 from bfs2.analytics.track_diagnostics import TrackingConfigSnapshot
 from bfs2.analytics.track_diagnostics_io import (
+    _scene_tracked_dir,
     classifier_provenance,
     load_link_diagnostics_dump,
     load_tracking_config_snapshot,
@@ -207,6 +209,81 @@ def test_make_true_iou_fn_returns_none_for_an_unreadable_mask(tmp_path):
     iou_fn = make_true_iou_fn(tmp_path, "S0")
 
     assert iou_fn(1, 1) is None
+
+
+def _write_run(folder: Path, mtime: int, frames: list[np.ndarray]) -> None:
+    """A tracking run folder: a LUT for scene ``x_S0`` stamped ``mtime`` and one tracked mask per frame."""
+    folder.mkdir(parents=True)
+    lut = folder / "object_id_to_track_id.csv"
+    lut.write_text("scene_id,timepoint,object_id,track_id,parent_id\nx_S0,0,1,7,\n", encoding="utf-8")
+    os.utime(lut, (mtime, mtime))
+    for t, frame in enumerate(frames):
+        _write_tracked_tif(folder, t, frame)
+
+
+def _shifted_pair() -> list[np.ndarray]:
+    """Track 7 over two frames, shifted by two columns: IoU 8/24."""
+    prev = np.zeros((1, 4, 6), dtype=np.uint16)
+    prev[0, :, 0:4] = 7
+    curr = np.zeros((1, 4, 6), dtype=np.uint16)
+    curr[0, :, 2:6] = 7
+    return [prev, curr]
+
+
+@pytest.mark.unit
+def test_true_iou_reads_the_masks_of_the_joined_tracking_run(tmp_path):
+    """Follow-up 5: the masks come from the run whose LUT the store joins, not the fullest folder.
+
+    The older run holds more frames, so the old "most masks" rule picked it, and its track 7
+    is not the joined run's track 7.
+    """
+    still = np.zeros((1, 4, 6), dtype=np.uint16)
+    still[0, :, 0:4] = 7
+    old = tmp_path / "tracked" / "a_tracked" / "x_S0"
+    new = tmp_path / "tracked" / "b_tracked" / "x_S0"
+    _write_run(old, 1_000_000, [*_shifted_pair(), still])
+    _write_run(new, 2_000_000, [still, still])
+
+    assert _scene_tracked_dir(tmp_path, "S0") == new
+    assert make_true_iou_fn(tmp_path, "S0")(7, 1) == pytest.approx(1.0)
+
+
+@pytest.mark.unit
+def test_true_iou_never_reads_another_runs_masks(tmp_path, caplog):
+    """The joined run wrote no tracked masks: no masks (the proxy IoU), and the reason is logged."""
+    _write_run(tmp_path / "tracked" / "a_tracked" / "x_S0", 1_000_000, _shifted_pair())
+    _write_run(tmp_path / "tracked" / "b_tracked" / "x_S0", 2_000_000, [])
+
+    with caplog.at_level("WARNING", logger="bfs2.analytics.track_diagnostics_io"):
+        assert _scene_tracked_dir(tmp_path, "S0") is None
+    assert "b_tracked" in caplog.text
+    assert make_true_iou_fn(tmp_path, "S0")(7, 1) is None
+
+
+@pytest.mark.unit
+def test_true_iou_never_reads_another_scenes_masks(tmp_path):
+    """A scene with no masks of its own does not borrow the fullest folder of another scene."""
+    _write_tracked_tif(tmp_path / "tracked" / "sample_S1", 0, np.ones((1, 4, 4), dtype=np.uint16))
+    _write_tracked_tif(tmp_path / "tracked" / "sample_S1", 1, np.ones((1, 4, 4), dtype=np.uint16))
+
+    assert _scene_tracked_dir(tmp_path, "S0") is None
+    assert _scene_tracked_dir(tmp_path, "S1") == tmp_path / "tracked" / "sample_S1"
+
+
+@pytest.mark.unit
+def test_true_iou_without_a_scene_needs_a_single_joined_run(tmp_path, caplog):
+    """With no scene, one joined run answers; with several, a track id is ambiguous and none does."""
+    _write_run(tmp_path / "tracked" / "a_tracked" / "x_S0", 1_000_000, _shifted_pair())
+    assert _scene_tracked_dir(tmp_path, None) == tmp_path / "tracked" / "a_tracked" / "x_S0"
+
+    other = tmp_path / "tracked" / "a_tracked" / "x_S1"
+    _write_run(other, 1_000_000, _shifted_pair())
+    (other / "object_id_to_track_id.csv").write_text(
+        "scene_id,timepoint,object_id,track_id,parent_id\nx_S1,0,1,7,\n", encoding="utf-8"
+    )
+    with caplog.at_level("WARNING", logger="bfs2.analytics.track_diagnostics_io"):
+        assert _scene_tracked_dir(tmp_path, None) is None
+    assert "2 scenes" in caplog.text
 
 
 # --------------------------------------------------------------------------- #

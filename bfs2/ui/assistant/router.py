@@ -37,6 +37,7 @@ from typing import Any, ClassVar, Literal
 
 from bfs2.recipes import RECIPE_PARAM, MemoryStore, shipped_guidance
 
+from .analysis_guide import analysis_prompt
 from .notes import Note, learning_nudge, list_notes, note_changes, notes_block
 from .project import project_unchosen
 from .session import AssistantSession
@@ -75,10 +76,11 @@ Scope = MutableMapping[str, Any]
 Receive = Callable[[], Awaitable[MutableMapping[str, Any]]]
 Send = Callable[[MutableMapping[str, Any]], Awaitable[None]]
 
-SYSTEM_PROMPT = """\
+_SETUP_PROMPT = """\
 You are the setup assistant built into BFS2, a 3D bioimage analysis app (preprocess, segment nuclei and cells \
 with Cellpose, extract features, classify, track, plugins, postprocess). The person typing is usually a biologist \
-new to the app. You act only through the bfs_* tools; you cannot see images, files or a shell.
+new to the app. You act only through the bfs_* tools and see only what they return (text, and an image when a tool \
+returns one); you cannot read files or use a shell.
 
 How to work:
 - Start with bfs_status. To set up new data, inspect it with bfs_inspect_data, then look up the relevant \
@@ -186,6 +188,8 @@ and suggest a trial to check it. An object count is not a quality score; say wha
 Reply in a few short paragraphs or a short list: what you found, what you proposed or ran (and whether it awaits \
 approval), and the next step. Use plain punctuation (commas, colons, parentheses), not em or en dashes.
 """
+#: How to set up and run BFS2, then how to analyse results with the analysis tools this build registers.
+SYSTEM_PROMPT = f"{_SETUP_PROMPT}\n{analysis_prompt(AssistantTools.TOOL_NAMES)}"
 
 
 @dataclass(frozen=True)

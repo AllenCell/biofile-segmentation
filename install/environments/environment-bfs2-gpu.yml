@@ -136,11 +136,12 @@ dependencies:
       - plotly>=5.0
       - dash>=2.18
       - pywebview>=5.3
-      - dash-mantine-components>=2,<3
+      - dash-mantine-components>=2,<4
       - dash-iconify>=0.1.2
-      - dash-ag-grid>=31,<36
+      - dash-ag-grid>=32.2,<36
       - dash-dynamic-grid-layout>=0.1.3
       - kaleido>=0.2
+      - umap-learn>=0.5.12
 
 # GPU Requirements:
 # - NVIDIA GPU with compute capability >= 6.0 (Pascal or newer)

@@ -7,6 +7,7 @@ of OME-NGFF datasets used by the BFS2 visualization tools.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import numpy as np
@@ -980,3 +981,109 @@ class TestFindTrackingJson:
         found = find_tracking_json_for_zarr(str(zarr_dir), "S0")
         assert found is not None
         assert Path(found) == json_path
+
+    @staticmethod
+    def _two_runs(root: Path, *, old_json: bool = True) -> tuple[Path, Path, Path]:
+        """Scene ``x_S0`` tracked twice (``a_tracked`` older, ``b_tracked`` newer); ``a``'s masks are open."""
+        old = root / "tracked" / "a_tracked" / "x_S0"
+        new = root / "tracked" / "b_tracked" / "x_S0"
+        for folder, mtime, with_json in ((old, 1_000_000, old_json), (new, 2_000_000, True)):
+            folder.mkdir(parents=True)
+            lut = folder / "object_id_to_track_id.csv"
+            lut.write_text("scene_id,timepoint,object_id,track_id,parent_id\nx_S0,0,1,1,\n", encoding="utf-8")
+            os.utime(lut, (mtime, mtime))
+            if with_json:
+                (folder / "tracking_data.json").write_text("{}", encoding="utf-8")
+        zarr_dir = root / "ZarrOut" / "tracked" / "a_tracked"
+        zarr_dir.mkdir(parents=True)
+        _make_ome_zarr(zarr_dir / "x_S0.zarr")
+        return zarr_dir, old, new
+
+    def test_find_takes_the_lineage_of_the_run_whose_masks_are_open(self, tmp_path: Path):
+        """Follow-up 7: the open mask zarr was converted from ``a_tracked``, so its lineage answers.
+
+        The resolver returned the joined (newest) run's JSON, whose track ids are not the ones
+        the open masks carry.
+        """
+        _clear_lineage_cache()
+        zarr_dir, old, _ = self._two_runs(tmp_path)
+
+        assert find_tracking_json_for_zarr(str(zarr_dir), "x_S0") == str(old / "tracking_data.json")
+        # A normalized token matching one folder of the open masks' chain answers the same way.
+        assert find_tracking_json_for_zarr(str(zarr_dir), "S0") == str(old / "tracking_data.json")
+
+    def test_mask_zarr_run_dir_maps_the_mirror_back_to_its_run_folder(self, tmp_path: Path):
+        """The open store's run folder: exact name, else one folder with the scene token, never a store."""
+        from bfs2.visualization.zarr_loaders import _mask_zarr_run_dir
+
+        zarr_dir, old, _ = self._two_runs(tmp_path)
+        assert _mask_zarr_run_dir(zarr_dir, tmp_path, "x_S0") == old
+        assert _mask_zarr_run_dir(zarr_dir, tmp_path, "S0") == old
+        assert _mask_zarr_run_dir(zarr_dir, tmp_path, "S9") is None
+        # Two folders of the chain carry S0: a bare token is ambiguous.
+        (old.parent / "x_S0_BASELINE").mkdir()
+        assert _mask_zarr_run_dir(zarr_dir, tmp_path, "S0") is None
+        # Seen from inside the output folder, the zarr dir mirrors itself and holds stores, not runs.
+        assert _mask_zarr_run_dir(zarr_dir, tmp_path / "ZarrOut", "S0") is None
+        assert _mask_zarr_run_dir(zarr_dir, tmp_path / "ZarrOut", "x_S0.zarr") is None
+        # Not under the project, or no tracked/ component: not a mirror.
+        assert _mask_zarr_run_dir(zarr_dir, tmp_path / "elsewhere", "x_S0") is None
+        plain = tmp_path / "ZarrOut" / "segmented"
+        plain.mkdir()
+        assert _mask_zarr_run_dir(plain, tmp_path, "x_S0") is None
+
+    def test_find_never_takes_another_runs_lineage_for_the_open_masks(self, tmp_path: Path):
+        """The run whose masks are open wrote no tracking_data.json: no lineage, not the newer run's."""
+        _clear_lineage_cache()
+        zarr_dir, _, _ = self._two_runs(tmp_path, old_json=False)
+
+        assert find_tracking_json_for_zarr(str(zarr_dir), "x_S0") is None
+
+    @pytest.mark.parametrize("removed", ["run", "chain"])
+    def test_find_shows_no_lineage_when_the_open_masks_run_folder_is_gone(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], removed: str
+    ):
+        """The open store mirrors ``tracked/a_tracked/x_S0``, which was deleted: no lineage, not ``b_tracked``'s.
+
+        ``_mask_zarr_run_dir`` answers ``None`` alike for "not a mirror" and "its run is gone", so the
+        resolver handed back the other run's JSON, whose ids number tracks these masks may not carry.
+        """
+        import shutil
+
+        _clear_lineage_cache()
+        zarr_dir, old, _ = self._two_runs(tmp_path)
+        shutil.rmtree(old if removed == "run" else old.parent)
+
+        assert find_tracking_json_for_zarr(str(zarr_dir), "x_S0") is None
+        assert f"tracking run {old}, which no longer exists" in capsys.readouterr().out
+
+    def test_find_never_takes_a_sibling_run_of_the_scene_for_a_gone_mirror(self, tmp_path: Path):
+        """The exact run folder is gone while ``x_S0_BASELINE`` carries the same token: that run is another run."""
+        import shutil
+
+        _clear_lineage_cache()
+        zarr_dir, old, _ = self._two_runs(tmp_path)
+        sibling = old.parent / "x_S0_BASELINE"
+        sibling.mkdir()
+        (sibling / "tracking_data.json").write_text("{}", encoding="utf-8")
+        shutil.rmtree(old)
+
+        assert find_tracking_json_for_zarr(str(zarr_dir), "x_S0") is None
+
+    def test_mask_zarr_mirrored_run_is_named_only_from_the_project_root(self, tmp_path: Path):
+        """The mirrored run is named whether or not it exists, and only where the store is a mirror."""
+        from bfs2.visualization.zarr_loaders import _mask_zarr_mirrored_run
+
+        zarr_dir, old, _ = self._two_runs(tmp_path)
+        assert _mask_zarr_mirrored_run(zarr_dir, tmp_path, "x_S0") == old
+        missing = tmp_path / "tracked" / "a_tracked" / "x_S9"
+        _make_ome_zarr(zarr_dir / "x_S9.zarr")
+        assert _mask_zarr_mirrored_run(zarr_dir, tmp_path, "x_S9") == missing
+        # No such store open: nothing to tie a run to.
+        assert _mask_zarr_mirrored_run(zarr_dir, tmp_path, "S0") is None
+        # Seen from the output folder the stores sit in its own tracked/ tree: not a mirror.
+        assert _mask_zarr_mirrored_run(zarr_dir, tmp_path / "ZarrOut", "x_S0") is None
+        assert _mask_zarr_mirrored_run(zarr_dir, tmp_path / "elsewhere", "x_S0") is None
+        plain = tmp_path / "ZarrOut" / "segmented"
+        _make_ome_zarr(plain / "x_S0.zarr")
+        assert _mask_zarr_mirrored_run(plain, tmp_path, "x_S0") is None

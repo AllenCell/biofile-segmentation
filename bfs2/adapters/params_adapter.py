@@ -15,6 +15,7 @@ import math
 from pathlib import Path
 from typing import Any
 
+from bfs2.config.params_io import get_param
 from bfs2.segmentation.band_run3d import tile_grid_halo_of, tile_grid_of
 from bfs2.segmentation.memfix import parse_ram_gb
 from bfs2.types import (
@@ -23,11 +24,12 @@ from bfs2.types import (
     PipelineRequest,
     PreprocessRequest,
     ProfilingRequest,
+    QCReportRequest,
     SegmentationRequest,
     TrackingRequest,
     as_literal,
 )
-from bfs2.types.requests import BOUNDARY_MODES, DENOISE_MODELS
+from bfs2.types.requests import BOUNDARY_MODES, DENOISE_MODELS, QC_HASH_INPUTS
 
 
 def _resolve_segmentation_anisotropy(params: dict[str, str]) -> float:
@@ -1136,6 +1138,7 @@ def params_to_feature_request(
         plate_metadata_csv=_get_param(params, "feat_plate_metadata_csv", ""),
         plate_annotations=_get_param(params, "feat_plate_annotations", ""),
         plate_annotation_columns=_get_param(params, "feat_plate_annotation_columns", ""),
+        write_batch_metadata=_get_param(params, "feat_write_batch_metadata", False),
         # --- embeddings (W5) ---
         emb_enabled=_get_param(params, "emb_enabled", False),
         emb_model_dir=_get_param(params, "emb_model_dir", "models/embeddings"),
@@ -1269,6 +1272,80 @@ def params_to_profiling_request(params: dict[str, str], output_dir: Path) -> Pro
 
 
 # --- end profiling (W6)
+
+
+# --- batch-effect QC report (bfs qc_report)
+def _qc_whole_number(params: dict[str, str], name: str, default: int) -> int:
+    """A whole-number CSV cell; ``3000.0`` (a spreadsheet's integer) passes, ``3000.5`` raises naming the param."""
+    value = _profiling_number(params, name, default)
+    if not float(value).is_integer():
+        raise ValueError(f"{name}={params.get(name)!r} must be a whole number. Set it in processing_parameters.csv.")
+    return int(value)
+
+
+def _qc_cutoffs(params: dict[str, str], name: str, default: str) -> tuple[float, float, float]:
+    """Three comma-separated severity cut-offs (mild, moderate, severe); anything else raises naming the param."""
+    raw = str(params.get(name) or "").strip() or default
+    try:
+        values = [float(part) for part in raw.split(",") if part.strip()]
+    except ValueError:
+        values = []
+    if len(values) != 3:
+        raise ValueError(
+            f"{name}={raw!r} must be three comma-separated numbers (mild, moderate, severe), e.g. {default}."
+        )
+    return (values[0], values[1], values[2])
+
+
+def params_to_qc_report_request(
+    params: dict[str, str], project_roots: list[Path], output_dir: Path | None = None
+) -> QCReportRequest:
+    """Convert CSV parameters to a QCReportRequest (every ``qc_*`` key; defaults mirror the dataclass).
+
+    Column names, the batch definition, feature families and formats must be non-empty, so a blank
+    cell reads the default. The biology, embedding and correction lists treat a blank cell (or
+    ``none``) as "none". A relative ``qc_batch_map`` is read from the first project. Without
+    ``output_dir`` the report goes to ``<first project>/qc_reports``.
+    """
+
+    def text(name: str, default: str) -> str:
+        return str(params.get(name) or "").strip() or default
+
+    batch_map = text("qc_batch_map", "")
+    batch_map_path = Path(batch_map) if batch_map else None
+    if batch_map_path is not None and not batch_map_path.is_absolute() and project_roots:
+        batch_map_path = Path(project_roots[0]) / batch_map_path
+    extra: dict[str, Any] = {} if output_dir is None else {"output_dir": output_dir}
+    return QCReportRequest(
+        project_roots=list(project_roots),
+        chain=text("qc_chain", ""),
+        predictions_name=text("qc_predictions_name", ""),
+        batch_columns=_profiling_list(params, "qc_batch_columns", "auto") or ("auto",),
+        batch_map=batch_map_path,
+        biology_columns=_profiling_list(params, "qc_biology_columns", "auto"),
+        control_column=text("qc_control_column", ""),
+        control_label=text("qc_control_label", ""),
+        unit_column=text("qc_unit_column", "scene_key"),
+        bridge_column=text("qc_bridge_column", "Metadata_Well"),
+        feature_families=_profiling_list(params, "qc_feature_families", "all") or ("all",),
+        max_cells_per_batch=_qc_whole_number(params, "qc_max_cells_per_batch", 3000),
+        eps2_thresholds=_qc_cutoffs(params, "qc_eps2_thresholds", "0.01,0.06,0.14"),
+        unit_omega2_thresholds=_qc_cutoffs(params, "qc_unit_omega2_thresholds", "0.1,0.25,0.5"),
+        classifier_skill_thresholds=_qc_cutoffs(params, "qc_classifier_skill_thresholds", "0.1,0.3,0.6"),
+        embedding_methods=_profiling_list(params, "qc_embedding_methods", "pca"),
+        candidate_corrections=_profiling_list(
+            params, "qc_candidate_corrections", "robust_z,ratio_median,quantile,combat"
+        ),
+        run_classifier_gap=get_param(params, "qc_run_classifier_gap", True),
+        hash_inputs=as_literal(text("qc_hash_inputs", "fast"), QC_HASH_INPUTS, field="qc_hash_inputs"),
+        formats=_profiling_list(params, "qc_report_formats", "html,json,csv") or ("html", "json", "csv"),
+        seed=_qc_whole_number(params, "qc_seed", 0),
+        title=text("qc_title", ""),
+        **extra,
+    )
+
+
+# --- end batch-effect QC report
 
 
 def params_to_pipeline_request(

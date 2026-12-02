@@ -109,7 +109,7 @@ depends_on = ["bfs2.types", "bfs2", "bfs2.api", "bfs2.utils", "bfs2.postprocessi
 
 [[modules]]
 path = "bfs2.api"
-depends_on = ["bfs2.utils", "bfs2.features", "bfs2.segmentation", "bfs2.classification", "bfs2.types", "bfs2.preprocessing", "bfs2.io", "bfs2.tracking", "bfs2.config"]
+depends_on = ["bfs2.utils", "bfs2.features", "bfs2.segmentation", "bfs2.classification", "bfs2.types", "bfs2.preprocessing", "bfs2.io", "bfs2.tracking", "bfs2.config", "bfs2.analytics"]
 
 [[modules]]
 path = "bfs2.cli"

@@ -374,6 +374,59 @@ def load_zarr_channel_multiscale(
     return levels
 
 
+def _mask_zarr_run_dir(zarr_dir: Path, project_root: Path, position: str) -> Path | None:
+    """The ``tracked/`` run folder the mask zarr ``<zarr_dir>/<position>.zarr`` was converted from.
+
+    Postprocessing mirrors a folder's path under the project in its output folder
+    (``<project>/tracked/<base>_tracked/<scene>/`` becomes
+    ``<project>/ZarrOut/tracked/<base>_tracked/<scene>.zarr``), so the run folder is
+    ``zarr_dir``'s path from its first ``tracked`` component on, plus ``position``. A
+    normalized token (``S0``) matching exactly one folder there (never a ``.zarr``
+    store) answers too. ``None`` when ``zarr_dir`` is not such a mirror or no folder
+    matches.
+    """
+    from bfs2.analytics.track_data import norm_scene_value
+
+    try:
+        parts = zarr_dir.relative_to(project_root).parts
+    except ValueError:
+        return None
+    if "tracked" not in parts:
+        return None
+    chain_dir = project_root.joinpath(*parts[parts.index("tracked") :])
+    run_dir = chain_dir / position
+    if run_dir.is_dir() and run_dir.suffix != ".zarr":  # a store is not a run
+        return run_dir
+    if not chain_dir.is_dir():
+        return None
+    token = norm_scene_value(position)
+    matches = [
+        p for p in chain_dir.iterdir() if p.is_dir() and p.suffix != ".zarr" and norm_scene_value(p.name) == token
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _mask_zarr_mirrored_run(zarr_dir: Path, project_root: Path, position: str) -> Path | None:
+    """The run folder the open store ``<zarr_dir>/<position>.zarr`` mirrors under ``project_root``, present or not.
+
+    ``None`` when that store does not exist or ``zarr_dir`` mirrors nothing from here: it is
+    not under ``project_root``, has no ``tracked`` component, or starts with one. A path that
+    starts with ``tracked`` lies in ``project_root``'s own ``tracked/`` tree, as the stores do
+    seen from the output folder (``ZarrOut/``), so only the project root, where the path is
+    ``ZarrOut/tracked/...``, names the run folder (unlike :func:`_mask_zarr_run_dir`, which
+    answers ``None`` alike for "not a mirror" and "its run is gone").
+    """
+    if not (zarr_dir / f"{position}.zarr").is_dir():
+        return None
+    try:
+        parts = zarr_dir.relative_to(project_root).parts
+    except ValueError:
+        return None
+    if "tracked" not in parts or parts[0] == "tracked":
+        return None
+    return project_root.joinpath(*parts[parts.index("tracked") :], position)
+
+
 def find_tracking_json_for_zarr(
     zarr_dir: str,
     position: str,
@@ -422,8 +475,11 @@ def find_tracking_json_for_zarr(
     # so the real JSON at <project>/tracked/<base>_tracked/<scene>/tracking_data.json is
     # three levels up plus a <base>_tracked component — beyond what the candidates above
     # can express. Walk up for the project root (the output dir name is configurable via
-    # post_output_dir_name, so look for a ``tracked/`` sibling rather than "ZarrOut") and
-    # reuse the Data Viewer's resolver, which matches the scene on its normalized token.
+    # post_output_dir_name, so look for a ``tracked/`` sibling rather than "ZarrOut").
+    # The open masks' own run folder answers first: its lineage numbers the track ids
+    # those masks carry, where another run's would not. When the store mirrors a run
+    # folder that is gone, nothing answers. Otherwise reuse the Data Viewer's resolver,
+    # which matches the scene on its normalized token.
     from bfs2.analytics.lineage import resolve_lineage_json
 
     # Bounded: the deepest supported layout needs 3 levels; stop well before the
@@ -431,6 +487,25 @@ def find_tracking_json_for_zarr(
     for ancestor in list(zarr_dir_path.parents)[:4]:
         if not (ancestor / "tracked").is_dir():
             continue
+        mirrored = _mask_zarr_mirrored_run(zarr_dir_path, ancestor, position)
+        if mirrored is not None and not mirrored.is_dir():
+            print(
+                f"[WARN] The open mask zarr {zarr_dir_path / f'{position}.zarr'} was converted from the tracking "
+                f"run {mirrored}, which no longer exists; another run's lineage would number other tracks, "
+                "so no lineage is shown."
+            )
+            return None
+        run_dir = _mask_zarr_run_dir(zarr_dir_path, ancestor, position)
+        if run_dir is not None:
+            json_path = run_dir / "tracking_data.json"
+            if json_path.is_file():
+                print(f"[INFO] Found tracking JSON: {json_path}")
+                return str(json_path)
+            print(
+                f"[WARN] The tracking run {run_dir} whose masks are open wrote no tracking_data.json; "
+                "another run's lineage would number other tracks, so no lineage is shown."
+            )
+            return None
         resolved = resolve_lineage_json(ancestor, position)
         if resolved:
             print(f"[INFO] Found tracking JSON: {resolved}")

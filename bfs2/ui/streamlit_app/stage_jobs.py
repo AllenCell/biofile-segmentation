@@ -47,6 +47,7 @@ JOB_PAGES: dict[str, tuple[str, str]] = {
     "pipeline_profiling": ("pipeline", "Pipeline profiling stage"),
     "pipeline_plugins": ("pipeline", "Pipeline plugins stage"),
     "pipeline_postprocess": ("pipeline", "Pipeline postprocess stage"),
+    "qc_report": ("visualization", "QC report"),
     "assistant_run": ("home", "Claude's pipeline run"),
     "assistant_tune": ("home", "Claude's tuning sweep"),
     "assistant_preprocess": ("home", "Claude's preprocessing check"),
@@ -68,6 +69,11 @@ PAGE_NAMES: dict[str, str] = {
     "visualization": "Visualize",
     "pipeline": "Pipeline",
 }
+
+
+def _sentence(label: str) -> str:
+    """``label`` with its first letter capitalised; ``str.capitalize`` would turn "QC report" into "Qc report"."""
+    return label[:1].upper() + label[1:]
 
 
 def active_job(stage: str, project_root: Path | str) -> JobState | None:
@@ -192,7 +198,7 @@ def finish_render(job: JobState) -> None:
     """Apply completion (once) and draw the outcome of a finished job."""
     apply_completion(job)
     if job.status == "failed":
-        st.error(f"{job.stage.capitalize()} failed: {job.error}")
+        st.error(f"{JOB_PAGES.get(job.stage, ('', _sentence(job.stage)))[1]} failed: {job.error}")
         if job.traceback:
             with st.expander("Error details"):
                 st.code(job.traceback)
@@ -225,7 +231,7 @@ def render_job_panel(stage: str, project_root: Path | str, *, label: str, stoppa
             # The counts live inside the fragment so they refresh with the bar;
             # drawn outside it they froze at whatever the page load saw.
             st.info(
-                f"{label.capitalize()} is running in the background ({job.completed}/{job.total} done, "
+                f"{_sentence(label)} is running in the background ({job.completed}/{job.total} done, "
                 f"{job.elapsed() / 60:.0f} min elapsed). It survives page reloads; {hint}"
             )
             st.progress(job.progress(), text=job.current or f"Starting {label}...")

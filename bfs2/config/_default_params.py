@@ -3111,6 +3111,12 @@ DEFAULT_PARAMS = [
         "Stage": "features",
         "Description": "Comma-separated annotation columns to carry (empty = all non-key columns)",
     },
+    {
+        "Parameter": "feat_write_batch_metadata",
+        "Value": "False",
+        "Stage": "features",
+        "Description": "Write features/batch_metadata.csv (plate, well, instrument, date, black reference, channel settings per scene) after the features table; reads each source file's header",
+    },
     # --- embeddings (W5): bfs2.features.embeddings ---
     {
         "Parameter": "emb_enabled",
@@ -4646,6 +4652,134 @@ DEFAULT_PARAMS = [
         "Description": "Random seed (mAP null, Harmony, UMAP, t-SNE)",
     },
     # --- end profiling (W6)
+    # --- batch-effect QC report (bfs qc_report)
+    {
+        "Parameter": "qc_chain",
+        "Value": "",
+        "Stage": "qc",
+        "Description": "Preprocessing chain of the features table read in every project, e.g. BROffsetCorrected_Crop (blank = each project's main table; projects on different chains are refused)",
+    },
+    {
+        "Parameter": "qc_predictions_name",
+        "Value": "",
+        "Stage": "qc",
+        "Description": "Classifier run whose predicted_class is read (blank = the newest)",
+    },
+    {
+        "Parameter": "qc_batch_columns",
+        "Value": "auto",
+        "Stage": "qc",
+        "Description": "Columns whose combined value is the batch, comma-separated, or auto (harvested instrument + acquisition date when they differ, else one batch per project, else per scene)",
+    },
+    {
+        "Parameter": "qc_batch_map",
+        "Value": "",
+        "Stage": "qc",
+        "Description": "CSV with columns project,batch grouping projects into batches (relative to the first project; needs qc_batch_columns=auto)",
+    },
+    {
+        "Parameter": "qc_biology_columns",
+        "Value": "auto",
+        "Stage": "qc",
+        "Description": "Biology a correction must keep (treatment, predicted_class), comma-separated; auto picks those with values in every batch; blank turns the confounding check off",
+    },
+    {
+        "Parameter": "qc_control_column",
+        "Value": "",
+        "Stage": "qc",
+        "Description": "Column marking negative-control rows (set with qc_control_label, or leave both blank)",
+    },
+    {
+        "Parameter": "qc_control_label",
+        "Value": "",
+        "Stage": "qc",
+        "Description": "Value of qc_control_column on negative-control rows",
+    },
+    {
+        "Parameter": "qc_unit_column",
+        "Value": "scene_key",
+        "Stage": "qc",
+        "Description": "Unit nested in batch for unit-level statistics (scene_key or a well column)",
+    },
+    {
+        "Parameter": "qc_bridge_column",
+        "Value": "Metadata_Well",
+        "Stage": "qc",
+        "Description": "Column whose values imaged in two or more batches are bridges (separates technical shifts from biology)",
+    },
+    {
+        "Parameter": "qc_feature_families",
+        "Value": "all",
+        "Stage": "qc",
+        "Description": "Feature columns to assess: gpu, cp, emb, emb:<model> (comma-separated) or all",
+    },
+    {
+        "Parameter": "qc_max_cells_per_batch",
+        "Value": "3000",
+        "Stage": "qc",
+        "Description": "Seeded cells sampled per batch for cell-level and multivariate metrics (at least 100)",
+    },
+    {
+        "Parameter": "qc_eps2_thresholds",
+        "Value": "0.01,0.06,0.14",
+        "Stage": "qc",
+        "Description": "Kruskal-Wallis epsilon-squared cut-offs for mild, moderate, severe",
+    },
+    {
+        "Parameter": "qc_unit_omega2_thresholds",
+        "Value": "0.1,0.25,0.5",
+        "Stage": "qc",
+        "Description": "Unit-level omega-squared cut-offs for mild, moderate, severe",
+    },
+    {
+        "Parameter": "qc_classifier_skill_thresholds",
+        "Value": "0.1,0.3,0.6",
+        "Stage": "qc",
+        "Description": "Chance-rescaled batch-classifier skill cut-offs for mild, moderate, severe",
+    },
+    {
+        "Parameter": "qc_embedding_methods",
+        "Value": "pca",
+        "Stage": "qc",
+        "Description": "Maps drawn in the report, comma-separated from pca, umap, pacmap, tsne (the report draws PCA; others are listed as skipped)",
+    },
+    {
+        "Parameter": "qc_candidate_corrections",
+        "Value": "robust_z,ratio_median,quantile,combat",
+        "Stage": "qc",
+        "Description": "Corrections tried on the QC sample and re-scored before one is recommended (blank = recommend without trying any)",
+    },
+    {
+        "Parameter": "qc_run_classifier_gap",
+        "Value": "True",
+        "Stage": "qc",
+        "Description": "Score classifier transfer between batches when annotations allow",
+    },
+    {
+        "Parameter": "qc_hash_inputs",
+        "Value": "fast",
+        "Stage": "qc",
+        "Description": "Fingerprint of each input table in the provenance: fast (size, mtime, first and last MiB), full or none",
+    },
+    {
+        "Parameter": "qc_report_formats",
+        "Value": "html,json,csv",
+        "Stage": "qc",
+        "Description": "Report files to write, comma-separated from html, json, csv, pdf",
+    },
+    {
+        "Parameter": "qc_seed",
+        "Value": "0",
+        "Stage": "qc",
+        "Description": "Seed of every sample and model in the report",
+    },
+    {
+        "Parameter": "qc_title",
+        "Value": "",
+        "Stage": "qc",
+        "Description": "Report title (blank = derived from the batches)",
+    },
+    # --- end batch-effect QC report
     # Pipeline - Stage Control
     {"Parameter": "pipeline_run_preprocess", "Value": "True", "Stage": "pipeline", "Description": "Run preprocessing"},
     {"Parameter": "pipeline_run_segment", "Value": "True", "Stage": "pipeline", "Description": "Run segmentation"},

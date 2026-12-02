@@ -30,146 +30,62 @@ from bfs2.analytics.track_data import (
     list_prediction_sources,
 )
 from bfs2.analytics.track_plots import ChartSpec
-from bfs2.ui.dashboard.app import (
-    BIN_MODES,
+from bfs2.ui.dashboard.app import build_dash_app, select_react_for_dmc
+from bfs2.ui.dashboard.chart_callbacks import advance_timepoint, resolve_3d_centroid_mode
+from bfs2.ui.dashboard.chart_spec import (
     DEFAULT_MAX_OBJECTS,
     DEFAULT_MAX_TRACKS,
-    DEFAULT_PRESET_NAME,
-    EXPORT_FORMATS,
-    GRID_COLS,
-    LINEAGE_FULL_TREE_MAX_FOREST,
-    LINEAGE_VIEW_FULL_TREE,
-    LINEAGE_VIEW_PARENT_DAUGHTERS,
-    MAXIMIZE_FULL_H,
-    MP4_FPS_DEFAULT,
-    MP4_FPS_MAX,
-    MP4_FPS_MIN,
-    NAVBAR_MAX_PX,
-    NAVBAR_MIN_PX,
-    NAVBAR_WIDTHS,
-    NO_BIN,
-    NUMERIC_FILTERS_KEY,
-    PANEL_CLASSIFIER_DEFAULT,
-    PANEL_DEFAULT_H,
-    PANEL_DEFAULT_W,
-    PANEL_TYPES,
-    PRESET_CONTROL_KEYS,
+    apply_dblclick_highlight,
+    build_chart_spec,
+    chart_interval_min,
+    default_chart_controls,
+    dual_axis_for_y,
+    parse_frame_interval_min,
+    query_for_spec,
+    read_frame_interval_min,
+    resolve_highlight_xy,
+    x_units_scale,
+    x_units_to_chart,
+)
+from bfs2.ui.dashboard.context import (
     PRIMARY_CHART_PANEL_ID,
     PRIMARY_LINEAGE_PANEL_ID,
     PRIMARY_PANEL_IDS,
-    TABLE_DEFAULT_LIMIT,
-    TABLE_NARROW_LIMIT,
-    TABLE_PAGE_SIZE,
-    TABLE_PAGE_SIZE_ALL,
-    TABLE_PAGE_SIZE_OPTIONS,
     DashboardConfig,
-    _emit_heartbeat,
-    _fmt_number,
-    _push_to_napari,
-    _resolve_scene_folder,
-    _single_track,
-    active_classifier_text,
-    add_panel,
-    advance_timepoint,
-    apply_dblclick_highlight,
-    apply_incoming_selection,
-    assemble_zone_bounds,
-    build_chart_spec,
-    build_dash_app,
-    build_dblclick_highlight,
-    build_filter_spec,
-    builtin_default_view_config,
-    chart_interval_min,
-    clamp_navbar_width,
-    classifier_color_column,
-    classifier_options,
-    click_point_xy,
-    click_to_track_and_timepoint,
     debug_env_enabled,
-    default_chart_controls,
-    default_unified_layout,
-    default_unified_panels,
-    dual_axis_for_y,
     dv_verbose,
-    even_tile_layout,
-    extra_panels_from_view_config,
-    filters_from_view_config,
-    find_merge_column,
-    fit_result_text,
-    format_mp4_status,
-    global_panel_defaults,
-    grid_items_match_panels,
-    kpi_cards_data,
-    layout_from_view_config,
-    lineage_click_to_group,
-    lineage_focus_tracks,
-    lineage_path_tracks,
-    lineage_render_graph,
-    lineage_reselect,
-    lineage_selection_to_group,
-    lineage_should_fit,
-    lineage_view_group,
     make_color_map,
-    make_panel_id,
     make_track_color_map,
-    maximize_item_layout,
-    merge_panel_classifiers,
-    merge_panel_config,
-    merge_panels_with_primaries,
-    merge_track_selection,
-    metadata_pairs,
-    mp4_status_path,
-    next_panel_origin,
-    normalize_panel,
-    normalize_panels,
-    numeric_filters_from_preset,
-    numeric_filters_from_view_config,
-    numeric_filters_to_preset,
-    object_count_text,
-    outlier_export_filenames,
-    panel_classifier_options,
-    panel_classifiers_from_config,
-    panel_click_payload,
-    panel_click_to_track_ids,
-    panel_config_map,
-    panel_is_maximized,
-    panel_type_map,
-    panels_from_view_config,
-    parse_frame_interval_min,
-    parse_mp4_fps,
-    parse_table_page_size,
-    plotted_track_count,
-    preset_from_controls,
-    preset_to_control_values,
-    qc_mode_to_invert,
-    query_for_spec,
-    read_frame_interval_min,
-    read_mp4_status,
-    remove_panel,
-    resolve_3d_centroid_mode,
-    resolve_highlight_xy,
-    resolve_lineage_selection,
-    resolve_panel_color_by,
-    run_mp4_export_job,
-    run_regression_fit,
-    scatter3d_click_to_track,
-    seed_panel_config,
-    selection_xy,
-    serialize_view_config,
     set_dv_verbose,
-    slider_bounds,
-    sync_layout,
-    table_column_defs,
-    table_columns_for,
-    table_row_limit,
-    toggle_maximized_panel,
-    track_count_text,
+)
+from bfs2.ui.dashboard.context_menu import metadata_pairs
+from bfs2.ui.dashboard.export_callbacks import (
+    EXPORT_FORMATS,
+    MP4_FPS_DEFAULT,
+    MP4_FPS_MAX,
+    MP4_FPS_MIN,
+    _single_track,
+    format_mp4_status,
+    mp4_status_path,
+    outlier_export_filenames,
+    parse_mp4_fps,
+    read_mp4_status,
+    run_mp4_export_job,
     track_movie_filename,
-    upsert_fit,
     write_mp4_status,
-    x_units_scale,
-    x_units_to_chart,
+)
+from bfs2.ui.dashboard.filter_rows import find_merge_column
+from bfs2.ui.dashboard.filter_spec_builder import build_filter_spec, qc_mode_to_invert, slider_bounds
+from bfs2.ui.dashboard.filter_state import FilterState
+from bfs2.ui.dashboard.fit_panel import (
+    _selection_frames,
+    selection_xy,
     y_unit_for_column,
+)
+from bfs2.ui.dashboard.kpi_row import (
+    object_count_text,
+    plotted_track_count,
+    track_count_text,
 )
 from bfs2.ui.dashboard.launch import (
     build_config,
@@ -178,6 +94,104 @@ from bfs2.ui.dashboard.launch import (
     parse_args,
     resolve_debug,
     resolve_log_dir,
+)
+from bfs2.ui.dashboard.lineage_panel import (
+    LINEAGE_FULL_TREE_MAX_FOREST,
+    LINEAGE_VIEW_FULL_TREE,
+    LINEAGE_VIEW_PARENT_DAUGHTERS,
+    lineage_click_to_group,
+    lineage_focus_tracks,
+    lineage_path_tracks,
+    lineage_render_graph,
+    lineage_reselect,
+    lineage_selection_to_group,
+    lineage_should_fit,
+    lineage_view_group,
+    resolve_lineage_selection,
+)
+from bfs2.ui.dashboard.panels import (
+    BIN_MODES,
+    GRID_COLS,
+    MAXIMIZE_FULL_H,
+    NO_BIN,
+    PANEL_CLASSIFIER_DEFAULT,
+    PANEL_DEFAULT_H,
+    PANEL_DEFAULT_W,
+    PANEL_GRAPH_MIN_HEIGHT,
+    PANEL_TYPES,
+    add_panel,
+    classifier_color_column,
+    default_unified_layout,
+    default_unified_panels,
+    even_tile_layout,
+    global_panel_defaults,
+    grid_items_match_panels,
+    make_panel_id,
+    maximize_item_layout,
+    merge_panel_classifiers,
+    merge_panel_config,
+    merge_panels_with_primaries,
+    next_panel_origin,
+    normalize_panel,
+    normalize_panels,
+    panel_classifier_options,
+    panel_config_map,
+    panel_is_maximized,
+    panel_type_map,
+    remove_panel,
+    resolve_panel_color_by,
+    seed_panel_config,
+    sync_layout,
+    toggle_maximized_panel,
+)
+from bfs2.ui.dashboard.rail import (
+    NAVBAR_MAX_PX,
+    NAVBAR_MIN_PX,
+    NAVBAR_WIDTHS,
+    active_classifier_text,
+    clamp_navbar_width,
+    classifier_options,
+)
+from bfs2.ui.dashboard.selection import (
+    _emit_heartbeat,
+    _push_to_napari,
+    _resolve_scene_folder,
+    apply_incoming_selection,
+    assemble_zone_bounds,
+    build_dblclick_highlight,
+    click_point_xy,
+    click_to_track_and_timepoint,
+    merge_track_selection,
+    panel_click_payload,
+    panel_click_to_track_ids,
+    scatter3d_click_to_track,
+)
+from bfs2.ui.dashboard.table_panel import (
+    TABLE_DEFAULT_LIMIT,
+    TABLE_NARROW_LIMIT,
+    TABLE_PAGE_SIZE,
+    TABLE_PAGE_SIZE_ALL,
+    TABLE_PAGE_SIZE_OPTIONS,
+    parse_table_page_size,
+    table_column_defs,
+    table_columns_for,
+    table_row_limit,
+)
+from bfs2.ui.dashboard.view_config import (
+    DEFAULT_PRESET_NAME,
+    NUMERIC_FILTERS_KEY,
+    PRESET_CONTROL_KEYS,
+    extra_panels_from_view_config,
+    filters_from_view_config,
+    layout_from_view_config,
+    numeric_filters_from_preset,
+    numeric_filters_from_view_config,
+    numeric_filters_to_preset,
+    panel_classifiers_from_config,
+    panels_from_view_config,
+    preset_from_controls,
+    preset_to_control_values,
+    serialize_view_config,
 )
 
 
@@ -532,6 +546,16 @@ def test_plotted_track_count_uses_track_id_column():
 
 
 @pytest.mark.unit
+def test_plotted_track_count_counts_each_scenes_track_once():
+    # Follow-up 1: an All-scenes frame repeats track ids per scene; a one-scene frame counts its ids.
+    df = pd.DataFrame({"scene_key": ["S0", "S0", "S1", "S1", "S1"], "track_id": [1, 2, 1, 2, None]})
+    assert plotted_track_count(df, fallback=99) == 4
+    assert plotted_track_count(df[df["scene_key"] == "S0"], fallback=99) == 2
+    projects = df.assign(dataset_id=["A", "A", "A", "B", "B"], scene_key="S0")
+    assert plotted_track_count(projects, fallback=99) == 3  # (A, 1), (A, 2), (B, 2)
+
+
+@pytest.mark.unit
 def test_plotted_track_count_falls_back_without_column():
     df = pd.DataFrame({"x": [0, 1], "fraction": [0.5, 0.5]})
     assert plotted_track_count(df, fallback=7) == 7
@@ -625,13 +649,6 @@ def test_default_chart_controls_untracked_single_feature_falls_back_to_timepoint
 
 
 @pytest.mark.unit
-def test_builtin_default_view_config_untracked_opens_table():
-    cfg = builtin_default_view_config(tracked=False)
-    assert [p["type"] for p in cfg["layout"]] == ["table"]
-    assert [p["type"] for p in panels_from_view_config(cfg)] == ["table"]
-
-
-@pytest.mark.unit
 def test_object_count_text_counts_and_flags_cap():
     assert object_count_text(3) == "Showing 3 objects (no tracking results)"
     assert "capped" in object_count_text(DEFAULT_MAX_OBJECTS)
@@ -663,7 +680,7 @@ def test_build_filter_spec_full():
     assert spec.classes == ("G1",)
     assert spec.timepoint_range == (0.0, 5.0)
     assert spec.numeric_ranges == (("volume", 1.0, 2.0),)
-    assert spec.min_confidence == 0.5
+    assert spec.confidence_range == (0.5, 1.0)
 
 
 @pytest.mark.unit
@@ -679,15 +696,15 @@ def test_build_filter_spec_none_sentinel_scene():
 
 
 @pytest.mark.unit
-def test_build_filter_spec_zero_confidence_lower_bound_is_no_filter():
+def test_build_filter_spec_full_confidence_range_is_no_filter():
     spec = build_filter_spec("S0", None, None, None, None, [0.0, 1.0])
-    assert spec.min_confidence is None
+    assert spec.confidence_range is None
 
 
 @pytest.mark.unit
 def test_build_filter_spec_confidence_lower_bound_set():
     spec = build_filter_spec("S0", None, None, None, None, [0.6, 1.0])
-    assert spec.min_confidence == 0.6
+    assert spec.confidence_range == (0.6, 1.0)
 
 
 @pytest.mark.unit
@@ -712,30 +729,6 @@ def test_slider_bounds_normal_range():
     assert b["max"] == 100.0
     assert b["step"] == pytest.approx(1.0)
     assert b["value"] == [0.0, 100.0]
-
-
-@pytest.mark.unit
-def test_fmt_number_handles_none_and_int():
-    assert _fmt_number(None) == "—"
-    assert _fmt_number(1000.0) == "1,000"
-    assert _fmt_number(12.5).startswith("12.5")
-
-
-@pytest.mark.unit
-def test_kpi_cards_data_shape():
-    stats = {"n_objects": 10, "n_tracks": 2, "n_timepoints": 6, "mean": 12.5, "median": None}
-    cards = kpi_cards_data(stats, "volume")
-    assert len(cards) == 5
-    assert all({"label", "value", "icon"} <= set(c) for c in cards)
-    assert cards[0]["value"] == "10"
-    assert cards[3]["label"] == "Mean volume"
-    assert cards[4]["value"] == "—"
-
-
-@pytest.mark.unit
-def test_kpi_cards_data_default_y_label():
-    cards = kpi_cards_data({"n_objects": 0, "n_tracks": 0, "n_timepoints": 0, "mean": None, "median": None}, None)
-    assert cards[3]["label"] == "Mean Y"
 
 
 @pytest.mark.unit
@@ -895,9 +888,14 @@ def test_tracking_features_appear_in_dropdowns(tmp_path):
     assert "trk_displacement" in numeric
     assert "trk_linearity" in numeric
     app = build_dash_app(store, DashboardConfig(project_root=str(tmp_path), session_id="s"))
-    x_opts = _option_values(_find_component(app.layout, "dv-x").data)
-    y_opts = _option_values(_find_component(app.layout, "dv-y").data)
-    numfilter_opts = _option_values(_find_component(app.layout, "dv-add-numfilter").data)
+    from types import SimpleNamespace
+
+    from bfs2.ui.dashboard.feature_browser import wiring_from_ctx
+
+    x_opts = _option_values(_find_deep(app.layout, "dv-x").data)
+    y_opts = _option_values(_find_deep(app.layout, "dv-y").data)
+    # The feature filter rows are added from the feature browser over the numeric columns.
+    numfilter_opts = wiring_from_ctx(SimpleNamespace(store=store)).columns("numeric")
     assert "trk_displacement" in x_opts
     assert "trk_displacement" in y_opts
     assert "trk_displacement" in numfilter_opts
@@ -1160,7 +1158,6 @@ def test_build_dash_app_extra_panel_graph_has_min_height_for_axis_title(tmp_path
     # F61: an extra palette panel's Graph reserves a min-height (PANEL_GRAPH_MIN_HEIGHT)
     # so the X-axis title (kept on-screen by the builder's automargin) is not clipped
     # in the small multi-panel grid.
-    from bfs2.ui.dashboard.app import PANEL_GRAPH_MIN_HEIGHT
 
     store = _make_store(tmp_path)
     app = build_dash_app(store, DashboardConfig(project_root=str(tmp_path), session_id="s"))
@@ -1253,7 +1250,7 @@ def test_build_dash_app_minimal_default_and_regression_at_top_and_qc_default(tmp
     # F45: the grid opens with just the two primary singletons (minimal default).
     # F73: the plot GRID renders FIRST (top of the main area, filling the canvas),
     # with the KPI stats and the regression Fit controls compact BENEATH it.
-    # F48: the QC mode SegmentedControl defaults to "Show only".
+    # The QC mode SegmentedControl defaults to "exclude" (Hide flagged).
     store = _make_store(tmp_path)
     app = build_dash_app(store, DashboardConfig(project_root=str(tmp_path), session_id="s"))
     # F45: the seeded panel set is just the two primaries (the built-in minimal
@@ -1263,22 +1260,23 @@ def test_build_dash_app_minimal_default_and_regression_at_top_and_qc_default(tmp
     assert {it.id for it in grid.items} == set(PRIMARY_PANEL_IDS)
     # The fit controls + the grid are both present; the fit controls are not tucked
     # in the sidebar/below the chart.
-    assert _find_component(app.layout, "dv-fit-linear") is not None
-    assert _find_component(app.layout, "dv-fit-exp") is not None
-    # F73: the plot grid renders FIRST in the main column (so the draggable panels
-    # fill the canvas right of the rail), with the KPI row and the fit controls
-    # BENEATH it. Find the main container and compare sibling positions.
-    main_stack = _find_stack_containing(app.layout, ["dv-kpis", "dv-grid", "dv-fit-linear"])
+    assert _find_component(app.layout, "dv-fit-run") is not None
+    assert _find_component(app.layout, "dv-fit-models") is not None
+    # F73/P1-11: the compact KPI strip is the top row of the main column, then the
+    # plot grid (so the draggable panels fill the canvas right of the rail), with the
+    # fit controls BENEATH it. Find the main container and compare sibling positions.
+    main_stack = _find_stack_containing(app.layout, ["dv-kpis", "dv-grid", "dv-fit-run"])
     assert main_stack is not None
     order = [_first_descendant_id(child) for child in main_stack.children]
 
     def _idx(cid):
         return next(i for i, child in enumerate(main_stack.children) if _find_deep(child, cid) is not None)
 
-    assert _idx("dv-grid") < _idx("dv-kpis") < _idx("dv-fit-linear")
+    assert _idx("dv-kpis") < _idx("dv-grid") < _idx("dv-fit-run")
     assert order  # the stack has positional children
-    # F48: QC mode default is "show_only".
-    assert _find_component(app.layout, "dv-qc-mode").value == "show_only"
+    # The QC mode opens on "exclude" (Hide flagged); with the outlier rule off by
+    # default, nothing is hidden.
+    assert _find_component(app.layout, "dv-qc-mode").value == "exclude"
 
 
 @pytest.mark.unit
@@ -1291,7 +1289,7 @@ def test_build_dash_app_main_is_top_aligned_flex_column_with_growing_grid(tmp_pa
     # bottom-aligning / content-sized wrapper would fail here.
     store = _make_store(tmp_path)
     app = build_dash_app(store, DashboardConfig(project_root=str(tmp_path), session_id="s"))
-    main_col = _find_stack_containing(app.layout, ["dv-kpis", "dv-grid", "dv-fit-linear"])
+    main_col = _find_stack_containing(app.layout, ["dv-kpis", "dv-grid", "dv-fit-run"])
     assert main_col is not None
     col_style = getattr(main_col, "style", {}) or {}
     assert col_style.get("display") == "flex"
@@ -1632,6 +1630,28 @@ def test_resolve_highlight_xy_2d_3d_and_missing():
 
 
 @pytest.mark.unit
+def test_dblclick_highlight_sits_on_the_point_of_a_timepoint_axis_in_minutes_or_hours():
+    # Regression: the chart plots frame 12 at a five-minute interval at X=60 (and at
+    # X=1 in hours), but the highlight was placed at the raw frame index, X=12.
+    import pandas as pd
+
+    from bfs2.analytics.track_plots import ChartSpec, build_figure
+
+    df = pd.DataFrame({"track_id": [5] * 3, "timepoint": [11, 12, 13], "vol": [1.0, 2.0, 3.0]})
+    for unit, expected in (("minutes", 60.0), ("hours", 1.0)):
+        spec = ChartSpec(chart_type="line", x="timepoint", y="vol", x_time_interval_min=5.0, x_time_unit=unit)
+        assert resolve_highlight_xy(df, spec, 5, 12, is_3d=False) == (expected, 2.0, None)
+        fig = build_figure(df, spec, fast=True)
+        plotted = {float(v) for t in fig.data for v in (t.x if t.x is not None else ())}
+        apply_dblclick_highlight(fig, {"track_id": 5, "timepoint": 12}, df, spec, is_3d=False)
+        marker = next(t for t in fig.data if t.name == "dblclick-highlight")
+        assert marker.x[0] == expected and expected in plotted
+    # Without an interval the axis stays in frames.
+    frames = ChartSpec(chart_type="line", x="timepoint", y="vol", x_time_unit="minutes")
+    assert resolve_highlight_xy(df, frames, 5, 12, is_3d=False) == (12.0, 2.0, None)
+
+
+@pytest.mark.unit
 def test_apply_dblclick_highlight_2d_adds_marker_and_annotation():
     import pandas as pd
     import plotly.graph_objects as go
@@ -1865,11 +1885,12 @@ def test_metadata_pairs_none_is_empty():
 
 @pytest.mark.unit
 def test_metadata_pairs_handles_none_value_and_extra_fields():
-    pairs = metadata_pairs([5, None, "M", 1.0, "extra"])
+    pairs = metadata_pairs([5, None, "M", 1.0, "S3", 12, "extra"])
     assert pairs[0] == ("Track", "5")
     assert pairs[1] == ("Timepoint", "—")
-    # A 5th field beyond the labels gets a generic name.
-    assert pairs[4] == ("Field 5", "extra")
+    # The object key (P1-13) is labelled; a field beyond the labels gets a generic name.
+    assert pairs[4:6] == [("Scene", "S3"), ("Object", "12")]
+    assert pairs[6] == ("Field 7", "extra")
 
 
 # -------------------------------------------------------------- table row cap (FIX E)
@@ -1969,24 +1990,30 @@ def test_find_merge_column_returns_none_when_absent():
 # --------------------------------------------- generalized categorical filter (F1/F3)
 @pytest.mark.unit
 def test_build_filter_spec_categorical_filter_on_arbitrary_column():
+    from bfs2.analytics.store_filters import CategoricalPredicate
+
     spec = build_filter_spec("S0", None, None, None, None, None, cat_filter=("cell_type", ["alpha", "beta"]))
-    assert spec.classes == ("alpha", "beta")
-    assert spec.classes_column == "cell_type"
+    assert spec.categorical == (CategoricalPredicate("cell_type", ("alpha", "beta")),)
+    assert spec.classes == ()
 
 
 @pytest.mark.unit
-def test_build_filter_spec_predicted_class_chips_win_over_cat_filter():
-    # An explicit predicted_class selection takes precedence (single-categorical
-    # backend contract): the generalized cat_filter is ignored when classes is set.
+def test_build_filter_spec_predicted_class_chips_and_cat_filter_both_apply():
+    # The class chips and the category filter are two ANDed clauses; the category
+    # filter used to be dropped whenever a chip was selected.
+    from bfs2.analytics.store_filters import CategoricalPredicate
+
     spec = build_filter_spec("S0", None, ["G1"], None, None, None, cat_filter=("cell_type", ["alpha"]))
     assert spec.classes == ("G1",)
     assert spec.classes_column == "predicted_class"
+    assert spec.categorical == (CategoricalPredicate("cell_type", ("alpha",)),)
 
 
 @pytest.mark.unit
 def test_build_filter_spec_empty_cat_filter_is_no_filter():
     spec = build_filter_spec("S0", None, None, None, None, None, cat_filter=("cell_type", []))
     assert spec.classes == ()
+    assert spec.categorical == ()
     assert spec.classes_column == "predicted_class"
 
 
@@ -2674,7 +2701,7 @@ def test_parse_mp4_fps_clamps_and_defaults():
 @pytest.mark.unit
 def test_run_mp4_export_job_passes_fps_to_export(tmp_path, monkeypatch):
     # F72: the chosen fps is threaded through the job to the movie export.
-    import bfs2.ui.dashboard.app as app_mod
+    import bfs2.ui.dashboard.export_callbacks as export_mod
 
     captured = {}
 
@@ -2682,7 +2709,7 @@ def test_run_mp4_export_job_passes_fps_to_export(tmp_path, monkeypatch):
         captured["fps"] = fps
         return tmp_path / "m.mp4"
 
-    monkeypatch.setattr(app_mod, "_export_track_movie", _fake_export)
+    monkeypatch.setattr(export_mod, "_export_track_movie", _fake_export)
     status_path = mp4_status_path(str(tmp_path), "s")
     run_mp4_export_job(
         status_path, _make_store(tmp_path), DashboardConfig(project_root=str(tmp_path)), "S0", 1, "v", None, fps=15
@@ -2986,7 +3013,7 @@ def test_lineage_render_graph_keeps_the_whole_forest_otherwise():
     assert lineage_render_graph(LINEAGE_VIEW_FULL_TREE, _TWO_TREES, _ORGANOID_TREE) is _TWO_TREES
 
 
-# --------------------------------------------------- box-select -> regression (F10)
+# --------------------------------------------------- box-select -> fit selection (F10)
 @pytest.mark.unit
 def test_selection_xy_extracts_paired_arrays():
     selected = {"points": [{"x": 0, "y": 1.0}, {"x": 1, "y": 2.0}, {"x": 2, "y": 3.0}]}
@@ -3007,67 +3034,6 @@ def test_selection_xy_skips_points_missing_coords():
 def test_selection_xy_empty_selection():
     assert selection_xy(None, "x", "y") == ([], [])
     assert selection_xy({"points": []}, "x", "y") == ([], [])
-
-
-@pytest.mark.unit
-def test_run_regression_fit_linear():
-    result = run_regression_fit("linear", [0, 1, 2, 3], [1.0, 3.0, 5.0, 7.0])
-    assert result["model"] == "linear"
-    assert result["coeffs"]["slope"] == pytest.approx(2.0)
-    assert result["r2"] == pytest.approx(1.0)
-
-
-@pytest.mark.unit
-def test_run_regression_fit_exponential():
-    import math
-
-    xs = [0, 1, 2, 3]
-    ys = [math.exp(0.5 * x) for x in xs]
-    result = run_regression_fit("exponential", xs, ys)
-    assert result["model"] == "exponential"
-    assert result["coeffs"]["b"] == pytest.approx(0.5, abs=1e-6)
-
-
-@pytest.mark.unit
-def test_run_regression_fit_empty_selection_is_error():
-    result = run_regression_fit("linear", [], [])
-    assert "error" in result
-
-
-@pytest.mark.unit
-def test_run_regression_fit_unknown_model_is_error():
-    result = run_regression_fit("cubic", [0, 1], [0, 1])
-    assert "error" in result
-    assert "cubic" in result["error"]
-
-
-@pytest.mark.unit
-def test_fit_result_text_success_rows():
-    result = {
-        "model": "linear",
-        "equation": "y = 2 * x + 1",
-        "r2": 0.987654,
-        "rmse": 0.12,
-        "n": 10,
-        "coeffs": {"slope": 2.0, "intercept": 1.0},
-    }
-    rows = dict(fit_result_text(result))
-    assert rows["Equation"] == "y = 2 * x + 1"
-    assert rows["R²"] == "0.9877"
-    assert rows["n"] == "10"
-    assert rows["slope"] == "2"
-
-
-@pytest.mark.unit
-def test_fit_result_text_error_row():
-    rows = fit_result_text({"model": "linear", "error": "Need at least 2 points."})
-    assert rows == [("Error", "Need at least 2 points.")]
-
-
-@pytest.mark.unit
-def test_fit_result_text_empty():
-    assert fit_result_text(None) == []
-    assert fit_result_text({}) == []
 
 
 # ----------------------------------------- merged-object outlier filter (F14)
@@ -3242,21 +3208,19 @@ def test_outlier_filter_excludes_high_volume_via_store(tmp_path):
 
     vol_col = store.volume_column()
     cols = ["track_id", vol_col]
-    # NOTE (backend polarity): track_data._where's OUTLIER predicate is phrased as
-    # "select the flagged rows", the OPPOSITE polarity of its min_track_length
-    # predicate ("select the kept rows"). So for the outlier rule the non-inverted
-    # spec ISOLATES the flagged outlier (track 400) and the inverted spec EXCLUDES
-    # it. This asserts the store's actual behavior (and matches export_outlier_rows,
-    # which relies on the non-inverted spec returning the flagged rows). The
-    # app-layer qc_mode_to_invert mapping is unit-tested separately for the contract.
-    flagged = build_filter_spec("S0", None, None, None, None, None, outlier_factor=2.5, outlier_direction="above")
-    df_flagged = store.get_table_page(cols, spec=flagged, limit=100)
-    assert set(df_flagged["track_id"]) == {400}
-    inverted = build_filter_spec(
+    # Both QC rules FLAG rows: "exclude" (qc_invert=False, Hide flagged) drops the
+    # flagged outlier (track 400) and keeps the rest; "show_only" (qc_invert=True)
+    # isolates it, matching export_outlier_rows.
+    hidden = build_filter_spec(
+        "S0", None, None, None, None, None, outlier_factor=2.5, outlier_direction="above", qc_invert=False
+    )
+    df_hidden = store.get_table_page(cols, spec=hidden, limit=100)
+    assert set(df_hidden["track_id"]) == {100, 200, 300}
+    shown = build_filter_spec(
         "S0", None, None, None, None, None, outlier_factor=2.5, outlier_direction="above", qc_invert=True
     )
-    df_inverted = store.get_table_page(cols, spec=inverted, limit=100)
-    assert 400 not in set(df_inverted["track_id"])
+    df_shown = store.get_table_page(cols, spec=shown, limit=100)
+    assert set(df_shown["track_id"]) == {400}
 
 
 @pytest.mark.unit
@@ -3477,27 +3441,6 @@ def test_x_units_to_chart_feeds_build_chart_spec_unit():
     assert spec.x_time_interval_min == 10.0
 
 
-@pytest.mark.unit
-def test_run_regression_fit_reports_physical_slope_units():
-    result = run_regression_fit("linear", [0, 1, 2, 3], [0.0, 5.0, 10.0, 15.0], x_unit="min", y_unit="um^3")
-    assert result["coeff_units"]["slope"] == "um^3/min"
-    assert "um^3/min" in result["equation"]
-
-
-@pytest.mark.unit
-def test_run_regression_fit_reports_hours_slope_unit():
-    # F49: an hours X axis reports the slope in um^3/h (the unit string from x_units_to_chart).
-    _, x_unit = x_units_to_chart("hours")
-    result = run_regression_fit("linear", [0, 1, 2, 3], [0.0, 5.0, 10.0, 15.0], x_unit=x_unit, y_unit="um^3")
-    assert result["coeff_units"]["slope"] == "um^3/h"
-
-
-@pytest.mark.unit
-def test_run_regression_fit_no_units_is_dimensionless():
-    result = run_regression_fit("linear", [0, 1, 2], [0.0, 1.0, 2.0])
-    assert result["coeff_units"]["slope"] is None
-
-
 # ----------------------------------------- F29: table page-size control
 @pytest.mark.unit
 def test_parse_table_page_size_parses_positive():
@@ -3524,50 +3467,8 @@ def test_table_page_size_default_raised_above_25():
 
 # ----------------------------------------- F30/F45: default view config
 @pytest.mark.unit
-def test_builtin_default_view_config_is_minimal_single_panel():
-    # F45: the built-in default opens MINIMAL — a single extra panel (the two
-    # primary singletons are always present) — not a 4+ panel set.
-    cfg = builtin_default_view_config()
-    types = [p["type"] for p in cfg["layout"]]
-    assert len(cfg["layout"]) == 1
-    assert types[0] in ("line", "scatter", "box", "violin")
-    assert cfg["filters"] == {}
-
-
-@pytest.mark.unit
-def test_builtin_default_view_config_round_trips_panels():
-    cfg = builtin_default_view_config()
-    panels = panels_from_view_config(cfg)
-    assert [p["type"] for p in panels] == [p["type"] for p in cfg["layout"]]
-    assert len(layout_from_view_config(cfg)) == 1
-
-
-@pytest.mark.unit
 def test_default_preset_name_is_reserved_sentinel():
     assert DEFAULT_PRESET_NAME == "__default__"
-
-
-# ----------------------------------------- F33: retained fit list (upsert)
-@pytest.mark.unit
-def test_upsert_fit_appends_distinct_models():
-    fits = upsert_fit([], {"model": "linear", "r2": 0.9})
-    fits = upsert_fit(fits, {"model": "exponential", "r2": 0.8})
-    assert [f["model"] for f in fits] == ["linear", "exponential"]
-
-
-@pytest.mark.unit
-def test_upsert_fit_replaces_same_model():
-    fits = [{"model": "linear", "r2": 0.5}]
-    fits = upsert_fit(fits, {"model": "linear", "r2": 0.99})
-    assert len(fits) == 1
-    assert fits[0]["r2"] == 0.99
-
-
-@pytest.mark.unit
-def test_upsert_fit_none_returns_unchanged():
-    fits = [{"model": "linear"}]
-    assert upsert_fit(fits, None) == fits
-    assert upsert_fit(None, None) == []
 
 
 # ----------------------------------------- REVIEW-MED3: full filter state in presets
@@ -3624,7 +3525,13 @@ def test_serialize_view_config_captures_qc_cat_and_numeric_filters():
     assert restored["qc_mode"] == "show_only"
     assert restored["outlier_factor"] == 2.5
     assert restored["min_track_length"] == 3
-    assert numeric_filters_from_view_config(cfg) == {"area": [1.0, 9.0]}
+    # A v1 (column, lo, hi) window is saved as a feature filter row.
+    row = {"column": "area", "lo": 1.0, "hi": 9.0, "mode": "value", "include_missing": False, "invert": False}
+    assert cfg["filters"]["numeric"] == [row]
+    # Without the store's column ranges no v1 map is written beside it; with them it is.
+    assert numeric_filters_from_view_config(cfg) == {}
+    with_map = serialize_view_config(panels, None, controls, [("area", 1.0, 9.0)], column_range=lambda c: (0.0, 9.0))
+    assert numeric_filters_from_view_config(with_map) == {"area": [1.0, 9.0]}
 
 
 @pytest.mark.unit
@@ -4012,12 +3919,12 @@ def test_format_mp4_status_covers_every_state():
 def test_run_mp4_export_job_writes_done_status_and_path(tmp_path, monkeypatch):
     # The job runner is the daemon-thread target: it must run the export and end
     # in a "done" status carrying the output path (no exception escapes).
-    import bfs2.ui.dashboard.app as app_mod
+    import bfs2.ui.dashboard.export_callbacks as export_mod
 
     store = _make_store(tmp_path)
     out = tmp_path / "track_100.mp4"
     out.write_bytes(b"x")
-    monkeypatch.setattr(app_mod, "_export_track_movie", lambda *a, **k: out)
+    monkeypatch.setattr(export_mod, "_export_track_movie", lambda *a, **k: out)
     status_path = mp4_status_path(str(tmp_path), "s")
     run_mp4_export_job(status_path, store, DashboardConfig(project_root=str(tmp_path)), "S0", 100, "volume", None)
     status = read_mp4_status(status_path)
@@ -4029,12 +3936,12 @@ def test_run_mp4_export_job_writes_done_status_and_path(tmp_path, monkeypatch):
 def test_run_mp4_export_job_captures_error_in_status(tmp_path, monkeypatch):
     # A failing export must NOT kill the thread silently — the real message lands
     # in the status file for the poller to surface.
-    import bfs2.ui.dashboard.app as app_mod
+    import bfs2.ui.dashboard.export_callbacks as export_mod
 
     def _boom(*a, **k):
         raise ValueError("bad raw path")
 
-    monkeypatch.setattr(app_mod, "_export_track_movie", _boom)
+    monkeypatch.setattr(export_mod, "_export_track_movie", _boom)
     status_path = mp4_status_path(str(tmp_path), "s")
     run_mp4_export_job(
         status_path, _make_store(tmp_path), DashboardConfig(project_root=str(tmp_path)), "S0", 1, "v", None
@@ -4048,7 +3955,7 @@ def test_run_mp4_export_job_captures_error_in_status(tmp_path, monkeypatch):
 def test_run_mp4_export_job_forwards_progress_to_status(tmp_path, monkeypatch):
     # The job must wire on_progress through to the export so per-frame progress is
     # streamed to the status file while it runs.
-    import bfs2.ui.dashboard.app as app_mod
+    import bfs2.ui.dashboard.export_callbacks as export_mod
 
     captured = {}
 
@@ -4058,7 +3965,7 @@ def test_run_mp4_export_job_forwards_progress_to_status(tmp_path, monkeypatch):
         on_progress(2, 4)  # simulate a mid-run progress tick
         return tmp_path / "m.mp4"
 
-    monkeypatch.setattr(app_mod, "_export_track_movie", _fake_export)
+    monkeypatch.setattr(export_mod, "_export_track_movie", _fake_export)
     status_path = mp4_status_path(str(tmp_path), "s")
     run_mp4_export_job(
         status_path, _make_store(tmp_path), DashboardConfig(project_root=str(tmp_path)), "S0", 7, "v", None
@@ -4093,7 +4000,6 @@ def test_emit_heartbeat_tolerates_write_failure(tmp_path, monkeypatch):
 
 @pytest.mark.unit
 def test_x_units_scale_frames_minutes_hours():
-    from bfs2.ui.dashboard.app import x_units_scale
 
     assert x_units_scale("frames", 10.0) == 1.0
     assert x_units_scale("minutes", 10.0) == 10.0  # frame * interval
@@ -4105,7 +4011,6 @@ def test_x_units_scale_frames_minutes_hours():
 
 @pytest.mark.unit
 def test_selection_frames_aligns_with_selection_xy():
-    from bfs2.ui.dashboard.app import _selection_frames
 
     sel = {
         "points": [
@@ -4131,8 +4036,8 @@ def _make_store_with_lineage(root: Path, *, with_predictions: bool = True, with_
     continuation-relabel link the QC export flags). Carries µm centroid columns
     (so the candidate KD-tree runs) and, by default, a µm³ volume column + a
     classifier-predictions run (toggled off to exercise the noclf / no-volume
-    graceful paths). The lineage ``tracking_data.json`` is written under
-    ``tracked/<base>_tracked/S0/`` where the Data Viewer resolves it.
+    graceful paths). The lineage ``tracking_data.json`` is written beside the
+    LUT, in the run folder the Data Viewer joins and resolves the lineage from.
     """
     import json
 
@@ -4177,8 +4082,7 @@ def _make_store_with_lineage(root: Path, *, with_predictions: bool = True, with_
             }
         ).to_csv(cls / "predictions.csv", index=False)
 
-    scene_dir = root / "tracked" / "myrun_tracked" / "S0"
-    scene_dir.mkdir(parents=True, exist_ok=True)
+    scene_dir = trk
     tracks = {
         "100": [
             {"timepoint": 0, "centroid": [0, 0, 0]},
@@ -4193,6 +4097,27 @@ def _make_store_with_lineage(root: Path, *, with_predictions: bool = True, with_
     (scene_dir / "tracking_data.json").write_text(json.dumps({"tracks": tracks}))
 
     return TrackDataStore(discover_sources(root))
+
+
+def _scene_state(scene):
+    """A ``dv-filter-state`` payload for ``scene`` (the lineage callbacks read the scene from it, C5)."""
+    from bfs2.ui.dashboard.filter_state import FilterState
+
+    return FilterState.from_controls(scene=scene).to_store()
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(not _HAS_DASH, reason="dash/dmc/ag-grid not installed (analytics extra)")
+def test_export_lineage_qc_asks_for_one_scene_under_all_scenes(tmp_path):
+    # Regression (C5): the export read the raw picker, so "All scenes" ran the report
+    # for a scene called "__all__"; the filter state resolves it to no scene.
+    from bfs2.ui.dashboard.modes import ALL_SCENES
+
+    store = _make_store_with_lineage(tmp_path)
+    _app, cb = _lineage_qc_callback(store, tmp_path)
+    msg, loading = cb(1, _scene_state(ALL_SCENES), False)
+    assert msg.startswith("Pick one scene") and loading is False
+    assert not (tmp_path / "lineage_qc").exists()
 
 
 def _lineage_qc_export_callback():
@@ -4244,7 +4169,7 @@ def _make_store_with_two_founder_trees(root: Path) -> TrackDataStore:
 
     One object per track per timepoint (object id = track id), written as the
     features table, the track map and the ``tracking_data.json`` lineage the Data
-    Viewer resolves under ``tracked/<base>_tracked/S0/``.
+    Viewer resolves beside that track map (one tracking run folder).
     """
     import json
 
@@ -4272,8 +4197,7 @@ def _make_store_with_two_founder_trees(root: Path) -> TrackDataStore:
             "parent_id": [parents.get(tid, -1) for _, tid in rows],
         }
     ).to_csv(trk / "object_id_to_track_id.csv", index=False)
-    scene_dir = root / "tracked" / "myrun_tracked" / "S0"
-    scene_dir.mkdir(parents=True, exist_ok=True)
+    scene_dir = trk
     tracks = {
         str(tid): [
             {"timepoint": tp, "centroid": [0, 0, 0], **({"parent_id": parents[tid]} if tid in parents else {})}
@@ -4321,7 +4245,7 @@ def test_build_dash_app_has_lineage_view_mode_control(tmp_path):
         ("Parent → daughters", LINEAGE_VIEW_PARENT_DAUGHTERS),
         ("Full tree", LINEAGE_VIEW_FULL_TREE),
     ]
-    assert _find_component(app.layout, "dv-lineage-clicked").data is None
+    assert "data" not in _find_component(app.layout, "dv-lineage-clicked").to_plotly_json()["props"]
 
 
 @pytest.mark.unit
@@ -4331,7 +4255,7 @@ def test_lineage_select_callback_full_tree_and_mode_switch(tmp_path):
     build_dash_app(store, DashboardConfig(project_root=str(tmp_path), session_id="s"))
     select = _registered_callback("dv-tracks.value", "dv-lineage-clicked.data")
     click = {"points": [{"customdata": [4]}]}
-    base = {"selected": None, "_clear": 0, "scene": "Position_S0"}
+    base = {"selected": None, "_clear": 0, "filter_data": _scene_state("Position_S0")}
 
     # Default mode: the leaf's parent + itself (no daughters), exactly as before.
     tracks, last = _call_with_trigger(
@@ -4401,72 +4325,56 @@ def test_lineage_figure_callbacks_follow_the_view_mode(tmp_path):
     last = {"seeds": [4], "tracks": tree}
 
     update_lineage = _registered_callback("dv-lineage.figure")
+    filter_data = FilterState.from_controls(scene="Position_S0", tracks=tree).to_store()
     common = {
-        "scene": "Position_S0",
-        "tracks": tree,
+        "filter_data": filter_data,
         "focus_track": None,
-        "_panels": None,
         "_reset": 0,
         "_store_rev": None,
         "x_units": "frames",
         "interval_min": None,
         "last_click": last,
+        "rendered": None,
     }
-    fig = _call_with_trigger(update_lineage, "dv-lineage-view.value", mode=LINEAGE_VIEW_FULL_TREE, **common)
+    fig, _key = _call_with_trigger(update_lineage, "dv-lineage-view.value", mode=LINEAGE_VIEW_FULL_TREE, **common)
     widths, nodes = _lineage_figure_overlay_and_nodes(fig)
     assert 5 in widths
     assert nodes == [1, 2, 3, 4, 5, 9, 10, 11]  # a small forest is still drawn whole
     full_uirev = fig.layout.uirevision
-    fig = _call_with_trigger(update_lineage, "dv-lineage-view.value", mode=LINEAGE_VIEW_PARENT_DAUGHTERS, **common)
+    fig, _key = _call_with_trigger(
+        update_lineage, "dv-lineage-view.value", mode=LINEAGE_VIEW_PARENT_DAUGHTERS, **common
+    )
     assert 5 not in _lineage_figure_overlay_and_nodes(fig)[0]
     # Same selection, different mode: Plotly keeps a stale zoom unless uirevision changes.
     assert fig.layout.uirevision != full_uirev
 
     render_extra = _registered_callback('"type":"dv-panel-graph"', ".figure")
-    extra_kwargs = {
-        "scene": "Position_S0",
+    shared = {
         "x": "timepoint",
         "y": ["volume"],
-        "color_by": None,
-        "facet_by": None,
-        "tracks": tree,
         "max_tracks": 50,
-        "classes": None,
-        "tp_range": None,
-        "num_vals": [],
-        "conf": None,
         "marker_size": 6,
-        "trellis_cols": None,
-        "cat_col": None,
-        "cat_vals": None,
-        "outlier_factor": None,
-        "outlier_direction": None,
-        "min_track_length": None,
-        "qc_mode": None,
         "x_units": "frames",
-        "interval_min": None,
-        "panels": [{"id": "panel-1", "type": "lineage"}],
-        "panel_classifier_vals": [],
-        "_store_rev": None,
-        "maximized": None,
         "show_unselected": False,
         "unselected_opacity": 0.3,
-        "dblclick_highlight": None,
-        "lineage_click": last,
-        "panel_classifier_ids": [],
-        "primary_classifier": None,
-        "graph_ids": [{"type": "dv-panel-graph", "panel": "panel-1"}],
-        "num_ids": [],
     }
-    (extra,) = _call_with_trigger(
-        render_extra, "dv-lineage-view.value", lineage_view=LINEAGE_VIEW_FULL_TREE, **extra_kwargs
-    )
+    extra_kwargs = {
+        "panel": {"id": "panel-1", "type": "lineage"},
+        "_graph_id": None,
+        "rendered": None,
+        "lineage_click": last,
+        "primary_classifier": None,
+    }
+
+    def panel_in(view):
+        # The panel's input store: the filter state and the shared display state.
+        return {"kind": "graph", "filter": filter_data, "shared": {**shared, "lineage_view": view}}
+
+    extra, _key, _report = render_extra(panel_in=panel_in(LINEAGE_VIEW_FULL_TREE), **extra_kwargs)
     widths, nodes = _lineage_figure_overlay_and_nodes(extra)
     assert 5 in widths  # a lineage panel renders the dendrogram, in the shared mode
     assert nodes == [1, 2, 3, 4, 5, 9, 10, 11]
-    (extra,) = _call_with_trigger(
-        render_extra, "dv-lineage-view.value", lineage_view=LINEAGE_VIEW_PARENT_DAUGHTERS, **extra_kwargs
-    )
+    extra, _key, _report = render_extra(panel_in=panel_in(LINEAGE_VIEW_PARENT_DAUGHTERS), **extra_kwargs)
     assert 5 not in _lineage_figure_overlay_and_nodes(extra)[0]
 
 
@@ -4481,7 +4389,7 @@ def test_export_lineage_qc_writes_diagnostics_svg_and_provenance(tmp_path):
     assert store.volume_column() == "gpu_volume_um3"  # exercises the volume_col-truthy branch
     _app, cb = _lineage_qc_callback(store, tmp_path)
 
-    msg, loading = cb(1, "Position_S0", False)  # toggle off -> proxy IoU
+    msg, loading = cb(1, _scene_state("Position_S0"), False)  # toggle off -> proxy IoU
     assert msg.startswith("Wrote ")
     assert loading is False  # button spinner (set clientside on click) is cleared
 
@@ -4514,7 +4422,7 @@ def test_export_lineage_qc_noclf_when_no_predictions(tmp_path):
     store = _make_store_with_lineage(tmp_path, with_predictions=False)
     _app, cb = _lineage_qc_callback(store, tmp_path)
 
-    msg, _ = cb(1, "Position_S0", False)
+    msg, _ = cb(1, _scene_state("Position_S0"), False)
     assert msg.startswith("Wrote ")
     json_path = next((tmp_path / "lineage_qc").glob("*.json"))
     assert "_noclf_" in json_path.name
@@ -4535,7 +4443,7 @@ def test_export_lineage_qc_graceful_without_volume_column(tmp_path):
     assert store.volume_column() is None  # exercises the volume_col-falsy branch
     _app, cb = _lineage_qc_callback(store, tmp_path)
 
-    msg, _ = cb(1, "Position_S0", False)
+    msg, _ = cb(1, _scene_state("Position_S0"), False)
     assert msg.startswith("Wrote ")
     report = json.loads(next((tmp_path / "lineage_qc").glob("*.json")).read_text())
     assert report["conservation_violations"] == []
@@ -4549,7 +4457,7 @@ def test_export_lineage_qc_no_project_root(tmp_path):
     store = _make_store_with_lineage(tmp_path)
     build_dash_app(store, DashboardConfig(project_root="", session_id="s"))
     cb = _lineage_qc_export_callback()
-    assert cb(1, "Position_S0", False) == ("Open a project first.", False)
+    assert cb(1, _scene_state("Position_S0"), False) == ("Open a project first.", False)
 
 
 @pytest.mark.unit
@@ -4563,7 +4471,7 @@ def test_export_lineage_qc_true_iou_toggle_falls_back_to_proxy(tmp_path):
     store = _make_store_with_lineage(tmp_path)
     _app, cb = _lineage_qc_callback(store, tmp_path)
 
-    msg, _ = cb(1, "Position_S0", True)  # toggle ON
+    msg, _ = cb(1, _scene_state("Position_S0"), True)  # toggle ON
     assert msg.startswith("Wrote ")
     report = json.loads(next((tmp_path / "lineage_qc").glob("*.json")).read_text())
     assert {d["iou_source"] for d in report["instance_diagnostics"]} == {"proxy"}
@@ -4636,7 +4544,7 @@ def test_dv_verbose_reads_env_seed():
     import subprocess
     import sys
 
-    code = "import bfs2.ui.dashboard.app as a; print(a.dv_verbose())"
+    code = "import bfs2.ui.dashboard.context as a; print(a.dv_verbose())"
     env = {**os.environ, "BFS_DV_DEBUG": "1"}
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, check=True)
     assert out.stdout.strip() == "True"
@@ -4675,3 +4583,55 @@ def test_resolve_log_dir_under_project_root():
 @pytest.mark.unit
 def test_debug_sentinel_path_under_project_root():
     assert debug_sentinel_path("/tmp/proj") == Path("/tmp/proj") / ".dv_debug"
+
+
+@pytest.fixture
+def react_versions(monkeypatch):
+    """Stub Dash's React selector so no test changes the process-wide bundle."""
+    renderer = pytest.importorskip("dash._dash_renderer")
+    calls: list[str] = []
+    monkeypatch.delenv("REACT_VERSION", raising=False)
+    monkeypatch.setattr(renderer, "_available_react_versions", {"18.3.1", "19.0.1", "19.2.4", "18.2.0"})
+    monkeypatch.setattr(renderer, "_set_react_version", calls.append)
+    return renderer, calls
+
+
+@pytest.mark.unit
+def test_select_react_for_dmc_dmc2_keeps_dash_default(react_versions):
+    _, calls = react_versions
+    assert select_react_for_dmc("2.8.1") is None
+    assert calls == []
+
+
+@pytest.mark.unit
+def test_select_react_for_dmc_dmc3_switches_to_newest_react19(react_versions):
+    _, calls = react_versions
+    assert select_react_for_dmc("3.0.0") == "19.2.4"
+    assert calls == ["19.2.4"]
+
+
+@pytest.mark.unit
+def test_select_react_for_dmc_respects_react_version_env(react_versions, monkeypatch):
+    _, calls = react_versions
+    monkeypatch.setenv("REACT_VERSION", "19.2.4")
+    assert select_react_for_dmc("3.0.0") is None
+    assert calls == []
+
+
+@pytest.mark.unit
+def test_select_react_for_dmc_dash_without_react19_raises(react_versions, monkeypatch):
+    renderer, _ = react_versions
+    monkeypatch.setattr(renderer, "_available_react_versions", {"18.3.1", "18.2.0"})
+    with pytest.raises(RuntimeError, match="needs React 19"):
+        select_react_for_dmc("3.0.0")
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(not _HAS_DASH, reason="dash/dmc/ag-grid not installed (analytics extra)")
+def test_build_dash_app_selects_react19_for_dmc3(tmp_path, react_versions, monkeypatch):
+    import dash_mantine_components as dmc
+
+    _, calls = react_versions
+    monkeypatch.setattr(dmc, "__version__", "3.0.0")
+    build_dash_app(_make_untracked_store(tmp_path), DashboardConfig(project_root=str(tmp_path), session_id="s"))
+    assert calls == ["19.2.4"]
