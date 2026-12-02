@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 from unittest.mock import patch
@@ -777,3 +778,62 @@ def test_a_memory_file_write_survives_a_destination_briefly_held_open_on_windows
     recipes._atomic_write(target, "new")
     assert target.read_text(encoding="utf-8") == "new" and calls["n"] == 2
     assert not list(tmp_path.glob(".index.md.*.tmp")), "no temp file left behind"
+
+
+# ---------------------------------------------------------------- no host names in run ids or exports
+def test_a_run_id_carries_a_tag_of_the_host_not_its_name(store, monkeypatch):
+    monkeypatch.setattr(recipes.socket, "gethostname", lambda: "LAB-WS-0426")
+    run_id = store.new_run_id()
+    assert "LAB-WS-0426" not in run_id
+    assert run_id.split("-")[2] == recipes.host_tag("LAB-WS-0426") and len(recipes.host_tag()) == 8
+    assert "LAB-WS-0426" not in recipes.public_run_id(run_id)
+
+
+def test_public_run_id_replaces_an_old_host_name_with_its_tag():
+    tag = recipes.host_tag("LAB-WS-0426")
+    assert recipes.public_run_id("20261029-014346-LAB-WS-0426-6bfc") == f"20261029-014346-{tag}-6bfc"
+    assert recipes.public_run_id("not a run id") == "not a run id"
+    # A host named like a tag is hashed too: the machine part is never published as it is.
+    assert recipes.public_run_id("20261029-012139-deadbeef-242e") == (
+        f"20261029-012139-{recipes.host_tag('deadbeef')}-242e"
+    )
+    assert recipes.public_approver("me@ws1") == "me" and recipes.public_approver(None) is None
+
+
+def test_an_export_ships_no_host_name_and_still_counts_the_authors_runs_once(store, monkeypatch):
+    """Runs logged before the tag carry the host name: the export publishes their tagged ids, and the author's
+    machine, whose log still holds the old ids, does not count them a second time."""
+    old = iter(f"20261029-0143{i:02d}-LABWS0426-{i:04x}" for i in range(10))
+    monkeypatch.setattr(recipes.MemoryStore, "new_run_id", staticmethod(lambda: next(old)))
+    folder = store.export(_validated_url_recipe(store), "lumenoid-example")
+    text = (folder / "recipe.json").read_text(encoding="utf-8")
+    assert "LABWS0426" not in text and "ws1" not in text
+    shipped = json.loads(text)
+    assert shipped["approved_by"] == "me"
+    assert shipped["source_run"] == f"20261029-014300-{recipes.host_tag('LABWS0426')}-0000"
+    assert store.validation(store.shipped("lumenoid-example"))["n_runs_ok"] == 1
+
+
+def test_a_library_exported_before_the_tag_still_counts_the_authors_runs_once(store, monkeypatch):
+    """Its evidence_runs hold the raw, host-named ids: those match the author's log as they are."""
+    old = iter(f"20261029-0143{i:02d}-LABWS0426-{i:04x}" for i in range(10))
+    monkeypatch.setattr(recipes.MemoryStore, "new_run_id", staticmethod(lambda: next(old)))
+    recipe_id = _validated_url_recipe(store)
+    _run(store, recipe={"recipe_id": recipe_id, "modified_params": []})  # a run of the recipe, under its own id
+    folder = store.export(recipe_id, recipe_id)
+    descriptor = json.loads((folder / "recipe.json").read_text(encoding="utf-8"))
+    assert descriptor["validation"]["n_runs_ok"] == 2
+    descriptor["evidence_runs"] = sorted(r["run_id"] for r in store.runs())  # as an older export wrote them
+    (folder / "recipe.json").write_text(json.dumps(descriptor, indent=1) + "\n", encoding="utf-8")
+    assert store.validation(store.shipped(recipe_id))["n_runs_ok"] == 2, "the rerun was counted a second time"
+
+
+def test_no_shipped_recipe_names_a_host():
+    for path in sorted((Path(recipes.__file__).parent / "recipe_library").glob("*/recipe.json")):
+        shipped = json.loads(path.read_text(encoding="utf-8"))
+        assert "@" not in str(shipped.get("approved_by") or ""), path
+        for run_id in [shipped.get("source_run"), *(shipped.get("evidence_runs") or [])]:
+            if run_id:
+                assert re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{8}-[0-9a-f]{4}", run_id), (
+                    f"{path}: {run_id} holds a host name"
+                )

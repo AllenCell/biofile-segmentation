@@ -1020,10 +1020,10 @@ _RECIPE_KEY = "assistant_recipe_choice"
 
 
 def _approver() -> str:
+    """Who approved a recipe: the user name only. The host name used to be added, and exports shipped it."""
     import getpass
-    import socket
 
-    return f"{getpass.getuser()}@{socket.gethostname()}"
+    return getpass.getuser()
 
 
 def _render_recipes() -> None:

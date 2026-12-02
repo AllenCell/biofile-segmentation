@@ -5,9 +5,9 @@
  "revision": 1,
  "exported_at": "2026-10-29T07:04:57",
  "exported_from": "lattice_light_sheet_segmentation_and_tracking",
- "approved_by": "derekt@DT100426",
+ "approved_by": "derekt",
  "approved_at": "2026-10-29T07:04:43",
- "source_run": "20261029-014346-DT100426-6bfc",
+ "source_run": "20261029-014346-189f421c-6bfc",
  "fingerprint": {
   "file_type": "czi",
   "n_channels": 2,
@@ -61,7 +61,7 @@
   }
  },
  "evidence_runs": [
-  "20261029-014346-DT100426-6bfc"
+  "20261029-014346-189f421c-6bfc"
  ],
  "expected": {
   "qc": {
