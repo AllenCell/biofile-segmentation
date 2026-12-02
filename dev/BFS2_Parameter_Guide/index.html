@@ -339,7 +339,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#notes-claude-keeps">Notes Claude keeps</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#moving-memory-to-a-new-workstation">Moving memory to a new workstation</a>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#moving-memory-between-your-workstations">Moving memory between your workstations</a>
     </li>
         </ul>
     </li>
@@ -1382,6 +1382,8 @@
     <li class="toctree-l3"><a class="reference internal" href="../cli/#my-file-list-is-ignored">My file list is ignored</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../cli/#which-command-should-i-use">Which command should I use?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#membrane-boundary-annotation">Membrane boundary annotation</a>
     </li>
         </ul>
     </li>
@@ -3495,7 +3497,7 @@ missing, the run logs what is missing and tracks without the filter (no second p
 profile does not turn the bead filter on; the AICS61 recipe does, because that sample has beads.</p>
 <!-- BEGIN GENERATED PARAMS -->
 
-<p><em>Total parameters: <strong>814</strong> — io: 22, preprocessing: 93, denoise: 70, segment: 224, track: 107, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1</em></p>
+<p><em>Total parameters: <strong>828</strong> — io: 22, preprocessing: 93, denoise: 70, segment: 230, track: 115, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1</em></p>
 <h2 id="io-input-selection">I/O &amp; Input Selection<a class="headerlink" href="#io-input-selection" title="Permanent link">&para;</a></h2>
 <p><em>22 parameter(s) in stage <code>io</code>.</em></p>
 <table>
@@ -4461,7 +4463,7 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 </tbody>
 </table>
 <h2 id="segmentation-cellpose-4">Segmentation (Cellpose 4)<a class="headerlink" href="#segmentation-cellpose-4" title="Permanent link">&para;</a></h2>
-<p><em>224 parameter(s) in stage <code>segment</code>.</em></p>
+<p><em>230 parameter(s) in stage <code>segment</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -4967,9 +4969,24 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 <td>Include margin at top Z</td>
 </tr>
 <tr>
+<td><code>seg_roi_extend_dim_edges</code></td>
+<td><code>True</code></td>
+<td>Grow the detected ROI through dim but real tissue at the specimen's edges (added in #825). False gives the box ROI detection gave before #825, which reproduces runs made before it (the BFS paper's Figures 2-4).</td>
+</tr>
+<tr>
 <td><code>seg_gpu_roi</code></td>
 <td><code>True</code></td>
 <td>Use GPU for ROI detection</td>
+</tr>
+<tr>
+<td><code>seg_roi_timeout</code></td>
+<td><code>0</code></td>
+<td>ROI detection time budget in seconds, checked before each expensive stage (0 = no limit)</td>
+</tr>
+<tr>
+<td><code>seg_skip_roi_if_slow</code></td>
+<td><code>True</code></td>
+<td>Past seg_roi_timeout, skip the rest of ROI detection and segment the whole volume (else only warn)</td>
 </tr>
 <tr>
 <td><code>seg_save_roi_visualization</code></td>
@@ -5552,6 +5569,21 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 <td>Maximum fragment size (percent of parent) to merge</td>
 </tr>
 <tr>
+<td><code>seg_fix_plane_bleed</code></td>
+<td><code>false</code></td>
+<td>Give voxels Cellpose's 3-D flows carried into a neighbouring nucleus back to it, one z-plane at a time (segmentation/plane_bleed.fix_plane_bleed). A plane piece goes to the nucleus it mostly touches when it is small for its own label or a concave crescent pressed into a convex neighbour. Runs on nuclei before fragment merge and harmonization, with or without cells; refused by the out-of-core path.</td>
+</tr>
+<tr>
+<td><code>seg_mitotic_correction</code></td>
+<td><code>false</code></td>
+<td>Repair the nuclei masks of strongly anisotropic data (e.g. 2 um planes at 0.26 um pixels) before tracking (segmentation/mitotic_correction.py): join a mitotic figure's pieces, give flow-bleed plane pieces back (includes seg_fix_plane_bleed), join a nucleus cut into pieces, split two nuclei stacked in z, and re-cut boundaries along the nucleus's own curve. With seg_mitotic_correction_membrane_dir it also moves seams onto the membrane and splits labels holding two cells. Fitted on a mouse organoid; leave off for data that segments cleanly. CPU; needs the nuclei intensity volume; refused by the out-of-core path.</td>
+</tr>
+<tr>
+<td><code>seg_mitotic_correction_membrane_dir</code></td>
+<td><code>_(empty)_</code></td>
+<td>Folder of membrane-channel volumes (e.g. denoised CAAX) for seg_mitotic_correction, one per timepoint, named like the nuclei input with <em>C<nuclei_channel_index></em> replaced by <em>C<cyto_channel_index></em>. A relative folder is read from the nuclei input's own folder, so '.' is this run's own denoised membrane channel (denoise both channels). Blank = run only the steps that need no membrane.</td>
+</tr>
+<tr>
 <td><code>seg_merge_fragments</code></td>
 <td><code>false</code></td>
 <td>Merge over-segmented nucleus fragments back into their parent label before the mask is written, via segmentation/fragment_merge.merge_oversegmented_nuclei. Distinct from seg_fix_fragments_before/after, which repair plane-DISCONNECTED voxels inside one label: this joins SEPARATE labels that are pieces of one nucleus. Rule A catches a sliver beside a large parent, Rule B a mitotic ~50/50 split (sphericity-gated), Rule C a crosswise-sliced elongated mitotic figure (cross-contact, shape-agnostic -- the rule that fires on anaphase and telophase chromatin, where merging two halves of a dumbbell LOWERS sphericity and so Rule B cannot help).</td>
@@ -5594,7 +5626,7 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 </tbody>
 </table>
 <h2 id="tracking">Tracking<a class="headerlink" href="#tracking" title="Permanent link">&para;</a></h2>
-<p><em>107 parameter(s) in stage <code>track</code>.</em></p>
+<p><em>115 parameter(s) in stage <code>track</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -5693,6 +5725,26 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 <td><code>track_merge_split_min_own_median</code></td>
 <td><code>1.4</code></td>
 <td>A merged object is split only when its volume reaches this multiple of the merged track's OWN median volume over its whole life. A chronically large nucleus that dips for one frame clears the 1.6x-baseline test the moment it returns to its usual size, because the baseline measured the dip. On the AICS61 series that shape was every reviewer-confirmed false split (0.87-1.24x their own median, against 1.57-2.68x for every confirmed split). Lower it and those return; raise it past about 1.5 and real fusions start being refused. 0 disables the guard.</td>
+</tr>
+<tr>
+<td><code>track_merge_split_next_frame</code></td>
+<td><code>false</code></td>
+<td>When the previous frame cannot divide a planned merge (its nuclei are already fused there, or were cut short by an earlier split), divide it with the NEXT frame's two nuclei instead -- only if the merged object holds at least 0.9x their usual volumes together (volume conservation) and neither is itself oversized in that frame. Needs track_merge_split. On a 600-frame mouse organoid series it split 14 of 88 merges the previous frame could not: 12 two-nucleus merges and 2 newborn sisters still fused at birth, and refused every single-nucleus case.</td>
+</tr>
+<tr>
+<td><code>track_merge_split_backward</code></td>
+<td><code>false</code></td>
+<td>When a neighbour swells by a nucleus for up to 3 frames and then divides into its own size plus that nucleus, split the swollen frames backward from the frame it comes apart in, so a newborn daughter that fused into it keeps a mask of her own. Only when the swelling begins as a nucleus beside it divides. Needs track_merge_split. On the Liberali mouse organoid (v5 fine-tune + seg_mitotic_correction) it raised the gold divisions found T13-T272 from 20/26 with 8 false to 21/26 with 7 false, held out unchanged (14/15, 8 false).</td>
+</tr>
+<tr>
+<td><code>track_merge_split_clean_cut</code></td>
+<td><code>false</code></td>
+<td>After a merge split, give the plane pieces its cut leaves on the wrong side back to the nucleus they touch (the plane-bleed rule of seg_fix_plane_bleed, applied to the new pieces only). Needs track_merge_split; dense frames only.</td>
+</tr>
+<tr>
+<td><code>track_write_corrected_masks</code></td>
+<td><code>false</code></td>
+<td>Also write the segmentation masks AFTER the tracking corrections (bead removal, mitotic resplit, fragment merge and rejoin, merge splits), keeping segmentation label ids, to segmented/<segmentation folder>_corrected/<position>/<stem>_cp_masks.tif. The original Cellpose masks are never overwritten; point features or harmonization at the corrected folder to use them. Written only when a corrective pass runs.</td>
 </tr>
 <tr>
 <td><code>track_mitotic_resplit</code></td>
@@ -6078,6 +6130,26 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 <td><code>track_division_birth_order</code></td>
 <td><code>False</code></td>
 <td>Mitosis cleanup: a mother left with more than two daughters first loses the ones born while she was still alive (she did not divide into them), instead of keeping the two longest, which can keep one daughter from each of two events and break the real division</td>
+</tr>
+<tr>
+<td><code>track_sister_refusion_max_frames</code></td>
+<td><code>1</code></td>
+<td>Mitosis cleanup: a daughter of up to this many frames whose mask then fuses into its own sister was half of a mother cut in two by segmentation, so the division is removed. 1 tests one-frame daughters only; the Liberali mouse organoid's 8:1 sampling needs 10</td>
+</tr>
+<tr>
+<td><code>track_reclaim_stolen_daughters</code></td>
+<td><code>False</code></td>
+<td>Mitosis repair: when a neighbour that kept its own size took a dividing mother's second daughter, give the daughter back, so the mother divides and no daughter keeps her id</td>
+</tr>
+<tr>
+<td><code>track_merge_hidden_max_frames</code></td>
+<td><code>2</code></td>
+<td>Merge-hidden rejoin: a nucleus the segmentation fused into a neighbour for up to this many frames gets its own track back when it re-emerges. The Liberali mouse organoid needs 10</td>
+</tr>
+<tr>
+<td><code>track_merge_hidden_newborn_daughters</code></td>
+<td><code>False</code></td>
+<td>Merge-hidden rejoin: also give a newborn daughter that fused into a neighbour her own track back when the neighbour comes apart, so her mother's division is kept</td>
 </tr>
 <tr>
 <td><code>track_save_tracked_masks</code></td>

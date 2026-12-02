@@ -339,7 +339,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#notes-claude-keeps">Notes Claude keeps</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#moving-memory-to-a-new-workstation">Moving memory to a new workstation</a>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#moving-memory-between-your-workstations">Moving memory between your workstations</a>
     </li>
         </ul>
     </li>
@@ -1382,6 +1382,8 @@
     <li class="toctree-l3"><a class="reference internal" href="#my-file-list-is-ignored">My file list is ignored</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#which-command-should-i-use">Which command should I use?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#membrane-boundary-annotation">Membrane boundary annotation</a>
     </li>
         </ul>
     </li>
@@ -4357,7 +4359,8 @@ dataset (<code>s3://</code> inputs). The library in <code>bfs2/recipe_library/</
 </code></pre></div>
 <p>Guide authors also use <code>bfs recipes draft &lt;guide&gt; --uris s3://...</code> (start a draft from the
 guide's starter preset) and <code>bfs recipes export &lt;recipe&gt; --as-id &lt;guide&gt;</code> (ship a recipe
-they validated, with its evidence). Both write into the <code>bfs2/recipe_library</code> of the
+they validated, with its evidence; <code>--notes-from &lt;project&gt;</code> adds that project's notes to the
+guidance the assistant follows). Both write into the <code>bfs2/recipe_library</code> of the
 checkout that is imported. <code>bfs assistant_mcp --project &lt;folder&gt;</code> serves the Claude
 window's tools over stdio for a Claude Code session. See
 <a href="../claude-assistant/#recipes-shipped-with-bfs2">the Claude assistant</a>.</p>
@@ -4370,7 +4373,9 @@ for all projects, the recipes, the run logs they are validated by, and known-bad
 </code></pre></div>
 <p><code>merge</code> skips what is already there, keeps a file that differs from the bundle and names it,
 and replaces a recipe only with a newer state of the same recipe. A project's own notes stay in
-its folder. See <a href="../claude-assistant/#notes-claude-keeps">the Claude assistant</a>.</p>
+its folder. To keep one store in step across workstations instead, point <code>BFS_MEMORY_DIR</code> at a
+synced folder, a network share or a private git clone; see
+<a href="../claude-assistant/#moving-memory-between-your-workstations">Moving memory between your workstations</a>.</p>
 <h2 id="timelapse-interval-profiling-nd2-and-czi">Timelapse interval profiling (ND2 and CZI)<a class="headerlink" href="#timelapse-interval-profiling-nd2-and-czi" title="Permanent link">&para;</a></h2>
 <p>The interval a file reports in its metadata (ND2 <code>TimeLoop.dPeriod</code>, shown in the
 UI as the time interval; CZI <code>Interval/Increment</code>) is the interval the
@@ -4727,6 +4732,12 @@ See <a href="../pipeline-tuning/">Pipeline tuning</a>.</p>
 </tr>
 </tbody>
 </table>
+<h3 id="membrane-boundary-annotation">Membrane boundary annotation<a class="headerlink" href="#membrane-boundary-annotation" title="Permanent link">&para;</a></h3>
+<p><code>bfs review-membranes manifest.json --annotations-file ANNOTATE_PERIMETERS.csv</code>
+opens a shared raw/restored membrane-point review in napari. Use <code>--validate</code>
+to verify crops and initialize the sheet without Qt. See
+<a href="../membrane-boundary-review/">the membrane review guide</a> for the portable package
+format, tutorial example, keyboard navigation and atomic CSV saving.</p>
               
             </div>
           </div><footer>

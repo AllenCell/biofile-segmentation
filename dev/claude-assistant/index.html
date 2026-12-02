@@ -339,7 +339,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#notes-claude-keeps">Notes Claude keeps</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#moving-memory-to-a-new-workstation">Moving memory to a new workstation</a>
+    <li class="toctree-l3"><a class="reference internal" href="#moving-memory-between-your-workstations">Moving memory between your workstations</a>
     </li>
         </ul>
     </li>
@@ -1382,6 +1382,8 @@
     <li class="toctree-l3"><a class="reference internal" href="../cli/#my-file-list-is-ignored">My file list is ignored</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../cli/#which-command-should-i-use">Which command should I use?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#membrane-boundary-annotation">Membrane boundary annotation</a>
     </li>
         </ul>
     </li>
@@ -3689,8 +3691,9 @@ sets processing settings only.</p>
 <p>The Postprocess stage converts through per-position folders, which is how BFS2 lays out
 its outputs. Folders of loose files and timepoint-combined stores get no <code>bfs</code> block yet.</p>
 <p>The store is a folder of plain files, <code>~/.bfs/memory</code> by default. Set <code>BFS_MEMORY_DIR</code>
-to a network share (or a git working copy, for an audit trail) to share recipes between
-workstations and users:</p>
+to a network share to share recipes between workstations and users, or to a private git
+clone for a history of them (see
+<a href="#moving-memory-between-your-workstations">Moving memory between your workstations</a>):</p>
 <ul>
 <li><code>config.json</code>: match tolerances and QC thresholds. The only threshold by default is
   at least one object per mask, as a placeholder: set yours.</li>
@@ -3704,7 +3707,7 @@ workstations and users:</p>
 <p>Files are replaced atomically, notes and known-bad entries are only appended, and run counts are
 derived from the run logs, so two workstations logging runs at once cannot overwrite each other's
 counts. To move the store instead of sharing it, see
-<a href="#moving-memory-to-a-new-workstation">Moving memory to a new workstation</a>.</p>
+<a href="#moving-memory-between-your-workstations">Moving memory between your workstations</a>.</p>
 <h3 id="recipes-shipped-with-bfs2">Recipes shipped with BFS2<a class="headerlink" href="#recipes-shipped-with-bfs2" title="Permanent link">&para;</a></h3>
 <p>The <a href="../workflows/training/">training guides</a> come with <strong>shipped recipes</strong> in
 <code>bfs2/recipe_library/&lt;id&gt;/</code>, one per guide, each bound to the guide's example dataset:</p>
@@ -3712,12 +3715,22 @@ counts. To move the store instead of sharing it, see
 <li><code>params.csv</code>: the processing settings;</li>
 <li><code>example_params.csv</code>: the example dataset's own settings (channels, calibration, crops);</li>
 <li><code>file_list.csv</code>: its inputs, as <code>s3://</code> or <code>https://</code> URLs;</li>
-<li><code>recipe.json</code>: status, revision, the dataset, the guide, and the evidence its author
-  recorded (validation counts, the QC of the run it came from, the environment).</li>
+<li><code>recipe.json</code>: status, revision, the dataset, the guide, the evidence its author
+  recorded (validation counts, the QC of the run it came from, the environment), and its
+  <strong>guidance</strong>: what the author learned running the example, reviewed before it shipped.</li>
 </ul>
 <p>A shipped recipe is found, applied and counted like your own, and is read-only: you
 cannot validate or retire it. A <em>draft</em> holds a guide's starter settings and has not been
-run to a validated result yet; treat it like a candidate. To run a guide's example:</p>
+run to a validated result yet; treat it like a candidate. A draft has no data fingerprint,
+so <code>bfs_find_recipe</code> never lists it; the recipe list sent with each message names it
+instead.</p>
+<p>The guidance reaches Claude wherever the recipe does. Once your parameters came from a
+shipped recipe (<code>recipe_id</code>), every message carries a <code>Guidance for &lt;recipe&gt;</code> block after
+your notes, capped at about 3,000 characters apart from the notes' own limit;
+<code>bfs_find_recipe</code> and <code>bfs_get_recipe</code> return it too. Claude follows it like your notes and
+tells you where your data differs from what it assumes. Guidance comes only from the shipped
+library, never from anyone's personal notes: a recipe of your own carries none, even one
+edited to hold some. To run a guide's example:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>list
 <a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>check<span class="w"> </span>40x-spinning-disk-seg-track<span class="w">     </span><span class="c1"># can this machine read its inputs?</span>
 <a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>40x-spinning-disk-seg-track<span class="w"> </span>my-40x
@@ -3728,8 +3741,12 @@ in the environment; BFS2 reads <code>s3://</code> anonymously when none are set.
 <p>A guide's author makes its shipped recipe on the workstation with the example data, using
 the <code>/author-recipe</code> command in <code>.claude/commands/</code>: run the example headless through the
 assistant's tools, validate the result in the Claude window, then
-<code>bfs recipes export &lt;your recipe&gt; --as-id &lt;guide&gt;</code>. Export refuses a recipe whose file list
-or settings name a path on the author's machine.</p>
+<code>bfs recipes export &lt;your recipe&gt; --as-id &lt;guide&gt; --notes-from &lt;project&gt;</code>. Export refuses a
+recipe whose file list or settings name a path on the author's machine. <code>--notes-from</code> adds
+that project's notes to the guidance (the notes for all projects never ship) and keeps the
+previous revision's entries, so hand edits survive a re-export. An entry over 500
+characters or naming a local path stops the export. The author reviews the guidance in the
+<code>recipe.json</code> diff and removes personal preferences before committing it.</p>
 <p><code>bfs assistant_mcp --project &lt;folder&gt;</code> serves the Claude window's tools over stdio, so a
 Claude Code session can use them too:
 <code>claude mcp add bfs -- bfs assistant_mcp --project /path/to/project</code>.</p>
@@ -3774,7 +3791,7 @@ out (the message says how many), so delete notes that no longer apply.</p>
 <tr>
 <td>All projects</td>
 <td><code>assistant_notes.jsonl</code> in the memory store (<code>BFS_MEMORY_DIR</code>, default <code>~/.bfs/memory</code>)</td>
-<td>an export, or a shared <code>BFS_MEMORY_DIR</code> (below)</td>
+<td>an export, a shared <code>BFS_MEMORY_DIR</code>, or a private git clone (below)</td>
 </tr>
 </tbody>
 </table>
@@ -3782,7 +3799,12 @@ out (the message says how many), so delete notes that no longer apply.</p>
 moves everything Claude learned that is not tied to one project. Claude Code's own memory and
 <code>CLAUDE.md</code> files are switched off for the assistant: BFS2's notes are the only memory it
 carries between sessions, so nothing is left behind in a per-machine folder.</p>
-<h3 id="moving-memory-to-a-new-workstation">Moving memory to a new workstation<a class="headerlink" href="#moving-memory-to-a-new-workstation" title="Permanent link">&para;</a></h3>
+<h3 id="moving-memory-between-your-workstations">Moving memory between your workstations<a class="headerlink" href="#moving-memory-between-your-workstations" title="Permanent link">&para;</a></h3>
+<p>The memory store is yours: your notes, your recipes and the run logs behind them. It is how
+what Claude learned follows <em>you</em> to another workstation, and a backup of it. It is not how a
+workflow reaches other people: for that, export a validated recipe into BFS2's library (see
+<a href="#recipes-shipped-with-bfs2">Recipes shipped with BFS2</a>). <code>bfs memory where</code> prints where the
+store is and what it holds. There are three ways to move it:</p>
 <ul>
 <li><strong>Export and merge.</strong> In the Claude window, open <em>Notes Claude keeps</em>, press <strong>Export memory</strong>
   and <strong>Download memory export</strong> (one <code>.zip</code>). On the new workstation, choose the file under
@@ -3801,10 +3823,37 @@ carries between sessions, so nothing is left behind in a per-machine folder.</p>
   If OneDrive does report a conflict, it keeps a second copy of the file named after the
   workstation: copy that file's lines onto the end of <code>assistant_notes.jsonl</code> (a note whose
   text is already there is listed once) and delete the copy.</li>
-<li><strong>This project's notes</strong> are in the project folder and need nothing extra. A project's
-  conversation does not move: Claude Code keeps it on the workstation that ran it, so the first
-  message on another workstation starts a new conversation, with every note.</li>
+<li><strong>A private git repository</strong>, for history as well as a backup. Clone it on each workstation
+  and set <code>BFS_MEMORY_DIR</code> to the clone. BFS2 never commits, pulls or pushes: pull before you
+  start BFS2, and commit and push when you are done. Add two files to the repository once:</li>
 </ul>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a># .gitattributes
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>*.jsonl merge=union
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a># .gitignore
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>index.md
+</code></pre></div>
+<p>The notes and known-bad files are only ever appended to, so a union merge keeps the lines
+  both workstations added, and a deletion marker applies wherever the merge puts it.
+  <code>index.md</code> is regenerated on every recipe change and nothing reads it, so tracking it would
+  conflict on every merge. Run logs are named after the workstation that wrote them and never
+  collide. A recipe changed on both workstations (validated on one, retired on the other) is a
+  real conflict: keep the version you mean. Keep the repository <strong>private</strong>: notes and run
+  logs name your datasets, folders and file lists (they never hold image data). Do not put the
+  clone in a synced folder too: OneDrive's conflict copies are files git knows nothing about.
+- <strong>This project's notes</strong> are in the project folder and need nothing extra. A project's
+  conversation does not move: Claude Code keeps it on the workstation that ran it, so the first
+  message on another workstation starts a new conversation, with every note.</p>
+<p>To set <code>BFS_MEMORY_DIR</code>, close BFS2, set the variable, and start BFS2 again from the Start
+menu or a <strong>new</strong> terminal. A terminal that was already open keeps the old value, and so do
+BFS2 and any <code>bfs memory</code> command started from it:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="n">setx</span> <span class="n">BFS_MEMORY_DIR</span> <span class="s2">"C:\Users\&lt;you&gt;\OneDrive\bfs-memory"</span>   <span class="c"># Windows, for your account</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="nb">echo</span><span class="w"> </span><span class="s1">'export BFS_MEMORY_DIR=~/bfs-memory'</span><span class="w"> </span>&gt;&gt;<span class="w"> </span>~/.bashrc<span class="w">   </span><span class="c1"># Linux</span>
+</code></pre></div>
+<p>A new <code>BFS_MEMORY_DIR</code> starts empty. To carry over the memory you already have, run
+<code>bfs memory export</code> before you change it and <code>bfs memory merge</code> after, in a new terminal
+(<code>bfs memory where</code> shows which store it will use).</p>
 <h2 id="report-a-problem">Report a problem<a class="headerlink" href="#report-a-problem" title="Permanent link">&para;</a></h2>
 <p>In the Claude window, open <em>Report a problem</em>, describe what went wrong and press
 <strong>Create report</strong>. BFS2 writes one zip under <code>.bfs_assistant/reports/</code> with your
@@ -3851,7 +3900,7 @@ the batch-norm recast (Preprocess page, <em>Optimize contrast</em>; Claude repor
 </tr>
 <tr>
 <td><code>BFS_MEMORY_DIR</code></td>
-<td>Where notes for all projects, recipes and run logs are kept (default <code>~/.bfs/memory</code>); point it at a synced folder or share to share them between workstations</td>
+<td>Where notes for all projects, recipes and run logs are kept (default <code>~/.bfs/memory</code>); point it at a synced folder, a share or a private git clone to move them between workstations (<a href="#moving-memory-between-your-workstations">how</a>)</td>
 </tr>
 <tr>
 <td><code>ANTHROPIC_API_KEY</code></td>
