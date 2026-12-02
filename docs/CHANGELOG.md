@@ -5,6 +5,19 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.37.2](https://github.com/AllenCell/biofile-segmentation/compare/v2.37.1...v2.37.2) (2026-10-10)
+
+
+### Fixed
+
+* **segmentation:** segment jobs survive leaving the page, use both GPUs for one file, and keep dim tissue edges in the ROI ([#825](https://github.com/AllenCell/biofile-segmentation/issues/825)) ([117f1e9](https://github.com/AllenCell/biofile-segmentation/commit/117f1e9c0d44a6a0a3fdeda56d7dd845f1d974a8))
+* **ui:** native Browse dialogs that start in the project folders, and pages that fill a maximized window ([#823](https://github.com/AllenCell/biofile-segmentation/issues/823)) ([020c13f](https://github.com/AllenCell/biofile-segmentation/commit/020c13f905c466faf2207e15b6955518464853a0))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([287712d](https://github.com/AllenCell/biofile-segmentation/commit/287712db147562b55d833a9e1e1a6546ac98c163))
+
 ## [2.37.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.37.0...v2.37.1) (2026-10-09)
 
 
