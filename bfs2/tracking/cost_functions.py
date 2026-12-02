@@ -1504,6 +1504,22 @@ def solve_assignment(
     return matched_prev, matched_curr, row_to_curr
 
 
+def _leave_tracks(nucleus, tracks_dict: dict, linked_to) -> None:
+    """Take ``nucleus`` off its mother's track ``linked_to`` and off the track its id names, before it moves.
+
+    The two are one track except after a refused swap: swap_if_better moves the mother's match to a
+    fresh track before the plausibility gate, so when the gate fails the mother's row still names a
+    match that has already left her track. A track left empty is deleted.
+    """
+    for tid in (linked_to, nucleus.track_id):
+        track = tracks_dict.get(tid)
+        if track is None:
+            continue
+        track[:] = [m for m in track if m is not nucleus]
+        if not track:
+            del tracks_dict[tid]
+
+
 def swap_if_better(
     cost_matrix: np.ndarray,
     prev_nuclei: list,
@@ -1764,10 +1780,7 @@ def swap_if_better(
             )
             # FIX: First child also needs new track_id (currently has parent's)
             # Remove first child from parent's track
-            try:
-                tracks_dict[parent_prev.track_id].remove(old_curr_n)
-            except (ValueError, KeyError):
-                pass
+            _leave_tracks(old_curr_n, tracks_dict, parent_prev.track_id)
 
             # Give first child new track ID with parent linkage
             old_curr_n.track_id = next_track_id
@@ -1815,10 +1828,7 @@ def swap_if_better(
             old_curr_n = curr_nuclei[old_curr_idx]
 
             # Remove from original track
-            try:
-                tracks_dict[prev_nuclei[best_row].track_id].remove(old_curr_n)
-            except (ValueError, KeyError):
-                logger.debug(f"Warning: Could not remove nucleus from track {prev_nuclei[best_row].track_id}")
+            _leave_tracks(old_curr_n, tracks_dict, prev_nuclei[best_row].track_id)
 
             # Give it a fresh track ID (no parent linkage - starts new track)
             old_curr_n.track_id = next_track_id
