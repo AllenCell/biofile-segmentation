@@ -15,7 +15,7 @@ import pytest
 pytest.importorskip("streamlit")
 from streamlit.testing.v1 import AppTest
 
-from bfs2.config.params_io import ensure_default_params, migrate_params_csv, update_params_in_csv
+from bfs2.config.params_io import ensure_default_params, load_params_csv, migrate_params_csv, update_params_in_csv
 from bfs2.ui.streamlit_app import state
 
 pytestmark = pytest.mark.integration
@@ -130,3 +130,78 @@ def test_a_fresh_install_opens_on_the_default_project_without_writing(workspace)
     assert at.session_state["project_root"] == str(base / "project")
     assert at.text_input(key="sidebar_project_root").value == str(base / "project")
     assert _csvs(base) == set() and not (base / "project").exists()
+
+
+# ---------------------------------------------------------------- a parameters file from another project
+#: What the lattice CSV that exposed this carried: the stages last run in ITS project.
+_OTHER_PROJECTS_STAGES = "load_data,preprocess,preprocessing,segmentation,features"
+
+
+def _other_projects_csv(base: Path) -> Path:
+    """A parameters file last used by another project: it names that project and the stages run there."""
+    csv = base / "elsewhere" / "configs" / "processing_parameters.csv"
+    ensure_default_params(csv)
+    update_params_in_csv(
+        csv, {"project_root": str(base / "elsewhere"), "stages_completed": _OTHER_PROJECTS_STAGES, "tp_range": "3-7"}
+    )
+    return csv
+
+
+def _checked(at: AppTest) -> set[str]:
+    """The pages the sidebar shows as done."""
+    return {
+        button.key.removeprefix("nav_")
+        for button in at.button
+        if button.key.startswith("nav_") and button.proto.icon == ":material/check_circle:"
+    }
+
+
+@pytest.mark.parametrize(
+    ("outputs", "done", "row"),
+    [
+        ((), set(), ""),
+        (("preprocessed/s_S0/s_C0_T0001.tif",), {"load_data", "preprocessing"}, "preprocessing,load_data"),
+    ],
+    ids=["no-outputs", "preprocessed"],
+)
+def test_importing_another_projects_parameters_marks_only_the_stages_this_project_has_run(
+    workspace, outputs, done, row
+):
+    """The import copied the other project's stages_completed row, and the widget sync put it in the session."""
+    base, last = workspace
+    project = _project(base / "projA", None)
+    for output in outputs:
+        (project / output).parent.mkdir(parents=True, exist_ok=True)
+        (project / output).write_bytes(b"")
+    at = _open(last, project)
+    assert _checked(at) == done
+
+    upload = ("processing_parameters.csv", _other_projects_csv(base).read_bytes(), "text/csv")
+    at.file_uploader(key="sidebar_csv_uploader").set_value(upload).run()
+    assert not at.exception, at.exception
+
+    assert _checked(at) == done
+    saved = load_params_csv(project / "configs" / "processing_parameters.csv")
+    assert saved["stages_completed"] == row, "the project's CSV kept the other project's stages"
+    assert saved["tp_range"] == "3-7", "the settings themselves must still be imported"
+    assert saved["project_root"] == str(project), "the project's CSV kept the other project's root"
+    assert at.session_state["params"]["project_root"] == str(project)
+    at.session_state["current_page"] = "tracking"
+    at.run()
+    assert not at.exception, at.exception
+    assert not [box.value for box in at.success if "Segmentation complete" in box.value]
+
+
+def test_debug_auto_load_of_another_projects_parameters_marks_no_stage(workspace):
+    base, last = workspace
+    project = _project(base / "projA", None)
+    csv = project / "configs" / "processing_parameters.csv"
+    ensure_default_params(csv)
+    update_params_in_csv(
+        csv,
+        {"debug_mode": "True", "debug_auto_reload": "True", "debug_params_csv_path": str(_other_projects_csv(base))},
+    )
+    at = _open(last, project)
+    assert at.session_state["_debug_auto_loaded"], "the debug auto-load did not run"
+    assert at.session_state["params"]["tp_range"] == "3-7"
+    assert _checked(at) == set()

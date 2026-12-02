@@ -33,6 +33,7 @@ from bfs2.config.voxel_sampling import (
 from bfs2.io.formats import (
     DIRECTORY_EXTENSIONS,
     SUPPORTED_EXTENSIONS,
+    detect_file_type,
     missing_plugin_hint,
 )
 from bfs2.io.metadata_extractor import get_zarr_parent_if_resolution_level, is_zarr_directory
@@ -817,7 +818,7 @@ def get_cached_metadata(
     if not BIOIO_AVAILABLE:
         return None
     try:
-        from bfs2.io.metadata_extractor import bioimage_channel_names
+        from bfs2.io.metadata_extractor import bioimage_channel_names, ngff_time_interval_ms
         from bfs2.io.remote_file_utils import get_bioimage_kwargs
 
         remote_kwargs = get_bioimage_kwargs(file_path)
@@ -851,6 +852,11 @@ def get_cached_metadata(
                 meta["voxel_size_z_um"] = pps.Z
             if pps.X and pps.Z:
                 meta["anisotropy_ratio"] = pps.Z / pps.X
+        if detect_file_type(file_path) in ("ome_zarr", "zarr"):
+            # The rule extract_metadata (and so Claude) applies, so the interval widget agrees.
+            meta["time_interval_ms"] = ngff_time_interval_ms(
+                getattr(reader.metadata, "attributes", None), reader.current_scene_index
+            )
         return meta
     except Exception as e:
         print(f"Could not read metadata: {e}")

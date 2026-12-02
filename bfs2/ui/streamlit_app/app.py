@@ -199,6 +199,10 @@ def _import_params_csv(df, configs_path: Path, params_path: Path) -> bool:
     save_csv_func(params_path, df.to_dict(orient="records"))
     load_params_csv(str(params_path))
     set_state("params_csv_path", str(params_path))
+    # Its stages_completed and project_root rows describe the project it came from, not this one:
+    # this project's outputs decide what ran, and its folder is the root, as open_project stamps it.
+    restore_completed_stages_from_disk(configs_path.parent)
+    set_param("project_root", str(configs_path.parent), save=True)
     return True
 
 

@@ -162,6 +162,8 @@ def test_a_chosen_parameters_csv_becomes_the_projects(monkeypatch, tmp_path: Pat
     )
     monkeypatch.setattr(app, "load_params_csv", lambda path: saved.update(loaded=path))
     monkeypatch.setattr(app, "set_state", lambda key, value: saved.update({key: value}))
+    monkeypatch.setattr(app, "restore_completed_stages_from_disk", lambda root: saved.update(restored=root))
+    monkeypatch.setattr(app, "set_param", lambda name, value, save=True: saved.update({f"param_{name}": value}))
     configs = tmp_path / "configs"
 
     ok = app._import_params_csv(pd.DataFrame({"Parameter": ["tp_range"], "Value": ["1-4"]}), configs, configs / "p.csv")
@@ -169,6 +171,8 @@ def test_a_chosen_parameters_csv_becomes_the_projects(monkeypatch, tmp_path: Pat
     assert ok and configs.is_dir()
     assert saved["path"] == configs / "p.csv" and saved["loaded"] == str(configs / "p.csv")
     assert saved["rows"] == [{"Parameter": "tp_range", "Value": "1-4"}]
+    assert saved["restored"] == tmp_path, "the completed stages must come from this project's outputs"
+    assert saved["param_project_root"] == str(tmp_path), "the imported file's project_root names another project"
 
 
 @pytest.mark.unit

@@ -6,9 +6,11 @@ Extracts voxel sizes, dimensions, channel names, etc.
 from __future__ import annotations
 
 import logging
+import math
 import os
 import re
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -150,6 +152,58 @@ def get_zarr_parent_if_resolution_level(path: str) -> str:
         print(f"Warning: Could not check for OME-Zarr parent: {e}")
 
     return path
+
+
+# Prefix of multiscales[].metadata.method in every store bfs2.postprocessing.omezarr_converter writes
+_BFS_OMEZARR_WRITER = "bfs2.postprocessing.omezarr_converter"
+
+
+def ngff_time_interval_ms(attrs: Any, scene_index: int = 0) -> float | None:
+    """Frame interval in ms from an OME-Zarr group's NGFF attributes, or ``None``.
+
+    Reads the level-0 scale of the axis whose ``type`` is ``"time"`` (NGFF fixes
+    neither its position nor its name), times the multiscale-level scale NGFF
+    applies after it, and converts the axis ``unit`` to milliseconds. NGFF 0.5
+    nests ``multiscales`` under ``"ome"``, 0.4 keeps it at the top level;
+    ``scene_index`` picks the entry, as bioio-ome-zarr does for scenes.
+
+    ``None`` when there is no time axis, its unit is missing or unrecognised
+    (NGFF has no default unit, so assuming seconds would fabricate a cadence),
+    or the store is one of BFS's own and its scale is the identity 1.0: BFS's
+    converter writes exactly that, unit "second", whatever the real interval
+    was. Another writer's 1.0 with a unit is taken as declared (1 min/frame is
+    a real cadence).
+    """
+    from bfs2.io.tiff_folder import _TIME_UNIT_TO_MS
+
+    if not isinstance(attrs, Mapping):
+        return None
+    ome = attrs.get("ome")
+    multiscales = (ome.get("multiscales") if isinstance(ome, Mapping) else None) or attrs.get("multiscales")
+    try:
+        multiscale = multiscales[scene_index]
+        axes = list(multiscale["axes"])
+        t_axis = next(i for i, ax in enumerate(axes) if isinstance(ax, Mapping) and ax.get("type") == "time")
+        ms_per_unit = _TIME_UNIT_TO_MS.get(str(axes[t_axis].get("unit") or "").strip().lower())
+        interval = 1.0
+        # NGFF requires a scale on every dataset; only the multiscale-level one is optional
+        for transforms, default in (
+            (multiscale["datasets"][0].get("coordinateTransformations"), None),
+            (multiscale.get("coordinateTransformations"), [1.0] * len(axes)),
+        ):
+            scale = next((t["scale"] for t in transforms or () if t.get("type") == "scale"), default)
+            if scale is None or len(scale) != len(axes):
+                return None
+            interval *= float(scale[t_axis])
+        writer = str((multiscale.get("metadata") or {}).get("method", ""))
+    except (AttributeError, IndexError, KeyError, StopIteration, TypeError, ValueError):
+        return None
+    if interval == 1.0 and writer.startswith(_BFS_OMEZARR_WRITER):
+        logger.debug("OME-Zarr time scale 1.0 is BFS's converter placeholder, not a measured interval")
+        return None
+    if ms_per_unit is None or not math.isfinite(interval) or interval <= 0:
+        return None
+    return interval * ms_per_unit
 
 
 @dataclass
@@ -430,14 +484,18 @@ def extract_metadata(
     # Extract microscope info
     microscope_info = _extract_microscope_info(bio, file_type)
 
-    # Time interval — bioio does not surface it, so read the TIFF tags
-    # directly (OME-XML TimeIncrement / ImageJ finterval). Tracking converts
-    # this to minutes-per-frame; without it every frame is assumed 1 min apart.
+    # Time interval — bioio does not surface it for TIFFs, so read the tags
+    # directly (OME-XML TimeIncrement / ImageJ finterval). For OME-Zarr,
+    # bioio's time_interval is the raw scale with its unit dropped, so read the
+    # time axis from the NGFF attributes. Tracking converts this to
+    # minutes-per-frame; without it every frame is assumed 1 min apart.
     time_interval_ms: float | None = None
     if local_tiff is not None:
         from bfs2.io.tiff_folder import read_tiff_time_interval_ms
 
         time_interval_ms = read_tiff_time_interval_ms(local_tiff)
+    elif file_type in ("ome_zarr", "zarr"):
+        time_interval_ms = ngff_time_interval_ms(getattr(bio.metadata, "attributes", None), bio.current_scene_index)
 
     return ImageMetadata(
         voxel_size_x_um=voxel_sizes["x"],
