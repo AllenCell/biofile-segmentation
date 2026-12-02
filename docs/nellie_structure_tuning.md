@@ -94,7 +94,7 @@ Do these first:
    - Try `Fixed Offset Corrected`, `Label Free`, or denoised variants depending on which image best isolates the structure.
 2. Pick the correct structure channel(s).
    - `seg_structure_channels` selects one or more fluorescence channels; each selected channel gets its own masks (`<scene>_C<ch>_T<tp>_...`). Use the channel that actually contains the target structure.
-   - Masks are written per input and engine, `segmented/<input folder>_<engine>/<scene>/`, so Nellie and MegaSeg (`seg_structure_model`) runs on different inputs sit side by side instead of overwriting each other.
+   - Masks are written per input and engine, `segmented/<input folder>_<engine>/<scene>/`, so Nellie, MegaSeg and SubCellSeg (`seg_structure_model`) runs on different inputs sit side by side instead of overwriting each other.
 3. Verify voxel sizes.
    - `voxel_xy_um` and `voxel_z_um` must be correct. Nellie uses physical radii in um, not raw pixels.
 4. Tune `organelle` labels before `branch` labels.

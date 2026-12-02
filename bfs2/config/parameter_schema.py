@@ -401,9 +401,9 @@ class SegmentationParameters:
     From: run_cellpose_custom_model...v18Final.py
     """
 
-    # ===== Structure Segmentation (Nellie / MegaSeg) =====
+    # ===== Structure Segmentation (Nellie / MegaSeg / SubCellSeg) =====
     seg_structure_enable: bool = False
-    # Engine selector: "nellie" (Frangi/organelle) or "megaseg" (CytoDL semantic).
+    # Engine selector: "nellie" (Frangi/organelle), "megaseg" (CytoDL semantic) or "subcellseg" (SubCellSeg semantic).
     seg_structure_model: str = "nellie"
     # MegaSeg (CytoDL DynUNet) structure segmentation
     megaseg_model_path: str = "models/megaseg"
@@ -411,6 +411,11 @@ class SegmentationParameters:
     megaseg_overlap: float = 0.25
     megaseg_sw_batch_size: int = 1
     megaseg_roi_size: str = ""
+    # SubCellSeg (fixed DynUNet, released weights) structure segmentation
+    subcellseg_model_path: str = "models/subcellseg"
+    subcellseg_threshold: float = 0.5
+    subcellseg_overlap: float = 0.3
+    subcellseg_sw_batch_size: int = 4
     seg_structure_channels: str = ""
     nellie_track: bool = False
     nellie_features: bool = False

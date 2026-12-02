@@ -13,7 +13,7 @@
 
 ## Key Features
 
-- **Advanced Segmentation from Organelle to Tissue Scales**: Cellpose 4 with TensorRT acceleration for nuclei/cell segmentation, translation-equivariant tiling on by default (`seg_tile_grid=anchored`), and Nellie (discrete instance mask) or MegaSeg (semantic binary mask) for 2D/3D structure segmentation, feature extractions, classification, and capable of tracking discrete organelles over timelapses
+- **Advanced Segmentation from Organelle to Tissue Scales**: Cellpose 4 with TensorRT acceleration for nuclei/cell segmentation, translation-equivariant tiling on by default (`seg_tile_grid=anchored`), and Nellie (discrete instance mask), MegaSeg or SubCellSeg (semantic binary mask) for 2D/3D structure segmentation, feature extractions, classification, and capable of tracking discrete organelles over timelapses
 - **Claude Assistant in the GUI**: describe your data in plain language and Claude, run through your local Claude Code, inspects your data through BFS2's own tools, sets up each page with reasons and evidence, tests settings on a subset and runs the pipeline by pressing the app's own buttons while you watch. Every run is logged to memory so Claude reuses what worked, shipped recipes carry their authors' reviewed guidance, `bfs memory export/merge` moves that memory between workstations, and every change can be undone ([setup](docs/claude-assistant.md))
 - **Label-Free Prediction**: Brightfield-to-fluorescence virtual staining using CytoDL DynUNet models with PyTorch and TensorRT backends
 - **Intelligent Denoising**: Cellpose 3 denoising in an isolated environment, with denoise normalisation matched across projects so plates denoised separately stay comparable
@@ -292,8 +292,9 @@ The installer uses `uv` which automatically downloads and manages Python version
 - Multi-colony (multi-ROI) support
 - Dual-GPU support with per-stage device selection
 
-**Structure Segmentation (Nellie, MegaSeg)**
-- Runs alongside Cellpose nuclei/cell segmentation (not instead of); engine chosen by `seg_structure_model` (`nellie` or `megaseg`)
+**Structure Segmentation (Nellie, MegaSeg, SubCellSeg)**
+- Runs alongside Cellpose nuclei/cell segmentation (not instead of); engine chosen by `seg_structure_model` (`nellie`, `megaseg` or `subcellseg`)
+- [SubCellSeg](https://github.com/AllenCell/SubCellSeg), MegaSeg's successor, is one 3D model trained on 13 tagged structures; its released weights download into `subcellseg_model_path` on first use, and with `seg_structure_debris_filter` set to `none` its masks match `subcellseg predict` (paper inference settings); the default `cell` filter drops predicted objects that touch no cell
 - Masks are written per input and engine (`segmented/<input>_<engine>/`), and features include a per-structure-object table
 - Optional organelle and branch tracking over time (`seg_nellie_track`)
 - Multi-scale Frangi filtering for organelle detection

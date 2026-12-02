@@ -6466,13 +6466,18 @@ class BFS2CLI:
                         channel=channel,
                         output_dir=scene_output_dir,
                         seg_structure_enable=seg_structure_enable and structure_file is not None,
-                        seg_structure_model=cast("Literal['nellie', 'megaseg']", seg_structure_model),
+                        seg_structure_model=cast("Literal['nellie', 'megaseg', 'subcellseg']", seg_structure_model),
                         megaseg_model_path=optional_param("megaseg_model_path", default="models/megaseg")
                         or "models/megaseg",
                         megaseg_threshold=optional_param_float("megaseg_threshold", default=0.5) or 0.5,
                         megaseg_overlap=optional_param_float("megaseg_overlap", default=0.25) or 0.25,
                         megaseg_sw_batch_size=optional_param_int("megaseg_sw_batch_size", default=1) or 1,
                         megaseg_roi_size=optional_param("megaseg_roi_size", default="", allow_empty=True) or "",
+                        subcellseg_model_path=optional_param("subcellseg_model_path", default="models/subcellseg")
+                        or "models/subcellseg",
+                        subcellseg_threshold=optional_param_float("subcellseg_threshold", default=0.5) or 0.0,
+                        subcellseg_overlap=optional_param_float("subcellseg_overlap", default=0.3) or 0.0,
+                        subcellseg_sw_batch_size=optional_param_int("subcellseg_sw_batch_size", default=4) or 4,
                         nellie_track=optional_param_bool("seg_nellie_track", default=False),
                         nellie_features=optional_param_bool("seg_nellie_features", default=False),
                         nellie_device=cast(
@@ -6849,7 +6854,7 @@ class BFS2CLI:
                     return False
                 print(f"  Segmentation complete: {processed_count}/{len(work_items)} timepoints")
 
-                # ---- Structure segmentation (Nellie / MegaSeg): per-scene batch ----
+                # ---- Structure segmentation (Nellie / MegaSeg / SubCellSeg): per-scene batch ----
                 # Written to segmented/<input folder>_<engine>/<scene>, multi-channel, round-robin GPU.
                 if seg_structure_enable and structure_scene_path is not None and structure_channels:
                     try:

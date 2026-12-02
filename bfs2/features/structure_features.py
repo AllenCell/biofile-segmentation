@@ -1,8 +1,8 @@
-"""Structure-mask (MegaSeg / Nellie) metrics for BFS2 feature extraction.
+"""Structure-mask (MegaSeg / SubCellSeg / Nellie) metrics for BFS2 feature extraction.
 
 Structure masks live in ``segmented/<input folder>_<kind>/<scene>/`` (see
 :func:`bfs2.segmentation.structure_segmentation.structure_output_dirs`):
-``*_megaseg_masks.tif`` (binary), ``*_nellie_organelle_masks.tif`` and
+``*_megaseg_masks.tif`` and ``*_subcellseg_masks.tif`` (binary), ``*_nellie_organelle_masks.tif`` and
 ``*_nellie_branch_masks.tif`` (instance labels). Older runs' ``*_nellie_masks.tif``
 and masks saved next to the nuclei/cell masks are still read. Masks are keyed by
 the real FL channel they were segmented from.
@@ -29,7 +29,7 @@ Two tables come out of :func:`measure_structure_for_scene`:
   through ``object_id_to_track_id.csv`` in ``tracked/<masks>_tracked/<scene>_C<ch>/``;
   when that table exists the rows carry its ``track_id`` and ``lineage_id``.
 
-A MegaSeg mask is binary, so its instances are its 3-D connected components
+A MegaSeg or SubCellSeg mask is binary, so its instances are its 3-D connected components
 (face connectivity). An instance belongs to the compartment object it overlaps
 most (ties go to the lowest id), not the one under its centroid.
 
@@ -65,6 +65,7 @@ logger = logging.getLogger(__name__)
 _TP_RE = re.compile(r"_T(\d+)")
 STRUCTURE_MASK_SUFFIXES = {
     "megaseg": "_megaseg_masks",
+    "subcellseg": "_subcellseg_masks",
     "nellie_organelle": "_nellie_organelle_masks",
     "nellie_branch": "_nellie_branch_masks",
     "nellie": "_nellie_masks",  # runs before the organelle/branch split: one level per file

@@ -418,16 +418,22 @@ class SegmentationRequest(BaseRequest):
     timepoints: list[int] | None = None
 
     # Structure segmentation — runs alongside Cellpose.
-    # ``seg_structure_model`` selects the engine: "nellie" (Frangi/organelle)
-    # or "megaseg" (CytoDL semantic structure segmentation).
+    # ``seg_structure_model`` selects the engine: "nellie" (Frangi/organelle),
+    # "megaseg" (CytoDL semantic structure segmentation) or "subcellseg"
+    # (SubCellSeg semantic structure segmentation, released weights).
     seg_structure_enable: bool = False
-    seg_structure_model: Literal["nellie", "megaseg"] = "nellie"
+    seg_structure_model: Literal["nellie", "megaseg", "subcellseg"] = "nellie"
     # MegaSeg (CytoDL DynUNet) structure segmentation
     megaseg_model_path: str = "models/megaseg"
     megaseg_threshold: float = 0.5
     megaseg_overlap: float = 0.25
     megaseg_sw_batch_size: int = 1
     megaseg_roi_size: str = ""  # optional "Z,Y,X" override; blank -> checkpoint value
+    # SubCellSeg structure segmentation (defaults = the paper's inference settings)
+    subcellseg_model_path: str = "models/subcellseg"
+    subcellseg_threshold: float = 0.5
+    subcellseg_overlap: float = 0.3
+    subcellseg_sw_batch_size: int = 4
     # Selected real FL channels for structure segmentation (one mask per channel).
     seg_structure_channels: str = ""  # comma list, e.g. "2,3"
     nellie_track: bool = False

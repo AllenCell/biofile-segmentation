@@ -31,6 +31,7 @@ JOB_PAGES: dict[str, tuple[str, str]] = {
     "preprocessing": ("preprocessing", "Preprocessing"),
     "denoise_profile": ("preprocessing", "Denoise profile"),
     "segmentation": ("segmentation", "Segmentation"),
+    "structure_segmentation": ("segmentation", "Structure segmentation"),
     "features": ("features", "Feature extraction"),
     "tracking": ("tracking", "Tracking"),
     "auto_tuning": ("tracking", "Tracking auto-tune"),

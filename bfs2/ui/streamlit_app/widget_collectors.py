@@ -216,6 +216,12 @@ def collect_segment_widgets() -> dict[str, str]:
         "megaseg_overlap",
         "megaseg_sw_batch_size",
         "megaseg_roi_size",
+        # SubCellSeg (semantic structure segmentation, released weights)
+        "subcellseg_model_path",
+        "subcellseg_threshold",
+        "subcellseg_min_volume_um3",
+        "subcellseg_overlap",
+        "subcellseg_sw_batch_size",
         "seg_nellie_track",
         "seg_nellie_track_min_volume_um3",
         "seg_nellie_track_max_speed_um_min",

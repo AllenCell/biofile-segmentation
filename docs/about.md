@@ -16,7 +16,7 @@ BFS2 (Bioimage Feature Suite 2) is a comprehensive pipeline for processing 3D+ti
 
 ### Segmentation
 - **Cellpose 4**: State-of-the-art instance segmentation with CP-SAM generalist model
-- **Structure Segmentation**: Nellie (multi-scale Frangi filtering for organelle/branch-level labels, with optional organelle tracking) or MegaSeg, per input and channel, with per-object structure features
+- **Structure Segmentation**: Nellie (multi-scale Frangi filtering for organelle/branch-level labels, with optional organelle tracking), MegaSeg or SubCellSeg (semantic masks), per input and channel, with per-object structure features
 - **Translation-equivariant tiling**: `seg_tile_grid=anchored` (default) gives the same masks for the same content wherever the ROI crop places it
 - **Out-of-core 3-D segmentation**: bounded host memory for volumes larger than RAM (`seg_memfix`)
 - **3D Methods**: 2D-stitched and true 3D flow-based segmentation

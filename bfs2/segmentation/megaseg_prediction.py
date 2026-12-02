@@ -39,6 +39,7 @@ Checkpoint layout (from the MegaSeg training run)::
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -339,17 +340,20 @@ def run_megaseg_segmentation(
     sw_batch_size: int = 1,
     roi_size_override: list[int] | None = None,
     use_amp: bool | None = None,
-    predictor: MegasegPredictor | None = None,
+    predictor: Any = None,
     min_volume_voxels: int = 0,
     inside: np.ndarray | None = None,
+    kind: str = "megaseg",
 ) -> dict[str, Path]:
-    """Run MegaSeg structure segmentation on a single intensity TIFF.
+    """Run MegaSeg (or, with ``kind="subcellseg"`` and a SubCellSeg ``predictor``, SubCellSeg) on one TIFF.
 
     Produces a binary structure mask saved into ``output_dir`` as
-    ``<input_stem>_megaseg_masks.tif`` (zstd) — the input stem already carries the
+    ``<input_stem>_<kind>_masks.tif`` (zstd) — the input stem already carries the
     real FL channel and timepoint. Connected objects (3-D face connectivity, as the
     features step labels them) smaller than ``min_volume_voxels``, or touching no
     voxel of ``inside`` (the debris filter's compartment foreground), are removed first.
+    ``predictor`` is anything with ``predict(volume_zyx, threshold=)`` and ``close()``;
+    without one a :class:`MegasegPredictor` is loaded from ``model_path``.
 
     Returns
     -------
@@ -362,7 +366,7 @@ def run_megaseg_segmentation(
 
     intensity_tiff_path = Path(intensity_tiff_path)
     if not intensity_tiff_path.exists():
-        raise FileNotFoundError(f"MegaSeg input TIFF not found: {intensity_tiff_path}")
+        raise FileNotFoundError(f"{kind} input TIFF not found: {intensity_tiff_path}")
 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -402,13 +406,14 @@ def run_megaseg_segmentation(
             axes = "YX"
         else:
             raise ValueError(
-                f"MegaSeg input {intensity_tiff_path} has unsupported shape {volume.shape}; expected 2D/3D/4D"
+                f"{kind} input {intensity_tiff_path} has unsupported shape {volume.shape}; expected 2D/3D/4D"
             )
 
         # A compartment mask that does not fit loses only the debris filter, never the volume floor.
         if inside is not None and (mask.ndim != 3 or inside.shape != mask.shape):
             logger.warning(
-                "MegaSeg debris filter skipped for %s: mask %s vs compartment %s",
+                "%s debris filter skipped for %s: mask %s vs compartment %s",
+                kind,
                 intensity_tiff_path.name,
                 mask.shape,
                 inside.shape,
@@ -416,17 +421,18 @@ def run_megaseg_segmentation(
             inside = None
         if mask.ndim == 2 and (min_volume_voxels > 1 or inside is not None):
             logger.info(
-                "MegaSeg volume floor and debris filter not applied to the 2-D image %s", intensity_tiff_path.name
+                "%s volume floor and debris filter not applied to the 2-D image %s", kind, intensity_tiff_path.name
             )
         if min_volume_voxels > 1 or inside is not None:
             if mask.ndim == 3:
                 mask = drop_objects(mask, min_volume_voxels, inside)
             elif mask.ndim == 4:
                 mask = np.stack([drop_objects(m, min_volume_voxels) for m in mask])
-        mask_path = output_dir / structure_mask_filename(intensity_tiff_path.stem, "megaseg")
+        mask_path = output_dir / structure_mask_filename(intensity_tiff_path.stem, kind)
         tiff_imwrite(win_safe_path(mask_path), mask.astype(np.uint8), metadata={"axes": axes})
         logger.info(
-            "MegaSeg structure mask saved: %s | shape=%s, foreground_voxels=%s",
+            "%s structure mask saved: %s | shape=%s, foreground_voxels=%s",
+            kind,
             mask_path,
             mask.shape,
             int((mask > 0).sum()),
@@ -443,6 +449,90 @@ def run_megaseg_segmentation(
 # ---------------------------------------------------------------------------
 
 
+class PredictorPool(dict):
+    """``{device_key: queue.Queue[predictor]}`` that also records how many predictors each device loaded.
+
+    ``capacity`` is fixed when the pool is built. A queue's ``qsize()`` is not a
+    substitute: it drops while predictors are borrowed.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.capacity: dict[int, int] = {}
+
+
+def preload_predictor_pool(
+    build: Callable[[str], Any],
+    devices: list[int] | None,
+    slots_per_device: int = 1,
+    *,
+    label: str = "MegaSeg",
+) -> PredictorPool:
+    """Build ``slots_per_device`` predictors per device with ``build(device_str)``.
+
+    Returns ``{device_key: queue.Queue[predictor]}`` where ``device_key`` is the CUDA
+    device id, or ``-1`` for CPU, with ``.capacity`` giving each device's number of
+    loaded predictors (fewer than ``slots_per_device`` when some builds failed). A
+    device on which every build failed is left out, and an error is raised only when
+    no device loaded. Shared by the MegaSeg and SubCellSeg engines; mirrors
+    :func:`bfs2.preprocessing.label_free_prediction.preload_lf_models`.
+    """
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    from queue import Queue
+
+    device_list: list[int | None] = list(devices) if devices else [None]
+    pool = PredictorPool()
+    for dev in device_list:
+        key = -1 if dev is None else int(dev)
+        pool[key] = Queue()
+
+    def _build(dev: int | None) -> tuple[int, Any]:
+        dev_str = "cpu" if dev is None else f"cuda:{dev}"
+        logger.info("Pre-loading %s model on %s", label, dev_str)
+        return (-1 if dev is None else int(dev)), build(dev_str)
+
+    tasks = [dev for dev in device_list for _ in range(max(1, slots_per_device))]
+    if len(tasks) == 1:
+        key, predictor = _build(tasks[0])
+        pool[key].put(predictor)
+        pool.capacity = {key: 1}
+        return pool
+
+    with ThreadPoolExecutor(max_workers=max(1, len(device_list))) as ex:
+        futures = [ex.submit(_build, dev) for dev in tasks]
+        for fut in as_completed(futures):
+            try:
+                key, predictor = fut.result()
+                pool[key].put(predictor)
+            except Exception as e:
+                logger.error("Failed to pre-load %s model: %s", label, e)
+
+    total = sum(q.qsize() for q in pool.values())
+    if total == 0:
+        raise RuntimeError(f"{label} model pool is empty — every build failed. Check the model path.")
+    # Drop a device whose every build failed: an empty queue would make work sent there wait
+    # out borrow_megaseg_model's timeout. Callers schedule only the devices left in the pool.
+    for key in [k for k, q in pool.items() if q.qsize() == 0]:
+        logger.warning(
+            "%s: no model loaded on %s; it is left out of the pool", label, "cpu" if key < 0 else f"cuda:{key}"
+        )
+        del pool[key]
+    # Nothing is borrowed yet, so each queue's size is what the device loaded.
+    pool.capacity = {key: q.qsize() for key, q in pool.items()}
+    for key, n in pool.capacity.items():
+        if n < max(1, slots_per_device):
+            logger.warning(
+                "%s: %s of %s model(s) loaded on %s; it runs %s at a time",
+                label,
+                n,
+                max(1, slots_per_device),
+                "cpu" if key < 0 else f"cuda:{key}",
+                n,
+            )
+    logger.info("%s model pool ready (%s predictor(s) across %s device-slot(s))", label, total, len(tasks))
+    return pool
+
+
 def preload_megaseg_models(
     model_path: str | Path,
     devices: list[int] | None,
@@ -454,64 +544,28 @@ def preload_megaseg_models(
     roi_size_override: list[int] | None = None,
     use_amp: bool = True,
 ) -> dict[int, Any]:
-    """Pre-load a pool of MegaSeg predictors for concurrent, multi-GPU inference.
+    """Pre-load a pool of MegaSeg predictors for concurrent, multi-GPU inference (see :func:`preload_predictor_pool`)."""
 
-    Returns ``{device_key: queue.Queue[MegasegPredictor]}`` where ``device_key``
-    is the CUDA device id, or ``-1`` for CPU. Mirrors
-    :func:`bfs2.preprocessing.label_free_prediction.preload_lf_models`.
-    """
-    from concurrent.futures import ThreadPoolExecutor, as_completed
-    from queue import Queue
-
-    device_list: list[int | None] = list(devices) if devices else [None]
-    pool: dict[int, Any] = {}
-    for dev in device_list:
-        key = -1 if dev is None else int(dev)
-        pool[key] = Queue()
-
-    def _build(dev: int | None) -> tuple[int, MegasegPredictor]:
-        dev_str = "cpu" if dev is None else f"cuda:{dev}"
-        key = -1 if dev is None else int(dev)
-        logger.info("Pre-loading MegaSeg model on %s", dev_str)
-        predictor = MegasegPredictor(
+    def _build(dev_str: str) -> MegasegPredictor:
+        return MegasegPredictor(
             model_path,
             device=dev_str,
             threshold=threshold,
             overlap=overlap,
             sw_batch_size=sw_batch_size,
             roi_size_override=roi_size_override,
-            use_amp=(use_amp and dev is not None),
+            use_amp=(use_amp and dev_str != "cpu"),
         )
-        return key, predictor
 
-    tasks = [dev for dev in device_list for _ in range(max(1, slots_per_device))]
-    if len(tasks) == 1:
-        key, predictor = _build(tasks[0])
-        pool[key].put(predictor)
-        return pool
-
-    with ThreadPoolExecutor(max_workers=max(1, len(device_list))) as ex:
-        futures = [ex.submit(_build, dev) for dev in tasks]
-        for fut in as_completed(futures):
-            try:
-                key, predictor = fut.result()
-                pool[key].put(predictor)
-            except Exception as e:
-                logger.error("Failed to pre-load MegaSeg model: %s", e)
-
-    total = sum(q.qsize() for q in pool.values())
-    if total == 0:
-        raise RuntimeError("MegaSeg model pool is empty — every build failed. Check the checkpoint path.")
-    logger.info("MegaSeg model pool ready (%s predictor(s) across %s device-slot(s))", total, len(tasks))
-    return pool
+    return preload_predictor_pool(_build, devices, slots_per_device, label="MegaSeg")
 
 
 def borrow_megaseg_model(
     pool: dict[int, Any],
     device_id: int | None,
     timeout: float = 600,
-) -> MegasegPredictor | None:
-    """Borrow a MegaSeg predictor for ``device_id`` (or any device as fallback)."""
+) -> Any:
+    """Borrow a MegaSeg/SubCellSeg predictor for ``device_id`` (or any device as fallback)."""
     key = -1 if device_id is None else int(device_id)
     queues = []
     if key in pool:
@@ -526,7 +580,7 @@ def borrow_megaseg_model(
     return None
 
 
-def return_megaseg_model(pool: dict[int, Any], predictor: MegasegPredictor) -> None:
+def return_megaseg_model(pool: dict[int, Any], predictor: Any) -> None:
     """Return a borrowed predictor to its device queue."""
     dev = predictor.device
     key = -1 if dev.type != "cuda" else (dev.index or 0)

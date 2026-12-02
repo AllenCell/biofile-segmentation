@@ -72,7 +72,7 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **896** — io: 22, preprocessing: 95, denoise: 71, segment: 231, track: 116, features: 102, analytics: 3, visualization: 69, classification: 34, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 15, plugins: 1, postprocess: 50, profiling: 18, qc: 21, state: 1_
+_Total parameters: **901** — io: 22, preprocessing: 95, denoise: 71, segment: 236, track: 116, features: 102, analytics: 3, visualization: 69, classification: 34, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 15, plugins: 1, postprocess: 50, profiling: 18, qc: 21, state: 1_
 
 ## I/O & Input Selection
 
@@ -285,7 +285,7 @@ _71 parameter(s) in stage `denoise`._
 
 ## Segmentation (Cellpose 4)
 
-_231 parameter(s) in stage `segment`._
+_236 parameter(s) in stage `segment`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -296,13 +296,18 @@ _231 parameter(s) in stage `segment`._
 | `seg_structure_channel_index` | `0` | Channel index for structure segmentation input (legacy single-channel) |
 | `seg_structure_channels` | `_(empty)_` | Selected FL channels for structure segmentation (comma list, one mask per channel) |
 | `seg_structure_debris_filter` | `cell` | Drop structure objects (MegaSeg and Nellie) that touch no object of this compartment's Cellpose masks before the masks are saved: none, nuclei (for nuclei-only datasets) or cell. Objects partly inside are kept. Needs exactly one segmentation folder holding that compartment's masks for the scene, and is skipped with a warning otherwise. On Tom20, cell drops ~8% of Nellie organelles, 3.5% of the volume. |
-| `seg_structure_model` | `nellie` | Structure segmentation engine: nellie or megaseg |
+| `seg_structure_model` | `nellie` | Structure segmentation engine: nellie (Frangi organelles/branches), megaseg (CytoDL semantic mask) or subcellseg (SubCellSeg semantic mask, one model for 13 tagged structures) |
 | `megaseg_model_path` | `models/megaseg` | Path to MegaSeg CytoDL checkpoint dir (or .ckpt file) |
 | `megaseg_threshold` | `0.5` | MegaSeg sigmoid probability threshold for the binary structure mask |
 | `megaseg_min_volume_um3` | `0.1` | Drop MegaSeg objects (3-D connected components) smaller than this volume in um3 before the mask is saved; 0 keeps every speck. Needs voxel_xy_um / voxel_z_um. On Tom20, 0.1 removes 23-54% of objects and <0.25% of the volume (docs/nellie_structure_tuning.md). |
 | `megaseg_overlap` | `0.25` | MegaSeg sliding-window overlap ratio (0.0-0.5) |
 | `megaseg_sw_batch_size` | `1` | MegaSeg sliding-window batch size (tiles per forward pass) |
 | `megaseg_roi_size` | `_(empty)_` | Optional MegaSeg patch size override 'Z,Y,X' (blank uses checkpoint value) |
+| `subcellseg_model_path` | `models/subcellseg` | SubCellSeg weights file (.pt, or a subcellseg finetune .ckpt) or a folder holding one: subcellseg_v1.pt, then best.ckpt/last.ckpt (also under checkpoints/), then a single weights file under any name. A folder with several other weights files is an error; one without weights receives the released subcellseg_v1.pt (~65 MB, SHA-256 checked) on first use. |
+| `subcellseg_threshold` | `0.5` | SubCellSeg probability at or above which a voxel is structure (0.5 = the paper's masks) |
+| `subcellseg_min_volume_um3` | `0` | Drop SubCellSeg objects (3-D connected components) smaller than this volume in um3 before the mask is saved; 0 keeps everything, as subcellseg predict does. Needs voxel_xy_um / voxel_z_um. |
+| `subcellseg_overlap` | `0.3` | SubCellSeg sliding-window overlap ratio (0.3 = the paper's setting; patches are 32x128x128 with uniform blending) |
+| `subcellseg_sw_batch_size` | `4` | SubCellSeg sliding-window batch size (patches per forward pass; lower it if the GPU runs out of memory) |
 | `seg_nellie_track` | `False` | Track Nellie organelles and branches over time (BFS2 overlap tracker on the per-timepoint masks; writes `tracked/<masks>_tracked/<scene>_C<ch>/` like nuclei tracking: `*_tracked.tif`, `object_id_to_track_id.csv`, `track_events.csv` with motility in um/min) |
 | `seg_nellie_track_min_volume_um3` | `0.1` | Nellie tracking: objects smaller than this (um3) are not tracked (per-frame segmentation flickers at that size, and each speck would start a track) |
 | `seg_nellie_track_max_speed_um_min` | `15.0` | Nellie tracking: max speed (um/min) for linking an object that overlaps nothing; times frame_interval_min gives the allowed distance per frame (x frames skipped for a gap) |
