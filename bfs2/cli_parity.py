@@ -16,6 +16,7 @@ Supported flows:
 from __future__ import annotations
 
 import csv
+import functools
 import logging
 import re
 from pathlib import Path
@@ -493,6 +494,24 @@ class CSVParityBFS2CLI:
         command.
         """
         return self._base.review_sheets(*args, **kwargs)
+
+    # wraps: `bfs make_train_crops -- --help` then shows the real arguments and docstring.
+    @functools.wraps(_BaseBFS2CLI.make_train_crops)
+    def make_train_crops(self, *args: Any, **kwargs: Any) -> int:
+        """Delegate ``make_train_crops`` to ``BFS2CLI`` (Fire routes only commands defined here)."""
+        return self._base.make_train_crops(*args, **kwargs)
+
+    # wraps: `bfs review_train_crops -- --help` then shows the real arguments and docstring.
+    @functools.wraps(_BaseBFS2CLI.review_train_crops)
+    def review_train_crops(self, *args: Any, **kwargs: Any) -> int:
+        """Delegate ``review_train_crops`` to ``BFS2CLI`` (Fire routes only commands defined here)."""
+        return self._base.review_train_crops(*args, **kwargs)
+
+    # wraps: `bfs stage_train_crops -- --help` then shows the real arguments and docstring.
+    @functools.wraps(_BaseBFS2CLI.stage_train_crops)
+    def stage_train_crops(self, *args: Any, **kwargs: Any) -> int:
+        """Delegate ``stage_train_crops`` to ``BFS2CLI`` (Fire routes only commands defined here)."""
+        return self._base.stage_train_crops(*args, **kwargs)
 
     def service(self, *args: Any, **kwargs: Any) -> None:
         """Delegate the ``service`` REST API server command to ``BFS2CLI``.

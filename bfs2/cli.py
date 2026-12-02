@@ -3246,6 +3246,139 @@ class BFS2CLI:
         # return type depends on it and mypy cannot follow that from the flag.
         return result if isinstance(result, int) else None
 
+    def make_train_crops(
+        self,
+        image_dir: str,
+        mask_dir: str,
+        output_dir: str,
+        t_first: int = -1,
+        t_last: int = -1,
+        n: int = 48,
+        voxel_z_um: float = 0.0,
+        voxel_xy_um: float = 0.0,
+        project: str = "",
+        tracked: bool | None = None,
+        lineage_csv: str = "",
+        channel: int = -1,
+        extra_channel_dir: str = "",
+        extra_channel: int = -1,
+        whole_frame_until: int = -1,
+        max_objects: int = 6,
+        prefix: str = "crop",
+        seed: int = 20261013,
+        clean: bool = True,
+    ) -> int:
+        """Cut candidate 3-D crops for Cellpose fine-tuning, and clean their contact spurs.
+
+        Writes <stem>.tif / <stem>_masks.tif (the layout `bfs train` reads), the cleaning
+        record <stem>_masks_removed.tif and candidates.csv into output_dir. Review them next
+        with `bfs review_train_crops <output_dir>`.
+
+        Args:
+            image_dir: Folder of per-timepoint image TIFFs (the image the model will segment,
+                e.g. the denoised nuclear channel), named with a _T<n> token.
+            mask_dir: Folder of per-timepoint label masks, paired to images by timepoint.
+            output_dir: Candidate folder to write.
+            t_first: First frame, inclusive (-1 = no bound).
+            t_last: Last frame, inclusive (-1 = no bound). Keep held-out test frames outside the range.
+            n: Number of crops to pick.
+            voxel_z_um: Z voxel size in um. 0 = read from --project.
+            voxel_xy_um: XY voxel size in um. 0 = read from --project.
+            project: BFS project folder whose processing_parameters.csv gives voxel_z_um/voxel_xy_um.
+            tracked: Masks keep labels across frames, enabling the per-track volume screen
+                (default: auto, true when every mask filename contains "_tracked").
+            lineage_csv: Lineage table (track_id, parent_id, and first/last or timepoint) that
+                marks dividing nuclei so division crops are guaranteed.
+            channel: Keep only image files containing _C<channel>_ (-1 = all).
+            extra_channel_dir: Folder of a second channel saved as <stem>_c1.tif, for review only
+                (defaults to image_dir when only --extra-channel is given).
+            extra_channel: Keep only second-channel files containing _C<extra_channel>_ (-1 = all).
+            whole_frame_until: Frames up to this one are a single crop of every object (-1 = none).
+            max_objects: Nuclei per sub-crop.
+            prefix: Crop filename prefix.
+            seed: Random seed of the pick.
+            clean: Run contact-spur cleaning on every crop.
+        """
+        from .training.crop_candidates import make_crop_candidates, resolve_voxel_size
+
+        voxel_size = resolve_voxel_size(voxel_z_um, voxel_xy_um, project)
+        result = make_crop_candidates(
+            image_dir,
+            mask_dir,
+            output_dir,
+            voxel_size,
+            t_first=None if t_first < 0 else t_first,
+            t_last=None if t_last < 0 else t_last,
+            n=n,
+            tracked=tracked,
+            lineage_csv=lineage_csv or None,
+            channel=channel,
+            extra_channel_dir=extra_channel_dir or None,
+            extra_channel=extra_channel,
+            whole_frame_until=whole_frame_until,
+            max_objects=max_objects,
+            prefix=prefix,
+            seed=seed,
+            clean=clean,
+        )
+        print(
+            f"{result.n_crops} candidates written to {result.output_dir} "
+            f"({result.n_passed_screen} of {result.n_screened} crops passed the volume screen). "
+            f"Next: bfs review_train_crops {result.output_dir}"
+        )
+        return 0
+
+    def review_train_crops(
+        self,
+        candidates_dir: str,
+        voxel_z_um: float = 0.0,
+        voxel_xy_um: float = 0.0,
+        project: str = "",
+    ) -> int:
+        """Open the napari reviewer on a `bfs make_train_crops` folder: accept, reject or fix each crop.
+
+        Keys: K accept, J reject, U unsure, N/H next/previous, W masks on/off; for the selected
+        nucleus Shift-F grow, Shift-Z grow into this plane, Shift-N new nucleus at the last click,
+        Shift-D shrink, G trim, Shift-G undo, Shift-S split, Shift-M merge, Q mark bad.
+        Edits autosave to <stem>_masks_edited.tif; verdicts go to review.csv.
+
+        Args:
+            candidates_dir: Folder written by `bfs make_train_crops`.
+            voxel_z_um: Z voxel size in um. 0 = the size recorded in candidates.csv, else --project.
+            voxel_xy_um: XY voxel size in um. 0 = the size recorded in candidates.csv, else --project.
+            project: BFS project folder whose processing_parameters.csv gives the voxel size.
+        """
+        from .training.crop_candidates import recorded_voxel_size, resolve_voxel_size
+        from .visualization.training_crop_review import launch_crop_review
+
+        folder = Path(candidates_dir).expanduser().resolve()
+        if not (folder / "candidates.csv").exists():
+            raise FileNotFoundError(f"No candidates.csv in {folder}: run `bfs make_train_crops` first.")
+        explicit = voxel_z_um > 0 or voxel_xy_um > 0 or bool(project)  # one axis alone is refused below
+        voxel_size = resolve_voxel_size(voxel_z_um, voxel_xy_um, project) if explicit else recorded_voxel_size(folder)
+        launch_crop_review(folder, voxel_size)
+        return 0
+
+    def stage_train_crops(self, candidates_dir: str, output_dir: str) -> int:
+        """Copy the ACCEPTED reviewed crops (edited masks preferred) into a new folder for `bfs train`.
+
+        Writes <stem>.tif, <stem>_masks.tif and manifest.csv (sha256 of every file).
+
+        Args:
+            candidates_dir: Folder reviewed with `bfs review_train_crops`.
+            output_dir: New or empty folder to stage into.
+        """
+        from .training.crop_candidates import recorded_voxel_size, stage_accepted_crops
+
+        result = stage_accepted_crops(candidates_dir, output_dir)
+        vz, vxy, _ = recorded_voxel_size(Path(candidates_dir))
+        print(
+            f"{result.n_crops} accepted crops ({result.n_nuclei} nuclei) staged in {result.output_dir}. Train with:\n"
+            f"  bfs train --dataset-dirs {result.output_dir} --planes YX,YZ,XZ "
+            f"--anisotropy {vz / vxy:g} --min-objects-per-slice 1"
+        )
+        return 0
+
     def info(self) -> None:
         """Show BFS2 version and system information."""
         from . import __version__

@@ -19,7 +19,7 @@ BFS2 installs three console scripts, defined in `pyproject.toml` `[project.scrip
 | Pipeline stages | `preprocess`, `segment`, `features`, `classify`, `track`, `postprocess`, `pipeline` (several stages on one input), `batch` (a params CSV plus a file list), `run` (build the file list from a file, then run `batch`) |
 | Parameters and recipes | `params` (alias `parameters`), `presets`, `recipes list/check/prepare/draft/export`, `memory where/export/merge` (the Claude assistant's memory), `tune grid/analyze` |
 | Post-segmentation and QC | `merge_fragments`, `review_sheets`, `align` (bead camera/channel alignment), `classify_multi` (one classifier pooled across projects) |
-| Training | `train`, `train_sweep` (Cellpose), `train_labelfree`, `train_labelfree_select` (label-free), `examples prepare/dry_run` |
+| Training | `train`, `train_sweep` (Cellpose), `make_train_crops`, `review_train_crops`, `stage_train_crops` (curate fine-tuning crops), `train_labelfree`, `train_labelfree_select` (label-free), `examples prepare/dry_run` |
 | Acquisition and intensity checks | `profile_timing`, `denoise_profile` |
 | luxar (Gaussian splats) | `luxar_tracks`, `luxar_qc` |
 | Feature catalog | `analytics list/register/unregister/tag/untag/tags/export_training_set`, `query` (per-project SQL) |
@@ -1223,6 +1223,19 @@ closes.
 
 ```bash
 bfs review_sheets exports/contact_sheet_index.csv annotations.json --reviewer jdoe
+```
+
+### `bfs make_train_crops`, `bfs review_train_crops`, `bfs stage_train_crops` - curate fine-tuning crops
+
+Cut candidate 3-D crops from images and label masks (with a per-track volume screen for tracked
+masks and contact-spur cleaning), review and fix them in napari, then stage only the accepted crops
+for `bfs train`. The full workflow and key table are in
+[Curating Fine-Tuning Crops](finetune-crop-review.md).
+
+```bash
+bfs make_train_crops images/ tracked_masks/ finetune/candidates --project . --t-first 7 --t-last 300
+bfs review_train_crops finetune/candidates
+bfs stage_train_crops finetune/candidates finetune/train_v1
 ```
 
 ### `bfs align` - bead camera/channel alignment

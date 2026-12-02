@@ -51,7 +51,12 @@ So a minimal nuclei dataset directory looks like:
 └── ...
 ```
 
-You can stage these however you like — e.g. copy a BFS project's curated masks from
+To cut, clean and review crops from a segmented timelapse and stage only the verified ones, use
+`bfs make_train_crops` / `bfs review_train_crops` / `bfs stage_train_crops` — see
+[Curating Fine-Tuning Crops](finetune-crop-review.md). Masks with merges, splits or leaks must not
+be trained on.
+
+Or stage them yourself — e.g. copy a BFS project's curated masks from
 `segmented/nuclei/` next to the matching `preprocessed/` images and rename them to the
 convention above. Suffixes are configurable (`--mask-suffix`, `--image-suffix`,
 `--nuclei-suffix`, `--cell-suffix`) if your exports already use a different naming scheme.
@@ -245,9 +250,11 @@ bfs segment \
 - **Hold out whole volumes for honest 3D numbers.** The train/test split keeps test volumes
   intact so `--eval-mode volume` reflects real `do_3D=True` inference.
 - **Start from `cpsam`** unless you have a reason to prefer another built-in; it's the BFS default.
-- **Curate before you train.** A few dozen *clean* masks beat hundreds of noisy ones.
+- **Curate before you train.** A few dozen *clean* masks beat hundreds of noisy ones
+  ([Curating Fine-Tuning Crops](finetune-crop-review.md)).
 
 ## See also
 
+- [Curating Fine-Tuning Crops](finetune-crop-review.md) — cut, clean, review and stage training crops.
 - [CLI Usage](cli.md) — full `bfs train` / `bfs train_sweep` flag reference and custom-model usage.
 - [Parameter Guide](BFS2_Parameter_Guide.md) — segmentation parameters for the inference side.
