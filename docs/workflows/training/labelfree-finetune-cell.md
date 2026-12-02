@@ -98,11 +98,11 @@ Cell has no single winner: the top runs trade off, and they are not the same run
 the same pinned holdout; what differs is the loss/gate recipe, the epoch budget, and the white point
 used at scoring time.
 
-| | run | AP@0.5 | AP@0.75 | mAP 0.5:0.9 | detected | mean IoU | Pearson | wall-clock |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **best boundaries** | `c_l1gbdice_tilegate_ep200` @ **97** | 0.6786 | **0.2343** | 0.3493 | **82.1%** | **0.6181** | **0.7337** | 24.73 h |
-| best boundaries, 2.8× cheaper | `c_l1gbdice_tilegate` @ 99.5 | 0.6790 | 0.2081 | 0.3455 | 80.1% | 0.6046 | 0.7312 | 8.96 h |
-| **best overall (mAP)** | `c_l1gbdice_nogate` re-scored @ **97** | **0.7155** | 0.1937 | **0.3556** | 81.8% | 0.6046 | 0.7262 | 8.54 h + 2 min re-score |
+| | run | AP@0.5 | AP@0.75 | mAP 0.5:0.9 | detected | mean IoU | Pearson | crops @ plateau | wall-clock |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **best boundaries** | `c_l1gbdice_tilegate_ep200` @ **97** | 0.6786 | **0.2343** | 0.3493 | **82.1%** | **0.6181** | **0.7337** | 1,481,064 | 24.73 h |
+| best boundaries, 2.8× cheaper | `c_l1gbdice_tilegate` @ 99.5 | 0.6790 | 0.2081 | 0.3455 | 80.1% | 0.6046 | 0.7312 | 787,800 | 8.96 h |
+| **best overall (mAP)** | `c_l1gbdice_nogate` re-scored @ **97** | **0.7155** | 0.1937 | **0.3556** | 81.8% | 0.6046 | 0.7262 | 987,252 | 8.54 h + 2 min re-score |
 
 Take the **per-tile gate** run when boundary fidelity is what you need (AP@0.75 is cell's weak
 axis). Take the **97 white point** when you want detection and the best average — but re-score your
@@ -251,12 +251,14 @@ It excludes the post-run Cellpose seg-eval (another 40–100 min per arm; see
 [Wall-clock](#wall-clock-40-of-an-arm-is-not-training)). Arms that shared a GPU with a concurrent
 job read longer than the recipe alone would cost, so compare the column within a table, not across sweeps.
 
+Every arm table also carries **crops @ plateau** — `crops_seen_at_plateau` from the same report, i.e. what the **saved** checkpoint actually trained on — for the validation-selected runs on this page. The trainer restores best-test-loss weights when a holdout exists, so this sits below `crops_seen_total`, and two arms with the same total can differ here purely because their best epochs differ. **With no held-out set** there is no plateau to select on: the saved checkpoint is the final epoch and the report computes this field as `crops_per_epoch × (plateau_epoch or 0)` = **0**, so read `crops_seen_total` instead. The run report's `Weights:` line says which case you are in; every arm tabulated here is validation-selected. Compare arms on crops, not epochs: `--roi-size`, `--tile-overlap` and the CNR gates all change crops per epoch silently.
+
 **(a) Fine-tuning works, and it is worth a lot.** `--loss l1`, 14 stacks, `--tile-overlap 0.5` (567k crops), against the un-fine-tuned ACM checkpoint on the identical holdout:
 
-| model | AP@0.5 | AP@0.75 | mAP 0.5:0.9 | match rate | mean IoU | wall-clock |
-|---|---|---|---|---|---|---|
-| base `epoch_707.ckpt` (no fine-tune) | 0.589 | 0.076 | 0.236 | 64.7% | 0.491 | — (eval only) |
-| **fine-tuned, `l1`** | 0.591 | **0.199** | **0.302** | 68.4% | **0.541** | ≈11 h ‡ |
+| model | AP@0.5 | AP@0.75 | mAP 0.5:0.9 | match rate | mean IoU | crops @ plateau | wall-clock |
+|---|---|---|---|---|---| --- |---|
+| base `epoch_707.ckpt` (no fine-tune) | 0.589 | 0.076 | 0.236 | 64.7% | 0.491 | — (eval only) | — (eval only) |
+| **fine-tuned, `l1`** | 0.591 | **0.199** | **0.302** | 68.4% | **0.541** | 567,240 | ≈11 h ‡ |
 
 ‡ That build did not record `total_runtime_s`; ≈11 h is the span between the run's `run.sh` and its
 `training_report.json` timestamps (`/mnt/f/no_batch_norm_trainingset/final_loss_sweep/training/c_l1`) —
@@ -280,11 +282,11 @@ Fine-tuning is a large win for interphase and mitotic cells and does **nothing**
 
 **(b) The edge-aware losses are a large win for cell — this reverses an earlier verdict.** The Gen-2 comparison that produced "edge-aware bought nothing" ran at 10 stacks / `--tile-overlap 0` / 55k crops and reported a ~1% spread on a 363-object holdout, with the caveat that `l1grad_boundary` had *never been run for cell at the full crop budget*. That caveat was the right instinct. Re-run properly — 21 stacks, 483k crops, 100 epochs to a real minimum, one pinned 808-object holdout shared by every row — the ordering is unambiguous:
 
-| loss | AP@0.5 | AP@0.75 | mAP 0.5:0.9 | detected | mean IoU | Pearson | wall-clock |
-|---|---|---|---|---|---|---|---|
-| `l1` | 0.5661 | 0.0488 | 0.2076 | 74.9% | 0.5334 | 0.5966 | 3.36 h |
-| `l1grad_boundary` | 0.6698 | 0.1530 | 0.3185 | 79.2% | 0.5863 | 0.7147 | 3.46 h |
-| **`l1grad_boundary` + `--dice-weight 0.3`** ⭐ | **0.6894** | **0.1788** | **0.3336** | **80.0%** | **0.5906** | **0.7280** | 3.84 h |
+| loss | AP@0.5 | AP@0.75 | mAP 0.5:0.9 | detected | mean IoU | Pearson | crops @ plateau | wall-clock |
+|---|---|---|---|---|---|---| --- |---|
+| `l1` | 0.5661 | 0.0488 | 0.2076 | 74.9% | 0.5334 | 0.5966 | 434,340 | 3.36 h |
+| `l1grad_boundary` | 0.6698 | 0.1530 | 0.3185 | 79.2% | 0.5863 | 0.7147 | 395,732 | 3.46 h |
+| **`l1grad_boundary` + `--dice-weight 0.3`** ⭐ | **0.6894** | **0.1788** | **0.3336** | **80.0%** | **0.5906** | **0.7280** | 443,992 | 3.84 h |
 
 Every step improves every metric, no reversals: **mAP +61%, AP@0.75 3.7× (0.049 → 0.179), Pearson +0.13** over plain `l1`. `l1grad_boundary` also converged soonest (best epoch 82, against 90–92 for the others).
 
@@ -296,14 +298,14 @@ That the win is largest for *cell* is coherent rather than surprising: cell's fa
 
 **(c) Pretrained weights are worth 27% mAP — and almost all of it is boundaries.** Identical architecture, patch, gate, holdout, loss and crop budget; the only difference is whether the weights start from `epoch_707.ckpt` or random (`--from-scratch True --init <ckpt>` keeps the architecture and randomises the weights):
 
-| init | AP@0.5 | AP@0.75 | mAP | detected | mean IoU | best epoch | wall-clock |
-|---|---|---|---|---|---|---|---|
-| fine-tuned from `epoch_707` | **0.6894** | **0.1788** | **0.3336** | 80.0% | **0.5906** | 92 | 3.84 h |
-| from scratch, same arch | 0.6521 | 0.0523 | 0.2621 | 77.2% | 0.5507 | **98** | 3.63 h |
+| init | AP@0.5 | AP@0.75 | mAP | detected | mean IoU | crops @ plateau | best epoch | wall-clock |
+|---|---|---|---|---|---| --- |---|---|
+| fine-tuned from `epoch_707` | **0.6894** | **0.1788** | **0.3336** | 80.0% | **0.5906** | 443,992 | 92 | 3.84 h |
+| from scratch, same arch | 0.6521 | 0.0523 | 0.2621 | 77.2% | 0.5507 | 472,948 | **98** | 3.63 h |
 
 From-scratch reaches **94%** of the fine-tuned AP@0.5 but only **29%** of its AP@0.75. Random weights learn to *find* cells nearly as well and largely fail to *place their boundaries* — so what the ACM checkpoint contributes here is overwhelmingly boundary priors, not detection.
 
-> ⚠️ **Read this as a floor, not a verdict.** The from-scratch arm's best epoch was **98 of 100** and its final test loss equalled its best, i.e. it was still improving when the budget ran out. The true gap at convergence is smaller than the table shows. What the arm establishes is the cost of skipping pretraining *at parity* — same data, same budget — not the asymptote. If you genuinely have no suitable checkpoint, expect to need substantially more than 100 epochs and more than 21 stacks.
+> ⚠️ **Read this as a floor, not a verdict.** The from-scratch arm's best epoch was **98 of 100** and its final test loss equalled its best, i.e. it was still improving when the budget ran out. The true gap at convergence is smaller than the table shows. What the arm establishes is the cost of skipping pretraining *at parity* — same data, same budget — not the asymptote. If you genuinely have no suitable checkpoint, expect to need substantially more than 100 epochs and more than 21 stacks — and note that the nuclei stack-count study took the scratch leg all the way to **200** training stacks and it still reached only ~24% of the fine-tuned mAP, so more data alone does not close this ([How many stacks](labelfree-finetune-nuclei.md#how-many-stacks-do-you-actually-need)). Across both compartments and every arm measured, from-scratch has **never** beaten fine-tuning on a single metric.
 
 **(d) Patch geometry: no benefit, hypothesis refuted.** The cell checkpoint carries `roi_size` `16×256×256`, which under the DynUNet's isotropic 16× downsampling gives a **`1×16×16` bottleneck** — no axial extent at the coarsest encoder level, where nuclei's `64×160×160` gives `4×10×10`. That looked like an obvious candidate for cell's AP@0.75 ceiling, so we tested it.
 
@@ -429,21 +431,21 @@ volatile of these metrics but is not stable either.
 
 **(g) Tversky α/β is unresolved for cell — keep the default.** The recipe carries `--tversky-alpha 0.3 --tversky-beta 0.7` (β > α penalises false negatives harder), inherited from nuclei and never tested here. Three arms, identical in every other flag — 39 stacks, the pinned holdout, the per-tile gate, the fixed 2.32 cosine, `--n-epochs 100`:
 
-| Tversky α / β | best epoch | best test loss | AP@0.5 | AP@0.75 | mAP | detected | mean IoU | wall-clock |
-|---|---|---|---|---|---|---|---|---|
-| 0.3 / 0.7 (the default) | 92 | **0.64384** | 0.7228 | 0.1571 | 0.3459 | 78.2% | 0.5849 | 11.52 h |
-| 0.5 / 0.5 | 100 | 0.65969 | 0.6825 | 0.2117 | **0.3472** | 80.2% | 0.6038 | 12.34 h |
-| 0.7 / 0.3 | 92 | 0.65225 | 0.7150 | 0.1598 | 0.3435 | 77.5% | 0.5815 | 11.49 h |
-| 0.5 / 0.5, **200 epochs** | 176 | 0.65090 | 0.6629 | **0.2200** | **0.3486** | 79.5% | **0.6118** | 31.86 h |
+| Tversky α / β | best epoch | best test loss | AP@0.5 | AP@0.75 | mAP | detected | mean IoU | crops @ plateau | wall-clock |
+|---|---|---|---|---|---|---|---| --- |---|
+| 0.3 / 0.7 (the default) | 92 | **0.64384** | 0.7228 | 0.1571 | 0.3459 | 78.2% | 0.5849 | 724,776 | 11.52 h |
+| 0.5 / 0.5 | 100 | 0.65969 | 0.6825 | 0.2117 | **0.3472** | 80.2% | 0.6038 | 787,800 | 12.34 h |
+| 0.7 / 0.3 | 92 | 0.65225 | 0.7150 | 0.1598 | 0.3435 | 77.5% | 0.5815 | 724,776 | 11.49 h |
+| 0.5 / 0.5, **200 epochs** | 176 | 0.65090 | 0.6629 | **0.2200** | **0.3486** | 79.5% | **0.6118** | 1,386,528 | 31.86 h |
 
 and the same checkpoints re-scored at the cell white point **97**:
 
-| Tversky α / β | AP@0.5 | AP@0.75 | mAP | detected | mean IoU |
-|---|---|---|---|---|---|
-| 0.3 / 0.7 (the default) | 0.7220 | 0.1552 | 0.3410 | 79.0% | 0.5855 |
-| 0.5 / 0.5 | 0.6985 | 0.2168 | **0.3532** | 81.8% | 0.6113 |
-| 0.7 / 0.3 | 0.6814 | **0.2235** | 0.3511 | 81.6% | 0.6151 |
-| 0.5 / 0.5, **200 epochs** (`c_ab_even_ep200`) | **0.7289** | 0.1842 | **0.3556** | 79.5% | 0.5913 |
+| Tversky α / β | AP@0.5 | AP@0.75 | mAP | detected | crops @ plateau | mean IoU |
+|---|---|---|---|---| --- |---|
+| 0.3 / 0.7 (the default) | 0.7220 | 0.1552 | 0.3410 | 79.0% | 724,776 | 0.5855 |
+| 0.5 / 0.5 | 0.6985 | 0.2168 | **0.3532** | 81.8% | 787,800 | 0.6113 |
+| 0.7 / 0.3 | 0.6814 | **0.2235** | 0.3511 | 81.6% | 724,776 | 0.6151 |
+| 0.5 / 0.5, **200 epochs** (`c_ab_even_ep200`) | **0.7289** | 0.1842 | **0.3556** | 79.5% | 1,386,528 | 0.5913 |
 
 The fourth row is the 0.5/0.5 recipe re-run on the doubled budget of [(e)](#e-how-long-the-cell-crop-curve) — added because it is a second, independent draw of the same α/β setting rather than another epoch of the same run.
 
@@ -730,12 +732,12 @@ That keeps 24 of 42 volumes (25 with the one unevaluable stack) and rejects exac
 The gate's effect was previously marked unmeasured. It is now measured, in both compartments,
 one flag against an otherwise identical arm — and **it did not help either**:
 
-| arm (`l1grad_boundary`+dice for cell, `l1grad_boundary` for nuclei) | train stacks | AP@0.5 | AP@0.75 | mAP | mean IoU | wall-clock |
-|---|---|---|---|---|---|---|
-| **cell**, gate on (0.20) | 21 | 0.6894 | 0.1788 | 0.3336 | 0.5906 | 3.84 h |
-| **cell**, gate off | **39** | **0.7063** | **0.1796** | **0.3450** | **0.5953** | 8.54 h |
-| **nuclei**, gate on (0.30) | 14 | 0.7308 | 0.4543 | 0.4633 | 0.6587 | 3.52 h |
-| **nuclei**, gate off | **15** | 0.7286 | **0.4879** | **0.4693** | 0.6578 | 3.65 h |
+| arm (`l1grad_boundary`+dice for cell, `l1grad_boundary` for nuclei) | train stacks | AP@0.5 | AP@0.75 | mAP | mean IoU | crops @ plateau | wall-clock |
+|---|---|---|---|---|---| --- |---|
+| **cell**, gate on (0.20) | 21 | 0.6894 | 0.1788 | 0.3336 | 0.5906 | 443,992 | 3.84 h |
+| **cell**, gate off | **39** | **0.7063** | **0.1796** | **0.3450** | **0.5953** | 987,252 | 8.54 h |
+| **nuclei**, gate on (0.30) | 14 | 0.7308 | 0.4543 | 0.4633 | 0.6587 | 243,360 | 3.52 h |
+| **nuclei**, gate off | **15** | 0.7286 | **0.4879** | **0.4693** | 0.6578 | 271,260 | 3.65 h |
 
 > ⚠️ **Do not read this as "attenuation is harmless".** For cell, gate-off means **39 training
 > volumes against 21** — the comparison confounds "gate on/off" with **1.9× the data**, and the
@@ -966,10 +968,10 @@ harness is wrong and the comparison means nothing.
 `--tile-cnr-gate` drops individual crops whose local CNR is too low to define an edge, instead of
 discarding a whole volume the way `--cnr-gate` does. On cell it is the single best flag in the sweep:
 
-| arm | AP@0.5 | AP@0.75 | mAP | mean IoU | crops/epoch | wall-clock |
-| --- | --- | --- | --- | --- | --- | --- |
-| `c_l1gbdice_tilegate` (`--tile-cnr-min 2`) ⭐ | 0.6790 | **0.2081** | **0.3455** | **0.6046** | 7,878 | 8.96 h |
-| `c_l1gbdice_nogate` (no gating) | **0.7063** | 0.1796 | 0.3450 | 0.5953 | 10,731 | 8.54 h |
+| arm | AP@0.5 | AP@0.75 | mAP | mean IoU | crops/epoch | crops @ plateau | wall-clock |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `c_l1gbdice_tilegate` (`--tile-cnr-min 2`) ⭐ | 0.6790 | **0.2081** | **0.3455** | **0.6046** | 7,878 | 787,800 | 8.96 h |
+| `c_l1gbdice_nogate` (no gating) | **0.7063** | 0.1796 | 0.3450 | 0.5953 | 10,731 | 987,252 | 8.54 h |
 
 **+15.9% AP@0.75 on 26.6% FEWER crops per epoch** (7,878 vs 10,731; 20.2% fewer at plateau, 787,800 vs 987,252 — the two denominators are not interchangeable). The crop-budget confound that ruins most such comparisons
 works *against* this one and it won anyway, which makes it the strongest result in the sweep. The

@@ -14,7 +14,7 @@
       <a href="../home.html">Step-by-step Workflows</a>
       <span>›</span>
       <span>Label-free fine-tune — cell / membrane (ACM)</span>
-      <span class="version">v2.33.0</span>
+      <span class="version">v2.34.0</span>
     </div>
 
     <div class="eyebrow">BFS2 · training · label-free · train</div>
@@ -92,6 +92,7 @@ used at scoring time.</p>
 <th>detected</th>
 <th>mean IoU</th>
 <th>Pearson</th>
+<th>crops @ plateau</th>
 <th>wall-clock</th>
 </tr>
 </thead>
@@ -105,6 +106,7 @@ used at scoring time.</p>
 <td><strong>82.1%</strong></td>
 <td><strong>0.6181</strong></td>
 <td><strong>0.7337</strong></td>
+<td>1,481,064</td>
 <td>24.73 h</td>
 </tr>
 <tr>
@@ -116,6 +118,7 @@ used at scoring time.</p>
 <td>80.1%</td>
 <td>0.6046</td>
 <td>0.7312</td>
+<td>787,800</td>
 <td>8.96 h</td>
 </tr>
 <tr>
@@ -127,6 +130,7 @@ used at scoring time.</p>
 <td>81.8%</td>
 <td>0.6046</td>
 <td>0.7262</td>
+<td>987,252</td>
 <td>8.54 h + 2 min re-score</td>
 </tr>
 </tbody>
@@ -316,6 +320,7 @@ re-scored at 97 should beat both rows above. It costs one re-score and no traini
 It excludes the post-run Cellpose seg-eval (another 40–100 min per arm; see
 <a href="#wall-clock-40-of-an-arm-is-not-training">Wall-clock</a>). Arms that shared a GPU with a concurrent
 job read longer than the recipe alone would cost, so compare the column within a table, not across sweeps.</p>
+<p>Every arm table also carries <strong>crops @ plateau</strong> — <code>crops_seen_at_plateau</code> from the same report, i.e. what the <strong>saved</strong> checkpoint actually trained on — for the validation-selected runs on this page. The trainer restores best-test-loss weights when a holdout exists, so this sits below <code>crops_seen_total</code>, and two arms with the same total can differ here purely because their best epochs differ. <strong>With no held-out set</strong> there is no plateau to select on: the saved checkpoint is the final epoch and the report computes this field as <code>crops_per_epoch × (plateau_epoch or 0)</code> = <strong>0</strong>, so read <code>crops_seen_total</code> instead. The run report's <code>Weights:</code> line says which case you are in; every arm tabulated here is validation-selected. Compare arms on crops, not epochs: <code>--roi-size</code>, <code>--tile-overlap</code> and the CNR gates all change crops per epoch silently.</p>
 <p><strong>(a) Fine-tuning works, and it is worth a lot.</strong> <code>--loss l1</code>, 14 stacks, <code>--tile-overlap 0.5</code> (567k crops), against the un-fine-tuned ACM checkpoint on the identical holdout:</p>
 <table>
 <thead>
@@ -326,6 +331,7 @@ job read longer than the recipe alone would cost, so compare the column within a
 <th>mAP 0.5:0.9</th>
 <th>match rate</th>
 <th>mean IoU</th>
+<th>crops @ plateau</th>
 <th>wall-clock</th>
 </tr>
 </thead>
@@ -338,6 +344,7 @@ job read longer than the recipe alone would cost, so compare the column within a
 <td>64.7%</td>
 <td>0.491</td>
 <td>— (eval only)</td>
+<td>— (eval only)</td>
 </tr>
 <tr>
 <td><strong>fine-tuned, <code>l1</code></strong></td>
@@ -346,6 +353,7 @@ job read longer than the recipe alone would cost, so compare the column within a
 <td><strong>0.302</strong></td>
 <td>68.4%</td>
 <td><strong>0.541</strong></td>
+<td>567,240</td>
 <td>≈11 h ‡</td>
 </tr>
 </tbody>
@@ -412,6 +420,7 @@ build ran the held-out eval far more often and had none of the later data-loader
 <th>detected</th>
 <th>mean IoU</th>
 <th>Pearson</th>
+<th>crops @ plateau</th>
 <th>wall-clock</th>
 </tr>
 </thead>
@@ -424,6 +433,7 @@ build ran the held-out eval far more often and had none of the later data-loader
 <td>74.9%</td>
 <td>0.5334</td>
 <td>0.5966</td>
+<td>434,340</td>
 <td>3.36 h</td>
 </tr>
 <tr>
@@ -434,6 +444,7 @@ build ran the held-out eval far more often and had none of the later data-loader
 <td>79.2%</td>
 <td>0.5863</td>
 <td>0.7147</td>
+<td>395,732</td>
 <td>3.46 h</td>
 </tr>
 <tr>
@@ -444,6 +455,7 @@ build ran the held-out eval far more often and had none of the later data-loader
 <td><strong>80.0%</strong></td>
 <td><strong>0.5906</strong></td>
 <td><strong>0.7280</strong></td>
+<td>443,992</td>
 <td>3.84 h</td>
 </tr>
 </tbody>
@@ -464,6 +476,7 @@ build ran the held-out eval far more often and had none of the later data-loader
 <th>mAP</th>
 <th>detected</th>
 <th>mean IoU</th>
+<th>crops @ plateau</th>
 <th>best epoch</th>
 <th>wall-clock</th>
 </tr>
@@ -476,6 +489,7 @@ build ran the held-out eval far more often and had none of the later data-loader
 <td><strong>0.3336</strong></td>
 <td>80.0%</td>
 <td><strong>0.5906</strong></td>
+<td>443,992</td>
 <td>92</td>
 <td>3.84 h</td>
 </tr>
@@ -486,6 +500,7 @@ build ran the held-out eval far more often and had none of the later data-loader
 <td>0.2621</td>
 <td>77.2%</td>
 <td>0.5507</td>
+<td>472,948</td>
 <td><strong>98</strong></td>
 <td>3.63 h</td>
 </tr>
@@ -493,7 +508,7 @@ build ran the held-out eval far more often and had none of the later data-loader
 </table>
 <p>From-scratch reaches <strong>94%</strong> of the fine-tuned AP@0.5 but only <strong>29%</strong> of its AP@0.75. Random weights learn to <em>find</em> cells nearly as well and largely fail to <em>place their boundaries</em> — so what the ACM checkpoint contributes here is overwhelmingly boundary priors, not detection.</p>
 <blockquote>
-<p>⚠️ <strong>Read this as a floor, not a verdict.</strong> The from-scratch arm's best epoch was <strong>98 of 100</strong> and its final test loss equalled its best, i.e. it was still improving when the budget ran out. The true gap at convergence is smaller than the table shows. What the arm establishes is the cost of skipping pretraining <em>at parity</em> — same data, same budget — not the asymptote. If you genuinely have no suitable checkpoint, expect to need substantially more than 100 epochs and more than 21 stacks.</p>
+<p>⚠️ <strong>Read this as a floor, not a verdict.</strong> The from-scratch arm's best epoch was <strong>98 of 100</strong> and its final test loss equalled its best, i.e. it was still improving when the budget ran out. The true gap at convergence is smaller than the table shows. What the arm establishes is the cost of skipping pretraining <em>at parity</em> — same data, same budget — not the asymptote. If you genuinely have no suitable checkpoint, expect to need substantially more than 100 epochs and more than 21 stacks — and note that the nuclei stack-count study took the scratch leg all the way to <strong>200</strong> training stacks and it still reached only ~24% of the fine-tuned mAP, so more data alone does not close this (<a href="labelfree-finetune-nuclei.html#how-many-stacks-do-you-actually-need">How many stacks</a>). Across both compartments and every arm measured, from-scratch has <strong>never</strong> beaten fine-tuning on a single metric.</p>
 </blockquote>
 <p><strong>(d) Patch geometry: no benefit, hypothesis refuted.</strong> The cell checkpoint carries <code>roi_size</code> <code>16×256×256</code>, which under the DynUNet's isotropic 16× downsampling gives a <strong><code>1×16×16</code> bottleneck</strong> — no axial extent at the coarsest encoder level, where nuclei's <code>64×160×160</code> gives <code>4×10×10</code>. That looked like an obvious candidate for cell's AP@0.75 ceiling, so we tested it.</p>
 <table>
@@ -849,6 +864,7 @@ volatile of these metrics but is not stable either.</p>
 <th>mAP</th>
 <th>detected</th>
 <th>mean IoU</th>
+<th>crops @ plateau</th>
 <th>wall-clock</th>
 </tr>
 </thead>
@@ -862,6 +878,7 @@ volatile of these metrics but is not stable either.</p>
 <td>0.3459</td>
 <td>78.2%</td>
 <td>0.5849</td>
+<td>724,776</td>
 <td>11.52 h</td>
 </tr>
 <tr>
@@ -873,6 +890,7 @@ volatile of these metrics but is not stable either.</p>
 <td><strong>0.3472</strong></td>
 <td>80.2%</td>
 <td>0.6038</td>
+<td>787,800</td>
 <td>12.34 h</td>
 </tr>
 <tr>
@@ -884,6 +902,7 @@ volatile of these metrics but is not stable either.</p>
 <td>0.3435</td>
 <td>77.5%</td>
 <td>0.5815</td>
+<td>724,776</td>
 <td>11.49 h</td>
 </tr>
 <tr>
@@ -895,6 +914,7 @@ volatile of these metrics but is not stable either.</p>
 <td><strong>0.3486</strong></td>
 <td>79.5%</td>
 <td><strong>0.6118</strong></td>
+<td>1,386,528</td>
 <td>31.86 h</td>
 </tr>
 </tbody>
@@ -908,6 +928,7 @@ volatile of these metrics but is not stable either.</p>
 <th>AP@0.75</th>
 <th>mAP</th>
 <th>detected</th>
+<th>crops @ plateau</th>
 <th>mean IoU</th>
 </tr>
 </thead>
@@ -918,6 +939,7 @@ volatile of these metrics but is not stable either.</p>
 <td>0.1552</td>
 <td>0.3410</td>
 <td>79.0%</td>
+<td>724,776</td>
 <td>0.5855</td>
 </tr>
 <tr>
@@ -926,6 +948,7 @@ volatile of these metrics but is not stable either.</p>
 <td>0.2168</td>
 <td><strong>0.3532</strong></td>
 <td>81.8%</td>
+<td>787,800</td>
 <td>0.6113</td>
 </tr>
 <tr>
@@ -934,6 +957,7 @@ volatile of these metrics but is not stable either.</p>
 <td><strong>0.2235</strong></td>
 <td>0.3511</td>
 <td>81.6%</td>
+<td>724,776</td>
 <td>0.6151</td>
 </tr>
 <tr>
@@ -942,6 +966,7 @@ volatile of these metrics but is not stable either.</p>
 <td>0.1842</td>
 <td><strong>0.3556</strong></td>
 <td>79.5%</td>
+<td>1,386,528</td>
 <td>0.5913</td>
 </tr>
 </tbody>
@@ -1785,6 +1810,7 @@ one flag against an otherwise identical arm — and <strong>it did not help eith
 <th>AP@0.75</th>
 <th>mAP</th>
 <th>mean IoU</th>
+<th>crops @ plateau</th>
 <th>wall-clock</th>
 </tr>
 </thead>
@@ -1796,6 +1822,7 @@ one flag against an otherwise identical arm — and <strong>it did not help eith
 <td>0.1788</td>
 <td>0.3336</td>
 <td>0.5906</td>
+<td>443,992</td>
 <td>3.84 h</td>
 </tr>
 <tr>
@@ -1805,6 +1832,7 @@ one flag against an otherwise identical arm — and <strong>it did not help eith
 <td><strong>0.1796</strong></td>
 <td><strong>0.3450</strong></td>
 <td><strong>0.5953</strong></td>
+<td>987,252</td>
 <td>8.54 h</td>
 </tr>
 <tr>
@@ -1814,6 +1842,7 @@ one flag against an otherwise identical arm — and <strong>it did not help eith
 <td>0.4543</td>
 <td>0.4633</td>
 <td>0.6587</td>
+<td>243,360</td>
 <td>3.52 h</td>
 </tr>
 <tr>
@@ -1823,6 +1852,7 @@ one flag against an otherwise identical arm — and <strong>it did not help eith
 <td><strong>0.4879</strong></td>
 <td><strong>0.4693</strong></td>
 <td>0.6578</td>
+<td>271,260</td>
 <td>3.65 h</td>
 </tr>
 </tbody>
@@ -2463,6 +2493,7 @@ discarding a whole volume the way <code>--cnr-gate</code> does. On cell it is th
 <th>mAP</th>
 <th>mean IoU</th>
 <th>crops/epoch</th>
+<th>crops @ plateau</th>
 <th>wall-clock</th>
 </tr>
 </thead>
@@ -2474,6 +2505,7 @@ discarding a whole volume the way <code>--cnr-gate</code> does. On cell it is th
 <td><strong>0.3455</strong></td>
 <td><strong>0.6046</strong></td>
 <td>7,878</td>
+<td>787,800</td>
 <td>8.96 h</td>
 </tr>
 <tr>
@@ -2483,6 +2515,7 @@ discarding a whole volume the way <code>--cnr-gate</code> does. On cell it is th
 <td>0.3450</td>
 <td>0.5953</td>
 <td>10,731</td>
+<td>987,252</td>
 <td>8.54 h</td>
 </tr>
 </tbody>
@@ -2659,6 +2692,12 @@ verify on your own data before treating 16 as sufficient here.</p>
         <tbody>
 
           <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ee9648d47bf9b39ed29e649577196e6a54c0bed7">ee9648d</a></td>
+            <td class="when">2026-09-10</td>
+            <td>docs(training): report crops @ plateau in every arm table, both compartments</td>
+          </tr>
+
+          <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/509ac558dcb58b2039a733e43454ea1192955489">509ac55</a></td>
             <td class="when">2026-09-09</td>
             <td>docs(training): retract the AP-cluster finding -- the cell seg-eval is not reproducible (#750)</td>
@@ -2716,11 +2755,11 @@ verify on your own data before treating 16 as sufficient here.</p>
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
 
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/labelfree-finetune-cell%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-cell.html&commit=509ac558dcb58b2039a733e43454ea1192955489" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/labelfree-finetune-cell%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-cell.html&commit=ee9648d47bf9b39ed29e649577196e6a54c0bed7" target="_blank" rel="noopener">Suggest changes</a>
 
       </div>
 
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/509ac558dcb58b2039a733e43454ea1192955489"><code>509ac55</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/ee9648d47bf9b39ed29e649577196e6a54c0bed7"><code>ee9648d</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
 
     </section>
 
