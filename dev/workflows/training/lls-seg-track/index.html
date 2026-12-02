@@ -924,6 +924,8 @@
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../mitotic-classification/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../mitotic-classification/#run-the-figure-7-example-data">Run the Figure 7 example data</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../mitotic-classification/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../mitotic-classification/#sample-expectations">Sample expectations</a>
@@ -945,6 +947,8 @@
                 <li class="toctree-l2"><a class="reference internal" href="../zeiss-20x-labelfree-epithelium/">Zeiss 20x label-free epithelium</a>
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../zeiss-20x-labelfree-epithelium/#what-this-recipe-gives-you">What this recipe gives you</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../zeiss-20x-labelfree-epithelium/#run-the-emt-example-data">Run the EMT example data</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../zeiss-20x-labelfree-epithelium/#follow-along-example">Follow-along example</a>
     </li>
@@ -1113,6 +1117,8 @@
                 <li class="toctree-l2"><a class="reference internal" href="../fixed-cell-immunostain/">Fixed-cell immunostain</a>
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../fixed-cell-immunostain/#what-this-recipe-gives-you">What this recipe gives you</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../fixed-cell-immunostain/#run-the-emt-example-data">Run the EMT example data</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../fixed-cell-immunostain/#follow-along-example">Follow-along example</a>
     </li>
@@ -3844,8 +3850,12 @@
 <h2 id="run-the-published-example">Run the published example<a class="headerlink" href="#run-the-published-example" title="Permanent link">&para;</a></h2>
 <p>The example dataset is <code>s3://production.files.allencell.org/064/a0d/912/7b0/14f/92b/740/036/c9d/e1d/66/20260220_H2B lumenoid_concatenated_4 stacks_5min_tp100-399.czi</code>: a deskewed, isotropically resampled lattice light-sheet series of 300 timepoints every 5 min, 2 channels (LLS1_TL, LLS2_EGFP = H2B nuclei), 996 × 1000 × 2105 voxels at 0.145 µm. The recipe binds scene 0, timepoints 1–30. It becomes publicly readable when the paper is published; until then it needs AWS credentials (at validation time, October 2026, the bucket already answered anonymous reads from the Allen Institute network).</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>lls-seg-track<span class="w"> </span>my-lls-seg-track
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>bfs<span class="w"> </span>batch<span class="w"> </span>my-lls-seg-track/configs/processing_parameters.csv<span class="w"> </span>my-lls-seg-track/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">  </span>--output-dir<span class="w"> </span>my-lls-seg-track<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span>--gpu<span class="o">=</span>True
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="c1"># first one scene, to test the settings:</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>bfs<span class="w"> </span>batch<span class="w"> </span>my-lls-seg-track/configs/processing_parameters.csv<span class="w"> </span>my-lls-seg-track/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="w">  </span>--output-dir<span class="w"> </span>my-lls-seg-track<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span>--gpu<span class="o">=</span>True
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="c1"># then the full example, all 300 timepoints:</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>bfs<span class="w"> </span>batch<span class="w"> </span>my-lls-seg-track/configs/processing_parameters.csv<span class="w"> </span>my-lls-seg-track/paths_csv/file_list_full.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="w">  </span>--output-dir<span class="w"> </span>my-lls-seg-track<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span>--gpu<span class="o">=</span>True
 </code></pre></div>
 <p>In the GUI, open <code>my-lls-seg-track</code> as the project; in the Claude window, ask to use recipe <code>lls-seg-track</code>. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; about 40 minutes): 30 nuclear masks with 148–187 nuclei per frame (mean 165); <code>features/features.parquet</code> with 4,963 rows of GPU basic features; 393 tracks, 105 spanning all 30 frames, 65 with a recorded parent and 157 lasting two frames or fewer. Two settings differ from the generic starter and travel with the recipe: ROI detection reads the nuclei channel (<code>seg_roi_source_channel_index=1</code>), because channel 0 of these files is empty and the default ROI covered nothing; and CellProfiler measurements are off (<code>feat_cp_enabled=False</code>, one GPU feature slot), because the measurement path cannot hold a 2-gigavoxel frame on a 48 GB GPU and runs several at once in host RAM. Enable <code>feat_cp_enabled</code> only on a cropped region or a smaller volume. The file metadata carries no acquisition interval; the 5 min cadence comes from the filename and is set as <code>frame_interval_min=5</code>.</p>
 <h2 id="follow-along-example">Follow-along example<a class="headerlink" href="#follow-along-example" title="Permanent link">&para;</a></h2>

@@ -924,6 +924,8 @@
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/mitotic-classification/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/mitotic-classification/#run-the-figure-7-example-data">Run the Figure 7 example data</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/mitotic-classification/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/mitotic-classification/#sample-expectations">Sample expectations</a>
@@ -945,6 +947,8 @@
                 <li class="toctree-l2"><a class="reference internal" href="../workflows/training/zeiss-20x-labelfree-epithelium/">Zeiss 20x label-free epithelium</a>
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/zeiss-20x-labelfree-epithelium/#what-this-recipe-gives-you">What this recipe gives you</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/zeiss-20x-labelfree-epithelium/#run-the-emt-example-data">Run the EMT example data</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/zeiss-20x-labelfree-epithelium/#follow-along-example">Follow-along example</a>
     </li>
@@ -1113,6 +1117,8 @@
                 <li class="toctree-l2"><a class="reference internal" href="../workflows/training/fixed-cell-immunostain/">Fixed-cell immunostain</a>
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/fixed-cell-immunostain/#what-this-recipe-gives-you">What this recipe gives you</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/fixed-cell-immunostain/#run-the-emt-example-data">Run the EMT example data</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/fixed-cell-immunostain/#follow-along-example">Follow-along example</a>
     </li>
@@ -4838,12 +4844,15 @@ The store is <code>~/.bfs/memory</code> unless <code>BFS_MEMORY_DIR</code> names
 <a href="../claude-assistant/#recipes-settings-reused-across-sessions">the Claude assistant</a>.</p>
 <h2 id="shipped-recipes-training-guide-examples">Shipped recipes (training-guide examples)<a class="headerlink" href="#shipped-recipes-training-guide-examples" title="Permanent link">&para;</a></h2>
 <p>A shipped recipe binds a <a href="../workflows/training/">training guide</a>'s settings to its example
-dataset (<code>s3://</code> inputs). The library in <code>bfs2/recipe_library/</code> currently holds one,
-<code>40x-spinning-disk-seg-track</code>, with status <code>draft</code>; the other guides do not have one yet.
+dataset (<code>s3://</code> inputs) through two file lists: <code>file_list.csv</code> holds one scene to test the
+settings on, and <code>file_list_full.csv</code> every scene and timepoint of the example files. The library
+in <code>bfs2/recipe_library/</code> holds ten, some with named extra examples, listed in <a href="../workflows/training/#shipped-recipes-bound-to-real-example-data">the training guides</a>.
 <code>bfs recipes</code> lists, checks and prepares them:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-45-1" name="__codelineno-45-1" href="#__codelineno-45-1"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>list<span class="w">                                              </span><span class="c1"># status, evidence, example data</span>
-<a id="__codelineno-45-2" name="__codelineno-45-2" href="#__codelineno-45-2"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>check<span class="w"> </span>40x-spinning-disk-seg-track<span class="w">                 </span><span class="c1"># read each input's metadata; exit 1 if one fails</span>
-<a id="__codelineno-45-3" name="__codelineno-45-3" href="#__codelineno-45-3"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>40x-spinning-disk-seg-track<span class="w"> </span>my-40x<span class="w">        </span><span class="c1"># project + file list; prints the bfs batch command</span>
+<a id="__codelineno-45-2" name="__codelineno-45-2" href="#__codelineno-45-2"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>check<span class="w"> </span>40x-spinning-disk-seg-track<span class="w">                 </span><span class="c1"># read each one-scene input's metadata; exit 1 if one fails</span>
+<a id="__codelineno-45-3" name="__codelineno-45-3" href="#__codelineno-45-3"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>check<span class="w"> </span>40x-spinning-disk-seg-track<span class="w"> </span>--full<span class="w">          </span><span class="c1"># the same for every file of the full list</span>
+<a id="__codelineno-45-4" name="__codelineno-45-4" href="#__codelineno-45-4"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>check<span class="w"> </span>40x-spinning-disk-seg-track<span class="w"> </span>--example<span class="w"> </span>laser-power<span class="w">   </span><span class="c1"># a named example's files</span>
+<a id="__codelineno-45-5" name="__codelineno-45-5" href="#__codelineno-45-5"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>40x-spinning-disk-seg-track<span class="w"> </span>my-40x<span class="w">        </span><span class="c1"># project + both file lists + examples/&lt;name&gt;/; prints a bfs batch command for each</span>
 </code></pre></div>
 <p>Guide authors also use <code>bfs recipes draft &lt;guide&gt; --uris s3://...</code> (start a draft from the
 guide's starter preset) and <code>bfs recipes export &lt;recipe&gt; --as-id &lt;guide&gt;</code> (ship a recipe

@@ -924,6 +924,8 @@
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../mitotic-classification/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../mitotic-classification/#run-the-figure-7-example-data">Run the Figure 7 example data</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../mitotic-classification/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../mitotic-classification/#sample-expectations">Sample expectations</a>
@@ -945,6 +947,8 @@
                 <li class="toctree-l2 current"><a class="reference internal current" href="#">Zeiss 20x label-free epithelium</a>
     <ul class="current">
     <li class="toctree-l3"><a class="reference internal" href="#what-this-recipe-gives-you">What this recipe gives you</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#run-the-emt-example-data">Run the EMT example data</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#follow-along-example">Follow-along example</a>
     </li>
@@ -1113,6 +1117,8 @@
                 <li class="toctree-l2"><a class="reference internal" href="../fixed-cell-immunostain/">Fixed-cell immunostain</a>
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../fixed-cell-immunostain/#what-this-recipe-gives-you">What this recipe gives you</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../fixed-cell-immunostain/#run-the-emt-example-data">Run the EMT example data</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../fixed-cell-immunostain/#follow-along-example">Follow-along example</a>
     </li>
@@ -3864,10 +3870,27 @@
 </tbody>
 </table>
 <p>Nuclear masks count nuclear instances. They do <strong>not</strong> define the epithelial boundary. Thickness requires reviewed filled tissue/cell masks, not sparse nuclei or membrane outlines.</p>
+<h2 id="run-the-emt-example-data">Run the EMT example data<a class="headerlink" href="#run-the-emt-example-data" title="Permanent link">&para;</a></h2>
+<p>The shipped recipe is a <strong>draft</strong> bound to the live time-lapses of the hiPS cell EMT study (<a href="https://www.nature.com/articles/s41592-026-03096-9">Hookway et al., <em>Nature Methods</em> 2026</a>), public on S3 as OME-Zarr (<a href="https://open.quiltdata.com/b/allencell/tree/aics/emt_timelapse_dataset/">release on Quilt</a>): 2D colonies of the H2B-mEGFP line imaged with a ZEISS 20x/0.8 objective on a spinning disk, bright-field on channel 0, 30 planes at 0.271 × 0.271 × 2.88 µm, 121 frames every 30 min. <code>paths_csv/file_list.csv</code> holds frame 1 of one colony (<code>3500006256_12</code>, the study's showcase 2D colony); <code>paths_csv/file_list_full.csv</code> holds all 121 frames of the 26 unperturbed colonies that ship an H2B nuclear segmentation, about 1.2 TB; the <code>2d-plf-colony</code> example holds the 22 colonies of the study's 2D PLF colony condition.</p>
+<p>Before either <code>bfs batch</code>, set <code>label_free_model_dir</code> in <code>my-zeiss-20x-labelfree-epithelium/configs/processing_parameters.csv</code> to a label-free model validated on these images: BFS ships none for them. The <code>plugins</code> stage needs three more settings, which the model directory does not supply. The recipe leaves the labels path unset and both voxel sizes at 0.0, and the Epithelium Thickness plugin refuses to run until they are set:</p>
+<ul>
+<li><code>plugin_epithelium_thickness_labels_path</code>: a reviewed filled tissue/cell mask, one ZYX TIFF or a folder of them.</li>
+<li><code>plugin_epithelium_thickness_voxel_xy_um</code> and <code>plugin_epithelium_thickness_voxel_z_um</code>: that mask grid's sampling in µm, both positive. On the images' own grid they equal the project's <code>voxel_xy_um</code> and <code>voxel_z_um</code> (0.2708 and 2.88).</li>
+</ul>
+<p>To measure the cell masks this run segments, review them, set the labels path to them, and rerun the plugins stage alone as shown under CLI alternative.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>zeiss-20x-labelfree-epithelium<span class="w"> </span>my-zeiss-20x-labelfree-epithelium
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="c1"># first one frame of one colony, to test the settings:</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>bfs<span class="w"> </span>batch<span class="w"> </span>my-zeiss-20x-labelfree-epithelium/configs/processing_parameters.csv<span class="w"> </span>my-zeiss-20x-labelfree-epithelium/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="w">  </span>--output-dir<span class="w"> </span>my-zeiss-20x-labelfree-epithelium<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features,plugins<span class="w"> </span>--gpu<span class="o">=</span>True
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="c1"># then the full example, 26 colonies x 121 frames:</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>bfs<span class="w"> </span>batch<span class="w"> </span>my-zeiss-20x-labelfree-epithelium/configs/processing_parameters.csv<span class="w"> </span>my-zeiss-20x-labelfree-epithelium/paths_csv/file_list_full.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="w">  </span>--output-dir<span class="w"> </span>my-zeiss-20x-labelfree-epithelium<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features,plugins<span class="w"> </span>--gpu<span class="o">=</span>True
+</code></pre></div>
+<p>The release itself ships an all-cells mask and an H2B nuclear segmentation for each colony (<code>&lt;id&gt;_all_cells_mask.ome.zarr</code>, <code>&lt;id&gt;_H2B_nuclear_segmentation.ome.zarr</code>), and the H2B-mEGFP channel is there too, so predicted tissue and nuclear counts can be checked against them. Thickness is meaningful before migration onset (18.5–25 h after induction, about frame 37); later the colonies spread and the masks clip at the stack edges. With 2.88 µm planes a sheet is only 4–5 voxels thick, so read thickness differences of less than one plane with care.</p>
 <h2 id="follow-along-example">Follow-along example<a class="headerlink" href="#follow-along-example" title="Permanent link">&para;</a></h2>
 <p>Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>bfs<span class="w"> </span>examples<span class="w"> </span>prepare<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>zeiss-20x-labelfree-epithelium
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>zeiss-20x-labelfree-epithelium
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>bfs<span class="w"> </span>examples<span class="w"> </span>prepare<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>zeiss-20x-labelfree-epithelium
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>zeiss-20x-labelfree-epithelium
 </code></pre></div>
 <p>The generated <code>bfs-examples/zeiss-20x-labelfree-epithelium/</code> folder contains the actual OME-TIFF images, reference masks, annotations, a ready-to-use <code>paths_csv/file_list.csv</code>, and a complete <code>configs/processing_parameters.csv</code>. Paths, channels and voxel spacing are filled in for this machine. Read its <code>README.md</code> for the matching GUI steps and inspect the JSON/CSV report in <code>bfs-examples/</code> after running.</p>
 <p>A filled four-part epithelial sheet with a known axial thickness of 8 µm. The plugin must recover that thickness across 2,304 XY columns. Reference tissue masks let you practice thickness measurement without first downloading a label-free model.</p>
@@ -3934,20 +3957,20 @@
 </ol>
 <h2 id="cli-alternative">CLI alternative<a class="headerlink" href="#cli-alternative" title="Permanent link">&para;</a></h2>
 <p>Use BFS from the same environment and source version as the GUI. In Bash, the backslashes below continue a command; in PowerShell, paste each command on one line.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>bfs<span class="w"> </span>tune<span class="w"> </span>analyze<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span>--dataset-csv<span class="w"> </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,plugins
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>
-<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">  </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,plugins<span class="w"> </span>--gpu<span class="o">=</span>True
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>bfs<span class="w"> </span>tune<span class="w"> </span>analyze<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span>--dataset-csv<span class="w"> </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,plugins
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="w">  </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,plugins<span class="w"> </span>--gpu<span class="o">=</span>True
 </code></pre></div>
 <p>Resolve reported errors first; read conditional warnings against the stages you enabled. The analyzer checks configuration and selected outputs, not biological accuracy. A successful exit must still be followed by the checklist below. After changing a completed stage, use a fresh output project, or rerun that stage <strong>and every stage downstream of it</strong> with <code>--force=True</code> (for example <code>--stages segment,features,track --force=True</code> after changing segmentation). <code>--force</code> clears checkpoints only for the stages named in <code>--stages</code>, so forcing the changed stage alone leaves the downstream checkpoints in place and a normal batch run resumes them — mixing new masks with stale features and tracks.</p>
 <p>To repeat only thickness measurement after choosing a different reviewed mask source:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span>--stages<span class="w"> </span>plugins<span class="w"> </span>--gpu<span class="o">=</span>False<span class="w"> </span>--force<span class="o">=</span>True
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span>--stages<span class="w"> </span>plugins<span class="w"> </span>--gpu<span class="o">=</span>False<span class="w"> </span>--force<span class="o">=</span>True
 </code></pre></div>
 <p>The plugin itself runs on CPU. The prediction/segmentation pipeline may still need the GPU environment and installed models. Running the plugin alone does not generate missing cell masks.</p>
 <h2 id="verification-checklist">Verification checklist<a class="headerlink" href="#verification-checklist" title="Permanent link">&para;</a></h2>

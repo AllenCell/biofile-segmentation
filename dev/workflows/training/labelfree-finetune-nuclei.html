@@ -47,7 +47,11 @@
 <h2 id="run-the-published-example">Run the published example</h2>
 <p>The example dataset is <code>s3://production.files.allencell.org/306/8e6/8b2/cc5/646/8e9/447/16d/69f/876/65/3500008816_20260624_B2_1.nd2</code>: one well, one timepoint, 4 channels (488 = cell membrane, 640 = H2B nuclei, EM B525/50, TL = brightfield), 305 × 1192 × 1192 voxels at 0.162 × 0.162 × 0.5 µm. The recipe binds scene 0 and covers the preprocess stage only: it stages the paired brightfield and fluorescence volumes as TIFFs for <code>bfs train_labelfree</code>. The fine-tuning itself is the training command in the CLI alternative, not a pipeline stage. It becomes publicly readable when the paper is published; until then it needs AWS credentials (at validation time, October 2026, the bucket already answered anonymous reads from the Allen Institute network).</p>
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>labelfree-finetune-nuclei<span class="w"> </span>my-labelfree-finetune-nuclei
+<span class="c1"># first one scene, to test the settings:</span>
 bfs<span class="w"> </span>batch<span class="w"> </span>my-labelfree-finetune-nuclei/configs/processing_parameters.csv<span class="w"> </span>my-labelfree-finetune-nuclei/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>my-labelfree-finetune-nuclei<span class="w"> </span>--stages<span class="w"> </span>preprocess<span class="w"> </span>--gpu<span class="o">=</span>True
+<span class="c1"># then the full example, the 19 paired wells of plates 3500008807, 3500008811, 3500008816 and 3500008817 that the published label-free models were trained (15) and held out (4) on:</span>
+bfs<span class="w"> </span>batch<span class="w"> </span>my-labelfree-finetune-nuclei/configs/processing_parameters.csv<span class="w"> </span>my-labelfree-finetune-nuclei/paths_csv/file_list_full.csv<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--output-dir<span class="w"> </span>my-labelfree-finetune-nuclei<span class="w"> </span>--stages<span class="w"> </span>preprocess<span class="w"> </span>--gpu<span class="o">=</span>True
 </code></pre></div>
 <p>In the GUI, open <code>my-labelfree-finetune-nuclei</code> as the project; in the Claude window, ask to use recipe <code>labelfree-finetune-nuclei</code>. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; under a minute): <code>preprocessed/Raw/3500008816_20260624_B2_1_S0/</code> holding channels C0, C1 and C3 of timepoint 1 (<code>channels_to_process=0,1,3</code>). Point <code>--project-dirs</code> at the project and train <code>--compartment nuclei</code> against channel 1 (640), as in the CLI alternative. The guide's experiments below used 19 such wells; one is enough to run the preflight.</p>
@@ -3396,6 +3400,12 @@ and re-scoring on the float32 output (<code>caax_texture_objects_f32.csv</code>,
         <tbody>
 
           <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/16af30b61410e63941736f8e41938c132ac46486">16af30b</a></td>
+            <td class="when">2026-11-18</td>
+            <td>feat(recipes): ship a full file list and named examples with every training recipe (#922)</td>
+          </tr>
+
+          <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/45ecea8c165f351627e0578faf36bb28679f4a78">45ecea8</a></td>
             <td class="when">2026-10-29</td>
             <td>feat(recipes): validate the recipe library against public example datasets (#862)</td>
@@ -3465,11 +3475,11 @@ and re-scoring on the float32 output (<code>caax_texture_objects_f32.csv</code>,
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
 
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/labelfree-finetune-nuclei%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-nuclei.html&commit=45ecea8c165f351627e0578faf36bb28679f4a78" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/labelfree-finetune-nuclei%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-nuclei.html&commit=16af30b61410e63941736f8e41938c132ac46486" target="_blank" rel="noopener">Suggest changes</a>
 
       </div>
 
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/45ecea8c165f351627e0578faf36bb28679f4a78"><code>45ecea8</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/16af30b61410e63941736f8e41938c132ac46486"><code>16af30b</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
 
     </section>
 

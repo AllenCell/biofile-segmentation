@@ -924,6 +924,8 @@
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../mitotic-classification/#what-this-recipe-gives-you">What this recipe gives you</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../mitotic-classification/#run-the-figure-7-example-data">Run the Figure 7 example data</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../mitotic-classification/#follow-along-example">Follow-along example</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../mitotic-classification/#sample-expectations">Sample expectations</a>
@@ -945,6 +947,8 @@
                 <li class="toctree-l2"><a class="reference internal" href="../zeiss-20x-labelfree-epithelium/">Zeiss 20x label-free epithelium</a>
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../zeiss-20x-labelfree-epithelium/#what-this-recipe-gives-you">What this recipe gives you</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../zeiss-20x-labelfree-epithelium/#run-the-emt-example-data">Run the EMT example data</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../zeiss-20x-labelfree-epithelium/#follow-along-example">Follow-along example</a>
     </li>
@@ -1113,6 +1117,8 @@
                 <li class="toctree-l2 current"><a class="reference internal current" href="#">Fixed-cell immunostain</a>
     <ul class="current">
     <li class="toctree-l3"><a class="reference internal" href="#what-this-recipe-gives-you">What this recipe gives you</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#run-the-emt-example-data">Run the EMT example data</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#follow-along-example">Follow-along example</a>
     </li>
@@ -3867,10 +3873,21 @@
 </tbody>
 </table>
 <p>A nuclear mask supports nuclear measurements. It does not define a whole-cell boundary, and a texture feature is not a punctum count.</p>
+<h2 id="run-the-emt-example-data">Run the EMT example data<a class="headerlink" href="#run-the-emt-example-data" title="Permanent link">&para;</a></h2>
+<p>The shipped recipe is a <strong>draft</strong> bound to the fixed immunofluorescence images of the hiPS cell EMT study (<a href="https://www.nature.com/articles/s41592-026-03096-9">Hookway et al., <em>Nature Methods</em> 2026</a>), which are public on S3 (<a href="https://open.quiltdata.com/b/allencell/tree/aics/emt_timelapse_dataset/">release on Quilt</a>): 2,648 single-scene OME-Zarr stores, about 1.2 TB, imaged with a 20x/0.8 objective on a spinning disk at 0.271 × 0.271 × 2.88 µm. The nuclei are the endogenous H2B-mEGFP on channel 1, not a DAPI stain, and channel 0 is bright-field. The antibodies are on channels 2 and 3 (one antibody, on channel 2, in the Twist1, Vimentin and basement-membrane stores), and each row of the file lists names the channels its store has. <code>paths_csv/file_list.csv</code> holds one store, plate 3500007017 well E2 stained for Eomes and Brachyury; <code>paths_csv/file_list_full.csv</code> holds every store; the <code>plate-3500007017</code> example holds that whole plate, 99 stores with no-antibody and secondary-only controls for background.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>fixed-cell-immunostain<span class="w"> </span>my-fixed-cell-immunostain
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="c1"># first one store, to test the settings:</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>bfs<span class="w"> </span>batch<span class="w"> </span>my-fixed-cell-immunostain/configs/processing_parameters.csv<span class="w"> </span>my-fixed-cell-immunostain/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="w">  </span>--output-dir<span class="w"> </span>my-fixed-cell-immunostain<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features<span class="w"> </span>--gpu<span class="o">=</span>True
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="c1"># then the full example, all 2,648 stores:</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>bfs<span class="w"> </span>batch<span class="w"> </span>my-fixed-cell-immunostain/configs/processing_parameters.csv<span class="w"> </span>my-fixed-cell-immunostain/paths_csv/file_list_full.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="w">  </span>--output-dir<span class="w"> </span>my-fixed-cell-immunostain<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features<span class="w"> </span>--gpu<span class="o">=</span>True
+</code></pre></div>
+<p>The voxels are about 10.6 times deeper than wide, so check the nuclear masks in Z before trusting volumes. The two cameras are not registered in these files: the release's manifest gives a per-image alignment (about 1 px in X and 1.75 px in Y) that this recipe does not apply, which shifts per-nucleus intensities slightly at nuclear edges.</p>
 <h2 id="follow-along-example">Follow-along example<a class="headerlink" href="#follow-along-example" title="Permanent link">&para;</a></h2>
 <p>Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>bfs<span class="w"> </span>examples<span class="w"> </span>prepare<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>fixed-cell-immunostain
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>fixed-cell-immunostain
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>bfs<span class="w"> </span>examples<span class="w"> </span>prepare<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>fixed-cell-immunostain
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>fixed-cell-immunostain
 </code></pre></div>
 <p>The generated <code>bfs-examples/fixed-cell-immunostain/</code> folder contains the actual OME-TIFF images, reference masks, annotations, a ready-to-use <code>paths_csv/file_list.csv</code>, and a complete <code>configs/processing_parameters.csv</code>. Paths, channels and voxel spacing are filled in for this machine. Read its <code>README.md</code> for the matching GUI steps and inspect the JSON/CSV report in <code>bfs-examples/</code> after running.</p>
 <p>Four nuclei in a fixed volume with an alternating strong/weak marker signal. The check compares every object’s measured mean in all four channels and its physical volume directly with the source voxels.</p>
@@ -3898,20 +3915,20 @@
 </ol>
 <h2 id="cli-alternative">CLI alternative<a class="headerlink" href="#cli-alternative" title="Permanent link">&para;</a></h2>
 <p>Use BFS from the same environment and source version as the GUI. In Bash, the backslashes below continue a command; in PowerShell, paste each command on one line.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>bfs<span class="w"> </span>tune<span class="w"> </span>analyze<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span>--dataset-csv<span class="w"> </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>
-<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">  </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features<span class="w"> </span>--gpu<span class="o">=</span>True
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>bfs<span class="w"> </span>tune<span class="w"> </span>analyze<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span>--dataset-csv<span class="w"> </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="w">  </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features<span class="w"> </span>--gpu<span class="o">=</span>True
 </code></pre></div>
 <p>Resolve reported errors first; read conditional warnings against the stages you enabled. The analyzer checks configuration and selected outputs, not biological accuracy. A successful exit must still be followed by the checklist below. After changing a completed stage, use a fresh output project, or rerun that stage <strong>and every stage downstream of it</strong> with <code>--force=True</code> (for example <code>--stages segment,features,track --force=True</code> after changing segmentation). <code>--force</code> clears checkpoints only for the stages named in <code>--stages</code>, so forcing the changed stage alone leaves the downstream checkpoints in place and a normal batch run resumes them — mixing new masks with stale features and tracks.</p>
 <p>After selecting export targets and saving Postprocess settings, export with:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span>--stages<span class="w"> </span>postprocess<span class="w"> </span>--gpu<span class="o">=</span>True
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span>--stages<span class="w"> </span>postprocess<span class="w"> </span>--gpu<span class="o">=</span>True
 </code></pre></div>
 <p>Inspect <code>ZarrOut/</code> (or the configured <code>post_output_dir_name</code>) and open the resulting image/mask layers before sharing.</p>
 <h2 id="verification-checklist">Verification checklist<a class="headerlink" href="#verification-checklist" title="Permanent link">&para;</a></h2>
