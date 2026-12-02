@@ -153,6 +153,22 @@ class DenoiseParameters:
     # always a fixed ~/.cellpose/models).
     denoise_trt_cache_dir: str = ""
 
+    # Cross-project denoise normalisation (bfs2.preprocessing.denoise_profile): profile plates,
+    # match each to a reference, write its const_ch recast. See the registry rows for each value.
+    denoise_profile_scope: Literal["filelist", "scenes", "projects"] = "filelist"
+    denoise_profile_scenes: str = ""
+    denoise_profile_project_roots: str = ""
+    denoise_profile_reference: str = ""
+    denoise_profile_anchor: Literal["percentile", "control"] = "percentile"
+    denoise_profile_anchor_pct: float = 99.0
+    denoise_profile_control_scenes: str = ""
+    denoise_profile_timepoints: str = "first"
+    denoise_profile_json: str = ""
+    # Dynamic recast on a baseline: none keeps the per-stack dynamic recast.
+    denoise_dynamic_baseline: Literal["none", "selfcal", "constant"] = "none"
+    denoise_dynamic_max_adjust: float = 0.10
+    denoise_dynamic_smoothing: float = 0.3
+
 
 # ============================================================================
 # PREPROCESSING STAGE 2: BLACK REFERENCE SUBTRACTION

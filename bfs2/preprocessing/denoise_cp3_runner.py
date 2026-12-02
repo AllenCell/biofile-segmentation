@@ -529,6 +529,8 @@ def _files_by_timepoint(tiff_files: list[Path]) -> list[tuple[int, Path]]:
 #: Per scene output folder: the selfcal recast each channel froze, so a resumed run that starts at
 #: a later timepoint keeps the recast the earlier timepoints were written with.
 SELFCAL_SIDECAR = "selfcal_recast.json"
+#: Per scene output folder: every timepoint's dynamic-baseline adjustment (raw, bounded, smoothed).
+DYNAMIC_ADJUSTMENTS = "dynamic_adjustments.json"
 
 
 def _load_selfcal_recast(path: Path, ch: int, settings: dict) -> dict:
@@ -546,6 +548,8 @@ def _load_selfcal_recast(path: Path, ch: int, settings: dict) -> dict:
         frozen["raw_max"] = float(entry["raw_max"])
     if "components" in entry:
         frozen["components"] = tuple(float(v) for v in entry["components"])
+    if isinstance(entry.get("drift_reference"), dict):
+        frozen["drift_reference"] = {k: float(v) for k, v in entry["drift_reference"].items()}
     return frozen
 
 
@@ -627,6 +631,142 @@ def _interphase_masked_percentile(out: np.ndarray, pct: float, bright_k: float, 
     if surv.size < max(1000, a.size // 10000):  # over-masked -> fall back to unmasked
         return unmasked, unmasked
     return unmasked, float(np.percentile(surv, pct))
+
+
+def _foreground_anchor(
+    out: np.ndarray, black_point: float, pct: float, bright_k: float, area_max: int
+) -> tuple[float, int]:
+    """The profile's signal anchor: P{pct} of the foreground (voxels above ``black_point``) with the
+    compact very-bright objects of :func:`_interphase_masked_percentile` masked out, and the number
+    of foreground voxels. Falls back to the unmasked foreground when masking leaves too few voxels."""
+    a = out if out.ndim == 3 else np.asarray(out)[None, ...]
+    fg = a[a > black_point]
+    if not fg.size:
+        return float(black_point), 0
+    unmasked = float(np.percentile(fg, pct))
+    if int(area_max) <= 0:
+        return unmasked, int(fg.size)
+    from scipy import ndimage as ndi
+
+    keep = np.ones(a.shape, dtype=bool)
+    for z in range(a.shape[0]):
+        drop = _compact_bright_objects(a[z], bright_k, area_max, ndi)
+        if drop is not None:
+            keep[z] &= ~drop
+    surv = a[keep]
+    surv = surv[surv > black_point]
+    if surv.size < max(1000, fg.size // 10000):
+        return unmasked, int(fg.size)
+    return float(np.percentile(surv, pct)), int(fg.size)
+
+
+def _profile_volume_stats(
+    out: np.ndarray,
+    *,
+    black_k: float,
+    black_point_frac: float,
+    bright_k: float,
+    area_max: int,
+    headroom: float,
+    out_max_pct: float,
+    anchor_pct: float,
+    histogram: bool = False,
+) -> dict:
+    """Per-volume cross-project profile statistics of a denoised float volume.
+
+    ``black_point`` and ``out_max`` are the selfcal recast of this volume, by the same formulas the
+    selfcal path freezes (mode + k x noise sigma, capped at frac x out_max; interphase-masked
+    P{out_max_pct} x (1 + headroom)). ``anchor`` is :func:`_foreground_anchor`. With ``histogram``
+    the foreground's value distribution is kept as counts per float32 order-key bin (the top 16
+    bits of ``exact_quantiles.float32_keys``, ~0.8% wide), from which the profile bounds the
+    fraction of foreground a later recast would clip.
+    """
+    bg_mode = _fine_mode_below_p90(out)
+    sigma = _bg_noise_sigma(out, bg_mode)
+    _, masked = _interphase_masked_percentile(out, out_max_pct, bright_k, area_max)
+    out_max = masked * (1.0 + headroom)
+    black_point = min(float(bg_mode) + float(black_k) * float(sigma), float(black_point_frac) * out_max)
+    anchor, n_fg = _foreground_anchor(out, black_point, anchor_pct, bright_k, area_max)
+    stats: dict[str, Any] = {
+        "bg_mode": float(bg_mode),
+        "sigma_bg": float(sigma),
+        "black_point": float(black_point),
+        "out_max": float(out_max),
+        "anchor": float(anchor),
+        "n_foreground": int(n_fg),
+    }
+    if histogram:
+        fg = np.asarray(out)[np.asarray(out) > black_point]
+        bins, counts = np.unique(_exact().float32_keys(fg) >> np.uint32(16), return_counts=True)
+        stats["fg_hist_bins"] = [int(b) for b in bins]
+        stats["fg_hist_counts"] = [int(c) for c in counts]
+    return stats
+
+
+def _drift_raw(reference: dict, stats: dict, base_range: float) -> tuple[float, float]:
+    """A timepoint's raw drift from its scene's reference timepoint: (scale, offset).
+
+    ``scale`` is the ratio of foreground spans (anchor - black point); ``offset`` the black point's
+    shift as a fraction of the baseline recast range."""
+    ref_span = float(reference["anchor"]) - float(reference["black_point"])
+    span = float(stats["anchor"]) - float(stats["black_point"])
+    scale = span / ref_span if ref_span > 0 else 1.0
+    offset = (float(stats["black_point"]) - float(reference["black_point"])) / base_range if base_range > 0 else 0.0
+    return scale, offset
+
+
+def _drift_step(
+    previous: tuple[float, float] | None, raw: tuple[float, float], max_adjust: float, smoothing: float
+) -> dict:
+    """Bound a raw (scale, offset) drift to +/- ``max_adjust`` and smooth it with an EMA (``smoothing``
+    = weight of the new timepoint) from the previous timepoint's applied (scale, offset)."""
+    m = float(max_adjust)
+    scale = min(max(float(raw[0]), 1.0 - m), 1.0 + m)
+    offset = min(max(float(raw[1]), -m), m)
+    prev_scale, prev_offset = previous if previous is not None else (1.0, 0.0)
+    a = float(smoothing)
+    return {
+        "raw_scale": float(raw[0]),
+        "raw_offset": float(raw[1]),
+        "bounded_scale": scale,
+        "bounded_offset": offset,
+        "scale": prev_scale + a * (scale - prev_scale),
+        "offset": prev_offset + a * (offset - prev_offset),
+    }
+
+
+def run_profile(denoiser: Any, tasks: list[dict], *, eval_mode: str, anchor_pct: float) -> list[dict]:
+    """Denoise each profile task's volume at its given ``raw_max`` and return its profile statistics.
+
+    A task is ``{"input": tiff path, "channel", "t", "scene", "raw_max", "out_max_pct"}``; nothing
+    is written. The volume is processed in RAM.
+    """
+    results = []
+    for task in tasks:
+        vol = imread(str(task["input"]))
+        vol = vol[None, ...] if vol.ndim == 2 else vol
+        rescaled, _ = denoiser._rescale_input_constant(vol.astype(np.float32, copy=False), float(task["raw_max"]))
+        del vol
+        out = denoiser._denoise_volume(rescaled, eval_mode, pre_normalized=True)
+        del rescaled
+        stats = _profile_volume_stats(
+            out,
+            black_k=denoiser.selfcal_black_k,
+            black_point_frac=denoiser.selfcal_black_point_frac,
+            bright_k=denoiser.selfcal_bright_k,
+            area_max=denoiser.selfcal_area_max,
+            headroom=denoiser.selfcal_headroom,
+            out_max_pct=float(task.get("out_max_pct", 99.99)),
+            anchor_pct=float(anchor_pct),
+            histogram=True,
+        )
+        print(
+            f"[CP3 Runner] profile {task.get('scene')} C{task['channel']} T{task['t']}: raw_max={task['raw_max']:.4g} "
+            f"black_point={stats['black_point']:.4f} anchor={stats['anchor']:.4f} out_max={stats['out_max']:.4f}",
+            flush=True,
+        )
+        results.append({**task, **stats})
+    return results
 
 
 # =============================================================================
@@ -1588,6 +1728,16 @@ class ThreadedDenoiser:
         # reference is the first one that has not failed.
         self._selfcal_timepoints: dict[tuple[str, int], list[int]] = {}
         self._selfcal_failed: dict[tuple[str, int], set[int]] = {}
+        # Dynamic mode with a baseline ("none" keeps the per-stack dynamic recast): the selfcal or
+        # constant recast is the baseline, and each timepoint's drift from its scene's reference
+        # timepoint is bounded to +/- dynamic_max_adjust and EMA-smoothed (weight dynamic_smoothing)
+        # in timepoint order. Every adjustment is logged and recorded in DYNAMIC_ADJUSTMENTS.
+        self.dynamic_baseline: str = "none"
+        self.dynamic_max_adjust: float = 0.10
+        self.dynamic_smoothing: float = 0.3
+        self.profile_anchor_pct: float = 99.0
+        self._drift_posted: dict[tuple[str, int], dict[int, tuple[float, float]]] = {}
+        self._drift_log_lock = threading.Lock()
 
         # Streaming a timepoint in z-slabs (see _process_streamed). "auto" streams a TIFF input whose
         # in-RAM working set does not fit this task's share of host_ram_budget (bytes; 0 = a fraction
@@ -1969,6 +2119,149 @@ class ThreadedDenoiser:
             **self.selfcal_inference,
         }
 
+    def _dynamic_settings(self, params: dict, constants: tuple[float, float, float] | None = None) -> dict:
+        """The settings a dynamic-baseline scene's frozen reference (and its sidecar) is keyed on.
+
+        ``constants``: the constant baseline's (raw_max, out_min, out_max). The reference is measured on
+        the input scaled by that raw_max, so new constants (a re-run profile) re-measure it."""
+        settings = {
+            **self._selfcal_settings(params),
+            "dynamic_baseline": self.dynamic_baseline,
+            "anchor_pct": float(self.profile_anchor_pct),
+        }
+        if constants is not None:
+            settings["baseline_constants"] = [float(v) for v in constants]
+        return settings
+
+    def _uses_reference(self, mode: str) -> bool:
+        """Whether ``mode`` measures a per-scene reference timepoint (selfcal; dynamic with a baseline)."""
+        return mode == "selfcal" or (mode == "dynamic" and self.dynamic_baseline != "none")
+
+    def _drift_step_ordered(
+        self,
+        key: tuple[str, int],
+        t_idx: int,
+        raw: tuple[float, float],
+        recorded: tuple[float, float] | None = None,
+    ) -> dict:
+        """:func:`_drift_step` from the previous registered (non-failed) timepoint's applied drift.
+
+        Waits until every earlier registered timepoint of ``key`` has posted or failed, so the EMA runs
+        in timepoint order whatever order the evals finish in. Tasks are submitted in that order, so
+        an earlier timepoint is always running or done when a later one waits. With no earlier timepoint
+        in this run, ``recorded`` (a previous run's applied drift just before ``t_idx``) is the previous one."""
+        with self._selfcal_cond:
+            order = self._selfcal_timepoints.setdefault(key, [])
+            if int(t_idx) not in order:
+                order.append(int(t_idx))
+            posted = self._drift_posted.setdefault(key, {})
+            while True:
+                failed = self._selfcal_failed.get(key, set())
+                earlier = [t for t in order[: order.index(int(t_idx))] if t not in failed]
+                if all(t in posted for t in earlier):
+                    break
+                self._selfcal_cond.wait()
+            step = _drift_step(
+                posted[earlier[-1]] if earlier else recorded, raw, self.dynamic_max_adjust, self.dynamic_smoothing
+            )
+            posted[int(t_idx)] = (step["scale"], step["offset"])
+            self._selfcal_cond.notify_all()
+        return step
+
+    def _dynamic_with_baseline(
+        self,
+        task: DenoiseTask,
+        out: np.ndarray,
+        params: dict,
+        const_out_min: float,
+        const_out_max: float,
+        out_max_pct: float,
+        const_raw_max: float | None = None,
+    ) -> tuple[float, float]:
+        """Dynamic recast on a baseline: the baseline recast moved by this timepoint's bounded, smoothed drift."""
+        ch, t_idx = task.channel, task.t_idx
+        key = task.scene_key or str(task.output_path)
+        sidecar = Path(task.output_path).parent / SELFCAL_SIDECAR
+        constants = None
+        if self.dynamic_baseline == "constant":
+            constants = (float(const_raw_max or 0.0), float(const_out_min), float(const_out_max))
+        settings = self._dynamic_settings(params, constants)
+        stats = _profile_volume_stats(
+            out,
+            black_k=self.selfcal_black_k,
+            black_point_frac=self.selfcal_black_point_frac,
+            bright_k=self.selfcal_bright_k,
+            area_max=self.selfcal_area_max,
+            headroom=self.selfcal_headroom,
+            out_max_pct=out_max_pct,
+            anchor_pct=self.profile_anchor_pct,
+        )
+        reference = self._selfcal_frozen(key, ch, t_idx, "drift_reference", sidecar=sidecar, settings=settings)
+        resumed = reference is not None
+        if reference is None:
+            reference = {k: stats[k] for k in ("black_point", "out_max", "anchor")}
+            self._selfcal_set(key, ch, "drift_reference", reference, sidecar=sidecar, settings=settings)
+        if self.dynamic_baseline == "selfcal":
+            base_min, base_max = float(reference["black_point"]), float(reference["out_max"])
+        else:
+            base_min, base_max = const_out_min, const_out_max
+        base_range = base_max - base_min
+        # A resumed scene's first submitted timepoint continues the EMA from the last one recorded before it.
+        recorded = self._recorded_drift(Path(task.output_path).parent, ch, t_idx) if resumed else None
+        step = self._drift_step_ordered((key, ch), t_idx, _drift_raw(reference, stats, base_range), recorded)
+        out_min = base_min + step["offset"] * base_range
+        out_max = out_min + step["scale"] * base_range
+        record = {"t": int(t_idx), **step, "out_min": out_min, "out_max": out_max}
+        print(
+            f"[CP3 Runner] dynamic ch{ch} {key} T{t_idx}: drift scale {step['raw_scale']:.4f} -> "
+            f"{step['scale']:.4f}, offset {step['raw_offset']:+.4f} -> {step['offset']:+.4f}; "
+            f"out_min={out_min:.4f} out_max={out_max:.4f}",
+            flush=True,
+        )
+        self._record_dynamic_adjustment(Path(task.output_path).parent, ch, record)
+        return out_min, out_max
+
+    def _recorded_drift(self, scene_dir: Path, ch: int, t_idx: int) -> tuple[float, float] | None:
+        """The applied (scale, offset) DYNAMIC_ADJUSTMENTS records for the last timepoint before ``t_idx``."""
+        import json
+
+        path = scene_dir / DYNAMIC_ADJUSTMENTS
+        if not path.exists():
+            return None
+        try:
+            with self._drift_log_lock:
+                rows = json.loads(path.read_text(encoding="utf-8")).get(str(ch), [])
+            before = [r for r in rows if int(r["t"]) < int(t_idx)]
+            if not before:
+                return None
+            last = max(before, key=lambda r: int(r["t"]))
+            return float(last["scale"]), float(last["offset"])
+        except (OSError, ValueError, AttributeError, KeyError, TypeError) as exc:
+            # Only the EMA's starting point: a damaged record restarts the drift instead of failing the timepoint.
+            print(f"[CP3 Runner] Ignoring unreadable {path} (the drift restarts at T{t_idx}): {exc!r}", flush=True)
+            return None
+
+    def _record_dynamic_adjustment(self, scene_dir: Path, ch: int, record: dict) -> None:
+        """Append one timepoint's adjustment to the scene's DYNAMIC_ADJUSTMENTS (atomic replace)."""
+        import json
+
+        path = scene_dir / DYNAMIC_ADJUSTMENTS
+        with self._drift_log_lock:
+            try:
+                data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+            except (OSError, ValueError):
+                data = {}
+            rows = [r for r in data.get(str(ch), []) if r.get("t") != record["t"]]
+            data[str(ch)] = sorted([*rows, record], key=lambda r: r["t"])
+            tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+            try:
+                scene_dir.mkdir(parents=True, exist_ok=True)
+                tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+                os.replace(tmp, path)
+            except OSError as exc:
+                print(f"[CP3 Runner] Could not record the dynamic adjustment in {path}: {exc}", flush=True)
+                tmp.unlink(missing_ok=True)
+
     def register_selfcal_timepoint(self, scene_key: str, ch: int, t_idx: int) -> None:
         """Record a selfcal task before it is submitted, so its position's reference is known.
 
@@ -2063,6 +2356,13 @@ class ThreadedDenoiser:
                 if task.input_path is None:
                     raise ValueError("Task has no volume data or input_path")
                 stack = self._streamable(task.input_path)
+                if stack is not None and mode == "dynamic" and self.dynamic_baseline != "none":
+                    stack.close()
+                    raise ValueError(
+                        f"{task.input_path} does not fit in RAM and must stream, but the dynamic baseline "
+                        f"(--dynamic_baseline {self.dynamic_baseline}) runs in RAM only; use selfcal or "
+                        f"constant mode for this volume, or raise --host_ram_budget_gb."
+                    )
                 if stack is not None:
                     with stack:
                         self._process_streamed(task, stack, mode, eval_mode)
@@ -2097,17 +2397,19 @@ class ThreadedDenoiser:
                 # Per-stack self-calibrating recast: raw_max = mult x median-per-slice-p99 of
                 # THIS volume (debris-robust), rescaled constant-style; out_min/out_max are set
                 # from the denoised float below (mirrors the constant/batch_norm recast math).
-                if mode == "selfcal":
+                if mode == "selfcal" or self.dynamic_baseline == "selfcal":
                     # Freeze raw_max per position so input scaling is constant across timepoints.
                     selfcal_key = task.scene_key or str(task.output_path)
                     sidecar = Path(task.output_path).parent / SELFCAL_SIDECAR
-                    settings = self._selfcal_settings(params)
+                    settings = self._selfcal_settings(params) if mode == "selfcal" else self._dynamic_settings(params)
                     raw_max = self._selfcal_frozen(
                         selfcal_key, ch, t_idx, "raw_max", sidecar=sidecar, settings=settings
                     )
                     if raw_max is None:
                         raw_max = dyn_mult * _median_per_slice_p99(vol)
                         self._selfcal_set(selfcal_key, ch, "raw_max", raw_max, sidecar=sidecar, settings=settings)
+                elif self.dynamic_baseline == "constant":
+                    raw_max = float(ch_raw_max)
                 else:
                     raw_max = dyn_mult * _median_per_slice_p99(vol)
                 rescaled_f32, scale = self._rescale_input_constant(vol, raw_max)
@@ -2138,11 +2440,15 @@ class ThreadedDenoiser:
             # Dynamic mode: derive out_min/out_max from the denoised float now that we have it.
             # out_min = P{out_min_pct} of voxels above the modal background; out_max = P{out_max_pct}
             # of the full output — same math as the constant/batch_norm recast for parity.
-            if mode == "dynamic":
+            if mode == "dynamic" and self.dynamic_baseline == "none":
                 bg_mode = _fine_mode_below_p90(out)
                 above = out[out > bg_mode]
                 use_out_min = float(np.percentile(above, dyn_out_min_pct)) if above.size else float(bg_mode)
                 use_out_max = float(np.percentile(out, dyn_out_max_pct))
+            elif mode == "dynamic":
+                use_out_min, use_out_max = self._dynamic_with_baseline(
+                    task, out, params, float(ch_out_min), float(ch_out_max), dyn_out_max_pct, float(ch_raw_max)
+                )
             elif mode == "selfcal":
                 # Same recast as denoise_contrast.selfcal_recast_endpoints (kept inline: the CP3 runner
                 # must not import bfs2.preprocessing, which pulls CuPy). out_max = interphase-masked
@@ -2210,7 +2516,7 @@ class ThreadedDenoiser:
         except Exception as e:
             print(f"[ThreadedDenoiser] Error processing T={task.t_idx} C={task.channel}: {e}", flush=True)
             traceback.print_exc()
-            if mode == "selfcal":
+            if self._uses_reference(mode):
                 self._selfcal_abandon(task.scene_key or str(task.output_path), task.channel, task.t_idx)
             return 0
 
@@ -2537,7 +2843,7 @@ class ThreadedDenoiser:
 
         futures = []
         for task in tasks:
-            if mode == "selfcal":
+            if self._uses_reference(mode):
                 self.register_selfcal_timepoint(task.scene_key or str(task.output_path), task.channel, task.t_idx)
             # Block if too many tasks in-flight (prevents OOM)
             semaphore.acquire()
@@ -2869,6 +3175,14 @@ def main():
     ap.add_argument("--selfcal_black_k", type=float, default=3.0)  # out_min = mode + k * bg-noise-sigma
     ap.add_argument("--selfcal_black_k_sweep", default="")  # comma list, e.g. "0,1,2,3,4": write per-k stacks
     # Streaming a timepoint in z-slabs when its in-RAM working set does not fit (threaded TIFF inputs).
+    # Dynamic mode on a baseline (see ThreadedDenoiser.dynamic_baseline); "none" = per-stack dynamic recast.
+    ap.add_argument("--dynamic_baseline", choices=["none", "selfcal", "constant"], default="none")
+    ap.add_argument("--dynamic_max_adjust", type=float, default=0.10)
+    ap.add_argument("--dynamic_smoothing", type=float, default=0.3)
+    # Cross-project profile: denoise the listed volumes and write their profile statistics (no outputs).
+    ap.add_argument("--profile_tasks", default="")
+    ap.add_argument("--profile_out", default="")
+    ap.add_argument("--profile_anchor_pct", type=float, default=99.0)
     ap.add_argument("--stream", choices=["auto", "always", "never"], default="auto")
     ap.add_argument("--host_ram_budget_gb", type=float, default=0.0)  # 0 = 60% of the RAM available at start
     ap.add_argument("--spill_dir", default="")  # scratch folder for the float32 spill (default: beside the output)
@@ -2996,8 +3310,14 @@ def main():
     args = ap.parse_args()
 
     # Validate: either --manifest or both --raw and --out must be provided
-    if not args.manifest and (not args.raw or not args.out):
+    if args.profile_tasks and not args.profile_out:
+        ap.error("--profile_tasks needs --profile_out")
+    if not args.profile_tasks and not args.manifest and (not args.raw or not args.out):
         ap.error("Either --manifest or both --raw and --out are required")
+    if not (0.0 < args.dynamic_smoothing <= 1.0) or not (0.0 <= args.dynamic_max_adjust < 1.0):
+        ap.error("--dynamic_smoothing must be in (0, 1] and --dynamic_max_adjust in [0, 1)")
+    if args.dynamic_baseline != "none" and (args.mode != "dynamic" or not args.threaded):
+        ap.error("--dynamic_baseline applies to --mode dynamic in threaded mode")
 
     # Validate selfcal recast params (out of range / non-finite -> zero/negative out_max or a
     # negative/NaN black point, which yields invalid output). NaN bypasses ordered comparisons, so
@@ -3681,6 +4001,24 @@ def main():
             flush=True,
         )
 
+    if args.profile_tasks:  # pragma: no cover - CLI wiring; run_profile is unit-tested
+        import json as _json
+
+        profiler = ThreadedDenoiser(gpu_models=gpu_models, max_workers=1, use_gpu=args.gpu)
+        profiler.selfcal_headroom = float(args.selfcal_headroom)
+        profiler.selfcal_black_point_frac = float(args.selfcal_black_point_frac)
+        profiler.selfcal_bright_k = float(args.selfcal_bright_k)
+        profiler.selfcal_area_max = int(args.selfcal_area_max)
+        profiler.selfcal_black_k = float(args.selfcal_black_k)
+        try:
+            tasks = _json.loads(Path(args.profile_tasks).read_text(encoding="utf-8"))
+            results = run_profile(profiler, tasks, eval_mode=args.eval_mode, anchor_pct=args.profile_anchor_pct)
+        finally:
+            profiler.shutdown()
+        Path(args.profile_out).write_text(_json.dumps({"results": results}), encoding="utf-8")
+        print(f"[CP3 Runner] Profile of {len(results)} volume(s) written to {args.profile_out}", flush=True)
+        _fast_exit(0)  # as every other success path: skip the CUDA teardown that can stall for minutes
+
     # Load scene entries (manifest or single --raw/--out)
     scene_entries = load_scene_entries(args)
 
@@ -3763,6 +4101,10 @@ def main():
                 if isinstance(args.selfcal_black_k_sweep, list)
                 else [float(x) for x in str(args.selfcal_black_k_sweep).split(",") if str(x).strip()]
             )
+            denoiser.dynamic_baseline = args.dynamic_baseline  # pragma: no cover
+            denoiser.dynamic_max_adjust = float(args.dynamic_max_adjust)  # pragma: no cover
+            denoiser.dynamic_smoothing = float(args.dynamic_smoothing)  # pragma: no cover
+            denoiser.profile_anchor_pct = float(args.profile_anchor_pct)  # pragma: no cover
             denoiser.stream_mode = args.stream  # pragma: no cover
             denoiser.host_ram_budget = int(max(0.0, args.host_ram_budget_gb) * 1e9)  # pragma: no cover
             denoiser.spill_dir = args.spill_dir or None  # pragma: no cover
@@ -3845,7 +4187,7 @@ def main():
                                 scene_key=scene_key,
                             )
 
-                            if args.mode == "selfcal":
+                            if denoiser._uses_reference(args.mode):
                                 denoiser.register_selfcal_timepoint(scene_key, ch, t_idx)
                             inflight_sem.acquire()
                             fut = denoiser.load_pool.submit(

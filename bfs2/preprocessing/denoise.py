@@ -1298,7 +1298,9 @@ def denoise_cp3(
     denoise_mode = str(params.get("denoise_method", "selfcal")).strip().lower()
     is_selfcal = "self" in denoise_mode or "per-position" in denoise_mode or "per position" in denoise_mode
     # Use parallel processing if enabled and we have multiple (channel, timepoint) combinations
-    routes_parallel = is_selfcal or (use_parallel and (has_multiple_channels or has_multiple_timepoints))
+    # Dynamic mode on a baseline needs the threaded runner's ordered per-scene drift (parallel path).
+    on_baseline = str(params.get("denoise_dynamic_baseline", "none") or "none").strip().lower() not in ("", "none")
+    routes_parallel = is_selfcal or on_baseline or (use_parallel and (has_multiple_channels or has_multiple_timepoints))
     # With no tp_range the check below cannot know the input's timepoints and passes on one output
     # per channel. The parallel runner discovers them and skips each existing (channel, timepoint)
     # on its own, so leave skip-if-exists to it.

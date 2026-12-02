@@ -184,6 +184,20 @@ class PreprocessRequestModel(BaseModel):
     use_gpu: bool = True
 
 
+class DenoiseProfileRequestModel(BaseModel):
+    """API request for the cross-project denoise profile; unset fields come from the project's CSV."""
+
+    project_root: str
+    scope: str | None = None
+    project_roots: list[str] | None = None
+    scenes: str | None = None
+    timepoints: str | None = None
+    reference: str | None = None
+    anchor: str | None = None
+    anchor_pct: float | None = None
+    write_csv: bool = True
+
+
 class ClassificationRequestModel(BaseModel):
     """API request for classification (params = processing_parameters.csv map)."""
 
@@ -913,6 +927,36 @@ async def _run_preprocessing_job(job_id: str, request: PreprocessRequestModel):
         job.error = str(e)
 
 
+async def _run_denoise_profile_job(job_id: str, profile_request: Any):
+    """Run the cross-project denoise profile in the background (the request is built and confined by the endpoint)."""
+    job = _jobs[job_id]
+    job.status = JobStatus.RUNNING
+    job.started_at = datetime.now()
+    try:
+        from bfs2.api import run_denoise_profile
+
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(None, lambda: run_denoise_profile(profile_request))
+        if job_id in _cancelled_jobs:
+            _release_cancelled(job_id)
+            return  # cancelled mid-run: keep CANCELLED, do not report success
+        job.completed_at = datetime.now()
+        if result.success:
+            job.status = JobStatus.COMPLETED
+            job.progress = 1.0
+            job.result = result.to_dict()
+        else:
+            job.status = JobStatus.FAILED
+            job.error = result.error_message
+    except Exception as e:
+        if job_id in _cancelled_jobs:
+            _release_cancelled(job_id)
+            return
+        job.status = JobStatus.FAILED
+        job.completed_at = datetime.now()
+        job.error = str(e)
+
+
 async def _run_classification_job(job_id: str, request: ClassificationRequestModel):
     """Run classification in background via the single-source CSV adapter."""
     job = _jobs[job_id]
@@ -1094,6 +1138,35 @@ def create_app() -> FastAPI:
         validate_params_paths(request.params, output_dir)
         job = _create_job("preprocess", output_dir)
         background_tasks.add_task(_run_preprocessing_job, job.job_id, request)
+        return job
+
+    @app.post("/api/v1/denoise/profile", response_model=JobInfo)
+    async def start_denoise_profile(request: DenoiseProfileRequestModel, background_tasks: BackgroundTasks):
+        """Start a cross-project denoise profile (writes each plate's constant recast to its CSV)."""
+        from bfs2.preprocessing.denoise_profile import profile_request_from_params
+
+        validate_request_paths(request)
+        confine_path(request.project_root, service_root(), "project_root")
+        try:
+            profile_request = profile_request_from_params(
+                Path(request.project_root),
+                scope=request.scope,
+                project_roots=[Path(p) for p in request.project_roots] if request.project_roots else None,
+                scenes=request.scenes,
+                timepoints=request.timepoints,
+                reference=request.reference,
+                anchor=request.anchor,
+                anchor_pct=request.anchor_pct,
+                write_csv=request.write_csv,
+            )
+        except (ValueError, FileNotFoundError) as e:
+            raise HTTPException(status_code=400, detail=str(e)) from None
+        # Every plate gets its CSV written, including roots read from the project's CSV.
+        profile_request.project_roots = [
+            confine_path(root, service_root(), "project_roots") for root in profile_request.project_roots
+        ]
+        job = _create_job("denoise_profile", request.project_root)
+        background_tasks.add_task(_run_denoise_profile_job, job.job_id, profile_request)
         return job
 
     @app.post("/api/v1/features", response_model=JobInfo)

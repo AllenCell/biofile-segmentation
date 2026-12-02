@@ -3459,6 +3459,75 @@ class BFS2CLI:
             print(f"  skipped {unsupported} row(s) whose path is not {' or '.join(SUPPORTED_SUFFIXES)}")
         return targets
 
+    def denoise_profile(
+        self,
+        project: str,
+        scope: str = "",
+        project_roots: str = "",
+        scenes: str = "",
+        timepoints: str = "",
+        reference: str = "",
+        anchor: str = "",
+        anchor_pct: float | None = None,
+        shared_json: str = "",
+        dry_run: bool = False,
+    ) -> int:
+        """Profile plates for cross-project denoise normalisation and write each plate's constant recast.
+
+        Samples the scenes of one project (or of every project in ``--project-roots``), denoises
+        the sampled timepoints with Cellpose 3 at the plate's raw_max, and matches every plate to
+        the reference: its background maps to 0 and its signal anchor to where the reference's
+        anchor lands. Each plate's ``const_ch{N}_raw_max/out_min/out_max`` is written into its own
+        ``configs/processing_parameters.csv`` (constant denoise mode then uses them), and one
+        shared JSON records every plate's statistics, the reference, the samples and the code
+        version. Unset options come from the project's ``denoise_profile_*`` rows.
+
+        Args:
+            project: Project root (its CSV supplies the defaults; scope filelist/scenes profiles it).
+            scope: filelist, scenes or projects.
+            project_roots: ';'-separated project roots for scope=projects.
+            scenes: Scene indices for scope=scenes, e.g. 0-11.
+            timepoints: first, or N timepoints spread across each time-lapse.
+            reference: A project root, or median (default: the first root).
+            anchor: percentile, or control (each plate's denoise_profile_control_scenes).
+            anchor_pct: Percentile of the debris-masked foreground used as the anchor.
+            shared_json: Where the shared report goes.
+            dry_run: Profile and write the JSON, but leave every processing CSV unchanged.
+
+        Examples:
+            bfs denoise_profile D:\\plates\\P1
+            bfs denoise_profile D:\\plates\\P1 --scope projects --project-roots "D:\\plates\\P1;D:\\plates\\P2" --reference median
+        """
+        from bfs2.api import run_denoise_profile
+        from bfs2.preprocessing.denoise_profile import profile_request_from_params
+
+        request = profile_request_from_params(
+            Path(project),
+            scope=scope or None,
+            project_roots=[Path(p.strip()) for p in project_roots.split(";") if p.strip()] or None,
+            scenes=scenes or None,
+            timepoints=timepoints or None,
+            reference=reference or None,
+            anchor=anchor or None,
+            anchor_pct=anchor_pct,
+            shared_json=Path(shared_json) if shared_json else None,
+            write_csv=not dry_run,
+        )
+        result = run_denoise_profile(request)
+        if not result.success:
+            print(f"Denoise profile failed: {result.error_message}")
+            return 1
+        for row in result.plates:
+            print(
+                f"{row['plate']} C{row['channel']}{' (reference)' if row['reference'] else ''}: raw_max={row['raw_max']} "
+                f"out_min={row['out_min']:.5g} out_max={row['out_max']:.5g} clip<={row['clip_fraction_max']:.3%}"
+                + (f"  [{row['flags']}]" if row["flags"] else "")
+            )
+        for warning in result.warnings:
+            print(f"WARNING: {warning}")
+        print(f"Report: {result.json_path}")
+        return 0
+
     def profile_timing(
         self,
         input_path: str,

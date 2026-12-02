@@ -29,6 +29,7 @@ __all__ = [
     "ClassificationResult",
     "DiagnosticReportResult",
     "PluginsResult",
+    "DenoiseProfileResult",
     "NullModelResult",
     "VisualizationExportResult",
     "PipelineResult",
@@ -447,6 +448,39 @@ class DiagnosticReportResult(BaseResult):
                 "feature_importance_path": str(self.feature_importance_path) if self.feature_importance_path else None,
                 "class_distribution_path": str(self.class_distribution_path) if self.class_distribution_path else None,
                 "roc_curves_path": str(self.roc_curves_path) if self.roc_curves_path else None,
+            }
+        )
+        return result
+
+
+@dataclass
+class DenoiseProfileResult(BaseResult):
+    """Result of the cross-project denoise profile.
+
+    Attributes:
+        json_path: The shared report (every plate's statistics, reference, samples, code version).
+        reference: The reference plate root, or ``median``.
+        reference_fraction: Per channel, where the reference anchor lands in the recast range.
+        plates: One row per (plate, channel): statistics, matched recast and flags.
+        warnings: Outliers, clipping plates and a low-headroom reference.
+    """
+
+    json_path: Path | None = None
+    reference: str = ""
+    reference_fraction: dict[str, float] = field(default_factory=dict)
+    plates: list[dict[str, Any]] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert to dictionary for serialization."""
+        result = super().to_dict()
+        result.update(
+            {
+                "json_path": str(self.json_path) if self.json_path else None,
+                "reference": self.reference,
+                "reference_fraction": dict(self.reference_fraction),
+                "plates": list(self.plates),
+                "warnings": list(self.warnings),
             }
         )
         return result
