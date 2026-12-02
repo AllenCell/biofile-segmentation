@@ -1259,6 +1259,57 @@ class BFS2CLI:
             resolved.extend(d for d in candidate_dirs if d.name.endswith(suffix))
         return resolved
 
+    @classmethod
+    def _scene_dirs_named_by_input(
+        cls,
+        input_path: Path,
+        stage_dir: Path,
+        scene_value: str | None,
+    ) -> list[Path] | None:
+        """Scene folders of ``stage_dir`` that an ``--input_path`` pointing INTO it names (#906).
+
+        ``bfs segment --input_path <preprocessed stage folder>`` passes a directory, and
+        its name is not a source-file stem, so ``_resolve_batch_scene_inputs`` finds no
+        ``{stem}_S*`` subfolder. When the path is the stage folder itself, its scene
+        subfolders are the input. When it is one scene folder inside it, that folder is
+        the input.
+
+        Returns ``None`` when the path does not name this folder or a scene in it, and the
+        source-stem lookup decides. Otherwise the scenes are returned, and ``[]`` means
+        nothing matched. Callers must not fall back to the stem lookup on ``[]``, which
+        could pick a scene the path did not name. A stage folder with no scene
+        subfolders (the flat layout) also returns ``None``, because the stem lookup
+        already reads TIFFs held directly in the folder.
+        """
+
+        def holds_tiffs(d: Path) -> bool:
+            return any(f.is_file() and f.suffix.lower() in (".tif", ".tiff") for f in d.iterdir())
+
+        if not input_path.is_dir() or not stage_dir.is_dir():
+            return None
+        target, stage = input_path.resolve(), stage_dir.resolve()
+        if target.parent == stage:
+            return [stage_dir / target.name] if holds_tiffs(target) else []
+        if target != stage:
+            return None
+
+        scenes = sorted(
+            d for d in stage_dir.iterdir() if d.is_dir() and re.search(r"_S\d+$", d.name) and holds_tiffs(d)
+        )
+        if not scenes:
+            return None
+        requested = cls._parse_scene_indices(scene_value)
+        if requested is not None:
+            scenes = [d for d in scenes if any(d.name.endswith(f"_S{idx}") for idx in requested)]
+        elif len(scenes) > 1:
+            # One run segments one scene folder, so taking the first would silently drop the rest.
+            raise ValueError(
+                f"{stage_dir} holds {len(scenes)} scene folders ({', '.join(d.name for d in scenes)}). "
+                "Pass one of them as --input_path, set 'scene' in the params CSV, or use "
+                "`bfs batch --dataset_csv` to segment them all."
+            )
+        return scenes
+
     def preprocess(
         self,
         input_path: str,
@@ -5646,22 +5697,55 @@ class BFS2CLI:
 
                 subdirs = [d for d in preproc_dir.iterdir() if d.is_dir()]
                 found = False
+                matched_dirs: list[Path] = []
 
                 # Try exact match from CSV setting first
                 if target_folder:
                     # Prefer the exact crop variant that matches the user's setting
                     expected_name = f"{target_folder}_Crop" if use_cropped else target_folder
                     fallback_name = target_folder if use_cropped else f"{target_folder}_Crop"
-                    for preferred in (expected_name, fallback_name):
+                    variants = [d for name in (expected_name, fallback_name) for d in subdirs if d.name == name]
+                    # A path naming one variant (or a scene in it) decides BEFORE either stem lookup
+                    # runs. Checked per variant inside the loop, a stem match in the preferred variant
+                    # won before the named fallback was ever looked at, and an empty named selection
+                    # fell through to the other variant: either way, a scene the path did not name.
+                    # Which variant is named is decided by containment alone, never by whether its
+                    # scenes resolved: a named FLAT stage folder has no scene subfolders, and treating
+                    # that as "not named" let the other variant's stem match win.
+                    input_dir = Path(input_path)
+                    named_dir: Path | None = None
+                    if input_dir.is_dir():
+                        target = input_dir.resolve()
+                        # The variant itself, or a scene folder directly inside it.
+                        named_dir = next((v for v in variants if v.resolve() in (target, target.parent)), None)
+                    named: list[Path] | None = None
+                    if named_dir is not None:
+                        named = self._scene_dirs_named_by_input(
+                            input_dir, named_dir, scene_value=optional_param("scene")
+                        )
+                        if named is None:  # the flat layout: TIFFs sit in the stage folder itself
+                            named = self._resolve_batch_scene_inputs(
+                                named_dir, file_stem=file_stem, scene_value=optional_param("scene")
+                            )
+                    if named == []:
+                        scene = optional_param("scene")
+                        raise FileNotFoundError(
+                            f"--input_path {input_path} points into {named_dir}, but no scene folder there "
+                            "holds TIFFs" + (f" for scene={scene}" if scene not in (None, "") else "") + ". "
+                            "Pass a scene folder that holds the preprocessed TIFFs, or fix 'scene' in the params CSV."
+                        )
+                    for match_dir in variants if named_dir is None else [named_dir]:
                         if found:
                             break
-                        match_dir = next((d for d in subdirs if d.name == preferred), None)
-                        if match_dir is None:
-                            continue
-                        scene_dirs = self._resolve_batch_scene_inputs(
-                            match_dir,
-                            file_stem=file_stem,
-                            scene_value=optional_param("scene"),
+                        matched_dirs.append(match_dir)
+                        scene_dirs = (
+                            named
+                            if named is not None
+                            else self._resolve_batch_scene_inputs(
+                                match_dir,
+                                file_stem=file_stem,
+                                scene_value=optional_param("scene"),
+                            )
                         )
                         if scene_dirs and any(
                             f.suffix.lower() in (".tif", ".tiff")
@@ -5669,7 +5753,16 @@ class BFS2CLI:
                             for f in d.iterdir()
                             if f.is_file()
                         ):
-                            if len(scene_dirs) > 1 and optional_param("scene") is None:
+                            if len(scene_dirs) > 1 and self._parse_scene_indices(optional_param("scene")) is not None:
+                                # An explicit selection is a request for exactly those scenes, and one
+                                # run segments one folder: taking the first would drop the rest silently.
+                                raise ValueError(
+                                    f"'scene' selects {len(scene_dirs)} scene folders for {file_stem} "
+                                    f"({', '.join(d.name for d in scene_dirs)}). One run segments one folder. "
+                                    "Set 'scene' to a single index, or use `bfs batch --dataset_csv` "
+                                    "to segment them all."
+                                )
+                            if len(scene_dirs) > 1:
                                 print(
                                     f"  Warning: multiple scene directories matched for {file_stem}; "
                                     f"using first match {scene_dirs[0].name}. "
@@ -5689,6 +5782,15 @@ class BFS2CLI:
                             print(f"  Segmentation input ({input_source}): {seg_input}")
                             found = True
 
+                if not found and matched_dirs:
+                    # The stage folder exists; what is missing is a scene inside it. Saying
+                    # "expected a folder matching X" here named a folder that was present (#906).
+                    raise FileNotFoundError(
+                        f"Could not resolve segmentation input source '{input_source}' from processing_parameters.csv. "
+                        f"Found {', '.join(str(d) for d in matched_dirs)}, but no scene folder holding TIFFs for "
+                        f"'{file_stem}' (looked for '{file_stem}_S*'). Pass the source file, that stage folder, or "
+                        f"one of its scene folders as --input_path, or check 'seg_nuclei_input_source'."
+                    )
                 if not found:
                     crop_suffix = "_Crop" if use_cropped else ""
                     raise FileNotFoundError(

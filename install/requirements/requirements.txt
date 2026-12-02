@@ -31,7 +31,7 @@ aiosignal==1.4.0
     # via aiohttp
 altair==6.3.0
     # via streamlit
-annotated-doc==0.0.5
+annotated-doc==0.0.6
     # via
     #   fastapi
     #   typer
@@ -45,6 +45,7 @@ antlr4-python3-runtime==4.9.3
     #   omegaconf
 anyio==4.16.0
     # via
+    #   fastapi
     #   httpx2
     #   mcp
     #   sse-starlette
@@ -61,7 +62,7 @@ attrs==26.1.0
     #   aiohttp
     #   jsonschema
     #   referencing
-bioio==3.7.0
+bioio==3.7.1
     # via bfs2 (pyproject.toml)
 bioio-base==3.6.0
     # via
@@ -196,13 +197,13 @@ elementpath==5.1.4
     # via xmlschema
 executing==2.3.0
     # via stack-data
-fastapi==0.162.2
+fastapi==0.162.4
     # via bfs2 (pyproject.toml)
 fastremap==1.21.0
     # via
     #   cellpose
     #   fill-voids
-filelock==4.2.9
+filelock==4.2.10
     # via torch
 fill-voids==2.1.2
     # via cellpose
@@ -225,6 +226,7 @@ frozenlist==1.8.0
 fsspec==2026.9.0
     # via
     #   bfs2 (pyproject.toml)
+    #   bioio
     #   bioio-base
     #   bioio-dv
     #   bioio-nd2
@@ -279,7 +281,7 @@ imageio==2.38.1
     #   scikit-image
 imageio-ffmpeg==0.8.1
     # via bfs2 (pyproject.toml)
-importlib-metadata==10.1.0
+importlib-metadata==10.2.0
     # via dash
 in-n-out==0.2.1
     # via app-model
@@ -342,6 +344,8 @@ kiwisolver==1.5.1
     # via
     #   matplotlib
     #   vispy
+lazy-importer==0.1.0
+    # via importlib-metadata
 lazy-loader==0.6
     # via
     #   napari
@@ -366,7 +370,7 @@ mahotas==1.4.19
     # via
     #   bfs2 (pyproject.toml)
     #   cp-measure
-markdown-it-py==4.2.0
+markdown-it-py==4.3.0
     # via rich
 markupsafe==3.0.4
     # via
@@ -575,7 +579,7 @@ ome-zarr==0.21.0
     # via
     #   bfs2 (pyproject.toml)
     #   napari-ome-zarr
-ome-zarr-models==1.8.1
+ome-zarr-models==1.9.0
     # via ome-zarr
 omegaconf==2.3.1
     # via
@@ -695,7 +699,7 @@ pyconify==0.3.0
     # via superqt
 pycparser==3.12
     # via cffi
-pydantic==2.12.5
+pydantic==2.14.3
     # via
     #   bfs2 (pyproject.toml)
     #   app-model
@@ -713,7 +717,8 @@ pydantic==2.12.5
     #   pydantic-extra-types
     #   pydantic-settings
     #   pydantic-zarr
-pydantic-core==2.41.5
+    #   typer
+pydantic-core==2.50.4
     # via
     #   nd2
     #   ome-types
@@ -867,7 +872,7 @@ scipy==1.18.1
     #   scikit-learn
 segment-anything==1.0
     # via cellpose
-semver==3.1.0
+semver==3.1.1
     # via bioio
 setuptools==84.2.1
     # via
@@ -877,7 +882,7 @@ shellingham==1.5.4
     # via typer
 shiboken6==6.12.0
     # via pyside6-essentials
-simplejson==4.2.0
+simplejson==4.3.0
     # via choreographer
 six==1.17.0
     # via python-dateutil
@@ -910,7 +915,7 @@ termcolor==3.3.0
     # via fire
 threadpoolctl==3.8.0
     # via scikit-learn
-tifffile==2026.10.15
+tifffile==2026.11.8
     # via
     #   bfs2 (pyproject.toml)
     #   bioio-ome-tiff
@@ -939,7 +944,7 @@ torchvision==0.29.2+cu134
     # via
     #   bfs2 (pyproject.toml)
     #   cellpose
-tornado==6.6
+tornado==6.6.1
     # via
     #   distributed
     #   ipykernel
@@ -967,7 +972,7 @@ truststore==0.10.5
     # via
     #   httpcore2
     #   httpx2
-typer==0.28.0
+typer==0.29.0
     # via
     #   geff
     #   npe2
