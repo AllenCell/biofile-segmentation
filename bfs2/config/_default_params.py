@@ -4009,6 +4009,16 @@ DEFAULT_PARAMS = [
         ),
     },
     {
+        "Parameter": "track_reclaim_lag_frames",
+        "Value": "0",
+        "Stage": "track",
+        "Description": (
+            "Mitosis repair: frames the true mother's volume drop may sit off a stolen daughter's "
+            "birth, with volumes read as 3-frame medians (a daughter fused into a neighbour for a "
+            "frame). 0 tests the birth frame only; the Liberali mouse organoid needs 1"
+        ),
+    },
+    {
         "Parameter": "track_merge_hidden_max_frames",
         "Value": "2",
         "Stage": "track",

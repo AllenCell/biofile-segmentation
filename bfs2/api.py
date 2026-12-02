@@ -2362,6 +2362,7 @@ def run_tracking(
                     "track_division_birth_order": getattr(request, "division_birth_order", False),
                     "track_sister_refusion_max_frames": getattr(request, "sister_refusion_max_frames", 1),
                     "track_reclaim_stolen_daughters": getattr(request, "reclaim_stolen_daughters", False),
+                    "track_reclaim_lag_frames": getattr(request, "reclaim_lag_frames", 0),
                     "track_merge_hidden_max_frames": getattr(request, "merge_hidden_max_frames", 2),
                     "track_merge_hidden_newborn_daughters": getattr(request, "merge_hidden_newborn_daughters", False),
                     # Contiguous track-id renumbering (orchestrator reads track_compact_ids)

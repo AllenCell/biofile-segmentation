@@ -2104,6 +2104,7 @@ def process_position_group(
                     ),
                     next_track_id=next_id,
                     reclaim_from_continuing=_flt_bool("track_reclaim_stolen_daughters", False),
+                    lag_frames=_flt_int("track_reclaim_lag_frames", 0),
                 )
             )
             tracker.next_track_id = max([next_id, *(int(t) + 1 for t in tracker.tracks)])

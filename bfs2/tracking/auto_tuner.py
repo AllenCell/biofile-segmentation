@@ -412,6 +412,9 @@ TRACKING_PROFILES: dict[str, _ProfileEntry] = {
             "track_division_birth_order": True,
             "track_sister_refusion_max_frames": 10,
             "track_reclaim_stolen_daughters": True,
+            # The mother's drop a frame off her daughter's birth (gold T13-T272 21/27 found with 7
+            # false -> 24/27 with 5: T217, T218, T229; held out 14/15 with 8 false -> 14/15 with 9).
+            "track_reclaim_lag_frames": 1,
             "track_merge_hidden_max_frames": 10,
             "track_merge_hidden_newborn_daughters": True,
         },

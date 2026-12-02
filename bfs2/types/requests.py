@@ -1390,6 +1390,9 @@ class TrackingRequest(BaseRequest):
     # Mitosis repair: a neighbour that kept its own size gives back the second daughter it
     # took from a dividing mother, so the mother divides and no daughter keeps her id.
     reclaim_stolen_daughters: bool = False
+    # Mitosis repair: let the stolen-daughter evidence (the true mother's volume drop) sit this
+    # many frames off the division, with volumes read as 3-frame medians. 0 = exact frame only.
+    reclaim_lag_frames: int = 0
     # Merge-hidden rejoin: a nucleus fused into a neighbour for up to this many frames gets its
     # own track back when it re-emerges ...
     merge_hidden_max_frames: int = 2

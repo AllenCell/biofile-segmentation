@@ -142,3 +142,66 @@ def test_an_orphan_two_parents_want_equally_is_left_alone(rival_first):
     assert _claimants(tracks, 269) == [] and tracks[269][0].parent_id is None
     assert moves == []
     assert _kids(tracks, 71) == [268, 271] and _kids(tracks, 50) == [251, 252]
+
+
+def _stolen_a_frame_late():
+    """The T264 scene with 59's drop one frame early: 59 halved at T263, but its daughter 71 only
+    separated from neighbour 40 at T264 (Liberali T217-T218 and T229 had this one-frame offset),
+    so at 71's birth frame 59 shows no drop at all."""
+    tracks = _stolen()
+    tracks[59] = [_n(59, 262, 334, (38, 64, 33)), _n(59, 263, 132, (42, 70, 32)), _n(59, 264, 132, (42, 70, 32))]
+    return tracks
+
+
+def _reclaim(tracks, lag):
+    return repair_crossed_sisters(
+        tracks, voxel_xy_um=1.0, voxel_z_um=1.0, next_track_id=900, reclaim_from_continuing=True, lag_frames=lag
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("lag, repaired", [(0, False), (1, True)])
+def test_a_daughter_stolen_a_frame_after_her_mother_halved_is_given_back_with_a_lag(lag, repaired):
+    tracks = _stolen_a_frame_late()
+    moves = _reclaim(tracks, lag)
+    if not repaired:
+        assert moves == [] and _kids(tracks, 40) == [70, 71]
+        return
+    assert moves == [(59, 900, 264), (70, 40, 264)]
+    assert _kids(tracks, 40) == [] and _kids(tracks, 59) == [71, 900]
+    assert tracks[71][0].parent_id == 59 and tracks[900][0].parent_id == 59
+
+
+@pytest.mark.unit
+def test_the_lag_keeps_the_repairs_the_birth_frame_test_already_makes():
+    """T264 (drop at the birth frame) and AICS61 T182 (crossed sisters) repair as with lag 0."""
+    tracks = _stolen()
+    assert _reclaim(tracks, 1) == [(59, 900, 264), (70, 40, 264)]
+    tracks = _scene()
+    assert repair_crossed_sisters(tracks, voxel_xy_um=1.0, voxel_z_um=1.0, next_track_id=900, lag_frames=1) == [
+        (88, 900, 182)
+    ]
+    assert _kids(tracks, 71) == [269, 271] and _kids(tracks, 88) == [268, 900]
+
+
+@pytest.mark.unit
+def test_a_negative_lag_is_read_as_zero():
+    """Not an empty lag window that finds no claimer: the birth-frame repair still runs."""
+    assert _reclaim(_stolen(), -1) == [(59, 900, 264), (70, 40, 264)]
+
+
+@pytest.mark.unit
+def test_with_a_lag_a_thief_whose_continuation_grew_past_it_keeps_its_division():
+    """A continuation at 1.4x the "thief" (median of its first frames) is not one that kept its size."""
+    tracks = _stolen_a_frame_late()
+    tracks[70] = [_n(70, 264, 520, (40, 59, 38), parent=40), _n(70, 265, 540, (40, 59, 37))]
+    assert _reclaim(tracks, 1) == [] and _kids(tracks, 40) == [70, 71]
+
+
+@pytest.mark.unit
+def test_a_track_split_by_an_earlier_repair_is_found_under_its_new_id():
+    from bfs2.tracking.mitosis_detection import _moved_id
+
+    moves = [(5, 9, 10), (9, 12, 20)]
+    assert [_moved_id(5, t, moves) for t in (9, 10, 19, 20, 30)] == [5, 9, 9, 12, 12]
+    assert _moved_id(7, 30, moves) == 7
